@@ -1,0 +1,347 @@
+/// The owner, the browsers they are signed in with, and the keys they made for scripts.
+///
+/// Signing in gives a browser a cookie with a session's number and 32 random bytes. The database has only a
+/// fingerprint of those, so reading it opens no door. docs/architecture.md, "Security", says what each part is for.
+namespace app
+
+const STEP: u32 = 50
+const SIGN_OUT: u32 = 51
+const KEYS: u32 = 52
+const MAKE_KEY: u32 = 53
+const DROP_KEY: u32 = 54
+const OWNER: u32 = 55
+const CHANGE_PASSWORD: u32 = 97
+const MAKE_OWNER: u32 = 98
+const SIGN_IN: u32 = 99
+
+/// Nothing that is sent to these is long.
+const SHORT: http.BodyPlan = .Worker { max_bytes: .Some(65_536) }
+
+fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Post, "/api/setup/owner", MAKE_OWNER, SHORT)?
+    b.add_with_plan(.Post, "/api/setup/step", STEP, SHORT)?
+    b.add_with_plan(.Post, "/api/session", SIGN_IN, SHORT)?
+    b.add_with_plan(.Delete, "/api/session", SIGN_OUT, SHORT)?
+    b.add_with_plan(.Get, "/api/owner", OWNER, SHORT)?
+    b.add_with_plan(.Put, "/api/owner", CHANGE_PASSWORD, SHORT)?
+    b.add_with_plan(.Get, "/api/keys", KEYS, SHORT)?
+    b.add_with_plan(.Post, "/api/keys", MAKE_KEY, SHORT)?
+    b.add_with_plan(.Delete, "/api/keys/{id}", DROP_KEY, SHORT)?
+}
+
+/// `.None`: that address is not one of ours.
+fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: Cost) -> Option<http.Response> needs { native.Db, Now, Bell, Pages, Tries, std.sys.Random } fails { native.DbTrouble, No } {
+    match route {
+        MAKE_OWNER => return .Some(make_owner(req, cost)?)
+        SIGN_IN => return .Some(sign_in(req, cost)?)
+        _ => {}
+    }
+    let .Some(c) = caller else { return .None }
+    match route {
+        STEP => .Some(setup_step(req)?)
+        SIGN_OUT => .Some(sign_out(c)?)
+        KEYS => .Some(keys()?)
+        MAKE_KEY => .Some(make_key(req)?)
+        DROP_KEY => .Some(drop_key(req)?)
+        OWNER => .Some(owner()?)
+        CHANGE_PASSWORD => .Some(change_password(req, c, cost)?)
+        _ => .None
+    }
+}
+
+const DAY: u64 = 86_400
+/// A session ends when it was not used for this long, and after a year whatever happens.
+const LASTS: u64 = 60 * DAY
+const LONGEST: u64 = 365 * DAY
+/// How long after a start somebody may still make themselves the owner. arrtery cannot see who is asking, so what
+/// keeps a stranger out is that they would have to be there at the right time.
+const FIRST_HOUR: u64 = 3_600
+
+@derive(std.Json) struct NameAndPassword { name: str, password: str }
+@derive(std.Json, Eq, Show) struct SignedIn { name: str }
+@derive(std.Json, Eq, Show) struct Nothing {}
+@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool }
+
+/// Whoever sent a request, once they showed who they are.
+@derive(Eq, Show) pub struct Caller {
+    who: str                    // "session 12" or "key 3"
+    session: Option<i64>
+    cookie: str = ""            // to be sent along with the answer, so that the browser keeps it longer
+}
+
+// ---- who is asking
+
+/// The one place that decides who may come in.
+pub fn let_in(req: http.Request) -> Option<Caller> needs { native.Db, Now } fails { native.DbTrouble } {
+    // A script that sends a key means that key, whatever else a browser put beside it.
+    if req.header("Authorization") is .Some(text) { return by_key(text)? }
+    let header = req.header("Cookie") ?? ""
+    for secure in [true, false] {
+        for token in cookies(header, cookie_name(SESSION, secure)) {
+            if by_session(token, secure)? is .Some(c) { return .Some(c) }
+        }
+    }
+    .None
+}
+
+fn by_session(token: str, secure: bool) -> Option<Caller> needs { native.Db, Now } fails { native.DbTrouble } {
+    let .Some((id, secret)) = read_token(token, ".") else { return .None }
+    let .Some(s) = store.session(id)? else { return .None }
+    let now = Now.seconds()
+    if !std.crypto.ct_eq(s.mark, mark_of(secret)) || now >= s.seen + LASTS || now >= s.made + LONGEST { return .None }
+    let cookie = ""
+    if now >= s.seen + DAY {
+        // Once a day is enough, and no reason to turn anybody away when it cannot be written down.
+        store.session_seen(id, now) ?? ()
+        cookie = set_cookie(SESSION, token, LASTS, secure)
+    }
+    .Some(Caller { who: "session $id", session: .Some(id), cookie })
+}
+
+const KEY_FRONT: str = "arrtery-"
+fn by_key(authorization: str) -> Option<Caller> needs { native.Db, Now } fails { native.DbTrouble } {
+    let bits = authorization.trim().split(" ")
+    if bits.len() != 2 || !std.text.eq_ignore_ascii_case(bits[0], "bearer") || !bits[1].starts_with(KEY_FRONT) { return .None }
+    let token: str = bits[1][KEY_FRONT.len()..].clone()
+    let .Some((id, secret)) = read_token(token, "-") else { return .None }
+    let .Some(k) = store.key(id)? else { return .None }
+    if !std.crypto.ct_eq(k.mark, mark_of(secret)) { return .None }
+    let now = Now.seconds()
+    if now >= k.seen + 3_600 { store.key_used(id, now) ?? () }
+    .Some(Caller { who: "key $id", session: .None })
+}
+
+/// "12.x7…": the number finds the row, and the rest has to fit its fingerprint.
+fn read_token(token: str, between: str) -> Option<(i64, str)> {
+    let at = token.find(between) catch { std.NotFound { .. } => return .None }
+    let id = std.num.parse_i64(token[..at]) ?? { return .None }
+    let secret = token[at + 1..].clone()
+    if id < 1 || secret.len() < 40 || secret.len() > 100 { return .None }
+    .Some((id, secret))
+}
+fn mark_of(secret: str) -> Vec<u8> { std.crypto.sha256(secret).to_vec() }
+
+fn random_text(bytes: u64) -> str needs { std.sys.Random } fails { No } { std.enc.base64_str(random_bytes(bytes)?, .UrlNoPad) }
+pub fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { No } {
+    std.sys.Random.bytes(n) catch { _ => fail No { status: 500, code: "broken", said: "This machine gives arrtery no random numbers." } }
+}
+
+// ---- cookies
+
+const SESSION: str = "arrtery"
+const KNOWN: str = "arrtery_known"
+const KNOWN_LASTS: u64 = 400 * DAY      // as long as browsers allow
+
+/// The protected one has a name of its own. A browser never lets an unprotected page replace a protected cookie, so
+/// with one name for both nobody could sign in at http://nas:4747 after having been at https://nas.
+fn cookie_name(name: str, secure: bool) -> str { if secure { "__Host-$name" } else { name.clone() } }
+fn set_cookie(name: str, value: str, lasts: u64, secure: bool) -> str {
+    "${cookie_name(name, secure)}=$value; Path=/; Max-Age=$lasts; HttpOnly; SameSite=Strict${if secure { "; Secure" } else { "" }}"
+}
+/// Every value a Cookie header has for this name. More than one is odd, but whoever sent them decides.
+fn cookies(header: str, name: str) -> Vec<str> {
+    let front = "$name="
+    let found: Vec<str> = []
+    for bit in header.split(";") {
+        let b = bit.trim()
+        if b.starts_with(front) && found.len() < 4 { found.push(b[front.len()..].clone()) }
+    }
+    found
+}
+
+/// Whether the browser came by https, as far as anybody can tell from here: the proxy in front says so, or the browser
+/// says where its page is from. Whoever lies about it only makes their own cookie stricter, so nobody has to be trusted.
+fn came_by_https(req: http.Request) -> bool {
+    let proxy = std.text.lower((req.header("X-Forwarded-Proto") ?? "").split(",")[0].trim())
+    proxy == "https" || std.text.lower(req.header("Forwarded") ?? "").contains("proto=https") || std.text.lower(req.header("Origin") ?? "").starts_with("https://")
+}
+
+/// Whether a page of another site made the browser send this. Browsers say so in Sec-Fetch-Site, but not to a server
+/// they reach without https. Then Origin has to name the server the request went to, whose name a proxy may have moved.
+pub fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied_host: str) -> bool {
+    if site is .Some(s) { return s != "same-origin" && s != "none" }
+    let .Some(o) = origin else { return false }
+    let at = o.find("://") catch { std.NotFound { .. } => return true }
+    let page = o[at + 3..]
+    !std.text.eq_ignore_ascii_case(page, host) && !std.text.eq_ignore_ascii_case(page, proxied_host.split(",")[0].trim())
+}
+
+// ---- setting up
+
+pub fn state(caller: Option<Caller>) -> http.Response needs { native.Db } fails { native.DbTrouble } {
+    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_) })
+}
+
+pub fn make_owner(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbTrouble, No } {
+    let b = body_of<NameAndPassword>(req)?
+    let taken = No { status: 409, code: "taken", said: "This arrtery has an owner already. Sign in instead." }
+    if store.owner()? is .Some(_) { fail taken }
+    if Now.running() >= FIRST_HOUR {
+        fail No { status: 403, code: "too_late", said: "For safety this is only possible during the first hour after arrtery starts. Restart arrtery, and come back here." }
+    }
+    let name = b.name.trim()
+    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "What should arrtery call you? A first name is fine.") }
+    let why = weak(b.password, name)
+    if !why.is_empty() { fail No { status: 422, code: "weak_password", said: why, field: "password" } }
+    store.make_owner(name, hash_password(b.password, random_bytes(16)?, cost), Now.seconds()) catch {
+        native.DbTrouble { why: .Taken, .. } => fail taken
+        t => fail t
+    }
+    signed_in(req, name)?
+}
+
+/// Nothing to see and nothing to break a line in the log or a list with.
+fn one_line(text: str) -> bool {
+    for b in std.bytes.of_str(text) { if b < 32 || b == 127 { return false } }
+    true
+}
+
+const STEPS: [str; 7] = ["folders", "media_server", "source", "grabber", "quality", "subtitles", "done"]
+@derive(std.Json) struct AtStep { at: str }
+
+/// Remembers how far setup got, and nothing else hangs on it: every address asks who you are, wherever setup is.
+pub fn setup_step(req: http.Request) -> http.Response needs { native.Db } fails { native.DbTrouble, No } {
+    let at = body_of<AtStep>(req)?.at
+    let known = false
+    for s in STEPS { if s == at { known = true } }
+    if !known { fail bad("at", "Setup has no such step.") }
+    // A page that was left open in the middle of setup must not begin it again for everybody.
+    if at != "done" && store.setup()? == "done" { fail No { status: 409, code: "done", said: "Setup is finished. Everything can be changed in Settings." } }
+    store.set("setup", at)?
+    answer(Nothing {})
+}
+
+// ---- coming and going
+
+pub fn sign_in(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, Tries, std.sys.Random } fails { native.DbTrouble, No } {
+    let b = body_of<NameAndPassword>(req)?
+    if b.name.len() > 400 || b.password.len() > 4_000 { fail bad("name", "That is too long.") }
+    let .Some(owner) = store.owner()? else { fail No { status: 409, code: "no_owner", said: "This arrtery has no owner yet. Reload the page to set it up." } }
+    let who = Trier { name: b.name.trim(), browser: known_browser(req)? }
+    if slow_down(who) is .Some(r) { return move r }
+    // The password is looked at whatever the name is, so that how long it takes says nothing about either.
+    let right = fits(b.password, owner.password)
+    if !right || std.text.lower(core.nfc(who.name)) != std.text.lower(core.nfc(owner.name)) {
+        Tries.wrong(who, Now.running())
+        fail No { status: 401, code: "wrong_password", said: "That name and password do not go together.", field: "password" }
+    }
+    Tries.right(who)
+    if is_dated(owner.password, cost) { store.set_password(hash_password(b.password, random_bytes(16)?, cost))? }
+    signed_in(req, owner.name)?
+}
+
+fn signed_in(req: http.Request, name: str) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbTrouble, No } {
+    let secret = random_text(32)?
+    let now = Now.seconds()
+    let id = store.begin_session(mark_of(secret), now, now - std.num.min(now, LASTS))?
+    let secure = came_by_https(req)
+    let r = answer(SignedIn { name: name.clone() }).with_added_header("Set-Cookie", set_cookie(SESSION, "$id.$secret", LASTS, secure))
+    if known_browser(req)?.is_empty() {
+        r = (move r).with_added_header("Set-Cookie", set_cookie(KNOWN, know_browser()?, KNOWN_LASTS, secure))
+    }
+    r
+}
+
+pub fn sign_out(caller: Caller) -> http.Response needs { native.Db, Pages } fails { native.DbTrouble } {
+    if caller.session is .Some(id) {
+        store.end_session(id)?
+        Pages.leave(caller.who)
+    }
+    let r = answer(Nothing {})
+    for secure in [true, false] { r = (move r).with_added_header("Set-Cookie", set_cookie(SESSION, "", 0, secure)) }
+    r
+}
+
+pub fn owner() -> http.Response needs { native.Db } fails { native.DbTrouble } {
+    answer(SignedIn { name: match store.owner()? { .Some(o) => o.name.clone(), .None => "" } })
+}
+
+@derive(std.Json) struct OtherPassword { password: str, new: str }
+
+/// Another password. Everybody who came in with the old one has to come in again, except whoever changed it.
+pub fn change_password(req: http.Request, caller: Caller, cost: Cost) -> http.Response needs { native.Db, Now, Tries, Pages, std.sys.Random } fails { native.DbTrouble, No } {
+    let b = body_of<OtherPassword>(req)?
+    let .Some(session) = caller.session else { fail No { status: 403, code: "not_with_a_key", said: "A key cannot change the password. Sign in with the old one to do that." } }
+    let .Some(owner) = store.owner()? else { fail bad("", "There is no owner.") }
+    // Somebody at an open laptop could try as many as they like otherwise.
+    let who = Trier { name: owner.name.clone(), browser: caller.who.clone() }
+    if slow_down(who) is .Some(r) { return move r }
+    if b.password.len() > 4_000 || !fits(b.password, owner.password) {
+        Tries.wrong(who, Now.running())
+        fail No { status: 422, code: "wrong_password", said: "That is not the password you have now.", field: "password" }
+    }
+    Tries.right(who)
+    let why = weak(b.new, owner.name)
+    if !why.is_empty() { fail No { status: 422, code: "weak_password", said: why, field: "new" } }
+    store.set_password(hash_password(b.new, random_bytes(16)?, cost))?
+    for id in store.end_other_sessions(session)? { Pages.leave("session $id") }
+    answer(SignedIn { name: owner.name.clone() })
+}
+
+fn slow_down(who: Trier) -> Option<http.Response> needs { Tries, Now } {
+    let wait = Tries.wait(who, Now.running())
+    if wait == 0 { return .None }
+    let said = "That was wrong too often. Try again in ${if wait == 1 { "a second" } else { "$wait seconds" }}."
+    .Some(No { status: 429, code: "slow_down", said }.answer().with_header("Retry-After", "$wait"))
+}
+
+/// A browser that was signed in once is told so in a cookie nobody else can make: see `Tries`. It opens nothing.
+fn know_browser() -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
+    let id = random_text(12)?
+    "$id.${known_seal(id)?}"
+}
+fn known_browser(req: http.Request) -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
+    let header = req.header("Cookie") ?? ""
+    for secure in [true, false] {
+        for value in cookies(header, cookie_name(KNOWN, secure)) {
+            let bits = value.split(".")
+            if bits.len() == 2 && std.crypto.ct_eq(std.bytes.of_str(bits[1]), std.bytes.of_str(known_seal(bits[0])?)) { return bits[0].clone() }
+        }
+    }
+    ""
+}
+fn known_seal(id: str) -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
+    let secret = match store.setting("known_browsers")? {
+        .Some(s) => s
+        .None => {
+            // Only the worker that takes passwords comes here, and there is one.
+            let s = random_text(32)?
+            store.set("known_browsers", s)?
+            s
+        }
+    }
+    std.enc.base64_str(std.crypto.hmac_sha256(secret, id), .UrlNoPad)
+}
+
+// ---- keys for scripts
+
+@derive(std.Json) struct KeyName { name: str }
+@derive(std.Json, Eq, Show) struct Keys { keys: Vec<Key> }
+@derive(std.Json, Eq, Show) struct Key { id: i64, name: str, made: u64, used: Option<u64> }
+/// The only time the key itself is said.
+@derive(std.Json, Eq, Show) struct NewKey { id: i64, name: str, key: str }
+
+pub fn keys() -> http.Response needs { native.Db } fails { native.DbTrouble } {
+    answer(Keys { keys: store.keys()?.map({ k => Key { id: k.id, name: k.name.clone(), made: k.made, used: k.used } }) })
+}
+pub fn make_key(req: http.Request) -> http.Response needs { native.Db, Now, Bell, std.sys.Random } fails { native.DbTrouble, No } {
+    let name = body_of<KeyName>(req)?.name.trim()
+    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Give it a name, so that you know later what it was for.") }
+    let secret = random_text(32)?
+    let id = store.make_key(name, mark_of(secret), Now.seconds())?
+    Bell.changed(["keys"])
+    answer(NewKey { id, name, key: "$KEY_FRONT$id-$secret" })
+}
+pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Pages, Bell } fails { native.DbTrouble, No } {
+    let id = number_in(req)?.to_i64()
+    if !store.drop_key(id)? { fail No { status: 404, code: "nothing", said: "There is no such key." } }
+    Pages.leave("key $id")
+    Bell.changed(["keys"])
+    answer(Nothing {})
+}
+/// The number in an address such as /api/keys/7.
+pub fn number_in(req: http.Request) -> u64 fails { No } {
+    let n = std.num.parse_u64(req.param(0) ?? "") ?? 0
+    if n == 0 || n > 9_000_000_000_000_000 { fail No { status: 404, code: "nothing", said: "There is nothing with that number." } }
+    n
+}

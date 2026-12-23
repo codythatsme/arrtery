@@ -1,0 +1,44 @@
+/// Pages that are open and listen for what changed, and who opened them: signing out has to end that too.
+namespace app
+
+/// Everybody who listens hears the same.
+const EVERYBODY: str = "everybody"
+
+pub shareable service Pages {
+    /// A worker let somebody in on this connection. It hears nothing yet: the network has to begin its answer first.
+    fn expect(conn: http.ConnId, who: str)
+    /// The answer has begun. From now on it hears what everybody hears, unless it was signed out meanwhile.
+    fn open(conn: http.ConnId)
+    fn gone(conn: http.ConnId)
+    /// Whoever it was hears nothing more, on any page.
+    fn leave(who: str)
+}
+
+struct Page { conn: http.ConnId, who: str }
+
+pub layer Pages.Listening: Pages needs { http.SseHub } {
+    let all: std.sync.Mutex<Vec<Page>> = no_pages()
+    defer close_pages(move all)
+    fn expect(conn: http.ConnId, who: str) {
+        all.with { mut p =>
+            p.retain { x => x.conn != conn }
+            p.push(Page { conn, who: who.clone() })
+        }
+    }
+    fn open(conn: http.ConnId) {
+        let there = all.with { mut p => p.any({ x => x.conn == conn }) }
+        if there { let _ = http.SseHub.subscribe(conn, EVERYBODY) }
+    }
+    fn gone(conn: http.ConnId) { all.with { mut p => p.retain { x => x.conn != conn } } }
+    fn leave(who: str) {
+        let theirs: Vec<http.ConnId> = all.with { mut p =>
+            let found = p.filter({ x => x.who == who }).map({ x => x.conn })
+            p.retain { x => x.who != who }
+            found
+        }
+        for conn in theirs { http.SseHub.unsubscribe_all(conn) }
+    }
+}
+
+fn no_pages() -> std.sync.Mutex<Vec<Page>> { std.sync.Mutex.new([]) }
+fn close_pages(move all: std.sync.Mutex<Vec<Page>>) { let _ = std.sync.Mutex.into_inner(move all) }

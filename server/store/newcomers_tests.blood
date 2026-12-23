@@ -20,8 +20,7 @@ fn paths(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
 /// A show with ten episodes in one season, that every "S01E0n" is one of.
 fn library() -> core.TitleId needs { native.Db } fails { native.DbTrouble, std.Malformed, std.Overflow } {
     migrate("/nowhere/aside")?
-    set_root("tv", "/media/tv")?
-    set_root("films", "/media/films")?
+    set_roots([Root { id: "tv", path: "/media/tv", mark: "" }, Root { id: "films", path: "/media/films", mark: "" }])?
     let t = add_title(new_show(), 1)?
     let list: Vec<str> = []
     for e in 1u64..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
@@ -104,11 +103,11 @@ test "a root that is away changes nothing but that it is away" {
         let off = arrtery.Snag { cause: .Storage, said: "The disk is not there." }
         for s in [core.Sweep { root: "tv", at: 30, snag: .Some(off) }, core.Sweep { root: "tv", at: 40, mark: .Gone }, core.Sweep { root: "tv", at: 50, blind: [""] }, core.Sweep { root: "tv", at: 60 }] {
             let r = take_stock(s, [], files_in_root("tv")?)?
-            assert r.away != "" && roots()?[1].away == r.away && roots()?[1].swept == 10
+            assert r.away != "" && looks()?[1].away == r.away && looks()?[1].swept == 10
             assert native.value<str>(sql"SELECT group_concat(path || coalesce(absent_since, '-')) FROM file")? == before && waiting("tv")? == ["Harbour Lights/odd.mkv"]
         }
         let _ = look_at("tv", 70, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/odd.mkv"]))?
-        assert roots()?[1].away == "" && roots()?[1].since == 70
+        assert looks()?[1].away == "" && looks()?[1].since == 70
     } }
 }
 test "one that is gone for days is gone, and is not wanted back" {

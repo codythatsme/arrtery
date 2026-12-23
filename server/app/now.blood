@@ -4,16 +4,36 @@ namespace app
 pub shareable service Now {
     /// Seconds since 1970.
     fn seconds() -> u64
+    /// Seconds since arrtery started. Setting the machine's clock does not change it: a small board begins its day in
+    /// 1970 and finds out later.
+    fn running() -> u64
 }
 
 /// `file` is empty, or the pretend world's clock: `+3600` is an hour from now, `=1798135200` is exactly then. It is
 /// read each time, because the world moves it whenever a test says so.
 pub layer Now.Of(file: str): Now needs { std.sys.Clock, std.sys.Fs } {
-    fn seconds() -> u64 {
-        let real = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
-        if file.is_empty() { return real }
-        shifted(real, std.sys.Fs.read_text(file) ?? "")
-    }
+    let began: Began = begin(file)
+    fn seconds() -> u64 { seconds_by(file) }
+    fn running() -> u64 { since(began, std.sys.Clock.now(), ahead(file)) }
+}
+
+/// What a clock that only runs said at the start, and how far the pretend world was ahead of the real one then.
+@derive(Copy) struct Began { at: u64, ahead: i64 }
+fn begin(file: str) -> Began needs { std.sys.Clock, std.sys.Fs } { Began { at: std.sys.Clock.now(), ahead: ahead(file) } }
+
+fn real_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+fn seconds_by(file: str) -> u64 needs { std.sys.Clock, std.sys.Fs } {
+    let real = real_seconds()
+    if file.is_empty() { real } else { shifted(real, std.sys.Fs.read_text(file) ?? "") }
+}
+fn ahead(file: str) -> i64 needs { std.sys.Clock, std.sys.Fs } {
+    if file.is_empty() { return 0 }
+    let real = real_seconds()
+    shifted(real, std.sys.Fs.read_text(file) ?? "").to_i64() - real.to_i64()
+}
+fn since(began: Began, now: u64, ahead: i64) -> u64 {
+    let real = ((now - std.num.min(now, began.at)) / 1_000_000_000).to_i64()
+    std.num.max(real + ahead - began.ahead, 0).to_u64()
 }
 
 fn shifted(real: u64, line: str) -> u64 {

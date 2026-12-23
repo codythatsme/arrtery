@@ -30,6 +30,9 @@ words! {
     Size { Small, Standard, Best }
     Delivery { Direct, Remuxed, Converted }
     TrackKind { Sound, Subtitles }
+    /// What arrtery makes of an offer. `Here` is the copy there is, `Coming` the one on its way.
+    Verdict { Best, Fine, No, Here, Coming }
+    Approve { Always, Ask }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -149,9 +152,51 @@ answers! {
     News { news: Vec<Item>, next: Option<String> }
     Item { id: u64, at: i64, kind: String, said: String, title: Option<u64> }
 
+    /// How far working out what is in the folders is. `first` until all of them were gone through once.
+    Recognition {
+        first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
+    }
+    /// A folder or file whose title only the owner can name.
+    Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, said: String, guesses: Vec<Found> }
+
+    /// A film or show that exists, whether we have it (then it has an `id`) or not.
+    Found {
+        kind: Kind, ids: Vec<Pair>, title: String, year: Option<u32>, poster: Option<String>, about: String, out: Option<String>,
+        id: Option<u64>, status: Option<Status>,
+    }
+    Finds { looking: bool, found: Vec<Found>, snag: Option<Snag> }
+    FoundWhole { #[serde(flatten)] found: Found, minutes: u32, ended: bool, seasons: Vec<FoundSeason> }
+    FoundSeason { number: u32, units: u32, from: Option<String> }
+    Asked { id: u64 }
+
+    /// The copies there are of one unit, best first.
+    Offers { unit: u64, looking: bool, at: Option<i64>, offers: Vec<Offer>, snag: Option<Snag> }
+    Offer {
+        id: String, name: String, look: Option<Look>, bytes: u64, posted: Option<i64>, source: String, verdict: Verdict, said: String,
+    }
+
+    Requesters { requesters: Vec<Requester> }
+    Requester { id: u64, name: String, through: String, approve: Approve, asked: u64 }
+    Keys { keys: Vec<ApiKey> }
+    ApiKey { id: u64, name: String, made: i64, used: Option<i64> }
+    /// The only time the key itself is said.
+    NewKey { id: u64, name: String, key: String }
+
     Wrong { error: Problem }
     Problem { code: String, said: String, field: Option<String> }
 
     /// One `changed` event: what to fetch again, such as "orders" or "title:12".
     Changed { what: Vec<String> }
+}
+
+impl Found {
+    /// As `docs/api.md` writes it in an address: "tvmaze:900044".
+    pub fn key(&self) -> String {
+        self.ids.first().map(|i| format!("{}:{}", i.key, i.value)).unwrap_or_default()
+    }
+    /// The same title as lists know it, for drawing its poster. Without one of ours, the number only picks a colour.
+    pub fn as_title(&self) -> TitleRef {
+        let id = self.id.unwrap_or_else(|| self.key().bytes().fold(7, |sum: u64, b| sum.wrapping_mul(31).wrapping_add(u64::from(b)) % 1009));
+        TitleRef { id, kind: self.kind, title: self.title.clone(), year: self.year, poster: self.poster.clone() }
+    }
 }

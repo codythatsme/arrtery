@@ -7,6 +7,19 @@ namespace app
 pub fn refuse(status: u16, code: str, said: str) -> http.Response {
     fresh(http.Response.json(status, Refusal { error: Why { code: code.clone(), said: said.clone(), field: .None } }))
 }
+/// The same as a failure, for whoever is deep in checking something.
+@derive(Eq, Show) pub struct No { status: u16, code: str, said: str, field: str = "" }
+pub fn No.answer(n: No) -> http.Response {
+    fresh(http.Response.json(n.status, Refusal { error: Why { code: n.code.clone(), said: n.said.clone(), field: if n.field.is_empty() { .None } else { .Some(n.field.clone()) } } }))
+}
+/// Something in the body is not right, and `field` says which.
+pub fn bad(field: str, said: str) -> No { No { status: 400, code: "bad_input", said: said.clone(), field: field.clone() } }
+
+/// A request's body as `T`. What it was meant to be is in docs/api.md, so a misfit need not say more than where.
+pub fn body_of<T: std.Json>(req: http.Request) -> T fails { No } {
+    std.json.decode_bytes<T>(req.body_bytes()) catch { b => fail No { status: 400, code: "bad_input", said: "arrtery does not understand that request.", field: b.field ?? "" } }
+}
+
 pub fn answer<T: std.Json>(value: T) -> http.Response { fresh(http.Response.json(200, value)) }
 
 /// Facts change, so nobody may keep an answer.
