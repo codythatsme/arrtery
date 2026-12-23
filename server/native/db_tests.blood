@@ -26,6 +26,18 @@ test "a row goes in and comes out" {
     } }
 }
 
+test "what a change says is about that change alone" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        assert run(sql"INSERT INTO films(name) VALUES ('one')")? == Done { changed: 1, id: 1 }
+        assert run(sql"INSERT INTO films(name) VALUES ('one') ON CONFLICT DO NOTHING")? == Done { changed: 0, id: 0 }
+        assert run(sql"INSERT INTO films(name) VALUES ('one') ON CONFLICT DO UPDATE SET score = 2")? == Done { changed: 1, id: 0 }
+        assert run(sql"CREATE TABLE more(x INTEGER) STRICT")? == Done { changed: 0, id: 0 }
+        assert run(sql"DELETE FROM films WHERE id = 5")?.changed == 0
+        assert run(sql"INSERT INTO films(name) VALUES ('two'), ('three')")? == Done { changed: 2, id: 3 }
+    } }
+}
+
 test "text and bytes of any length and content" {
     provide { C } { provide { Db.Memory } {
         films()?
@@ -74,7 +86,7 @@ test "a write is all or nothing" {
         // One that was dealt with inside does not undo the rest.
         write { mut tx =>
             tx.run(sql"INSERT INTO films(name) VALUES ('three')")?
-            tx.run(sql"INSERT INTO films(name) VALUES ('three')")? catch { _ => Done { changed: 0, id: 0 } }
+            tx.run(sql"INSERT INTO films(name) VALUES ('three')")? catch { DbTrouble { .. } => Done { changed: 0, id: 0 } }
         }?
         assert count()? == 1
     } }
@@ -137,15 +149,20 @@ test "when SQLite undid a transaction by itself, nothing after it slips in on it
         run(sql"INSERT INTO films(name) VALUES ('one')")?
         // Some failures do this. This is one that can be asked for.
         let after: Result<Done, DbTrouble> = try write { mut tx =>
-            let _ = tx.run(sql"INSERT OR ROLLBACK INTO films(name) VALUES ('one')") catch { _ => Done { changed: 0, id: 0 } }
+            let _ = tx.run(sql"INSERT OR ROLLBACK INTO films(name) VALUES ('one')") catch { DbTrouble { .. } => Done { changed: 0, id: 0 } }
+            assert (try tx.script("INSERT INTO films(name) VALUES ('after')")) is .Err(_)
             tx.run(sql"INSERT INTO films(name) VALUES ('after')")?
         }
         assert after is .Err(DbTrouble { why: .Wrong, .. }) && count()? == 1
         let quiet = try write { mut tx =>
-            let _ = tx.run(sql"INSERT OR ROLLBACK INTO films(name) VALUES ('one')") catch { _ => Done { changed: 0, id: 0 } }
+            let _ = tx.run(sql"INSERT OR ROLLBACK INTO films(name) VALUES ('one')") catch { DbTrouble { .. } => Done { changed: 0, id: 0 } }
         }
         assert quiet is .Err(DbTrouble { why: .Wrong, .. })
-        let _ = run(sql"INSERT INTO films(name) VALUES ('two')")?
+        // One left open by mistake does not swallow what comes after it.
+        run(sql"BEGIN")?
+        run(sql"INSERT INTO films(name) VALUES ('two')")?
+        run(sql"BEGIN")?
+        assert count()? == 2
     } }
 }
 

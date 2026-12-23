@@ -49,7 +49,7 @@ priv const PIECE: u64 = 67_108_864
 
 /// Copies a file to a new name. Where the disk can share the blocks this takes no time and no space. `tell` hears how
 /// far it is, and stops it by answering false. When this returns the copy is whole and safe on the disk; when it
-/// fails there is none.
+/// fails there is none. A crash on the way leaves a part of it, so copy to a name of arrtery's own and rename.
 pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { Disk } fails { DiskTrouble } {
     let k = Disk.copy_begin(from, to)?
     let whole = false
@@ -170,7 +170,7 @@ priv fn real_copy_some(k: Copying, to: str, most: u64) -> u64 needs { C } fails 
 priv fn real_copy_end(k: Copying, to: str, keep: bool) needs { C } fails { DiskTrouble } { check(C.disk_copy_end(k.k, if keep { 1 } else { 0 }), to)? }
 
 priv fn folder_of(path: str) -> str {
-    let at = path.rfind("/") catch { _ => return "." }
+    let at = path.rfind("/") catch { std.NotFound { .. } => return "." }
     if at == 0 { "/" } else { path[..at] }
 }
 

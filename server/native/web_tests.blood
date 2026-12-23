@@ -235,7 +235,10 @@ test "when arrtery is told to stop, nobody waits for a slow website" {
             let began = std.sys.Clock.now()
             let s = scope {
                 let slow = fork { snag_of(get(at.plain, "slow?seconds=20")) }
-                std.tasks.sleep(std.time.millis(300)) ?? ()
+                // Until the website has seen it: a second connection beside this one.
+                while true {
+                    if (seen(arrtery.Web.send(get(at.plain, "echo")) ?? break) ?? break).visits > 1 { break }
+                }
                 hang_up()
                 slow.join_ok()
             }

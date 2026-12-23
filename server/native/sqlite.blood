@@ -1,6 +1,6 @@
 namespace native
 
-pub struct DbOptions {
+@derive(Copy) pub struct DbOptions {
     read_only: bool = false
     readers: u64 = 2
     wait_ms: u32 = 10_000         // for a turn, and for other programs that hold the file
@@ -15,7 +15,7 @@ pub layer Db.Open(path: str, options: DbOptions): Db needs { C } fails { DbTroub
     let pool: Pool = open_pool(path, options)?
     defer close_pool(move pool)
     fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbTrouble } { pool_ask(pool, on, text, values)? }
-    fn script(h: u64, text: str) fails { DbTrouble } { run_script(h, text)? }
+    fn script(h: u64, text: str) fails { DbTrouble } { tx_script(h, text)? }
     fn begin(how: How) -> u64 fails { DbTrouble } { pool_begin(pool, how)? }
     fn end(h: u64, how: How, keep: bool) fails { DbTrouble } { pool_end(pool, h, how, keep)? }
     fn copy(to: str) fails { DbTrouble } { pool_copy(pool, to)? }
@@ -27,7 +27,7 @@ pub layer Db.Memory: Db needs { C } fails { DbTrouble } {
     let pool: Pool = open_pool(":memory:", DbOptions { wait_ms: 1_000 })?
     defer close_pool(move pool)
     fn ask(on: On, text: str, values: [sql.Val]) -> Answered fails { DbTrouble } { pool_ask(pool, on, text, values)? }
-    fn script(h: u64, text: str) fails { DbTrouble } { run_script(h, text)? }
+    fn script(h: u64, text: str) fails { DbTrouble } { tx_script(h, text)? }
     fn begin(how: How) -> u64 fails { DbTrouble } { pool_begin(pool, how)? }
     fn end(h: u64, how: How, keep: bool) fails { DbTrouble } { pool_end(pool, h, how, keep)? }
     fn copy(to: str) fails { DbTrouble } { pool_copy(pool, to)? }
@@ -75,9 +75,13 @@ priv fn close_pool(move pool: Pool) needs { C } {
 
 // ---- lending
 
-priv fn borrow(from: std.sync.Channel<u64>, wait_ns: u64) -> u64 fails { DbTrouble } {
+priv fn borrow(from: std.sync.Channel<u64>, wait_ns: u64) -> u64 needs { C } fails { DbTrouble } {
     match from.recv_timeout(wait_ns) {
-        .Ok(h) => h
+        .Ok(h) => {
+            // Left open only if undoing it failed, which a failing disk can do. It must not swallow what comes next.
+            if C.db_in_transaction(h) != 0 { let _ = C.db_script(h, "ROLLBACK") }
+            h
+        }
         .Err(.Timeout) => fail trouble(5, "")
         .Err(.Closed) => fail trouble(21, "it was opened to be read only")
     }
@@ -90,9 +94,7 @@ priv fn Pool.home(pool: Pool, reads: bool) -> view std.sync.Channel<u64> { if re
 priv fn pool_ask(pool: Pool, on: On, text: str, values: [sql.Val]) -> Answered needs { C } fails { DbTrouble } {
     match on {
         .Within { h } => {
-            // After some failures, a full disk for one, SQLite has already undone everything. What came next would
-            // be kept on its own.
-            if C.db_in_transaction(h) == 0 { fail trouble(1, "the transaction is over") }
+            still_open(h)?
             answer(h, text, values)?
         }
         .Reader | .Writer => {
@@ -103,6 +105,10 @@ priv fn pool_ask(pool: Pool, on: On, text: str, values: [sql.Val]) -> Answered n
         }
     }
 }
+
+/// After some failures, a full disk for one, SQLite has already undone everything. What came next would be kept on
+/// its own.
+priv fn still_open(h: u64) needs { C } fails { DbTrouble } { if C.db_in_transaction(h) == 0 { fail trouble(1, "the transaction is over") } }
 
 priv fn pool_begin(pool: Pool, how: How) -> u64 needs { C } fails { DbTrouble } {
     let home = pool.home(how == .Read)
@@ -126,7 +132,7 @@ priv fn pool_end(pool: Pool, h: u64, how: How, keep: bool) needs { C } fails { D
     defer { if how == .Reshape { let _ = C.db_script(h, "PRAGMA foreign_keys = ON") } }
     defer { if C.db_in_transaction(h) != 0 { let _ = C.db_script(h, "ROLLBACK") } }
     if !keep { return }
-    if C.db_in_transaction(h) == 0 { fail trouble(1, "the transaction is over") }
+    still_open(h)?
     if how == .Reshape && !answer(h, "PRAGMA foreign_key_check", [])?.rows.is_empty() { fail trouble(787, "something points at a row that is gone") }
     run_script(h, "COMMIT")?
 }
@@ -194,6 +200,11 @@ priv fn text_in(out: [u8], n: i64) -> str { std.text.from_utf8_lossy(out[0..std.
 priv fn run_script(h: u64, text: str) needs { C } fails { DbTrouble } {
     let rc = C.db_script(h, text)
     if rc != 0 { fail refusal(h, rc) }
+}
+
+priv fn tx_script(h: u64, text: str) needs { C } fails { DbTrouble } {
+    still_open(h)?
+    run_script(h, text)?
 }
 
 // ---- copying

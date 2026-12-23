@@ -20,6 +20,7 @@ typedef struct {
 typedef struct {
     sqlite3 *db;
     uint64_t clock;
+    int64_t before; /* changes in all, when the statement at hand began */
     kept keep[KEPT];
 } conn;
 
@@ -92,6 +93,8 @@ static int blank(const char *p, const char *end) {
 uint64_t ndb_prepare(uint64_t h, const uint8_t *sql, size_t n, int32_t *rc) {
     conn *c = C(h);
     *rc = SQLITE_OK;
+    c->before = sqlite3_total_changes64(c->db);
+    sqlite3_set_last_insert_rowid(c->db, 0); /* or a statement that adds nothing would answer with an older row's */
     for (int i = 0; i < KEPT; i++) {
         kept *k = &c->keep[i];
         if (k->st && k->len == n && !sqlite3_stmt_busy(k->st) && !memcmp(sqlite3_sql(k->st), some(sql, n), n)) {
@@ -170,7 +173,11 @@ int64_t ndb_code_words(int32_t rc, uint8_t *out, size_t cap) {
     const char *z = sqlite3_errstr(rc);
     return give(z, strlen(z), out, cap);
 }
-int64_t ndb_changes(uint64_t h) { return sqlite3_changes64(C(h)->db); }
+/* Both of the statement at hand alone: 0 when it changed nothing, or added nothing. */
+int64_t ndb_changes(uint64_t h) {
+    conn *c = C(h);
+    return sqlite3_total_changes64(c->db) == c->before ? 0 : sqlite3_changes64(c->db);
+}
 int64_t ndb_last_id(uint64_t h) { return sqlite3_last_insert_rowid(C(h)->db); }
 int32_t ndb_in_transaction(uint64_t h) { return !sqlite3_get_autocommit(C(h)->db); }
 
