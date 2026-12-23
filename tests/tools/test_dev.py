@@ -25,7 +25,7 @@ class Dev(unittest.TestCase):
         (self.root / path).write_text(text)
 
     def dev(self, *args, **env):
-        p = subprocess.run([str(self.root / "dev")] + list(args), capture_output=True, text=True, timeout=60, env=dict(os.environ, **env))
+        p = subprocess.run([str(self.root / "dev")] + list(args), capture_output=True, text=True, timeout=60, env=dict({k: v for k, v in os.environ.items() if k != "ARRTERY_STRICT"}, **env))
         return p.returncode, p.stdout + p.stderr
 
     def test_what_is_fine_takes_one_line(self):

@@ -22,6 +22,20 @@ pub fn hang_up() needs { C } { C.web_stop(1) }
 /// Limits what the system keeps for sending on a connection that somebody made to us. Blood cannot say this.
 pub fn send_from_less(fd: i32, most: i32) needs { C } { C.web_send_buffer(fd, most) }
 
+/// One write on such a connection, for as much as goes without waiting. `WouldBlock` also when the kernel has no memory
+/// just then: it is certain that nothing was taken, and the same can be sent a moment later. web.c says why that is
+/// not simply so.
+pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails { std.sys.IoError } {
+    let n = C.web_send_some(fd, bytes)
+    if n >= 0 { return n.to_u64() }
+    if n == -1_000 {
+        // The network has one thread, so this is short.
+        std.sys.Clock.sleep(std.time.millis(1))
+        fail std.sys.io(.WouldBlock, "")
+    }
+    fail std.sys.io_of((-n).to_i32(), "")
+}
+
 priv fn send_one(reach: Reach, trust: str, ask: arrtery.Ask) -> arrtery.Answer needs { C } fails { arrtery.Snag } {
     if !plain_method(ask.method) { fail unusable("That is not a kind of request.") }
     let lines = ""

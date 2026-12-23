@@ -5,9 +5,9 @@ namespace app
 /// It asks for less memory. A Mac gives every connection up to four megabytes to send from, and all of them share one
 /// pool. When that is empty, sending fails, and everything else on the machine that uses the network suffers too.
 ///
-/// And it says so when an answer is cut off all the same. Trying again would be wrong: a Mac may have taken a part
-/// before it failed, does not say how much, and the rest would arrive twice. So Blood hangs up, and the app's page
-/// fetches what it did not get whole once more (ui/web/index.html).
+/// And when it is empty all the same, for a moment or because of somebody else, that is a reason to try again shortly.
+/// Blood 0.0.19 takes it for a dead connection and hangs up in the middle of an answer (pkg/http/server/reactor.blood,
+/// `socket_flow`). `native.send_some` knows how to try again without sending anything twice.
 pub layer Modest: std.sys.Net needs { std.sys.Net, native.C, std.sys.Clock, std.sys.Stdio } {
     fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let fd = std.sys.Net.accept(listener)?
@@ -20,9 +20,12 @@ pub layer Modest: std.sys.Net needs { std.sys.Net, native.C, std.sys.Clock, std.
         move fd
     }
     fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { std.sys.Net.send(fd, bytes) catch { e => fail heard(e) } }
-    fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, from: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.send_from(fd, tx, from) catch { e => fail heard(e) } }
+    fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, from: u64) -> u64 fails { std.sys.IoError } {
+        if from >= tx.len() { return 0 }
+        native.send_some(fd.borrow().raw_fd(), tx.view_of()[from..tx.len()]) catch { e => fail heard(e) }
+    }
     fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Net.send_vectored2(fd, a, b) catch { e => fail heard(e) } }
-    // Answering "not here" to these two sends everything through the three above.
+    // Answering "not here" to these two sends everything through the ones above. The server uses `send_from`.
     fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> { .None }
     fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
 
