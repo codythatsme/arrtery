@@ -114,11 +114,11 @@ def element(tag, data):
 
 class Trouble:
     """What is wrong with one service. `times` counts down; None means until told otherwise. `after` lets some go well
-    first, and `path` leaves everything alone that has not got this in its address."""
+    first, and `only` leaves everything alone that has not got this in its address."""
     HOWS = ("slow", "error", "refuse", "away", "busy")
 
-    def __init__(self, how, seconds=5.0, times=None, after=0, path=""):
-        self.how, self.seconds, self.times, self.after, self.path = how, seconds, times, after, path
+    def __init__(self, how, seconds=5.0, times=None, after=0, only=""):
+        self.how, self.seconds, self.times, self.after, self.only = how, seconds, times, after, only
 
 
 class Server(ThreadingTCPServer):

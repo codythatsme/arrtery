@@ -34,6 +34,6 @@ You need macOS 15+ on Apple silicon, or Linux with glibc 2.27+, Python 3.11 or l
 - [Decisions](docs/adr/)
 - [HTTP API](docs/api.md)
 
-The server is written in [Blood](https://github.com/anomalyco/blood) and the app in [Rune](https://github.com/anomalyco/rune).
+Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). The server is written in [Blood](https://github.com/anomalyco/blood) and the app in [Rune](https://github.com/anomalyco/rune).
 
 [MIT licensed](LICENSE).

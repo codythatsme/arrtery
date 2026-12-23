@@ -114,8 +114,13 @@ pub fn drop_key(id: u64) -> Ask<Done> {
 pub fn folders() -> Ask<Folders> {
     get("/api/folders")
 }
-pub fn set_folders(tv: Option<&str>, films: Option<&str>) -> Ask<Folders> {
-    put("/api/folders", json!({"tv": tv, "films": films}))
+/// `anew` names those whose disk was replaced: what is in them now is right.
+pub fn set_folders(tv: Option<&str>, films: Option<&str>, anew: Option<&str>) -> Ask<Folders> {
+    let mut body = json!({"tv": tv, "films": films});
+    if let Some(anew) = anew {
+        body["anew"] = json!([anew]);
+    }
+    put("/api/folders", body)
 }
 pub fn browse(path: &str) -> Ask<Browse> {
     get(format!("/api/browse?path={}", escaped(path)))

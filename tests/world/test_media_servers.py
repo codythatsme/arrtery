@@ -122,6 +122,30 @@ class Plex(MediaServer):
         self.later(2)
         self.assertNotIn("Copperwing", titles())
 
+    def test_the_name_of_a_file_is_not_a_folder_to_look_into(self):
+        path = os.path.join(self.films, "Slow Thunder (2013)", "Slow Thunder (2013) 1080p.mkv")
+        self.plex("/library/sections/1/refresh", method="POST", path=path)
+        self.later(3)
+        self.assertIn("Slow Thunder", [f["title"] for f in self.plex("/library/sections/1/all")["Metadata"]])
+
+    def test_a_library_can_be_asked_for_the_newest_and_by_name(self):
+        """"Media Queries" on https://developer.plex.tv/pms/: text is "contains", and what belongs to the show has "show." before it."""
+        self.later(3600)
+        self.control("shelve", folder=self.films, titles=["copperwing"])
+        self.control("library", scan=True)
+        titles = lambda **q: [f["title"] for f in self.plex("/library/sections/1/all", type=1, **q).get("Metadata", [])]
+        self.assertEqual(titles(sort="updatedAt:desc")[0], "Copperwing")
+        self.assertEqual(titles(title="thunder"), ["Slow Thunder"])
+        self.assertEqual(titles(title="nothing like it"), [])
+        one = self.plex("/library/sections/2/all", type=4, **{"show.title": "kettle", "season.index": 2, "episode.index": 3})["Metadata"]
+        self.assertEqual([(e["parentIndex"], e["index"]) for e in one], [(2, 3)])
+
+    def test_the_credits_are_only_told_to_who_asks(self):
+        key = self.plex("/library/sections/1/all")["Metadata"][0]["key"]
+        self.assertNotIn("Marker", self.plex(key)["Metadata"][0])
+        film = self.plex(key, includeMarkers=1)["Metadata"][0]
+        self.assertEqual([(m["type"], m["final"], m["startTimeOffset"]) for m in film["Marker"]], [("credits", True, film["duration"] * 19 // 20)])
+
     def test_numbers_change_when_the_library_is_made_again(self):
         number = lambda: next(f for f in self.plex("/library/sections/1/all")["Metadata"] if f["title"] == "Slow Thunder")["ratingKey"]
         self.control("watched", who="imke", unit="slow-thunder", at="2026-12-20T20:00:00Z")
@@ -259,6 +283,23 @@ class Jellyfin(MediaServer):
         self.assertTrue(full["Items"][0]["Path"].startswith(self.films))
         self.assertIn("Tmdb", full["Items"][0]["ProviderIds"])
         self.assertEqual({i["Type"] for i in self.jelly("/Items").json["Items"]}, {"CollectionFolder"})
+
+    def test_items_of_one_show_the_newest_and_where_the_credits_begin(self):
+        """`parentId`, `parentIndexNumber`, `indexNumber`, `sortBy` and /MediaSegments are in the OpenAPI document."""
+        show, = [i for i in self.jelly("/Items?recursive=true&includeItemTypes=Series&searchTerm=kettle").json["Items"]]
+        one = self.jelly("/Items?recursive=true&includeItemTypes=Episode&parentIndexNumber=2&indexNumber=3&parentId=" + show["Id"]).json["Items"]
+        self.assertEqual([(e["SeriesName"], e["ParentIndexNumber"], e["IndexNumber"]) for e in one], [("Kettle & Co.", 2, 3)])
+        outro, = self.jelly("/MediaSegments/{}?includeSegmentTypes=Outro".format(one[0]["Id"])).json["Items"]
+        self.assertEqual((outro["Type"], outro["StartTicks"]), ("Outro", one[0]["RunTimeTicks"] * 19 // 20))
+        self.later(3600)
+        self.control("shelve", folder=self.films, titles=["copperwing"])
+        self.control("library", scan=True)
+        self.assertEqual(self.jelly("/Items?recursive=true&includeItemTypes=Movie&sortBy=DateCreated&sortOrder=Descending&limit=1").json["Items"][0]["Name"], "Copperwing")
+
+    def test_a_session_says_what_is_heard_and_read(self):
+        self.control("watching", server="jellyfin", who="imke", unit="slow-thunder", captions="nl")
+        s, = [s for s in self.jelly("/Sessions").json if "NowPlayingItem" in s]
+        self.assertEqual(s["NowPlayingItem"]["MediaStreams"][s["PlayState"]["SubtitleStreamIndex"]]["Language"], "dut")
 
     def test_being_told_about_a_file(self):
         self.control("shelve", folder=self.films, titles=["marrow-and-tin"])

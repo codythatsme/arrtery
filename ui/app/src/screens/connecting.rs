@@ -58,7 +58,7 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     let done = form.done.is_some();
     let (ask, why) = if done {
         (format!("Your {name} is connected."), String::new())
-    } else if form.asks_door() {
+    } else if form.asks_door() || !form.picks.is_empty() {
         (format!("Sign in to {name}."), String::new())
     } else {
         // "Your" fits before all of them: a program, an account, or "Newznab site".
@@ -70,6 +70,8 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
         Some(onward)
     } else if form.asks_door() {
         door(l, form, &format!("Sign in with {name}"))
+    } else if !form.picks.is_empty() {
+        None
     } else {
         let words = if form.busy { format!("Asking {name}") } else { "Connect".into() };
         Some(Button::new("main", words, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button())

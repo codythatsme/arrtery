@@ -1,5 +1,5 @@
-/// Which catalogue says what about films and shows. Films come from one and shows from another; the rest of arrtery
-/// only knows their names, and keeps what each of them said apart.
+/// What catalogues say about films and shows. Films come from one and shows from another; the rest of arrtery only knows
+/// their names, and keeps what each of them said apart.
 namespace app
 
 pub shareable service Catalogues {
@@ -10,29 +10,44 @@ pub shareable service Catalogues {
     fn facts(source: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
 }
 
-/// Those that come with arrtery. `home`: arrtery's own folder.
-pub layer Catalogues.Bundled(home: str): Catalogues needs { native.Db, arrtery.Web, tvmaze.Pace, std.sys.Clock } {
-    fn lead(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } else { "tvmaze" } }
+/// The connected ones. `home`: arrtery's own folder.
+pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } {
+    fn lead(kind: arrtery.Kind) -> str { catalogue_of(kind) }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
-        match kind {
-            .Film => provide { tmdb.Tmdb(kit_for("tmdb", home)?) } { arrtery.Catalogue.search(words, kind)? }
-            .Show => provide { tvmaze.Tvmaze(kit_for("tvmaze", home)?) } { arrtery.Catalogue.search(words, kind)? }
+        match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() })? {
+            .Found { all } => all.clone()
+            .Facts { .. } => []
         }
     }
     fn facts(source: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
-        match source {
-            "tmdb" => provide { tmdb.Tmdb(kit_for("tmdb", home)?) } { arrtery.Catalogue.facts(name)? }
-            "tvmaze" => provide { tvmaze.Tvmaze(kit_for("tvmaze", home)?) } { arrtery.Catalogue.facts(name)? }
-            _ => fail arrtery.Snag { cause: .Setup, said: "There is no catalogue called $source any more." }
+        match look_up(source, home, .Facts { name: name.clone() })? {
+            .Facts { of } => of.clone()
+            .Found { .. } => .None
         }
     }
 }
-/// What the owner typed for it, if anything. Both work without.
-fn kit_for(part: str, home: str) -> arrtery.Kit needs { native.Db } fails { arrtery.Snag } {
+
+/// Asks, and writes down how that went, so that Settings knows of trouble as soon as we do.
+fn look_up(part: str, home: str, q: Question) -> Reply needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
     let all = store.connections() catch { t => fail t.snag() }
+    let id: u64 = 0
     let settings: Map<str, str> = Map.new()
-    if all.find({ c => c.connection.part == part }) is .Some(c) { settings = c.settings.clone() }
-    arrtery.Kit { settings, roots: [], home: "$home/parts/$part" }
+    if all.find({ c => c.connection.part == part }) is .Some(c) {
+        id = c.connection.id.n
+        settings = c.settings.clone()
+    }
+    let kit = kit_for(part, settings, home) catch {
+        native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
+        No { said, .. } => fail arrtery.Snag { cause: .Unclear, said }
+    }
+    let r = try consult(part, kit, q)
+    let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
+    let news = id > 0 && (store.heard(id, settings, snag, [], Now.seconds()) ?? false)
+    if news { Bell.changed(["health", "connections"]) }
+    match move r {
+        .Ok(x) => x
+        .Err(s) => fail s
+    }
 }
 
 /// One catalogue for everything, for tests.

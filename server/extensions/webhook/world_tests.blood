@@ -1,0 +1,43 @@
+/// The same layer over the real libcurl, against tools/world, which is as particular as the real receivers.
+namespace webhook
+
+layer Rig(base: str): trial.Stage, trial.Inbox needs { arrtery.Web } {
+    let since: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    defer forget(move since)
+    fn hide(on: bool) -> () { trouble(base, if on { "away" } else { "fine" }) }
+    fn refuse(on: bool) -> () { trouble(base, if on { "refuse" } else { "fine" }) }
+    fn stumble(on: bool) -> () {}
+    fn secrets() -> Vec<str> { ["pretend-gotify-key", "pretend-ntfy-key", "s3cret"] }
+    fn tick() -> () {}
+    fn heard() -> Vec<str> {
+        let last = since.with { mut n => n }
+        let said = "{\"all\": ${world.look(base, "requests?service=hook&since=$last") ?? "[]"}}"
+        let doc = std.json.Doc.parse(said) ?? return []
+        let out: Vec<str> = []
+        arrtery.each(doc.root(), "all", { q => {
+            last = std.num.max(last, arrtery.number(q, "n"))
+            if arrtery.number(q, "status") >= 200 && arrtery.number(q, "status") < 300 { out.push(arrtery.text(q, "body")) }
+        } })
+        since.with { mut n => n = last }
+        out
+    }
+}
+priv fn forget(move n: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move n) }
+fn trouble(base: str, how: str) needs { arrtery.Web } { let _ = try world.tell(base, "trouble", "{\"service\": \"hook\", \"how\": \"$how\"}") }
+
+test "every shape of message keeps the laws" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            for (path, kind, key) in [
+                ("discord/1/s3cret", 1u64, ""), ("slack/T/B/s3cret", 2u64, ""), ("ntfy/our-films", 3u64, "pretend-ntfy-key"), ("gotify", 4u64, "pretend-gotify-key"), ("s3cret", 5u64, "s3cret")
+            ] {
+                provide { Webhook(kit([("address", "$base/hook/$path"), ("kind", KINDS[kind].clone()), ("key", key.clone())])), Rig(base) } {
+                    let r = try trial.notifier()
+                    assert (match r { .Ok(_) => "", .Err(b) => "$path: ${b.law}: ${b.saw}" }) == ""
+                }
+            }
+        }
+    }
+}

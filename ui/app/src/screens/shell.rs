@@ -54,7 +54,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         whole.child_if(old.map(|o| o.pt(l.safe[0]))).child(body).child(bottom(m, l))
     };
     match &m.toast {
-        Some(words) => whole.child(toast(l, words)),
+        Some(words) => whole.child(toast(m, l, words)),
         None => whole,
     }
 }
@@ -207,8 +207,10 @@ fn tally(l: &Look, n: usize) -> El {
         .child(text(n.to_string()).font(type_::SMALL_STRONG.size_of(11.5)).color(if l.dark { l.c.bg } else { l.c.raised }))
 }
 
-fn toast(l: &Look, words: &str) -> El {
-    let up = if l.wide { 28.0 } else { BOTTOM + l.safe[2] + 14.0 };
+fn toast(m: &Model, l: &Look, words: &str) -> El {
+    // Where the main button stands at the bottom, it stays free: "not right now" is when somebody presses it again.
+    let foot = matches!(m.route, Route::Setting(_) | Route::TitleQuality(_) | Route::Found(..));
+    let up = if l.wide { 28.0 } else { BOTTOM + l.safe[2] + if foot { 87.0 } else { 14.0 } };
     row().key("toast").pin(Some(20.0), None, Some(20.0), Some(up)).justify_center().raise().child(
         row()
             .key("words")
@@ -218,6 +220,8 @@ fn toast(l: &Look, words: &str) -> El {
             .radius(24.0)
             .fill(l.c.ink)
             .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28))
+            // It lies over the page for a few seconds. Whoever wants what is under it presses it away.
+            .on_press(|m: &mut Model| m.toast = None)
             .child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap_anywhere().shrink())
             .transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
     )

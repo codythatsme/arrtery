@@ -4,10 +4,11 @@
     ui/serve.py [--port N] [--web DIR] [--fresh] [--cut]        ./dev look builds the app and runs this
 
 For looking at the app without the real server. It remembers just enough to walk through setup: --fresh
-starts before there is an owner. A password or key that says "wrong" is refused. --cut breaks the line in
+starts before there is an owner, and after setup the first day passes in half a minute. A password or key that says "wrong" is refused. --cut breaks the line in
 the middle of the app the first time, as a busy machine or a bad network does. It only answers this machine. `POST /dev/changed` with a list of names sends that event; `POST /dev/drop` cuts every event line.
 """
 import argparse
+import datetime
 import http.server
 import json
 import mimetypes
@@ -15,6 +16,7 @@ import pathlib
 import queue
 import socketserver
 import threading
+import time
 import urllib.parse
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -22,8 +24,26 @@ CONTRACT = REPO / "contract"
 LOCK = threading.Lock()
 
 
+# The moment the examples are about, and how long ago that was. The app goes by the real clock, so they move along.
+SINCE = int(time.time()) - 1798141200
+MOMENTS = {"at", "until", "next_try", "since", "added", "made", "used", "posted"}
+DAYS = {"day", "airs", "out", "from"}
+
+
+def moved(value, key=""):
+    if isinstance(value, dict):
+        return {k: moved(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [moved(v, key) for v in value]
+    if key in MOMENTS and isinstance(value, int):
+        return value + SINCE
+    if key in DAYS and isinstance(value, str):
+        return str(datetime.date.fromisoformat(value) + datetime.timedelta(days=round(SINCE / 86400)))
+    return value
+
+
 def example(name):
-    return json.loads((CONTRACT / name).read_text())
+    return moved(json.loads((CONTRACT / name).read_text()))
 
 
 class World:
@@ -37,6 +57,12 @@ class World:
         self.wants = example("wants.json")["wants"]
         self.quality = example("quality.json")
         self.languages = {"subtitles": ["en"], "sound": None} if fresh else example("languages.json")
+        self.advanced = example("advanced.json")
+        self.people = example("requesters.json")["requesters"]
+        self.keys = example("keys.json")["keys"]
+        self.cards = example("titles.json")
+        self.unclear = [] if not fresh else example("recognition.first.json")["unclear"]
+        self.day_one = None
         self.knocks = 0
         self.sure = False
         self.asked = []
@@ -45,6 +71,47 @@ class World:
     def tell(self, *what):
         for ear in list(self.ears):
             ear.put(json.dumps({"what": what}))
+
+    def begin_day_one(self):
+        """Everything in the folders is recognised, a few more each second."""
+        self.day_one = time.monotonic()
+
+        def pass_by():
+            while self.recognition()["busy"]:
+                time.sleep(1)
+                self.tell("recognition")
+        threading.Thread(target=pass_by, daemon=True).start()
+
+    def recognition(self):
+        now = example("recognition.json")
+        if self.day_one is not None:
+            whole = example("recognition.first.json")
+            part = min(1, (time.monotonic() - self.day_one) / 30)
+            some = len(whole["fresh"]) * part
+            now = dict(whole, first=part < 1, busy=part < 1, known=int(whole["of"] * part), left_s=int(30 * (1 - part)) if part < 1 else None,
+                       fresh=whole["fresh"][len(whole["fresh"]) - int(some):])
+        return dict(now, unclear=self.unclear, more=0)
+
+    def health(self):
+        kept = ("id", "part", "name", "role", "snag")
+        roots = [{"id": k, "path": f["path"], "there": True, "free_bytes": f["free_bytes"], "snag": None} for k, f in self.folders.items() if f]
+        return {"connections": [{k: c[k] for k in kept} for c in self.connected], "roots": roots}
+
+    def find(self, words, kind):
+        """What there is by these words: the examples, and whatever else is in the library."""
+        have = {c["title"]: c for c in self.cards["titles"]}
+        out = []
+        for f in example("find.json")["found"]:
+            card = have.get(f["title"])
+            out.append(dict(f, id=card["id"] if card else None, status=card["status"] if card else None))
+        named = {f["title"] for f in out}
+        out += [dict(kind=c["kind"], ids=[{"key": "tmdb", "value": str(c["id"])}], title=c["title"], year=c["year"], poster=c["poster"], about="", out=None, id=c["id"], status=c["status"]) for c in have.values() if c["title"] not in named]
+        if words == "letters":
+            # Titles in the letters of the world, to look at. Searching for "letters" shows them.
+            rows = json.loads((REPO / "ui" / "letters.json").read_text())
+            return [dict(row, ids=[{"key": "tmdb", "value": str(9900 + i)}], poster=None, about="", out=None, id=None, status=None) for i, row in enumerate(rows)]
+        words = words.lower().split()
+        return [f for f in out if kind in (None, f["kind"]) and all(w in f["title"].lower() for w in words)]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -179,7 +246,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.refuse(401, "signed_out", "Sign in first.")
         if bits == ["setup", "step"]:
             w.setup = ask["at"]
+            if w.setup == "done":
+                w.begin_day_one()
             return self.json({})
+        if bits == ["owner"]:
+            if way == "PUT" and "wrong" in ask["password"]:
+                return self.refuse(422, "wrong_password", "That is not the password you have now.", "password")
+            return self.json({"name": "Robin"})
+        if bits[0] == "keys":
+            if way == "POST":
+                w.keys.append({"id": len(w.keys) + 10, "name": ask["name"], "made": int(time.time()), "used": None})
+                return self.json(dict(example("key.json"), id=w.keys[-1]["id"], name=ask["name"]))
+            if way == "DELETE":
+                w.keys = [k for k in w.keys if str(k["id"]) != bits[1]]
+                return self.json({})
+            return self.json({"keys": w.keys})
+        if bits == ["advanced"]:
+            if way == "PUT":
+                w.advanced = ask
+            return self.json(w.advanced)
+        if bits[0] == "requesters":
+            if way == "PUT":
+                next(p for p in w.people if str(p["id"]) == bits[1])["approve"] = ask["approve"]
+                return self.json({})
+            return self.json({"requesters": w.people})
+        if bits == ["health"]:
+            return self.json(w.health())
+        if bits[0] == "recognition":
+            if way == "POST":
+                w.unclear = [u for u in w.unclear if str(u["id"]) != bits[1]]
+                return self.json({})
+            return self.json(w.recognition())
+        if bits == ["find"]:
+            return self.json({"looking": False, "found": w.find(query.get("words", ""), query.get("kind")), "snag": None})
+        if bits[0] == "find":
+            page, key = example("found.film.json" if bits[1] == "film" else "found.json"), urllib.parse.unquote(bits[2])
+            for f in w.find("", None) + w.find("letters", None):
+                if f"{f['ids'][0]['key']}:{f['ids'][0]['value']}" == key:
+                    page.update(f)
+            return self.json(page)
         if bits == ["folders"]:
             if way == "PUT":
                 found = example("folders.json")
@@ -202,8 +307,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if way == "PUT":
                 w.languages = ask
             return self.json(w.languages)
+        if bits == ["titles"] and way == "POST":
+            new = next(f for f in w.find("", None) if f["ids"] == ask["ids"])
+            card = dict(w.cards["titles"][0], id=900 + len(w.cards["titles"]), status="wanted", said="Looking for it", here=0, **{k: new[k] for k in ("kind", "title", "year", "poster")})
+            w.cards["titles"].insert(0, card)
+            w.cards["total"] += 1
+            return self.json({"id": card["id"]})
         if bits == ["titles"]:
-            page = example("titles.json")
+            page = json.loads(json.dumps(w.cards))
             words = query.get("words", "").lower()
             page["titles"] = [t for t in page["titles"] if query.get("kind") in (None, t["kind"]) and words in t["title"].lower()]
             if "after" in query:
@@ -211,17 +322,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if words or "kind" in query or "after" in query:
                 page.update(total=len(page["titles"]), next=None)
             return self.json(page)
-        if bits[0] == "titles" and way == "POST":
-            w.sure = True
+        if bits[0] == "titles" and way == "DELETE":
+            w.cards["titles"] = [c for c in w.cards["titles"] if str(c["id"]) != bits[1]]
+            w.cards["total"] -= 1
+            return self.json({})
+        if bits[0] == "titles" and way != "GET":
+            w.sure = w.sure or bits[2] == "match"
             return self.json({})
         if bits[0] == "titles":
-            page = example("title.film.json" if bits[1] == "14" else "title.json")
-            for card in example("titles.json")["titles"]:
-                if str(card["id"]) == bits[1]:
-                    page.update({k: card[k] for k in ("id", "title", "year", "poster")})
-            if w.sure:
+            card = next((c for c in w.cards["titles"] if str(c["id"]) == bits[1]), None)
+            new = card and card["id"] >= 900
+            page = example("title.film.json" if bits[1] == "14" else "title.wanted.json" if bits[1] == "31" or new and card["kind"] == "film" else "title.json")
+            if card:
+                page.update({k: card[k] for k in ("id", "title", "year", "poster")})
+            if new:
+                page.update({k: card[k] for k in ("status", "said", "here")}, bytes=0, asked_by=[])
+                for unit in [u for s in page["seasons"] for u in s["units"]]:
+                    unit.update(status="wanted" if unit["status"] != "not_out" else "not_out", said=None, file=None, got=None, bytes=None, watched_by=[])
+                for season in page["seasons"]:
+                    season["here"] = 0
+            if w.sure or new:
                 page["unsure"] = []
             return self.json(page)
+        if bits[0] == "units":
+            return self.json(dict(example("offers.json"), unit=int(bits[1])) if way == "GET" else {})
+        if bits == ["orders"] and way == "POST":
+            return self.json({})
         if bits[0] == "posters":
             picture = CONTRACT / "posters" / f"{int(bits[1])}.webp"
             if not picture.exists():
@@ -253,16 +379,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[:1] == ["door"]:
             w.knocks += 1
             return self.json(example("door.passed.json" if w.knocks > 1 else "door.waiting.json"))
+        if bits == ["order"]:
+            first = sorted((c for c in w.connected if c["id"] in ask["ids"]), key=lambda c: ask["ids"].index(c["id"]))
+            w.connected = [first.pop(0) if c["id"] in ask["ids"] else c for c in w.connected]
+            return self.json({})
         if self.command == "DELETE":
             w.connected = [c for c in w.connected if str(c["id"]) != bits[0]]
             return self.json({})
+        was = next((c for c in w.connected if bits and str(c["id"]) == bits[0]), None)
         part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
         secret = {s["key"] for s in part["settings"] if s["input"] == "secret"}
         settings = {k: {"set": True} if k in secret else v for k, v in ask["settings"].items()}
         if ask.get("ticket"):
             settings["token"] = {"set": True}
-        w.connected = [c for c in w.connected if c["part"] != ask["part"]]
-        new = {"id": len(w.connected) + 1, "part": part["id"], "name": part["name"], "role": part["role"], "settings": settings, "snag": None}
+        if was:
+            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, snag=None)
+            return self.json(was)
+        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": part["name"], "role": part["role"], "settings": settings, "snag": None}
         w.connected.append(new)
         return self.json(new)
 

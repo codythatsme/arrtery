@@ -3,6 +3,9 @@
 //
 //     ui/browser.mjs [--out out/ui] [--web out/web] [NAME…]
 //     ui/browser.mjs --server http://127.0.0.1:4747/          the real one, which nobody has set up yet
+//     ui/browser.mjs --server … --world http://127.0.0.1:4748/ first-half second-half
+//                                                             all of setup, against the real server and the pretend world
+//                    --setup '{"world": …, "tv": …, …}'       and all of setup with it: see tests/e2e/test_app.py
 //
 // Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
 // http from another name, where a browser gives a page less. Writes browser-*.png and fails loudly.
@@ -19,6 +22,8 @@ const flag = (name, usual) => { const at = args.indexOf(name); return at < 0 ? u
 const out = path.resolve(flag('--out', path.join(ui, '../out/ui')));
 const web = path.resolve(flag('--web', path.join(ui, '../out/web')));
 const real = flag('--server', '');
+const world = flag('--world', '').replace(/\/$/, '');
+const given = JSON.parse(flag('--setup', 'null'));
 fs.mkdirSync(out, { recursive: true });
 
 function chromium() {
@@ -44,8 +49,8 @@ const firstLine = (stream, match) => new Promise((done, fail) => {
   stream.on('end', () => fail(new Error(`ended before saying ${match}: ${said.slice(-400)}`)));
 });
 
-/** One browser, one page, one pretend server. Everything it starts, it stops. */
-async function visit({ fresh = false, cut = false, size, touch = false, dark = false, host = '127.0.0.1', at = '', first = () => {} }, play) {
+/** One browser, one page, one pretend server. Everything it starts, it stops. `early` begins before the app is there. */
+async function visit({ fresh = false, cut = false, size, touch = false, dark = false, host = '127.0.0.1', at = '', language = '', early = false, first = () => {} }, play) {
   const serve = (...more) => spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : []), ...(cut ? ['--cut'] : []), ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
   let server = real ? undefined : serve();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arrtery-browser-'));
@@ -78,6 +83,11 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: touch ? 2 : 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    if (language) {
+      const { userAgent } = await call('Browser.getVersion');
+      await send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: language });
+      await send('Emulation.setLocaleOverride', { locale: language });
+    }
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
 
     const page = {
@@ -134,8 +144,18 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         return found;
       },
       async press(name, role) {
+        // A field that was found wrong has the keyboard already, and is no longer where the others are.
+        if (role === 'textbox' && (await page.focus()) === name) return;
         await sleep(450); // let what is moving arrive
-        const { x, y } = await page.where(name, role);
+        let { x, y } = await page.where(name, role);
+        // A person scrolls to what is further down. The bars cover a little at both ends.
+        for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
+          const by = Math.min(y - size[1] / 2, size[1] * 0.55);
+          if (touch) await page.drag(size[1] * 0.75, size[1] * 0.75 - by);
+          else await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: size[0] / 2, y: size[1] / 2, deltaX: 0, deltaY: by });
+          await sleep(400);
+          ({ x, y } = await page.where(name, role));
+        }
         if (touch) {
           await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
           await sleep(40);
@@ -176,8 +196,8 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     await first(page);
     const began = Date.now();
     await send('Page.navigate', { url: `http://${host}:${port}/${at}` });
-    await page.until('the app', () => page.run(`!!document.querySelector('[data-rune-a11y]')?.innerText.trim()`), 30000);
-    console.log(`  on screen after ${Date.now() - began} ms, ${await page.run(`isSecureContext ? 'a secure page' : 'plain http'`)}, ${await page.run(`navigator.gpu ? 'WebGPU offered' : 'no WebGPU'`)}`);
+    if (!early) await page.until('the app', () => page.run(`!!document.querySelector('[data-rune-a11y]')?.innerText.trim()`), 30000);
+    if (!early) console.log(`  on screen after ${Date.now() - began} ms, ${await page.run(`isSecureContext ? 'a secure page' : 'plain http'`)}, ${await page.run(`navigator.gpu ? 'WebGPU offered' : 'no WebGPU'`)}`);
     await play(page);
     if (trouble.length && !page.expects) throw new Error(`the page complained: ${trouble.slice(0, 5).join('\n')}`);
   } finally {
@@ -248,7 +268,24 @@ const plays = {
     await p.see('That’s everything.');
     await p.picture('setup-done');
     await p.press('Open arrtery', 'button');
-    await p.see('Salt and Satellites is ready to watch.');
+    // The first day: the count grows by itself, and posters appear.
+    await p.see('recognised.');
+    const known = async () => Number(((await p.words()).match(/([\d,.]+) of [\d,.]+ recognised/) ?? [])[1]?.replace(/\D/g, '') ?? 0);
+    const before = await known();
+    await p.until('more to be recognised', async () => (await known()) > before + 100);
+    await p.picture('first-day');
+    await p.press('Four folders need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
+    await p.see('Which film is this?');
+    await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
+    await p.see('Which show is this?');
+    await p.press('Ask me later', 'button');
+    await p.see('slow thndr');
+    await p.type('Something else? Look it up', 'moon');
+    await p.press('Grandmother Versus the Moon 2024', 'button');
+    await p.see('holiday 2019');
+    await p.picture('unclear');
+    await p.press('Home', 'link');
+    await p.until('the day to pass', async () => (await p.words()).includes('Salt and Satellites is ready to watch.'), 45000);
     const asked = await p.dev('asked');
     equal(asked.filter((a) => a.startsWith('POST /api/setup')), ['POST /api/setup/owner', ...Array(6).fill('POST /api/setup/step')], 'setup told the server');
   }),
@@ -263,8 +300,9 @@ const plays = {
     await p.see('318 titles');
     equal(await p.run('location.hash'), '#/library', 'the address');
     await p.picture('library');
-    await p.type('Search your library', 'lantern');
+    await p.type('Search for a film or show', 'lantern');
     await p.see('1 title matches “lantern”.');
+    await p.see('You have it already.');
     await p.press('The Lantern Keepers On its way', 'link');
     await p.see('A Ship Without Lights');
     await p.picture('title');
@@ -284,10 +322,88 @@ const plays = {
     await p.until('the new line to work', async () => (await count()) > before);
     // Nothing moves in Settings, so nothing may be drawn there: this page stays open for days.
     await p.press('Settings', 'link');
-    await p.see('Everything works. OpenSubtitles goes on');
+    await p.see('Everything works.');
+    await p.see('Today\'s subtitle downloads are used up. Goes on');
+    await p.picture('settings');
     const busy = await p.busy();
     console.log(`  at rest it takes ${(busy * 100).toFixed(1)}% of a processor`);
     if (busy > 0.03) throw new Error('the page works while nothing happens');
+  }),
+
+  // Something that is not there yet: found, asked for, a copy chosen by hand, and let go again.
+  asking: () => visit({ size: [390, 844], touch: true, dark: true, at: '#/library' }, async (p) => {
+    await p.see('318 titles');
+    await p.type('Search for a film or show', 'moth dep');
+    await p.see('“moth dep” is not in your library.');
+    await p.press('The Moth Department, 2025, Show. Not in your library', 'link');
+    await p.see('How much of it?');
+    equal(await p.run('location.hash'), '#/find/show/tvmaze:900044', 'the address');
+    await p.send('Page.reload');
+    await p.press('Season 2', 'radio');
+    await p.press('Get season 2', 'button');
+    await p.see('The Moth Department is on the list.');
+    await p.press('Remove it from the library. It has no files yet', 'link');
+    await p.press('Remove it', 'button');
+    await p.see('318 titles');
+    await p.run(`location.hash = '#/title/31'`);
+    await p.press('Choose a copy myself: Moth Season', 'button');
+    await p.see('Filmed in a cinema. You asked arrtery to avoid those.');
+    await p.picture('copies');
+    await p.press('Take this one: 1080p, 4.6 GB from Example Index', 'button');
+    await p.see('Good. That one it is.');
+  }),
+
+  // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.
+  settings: () => visit({ size: [1280, 800], at: '#/settings' }, async (p) => {
+    await p.press('SABnzbd. Fetches what was chosen', 'link');
+    await p.type('API key', 'wrong');
+    await p.press('Save', 'button');
+    await p.see('Copy the API Key, not the NZB Key just below it.');
+    // The wrong one is selected by typing over it: the field has the keyboard already.
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: 'a-good-key' });
+    await p.sleep(100);
+    await p.press('Save', 'button');
+    await p.see('arrtery can talk to SABnzbd.');
+    await p.press('Back', 'button');
+    await p.press('Who may ask. Always yes to Sam', 'link');
+    await p.see('has not asked yet');
+    await p.picture('people');
+    await p.run('history.back()');
+    await p.press('Password. You sign in as Robin', 'link');
+    await p.type('The password you have now', 'wrong');
+    await p.type('The new one', 'another sentence');
+    await p.press('Change it', 'button');
+    await p.see('That is not the password you have now.');
+    await p.picture('password');
+  }),
+
+  // Titles in the letters of the world, which our own font does not have: the browser's fonts draw them.
+  letters: () => visit({ size: [390, 1400], touch: true, at: '#/library', language: 'nl-NL' }, async (p) => {
+    // Numbers as the reader writes them.
+    await p.press('Settings', 'link');
+    await p.see('2,1 TB free');
+    await p.press('Library', 'link');
+    await p.type('Search for a film or show', 'letters');
+    for (const words of ['月曜日のない一週間と、その次の日', '달빛 우체국', '紙燈籠守望者', 'Последний трубочист', 'Το νησί', 'حارس المنارة', 'המגדלור']) await p.see(words);
+    await p.picture('letters');
+    await p.press('حارس المنارة الأخير وابنته الصغيرة, 2018, Film. Not in your library', 'link');
+    await p.see('حارس المنارة الأخير وابنته الصغيرة');
+    await p.see('Get this film');
+    await p.picture('letters-title');
+  }),
+
+  // A phone far from home. The app takes half a minute, and what it will say first is there long before.
+  far: () => visit({ size: [390, 844], early: true, first: async (p) => {
+    await p.send('Network.enable');
+    await p.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 });
+  } }, async (p) => {
+    const began = Date.now();
+    await p.until('the first words', () => p.run(`(() => { const e = document.getElementById('first'); return !!e && getComputedStyle(e).opacity > .5 && e.innerText.includes('Salt and Satellites is ready to watch.'); })()`), 8000);
+    const took = Date.now() - began;
+    console.log(`  the first words are there after ${took} ms`);
+    if (took > 2000) throw new Error('that is too long to look at nothing');
+    await p.picture('far');
   }),
 
   // Without a mouse: in at the top, to a title and back, and always on from where they were.
@@ -366,6 +482,194 @@ if (real) {
   plays.real = () => visit({ size: [390, 844], touch: true }, async (p) => {
     await p.see('Welcome. Let’s make this yours.');
     await p.picture('real-server');
+    if (!given) return;
+    await p.type('Your name', 'Robin');
+    await p.type('A password', 'password');
+    await p.press('Start', 'button');
+    await p.see('one of the first things anybody would try');
+    await p.press('A password', 'textbox');
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: 'a short sentence' });
+    await p.press('Start', 'button');
+    await p.see('Where do your shows and films live?');
+    // Picking them takes as many taps as the test's own folder is deep, and the pretend server has shown that.
+    await p.press('Choose the folder for shows', 'button');
+    await p.see('Which folder holds your shows?');
+    await p.run(`fetch('/api/folders', { method: 'PUT', headers: { 'X-Arrtery': '1' }, body: ${JSON.stringify(JSON.stringify({ tv: given.tv, films: given.films }))} }).then((r) => r.status)`);
+    await p.send('Page.reload');
+    await p.see(given.found);
+    await p.picture('real-folders');
+    await p.press('Continue', 'button');
+    await p.see('What do you watch with?');
+    await p.send('Page.reload');
+    await p.see('What do you watch with?');
+    await p.press('Plex Signs in through plex.tv and finds your server.', 'button');
+    await p.press('Sign in with Plex', 'button');
+    await p.see('Plex');
+    await p.sleep(1500);
+    const let_in = await fetch(`${given.world}/world/signin`, { method: 'POST', body: JSON.stringify({ service: 'plex', who: given.who }) }).then((r) => r.json());
+    equal(let_in.let_in, 1, 'somebody waited at the door');
+    await p.see('Your Plex is connected.');
+    await p.picture('real-plex');
+    await p.press('Continue', 'button');
+    await p.see('Where should arrtery look?');
+    await p.press('Newznab site Any Usenet search site. Your account there shows an API address and key.', 'button');
+    await p.type('API address', given.site.address);
+    await p.type('API key', 'wrong');
+    await p.press('Connect', 'button');
+    await p.see('does not accept the key.');
+    await p.picture('real-wrong');
+    await p.press('Show api key', 'button');
+    await p.press('API key', 'textbox');
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: given.site.key });
+    await p.press('Connect', 'button');
+    await p.see('is connected.');
+    await p.press('Continue', 'button');
+    await p.see('What does the downloading?');
+    await p.press('SABnzbd Downloads from Usenet. Already running somewhere? Point arrtery at it.', 'button');
+    await p.type('Address', given.grabber.address);
+    await p.type('API key', given.grabber.key);
+    await p.press('Connect', 'button');
+    await p.see('SABnzbd is connected.');
+    await p.picture('real-grabber');
+    await p.press('Continue', 'button');
+    await p.see('How good should it look?');
+    await p.press('Continue', 'button');
+    await p.see('Which subtitles do you like to have?');
+    await p.press('Dutch', 'checkbox');
+    await p.press('Continue with Dutch', 'button');
+    await p.see('Where do subtitles come from?');
+    const about = await p.run(`fetch('/api/parts').then((r) => r.json()).then((all) => all.parts.find((x) => x.id === 'opensubtitles').about)`);
+    await p.press(`OpenSubtitles ${about}`, 'button');
+    await p.type('Name', given.subtitles.name);
+    await p.type('Password', given.subtitles.password);
+    await p.press('Connect', 'button');
+    await p.see('OpenSubtitles is connected.');
+    await p.press('Continue', 'button');
+    await p.see('That’s everything.');
+    await p.picture('real-done');
+    await p.press('Open arrtery', 'button');
+    await p.until('the front page', () => p.run(`fetch('/api/state').then((r) => r.json()).then((s) => s.setup === 'done' && s.signed_in)`));
+  });
+
+  const told = async (path, body) => {
+    const answer = await fetch(`${world}/world/${path}`, body ? { method: 'POST', body: JSON.stringify(body) } : {});
+    if (!answer.ok) throw new Error(`the world says ${await answer.text()}`);
+    return answer.json();
+  };
+  const PASSWORD = 'a sentence nobody knows';
+  /** The parts as the server describes them, so that this goes by what is on screen and not by names written here. */
+  const part = async (p, id) => {
+    const { parts } = await p.run(`fetch('api/parts').then((r) => r.json())`);
+    const found = parts.find((it) => it.id === id);
+    if (!found) throw new Error(`the server has no ${id}, only ${parts.map((it) => it.id).join(', ')}`);
+    return found;
+  };
+  const choose = async (p, it) => p.press(`${it.name} ${it.about}`.trim(), 'button');
+  /** Fills in what a part needs with what the world says it is, and connects. */
+  const connect = async (p, it, given) => {
+    for (const s of it.settings.filter((s) => s.needed && ['text', 'secret', 'number'].includes(s.input))) {
+      if (given[s.key] === undefined) throw new Error(`${it.id} needs ${s.key}, and the world does not say what that is`);
+      await p.type(s.label, given[s.key]);
+    }
+    await p.press('Connect', 'button');
+    await p.see(`Your ${it.name} is connected.`);
+  };
+  /** From the top of the server's folders down to `folder`, one press at a time. */
+  const down = async (p, folder) => {
+    let here = await p.run(`fetch('api/browse?path=' + encodeURIComponent('/')).then((r) => r.json())`);
+    for (const name of folder.split('/').filter(Boolean)) {
+      if (!here.folders.some((f) => f.name === name)) throw new Error(`${name} is not among the folders in ${here.path}`);
+      const next = here.folders.find((f) => f.name === name).path;
+      await p.press(`Open ${name}`, 'button');
+      await p.see(`You are in ${next}`);
+      here = await p.run(`fetch('api/browse?path=' + encodeURIComponent(${JSON.stringify(next)})).then((r) => r.json())`);
+    }
+    await p.press(`Use ${folder}`, 'button');
+  };
+
+  // Up to the site that is searched. Then the test pulls the plug.
+  plays['first-half'] = () => visit({ size: [390, 844], touch: true }, async (p) => {
+    const { home, services } = await told('');
+    await p.see('Welcome. Let’s make this yours.');
+    await p.type('Your name', 'Robin');
+    await p.type('A password', PASSWORD);
+    await p.press('Start', 'button');
+    await p.see('Where do your shows and films live?');
+    await p.press('Choose the folder for shows', 'button');
+    await down(p, `${home}/media/tv`);
+    await p.press('Choose the folder for films', 'button');
+    await down(p, `${home}/media/films`);
+    await p.press('Continue', 'button');
+    await p.see('What do you watch with?');
+    const plex = await part(p, 'plex');
+    await choose(p, plex);
+    await p.press(`Sign in with ${plex.name}`, 'button');
+    await p.see(`Waiting for ${plex.name}`);
+    // The other page is somebody else's. The world says yes on it.
+    await p.until('somebody to be let in', async () => (await told('signin', { service: 'plex', who: 'rowan' })).let_in > 0);
+    await p.see(`Your ${plex.name} is connected.`);
+    await p.press('Continue', 'button');
+    await p.see('Where should arrtery look?');
+    const site = await part(p, 'newznab');
+    await choose(p, site);
+    // A wrong key first: it says so in words, and keeps nothing.
+    await p.type(site.settings.find((s) => s.key === 'address').label, services.newznab.address);
+    const key = site.settings.find((s) => s.key === 'key').label;
+    await p.type(key, 'not-the-key');
+    await p.press('Connect', 'button');
+    await p.until('it to say that the key is wrong', async () => !(await p.words()).includes(`Asking ${site.name}`) && !(await p.words()).includes('is connected'));
+    await p.picture('first-run-wrong-key');
+    await p.press(key, 'textbox');
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: services.newznab.key });
+    await p.press('Connect', 'button');
+    await p.see(`Your ${site.name} is connected.`);
+    await p.press('Continue', 'button');
+    await p.see('What does the downloading?');
+  });
+
+  // Another browser, after a restart: signed out, and then right where it was.
+  const comeBack = async (p) => {
+    await p.see('Good to see you.');
+    await p.type('Name', 'Robin');
+    await p.type('Password', PASSWORD);
+    await p.press('Sign in', 'button');
+    await p.see('What does the downloading?');
+    await p.press('Back', 'button');
+    await p.see('Your Newznab site is connected.');
+    await p.press('Continue', 'button');
+    await p.see('What does the downloading?');
+  };
+  plays['back-again'] = () => visit({ size: [390, 844], touch: true, dark: true }, comeBack);
+  plays['second-half'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    const { services } = await told('');
+    await comeBack(p);
+    const sab = await part(p, 'sabnzbd');
+    await choose(p, sab);
+    await connect(p, sab, services.sabnzbd);
+    await p.press('Continue', 'button');
+    await p.see('How good should it look?');
+    await p.press('Continue', 'button');
+    await p.see('Which subtitles do you like to have?');
+    await p.press('Dutch', 'checkbox');
+    await p.until('both languages', async () => /Continue with .*Dutch/.test(await p.words()));
+    await p.press((await p.words()).match(/Continue with .*/)[0].trim(), 'button');
+    await p.see('Where do subtitles come from?');
+    const subtitles = await part(p, 'opensubtitles');
+    await choose(p, subtitles);
+    await connect(p, subtitles, services.opensubtitles);
+    await p.press('Continue', 'button');
+    await p.see('That’s everything.');
+    await p.picture('first-run-done');
+    await p.press('Open arrtery', 'button');
+    // Either the first day is under way, or it was over before anybody looked.
+    await p.until('the front page', async () => /recognised\.|ready to watch\.|All is quiet\./.test(await p.words()), 30000);
+    await p.picture('first-run-home');
+    await p.press('Settings', 'link');
+    await p.see('Everything works.');
+    await p.picture('first-run-settings');
   });
 }
 

@@ -22,6 +22,13 @@
 html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
 #wait{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:20px;padding:24px;color:var(--ink);font:16px/1.5 system-ui,sans-serif;text-align:center}
 #wait svg{width:64px;height:64px}
+/* The first thing the app will say, while the app itself is still on its way. It stands where it will stand. */
+#first{display:none;width:min(100vw - 40px,720px);text-align:left}
+.said #first{display:block;opacity:0;animation:show .2s .5s forwards}
+.said svg{display:none}
+#first img{display:block;width:min(188px,22vh);aspect-ratio:2/3;object-fit:cover;border-radius:14px;margin:0 auto 22px;background:var(--line)}
+#first h1{margin:0;font:650 30px/34px system-ui,sans-serif;letter-spacing:-.5px;text-wrap:balance}
+#wait #first p{margin-top:8px}
 #wait p{margin:0;max-width:26em;color:var(--soft)}
 #wait button{font:600 16px system-ui,sans-serif;color:var(--bg);background:var(--ink);border:0;border-radius:26px;height:52px;padding:0 26px}
 /* Only a slow start says anything. */
@@ -33,6 +40,7 @@ html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
 <body>
 <div id="wait">
 <svg viewBox="10.4 11.6 41.6 41.6" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M44 21.6V18a4 4 0 0 1 8 0v29a4 4 0 0 1-8 0v-3.6A18.5 18.5 0 1 1 44 21.6ZM23.5 25.1v14.8a2.2 2.2 0 0 0 3.3 1.9l12.6-7.4a2.2 2.2 0 0 0 0-3.8l-12.6-7.4a2.2 2.2 0 0 0-3.3 1.9Z"/></svg>
+<div id="first"></div>
 <div id="bar" role="progressbar" aria-label="arrtery is starting" aria-valuemin="0" aria-valuemax="100"><i></i></div>
 <p id="why" role="status"></p>
 <noscript><p>arrtery needs JavaScript. Turn it on for this page.</p></noscript>
@@ -44,6 +52,33 @@ html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
 if (window.PointerEvent && !PointerEvent.prototype.getCoalescedEvents) {
   PointerEvent.prototype.getCoalescedEvents = function () { return [this]; };
 }
+</script>
+<script>
+// The app is some megabytes, and a phone far from home takes its time. What it would say first is known at once.
+(async () => {
+  const get = (path) => fetch(path, { priority: 'high' }).then((a) => (a.ok ? a.json() : null));
+  const front = /^(#\/?)?$/.test(location.hash);
+  // Both at once: far away it is the way there that takes long.
+  const [state, home] = await Promise.all([get('api/state'), front && get('api/overview')]);
+  let words = '', facts = '', poster;
+  if (state.setup === 'owner') words = 'Welcome. Let\u2019s make this yours.';
+  else if (!state.signed_in) words = 'Good to see you.';
+  else if (state.setup === 'done' && home) {
+    const { fresh: [f], films, shows } = home;
+    if (f && Date.now() / 1000 - f.at < 3 * 86400) {
+      words = f.label ? `A new episode of ${f.title.title} is ready.` : `${f.title.title} is ready to watch.`;
+      poster = f.title.poster;
+    } else if (films.count + shows.count) words = 'Your library';
+    if (words) facts = [[films.count, 'film'], [shows.count, 'show']].map(([n, one]) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`).join(' \u00b7 ');
+  }
+  const first = document.getElementById('first');
+  if (!words || !first) return;
+  const add = (kind, text) => first.appendChild(Object.assign(document.createElement(kind), { textContent: text }));
+  if (poster) Object.assign(add('img', ''), { src: poster.replace(/^\//, ''), alt: '' });
+  add('h1', words);
+  if (facts) add('p', facts);
+  document.getElementById('wait').classList.add('said');
+})().catch(() => {});
 </script>
 <script type="module">
 const wait = document.getElementById('wait'), bar = document.getElementById('bar'), why = document.getElementById('why');

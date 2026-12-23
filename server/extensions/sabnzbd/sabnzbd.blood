@@ -1,0 +1,76 @@
+/// SABnzbd as a grabber. It keeps the queue it is given, unpacks what arrives, and tells nobody anything unless asked.
+namespace sabnzbd
+
+const KIND: str = "application/x-nzb"
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "sabnzbd", name: "SABnzbd", role: .Grabber { accepts: [KIND.clone()] },
+        about: "Downloads from Usenet. Already running somewhere? Point arrtery at it.",
+        settings: [
+            arrtery.Setting { key: "address", label: "Address", help: "Where SABnzbd answers, such as http://192.0.2.10:8080", needed: true },
+            arrtery.Setting { key: "key", label: "API key", help: "In SABnzbd: Config, General, API Key.", input: .Secret, needed: true },
+            arrtery.Setting { key: "category", label: "Category", help: "The label its downloads get. Leave it empty for arrtery." },
+            arrtery.Setting { key: "priority", label: "When several things are waiting", input: .Choice { of: [BY_NEED.clone(), FIRST.clone(), LAST.clone()] } },
+            arrtery.Setting { key: "trust", label: "Trust this certificate", help: "Only for a server of your own at an https address, when testing says that nobody vouches for it. The test names what to put here." },
+        ],
+    }]
+}
+const BY_NEED: str = "Let arrtery decide"
+const FIRST: str = "Always first"
+const LAST: str = "Always last"
+
+/// How many of ours it is given at once: one that downloads, one that is unpacked, and one that waits.
+const ROOM: u64 = 3
+
+pub layer Sabnzbd(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Web, std.sys.Clock } {
+    let client: Client = Client.of(kit)
+    let memory: std.sync.Mutex<Memory> = open_memory(kit)
+    defer close_memory(move memory)
+    fn look() -> arrtery.View fails { arrtery.Snag } { look(client, kit, memory)? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { files(client, kit, memory, id)? }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { put(client, kit, memory, order)? }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { drop(client, memory, id)? }
+}
+/// What it has, after seeing to whatever only needs a push.
+fn all_of(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Survey, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let before = memory.with { mut m => if m.setup is .Some(s) { s.theirs.clone() } else { [] } }
+    let v = try { survey(c, memory, before)? } catch { arrtery.Snag { cause, said, until } => fail c.explain(arrtery.Snag { cause, said, until }) }
+    let s = setup_of(c, kit, memory)?
+    push_on(c, memory, mut v)?
+    (move v, move s)
+}
+
+fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let (v, s) = all_of(c, kit, memory)?
+    let missed = memory.with { mut m => m.missed(v.entries) }
+    let jobs: Vec<arrtery.Job> = []
+    let busy: u64 = missed.len()
+    let (script, news) = (false, false)
+    for e in v.entries {
+        if e.order.is_empty() {
+            jobs.push(e.job())
+            continue
+        }
+        // Two jobs with one number are one order all the same.
+        if jobs.any({ j => j.id == e.order }) { continue }
+        let .Some(best) = entry_for(v.entries, e.order) else { continue }
+        if best.stage != .Ended { busy += 1 }
+        if best.script && best.state == .Done { script = true }
+        jobs.push(best.job())
+    }
+    jobs.append_cloned(missed)
+    let hints = s.hints.clone()
+    if script { hints.push("A script that SABnzbd runs after a download says that it failed. arrtery takes the files all the same. The script is under Config, Categories there.") }
+    if v.warnings { hints.append_cloned(login_trouble(c)?) }
+    arrtery.View { jobs, room: ROOM - std.num.min(ROOM, busy), snag: v.stuck.clone(), hints }
+}
+/// Of all that SABnzbd warns about, one thing stops every download and shows nowhere else: its news server turns it away.
+fn login_trouble(c: Client) -> Vec<str> needs { arrtery.Web } fails { arrtery.Snag } {
+    for w in list(c.ask("warnings", [])?, "warnings") {
+        let said = text(w, "text")
+        let small = std.text.lower(said)
+        if small.contains("login failed") || small.contains("authentication failed") || small.contains("too many connections") { return ["SABnzbd has trouble with one of its news servers. It says: “${said.trim()}”"] }
+    }
+    []
+}

@@ -89,7 +89,9 @@ answers! {
     Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag> }
     Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String> }
     Door { url: String, ticket: String }
-    Passed { passed: bool, settings: Option<Settings> }
+    /// `choices` when there is something to pick, such as which of their servers. `settings` is the best of them.
+    Passed { passed: bool, settings: Option<Settings>, choices: Vec<Earned> }
+    Earned { name: String, settings: Settings }
 
     Quality { tv: Choice, films: Choice, choices: Vec<Weighed> }
     #[derive(Copy)]

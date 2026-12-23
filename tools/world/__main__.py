@@ -70,7 +70,7 @@ def main():
     p.add_argument("--home", help="where its files go. Without it: a temporary folder, removed at the end")
     p.add_argument("--at", help="the moment the world begins (default: now)")
     p.add_argument("--clock-file", help="where to write the clock for the server to read (default: <home>/clock)")
-    p.add_argument("--with", dest="friend", type=int, help="end when the process with this number does. 0: with whoever started it")
+    p.add_argument("--with", dest="friend", type=int, help="end when the process with this number does")
     p.add_argument("--stopped", action="store_true", help="the clock stands still until it is told to move")
     p.add_argument("--lively", action="store_true", help="begin with a collection, people watching, wishes, and a few bad posts")
     a = p.parse_args()
@@ -82,12 +82,11 @@ def main():
         control.liven(world, os.path.join(home, "media", "films"), os.path.join(home, "media", "tv"))
     server = serve.start(world, a.port)
     done = threading.Event()
-    friend = os.getppid() if a.friend == 0 else a.friend
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: done.set())
     print("world {}/world".format(world.base), flush=True)      # whoever started us waits for this line
     while not done.wait(0.5):
-        if friend and not alive(friend):
+        if a.friend and not alive(a.friend):
             world.stop()
             world.tidy()
             break

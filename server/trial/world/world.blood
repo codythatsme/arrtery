@@ -10,11 +10,12 @@
 ///     }
 namespace world
 
-/// Starts a world on a free port. `args` are those of tools/world, such as "--stopped". It ends with `abort`, or with
-/// the test: one that fails stops at once and leaves nobody to clean up.
+/// Starts a world on a free port. `args` are those of tools/world, such as "--stopped". It ends with `abort`, and by
+/// itself when the test does: one that fails never gets as far as its `defer`, and what is left behind would hold on to
+/// everything it was given, a build slot of this machine among it.
 pub fn open(args: Vec<str>) -> (std.sys.IoChild, str) needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let python = std.sys.command("python3")
-    python.args = ["tools/world", "--port", "0", "--with", "0"]
+    python.args = ["tools/world", "--port", "0", "--with", "${std.sys.Process.pid()}"]
     python.args.append_cloned(args)
     let child = std.sys.spawn_io(python, std.sys.SpawnOptions.piped())?
     errdefer child.abort()
