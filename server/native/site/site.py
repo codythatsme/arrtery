@@ -10,6 +10,7 @@ import http.server
 import json
 import pathlib
 import socket
+import socketserver
 import ssl
 import subprocess
 import sys
@@ -155,7 +156,9 @@ class Page(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = answer
 
 
-class Site(http.server.ThreadingHTTPServer):
+class Site(socketserver.ThreadingTCPServer):
+    """Not Python's own HTTPServer: it asks for the full name of this machine, which can take half a minute on a Mac."""
+    allow_reuse_address = True
     daemon_threads = True
     request_queue_size = 64  # python waits for five, and turns the sixth away
     visits = 0

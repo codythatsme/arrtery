@@ -13,6 +13,7 @@ import json
 import mimetypes
 import pathlib
 import queue
+import socketserver
 import threading
 import urllib.parse
 
@@ -249,6 +250,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.json(new)
 
 
+class Server(socketserver.ThreadingTCPServer):
+    """Not Python's own HTTPServer: it asks for the full name of this machine, which can take half a minute on a Mac."""
+    allow_reuse_address = daemon_threads = True
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("--port", type=int, default=0, help="0 takes a free one")
@@ -259,9 +265,8 @@ def main():
     made = Handler.web / "files.json"  # without it only the API answers, which is all the Mac app needs
     Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
     Handler.world = World(want.fresh)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", want.port), Handler)
-    server.daemon_threads = True
-    print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+    server = Server(("127.0.0.1", want.port), Handler)
+    print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -106,7 +106,7 @@ def packages(root):
 # words -----------------------------------------------------------------------------------------------------------
 
 # Not inside another word: "complex" is fine, "plex_token" is not.
-FORBIDDEN = re.compile(r"(?i:(?<![a-z])(?:usenet|nntp|nzb\w*|newznab|torznab|\w*torrent\w*|plex|jellyfin|emby|sabnzbd|sonarr|radarr|prowlarr|bazarr|opensubtitles)(?![a-rt-z]))|(?<=[a-z])(?:Nzb|Plex|Sabnzbd|Jellyfin|Newznab|Usenet)")
+FORBIDDEN = re.compile(r"(?i:torrent)|(?i:(?<![a-z])(?:usenet|nntp|nzb\w*|newznab|torznab|plex|jellyfin|emby|sabnzbd|sonarr|radarr|prowlarr|bazarr|opensubtitles)(?![a-rt-z]))|(?<=[a-z])(?:Nzb|Plex|Sabnzbd|Jellyfin|Newznab|Usenet)")
 
 
 def words(root):
