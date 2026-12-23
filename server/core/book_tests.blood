@@ -173,14 +173,14 @@ fn Bench.adds(b: Bench) -> u64 {
     std.sync.Shared.with_mutex(b.client) { mut c => c.adds } + std.sync.Shared.with_mutex(b.engine) { mut e => e.adds }
 }
 fn Bench.left(b: Bench) -> u64 {
-    std.sync.Shared.with_mutex(b.client) { mut c => c.items.len() } + std.sync.Shared.with_mutex(b.engine) { mut e => e.torrents.len() }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.len() } + std.sync.Shared.with_mutex(b.engine) { mut e => e.uploads.len() }
 }
 
 test "one grabber fails and the other takes over, and the same post under another name is not tried again" {
     let b = Bench.new()
     let m = a_mind("a1")
     let twin = pretend.parcel("dead-1")
-    let offers: Vec<(str, arrtery.Parcel)> = [hands("dead-1"), ("the same again", twin), lends("btih:ep", 1)]
+    let offers: Vec<(str, arrtery.Parcel)> = [hands("dead-1"), ("the same again", twin), lends("swarm:ep", 1)]
     for _ in 0..30 {
         let _ = b.chase(mut m, [u(1)], offers)
         b.turn(mut m)
@@ -188,7 +188,7 @@ test "one grabber fails and the other takes over, and the same post under anothe
     let (adds, lib) = (std.sync.Shared.with_mutex(b.client) { mut c => c.adds }, b.library())
     b.end()
     assert m.end(1) == .Some(.Bad { flaw: .Missing }) && m.end(2) == .Some(.Filed)
-    assert adds == 1 && lib == ["btih:ep.E1.mkv"]
+    assert adds == 1 && lib == ["swarm:ep.E1.mkv"]
     // It was opened once to find out, and remembered so that it is not opened again.
     assert m.pages.notes.len() == 1
     assert m.said(.SetAside) == ["Harbour Lights S01E01: Parts of it are gone for good. This upload is set aside."]
@@ -197,7 +197,7 @@ test "being killed after anything the outside world saw never doubles, loses or 
     for lent in [false, true] { for lost in 0..8 { for lost2 in 0..8 {
         let b = Bench.new()
         let m = a_mind("a1")
-        let offers: Vec<(str, arrtery.Parcel)> = if lent { [lends("btih:ep", 3)] } else { [hands("good-1")] }
+        let offers: Vec<(str, arrtery.Parcel)> = if lent { [lends("swarm:ep", 3)] } else { [hands("good-1")] }
         for n in 0..20 {
             let _ = b.chase(mut m, [u(1), u(2), u(3)], offers)
             let saved = m.clone()
@@ -216,7 +216,7 @@ test "a lent file is copied, and its grabber goes on using it for as long as it 
     let m = a_mind("a1")
     std.sync.Shared.with_mutex(b.engine) { mut e => e.share = 7 }
     for _ in 0..6 {
-        let _ = b.chase(mut m, [u(1)], [lends("btih:ep", 1)])
+        let _ = b.chase(mut m, [u(1)], [lends("swarm:ep", 1)])
         b.turn(mut m)
     }
     let (sharing, copies) = (b.left(), std.sync.Shared.with_mutex(b.lib) { mut l => l.copies })
@@ -233,13 +233,13 @@ test "three of ten files are here already: they are never fetched, and the other
     std.sync.Shared.with_mutex(b.lib) { mut l => { l.units = [u(8), u(9), u(10)]; l.by = [OrderId { n: 99 }, OrderId { n: 99 }, OrderId { n: 99 }] } }
     let all: Vec<UnitId> = []
     for n in 1..=10 { all.push(u(n)) }
-    let _ = m.write("btih:pack", all, LENDS, 10)
+    let _ = m.write("swarm:pack", all, LENDS, 10)
     let early: u64 = 0
     let had: u64 = 0
     for n in 0..20 {
         b.turn(mut m)
         if n == 4 { early = b.library().len() }
-        let t = std.sync.Shared.with_mutex(b.engine) { mut e => e.torrents.clone() }
+        let t = std.sync.Shared.with_mutex(b.engine) { mut e => e.uploads.clone() }
         if t.get_view(0) is .Some(x) { had = x.have.count({ h => h }) }
     }
     let (lib, left) = (b.library(), b.left())
@@ -308,14 +308,14 @@ test "the same episode from two grabbers at once: one is taken, the others are l
     let b = Bench.new()
     let m = a_mind("a1")
     let one = m.write("good-1", [u(1)], HANDS, 1)
-    let two = m.write("btih:ep", [u(1)], LENDS, 1)
-    let slow = m.write("btih:other", [u(1)], LENDS, 9)
+    let two = m.write("swarm:ep", [u(1)], LENDS, 1)
+    let slow = m.write("swarm:other", [u(1)], LENDS, 9)
     for _ in 0..12 { b.turn(mut m) }
     let erased = std.sync.Shared.with_mutex(b.engine) { mut e => e.erased.clone() }
     b.end()
     let ends: Vec<Option<End>> = [m.end(one), m.end(two), m.end(slow)]
     assert ends.count({ e => e == .Some(End.Filed) }) == 1 && ends.count({ e => e == .Some(End.Beaten) }) == 2
-    assert erased.contains("btih:other")
+    assert erased.contains("swarm:other")
 }
 test "one job removed by hand is believed after three looks; everything gone at once is asked about" {
     let b = Bench.new()
@@ -364,19 +364,19 @@ test "a list that comes back by itself needs no answer" {
 test "two arrteries and a person share one client and one upload, and nobody loses anything" {
     let b = Bench.new()
     let (one, two) = (a_mind("a1"), a_mind("b2"))
-    std.sync.Shared.with_mutex(b.engine) { mut e => e.torrents.push(swarm.Torrent { hash: "btih:mine", title: "Mine", have: [true], by_hand: true }) }
-    let _ = one.write("btih:mine", [u(1)], LENDS, 1)
-    let _ = one.write("btih:x", [u(2)], LENDS, 2)
-    let _ = two.write("btih:x", [u(2)], LENDS, 2)
+    std.sync.Shared.with_mutex(b.engine) { mut e => e.uploads.push(swarm.Upload { hash: "swarm:mine", title: "Mine", have: [true], by_hand: true }) }
+    let _ = one.write("swarm:mine", [u(1)], LENDS, 1)
+    let _ = one.write("swarm:x", [u(2)], LENDS, 2)
+    let _ = two.write("swarm:x", [u(2)], LENDS, 2)
     for _ in 0..12 {
         b.turn(mut one)
         b.look(mut two)
     }
-    let (hashes, adds) = std.sync.Shared.with_mutex(b.engine) { mut e => (e.torrents.map({ t => t.hash.clone() }), e.adds) }
+    let (hashes, adds) = std.sync.Shared.with_mutex(b.engine) { mut e => (e.uploads.map({ t => t.hash.clone() }), e.adds) }
     b.end()
     assert one.end(1) == .Some(.Filed) && one.end(2) == .Some(.Filed) && two.end(1).is_some()
-    assert hashes == ["btih:mine"] && adds == 1
-    assert one.lends.strays.any({ j => j.id == "btih:mine" })
+    assert hashes == ["swarm:mine"] && adds == 1
+    assert one.lends.strays.any({ j => j.id == "swarm:mine" })
 }
 test "a locked post keeps its data while another is tried, and opens when the password comes" {
     let b = Bench.new()
@@ -458,7 +458,7 @@ test "a job that stands still is given up, in time that counts, and tried elsewh
     let b = Bench.new()
     let m = a_mind("a1")
     // Nobody has this one, so it waits for people who never come.
-    let _ = m.write("btih:dead-1", [u(1)], LENDS, 3)
+    let _ = m.write("swarm:dead-1", [u(1)], LENDS, 3)
     for _ in 0..10 { b.turn(mut m) }
     // A week with arrtery switched off is not a week of standing still.
     m.now += 7 * DAY
@@ -546,7 +546,7 @@ test "when no grabber can work, one order keeps its place; a second waits for on
     m.now += DAY
     let two = b.chase(mut m, [u(1)], [hands("good-1"), hands("good-2")])
     assert two.orders.is_empty()
-    let three = b.chase(mut m, [u(1)], [hands("good-1"), hands("good-2"), lends("btih:ep", 1)])
+    let three = b.chase(mut m, [u(1)], [hands("good-1"), hands("good-2"), lends("swarm:ep", 1)])
     assert three.orders.len() == 1 && m.order(2).grabber == LENDS
     b.end()
 }

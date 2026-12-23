@@ -24,7 +24,7 @@ pub struct Client {
     clock: u64 = 0
 }
 /// Mistakes a real adapter could make. The laws must catch every one.
-@derive(Copy, Eq, Show) pub enum Bug { None, Doubles, Forgets, Empties, Blames, Fidgets, Grabs, Shares }
+@derive(Copy, Eq, Show) pub enum Bug { None, Doubles, Forgets, Empties, Blames, Fidgets, Grabs, Shares, Nods }
 
 fn size(i: Item) -> u64 { 3 }
 fn is(i: Item, sort: str) -> bool { i.parcel.prints.any({ p => p.starts_with(sort) }) }
@@ -102,7 +102,8 @@ pub layer Pretend(c: std.sync.Shared<std.sync.Mutex<Client>>): arrtery.Grabber {
     }
     fn files(id: str) -> Vec<arrtery.File> { std.sync.Shared.with_mutex(c) { mut c => files(c, id) } }
     fn put(order: arrtery.Order) -> () fails { arrtery.Snag } {
-        let hidden = std.sync.Shared.with_mutex(c) { mut c => c.hidden }
+        let (hidden, nods) = std.sync.Shared.with_mutex(c) { mut c => (c.hidden, c.fault == .Nods) }
+        if hidden && nods { return }
         if hidden { fail snag(.Offline, "no answer") }
         std.sync.Shared.with_mutex(c) { mut c => add(mut c, order) }
     }
