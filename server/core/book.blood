@@ -66,10 +66,15 @@ fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64
     let together = vanished_together(mine, v, me)
     // First of all, and for all of them, write down who is missing. A look that is cut short after closing one of
     // them would otherwise leave the next look with a single job gone, which means something else.
-    for o in mut mine {
-        try { miss(mut o, v, together, me, now)? } catch {
-            Changed {} => continue
-            _ => ?
+    // Those that nobody had missed before go first, so that all of them are marked before any is given up.
+    let new = mine.map({ o => o.absent == 0 })
+    for first in [true, false] {
+        for i in 0..mine.len() {
+            if new[i] != first { continue }
+            try { miss(mut mine[i], v, together, me, now)? } catch {
+                Changed {} => continue
+                _ => ?
+            }
         }
     }
     let room = v.room
