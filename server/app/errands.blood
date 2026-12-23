@@ -1,0 +1,131 @@
+/// How requests hand work to the tasks of the library, and how those tasks are told to stop.
+namespace app
+
+@derive(Copy, Eq, Show) pub enum Hand { Shows, Films, Reader, Painter, Finder }
+
+pub shareable service Errands {
+    /// There is something to do for this one now.
+    fn wake(who: Hand)
+    /// Waits for `wake`, or for so long. False: arrtery is stopping.
+    fn rest(who: Hand, ms: u64) -> bool
+    fn open() -> bool
+    fn close()
+}
+
+pub layer Errands.Handed: Errands {
+    let shows: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move shows)
+    let films: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move films)
+    let reader: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move reader)
+    let painter: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move painter)
+    let finder: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move finder)
+    fn wake(who: Hand) {
+        match who {
+            .Shows => nudge(shows)
+            .Films => nudge(films)
+            .Reader => nudge(reader)
+            .Painter => nudge(painter)
+            .Finder => nudge(finder)
+        }
+    }
+    fn rest(who: Hand, ms: u64) -> bool {
+        match who {
+            .Shows => wait_ms(shows, ms)
+            .Films => wait_ms(films, ms)
+            .Reader => wait_ms(reader, ms)
+            .Painter => wait_ms(painter, ms)
+            .Finder => wait_ms(finder, ms)
+        }
+    }
+    fn open() -> bool { !(reader.try_recv() is .Err(.Closed)) }
+    fn close() {
+        shows.close()
+        films.close()
+        reader.close()
+        painter.close()
+        finder.close()
+    }
+}
+fn wait_ms(c: std.sync.Channel<bool>, ms: u64) -> bool { !(c.recv_timeout(ms * 1_000_000) is .Err(.Closed)) }
+
+// ---- looking for something that exists
+
+/// What came of looking for some words outside.
+pub struct Search {
+    words: str
+    kind: Option<arrtery.Kind>
+    looking: bool
+    at: u64
+    found: Vec<arrtery.Found> = []
+    snag: Option<arrtery.Snag> = .None
+}
+
+/// A search is a question and an answer that comes later: whoever asked is told that somebody is looking, and asks
+/// again when open pages hear `find`.
+pub shareable service Searches {
+    /// What is known about these words. Nothing yet: the finder is sent for it.
+    fn ask(words: str, kind: Option<arrtery.Kind>, now: u64) -> Search
+    /// For the finder: the newest question nobody has answered. Older ones are of somebody who typed on.
+    fn next() -> Option<Search>
+    fn answer(s: Search)
+    /// Something that was found in the last minutes, by one of its numbers.
+    fn recall(kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<arrtery.Found>
+}
+
+/// So many are remembered, and for so long.
+const REMEMBERED: u64 = 30
+const GOOD_FOR: u64 = 600
+
+pub layer Searches.Remembered: Searches needs { Errands } {
+    let all: std.sync.Mutex<Vec<Search>> = no_searches()
+    defer drop_searches(move all)
+    fn ask(words: str, kind: Option<arrtery.Kind>, now: u64) -> Search {
+        let (s, new): (Search, bool) = all.with { mut a => {
+            let at = a.find_index({ s => s.words == words && s.kind == kind })
+            if at is .Some(i) && (a[i].looking || (a[i].snag is .None && now < a[i].at + GOOD_FOR && now + GOOD_FOR > a[i].at) || (a[i].snag is .Some(_) && now < a[i].at + 5 && now + 5 > a[i].at)) { return (a[i].clone(), false) }
+            let s = Search { words: words.clone(), kind, looking: true, at: now }
+            // What was found before is shown until there is something newer.
+            if at is .Some(i) {
+                s.found = a[i].found.clone()
+                let _ = a.try_remove(i)
+            }
+            while a.len() >= REMEMBERED { let _ = a.try_remove(0) }
+            a.push(s.clone())
+            (s, true)
+        } }
+        if new { Errands.wake(.Finder) }
+        s
+    }
+    fn next() -> Option<Search> {
+        all.with { mut a => {
+            let newest: Option<Search> = .None
+            for i in 0..a.len() {
+                let k = a.len() - 1 - i
+                if !a[k].looking { continue }
+                if newest is .None { newest = .Some(a[k].clone()) } else {
+                    // Asked again it is looked for again.
+                    a[k].looking = false
+                    a[k].at = 0
+                }
+            }
+            newest
+        } }
+    }
+    fn answer(s: Search) {
+        all.with { mut a => {
+            if a.find_index({ x => x.words == s.words && x.kind == s.kind }) is .Some(i) { a[i] = s.clone() }
+        } }
+    }
+    fn recall(kind: arrtery.Kind, ids: Vec<arrtery.Pair>) -> Option<arrtery.Found> {
+        all.with { mut a => {
+            for s in a { for f in s.found { if f.name.kind == kind && f.name.ids.any({ p => ids.contains(p) }) { return .Some(f.clone()) } } }
+            .None
+        } }
+    }
+}
+fn no_searches() -> std.sync.Mutex<Vec<Search>> { std.sync.Mutex.new([]) }
+fn drop_searches(move all: std.sync.Mutex<Vec<Search>>) { let _ = std.sync.Mutex.into_inner(move all) }
