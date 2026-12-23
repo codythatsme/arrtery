@@ -109,10 +109,19 @@ fn Episode.told(e: Episode, season: u32, number: u32, absolute: Option<u32>) -> 
     }
 }
 /// The moment when there is one. For something that comes out some time in a day TVmaze says noon, which nobody meant.
+/// It gives moments in UTC, and half past eleven in New York is another day there. Daily shows are named by the day on
+/// their own wall, so the moment is written with that.
 fn Episode.airs(e: Episode) -> str {
     let (day, hour, moment) = (some(e.airdate), some(e.airtime), some(e.airstamp))
-    if !hour.is_empty() && !moment.is_empty() { moment } else { day }
+    if hour.is_empty() || moment.is_empty() { return day }
+    let at = std.time.parse_rfc3339(moment) ?? { return moment }
+    let wall = std.time.parse_rfc3339("${day}T$hour:00Z") ?? { return moment }
+    let ahead = (wall.ns - at.ns) / 60_000_000_000
+    let far = if ahead < 0 { -ahead } else { ahead }
+    if far > 14 * 60 { return moment }
+    "${day}T$hour:00${if ahead < 0 { "-" } else { "+" }}${two(far / 60)}:${two(far % 60)}"
 }
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// Whether people count this show's episodes from the very first, whatever the season. That is how anime is posted.
 fn Show.counts_through(s: Show) -> bool {

@@ -95,7 +95,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     defer handle.release()
     note("arrtery $VERSION${if s.development { ", for development," } else { "" }} is at ${whereabouts(s.address, handle.port(), native.my_address())} and keeps its things in ${s.home}")
     if ownerless { note("It has no owner yet. Open that address in a browser within the hour and make it yours. After that it has to be restarted first.") }
-    provide { IntoWorld(s.world), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, opensubtitles.Desk.Shared(if s.world.is_empty() { opensubtitles.OURS } else { "pretend-opensubtitles-key" }), Desk(site, Here { home: s.home.clone(), world: s.world.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    provide { IntoWorld(s.world), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, store.Glances.Kept, opensubtitles.Desk.Shared(if s.world.is_empty() { opensubtitles.OURS } else { "pretend-opensubtitles-key" }), Desk(site, Here { home: s.home.clone(), world: s.world.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
         defer std.sync.Channel.release(move stopping)
         let stopped: std.sync.Channel<bool> = std.sync.Channel.new(1)
@@ -109,6 +109,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             let shows = fork { watch("tv") }
             let films = fork { watch("films") }
             let minding = fork { mind(s.home) }
+            let library = fork { tend_library(s.development, s.home) }
             let trouble: str = try {
                 server.run_on_signals(signals)?
                 ""
@@ -122,6 +123,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             asks.close()
             Roots.close()
             Minding.close()
+            Errands.close()
             pool.close()
             slow_pool.close()
             secret_pool.close()
@@ -132,6 +134,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             shows.join_ok()
             films.join_ok()
             minding.join_ok()
+            library.join_ok()
             stopped.close()
             insisting.join_ok()
             if !trouble.is_empty() { fail Hitch { said: "The web server stopped: $trouble." } }
@@ -140,13 +143,14 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     note("arrtery has stopped")
 }
 
-/// A disk that hangs holds whoever asked it something, for as long as it likes. When arrtery is told to stop it does,
-/// after a few seconds, and leaves them behind: they only look, and what was written down is safe.
+/// A disk that hangs holds whoever asked it something, for as long as it likes, and so does an extension that takes a
+/// long pause. When arrtery is told to stop it does, after a few seconds, and leaves them behind: whatever they are at,
+/// being killed there loses nothing (rule 2).
 const PATIENCE_NS: u64 = 3_000_000_000
 fn insist(stopping: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     let _ = stopping.recv() ?? true
     if stopped.recv_timeout(PATIENCE_NS) is .Err(.Timeout) {
-        problem("A disk does not answer, so arrtery stops without waiting for it.")
+        problem("A disk or somebody outside does not answer, so arrtery stops without waiting for it.")
         std.sys.Process.exit(0)
     }
 }

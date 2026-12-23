@@ -25,7 +25,7 @@ test "a show comes with its names, its country and its episodes" {
         assert f.language == "no" && f.country == "NO" && f.minutes == 58 && f.ended && f.poster == "https://static.tvmaze.com/o.jpg"
         assert f.aliases == [arrtery.Alias { title: "Havnelys", country: "NO" }, arrtery.Alias { title: "Hafenlichter", country: "DE" }]
         assert f.episodes.map({ e => (e.season, e.episode, e.airs.clone()) }) == [
-            (1, 1, "2021-03-04T20:00:00+00:00"), (1, 2, ""),
+            (1, 1, "2021-03-04T21:00:00+01:00"), (1, 2, ""),
             // Specials in the order TVmaze heard of them, and noon is not a time anybody meant.
             (0, 1, "2021-12-24"), (0, 2, "2021-02-01"),
         ]
@@ -120,9 +120,37 @@ test "never more than twenty calls in any ten seconds" {
     assert made.len() > 200
     for i in 0..made.len() - 20 { assert made[i + 20] - made[i] > 10_000_000_000 }
 }
+/// Whoever is asked while another question is still open says so.
+layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { std.sys.Clock } {
+    fn send(ask: arrtery.Ask) -> arrtery.Answer {
+        let others = open.with { n => n.fetch_add(1, .SeqCst) }
+        std.sys.Clock.sleep(std.time.millis(20))
+        let _ = open.with { n => n.fetch_sub(1, .SeqCst) }
+        arrtery.Answer { status: if others == 0 { 200 } else { 500 }, headers: [], body: b"[]" }
+    }
+}
+test "one question at a time, whoever asks, so that one connection does" {
+    let open = std.sync.Shared.new_atomic<u64>(0)
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Crowd(open) } { provide { Pace.Shared() } { provide { Tvmaze(kit()) } {
+        let fine = std.tasks.par_map([i for i in 0..4u64], { i => (try arrtery.Catalogue.search("x$i", .Show)).is_ok() })
+        assert fine == [true, true, true, true]
+    } } } }
+    std.sync.Shared.release_atomic(move open)
+}
 test "who comes when the line is a minute long is told so" {
     let line: u64 = 0
     let taken: u64 = 0
     for _ in 0..500 { if take_turn(mut line, 0, 1) is .Some(_) { taken += 1 } }
     assert taken > 80 && taken < 100
+}
+
+test "a moment is told with the day on the wall where it was shown" {
+    let late = Episode { airdate: .Some("2026-12-23"), airtime: .Some("23:35"), airstamp: .Some("2026-12-24T04:35:00+00:00"), ..episode(1, 1, 1) }
+    assert late.airs() == "2026-12-23T23:35:00-05:00"
+    assert std.time.parse_rfc3339(late.airs())?.ns == std.time.parse_rfc3339("2026-12-24T04:35:00Z")?.ns
+    let india = Episode { airdate: .Some("2026-12-24"), airtime: .Some("21:00"), airstamp: .Some("2026-12-24T15:30:00+00:00"), ..episode(1, 1, 1) }
+    assert india.airs() == "2026-12-24T21:00:00+05:30"
+    // Nonsense is passed on as it came.
+    let odd = Episode { airdate: .Some("2026-12-20"), airtime: .Some("21:00"), airstamp: .Some("2026-12-24T15:30:00+00:00"), ..episode(1, 1, 1) }
+    assert odd.airs() == "2026-12-24T15:30:00+00:00"
 }

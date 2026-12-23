@@ -1,0 +1,97 @@
+namespace core
+
+fn listed(season: u32, episode: u32, title: str, airs: str, id: str) -> arrtery.Episode {
+    arrtery.Episode { season, episode, title: title.clone(), airs: airs.clone(), ids: if id == "" { [] } else { [arrtery.Pair { key: "tvmaze", value: id.clone() }] } }
+}
+/// The units after a list was kept, as the store does it.
+fn counted_after(known: Vec<Counted>, list: Vec<arrtery.Episode>, mut next: u64) -> Vec<Counted> {
+    let found = assign(known, list)
+    let out: Vec<Counted> = []
+    for i in 0..list.len() {
+        let unit = if found[i] is .Some(u) { u } else {
+            next += 1
+            UnitId { n: next }
+        }
+        out.push(Counted { unit, ids: list[i].ids.clone(), mine: .Some((list[i].season, list[i].episode)), name: list[i].title.clone(), day: day_of(list[i]) })
+    }
+    out
+}
+fn numbers_of(all: Vec<Option<UnitId>>) -> Vec<u64> { all.map({ u => if u is .Some(x) { x.n } else { 0 } }) }
+
+test "a list that is counted anew moves the numbers and not the units" {
+    let next: u64 = 0
+    let first = counted_after([], [listed(1, 1, "Pilot", "2025-01-01", "11"), listed(1, 2, "Glass", "2025-01-08", "12"), listed(1, 3, "Salt", "2025-01-15", "13")], mut next)
+    assert first.map({ c => c.unit.n }) == [1, 2, 3]
+    // Somebody put a special in front of the second one.
+    assert numbers_of(assign(first, [listed(1, 1, "Pilot", "2025-01-01", "11"), listed(1, 2, "Before the Glass", "2025-01-07", "19"), listed(1, 3, "Glass", "2025-01-08", "12"), listed(1, 4, "Salt", "2025-01-15", "13")])) == [1, 0, 2, 3]
+    // Two were swapped, and one has a new name.
+    assert numbers_of(assign(first, [listed(1, 1, "Glass", "2025-01-08", "12"), listed(1, 2, "The Beginning", "2025-01-01", "11"), listed(1, 3, "Salt", "", "13")])) == [2, 1, 3]
+}
+test "a list without numbers of its own goes by the place" {
+    let next: u64 = 0
+    let first = counted_after([], [listed(1, 1, "TBA", "", ""), listed(1, 2, "TBA", "", "")], mut next)
+    assert numbers_of(assign(first, [listed(1, 1, "Pilot", "2025-01-01", ""), listed(1, 2, "Glass", "2025-01-08", ""), listed(1, 3, "Salt", "", "")])) == [1, 2, 0]
+}
+test "an entry that was made anew in the same place is the same episode" {
+    let next: u64 = 0
+    let first = counted_after([], [listed(1, 1, "TBA", "", "11")], mut next)
+    assert numbers_of(assign(first, [listed(1, 1, "Pilot", "2025-01-01", "77")])) == [1]
+}
+test "another catalogue counts the same episodes its own way" {
+    // As aired: a pilot and three more. Elsewhere the pilot is a special.
+    let known: Vec<Counted> = [
+        Counted { unit: UnitId { n: 1 }, other: .Some((1, 1)), name: "Pilot", day: "2025-01-09" }
+        Counted { unit: UnitId { n: 2 }, other: .Some((1, 2)), name: "The Copper Kettle", day: "2025-01-16" }
+        Counted { unit: UnitId { n: 3 }, other: .Some((1, 3)), name: "", day: "2025-01-23" }
+        Counted { unit: UnitId { n: 4 }, other: .Some((1, 4)), name: "TBA", day: "" }
+    ]
+    let list: Vec<arrtery.Episode> = [listed(0, 1, "Pilot", "2025-01-09", "a"), listed(1, 1, "The Copper Kettle", "2025-01-16", "b"), listed(1, 2, "The Late Ferry", "2025-01-23", "c"), listed(1, 3, "The Salted Piano", "2025-01-30", "d")]
+    // The last one is not the third, which is another day's, and nothing says that it is the fourth.
+    assert numbers_of(assign(known, list)) == [1, 2, 3, 0]
+}
+test "whatever a list becomes, a unit is one episode and keeps its number there" {
+    verify.property(seed: 91, trials: 400) { mut t =>
+        let next: u64 = 0
+        let known: Vec<Counted> = []
+        let fine = true
+        for _ in 0u64..4 {
+            let list: Vec<arrtery.Episode> = []
+            for e in 1u32..=t.pick(8).to_u32() + 1 {
+                let id = t.pick(12)
+                if list.any({ x => x.ids[0].value == "$id" }) { continue }
+                list.push(listed(1, e, "N${t.pick(4)}", "2025-01-1${t.pick(9)}", "$id"))
+            }
+            let after = counted_after(known, list, mut next)
+            for i in 0..after.len() {
+                // Nobody is two episodes, and who was known by a number at the catalogue still is.
+                fine = fine && after.count({ x => x.unit == after[i].unit }) == 1
+                if known.find({ k => k.ids == after[i].ids }) is .Some(k) { fine = fine && k.unit == after[i].unit }
+            }
+            known = after
+        }
+        fine
+    }
+}
+
+test "what is on is asked about every day, what is over hardly ever, and nothing waits for more than 150 days" {
+    let now: u64 = 1_798_134_000
+    let t = a_show(7)
+    let old = an_episode(t, 1, 1)
+    let soon = Unit { out: .At { secs: now + 3 * DAY }, ..old.clone() }
+    let far = Unit { out: .At { secs: now + 90 * DAY }, ..old.clone() }
+    let (on, between) = (ask_again(t, [old.clone(), soon], now) - now, ask_again(t, [old.clone(), far], now) - now)
+    t.ended = true
+    let over = ask_again(t, [old.clone()], now) - now
+    assert on <= DAY * 11 / 10 && between > 6 * DAY && between < 8 * DAY && over > 80 * DAY
+    for n in 1u64..300 {
+        let f = Title { id: TitleId { n }, ..a_film(n) }
+        for u in [a_unit(f, 1, .Unknown), a_unit(f, 1, .Day { day: 100 }), a_unit(f, 1, .Day { day: 30_000 })] {
+            assert ask_again(f, [u.clone()], now) <= now + 150 * DAY && ask_again(f, [u.clone()], now) > now + DAY
+        }
+        assert ask_again(Title { id: TitleId { n }, ..t.clone() }, [old.clone()], now) <= now + 150 * DAY
+    }
+    // A thousand that were added together do not come back together.
+    let moments: Vec<u64> = []
+    for n in 1u64..=1_000 { moments.push(ask_again(Title { id: TitleId { n }, ..t.clone() }, [old.clone()], now) / DAY) }
+    for m in moments { assert moments.count({ x => x == m }) < 120 }
+}

@@ -1,0 +1,25 @@
+/// `core.Names`: what the name of a file or a post means for one of our titles. What the owner said about a name comes
+/// first; then `parse` reads it, with every way the title is counted.
+namespace app
+
+pub layer Names.Read: core.Names needs { native.Db } {
+    fn read(title: core.TitleId, path: str) -> core.Match fails { arrtery.Snag } { meaning(title, path) catch { t => fail t.snag() } }
+}
+
+priv fn meaning(id: core.TitleId, path: str) -> core.Match needs { native.Db } fails { native.DbTrouble } {
+    let l = core.label_of(path)
+    let m = core.Match { sure: .No { said: "arrtery does not have this title any more." }, look: l.look, repack: l.repack, group: l.group.clone() }
+    let name = core.name_of(path)
+    for s in store.settled_names(id)? {
+        if !core.same_text(s.name, path) && !core.same_text(s.name, name) { continue }
+        return if s.units.is_empty() { core.Match { sure: .No { said: "You said that it is something else." }, ..m } } else { core.Match { sure: .Settled, units: s.units.clone(), ..m } }
+    }
+    let .Some(f) = store.folio(id)? else { return m }
+    // Others that begin with the same word: "Ember Island S01E02" is no episode of Ember when there is an Ember Island.
+    let volumes: Vec<core.Volume> = [core.Volume { title: f.title.clone(), units: f.units.clone() }]
+    let near = store.titles_like(f.title.name.kind, f.title.name.title)?.filter({ t => t != id }).map({ t => t.n })
+    if !near.is_empty() { for o in store.folios(.These { ids: near })? { volumes.push(core.Volume { title: o.title.clone(), units: o.units.clone() }) } }
+    let k = core.known_of(volumes)
+    if path.contains("/") && core.is_video(path) { return core.place_in(k, volumes[0], path, true) }
+    core.match_of(k, id, parse.read(name))
+}

@@ -112,6 +112,29 @@ fn at_door(job: DoorJob) -> DoorWord needs { arrtery.SignIn } fails { arrtery.Sn
     }
 }
 
+// ---- looking things up
+
+/// What a catalogue is asked, and what it says.
+pub enum Question { Search { kind: arrtery.Kind, words: str }, Facts { name: arrtery.Name } }
+pub enum Reply { Found { all: Vec<arrtery.Found> }, Facts { of: Option<arrtery.Facts> } }
+
+/// Whose word counts for films, and whose for shows.
+pub fn catalogue_of(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } else { "tvmaze" } }
+
+fn consult(part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {
+    match part {
+        "tmdb" => provide { tmdb.Tmdb(kit) } { reply_to(q)? }
+        "tvmaze" => provide { tvmaze.Tvmaze(kit) } { reply_to(q)? }
+        _ => fail unknown(part)
+    }
+}
+fn reply_to(q: Question) -> Reply needs { arrtery.Catalogue } fails { arrtery.Snag } {
+    match q {
+        .Search { kind, words } => .Found { all: arrtery.Catalogue.search(words, kind)? }
+        .Facts { name } => .Facts { of: arrtery.Catalogue.facts(name)? }
+    }
+}
+
 // ---- in good time
 
 /// Whatever a part asks, and however often, it is over by `until`, on the clock that only runs.

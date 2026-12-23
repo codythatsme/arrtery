@@ -1,0 +1,94 @@
+namespace store
+
+/// The order book in the database. Everything `core.ledger_laws` asks, and `may_open` is asked inside the same write
+/// that opens the order, so two writers never open what only one may.
+pub layer Books: core.Ledger needs { native.Db } {
+    fn open(order: core.Order, parcel: arrtery.Parcel, beside: Vec<core.OrderId>, news: Vec<core.News>) -> Option<core.OrderId> fails { arrtery.Snag } {
+        open_order(order, parcel, beside, news) catch { t => fail t.snag() }
+    }
+    fn running(grabber: Option<core.ConnectionId>) -> Vec<core.Order> fails { arrtery.Snag } {
+        native.read { mut tx => running_in(mut tx, grabber)? } catch { t => fail t.snag() }
+    }
+    fn get(id: core.OrderId) -> Option<core.Order> fails { arrtery.Snag } { get_order(id) catch { t => fail t.snag() } }
+    fn parcel(id: core.OrderId) -> arrtery.Parcel fails { arrtery.Snag } { get_parcel(id) catch { t => fail t.snag() } }
+    fn save(order: core.Order, news: Vec<core.News>) -> bool fails { arrtery.Snag } { save_order(order, news) catch { t => fail t.snag() } }
+    fn tried(title: core.TitleId) -> Vec<core.Tried> fails { arrtery.Snag } {
+        native.read { mut tx => tried_in(mut tx, title)? } catch { t => fail t.snag() }
+    }
+    fn note(tried: core.Tried) -> () fails { arrtery.Snag } { note_tried(tried) catch { t => fail t.snag() } }
+    fn skip_past(id: core.OrderId) -> () fails { arrtery.Snag } {
+        let _ = native.run(sql"INSERT INTO counter(name, last) VALUES ('orders', ${id.n}) ON CONFLICT(name) DO UPDATE SET last = max(last, excluded.last)") catch { t => fail t.snag() }
+    }
+}
+
+fn order_columns() -> sql.Query { sql"id, rev, title, grabber, source, stage, how, post, season, crew, look, urgency, bytes, made, ended, rest" }
+
+fn open_order(o: core.Order, parcel: arrtery.Parcel, beside: Vec<core.OrderId>, news: Vec<core.News>) -> Option<core.OrderId> needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        if !core.may_open(running_in(mut tx, .None)?, tried_in(mut tx, o.title)?, o, beside) { return .None }
+        let id = tx.value<u64>(sql"INSERT INTO counter(name, last) VALUES ('orders', 1) ON CONFLICT(name) DO UPDATE SET last = last + 1 RETURNING last")?
+        let (stage, how) = stage_words(o.stage)
+        tx.run(sql"INSERT INTO orders(${order_columns()}) VALUES ($id, 1, ${o.title.n}, ${o.grabber.n}, ${o.source.n}, $stage, $how, ${o.post}, ${o.season}, ${o.group}, ${look_word(o.look)}, ${urgency_word(o.urgency)}, ${signed(o.bytes)}, ${signed(o.made)}, ${signed(o.ended)}, ${std.json.encode(order_doc(o))})")?
+        let rest = ParcelDoc { kind: parcel.kind.clone(), prints: parcel.prints.clone(), bytes: parcel.bytes, passwords: parcel.passwords.clone(), extras: pair_docs(parcel.extras) }
+        tx.run(sql"INSERT INTO parcel(orders, body, rest) VALUES ($id, ${parcel.body}, ${std.json.encode(rest)})")?
+        add_news(mut tx, news)?
+        Option.Some(core.OrderId { n: id })
+    }?
+}
+
+fn save_order(o: core.Order, news: Vec<core.News>) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let (stage, how) = stage_words(o.stage)
+        let done = tx.run(sql"UPDATE orders SET rev = rev + 1, title = ${o.title.n}, grabber = ${o.grabber.n}, source = ${o.source.n}, stage = $stage, how = $how, post = ${o.post}, season = ${o.season}, crew = ${o.group}, look = ${look_word(o.look)}, urgency = ${urgency_word(o.urgency)}, bytes = ${signed(o.bytes)}, made = ${signed(o.made)}, ended = ${signed(o.ended)}, rest = ${std.json.encode(order_doc(o))} WHERE id = ${o.id.n} AND rev = ${o.rev} AND stage <> 'closed'")?
+        if done.changed == 0 { return false }
+        // What was in the parcel is not needed any more, and it can be large.
+        if !o.is_open() { tx.run(sql"DELETE FROM parcel WHERE orders = ${o.id.n}")? }
+        add_news(mut tx, news)?
+        true
+    }?
+}
+
+fn running_in(mut tx: native.Tx, grabber: Option<core.ConnectionId>) -> Vec<core.Order> needs { native.Db } fails { native.DbTrouble } {
+    let all = tx.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE stage <> 'closed' ORDER BY id")?
+    let out: Vec<core.Order> = []
+    for r in all {
+        if grabber is .Some(g) && g.n != r.grabber { continue }
+        out.push(r.order()?)
+    }
+    out
+}
+fn get_order(id: core.OrderId) -> Option<core.Order> needs { native.Db } fails { native.DbTrouble } {
+    let .Some(r) = native.first<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE id = ${id.n}")? else { return .None }
+    .Some(r.order()?)
+}
+
+@derive(sql.Row) struct ParcelRow { body: Vec<u8>, rest: str }
+fn get_parcel(id: core.OrderId) -> arrtery.Parcel needs { native.Db } fails { native.DbTrouble } {
+    let .Some(r) = native.first<ParcelRow>(sql"SELECT body, rest FROM parcel WHERE orders = ${id.n}")? else {
+        fail native.DbTrouble { why: .Absent, said: "What the source handed over for order ${id.n} is not kept any more." }
+    }
+    let d = doc_of<ParcelDoc>(r.rest, "the parcel of order ${id.n}")?
+    arrtery.Parcel { kind: d.kind.clone(), body: r.body.clone(), prints: d.prints.clone(), bytes: d.bytes, passwords: d.passwords.clone(), extras: pairs_of(d.extras) }
+}
+
+/// What was noted, and what became of every order that is settled. The oldest first.
+fn tried_in(mut tx: native.Tx, title: core.TitleId) -> Vec<core.Tried> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Tried> = []
+    for r in tx.rows<NotedRow>(sql"SELECT title, grabber, season, crew, how, at, prints, units, filled FROM noted WHERE title = ${title.n} ORDER BY id")? { out.push(r.tried()?) }
+    for r in tx.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE title = ${title.n} AND stage IN ('leaving', 'closed') ORDER BY id")? {
+        if r.order()?.tried() is .Some(t) { out.push(t.clone()) }
+    }
+    out.sort_by({ (a: core.Tried, b: core.Tried) -> Ordering => a.at.cmp(b.at) })
+    out
+}
+fn note_tried(t: core.Tried) needs { native.Db } fails { native.DbTrouble } {
+    let grabber: Option<u64> = if t.grabber is .Some(g) { .Some(g.n) } else { .None }
+    let _ = native.run(sql"INSERT INTO noted(title, grabber, season, crew, how, at, prints, units, filled) VALUES (${t.title.n}, $grabber, ${t.season}, ${t.group}, ${end_word(t.end)}, ${signed(t.at)}, ${std.json.encode(t.prints)}, ${ids_text(t.units)}, ${ids_text(t.filled)})")?
+}
+
+fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fails { native.DbTrouble } {
+    for n in news {
+        let title: Option<u64> = if n.title is .Some(t) { .Some(t.n) } else { .None }
+        tx.run(sql"INSERT INTO news(at, what, said, title, units) VALUES (${n.at}, ${what_word(n.what)}, ${n.said}, $title, ${ids_text(n.units)})")?
+    }
+}

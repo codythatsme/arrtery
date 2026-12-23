@@ -1,0 +1,82 @@
+/// `writer <database> write` opens, changes and closes orders until it dies, two at a time, and says each step only
+/// after the ledger took it. `writer <database> check` says whether everything fits together, then every step that is
+/// in the book.
+namespace store.kill
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks, native.C } {
+        let args = std.os.args()
+        try {
+            provide { native.Db.Open(args[0], .{}), store.Books } {
+                store.migrate("${args[0]}.before")?
+                if args[1] == "check" { check()? } else { write()? }
+            }
+            0
+        } catch {
+            native.DbTrouble { said, .. } | arrtery.Snag { said, .. } => {
+                std.sys.Stdio.eprintln(said)
+                1
+            }
+            std.sys.IoError { .. } => 1
+        }
+    }
+}
+
+const UNITS: u64 = 6
+
+fn write() needs { native.Db, core.Ledger, std.sys.Stdio, std.tasks.Tasks } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        tx.run(sql"INSERT OR IGNORE INTO title(id, kind, lead, added) VALUES (1, 'show', '', 1)")?
+        for id in 1u64..=UNITS { tx.run(sql"INSERT OR IGNORE INTO unit(id, title) VALUES ($id, 1)")? }
+    }?
+    let _ = all { lane(0), lane(1) }
+}
+
+/// Both lanes want the same units, so they are in each other's way all the time.
+fn lane(which: u64) needs { core.Ledger, std.sys.Stdio } {
+    let turn: u64 = which
+    let parcel = arrtery.Parcel { kind: "text/x-kill", body: Vec.filled(2_000, 7), prints: [] }
+    try {
+        while true {
+            turn += 1
+            let order = core.Order {
+                title: core.TitleId { n: 1 }, units: [core.UnitId { n: turn % UNITS + 1 }], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "Kill.Me.$turn",
+                prints: ["print-$which-$turn-${std.perf.now_ns()}"], made: turn,
+            }
+            let opened = core.Ledger.open(order, parcel, [], [core.News { at: turn, what: .Ordered, said: "opened" }])?
+            if opened is .Some(id) {
+                say("order ${id.n}")?
+                push_on(id)?
+            }
+        }
+    } catch {
+        arrtery.Snag { said, .. } => std.sys.Stdio.eprintln(said)
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("nobody listens")
+    }
+}
+fn push_on(id: core.OrderId) needs { core.Ledger, std.sys.Stdio } fails { arrtery.Snag, std.sys.IoError } {
+    for stage in [core.Stage.Held, core.Stage.Held, core.Stage.Leaving { how: .Bad { flaw: .Damaged } }, core.Stage.Closed { how: .Bad { flaw: .Damaged } }] {
+        let .Some(o) = core.Ledger.get(id)? else { return }
+        o.stage = stage
+        o.ended = o.made
+        if core.Ledger.save(o, [core.News { at: o.made, what: .Trouble, said: "changed" }])? { say("change ${id.n} ${o.rev + 1}")? }
+    }
+}
+
+fn check() needs { native.Db, core.Ledger, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError } {
+    let running = core.Ledger.running(.None)?
+    let whole = native.column<str>(sql"PRAGMA integrity_check")? == ["ok"] && native.column<str>(sql"SELECT \"table\" FROM pragma_foreign_key_check")?.is_empty()
+    // Every order came with one line of news, and so did every change. An order that runs has its parcel, and no other.
+    let news = native.value<u64>(sql"SELECT count(*) FROM news")? == native.value<u64>(sql"SELECT coalesce(sum(rev), 0) FROM orders")?
+    let parcels = native.value<u64>(sql"SELECT count(*) FROM parcel")? == running.len() && native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND id NOT IN (SELECT orders FROM parcel)")? == 0
+    let twice = false
+    for a in running { for b in running { twice = twice || (a.id != b.id && a.is_live() && b.is_live() && a.units == b.units) } }
+    say(if whole && news && parcels && !twice { "sound" } else { "broken" })?
+    for id in native.column<u64>(sql"SELECT id FROM orders")? {
+        let .Some(o) = core.Ledger.get(core.OrderId { n: id })? else { continue }
+        say("order $id")?
+        for rev in 2..=o.rev { say("change $id $rev")? }
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
