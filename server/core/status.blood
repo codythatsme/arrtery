@@ -32,6 +32,7 @@ pub struct Around {
     files: Vec<File> = []
     orders: Vec<Order> = []               // the open ones
     hunts: Vec<Hunt> = []
+    tried: Vec<Tried> = []                // how earlier orders ended
     away: Vec<str> = []                   // roots that cannot be seen now
     filing: Vec<UnitId> = []              // in a `Filing` that is not done, of an order that is still open
     desks: Vec<Desk> = []
@@ -70,7 +71,7 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     }
     let since = hunted_since(t, u, a.wants) ?? now
     let h = a.hunts.find({ h => h.unit == u.id }) ?? Hunt { unit: u.id }
-    let due = h.due(since, 0)
+    let due = h.due(since, failed_at(a.tried, u.id))
     if h.looked == 0 || h.looked < since || due <= now { return Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(now) } }
     let said = if h.found == 0 { "Nobody has it right now." } else if h.asks > 0 { "Something was found, and only you can say whether it is this." } else if h.found == 1 { "One upload was found, and it will not do." } else { "${h.found} uploads were found, and none of them will do." }
     Status { is: .Wanted, said, next_try: .Some(due) }
