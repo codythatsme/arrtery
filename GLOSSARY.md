@@ -85,6 +85,20 @@ _Avoid_: download, grab
 What a Grabber holds, whoever started it.
 _Avoid_: task, download
 
+**Desk**:
+A connected Grabber as deciding sees it: what it takes, and whether it can work now.
+
+**Ledger**:
+Where Orders are written down before anybody hears of them.
+
+**Set aside**:
+What happens to a Post that failed. It is not tried again there, or anywhere, and its name is not held against others.
+_Avoid_: blacklist, blocklist, ban
+
+**Hunt**:
+What is remembered of looking for one Unit: when, how often, and what turned up.
+_Avoid_: search history
+
 **Fault**:
 Something wrong with the Post. arrtery tries another one.
 _Avoid_: error
@@ -110,6 +124,10 @@ _Avoid_: path
 **File**:
 A video at a Place that holds one or more Units.
 _Avoid_: episode file, movie file
+
+**Filing**:
+One finished file on its way to its Place, written down before it moves.
+_Avoid_: import
 
 **Suspect**:
 A File that could not be seen last time. It is not treated as deleted.

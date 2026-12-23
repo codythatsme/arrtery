@@ -566,3 +566,32 @@ test "what somebody asks for by name overtakes the line, and its grabber hears o
     b.end()
     assert adds == 4                               // hearing of it again is not a second download
 }
+test "what is missing at one grabber is asked of the next, and what is broken is not" {
+    for broken in [false, true] {
+        let b = Bench.new()
+        let m = a_mind("a1")
+        m.desks[1].accepts.push(pretend.KIND.clone())
+        let offers: Vec<(str, arrtery.Parcel)> = [hands(if broken { "half-1" } else { "dead-1" })]
+        for _ in 0..6 {
+            let _ = b.chase(mut m, [u(4)], offers)
+            b.turn(mut m)
+        }
+        b.end()
+        assert m.end(1).is_some()
+        assert m.pages.orders.len() == if broken { 1 } else { 2 }
+        if !broken { assert m.order(2).grabber == LENDS && m.order(2).post == "dead-1" }
+    }
+}
+test "a job given up and finished all the same counts as the success it was" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = m.write("good-1", [u(1)], HANDS, 1)
+    for _ in 0..2 { b.turn(mut m) }
+    // Given up at the very moment when the last of it arrives.
+    m.pages.orders[0].stage = .Leaving { how: .Stalled }
+    for _ in 0..2 { std.sync.Shared.with_mutex(b.client) { mut c => c.tick() } }
+    b.look(mut m)
+    let lib = b.library()
+    b.end()
+    assert lib == ["good-1.[a1-1]"] && m.end(1) == .Some(.Filed)
+}
