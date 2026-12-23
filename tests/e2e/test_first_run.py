@@ -1,8 +1,7 @@
 """The whole of setup in a real browser, by touch, against the real server and the pretend world."""
-import subprocess
 import unittest
 
-from harness import E2E, ROOT
+from harness import E2E, ROOT, to_the_end
 
 WEB = ROOT / "out" / "web"
 
@@ -11,9 +10,7 @@ WEB = ROOT / "out" / "web"
 class FirstRun(E2E):
     def play(self, *names):
         """The browser driver is Node's: ui/browser.mjs. It fails on any error the page reports, too."""
-        r = subprocess.run(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--world", self.world.address, "--out", str(ROOT / "out" / "ui"), *names],
-                           capture_output=True, text=True, timeout=240)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        to_the_end(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--world", self.world.address, "--out", str(ROOT / "out" / "ui"), *names], wait=240)
 
     def missing(self):
         """What the second half needs and this server does not have yet."""

@@ -1,0 +1,112 @@
+namespace store
+
+/// What we have, for filing. Every promise of `core.Library` is one write.
+pub layer Shelves: core.Library needs { native.Db } {
+    fn room(title: core.TitleId) -> core.Room fails { arrtery.Snag } { room_of(title) catch { t => fail t.snag() } }
+    fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Snag } { here_of(units) catch { t => fail t.snag() } }
+    fn filings(order: core.OrderId, parcel: str) -> Vec<core.Filing> fails { arrtery.Snag } { filings_of(order, parcel) catch { t => fail t.snag() } }
+    fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Snag } { begin_filings(all, instead) catch { t => fail t.snag() } }
+    fn finish(filing: core.Filing) -> () fails { arrtery.Snag } { finish_filing(filing) catch { t => fail t.snag() } }
+    fn give_up(filing: core.Filing) -> () fails { arrtery.Snag } {
+        let _ = native.run(sql"DELETE FROM filing WHERE orders = ${filing.order.n} AND to_root = ${filing.to.root} AND to_path = ${filing.to.path} AND done = 0") catch { t => fail t.snag() }
+    }
+}
+
+@derive(sql.Row) struct FilingRow { id: u64, orders: u64, parcel: str, to_root: str, to_path: str, done: bool, rest: str }
+fn FilingRow.filing(r: FilingRow) -> core.Filing fails { native.DbTrouble } {
+    let d = doc_of<FilingDoc>(r.rest, "where a file of order ${r.orders} goes")?
+    let to = arrtery.Place { root: r.to_root.clone(), path: r.to_path.clone() }
+    core.Filing {
+        order: core.OrderId { n: r.orders }, parcel: r.parcel.clone(), from: d.from.place(), to: to.clone(), bytes: d.bytes, may_move: d.may_move, file: if d.file is .Some(f) { .Some(f.file()) } else { .None },
+        captions: if d.captions is .Some(c) { .Some(core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: 0 }, kind: track_of(c.kind), language: c.language.clone(), beside: .Some(to), for_deaf: c.for_deaf, foreign_only: c.foreign_only }) } else { .None },
+        of: d.of.clone(), over: d.over, replaces: d.replaces.map({ f => f.file() }), done: r.done,
+    }
+}
+fn filing_doc(f: core.Filing) -> FilingDoc {
+    FilingDoc {
+        from: place_doc(f.from), bytes: f.bytes, may_move: f.may_move, file: if f.file is .Some(x) { .Some(file_doc(x)) } else { .None },
+        captions: if f.captions is .Some(c) { .Some(TrackDoc { language: c.language.clone(), kind: track_word(c.kind), for_deaf: c.for_deaf, foreign_only: c.foreign_only }) } else { .None },
+        of: f.of.clone(), over: f.over, replaces: f.replaces.map({ x => file_doc(x) }),
+    }
+}
+
+/// `needed`: what somebody wants, has no file, and is not on its way with another order.
+fn room_of(title: core.TitleId) -> core.Room needs { native.Db } fails { native.DbTrouble } {
+    let .Some(f) = folio(title)? else { fail native.DbTrouble { why: .Absent, said: "This title is not in the library any more." } }
+    let home = if f.title.home is .Some(p) { p.clone() } else { choose_home(f.title)? }
+    let needed: Vec<core.UnitId> = []
+    for u in f.units {
+        if core.wanted_since(f.title, u, f.around.wants) is .None { continue }
+        if f.around.files.any({ x => x.units.contains(u.id) }) || f.around.orders.any({ o => o.is_live() && o.units.contains(u.id) }) { continue }
+        needed.push(u.id)
+    }
+    core.Room { title: f.title.clone(), units: f.units.clone(), files: f.around.files.clone(), needed, home }
+}
+pub fn root_of(kind: arrtery.Kind) -> str { if kind == .Film { "films" } else { "tv" } }
+
+/// The first time a title needs a folder it gets one, and keeps it.
+fn choose_home(t: core.Title) -> arrtery.Place needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let root = root_of(t.name.kind)
+        // Folders of other titles, and folders that are there and belong to nobody we know.
+        let taken = tx.column<str>(sql"SELECT home_path FROM title WHERE home_root = $root AND id <> ${t.id.n} UNION SELECT folder FROM newcomer WHERE root = $root AND folder <> ''")?
+        for p in tx.column<str>(sql"SELECT DISTINCT substr(path, 1, instr(path, '/') - 1) FROM file WHERE root = $root AND title <> ${t.id.n} AND instr(path, '/') > 0")? { taken.push(p.clone()) }
+        let home = core.home_for(t, root, taken)
+        tx.run(sql"UPDATE title SET home_root = ${home.root}, home_path = ${home.path} WHERE id = ${t.id.n} AND home_root IS NULL")?
+        let now = tx.first<PlaceRow>(sql"SELECT home_root AS root, home_path AS path FROM title WHERE id = ${t.id.n}")?
+        if now is .Some(p) { arrtery.Place { root: p.root.clone(), path: p.path.clone() } } else { home }
+    }?
+}
+@derive(sql.Row) struct PlaceRow { root: str, path: str }
+
+@derive(Copy, sql.Row) struct ArrivedRow { unit: u64, brought_by: Option<u64> }
+fn here_of(units: Vec<core.UnitId>) -> Vec<core.Arrived> needs { native.Db } fails { native.DbTrouble } {
+    if units.is_empty() { return [] }
+    let ids = units.map({ u => u.n })
+    let found = native.rows<ArrivedRow>(sql"SELECT x.unit, f.brought_by FROM file_unit x JOIN file f ON f.id = x.file WHERE x.unit IN ${sql.list(ids)} ORDER BY f.id")?
+    found.map({ r => core.Arrived { unit: core.UnitId { n: r.unit }, by: if r.brought_by is .Some(n) { .Some(core.OrderId { n }) } else { .None } } })
+}
+
+fn filings_of(order: core.OrderId, parcel: str) -> Vec<core.Filing> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Filing> = []
+    for r in native.rows<FilingRow>(sql"SELECT id, orders, parcel, to_root, to_path, done, rest FROM filing WHERE orders = ${order.n} AND parcel = $parcel ORDER BY id")? { out.push(r.filing()?) }
+    out
+}
+fn begin_filings(all: Vec<core.Filing>, instead: Vec<core.Filing>) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        for f in instead { tx.run(sql"DELETE FROM filing WHERE orders = ${f.order.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")? }
+        for f in all { tx.run(sql"INSERT INTO filing(orders, parcel, to_root, to_path, done, rest) VALUES (${f.order.n}, ${f.parcel}, ${f.to.root}, ${f.to.path}, ${f.done}, ${std.json.encode(filing_doc(f))})")? }
+    }?
+}
+fn finish_filing(f: core.Filing) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let done = tx.run(sql"UPDATE filing SET done = 1 WHERE orders = ${f.order.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")?
+        // Told twice, after we were stopped at a bad moment, it is still one file.
+        if done.changed == 0 { return }
+        for old in f.replaces { tx.run(sql"DELETE FROM file WHERE id = ${old.id.n}")? }
+        if f.file is .Some(file) {
+            // Whoever swept the root between the move and now may have met it already.
+            tx.run(sql"DELETE FROM newcomer_file WHERE root = ${f.to.root} AND path = ${f.to.path}")?
+            tx.run(sql"DELETE FROM newcomer WHERE id NOT IN (SELECT newcomer FROM newcomer_file) AND root = ${f.to.root}")?
+            tx.run(sql"DELETE FROM file WHERE root = ${f.to.root} AND path = ${f.to.path}")?
+            let _ = put_file(mut tx, core.File { place: f.to.clone(), ..file.clone() })?
+        }
+        if f.captions is .Some(c) {
+            let of = tx.column<u64>(sql"SELECT id FROM file WHERE root = ${f.to.root} AND path = ${f.of}")?
+            if of.get_cloned(0) is .Some(video) { put_track(mut tx, core.Track { file: core.FileId { n: video }, beside: .Some(f.to.clone()), ..c.clone() })? }
+        }
+    }?
+}
+
+/// Adds a file with its units, and answers its number.
+fn put_file(mut tx: native.Tx, f: core.File) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let by: Option<u64> = if f.order is .Some(o) { .Some(o.n) } else { .None }
+    let id = tx.value<u64>(sql"INSERT INTO file(title, root, path, bytes, look, length_ms, credits_ms, post, crew, repack, brought_by, added) VALUES (${f.title.n}, ${f.place.root}, ${f.place.path}, ${f.bytes}, ${look_word(f.look)}, ${f.length_ms}, ${f.credits_ms}, ${f.post}, ${f.group}, ${f.repack}, $by, ${f.added}) RETURNING id")?
+    for i in 0..f.units.len() { tx.run(sql"INSERT INTO file_unit(file, at, unit) VALUES ($id, $i, ${f.units[i].n})")? }
+    id
+}
+fn put_track(mut tx: native.Tx, t: core.Track) needs { native.Db } fails { native.DbTrouble } {
+    let root: Option<str> = if t.beside is .Some(p) { .Some(p.root.clone()) } else { .None }
+    let path: Option<str> = if t.beside is .Some(p) { .Some(p.path.clone()) } else { .None }
+    let _ = tx.run(sql"INSERT INTO track(file, kind, language, root, path, for_deaf, foreign_only) VALUES (${t.file.n}, ${track_word(t.kind)}, ${t.language}, $root, $path, ${t.for_deaf}, ${t.foreign_only})")?
+}

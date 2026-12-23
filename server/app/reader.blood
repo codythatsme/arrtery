@@ -1,0 +1,376 @@
+/// Finding out what the videos in the folders are, and keeping what catalogues say about titles up to date. One title
+/// after the other, at a pace nobody notices.
+namespace app
+
+/// Where the owner's word is kept that recognising should rest. It outlives a restart.
+const PAUSED: str = "recognition.paused"
+/// And when everything had been gone through for the first time.
+const FIRST_DONE: str = "recognition.done"
+
+/// How long to be quiet between two titles that somebody outside was asked about.
+pub fn pace(development: bool) -> u64 { if development { 5 } else { 300 } }
+
+/// What the task remembers between two titles.
+struct Reading {
+    films: Rest = Rest {}
+    shows: Rest = Rest {}
+    ring: Vec<str> = []                   // what open pages have still to hear of
+    rung: u64 = 0
+}
+/// A catalogue that does not answer is left in peace for longer and longer.
+@derive(Copy) struct Rest { until: u64 = 0, fails: u64 = 0 }
+fn Reading.rest(r: Reading, kind: arrtery.Kind) -> Rest { if kind == .Film { r.films } else { r.shows } }
+fn Reading.set(mut r: Reading, kind: arrtery.Kind, to: Rest) -> () { if kind == .Film { r.films = to } else { r.shows = to } }
+
+pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let r = Reading {}
+    let wait: u64 = 50
+    while Errands.rest(.Reader, wait) {
+        wait = pace(development)
+        try {
+            if read_one(mut r)? { continue }
+            if refresh_one(mut r)? { continue }
+            for p in store.purge_removed()? { std.sys.Fs.remove("${posters_in(home)}/$p") ?? () }
+            finish_first(mut r)?
+            ring(mut r, true)
+            wait = 2_000
+        } catch { native.DbTrouble { said, .. } => {
+            problem("Recognising what is in the folders: $said")
+            wait = 30_000
+        } }
+    }
+}
+
+/// So many titles change on the first day that pages would do nothing but fetch. Once a second is enough.
+fn ring(mut r: Reading, now: bool) needs { Bell, std.sys.Clock } {
+    if r.ring.is_empty() || (!now && std.sys.Clock.now() < r.rung + 1_000_000_000) { return }
+    r.rung = std.sys.Clock.now()
+    let words = std.mem.take(mut r.ring)
+    Bell.changed(words)
+}
+fn Reading.tell(mut r: Reading, words: [str]) -> () { for w in words { if !r.ring.contains(w) { r.ring.push(w.clone()) } } }
+
+/// The next folder nobody knows yet. False: there is none, or nobody to ask.
+fn read_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    if store.setting(PAUSED)? is .Some(p) && p != "" { return false }
+    for kind in [arrtery.Kind.Film, arrtery.Kind.Show] {
+        let now = Now.seconds()
+        if now < r.rest(kind).until { continue }
+        let .Some(n) = store.next_newcomer(store.root_of(kind), now)? else { continue }
+        let from = std.sys.Clock.now()
+        try {
+            let title = recognise(n, kind)?
+            Doings.took((std.sys.Clock.now() - from) / 1_000_000)
+            heard_from(mut r, kind)
+            r.tell(["recognition", "overview", "titles"])
+            if title is .Some(t) {
+                r.tell(["title:${t.n}"])
+                Errands.wake(.Painter)
+            }
+        } catch {
+            arrtery.Snag { cause, said, until } => {
+                // Whoever asked for a key has to be answered first, and it is not this folder's fault.
+                if !(cause is .Setup | .Login) { store.delay_newcomer(n.id, now + 600 * (n.tries.to_u64() + 1))? }
+                no_answer(mut r, kind, arrtery.Snag { cause, said, until }, now)
+            }
+            _ => ?
+        }
+        ring(mut r, false)
+        return true
+    }
+    false
+}
+fn heard_from(mut r: Reading, kind: arrtery.Kind) needs { Doings } {
+    r.set(kind, Rest {})
+    if Doings.stuck(kind, .None) { r.tell(["recognition"]) }
+}
+fn no_answer(mut r: Reading, kind: arrtery.Kind, s: arrtery.Snag, now: u64) needs { Doings, std.sys.Stdio, std.sys.Clock } {
+    let fails = std.num.min(r.rest(kind).fails + 1, 6)
+    let wait = if s.cause is .Setup | .Login { 30 } else { std.num.min(15u64 << fails, 900) }
+    r.set(kind, Rest { until: std.num.max(now + wait, std.num.min(s.until, now + 3_600)), fails })
+    if Doings.stuck(kind, .Some(s.clone())) {
+        r.tell(["recognition"])
+        note("Looking up ${if kind == .Film { "films" } else { "shows" }} has to wait: ${s.said}")
+    }
+}
+
+/// When nothing is left to look at in any root, the first day is over.
+fn finish_first(mut r: Reading) needs { native.Db, Now } fails { native.DbTrouble } {
+    if store.setting(FIRST_DONE)? is .Some(_) { return }
+    let looks = store.looks()?
+    if looks.is_empty() || looks.any({ l => l.swept == 0 }) { return }
+    let (known, asked) = (0u64, 0u64)
+    for l in looks {
+        let p = store.progress(l.id)?
+        if p.waiting > 0 { return }
+        known += p.files
+        asked += p.asked
+    }
+    let now = Now.seconds()
+    store.set(FIRST_DONE, "$now")?
+    if known + asked == 0 { return }
+    let rest = if asked == 0 { "" } else if asked == 1 { " One needs a word from you." } else { " $asked need a word from you." }
+    store.tell([core.News { at: now, what: .Here, said: "arrtery went through your folders and knows $known ${if known == 1 { "video" } else { "videos" }}.$rest" }])?
+    r.tell(["recognition", "news", "overview"])
+}
+
+// ---- one folder
+
+/// Finds out whose videos these are and which of them is which, or asks the owner. `.None`: asked.
+fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { native.Db, Catalogues, Now } fails { native.DbTrouble, arrtery.Snag } {
+    let title = if n.title is .Some(t) { t } else {
+        let .Some(t) = whose(n, kind)? else { return .None }
+        t
+    }
+    let .Some(f) = store.folio(title)? else { fail arrtery.Snag { cause: .Unclear, said: "A title was taken out while its videos were being looked at." } }
+    let v = core.Volume { title: f.title.clone(), units: f.units.clone() }
+    let k = core.known_here(v)
+    let settled = store.settled_names(title)?
+    let placed: Vec<store.Placed> = []
+    let unsure: Vec<store.Unsure> = []
+    let had: Vec<core.UnitId> = []
+    for x in f.around.files { had.append_cloned(x.units) }
+    let odd: Vec<(str, str)> = []
+    for e in n.videos {
+        if settled.find({ s => s.name == e.path }) is .Some(s) && !s.units.is_empty() {
+            placed.push(store.Placed { path: e.path.clone(), units: s.units.clone() })
+            continue
+        }
+        let folder = core.folder_of(e.path)
+        let alone = n.videos.count({ x => core.folder_of(x.path) == folder }) == 1 && store.title_in_folder(n.root, folder)? is .None
+        let m = core.place_in(k, v, e.path, alone)
+        if m.sure is .Certain && !m.units.is_empty() {
+            placed.push(store.Placed { path: e.path.clone(), units: m.units.clone() })
+            had.append_cloned(m.units)
+            continue
+        }
+        let said = match m.sure { .Unsure { said } | .No { said } => said.clone(), _ => "" }
+        odd.push((e.path.clone(), if said == "" { "The name does not say which episode it is." } else { said }))
+    }
+    // Only now is it known what is still missing.
+    for (path, said) in odd { unsure.push(store.Unsure { name: path.clone(), said: said.clone(), could_be: likely_units(k, v, path, had) }) }
+    let now = Now.seconds()
+    store.settle_newcomer(n.id, title, placed, unsure, now)?
+    if unsure.len() > 0 && n.asked is .None && n.tries == 0 {
+        let what = if unsure.len() == 1 { "“${core.name_of(unsure[0].name)}” does" } else { "${unsure.len()} videos in “${n.folder}” do" }
+        store.tell([core.News { at: now, what: .Question, said: "$what not say which ${if unsure.len() == 1 { "episode it is" } else { "episodes they are" }}. You can say so on the page of ${f.title.name.title}.", title: .Some(title) }])?
+    }
+    .Some(title)
+}
+
+/// What a video could be: what its name allows, or else what is still missing of its season.
+fn likely_units(k: parse.Known, v: core.Volume, path: str, had: Vec<core.UnitId>) -> Vec<core.UnitId> {
+    let out: Vec<core.UnitId> = []
+    for g in core.could_be(k, v.title.id, parse.read(core.name_of(path))) { if g.len() == 1 && !out.contains(g[0]) { out.push(g[0]) } }
+    if !out.is_empty() { return out }
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    let season = core.season_above(folders)
+    // Where nothing is missing it is a second copy of something, and nobody can say of what.
+    for missing in [true, false] {
+        if !out.is_empty() { break }
+        for u in v.units {
+            if season.is_some() && u.season() != season { continue }
+            if out.len() >= 30 || (missing && had.contains(u.id)) { continue }
+            out.push(u.id)
+        }
+    }
+    out
+}
+
+/// The title these videos are, when that is certain. Otherwise the owner is asked, and the answer is `.None`.
+fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { native.Db, Catalogues, Now } fails { native.DbTrouble, arrtery.Snag } {
+    let lead = Catalogues.lead(kind)
+    let guesses: Vec<core.Guess> = []
+    if core.bands_of(kind, n.videos).get_view(0) is .Some(b) { guesses = b.guesses.clone() }
+    let g = guesses.get_cloned(0) ?? core.Guess { title: "" }
+    // Its own folder, unless there are several titles in it.
+    let home: Option<arrtery.Place> = if n.folder != "" && n.name == "" { .Some(arrtery.Place { root: n.root.clone(), path: n.folder.clone() }) } else { .None }
+    if n.told is .Some(t) {
+        if bring_in(t.name(kind), g, home, [], lead)? is .Some(id) { return .Some(id) }
+        store.ask_newcomer(n.id, "The list does not know that one any more.", [], Now.seconds())?
+        return .None
+    }
+    if n.name == "" && store.title_in_folder(n.root, n.folder)? is .Some(t) { return .Some(t) }
+    for x in guesses { if ours(kind, x)? is .Some(t) { return .Some(t) } }
+
+    let said = ""
+    let likely: Vec<arrtery.Found> = []
+    for x in guesses {
+        if !x.ids.is_empty() && bring_in(arrtery.Name { kind, title: x.title.clone(), year: x.year, ids: x.ids.clone() }, x, home, [], lead)? is .Some(id) { return .Some(id) }
+        if x.title == "" { continue }
+        let found = Catalogues.search(kind, x.title)?.filter({ f => f.name.kind == kind })
+        match pick_with_care(kind, x, found, n.videos, lead)? {
+            .Sure { at } => { return bring_in(found[at].name, x, home, found, lead)? }
+            .Ask { said: why, likely: some } => {
+                if said == "" || (likely.is_empty() && !some.is_empty()) { said = why.clone() }
+                for i in some { if likely.len() < 6 && !likely.any({ l => l.name.ids == found[i].name.ids }) { likely.push(found[i].clone()) } }
+            }
+        }
+    }
+    if said == "" { said = "The name does not say what this is. It may be a video of your own." }
+    store.ask_newcomer(n.id, said, likely.map({ f => store.guess_doc(f) }), Now.seconds())?
+    .None
+}
+
+/// A title we have already that this can only be.
+fn ours(kind: arrtery.Kind, g: core.Guess) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    if !g.ids.is_empty() && store.title_by_ids(kind, g.ids)? is .Some(t) { return .Some(t) }
+    if g.title == "" { return .None }
+    let near = store.titles_like(kind, g.title)?
+    if near.is_empty() { return .None }
+    let all = store.folios(.These { ids: near.map({ t => t.n }) })?
+    let hopefuls = all.map({ f => core.Hopeful { name: f.title.name.clone(), aliases: f.title.aliases.map({ a => a.title.clone() }) } })
+    let .Sure { at } = core.pick(kind, g, hopefuls) else { return .None }
+    // Another one of the same name may be meant, which we do not have.
+    if all[at].title.namesake && g.year != all[at].title.name.year { return .None }
+    .Some(all[at].title.id)
+}
+
+/// `core.pick`, and before anybody is asked, a second look at what the likely ones are called elsewhere, and at what
+/// their episodes are called.
+fn pick_with_care(kind: arrtery.Kind, g: core.Guess, found: Vec<arrtery.Found>, videos: Vec<core.Entry>, lead: str) -> core.Pick needs { Catalogues } fails { arrtery.Snag } {
+    let hopefuls = found.map({ f => core.Hopeful { name: f.name.clone() } })
+    let first = core.pick(kind, g, hopefuls)
+    let .Ask { likely, .. } = first else { return first }
+    let same = likely.filter({ i => core.same_name(found[i].name.title, g.title) })
+    let by_episodes = kind == .Show && same.len() > 1
+    if !same.is_empty() && !by_episodes { return first }
+    let fits: Vec<u64> = []
+    for i in (if by_episodes { same } else { likely }) {
+        if i >= hopefuls.len() || fits.len() > 1 { break }
+        let .Some(f) = Catalogues.facts(lead, found[i].name)? else { continue }
+        if by_episodes {
+            if core.episode_names_in(as_volume(f), videos) > 0 { fits.push(i) }
+        } else { hopefuls[i].aliases = f.aliases.map({ a => a.title.clone() }) }
+        // Three are enough to know whether this helps.
+        if i >= 2 { break }
+    }
+    if by_episodes { return if fits.len() == 1 { core.Pick.Sure { at: fits[0] } } else { first } }
+    core.pick(kind, g, hopefuls)
+}
+/// Facts as a title with units, before either is in the database.
+fn as_volume(f: arrtery.Facts) -> core.Volume {
+    let t = core.Title { id: core.TitleId { n: 1 }, name: f.name.clone(), country: f.country.clone(), language: f.language.clone(), aliases: f.aliases.clone() }
+    let v = core.Volume { title: t, units: [] }
+    for i in 0..f.episodes.len() {
+        let e = f.episodes[i]
+        v.units.push(core.Unit { id: core.UnitId { n: i + 1 }, title: core.TitleId { n: 1 }, name: e.title.clone(), numbers: [core.Number { by: .Aired, season: e.season, episode: e.episode }] })
+    }
+    v
+}
+
+/// Makes the title, with everything the catalogue says about it. `.None`: the catalogue does not know it.
+fn bring_in(name: arrtery.Name, g: core.Guess, home: Option<arrtery.Place>, found: Vec<arrtery.Found>, lead: str) -> Option<core.TitleId> needs { native.Db, Catalogues, Now } fails { native.DbTrouble, arrtery.Snag } {
+    if !name.ids.is_empty() && store.title_by_ids(name.kind, name.ids)? is .Some(t) { return .Some(t) }
+    let .Some(f) = Catalogues.facts(lead, name)? else { return .None }
+    // It may be ours under a number that only the catalogue knew.
+    if store.title_by_ids(name.kind, f.name.ids)? is .Some(t) { return .Some(t) }
+    let others = if found.is_empty() { Catalogues.search(name.kind, f.name.title)? } else { found.clone() }
+    let now = Now.seconds()
+    let ids = if g.ids.is_empty() { name.ids.clone() } else { g.ids.clone() }
+    let id = store.add_title(store.NewTitle { kind: name.kind, lead: lead.clone(), name: g.title.clone(), year: g.year, ids, home: home.clone() }, now)?
+    store.keep_facts(id, lead, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), now)?
+}
+
+// ---- keeping facts fresh
+
+/// The title that has waited longest for news of itself. False: none has to.
+fn refresh_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let now = Now.seconds()
+    for d in store.due_titles(now, 20)? {
+        let kind = d.name.kind
+        if now < r.rest(kind).until { continue }
+        try {
+            match Catalogues.facts(d.catalogue, d.name)? {
+                .Some(f) => {
+                    let others = Catalogues.search(kind, f.name.title)?
+                    let _ = store.keep_facts(d.title, d.catalogue, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), now)?
+                    r.tell(["title:${d.title.n}", "titles"])
+                    Errands.wake(.Painter)
+                }
+                .None => {
+                    // Dropped from the list, or a number that never was one. What we have of it stays.
+                    store.ask_later(d.title, now + 7 * 86_400)?
+                    if d.fetched == 0 { store.tell([core.News { at: now, what: .Trouble, said: "Nobody knows ${d.name.title}. Look for it again and choose it from what is found.", title: .Some(d.title) }])? }
+                }
+            }
+            heard_from(mut r, kind)
+        } catch {
+            arrtery.Snag { cause, said, until } => {
+                if !(cause is .Setup | .Login) { store.ask_later(d.title, now + 3_600)? }
+                no_answer(mut r, kind, arrtery.Snag { cause, said, until }, now)
+            }
+            _ => ?
+        }
+        ring(mut r, false)
+        return true
+    }
+    false
+}
+
+// ---- pictures, and looking for what exists
+
+pub fn paint_library(development: bool, home: str) needs { native.Db, arrtery.Web, Errands, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let wait: u64 = 100
+    let tidied: u64 = 0
+    while Errands.rest(.Painter, wait) {
+        wait = pace(development) / 2 + 1
+        try {
+            if paint_one(home)? { continue }
+            let some: Vec<str> = []
+            for n in store.asked_newcomers(0, UNCLEAR_AT_ONCE)? { for g in n.guesses { some.push(g.poster.clone()) } }
+            if paint_guesses(home, some)? { Bell.changed(["recognition"]) }
+            if Now.running() >= tidied {
+                tidy_pictures(home)
+                tidied = Now.running() + 86_400
+            }
+            wait = 20_000
+        } catch {
+            native.DbTrouble { said, .. } => {
+                problem("Fetching posters: $said")
+                wait = 30_000
+            }
+            // Titles do without for a while.
+            arrtery.Snag { .. } => wait = 60_000
+        }
+    }
+}
+
+/// Answers what people look for, the newest question first.
+pub fn find_things(home: str) needs { Catalogues, Searches, Errands, Bell, Now, arrtery.Web, std.sys.Fs } {
+    while Errands.rest(.Finder, 5_000) {
+        while Searches.next() is .Some(q) {
+            if !Errands.open() { return }
+            let done = search_for(q)
+            Searches.answer(done)
+            Bell.changed(["find"])
+            for f in done.found.slice(0, std.num.min(done.found.len(), 12)) {
+                if Searches.next() is .Some(_) { break }
+                try { if paint_guesses(home, [f.poster.clone()])? { Bell.changed(["find"]) } } catch { arrtery.Snag { .. } => break }
+            }
+        }
+    }
+}
+fn search_for(q: Search) -> Search needs { Catalogues, Now } {
+    let lists: Vec<Vec<arrtery.Found>> = []
+    let snag: Option<arrtery.Snag> = .None
+    for kind in [arrtery.Kind.Film, arrtery.Kind.Show] {
+        if q.kind is .Some(k) && k != kind { continue }
+        match (try Catalogues.search(kind, q.words)) {
+            .Ok(l) => lists.push(l)
+            .Err(s) => snag = .Some(s)
+        }
+    }
+    // Whatever is called exactly that first, then in turns: films and shows are not good or bad beside each other.
+    let (exact, rest): (Vec<arrtery.Found>, Vec<arrtery.Found>) = ([], [])
+    let longest: u64 = 0
+    for l in lists { longest = std.num.max(longest, l.len()) }
+    for i in 0..longest { for l in lists {
+        let f = l.get_cloned(i) ?? continue
+        if core.same_name(f.name.title, q.words) { exact.push(f) } else { rest.push(f) }
+    } }
+    exact.append_move(move rest)
+    exact.truncate(40)
+    Search { words: q.words.clone(), kind: q.kind, looking: false, at: Now.seconds(), found: exact, snag }
+}

@@ -1,0 +1,190 @@
+/// What catalogues say about titles: kept by catalogue, asked for again in time, and thrown away in one step.
+namespace store
+
+/// A title to begin with. `lead`: the catalogue that will be in charge of its facts.
+pub struct NewTitle {
+    kind: arrtery.Kind
+    lead: str
+    name: str                             // as the disk or a person has it
+    year: Option<u32> = .None
+    ids: Vec<arrtery.Pair> = []
+    home: Option<arrtery.Place> = .None
+}
+
+/// Makes the title, or answers the one we have already under one of these numbers.
+pub fn add_title(n: NewTitle, now: u64) -> core.TitleId needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx => add_title_in(mut tx, n, now)? }?
+}
+fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64) -> core.TitleId needs { native.Db } fails { native.DbTrouble } {
+    if titled_by(mut tx, n.kind, n.ids)? is .Some(t) {
+        // Taken out a while ago and wanted again.
+        tx.run(sql"UPDATE title SET removed = NULL WHERE id = ${t.n} AND removed IS NOT NULL")?
+        return t
+    }
+    let root: Option<str> = if n.home is .Some(h) { .Some(h.root.clone()) } else { .None }
+    let path: Option<str> = if n.home is .Some(h) { .Some(h.path.clone()) } else { .None }
+    let id = tx.value<u64>(sql"INSERT INTO title(kind, lead, added, home_root, home_path) VALUES (${kind_word(n.kind)}, ${n.lead}, $now, $root, $path) RETURNING id")?
+    // What is known without anybody's help. Due at once from the one in charge.
+    if n.name != "" { put_facts_row(mut tx, id, "", arrtery.Facts { name: arrtery.Name { kind: n.kind, title: n.name.clone(), year: n.year } }, false, now, 0)? }
+    for p in n.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, '', ${p.key}, ${p.value})")? }
+    if n.kind == .Film { tx.run(sql"INSERT INTO unit(title) VALUES ($id)")? }
+    core.TitleId { n: id }
+}
+
+fn put_facts_row(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, namesake: bool, now: u64, due: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"INSERT INTO facts(title, catalogue, name, year, words, sorted, about, poster, language, country, minutes, out, ended, namesake, fetched, due) VALUES ($id, $catalogue, ${f.name.title}, ${f.name.year}, ${core.plain_words(f.name.title)}, ${core.sort_words(f.name.title)}, ${f.about}, ${f.poster}, ${f.language}, ${f.country}, ${f.minutes}, ${f.out}, ${f.ended}, $namesake, $now, $due) ON CONFLICT(title, catalogue) DO UPDATE SET name = excluded.name, year = excluded.year, words = excluded.words, sorted = excluded.sorted, about = excluded.about, poster = excluded.poster, language = excluded.language, country = excluded.country, minutes = excluded.minutes, out = excluded.out, ended = excluded.ended, namesake = excluded.namesake, fetched = excluded.fetched, due = excluded.due")?
+}
+
+/// Keeps what a catalogue said, in place of what it said before. Units stay what they are, however they are counted
+/// now, and one that has a file, a want, an order or a play stays even when the catalogue has dropped it.
+/// `.None`: the title is gone meanwhile.
+pub fn keep_facts(title: core.TitleId, catalogue: str, f: arrtery.Facts, namesake: bool, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let id = title.n
+        let lead = tx.column<str>(sql"SELECT lead FROM title WHERE id = $id")?
+        if lead.is_empty() { return .None }
+        put_facts_row(mut tx, id, catalogue, f, namesake, now, now)?
+        tx.run(sql"DELETE FROM ident WHERE title = $id AND catalogue = $catalogue")?
+        for p in f.name.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, $catalogue, ${p.key}, ${p.value})")? }
+        tx.run(sql"DELETE FROM alias WHERE title = $id AND catalogue = $catalogue")?
+        for a in f.aliases { tx.run(sql"INSERT INTO alias(title, catalogue, name, season, country, words) VALUES ($id, $catalogue, ${a.title}, ${a.season}, ${a.country}, ${core.plain_words(a.title)})")? }
+        if f.name.kind == .Film { keep_film(mut tx, id, catalogue, f)? } else { keep_episodes(mut tx, id, catalogue, f, lead[0] == catalogue)? }
+        // Read back, because when to ask again depends on what is on.
+        let now_known = folios_in(mut tx, .These { ids: [id] })?
+        if now_known.get_view(0) is .Some(k) { tx.run(sql"UPDATE facts SET due = ${core.ask_again(k.title, k.units, now)} WHERE title = $id AND catalogue = $catalogue")? }
+        Option.Some(title)
+    }?
+}
+
+fn keep_film(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts) needs { native.Db } fails { native.DbTrouble } {
+    let unit = tx.value<u64>(sql"SELECT min(id) FROM unit WHERE title = $id")?
+    let _ = tx.run(sql"INSERT INTO unit_facts(unit, catalogue, name, airs, minutes) VALUES ($unit, $catalogue, '', ${f.out}, ${f.minutes}) ON CONFLICT(unit, catalogue) DO UPDATE SET airs = excluded.airs, minutes = excluded.minutes")?
+}
+
+@derive(sql.Row) struct CountedRow { unit: u64, catalogue: str, season: u32, episode: u32 }
+@derive(sql.Row) struct UnitIdentRow { unit: u64, key: str, value: str }
+@derive(sql.Row) struct NamedRow { unit: u64, catalogue: str, name: str, airs: str }
+
+fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, lead: bool) needs { native.Db } fails { native.DbTrouble } {
+    let known = counted_units(mut tx, id, catalogue)?
+    // A list with nothing in it is a catalogue that has trouble more often than a show that lost all its episodes.
+    if f.episodes.is_empty() && known.any({ k => k.mine.is_some() }) { return }
+    let found = core.assign(known, f.episodes)
+    let units: Vec<u64> = []
+    for i in 0..f.episodes.len() {
+        if found[i] is .Some(u) { units.push(u.n) } else if lead {
+            units.push(tx.value<u64>(sql"INSERT INTO unit(title) VALUES ($id) RETURNING id")?)
+        } else {
+            // Only the one in charge says which episodes there are.
+            units.push(0)
+        }
+    }
+    // Those the catalogue has dropped. One that means something to us stays, with the number the catalogue knows it by
+    // should it come back, and with its old place for as long as nobody else has that.
+    let dropped: Vec<(u64, (u32, u32))> = []
+    for k in known {
+        let .Some(at) = k.mine else { continue }
+        if units.contains(k.unit.n) { continue }
+        if in_use(mut tx, id, k.unit.n)? {
+            dropped.push((k.unit.n, at))
+            continue
+        }
+        for table in ["unit_facts", "unit_ident"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE unit = ${k.unit.n} AND catalogue = $catalogue")? }
+        tx.run(sql"DELETE FROM unit WHERE id = ${k.unit.n} AND NOT EXISTS (SELECT 1 FROM unit_facts WHERE unit = ${k.unit.n} AND catalogue <> '')")?
+    }
+    tx.run(sql"DELETE FROM number WHERE title = $id AND catalogue = $catalogue")?
+    for unit in units { tx.run(sql"DELETE FROM unit_ident WHERE unit = $unit AND catalogue = $catalogue")? }
+    for i in 0..units.len() {
+        let unit = units[i]
+        let e = f.episodes[i]
+        if unit == 0 { continue }
+        tx.run(sql"INSERT INTO unit_facts(unit, catalogue, name, airs, minutes) VALUES ($unit, $catalogue, ${e.title}, ${e.airs}, ${e.minutes}) ON CONFLICT(unit, catalogue) DO UPDATE SET name = excluded.name, airs = excluded.airs, minutes = excluded.minutes WHERE name <> excluded.name OR airs <> excluded.airs OR minutes <> excluded.minutes")?
+        tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, $catalogue, 'aired', ${e.season}, ${e.episode}, $unit)")?
+        if e.absolute is .Some(n) { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, $catalogue, 'absolute', 0, $n, $unit)")? }
+        for p in e.ids { tx.run(sql"INSERT OR IGNORE INTO unit_ident(title, catalogue, key, value, unit) VALUES ($id, $catalogue, ${p.key}, ${p.value}, $unit)")? }
+    }
+    for x in dropped { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, $catalogue, 'aired', ${x.1.0}, ${x.1.1}, ${x.0})")? }
+}
+
+/// The units of a show, and what `catalogue` and others have called each of them.
+fn counted_units(mut tx: native.Tx, id: u64, catalogue: str) -> Vec<core.Counted> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Counted> = []
+    let at: Map<u64, u64> = Map.new()
+    for u in tx.column<u64>(sql"SELECT id FROM unit WHERE title = $id ORDER BY id")? {
+        at.insert(u, out.len())
+        out.push(core.Counted { unit: core.UnitId { n: u } })
+    }
+    // Another catalogue's count first, and the disk's only where there is none.
+    for r in tx.rows<CountedRow>(sql"SELECT unit, catalogue, season, episode FROM number WHERE title = $id AND by = 'aired' ORDER BY catalogue = '', catalogue")? {
+        let i = at.get_cloned(r.unit) ?? continue
+        if r.catalogue == catalogue { out[i].mine = .Some((r.season, r.episode)) } else if out[i].other is .None { out[i].other = .Some((r.season, r.episode)) }
+    }
+    for r in tx.rows<UnitIdentRow>(sql"SELECT unit, key, value FROM unit_ident WHERE title = $id AND catalogue = $catalogue")? {
+        let i = at.get_cloned(r.unit) ?? continue
+        out[i].ids.push(arrtery.Pair { key: r.key.clone(), value: r.value.clone() })
+    }
+    for r in tx.rows<NamedRow>(sql"SELECT f.unit, f.catalogue, f.name, f.airs FROM unit u JOIN unit_facts f ON f.unit = u.id WHERE u.title = $id ORDER BY f.catalogue = $catalogue, f.catalogue")? {
+        let i = at.get_cloned(r.unit) ?? continue
+        if r.name != "" { out[i].name = r.name.clone() }
+        if r.airs != "" { out[i].day = day_in(r.airs) }
+    }
+    out
+}
+
+/// Whether anything is known of a unit besides what lists say.
+fn in_use(mut tx: native.Tx, title: u64, unit: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file_unit WHERE unit = $unit) OR EXISTS (SELECT 1 FROM want WHERE unit = $unit) OR EXISTS (SELECT 1 FROM play WHERE unit = $unit)
+        OR EXISTS (SELECT 1 FROM orders o, json_each(o.rest, '$$.units') e WHERE o.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM orders o, json_each(o.rest, '$$.filled') e WHERE o.title = $title AND e.value = $unit)
+        OR EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit)")?
+}
+
+/// Takes out everything one catalogue ever said, pictures included, and answers the files of those. Titles, files,
+/// wants, orders and plays stay, with the names the disk has for them.
+pub fn forget_catalogue(catalogue: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    if catalogue == "" { return [] }
+    native.write { mut tx =>
+        let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE catalogue = $catalogue AND file <> ''")?
+        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
+        // What a catalogue said about a folder it was asked about, too.
+        tx.run(sql"UPDATE newcomer SET guesses = '[]', asked = NULL, next = 0 WHERE left IS NULL AND asked IS NOT NULL AND title IS NULL")?
+        pictures
+    }?
+}
+
+/// A title some catalogue should be asked about again, or for the first time.
+@derive(Eq, Show) pub struct Due { title: core.TitleId, name: arrtery.Name, catalogue: str, fetched: u64 }
+@derive(sql.Row) struct DueRow { title: u64, catalogue: str, fetched: u64 }
+
+/// The most overdue first. Those nobody was ever asked about come before all others.
+pub fn due_titles(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { native.DbTrouble } {
+    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE t.removed IS NULL AND t.lead <> '' AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead) AND NOT EXISTS (SELECT 1 FROM later l WHERE l.title = t.id AND l.at > $now) UNION ALL SELECT * FROM (SELECT f.title, f.catalogue, f.fetched FROM facts f JOIN title t ON t.id = f.title WHERE f.catalogue <> '' AND f.due <= $now AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM later l WHERE l.title = f.title AND l.at > $now) ORDER BY f.due LIMIT $most) LIMIT $most")?
+    let out: Vec<Due> = []
+    if rows.is_empty() { return out }
+    let all = folios(.These { ids: rows.map({ r => r.title }) })?
+    for r in rows {
+        let i = all.find_index({ f => f.title.id.n == r.title }) ?? continue
+        out.push(Due { title: core.TitleId { n: r.title }, name: all[i].title.name.clone(), catalogue: r.catalogue.clone(), fetched: r.fetched })
+    }
+    out
+}
+/// The catalogue did not answer. Try this title again at `at`, and others meanwhile.
+pub fn ask_later(title: core.TitleId, at: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO later(title, at) VALUES (${title.n}, $at) ON CONFLICT(title) DO UPDATE SET at = excluded.at")?
+}
+
+// ---- pictures
+
+@derive(Eq, Show, sql.Row) pub struct PosterDue { title: u64, catalogue: str, address: str, old: str }
+/// Titles whose picture was never fetched, or is another one now.
+pub fn due_posters(now: u64, most: u64) -> Vec<PosterDue> needs { native.Db } fails { native.DbTrouble } {
+    // One that could not be had is tried again after a week.
+    native.rows<PosterDue>(sql"SELECT f.title, f.catalogue, f.poster AS address, coalesce(p.file, '') AS old FROM facts f JOIN title t ON t.id = f.title LEFT JOIN poster p ON p.title = f.title WHERE f.catalogue = t.lead AND f.poster <> '' AND t.removed IS NULL AND (p.title IS NULL OR p.address <> f.poster OR (p.file = '' AND p.at < ${now - std.num.min(now, 604_800)})) ORDER BY f.title LIMIT $most")?
+}
+/// `file` empty: it could not be had.
+pub fn keep_poster(d: PosterDue, file: str, kind: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO poster(title, catalogue, address, file, kind, at) SELECT ${d.title}, ${d.catalogue}, ${d.address}, $file, $kind, $now WHERE EXISTS (SELECT 1 FROM title WHERE id = ${d.title}) ON CONFLICT(title) DO UPDATE SET catalogue = excluded.catalogue, address = excluded.address, file = excluded.file, kind = excluded.kind, at = excluded.at")?
+}
+@derive(Eq, Show, sql.Row) pub struct Picture { file: str, kind: str }
+pub fn poster_of(title: u64) -> Option<Picture> needs { native.Db } fails { native.DbTrouble } { native.first<Picture>(sql"SELECT file, kind FROM poster WHERE title = $title AND file <> ''")? }
+/// What we have about it is only a beginning. The one in charge is asked at the next turn.
+pub fn ask_soon(title: core.TitleId) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE facts SET due = 0 WHERE title = ${title.n} AND catalogue <> ''")? }

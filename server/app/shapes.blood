@@ -1,0 +1,112 @@
+/// The library as docs/api.md and contract/ have it.
+namespace app
+
+@derive(std.Json, Eq, Show) struct PairSaid { key: str, value: str }
+@derive(std.Json, Eq, Show) struct TitleRef { id: u64, kind: str, title: str, year: Option<u32>, poster: Option<str> }
+@derive(std.Json, Eq, Show) struct CardSaid { id: u64, kind: str, title: str, year: Option<u32>, poster: Option<str>, status: str, said: Option<str>, here: u64, of: u64, added: u64 }
+@derive(std.Json) struct TitlesSaid { titles: Vec<CardSaid>, total: u64, next: Option<str> }
+
+@derive(std.Json) struct TitleSaid {
+    id: u64
+    kind: str
+    title: str
+    year: Option<u32>
+    poster: Option<str>
+    about: str
+    minutes: u32
+    ended: bool
+    ids: Vec<PairSaid>
+    status: str
+    said: Option<str>
+    here: u64
+    of: u64
+    bytes: u64
+    want: str
+    asked_by: Vec<str>
+    quality: OwnQuality
+    unsure: Vec<UnsureSaid>
+    unit: Option<UnitSaid>
+    seasons: Vec<SeasonSaid>
+}
+@derive(std.Json) struct OwnQuality { look: str, size: str, own: bool }
+@derive(std.Json) struct UnsureSaid { name: str, said: str, could_be: Vec<UnitNamed> }
+@derive(std.Json) struct UnitNamed { unit: u64, label: str }
+@derive(std.Json) struct SeasonSaid { number: u32, here: u64, of: u64, units: Vec<UnitSaid> }
+@derive(std.Json) struct UnitSaid {
+    id: u64
+    episode: Option<u32>
+    title: str
+    airs: Option<str>
+    minutes: u32
+    status: str
+    said: Option<str>
+    next_try: Option<u64>
+    got: Option<u64>
+    bytes: Option<u64>
+    file: Option<FileSaid>
+    watched_by: Vec<str>
+}
+@derive(std.Json) struct FileSaid { look: str, bytes: u64, tracks: Vec<TrackSaid> }
+@derive(std.Json) struct TrackSaid { kind: str, language: str, inside: bool }
+
+@derive(std.Json) struct FoundSaid { kind: str, ids: Vec<PairSaid>, title: str, year: Option<u32>, poster: Option<str>, about: str, out: Option<str>, id: Option<u64>, status: Option<str> }
+@derive(std.Json) struct FindsSaid { looking: bool, found: Vec<FoundSaid>, snag: Option<SnagSaid> }
+@derive(std.Json) struct FoundWhole { kind: str, ids: Vec<PairSaid>, title: str, year: Option<u32>, poster: Option<str>, about: str, out: Option<str>, id: Option<u64>, status: Option<str>, minutes: u32, ended: bool, seasons: Vec<FoundSeason> }
+@derive(std.Json) struct FoundSeason { number: u32, units: u64, from: Option<str> }
+
+@derive(std.Json) struct RecognitionSaid { first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<UnclearSaid>, more: u64, snag: Option<SnagSaid> }
+@derive(std.Json) struct UnclearSaid { id: u64, kind: str, name: str, path: str, videos: u64, said: str, guesses: Vec<FoundSaid> }
+
+@derive(std.Json) struct NewsSaid { news: Vec<NewsLine>, next: Option<str> }
+@derive(std.Json) struct NewsLine { id: u64, at: u64, kind: str, said: str, title: Option<u64> }
+
+@derive(std.Json) struct OverviewSaid { films: FilmsSaid, shows: ShowsSaid, free_bytes: Option<u64>, days: Vec<DaySaid>, fresh: Vec<FreshSaid>, soon: Vec<SoonSaid> }
+@derive(Copy, std.Json) struct FilmsSaid { count: u64, bytes: u64 }
+@derive(Copy, std.Json) struct ShowsSaid { count: u64, episodes: u64, bytes: u64 }
+@derive(std.Json) struct DaySaid { day: str, minutes: u64, plays: u64 }
+@derive(std.Json) struct FreshSaid { title: TitleRef, label: Option<str>, at: u64 }
+@derive(std.Json) struct SoonSaid { title: TitleRef, label: Option<str>, day: str }
+
+@derive(Copy, std.Json) struct Asked { id: u64 }
+
+// ---- small words
+
+fn kind_said(k: arrtery.Kind) -> str { if k == .Film { "film" } else { "show" } }
+fn kind_asked(s: str) -> Option<arrtery.Kind> {
+    match s {
+        "film" => .Some(.Film)
+        "show" => .Some(.Show)
+        _ => .None
+    }
+}
+fn pairs_said(all: Vec<arrtery.Pair>) -> Vec<PairSaid> { all.map({ p => PairSaid { key: p.key.clone(), value: p.value.clone() } }) }
+fn pairs_asked(all: Vec<PairSaid>) -> Vec<arrtery.Pair> { all.map({ p => arrtery.Pair { key: p.key.clone(), value: p.value.clone() } }) }
+/// A copy whose sharpness nobody has found out yet is "unknown".
+fn look_said(l: Option<core.Look>) -> str {
+    match l {
+        .None => "unknown"
+        .Some(x) => std.text.lower(x.text())
+    }
+}
+fn some_text(s: str) -> Option<str> { if s == "" { .None } else { .Some(s.clone()) } }
+fn poster_of(id: u64, there: bool) -> Option<str> { if there { .Some("/api/posters/$id") } else { .None } }
+fn ref_of(c: store.Card) -> TitleRef { TitleRef { id: c.id, kind: c.kind.clone(), title: c.name.clone(), year: c.year, poster: poster_of(c.id, c.picture) } }
+/// "Season 2, episode 5". Nothing for a film.
+fn label_said(season: Option<u32>, episode: Option<u32>) -> Option<str> {
+    let (.Some(s), .Some(e)) = (season, episode) else { return .None }
+    .Some(if s == 0 { "Special $e" } else { "Season $s, episode $e" })
+}
+fn unit_label(u: core.Unit) -> str {
+    let l = if u.number(.Aired) is .Some(n) { label_said(.Some(n.season), .Some(n.episode)) ?? "" } else { "" }
+    if l == "" { if u.name == "" { "One without a number" } else { u.name.clone() } } else { l }
+}
+/// Ready goes without saying, and so does a day that stands beside it.
+fn worth_saying(is: core.Is, said: str) -> Option<str> {
+    match is {
+        .Here => if said.contains("better") { .Some(said.clone()) } else { .None }
+        .NotOut => if said.starts_with("Comes out on") { .None } else { .Some(said.clone()) }
+        _ => some_text(said)
+    }
+}
+/// "2026-12-24", from days since 1970.
+fn day_text(day: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: std.num.min(day, 100_000).to_i64() * 86_400_000_000_000 })[..10].clone() }

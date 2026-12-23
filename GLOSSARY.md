@@ -129,6 +129,10 @@ _Avoid_: episode file, movie file
 One finished file on its way to its Place, written down before it moves.
 _Avoid_: import
 
+**Newcomer**:
+Videos in one folder of a Root that arrtery has not put to a Title yet.
+_Avoid_: unmapped, import candidate
+
 **Suspect**:
 A File that could not be seen last time. It is not treated as deleted.
 _Avoid_: missing

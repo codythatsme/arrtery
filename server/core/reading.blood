@@ -1,0 +1,108 @@
+/// Between `parse`, which reads names, and the rest of the core, which has titles and units: our titles as `parse`
+/// wants them, and its answers as deciding and filing want them.
+namespace core
+
+/// A title with its units.
+pub struct Volume { title: Title, units: Vec<Unit> }
+
+/// Every way each title is counted is tried against a name. An answer is only sure when they agree.
+pub fn known_of(volumes: Vec<Volume>) -> parse.Known {
+    let all: Vec<parse.Title> = []
+    for v in volumes { all.push(as_parsed(v.title, v.units)) }
+    parse.Known.of(move all)
+}
+
+fn as_parsed(t: Title, units: Vec<Unit>) -> parse.Title {
+    let out = parse.Title {
+        id: t.id.n
+        kind: match t.name.kind { .Film => .Film, .Show => .Show }
+        name: t.name.title.clone()
+        year: t.name.year
+        country: t.country.clone()
+        has_namesake: t.namesake
+    }
+    for a in t.aliases { out.aliases.push(parse.Alias { name: a.title.clone(), season: a.season }) }
+    for u in units { out.units.push(parse.Unit { id: u.id.n, name: u.name.clone(), airs: parse.Day.read(u.day) }) }
+    if t.name.kind == .Film { return out }
+    for u in units {
+        for n in u.numbers { put_spot(mut out.numberings, n, u.id.n) }
+    }
+    // Fansubs count from the first episode on, and lists seldom say so. `parse` counts for itself when it finds none.
+    let counts = out.numberings.any({ n => !n.seasons })
+    if !counts && (t.country == "JP" || t.language == "ja") { out.numberings.push(parse.Numbering { name: "absolute", seasons: false }) }
+    out
+}
+fn put_spot(mut all: Vec<parse.Numbering>, n: Number, unit: u64) -> () {
+    let (name, seasons) = match n.by {
+        .Aired => ("aired", true)
+        .Absolute => ("absolute", false)
+        .Scene => ("scene", true)
+        .Other { name } => ("other ${name}", true)
+    }
+    let spot = parse.Spot { season: if seasons { n.season } else { 0 }, episode: n.episode, unit }
+    if all.find_index({ x => x.name == name }) is .Some(i) {
+        all[i].spots.push(spot)
+        return
+    }
+    all.push(parse.Numbering { name, seasons, spots: [spot] })
+}
+
+/// What a name means for one title.
+pub fn match_of(k: parse.Known, title: TitleId, r: parse.Read) -> Match {
+    let m = Match {
+        sure: .Unsure { said: "" }
+        look: look_said(r)
+        repack: r.repack
+        group: r.group.clone()
+        languages: r.languages.clone()
+        rough: r.origin is .Some(o) && o is .Cinema | .Screener
+    }
+    match k.fit(r) {
+        .Sure { title: t, units, .. } => {
+            if t != title.n { return Match { sure: .No { said: "It is something else." }, ..m } }
+            // A title with a namesake is only ever sure when more than its name fits. See `parse.Known.fit`.
+            Match { sure: .Certain, units: units.map({ n => UnitId { n } }), proven: true, ..m }
+        }
+        .Unsure { maybe, why } => {
+            let likely = maybe.find({ g => g.title == title.n && !g.units.is_empty() })
+            Match { sure: .Unsure { said: sentence(why) }, units: if likely is .Some(g) { g.units.map({ n => UnitId { n } }) } else { [] }, ..m }
+        }
+        .No { why } => Match { sure: .No { said: sentence(why) }, ..m }
+    }
+}
+/// Everything a name could mean for one title, the likeliest first.
+pub fn could_be(k: parse.Known, title: TitleId, r: parse.Read) -> Vec<Vec<UnitId>> {
+    match k.fit(r) {
+        .Sure { title: t, units, .. } => if t == title.n { [units.map({ n => UnitId { n } })] } else { [] }
+        .Unsure { maybe, .. } => maybe.filter({ g => g.title == title.n && !g.units.is_empty() }).map({ g => g.units.map({ n => UnitId { n } }) })
+        .No { .. } => []
+    }
+}
+
+pub fn look_said(r: parse.Read) -> Option<Look> {
+    let .Some(l) = r.look else { return .None }
+    .Some(match l {
+        .Lower => .Sd
+        .P720 => .P720
+        .P1080 => .P1080
+        .P2160 => .K4
+    })
+}
+/// "the name gives no year" as people read it.
+fn sentence(why: str) -> str {
+    if why == "" { return "" }
+    let first = std.text.next_grapheme(why, 0)
+    let dot = if why.ends_with(".") { "" } else { "." }
+    "${std.text.upper(why[..first])}${why[first..]}$dot"
+}
+
+/// A name as people look for it: small letters and digits, without accents, a space between words.
+pub fn plain_words(name: str) -> str { std.text.join(parse.words(name).map({ w => w.text.clone() }), " ") }
+/// And as it is put in order: without the article it begins with.
+pub fn sort_words(name: str) -> str {
+    let plain = plain_words(name)
+    for article in ["the ", "a ", "an "] {
+        if plain.starts_with(article) && plain.len() > article.len() { return plain[article.len()..].clone() }
+    }
+    plain
+}

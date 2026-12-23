@@ -1,0 +1,88 @@
+/// Going through each root again and again, and keeping the books in step with it. docs/architecture.md, "What is in
+/// the folders".
+namespace app
+
+/// Gone through this often when nobody asks for it. More often would keep a disk from ever going to sleep, and what
+/// arrtery puts there itself it knows already.
+const GONE_THROUGH_EVERY: u64 = 6 * 3_600
+
+/// One of these for each root, so that a disk that hangs keeps nobody from the other.
+pub fn keep_stock(id: str) needs { native.Db, Roots, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let hand: Hand = if id == "tv" { .Shows } else { .Films }
+    let last: Option<(str, u64)> = .None              // which path, and when by the clock that only runs
+    let wait: u64 = 200
+    while Errands.rest(hand, wait) {
+        wait = 2_000
+        try {
+            let .Some(r) = store.root(id)? else { continue }
+            let .Some(s) = Roots.seen(id, r.path) else { continue }
+            if !s.there {
+                let why = if s.snag is .Some(x) { x.said.clone() } else { "The folder is not there." }
+                if store.note_away(id, why, Now.seconds())? { Bell.changed(["titles", "overview", "recognition"]) }
+                last = .None
+                continue
+            }
+            let due = Errands.was_woken(hand) || match last {
+                .Some(l) => l.0 != r.path || Now.running() >= l.1 + GONE_THROUGH_EVERY
+                .None => true
+            }
+            if !due { continue }
+            if !go_through(r)? { continue }
+            last = .Some((r.path.clone(), Now.running()))
+        } catch { native.DbTrouble { said, .. } => {
+            problem("Going through the folder with your ${what_is_in(id)}: $said")
+            wait = 30_000
+        } }
+    }
+}
+
+/// False: it was stopped before the end, or the disk is not the one we know after all.
+fn go_through(r: store.Root) -> bool needs { native.Db, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let id = r.id.clone()
+    // What is on the books now is what this look can judge. Whatever is added while it goes on is not.
+    let believed = store.files_in_root(id)?
+    let never = store.looks()?.any({ l => l.id == id && l.swept == 0 })
+    let early = never && believed.is_empty()
+    let met = 0u64
+    Doings.walk_begins()
+    defer Doings.walk_ends(met)
+    if never { Bell.changed(["recognition"]) }
+    let pile: Vec<core.Entry> = []
+    let trouble = ""
+    let w = walk(r.path) { some =>
+        if never {
+            met += some.len()
+            Doings.met(some.len())
+        }
+        if early {
+            pile.append_cloned(some)
+            if pile.len() >= 200 {
+                try { stock_some(id, std.mem.take(mut pile))? } catch { native.DbTrouble { said, .. } => trouble = said }
+            }
+        }
+        Errands.open() && trouble == ""
+    }
+    if trouble != "" { fail native.DbTrouble { why: .Broken, said: trouble } }
+    if w.stopped { return false }
+    if w.unnamed > 0 { note("${w.unnamed} names in ${r.path} are not text that arrtery can read, and are passed over.") }
+    // A disk may have gone away while somebody was looking. Then it took our file at its top along.
+    let mark: core.Mark = if r.mark == "" { .Never } else if read_mark(r.path) == r.mark { .There } else { .Gone }
+    let now = Now.seconds()
+    let snag: Option<arrtery.Snag> = if w.blind.contains("") { .Some(arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(id)} does not answer. $WAITS" }) } else { .None }
+    let s = store.take_stock(core.Sweep { root: id, at: now, seen: w.videos.clone(), blind: w.blind.clone(), mark, snag }, w.captions, believed)?
+    if s.away != "" { return false }
+    let words: Vec<str> = []
+    if never || s != (store.Stock {}) {
+        words = ["recognition", "titles", "overview", "news"]
+        for t in s.titles { if words.len() < 40 { words.push("title:$t") } }
+        Bell.changed(words)
+    }
+    if s.fresh > 0 || never { Errands.wake(.Reader) }
+    if s.moved + s.gone + s.missed + s.back > 0 { note("In ${r.path}: ${s.moved} moved, ${s.missed} not seen, ${s.back} back, ${s.gone} gone.") }
+    true
+}
+fn stock_some(id: str, some: Vec<core.Entry>) needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble } {
+    if store.stock_early(id, some, Now.seconds())? == 0 { return }
+    Bell.changed(["recognition"])
+    Errands.wake(.Reader)
+}

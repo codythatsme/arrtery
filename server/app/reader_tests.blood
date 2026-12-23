@@ -1,0 +1,141 @@
+/// Recognising with a pretend catalogue. The names are invented, and so is what it says.
+namespace app
+
+/// `trouble`: what it says instead of anything else.
+layer PretendList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Snag>): arrtery.Catalogue {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+        if trouble is .Some(s) { fail s.clone() }
+        // As catalogues do: every word is somewhere in one of its names.
+        let asked = core.plain_words(words).split(" ")
+        let fits = all.filter({ f => f.name.kind == kind && asked.all({ w => " ${core.plain_words(f.name.title)} ${std.text.join(f.aliases.map({ a => core.plain_words(a.title) }), " ")}".contains(" $w") }) })
+        fits.map({ f => arrtery.Found { name: f.name.clone(), about: f.about.clone() } })
+    }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+        if trouble is .Some(s) { fail s.clone() }
+        all.find({ f => f.name.kind == name.kind && f.name.ids.any({ p => name.ids.contains(p) }) })
+    }
+}
+layer Now.At(n: u64): Now {
+    fn seconds() -> u64 { n }
+    fn running() -> u64 { n }
+}
+fn listed(kind: arrtery.Kind, title: str, year: u32, id: str) -> arrtery.Facts {
+    arrtery.Facts { name: arrtery.Name { kind, title: title.clone(), year: .Some(year), ids: [arrtery.Pair { key: "list", value: id.clone() }] }, out: "$year-05-05" }
+}
+fn with_episodes(f: arrtery.Facts, names: [str]) -> arrtery.Facts {
+    let out = f.clone()
+    let n: u32 = 0
+    for name in names {
+        n += 1
+        out.episodes.push(arrtery.Episode { season: 1, episode: n, title: name.clone(), airs: "2020-01-0$n", ids: [arrtery.Pair { key: "list", value: "${f.name.ids[0].value}-$n" }] })
+    }
+    out
+}
+fn known_things() -> Vec<arrtery.Facts> {
+    let glut = listed(.Film, "Ember", 2017, "3")
+    glut.aliases = [arrtery.Alias { title: "Die letzte Glut" }]
+    [
+        listed(.Film, "Harbour Nine", 2017, "1"), listed(.Film, "Harbour Nine", 2025, "2"), glut
+        with_episodes(listed(.Show, "The Glass Parish", 2008, "10"), ["The Crooked Ladder", "The Hollow Lantern"]), with_episodes(listed(.Show, "The Glass Parish", 2021, "11"), ["The Paper Ferry", "The Distant Signal"])
+        with_episodes(listed(.Show, "Tin Orchard", 2020, "12"), ["Pilot", "The Late Piano", "The Copper Kettle"])
+    ]
+}
+fn furnish() needs { native.Db } fails { native.DbTrouble } {
+    store.migrate("/nowhere/aside")?
+    store.set_roots([store.Root { id: "tv", path: "/media/tv", mark: "" }, store.Root { id: "films", path: "/media/films", mark: "" }])?
+}
+fn stock(root: str, paths: Vec<str>) needs { native.Db } fails { native.DbTrouble } {
+    let seen = paths.map({ p => core.Entry { path: p.clone(), bytes: 1_000 + p.len() } })
+    let _ = store.take_stock(core.Sweep { root: root.clone(), at: 50, seen, mark: .There }, [], store.files_in_root(root)?)?
+}
+/// Everything there is to recognise, one after the other.
+fn read_all() -> Reading needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let r = Reading {}
+    for _ in 0u64..50 { if !read_one(mut r)? { break } }
+    r
+}
+/// "Ember (2017): Ember (2017)/a.mkv > 1x02"
+fn known(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<str> = []
+    for c in store.cards(.Some(kind), "", .Name)? {
+        let .Some(f) = store.folio(core.TitleId { n: c.id })? else { continue }
+        for x in f.around.files {
+            let units = std.text.join(x.units.map({ u => if f.units.find({ y => y.id == u }) is .Some(y) && y.number(.Aired) is .Some(n) { "${n.season}x${n.episode}" } else { "it" } }), "+")
+            out.push("${c.name} ${c.year ?? 0}: ${x.place.path} > $units")
+        }
+    }
+    out.sort()
+    out
+}
+fn asked() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { store.asked_newcomers(0, 20)?.map({ n => "${n.folder}: ${n.said} ${n.guesses.map({ g => g.year ?? 0 })}" }) }
+
+test "sure, or ask, with whatever helps" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("films", ["Harbour Nine (2025)/a.mkv", "Harbour Nine/b.mkv", "Die letzte Glut (2017)/c.mkv", "Something {tmdb-4}/d.mkv", "Nobody Knows This (1999)/e.mkv"])?
+        stock("tv", ["The Glass Parish/S01E02 - The Distant Signal.mkv", "Tin Orchard/Season 1/03.mkv", "Tin Orchard/Season 1/what.mkv"])?
+        let _ = read_all()?
+        assert known(.Film)? == ["Ember 2017: Die letzte Glut (2017)/c.mkv > it", "Harbour Nine 2025: Harbour Nine (2025)/a.mkv > it"]
+        // Two shows have that name. One of them has an episode of that name.
+        assert known(.Show)? == ["The Glass Parish 2021: The Glass Parish/S01E02 - The Distant Signal.mkv > 1x2", "Tin Orchard 2020: Tin Orchard/Season 1/03.mkv > 1x3"]
+        let q = asked()?
+        q.sort()
+        assert q == ["Harbour Nine: There are 2 films called “Harbour Nine”. [2017, 2025]", "Nobody Knows This (1999): No film called “Nobody Knows This” is known. []", "Something {tmdb-4}: No film called “Something” is known. []"]
+        // The film that has a namesake knows it, and its folder is where its next copy goes.
+        let .Some(f) = store.folio(core.TitleId { n: store.cards(.Some(.Film), "harbour", .Name)?[0].id })? else { return }
+        assert f.title.namesake && f.title.home == .Some(arrtery.Place { root: "films", path: "Harbour Nine (2025)" })
+        // Of the video that says nothing, the page of the show asks, with what is still missing.
+        let .Some(t) = store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: "12" }])? else { return }
+        let u = store.unsure_names(t)?
+        assert u.len() == 1 && u[0].name == "Tin Orchard/Season 1/what.mkv" && u[0].could_be.len() == 2
+    } }
+}
+test "the owner's word is taken, and what comes later to the same folder needs no word" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("tv", ["The Glass Parish/S01E01.mkv"])?
+        let _ = read_all()?
+        let all = store.asked_newcomers(0, 5)?
+        assert all.len() == 1 && all[0].guesses.len() == 2
+        assert store.tell_newcomer(all[0].id, all[0].guesses[0])?
+        let _ = read_all()?
+        assert known(.Show)? == ["The Glass Parish 2008: The Glass Parish/S01E01.mkv > 1x1"]
+        stock("tv", ["The Glass Parish/S01E01.mkv", "The Glass Parish/S01E02.mkv"])?
+        let _ = read_all()?
+        assert known(.Show)?.len() == 2 && asked()?.is_empty()
+    } }
+}
+test "a catalogue that has trouble is left in peace, and nothing is asked of the owner for it" {
+    let off = arrtery.Snag { cause: .Offline, said: "The list does not answer." }
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
+        provide { PretendList(known_things(), .Some(off.clone())), Catalogues.Only("list") } {
+            let r = read_all()?
+            // One try, and then quiet: whatever stops one stops the next.
+            assert r.films.fails == 1 && r.films.until > 1_798_134_000 && r.shows.fails == 0
+            assert Doings.now().snag(.Film) == .Some(off) && asked()?.is_empty() && store.progress("films")?.waiting == 2
+        }
+        provide { PretendList(known_things(), .None), Catalogues.Only("list") } {
+            let _ = read_all()?
+            assert Doings.now().snag(.Film) is .None && known(.Film)?.len() == 1
+        }
+    } }
+}
+test "the first day ends when everything was looked at, once" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(known_things(), .None), Catalogues.Only("list"), Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("films", ["Ember (2017)/a.mkv", "Harbour Nine/b.mkv"])?
+        let r = read_all()?
+        // The other folder was never gone through.
+        finish_first(mut r)?
+        assert store.setting(FIRST_DONE)? is .None
+        stock("tv", ["Tin Orchard/S01E01.mkv"])?
+        finish_first(mut r)?
+        assert store.setting(FIRST_DONE)? is .None
+        let r = read_all()?
+        for _ in 0u64..2 { finish_first(mut r)? }
+        let news = store.news(0, 5)?
+        assert news.len() == 1 && news[0].said == "arrtery went through your folders and knows 2 videos. One needs a word from you."
+    } }
+}

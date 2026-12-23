@@ -10,9 +10,9 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 1. Core, sign-in, onboarding
 - [x] The tests of `Owner`, now in `tests/e2e/test_signing_in.py`, pass
-- [x] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
+- [ ] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
 - [x] Every connection can be tested before it is saved, and says what is wrong in plain words
-- [ ] Films and shows already in the folders are recognised
+- [x] Films and shows already in the folders are recognised
 - [x] Restarting halfway through setup carries on where it was
 - [ ] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
 - [ ] The first day says how far it is: "412 of 1,596 recognised"
@@ -55,3 +55,7 @@ Small, known, and nobody's milestone yet.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What another program calls our folders, when it runs in a container, has no setting yet: `Kit.roots` says our own paths.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
+- arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
+- Nothing shows `Part.credit` yet. OpenSubtitles wants it where subtitles are searched or picked, and TMDB under "About".
+- Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
+- Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.

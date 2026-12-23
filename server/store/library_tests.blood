@@ -1,0 +1,127 @@
+namespace store
+
+fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
+/// A filing in which nothing is as it would be by itself.
+fn a_filing(order: u64, unit: u64, to: str) -> core.Filing {
+    let file = core.File {
+        id: core.FileId { n: 0 }, title: core.TitleId { n: 1 }, units: [core.UnitId { n: unit }], place: place("tv", to), bytes: 700, look: .Some(.K4), length_ms: 9, credits_ms: 8, post: "The.Post", group: "GRP", repack: 2,
+        order: .Some(core.OrderId { n: order }), added: 44, absent: .Some(core.Absence { since: 3, looks: 2 }),
+    }
+    core.Filing { order: core.OrderId { n: order }, parcel: "pack", from: place("done", "x/$to"), to: place("tv", to), bytes: 700, may_move: true, file: .Some(file.clone()), of: "of", over: true, replaces: [core.File { id: core.FileId { n: 5 }, ..file }] }
+}
+fn subtitles(order: u64, of: str, to: str) -> core.Filing {
+    let t = core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: 0 }, kind: .Subtitles, language: "nl", beside: .Some(place("tv", to)), for_deaf: true, foreign_only: true }
+    core.Filing { order: core.OrderId { n: order }, parcel: "pack", from: place("done", "x/$to"), to: place("tv", to), bytes: 3, may_move: false, captions: .Some(t), of: of.clone() }
+}
+fn doc(f: core.Filing) -> str { "${std.json.encode(filing_doc(f))} ${f.order.n} ${f.parcel} ${f.to} ${f.done}" }
+
+test "what is on its way is kept whole, and goes when it is given up or gone about differently" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        furnish()?
+        let .Some(o) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
+        let (a, b) = (a_filing(o.n, 1, "a.mkv"), subtitles(o.n, "a.mkv", "a.nl.srt"))
+        core.Library.begin([a.clone(), b.clone()], [])?
+        let have = core.Library.filings(o, "pack")?
+        assert have.map({ f => doc(f) }) == [doc(a), doc(b)] && core.Library.filings(o, "other")?.is_empty()
+        core.Library.begin([a_filing(o.n, 1, "c.mkv")], [a.clone()])?
+        core.Library.give_up(b)?
+        assert core.Library.filings(o, "pack")?.map({ f => f.to.path.clone() }) == ["c.mkv"]
+        // Half of it is wrong, so none of it is written.
+        let strange = a_filing(77, 1, "d.mkv")
+        assert (try core.Library.begin([a.clone(), strange], [])) is .Err(_)
+        assert core.Library.filings(o, "pack")?.len() == 1
+    } }
+}
+test "what has arrived is ours, once, with its subtitles, and what it replaces is not any more" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        furnish()?
+        let .Some(o) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
+        let old = put(core.TitleId { n: 1 }, 1, "old.mkv")?
+        let a = a_filing(o.n, 1, "a.mkv")
+        a.replaces = [core.File { id: core.FileId { n: old }, title: core.TitleId { n: 1 }, units: [core.UnitId { n: 1 }], place: place("tv", "old.mkv"), bytes: 5 }]
+        let b = subtitles(o.n, "a.mkv", "a.nl.srt")
+        core.Library.begin([a.clone(), b.clone()], [])?
+        assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .None }]
+        for _ in 0u64..2 {
+            core.Library.finish(a)?
+            core.Library.finish(b)?
+        }
+        assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .Some(o) }]
+        let r = core.Library.room(core.TitleId { n: 1 })?
+        assert r.files.len() == 1 && r.files[0].place == a.to && r.files[0].look == .Some(.K4) && r.files[0].post == "The.Post" && r.files[0].repack == 2 && r.files[0].length_ms == 9
+        assert core.Library.filings(o, "pack")?.all({ f => f.done })
+        assert native.column<str>(sql"SELECT t.language || t.path || t.for_deaf || t.foreign_only FROM track t JOIN file f ON f.id = t.file WHERE f.path = 'a.mkv'")? == ["nla.nl.srt11"]
+    } }
+}
+test "a title gets one folder, that is nobody else's, and keeps it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        migrate("/nowhere/aside")?
+        let ids: Vec<core.TitleId> = []
+        for year in [2017u32, 2017, 2018] { ids.push(add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Ember", year: .Some(year) }, 1)?) }
+        let homes = [core.Library.room(ids[0])?.home, core.Library.room(ids[1])?.home, core.Library.room(ids[2])?.home]
+        assert homes[0] == place("films", "Ember (2017)") && homes[1] == place("films", "Ember (2017) (2)") && homes[2] == place("films", "Ember (2018)")
+        let _ = keep_facts(ids[0], "tmdb", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Embers", year: .Some(2019) } }, false, 5)?
+        assert core.Library.room(ids[0])?.home == homes[0]
+        assert (try core.Library.room(core.TitleId { n: 99 })) is .Err(_)
+    } }
+}
+test "what else would be welcome is wanted, not here, and not on its way" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        migrate("/nowhere/aside")?
+        let t = add_title(new_show(), 10)?
+        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "1x3 Salt 2020-01-15", "0x1 Extra 2020-01-01"])?), false, 1_000)?
+        assert core.Library.room(t)?.needed.is_empty()
+        native.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${t.n}, 1, 'all', 'approved', 5)")?
+        assert core.Library.room(t)?.needed.map({ u => u.n }) == [1, 2, 3]
+        let _ = put(t, 1, "S01E01.mkv")?
+        let _ = core.Ledger.open(core.Order { title: t, ..an_order(2, "p") }, a_parcel("p"), [], [])?
+        assert core.Library.room(t)?.needed.map({ u => u.n }) == [3]
+    } }
+}
+/// In November 2023.
+const NOW: u64 = 1_700_000_000
+test "what the owner asks for last is what counts" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let own = core.Choice { look: .K4, size: .Small }
+        let t = ask_for(new_show(), .All, .Some(own), NOW + 100)?
+        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "2x1 Salt 2030-01-15"])?), false, NOW + 100)?
+        assert wanted_units(t)? == "111" && folio(t)? is .Some(f) && f.title.choice == .Some(own)
+        assert want_title(t, .New, NOW + 200)? && wanted_units(t)? == "001"
+        assert want_title(t, .Season { season: 1 }, NOW + 300)? && wanted_units(t)? == "111"
+        assert want_title(t, .Nothing, NOW + 400)? && wanted_units(t)? == "000"
+        native.run(sql"UPDATE unit SET let_go = ${NOW + 500}")?
+        assert want_title(t, .One { unit: core.UnitId { n: 2 } }, NOW + 500)? && wanted_units(t)? == "010"
+        assert !want_title(t, .One { unit: core.UnitId { n: 99 } }, NOW + 600)? && !want_title(core.TitleId { n: 99 }, .All, NOW + 600)?
+        assert choose_for(t, .None)? && folio(t)? is .Some(g) && g.title.choice is .None
+        // Asked for twice it is one title.
+        assert ask_for(new_show(), .All, .None, NOW + 700)? == t
+    } }
+}
+fn wanted_units(t: core.TitleId) -> str needs { native.Db } fails { native.DbTrouble } {
+    let .Some(f) = folio(t)? else { return "" }
+    std.text.join(f.units.map({ u => if core.wanted_since(f.title, u, f.around.wants).is_some() { "1" } else { "0" } }), "")
+}
+test "a title that is taken out leaves its videos alone, and goes when its orders are over" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        let t = library()?
+        let there = seen(["Harbour Lights/S01E01.mkv|700", "Harbour Lights/S01E02.mkv|800"])
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 20)?
+        let .Some(o) = core.Ledger.open(core.Order { title: t, ..an_order(3, "p") }, a_parcel("p"), [], [])? else { return }
+        assert remove_title(t, true, 30)?.map({ p => p.path.clone() }) == ["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv"]
+        assert cards(.None, "", .Name)?.is_empty() && paths("tv")?.is_empty()
+        // The grabber still has something of it.
+        assert purge_removed()?.is_empty()
+        let .Some(x) = core.Ledger.get(o)? else { return }
+        assert x.stage == .Leaving { how: .Cancelled }
+        x.stage = .Closed { how: .Cancelled }
+        assert core.Ledger.save(x, [])?
+        let _ = purge_removed()?
+        assert folio(t)? is .None
+        assert look_at("tv", 40, there)?.fresh == 0 && next_newcomer("tv", 40)? is .None
+        // Somebody wants it back.
+        look_again("tv", "Harbour Lights")?
+        assert next_newcomer("tv", 50)? is .Some(_)
+    } }
+}
