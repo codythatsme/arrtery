@@ -73,7 +73,7 @@ def main():
     else:
         import harness
         if not os.path.exists(harness.BIN):
-            print("skip pictures: the server is not built, and nobody gave a --url")
+            print("= 0 pictures: the server is not built")
             return 0
         folder = os.path.realpath(tempfile.mkdtemp(prefix="arrtery-e2e-"))
         try:
