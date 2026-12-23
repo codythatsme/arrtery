@@ -776,6 +776,10 @@ impl Model {
             return;
         }
         if !self.ready() {
+            // In setup the videos in a folder are still being counted while somebody looks at the number.
+            if self.setup.at == Some(Step::Folders) && event.name == "changed" && event.data.contains("\"folders\"") {
+                self.load(asks::folders(), |m| &mut m.folders);
+            }
             return;
         }
         match event.name.as_str() {
@@ -922,6 +926,7 @@ impl Model {
             match reply {
                 Ok(_) => {
                     m.sign_in = SignIn::default();
+                    m.api.listen_now();
                     m.ask_server();
                 }
                 Err(why) => {

@@ -35,27 +35,26 @@ fn without(role: Role, last: bool) -> &'static str {
         (Role::Grabber, false) => "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. What you have stays.",
         (Role::MediaServer, _) => "arrtery forgets it, and no longer sees what is watched there. What was watched so far is kept, and the media server itself is not changed.",
         (Role::Requests, _) => "arrtery forgets it, and nobody can ask through it any more. What was asked already stays.",
+        (Role::Catalogue, _) => "arrtery uses its own way in again. Nothing you have changes.",
         (Role::Subtitles, _) => "arrtery forgets it and its password. Subtitles you have stay.",
         _ => "arrtery forgets it and what you filled in. Your films and shows stay.",
     }
 }
 
 impl Model {
-    fn disconnect(&mut self, id: u64, tx: &mut Tx) {
-        let Some(name) = self.connections.value.as_ref().and_then(|c| c.connections.iter().find(|c| c.id == id)).map(|c| c.name.clone()) else {
-            return;
-        };
+    fn disconnect(&mut self, id: u64) {
+        let Some(it) = self.connections.value.as_ref().and_then(|c| c.connections.iter().find(|c| c.id == id)) else { return };
+        let (name, stays) = (it.name.clone(), it.role == Role::Catalogue);
         if self.draft.busy {
             return;
         }
         self.draft.busy = true;
-        self.say(format!("Removing {name}."), tx);
         let done = move |m: &mut Model, _, tx: &mut Tx| {
             m.draft.busy = false;
-            if let Some(all) = &mut m.connections.value {
+            if let Some(all) = m.connections.value.as_mut().filter(|_| !stays) {
                 all.connections.retain(|c| c.id != id);
             }
-            m.say(format!("{name} is removed."), tx);
+            m.say(if stays { format!("{name} forgets it.") } else { format!("{name} is removed.") }, tx);
             m.go(Route::Settings, tx);
         };
         self.tell(asks::disconnect(id), done, |m| m.draft.busy = false);
@@ -143,7 +142,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
                     }
                 }));
             } else {
-                main = form.changed().then(|| {
+                main = (form.changed() && form.picks.is_empty()).then(|| {
                     let words = if form.busy { format!("Asking {}", it.name) } else { "Save".into() };
                     Button::new("main", words, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button()
                 });
@@ -155,17 +154,23 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
         body = body.child(order(l, it, &same));
     }
     let key_of = format!("connection-{id}");
+    // Without a catalogue nothing would have a name, so those stay. What was filled in can be forgotten.
+    let stays = it.role == Role::Catalogue;
+    if stays && it.settings.is_empty() {
+        return Page { key, ask: format!("{} {}", it.name, job(it.role)), why: String::new(), body, main, skip };
+    }
+    let remove = if stays { "Forget what I filled in".to_owned() } else { format!("Remove {}", it.name) };
     body = body.child(hair(l)).child(if m.desk.sure.as_ref() == Some(&key_of) {
         sure(
             l,
-            &format!("Remove {}?", it.name),
+            &if stays { "Forget what you filled in?".to_owned() } else { format!("Remove {}?", it.name) },
             without(it.role, same.len() == 1),
-            &format!("Remove {}", it.name),
+            &remove,
             "Keep it",
-            move |m, tx| m.disconnect(id, tx),
+            move |m, _| m.disconnect(id),
         )
     } else {
-        row().w_full().child(Button::new("remove", format!("Remove {}", it.name), Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| {
+        row().w_full().child(Button::new("remove", remove, Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| {
             m.desk.sure = Some(key_of.clone());
             tx.focus_when_shown("no", false);
         }))
@@ -176,6 +181,9 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
 /// Asking it whether it works, and signing in again where that is how it is done.
 fn ways(l: &Look, form: &Form) -> El {
     let mut ways = row().w_full().flex_wrap().gap(8.0);
+    if !form.picks.is_empty() {
+        return ways;
+    }
     if !form.busy && !form.changed() {
         ways = ways.child(Button::new("try", "Try it now", Loud::Soft).small().go(l, form::only_try));
     } else if form.busy && !form.changed() {

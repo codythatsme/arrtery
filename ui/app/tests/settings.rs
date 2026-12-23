@@ -266,3 +266,54 @@ fn back_in_settings_the_keyboard_is_where_it_was() {
     press(&mut rt, "button", "Back");
     assert!(focus(&rt).starts_with("SABnzbd. Fetches"), "{}", focus(&rt));
 }
+
+#[test]
+fn who_has_several_servers_says_which() {
+    let stage = Stage::new(&[("POST /api/connections/door/t-5d0c2f", Says::File("door.several.json"))]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(1)));
+    press(&mut rt, "button", "Sign in again");
+    press(&mut rt, "button", "Sign in with Plex");
+    rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
+    settle(&mut rt);
+    see(&rt, "Which one should arrtery work with?");
+    assert!(!sent(&stage, Method::Post).iter().any(|p| p.path == "/api/connections/try"), "nothing is tried before they chose");
+    press_starting(&mut rt, "button", "Holiday house");
+    let put = sent(&stage, Method::Put).remove(0);
+    let body = put.body.unwrap();
+    assert_eq!((put.path.as_str(), &body["ticket"], &body["settings"]["address"]), ("/api/connections/1", &"t-5d0c2f".into(), &"http://192.0.2.77:32400".into()));
+}
+
+#[test]
+fn a_new_disk_is_told_apart_from_one_that_is_only_away() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Folders));
+    assert!(!sees(&rt, "I replaced the disk"), "nobody is asked while all is well");
+    stage.say("GET /api/health", Says::File("health.trouble.json"));
+    rt.update(|m, _| m.heard(changed(r#""health""#)));
+    settle(&mut rt);
+    press(&mut rt, "button", "I replaced the disk with my shows");
+    see(&rt, "If the disk is only unplugged or still starting, wait");
+    assert!(sent(&stage, Method::Put).is_empty());
+    press(&mut rt, "button", "Yes, the disk is new");
+    assert_eq!(
+        sent(&stage, Method::Put)[0].body.as_ref().unwrap(),
+        &serde_json::json!({"tv": "/media/tv", "films": "/media/films", "anew": ["tv"]})
+    );
+}
+
+#[test]
+fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
+    let one = |settings: &str| format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{settings},"snag":null}}]}}"#);
+    let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one("{}")))]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(8)));
+    see(&rt, "TMDB knows names, dates and posters.");
+    assert!(!sees(&rt, "Remove") && !sees(&rt, "Forget"), "there is nothing to forget");
+    stage.say("GET /api/connections", Says::Body(200, one(r#"{"key":{"set":true}}"#)));
+    rt.update(|m, _| m.heard(changed(r#""connections""#)));
+    settle(&mut rt);
+    press(&mut rt, "button", "Forget what I filled in");
+    see(&rt, "Nothing you have changes.");
+    press_in(&mut rt, "sure", "button", "Forget what I filled in");
+    assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/connections/8");
+    see(&rt, "TMDB forgets it.");
+}

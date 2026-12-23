@@ -30,6 +30,8 @@ pub struct Form {
     /// Secrets the server has already. Left empty, they stay as they were.
     pub kept: BTreeSet<String>,
     pub ticket: Option<String>,
+    /// What they earned there and have to pick from, such as which of their servers.
+    pub picks: Vec<Earned>,
     pub door: Doorway,
     /// They would rather fill it in than sign in elsewhere.
     pub by_hand: bool,
@@ -54,6 +56,7 @@ impl Form {
             choice: BTreeMap::new(),
             kept: BTreeSet::new(),
             ticket: None,
+            picks: Vec::new(),
             door: Doorway::Shut,
             by_hand: was.is_some(),
             shown: false,
@@ -270,11 +273,16 @@ pub fn look_through(m: &mut Model, ticket: String) {
     m.api.send(asks::through_door(&ticket), move |m, reply, tx| {
         let Some(form) = m.form.as_mut().filter(|f| matches!(&f.door, Doorway::Open(door) if door.ticket == mine)) else { return };
         match reply {
-            Ok(Passed { passed: true, settings, .. }) => {
+            Ok(Passed { passed: true, settings, choices }) => {
                 form.door = Doorway::Through;
                 form.ticket = Some(mine);
                 form.fill(&settings.unwrap_or_default());
-                connect(m, tx);
+                // One of them is no choice.
+                if choices.len() > 1 {
+                    form.picks = choices;
+                } else {
+                    connect(m, tx);
+                }
             }
             // Not yet, or the network blinked.
             Ok(_) | Err(Failure::Away) => wait_at(m, mine),
@@ -284,6 +292,45 @@ pub fn look_through(m: &mut Model, ticket: String) {
             }
         }
     });
+}
+
+/// They say which of theirs it is.
+fn picked(m: &mut Model, i: usize, tx: &mut Tx) {
+    let Some(form) = &mut m.form else { return };
+    let mut all = std::mem::take(&mut form.picks);
+    if i < all.len() {
+        form.fill(&all.swap_remove(i).settings);
+        connect(m, tx);
+    }
+}
+
+fn pick(l: &Look, form: &Form) -> El {
+    let mut list = col().key("picks").role("list").label("Which one").w_full().child(l.body("Which one should arrtery work with?").pb(8.0));
+    for (i, one) in form.picks.iter().enumerate() {
+        let address = match one.settings.get("address") {
+            Some(Given::Text(address)) => address.clone(),
+            _ => String::new(),
+        };
+        list = list.child(crate::look::parts::hair(l)).child(
+            col().key(format!("pick-{i}")).role("listitem").w_full().child(
+                row()
+                    .key("open")
+                    .role("button")
+                    .w_full()
+                    .gap(14.0)
+                    .py(14.0)
+                    .items_center()
+                    .radius(12.0)
+                    .hover_fill(l.c.line.alpha(0.6))
+                    .focusable(true)
+                    .press_on_return()
+                    .on_press(move |m: &mut Model, tx: &mut Tx| picked(m, i, tx))
+                    .child(col().grow(1.0).shrink().gap(2.0).child(l.strong(one.name.clone())).child(l.small(address)))
+                    .child(sign(&icons::ONWARD, 20.0, l.c.soft)),
+            ),
+        );
+    }
+    list.child(crate::look::parts::hair(l))
 }
 
 /// The host of an address, for telling somebody where they are going.
@@ -301,6 +348,9 @@ pub fn fields(l: &Look, form: &Form) -> El {
     let mut out = col().w_full().gap(22.0);
     if form.asks_door() {
         return out.child(door(l, form));
+    }
+    if !form.picks.is_empty() {
+        return out.child(pick(l, form));
     }
     // Something wrong in a folded part would be a riddle, so that unfolds it.
     let more = form.more || form.part.settings.iter().any(|s| !s.needed && form.wrong_with(&s.key).is_some());

@@ -55,6 +55,17 @@ struct Ear {
     calls: RefCell<Vec<Box<dyn std::any::Any>>>,
 }
 
+thread_local! {
+    static EAR: RefCell<Option<Rc<Ear>>> = const { RefCell::new(None) };
+}
+/// Opens the line now, instead of at the next try: they have just signed in, and until then nobody told them anything.
+pub fn listen_now() {
+    if let Some(ear) = EAR.with_borrow(Clone::clone) {
+        ear.failed.set(0);
+        ear.open();
+    }
+}
+
 pub fn listen(tell: impl Fn(Option<Event>) + 'static) {
     let ear = Rc::new(Ear {
         source: RefCell::new(None),
@@ -64,6 +75,7 @@ pub fn listen(tell: impl Fn(Option<Event>) + 'static) {
         calls: RefCell::default(),
     });
     ear.open();
+    EAR.set(Some(ear.clone()));
     let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
     let page = document.clone();
     let back = Closure::<dyn FnMut()>::new(move || {
