@@ -1,0 +1,169 @@
+/// Who made a release: the last word of a name, or the bracket in front of it.
+namespace parse
+
+/// Some of a name's words.
+@derive(Copy, Eq, Show) pub struct Span { from: u64, to: u64 }
+
+/// Added to a name by people who post somebody else's release again. Each was seen behind a group at least
+/// twice in about 20,000 names from real use; nothing is here on hearsay.
+priv fn reposter(text: str) -> bool {
+    text is "obfuscated" | "asrequested" | "scrambled" | "postbot" | "whiterev" | "buymore" | "chamele0n" | "rp" | "4p" | "repost" || text.starts_with("rakuv")
+}
+
+pub fn group(words: [Word]) -> Option<Span> {
+    let all = file_name(words)
+    if leading(words, all) is .Some(span) {
+        return .Some(span)
+    }
+    let end = all.to
+    let bracketed: Option<Span> = .None
+    while end > all.from + 1 {
+        let i = end - 1
+        let text = word(words, i)
+        let between = gap(words, i)
+        if reposter(text) || (file_end(text) && between.ends_with(".")) || (between.contains("+") && number(text) is .Some(_)) || (again_of(text) is .Some(_) && !text.starts_with("v")) {
+            end = i
+            continue
+        }
+        // "-GRP.1" and "-GRP-3f9a1c" are what a site adds when it has the name already.
+        if between is "." && text == "1" && i > all.from && could_be_group(words, i - 1) || between is "-" && text.len() == 6 && is_checksum(text) {
+            end = i
+            continue
+        }
+        if words[i].bracket != 0 {
+            let from = i
+            while from > all.from && words[from - 1].bracket == words[i].bracket {
+                from = from - 1
+            }
+            if could_be_group(words, i) {
+                if any_technical(words, from, end) {
+                    return .Some(Span { from: i, to: end })   // "(1080p WEB x265 Grp)"
+                }
+                if bracketed is .None && end - from == 1 {
+                    bracketed = .Some(Span { from, to: end })
+                }
+            }
+            end = from
+            continue
+        }
+        let dash = i
+        while dash > all.from && !gap(words, dash).contains("-") {
+            dash = dash - 1
+        }
+        // Without anything technical in front, a dash leads to the episode's name.
+        if dash > all.from && any_technical(words, all.from, dash) && behind_dash(words, dash, end) is .Some(span) {
+            return .Some(span)
+        }
+        // "…x265.Grp": no dash, but a name right behind the technical part.
+        let known = technical(words, i - 1) || label(words, i - 1) || word(words, i - 1).len() == 1 && number(word(words, i - 1)) is .Some(_)
+        if known && between is "." | " " && could_be_group(words, i) {
+            return .Some(Span { from: i, to: end })
+        }
+        break
+    }
+    bracketed
+}
+
+/// A subject line quotes the file it is about. What is around the quotes says nothing.
+pub fn file_name(words: [Word]) -> Span {
+    let best = Span { from: 0, to: words.len() }
+    let open: Option<u64> = .None
+    let longest: u64 = 0
+    for i in 0..words.len() + 1 {
+        if i < words.len() && !words[i].gap.contains("\"") {
+            continue
+        }
+        if open is .Some(from) && i - from > longest {
+            longest = i - from
+            best = Span { from, to: i }
+        }
+        open = if i < words.len() { .Some(i) } else { .None }
+    }
+    best
+}
+
+/// "[Grp] Title - 05".
+priv fn leading(words: [Word], all: Span) -> Option<Span> {
+    if all.from >= all.to || !gap(words, all.from).ends_with("[") {
+        return .None
+    }
+    let bracket = words[all.from].bracket
+    let end = all.from
+    while end < all.to && words[end].bracket == bracket {
+        if gap(words, end).contains("/") || technical(words, end) {
+            return .None
+        }
+        end = end + 1
+    }
+    if end >= all.to || words[all.to - 1].bracket == bracket || site(words, all.from) is .Some(_) || end == all.from + 1 && number(word(words, all.from)) is .Some(_) {
+        return .None
+    }
+    .Some(Span { from: all.from, to: end })
+}
+
+priv fn behind_dash(words: [Word], dash: u64, end: u64) -> Option<Span> {
+    let first = word(words, dash)
+    // "H.264-MAX": right behind the codec even a word of the trade is a name.
+    let certain = gap(words, dash) == "-" && dash > 0 && is_codec(word(words, dash - 1)) && !technical(words, dash) && again_of(first) is .None
+    if !certain && !could_be_group(words, dash) {
+        return .None
+    }
+    let letters = true
+    let joined = true
+    for i in dash..end {
+        letters = letters && word(words, i).len() == 1
+        joined = joined && (i == dash || gap(words, i) == "_")
+    }
+    if letters || joined {
+        return .Some(Span { from: dash, to: end })          // "-A.B.C", "-Grp_X"
+    }
+    if end - dash > 2 || !could_be_group(words, end - 1) && !label(words, end - 1) { .None } else { .Some(Span { from: dash, to: dash + 1 }) }
+}
+
+priv fn is_codec(text: str) -> bool { text is "264" | "265" | "x264" | "x265" | "h264" | "h265" | "hevc" | "avc" | "xvid" | "av1" }
+
+priv fn any_technical(words: [Word], from: u64, to: u64) -> bool {
+    for i in from..to {
+        if technical(words, i) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn could_be_group(words: [Word], i: u64) -> bool {
+    let text = word(words, i)
+    if text.is_empty() || text.len() > 25 || technical(words, i) || label(words, i) || number(text) is .Some(_) || stated(text) is .Some(_) || text is "yenc" | "ray" | "rip" | "r" {
+        return false
+    }
+    !is_checksum(text)
+}
+
+/// "[1A2B3C4D]", or six of them.
+priv fn is_checksum(text: str) -> bool {
+    let digits = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !std.text.is_ascii_hexdigit(b) {
+            return false
+        }
+        digits = digits || std.text.is_ascii_digit(b)
+    }
+    text.len() is 8 | 6 && digits
+}
+
+/// The address of a site in front of a name: "www.example.org - ", "[example.org] ". Answers the word behind it.
+pub fn site(words: [Word], i: u64) -> Option<u64> {
+    let www = word(words, i) == "www"
+    let end = i + 1
+    while end < words.len() && gap(words, end) == "." {
+        let last = word(words, end) is "com" | "org" | "net" | "info" | "to" | "cc" | "tv" | "me" | "io" | "eu" | "ws" | "se" | "nl" | "it" | "ru" | "pl" | "in" | "xyz" | "club" | "site" | "link" | "pw"
+            | "nz" | "am" | "bz" | "li" | "lol" | "vip" | "mx" | "cx"
+        end = end + 1
+        // Without "www" it could be a title. A site is followed by more than a dot.
+        if last && (www && end > i + 2 || gap(words, end).len() > 1 || end == words.len()) {
+            return .Some(end)
+        }
+    }
+    .None
+}
