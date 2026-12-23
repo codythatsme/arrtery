@@ -2,6 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+/// Several checkouts share one folder of compiled things, and Cargo goes by the age of a file: what another checkout
+/// built a minute ago looks newer than what stands here, and its tests would be run in place of ours. Cargo builds
+/// again when a variable that is read like this has another value than last time. `./dev` and ui/build.py set it.
+pub const CHECKOUT: Option<&str> = option_env!("ARRTERY_CHECKOUT");
+
 pub mod api;
 pub mod form;
 pub mod look;

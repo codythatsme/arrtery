@@ -39,7 +39,7 @@ def bindgen() -> pathlib.Path:
 
 
 def cargo_env() -> dict:
-    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
+    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET), ARRTERY_CHECKOUT=str(REPO))
     # rustup's cargo reads rust-toolchain.toml; another cargo first on the path would not.
     env["PATH"] = f"{pathlib.Path.home() / '.cargo' / 'bin'}:{env['PATH']}"
     return env

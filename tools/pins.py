@@ -11,6 +11,12 @@ BLOOD_SHA256 = {
 }
 BLOOD_INSTALLER_SHA256 = "2e2c0e901fda87443130bc45e69678974c581a466e645b441b3dc0d0dfe44ab8"
 
+# What Debian and Ubuntu call the libraries we do not fetch: the compiler and libcurl for the server, a window and a
+# picture for the app's own tests, and what the headless browser is linked with. CI installs this very list.
+# Before Debian 13 and Ubuntu 24.04 the names had no "t64" at the end.
+APT = """clang libcurl4-openssl-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libnss3 libatk1.0-0t64
+    libatk-bridge2.0-0t64 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64""".split()
+
 # Only the browser that takes the screenshots.
 CHROME = "159.0.8154.112"
 CHROME_SHA256 = {

@@ -21,6 +21,7 @@ set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 CARGO_TERM_COLOR=never PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/arrtery/target}"
+export ARRTERY_CHECKOUT="$PWD"      # see ui/app/src/lib.rs
 logs=out/logs
 
 # The newest Python there is. The world runs on 3.9 and later, ui/build.py wants 3.11.
@@ -35,7 +36,8 @@ alone=("$py" tools/slot.py --alone)
 # --- Running parts side by side -------------------------------------------------------------------------------
 # `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits, and says how each went:
 # one line for what is fine, the end of the log for what is not. A part whose first word is "skip" was not run and
-# says why; a last line that begins with "= " is a summary worth showing.
+# says why; a last line that begins with "= " is a summary worth showing. `./dev verify` lets nothing be skipped but the
+# tests that tests/not-yet.txt names.
 names=() pids=() failed=0 ran=0
 most=${ARRTERY_PARTS:-6}
 
@@ -68,6 +70,12 @@ finish() {
     [ -f "$logs/.$name.done" ] && read -r code took <"$logs/.$name.done"
     rm -f "$logs/.$name.done"
     said=$(tail -n 1 "$logs/$name.log" | sed -n 's/^= //p')
+    if [ "${ARRTERY_STRICT:-}" = 1 ] && [ "$code" = 0 ]; then
+      if head -n 1 "$logs/$name.log" | grep -q '^skip ' || [ "${said#0 }" != "$said" ]; then
+        echo "Nothing was run here, and ./dev verify wants everything." >>"$logs/$name.log"
+        code=1
+      fi
+    fi
     if [ "$code" = 0 ] && head -n 1 "$logs/$name.log" | grep -q '^skip '; then
       skip "$name" "$(head -n 1 "$logs/$name.log" | sed 's/^skip [^:]*: //')"
     elif [ "$code" = 0 ] && [ "${said#0 }" != "$said" ]; then
@@ -136,7 +144,7 @@ test_parts() {
     [ -z "${filter[*]-}" ] && part kill-test "$py" server/native/kill/kill.py
   fi
   if [ -n "$rust" ]; then
-    part rust-test in_ui "$py" ../tools/slot.py cargo test --workspace ${filter[@]+"${filter[1]}"}
+    part rust-test in_ui "$py" ../tools/slot.py "$py" ../tools/unit.py --rust ${filter[@]+"${filter[@]}"}
   fi
   [ -n "$tools" ] && part tools-test "$py" tools/unit.py tests/tools ${filter[@]+"${filter[@]}"}
   [ -n "$world" ] && part world-test "$py" tools/unit.py tests/world ${filter[@]+"${filter[@]}"}
@@ -199,6 +207,9 @@ case $command in
     trap - INT TERM
     exec "$py" tools/run.py "$@" ;;
   verify)
+    export ARRTERY_STRICT=1
+    # Somebody else's build must not be tested in place of ours.
+    unset ARRTERY_BIN
     part setup "$py" tools/fetch.py; finish
     if [ "$failed" = 0 ]; then check_parts; test_parts; finish; fi
     # Go on after a failure: one run should say everything that is wrong.

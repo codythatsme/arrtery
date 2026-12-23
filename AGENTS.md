@@ -15,7 +15,7 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 ./dev verify               # all of the above. CI runs exactly this.
 ```
 
-What was not run says `skip` and why. Whole logs are in `out/logs/`. On a shared machine, put `./dev slot` in front of any big compile you start yourself.
+What was not run says `skip` and why. `./dev verify` fails when anything is skipped that [tests/not-yet.txt](tests/not-yet.txt) does not name, and when something it names is not. Whole logs are in `out/logs/`. On a shared machine, put `./dev slot` in front of any big compile you start yourself.
 
 Finish by running `./dev verify` and reading what it says. A milestone in `docs/plan.md` is ticked only when a test proves it.
 
