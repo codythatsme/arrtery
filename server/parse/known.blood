@@ -19,7 +19,7 @@ pub struct Alias { name: str, season: Option<u32> = .None, year: Option<u32> = .
 pub struct Unit { id: u64, name: str = "", airs: Option<Day> = .None }
 
 /// One way of counting a show's episodes. With `seasons` off it counts from the first episode on, as fansubs do.
-/// A show without such a numbering, even an empty one, is never matched by a bare number.
+/// A show without such a numbering is never matched by a bare number. An empty one is filled in by counting.
 pub struct Numbering { name: str, seasons: bool = true, spots: Vec<Spot> = [] }
 @derive(Copy, Eq, Show) pub struct Spot { season: u32 = 0, episode: u32, unit: u64 }
 
@@ -58,9 +58,30 @@ pub fn Known.of(move titles: Vec<Title>) -> Known {
         }
         k.unit_names.push([squash(words(u.name)) for u in t.units])
     }
+    for t in mut titles {
+        count_up(mut t)
+    }
     k.titles = titles
     mark_shared(mut k)
     k
+}
+
+/// Fills in an empty count from the first episode, from the first way of counting that has seasons.
+priv fn count_up(mut t: Title) {
+    let spots: Vec<Spot> = []
+    for n in t.numberings {
+        if n.seasons && spots.is_empty() {
+            spots = [s for s in n.spots if s.season > 0]
+        }
+    }
+    spots.sort_by_key { s => s.season.to_u64() * 100000 + s.episode.to_u64() }
+    for n in mut t.numberings {
+        if !n.seasons && n.spots.is_empty() {
+            for i in 0..spots.len() {
+                n.spots.push(Spot { episode: i.to_u32() + 1, unit: spots[i].unit })
+            }
+        }
+    }
 }
 
 /// Two titles with the same name of their own cannot be told apart by it.

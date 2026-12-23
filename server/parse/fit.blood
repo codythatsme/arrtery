@@ -189,12 +189,16 @@ priv fn film(k: Known, name: Read, hit: Hit) -> Ruling {
     }
     let case = Case { title: hit.key.title, readings: [Reading { units: t.units.map { u => u.id }, missing: [] }], words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
     let at = last_year(words, hit.to, stop) ?? stop
-    let extra = beside(words, hit.to, at, false)
+    let extra = before_year(words, hit.to, at)
     if at == stop {
         if !extra.is_empty() || hit.key.words < 2 && stop > hit.to {
             return .Out { why: "“$extra” stands behind the title, and there is no year" }
         }
         case.doubt = "the name gives no year"
+        return .In(case)
+    }
+    if t.units.is_empty() {
+        case.doubt = "we know nothing about this film yet"
         return .In(case)
     }
     let said = year(word(words, at)) ?? 0
@@ -217,8 +221,8 @@ priv fn film(k: Known, name: Read, hit: Hit) -> Ruling {
         case.doubt = "title and year fit, but “$extra” stands between them"
         return .In(case)
     }
-    let behind = beside(words, at + 1, stop, true)
-    if !behind.is_empty() && stop < words.len() {
+    let behind = behind_year(words, at + 1, stop)
+    if !behind.is_empty() {
         case.doubt = "title and year fit, but “$behind” stands behind them"
         return .In(case)
     }
@@ -230,27 +234,39 @@ priv fn film(k: Known, name: Read, hit: Hit) -> Ruling {
     .In(case)
 }
 
-/// The words between two places that say nothing about which cut of a film it is.
-priv fn beside(words: [Word], from: u64, to: u64, behind_year: bool) -> str {
-    let out = ""
-    let i = from
-    while i < to {
+/// The words between title and year that could belong to the title of another film.
+priv fn before_year(words: [Word], from: u64, to: u64) -> str {
+    let own = word(words, to)
+    unexplained(words, from, to) { i =>
+        let text = word(words, i)
+        // "Final" alone could be a title. "Final Cut" could not.
+        let cut = edition(text) && (sure_edition(text) || (i + 1 < to && edition(word(words, i + 1))) || (i > from && edition(word(words, i - 1))))
+        cut || text == own || text is "the" | "movie" | "film" | "part" | "one" | "i" | "1" | "s"
+    }
+}
+
+/// The words behind the year that are not about the copy. `to` is where the technical part begins.
+priv fn behind_year(words: [Word], from: u64, to: u64) -> str {
+    // With nothing technical in it, the name is a file's own: "Lantern (2019) {id-1}.mkv", "Lantern.2019-GRP".
+    let file = to == words.len()
+    unexplained(words, from, to) { i =>
         let text = word(words, i)
         // "Harbour Cut", "35th Anniversary": the name of an edition ends in one of these.
-        let named = false
-        for ahead in i + 1..std.num.min(i + 4, to) {
-            named = named || behind_year && word(words, ahead) is "cut" | "version" | "edition" | "ed" | "anniversary" | "remastered"
-        }
-        let fine = named || text == word(words, to) || behind_year && (text is "ed" | "eur" || text.len() == 1 && number(text) is .Some(_)) || text == "collection" && word(words, i - 1) == "criterion" || edition(text)
-            || label(words, i) || text is "the" | "movie" | "film" | "s" || country_at(words, i) is .Some(_) || ordinal(text) is .Some(_)
-            || !behind_year && text is "i" | "one" | "1" | "part" || behind_year && gap(words, i).contains("+")
-        if !fine {
+        let named = [i, i + 1, i + 2, i + 3].any { at => at < to && word(words, at) is "cut" | "version" | "edition" | "ed" | "anniversary" | "remastered" | "collection" }
+        named || edition(text) || label(words, i) || country_at(words, i) is .Some(_) || text is "eur" | "the" | "movie" | "film" | "s" || (text.len() == 1 && number(text) is .Some(_))
+            || gap(words, i).contains("+") || (file && (file_end(text) || words[i].bracket != 0 || i + 1 == to && gap(words, i) == "-"))
+    }
+}
+
+priv fn unexplained(words: [Word], from: u64, to: u64, fine: |u64| -> bool) -> str {
+    let out = ""
+    for i in from..to {
+        if !fine(i) {
             if !out.is_empty() {
                 out.push(" ")
             }
-            out.push(text)
+            out.push(word(words, i))
         }
-        i = i + 1
     }
     out
 }
