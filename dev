@@ -19,7 +19,7 @@ TEXT
 
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
-export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 CARGO_TERM_COLOR=never PYTHONDONTWRITEBYTECODE=1
+export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 CARGO_TERM_COLOR=never PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/arrtery/target}"
 logs=out/logs
 
@@ -157,7 +157,15 @@ e2e_parts() {
 
 ui_parts() {
   if [ ! -f ui/Cargo.toml ]; then skip ui "there is no ui/ yet"; return; fi
-  part ui sh -c '"$0" ui/build.py && "$0" tools/shots.py' "$py"
+  part ui make_pictures
+}
+
+make_pictures() {
+  "$py" ui/build.py || return 1
+  # The app may bring its own way of taking pictures.
+  if [ -f ui/shots.py ]; then "$py" ui/shots.py
+  elif [ -f ui/shots.mjs ]; then node ui/shots.mjs
+  else "$py" tools/shots.py; fi
 }
 
 # --- The commands -------------------------------------------------------------------------------------------------

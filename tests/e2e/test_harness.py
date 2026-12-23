@@ -3,6 +3,7 @@ import io
 import os
 import pathlib
 import subprocess
+import sys
 import time
 import unittest
 
@@ -149,6 +150,20 @@ class LeavesNothing(unittest.TestCase):
         self.assertIn("arrtery ended while starting (4):\nno room at the inn", said)
         self.gone(seen)
         harness.shutil.rmtree(KEPT / "Inner.test_it")
+
+    def test_tests_that_are_killed_outright_leave_nothing_either(self):
+        script = ("import harness, sys, tempfile, time\nharness.BIN = sys.argv[1]\nfolder = tempfile.mkdtemp(prefix='arrtery-e2e-')\nw = harness.World(folder)\n"
+                  "s = harness.Server(folder, w).start()\nprint(folder, w.running.pid, s.running.pid, flush=True)\ntime.sleep(60)\n")
+        p = subprocess.Popen([sys.executable, "-c", script, STAND_IN], cwd=str(pathlib.Path(__file__).parent), stdout=subprocess.PIPE, text=True)
+        folder, *pids = p.stdout.readline().split()
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        end = time.monotonic() + 10
+        while time.monotonic() < end and os.path.exists(folder):
+            time.sleep(0.1)
+        time.sleep(0.5)
+        self.gone({"folder": folder, "pids": pids})
 
     def test_without_a_server_a_test_is_skipped_out_loud(self):
         result, _, _ = self.run_one(lambda self: None, "/nowhere/arrtery")
