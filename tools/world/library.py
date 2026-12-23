@@ -160,7 +160,7 @@ class Past:
 
 class Sitting:
     paused, away = False, False
-    player, product, address = "Living Room", "TV App", "192.0.2.21"
+    player, product, address = "Living Room", "TV App", "10.0.0.21"     # check: invented, and it has to look like home
     delivery, sound, why, kbps, captions = "direct", "direct", "", 0, ""
 
     def __init__(self, number, who, unit, now):

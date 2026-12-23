@@ -8,7 +8,12 @@ Worth knowing, because the real one does the same:
 * A scan of one folder is GET or POST /library/sections/<id>/refresh?path=…, answers at once with nothing, and
   is ignored without a word when the path is not under that section.
 * The history says who only by account number, and knows a play only once it was nearly finished.
+* A list can be asked for by what is in it (`title=moon`, `show.title=moon&season.index=1`) and in an order
+  (`sort=updatedAt:desc`): "Media Queries" on that page. Of those this one knows only what arrtery asks.
+* Where the credits begin is only said to who adds `includeMarkers=1`, which their page does not mention.
 """
+import os
+
 from .library import Library
 from .serve import Reply, as_json, as_xml, element
 
@@ -68,12 +73,13 @@ class Plex:
                 if r.method in ("GET", "POST"):
                     where = r.arg("path")
                     ours = section.ours(where) if where else section.folder
-                    if ours:
+                    # Whether the name of a file does anything is not documented, so here it does nothing.
+                    if ours and not os.path.isfile(ours):
                         lib.told(section, ours)
                     return Reply(200, "", "text/html")
             if bits[3] in ("all", "allLeaves"):
                 leaves = bits[3] == "allLeaves" or r.arg("type") == "4"
-                return give(self.paged(r, self.listing(section, leaves), librarySectionID=section.id, librarySectionTitle=section.name, allowSync=False,
+                return give(self.paged(r, self.chosen(r, self.listing(section, leaves)), librarySectionID=section.id, librarySectionTitle=section.name, allowSync=False,
                                        viewGroup="movie" if section.kind == "film" else "episode" if leaves else "show"))
         if bits[:2] == ["library", "metadata"] and len(bits) in (3, 4):
             found = [m for n in bits[2].split(",") for m in self.metadata(n, bits[3:] or None)]
@@ -81,6 +87,11 @@ class Plex:
                 return Reply(404, "<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>", "text/html")
             if len(bits) == 4 and bits[3] not in ("children", "allLeaves"):
                 return self.world.picture(self.title_of(bits[2])) if bits[3] == "thumb" else None
+            if r.arg("includeMarkers") == "1":
+                for m in found:
+                    if m["type"] in ("movie", "episode") and m.get("duration"):
+                        begin = credits_at(m["duration"])
+                        m["Marker"] = [{"id": int(m["ratingKey"]), "type": "credits", "final": True, "startTimeOffset": begin, "endTimeOffset": m["duration"]}]
             return give(some("Metadata", found, allowSync=False, identifier="com.plexapp.plugins.library"))
         if bits[:2] == ["library", "metadata"] and bits[3:4] == ["thumb"]:
             return self.world.picture(self.title_of(bits[2]))
@@ -96,6 +107,18 @@ class Plex:
         if size:
             out.update(totalSize=len(found), offset=start)
         return out
+
+    def chosen(self, r, found):
+        """A little of their query language: text is "contains", numbers are "is", and several of them all have to fit."""
+        ways = {"title": lambda m: m["title"], "show.title": lambda m: m.get("grandparentTitle", ""), "index": lambda m: m.get("index"), "episode.index": lambda m: m.get("index"),
+                "season.index": lambda m: m.get("parentIndex")}
+        for k, v in r.query:
+            if k in ways:
+                found = [m for m in found if (v.lower() in ways[k](m).lower() if k.endswith("title") else str(ways[k](m)) == v)]
+        field, _, how = (r.arg("sort") or "").partition(":")
+        if field in ("addedAt", "updatedAt", "titleSort"):
+            found = sorted(found, key=lambda m: m["title"] if field == "titleSort" else m[field], reverse=how == "desc")
+        return found
 
     def section(self, s):
         return {"allowSync": False, "art": "/:/resources/{}-fanart.jpg".format("movie" if s.kind == "film" else "show"), "composite": "/library/sections/{}/composite/{}".format(s.id, s.scanned), "filters": True,
@@ -154,7 +177,6 @@ class Plex:
         u, n = i.unit, i.number
         out = {"ratingKey": str(n), "key": "/library/metadata/{}".format(n)}
         if u is None:
-            import os
             out.update({"guid": "local://{}".format(n), "type": "movie" if i.section.kind == "film" else "episode", "title": os.path.splitext(os.path.basename(i.path))[0]})
         else:
             t = u.title
@@ -196,7 +218,7 @@ class Plex:
         part["Stream"] = [stream(1, 1, {"codec": "h264", "displayTitle": "1080p (H.264)", "width": 1920, "height": 1080}, "transcode" if converted else "copy"),
                           stream(2, 2, {"codec": "ac3", "channels": 6, "displayTitle": "English (AC3 5.1)", "language": "English", "languageCode": "eng"}, "transcode" if sound == "convert" else "copy")]
         if p.captions:
-            part["Stream"].append(stream(3, 3, {"codec": "srt", "displayTitle": "Subtitles", "language": p.captions, "languageCode": p.captions}, "burn" if converted else "copy"))
+            part["Stream"].append(stream(3, 3, {"codec": "srt", "displayTitle": "Subtitles", "language": p.captions, "languageTag": p.captions, "languageCode": LONG.get(p.captions, p.captions)}, "burn" if converted else "copy"))
         kbps = p.kbps or (4000 if converted else 6200)
         out.update({"sessionKey": str(p.number), "viewOffset": int(p.at(now) * 1000),
                     "User": {"id": str(self.account(p.who)), "thumb": "https://plex.tv/users/{}/avatar?c=1".format(p.who["key"]), "title": p.who["username"]},
@@ -231,6 +253,14 @@ class Plex:
                     entry["grandparentKey"] = "/library/metadata/{}".format(self.library.number(("show", t.key)))
             out.append(entry)
         return self.paged(r, out)
+
+
+LONG = {"en": "eng", "es": "spa", "de": "ger", "fr": "fre", "nl": "dut", "ja": "jpn"}
+
+
+def credits_at(length):
+    """Both media servers say that the credits are the last twentieth."""
+    return length * 19 // 20
 
 
 def some(name, found, **more):
