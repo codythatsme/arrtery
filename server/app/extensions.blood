@@ -4,14 +4,16 @@
 /// `Dep` in package.blood. Nothing else in arrtery has to know.
 namespace app
 
-pub fn every_part() -> Vec<arrtery.Part> {
+pub fn every_part() -> Vec<arrtery.Part> { parts_with(OwnKeys { tmdb: tmdb.OURS, opensubtitles: opensubtitles.OURS }) }
+/// Some say something else once arrtery has a key of its own there.
+pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
     let all: Vec<arrtery.Part> = []
     all.append_move(move plex.parts())
     all.append_move(move jellyfin.parts())
     all.append_move(move newznab.parts())
     all.append_move(move sabnzbd.parts())
-    all.append_move(move opensubtitles.parts())
-    all.append_move(move tmdb.parts())
+    all.append_move(move opensubtitles.parts(keys.opensubtitles))
+    all.append_move(move tmdb.parts(keys.tmdb))
     all.append_move(move tvmaze.parts())
     all.append_move(move webhook.parts())
     all
@@ -19,7 +21,7 @@ pub fn every_part() -> Vec<arrtery.Part> {
 
 /// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
 /// OpenSubtitles counts how often somebody signs in.
-pub bundle Outside = { arrtery.Web, tvmaze.Pace, opensubtitles.Desk, std.sys.Clock }
+pub bundle Outside = { arrtery.Web, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
@@ -32,7 +34,7 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
         "plex.watchlist" => provide { plex.Watchlists(kit) } { as_requests(job)? }
         "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { as_subtitles(job)? }
         "webhook" => provide { webhook.Webhook(kit) } { as_notifier(job)? }
-        "tmdb" => provide { tmdb.Tmdb(kit) } { as_catalogue(job, .Film)? }
+        "tmdb" => provide { tmdb.Tmdb(kit, Brought.tmdb()) } { as_catalogue(job, .Film)? }
         "tvmaze" => provide { tvmaze.Tvmaze(kit) } { as_catalogue(job, .Show)? }
         _ => fail unknown(part)
     }
@@ -123,7 +125,7 @@ pub fn catalogue_of(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } els
 
 fn consult(part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {
     match part {
-        "tmdb" => provide { tmdb.Tmdb(kit) } { reply_to(q)? }
+        "tmdb" => provide { tmdb.Tmdb(kit, Brought.tmdb()) } { reply_to(q)? }
         "tvmaze" => provide { tvmaze.Tvmaze(kit) } { reply_to(q)? }
         _ => fail unknown(part)
     }

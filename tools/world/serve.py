@@ -167,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
                  "body": _text(body), "known": True}
         world.remember(entry)
         reply = None
+        if name in world.far:
+            time.sleep(world.far[name])
         trouble = world.take_trouble(name, rest)
         if trouble:
             entry["trouble"] = trouble.how

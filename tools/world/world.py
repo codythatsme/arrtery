@@ -30,15 +30,16 @@ PICTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posters")
 
 
 class World:
-    def __init__(self, home, at=None, clock_file=None, stopped=False):
+    def __init__(self, home, at=None, clock_file=None, stopped=False, birth=None):
         self.home = os.path.realpath(home)
         os.makedirs(self.home, exist_ok=True)
         self.clock = Clock(at, clock_file, stopped)
-        self.birth = self.clock.now()
+        self.birth = birth or self.clock.now()
         self.lock = threading.RLock()
         self.base = ""
         self.catalogue = Catalogue(self.birth)
         self.posts = posts.make(self.catalogue)
+        self.far = {}                   # how many seconds each answer of a service takes, when it is far away
         self.troubles, self.snares, self.asked, self.count = {}, [], [], 0
         self._hashes, self.guarded = {}, []
         self.plextv = PlexTv(self)

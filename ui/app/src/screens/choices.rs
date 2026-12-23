@@ -41,16 +41,27 @@ impl Model {
         if kind == Kind::Show { folders.tv.as_ref() } else { folders.films.as_ref() }
     }
 
-    /// Looks into a folder of the server, to find the one for films or shows.
+    /// Looks into a folder of the server, to find the one for films or shows. Told none, it begins at the one there is,
+    /// or beside the other one, or where the server says.
     pub fn pick(&mut self, kind: Kind, path: Option<String>) {
         self.draft.back = false;
-        let start = path.or_else(|| self.folder(kind).map(|f| f.path.clone())).unwrap_or_else(|| "/".into());
+        let other = if kind == Kind::Show { Kind::Film } else { Kind::Show };
+        let beside = || self.folder(other).and_then(|f| f.path.rsplit_once('/')).map(|(above, _)| above.to_owned());
+        let guessed = path.is_none();
+        let start = path.or_else(|| self.folder(kind).map(|f| f.path.clone())).or_else(beside).unwrap_or_default();
         if self.draft.picking.as_ref().is_none_or(|(k, _)| *k != kind) {
             self.draft.picking = Some((kind, Slot::default()));
         }
         let turn = self.draft.picking.as_mut().map_or(0, |(_, slot)| slot.begin());
         self.api.send(asks::browse(&start), move |m, reply, _| {
-            if let Some((k, slot)) = &mut m.draft.picking
+            // Its disk may be gone, which is why they are looking for another one.
+            if guessed
+                && !start.is_empty()
+                && matches!(reply, Err(Failure::No { .. }))
+                && m.draft.picking.as_ref().is_some_and(|(k, _)| *k == kind)
+            {
+                m.pick(kind, Some(String::new()));
+            } else if let Some((k, slot)) = &mut m.draft.picking
                 && *k == kind
             {
                 slot.land(turn, reply);

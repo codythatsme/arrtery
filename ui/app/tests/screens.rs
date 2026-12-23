@@ -433,6 +433,36 @@ fn in_setup_each_question_has_the_keyboard_when_it_comes() {
     assert_eq!(rt.state.tab_name(), "Setting up, 3 of 7 · arrtery");
 }
 
+#[test]
+fn choosing_a_folder_begins_where_the_other_one_is() {
+    let looked = |stage: &Stage| {
+        let asked = stage.asked.lock().unwrap();
+        asked.iter().rev().find(|a| a.path.starts_with("/api/browse")).map(|a| a.path.clone()).unwrap_or_default()
+    };
+    let begin = |folders: &str| {
+        let stage = Stage::new(&[
+            ("GET /api/state", state(Step::Folders, true)),
+            ("GET /api/folders", Says::Body(200, folders.into())),
+            ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+        ]);
+        let mut rt = open(&stage, Route::Home);
+        rt.update(|m, _| m.pick(Kind::Film, None));
+        settle(&mut rt);
+        (stage, rt)
+    };
+    let (stage, _) = begin(r#"{"tv":null,"films":null}"#);
+    assert_eq!(looked(&stage), "/api/browse?path=", "the server says where");
+    let tv = r#"{"path":"/srv/media/tv","there":true,"writable":true,"free_bytes":null,"videos":3,"said":null,"counting":false}"#;
+    let (stage, mut rt) = begin(&format!(r#"{{"tv":{tv},"films":null}}"#));
+    assert_eq!(looked(&stage), "/api/browse?path=%2Fsrv%2Fmedia", "beside the other one");
+    // The disk it was on is gone. That must not be the end of choosing another.
+    let gone = r#"{"error":{"code":"nothing","said":"There is no folder /srv/media/tv."}}"#;
+    stage.say("GET /api/browse", Says::Body(404, gone.into()));
+    rt.update(|m, _| m.pick(Kind::Show, None));
+    settle(&mut rt);
+    assert_eq!(looked(&stage), "/api/browse?path=");
+}
+
 /// Whichever of the two answers comes last.
 #[test]
 fn after_a_reload_what_was_connected_is_known() {

@@ -98,8 +98,13 @@ class Library:
         """By folder and file name, as media servers do: "Name (2021)/…", "Name (2021)/Season 01/… S01E02 …"."""
         below = os.path.relpath(path, section.folder)
         top = below.split("/")[0] if "/" in below else os.path.splitext(below)[0]
-        year = re.search(r"\((\d{4})\)", top) or re.search(r"[ .](\d{4})(?:[ .]|$)", top)
-        name = plain(re.split(r"\s*[\[(]\d{4}|\s*\[|\s*\{", top)[0].replace(".", " "))
+        # A folder that only sorts others, such as "Kids", says nothing: the next one does.
+        while "/" in below and not re.search(r"\d{4}|[ .][Ss]\d\d|\{|\[", top) and not any(plain(top) == plain(n) for t in self.world.catalogue.titles for n in t.names()):
+            below = below.split("/", 1)[1]
+            top = below.split("/")[0] if "/" in below else os.path.splitext(below)[0]
+        year = re.search(r"[\[(](\d{4})[\])]", top) or re.search(r"[ .](\d{4})(?:[ .]|$)", top)
+        name = re.split(r"\s*[\[(]\d{4}|\s*\[|\s*\{|[ .-]+(?:19|20)\d\d(?:[ .]|$)|[ .][Ss]\d\d", re.sub(r"^\[\w+\] ", "", top))[0].replace(".", " ")
+        name = plain(re.sub(r"^(.*), The$", r"The \1", name))
         titles = [t for t in self.world.catalogue.titles if t.kind == section.kind and name in map(plain, t.names())]
         if year:
             titles = [t for t in titles if abs(t.year - int(year.group(1))) <= 1] or titles
