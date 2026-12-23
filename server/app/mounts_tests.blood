@@ -1,0 +1,52 @@
+namespace app
+
+/// "/mnt/nas/films", with the number of the disk for each step. Whatever has none is on the disk of the step before.
+fn way(path: str, disks: [(str, u64)]) -> Vec<Level> {
+    let all: Vec<Level> = [Level { path: "/", disk: 1 }]
+    let (at, disk) = ("", 1u64)
+    for name in path.split("/") {
+        if name.is_empty() { continue }
+        at = "$at/$name"
+        for (p, d) in disks { if p == at { disk = d } }
+        all.push(Level { path: at.clone(), disk })
+    }
+    all
+}
+const TABLE: str = "
+# <file system> <mount point> <type> <options>
+UUID=1 / ext4 defaults 0 1
+UUID=2 none swap sw 0 0
+nas.example:/films\t/srv/films/ nfs rw,soft 0 0
+//nas.example/tv /home/me/my\\040shows cifs credentials=/root/x 0 0
+/data/films /srv/bound none bind 0 0
+tmpfs /tmp tmpfs rw,nosuid 0 0
+"
+
+test "a share that is in the table and not there is known for certain, whatever is in the folder" {
+    for empty in [true, false] {
+        assert unmounted(way("/srv/films", []), empty, TABLE) == .Some(Unmounted { at: "/srv/films", sure: true })
+        assert unmounted(way("/srv/films/new", []), empty, TABLE) == .Some(Unmounted { at: "/srv/films", sure: true })
+        assert unmounted(way("/home/me/my shows", []), empty, TABLE) == .Some(Unmounted { at: "/home/me/my shows", sure: true })
+        // There it is.
+        assert unmounted(way("/srv/films/new", [("/srv/films", 7)]), empty, TABLE) is .None
+        assert unmounted(way("/srv/filmsandmore", []), empty, TABLE) is .None
+        assert unmounted(way("/srv/bound", []), empty, TABLE) is .None
+    }
+}
+
+test "an empty folder where disks are usually mounted is suspicious, and one with something in it is not" {
+    for path in ["/mnt/nas", "/media/me/films", "/mnt", "/run/media/me/disk/tv"] {
+        assert unmounted(way(path, []), true, "") == .Some(Unmounted { at: path.clone(), sure: false })
+        assert unmounted(way(path, []), false, "") is .None
+    }
+    // In a container /media is often a disk by itself, with new and empty folders in it.
+    assert unmounted(way("/media/tv", [("/media", 5)]), true, "") is .None
+    assert unmounted(way("/home/me/films", []), true, "") is .None
+    assert unmounted(way("/", []), true, "") is .None
+}
+
+test "a Mac keeps nothing of its own in /Volumes" {
+    assert unmounted(way("/Volumes/Films/new", [("/Volumes", 2)]), true, "") == .Some(Unmounted { at: "/Volumes/Films", sure: true })
+    assert unmounted(way("/Volumes/Films/new", [("/Volumes", 2)]), false, "") == .Some(Unmounted { at: "/Volumes/Films", sure: false })
+    assert unmounted(way("/Volumes/Films/new", [("/Volumes", 2), ("/Volumes/Films", 9)]), true, "") is .None
+}

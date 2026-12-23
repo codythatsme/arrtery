@@ -77,7 +77,7 @@ answers! {
     Snag { cause: Cause, said: String, until: Option<i64> }
 
     Folders { tv: Option<Folder>, films: Option<Folder> }
-    Folder { path: String, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, said: Option<String> }
+    Folder { path: String, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<String> }
     Browse { path: String, up: Option<String>, folders: Vec<Named> }
     Named { name: String, path: String }
 
