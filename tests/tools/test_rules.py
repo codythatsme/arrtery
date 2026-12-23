@@ -22,6 +22,7 @@ TABLE = """# x
 | `native` | SQLite. | `arrtery`, C |
 | `store` | SQL. | `core`, `native` |
 | `trial` | Laws. | `arrtery` |
+| `trial/*` | Fakes. | `arrtery` |
 | `extensions/*` | One. | `arrtery` |
 | `app` | Wiring. | all |
 
@@ -48,9 +49,11 @@ class Rules(unittest.TestCase):
 
     def test_packages_keep_to_the_table(self):
         self.package("arrtery", "caps: []")
-        self.package("core", 'deps: [Dep { name: "arrtery" }, Dep { name: "parse" }]\n    test_deps: [Dep { name: "trial" }, Dep { name: "verify", source: .Blood }]')
+        self.package("core", 'deps: [Dep { name: "arrtery" }, Dep { name: "parse" }]\n    test_deps: [Dep { name: "trial" }, Dep { name: "swarm" }, Dep { name: "verify", source: .Blood }]')
         self.package("app", 'deps: [Dep { name: "core" } Dep { name: "sabnzbd" } Dep { name: "http", source: .Blood, caps: [.Net] }]')
         self.package("extensions/sabnzbd", 'deps: [ // Dep { name: "core" }\n Dep { name: "arrtery" } Dep { name: "json", source: .Blood }]')
+        self.package("trial/swarm", 'deps: [Dep { name: "arrtery" }]\n    test_deps: [Dep { name: "trial" }]')
+        self.package("native/kill", 'ffi: Ffi {}\n    deps: [Dep { name: "native" }, Dep { name: "sql", source: .Blood }]')
         self.package("native", 'ffi: Ffi { common: Link { c_sources: ["a.c"] } }\n deps: [Dep { name: "arrtery" }]')
         self.assertEqual(self.wrong("packages"), [])
 
@@ -60,8 +63,10 @@ class Rules(unittest.TestCase):
         self.package("extensions/plex", 'deps: [Dep { name: "arrtery" }, Dep { name: "sabnzbd", source: .Path { path: "../sabnzbd" } }]\n ffi: Ffi { }')
         self.package("store", 'deps: [Dep { name: "x", source: .Git { url: "https://example.com/x", tag: "v1" } }]')
         self.package("secret", "")
+        self.package("trial/swarm", 'deps: [Dep { name: "core" }]')
+        self.package("native/kill", 'deps: [Dep { name: "store" }]')
         said = "\n".join(self.wrong("packages"))
-        for part in ("core may not use native. It may use anything of Blood's, arrtery, parse", "parse may not use regex. It may use nothing", "extensions/plex may not use sabnzbd", "extensions/plex may not call C", "x comes from somewhere else", "does not say what secret may use"):
+        for part in ("core may not use native. It may use anything of Blood's, arrtery, parse", "parse may not use regex. It may use nothing", "extensions/plex may not use sabnzbd", "extensions/plex may not call C", "x comes from somewhere else", "does not say what secret may use", "trial/swarm may not use core", "native/kill may not use store"):
             self.assertIn(part, said)
 
     def test_protocols_and_products_stay_out_of_the_core(self):

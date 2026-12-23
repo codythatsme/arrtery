@@ -27,11 +27,12 @@ arrtery is one server process and one app. The server is a small core that knows
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
 | `native` | SQLite, libcurl and the disk calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `core`, `native`, Blood's `sql` |
-| `trial` | The laws each kind of part must keep, as shared tests. `trial/*` are pretend grabbers for tests only: one hands files over, one lends them, one only has links. | `arrtery` |
+| `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
+| `trial/*` | Pretend grabbers, for tests only: one hands files over, one lends them, one only has links. | `arrtery` |
 | `extensions/*` | One outside service each. | `arrtery` |
 | `app` | Wiring. The one package that names extensions. | all |
 
-Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and the pretend grabbers in `trial/*`.
+Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and `trial/*`.
 
 `tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI.
 

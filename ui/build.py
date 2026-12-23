@@ -14,61 +14,28 @@ import hashlib
 import json
 import os
 import pathlib
-import platform
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
-import urllib.request
 
 UI = pathlib.Path(__file__).resolve().parent
 REPO = UI.parent
+sys.path.insert(0, str(REPO / "tools"))
+import fetch  # noqa: E402
+import pins  # noqa: E402
+
 CACHE = pathlib.Path.home() / ".cache" / "arrtery"
 TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", CACHE / "target"))
 WASM = "wasm32-unknown-unknown"
-
-# The tool that writes the glue between wasm and JavaScript must be the very version Cargo.lock names.
-# To move: change Cargo.lock, then take the new checksums from the release page and check them.
-BINDGEN = "0.2.129"
-BINDGEN_SUMS = {
-    "aarch64-apple-darwin": "81d4a23d56b3c3eb8187658329116d50e0b228a93b343825fb71f70179051cd1",
-    "x86_64-apple-darwin": "7e028879a68ec53dae14048b55cc5215f6df75b17a9c1426fac8fa086d3202fd",
-    "aarch64-unknown-linux-musl": "2ed4351c35dd9440308bbb02767d47ea278efe851a52465300f3c94f5b6c2a87",
-    "x86_64-unknown-linux-musl": "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e",
-}
 
 
 def bindgen() -> pathlib.Path:
     """The pinned wasm-bindgen, fetched once."""
     locked = re.search(r'name = "wasm-bindgen"\nversion = "([^"]+)"', (UI / "Cargo.lock").read_text()).group(1)
-    if locked != BINDGEN:
-        sys.exit(f"Cargo.lock has wasm-bindgen {locked} but build.py pins {BINDGEN}")
-    cpu = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
-    host = f"{cpu}-apple-darwin" if sys.platform == "darwin" else f"{cpu}-unknown-linux-musl"
-    name = f"wasm-bindgen-{BINDGEN}-{host}"
-    tool = CACHE / "tools" / name / "wasm-bindgen"
-    if tool.exists():
-        return tool
-    url = f"https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{BINDGEN}/{name}.tar.gz"
-    print("fetching", url)
-    with urllib.request.urlopen(url, timeout=60) as answer:
-        body = answer.read()
-    if hashlib.sha256(body).hexdigest() != BINDGEN_SUMS[host]:
-        sys.exit(f"{url} does not have the checksum build.py expects")
-    fresh = CACHE / "tools" / f".{name}.{os.getpid()}"
-    fresh.mkdir(parents=True)
-    pack = fresh / "pack.tar.gz"
-    pack.write_bytes(body)
-    with tarfile.open(pack) as tar:
-        tar.extractall(fresh)  # its checksum was just checked
-    pack.unlink()
-    for other in ("wasm-bindgen-test-runner", "wasm2es6js"):  # large, and not needed here
-        (fresh / name / other).unlink(missing_ok=True)
-    shutil.rmtree(tool.parent, ignore_errors=True)
-    (fresh / name).rename(tool.parent)
-    fresh.rmdir()
-    return tool
+    if locked != pins.BINDGEN:
+        sys.exit(f"Cargo.lock has wasm-bindgen {locked} but tools/pins.py pins {pins.BINDGEN}")
+    return fetch.bindgen()
 
 
 def cargo_env() -> dict:
@@ -79,7 +46,7 @@ def cargo_env() -> dict:
 
 
 def compile_wasm(dev: bool) -> pathlib.Path:
-    slot = [sys.executable, str(next(p for p in (REPO / "tools" / "slot.py", REPO / "dev" / "slot.py") if p.is_file()))]
+    slot = [sys.executable, str(REPO / "tools" / "slot.py")]
     args = ["cargo", "build", "--locked", "--lib", "-p", "arrtery-app", "--target", WASM]
     subprocess.run([*slot, *args, *([] if dev else ["--release"])], cwd=UI, env=cargo_env(), check=True)
     return TARGET / WASM / ("debug" if dev else "release") / "arrtery_app.wasm"

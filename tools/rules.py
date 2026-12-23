@@ -29,7 +29,7 @@ class Skip(Exception):
 # packages ------------------------------------------------------------------------------------------------------
 
 def table(root):
-    """{package: what it may use} from docs/architecture.md. A member of extensions/ is looked up as "extensions/*"."""
+    """{package: what it may use} from docs/architecture.md. "extensions/*" is the row of everything in extensions/."""
     text = (root / "docs" / "architecture.md").read_text()
     part = text.split("## Packages", 1)[1].split("\n## ", 1)[0]
     out = {}
@@ -69,13 +69,18 @@ def packages(root):
         yield "docs/architecture.md: the table of packages could not be read"
         return
     server = root / "server"
-    found = sorted(server.glob("*/package.blood")) + sorted(server.glob("extensions/*/package.blood"))
+    found = sorted(server.glob("*/package.blood")) + sorted(server.glob("*/*/package.blood"))
     if not found:
         raise Skip("there are no packages in server/")
+    fakes = {"trial"} | {f.parent.name for f in server.glob("trial/*/package.blood")}
     for file in found:
         folder = file.parent.relative_to(server).as_posix()
         here, text = file.relative_to(root).as_posix(), uncomment(file.read_text())
-        row = "extensions/*" if folder.startswith("extensions/") else folder
+        above = folder.partition("/")[0]
+        row = above + "/*" if above != folder else folder
+        if row not in may and above in may and above != folder:
+            # A program that belongs to a package, such as native/kill, may use that package and what it may use.
+            may[row] = None if may[above] is None else may[above] | {above}
         name = re.search(r'\bname\s*:\s*"([^"]+)"', text)
         if name and name.group(1).split(".")[-1] != folder.split("/")[-1]:
             yield "{}: is called {} but lives in {}".format(here, name.group(1), folder)
@@ -87,7 +92,7 @@ def packages(root):
             for dep, source in listed(text, field):
                 if source not in ("ours", "Path", "Blood"):
                     yield "{}: {} comes from somewhere else. Only our own packages and Blood's".format(here, dep)
-                elif allowed is None or (field == "test_deps" and (source == "Blood" or dep == "trial" or row == "trial")):
+                elif allowed is None or (field == "test_deps" and (source == "Blood" or dep in fakes)):
                     continue
                 elif source == "Blood" and allowed:
                     continue

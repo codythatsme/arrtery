@@ -50,7 +50,7 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
   try {
     const base = await firstLine(server.stdout, /http:\S+/);
     const port = new URL(base).port;
-    browser = spawn(chromium(), ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-background-networking', '--host-resolver-rules=MAP arrtery.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    browser = spawn(chromium(), ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-background-networking', ...(process.env.CI ? ['--no-sandbox'] : []), '--host-resolver-rules=MAP arrtery.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
     const socket = new WebSocket(await firstLine(browser.stderr, /ws:\/\/\S+/));
     await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
     let id = 0;

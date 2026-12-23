@@ -39,6 +39,15 @@ layer Busy(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Grabber needs { 
     fn drop(id: str, when: arrtery.When) -> () { std.sync.Shared.with_mutex(e) { mut e => leave(mut e, id, when) } }
     fn work() -> () { dig(e) }
 }
+/// Asks until a job is done, for two seconds at most.
+fn finishes_one() -> bool needs { arrtery.Grabber, std.tasks.Tasks } {
+    for _ in 0..2_000 {
+        let v = arrtery.Grabber.look() ?? return false
+        if v.jobs.any({ j => j.state == .Done }) { return true }
+        std.tasks.sleep(std.time.millis(1)) ?? return false
+    }
+    false
+}
 test "work() runs beside the questions for as long as the part is on, and stops when it is told to" {
     let e = std.sync.Shared.new_mutex(Engine {})
     let done = false
@@ -46,14 +55,7 @@ test "work() runs beside the questions for as long as the part is on, and stops 
         scope {
             let own = fork { arrtery.Grabber.work() }
             arrtery.Grabber.put(arrtery.Order { id: "o", title: "T", parcel: parcel("btih:x", 3) }) ?? ()
-            for _ in 0..2_000 {
-                let v = arrtery.Grabber.look() ?? break
-                if v.jobs.any({ j => j.state == .Done }) {
-                    done = true
-                    break
-                }
-                std.tasks.sleep(std.time.millis(1)) ?? break
-            }
+            done = finishes_one()
             std.tasks.Task.cancel(move own)
         }
     }

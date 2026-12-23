@@ -205,11 +205,11 @@ pub fn scenes() -> Vec<Scene> {
         }
     };
     let sab = |m: &mut Model, _: &mut Tx| {
-        typed(m, "address", "http://192.168.1.10:8080");
+        typed(m, "address", "http://192.0.2.10:8080");
         typed(m, "key", "3f9c2a71d0");
     };
-    let plex_there = r#"{"passed":true,"settings":{"address":"http://192.168.1.10:32400","token":{"set":true}}}"#;
-    let plex_works = r#"{"ok":true,"said":"arrtery can talk to Plex on 192.168.1.10.","hints":[],"field":null}"#;
+    let plex_there = r#"{"passed":true,"settings":{"address":"http://192.0.2.10:32400","token":{"set":true}}}"#;
+    let plex_works = r#"{"ok":true,"said":"arrtery can talk to Plex on 192.0.2.10.","hints":[],"field":null}"#;
     vec![
         Scene::new("away", Route::Home).with("GET /api/state", Says::Nothing),
         Scene::new("sign-in", Route::Home).with("GET /api/state", Says::File("state.signed_out.json")),

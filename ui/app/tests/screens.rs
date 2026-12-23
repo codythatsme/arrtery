@@ -174,7 +174,7 @@ fn a_connection_done_before_is_shown_and_can_be_changed_without_its_secret() {
     let put = &sent(&stage, Method::Put)[0];
     assert_eq!(put.path, "/api/connections/3");
     let settings = &put.body.as_ref().unwrap()["settings"];
-    assert_eq!(settings["address"], "http://192.168.1.10:8080");
+    assert_eq!(settings["address"], "http://192.0.2.10:8080");
     assert!(settings.get("key").is_none(), "a secret left alone is left out: {settings}");
 }
 
@@ -195,7 +195,7 @@ fn a_connection_is_tried_before_it_is_kept() {
     let fill = |rt: &mut Runtime<Model>, key: &str, words: &str| {
         rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut(key).unwrap() = TextEdit::new(words))
     };
-    fill(&mut rt, "address", "http://192.168.1.10:8080");
+    fill(&mut rt, "address", "http://192.0.2.10:8080");
     fill(&mut rt, "key", "wrong");
     press(&mut rt, "button", "Connect");
     see(&rt, "SABnzbd answered, but it does not accept this key. Copy the API Key, not the NZB Key just below it.");
