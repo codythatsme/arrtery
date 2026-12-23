@@ -76,16 +76,26 @@ pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
         }
         f.missed.push(Missed { file: believed[i].id, absent })
     }
-    // One film in the whole library and it is not there: that is a disk that is away as often as a deleted film.
-    let alone = f.missed.len() <= ALONE && f.missed.len() < ours.len()
-    let sure = f.missed.filter({ m => m.absent.looks >= SURE_AFTER_LOOKS })
-    if alone {
-        for m in sure {
-            if s.at - std.num.min(s.at, m.absent.since) >= SURE_AFTER { f.gone.push(m.file) }
-        }
-        f.missed.retain({ m => !f.gone.contains(m.file) })
-    } else if sure.len() > 0 { f.ask = f.missed.map({ m => m.file }) }
+    if !is_alone(f.missed.len(), ours.len()) {
+        if f.missed.any({ m => m.absent.looks >= SURE_AFTER_LOOKS }) { f.ask = f.missed.map({ m => m.file }) }
+        return f
+    }
+    for m in f.missed {
+        if m.absent.looks >= SURE_AFTER_LOOKS && s.at - std.num.min(s.at, m.absent.since) >= SURE_AFTER { f.gone.push(m.file) }
+    }
+    f.missed.retain({ m => !f.gone.contains(m.file) })
     f
+}
+/// One film in the whole library and it is not there: that is a disk that is away as often as a deleted film.
+fn is_alone(missing: u64, of: u64) -> bool { missing <= ALONE && missing < of }
+
+/// The files of one root that only the owner can say are gone, going by what the last sweep wrote down.
+/// Yes: the records end, and the units are let go, for somebody who deletes ten files does not want them back.
+pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
+    let ours = believed.filter({ f => f.place.root == root })
+    let missing = ours.filter({ f => f.suspect() })
+    if is_alone(missing.len(), ours.len()) || !missing.any({ f => f.absent is .Some(a) && a.looks >= SURE_AFTER_LOOKS }) { return [] }
+    missing.map({ f => f.id })
 }
 
 fn why_away(s: Sweep, believed: u64) -> str {

@@ -210,3 +210,21 @@ pub fn forget_grabber(grabber: ConnectionId, now: u64) -> () needs { Ledger } fa
         }?
     }
 }
+
+/// Something about orders that only the owner can answer.
+@derive(Eq, Show) pub enum Question {
+    Vanished { grabber: ConnectionId, orders: Vec<OrderId> }      // `answer_lost`
+    Password { order: OrderId, post: str }                        // `add_password`
+}
+pub fn questions(running: Vec<Order>) -> Vec<Question> {
+    let out: Vec<Question> = []
+    let asked: Vec<ConnectionId> = []
+    for o in running {
+        if o.is_lost() && !asked.contains(o.grabber) {
+            asked.push(o.grabber)
+            out.push(.Vanished { grabber: o.grabber, orders: running.filter({ x => x.is_lost() && x.grabber == o.grabber }).map({ x => x.id }) })
+        }
+        if o.is_live() && o.is_locked() { out.push(.Password { order: o.id, post: o.post.clone() }) }
+    }
+    out
+}
