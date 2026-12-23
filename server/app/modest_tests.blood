@@ -1,0 +1,12 @@
+namespace app
+
+test "somebody who left is nobody's problem, and anything else that cuts an answer off is said" {
+    provide { std.sys.Stdio.Capture, std.sys.Clock.Fixed } {
+        for code in [std.os.EAGAIN, std.os.EPIPE, std.os.ECONNRESET, std.os.EINTR] { assert heard(std.sys.io_of(code, "")).kind == std.sys.io_of(code, "").kind }
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        let _ = heard(std.sys.io_of(std.os.ENOBUFS, ""))
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("problem: This machine had no memory left for the network")
+        let _ = heard(std.sys.io_of(std.os.ENOTSOCK, ""))
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("said error ${std.os.ENOTSOCK}.")
+    }
+}

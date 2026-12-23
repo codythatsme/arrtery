@@ -1,0 +1,59 @@
+namespace app
+
+/// The machine's network, with two things changed for the answers of our web server.
+///
+/// It asks for less memory. A Mac gives every connection up to four megabytes to send from, and all of them share one
+/// pool. When that is empty, sending fails, and everything else on the machine that uses the network suffers too.
+///
+/// And it says so when an answer is cut off all the same. Trying again would be wrong: a Mac may have taken a part
+/// before it failed, does not say how much, and the rest would arrive twice. So Blood hangs up, and the app's page
+/// fetches what it did not get whole once more (ui/web/index.html).
+pub layer Modest: std.sys.Net needs { std.sys.Net, native.C, std.sys.Clock, std.sys.Stdio } {
+    fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        let fd = std.sys.Net.accept(listener)?
+        native.send_from_less(fd.borrow().raw_fd(), ENOUGH)
+        move fd
+    }
+    fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        let fd = std.sys.Net.accept_nonblocking(listener)?
+        native.send_from_less(fd.borrow().raw_fd(), ENOUGH)
+        move fd
+    }
+    fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { std.sys.Net.send(fd, bytes) catch { e => fail heard(e) } }
+    fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, from: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.send_from(fd, tx, from) catch { e => fail heard(e) } }
+    fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Net.send_vectored2(fd, a, b) catch { e => fail heard(e) } }
+    // Answering "not here" to these two sends everything through the three above.
+    fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> { .None }
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
+
+    fn socket(family: std.sys.IpFamily, kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.socket(family, kind)? }
+    fn listen(addr: std.sys.SocketAddr, options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.listen(addr, options)? }
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.connect(addr, timeout)? }
+    fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } { std.sys.Net.connect_start(addr)? }
+    fn connect_finish(fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.connect_finish(fd)? }
+    fn set_nonblocking(fd: std.os.Fd, on: bool) fails { std.sys.IoError } { std.sys.Net.set_nonblocking(fd, on)? }
+    fn local_port(fd: std.os.Fd) -> u16 fails { std.sys.IoError } { std.sys.Net.local_port(fd)? }
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.recv_upto(fd, mut into, max_bytes)? }
+    fn readable(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { std.sys.Net.readable(fd)? }
+    fn shutdown_write(fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.shutdown_write(fd)? }
+    fn bind(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } { std.sys.Net.bind(fd, addr)? }
+    fn send_to(fd: std.os.Fd, addr: std.sys.SocketAddr, bytes: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Net.send_to(fd, addr, bytes)? }
+    fn recv_from(fd: std.os.Fd, mut into: std.bytes.Bytes, max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } { std.sys.Net.recv_from(fd, mut into, max)? }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.close(move fd)? }
+}
+
+/// To somebody a tenth of a second away that is still two and a half megabytes a second.
+const ENOUGH: i32 = 262_144
+
+fn heard(e: std.sys.IoError) -> std.sys.IoError needs { std.sys.Clock, std.sys.Stdio } {
+    match e.kind {
+        // Whoever asked has gone, as people do.
+        .Other { code } => if code != std.os.EINTR && code != std.os.ECONNRESET && code != std.os.ENOTCONN {
+            problem(if code == std.os.ENOBUFS || code == std.os.ENOMEM {
+                "This machine had no memory left for the network, so an answer was cut off in the middle."
+            } else { "An answer was cut off in the middle: this machine's network said error $code." })
+        }
+        _ => {}
+    }
+    e.clone()
+}

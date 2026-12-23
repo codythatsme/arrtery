@@ -91,6 +91,9 @@ static int on_progress(void *u, curl_off_t a, curl_off_t b, curl_off_t c, curl_o
     (void)u, (void)a, (void)b, (void)c, (void)d;
     return atomic_load(&stopping);
 }
+/* Not a request of ours but an answer: see send_from_less in web.blood. Nothing is lost when it is refused. */
+void nwb_send_buffer(int32_t fd, int32_t most) { (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &most, sizeof most); }
+
 void nwb_stop(int32_t yes) { atomic_store(&stopping, yes); }
 
 /* ---- handles that keep their connections for next time. Only ever in one call at once. A connection was checked when
