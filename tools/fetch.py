@@ -14,7 +14,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -82,19 +81,6 @@ def chrome():
     return place("chrome-" + pins.CHROME, unpack) / ("chrome-headless-shell-" + where) / "chrome-headless-shell"
 
 
-def wasm_bindgen():
-    where = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl"}[MACHINE]
-    name = "wasm-bindgen-{}-{}".format(pins.WASM_BINDGEN, where)
-
-    def unpack(part):
-        data = download("https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{}/{}.tar.gz".format(pins.WASM_BINDGEN, name), pins.WASM_BINDGEN_SHA256[MACHINE])
-        with tarfile.open(fileobj=io.BytesIO(data)) as t:
-            for m in t.getmembers():
-                if m.isfile() and m.name in (name + "/wasm-bindgen", name + "/LICENSE-MIT"):
-                    t.extract(m, part)
-    return place("wasm-bindgen-" + pins.WASM_BINDGEN, unpack) / name / "wasm-bindgen"
-
-
 def blood():
     home = pathlib.Path.home() / ".blood"
     if not (home / "toolchains" / ("v" + pins.BLOOD) / "std-store" / "sysroot.k2").is_file():
@@ -156,14 +142,14 @@ def system():
         sys.exit("Please install:\n  " + "\n  ".join(missing))
 
 
-ALL = {"system": system, "blood": blood, "sqlite": sqlite, "rust": rust, "wasm-bindgen": wasm_bindgen, "chrome": chrome}
+ALL = {"system": system, "blood": blood, "sqlite": sqlite, "rust": rust, "chrome": chrome}
 
 
 def main():
     if not MACHINE:
         sys.exit("arrtery builds on macOS arm64, Linux x86-64 and Linux arm64. This is {} {}.".format(platform.system(), platform.machine()))
     for name in sys.argv[1:] or ALL:
-        if name in ("wasm-bindgen", "chrome") and not sys.argv[1:] and not (ROOT / "ui" / "Cargo.toml").is_file():
+        if name == "chrome" and not sys.argv[1:] and not (ROOT / "ui" / "Cargo.toml").is_file():
             say("skip {}: there is no ui/ yet".format(name))
             continue
         where = ALL[name]()

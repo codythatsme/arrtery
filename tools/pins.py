@@ -1,4 +1,7 @@
-"""Everything we download, by exact version and checksum. CI's cache key is a hash of this file."""
+"""What `./dev setup` downloads, by exact version and checksum. CI's cache key is a hash of this file.
+
+Rust and Rune are pinned where Cargo reads them: ui/rust-toolchain.toml and ui/Cargo.toml.
+"""
 
 BLOOD = "0.0.19"
 BLOOD_SHA256 = {
@@ -7,14 +10,6 @@ BLOOD_SHA256 = {
     "linux-arm64": "248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90",
 }
 BLOOD_INSTALLER_SHA256 = "2e2c0e901fda87443130bc45e69678974c581a466e645b441b3dc0d0dfe44ab8"
-
-# Must match wasm-bindgen in ui/Cargo.lock; `./dev check` compares them.
-WASM_BINDGEN = "0.2.129"
-WASM_BINDGEN_SHA256 = {
-    "macos-arm64": "81d4a23d56b3c3eb8187658329116d50e0b228a93b343825fb71f70179051cd1",
-    "linux-x86_64": "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e",
-    "linux-arm64": "2ed4351c35dd9440308bbb02767d47ea278efe851a52465300f3c94f5b6c2a87",
-}
 
 # Only the browser that takes the screenshots.
 CHROME = "159.0.8154.112"

@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# One command for everything. AGENTS.md says when to use which.
+usage() {
+  cat <<'TEXT'
+./dev setup                pinned toolchains and tools, into ~/.blood, ~/.rustup and ~/.cache/arrtery
+./dev check                types, lints, and the rules in tools/rules.py
+./dev test [name]          unit tests. A part (blood, rust, tools, world), or any piece of a test's name
+./dev e2e [-k name]        the real server against the pretend world
+./dev ui                   the app, headless: pictures and element trees in out/ui/
+./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
+./dev verify               all of the above. CI runs exactly this
+./dev world [path] [k=v]   talk to the world that ./dev run started. See docs/world.md
+./dev build                only the server, into out/arrtery
+./dev slot COMMAND…        wait for a free build slot on this machine, then run COMMAND
+
+Whole logs are in out/logs/.
+TEXT
+}
+
+set -u
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+export PATH="$HOME/.blood/bin:$HOME/.cargo/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1 CARGO_TERM_COLOR=never PYTHONDONTWRITEBYTECODE=1
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/arrtery/target}"
+logs=out/logs
+
+# The newest Python there is. The world runs on 3.9 and later, ui/build.py wants 3.11.
+py=python3
+for candidate in $(type -ap python3) $(type -ap python3.13) $(type -ap python3.12) $(type -ap python3.11); do
+  if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then py=$candidate; break; fi
+done
+slot=("$py" tools/slot.py)
+
+# --- Running parts side by side -------------------------------------------------------------------------------
+# `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits, and says how each went:
+# one line for what is fine, the end of the log for what is not. A part whose first word is "skip" was not run and
+# says why; a last line that begins with "= " is a summary worth showing.
+names=() pids=() failed=0 ran=0
+most=${ARRTERY_PARTS:-6}
+
+line() { printf '%-5s %-22s %5s  %s\n' "$1" "$2" "$3" "$4"; }
+skip() { line skip "$1" "" "$2"; }
+
+part() {
+  local name=$1 running=$most pid
+  shift
+  while [ "$running" -ge "$most" ]; do
+    running=0
+    for pid in ${pids[@]+"${pids[@]}"}; do kill -0 "$pid" 2>/dev/null && running=$((running + 1)); done
+    [ "$running" -ge "$most" ] && sleep 0.1
+  done
+  rm -f "$logs/.$name.done"
+  (
+    began=$SECONDS
+    "$@" >"$logs/$name.log" 2>&1 </dev/null
+    echo "$? $((SECONDS - began))s" >"$logs/.$name.done"
+  ) &
+  names+=("$name") pids+=($!)
+}
+
+finish() {
+  local i name code took said
+  for i in ${names[@]+"${!names[@]}"}; do
+    name=${names[$i]}
+    wait "${pids[$i]}" 2>/dev/null
+    code=1 took=""
+    [ -f "$logs/.$name.done" ] && read -r code took <"$logs/.$name.done"
+    rm -f "$logs/.$name.done"
+    said=$(tail -n 1 "$logs/$name.log" | sed -n 's/^= //p')
+    if [ "$code" = 0 ] && head -n 1 "$logs/$name.log" | grep -q '^skip '; then
+      skip "$name" "$(head -n 1 "$logs/$name.log" | sed 's/^skip [^:]*: //')"
+    elif [ "$code" = 0 ]; then
+      ran=$((ran + 1))
+      line ok "$name" "$took" "$said"
+    else
+      failed=1
+      line FAIL "$name" "$took" "$logs/$name.log"
+      tail -n "${ARRTERY_TAIL:-40}" "$logs/$name.log" | sed 's/^/      | /'
+    fi
+  done
+  names=() pids=()
+}
+
+found_any() {
+  if [ "$failed" = 0 ] && [ "$ran" = 0 ]; then echo "nothing is called ${2:-${1:-that}}"; failed=1; fi
+}
+
+stop_all() {
+  trap - INT TERM
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do kill -TERM -- "-$pid" 2>/dev/null; done
+  echo "stopped"
+  exit 130
+}
+
+# --- The parts --------------------------------------------------------------------------------------------------
+
+in_ui() { (cd ui && "$@"); }
+have_blood() { command -v blood >/dev/null || { echo "Blood is not here yet. Run ./dev setup."; exit 1; }; }
+
+check_parts() {
+  have_blood
+  part blood-check blood check
+  part blood-lint blood lint
+  for rule in $("$py" tools/rules.py --list); do part "rule-$rule" "$py" tools/rules.py "$rule"; done
+  if [ -f ui/Cargo.toml ]; then
+    part rust-format in_ui cargo fmt --all --check
+    part rust-lint in_ui "$py" ../tools/slot.py cargo clippy --workspace --all-targets -- -D warnings
+  else
+    skip rust-format "there is no ui/ yet"
+    skip rust-lint "there is no ui/ yet"
+  fi
+}
+
+test_parts() {
+  local only=${1:-} blood=1 rust=1 tools=1 world=1 filter=()
+  case $only in
+    "") ;;
+    blood | rust | tools | world) blood='' rust='' tools='' world=''; eval "$only=1" ;;
+    *) filter=(-k "$only") ;;
+  esac
+  if [ -n "$blood" ]; then
+    have_blood
+    part blood-test "${slot[@]}" "$py" tools/unit.py --blood ${filter[@]+"${filter[@]}"}
+  fi
+  if [ -n "$rust" ]; then
+    if [ -f ui/Cargo.toml ]; then part rust-test in_ui "$py" ../tools/slot.py cargo test --workspace ${filter[@]+"${filter[1]}"}
+    else skip rust-test "there is no ui/ yet"; fi
+  fi
+  [ -n "$tools" ] && part tools-test "$py" tools/unit.py tests/tools ${filter[@]+"${filter[@]}"}
+  [ -n "$world" ] && part world-test "$py" tools/unit.py tests/world ${filter[@]+"${filter[@]}"}
+}
+
+have_server() { [ -f server/app/package.blood ]; }
+
+build_server() {
+  have_blood
+  "${slot[@]}" blood build app.main --dev -o out/arrtery.part && mv -f out/arrtery.part out/arrtery
+}
+
+# Building comes first, alone: a server that does not build fails every test below it.
+ready_server() {
+  if [ -n "${ARRTERY_BIN:-}" ]; then return 0; fi
+  rm -f out/arrtery
+  if have_server; then part build-server build_server; finish; [ "$failed" = 0 ]
+  else skip build-server "there is no server/app yet, so only the harness and the world are tested"; fi
+}
+
+e2e_parts() {
+  local file name
+  for file in tests/e2e/test_*.py; do
+    name=$(basename "$file" .py)
+    part "e2e-${name#test_}" "$py" tools/unit.py "$file" "$@"
+  done
+}
+
+ui_parts() {
+  if [ ! -f ui/Cargo.toml ]; then skip ui "there is no ui/ yet"; return; fi
+  part ui sh -c '"$0" ui/build.py && "$0" tools/shots.py' "$py"
+}
+
+# --- The commands -------------------------------------------------------------------------------------------------
+
+command=${1:-help}
+[ $# -gt 0 ] && shift
+case $command in
+  slot) exec "${slot[@]}" "$@" ;;
+  world) exec "$py" tools/world ask "$@" ;;
+  help | -h | --help) usage; exit 0 ;;
+esac
+
+mkdir -p "$logs"
+set -m                      # each part is a process group, so that Ctrl-C can end all of it
+trap stop_all INT TERM
+case $command in
+  setup) "$py" tools/fetch.py "$@" || exit 1 ;;
+  check) check_parts; finish ;;
+  test) test_parts "$@"; finish; found_any "$@" ;;
+  e2e) ready_server && { ran=0; e2e_parts "$@"; }; finish; found_any "$@" ;;
+  ui) ui_parts; finish ;;
+  build) have_server || { echo "there is no server/app yet"; exit 1; }; part build-server build_server; finish ;;
+  run)
+    if have_server; then part build-server build_server; finish; [ "$failed" = 0 ] || exit 1; fi
+    trap - INT TERM
+    set +m
+    exec "$py" tools/run.py "$@" ;;
+  verify)
+    part setup "$py" tools/fetch.py; finish
+    if [ "$failed" = 0 ]; then check_parts; test_parts; finish; fi
+    # Go on after a failure: one run should say everything that is wrong.
+    if ready_server; then e2e_parts; fi
+    ui_parts
+    finish ;;
+  *) echo "there is no ./dev $command"; echo; usage; exit 2 ;;
+esac
+
+if [ "$failed" = 0 ]; then echo "all is well"; else echo "NOT WELL. Whole logs: $logs/"; fi
+exit "$failed"
