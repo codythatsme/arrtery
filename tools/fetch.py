@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -96,6 +97,19 @@ def blood():
     return home / "bin" / "blood"
 
 
+def bindgen():
+    """The pinned wasm-bindgen, for ui/build.py."""
+    host = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl"}[MACHINE]
+    name = "wasm-bindgen-{}-{}".format(pins.BINDGEN, host)
+
+    def unpack(part):
+        data = download("https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{}/{}.tar.gz".format(pins.BINDGEN, name), pins.BINDGEN_SHA256[MACHINE])
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            (part / "wasm-bindgen").write_bytes(tar.extractfile(name + "/wasm-bindgen").read())
+        (part / "wasm-bindgen").chmod(0o755)
+    return place(name, unpack) / "wasm-bindgen"
+
+
 def rust():
     if not (ROOT / "ui" / "Cargo.toml").is_file():
         return say("not yet: rust, for there is no ui/")
@@ -140,18 +154,23 @@ def system():
         missing.append("clang (16 or newer): " + ("xcode-select --install" if MACHINE == "macos-arm64" else "sudo apt-get install clang"))
     if MACHINE != "macos-arm64" and not any(os.path.exists(p) for p in ("/usr/include/curl/curl.h", "/usr/include/x86_64-linux-gnu/curl/curl.h", "/usr/include/aarch64-linux-gnu/curl/curl.h")):
         missing.append("libcurl headers: sudo apt-get install libcurl4-openssl-dev")
+    if (ROOT / "ui").is_dir():
+        node = shutil.which("node")
+        said = subprocess.run([node, "--version"], capture_output=True, text=True).stdout if node else ""
+        if int((re.match(r"v(\d+)", said) or [0, 0])[1]) < 22:
+            missing.append("Node 22 or newer, which drives the browser in ./dev ui: " + ("brew install node" if MACHINE == "macos-arm64" else "https://nodejs.org/en/download"))
     if missing:
         sys.exit("Please install:\n  " + "\n  ".join(missing))
 
 
-ALL = {"system": system, "blood": blood, "sqlite": sqlite, "rust": rust, "chrome": chrome}
+ALL = {"system": system, "blood": blood, "sqlite": sqlite, "rust": rust, "bindgen": bindgen, "chrome": chrome}
 
 
 def main():
     if not MACHINE:
         sys.exit("arrtery builds on macOS arm64, Linux x86-64 and Linux arm64. This is {} {}.".format(platform.system(), platform.machine()))
     for name in sys.argv[1:] or ALL:
-        if name == "chrome" and not sys.argv[1:] and not (ROOT / "ui" / "Cargo.toml").is_file():
+        if name in ("bindgen", "chrome") and not sys.argv[1:] and not (ROOT / "ui" / "Cargo.toml").is_file():
             say("not yet: {}, for there is no ui/".format(name))
             continue
         where = ALL[name]()

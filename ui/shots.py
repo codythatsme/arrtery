@@ -25,7 +25,7 @@ want.out = want.out.resolve()
 env = dict(os.environ)
 env.setdefault("CARGO_TARGET_DIR", str(pathlib.Path.home() / ".cache" / "arrtery" / "target"))
 env["PATH"] = f"{pathlib.Path.home() / '.cargo' / 'bin'}:{env['PATH']}"  # rustup's cargo reads rust-toolchain.toml
-slot = next(p for p in (REPO / "tools" / "slot.py", REPO / "dev" / "slot.py") if p.is_file())
+slot = REPO / "tools" / "slot.py"
 proof = str(pathlib.Path(env["CARGO_TARGET_DIR"]) / "debug" / "arrtery-proof")
 steps = [
     [sys.executable, str(slot), "cargo", "build", "--locked", "--bin", "arrtery-proof"],

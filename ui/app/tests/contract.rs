@@ -103,14 +103,14 @@ fn every_question_is_asked_as_agreed() {
     let settings = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
     let sab = NewConnection {
         part: "sabnzbd".into(),
-        settings: settings(&[("address", "http://192.168.1.10:8080"), ("key", "example-key"), ("category", "arrtery")]),
+        settings: settings(&[("address", "http://192.0.2.10:8080"), ("key", "example-key"), ("category", "arrtery")]),
         ticket: None,
     };
-    let kept = NewConnection { settings: settings(&[("address", "http://192.168.1.10:8080"), ("category", "arrtery")]), ..sab.clone() };
-    let wrong = NewConnection { settings: settings(&[("address", "http://192.168.1.10:8080"), ("key", "wrong")]), ..sab.clone() };
+    let kept = NewConnection { settings: settings(&[("address", "http://192.0.2.10:8080"), ("category", "arrtery")]), ..sab.clone() };
+    let wrong = NewConnection { settings: settings(&[("address", "http://192.0.2.10:8080"), ("key", "wrong")]), ..sab.clone() };
     let plex = NewConnection {
         part: "plex".into(),
-        settings: settings(&[("address", "http://192.168.1.10:32400")]),
+        settings: settings(&[("address", "http://192.0.2.10:32400")]),
         ticket: Some("t-5d0c2f".into()),
     };
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
