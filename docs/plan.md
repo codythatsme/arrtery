@@ -52,3 +52,5 @@ Small, known, and nobody's milestone yet.
 - An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
 - Settings and the picture beside setup are plain next to the rest of the app.
+- arrtery has no key of its own for TMDB yet, so films need the owner's. It goes into `OURS` in `server/extensions/tmdb/tmdb.blood`.
+- SABnzbd takes a job out of its queue a moment before it shows it in its history. Should arrtery be killed after it handed an order over and before it wrote that down, and start again in that very moment, the order is added twice.
