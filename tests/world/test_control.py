@@ -4,6 +4,7 @@ import http.client
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -139,6 +140,25 @@ class AsAProgram(unittest.TestCase):
             p.wait(10)
             p.stdout.close()
         self.assertFalse(os.path.exists(home))
+
+    def test_a_killed_one_is_cleared_away_by_the_next(self):
+        world = os.path.join(os.path.dirname(__file__), "..", "..", "tools", "world")
+        def begin():
+            p = subprocess.Popen([sys.executable, world, "--port", "0"], stdout=subprocess.PIPE, text=True)
+            self.addCleanup(p.stdout.close)
+            self.addCleanup(p.wait, 10)
+            self.addCleanup(p.terminate)
+            p.stdout.readline()
+            return p, [f for f in os.listdir(tempfile.gettempdir()) if f.startswith("arrtery-world-{}-".format(p.pid))]
+        first, folder = begin()
+        self.assertEqual(len(folder), 1)
+        other, others = begin()
+        first.kill()
+        first.wait(10)
+        begin()
+        left = os.listdir(tempfile.gettempdir())
+        self.assertNotIn(folder[0], left)
+        self.assertIn(others[0], left, "one that is still running keeps its own")
 
 
 if __name__ == "__main__":

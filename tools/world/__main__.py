@@ -6,8 +6,10 @@
     python3 tools/world ask watching/plex-1 -X DELETE
 """
 import argparse
+import glob
 import json
 import os
+import shutil
 import signal
 import sys
 import tempfile
@@ -62,6 +64,15 @@ def alive(pid):
     return True
 
 
+def sweep():
+    """Worlds are mostly killed, and then their folders stay behind: a few hundred of them fill a disk. The next world
+    removes those whose number no process has any more."""
+    for folder in glob.glob(os.path.join(tempfile.gettempdir(), "arrtery-world-*-*")):
+        number = os.path.basename(folder).split("-")[2]
+        if number.isdigit() and not alive(int(number)):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def main():
     if sys.argv[1:2] == ["ask"]:
         return ask(sys.argv[2:])
@@ -74,7 +85,8 @@ def main():
     p.add_argument("--stopped", action="store_true", help="the clock stands still until it is told to move")
     p.add_argument("--lively", action="store_true", help="begin with a collection, people watching, wishes, and a few bad posts")
     a = p.parse_args()
-    scratch = None if a.home else tempfile.TemporaryDirectory(prefix="arrtery-world-")
+    sweep()
+    scratch = None if a.home else tempfile.TemporaryDirectory(prefix="arrtery-world-{}-".format(os.getpid()))
     home = os.path.realpath(a.home or scratch.name)
     os.makedirs(home, exist_ok=True)
     clock, born = a.clock_file or os.path.join(home, "clock"), os.path.join(home, "born")
