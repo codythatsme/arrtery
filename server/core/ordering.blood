@@ -66,7 +66,7 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         left.retain({ x => x.at != at })
         if replaces && !units.all({ u => needs_more(u, running, b.desks, b.now) }) { continue }
         let c = candidates[at].clone()
-        let alone = !running.any({ o => o.is_live() && o.units.any({ u => units.contains(u) }) })
+        let alone = !running.any({ o => o.is_live() && shares_unit(o, units) })
         let known: Vec<str> = [offer_print(c.source, c.offer.key)]
         if desk_for(b, running, known, c.offer.kind, units, alone) is .None { continue }
 
@@ -75,11 +75,15 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
             arrtery.Fault { flaw, .. } => {
                 let t = b.not_worth(c, units, .None, .Bad { flaw })
                 Ledger.note(t)?
-                b.tried.push(move t)
             }
             arrtery.Snag { cause, said, until } => done.snags.push(arrtery.Snag { cause, said, until })
         }
+        // A source may take a minute to answer. Whatever was settled, stopped or ordered in it counts.
+        running = Ledger.running(.None)?
+        b.tried = Ledger.tried(b.title.id)?
+        needed.retain({ u => needs_more(u, running, b.desks, b.now) && !b.came(u, running) })
         let .Some(parcel) = move got else { continue }
+        if !units.all({ u => if replaces { needs_more(u, running, b.desks, b.now) } else { needed.contains(u) } }) { continue }
         for p in parcel.prints {
             if !known.contains(p) { known.push(p.clone()) }
         }
@@ -93,19 +97,22 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
             continue
         }
         let order = Order { holds, replaces, ..b.order_of(c, parcel, known, units, desk) }
-        let beside = running.filter({ o => o.units.any({ u => units.contains(u) }) }).map({ o => o.id })
-        let opened = Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))?
-        running = Ledger.running(.None)?
-        if opened is .Some(id) {
+        let beside = running.filter({ o => shares_unit(o, units) }).map({ o => o.id })
+        // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
+        if Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))? is .Some(id) {
             done.orders.push(id)
             needed.retain({ u => !units.contains(u) })
-        } else {
-            // Somebody else was a moment faster.
-            needed.retain({ u => needs_more(u, running, b.desks, b.now) })
         }
+        running = Ledger.running(.None)?
+        needed.retain({ u => needs_more(u, running, b.desks, b.now) })
     }
     done
 }
+/// True when a unit that was needed has arrived since the board was made.
+fn Board.came(b: Board, u: UnitId, running: Vec<Order>) -> bool {
+    running.any({ o => o.filled.contains(u) }) || b.tried.any({ t => t.at >= b.now && t.filled.contains(u) })
+}
+fn shares_unit(o: Order, units: Vec<UnitId>) -> bool { o.units.any({ u => units.contains(u) }) }
 pub fn End.blames(e: End) -> bool {
     match e {
         .Beaten | .Unplaced | .Filed => false
@@ -181,6 +188,7 @@ pub fn cancel(id: OrderId, now: u64) -> bool needs { Ledger } fails { arrtery.Sn
     let r = change(id, .Some((.SetAside, "you stopped it.")), now) { mut o =>
         if !o.is_live() { false } else {
             o.stage = .Leaving { how: .Cancelled }
+            o.ended = now
             true
         }
     }?

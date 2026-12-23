@@ -15,7 +15,8 @@ pub shareable service Ledger {
     /// Keeps the order as it is now, together with its news, and moves `rev` on by one. `false`, and nothing is
     /// written, when somebody changed it since it was read.
     fn save(order: Order, news: Vec<News>) -> bool fails { arrtery.Snag }
-    /// How every try for a title ended, oldest first.
+    /// How every try for a title ended, oldest first: what was noted, and every order for it that is settled, those
+    /// included whose grabber has still to let them go.
     fn tried(title: TitleId) -> Vec<Tried> fails { arrtery.Snag }
     /// A post turned out useless before there was an order for it.
     fn note(tried: Tried) -> () fails { arrtery.Snag }
@@ -23,14 +24,15 @@ pub shareable service Ledger {
     fn skip_past(id: OrderId) -> () fails { arrtery.Snag }
 }
 
-/// The rule for a new order, given every order that is running now.
-/// The same post is never asked of one grabber twice, and nobody orders for a unit while not knowing of another order for it.
-pub fn may_open(running: Vec<Order>, order: Order, beside: Vec<OrderId>) -> bool {
+/// The rule for a new order, given every order that is running now and what became of every try for its title.
+/// The same post is never asked of one grabber twice, nobody orders for a unit while not knowing of another order for
+/// it, and what was ruled out a moment ago is not ordered by somebody who has not heard.
+pub fn may_open(running: Vec<Order>, tried: Vec<Tried>, order: Order, beside: Vec<OrderId>) -> bool {
     for r in running {
         if r.grabber == order.grabber && share_print(r.prints, order.prints) { return false }
         if r.is_live() && !beside.contains(r.id) && r.units.any({ u => order.units.contains(u) }) { return false }
     }
-    true
+    !tried.any({ t => t.rules_out(order.prints, order.grabber, order.units, order.made) })
 }
 
 /// A ledger in memory, for tests and for trying things out.
@@ -63,7 +65,7 @@ pub layer Ledger.Memory(p: std.sync.Shared<std.sync.Mutex<Pages>>): Ledger {
 
 pub fn Pages.open(mut p: Pages, order: Order, parcel: arrtery.Parcel, beside: Vec<OrderId>, news: Vec<News>) -> Option<OrderId> {
     let running = p.orders.filter({ o => o.is_open() })
-    if !may_open(running, order, beside) { return .None }
+    if !may_open(running, p.tried(order.title), order, beside) { return .None }
     p.last += 1
     let id = OrderId { n: p.last }
     p.orders.push(Order { id, rev: 1, ..order.clone() })

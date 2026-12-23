@@ -382,6 +382,7 @@ fn settle(mut o: Order, job: arrtery.Job, listed: u64, coming: bool, now: u64) -
 fn leave(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
     o.stage = .Leaving { how }
     o.hitch = .None
+    o.ended = now
     keep(mut o, news_of(o, how, now))?
 }
 fn news_of(o: Order, how: End, now: u64) -> Vec<News> {
@@ -393,9 +394,10 @@ fn news_of(o: Order, how: End, now: u64) -> Vec<News> {
 fn close(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
     // Orders that were on their way out had their news then.
     let news = if o.is_live() { news_of(o, how, now) } else { quiet() }
+    // Settled is when it was given up. Told so twice, the hunt for another would begin twice.
+    if o.is_live() { o.ended = now }
     o.stage = .Closed { how }
     o.hitch = .None
-    o.ended = now
     keep(mut o, news)?
 }
 fn let_go(mut o: Order, how: End, told: str, seen: bool, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
