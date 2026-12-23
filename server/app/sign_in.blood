@@ -301,15 +301,7 @@ fn known_browser(req: http.Request) -> str needs { native.Db, std.sys.Random } f
     ""
 }
 fn known_seal(id: str) -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
-    let secret = match store.setting("known_browsers")? {
-        .Some(s) => s
-        .None => {
-            // Only the worker that takes passwords comes here, and there is one.
-            let s = random_text(32)?
-            store.set("known_browsers", s)?
-            s
-        }
-    }
+    let secret = store.setting("known_browsers")? ?? store.set_once("known_browsers", random_text(32)?)?
     std.enc.base64_str(std.crypto.hmac_sha256(secret, id), .UrlNoPad)
 }
 

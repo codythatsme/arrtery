@@ -1,26 +1,74 @@
 /// The addresses under "Settings" in docs/api.md, and who answers them.
 namespace app
 
+const QUALITY: u32 = 56
+const SET_QUALITY: u32 = 57
+const LANGUAGES: u32 = 58
+const SET_LANGUAGES: u32 = 59
 const HEALTH: u32 = 60
-// Slow: they wait for a disk.
+const PARTS: u32 = 61
+const CONNECTIONS_LIST: u32 = 62
+const CONNECT: u32 = 63
+const RECONNECT: u32 = 64
+const DISCONNECT: u32 = 65
+const PUT_IN_ORDER: u32 = 66
+const ADVANCED: u32 = 67
+const SET_ADVANCED: u32 = 68
+// Slow: these wait for a disk, or for somebody outside.
 const FOLDERS: u32 = 70
 const CHOOSE_FOLDERS: u32 = 71
 const BROWSE: u32 = 72
+const TRY_IT: u32 = 73
+const OPEN_DOOR: u32 = 74
+const THROUGH_DOOR: u32 = 75
 
 fn settings_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Get, "/api/folders", FOLDERS, SHORT)?
     b.add_with_plan(.Put, "/api/folders", CHOOSE_FOLDERS, SHORT)?
     b.add_with_plan(.Get, "/api/browse", BROWSE, SHORT)?
     b.add_with_plan(.Get, "/api/health", HEALTH, SHORT)?
+    b.add_with_plan(.Get, "/api/parts", PARTS, SHORT)?
+    b.add_with_plan(.Get, "/api/connections", CONNECTIONS_LIST, SHORT)?
+    b.add_with_plan(.Post, "/api/connections", CONNECT, SHORT)?
+    b.add_with_plan(.Post, "/api/connections/order", PUT_IN_ORDER, SHORT)?
+    b.add_with_plan(.Post, "/api/connections/try", TRY_IT, SHORT)?
+    b.add_with_plan(.Post, "/api/connections/door", OPEN_DOOR, SHORT)?
+    b.add_with_plan(.Post, "/api/connections/door/{ticket}", THROUGH_DOOR, SHORT)?
+    b.add_with_plan(.Put, "/api/connections/{id}", RECONNECT, SHORT)?
+    b.add_with_plan(.Delete, "/api/connections/{id}", DISCONNECT, SHORT)?
+    b.add_with_plan(.Get, "/api/quality", QUALITY, SHORT)?
+    b.add_with_plan(.Put, "/api/quality", SET_QUALITY, SHORT)?
+    b.add_with_plan(.Get, "/api/languages", LANGUAGES, SHORT)?
+    b.add_with_plan(.Put, "/api/languages", SET_LANGUAGES, SHORT)?
+    b.add_with_plan(.Get, "/api/advanced", ADVANCED, SHORT)?
+    b.add_with_plan(.Put, "/api/advanced", SET_ADVANCED, SHORT)?
 }
 
-/// `.None`: that address is not one of ours. `home` is arrtery's own folder.
-fn settings_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, native.Disk, Roots, Bell, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+/// What they need besides the database and the disk.
+pub struct Here { home: str, world: str }       // arrtery's own folder, and the pretend world's address if there is one
+
+/// `.None`: that address is not one of ours.
+fn settings_answers(route: u32, req: http.Request, here: Here) -> Option<http.Response> needs { native.Db, native.Disk, Roots, Bell, Doors, Minding, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     match route {
         FOLDERS => .Some(folders()?)
-        CHOOSE_FOLDERS => .Some(choose_folders(req, home)?)
+        CHOOSE_FOLDERS => .Some(choose_folders(req, here.home)?)
         BROWSE => .Some(browse(req)?)
         HEALTH => .Some(health()?)
+        PARTS => .Some(parts())
+        CONNECTIONS_LIST => .Some(connections()?)
+        CONNECT => .Some(connect(req)?)
+        RECONNECT => .Some(reconnect(req)?)
+        DISCONNECT => .Some(disconnect(req)?)
+        PUT_IN_ORDER => .Some(put_in_order(req)?)
+        TRY_IT => .Some(try_it(req, here.home)?)
+        OPEN_DOOR => .Some(open_door(req, here.home, here.world)?)
+        THROUGH_DOOR => .Some(through_door(req, here.home)?)
+        QUALITY => .Some(quality()?)
+        SET_QUALITY => .Some(set_quality(req)?)
+        LANGUAGES => .Some(languages()?)
+        SET_LANGUAGES => .Some(set_languages(req)?)
+        ADVANCED => .Some(advanced()?)
+        SET_ADVANCED => .Some(set_advanced(req)?)
         _ => .None
     }
 }

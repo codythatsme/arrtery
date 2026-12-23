@@ -1,4 +1,5 @@
 """The strings: time, trouble, and the record of what was asked."""
+import base64
 import http.client
 import os
 import subprocess
@@ -26,6 +27,23 @@ class Control(WorldCase):
         self.control("clock", stop=True)
         self.control("clock", set="2026-12-24T18:00:00Z")
         self.assertEqual(line(), "=1798135200.000\n")
+
+    def test_trouble_can_wait_and_be_picky(self):
+        shows = lambda path="/shows/900001": self.ask("/at/api.tvmaze.com" + path).status
+        self.control("trouble", service="tvmaze", how="error", after=2, only="episodes")
+        self.assertEqual([shows(), shows("/shows/900001/episodes"), shows("/shows/900001/episodes"), shows("/shows/900001/episodes"), shows()], [200, 200, 200, 500, 200])
+
+    def test_the_video_of_a_post(self):
+        post = next(p for p in self.world.posts if p.name.startswith("The.Lighthouse.Accountant") and p.height == 1080)
+        p, = self.control("posts/{}?video=1".format(post.id))
+        video = base64.b64decode(p["video"])
+        self.assertEqual((video, p["moviehash"]), (post.files()[0][1], self.world.hash(post)))
+        self.assertNotIn("video", self.control("posts/" + post.id)[0])
+
+    def test_many_plays_at_once(self):
+        self.control("watched", who="imke", unit="slow-thunder", at="2026-10-01T20:00:00Z", times=3, every="2h")
+        self.assertEqual([p["at"] for p in self.control("watched")], ["2026-10-01T20:00:00Z", "2026-10-01T22:00:00Z", "2026-10-02T00:00:00Z"])
+        self.world.plex.library.past.clear()
 
     def test_every_kind_of_trouble(self):
         version = lambda: self.ask("/sabnzbd/api?mode=queue&output=json&apikey=pretend-sabnzbd-key")

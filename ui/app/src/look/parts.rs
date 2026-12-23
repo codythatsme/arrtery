@@ -373,10 +373,20 @@ fn own_colour(id: u64) -> Color {
     oklch(0.40, 0.075, (id * 47 % 360) as f32)
 }
 
+/// About how wide a word is, in times its size. What can be broken anywhere, as Chinese, Japanese, Korean and Thai can,
+/// asks for no more than a few letters side by side.
+fn width_of(word: &str) -> f32 {
+    let anywhere = |c: char| matches!(c, '\u{e00}'..='\u{eff}' | '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}');
+    if word.chars().any(anywhere) {
+        return 4.6;
+    }
+    word.chars().map(|c| if c.is_ascii() { 0.56 } else { 0.66 }).sum()
+}
+
 fn own_poster(title: &TitleRef, w: f32, h: f32) -> El {
     let size = (w / 5.6).clamp(11.0, 44.0);
-    let longest = title.title.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(1) as f32;
-    let size = size.min((w * 0.84) / (longest * 0.56));
+    let longest = title.title.split_whitespace().map(width_of).fold(1.0, f32::max);
+    let size = size.min((w * 0.84) / longest);
     let pad = w * 0.08;
     let mut face = col().absolute(0.0, 0.0).w(w).h(h).padding(pad).justify_between().child(
         text(title.title.clone())

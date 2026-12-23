@@ -110,10 +110,6 @@ class Sabnzbd(WorldCase):
 
     def test_a_password_pauses_the_job_until_somebody_knows_it(self):
         self.control("posts", words="copperwing 720p", trouble="locked", password="sesame")
-        post, nzb = self.nzb("copperwing 720p")
-        nzb = nzb.replace(b'  <meta type="password">sesame</meta>\n', b"")
-        post.nzb = lambda: nzb          # the indexer forgot to mention it
-        self.addCleanup(lambda: post.__dict__.pop("nzb"))
         job = self.add("copperwing 720p", name="Locked")
         self.later(60)
         slot = self.queue()["slots"][0]
@@ -125,7 +121,7 @@ class Sabnzbd(WorldCase):
 
     def test_a_wrong_password_fails_when_it_does_not_pause_and_retry_can_mend_it(self):
         self.control("sab", pause_on_pwrar=0)
-        self.control("posts", words="copperwing 720p", password="sesame")
+        self.control("posts", words="copperwing 720p", trouble="locked", password="sesame")
         job = self.add("copperwing 720p", name="Locked too", password="wrong")
         self.later(60)
         self.assertEqual(self.history()[0]["fail_message"], "Unpacking failed, archive requires a password")
@@ -226,6 +222,67 @@ class Sabnzbd(WorldCase):
         pack, film = (next(h for h in self.history() if h["category"] == c) for c in ("tv", "movies"))
         self.assertEqual(sum(f.endswith(".mkv") for f in os.listdir(pack["storage"])), 8)
         self.assertEqual(os.listdir(film["storage"]), ["Slow Thunder.mkv"])
+
+    def test_every_password_in_the_head_of_an_nzb_is_tried(self):
+        self.control("posts", words="copperwing 720p", trouble="locked", password="open & shut")
+        post, plain = self.nzb("copperwing 720p")
+        post.nzb = lambda: plain.replace(b"<head>", b'<head><meta type="password">wrong</meta><meta type="password">open &amp; shut</meta>')
+        self.addCleanup(lambda: post.__dict__.pop("nzb"))
+        self.add("copperwing 720p", name="Opens")
+        self.later(60)
+        self.assertEqual([(h["name"], h["status"]) for h in self.history()], [("Opens", "Completed")])
+
+    def test_a_category_is_made_unless_the_settings_are_locked(self):
+        self.control("sab", locked=1)
+        self.assertEqual(self.api(mode="set_config", section="categories", name="new", dir="new")["error"], "Configuration locked")
+        self.control("sab", locked=0)
+        self.assertEqual(self.api(mode="set_config", section="categories", name="new", dir="new")["config"]["categories"][0]["dir"], "new")
+        self.addCleanup(lambda: self.control("sab", remove_categories=["new"]))
+        self.assertIn("new", self.api(mode="get_cats")["categories"])
+        self.add("copperwing 720p", name="Here", cat="new")
+        self.later(60)
+        self.assertTrue(self.history()[0]["storage"].endswith("/complete/new/Here"))
+
+    def test_a_folder_with_a_star_is_shared_by_all(self):
+        self.control("sab", categories={"loose": "loose*"})
+        self.addCleanup(lambda: self.control("sab", remove_categories=["loose"]))
+        self.add("copperwing 720p", name="Anywhere", cat="loose")
+        self.later(60)
+        there = self.history()[0]["storage"]
+        self.assertTrue(there.endswith("/complete/loose") and os.listdir(there), there)
+
+    def test_a_script_can_call_a_finished_job_a_failure(self):
+        self.control("sab", script_fails=1)
+        self.addCleanup(lambda: self.control("sab", script_fails=0))
+        self.add("copperwing 720p", name="Scripted")
+        self.later(60)
+        h = self.history()[0]
+        self.assertEqual((h["status"], h["fail_message"], os.path.basename(h["storage"])), ("Failed", "Script exit code is 1", "Scripted"))
+        self.assertTrue(os.listdir(h["storage"]))
+
+    def test_unpacking_can_be_called_off(self):
+        job = self.add("copperwing 720p", name="Off")
+        self.later(22.2)
+        self.assertEqual(self.history()[0]["status"], "Verifying")
+        self.assertEqual(self.api(mode="cancel_pp", value=job)["nzo_ids"], [job])
+        h = self.history()[0]
+        self.assertEqual((h["status"], h["fail_message"]), ("Failed", "Post-processing was aborted"))
+        self.assertEqual(self.api(mode="cancel_pp", value=job)["error"], "item does not exist")
+
+    def test_it_goes_on_by_itself_only_when_told_to(self):
+        for resumes in (0, 1):
+            self.control("sab", fulldisk_autoresume=resumes)
+            self.control("sab", full=True)
+            self.control("sab", full=False)
+            self.assertEqual(self.queue()["paused"], not resumes)
+            self.control("sab", paused=False)
+        self.control("sab", fulldisk_autoresume=0)
+
+    def test_it_translates_the_sentences_it_knows(self):
+        self.assertEqual(self.api(mode="translate", value="Watched Folder"), {"value": "Watched Folder"})
+        self.control("sab", sentences={"Watched Folder": "Bewaakte map"})
+        self.addCleanup(lambda: self.control("sab", sentences={}))
+        self.assertEqual(self.api(mode="translate", value="Watched Folder"), {"value": "Bewaakte map"})
 
 
 if __name__ == "__main__":

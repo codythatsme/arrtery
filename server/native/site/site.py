@@ -4,8 +4,10 @@
 It prints one line of JSON, its ports and the file of its certificate authority, and ends when its input closes, so
 it cannot outlive the test that started it. The certificates are made anew each time and thrown away.
 """
+import base64
 import datetime
 import gzip
+import hashlib
 import http.server
 import json
 import pathlib
@@ -85,6 +87,12 @@ def certificates(d: str) -> dict:
     return made
 
 
+def fingerprint(d: str) -> str:
+    """Of the key all of them have, by OpenSSL alone: the way "openssl pkey … | openssl dgst -sha256" makes it."""
+    key = subprocess.run(["openssl", "pkey", "-in", "site.key", "-pubout", "-outform", "DER"], check=True, capture_output=True, cwd=d).stdout
+    return "sha256//" + base64.b64encode(hashlib.sha256(key).digest()).decode()
+
+
 class Page(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -107,6 +115,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(size)
         url = urllib.parse.urlsplit(self.path)
+        HEARD.append(self.path)
         ask = dict(urllib.parse.parse_qsl(url.query, keep_blank_values=True))
         what = url.path.strip("/")
         if what == "echo":
@@ -115,6 +124,8 @@ class Page(http.server.BaseHTTPRequestHandler):
             self.reply(200, json.dumps(seen).encode(), Content_Type="application/json", X_Empty="")
         elif what == "offered":
             self.reply(200, " ".join(sorted(OFFERED)).encode())
+        elif what == "heard":
+            self.reply(200, " ".join(HEARD).encode())
         elif what == "status":
             self.reply(int(ask["is"]), b"as you wish")
         elif what == "to":
@@ -188,6 +199,7 @@ class SafeSite(Site):
         super().finish_request(request, address)
 
 
+HEARD = []  # every address that was asked for, whoever asked
 OFFERED = []  # the versions of TLS that whoever came to "eavesdrop" last was ready to speak
 
 
@@ -244,7 +256,7 @@ def main() -> None:
         with socket.socket() as shut:  # a port where nobody listens
             shut.bind(("127.0.0.1", 0))
             ports["shut"] = shut.getsockname()[1]
-        print(json.dumps({**ports, "trust": f"{d}/ca.pem"}), flush=True)
+        print(json.dumps({**ports, "trust": f"{d}/ca.pem", "print": fingerprint(d)}), flush=True)
         sys.stdin.read()
 
 

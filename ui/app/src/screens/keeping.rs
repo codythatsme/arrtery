@@ -77,13 +77,17 @@ impl Model {
         if self.asking.busy {
             return;
         }
-        let name = t.title.title.clone();
+        let (name, had_files) = (t.title.title.clone(), t.bytes > 0);
         self.asking.busy = true;
         self.say(format!("Removing {name}."), tx);
         let done = move |m: &mut Model, _, tx: &mut Tx| {
             m.asking.busy = false;
-            let files = if files_too { "Its files are gone." } else { "Its files stay where they are." };
-            m.say(format!("{name} is removed. {files}"), tx);
+            let files = match (had_files, files_too) {
+                (false, _) => "",
+                (_, true) => " Its files are gone.",
+                (_, false) => " Its files stay where they are.",
+            };
+            m.say(format!("{name} is removed.{files}"), tx);
             m.finds.forget();
             m.go(Route::Library, tx);
             m.title.remove(&id);

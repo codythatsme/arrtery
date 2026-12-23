@@ -1,0 +1,170 @@
+/// Every extension arrtery has. This is the one file that names them.
+///
+/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `knock` when people can sign in to it, and a
+/// `Dep` in package.blood. Nothing else in arrtery has to know.
+namespace app
+
+pub fn every_part() -> Vec<arrtery.Part> {
+    let all: Vec<arrtery.Part> = []
+    all.append_move(move plex.parts())
+    all.append_move(move jellyfin.parts())
+    all.append_move(move newznab.parts())
+    all.append_move(move sabnzbd.parts())
+    all.append_move(move opensubtitles.parts())
+    all.append_move(move tmdb.parts())
+    all.append_move(move tvmaze.parts())
+    all.append_move(move webhook.parts())
+    all
+}
+
+/// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
+/// OpenSubtitles counts how often somebody signs in.
+pub bundle Outside = { arrtery.Web, tvmaze.Pace, opensubtitles.Desk, std.sys.Clock }
+
+/// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
+/// that is watched, is a job of its own.
+fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
+    match part {
+        "newznab" => provide { newznab.Newznab(kit) } { as_source(job)? }
+        "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { as_grabber(job)? }
+        "plex" => provide { plex.Server(kit) } { as_media_server(job)? }
+        "jellyfin" => provide { jellyfin.Server(kit) } { as_media_server(job)? }
+        "plex.watchlist" => provide { plex.Watchlists(kit) } { as_requests(job)? }
+        "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { as_subtitles(job)? }
+        "webhook" => provide { webhook.Webhook(kit) } { as_notifier(job)? }
+        "tmdb" => provide { tmdb.Tmdb(kit) } { as_catalogue(job, .Film)? }
+        "tvmaze" => provide { tvmaze.Tvmaze(kit) } { as_catalogue(job, .Show)? }
+        _ => fail unknown(part)
+    }
+}
+
+/// The same for signing in elsewhere.
+fn knock(part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Snag } {
+    match part {
+        "plex" => provide { plex.Door(kit, true) } { at_door(job)? }
+        "plex.watchlist" => provide { plex.Door(kit, false) } { at_door(job)? }
+        _ => fail unknown(part)
+    }
+}
+
+fn unknown(part: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "This version of arrtery does not know $part." } }
+pub fn part_of(id: str) -> Option<arrtery.Part> { every_part().find({ p => p.id == id }) }
+
+// ---- what can be done with a part of each kind
+
+/// `Try`: is it what we think it is, and does it let us in? The smallest question that shows both.
+@derive(Copy, Eq, Show) pub enum Job { Try }
+
+/// How it went. A `snag` here is about its own work, such as a paused queue: it was reached, and it let us in.
+pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None }
+
+fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
+    match job { .Try => {
+        let page = arrtery.Source.find(arrtery.Query { want: .Newest }, "")?
+        Word { hints: if page.offers.is_empty() { ["It answers, and shows nothing at all. Check at the site that your account may use its API."] } else { [] } }
+    } }
+}
+fn as_grabber(job: Job) -> Word needs { arrtery.Grabber } fails { arrtery.Snag } {
+    match job { .Try => {
+        let v = arrtery.Grabber.look()?
+        Word { hints: v.hints.clone(), snag: v.snag.clone() }
+    } }
+}
+fn as_media_server(job: Job) -> Word needs { arrtery.MediaServer } fails { arrtery.Snag } {
+    match job { .Try => {
+        let _ = arrtery.MediaServer.sittings()?
+        Word {}
+    } }
+}
+fn as_requests(job: Job) -> Word needs { arrtery.Requests } fails { arrtery.Snag } {
+    match job { .Try => {
+        let _ = arrtery.Requests.wishes()?
+        Word {}
+    } }
+}
+/// Finding is free where fetching is counted. Whoever needs a sign-in for either should ask for it here already.
+fn as_subtitles(job: Job) -> Word needs { arrtery.Subtitles } fails { arrtery.Snag } {
+    match job { .Try => {
+        let _ = arrtery.Subtitles.find(arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Metropolis", year: .Some(1927) }, file: "Metropolis (1927).mkv" }, ["en"])?
+        Word {}
+    } }
+}
+fn as_notifier(job: Job) -> Word needs { arrtery.Notifier } fails { arrtery.Snag } {
+    match job { .Try => {
+        arrtery.Notifier.tell(arrtery.Note { subject: "arrtery can reach you", words: "This is how it will tell you things. You need not do anything.", weight: .Quiet })?
+        Word {}
+    } }
+}
+fn as_catalogue(job: Job, kind: arrtery.Kind) -> Word needs { arrtery.Catalogue } fails { arrtery.Snag } {
+    match job { .Try => {
+        let _ = arrtery.Catalogue.search("metropolis", kind)?
+        Word {}
+    } }
+}
+
+@derive(Eq) pub enum DoorJob { Open, Passed { ticket: str } }
+pub enum DoorWord { Opened { door: arrtery.Door }, Earned { all: Option<Vec<arrtery.Earned>> } }
+
+fn at_door(job: DoorJob) -> DoorWord needs { arrtery.SignIn } fails { arrtery.Snag } {
+    match job {
+        .Open => .Opened { door: arrtery.SignIn.open()? }
+        .Passed { ticket } => .Earned { all: arrtery.SignIn.passed(ticket)? }
+    }
+}
+
+// ---- looking things up
+
+/// What a catalogue is asked, and what it says.
+pub enum Question { Search { kind: arrtery.Kind, words: str }, Facts { name: arrtery.Name } }
+pub enum Reply { Found { all: Vec<arrtery.Found> }, Facts { of: Option<arrtery.Facts> } }
+
+/// Whose word counts for films, and whose for shows.
+pub fn catalogue_of(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } else { "tvmaze" } }
+
+fn consult(part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {
+    match part {
+        "tmdb" => provide { tmdb.Tmdb(kit) } { reply_to(q)? }
+        "tvmaze" => provide { tvmaze.Tvmaze(kit) } { reply_to(q)? }
+        _ => fail unknown(part)
+    }
+}
+fn reply_to(q: Question) -> Reply needs { arrtery.Catalogue } fails { arrtery.Snag } {
+    match q {
+        .Search { kind, words } => .Found { all: arrtery.Catalogue.search(words, kind)? }
+        .Facts { name } => .Facts { of: arrtery.Catalogue.facts(name)? }
+    }
+}
+
+// ---- in good time
+
+/// Whatever a part asks, and however often, it is over by `until`, on the clock that only runs.
+pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } {
+    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+        let now = std.sys.Clock.now()
+        if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "That took too long, so arrtery gave up." } }
+        arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (until - now) / 1_000_000), ..ask.clone() })?
+    }
+}
+
+pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    provide { Hurried(until) } { do_job(part, kit, job)? }
+}
+pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Snag } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    provide { Hurried(until) } { knock(part, kit, job)? }
+}
+
+/// What a part is handed. Everything of one extension shares a folder.
+pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    let own = "$home/parts/${part.split(".")[0]}"
+    // It can live without one, and says so itself when it cannot.
+    std.sys.Fs.make_dir_all(own) ?? ()
+    arrtery.Kit { settings: settings.clone(), roots: store.roots()?.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.path.clone() } }), home: own, me: me()? }
+}
+
+/// What others know this arrtery by. It is short because it travels in the name of every download.
+pub fn me() -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
+    if store.setting("me")? is .Some(m) { return m }
+    store.set_once("me", std.enc.hex_str(random_bytes(5)?))?
+}

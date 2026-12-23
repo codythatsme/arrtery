@@ -66,11 +66,20 @@ impl Model {
 
     /// Tells the server the two folders, which answers with what it found in them.
     pub fn set_folder(&mut self, kind: Kind, path: Option<String>) {
+        self.tell_folders(kind, path, false);
+    }
+    /// The disk under a folder was replaced, and what is there now is right.
+    pub fn folder_anew(&mut self, kind: Kind) {
+        let path = self.folder(kind).map(|f| f.path.clone());
+        self.tell_folders(kind, path, true);
+    }
+    fn tell_folders(&mut self, kind: Kind, path: Option<String>, anew: bool) {
         let other = |k| self.folder(k).map(|f| f.path.clone());
         let (tv, films) = if kind == Kind::Show { (path, other(Kind::Film)) } else { (other(Kind::Show), path) };
         self.draft.busy = true;
         self.draft.wrong = None;
-        self.api.send(asks::set_folders(tv.as_deref(), films.as_deref()), |m, reply, _| {
+        let anew = anew.then_some(if kind == Kind::Show { "tv" } else { "films" });
+        self.api.send(asks::set_folders(tv.as_deref(), films.as_deref(), anew), |m, reply, _| {
             m.draft.busy = false;
             match reply {
                 Ok(folders) => m.folders.value = Some(folders),

@@ -11,17 +11,25 @@ pub layer Watchlists(kit: arrtery.Kit): arrtery.Requests needs { arrtery.Web } {
         if !is_on(kit.setting("alone")) && kit.setting("feed").trim().is_empty() {
             for f in friends(kit)? { for i in list_of(kit, f)? { all.push(Entry { who: f.clone(), item: i.clone() }) } }
         }
-        // A list says no more than a title. Everybody else's names for it are asked for once, and kept as long as we run.
+        // A list says no more than a title. Everybody else's names for it are asked for once, one by one, and kept for as
+        // long as this layer lives. A long list the first time, or trouble on the way, is no reason to keep people
+        // waiting for all of it: the rest is asked for next time.
         let out: Vec<arrtery.Wish> = []
+        let left = A_TIME
         for e in all {
             let k = book.with { mut b => b.lookup(e.item.key) }
-            if k is .None {
-                let found = details(kit, e.item.key)?
-                book.with { mut b => {
-                    if b.len() > 20_000 { b.clear() }
-                    if !found.ids.is_empty() { b.insert(e.item.key.clone(), found.clone()) }
-                } }
-                k = .Some(found)
+            if k is .None && left > 0 {
+                left -= 1
+                match (try details(kit, e.item.key)) {
+                    .Ok(found) => {
+                        book.with { mut b => {
+                            if b.len() > 20_000 { b.clear() }
+                            if !found.ids.is_empty() { b.insert(e.item.key.clone(), found.clone()) }
+                        } }
+                        k = .Some(found)
+                    }
+                    .Err(_) => { left = 0 }
+                }
             }
             let known = k ?? Known {}
             out.push(arrtery.Wish {
@@ -33,6 +41,8 @@ pub layer Watchlists(kit: arrtery.Kit): arrtery.Requests needs { arrtery.Web } {
         out
     }
 }
+
+const A_TIME: u64 = 60
 
 fn is_on(switch: str) -> bool { switch is "true" | "1" | "on" | "yes" }
 

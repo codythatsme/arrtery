@@ -186,7 +186,7 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Now } fail
     answer(TitleSaid {
         id: id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(id.n, f.poster != ""), about: f.title.about.clone(), minutes: f.title.minutes, ended: f.title.ended
         ids: pairs_said(f.title.name.ids), status: s.is.text(), said: if s.is == .Here && s.here < s.units { some_text(s.said) } else { worth_saying(s.is, s.said) }, here: s.here + s.suspect, of: s.units, bytes
-        want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: QualitySaid { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, unsure
+        want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: OwnQuality { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, unsure
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })
 }
@@ -227,17 +227,7 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
 
 // ---- asking
 
-@derive(std.Json) struct ChoiceAsked { look: str, size: str }
-fn ChoiceAsked.read(c: ChoiceAsked) -> core.Choice fails { No } {
-    let look: core.Look = match c.look {
-        "720p" => .P720
-        "1080p" => .P1080
-        "4k" => .K4
-        _ => fail bad("look", "The picture can be 720p, 1080p or 4k.")
-    }
-    core.Choice { look, size: core.Size.from_text(c.size) ?? { fail bad("size", "The size can be small, standard or best.") } }
-}
-@derive(std.Json) struct NewAsked { kind: str, ids: Vec<PairSaid>, want: str, season: Option<u32>, quality: Option<ChoiceAsked> }
+@derive(std.Json) struct NewAsked { kind: str, ids: Vec<PairSaid>, want: str, season: Option<u32>, quality: Option<ChoiceOf> }
 @derive(std.Json) struct WantAsked { want: str, season: Option<u32>, unit: Option<u64> }
 
 fn how_much(want: str, season: Option<u32>, unit: Option<u64>) -> store.Ask fails { No } {
@@ -261,7 +251,7 @@ fn ask_for(req: http.Request) -> http.Response needs { native.Db, Catalogues, Se
     let kind = kind_asked(a.kind) ?? { fail bad("kind", "It is film or show.") }
     let ids = ids_asked(a.ids)?
     let ask = how_much(a.want, a.season, .None)?
-    let own: Option<core.Choice> = if a.quality is .Some(q) { .Some(q.read()?) } else { .None }
+    let own: Option<core.Choice> = if a.quality is .Some(q) { .Some(q.read("quality")?) } else { .None }
     let now = Now.seconds()
     let had = store.title_by_ids(kind, ids)?
     let lead = Catalogues.lead(kind)
@@ -303,8 +293,8 @@ fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { 
     let own: Option<core.Choice> = match v.get_view("own") {
         .None => fail bad("own", "Say which, or null for the usual.")
         .Some(x) => if x.is_null() { .None } else {
-            let c = std.json.decode<ChoiceAsked>(x.encode()) catch { _ => fail bad("own", "It is {look, size}, or null.") }
-            .Some(c.read()?)
+            let c = std.json.decode<ChoiceOf>(x.encode()) catch { _ => fail bad("own", "It is {look, size}, or null.") }
+            .Some(c.read("own")?)
         }
     }
     if !store.choose_for(id, own)? { fail no_title() }
@@ -403,7 +393,8 @@ fn find(req: http.Request, home: str) -> http.Response needs { native.Db, store.
 }
 fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, store.Glances, Catalogues, Roots, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     let kind = kind_asked(req.param(0) ?? "") ?? { fail No { status: 404, code: "nothing", said: "It is film or show." } }
-    let id = req.param(1) ?? ""
+    let id = ""
+    std.enc.push_percent_decode_lossy(mut id, req.param(1) ?? "")
     let nobody = No { status: 404, code: "nothing", said: "Nobody knows that one." }
     let at = id.find(":") catch { _ => fail nobody }
     let key: str = id[..at].clone()

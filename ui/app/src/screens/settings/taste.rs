@@ -13,6 +13,29 @@ use crate::model::{Model, to_field};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
 
+/// A folder can be out of sight for good, because its disk was replaced. Only the owner knows.
+pub fn replaced(m: &Model, l: &Look) -> Option<El> {
+    let root = m.health.value.as_ref()?.roots.iter().find(|r| r.snag.is_some())?;
+    let (kind, what) = if root.id == "tv" { (Kind::Show, "shows") } else { (Kind::Film, "films") };
+    m.folder(kind)?;
+    let this = format!("anew-{what}");
+    if m.desk.sure.as_ref() == Some(&this) {
+        return Some(sure(
+            l,
+            &format!("Is what is in {} now all there is?", root.path),
+            &format!("Say yes only when you replaced the disk. arrtery then takes the {what} that are missing for gone, and gets them again. If the disk is only unplugged or still starting, wait: it is noticed by itself."),
+            "Yes, the disk is new",
+            "No, wait for it",
+            move |m, _| {
+                m.desk.sure = None;
+                m.folder_anew(kind);
+            },
+        ));
+    }
+    let ask = Button::new("anew", format!("I replaced the disk with my {what}"), Loud::Soft).small();
+    Some(row().w_full().child(ask.go(l, move |m: &mut Model| m.desk.sure = Some(this.clone()))))
+}
+
 /// Doing without films or without shows. One of the two has to stay.
 pub fn give_up(m: &Model, l: &Look) -> Option<El> {
     let (Some(_), Some(_)) = (m.folder(Kind::Show), m.folder(Kind::Film)) else { return None };

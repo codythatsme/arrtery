@@ -172,6 +172,7 @@ impl Model {
             match reply {
                 Ok(_) => {
                     m.setup.password = TextEdit::default();
+                    m.api.listen_now();
                     if let Some(server) = &mut m.server.value {
                         server.signed_in = true;
                         server.setup = Step::Folders;

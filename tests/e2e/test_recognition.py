@@ -1,5 +1,4 @@
 """What is in the folders already: recognised by itself, or asked about, and kept in step with the disk."""
-import json
 import os
 import shutil
 import sqlite3
@@ -15,10 +14,9 @@ class Library(E2E):
         self.films_known()
 
     def films_known(self):
-        """TMDB wants a key. Until there is an address for it in every build, it is written where that address would."""
-        key = self.world.key("tmdb")["key"]
-        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db"), timeout=10) as db:
-            db.execute("INSERT INTO connection(part, name, settings, place, since) VALUES ('tmdb', 'TMDB', ?, 1, 0)", (json.dumps({"key": key}),))
+        """TMDB wants a key."""
+        c = next(c for c in self.api("GET", "/api/connections")["connections"] if c["part"] == "tmdb")
+        self.api("PUT", "/api/connections/{}".format(c["id"]), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
 
     def choose(self):
         return self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})

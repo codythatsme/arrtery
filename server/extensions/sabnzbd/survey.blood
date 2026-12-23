@@ -1,0 +1,249 @@
+/// Everything SABnzbd has, put together from its queue and its history.
+namespace sabnzbd
+
+@derive(Copy, Eq, Show) enum Stage { Fetching, Unpacking, Ended }
+
+/// One of its jobs, whoever added it.
+struct Entry {
+    nzo: str                              // its own number for it
+    name: str
+    title: str
+    order: str                            // ours, read out of the name. Empty: nobody ordered it here
+    stage: Stage
+    state: arrtery.State
+    got: u64
+    bytes: u64
+    at: str = ""                          // where the finished files are
+    password: str = ""
+    priority: str = ""
+    locked: bool = false                  // it stopped for want of a password
+    room: bool = false                    // it failed because SABnzbd could not write
+    twice: bool = false                   // it is held back for looking like something it has had
+    script: bool = false                  // a script of the owner's called it a failure
+}
+fn Entry.job(e: Entry) -> arrtery.Job {
+    arrtery.Job { id: if e.order.is_empty() { e.nzo.clone() } else { e.order.clone() }, title: e.title.clone(), state: e.state.clone(), got: e.got, bytes: e.bytes }
+}
+
+struct Survey { entries: Vec<Entry>, stuck: Option<arrtery.Snag>, warnings: bool }
+
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
+fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
+
+// ---- the queue -----------------------------------------------------------------------------------
+
+/// With more than this it is asked for in pieces.
+const PIECE: u64 = 500
+
+/// All of `what`, however many answers that takes.
+fn slots(c: Client, what: str, more: Vec<arrtery.Pair>) -> (std.json.Value, Vec<std.json.Value>) needs { arrtery.Web } fails { arrtery.Snag } {
+    let all: Vec<std.json.Value> = []
+    loop {
+        let ask = more.clone()
+        ask.push(say("start", "${all.len()}"))
+        ask.push(say("limit", "$PIECE"))
+        let v = c.ask(what, ask)?
+        let top = part(v, what)
+        // "history": false. Nothing has happened there since we last asked.
+        if top.as_bool() == .Some(false) { return (top, []) }
+        if !top.is_object() || top.get_view("slots") is .None { fail snag(.Unclear, "SABnzbd did not show its $what. It says: “${text(v, "error")}”") }
+        let some = list(top, "slots")
+        let n = some.len()
+        all.append_cloned(some)
+        // Fewer than it says there are would look as if the rest were gone.
+        if n == 0 && all.len() < count(top, "noofslots") { fail snag(.Unclear, "SABnzbd showed only part of its $what.") }
+        if n == 0 || all.len() >= count(top, "noofslots") { return (top, all) }
+    }
+}
+
+/// Why nothing at all moves there. The words stay the same for as long as it lasts.
+fn stuck_by(q: std.json.Value, full_before: bool) -> Option<arrtery.Snag> {
+    // Gigabytes: where it puts things while they come, and where they go when they are done.
+    let (paused, total1, total2) = (is_on(q, "paused") || is_on(q, "paused_all"), number(q, "diskspacetotal1"), number(q, "diskspacetotal2"))
+    if text(q, "diskspacetotal1") != "" && (total1 <= 0.0 || total2 <= 0.0) { return .Some(snag(.Storage, "SABnzbd cannot see its disk.")) }
+    let free = std.num.min(number(q, "diskspace1"), number(q, "diskspace2"))
+    // It stops by itself when half a gigabyte is left, unless told otherwise.
+    if text(q, "diskspace1") != "" && free < (if paused { 0.6 } else { 0.1 }) { return .Some(snag(.Storage, "SABnzbd's disk is full.")) }
+    if is_on(q, "have_quota") && whole(text(q, "left_quota").split(" ")[0]) == 0 && number_of(text(q, "left_quota").split(" ")[0]) <= 0.0 { return .Some(snag(.Offline, "The amount SABnzbd may download is used up. It is under Quota in Config, Switches there.")) }
+    if !paused { return .None }
+    if full_before { return .Some(snag(.Paused, "SABnzbd stopped when its disk was full. There is room again: tell it to go on. With “Auto resume” under Config, Folders it does so by itself.")) }
+    .Some(snag(.Paused, "SABnzbd is paused. Somebody has to tell it to go on."))
+}
+fn number(v: std.json.Value, key: str) -> f64 { number_of(text(v, key)) }
+fn number_of(t: str) -> f64 { std.num.parse_f64(t.trim()) ?? 0.0 }
+
+fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
+    let name = text(slot, "filename")
+    let (title, order) = read_name(name)
+    let (bytes, left) = (megabytes(slot, "mb"), megabytes(slot, "mbleft"))
+    let labels = words_in(slot, "labels").map({ l => std.text.upper(l) })
+    let status = text(slot, "status")
+    let e = Entry {
+        nzo: text(slot, "nzo_id"), name, title, order, stage: .Fetching, bytes, got: bytes - std.num.min(bytes, left),
+        password: text(slot, "password"), priority: text(slot, "priority"), state: works("Downloading"),
+    }
+    if status == "Paused" {
+        if labels.any({ l => l.contains("ENCRYPTED") }) {
+            e.locked = true
+            e.state = .Failed { fault: arrtery.Fault { flaw: .Locked, said: in_words(.Locked, "") } }
+        } else if labels.any({ l => l.contains("UNWANTED") }) {
+            e.state = .Failed { fault: arrtery.Fault { flaw: .Unfit, said: in_words(.Unfit, "") } }
+        } else if labels.any({ l => l.contains("DUPLICATE") || l.contains("ALTERNATIVE") }) {
+            e.twice = true
+            e.state = waits(.Setup, "SABnzbd holds it back as a duplicate. That is switched off in SABnzbd under Config, Switches.")
+        } else if labels.any({ l => l.contains("TOO LARGE") }) {
+            e.state = waits(.Setup, "SABnzbd holds it back because it is large. The limit is size_limit under Config, Special there.")
+        } else { e.state = waits(.Paused, "Somebody paused this one in SABnzbd.") }
+        return e
+    }
+    // "Force" is the one kind that goes on when everything else is paused.
+    if stuck is .Some(s) {
+        if s.cause != .Paused || e.priority != "Force" {
+            e.state = .Waiting { on: s.clone() }
+            return e
+        }
+    }
+    e.state = match status {
+        "Queued" => waits(.Turn, "Others go first in SABnzbd.")
+        "Propagating" => waits(.Supply, "It was posted a moment ago, and SABnzbd waits until all servers have it.")
+        "Grabbing" => works("Fetching the list of articles")
+        "Checking" => works("Checking whether all of it is there")
+        "Fetching" => works("Fetching what is needed for repairs")
+        _ => works("Downloading")
+    }
+    e
+}
+
+// ---- the history ---------------------------------------------------------------------------------
+
+fn finished(slot: std.json.Value, stuck: Option<arrtery.Snag>, theirs: Vec<(str, Why)>) -> Entry {
+    let name = text(slot, "name")
+    let (title, order) = read_name(name)
+    let status = text(slot, "status")
+    let bytes = count(slot, "bytes")
+    let e = Entry { nzo: text(slot, "nzo_id"), name, title, order, stage: .Ended, state: .Done, got: bytes, bytes, at: text(slot, "storage"), password: text(slot, "password") }
+    if status == "Completed" { return e }
+    if status != "Failed" {
+        e.stage = .Unpacking
+        // What is already here still needs room to be unpacked.
+        if stuck is .Some(s) {
+            if s.cause == .Storage {
+                e.state = .Waiting { on: s.clone() }
+                return e
+            }
+        }
+        e.state = works(match status {
+            "Queued" => "Waiting to be unpacked"
+            "QuickCheck" | "Verifying" => "Checking what arrived"
+            "Repairing" => "Repairing"
+            "Fetching" => "Fetching what is needed for repairs"
+            "Extracting" => "Unpacking"
+            "Moving" => "Putting it in its folder"
+            "Running" => "A script of SABnzbd's is busy with it"
+            _ => "Getting it ready"
+        })
+        // A long repair moves, and this is the only place where that shows.
+        let far = percent(text(slot, "action_line"))
+        if far != "" && e.state is .Working { doing } { e.state = works("$doing, $far") }
+        return e
+    }
+    let said = text(slot, "fail_message")
+    match why(said, theirs) {
+        .Post { flaw } => {
+            e.locked = flaw == .Locked
+            e.state = .Failed { fault: arrtery.Fault { flaw, said: in_words(flaw, said) } }
+        }
+        .Room => {
+            e.room = true
+            e.state = waits(.Storage, "SABnzbd could not write it. It says: “${said.trim()}”")
+        }
+        .Twice => e.state = waits(.Setup, "SABnzbd refused it for looking like something it has had. That is switched off in SABnzbd under Config, Switches. It says: “${said.trim()}”")
+        // Scripts run last, when everything is unpacked and in its place.
+        .Script => {
+            e.script = true
+            if e.at.is_empty() || last_part(e.at).starts_with("_FAILED_") { e.state = .Failed { fault: arrtery.Fault { flaw: .Unclear, said: in_words(.Unclear, said) } } }
+        }
+    }
+    e
+}
+/// "45%", out of "Repairing: 45%".
+fn percent(line: str) -> str {
+    let end = line.find("%") catch { std.NotFound { .. } => return "" }
+    let from = end
+    while from > 0 && std.text.is_ascii_digit(line.byte(from - 1)) { from -= 1 }
+    if from == end || end - from > 3 { "" } else { line[from..end + 1].clone() }
+}
+
+// ---- both ----------------------------------------------------------------------------------------
+
+/// The queue first and then the history: a job on its way from one to the other is then seen in the second. For a
+/// moment it may be in neither. `Memory.missed` is for that.
+fn survey(c: Client, memory: std.sync.Mutex<Memory>, theirs: Vec<(str, Why)>) -> Survey needs { arrtery.Web } fails { arrtery.Snag } {
+    let (q, waiting) = slots(c, "queue", [])?
+    let was_full = memory.with { mut m => m.full }
+    let stuck = stuck_by(q, was_full)
+    memory.with { mut m => m.full = if stuck is .Some(s) { s.cause == .Storage || (m.full && s.cause == .Paused) } else { false } }
+    let entries = waiting.map({ s => queued(s, stuck) })
+
+    let (stamp, begun) = memory.with { mut m => (m.stamp.clone(), m.begun) }
+    let ask = scope_of(c, memory)
+    let fresh = ask.clone()
+    // "Tell me only if something has changed." Thousands of finished downloads are megabytes of text.
+    if !stamp.is_empty() { fresh.push(say("last_history_update", stamp)) }
+    let (h, old) = slots(c, "history", fresh)?
+    if h.is_object() { memory.with { mut m =>
+        m.history = old.clone()
+        m.stamp = text(h, "last_history_update")
+    } }
+    let past = memory.with { mut m => m.history.clone() }
+    if !begun {
+        // SABnzbd may move finished downloads to its archive at once. What finished while arrtery was off is there.
+        ask.push(say("archive", "1"))
+        let (_, archived) = slots(c, "history", ask)?
+        for s in archived { if read_name(text(s, "name")).1 != "" { past.push(s.clone()) } }
+        memory.with { mut m =>
+            m.begun = true
+            m.archived = past.filter({ s => is_on(s, "archive") })
+        }
+    } else { past.append_cloned(memory.with { mut m => m.archived.clone() }) }
+    for s in past { if !entries.any({ e => e.nzo == text(s, "nzo_id") }) { entries.push(finished(s, stuck, theirs)) } }
+
+    // Whoever we know and do not see. Its category may have been changed, or it went to the archive.
+    let known = memory.with { mut m => m.jobs.map({ k => k.nzo.clone() }) }
+    let gone = known.filter({ n => !n.is_empty() && !entries.any({ e => e.nzo == n }) })
+    if !gone.is_empty() {
+        for extra in [say("archive", "0"), say("archive", "1")] {
+            let (_, found) = slots(c, "history", [say("nzo_ids", std.text.join(gone, ",")), extra.clone()])?
+            for s in found { if !entries.any({ e => e.nzo == text(s, "nzo_id") }) {
+                entries.push(finished(s, stuck, theirs))
+                if extra.value == "1" { memory.with { mut m => m.archived.push(s.clone()) } }
+            } }
+        }
+    }
+    Survey { entries, stuck, warnings: whole(text(q, "have_warnings")) > 0 }
+}
+/// Finished downloads of ours and those without a category. The rest belongs to other programs.
+fn scope_of(c: Client, memory: std.sync.Mutex<Memory>) -> Vec<arrtery.Pair> {
+    let name = memory.with { mut m => m.category.clone() }
+    [say("cat", if name == "*" { "*" } else { "$name,*" })]
+}
+
+/// Which of several entries with one number stands for the order: what still moves, then what is finished, then a failure.
+fn better(a: Entry, b: Entry) -> bool { rank(a) < rank(b) }
+fn rank(e: Entry) -> u64 {
+    match e.stage {
+        .Fetching => 0
+        .Unpacking => 1
+        .Ended => if e.state == .Done { 2 } else { 3 }
+    }
+}
+fn entry_for(all: Vec<Entry>, order: str) -> Option<Entry> {
+    let best: Option<Entry> = .None
+    for e in all {
+        if order.is_empty() || e.order != order { continue }
+        if best is .Some(b) && !better(e, b) { continue }
+        best = .Some(e.clone())
+    }
+    best
+}

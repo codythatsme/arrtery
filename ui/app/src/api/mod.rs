@@ -141,6 +141,14 @@ impl<S: 'static> Api<S> {
         }
     }
 
+    /// Tries the line for news again at once. The Mac app looks again by itself, within half a minute.
+    pub fn listen_now(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Line::Server(_) = self.line {
+            web::listen_now();
+        }
+    }
+
     /// Runs `then` after a while.
     pub fn later(&self, seconds: f64, then: impl FnOnce(&mut S, &mut Tx) + Send + 'static) {
         if let Line::Canned(_) = self.line {

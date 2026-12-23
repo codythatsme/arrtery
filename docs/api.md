@@ -4,8 +4,9 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 - Everything is under `/api`. Bodies are JSON. Times are seconds since 1970 (UTC); days are `"2026-12-24"`.
 - Sign in with a cookie (`POST /api/session`) or a key (`Authorization: Bearer …`).
-- Every request that changes something needs the header `X-Arrtery: 1`.
-- A failure is `{"error": {"code": "snake_case", "said": "words for a person", "field": "optional"}}` with a fitting status: 400 bad input, 401 not signed in (code `signed_out`, which is how the app tells it from a wrong password), 403 not allowed, 404, 409 in the way, 422 refused by a rule, 503 a connection is in trouble.
+- Every request that changes something needs the header `X-Arrtery: 1`. One that a page of another site made is refused.
+- Without signing in there are only `GET /api/state`, `POST /api/setup/owner` and `POST /api/session`. Everything else is a 401, whether it exists or not.
+- A failure is `{"error": {"code": "snake_case", "said": "words for a person", "field": "optional"}}` with a fitting status: 400 bad input, 401 not signed in (code `signed_out`, which is how the app tells it from a wrong password), 403 not allowed, 404, 409 in the way, 422 refused by a rule, 429 too often (`Retry-After` says for how many seconds), 503 a connection is in trouble.
 - `contract/` holds one example of every answer, and `contract/index.json` says which request gets it and what body goes with it. The server's tests prove it writes them; the app's tests prove it reads them. Change them together. The shapes are there and not repeated here.
 
 ## Starting out
@@ -13,9 +14,9 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | | | |
 |---|---|---|
 | `GET` | `/api/state` | `{version, setup, signed_in}`. Open to anyone. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
-| `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only from a private address. Signs in. |
-| `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it. |
-| `POST` | `/api/session` | `{name, password}`. Slows down after wrong tries. |
+| `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only in the first hour after a start: later it is a 403 `too_late` that says to restart arrtery. Signs in. |
+| `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it, and nothing begins it again. |
+| `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |
 | `DELETE` | `/api/session` | Signs out. |
 | `GET PUT` | `/api/owner` | Who the owner is: `{name}`. `PUT {password, new}` changes the password and signs out everywhere but here. |
 | `GET POST` | `/api/keys` | API keys. `POST {name}` makes one, and its answer is the only time the key itself is said. `DELETE …/{id}` ends one. |
@@ -24,14 +25,14 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 | | | |
 |---|---|---|
-| `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null. Both answer with what was found in each: writable, free space, how many videos. |
-| `GET` | `/api/browse?path=` | Folders on the server, for picking one. |
+| `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null, and always both. Both answer with what was found in each: writable, free space, how many videos. While `counting`, that number still grows, and `changed` with `folders` says when. A folder that cannot be used is a 422 with its `field`, and nothing is changed. The same path again leaves a folder that is away alone; `anew: ["films"]` says that its disk was replaced and what is there now is right. |
+| `GET` | `/api/browse?path=` | Folders on the server, for picking one. Hidden ones, and what systems leave lying around, are left out. |
 | `GET` | `/api/parts` | Everything that can be connected, with its settings form. |
-| `GET POST` | `/api/connections` | What is connected. Secrets read back as `{"set": true}`. |
-| `PUT DELETE` | `/api/connections/{id}` | A secret left out stays as it was. |
+| `GET POST` | `/api/connections` | What is connected. `POST {part, settings, name?}`. Values are text, also numbers and `"true"`. Secrets read back as `{"set": true}`. Catalogues are there from the start. The same thing twice is the same connection. |
+| `PUT DELETE` | `/api/connections/{id}` | A secret left out stays as it was, unless the address now leads to another machine: then it is a 400 `say_again`. Anything else left out is taken away. A catalogue cannot be deleted; it forgets what was filled in. |
 | `POST` | `/api/connections/order` | `{ids}`: which of several of one kind goes first. The list above has them in that order. |
 | `POST` | `/api/connections/try` | The same body as `POST`, saved nowhere: `{ok, said, hints, field}`. `field` is the setting that is wrong, when it is one. With `id`, a secret left out is the one that connection has. |
-| `POST` | `/api/connections/door` | `{part}` → `{url, ticket}` to sign in elsewhere; `POST …/door/{ticket}` → `{passed, settings}`. What it earned stays here: secrets read `{"set": true}`, and a body with `ticket` in it (`try`, `POST` or `PUT`) uses them. |
+| `POST` | `/api/connections/door` | `{part}` → `{url, ticket}` to sign in elsewhere; `POST …/door/{ticket}` → `{passed, settings, choices}`. `choices`, `{name, settings}` each, when there is something to pick, such as which of their servers: send the `address` of one along with the ticket. `settings` is the first of them. What it earned stays here: secrets read `{"set": true}`, and a body with `ticket` in it (`try`, `POST` or `PUT`) uses them. |
 | `GET PUT` | `/api/quality` | `{tv: {look, size}, films: {look, size}, choices}`. `choices` gives GB an hour for each. |
 | `GET PUT` | `/api/languages` | `{subtitles: ["en"], sound: null}` |
 | `GET PUT` | `/api/advanced` | `{avoid, prefer, most_gb_per_hour, replace_by_itself}` |

@@ -24,6 +24,7 @@ REPO = UI.parent
 sys.path.insert(0, str(REPO / "tools"))
 import fetch  # noqa: E402
 import pins  # noqa: E402
+from quiet import quiet  # noqa: E402
 
 CACHE = pathlib.Path.home() / ".cache" / "arrtery"
 TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", CACHE / "target"))
@@ -80,8 +81,8 @@ def brotli(body: bytes) -> bytes:
 def made_from(dev: bool) -> str:
     """A fingerprint of everything the app is made from, and of the tools that would press it."""
     sum = hashlib.sha256(f"{dev} {bool(shutil.which('wasm-opt'))}".encode())
-    pieces = [p for top in (UI / "app" / "src", UI / "app" / "fonts", UI / "web") for p in top.rglob("*")]
-    pieces += [UI / n for n in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/Cargo.toml", "build.py")]
+    pieces = [p for top in (UI / "app" / "src", UI / "app" / "fonts", UI / "app" / "assets", UI / "web") for p in top.rglob("*")]
+    pieces += [UI / n for n in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/Cargo.toml", "build.py", "quiet.py")]
     pieces += [REPO / "assets" / "icon.svg", REPO / "assets" / "icon-180.png", REPO / "tools" / "pins.py"]
     for p in sorted(p for p in pieces if p.is_file()):
         sum.update(f"{p.relative_to(REPO)} {hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
@@ -132,13 +133,13 @@ def main() -> None:
         if re.search(r"""(from|import)\s*\(?\s*['"]\.""", text):
             sys.exit(f"{bit} imports another file, which build.py does not rename yet")
         where = bit.relative_to(glue).as_posix()
-        named[where] = hashed(made, f"js/{bit.stem}.js", bit.read_bytes())
+        named[where] = hashed(made, f"js/{bit.stem}.js", (text if want.dev else quiet(text)).encode())
         # Only where it is imported. The wasm asks for its imports by the old name, which has to stay.
         js = re.sub(rf"""(from\s*['"])\./{re.escape(where)}(['"])""", rf"\g<1>./{named[where]}\g<2>", js)
     left = re.findall(r"""from\s*['"]\./snippets/[^'"]+""", js)
     if left:
         sys.exit(f"files left without a fingerprint: {left}")
-    js_name = hashed(made, "app.js", js.encode())
+    js_name = hashed(made, "app.js", (js if want.dev else quiet(js)).encode())
     icon = hashed(made, "icon.svg", (REPO / "assets" / "icon.svg").read_bytes())
     touch = hashed(made, "icon-180.png", (REPO / "assets" / "icon-180.png").read_bytes())
     manifest = json.loads((UI / "web" / "app.webmanifest").read_text().replace("{icon}", icon).replace("{touch}", touch))

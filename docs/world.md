@@ -31,7 +31,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `/at/api.tvmaze.com` `/at/static.tvmaze.com` | |
 | `/at/plex.tv` `/at/app.plex.tv` `/at/discover.provider.plex.tv` `/at/community.plex.tv` `/at/rss.plex.tv` | Sign-in, people, and watchlists three ways. Open `/at/app.plex.tv/auth` in a browser to say yes. |
 | `/at/api.opensubtitles.com` `/at/www.opensubtitles.com` | |
-| `/hook/…` | Takes anything. |
+| `/hook/…` | Takes anything. `/hook/discord/…`, `/hook/slack/…`, `/hook/ntfy` and `/hook/gotify/message` are as particular as the real ones. |
 
 **A development build of the server sends `https://<host>/<path>` to `$ARRTERY_WORLD/at/<host>/<path>`** whenever `ARRTERY_WORLD` is set, in the one place where requests leave (`arrtery.Web`). Extensions keep the real addresses and never know. A host the world does not play is answered with 502 and written down, so a test can ask whether anything strange was contacted. The same goes for an address given to a person's browser, such as Plex's sign-in page.
 
@@ -57,15 +57,15 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 |---|---|
 | `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `stop`, `run`. |
 | `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
-| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`), `slow` (thirty times), `fake` (a 90-second clip), `fine`. |
+| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`, and its NZB does not say which), `slow` (thirty times), `fake` (a 90-second clip), `fine`. `posts/<id>` with `video=1` has the video itself, in base64, and what OpenSubtitles calls it. |
 | `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
 | `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, and SABnzbd's own switches such as `pause_on_pwrar`. |
-| `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself. |
-| `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, and `anonymous=1` for a key that lets people download without signing in. |
+| `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself, `after=1` lets one question go well first, and `only=history` leaves everything alone that has no such thing in its address. |
+| `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, `anonymous=1` for a key that lets people download without signing in, and `vip=1` for an account that is sent to another host. |
 | `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. `old_keys=1`: Jellyfin takes a key the old ways too, which since 12 it does only for owners who turned that on. |
 | `shelve` | `folder`, `titles`: put a finished collection there, neatly named. |
 | `watching` `watching/<id>` | Start with `who`, `unit`, and maybe `server`, `at`, `player`, `away`, `delivery` (`direct`, `remux`, `convert`), `paused`. Change with POST, stop with DELETE. |
-| `watched` | What the media server remembers; add to it with `who`, `unit`, `at`. |
+| `watched` | What the media server remembers; add to it with `who`, `unit`, `at`, and for a long history `times` and `every`. The unit `all` is each there is. |
 | `watchlist` | `who`, `title`. DELETE takes it off. |
 | `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
 | `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
@@ -120,5 +120,7 @@ class Fetching(E2E):
 ```
 
 Put it in `tests/e2e/test_<what>.py`; [`harness.py`](../tests/e2e/harness.py) has the rest. Each test gets its own world, server and folder. `./dev e2e -k dead_post` runs one. When a test fails, the logs and every request are in `out/e2e/<test>/`. `ARRTERY_BIN=path ./dev e2e` tests another build.
+
+An extension's own tests, in Blood, start a world for themselves with [`server/trial/world`](../server/trial/world/world.blood), and it can play the stage for the laws in [`server/trial`](../server/trial/stage.blood).
 
 Changing the world? Its shapes are pinned in [`tests/world/`](../tests/world/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/world/posters/make.py`](../tools/world/posters/make.py).
