@@ -139,7 +139,7 @@ SQLite in WAL mode, one connection that writes and two that only read, all SQL i
 
 ## Security
 
-Sign-in is always on. First-run setup only answers private addresses. Passwords are Argon2id; session and API tokens are random and stored only as hashes. Cookies are HttpOnly and SameSite=Strict, and every changing request needs the `X-Arrtery` header. Outgoing requests go through one service, `arrtery.Web`, which checks certificates, limits size and time, and strips secrets from anything it reports.
+Sign-in is always on. First-run setup only answers private addresses. Passwords are Argon2id; session and API tokens are random and stored only as hashes. Cookies are HttpOnly and SameSite=Strict, and every changing request needs the `X-Arrtery` header. Outgoing requests go through one service, `arrtery.Web`, which checks certificates (or the one key of a server of the owner's own, when they named it), limits size and time, and strips secrets from anything it reports.
 
 TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, nginx, HAProxy). It also makes the app lighter on a phone: without HTTPS a browser gives Rune no GPU.
 

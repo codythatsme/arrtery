@@ -57,7 +57,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 |---|---|
 | `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `stop`, `run`. |
 | `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
-| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`), `slow` (thirty times), `fake` (a 90-second clip), `fine`. |
+| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`, and its NZB does not say which), `slow` (thirty times), `fake` (a 90-second clip), `fine`. |
 | `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
 | `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, and SABnzbd's own switches such as `pause_on_pwrar`. |
 | `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself. |
