@@ -381,7 +381,14 @@ fn width_of(word: &str) -> f32 {
     if word.chars().any(anywhere) {
         return 4.6;
     }
-    word.chars().map(|c| if c.is_ascii() { 0.56 } else { 0.66 }).sum()
+    let wide = |c: char| match c {
+        'm' | 'w' | 'M' | 'W' => 0.92,
+        'i' | 'l' | 'j' | 't' | 'f' | 'I' => 0.42,
+        'A'..='Z' => 0.7,
+        c if c.is_ascii() => 0.6,
+        _ => 0.68,
+    };
+    word.chars().map(wide).sum()
 }
 
 fn own_poster(title: &TitleRef, w: f32, h: f32) -> El {

@@ -287,6 +287,24 @@ fn removing_keeps_the_files_unless_they_say_twice_that_they_should_go() {
     assert_eq!(sent(&stage, Method::Delete)[1].path, "/api/titles/12?files=delete");
 }
 
+/// A poster drawn from a title keeps its words whole, however long they are.
+#[test]
+fn a_drawn_poster_breaks_no_word() {
+    for word in ["Grandmother", "Commonwealth", "\u{41f}\u{43e}\u{441}\u{43b}\u{435}\u{434}\u{43d}\u{438}\u{439}"] {
+        let mut finds = example("find.json");
+        finds["found"].as_array_mut().unwrap().truncate(1);
+        finds["found"][0]["poster"] = serde_json::Value::Null;
+        finds["found"][0]["title"] = word.into();
+        let stage =
+            Stage::new(&[("GET /api/titles", Says::Body(200, NOTHING.into())), ("GET /api/find", Says::Body(200, finds.to_string()))]);
+        let mut rt = open(&stage, Route::Library);
+        search(&mut rt, "moth");
+        // It is there twice, on the poster and below it. On one line neither is taller than twenty points.
+        let tall: Vec<f32> = rt.elements().iter().filter(|e| e.text.as_deref() == Some(word)).map(|e| e.rect[3]).collect();
+        assert!(tall.len() == 2 && tall.iter().all(|h| *h < 21.0), "{word}: {tall:?}");
+    }
+}
+
 /// An answer can take a while, and by then they may be somewhere else.
 #[test]
 fn an_answer_that_comes_late_pulls_nobody_back() {
