@@ -64,9 +64,22 @@ class Run(unittest.TestCase):
 
     def test_without_a_server_the_world_runs_alone(self):
         p = self.run_it()
+        said = ""
+        while "Ctrl-C stops everything" not in said:
+            line = p.stdout.readline()
+            self.assertTrue(line, said)
+            said += line
+        self.assertIn("Only the world is running", said)
         self.get(self.world, "/world/clock")
         os.killpg(p.pid, signal.SIGINT)
-        self.assertIn("Only the world is running", p.communicate(timeout=15)[0])
+        self.assertEqual(p.communicate(timeout=15)[0], "stopped\n")
+
+    def test_stopping_at_once(self):
+        p = self.run_it()
+        self.get(self.world, "/world/clock")
+        os.killpg(p.pid, signal.SIGINT)
+        out, _ = p.communicate(timeout=15)
+        self.assertEqual((p.returncode, self.pids()), (0, {}), out)
 
     def test_a_taken_port_is_said(self):
         import socket

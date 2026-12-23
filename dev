@@ -112,7 +112,10 @@ check_parts() {
   have_blood
   part blood-check "${alone[@]}" blood check
   part blood-lint "${alone[@]}" blood lint
-  for rule in $("$py" tools/rules.py --list); do part "rule-$rule" "$py" tools/rules.py "$rule"; done
+  local rules
+  # If the list itself breaks, that is a failure and not an empty list.
+  rules=$("$py" tools/rules.py --list) && [ -n "$rules" ] || { failed=1; line FAIL rules "" "tools/rules.py does not run"; }
+  for rule in $rules; do part "rule-$rule" "$py" tools/rules.py "$rule"; done
   if [ -f ui/Cargo.toml ]; then
     part rust-format in_ui cargo fmt --all --check
     part rust-lint in_ui "$py" ../tools/slot.py cargo clippy --workspace --all-targets -- -D warnings

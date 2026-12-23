@@ -54,6 +54,12 @@ class Dev(unittest.TestCase):
         os.remove(self.root / "tests/tools/test_x.py")
         self.assertEqual(self.dev("test", "tools")[0], 1)
 
+    def test_rules_that_do_not_run_are_a_failure(self):
+        self.write("tools/rules.py", "import nothing_like_it\n")
+        code, said = self.dev("check")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  rules", said)
+
     def test_mistyped_commands(self):
         self.assertEqual(self.dev("tset")[0], 2)
         self.assertIn("./dev verify", self.dev()[1])
