@@ -26,7 +26,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `parse` | Release names. Pure text in, facts out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
 | `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
-| `store` | The schema, migrations and every SQL statement. | `core`, `native`, Blood's `sql` |
+| `store` | The schema, migrations and every SQL statement. | `core`, `arrtery`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend grabbers, for tests only: one hands files over, one lends them, one only has links. | `arrtery` |
 | `extensions/*` | One outside service each. | `arrtery` |

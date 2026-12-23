@@ -65,6 +65,12 @@ int32_t ndk_room(const char *path, uint64_t *free_bytes, uint64_t *all_bytes) {
     return 0;
 }
 
+/* Whether we could put something in this folder. It asks and does not try, so a sleeping disk stays asleep. */
+int32_t ndk_may_write(const char *path) {
+    if (!faccessat(AT_FDCWD, path, W_OK | X_OK, AT_EACCESS)) return 1;
+    return errno == EACCES || errno == EPERM || errno == EROFS ? 0 : bad(errno);
+}
+
 /* Two folders of one disk mounted separately, as Docker does with two volumes, share a device number and still
    refuse a link or a rename between them. The number of the mount tells them apart. */
 static uint64_t mount_of(const char *path) {
