@@ -1,0 +1,158 @@
+namespace core
+
+fn around(t: Title) -> Around {
+    Around { wants: [a_want(t, .All, JAN - 90 * DAY)], desks: [a_desk(1)], names: [arrtery.Pair { key: "1", value: "Downloader" }] }
+}
+fn a_live(units: Vec<UnitId>, state: Option<arrtery.State>) -> Order {
+    let o = Order { units: units.clone(), ..a_plain_order("p", 0, src(1)) }
+    o.stage = .Held
+    if state is .Some(s) { o.job = .Some(arrtery.Job { id: "j", title: "", state: s.clone(), got: 1, bytes: 4 }) }
+    o
+}
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+
+test "each of the eight has its moment, and says why" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let a = around(t)
+    assert status(t, e, Around {}, JAN) == Status { is: .Unwanted, said: "Nobody asked for it." }
+    let later = a_unit(t, 9, .At { secs: JAN + 5 * DAY })
+    assert status(t, later, a, JAN) == Status { is: .NotOut, said: "Comes out on 20 January 2027.", next_try: .Some(JAN + 5 * DAY) }
+    assert status(t, a_unit(t, 9, .Unknown), a, JAN) == Status { is: .NotOut, said: "Nobody knows yet when it comes out." }
+    assert status(t, e, a, JAN).is == .Wanted
+    a.orders = [Order { units: [e.id], ..a_plain_order("p", 0, src(1)) }]
+    assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Next in line." }
+    a.orders = [a_live([e.id], .Some(.Working { doing: "Fetching" }))]
+    assert status(t, e, a, JAN) == Status { is: .Fetching, said: "Fetching, 25%" }
+    a.orders = [a_live([e.id], .Some(.Done))]
+    assert status(t, e, a, JAN) == Status { is: .Filing, said: "It is finished and being checked." }
+    a.files = [a_file(1, [e.id], .P1080)]
+    assert status(t, e, a, JAN) == Status { is: .Here, said: "Here in 1080p." }
+    a.files[0].absent = .Some(Absence { since: JAN, looks: 1 })
+    assert status(t, e, a, JAN).is == .Suspect
+}
+test "trouble on the way is said, and so is what the owner can do about it" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let a = around(t)
+    a.orders = [a_live([e.id], .Some(.Waiting { on: snag(.Paused, "The queue is paused.") }))]
+    assert status(t, e, a, JAN) == Status { is: .Ordered, said: "Downloader: The queue is paused." }
+    a.orders = [a_live([e.id], .Some(.Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } }))]
+    assert status(t, e, a, JAN).said == "It needs a password."
+    a.orders[0].absent = 1
+    assert status(t, e, a, JAN).said == "Downloader does not show it any more. Looking again."
+    a.orders[0].absent = 3
+    a.orders[0].together = true
+    assert status(t, e, a, JAN).said == "Everything in Downloader vanished at once. Did you remove it?"
+    a.orders = [a_live([e.id], .Some(.Done))]
+    a.orders[0].hitch = .Some(snag(.Storage, "The library is not there."))
+    assert status(t, e, a, JAN) == Status { is: .Filing, said: "It is finished, and waits: The library is not there." }
+}
+test "what is wanted and not found says when it will be tried again" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let a = around(t)
+    a.hunts = [Hunt { unit: e.id, looked: JAN, tries: 4 }]
+    let s = status(t, e, a, JAN + 5)
+    assert s.is == .Wanted && s.said == "Nobody has it right now." && s.next_try is .Some(n) && n > JAN + 3 * HOUR
+    a.hunts[0].found = 3
+    assert status(t, e, a, JAN + 5).said == "3 uploads were found, and none of them will do."
+    a.hunts[0].asks = 1
+    assert status(t, e, a, JAN + 5).said == "Something was found, and only you can say whether it is this."
+}
+test "an order that is over says nothing about the unit; of two that are not, the further one counts" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let a = around(t)
+    let gone = a_live([e.id], .Some(.Working { doing: "Fetching" }))
+    gone.stage = .Leaving { how: .Stalled }
+    a.orders = [gone.clone()]
+    assert status(t, e, a, JAN).is == .Wanted
+    a.orders = [a_live([e.id], .Some(.Waiting { on: snag(.Turn, "Others go first.") })), a_live([e.id], .Some(.Working { doing: "Fetching" }))]
+    assert status(t, e, a, JAN).is == .Fetching
+}
+test "what is out of sight is not looked for" {
+    let t = a_show(1)
+    let units: Vec<Unit> = [an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 1, 3), a_unit(t, 9, .At { secs: JAN + DAY })]
+    let a = around(t)
+    a.files = [a_file(1, [u(101)], .P1080), a_file(2, [u(102)], .P1080)]
+    a.files[1].absent = .Some(Absence { since: 5, looks: 9 })
+    assert needed(t, units, a, JAN) == [u(103)]
+    // On its way is enough, as long as it moves.
+    a.orders = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
+    a.orders[0].moved = JAN
+    assert needed(t, units, a, JAN + 5).is_empty()
+    assert needed(t, units, a, JAN + 9 * HOUR) == [u(103)]
+}
+test "a show is as its episodes are" {
+    let t = a_show(1)
+    let units: Vec<Unit> = [an_episode(t, 0, 1), an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 1, 3)]
+    let a = around(t)
+    a.files = [a_file(1, [u(101)], .P1080), a_file(2, [u(102)], .P1080)]
+    let s = summary(t, units, a, JAN)
+    assert s.is == .Wanted && s.units == 3 && s.here == 2 && s.said == "2 of 3 here, 1 still to be found."
+    a.orders = [a_live([u(103)], .Some(.Working { doing: "Fetching" }))]
+    assert summary(t, units, a, JAN).is == .Fetching
+    a.files.push(a_file(3, [u(103)], .P1080))
+    let all = summary(t, units, a, JAN)
+    assert all.is == .Here && all.said == "All 3 episodes are here."
+    a.files[0].absent = .Some(Absence { since: 5, looks: 1 })
+    assert summary(t, units, a, JAN).is == .Suspect
+    assert summary(t, [], a, JAN).said == "No episodes are known yet."
+    let nobody = summary(t, units, Around {}, JAN)
+    assert nobody.is == .Unwanted && nobody.said == "Nobody asked for it."
+}
+test "a film is as its one unit is" {
+    let t = a_film(1)
+    let x = a_unit(t, 1, .At { secs: 5 })
+    let a = around(t)
+    let s = summary(t, [x.clone()], a, JAN)
+    assert s.is == .Wanted && s.said == "Looking for it now." && s.next_try == .Some(JAN)
+}
+test "the words are the ones the app knows" {
+    let all: Vec<str> = []
+    for i in [Is.Unwanted, Is.NotOut, Is.Wanted, Is.Ordered, Is.Fetching, Is.Filing, Is.Here, Is.Suspect] {
+        all.push(i.text())
+        assert Is.from_text(i.text()) == .Some(i)
+    }
+    assert all == ["unwanted", "not_out", "wanted", "ordered", "fetching", "filing", "here", "suspect"]
+    assert Is.from_text("missing") is .None
+}
+test "whatever the facts are, a unit has one status and a reason, and what moves says so" {
+    verify.property(seed: 3, trials: 3000) { mut t =>
+        let s = a_show(1)
+        let e = a_unit(s, 101, match t.pick(4) { 0 => .Unknown, 1 => .At { secs: JAN + DAY }, _ => .At { secs: JAN - t.uint_span(1, 400) * DAY } })
+        let a = Around {}
+        if t.pick(4) > 0 { a = around(s) }
+        if t.pick(5) == 0 { e.let_go = .Some(JAN - t.uint_span(1, 200) * DAY) }
+        if t.pick(4) == 0 {
+            let f = a_file(1, [e.id], .P720)
+            if t.bool() { f.absent = .Some(Absence { since: 5, looks: 1 }) }
+            a.files.push(move f)
+        }
+        for _ in 0..t.pick(3) {
+            let state: Option<arrtery.State> = match t.pick(6) {
+                0 => .None
+                1 => .Some(.Done)
+                2 => .Some(.Working { doing: "Fetching" })
+                3 => .Some(.Waiting { on: snag(.Paused, "Paused.") })
+                4 => .Some(.Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } })
+                _ => .Some(.Failed { fault: arrtery.Fault { flaw: .Missing, said: "" } })
+            }
+            let o = a_live([e.id], state)
+            o.stage = match t.pick(3) { 0 => .Asked, 1 => .Held, _ => .Leaving { how: .Stalled } }
+            o.absent = t.pick(4).to_u32()
+            o.together = t.bool()
+            a.orders.push(move o)
+        }
+        if t.bool() { a.hunts.push(Hunt { unit: e.id, looked: JAN - t.uint_span(0, 90) * HOUR, tries: t.pick(12).to_u32(), found: t.pick(3).to_u32() }) }
+        let r = status(s, e, a, JAN)
+        let ok = r.said != ""
+        // Nothing waits without a reason, and nothing that is wanted waits without a next time.
+        if r.is == .Wanted && r.next_try is .None { ok = false }
+        let live = a.orders.any({ o => o.is_live() })
+        if a.files.is_empty() && live != (r.is is .Ordered | .Fetching | .Filing) { ok = false }
+        if !a.files.is_empty() && !(r.is is .Here | .Suspect) { ok = false }
+        ok
+    }
+}
