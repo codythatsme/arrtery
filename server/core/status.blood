@@ -115,16 +115,22 @@ pub fn status_of(o: Order, a: Around) -> Option<Status> {
     .Some(match job.state {
         .Waiting { on } => Status { is: .Ordered, said: "$who: ${on.said}" }
         .Working { doing } => {
-            let far = if job.bytes > 0 { ", ${std.num.min(job.got, job.bytes) * 100 / job.bytes}%" } else { "" }
+            let far = if job.bytes > 0 { ", ${percent(job.got, job.bytes)}%" } else { "" }
             Status { is: .Fetching, said: "$doing$far" }
         }
-        .Done => Status { is: .Filing, said: if o.hitch is .Some(h) { "It is finished, and waits: ${h.said}" } else { "It is finished and being checked." } }
+        .Done => if o.unsure.get_cloned(0) is .Some(x) { Status { is: .Ordered, said: "It is finished. Only you can say which episode “${name_of(x)}” is." } } else { Status { is: .Filing, said: if o.hitch is .Some(h) { "It is finished, and waits: ${h.said}" } else { "It is finished and being checked." } } }
         .Failed { fault } => if fault.flaw == .Locked {
             Status { is: .Ordered, said: "It needs a password." }
         } else {
             Status { is: .Ordered, said: "This upload failed. Trying another." }
         }
     })
+}
+/// How much of `whole` is there. Both are whatever a grabber says, which may be any number at all.
+fn percent(part: u64, whole: u64) -> u64 {
+    // Up to a hundred thousand terabytes to the byte, and beyond that near enough.
+    let (p, w) = if whole > std.u64.MAX / 100 { (part / 100, whole / 100) } else { (part, whole) }
+    std.num.min(p, w) * 100 / std.num.max(w, 1)
 }
 fn snag_at(c: ConnectionId, desks: Vec<Desk>) -> Option<arrtery.Snag> {
     for d in desks { if d.id == c { return d.snag.clone() } }

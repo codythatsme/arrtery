@@ -3,7 +3,7 @@ namespace core
 
 // ---- a library that remembers what it took -------------------------------------------------------
 
-struct Crate { files: Vec<str> = [], units: Vec<UnitId> = [], by: Vec<OrderId> = [], copies: u64 = 0, cleared: Vec<str> = [], away: bool = false, broken: Vec<str> = [] }
+struct Crate { files: Vec<str> = [], units: Vec<UnitId> = [], by: Vec<OrderId> = [], copies: u64 = 0, cleared: Vec<str> = [], away: bool = false, broken: Vec<str> = [], beaten: bool = false }
 
 /// "pack.E3.mkv" holds unit 3 and so does "e3.mkv". Anything else holds all that its order was for.
 fn units_in(o: Order, file: str) -> Vec<UnitId> {
@@ -31,11 +31,16 @@ fn Crate.here(c: Crate, units: Vec<UnitId>) -> Vec<Arrived> {
     out
 }
 layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
-    fn take(order: Order, file: str, at: arrtery.Place, may_move: bool, now: u64) -> Vec<UnitId> fails { arrtery.Fault, arrtery.Snag } {
+    fn take(order: Order, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> Haul fails { arrtery.Fault, arrtery.Snag } {
         let (away, broken) = std.sync.Shared.with_mutex(l) { mut c => (c.away, c.broken.contains(file)) }
         if away { fail arrtery.Snag { cause: .Storage, said: "The library is not there." } }
         if broken { fail arrtery.Fault { flaw: .Damaged, said: "It does not play." } }
-        std.sync.Shared.with_mutex(l) { mut c => c.take(order, file, may_move) }
+        std.sync.Shared.with_mutex(l) { mut c => {
+            if !c.beaten { return Haul { units: c.take(order, file, may_move) } }
+            // In this very moment another order brings the same.
+            let _ = c.take(Order { id: OrderId { n: 99 }, ..order.clone() }, "faster.mkv", true)
+            Haul { units: [] }
+        } }
     }
     fn useless(order: Order, files: Vec<str>) -> Vec<str> {
         std.sync.Shared.with_mutex(l) { mut c => files.filter({ f => !units_in(order, f).any({ x => order.units.contains(x) && !c.units.contains(x) }) }) }
@@ -453,6 +458,15 @@ test "a file that arrives whole and does not play sinks its post, and the next o
     }
     b.end()
     assert m.end(1) == .Some(.Bad { flaw: .Damaged }) && m.end(2) == .Some(.Filed)
+}
+test "a post is not blamed when another copy comes first in the middle of a look" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    std.sync.Shared.with_mutex(b.lib) { mut l => l.beaten = true }
+    let _ = m.write("good-1", [u(1)], HANDS, 1)
+    for _ in 0..10 { b.turn(mut m) }
+    b.end()
+    assert m.end(1) == .Some(.Beaten)
 }
 test "a job that stands still is given up, in time that counts, and tried elsewhere" {
     let b = Bench.new()

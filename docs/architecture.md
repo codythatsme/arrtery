@@ -96,6 +96,8 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 - One job gone for three looks was removed by hand. If every job we had there is gone at once, only the owner can say what happened, and nothing is fetched in their place until then.
 - Nothing that moves is hurried. After ten minutes, two hours or twelve hours without movement (tonight's, recent, back catalogue) another post is tried beside it. After six hours, a day or three days it is given up. The second clock stands still while something on our side is in the way.
 - Whole files are taken before a job is let go, however it ended.
+- One video for one ordered unit needs no name. In any other case a video that does not say which episode it is stays where it is for a week, and the owner is asked. Meanwhile another post is tried beside it. Whatever is thrown away in the end is named in the news.
+- A post counts as failed from the moment its order is settled, not only when its grabber has let it go. The ledger refuses it in the same step in which it would open an order.
 
 What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), `Disk` (`native`), and `Names` and `Sources` (`app`, over `parse` and the extensions). `core.ledger_laws` says what a ledger must keep; run it against every one.
 
@@ -108,7 +110,7 @@ Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv
 
 A title's folder is chosen once and kept. Names are composed Unicode (NFC) without anything a filesystem refuses. A path read from a disk is kept exactly as the disk spells it, and compared whatever the spelling.
 
-A file is opened before it is believed: it must have a picture, run for about the right time (half to two and a half times what the lists say), be no less sharp than it claims, and not be much smaller than its post. Nothing is ever written over except the file an order was meant to replace.
+A file is opened before it is believed: it must have a picture, run for about the right time (half to two and a half times what the lists say), be no less sharp than it claims, and not be much smaller than its post. Nothing is ever written over except the file an order was meant to replace, and that one only while it is still the file arrtery knows. Hours can pass between choosing a place and using it, so the disk refuses in the same step as the move, and another place is chosen.
 
 arrtery leaves a small file of its own at the top of each root it may write to. A folder without it is not the disk we know. A single file missing from a healthy root for three looks and two days is gone. Two or more, or all there is, are asked about.
 

@@ -7,7 +7,7 @@ fn whys(r: Sorted) -> Vec<str> { r.ignored.map({ i => "${i.path}: ${i.why}" }) }
 
 test "a film: the film itself, and nothing else" {
     let f = a_film(1)
-    let r = sort_out(f, [u(1)], [u(1)], [
+    let r = sort_out(f, [u(1)], [u(1)], [], [
         a_piece("Paper.Lanterns.2024.1080p.mkv", 6000, sure([u(1)])),
         a_piece("Sample/paper.sample.mkv", 60, mute()),
         a_piece("Featurettes/Making of.mkv", 700, mute()),
@@ -20,9 +20,9 @@ test "a film: the film itself, and nothing else" {
 test "a film with a word like sample in its title is not a sample" {
     let f = a_film(1)
     f.name.title = "The Trailer"
-    let r = sort_out(f, [u(1)], [u(1)], [a_piece("The.Trailer.2024.mkv", 100, sure([u(1)])), a_piece("other.mkv", 6000, mute())])
+    let r = sort_out(f, [u(1)], [u(1)], [], [a_piece("The.Trailer.2024.mkv", 100, sure([u(1)])), a_piece("other.mkv", 6000, mute())])
     assert !whys(r).contains("The.Trailer.2024.mkv: A sample or an extra.")
-    let alone = sort_out(a_film(1), [u(1)], [u(1)], [a_piece("sample.mkv", 100, mute())])
+    let alone = sort_out(a_film(1), [u(1)], [u(1)], [], [a_piece("sample.mkv", 100, mute())])
     assert alone.take.len() == 1                  // it is all there is; how long it runs will tell
 }
 test "what cannot be used is said, and blames the post" {
@@ -37,13 +37,13 @@ test "what cannot be used is said, and blames the post" {
         ([a_piece("Other.Film.mkv", 700, Match { sure: .No { said: "It is another film." } })], "It is another film."),
     ]
     for c in cases {
-        let r = sort_out(f, [u(1)], [u(1)], c.0)
+        let r = sort_out(f, [u(1)], [u(1)], [], c.0)
         assert r.take.is_empty() && r.fault is .Some(x) && x.said == c.1 && x.flaw == .Unfit
     }
 }
 test "a season: each file where it belongs, what is here already is left, and a bonus is welcome" {
     let s = a_show(1)
-    let r = sort_out(s, [u(101), u(102)], [u(101), u(102), u(105)], [
+    let r = sort_out(s, [u(101), u(102)], [u(101), u(102), u(105)], [], [
         a_piece("p/Harbour.S01E01.mkv", 2000, sure([u(101)])),
         a_piece("p/Harbour.S01E02.mkv", 2100, sure([u(102)])),
         a_piece("p/Harbour.S01E02.small.mkv", 900, sure([u(102)])),
@@ -52,24 +52,56 @@ test "a season: each file where it belongs, what is here already is left, and a 
         a_piece("p/unknown.mkv", 2000, mute()),
     ])
     assert r.take.map({ x => x.units[0] }) == [u(102), u(101), u(105)]
-    assert r.unsure == ["p/unknown.mkv"]
+    assert r.unsure.is_empty() && whys(r).contains("p/unknown.mkv: Everything that was ordered is here without it.")
     assert whys(r).contains("p/Harbour.S01E03.mkv: Nobody is waiting for this one.") && whys(r).contains("p/Harbour.S01E02.small.mkv: A bigger file has the same episode.")
 }
 test "one video with a name that says nothing is what was ordered; several are not guessed at" {
     let s = a_show(1)
-    let one = sort_out(s, [u(101)], [u(101)], [a_piece("a8f3bc.mkv", 2000, mute()), a_piece("sample.mkv", 20, mute())])
+    let one = sort_out(s, [u(101)], [u(101)], [], [a_piece("a8f3bc.mkv", 2000, mute()), a_piece("sample.mkv", 20, mute())])
     assert one.take == [Taking { path: "a8f3bc.mkv", units: [u(101)], bytes: 2_000_000_000 }]
-    let two = sort_out(s, [u(101), u(102)], [u(101), u(102)], [a_piece("x1.mkv", 2000, mute()), a_piece("x2.mkv", 2000, mute())])
-    assert two.take.is_empty() && two.fault is .Some(f) && f.said == "It does not say which episode is which." && two.unsure.len() == 2
+    let two = sort_out(s, [u(101), u(102)], [u(101), u(102)], [], [a_piece("x1.mkv", 2000, mute()), a_piece("x2.mkv", 2000, mute())])
+    assert two.take.is_empty() && two.fault is .None && two.unsure == ["x1.mkv", "x2.mkv"]
+}
+test "one video for several things ordered may be any of them, and nobody guesses which" {
+    let s = a_show(1)
+    let r = sort_out(s, [u(101), u(102)], [u(101), u(102)], [], [a_piece("a8f3.mkv", 2000, mute())])
+    assert r.take.is_empty() && r.unsure == ["a8f3.mkv"]
+}
+test "a file handed over by itself is not alone when the job has more" {
+    let s = a_show(1)
+    let job: Vec<arrtery.File> = [
+        arrtery.File { name: "a8f3.mkv", bytes: 2_000_000_000, hold: .Coming },
+        arrtery.File { name: "sample.mkv", bytes: 9_000_000, hold: .Coming },
+        arrtery.File { name: "a8f3.nfo", bytes: 5, hold: .Coming },
+    ]
+    let mine = siblings_of("a8f3.mkv", job)
+    assert sort_out(s, [u(101)], [u(101)], mine, [a_piece("a8f3.mkv", 2000, mute())]).take.len() == 1
+    assert whys(sort_out(s, [u(101)], [u(101)], siblings_of("sample.mkv", job), [a_piece("sample.mkv", 9, mute())])) == ["sample.mkv: A sample or an extra."]
+    // With a second one of the same size, or a folder that may hold anything, it could be either.
+    for more in ["b911.mkv", "more"] {
+        let two = job.clone()
+        two.push(arrtery.File { name: more.clone(), bytes: 2_000_000_000, hold: .Coming })
+        assert sort_out(s, [u(101)], [u(101)], siblings_of("a8f3.mkv", two), [a_piece("a8f3.mkv", 2000, mute())]).unsure == ["a8f3.mkv"]
+    }
+}
+test "of a film handed over in several files only the biggest is the film, and halves are still halves" {
+    let f = a_film(1)
+    let job: Vec<arrtery.File> = [arrtery.File { name: "x.mkv", bytes: 6_000_000_000, hold: .Coming }, arrtery.File { name: "y.mkv", bytes: 4_000_000_000, hold: .Coming }]
+    assert sort_out(f, [u(1)], [u(1)], siblings_of("y.mkv", job), [a_piece("y.mkv", 4000, mute())]).take.is_empty()
+    assert sort_out(f, [u(1)], [u(1)], siblings_of("x.mkv", job), [a_piece("x.mkv", 6000, mute())]).take.len() == 1
+    assert sort_out(f, [u(1)], [], siblings_of("x.mkv", job), [a_piece("x.mkv", 6000, mute())]).take.is_empty()
+    let halves: Vec<arrtery.File> = [arrtery.File { name: "film.cd1.avi", bytes: 700, hold: .Coming }, arrtery.File { name: "film.cd2.avi", bytes: 690, hold: .Coming }]
+    let r = sort_out(f, [u(1)], [u(1)], siblings_of("film.cd1.avi", halves), [a_piece("film.cd1.avi", 700, mute())])
+    assert r.fault is .Some(x) && x.said == "The film is in 2 pieces."
 }
 test "a file that says it is another episode is not filed as the one that was ordered" {
     let s = a_show(1)
-    let r = sort_out(s, [u(101)], [u(101)], [a_piece("Harbour.S01E09.mkv", 2000, sure([u(109)]))])
+    let r = sort_out(s, [u(101)], [u(101)], [], [a_piece("Harbour.S01E09.mkv", 2000, sure([u(109)]))])
     assert r.take.is_empty() && r.fault is .Some(_)
 }
 test "subtitles find their video and say their language" {
     let s = a_show(1)
-    let r = sort_out(s, [u(101), u(102)], [u(101), u(102)], [
+    let r = sort_out(s, [u(101), u(102)], [u(101), u(102)], [], [
         a_piece("H.S01E01.mkv", 2000, sure([u(101)])),
         a_piece("H.S01E02.mkv", 2000, sure([u(102)])),
         a_piece("H.S01E01.en.srt", 1, mute()),
@@ -82,8 +114,44 @@ test "subtitles find their video and say their language" {
     ])
     assert r.captions.map({ c => "${name_of(c.of)}${c.tail()}" }) == ["H.S01E01.mkv.en.srt", "H.S01E01.mkv.en.sdh.srt", "H.S01E02.mkv.fr.srt", "H.S01E02.mkv.pt.forced.ass"]
     assert whys(r) == ["H.S01E01.English.srt: There are others in the same language.", "H.S01E02.srt: Subtitles that do not say their language.", "lost.en.srt: Subtitles for nothing that was taken."]
-    let f = sort_out(a_film(1), [u(1)], [u(1)], [a_piece("film.mkv", 5000, sure([u(1)])), a_piece("English.srt", 1, mute())])
+    let f = sort_out(a_film(1), [u(1)], [u(1)], [], [a_piece("film.mkv", 5000, sure([u(1)])), a_piece("English.srt", 1, mute())])
     assert f.captions.map({ c => c.tail() }) == [".en.srt"]
+}
+
+test "subtitles whose name is shorter than what they seem to be named after" {
+    let s = a_show(1)
+    let r = sort_out(s, [u(101)], [u(101)], [], [a_piece("H.S01E01.srt.mkv", 2000, sure([u(101)])), a_piece("H.S01E01.srt", 1, mute()), a_piece("H.S01E01.srt.en.srt", 1, mute())])
+    assert r.take.len() == 1 && whys(r) == ["H.S01E01.srt: Subtitles that do not say their language."] && r.captions.map({ c => c.tail() }) == [".en.srt"]
+}
+/// The words that names in a download are made of. Whoever uploads it chooses them.
+const NAME_PIECES: str = "H.S01E01|H.S01E02|S01E01|.srt|.mkv|.ass|.en|.eng|.sdh|.forced|english|.r00|.exe|.cd1|.cd2|sample|trailer|/|/Subs/|.|..| |-|é|e\u{301}|日本|ß|\u{feff}|İ"
+fn a_made_name(mut rng: std.rand.Rng, words: Vec<str>) -> str {
+    let name = ""
+    for _ in 0..=rng.below(6) { name.push(words[rng.below(words.len())]) }
+    if rng.below(2) == 0 { name.push([".mkv", ".srt", ".mp4", ".ass"][rng.below(4)]) }
+    name
+}
+test "whatever the files in a download are called, sorting them ends, and says something about each" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let words = NAME_PIECES.split("|")
+    for _ in 0..400 {
+        let pieces: Vec<Piece> = []
+        for _ in 0..rng.below(6) {
+            // Half of them are named after the one before, as subtitles are.
+            let name = if pieces.len() > 0 && rng.below(2) == 0 { "${without_ending(pieces[pieces.len() - 1].path)}${[".srt", ".en.srt", ".mkv", ""][rng.below(4)]}" } else { a_made_name(mut rng, words) }
+            if pieces.any({ p => p.path == name }) { continue }
+            pieces.push(Piece { path: name, bytes: [0u64, 5, 2_000_000_000, std.u64.MAX][rng.below(4)], read: [mute(), sure([u(101)]), sure([u(101), u(102)]), Match { sure: .No { said: "Another show." } }][rng.below(4)].clone() })
+        }
+        for t in [a_show(1), a_film(1)] {
+            let r = sort_out(t, [u(101)], [u(101), u(102)], [], pieces)
+            let said = r.take.map({ x => x.path.clone() })
+            said.append_cloned(r.captions.map({ x => x.path.clone() }))
+            said.append_cloned(r.ignored.map({ x => x.path.clone() }))
+            said.append_cloned(r.unsure)
+            for c in r.captions { assert c.language.len() == 2 && c.tail().starts_with(".") && r.take.any({ v => v.path == c.of }) }
+            for p in pieces { assert said.count({ x => x == p.path }) == 1 || r.fault.is_some() || sort_of(p.path) is .Packed | .Disc }
+        }
+    }
 }
 
 // ---- believing it --------------------------------------------------------------------------------
@@ -119,9 +187,19 @@ test "two episodes run twice as long, one of a pack is a share of it, and a spec
     let two: Vec<Unit> = [an_episode(s, 1, 1), an_episode(s, 1, 2)]
     assert doubt(s, two, an_order_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(88)) is .None
     assert doubt(s, two, an_order_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(30)) is .Some(_)
+    // Exactly half: one of the two, whatever its name says.
+    assert doubt(s, two, an_order_of([u(101), u(102)], 0), 3_900_000_000, a_probe(45)) is .Some(_) && doubt(s, two, an_order_of([u(101), u(102)], 0), 3_900_000_000, a_probe(63)) is .None
     let of_ten = Order { holds: 10, ..an_order_of([u(101)], 20_000_000_000) }
     assert doubt(s, [an_episode(s, 1, 1)], of_ten, 1_900_000_000, a_probe(43)) is .None
     assert doubt(s, [an_episode(s, 0, 1)], an_order_of([u(1)], 0), 200_000_000, a_probe(4)) is .None
+}
+test "a source may say any number, and none of them stops arrtery" {
+    let s = a_show(1)
+    let two: Vec<Unit> = [an_episode(s, 1, 1), an_episode(s, 1, 2)]
+    // -1, written without its sign, for a post that was thought to hold one episode and holds two.
+    let o = Order { holds: 1, ..an_order_of([u(101), u(102)], std.u64.MAX) }
+    assert doubt(s, two, o, 3_900_000_000, a_probe(88)) is .Some(_)
+    assert doubt(s, two, o, std.u64.MAX, Probe { length_ms: std.u64.MAX, ..a_probe(1) }) is .Some(_)
 }
 test "when nobody knows how long it should be, only nonsense is turned down" {
     let f = a_film(1)

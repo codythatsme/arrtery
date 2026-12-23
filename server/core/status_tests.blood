@@ -126,6 +126,10 @@ test "the words are the ones the app knows" {
     assert all == ["unwanted", "not_out", "wanted", "ordered", "fetching", "filing", "here", "suspect"]
     assert Is.from_text("missing") is .None
 }
+test "a downloader may say any number, and the share of it is a share" {
+    let cases: Vec<(u64, u64, u64)> = [(1, 3, 33), (3, 3, 100), (9, 3, 100), (0, 1, 0), (std.u64.MAX, std.u64.MAX, 100), (std.u64.MAX / 2, std.u64.MAX, 50), (400_000_000_000_000_000, 800_000_000_000_000_000, 50), (5, 0, 0)]
+    for c in cases { assert percent(c.0, c.1) == c.2 }
+}
 test "whatever the facts are, a unit has one status and a reason, and what moves says so" {
     verify.property(seed: 3, trials: 3000) { mut t =>
         let s = a_show(1)
@@ -148,6 +152,11 @@ test "whatever the facts are, a unit has one status and a reason, and what moves
                 _ => .Some(.Failed { fault: arrtery.Fault { flaw: .Missing, said: "" } })
             }
             let o = a_live([e.id], state)
+            if o.job is .Some(j) {
+                let any: Vec<u64> = [0, 1, 700_000_000, std.u64.MAX / 90, std.u64.MAX]
+                o.job = .Some(arrtery.Job { got: any[t.pick(5)], bytes: any[t.pick(5)], ..j.clone() })
+            }
+            if t.pick(4) == 0 { o.unsure = ["job/x.mkv"] }
             o.stage = match t.pick(3) { 0 => .Asked, 1 => .Held, _ => .Leaving { how: .Stalled } }
             o.absent = t.pick(4).to_u32()
             o.together = t.bool()

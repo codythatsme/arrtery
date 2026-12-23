@@ -52,7 +52,7 @@ pub fn Out.from_text(s: str) -> Out {
 }
 /// Midnight UTC at the start of a day. Days before 1970 all count as 1970, which is long enough ago for every use here.
 fn seconds_at(day: i64) -> u64 {
-    if day <= 0 { 0 } else { day.to_u64() * DAY }
+    if day <= 0 { 0 } else { std.num.min(day, std.time.CIVIL_MAX_DAY).to_u64() * DAY }
 }
 
 /// From when it can be looked for. A day without a time counts from its end, UTC.
@@ -60,10 +60,10 @@ fn seconds_at(day: i64) -> u64 {
 pub fn out_at(t: Title, u: Unit) -> Option<u64> {
     match u.out {
         .At { secs } => .Some(secs)
-        .Day { day } => .Some(seconds_at(day + 1))
+        .Day { day } => .Some(seconds_at(std.i64.saturating_add(day, 1)))
         .Unknown => match t.name.kind {
             .Film => match t.name.year {
-                .Some(y) => .Some(year_begins(y + 1))
+                .Some(y) => .Some(year_begins(std.u32.saturating_add(y, 1)))
                 .None => .None
             }
             // A show that has ended has shown everything it had.
