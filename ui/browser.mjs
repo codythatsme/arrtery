@@ -144,27 +144,29 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         });
         return found;
       },
+      /** The same once it has stood still for half a second. While a list springs back from beyond its end, what a screen
+          reader is told stays as it was for up to a third of one, and a press would go to where the thing no longer is. */
+      async resting(name, role) {
+        let at = await page.where(name, role);
+        for (let i = 0, same = 0; i < 100 && same < (process.env.CI ? 12 : 6); i++) {
+          await sleep(80);
+          const next = await page.where(name, role);
+          same = Math.abs(next.x - at.x) + Math.abs(next.y - at.y) < 0.5 ? same + 1 : 0;
+          at = next;
+        }
+        return at;
+      },
       async press(name, role) {
         // A field that was found wrong has the keyboard already, and is no longer where the others are.
         if (role === 'textbox' && (await page.focus()) === name) return;
-        await sleep(450); // let what is moving arrive
-        let { x, y } = await page.where(name, role);
-        // On a busy machine it may only just have appeared, and still be on its way to its place.
-        for (let i = 0; i < 20; i++) {
-          await sleep(120);
-          const next = await page.where(name, role);
-          const still = Math.abs(next.x - x) + Math.abs(next.y - y) < 0.5;
-          ({ x, y } = next);
-          if (still) break;
-        }
+        let { x, y } = await page.resting(name, role);
         // A person scrolls to what is further down. The bars cover a little at both ends.
         for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
           const before = y;
           const by = Math.min(y - size[1] / 2, size[1] * 0.55);
           if (touch) await page.drag(size[1] * 0.75, size[1] * 0.75 - by);
           else await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: size[0] / 2, y: size[1] / 2, deltaX: 0, deltaY: by });
-          await sleep(400);
-          ({ x, y } = await page.where(name, role));
+          ({ x, y } = await page.resting(name, role));
           // What stands still at the bottom is within reach already.
           if (y === before) break;
         }
