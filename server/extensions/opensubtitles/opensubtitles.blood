@@ -64,7 +64,7 @@ fn enter(kit: arrtery.Kit) -> Pass needs { arrtery.Web, Desk } fails { arrtery.S
     if Desk.pass(account(kit)) is .Some(p) { return p }
     if Desk.is_refused(account(kit)) { fail wrong_password() }
     let body = std.json.encode(Person { username: kit.setting("name").trim(), password: kit.setting("password") })
-    let a = ask(HOME, "", "POST", "/login", body)?
+    let a = ask(Pass { token: "", host: HOME }, "POST", "/login", body)?
     if a.status is 401 | 400 {
         Desk.refuse(account(kit))
         fail wrong_password()
@@ -82,11 +82,11 @@ fn enter(kit: arrtery.Kit) -> Pass needs { arrtery.Web, Desk } fails { arrtery.S
 
 // ---- asking -------------------------------------------------------------------------------------------------------
 
-fn ask(host: str, token: str, method: str, path: str, body: str) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+fn ask(pass: Pass, method: str, path: str, body: str) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
     let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Api-Key", value: Desk.ours() }, arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }]
     if !body.is_empty() { headers.push(arrtery.Pair { key: "Content-Type", value: "application/json" }) }
-    if !token.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer $token" }) }
-    arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "https://$host/api/v1$path", headers, body: std.bytes.of_str(body) })?
+    if !pass.token.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer ${pass.token}" }) }
+    arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "https://${pass.host}/api/v1$path", headers, body: std.bytes.of_str(body) })?
 }
 fn unreadable() -> arrtery.Snag { snag(.Unclear, "OpenSubtitles sent something that arrtery cannot read.") }
 
@@ -166,7 +166,7 @@ fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.Heard, languages
         if page > 1 { this.push(arrtery.Pair { key: "page", value: "$page" }) }
         // Sorted and in small letters, or they send arrtery on to an address where it is.
         this.sort_by({ (a: arrtery.Pair, b: arrtery.Pair) -> std.Ordering => std.text.cmp(a.key, b.key) })
-        let a = ask(pass.host, pass.token, "GET", "/subtitles${arrtery.query(this)}", "")?
+        let a = ask(pass, "GET", "/subtitles${arrtery.query(this)}", "")?
         if a.status != 200 { fail refusal(a) }
         let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail unreadable() }
         if doc.root().get("data") is .None { fail unreadable() }
@@ -219,7 +219,7 @@ fn plain(title: str) -> str {
 
 /// From this moment it counts, whether or not the file behind the address is ever read.
 fn order(pass: Pass, number: u64) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
-    ask(pass.host, pass.token, "POST", "/download", "{\"file_id\":$number}")?
+    ask(pass, "POST", "/download", "{\"file_id\":$number}")?
 }
 fn message(a: arrtery.Answer) -> str {
     let doc = std.json.Doc.parse_bytes(a.body) ?? return ""
