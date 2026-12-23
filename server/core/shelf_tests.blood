@@ -183,6 +183,12 @@ fn House.useless(mut h: House, o: Order, names: Vec<str>) -> Vec<str> {
     std.sync.Shared.release_mutex(move s)
     r
 }
+fn House.clear(mut h: House, at: arrtery.Place) -> () {
+    let s = std.sync.Shared.new_mutex(std.mem.replace(mut h, move an_empty_house()))
+    provide { House.Disk(s), House.Library(s), House.Names(s), Shelf.Filing } { Shelf.clear(at) ?? () }
+    h = std.sync.Shared.with_mutex(s) { mut x => std.mem.replace(mut x, move an_empty_house()) }
+    std.sync.Shared.release_mutex(move s)
+}
 fn an_empty_house() -> House { House { title: a_show(1), units: [] } }
 fn a_house() -> House {
     let t = a_show(1)
@@ -339,6 +345,29 @@ test "going by names alone, only what is certainly of no use is turned away" {
     h.needed = [u(104)]
     let names: Vec<str> = ["H.S01E01.mkv", "H.S01E02.mkv", "H.S01E03.mkv", "H.S01E04.mkv", "a8f3.mkv", "a folder", "a.r00", "a.nfo", "a.exe"]
     assert h.useless(an_order([u(101)]), names) == ["H.S01E02.mkv", "H.S01E03.mkv", "a.nfo", "a.exe"]
+}
+
+test "nothing is thrown away at a place that could be anywhere" {
+    for bad in ["", "..", "job/..", "/", "job/../../tv"] {
+        let h = a_house()
+        h.things = [Thing { at: place("done", bad), bytes: 5, holds: 1 }]
+        h.clear(place("done", bad))
+        assert h.things.len() == 1
+    }
+    let h = a_house()
+    h.put("done", "job/a", 5)
+    h.clear(place("done", "job"))
+    assert h.things.is_empty()
+}
+test "two episodes nobody can tell apart by name get two names" {
+    let h = a_house()
+    for i in 0..2 {
+        h.units[i].numbers = []
+        h.units[i].name = ""
+    }
+    for e in 1..=2 { h.put("done", "job/H.S01E0$e.mkv", 2 * GIG + e) }
+    assert h.take(an_order([u(101), u(102)]), "job", place("done", "job"), true, .None) is .Took { units, .. } && units.len() == 2
+    assert h.at_root("tv").len() == 2 && h.films[0].place != h.films[1].place
 }
 
 // ---- replacing -----------------------------------------------------------------------------------
