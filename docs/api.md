@@ -42,10 +42,11 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | | | |
 |---|---|---|
 | `GET` | `/api/recognition` | What is in the folders and how much of it is known, counted in videos. `first` until everything was gone through once; then the front page is about something else. `fresh` is what was recognised last, newest first; `unclear` is what only the owner can say, with guesses, and `more` how many of those there are beyond these. `snag` says why it does not go on. |
-| `POST` | `/api/recognition/{id}` | What an unclear one is: `{kind, ids}`, or `{never: true}` to leave it alone. |
+| `POST` | `/api/recognition` | `{do: "stop" \| "go"}`. Stopped, it rests until somebody says go, over any number of restarts, and `snag` says so with the cause `paused`. `go` also looks through the folders now. |
+| `POST` | `/api/recognition/{id}` | What an unclear one is: `{kind, ids}`, or `{never: true}` to leave it alone. With `folder: true` nothing else in the same folder is asked about either, now or later. |
 | `GET` | `/api/find?words=&kind=` | Films and shows that exist. One we have carries our `id` and its `status`. `looking` while somebody outside is still being asked: `changed` with `find` says when there is more. |
 | `GET` | `/api/find/{kind}/{key}:{value}` | One of them, by an id from its `ids`, with its seasons. |
-| `GET` | `/api/titles?kind=&words=&status=&sort=&after=` | Cards for the grid. |
+| `GET` | `/api/titles?kind=&words=&status=&sort=&after=` | Cards for the grid, 60 at a time. `sort` is `name`, `added` or `year`. `words` are looked for at the beginning of the words of every name a title has. `after` is the `next` of the page before. |
 | `POST` | `/api/titles` | `{kind, ids, want, season?, quality?}` → `{id}`. Asks for it. `want` as below, without `unit`; `quality` is `{look, size}` when it is to be other than usual. |
 | `GET DELETE` | `/api/titles/{id}` | Everything about one, with seasons and units. `DELETE ?files=keep\|delete`. |
 | `PUT` | `/api/titles/{id}/quality` | `{own: {look, size}}`, or `{own: null}` for the usual again. |
@@ -54,7 +55,9 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `GET` | `/api/units/{id}/offers` | Everything found for it, best first, with a `verdict` and why in words: `best`, `fine`, `no`, `here` (the copy we have) or `coming` (the one on its way). Asking looks again when the last look is old; `looking` and `changed` with `offers:<unit>` as for `find`. |
 | `POST` | `/api/units/{id}/another` | Not this copy. What it has or is being fetched is set aside and the next one is looked for. A file stays until the new one is there. |
 | `POST` | `/api/orders` | `{unit, offer}`: fetch this one. |
-| `POST` | `/api/titles/{id}/match` | Settles an unsure match: `{name, units}` or `{name, never: true}`. |
+| `POST` | `/api/titles/{id}/match` | Settles an unsure match: `{name, units}` or `{name, never: true}`. `unsure` in a title has the names, and one with a `/` in it is a video in a folder. |
+
+A title's `want` reads back as `all`, `new`, `none`, or `some` when only seasons or episodes were asked for. A copy whose sharpness nobody knows has the look `unknown`.
 
 A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetching`, `filing`, `here`, `suspect`. With it come `said` (why, in words) and `next_try`. A title's `status` is that of its most pressing unit: `filing`, `fetching`, `ordered`, `suspect`, `wanted`, `here`, `not_out`, `unwanted`, in that order.
 

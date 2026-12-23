@@ -139,6 +139,46 @@ Away means: nothing is deleted, nothing is ordered in its place, the owner is to
 - **A task looks at each root** once a minute, and sooner while somebody is looking at the page. Everybody else gets what it saw last. A disk that hangs, as a network share does when the other machine is off, stops only its own task; after half a minute without a sign of life it counts as away. Looking writes nothing, so sleeping disks stay asleep.
 - **Counting the videos** takes minutes on a big network share. It happens in the same task, after choosing, after coming back and once a day, and the number grows on the page meanwhile.
 
+## What is in the folders
+
+A task for each root goes through all of it: at the start, every six hours, when its disk comes back, and when somebody says so. It reads names and sizes and nothing else. **Nothing on a disk is opened, renamed or moved for recognising it.** Links are followed when they lead out of the root, and once. A folder that cannot be read is not empty: whatever we have in it stays as it is.
+
+`core.compare_root` says what a look means, and `store.take_stock` writes it down in one step. Only a file that is still as it was when the look began is judged by it, because hours can lie between, and filing goes on meanwhile. A file that moved stays the same file, and when all of a title's files went to another folder, that is its folder from now on.
+
+Videos that no File explains are **Newcomers**. Another task takes one after the other:
+
+1. **What belongs together.** `core.bands_of` finds the folder that is about a title: not `Season 1` or `CD2`, but what is around it. A folder with several titles is a drawer, and each of them is looked at by itself. Samples, trailers and what lies in folders such as `Extras` are left alone and do not count.
+2. **Which title.** A number in a name, as in `{tmdb-123}` or `[tvdbid-456]`, settles it. Then a title we have, then the catalogue. `core.pick` is sure when exactly one is called that and the year fits; a year may be off by one when nobody else has the name. A film without a year is never sure. Before anybody is asked, the likely ones are looked at once more: what they are called elsewhere, and whether an episode's name is in one of the files.
+3. **Which episode.** `core.place_in` reads the file, and what it does not say the folders do.
+4. **Or ask.** What is not certain waits as one question for the folder, with the best guesses. The answer is kept. Of a video that only does not say which episode it is, the page of its title asks.
+
+It asks for one title at a time with a pause in between, two or three questions for each, so 2,000 titles take the better part of an hour. A catalogue that does not answer is left in peace for longer and longer, and no folder is blamed. All of it is in the database, so it goes on after a restart where it was. The first look at a root hands over what it has seen every 200 videos, so that nobody waits for the end of it.
+
+## Facts about titles
+
+What a catalogue says is kept with its name beside every single fact (`facts`, `ident`, `alias`, `unit_facts`, `unit_ident`, `number`, `poster`), apart from what the disk or a person said. One catalogue is in charge of each title. So all that one of them ever said goes in one step, `store.forget_catalogue`, as TMDB's terms want it; titles, files, wants and plays stay, under the names they have on the disk.
+
+- **A unit is a number and nothing else.** A new list is laid beside the units there are by `core.assign`: first by the catalogue's own number for an episode, then by its place, and for a list from elsewhere by name and day. An episode the catalogue drops stays when it has a file, a want, an order or a play.
+- **Asked again in time.** A show that is on every day, one between seasons every week, a finished one after three months, an old film after two. Never later than after 150 days, and each title at its own moment.
+- **An episode's day is the one on the wall where it was shown**, because daily shows are named by it.
+- **Posters** are fetched once, made 480 wide, and kept in `posters/`. Another picture is another file with another name, so the name is its ETag. Those of titles that were only looked at go after a week.
+
+## Lists
+
+Rule 1 has a price: the status of every title has to be worked out. `store.Glances` remembers it for as long as nothing around the title has changed. Triggers move `title.changed` on, and a status also ends at the moment something comes out or is looked for again.
+
+Measured with an invented library of 2,000 films and 500 shows with 40,000 episodes (`server/store/weigh`, on a fast desktop processor; the database is 21 MB):
+
+| | |
+|---|---|
+| every title in order | 10 ms |
+| the status of all of them, for the first time | 235 ms |
+| the same again | less than 0.1 ms |
+| a search | 2 ms |
+| one show with 80 episodes | 0.4 ms |
+| the totals of the front page | 9 ms |
+| taking stock of 38,000 videos when nothing has changed | 220 ms |
+
 ## Numbering
 
 A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it. An episode's name even outweighs its number when it is long and clearly another episode's: shows get renumbered, and names stay.
@@ -159,7 +199,7 @@ Every word between a title and its episode has to be explained: a year, a countr
 
 ## Processes, tasks and failure
 
-One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
+One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
 The web server has one thread for the network and four workers for whatever touches the database. None of them ever waits for somebody outside: that is a task's work, and when it is done it tells the open pages what to fetch again. Two kinds of request do have to wait, and have workers of their own (`server/app/lanes.blood`) so that they hold up nobody else: four for what waits for a disk or tries a connection, which ends after twenty seconds, and one for passwords, which are slow on purpose. An answer may take fifteen minutes to leave, because the app is five megabytes and a phone can be far away. A connection may hold a quarter of a megabyte that is on its way: a Mac gives sixteen times that, all connections share one pool, and nobody else on the machine should notice that arrtery is busy.
 

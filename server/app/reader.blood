@@ -167,10 +167,14 @@ fn likely_units(k: parse.Known, v: core.Volume, path: str, had: Vec<core.UnitId>
     let folders = path.split("/")
     let _ = folders.try_pop()
     let season = core.season_above(folders)
-    for u in v.units {
-        if season.is_some() && u.season() != season { continue }
-        if out.len() >= 30 || had.contains(u.id) { continue }
-        out.push(u.id)
+    // Where nothing is missing it is a second copy of something, and nobody can say of what.
+    for missing in [true, false] {
+        if !out.is_empty() { break }
+        for u in v.units {
+            if season.is_some() && u.season() != season { continue }
+            if out.len() >= 30 || (missing && had.contains(u.id)) { continue }
+            out.push(u.id)
+        }
     }
     out
 }
@@ -279,10 +283,10 @@ fn refresh_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, D
         let kind = d.name.kind
         if now < r.rest(kind).until { continue }
         try {
-            match Catalogues.facts(d.source, d.name)? {
+            match Catalogues.facts(d.catalogue, d.name)? {
                 .Some(f) => {
                     let others = Catalogues.search(kind, f.name.title)?
-                    let _ = store.keep_facts(d.title, d.source, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), now)?
+                    let _ = store.keep_facts(d.title, d.catalogue, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), now)?
                     r.tell(["title:${d.title.n}", "titles"])
                     Errands.wake(.Painter)
                 }

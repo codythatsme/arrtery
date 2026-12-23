@@ -199,3 +199,30 @@ test "a title with a namesake is only sure with more than its name" {
     let m = match_of(k, v.title.id, parse.read("Harbour.Lights.2021.S01E03.720p-GRP"))
     assert m.sure == .Certain && m.proven
 }
+test "whatever is on a disk, every video is in one band and no other" {
+    let bits: [str; 14] = ["Harbour Lights", "Season 1", "S01E02.mkv", "Extras", "Paper Lanterns (2024)", "CD1", "{tmdb-5}", "sample.mkv", "Harbour.Lights.S01.720p-GRP", "02 - x.mkv", "é ü.mkv", "BDMV", "00001.m2ts", "2024.mkv"]
+    verify.property(seed: 17, trials: 300) { mut t =>
+        let seen: Vec<Entry> = []
+        for _ in 0..t.pick(12) {
+            let path = ""
+            for _ in 0..t.pick(4) { path.push("${bits[t.pick(14)]}/") }
+            path.push("${bits[[2u64, 7, 9, 10, 12, 13][t.pick(6)]]}")
+            if !seen.any({ e => e.path == path }) { seen.push(Entry { path, bytes: t.pick(1_000) }) }
+        }
+        let fine = true
+        for kind in [arrtery.Kind.Film, arrtery.Kind.Show] {
+            let bands = bands_of(kind, seen)
+            for e in seen {
+                let n: u64 = 0
+                for b in bands { n += b.videos.count({ x => x == e }) + b.beside.count({ x => x == e }) }
+                fine = fine && n == 1
+            }
+            // And each lies in the folder of its band.
+            for b in bands { for e in b.videos { fine = fine && (b.folder == "" || e.path.starts_with("${b.folder}/")) } }
+            let all: u64 = 0
+            for b in bands { all += b.videos.len() + b.beside.len() }
+            fine = fine && all == seen.len()
+        }
+        fine
+    }
+}

@@ -1,10 +1,12 @@
 """What is in the folders already: recognised by itself, or asked about, and kept in step with the disk."""
+import json
 import os
 import shutil
 import sqlite3
 import unittest
 
-from harness import E2E
+import test_connections
+from harness import E2E, ROOT
 
 
 class Library(E2E):
@@ -122,7 +124,7 @@ class Recognising(Library):
         self.assertIsNone(self.title("Harbour Nine", 2017))
         # Nobody is asked about either again, not after a restart and not after another look.
         self.server.restart(gently=True)
-        self.world("clock", advance="2h")
+        self.world("clock", advance="7h")
         self.eventually(lambda: [u["name"] for u in self.recognition()["unclear"]] == ["The Glass Parish"])
         # Of the show with a video that says nothing, the page of the show asks.
         k = self.title("Kettle & Co.")
@@ -176,7 +178,7 @@ class Keeping(Library):
         self.choose()
         self.settled()
 
-    def later(self, much="2h"):
+    def later(self, much="7h"):
         self.world("clock", advance=much)
 
     def test_moved_new_and_gone(self):
@@ -204,6 +206,12 @@ class Keeping(Library):
             with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
                 return all(s >= now - 5 for s, in db.execute("SELECT swept FROM root"))
         self.eventually(look, what="every root to be gone through")
+
+    def test_somebody_can_say_look_now(self):
+        self.put(self.films, "Two Moons over Kessel (2022)/film.mkv")
+        self.never(lambda: self.title("Two Moons over Kessel"), wait=1.5)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.title("Two Moons over Kessel"), what="the new film to be found")
 
     def test_a_disk_that_is_away_takes_nothing_with_it(self):
         away = self.films + ".away"
@@ -299,7 +307,7 @@ class Asking(Library):
         self.assertTrue(os.path.exists(os.path.join(self.films, "Copperwing (2025)", "Copperwing (2025) 1080p.mkv")))
         self.assertFalse(os.path.exists(os.path.join(self.films, "Slow Thunder (2013)")))
         # It does not come back by itself, and does when it is asked for.
-        self.world("clock", advance="2h")
+        self.world("clock", advance="7h")
         self.never(self.titles, wait=1.5)
         film = next(x for x in self.find("copperwing")["found"] if x["title"] == "Copperwing")
         self.assertIsNone(film["id"])
@@ -332,6 +340,38 @@ class Lists(Library):
         self.assertEqual([t["title"] for t in self.titles("?words=orch")], ["The Unlikely Orchard"])
         self.assertEqual(self.titles("?sort=year&kind=film")[0]["year"], 2025)
         self.assertEqual(self.titles("?status=wanted"), [])
+
+
+class Contract(Asking):
+    """Every address of the library answers with the names and kinds of its example in contract/."""
+    fits = test_connections.Contract.fits
+    test_a_film_that_is_found_can_be_asked_for = test_a_number_alone_will_do = test_nonsense_is_a_400 = test_taking_out = test_a_poster_is_sent_once = None
+
+    def test_every_answer_fits_its_example(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "tidewater-office"], kind="show")
+        self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
+        self.put(self.tv, "Kettle & Co. (2009)/what.mkv")
+        self.choose()
+        self.settled()
+        self.find("moth")
+        show, film = self.title("Kettle & Co."), self.title("Copperwing")
+        real = {"/titles/12": "/titles/{}".format(show["id"]), "/titles/14": "/titles/{}".format(film["id"]), "/recognition/3": "/recognition/{}".format(self.recognition()["unclear"][0]["id"]),
+                "900044": "900010", "9000041": "9000013", "9000050": "9000009", "1210": str(show["unsure"][0]["could_be"][0]["unit"]), "1215": str(show["seasons"][0]["units"][0]["id"]), "Lantern.Keepers.Special.1080p.WEB-EXAMPLE": show["unsure"][0]["name"]}
+        seen = []
+        for row in json.loads((ROOT / "contract" / "index.json").read_text()):
+            method, path = row["ask"].split(" ")
+            if not path.startswith(("/api/titles", "/api/find", "/api/recognition", "/api/news", "/api/overview")) or path == "/api/titles/31" or method == "DELETE":
+                continue
+            body = json.dumps(row.get("body"))
+            for a, b in real.items():
+                path, body = path.replace(a, b), body.replace(a, b)
+            with self.subTest(row["ask"], when=row.get("when")):
+                a = self.api.ask(method, path, json.loads(body))
+                self.assertEqual(a.status, 200, a)
+                self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
+                seen.append(path)
+        self.assertGreater(len(seen), 18)
 
 
 if __name__ == "__main__":

@@ -72,8 +72,8 @@ fn work_out(f: Folio, away: Vec<str>, now: u64) -> Remembered {
 @derive(Eq, Show, sql.Row) pub struct Card { id: u64, kind: str, name: str, year: Option<u32>, picture: bool, added: u64, changed: u64 }
 @derive(Copy, Eq, Show) pub enum SortBy { Name, Added, Year }
 
-/// The best row of facts of each title: the source in charge, then any other, then what the disk says.
-fn shown_facts() -> sql.Query { sql"facts f ON f.title = t.id AND f.source = (SELECT x.source FROM facts x WHERE x.title = t.id ORDER BY x.source <> t.lead, x.source = '', x.source LIMIT 1)" }
+/// The best row of facts of each title: the catalogue in charge, then any other, then what the disk says.
+fn shown_facts() -> sql.Query { sql"facts f ON f.title = t.id AND f.catalogue = (SELECT x.catalogue FROM facts x WHERE x.title = t.id ORDER BY x.catalogue <> t.lead, x.catalogue = '', x.catalogue LIMIT 1)" }
 fn card_columns() -> sql.Query {
     sql"t.id, t.kind, coalesce(f.name, (SELECT CASE t.kind WHEN 'film' THEN 'A film (' ELSE 'A show (' END || i.key || ' ' || i.value || ')' FROM ident i WHERE i.title = t.id LIMIT 1), '?') AS name, f.year, EXISTS (SELECT 1 FROM poster p WHERE p.title = t.id AND p.file <> '') AS picture, t.added, t.changed"
 }
@@ -132,14 +132,14 @@ pub fn played_days(since: u64) -> Vec<PlayedDay> needs { native.Db } fails { nat
 pub fn arrived_last(most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
     native.rows<Moment>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at, '' AS day
         FROM (SELECT f.title, f.id, f.added, row_number() OVER (PARTITION BY f.title ORDER BY f.added DESC, f.id DESC) AS nth FROM file f JOIN title t ON t.id = f.title WHERE t.removed IS NULL AND f.id IN (SELECT id FROM file ORDER BY added DESC, id DESC LIMIT 400)) l
-        JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.source = (SELECT lead FROM title WHERE id = l.title)
+        JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = (SELECT lead FROM title WHERE id = l.title)
         WHERE l.nth = 1 ORDER BY l.added DESC, l.id DESC LIMIT $most")?
 }
 /// What comes out from `today` until before `end`, of titles somebody wants or has. The next one of each title.
 pub fn out_soon(today: str, end: str, most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
     native.rows<Moment>(sql"SELECT title, unit, season, episode, at, day FROM (
         SELECT u.title, u.id AS unit, n.season, n.episode, 0 AS at, substr(f.airs, 1, 10) AS day, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, n.season, n.episode) AS nth
-        FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND t.lead = f.source LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.source = f.source
+        FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND t.lead = f.catalogue LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = f.catalogue
         WHERE f.airs >= $today AND f.airs < $end AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)
           AND (EXISTS (SELECT 1 FROM file y WHERE y.title = t.id) OR EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved'))
         ) WHERE nth = 1 ORDER BY day, title LIMIT $most")?
