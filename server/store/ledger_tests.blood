@@ -1,0 +1,100 @@
+namespace store
+
+/// What the laws expect to be there: titles 1 and 2, units 1 to 5.
+fn furnish() needs { native.Db } fails { native.DbTrouble } {
+    migrate("/nowhere/aside")?
+    native.write { mut tx =>
+        for id in 1u64..=2 { tx.run(sql"INSERT INTO title(id, kind, lead, added) VALUES ($id, 'show', '', 1)")? }
+        for id in 1u64..=5 { tx.run(sql"INSERT INTO unit(id, title) VALUES ($id, ${if id < 4 { 1u64 } else { 2u64 }})")? }
+    }?
+}
+
+test "the ledger in the database keeps the laws" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        furnish()?
+        core.ledger_laws()?
+    } }
+}
+
+test "and it keeps them in a file, after it was closed" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}), Books } {
+            furnish()?
+            core.ledger_laws()?
+        }
+        provide { native.Db.Open(t.join("a.db")?, .{}), Books } {
+            assert core.Ledger.running(.None)?.len() == 3
+            assert core.Ledger.tried(core.TitleId { n: 1 })?.len() == 2
+        }
+    }
+}
+
+fn an_order(unit: u64, print: str) -> core.Order {
+    core.Order { title: core.TitleId { n: 1 }, units: [core.UnitId { n: unit }], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 9 }, post: "Some.Post", prints: [print.clone()], made: 5 }
+}
+fn a_parcel(print: str) -> arrtery.Parcel { arrtery.Parcel { kind: "text/x-test", body: [1], prints: [print.clone()] } }
+
+test "of two who order the same thing at once, one does" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}), Books } {
+            furnish()?
+            for round in 0u64..20 {
+                // Two posts for one unit, and one post for two units: neither pair may both be opened.
+                let (one, two) = if round % 2 == 0 { (an_order(1, "p$round"), an_order(1, "q$round")) } else { (an_order(1, "p$round"), an_order(2, "p$round")) }
+                let (a, b) = all { core.Ledger.open(one, a_parcel(one.prints[0]), [], [])?, core.Ledger.open(two, a_parcel(two.prints[0]), [], [])? }
+                assert a.is_some() != b.is_some()
+                for id in [a, b] {
+                    let .Some(x) = id else { continue }
+                    let .Some(o) = core.Ledger.get(x)? else { continue }
+                    o.stage = .Closed { how: .Beaten }
+                    assert core.Ledger.save(o, [])?
+                }
+            }
+        }
+    }
+}
+
+/// `n` changes to one order, each from what was read a moment before.
+fn push_on(id: core.OrderId, n: u64) -> u64 needs { core.Ledger } fails { arrtery.Snag } {
+    let kept: u64 = 0
+    while kept < n {
+        let .Some(o) = core.Ledger.get(id)? else { break }
+        o.still += 1
+        if core.Ledger.save(o, [core.News { at: o.still, what: .Trouble, said: "one more" }])? { kept += 1 }
+    }
+    kept
+}
+test "two who change one order at once never undo each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}), Books } {
+            furnish()?
+            let .Some(id) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
+            let (a, b) = all { push_on(id, 40)?, push_on(id, 40)? }
+            assert a + b == 80
+            let .Some(o) = core.Ledger.get(id)? else { return }
+            assert o.still == 80 && o.rev == 81
+            // Its news came with it, once each.
+            assert native.value<u64>(sql"SELECT count(*) FROM news")? == 80
+        }
+    }
+}
+
+test "a refused order leaves no trace" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        furnish()?
+        let news: Vec<core.News> = [core.News { at: 1, what: .Ordered, said: "found it" }]
+        let first = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], news)?
+        assert first.is_some()
+        assert core.Ledger.open(an_order(1, "q"), a_parcel("q"), [], news)? is .None
+        assert native.value<u64>(sql"SELECT count(*) FROM news")? == 1 && native.value<u64>(sql"SELECT count(*) FROM parcel")? == 1
+    } }
+}
+test "a number with all its bits comes back" {
+    for n in [0u64, 1, 9_223_372_036_854_775_807, 9_223_372_036_854_775_808, std.u64.MAX] { assert unsigned(signed(n)) == n }
+}
