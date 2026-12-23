@@ -85,7 +85,7 @@ def main():
         say("the world   {}/world    (addresses and keys: ./dev world)".format(base))
         say("films, tv   {}/{{films,tv}}".format(DEV / "world" / "media"))
         if not BIN.exists():
-            say("arrtery     is not built: there is no server/app yet. Only the world is running.")
+            say("arrtery     is not built. Only the world is running.")
         else:
             say("arrtery     http://localhost:{}".format(PORT))
         say("Ctrl-C stops everything.")

@@ -98,7 +98,8 @@ def packages(root):
                     continue
                 elif dep not in allowed:
                     yield "{}: {} may not use {}. It may use {}".format(here, folder, dep, ", ".join(sorted(allowed)) or "nothing")
-        if re.search(r"\bffi\s*:", text) and allowed is not None and "C" not in allowed:
+        # An empty one names no C function. A package needs it for tests that open a real database.
+        if re.search(r"\bffi\s*:(?!\s*Ffi\s*\{\s*\})", text) and allowed is not None and "C" not in allowed:
             yield "{}: {} may not call C".format(here, folder)
 
 

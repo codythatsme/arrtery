@@ -19,9 +19,6 @@ CHROME_SHA256 = {
     "linux-arm64": "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00",
 }
 
-SQLITE = ("2026", "3550000")
-SQLITE_SHA3_256 = "d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214"
-
 # The tool that writes the glue between wasm and JavaScript. It has to be the very version ui/Cargo.lock names.
 # To move: change Cargo.lock, then take the new checksums from the release page and check them.
 BINDGEN = "0.2.129"

@@ -46,9 +46,6 @@ class Dev(unittest.TestCase):
         self.write("tests/tools/test_x.py", "import unittest\nclass X(unittest.TestCase):\n    @unittest.skip('it is Sunday')\n    def test_later(self): pass\n")
         self.assertIn("1 SKIPPED: it is Sunday", self.dev("test", "tools")[1])
         self.assertRegex(self.dev("test", "tools")[1], r"(?m)^skip  tools-test")
-        self.assertIn("there is no server/app yet", self.dev("build")[1])
-        self.assertEqual(self.dev("build")[0], 1)
-        self.assertEqual(self.dev("ui")[1].split("\n")[0].split(), "skip ui there is no ui/ yet".split())
 
     def test_a_folder_without_tests_is_a_failure(self):
         os.remove(self.root / "tests/tools/test_x.py")

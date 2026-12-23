@@ -50,6 +50,7 @@ class Rules(unittest.TestCase):
     def test_packages_keep_to_the_table(self):
         self.package("arrtery", "caps: []")
         self.package("core", 'deps: [Dep { name: "arrtery" }, Dep { name: "parse" }]\n    test_deps: [Dep { name: "trial" }, Dep { name: "swarm" }, Dep { name: "verify", source: .Blood }]')
+        self.package("store", 'ffi: Ffi {}\n    deps: [Dep { name: "native" }]')
         self.package("app", 'deps: [Dep { name: "core" } Dep { name: "sabnzbd" } Dep { name: "http", source: .Blood, caps: [.Net] }]')
         self.package("extensions/sabnzbd", 'deps: [ // Dep { name: "core" }\n Dep { name: "arrtery" } Dep { name: "json", source: .Blood }]')
         self.package("trial/swarm", 'deps: [Dep { name: "arrtery" }]\n    test_deps: [Dep { name: "trial" }]')
@@ -60,7 +61,7 @@ class Rules(unittest.TestCase):
     def test_packages_that_reach_too_far(self):
         self.package("core", 'deps: [Dep { name: "native" }]')
         self.package("parse", 'deps: [Dep { name: "regex", source: .Blood }]')
-        self.package("extensions/plex", 'deps: [Dep { name: "arrtery" }, Dep { name: "sabnzbd", source: .Path { path: "../sabnzbd" } }]\n ffi: Ffi { }')
+        self.package("extensions/plex", 'deps: [Dep { name: "arrtery" }, Dep { name: "sabnzbd", source: .Path { path: "../sabnzbd" } }]\n ffi: Ffi { symbols: ["x_*"] }')
         self.package("store", 'deps: [Dep { name: "x", source: .Git { url: "https://example.com/x", tag: "v1" } }]')
         self.package("secret", "")
         self.package("trial/swarm", 'deps: [Dep { name: "core" }]')
