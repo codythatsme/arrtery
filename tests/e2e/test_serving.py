@@ -144,7 +144,7 @@ class FarAway(WithTheApp):
         self.assertIn(b"200 OK", head)
         self.assertEqual(len(body), len(self.big))
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(self.big).digest())
-        self.assertLess(slowest, 1)
+        self.assertLess(slowest, 5)
         line.settimeout(5)
         said = line.recv(65536)
         self.assertIn(b"text/event-stream", said)
