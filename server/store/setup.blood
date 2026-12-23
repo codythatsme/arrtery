@@ -19,3 +19,10 @@ pub fn set(name: str, value: str) needs { native.Db } fails { native.DbTrouble }
 pub fn set_within(mut tx: native.Tx, name: str, value: str) needs { native.Db } fails { native.DbTrouble } {
     let _ = tx.run(sql"INSERT INTO setting(name, value) VALUES ($name, $value) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
 }
+/// Sets it only when nobody has, and answers what it is now.
+pub fn set_once(name: str, value: str) -> str needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        tx.run(sql"INSERT INTO setting(name, value) VALUES ($name, $value) ON CONFLICT(name) DO NOTHING")?
+        tx.value<str>(sql"SELECT value FROM setting WHERE name = $name")?
+    }?
+}

@@ -1,0 +1,102 @@
+/// Signing in at somebody else's page. What it earned stays here: the browser gets a ticket of ours, and hands it back
+/// when it is time to try or keep the connection.
+namespace app
+
+@derive(std.Json) struct DoorSaid { url: str, ticket: str }
+@derive(std.Json) struct PassedSaid { passed: bool, settings: Option<Map<str, std.json.Value>>, choices: Vec<ChoiceSaid> }
+@derive(std.Json) struct ChoiceSaid { name: str, settings: Map<str, std.json.Value> }
+@derive(std.Json) struct WhichPart { part: str }
+
+/// Tickets are only in memory. Whoever is signing in while arrtery restarts begins again.
+pub shareable service Doors {
+    fn begin(ticket: str, part: str, theirs: str, now: u64)
+    fn find(ticket: str, now: u64) -> Option<Doorway>
+    fn earn(ticket: str, all: Vec<arrtery.Earned>)
+    /// One more time that nobody answered. How often that is now, in a row.
+    fn missed(ticket: str) -> u64
+    /// What a ticket is good for, for `part` or another part of the same extension. `given` picks one of several.
+    fn earned(ticket: str, part: str, given: Map<str, std.json.Value>, now: u64) -> Option<arrtery.Earned>
+}
+
+pub struct Doorway { ticket: str, part: str, theirs: str, at: u64, missed: u64 = 0, all: Vec<arrtery.Earned> = [] }
+
+const OPEN_S: u64 = 3_600
+const DOORS: u64 = 20
+
+pub layer Doors.Kept: Doors {
+    let all: std.sync.Mutex<Vec<Doorway>> = no_doors()
+    defer shut_doors(move all)
+    fn begin(ticket: str, part: str, theirs: str, now: u64) {
+        all.with { mut a =>
+            a.retain { d => now < d.at + OPEN_S }
+            while a.len() >= DOORS { let _ = a.try_remove(0) }
+            a.push(Doorway { ticket: ticket.clone(), part: part.clone(), theirs: theirs.clone(), at: now })
+        }
+    }
+    fn find(ticket: str, now: u64) -> Option<Doorway> { all.with { mut a => a.find({ d => d.ticket == ticket && now < d.at + OPEN_S }) } }
+    fn earn(ticket: str, earned: Vec<arrtery.Earned>) {
+        all.with { mut a => for d in mut a { if d.ticket == ticket { d.all = earned.clone() } } }
+    }
+    fn missed(ticket: str) -> u64 {
+        all.with { mut a =>
+            let n = 0u64
+            for d in mut a { if d.ticket == ticket { d.missed += 1; n = d.missed } }
+            n
+        }
+    }
+    fn earned(ticket: str, part: str, given: Map<str, std.json.Value>, now: u64) -> Option<arrtery.Earned> {
+        let d = all.with { mut a => a.find({ d => d.ticket == ticket && now < d.at + OPEN_S }) } ?? { return .None }
+        if d.part.split(".")[0] != part.split(".")[0] { return .None }
+        pick(d.all, given)
+    }
+}
+fn no_doors() -> std.sync.Mutex<Vec<Doorway>> { std.sync.Mutex.new([]) }
+fn shut_doors(move all: std.sync.Mutex<Vec<Doorway>>) { let _ = std.sync.Mutex.into_inner(move all) }
+
+/// The one that says the same as what was sent, such as the address of one of their servers. Otherwise the best.
+fn pick(all: Vec<arrtery.Earned>, given: Map<str, std.json.Value>) -> Option<arrtery.Earned> {
+    for e in all { for p in e.settings { if given.get_view(p.key) is .Some(v) && v.as_str() == .Some(p.value.clone()) { return .Some(e.clone()) } } }
+    all.get_cloned(0)
+}
+
+fn door_gone() -> No { No { status: 404, code: "door_gone", said: "arrtery does not remember that sign-in any more. Begin again." } }
+
+pub fn open_door(req: http.Request, home: str, world: str) -> http.Response needs { native.Db, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    let id = body_of<WhichPart>(req)?.part
+    let part = part_of(id) ?? { fail bad("part", "arrtery knows nothing called \"$id\".") }
+    if !part.sign_in { fail bad("part", "${part.name} has no sign-in of its own. Fill in its settings instead.") }
+    let kit = kit_for(part.id, Map.new(), home)?
+    let word = knock_within(TRY_S, part.id, kit, .Open) catch { s => fail in_trouble(s) }
+    let .Opened { door } = word else { fail in_trouble(unknown(part.name)) }
+    // Theirs may be a number anybody could guess.
+    let ticket = random_text(18)?
+    Doors.begin(ticket, part.id, door.ticket, Now.running())
+    answer(DoorSaid { url: in_world(world, door.url), ticket })
+}
+
+/// The app asks this every other second while the other page is open.
+pub fn through_door(req: http.Request, home: str) -> http.Response needs { native.Db, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    let ticket = req.param(0) ?? ""
+    let d = Doors.find(ticket, Now.running()) ?? { fail door_gone() }
+    let part = part_of(d.part) ?? { fail door_gone() }
+    if d.all.is_empty() {
+        let kit = kit_for(d.part, Map.new(), home)?
+        let word = knock_within(TRY_S, d.part, kit, .Passed { ticket: d.theirs.clone() }) catch { s => {
+            // The network blinks now and then, and somebody is typing a password over there.
+            if s.cause == .Offline && Doors.missed(ticket) < 5 { return answer(PassedSaid { passed: false, settings: .None, choices: [] }) }
+            fail in_trouble(s)
+        } }
+        if word is .Earned { all } && all is .Some(e) && !e.is_empty() {
+            Doors.earn(ticket, e)
+            d.all = e.clone()
+        } else { return answer(PassedSaid { passed: false, settings: .None, choices: [] }) }
+    }
+    let choices = d.all.map({ e => ChoiceSaid { name: e.name.clone(), settings: shown(part, as_settings(e)) } })
+    answer(PassedSaid { passed: true, settings: .Some(shown(part, as_settings(d.all[0]))), choices: if choices.len() > 1 { choices } else { [] } })
+}
+fn as_settings(e: arrtery.Earned) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    for p in e.settings { m.insert(p.key.clone(), p.value.clone()) }
+    m
+}
+fn in_trouble(s: arrtery.Snag) -> No { No { status: 503, code: "in_trouble", said: s.said.clone() } }

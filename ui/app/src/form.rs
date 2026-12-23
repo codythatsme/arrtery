@@ -270,7 +270,7 @@ pub fn look_through(m: &mut Model, ticket: String) {
     m.api.send(asks::through_door(&ticket), move |m, reply, tx| {
         let Some(form) = m.form.as_mut().filter(|f| matches!(&f.door, Doorway::Open(door) if door.ticket == mine)) else { return };
         match reply {
-            Ok(Passed { passed: true, settings }) => {
+            Ok(Passed { passed: true, settings, .. }) => {
                 form.door = Doorway::Through;
                 form.ticket = Some(mine);
                 form.fill(&settings.unwrap_or_default());

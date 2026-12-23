@@ -113,7 +113,31 @@ A title's folder is chosen once and kept. Names are composed Unicode (NFC) witho
 
 A file is opened before it is believed: it must have a picture, run for about the right time (half to two and a half times what the lists say), be no less sharp than it claims, and not be much smaller than its post. Nothing is ever written over except the file an order was meant to replace, and that one only while it is still the file arrtery knows. Hours can pass between choosing a place and using it, so the disk refuses in the same step as the move, and another place is chosen.
 
-arrtery leaves a small file of its own at the top of each root it may write to. A folder without it is not the disk we know. A single file missing from a healthy root for three looks and two days is gone. Two or more, or all there is, are asked about.
+A single file missing from a healthy root for three looks and two days is gone. Two or more, or all there is, are asked about.
+
+## Folders that come and go
+
+There are two roots, `tv` and `films`. The names are their ids and never change, whatever path they are at, so a library can move to a bigger disk and every `Place` stays true.
+
+A disk that is not there leaves the folder it was mounted on, and that looks exactly like an empty library. So arrtery leaves a small file, `.arrtery-folder`, at the top of each root it may write to, with a random name in it, and remembers the name.
+
+| The folder | is |
+|---|---|
+| has our file, with the right name | the one we know, even if nothing else is in it |
+| has our file with another name | another disk. Away |
+| has no such file and nothing else | what a disk leaves behind. Away |
+| has no such file, and at least half as many videos as last time | the one we know, and somebody tidied up. The file is put back |
+| has no such file, and fewer | another disk, as far as anybody can tell. Away |
+
+Away means: nothing is deleted, nothing is ordered in its place, the owner is told, and it comes back by itself. Should the table be wrong, rule 3 still holds, because many files that vanish at once are asked about.
+
+- **The file is written only when the owner chooses a folder**, and never into one that looks as if something should be mounted on it. A folder that could not be marked then is marked later, once it can be written to and has something in it. An empty one is never marked by itself: it could be the wrong one.
+- **A folder that has such a file already keeps it.** It is how a library is recognised that moved, or that another arrtery looked after.
+- **Choosing the same path again changes nothing**, because the app always sends both and one may be away. Whoever replaced the disk says so with `anew`.
+- **Whether something should be mounted there**: it is certain when `/etc/fstab` names the folder, or one above it, and it is on the same disk as what is around it; also for an empty folder right under `/Volumes`. An empty folder on the system's own disk under `/mnt`, `/media` or `/run/media` is only suspicious. The certain ones are refused or away; the suspicious ones get a warning. Neither is guessed for a folder that is a disk by itself, as in a container.
+- **One root inside the other is never harmless**, nor is one that holds arrtery's own folder: every film below the shows would be taken for a show and moved as one. They are compared by what the disk says they are, not by how they are written, so links and capitals fool nobody.
+- **A task looks at each root** once a minute, and sooner while somebody is looking at the page. Everybody else gets what it saw last. A disk that hangs, as a network share does when the other machine is off, stops only its own task; after half a minute without a sign of life it counts as away. Looking writes nothing, so sleeping disks stay asleep.
+- **Counting the videos** takes minutes on a big network share. It happens in the same task, after choosing, after coming back and once a day, and the number grows on the page meanwhile.
 
 ## Numbering
 
@@ -125,11 +149,11 @@ Every word between a title and its episode has to be explained: a year, a countr
 
 ## Processes, tasks and failure
 
-One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
+One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
-The web server has one thread for the network and four workers for whatever touches the disk or the database. Neither ever waits for somebody outside: that is a task's work, and when it is done it tells the open pages what to fetch again. An answer may take fifteen minutes to leave, because the app is five megabytes and a phone can be far away. A connection may hold a quarter of a megabyte that is on its way: a Mac gives sixteen times that, all connections share one pool, and nobody else on the machine should notice that arrtery is busy.
+The web server has one thread for the network and four workers for whatever touches the database. None of them ever waits for somebody outside: that is a task's work, and when it is done it tells the open pages what to fetch again. Two kinds of request do have to wait, and have workers of their own (`server/app/lanes.blood`) so that they hold up nobody else: four for what waits for a disk or tries a connection, which ends after twenty seconds, and one for passwords, which are slow on purpose. An answer may take fifteen minutes to leave, because the app is five megabytes and a phone can be far away. A connection may hold a quarter of a megabyte that is on its way: a Mac gives sixteen times that, all connections share one pool, and nobody else on the machine should notice that arrtery is busy.
 
-On `SIGTERM` it takes no new requests, gives those under way five seconds, ends every request to the outside and stops. On anything worse it loses nothing that was said to be saved. Two servers never share a folder: the first holds a lock in it.
+On `SIGTERM` it takes no new requests, gives those under way five seconds, ends every request to the outside and stops. For a disk that hangs it does not wait. On anything worse it loses nothing that was said to be saved. Two servers never share a folder: the first holds a lock in it.
 
 What goes wrong is one line on standard error with the word `problem:` in it. Before it can start at all, the same line is the last one, and it ends with 1.
 
@@ -139,7 +163,23 @@ SQLite in WAL mode, one connection that writes and two that only read, all SQL i
 
 ## Security
 
-Sign-in is always on. First-run setup only answers private addresses. Passwords are Argon2id; session and API tokens are random and stored only as hashes. Cookies are HttpOnly and SameSite=Strict, and every changing request needs the `X-Arrtery` header. Outgoing requests go through one service, `arrtery.Web`, which checks certificates, limits size and time, and strips secrets from anything it reports.
+Sign-in is always on. Every address but three asks who you are: how things stand, making the owner, and signing in. A new address is protected without doing anything for it (`Desk` in `server/app/serve.blood`).
+
+**The first owner.** arrtery cannot see where a request comes from, so it cannot tell the sofa from the street. Instead an owner can be made only while there is none and only during the first hour after a start. Later the app says to restart arrtery, which only somebody at the machine can do. The hour is counted on a clock that setting the time does not change.
+
+**Passwords** are Argon2id with 64 MB and four passes: a tenth of a second on a new Mac, about a second on a small board. At least eight characters, not the name, and not one of everybody's first guesses; nothing else is asked. When the cost goes up, whoever signs in brings their password along.
+
+**Wrong tries** are counted by name and for everybody together. Five are free, then each doubles the wait, up to a minute. A stranger who never stops could keep the owner out that way, so a browser that was signed in before carries a cookie that says so and is counted by itself. It opens nothing.
+
+**Sessions and keys** are 32 random bytes, stored only as SHA-256 and compared in constant time. A session ends 60 days after it was last used and after a year in any case; signing out ends it at once, also for pages that are listening. Another password ends all others. A key does what a browser does, except changing the password.
+
+**The cookie** is HttpOnly and SameSite=Strict. When the browser came by https it is also Secure and called `__Host-arrtery`. arrtery goes by `X-Forwarded-Proto`, `Forwarded`, or an `Origin` that begins with `https://`. Nobody has to be trusted for that: whoever lies about it only makes their own cookie stricter.
+
+**Requests that change something** need the `X-Arrtery` header, which no other site can make a browser send. On top of that `Sec-Fetch-Site` has to say `same-origin`, or, where a browser does not send it, `Origin` has to name the host the request went to. A proxy without https in front of arrtery must pass on `Host` or `X-Forwarded-Host`.
+
+**Secrets of others**, such as API keys and Plex's token, are kept in the database as they are, because arrtery has to use them. The file belongs to its user alone (0600, in a folder that is 0700). That keeps out other users of the machine, and the web: no answer, log line or error has one. It does not keep out whoever runs programs as the same user, root, or whoever gets hold of a backup or of the disk. Encrypting them would not change that, since the key would lie beside them. A secret that is left out of a change is used only at the address it was given for: otherwise whoever got hold of one session could have every key sent to a server of their own.
+
+Outgoing requests go through one service, `arrtery.Web`, which checks certificates, limits size and time, and strips secrets from anything it reports.
 
 TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, nginx, HAProxy). It also makes the app lighter on a phone: without HTTPS a browser gives Rune no GPU.
 
