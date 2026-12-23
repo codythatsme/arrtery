@@ -14,6 +14,16 @@ test "a container's path becomes a place by the longest root, and never by half 
     assert k.place("/data/complete/") is .None
     assert k.place("/data/complete/../../etc") is .None
 }
+test "a place and a container's path lead to each other" {
+    let k = kit()
+    for path in ["/data/complete/Show.[a1-7]/e1.mkv", "/data/other/x"] { assert k.theirs(k.place(path) ?? return) == .Some(path.clone()) }
+    assert k.theirs(Place { root: "elsewhere", path: "x" }) is .None
+    assert k.theirs(Place { root: "all", path: "../x" }) is .None
+    let w = Kit { roots: [Root { id: "films", theirs: "D:\\Films" }], ..kit() }
+    assert w.place("D:\\Films\\Paper Lanterns (2024)\\a.mkv") == .Some(Place { root: "films", path: "Paper Lanterns (2024)/a.mkv" })
+    assert w.theirs(Place { root: "films", path: "Paper Lanterns (2024)/a.mkv" }) == .Some("D:\\Films\\Paper Lanterns (2024)\\a.mkv")
+    assert w.place("D:\\Films2\\a.mkv") is .None
+}
 test "a root itself is never a place" {
     assert !Place { root: "done", path: "" }.sound()
     assert !Place { root: "done", path: "a/../.." }.sound()

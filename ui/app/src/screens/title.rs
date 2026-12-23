@@ -1,28 +1,64 @@
-use super::shell::{TOP, scroller};
+use super::choices::look_and_size;
+use super::page::{missing, top};
+use super::shell::scroller;
+use crate::api::asks::{self, HowMuch};
 use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::parts::{Button, Loud, beat, chip, chips, glow, hair, notice, poster, progress, sign};
-use crate::look::{Look, icons, parts, type_};
-use crate::model::{Model, Route};
+use crate::look::{Look, icons, motion, parts, type_};
+use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
+
+impl Model {
+    /// How much of it they would like from now on. The screen moves at once, and moves back if the server says no.
+    fn want(&mut self, id: u64, how_much: HowMuch, tx: &mut Tx) {
+        let Some(t) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()) else { return };
+        let was = t.want.clone();
+        let (word, said) = match how_much {
+            HowMuch::All => ("all", "On the list.".to_owned()),
+            HowMuch::New => ("new", "Only what comes out from now on.".into()),
+            HowMuch::None => ("none", "arrtery stops looking. What is here stays.".into()),
+            HowMuch::Season(n) => (was.as_str(), format!("Season {n} is on the list.")),
+            HowMuch::Unit(_) => (was.as_str(), "On the list.".into()),
+        };
+        t.want = word.to_owned();
+        self.say(said, tx);
+        self.tell(asks::want(id, how_much), move |m, _, _| m.fetch_title(id), move |m| {
+            if let Some(t) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
+                t.want = was;
+            }
+        });
+    }
+
+    /// The order that brings a unit right now.
+    fn order_of(&self, unit: u64) -> Option<&Order> {
+        self.orders.value.as_ref()?.now.iter().find(|o| o.unit == unit)
+    }
+
+    /// Ends the order for a unit, and leaves it at that.
+    fn stop(&mut self, id: u64, unit: u64, tx: &mut Tx) {
+        let Some(order) = self.order_of(unit).map(|o| o.id.clone()) else {
+            // It has come or gone meanwhile.
+            self.fetch_title(id);
+            return;
+        };
+        self.say("Stopped. Nothing you have is touched.", tx);
+        self.tell(asks::drop_order(&order, false), move |m, _, _| m.fetch_title(id), |_| {});
+    }
+
+    fn another(&mut self, id: u64, unit: u64, here: bool, tx: &mut Tx) {
+        let words = if here { "Looking for another. The one you have stays until it is here." } else { "Trying another one." };
+        self.say(words, tx);
+        self.tell(asks::another(unit), move |m, _, _| m.fetch_title(id), |_| {});
+    }
+}
 
 pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
     let slot = m.title.get(&id);
     let Some(t) = slot.and_then(|s| s.value.as_ref()) else {
-        let failed = slot.and_then(|s| s.failed.as_ref()).map(|why| notice(l, "failed", None, &why.said()));
-        return scroller(l, col().w_full().px(l.margin()).pt(28.0).gap(20.0).child(back(l)).child_if(failed));
-    };
-    let top = if l.wide { TOP } else { l.safe[0] };
-    let art = |w: f32| {
-        el().radius(14.0).shadow(18.0, 48.0, rune::Color::BLACK.alpha(if l.dark { 0.55 } else { 0.28 })).child(poster(
-            &m.posters,
-            l,
-            &t.title,
-            w,
-            w * 1.5,
-            14.0,
-        ))
+        let failed = slot.and_then(|s| s.failed.as_ref());
+        return scroller(l, col().w_full().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).gap(20.0).child(back(l)).child(missing(l, failed)));
     };
 
     let mut facts: Vec<String> = t.title.year.iter().map(u32::to_string).collect();
@@ -42,13 +78,13 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
     let lead = col().w_full().gap(10.0).child(l.voice(t.title.title.clone())).child(l.soft(facts.join(" · ")));
     let about = l.body(t.about.clone()).max_w(TEXT);
     let body = match &t.unit {
-        Some(unit) => film(l, t, unit, m, now),
+        Some(unit) => film(m, l, t, unit, now),
         None => show(m, l, t, now),
     };
     let unsure = t.unsure.first().map(|u| which(l, t.title.id, u));
 
     let page = if l.wide {
-        row().w_full().px(l.margin()).pt(48.0).gap(56.0).items_start().child(col().w(300.0).gap(24.0).child(art(300.0))).child(
+        row().w_full().px(l.margin()).pt(48.0).gap(56.0).items_start().child(col().w(300.0).gap(24.0).child(art(m, l, &t.title, 300.0))).child(
             col()
                 .grow(1.0)
                 .flex_basis(0.0)
@@ -59,7 +95,8 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
                 .child(standing(l, t))
                 .child(about)
                 .child_if(unsure)
-                .child(body),
+                .child(body)
+                .child(more(l, t)),
         )
     } else {
         col()
@@ -68,18 +105,102 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
             .pt(4.0)
             .gap(22.0)
             .child(back(l))
-            .child(row().w_full().justify_center().child(art(184.0)))
+            .child(row().w_full().justify_center().child(art(m, l, &t.title, 184.0)))
             .child(lead)
             .child(standing(l, t))
             .child(about)
             .child_if(unsure)
             .child(body)
+            .child(more(l, t))
     };
-    scroller(l, col().w_full().child(glow(l, &m.posters, Some(&t.title), if l.wide { 640.0 } else { 540.0 }).offset(0.0, -top)).child(page))
+    scroller(l, col().w_full().child(glow(l, &m.posters, Some(&t.title), if l.wide { 640.0 } else { 540.0 }).offset(0.0, -top(l))).child(page))
 }
 
 /// The text, the question and the episodes end at the same line.
-const TEXT: f32 = 720.0;
+pub const TEXT: f32 = 720.0;
+
+/// The poster a page is about.
+pub fn art(m: &Model, l: &Look, title: &TitleRef, w: f32) -> El {
+    let shade = rune::Color::BLACK.alpha(if l.dark { 0.55 } else { 0.28 });
+    el().radius(14.0).shadow(18.0, 48.0, shade).child(poster(&m.posters, l, title, w, w * 1.5, 14.0))
+}
+
+/// What concerns all of it, and is not needed every day.
+fn more(l: &Look, t: &TitleDetail) -> El {
+    let id = t.title.id;
+    let all = if t.title.kind == Kind::Film { "films" } else { "shows" };
+    let choice = look_and_size(Choice { look: t.quality.look, size: t.quality.size });
+    let quality = if t.quality.own { format!("{choice}, only for this one") } else { format!("{choice}, like all {all}") };
+    let files = if t.bytes > 0 { format!("With or without its files, {}", words::space(t.bytes)) } else { "It has no files yet".to_owned() };
+    let line = |key: &'static str, name: &str, second: String, to: Route| {
+        col().key(key).w_full().child(hair(l)).child(
+            row()
+                .key("open")
+                .role("link")
+                .label(format!("{name}. {second}"))
+                .w_full()
+                .gap(12.0)
+                .py(13.0)
+                .items_center()
+                .radius(10.0)
+                .hover_fill(l.c.line.alpha(0.6))
+                .focusable(true)
+                .press_scale(0.99)
+                .motion(motion::TOUCH)
+                .on_press(move |m: &mut Model, tx: &mut Tx| m.go(to.clone(), tx))
+                .child(col().grow(1.0).shrink().gap(1.0).child(l.body(name)).child(l.small(second)))
+                .child(sign(&icons::ONWARD, 18.0, l.c.soft)),
+        )
+    };
+    col()
+        .key("more")
+        .w_full()
+        .max_w(TEXT)
+        .child(line("quality", "How good it should look", quality, Route::TitleQuality(id)))
+        .child(line("remove", "Remove it from the library", files, Route::TitleRemove(id)))
+        .child(hair(l))
+}
+
+/// What can be done about one unit, as it stands now.
+fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
+    let (id, unit) = (t.title.id, u.id);
+    let what = u.episode.map_or_else(|| t.title.title.clone(), |n| format!("episode {n}"));
+    let button = |key: &'static str, words: &'static str, loud: Loud, press: fn(&mut Model, u64, u64, &mut Tx)| {
+        Button::new(key, words, loud).small().label(format!("{words}: {what}")).go(l, move |m: &mut Model, tx: &mut Tx| press(m, id, unit, tx))
+    };
+    let film = t.title.kind == Kind::Film;
+    let get: fn(&mut Model, u64, u64, &mut Tx) =
+        if film { |m, id, _, tx| m.want(id, HowMuch::All, tx) } else { |m, id, unit, tx| m.want(id, HowMuch::Unit(unit), tx) };
+    let choose = button("choose", "Choose a copy myself", Loud::Soft, |m, id, unit, tx| m.go(Route::Copies(id, unit), tx));
+    let mut out = row().key("ways").w_full().flex_wrap().gap(8.0);
+    match u.status {
+        Status::Unwanted => {
+            out = out.child(button("get", if film { "Get this film" } else { "Get this one" }, Loud::Main, get)).child(choose);
+        }
+        Status::NotOut => {}
+        Status::Wanted => {
+            out = out.child(choose);
+            if film {
+                out = out.child(button("stop", "Stop looking", Loud::Soft, |m, id, _, tx| m.want(id, HowMuch::None, tx)));
+            }
+        }
+        Status::Ordered | Status::Fetching | Status::Filing => {
+            out = out.child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, false, tx))).child(choose);
+            if m.order_of(unit).is_some() {
+                out = out.child(button("stop", "Stop", Loud::Soft, |m, id, unit, tx| m.stop(id, unit, tx)));
+            }
+        }
+        Status::Here => {
+            out = out.child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, true, tx))).child(choose);
+        }
+        // The file is out of sight because its folder is, so that is where to look.
+        Status::Suspect => {
+            out = out.child(button("folders", "Look at the folders", Loud::Soft, |m, _, _, tx| m.go(Route::Setting(Corner::Folders), tx)));
+        }
+        Status::Other => {}
+    }
+    out
+}
 
 /// A name that could mean several things, and the ways to say which. It is asked once, and the answer is kept.
 fn which(l: &Look, title: u64, u: &Unsure) -> El {
@@ -105,7 +226,7 @@ fn which(l: &Look, title: u64, u: &Unsure) -> El {
         .child(answers)
 }
 
-fn back(l: &Look) -> El {
+pub fn back(l: &Look) -> El {
     parts::back(l, "Back to the library", |m: &mut Model, tx: &mut Tx| m.go(Route::Library, tx))
 }
 
@@ -145,7 +266,7 @@ fn inside(file: &VideoFile) -> String {
     out.join(", ")
 }
 
-fn film(l: &Look, t: &TitleDetail, unit: &Unit, m: &Model, now: i64) -> El {
+fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
     let mut list = col().w_full().max_w(TEXT);
     let mut line = |what: &str, value: String| {
         let made = row().w_full().gap(20.0).py(13.0).child(l.soft(what.to_owned()).w(110.0)).child(l.body(value).grow(1.0).shrink());
@@ -155,7 +276,6 @@ fn film(l: &Look, t: &TitleDetail, unit: &Unit, m: &Model, now: i64) -> El {
         line("Copy", format!("{}, {}", words::look(file.look), words::space(file.bytes)));
         line("Inside", inside(file));
     } else {
-        line("Wanted in", format!("{}, {}", words::look(t.quality.look), words::size(t.quality.size).to_lowercase()));
         if let Some(at) = unit.next_try {
             line("Next look", words::until(at, m.clock, now));
         }
@@ -163,7 +283,11 @@ fn film(l: &Look, t: &TitleDetail, unit: &Unit, m: &Model, now: i64) -> El {
     if !unit.watched_by.is_empty() {
         line("Watched by", words::listed(&unit.watched_by));
     }
-    list.child(hair(l))
+    let mut out = col().w_full().gap(20.0).child(ways(m, l, t, unit));
+    if unit.file.is_some() || unit.next_try.is_some() || !unit.watched_by.is_empty() {
+        out = out.child(list);
+    }
+    out
 }
 
 fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
@@ -182,17 +306,64 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     });
     let mut list = col().key(format!("episodes-{}", season.number)).role("list").label("Episodes").w_full().max_w(TEXT);
     for unit in &season.units {
-        list = list.child(hair(l)).child(episode(m, l, unit, now));
+        list = list.child(hair(l)).child(episode(m, l, t, unit, now));
     }
+    // What nobody asked for, of the season on screen.
+    let rest = season.units.iter().filter(|u| u.status == Status::Unwanted).count();
+    let (id, number) = (t.title.id, season.number);
+    let rest = (rest > 0).then(|| {
+        let words = match (rest == season.units.len(), number) {
+            (true, 0) => "Get the specials".to_owned(),
+            (true, n) => format!("Get season {n}"),
+            (false, _) => format!("Get the other {rest}"),
+        };
+        row().child(
+            Button::new("get-season", words, Loud::Soft)
+                .small()
+                .go(l, move |m: &mut Model, tx: &mut Tx| m.want(id, HowMuch::Season(number), tx)),
+        )
+    });
     let tally = if season.here == season.of {
         format!("All {} episodes are here", season.of)
     } else {
         format!("{} of {} episodes are here", season.here, season.of)
     };
-    col().w_full().gap(16.0).pt(8.0).child(chips("Season", picks.collect::<Vec<_>>())).child(l.small(tally)).child(list.child(hair(l)))
+    col()
+        .w_full()
+        .gap(16.0)
+        .pt(4.0)
+        .child(how_much(l, t))
+        .child(rune::el().h(8.0))
+        .child(chips("Season", picks.collect::<Vec<_>>()))
+        .child(l.small(tally))
+        .child_if(rest)
+        .child(list.child(hair(l)))
 }
 
-fn episode(m: &Model, l: &Look, u: &Unit, now: i64) -> El {
+/// Asking for a show and stopping are one question: how much of it.
+fn how_much(l: &Look, t: &TitleDetail) -> El {
+    let id = t.title.id;
+    let said = match t.want.as_str() {
+        "all" => "arrtery gets every episode, old and new.",
+        "new" => "arrtery gets what comes out from now on, and leaves the rest.",
+        "none" => "arrtery gets nothing by itself. What is here stays.",
+        _ => "arrtery gets the parts that were asked for.",
+    };
+    let answers = [("all", "Everything", HowMuch::All), ("new", "Only new episodes", HowMuch::New), ("none", "Nothing more", HowMuch::None)]
+        .into_iter()
+        .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
+        .map(|(word, words, how_much)| chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx)));
+    col()
+        .key("how-much")
+        .w_full()
+        .max_w(TEXT)
+        .gap(10.0)
+        .child(l.heading("What arrtery gets"))
+        .child(chips("How much of it", answers.collect::<Vec<_>>()))
+        .child(l.small(said))
+}
+
+fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
     let here = u.status == Status::Here;
     let quiet = matches!(u.status, Status::NotOut | Status::Unwanted);
     let day = u.airs.as_deref().map(|d| words::day(d, m.clock, now));
@@ -224,23 +395,47 @@ fn episode(m: &Model, l: &Look, u: &Unit, now: i64) -> El {
         words_of = words_of.child(el().h(5.0)).child(progress(l, "progress", got as f32 / of as f32, &format!("{} downloaded", u.title)));
     }
     let number = u.episode.map(|n| n.to_string()).unwrap_or_default();
+    // What is said is what is seen, and where only a sign is seen, what it means.
     let label = format!(
-        "Episode {number}, {}. {}",
+        "Episode {number}, {}. {}{}",
         u.title,
-        u.said
-            .clone()
-            .or(day.filter(|_| u.status == Status::NotOut).map(|d| format!("Comes {d}")))
-            .unwrap_or_else(|| words::status(u.status).into())
+        if second.is_empty() { String::new() } else { format!("{}. ", second.join(". ")) },
+        day.filter(|_| u.status == Status::NotOut).unwrap_or_else(|| words::status(u.status).into())
     );
-    row()
-        .key(format!("unit-{}", u.id))
-        .role("listitem")
+    // Everything about one episode is behind a press on it.
+    let id = u.id;
+    let open = m.asking.unit == Some(id);
+    let mut face = row()
+        .key("open")
         .label(label)
         .w_full()
         .gap(16.0)
         .py(13.0)
         .items_center()
+        .radius(10.0)
         .child(text(number).font(type_::BODY.features("'tnum' 1")).color(l.c.soft).w(24.0))
         .child(words_of)
-        .child(right)
+        .child(right);
+    let can = u.status != Status::NotOut && u.status != Status::Other;
+    if can {
+        face = face
+            .role("button")
+            .expanded(open)
+            .focusable(true)
+            .press_on_return()
+            .hover_fill(l.c.line.alpha(0.5))
+            .on_press(move |m: &mut Model| m.asking.unit = (!open).then_some(id))
+            .child(sign(&icons::ONWARD, 16.0, l.c.soft).icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }).motion(motion::TOUCH));
+    } else {
+        face = face.role("group").child(el().w(16.0));
+    }
+    let mut out = col().key(format!("unit-{id}")).role("listitem").w_full().child(face);
+    if open && can {
+        let mut inside_of = col().key("inside").w_full().pl(40.0).pb(16.0).gap(12.0).transition(rune::Transition::opacity());
+        if let Some(file) = &u.file {
+            inside_of = inside_of.child(l.small(format!("{}, {}. {}", words::look(file.look), words::space(file.bytes), words::capital(&inside(file)))));
+        }
+        out = out.child(inside_of.child(ways(m, l, t, u)));
+    }
+    out
 }

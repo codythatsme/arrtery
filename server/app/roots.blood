@@ -1,0 +1,228 @@
+/// Looks at each folder arrtery looks after, again and again, and remembers what was there. Whoever asks gets what was
+/// seen last, so a disk that hangs keeps nobody waiting. docs/architecture.md, "Folders that come and go".
+namespace app
+
+@derive(Eq, Show) pub struct Seen {
+    path: str
+    there: bool
+    writable: bool = false
+    free: Option<u64> = .None
+    videos: u64 = 0
+    counting: bool = false
+    snag: Option<arrtery.Snag> = .None
+    said: str = ""              // what the owner should know, whether it is there or not
+}
+
+pub shareable service Roots {
+    /// What was at this path the last time. `.None`: nobody has looked yet.
+    fn seen(id: str, path: str) -> Option<Seen>
+    /// Look again now, and not only when it is time.
+    fn look(id: str)
+    /// Waits until it was looked at and counted, but no longer than this.
+    fn settle(id: str, path: str, ms: u64)
+
+    // For the task that looks.
+    fn begin(id: str)
+    /// Still alive, and so many videos so far. False: stop, somebody wants something else.
+    fn beat(id: str, path: str, videos: u64) -> bool
+    /// True when somebody looking at a page should know.
+    fn put(id: str, seen: Option<Seen>) -> bool
+    /// Waits for `look`, or for so long. False: arrtery is stopping.
+    fn next(id: str, wait_s: u64) -> bool
+    fn close()
+}
+
+/// In the order they are shown.
+pub const ROOTS: [str; 2] = ["tv", "films"]
+pub fn what_is_in(id: str) -> str { if id == "tv" { "shows" } else { "films" } }
+
+/// Longer than this without a sign of life, and the disk does not answer.
+const HANGS_NS: u64 = 30_000_000_000
+const OLD_NS: u64 = 3_000_000_000
+const SOON_NS: u64 = 1_000_000_000
+
+struct Watched { seen: Option<Seen> = .None, busy: bool = false, stale: bool = false, beat: u64 = 0, told: u64 = 0 }
+struct Watching { tv: Watched = Watched {}, films: Watched = Watched {}, closed: bool = false }
+fn Watching.of(w: Watching, id: str) -> Watched { if id == "tv" { w.tv.clone() } else { w.films.clone() } }
+fn Watching.set(mut w: Watching, id: str, move x: Watched) { if id == "tv" { w.tv = move x } else { w.films = move x } }
+
+pub layer Roots.Watched: Roots needs { std.sys.Clock, Bell } {
+    let all: std.sync.Mutex<Watching> = nothing_seen()
+    defer forget_seen(move all)
+    let tv: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move tv)
+    let films: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move films)
+
+    fn seen(id: str, path: str) -> Option<Seen> {
+        let w = all.with { mut a => a.of(id) }
+        let now = std.sys.Clock.now()
+        if w.busy && now > w.beat + HANGS_NS {
+            let snag = gone(.TimedOut, path, what_is_in(id))
+            return .Some(Seen { path: path.clone(), there: false, videos: if w.seen is .Some(s) { s.videos } else { 0 }, said: snag.said.clone(), snag: .Some(snag) })
+        }
+        let .Some(s) = w.seen else { return .None }
+        if s.path != path { return .None }
+        // While somebody is looking at the page it should not be a minute behind.
+        if !w.busy && now > w.beat + OLD_NS { if id == "tv" { nudge(tv) } else { nudge(films) } }
+        .Some(s)
+    }
+    fn look(id: str) {
+        all.with { mut a =>
+            let w = a.of(id)
+            w.stale = true
+            a.set(id, move w)
+        }
+        if id == "tv" { nudge(tv) } else { nudge(films) }
+    }
+    fn settle(id: str, path: str, ms: u64) {
+        let end = std.sys.Clock.now() + ms * 1_000_000
+        while std.sys.Clock.now() < end {
+            let w = all.with { mut a => a.of(id) }
+            if !w.stale && w.seen is .Some(s) && s.path == path && !s.counting { return }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+    }
+    fn begin(id: str) {
+        let now = std.sys.Clock.now()
+        all.with { mut a =>
+            let w = a.of(id)
+            w.busy = true
+            w.stale = false
+            w.beat = now
+            a.set(id, move w)
+        }
+    }
+    fn beat(id: str, path: str, videos: u64) -> bool {
+        let now = std.sys.Clock.now()
+        let (go_on, tell): (bool, bool) = all.with { mut a =>
+            let w = a.of(id)
+            w.beat = now
+            let tell = false
+            if w.seen is .Some(s) && s.path == path && s.counting && videos > s.videos {
+                w.seen = .Some(Seen { videos, ..s.clone() })
+                tell = now > w.told + SOON_NS
+                if tell { w.told = now }
+            }
+            let go_on = !w.stale && !a.closed
+            a.set(id, move w)
+            (go_on, tell)
+        }
+        if tell { Bell.changed(["folders"]) }
+        go_on
+    }
+    fn put(id: str, seen: Option<Seen>) -> bool {
+        let now = std.sys.Clock.now()
+        all.with { mut a =>
+            let w = a.of(id)
+            let news = without_room(w.seen) != without_room(seen)
+            w.seen = seen.clone()
+            w.busy = seen is .Some(s) && s.counting
+            w.beat = now
+            a.set(id, move w)
+            news
+        }
+    }
+    fn next(id: str, wait_s: u64) -> bool {
+        let open = if id == "tv" { wait_for(tv, wait_s) } else { wait_for(films, wait_s) }
+        open && !all.with { mut a => a.closed }
+    }
+    fn close() {
+        all.with { mut a => { a.closed = true } }
+        tv.close()
+        films.close()
+    }
+}
+
+/// How much room there is changes all the time, and nobody waits for it.
+fn without_room(s: Option<Seen>) -> Option<Seen> { match s { .Some(x) => .Some(Seen { free: .None, ..x.clone() }), .None => .None } }
+fn nothing_seen() -> std.sync.Mutex<Watching> { std.sync.Mutex.new(Watching {}) }
+fn forget_seen(move all: std.sync.Mutex<Watching>) { let _ = std.sync.Mutex.into_inner(move all) }
+fn wake_up() -> std.sync.Channel<bool> { std.sync.Channel.new(1) }
+/// There is room for one. More would say the same.
+fn nudge(c: std.sync.Channel<bool>) { let _ = c.try_send(true) }
+fn wait_for(c: std.sync.Channel<bool>, wait_s: u64) -> bool { !(c.recv_timeout(wait_s * 1_000_000_000) is .Err(.Closed)) }
+fn throw_away(move c: std.sync.Channel<bool>) { std.sync.Channel.release(move c) }
+
+// ---- the task
+
+const DAY_S: u64 = 86_400
+const EVERY_S: u64 = 60
+
+/// What the task remembers between two looks.
+struct Memory { counted: str = "", at: u64 = 0, away: bool = false, judged: Option<u64> = .None }
+
+/// One for each root, so that a disk that hangs hides nothing about the other.
+pub fn watch(id: str) needs { Roots, Bell, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+    let m = Memory {}
+    loop {
+        try { watch_once(id, mut m)? } catch { native.DbTrouble { said, .. } => problem("Looking at the folder with your ${what_is_in(id)}: $said") }
+        if !Roots.next(id, EVERY_S) { return }
+    }
+}
+
+fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    Roots.begin(id)
+    let .Some(r) = store.root(id)? else {
+        if Roots.put(id, .None) { Bell.changed(["folders", "health"]) }
+        return
+    }
+    let what = what_is_in(id)
+    let g = look_at(r.path, what)
+    let verdict = if g.there { judge(r.mark, g) } else { Verdict.Ours }
+    if verdict == .Lost {
+        // Somebody tidied our file away, or this is another disk. Going by what is in it takes a while, so not every minute.
+        if m.judged is .Some(at) && Now.running() < at + 600 { verdict = .Other } else {
+            let n = count_videos(r.path, id) ?? { return }
+            m.judged = .Some(Now.running())
+            verdict = if r.videos > 0 && n * 2 >= r.videos { .Ours } else { .Other }
+            if verdict == .Ours && leave_mark(r.path, r.mark) { note("The file by which arrtery knows ${r.path} was gone. Everything else is there, so it was put back.") }
+        }
+    }
+    if verdict == .Unmarked { settle_mark(id, r.path, g)? }
+    if verdict == .Other {
+        let said = "The folder is there, but it is not the disk with your $what. Nothing is deleted. arrtery waits for the right one."
+        g = Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said }) }
+    }
+    if verdict == .Ours && g.there { m.judged = .None }
+    // A path that was never counted begins at nothing. One that was shows the last number until there is a better one.
+    let due = g.there && (m.counted != r.path || m.away || Now.running() >= m.at + DAY_S)
+    let s = Seen {
+        path: r.path.clone(), there: g.there, writable: g.writable, free: g.free, videos: r.videos, counting: due, snag: g.snag.clone()
+        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { "" }
+    }
+    if Roots.put(id, .Some(s.clone())) { Bell.changed(["folders", "health"]) }
+    if g.snag is .Some(x) { if !m.away { problem(x.said) } } else if m.away { note("The disk with your $what is back.") }
+    m.away = !g.there
+    if !due { return }
+    let n = count_videos(r.path, id) ?? { return }
+    m.counted = r.path.clone()
+    m.at = Now.running()
+    store.root_counted(id, r.path, n, Now.seconds())?
+    if Roots.put(id, .Some(Seen { videos: n, counting: false, ..s })) { Bell.changed(["folders"]) }
+}
+
+@derive(Copy, Eq, Show) enum Verdict {
+    Ours
+    Unmarked    // we never left our file here
+    Lost        // there is no file of ours any more
+    Other       // there is one, and it belongs to another folder
+}
+/// Whether a folder that is there is the one we know. `mark` is what we remember.
+fn judge(mark: str, g: Ground) -> Verdict {
+    if mark.is_empty() { return .Unmarked }
+    if g.mark == mark { return .Ours }
+    if !g.mark.is_empty() { return .Other }
+    // An empty folder is the oldest trick: the disk is gone, and this is what it was mounted on.
+    if g.empty { .Other } else { .Lost }
+}
+
+/// The owner chose this folder when it could not be written to, or looked as if nothing was mounted. Now it can be
+/// marked, once there is something in it: an empty one might still be the wrong one.
+fn settle_mark(id: str, path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble } {
+    if !g.mark.is_empty() { return store.root_marked(id, path, g.mark)? }
+    if g.empty || !g.writable || !g.doubt.is_empty() { return }
+    let mark = new_mark() ?? return
+    if leave_mark(path, mark) { store.root_marked(id, path, mark)? }
+}
+fn new_mark() -> str needs { std.sys.Random } fails { No } { std.enc.hex_str(random_bytes(12)?) }

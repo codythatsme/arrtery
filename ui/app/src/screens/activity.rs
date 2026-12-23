@@ -13,9 +13,9 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         None => String::new(),
         Some(0) => "Nothing is on its way right now.".into(),
         Some(1) => "One thing is on its way.".into(),
-        Some(n) => format!("{} things are on their way.", number(n)),
+        Some(n) => format!("{} things are on their way.", words::number(n)),
     };
-    let mut left = col().grow(1.0).flex_basis(0.0).shrink().gap(44.0);
+    let mut left = col().grow(1.0).flex_basis(0.0).shrink().gap(44.0).child_if(super::settings::trouble(m, l));
     if orders.is_none()
         && let Some(why) = &m.orders.failed
     {
@@ -97,8 +97,4 @@ fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
         .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
         .child(poster(&m.posters, l, &n.title, 52.0, 78.0, 7.0))
         .child(words.child(l.small(said)))
-}
-
-fn number(n: usize) -> String {
-    ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"].get(n).map_or_else(|| n.to_string(), |w| (*w).to_owned())
 }

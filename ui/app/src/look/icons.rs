@@ -19,6 +19,8 @@ icons! {
     BACK = "back", r#"<path d="M8.5 5.5 2 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     ONWARD = "onward", r#"<path d="M9.5 5.5 16 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#;
     CHECK = "check", r#"<path d="m5.5 12.5 4.3 4.3L18.8 7.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#;
+    PLUS = "plus", r#"<path d="M12 5.5v13M5.5 12h13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#;
+    DOWN = "down", r#"<path d="M12 5v13.5M6 12.7l6 5.8 6-5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#;
     CLOSE = "close", r#"<path d="m6.5 6.5 11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#;
     SEARCH = "search", r#"<circle cx="10.8" cy="10.8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m15.6 15.6 4.4 4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>"#;
     FOLDER = "folder", r#"<path d="M3.5 7a1.2 1.2 0 0 1 1.2-1.2h4.6l2 2.4h8a1.2 1.2 0 0 1 1.2 1.2v8.4a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>"#;
@@ -40,6 +42,10 @@ pub static MARK: Icon = Icon::svg(
     "arrtery",
     r#"<svg viewBox="10.4 11.6 41.6 41.6"><path fill="currentColor" fill-rule="evenodd" d="M44 21.6V18a4 4 0 0 1 8 0v29a4 4 0 0 1-8 0v-3.6A18.5 18.5 0 1 1 44 21.6ZM23.5 25.1v14.8a2.2 2.2 0 0 0 3.3 1.9l12.6-7.4a2.2 2.2 0 0 0 0-3.8l-12.6-7.4a2.2 2.2 0 0 0-3.3 1.9Z"/></svg>"#,
 );
+
+/// TMDB's own logo, in its own colours, as its terms ask of whoever uses its data. From
+/// https://www.themoviedb.org/about/logos-attribution, with the style sheet inside it written out.
+pub static TMDB: Icon = Icon::svg("TMDB", include_str!("../../assets/tmdb.svg"));
 
 #[cfg(test)]
 mod tests {
