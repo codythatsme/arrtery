@@ -1,0 +1,347 @@
+namespace jellyfin
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "jellyfin", name: "Jellyfin", role: .MediaServer
+        about: "Free and entirely yours. Needs a key from its dashboard."
+        settings: [
+            arrtery.Setting { key: "address", label: "Address", help: "Where Jellyfin answers, such as http://192.0.2.10:8096. You can copy it from your browser.", needed: true }
+            arrtery.Setting { key: "key", label: "API key", help: "In Jellyfin: Dashboard, then API Keys. Make a new one and call it arrtery.", input: .Secret, needed: true }
+            arrtery.Setting { key: "trust", label: "Trust this certificate", help: "Only for an address of your own with https, when testing says that nobody vouches for it. The test names what to put here." }
+        ]
+    }]
+}
+
+pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
+    let book: std.sync.Mutex<Book> = open_book()
+    defer close_book(move book)
+
+    fn sittings() -> Vec<arrtery.Sitting> fails { arrtery.Snag } {
+        let on = read(kit, "/Sessions", { d => {
+            let out: Vec<Session> = []
+            each_in(d, { s => if read_session(kit, s) is .Some(x) { out.push(x) } })
+            out
+        } })? ?? fail not_jellyfin()
+        // What they do not say of themselves is asked for once and kept: this is called every few seconds.
+        let shows: Vec<str> = []
+        for s in on { if s.show != "" && !shows.contains(s.show) && !book.with({ mut b => b.shows.contains(s.show) }) { shows.push(s.show.clone()) } }
+        // A sitting without its ids is still a sitting, so trouble here is not trouble.
+        let found = look_up(kit, shows) ?? Map.new()
+        for s in on {
+            if book.with({ mut b => b.credits.contains(s.item) }) { continue }
+            if (try credits_of(kit, s.item)) is .Ok(at) { book.with { mut b => b.credits.insert(s.item.clone(), at) } }
+        }
+        book.with { mut b => {
+            if b.shows.len() > 5_000 || b.credits.len() > 5_000 { b.shows.clear(); b.credits.clear() }
+            found.for_each({ k, v => { if !v.ids.is_empty() { b.shows.insert(k.clone(), v.clone()) } } })
+            for s in mut on {
+                s.sitting.credits_ms = b.credits.lookup(s.item) ?? 0
+                let known = b.shows.lookup(s.show) ?? continue
+                s.sitting.showing.name.ids = known.ids
+                s.sitting.showing.name.year = known.year
+            }
+        } }
+        [s.sitting.clone() for s in on]
+    }
+    fn past(since: u64) -> Vec<arrtery.Past> fails { arrtery.Snag } { history(kit, since)? }
+    fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { look_again(kit, places)? }
+    fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { is_there(kit, place)? }
+}
+
+/// What is known of a show, and where the credits begin in a film or episode.
+struct Known { ids: Vec<arrtery.Pair> = [], year: Option<u32> = .None }
+priv struct Book { shows: Map<str, Known>, credits: Map<str, u64> }
+priv fn open_book() -> std.sync.Mutex<Book> { std.sync.Mutex.new(Book { shows: Map.new(), credits: Map.new() }) }
+priv fn close_book(move book: std.sync.Mutex<Book>) { let _ = std.sync.Mutex.into_inner(move book) }
+
+// ---- asking -------------------------------------------------------------------------------------------------------
+
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn not_jellyfin() -> arrtery.Snag { snag(.Setup, "Something answers at that address, but it is not Jellyfin. If Jellyfin has a path behind its address, such as /jellyfin, that belongs to it.") }
+
+fn trust(kit: arrtery.Kit) -> arrtery.Trust {
+    let print = kit.setting("trust").trim()
+    if print.is_empty() { .Own } else { .Key { print } }
+}
+
+/// `.None` when Jellyfin does not know what was asked for.
+fn send(kit: arrtery.Kit, method: str, path: str, body: str) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
+    let key = ""
+    std.enc.push_percent(mut key, kit.setting("key").trim(), .Component)
+    let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Authorization", value: "MediaBrowser Token=\"$key\"" }, arrtery.Pair { key: "Accept", value: "application/json" }, arrtery.Pair { key: "Content-Type", value: "application/json" }]
+    let ask = arrtery.Ask { method: method.clone(), url: "${arrtery.address(kit.setting("address"), "/web")}$path", headers, body: std.bytes.of_str(body), most: 67_108_864, trust: trust(kit) }
+    let a = arrtery.Web.send(ask) catch {
+        arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Jellyfin running, and is that its address?", until }
+        s => fail s
+    }
+    match a.status {
+        404 => .None
+        401 => fail snag(.Login, "Jellyfin does not accept this key. Make a new one in its dashboard, under API Keys, and copy it here.")
+        403 => fail snag(.Login, "Jellyfin does not let this key do that. It takes one from its dashboard, under API Keys.")
+        429 => fail snag(.Offline, "Something in front of Jellyfin asks arrtery to be slower. It goes on by itself.")
+        503 => fail snag(.Offline, "Jellyfin is starting. That can take some minutes after an update.")
+        _ => {
+            if a.status >= 500 { fail snag(.Offline, "Jellyfin had trouble of its own (error ${a.status}).") }
+            if a.status > 299 { fail snag(.Unclear, "Jellyfin gave an answer that arrtery does not understand (${a.status}).") }
+            .Some(a)
+        }
+    }
+}
+fn read<T>(kit: arrtery.Kit, path: str, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Snag } {
+    let .Some(a) = send(kit, "GET", path, "")? else { return .None }
+    let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail not_jellyfin() }
+    .Some(f(doc.root()))
+}
+/// Some of their lists come bare.
+fn each_in(n: std.json.DocNode, f: |std.json.DocNode| -> () from { f }) {
+    let i = n.elems()
+    while i.next(n) is .Some(e) { f(e) }
+}
+
+/// Everything a question about items comes to, page by page. The whole of it or a failure. `f` says whether to go on.
+fn items(kit: arrtery.Kit, ask: Vec<arrtery.Pair>, f: |std.json.DocNode| -> bool from { f }) needs { arrtery.Web } fails { arrtery.Snag } {
+    let start = 0u64
+    loop {
+        let question = ask.clone()
+        question.push(arrtery.Pair { key: "startIndex", value: "$start" })
+        question.push(arrtery.Pair { key: "limit", value: "200" })
+        let got = 0u64
+        let more = true
+        let total = read(kit, "/Items${arrtery.query(question)}", { d => {
+            arrtery.each(d, "Items", { i => { got += 1; if more { more = f(i) } } })
+            arrtery.number(d, "TotalRecordCount")
+        } })? ?? fail not_jellyfin()
+        start += got
+        if !more || start >= total { return }
+        if got == 0 { fail snag(.Unclear, "Jellyfin says there are $total, and stopped after $start.") }
+    }
+}
+
+fn ids(i: std.json.DocNode) -> Vec<arrtery.Pair> {
+    let out: Vec<arrtery.Pair> = []
+    let .Some(p) = i.get("ProviderIds") else { return out }
+    for name in ["Tmdb", "Tvdb", "Imdb", "TvMaze"] { if arrtery.text(p, name) != "" { out.push(arrtery.Pair { key: std.text.lower(name), value: arrtery.text(p, name) }) } }
+    out
+}
+fn year(i: std.json.DocNode) -> Option<u32> { if arrtery.number(i, "ProductionYear") == 0 { .None } else { arrtery.number_if_any(i, "ProductionYear") } }
+
+fn look_up(kit: arrtery.Kit, keys: Vec<str>) -> Map<str, Known> needs { arrtery.Web } fails { arrtery.Snag } {
+    let out: Map<str, Known> = Map.new()
+    let i = 0u64
+    while i < keys.len() {
+        let some = keys.slice(i, std.num.min(i + 40, keys.len()))
+        i += some.len()
+        let _ = read(kit, "/Items?ids=${std.text.join(some, ",")}&fields=ProviderIds", { d => arrtery.each(d, "Items", { x => out.insert(arrtery.text(x, "Id"), Known { ids: ids(x), year: year(x) }) }) })?
+    }
+    out
+}
+
+/// Ten million of their ticks are a second.
+const TICKS: u64 = 10_000
+
+fn credits_of(kit: arrtery.Kit, item: str) -> u64 needs { arrtery.Web } fails { arrtery.Snag } {
+    let all = read(kit, "/MediaSegments/$item?includeSegmentTypes=Outro", { d => arrtery.gather(d, "Items", { s => if arrtery.text(s, "Type") == "Outro" { .Some(arrtery.number(s, "StartTicks") / TICKS) } else { .None } }) })? ?? []
+    if all.is_empty() { 0 } else { all[all.len() - 1] }
+}
+
+// ---- who is watching ----------------------------------------------------------------------------------------------
+
+struct Session { sitting: arrtery.Sitting, item: str, show: str }
+
+/// Every open app is listed. Only those that play a film or an episode are of interest.
+fn read_session(kit: arrtery.Kit, s: std.json.DocNode) -> Option<Session> {
+    let .Some(i) = s.get("NowPlayingItem") else { return .None }
+    if !(arrtery.text(i, "Type") is "Movie" | "Episode") { return .None }
+    let sitting = arrtery.Sitting {
+        id: arrtery.text(s, "Id"), who: person(arrtery.text(s, "UserId"), arrtery.text(s, "UserName"))
+        showing: showing(i, kit.place(arrtery.text(i, "Path"))), at_ms: 0, length_ms: arrtery.number(i, "RunTimeTicks") / TICKS
+        player: player_name(arrtery.text(s, "DeviceName"), arrtery.text(s, "Client")), address: arrtery.text(s, "RemoteEndPoint")
+    }
+    sitting.away = sitting.address != "" && !at_home(sitting.address)
+    let as_it_is = true
+    if s.get("PlayState") is .Some(p) {
+        sitting.at_ms = arrtery.number(p, "PositionTicks") / TICKS
+        sitting.paused = arrtery.yes(p, "IsPaused")
+        as_it_is = arrtery.text(p, "PlayMethod") is "DirectPlay" | ""
+        if arrtery.text(p, "SubtitleStreamIndex") != "" {
+            let chosen = arrtery.text(p, "SubtitleStreamIndex")
+            arrtery.each(i, "MediaStreams", { m => if arrtery.text(m, "Index") == chosen && arrtery.text(m, "Type") == "Subtitle" { sitting.captions = arrtery.language(arrtery.text(m, "Language")) } })
+        }
+    }
+    // The rest of this may still be there from what played before.
+    if !as_it_is && s.get("TranscodingInfo") is .Some(t) && t.is_object() {
+        sitting.video = if arrtery.yes(t, "IsVideoDirect") { .Remuxed } else { .Converted }
+        sitting.sound = if arrtery.yes(t, "IsAudioDirect") { .Remuxed } else { .Converted }
+        sitting.kbps = arrtery.number(t, "Bitrate") / 1_000
+        sitting.why = why(reasons(t))
+    } else if !as_it_is { sitting.video = .Remuxed; sitting.sound = .Remuxed }
+    .Some(Session { sitting, item: arrtery.text(i, "Id"), show: if arrtery.text(i, "Type") == "Episode" { arrtery.text(i, "SeriesId") } else { "" } })
+}
+
+fn person(id: str, name: str) -> arrtery.Person { arrtery.Person { id: id.clone(), name: if name.is_empty() { "Somebody" } else { name.clone() } } }
+
+fn showing(i: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.Showing {
+    let key = arrtery.text(i, "Id")
+    if arrtery.text(i, "Type") != "Episode" { return arrtery.Showing { name: arrtery.Name { kind: .Film, title: arrtery.text(i, "Name"), year: year(i), ids: ids(i) }, place, key } }
+    // The ids and the year in here are the episode's own.
+    arrtery.Showing {
+        name: arrtery.Name { kind: .Show, title: arrtery.text(i, "SeriesName") }
+        season: arrtery.number_if_any(i, "ParentIndexNumber"), episode: arrtery.number_if_any(i, "IndexNumber"), episode_title: arrtery.text(i, "Name"), place, key
+    }
+}
+
+fn player_name(device: str, app: str) -> str { if device.is_empty() || app.is_empty() || device == app { if device.is_empty() { app.clone() } else { device.clone() } } else { "$device ($app)" } }
+
+/// Jellyfin says from where, but not whether that is home. Homes have these addresses, and nobody else has.
+fn at_home(address: str) -> bool {
+    let a = std.text.lower(address)
+    if a.starts_with("::ffff:") { a = a["::ffff:".len()..].clone() }
+    if a.contains(":") {
+        // fc00::/7 and fe80::/10
+        return a == "::1" || a.starts_with("fc") || a.starts_with("fd") || a.starts_with("fe8") || a.starts_with("fe9") || a.starts_with("fea") || a.starts_with("feb")
+    }
+    let n = [std.num.parse_u64(p) ?? 999 for p in a.split(".")]
+    if n.len() != 4 { return false }
+    n[0] is 10 | 127 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] >= 16 && n[1] <= 31) || (n[0] == 169 && n[1] == 254)
+}
+
+/// A list, or in older ones a line with commas in it.
+fn reasons(t: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(r) = t.get("TranscodeReasons") else { return out }
+    each_in(r, { x => if x.as_str() is .Some(s) { out.push(s) } })
+    if r.as_str() is .Some(line) { for s in line.split(",") { out.push(s.trim()) } }
+    out
+}
+/// Their 28 reasons in words, each said once.
+fn why(all: Vec<str>) -> str {
+    let said: Vec<str> = []
+    for r in all {
+        let words = match r {
+            "ContainerNotSupported" | "StreamCountExceedsLimit" => "The player cannot open this kind of file, so it is packed anew on the way."
+            "VideoCodecNotSupported" | "VideoProfileNotSupported" | "VideoLevelNotSupported" | "VideoBitDepthNotSupported" | "RefFramesNotSupported" | "VideoCodecTagNotSupported" | "AnamorphicVideoNotSupported" | "InterlacedVideoNotSupported" | "VideoRotationNotSupported" => "The player cannot show this kind of picture."
+            "VideoRangeTypeNotSupported" => "The player cannot show this kind of HDR."
+            "VideoResolutionNotSupported" | "VideoFramerateNotSupported" => "The picture is more than the player can show."
+            "ContainerBitrateExceedsLimit" | "VideoBitrateNotSupported" | "AudioBitrateNotSupported" => "The connection is too slow for the original, or the player was set that way."
+            "AudioCodecNotSupported" | "AudioProfileNotSupported" | "AudioChannelsNotSupported" | "AudioSampleRateNotSupported" | "AudioBitDepthNotSupported" | "SecondaryAudioNotSupported" | "AudioIsExternal" => "The player cannot play this kind of sound."
+            "SubtitleCodecNotSupported" => "The player cannot show these subtitles, so they are drawn into the picture."
+            _ => "The player could not play it as it is."
+        }
+        if !said.contains(words) { said.push(words.clone()) }
+    }
+    std.text.join(said, " ")
+}
+
+// ---- what was watched before --------------------------------------------------------------------------------------
+
+fn history(kit: arrtery.Kit, since: u64) -> Vec<arrtery.Past> needs { arrtery.Web } fails { arrtery.Snag } {
+    let people = read(kit, "/Users", { d => {
+        let out: Vec<arrtery.Person> = []
+        each_in(d, { u => if arrtery.text(u, "Id") != "" { out.push(person(arrtery.text(u, "Id"), arrtery.text(u, "Name"))) } })
+        out
+    } })? ?? fail not_jellyfin()
+    let out: Vec<arrtery.Past> = []
+    let shows: Vec<str> = []        // of each in `out`, and empty for a film
+    for who in people {
+        let ask: Vec<arrtery.Pair> = [
+            arrtery.Pair { key: "userId", value: who.id.clone() }, arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "includeItemTypes", value: "Movie,Episode" }
+            arrtery.Pair { key: "filters", value: "IsPlayed" }, arrtery.Pair { key: "sortBy", value: "DatePlayed" }, arrtery.Pair { key: "sortOrder", value: "Descending" }, arrtery.Pair { key: "fields", value: "ProviderIds,Path" }
+        ]
+        items(kit, ask, { i => {
+            let .Some(u) = i.get("UserData") else { return true }
+            // Somebody ticked it off without watching it.
+            let at = moment(arrtery.text(u, "LastPlayedDate"))
+            if at == 0 { return true }
+            if at < since { return false }
+            out.push(arrtery.Past { key: "${who.id} ${arrtery.text(i, "Id")} $at", who: who.clone(), showing: showing(i, kit.place(arrtery.text(i, "Path"))), at })
+            shows.push(if arrtery.text(i, "Type") == "Episode" { arrtery.text(i, "SeriesId") } else { "" })
+            true
+        } })?
+    }
+    let keys: Vec<str> = []
+    for s in shows { if s != "" && !keys.contains(s) { keys.push(s.clone()) } }
+    let found = look_up(kit, keys)?
+    for n in 0..out.len() {
+        let known = found.lookup(shows[n]) ?? continue
+        out[n].showing.name.ids = known.ids
+        out[n].showing.name.year = known.year
+    }
+    out.sort_by({ (a: arrtery.Past, b: arrtery.Past) -> std.Ordering => a.at.cmp(b.at) })
+    out
+}
+/// "2026-12-20T20:00:00.0000000Z" in seconds, and nought for anything else.
+fn moment(text: str) -> u64 {
+    let t = std.time.parse_rfc3339(text) ?? return 0
+    if t.ns < 0 { 0 } else { (t.ns / 1_000_000_000).to_u64() }
+}
+
+// ---- new files ------------------------------------------------------------------------------------------------------
+
+@derive(std.Json) struct News { @std.Json(rename: "Updates") updates: Vec<Update> }
+@derive(std.Json) struct Update { @std.Json(rename: "Path") path: str, @std.Json(rename: "UpdateType") how: str }
+
+struct Folder { path: str, kinds: str }
+
+/// The folders of its libraries, and what kind of things each holds.
+fn folders(kit: arrtery.Kit) -> Vec<Folder> needs { arrtery.Web } fails { arrtery.Snag } {
+    read(kit, "/Library/VirtualFolders", { d => {
+        let out: Vec<Folder> = []
+        each_in(d, { v => {
+            let kinds = match arrtery.text(v, "CollectionType") { "movies" => "Movie", "tvshows" => "Episode", "" | "mixed" | "homevideos" => "Movie,Episode", _ => "" }
+            if kinds != "" && v.get("Locations") is .Some(l) { each_in(l, { x => if x.as_str() is .Some(path) { out.push(Folder { path, kinds: kinds.clone() }) } }) }
+        } })
+        out
+    } })? ?? fail not_jellyfin()
+}
+
+/// It looks into the folder around each, and waits a minute before it does, in case more is coming.
+fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web } fails { arrtery.Snag } {
+    if places.is_empty() { return }
+    let all = folders(kit)?
+    let trouble: Option<arrtery.Snag> = .None
+    let told: Vec<str> = []
+    for p in places {
+        let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "arrtery does not know what Jellyfin calls one of your folders.")); continue }
+        // It says yes to anything, also to what it will never look at.
+        if !all.any({ f => arrtery.below(f.path, path) }) { trouble = .Some(snag(.Setup, "No library in Jellyfin looks into ${arrtery.above(path)}. Add its folder to one, in the dashboard under Libraries.")); continue }
+        if !told.contains(path) { told.push(path) }
+    }
+    if !told.is_empty() {
+        let body = std.json.encode(News { updates: [Update { path: p.clone(), how: "Modified" } for p in told] })
+        if send(kit, "POST", "/Library/Media/Updated", body)? is .None { fail not_jellyfin() }
+    }
+    if trouble is .Some(t) { fail t.clone() }
+}
+
+/// Looks where a new file must be, then under its title. Never through the whole library.
+fn is_there(kit: arrtery.Kit, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Snag } {
+    let path = kit.theirs(place) ?? fail snag(.Setup, "arrtery does not know what Jellyfin calls one of your folders.")
+    let kinds = (folders(kit)?.find({ f => arrtery.below(f.path, path) }) ?? return false).kinds
+    if holds(kit, [arrtery.Pair { key: "includeItemTypes", value: kinds.clone() }, arrtery.Pair { key: "sortBy", value: "DateCreated" }, arrtery.Pair { key: "sortOrder", value: "Descending" }], path)? { return true }
+    let word = arrtery.longest_word(arrtery.title_in(path))
+    if word.is_empty() { return false }
+    let search = arrtery.Pair { key: "searchTerm", value: word }
+    if kinds.contains("Movie") && holds(kit, [arrtery.Pair { key: "includeItemTypes", value: "Movie" }, search.clone()], path)? { return true }
+    if !kinds.contains("Episode") { return false }
+    let shows = read(kit, "/Items${arrtery.query([arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "limit", value: "20" }, arrtery.Pair { key: "includeItemTypes", value: "Series" }, search])}", { d => arrtery.gather(d, "Items", { i => .Some(arrtery.text(i, "Id")) }) })? ?? []
+    for show in shows {
+        let ask: Vec<arrtery.Pair> = [arrtery.Pair { key: "includeItemTypes", value: "Episode" }, arrtery.Pair { key: "parentId", value: show.clone() }]
+        if arrtery.numbers_in(path) is .Some(n) {
+            ask.push(arrtery.Pair { key: "parentIndexNumber", value: "${n.0}" })
+            ask.push(arrtery.Pair { key: "indexNumber", value: "${n.1}" })
+        }
+        if holds(kit, ask, path)? { return true }
+    }
+    false
+}
+fn holds(kit: arrtery.Kit, ask: Vec<arrtery.Pair>, path: str) -> bool needs { arrtery.Web } fails { arrtery.Snag } {
+    let question: Vec<arrtery.Pair> = [arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "limit", value: "100" }, arrtery.Pair { key: "fields", value: "Path,MediaSources" }]
+    question.append_cloned(ask)
+    let found = false
+    let _ = read(kit, "/Items${arrtery.query(question)}", { d => arrtery.each(d, "Items", { i => {
+        found = found || arrtery.text(i, "Path") == path
+        // Two copies of one film are one item there.
+        arrtery.each(i, "MediaSources", { m => found = found || arrtery.text(m, "Path") == path })
+    } }) })?
+    found
+}

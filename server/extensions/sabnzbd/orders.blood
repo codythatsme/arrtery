@@ -1,0 +1,213 @@
+/// Making an order true, and undoing it.
+namespace sabnzbd
+
+/// How long to leave a download alone that could not be written, before trying it again.
+const BREATHER: u64 = 300_000_000_000
+
+/// What needs a push and no decision: the next password, a download that failed while the disk was full, one that was
+/// let go while SABnzbd was busy with it.
+fn push_on(c: Client, memory: std.sync.Mutex<Memory>, mut v: Survey) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let leaving = memory.with { mut m => m.leaving.clone() }
+    for id in leaving {
+        let all = v.entries.filter({ e => e.order == id })
+        for e in all { remove(c, e)? }
+        if all.is_empty() { memory.with { mut m => m.leaving.retain({ x => x != id }) } }
+        v.entries.retain({ e => e.order != id })
+    }
+    let now = std.sys.Clock.now()
+    for e in mut v.entries {
+        if e.order.is_empty() { continue }
+        let .Some(k) = memory.with { mut m => m.find(e.order) } else { continue }
+        if e.locked && !k.left.is_empty() {
+            e.nzo = unlock(c, memory, e, k.left[0])?
+            e.locked = false
+            e.state = works("Trying a password")
+        } else if e.room && v.stuck is .None && now >= k.again_at {
+            memory.with { mut m => m.know(e.order) { mut k => k.again_at = now + BREATHER } }
+            e.nzo = again(c, memory, e, "")?
+        }
+    }
+}
+
+/// Tries one more password on a job that stopped for want of it. What was downloaded is kept. Answers the job's number.
+fn unlock(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, word: str) -> str needs { arrtery.Web } fails { arrtery.Snag } {
+    let nzo = e.nzo.clone()
+    if e.stage == .Fetching {
+        let _ = c.ask("queue", [say("name", "rename"), say("value", e.nzo), say("value2", e.name), say("value3", word)])?
+        let _ = c.ask("queue", [say("name", "resume"), say("value", e.nzo)])?
+    } else { nzo = again(c, memory, e, word)? }
+    memory.with { mut m => m.know(e.order) { mut k => k.used(word) } }
+    nzo
+}
+/// "Retry" in SABnzbd. The job may come back under another number, and this answers it.
+fn again(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, password: str) -> str needs { arrtery.Web } fails { arrtery.Snag } {
+    let ask = [say("value", e.nzo)].to_vec()
+    if !password.is_empty() { ask.push(say("password", password)) }
+    let v = c.ask("retry", ask)?
+    if !is_on(v, "status") { fail snag(.Unclear, "SABnzbd did not try “${e.title}” again. ${in_its_words(v)}") }
+    let nzo = if text(v, "nzo_id").is_empty() { e.nzo.clone() } else { text(v, "nzo_id") }
+    memory.with { mut m => m.know(e.order) { mut k => k.nzo = nzo.clone() } }
+    nzo
+}
+fn in_its_words(v: std.json.Value) -> str {
+    let said = text(v, "error")
+    if said.is_empty() { "It does not say why." } else { "It says: “$said”" }
+}
+
+fn priority_for(kit: arrtery.Kit, u: arrtery.Urgency) -> (str, str) {
+    let choice = kit.settings.get("priority") ?? ""
+    // Never "Force", which goes on when everything is paused.
+    if choice == FIRST { return ("1", "High") }
+    if choice == LAST { return ("-1", "Low") }
+    match u { .Now => ("1", "High"), .Soon => ("0", "Normal"), .Whenever => ("-1", "Low") }
+}
+
+fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.Order) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
+    if o.parcel.kind != KIND { fail arrtery.Fault { flaw: .Unfit, said: "This is not something SABnzbd can fetch." } }
+    if memory.with({ mut m => m.leaving.contains(o.id) }) { fail snag(.Turn, "SABnzbd is still letting go of the last try.") }
+    let (v, s) = all_of(c, kit, memory)?
+    let missed = memory.with { mut m => m.missed(v.entries) }
+    let (number, name) = priority_for(kit, o.urgency)
+    if entry_for(v.entries, o.id) is .Some(e) {
+        change(c, memory, e, o, number, name)?
+        return
+    }
+    // It is on its way from the queue to the history, or somebody has just taken it out. Soon we know which.
+    if missed.any({ j => j.id == o.id }) { fail snag(.Turn, "SABnzbd is between downloading this and unpacking it.") }
+    add(c, kit, memory, s, o, number)?
+}
+
+/// It has the job. Whatever differs from the order is set right.
+fn change(c: Client, memory: std.sync.Mutex<Memory>, e: Entry, o: arrtery.Order, number: str, name: str) needs { arrtery.Web } fails { arrtery.Snag } {
+    let k = memory.with { mut m => m.find(o.id) } ?? Known { order: o.id.clone(), nzo: e.nzo.clone() }
+    let fresh = o.parcel.passwords.filter({ w => !w.is_empty() && w != e.password && !k.tried.contains(w) })
+    memory.with { mut m => m.know(o.id) { mut k => k.left = fresh.clone() } }
+    if e.stage == .Fetching && !e.priority.is_empty() && e.priority != name && e.priority != "Force" {
+        let _ = c.ask("queue", [say("name", "priority"), say("value", e.nzo), say("value2", number)])?
+    }
+    if e.twice { let _ = c.ask("queue", [say("name", "resume"), say("value", e.nzo)])? }
+    if fresh.is_empty() { return }
+    if e.locked { let _ = unlock(c, memory, e, fresh[0])? } else if e.stage == .Fetching && e.password.is_empty() {
+        // Before it stops for want of one. A paused job stays paused.
+        let _ = c.ask("queue", [say("name", "rename"), say("value", e.nzo), say("value2", e.name), say("value3", fresh[0])])?
+        memory.with { mut m => m.know(o.id) { mut k => k.used(fresh[0]) } }
+    }
+}
+
+fn add(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, s: Setup, o: arrtery.Order, number: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
+    let words = o.parcel.passwords.filter({ w => !w.is_empty() })
+    let name = job_name(o.title, o.id)
+    // Unpacking and tidying up are asked for whatever its categories say, and no script of the owner's has to run.
+    let more = [say("nzbname", name), say("cat", category_for(c, kit, memory)?), say("priority", number), say("pp", "3"), say("script", "None")].to_vec()
+    if !words.is_empty() { more.push(say("password", words[0])) }
+    let v = c.upload("addfile", more, "name", name, with_passwords(o.parcel.body, words))?
+    let nzo = words_in(v, "nzo_ids").get_cloned(0) ?? ""
+    if nzo.is_empty() {
+        // SABnzbd says as little when it throws something away as when it cannot read it.
+        if s.refuses_twice { fail snag(.Setup, "SABnzbd did not take it, probably for looking like something it has had. Switch both duplicate detections off under Config, Switches there.") }
+        fail arrtery.Fault { flaw: .Damaged, said: "SABnzbd cannot make anything of its list of articles. ${in_its_words(v)}" }
+    }
+    memory.with { mut m =>
+        m.forget(o.id)
+        m.know(o.id) { mut k =>
+            k.nzo = nzo.clone()
+            k.tried = words.clone()
+        }
+    }
+    // It may have been put on hold at once for being a duplicate, and nobody would ever tell it to go on.
+    let (_, there) = slots(c, "queue", [say("nzo_ids", nzo)])?
+    for slot in there {
+        let e = queued(slot, .None)
+        if e.twice { let _ = c.ask("queue", [say("name", "resume"), say("value", e.nzo)])? }
+        // A script of the owner's may have given it another name. Without the number in it we would not know it again.
+        if e.order != o.id { let _ = c.ask("queue", [say("name", "rename"), say("value", nzo), say("value2", name)])? }
+    }
+}
+
+/// SABnzbd tries every password it finds in the head of the list, and takes only one beside it.
+fn with_passwords(body: Vec<u8>, words: Vec<str>) -> Vec<u8> {
+    if words.len() < 2 { return body.clone() }
+    let meta = std.bytes.Bytes.new()
+    for w in words { meta.push_str("<meta type=\"password\">${escaped(w)}</meta>") }
+    let front = body.view_of()[0..std.num.min(body.len(), 4_096)].to_vec().map({ b => std.text.ascii_lower(b) })
+    let at = after(front, b"<head>", 0)
+    let head = at > 0
+    if !head {
+        let tag = after(front, b"<nzb", 0)
+        at = if tag > 0 { after(front, b">", tag) } else { 0 }
+        // Whatever this is, SABnzbd shall say so.
+        if at == 0 { return body.clone() }
+    }
+    let out = std.bytes.Bytes.with_capacity(body.len() + 1_024)
+    out.push_bytes(body.view_of()[0..at])
+    if !head { out.push_str("<head>") }
+    out.push_bytes(meta.view_of())
+    if !head { out.push_str("</head>") }
+    out.push_bytes(body.view_of()[at..])
+    std.bytes.Bytes.into_vec(move out)
+}
+/// Where `piece` ends, looking from `from`. 0 when it is not there.
+fn after(all: Vec<u8>, piece: Vec<u8>, from: u64) -> u64 {
+    for i in from..all.len() {
+        if i + piece.len() > all.len() { break }
+        if all.view_of()[i..i + piece.len()] == piece.view_of() { return i + piece.len() }
+    }
+    0
+}
+fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").clone() }
+
+/// Only what carries the order's number in its name. Whatever a person added stays, even when it is the same thing.
+fn drop(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let before = memory.with { mut m => if m.setup is .Some(s) { s.theirs.clone() } else { [] } }
+    let v = try { survey(c, memory, before)? } catch { arrtery.Snag { cause, said, until } => fail c.explain(arrtery.Snag { cause, said, until }) }
+    let mine = v.entries.filter({ e => !id.is_empty() && e.order == id })
+    let missed = mine.is_empty() && memory.with({ mut m => m.jobs.any({ k => k.order == id }) })
+    for e in mine { remove(c, e)? }
+    // One that is being unpacked goes when SABnzbd is done with it, and one that is in neither list when it turns up.
+    let later = missed || mine.any({ e => e.stage == .Unpacking })
+    memory.with { mut m =>
+        m.forget(id)
+        m.history.retain({ s => read_name(text(s, "name")).1 != id })
+        if m.leaving.contains(id) { m.leaving.retain({ x => x != id }) }
+        if later { m.leaving.push(id.clone()) }
+    }
+}
+fn remove(c: Client, e: Entry) needs { arrtery.Web } fails { arrtery.Snag } {
+    match e.stage {
+        // What has arrived of it is of no use to anybody.
+        .Fetching => { let _ = c.ask("queue", [say("name", "delete"), say("value", e.nzo), say("del_files", "1")])? }
+        .Unpacking => { let _ = c.ask("cancel_pp", [say("value", e.nzo)])? }
+        .Ended => {
+            // Not into the archive, where it would be found again.
+            let ask = [say("name", "delete"), say("value", e.nzo), say("archive", "0")].to_vec()
+            // What is left of a failure goes too. Finished files stay where they are, for they are the core's.
+            if e.state != .Done { ask.push(say("del_files", "1")) }
+            let _ = c.ask("history", ask)?
+        }
+    }
+}
+
+fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let (v, _) = all_of(c, kit, memory)?
+    let e = match entry_for(v.entries, id) {
+        .Some(e) => e.clone()
+        .None => match v.entries.find({ e => e.order.is_empty() && e.nzo == id }) {
+            .Some(e) => e.clone()
+            // What is in it only shows when it is unpacked.
+            .None => { return [] }
+        }
+    }
+    if e.state != .Done || e.at.is_empty() { return [] }
+    [place(kit, e)?]
+}
+/// The folder of one finished job. SABnzbd is done with it for good, so it is ours to move, if it is this job's alone.
+fn place(kit: arrtery.Kit, e: Entry) -> arrtery.File fails { arrtery.Snag } {
+    let own = if e.order.is_empty() { Option<str>.None } else { own_folder(e.at, e.order) }
+    let path = match own { .Some(p) => p.clone(), .None => e.at.clone() }
+    let .Some(at) = place_of(kit, path) else { fail snag(.Setup, "SABnzbd put “${e.title}” into $path, and arrtery does not know that folder. ${known_as(kit)}") }
+    let name = last_part(path)
+    if own is .Some(_) { return arrtery.File { name, bytes: e.bytes, hold: .Yours { at } } }
+    // A person's own download, or one file by itself. Copying it does no harm.
+    if e.order.is_empty() || is_video(path) { return arrtery.File { name, bytes: e.bytes, hold: .Lent { at } } }
+    fail snag(.Setup, "SABnzbd put “${e.title}” into $path, which is not its own folder, so nobody can tell which files came with it. Look at Sorting and at the folder of the category under Config there. The files can be filed by hand.")
+}

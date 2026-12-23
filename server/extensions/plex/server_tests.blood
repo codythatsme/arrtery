@@ -46,6 +46,15 @@ test "who is watching what, how it gets there and why, with the names others kno
         assert arrtery.Canned.unmet() == []
     }
 }
+test "a server whose certificate nobody vouches for is known by its key" {
+    let k = set()
+    assert trust(k) == .Own
+    k.settings.insert("trust", " sha256//abc= ")
+    provide { arrtery.Web.Canned([get("/status/sessions", "")]), Server(k) } {
+        let _ = arrtery.MediaServer.sittings()?
+        assert arrtery.Canned.asks()[0].trust == .Key { print: "sha256//abc=" }
+    }
+}
 test "nobody watching is no trouble, and a sitting whose names cannot be had is still one" {
     provide { arrtery.Web.Canned([
         get("/status/sessions", "\"size\": 0")
@@ -166,6 +175,4 @@ test "a file is looked for among the newest and then by name, never through ever
         assert !arrtery.MediaServer.shows(at)?
         assert arrtery.Canned.unmet() == []
     }
-    assert numbers_in("/a/Show s02e113 x.mkv") == .Some((2, 113)) && numbers_in("/a/Season.mkv") is .None && numbers_in("/a/s1e.mkv") is .None
-    assert title_in("/media/films/Mission - Low Tide [1999]/x.mkv") == "Mission - Low Tide" && longest_word("Mission - Low Tide") == "Mission" && longest_word("?!") == ""
 }

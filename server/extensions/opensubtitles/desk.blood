@@ -1,0 +1,46 @@
+namespace opensubtitles
+
+/// What signing in gives: a token for a day, and the host to ask from then on. People who pay have one of their own.
+@derive(Eq) pub struct Pass { token: str, host: str }       // no Show: it opens somebody's account
+
+/// What everybody who asks OpenSubtitles shares for as long as arrtery runs. They allow thirty sign-ins an hour, and ask
+/// not to try a wrong password twice, so what one of us learned the others need not find out again.
+pub shareable service Desk {
+    /// The key that says which application this is: `OURS`, except in the pretend world.
+    fn ours() -> str
+    fn pass(account: str) -> Option<Pass>
+    fn keep(account: str, pass: Pass)
+    /// Only if it is still this one: somebody else may have got a new one meanwhile.
+    fn forget(account: str, token: str)
+    fn refuse(account: str)
+    /// For ten minutes. After that somebody may have mended their account.
+    fn is_refused(account: str) -> bool
+}
+
+priv struct Kept { account: str, pass: Option<Pass> = .None, refused_at: Option<u64> = .None }
+const TEN_MINUTES: u64 = 600_000_000_000
+
+pub layer Desk.Shared(ours: str): Desk needs { std.sys.Clock } {
+    let all: std.sync.Mutex<Vec<Kept>> = open_desk()
+    defer close_desk(move all)
+    fn ours() -> str { ours.clone() }
+    fn pass(account: str) -> Option<Pass> { all.with { mut a => if a.find({ k => k.account == account }) is .Some(k) { k.pass } else { .None } } }
+    fn keep(account: str, pass: Pass) { all.with { mut a => put(mut a, Kept { account: account.clone(), pass: .Some(pass.clone()) }) } }
+    fn forget(account: str, token: str) { all.with { mut a => a.retain({ k => k.account != account || !(k.pass is .Some(p) && p.token == token) }) } }
+    fn refuse(account: str) {
+        let now = std.sys.Clock.now()
+        all.with { mut a => put(mut a, Kept { account: account.clone(), refused_at: .Some(now) }) }
+    }
+    fn is_refused(account: str) -> bool {
+        let now = std.sys.Clock.now()
+        all.with { mut a => a.any({ k => k.account == account && k.refused_at is .Some(at) && now < at + TEN_MINUTES }) }
+    }
+}
+priv fn put(mut a: Vec<Kept>, new: Kept) {
+    a.retain({ k => k.account != new.account })
+    // Somebody typing passwords must not fill the memory with them.
+    if a.len() >= 20 { let _ = a.try_remove(0) }
+    a.push(new.clone())
+}
+priv fn open_desk() -> std.sync.Mutex<Vec<Kept>> { std.sync.Mutex.new([]) }
+priv fn close_desk(move a: std.sync.Mutex<Vec<Kept>>) { let _ = std.sync.Mutex.into_inner(move a) }
