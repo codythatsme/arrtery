@@ -89,7 +89,10 @@ impl Model {
 
     /// Another one for every question asked in one corner.
     pub(crate) fn corner_place(&self) -> String {
-        let form = self.form.as_ref().filter(|f| f.id.is_none() || f.done.is_some() && !matches!(self.route, Route::Setting(Corner::Connection(_))));
+        let form = self
+            .form
+            .as_ref()
+            .filter(|f| f.id.is_none() || f.done.is_some() && !matches!(self.route, Route::Setting(Corner::Connection(_))));
         let form = form.map_or(String::new(), |f| format!(" {} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
         format!("{}{form}{}", self.draft.deep(), if self.desk.made.is_some() { " made" } else { "" })
     }
@@ -311,7 +314,10 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     top = top.child_if(trouble(m, l));
     let Some(all) = all else {
         let failed = m.connections.failed.as_ref().or(m.health.failed.as_ref());
-        return scroller(l, col().w_full().px(l.margin()).pt(if l.wide { 56.0 } else { 28.0 }).gap(28.0).child(top).child(missing(l, failed)));
+        return scroller(
+            l,
+            col().w_full().px(l.margin()).pt(if l.wide { 56.0 } else { 28.0 }).gap(28.0).child(top).child(missing(l, failed)),
+        );
     };
     let steps = steps(m, &all);
     let across = l.inside() >= 1080.0;
@@ -350,7 +356,10 @@ pub fn trouble(m: &Model, l: &Look) -> Option<El> {
 }
 
 fn dot(l: &Look, step: &Step, size: f32) -> El {
-    let broken = step.lines.iter().any(|line| line.snag.is_some_and(|s| words::needs_you(s.cause)) || matches!(line.to, Corner::Folders) && line.snag.is_some());
+    let broken = step
+        .lines
+        .iter()
+        .any(|line| line.snag.is_some_and(|s| words::needs_you(s.cause)) || matches!(line.to, Corner::Folders) && line.snag.is_some());
     let empty = step.lines.is_empty();
     let (fill, ink, edge) = if broken {
         (l.c.wash, l.c.amber, l.c.amber)
@@ -359,7 +368,11 @@ fn dot(l: &Look, step: &Step, size: f32) -> El {
     } else {
         (l.c.ink, l.c.bg, l.c.ink)
     };
-    el().key("dot").size(size, size).radius(size / 2.0).center().fill(fill).border(1.0, edge).a11y_hidden().child(sign(step.glyph, size * 0.46, ink))
+    el().key("dot").size(size, size).radius(size / 2.0).center().fill(fill).border(1.0, edge).a11y_hidden().child(sign(
+        step.glyph,
+        size * 0.46,
+        ink,
+    ))
 }
 
 /// A step as one of six across a desk.
@@ -529,9 +542,10 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
     if !telling.is_empty() || !m.parts_for(Role::Notifier).is_empty() {
         parts.push(part("Being told", telling, &[("Add a way", Role::Notifier)]));
     }
-    parts.push(part("You", you, &[]).child(
-        row().pt(8.0).child(Button::new("sign-out", "Sign out", Loud::Soft).small().go(l, |m: &mut Model| m.sign_out())),
-    ));
+    parts.push(
+        part("You", you, &[])
+            .child(row().pt(8.0).child(Button::new("sign-out", "Sign out", Loud::Soft).small().go(l, |m: &mut Model| m.sign_out()))),
+    );
     if l.wide {
         row()
             .key("rest")

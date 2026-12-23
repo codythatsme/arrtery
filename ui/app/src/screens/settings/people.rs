@@ -35,11 +35,15 @@ impl Model {
             format!("What {} asks for waits for your yes.", it.name)
         };
         self.say(words, tx);
-        self.tell(asks::set_approve(id, approve), |_, _, _| {}, move |m| {
-            if let Some(it) = m.requesters.value.as_mut().and_then(|r| r.requesters.iter_mut().find(|r| r.id == id)) {
-                it.approve = was;
-            }
-        });
+        self.tell(
+            asks::set_approve(id, approve),
+            |_, _, _| {},
+            move |m| {
+                if let Some(it) = m.requesters.value.as_mut().and_then(|r| r.requesters.iter_mut().find(|r| r.id == id)) {
+                    it.approve = was;
+                }
+            },
+        );
     }
 }
 
@@ -49,12 +53,18 @@ pub fn view(m: &Model, l: &Look) -> Page {
     match &m.requesters.value {
         None => body = body.child(missing(l, m.requesters.failed.as_ref())),
         Some(all) if all.requesters.is_empty() => {
-            body = body.child(empty(l, "Nobody has asked yet", "Whoever adds something to a watchlist that arrtery is connected to shows up here."));
+            body = body.child(empty(
+                l,
+                "Nobody has asked yet",
+                "Whoever adds something to a watchlist that arrtery is connected to shows up here.",
+            ));
             if !m.parts_for(Role::Requests).is_empty() && m.connected(Role::Requests).is_none() {
-                skip = Some(Button::new("add", "Let people ask", Loud::Soft).full(true).glyph(&icons::PLUS).go(
-                    l,
-                    |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Requests)), tx),
-                ));
+                skip = Some(
+                    Button::new("add", "Let people ask", Loud::Soft)
+                        .full(true)
+                        .glyph(&icons::PLUS)
+                        .go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Connect(Role::Requests)), tx)),
+                );
             }
         }
         Some(all) => {
@@ -66,7 +76,9 @@ pub fn view(m: &Model, l: &Look) -> Page {
                     n => format!("asked {} times", words::thousands(n as i64)),
                 };
                 let answer = |approve: Approve, words: &str| {
-                    chip(l, format!("{approve:?}"), words, person.approve == approve, move |m: &mut Model, tx: &mut Tx| m.approve(id, approve, tx))
+                    chip(l, format!("{approve:?}"), words, person.approve == approve, move |m: &mut Model, tx: &mut Tx| {
+                        m.approve(id, approve, tx)
+                    })
                 };
                 body = body.child(hair(l)).child(
                     row()
@@ -85,7 +97,13 @@ pub fn view(m: &Model, l: &Look) -> Page {
                                 .child(l.strong(person.name.clone()))
                                 .child(l.small(format!("{}, {often}", person.through))),
                         )
-                        .child(chips(&format!("What {} asks for", person.name), [answer(Approve::Always, "Always yes"), answer(Approve::Ask, "Ask me")]).w_fit()),
+                        .child(
+                            chips(
+                                &format!("What {} asks for", person.name),
+                                [answer(Approve::Always, "Always yes"), answer(Approve::Ask, "Ask me")],
+                            )
+                            .w_fit(),
+                        ),
                 );
             }
             body = body.child(hair(l));

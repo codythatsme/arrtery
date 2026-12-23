@@ -24,7 +24,11 @@ pub fn press_in(rt: &mut Runtime<Model>, scope: &str, role: &str, name: &str) {
 /// For names that go on with something that is not what the test is about.
 #[track_caller]
 pub fn press_starting(rt: &mut Runtime<Model>, role: &str, start: &str) {
-    let name = rt.elements().iter().filter(|e| e.role == role && !e.exiting).find_map(|e| e.accessible_name.clone().filter(|n| n.starts_with(start)));
+    let name = rt
+        .elements()
+        .iter()
+        .filter(|e| e.role == role && !e.exiting)
+        .find_map(|e| e.accessible_name.clone().filter(|n| n.starts_with(start)));
     let name = name.unwrap_or_else(|| panic!("no {role} is called {start:?}…:\n{}", proof::tree(rt)));
     press(rt, role, &name);
 }

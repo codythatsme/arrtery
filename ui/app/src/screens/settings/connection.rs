@@ -29,11 +29,19 @@ fn job(role: Role) -> &'static str {
 /// What is lost with it, and what is not.
 fn without(role: Role, last: bool) -> &'static str {
     match (role, last) {
-        (Role::Source, true) => "arrtery forgets it and its key. It is the only place arrtery looks, so nothing new turns up until you add another. What you have stays.",
+        (Role::Source, true) => {
+            "arrtery forgets it and its key. It is the only place arrtery looks, so nothing new turns up until you add another. What you have stays."
+        }
         (Role::Source, false) => "arrtery forgets it and its key, and looks in the other places. What you have stays.",
-        (Role::Grabber, true) => "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. Nothing new is fetched until you add another. What you have stays.",
-        (Role::Grabber, false) => "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. What you have stays.",
-        (Role::MediaServer, _) => "arrtery forgets it, and no longer sees what is watched there. What was watched so far is kept, and the media server itself is not changed.",
+        (Role::Grabber, true) => {
+            "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. Nothing new is fetched until you add another. What you have stays."
+        }
+        (Role::Grabber, false) => {
+            "arrtery forgets it and its key. What it is fetching right now carries on there, but arrtery does not pick it up. What you have stays."
+        }
+        (Role::MediaServer, _) => {
+            "arrtery forgets it, and no longer sees what is watched there. What was watched so far is kept, and the media server itself is not changed."
+        }
         (Role::Requests, _) => "arrtery forgets it, and nobody can ask through it any more. What was asked already stays.",
         (Role::Catalogue, _) => "arrtery uses its own way in again. Nothing you have changes.",
         (Role::Subtitles, _) => "arrtery forgets it and its password. Subtitles you have stay.",
@@ -118,7 +126,9 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
         body = body.child(if words::needs_you(s.cause) {
             notice(l, "snag", None, &s.said)
         } else {
-            let until = s.until.map_or_else(|| "It goes on by itself.".into(), |at| format!("It goes on by itself {}.", words::until(at, m.clock, now)));
+            let until = s
+                .until
+                .map_or_else(|| "It goes on by itself.".into(), |at| format!("It goes on by itself {}.", words::until(at, m.clock, now)));
             row()
                 .key("snag")
                 .role("status")
@@ -204,7 +214,9 @@ fn ways(l: &Look, form: &Form) -> El {
 fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
     let (title, why) = match it.role {
         Role::Source => ("Which one goes first", "When two have an equally good copy, the first one gets it."),
-        Role::Grabber => ("Which one goes first", "When two can fetch the same thing, the first one does. The next takes over when it cannot."),
+        Role::Grabber => {
+            ("Which one goes first", "When two can fetch the same thing, the first one does. The next takes over when it cannot.")
+        }
         _ => ("Which one goes first", "The first one is asked first, and the next only when it has nothing."),
     };
     let mut list = col().role("list").label(title).w_full();

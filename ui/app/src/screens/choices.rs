@@ -170,7 +170,12 @@ pub fn folders(m: &Model, l: &Look) -> El {
         } else if let Some(said) = folder.and_then(|f| f.said.as_deref()) {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.there) {
-            whole = whole.child(notice(l, "said", None, "This folder is not there right now. Nothing is deleted. arrtery waits for it to come back."));
+            whole = whole.child(notice(
+                l,
+                "said",
+                None,
+                "This folder is not there right now. Nothing is deleted. arrtery waits for it to come back.",
+            ));
         } else if folder.is_some_and(|f| !f.writable) {
             whole = whole.child(notice(
                 l,
@@ -181,13 +186,7 @@ pub fn folders(m: &Model, l: &Look) -> El {
         }
         whole
     };
-    col()
-        .w_full()
-        .child(hair(l))
-        .child(line(Kind::Show, "Shows"))
-        .child(hair(l))
-        .child(line(Kind::Film, "Films"))
-        .child(hair(l))
+    col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
 }
 
 /// Looking through the server's folders for one of the two.
@@ -287,10 +286,14 @@ pub fn quality(m: &Model, l: &Look) -> El {
     let room = |free: Option<u64>, c: Choice| {
         free.zip(gb_of(q, c)).map(|(free, gb)| format!("Its disk has room for about {}.", hours_in(free, gb)))
     };
-    body = body
-        .child(weigh(l, q, "Shows", tv, room(own(for_tv), tv), set(Kind::Show)))
-        .child(hair(l))
-        .child(weigh(l, q, "Films", films, room(own(for_films), films), set(Kind::Film)));
+    body = body.child(weigh(l, q, "Shows", tv, room(own(for_tv), tv), set(Kind::Show))).child(hair(l)).child(weigh(
+        l,
+        q,
+        "Films",
+        films,
+        room(own(for_films), films),
+        set(Kind::Film),
+    ));
     if let (Some(free), Some(a), Some(b)) = (shared, gb_of(q, tv), gb_of(q, films)) {
         body = body.child(hair(l)).child(l.soft(format!(
             "Your disk has room for about {} of shows, or {} of films.",
@@ -302,7 +305,14 @@ pub fn quality(m: &Model, l: &Look) -> El {
 }
 
 /// How sharp and how big, for one thing.
-pub fn weigh(l: &Look, q: &Quality, words: &str, now: Choice, room: Option<String>, set: impl Fn(&mut Model, Choice) + Copy + 'static) -> El {
+pub fn weigh(
+    l: &Look,
+    q: &Quality,
+    words: &str,
+    now: Choice,
+    room: Option<String>,
+    set: impl Fn(&mut Model, Choice) + Copy + 'static,
+) -> El {
     let mut looks: Vec<LookOf> = Vec::new();
     let mut sizes: Vec<Size> = Vec::new();
     for c in &q.choices {

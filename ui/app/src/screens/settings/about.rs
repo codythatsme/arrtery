@@ -38,9 +38,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
                     .on_press(move |_: &mut Model, tx: &mut Tx| {
                         let _ = tx.open_url(url);
                     })
-                    .child(
-                        col().grow(1.0).shrink().gap(if name == "TMDB" { 8.0 } else { 2.0 }).child(called(l, name)).child(l.small(what)),
-                    )
+                    .child(col().grow(1.0).shrink().gap(if name == "TMDB" { 8.0 } else { 2.0 }).child(called(l, name)).child(l.small(what)))
                     .child(sign(&icons::AWAY, 18.0, l.c.soft)),
             ),
         );

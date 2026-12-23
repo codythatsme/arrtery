@@ -111,11 +111,15 @@ fn end(m: &mut Model, id: u64, tx: &mut Tx) {
     let Some(at) = keys.keys.iter().position(|k| k.id == id) else { return };
     let was = keys.keys.remove(at);
     m.say(format!("{} can no longer talk to arrtery.", was.name), tx);
-    m.tell(asks::drop_key(id), |_, _, _| {}, move |m| {
-        if let Some(keys) = &mut m.keys.value {
-            keys.keys.insert(at.min(keys.keys.len()), was);
-        }
-    });
+    m.tell(
+        asks::drop_key(id),
+        |_, _, _| {},
+        move |m| {
+            if let Some(keys) = &mut m.keys.value {
+                keys.keys.insert(at.min(keys.keys.len()), was);
+            }
+        },
+    );
 }
 
 pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
@@ -130,9 +134,14 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
             key: "key-made".into(),
             ask: format!("The key for {}.", made.name),
             why: "Copy it now. arrtery keeps only a fingerprint of it and cannot show it again.".into(),
-            body: col().w_full().py(18.0).px(18.0).radius(14.0).fill(l.c.raised).border(1.0, l.c.edge).child(
-                text(made.key.clone()).key("the-key").font(type_::STRONG).color(l.c.ink).wrap_anywhere().selectable(true).w_full(),
-            ),
+            body: col()
+                .w_full()
+                .py(18.0)
+                .px(18.0)
+                .radius(14.0)
+                .fill(l.c.raised)
+                .border(1.0, l.c.edge)
+                .child(text(made.key.clone()).key("the-key").font(type_::STRONG).color(l.c.ink).wrap_anywhere().selectable(true).w_full()),
             main: Some(Button::new("main", "Copy it", Loud::Main).full(true).go(l, copy)),
             skip: Some(Button::new("done", "I have it", Loud::Plain).full(true).go(l, |m: &mut Model| m.desk.made = None)),
         };
@@ -159,9 +168,12 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
                     )
                     .child({
                         let this = this.clone();
-                        Button::new("end", "End it", Loud::Soft).small().label(format!("End it: the key for {}", k.name)).go(l, move |m: &mut Model| {
-                            m.desk.sure = Some(this.clone());
-                        })
+                        Button::new("end", "End it", Loud::Soft).small().label(format!("End it: the key for {}", k.name)).go(
+                            l,
+                            move |m: &mut Model| {
+                                m.desk.sure = Some(this.clone());
+                            },
+                        )
                     });
                 let mut whole = col().key(this.clone()).w_full().py(14.0).gap(12.0).child(line);
                 if m.desk.sure.as_ref() == Some(&this) {

@@ -258,7 +258,13 @@ fn letters() -> String {
         .into_iter()
         .enumerate()
         .map(|(i, mut row)| {
-            for (key, value) in [("about", "".into()), ("out", serde_json::Value::Null), ("poster", serde_json::Value::Null), ("id", serde_json::Value::Null), ("status", serde_json::Value::Null)] {
+            for (key, value) in [
+                ("about", "".into()),
+                ("out", serde_json::Value::Null),
+                ("poster", serde_json::Value::Null),
+                ("id", serde_json::Value::Null),
+                ("status", serde_json::Value::Null),
+            ] {
                 row[key] = value;
             }
             row["ids"] = serde_json::json!([{"key": "tmdb", "value": (9900 + i).to_string()}]);

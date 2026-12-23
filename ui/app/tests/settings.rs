@@ -207,7 +207,10 @@ fn people_can_be_trusted_and_it_is_taken_back_when_refused() {
 
 #[test]
 fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
-    let stage = Stage::new(&[("PUT /api/owner", Says::Body(422, std::fs::read_to_string(arrtery_app::proof::contract().join("error.json")).unwrap()))]);
+    let stage = Stage::new(&[(
+        "PUT /api/owner",
+        Says::Body(422, std::fs::read_to_string(arrtery_app::proof::contract().join("error.json")).unwrap()),
+    )]);
     let mut rt = open(&stage, Route::Setting(Corner::Password));
     see(&rt, "You sign in as Robin.");
     press(&mut rt, "button", "Change it");
@@ -223,7 +226,10 @@ fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
     stage.say("PUT /api/owner", Says::File("session.json"));
     press(&mut rt, "button", "Change it");
     see(&rt, "Your password is changed. Everybody else is signed out.");
-    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"password": "correct horse", "new": "short but long enough"}));
+    assert_eq!(
+        sent(&stage, Method::Put).pop().unwrap().body.unwrap(),
+        serde_json::json!({"password": "correct horse", "new": "short but long enough"})
+    );
     assert!(rt.state.desk.new.text.is_empty(), "no password is kept");
 }
 
@@ -280,7 +286,10 @@ fn who_has_several_servers_says_which() {
     press_starting(&mut rt, "button", "Holiday house");
     let put = sent(&stage, Method::Put).remove(0);
     let body = put.body.unwrap();
-    assert_eq!((put.path.as_str(), &body["ticket"], &body["settings"]["address"]), ("/api/connections/1", &"t-5d0c2f".into(), &"http://192.0.2.77:32400".into()));
+    assert_eq!(
+        (put.path.as_str(), &body["ticket"], &body["settings"]["address"]),
+        ("/api/connections/1", &"t-5d0c2f".into(), &"http://192.0.2.77:32400".into())
+    );
 }
 
 #[test]
@@ -315,7 +324,9 @@ fn what_a_notice_is_about_is_never_folded_away() {
 
 #[test]
 fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
-    let one = |settings: &str| format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{settings},"snag":null}}]}}"#);
+    let one = |settings: &str| {
+        format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{settings},"snag":null}}]}}"#)
+    };
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one("{}")))]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(8)));
     see(&rt, "TMDB knows names, dates and posters.");

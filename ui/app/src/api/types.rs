@@ -199,7 +199,8 @@ impl Found {
     }
     /// The same title as lists know it, for drawing its poster. Without one of ours, the number only picks a colour.
     pub fn as_title(&self) -> TitleRef {
-        let id = self.id.unwrap_or_else(|| self.key().bytes().fold(7, |sum: u64, b| sum.wrapping_mul(31).wrapping_add(u64::from(b)) % 1009));
+        let id =
+            self.id.unwrap_or_else(|| self.key().bytes().fold(7, |sum: u64, b| sum.wrapping_mul(31).wrapping_add(u64::from(b)) % 1009));
         TitleRef { id, kind: self.kind, title: self.title.clone(), year: self.year, poster: self.poster.clone() }
     }
 }

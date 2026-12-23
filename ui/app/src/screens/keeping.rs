@@ -106,25 +106,42 @@ fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
         Button::new("keep", words, loud).full(!l.wide).busy(busy).go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, false, tx))
     };
     if t.bytes == 0 {
-        body = body.child(l.body("arrtery stops looking for it and forgets it. You can always ask for it again.")).child(row().child(forget("Remove it", Loud::Main)));
+        body = body
+            .child(l.body("arrtery stops looking for it and forgets it. You can always ask for it again."))
+            .child(row().child(forget("Remove it", Loud::Main)));
     } else {
-        let have = if film { format!("The film, {space}, stays") } else { format!("{}, {space}, stay", words::count(i64::from(t.here), "episode")) };
+        let have = if film {
+            format!("The film, {space}, stays")
+        } else {
+            format!("{}, {space}, stay", words::count(i64::from(t.here), "episode"))
+        };
         let way = |title: &str, said: String, button: El| {
             col().w_full().gap(8.0).child(l.heading(title.to_owned())).child(l.soft(said)).child(row().w_full().pt(6.0).child(button))
         };
         body = body
-            .child(way("Keep the files", format!("arrtery forgets it and stops looking after it. {have} where they are."), forget("Remove it, keep the files", Loud::Main)))
+            .child(way(
+                "Keep the files",
+                format!("arrtery forgets it and stops looking after it. {have} where they are."),
+                forget("Remove it, keep the files", Loud::Main),
+            ))
             .child(hair(l));
         body = body.child(if m.asking.sure {
-            let gone = if film { "The film would be gone for good.".to_owned() } else { format!("{} would be gone for good.", words::count(i64::from(t.here), "episode")) };
+            let gone = if film {
+                "The film would be gone for good.".to_owned()
+            } else {
+                format!("{} would be gone for good.", words::count(i64::from(t.here), "episode"))
+            };
             col().w_full().gap(12.0).child(notice(l, "warning", Some("Delete the files?"), &format!("{gone} There is no way back."))).child(
                 row()
                     .w_full()
                     .flex_wrap()
                     .gap(8.0)
-                    .child(Button::new("yes", format!("Delete {space}"), Loud::Main).small().busy(busy).go(l, move |m: &mut Model, tx: &mut Tx| {
-                        m.remove_title(id, true, tx)
-                    }))
+                    .child(
+                        Button::new("yes", format!("Delete {space}"), Loud::Main)
+                            .small()
+                            .busy(busy)
+                            .go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, true, tx)),
+                    )
                     .child(Button::new("no", "Keep them", Loud::Soft).small().go(l, |m: &mut Model| m.asking.sure = false)),
             )
         } else {
@@ -162,7 +179,14 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             }
             if o.looking {
                 body = body.child(
-                    row().key("looking").role("status").w_full().gap(12.0).items_center().child(dots(l.c.soft)).child(l.soft("Still looking").shrink()),
+                    row()
+                        .key("looking")
+                        .role("status")
+                        .w_full()
+                        .gap(12.0)
+                        .items_center()
+                        .child(dots(l.c.soft))
+                        .child(l.soft("Still looking").shrink()),
                 );
             } else if let Some(at) = o.at {
                 why = format!("{why} Looked {}.", words::ago(at, m.clock, now));
@@ -210,9 +234,11 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
         _ => ("Take this one", Loud::Soft),
     };
     let take = matches!(o.verdict, Verdict::Best | Verdict::Fine | Verdict::No).then(|| {
-        Button::new("take", words, loud).small().busy(m.asking.taking.as_ref() == Some(&o.id)).label(format!("{words}: {head} from {}", o.source)).go(
-            l,
-            move |m: &mut Model, tx: &mut Tx| {
+        Button::new("take", words, loud)
+            .small()
+            .busy(m.asking.taking.as_ref() == Some(&o.id))
+            .label(format!("{words}: {head} from {}", o.source))
+            .go(l, move |m: &mut Model, tx: &mut Tx| {
                 if m.asking.taking.is_some() {
                     return;
                 }
@@ -224,8 +250,7 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
                     m.go(Route::Title(title), tx);
                 };
                 m.tell(asks::take_offer(unit, &id), done, |m| m.asking.taking = None);
-            },
-        )
+            })
     });
     let words = col()
         .grow(1.0)
