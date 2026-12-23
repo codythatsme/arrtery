@@ -4,7 +4,9 @@
 * Ids are 32 hexadecimal digits without dashes.
 * /Sessions lists every open app, playing or not. Only those with NowPlayingItem are watching.
 * `Path` and `ProviderIds` come only when `fields` asks for them.
-* The key goes in `Authorization: MediaBrowser Token="…"`, X-Emby-Token, or ?api_key=.
+* The key goes in `Authorization: MediaBrowser Token="…"`, or in the address as ?ApiKey=, which ends up in logs.
+  The old ways, X-Emby-Token, X-MediaBrowser-Token, X-Emby-Authorization and ?api_key=, are refused since 12
+  unless the owner turned them on again: `./dev world library old_keys=1`.
 * POST /Library/Media/Updated says 204 to anything, and looks a while later.
 """
 import hashlib
@@ -33,14 +35,20 @@ class Jellyfin:
         self.tokens, self.quick = {}, {}
         self.server = ident("server")
         self.said = []                  # paths it was told about
+        self.old_keys = False           # EnableLegacyAuthorization, which 12 sets to false for everybody
 
     def who(self, r, refuse):
         """(may it, who): an API key is nobody in particular."""
-        m = re.search(r'Token="?([^",]+)', r.header("Authorization") or r.header("X-Emby-Authorization"))
-        token = m.group(1) if m else r.header("X-Emby-Token") or r.header("X-MediaBrowser-Token") or r.arg("api_key") or r.arg("ApiKey")
+        m = re.search(r'Token="?([^",]+)', self.introduction(r))
+        token = m.group(1) if m else (self.old_keys and (r.header("X-Emby-Token") or r.header("X-MediaBrowser-Token"))) or r.arg("ApiKey") or (self.old_keys and r.arg("api_key"))
         if refuse or not token:
             return False, None
         return (True, None) if token == KEY else (token in self.tokens, self.tokens.get(token))
+
+    def introduction(self, r):
+        """What an app says of itself: 'MediaBrowser Client="…", Token="…"'."""
+        said = r.header("Authorization") or (self.old_keys and r.header("X-Emby-Authorization")) or ""
+        return said if said.lower().startswith("mediabrowser ") or self.old_keys else ""
 
     def answer(self, r, refuse):
         path = r.path.rstrip("/")
@@ -53,7 +61,7 @@ class Jellyfin:
             return as_json("Jellyfin Server")
         if low == "/users/authenticatebyname" and r.method == "POST":
             ask = r.json() or {}
-            if 'client="' not in (r.header("Authorization") or r.header("X-Emby-Authorization")).lower():
+            if 'client="' not in self.introduction(r).lower():
                 return Reply(400, "Error processing request.")
             who = next((p for p in PEOPLE if p["username"] == ask.get("Username")), None)
             if refuse or not who or ask.get("Pw") != PASSWORD:

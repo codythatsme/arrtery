@@ -213,12 +213,19 @@ class Jellyfin(MediaServer):
     def jelly(self, path, data=None, method=None, key="pretend-jellyfin-key"):
         return self.ask("/jellyfin" + path, data, method, Authorization='MediaBrowser Token="{}"'.format(key))
 
-    def test_the_key_can_go_in_three_places(self):
+    def test_the_key_goes_in_two_places_and_no_longer_in_the_others(self):
         self.assertEqual(self.ask("/jellyfin/System/Info/Public").json["ProductName"], "Jellyfin Server")
         self.assertEqual(self.ask("/jellyfin/System/Info").status, 401)
         self.assertEqual(self.jelly("/System/Info").status, 200)
-        self.assertEqual(self.ask("/jellyfin/System/Info", X_Emby_Token="pretend-jellyfin-key").status, 200)
-        self.assertEqual(self.ask("/jellyfin/System/Info?api_key=pretend-jellyfin-key").status, 200)
+        self.assertEqual(self.ask("/jellyfin/System/Info?ApiKey=pretend-jellyfin-key").status, 200)
+        old = [lambda: self.ask("/jellyfin/System/Info", X_Emby_Token="pretend-jellyfin-key"), lambda: self.ask("/jellyfin/System/Info", X_MediaBrowser_Token="pretend-jellyfin-key"),
+               lambda: self.ask("/jellyfin/System/Info?api_key=pretend-jellyfin-key"), lambda: self.ask("/jellyfin/System/Info", X_Emby_Authorization='MediaBrowser Token="pretend-jellyfin-key"')]
+        self.assertEqual([ask().status for ask in old], [401] * 4)
+        self.control("library", old_keys=1)
+        try:
+            self.assertEqual([ask().status for ask in old], [200] * 4)
+        finally:
+            self.control("library", old_keys=0)
 
     def test_signing_in(self):
         who = 'MediaBrowser Client="arrtery", Device="test", DeviceId="1", Version="0"'

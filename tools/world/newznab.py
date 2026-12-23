@@ -24,7 +24,8 @@ class Indexer:
         self.world, self.site, self.key = world, site, KEYS[site]
         self.by_id = site == "newznab"
         self.most = 100 if self.by_id else 50
-        self.api_left = self.grabs_left = None      # None: no limit
+        self.most_asks = self.most_grabs = None     # in a day. None: no limit
+        self.asks = self.grabs = 0
 
     def guid(self, post):
         return hashlib.sha1((self.site + post.id).encode()).hexdigest()[:32]
@@ -40,16 +41,16 @@ class Indexer:
         if refuse or r.arg("apikey") != self.key:
             return error(100, "Incorrect user credentials")
         if what in ("search", "tvsearch", "movie"):
-            if self.api_left is not None:
-                if self.api_left <= 0:
-                    return error(500, "Request limit reached")
-                self.api_left -= 1
+            if self.most_asks is not None and self.asks >= self.most_asks:
+                return error(500, "Request limit reached")
+            self.asks += 1
             return self.search(r, what)
         if what == "get":
-            if self.grabs_left is not None:
-                if self.grabs_left <= 0:
-                    return error(501, "Download limit reached")
-                self.grabs_left -= 1
+            if not r.arg("id"):
+                return error(200, "Missing parameter (id)")
+            if self.most_grabs is not None and self.grabs >= self.most_grabs:
+                return error(501, "Download limit reached")
+            self.grabs += 1
             post = self.find(r.arg("id"))
             if not post:
                 return error(300, "No such item")
@@ -98,8 +99,11 @@ class Indexer:
         start, limit = max(0, r.number("offset", 0)), min(self.most, r.number("limit", self.most) or self.most)
         items = "".join(self.item(p, r) for p in found[start:start + limit])
         limits = ""
-        if self.api_left is not None or self.grabs_left is not None:
-            limits = '    <newznab:apilimits apimax="{}" grabmax="{}"/>\n'.format(self.api_left or 0, self.grabs_left or 0)
+        if self.most_asks is not None or self.most_grabs is not None:
+            # What was used, and what is allowed. Half of the real ones write capitals in the middle.
+            names = ("apicurrent", "apimax", "grabcurrent", "grabmax") if self.by_id else ("apiCurrent", "apiMax", "grabCurrent", "grabMax")
+            numbers = (self.asks, self.most_asks, self.grabs, self.most_grabs)
+            limits = "    <newznab:apilimits {}/>\n".format(" ".join('{}="{}"'.format(k, n) for k, n in zip(names, numbers) if n is not None))
         return as_xml('<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">\n  <channel>\n'
                       '    <title>{}</title>\n    <description>{} API results</description>\n    <link>{}/</link>\n{}    <newznab:response offset="{}" total="{}"/>\n{}  </channel>\n</rss>\n'.format(
                           NAMES[self.site], NAMES[self.site], r.base, limits, start, len(found), items), kind="application/rss+xml; charset=utf-8")

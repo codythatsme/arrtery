@@ -61,7 +61,7 @@ class Control(WorldCase):
         self.ask("/world/requests", method="DELETE")
         self.ask("/hook/abc?x=1", b'{"hello": true}', Content_Type="application/json", X_Test="yes")
         self.ask("/at/somewhere.example/path")
-        self.ask("/jellyfin/No/Such/Thing?api_key=pretend-jellyfin-key")
+        self.ask("/jellyfin/No/Such/Thing?ApiKey=pretend-jellyfin-key")
         asked = self.control("requests")
         self.assertEqual([(a["service"], a["path"], a["status"]) for a in asked], [("hook", "/abc", 200), ("stranger", "/path", 502), ("jellyfin", "/No/Such/Thing", 404)])
         self.assertEqual((asked[0]["query"], asked[0]["body"], asked[0]["headers"]["X-Test"], asked[1]["host"]), ({"x": "1"}, '{"hello": true}', "yes", "somewhere.example"))

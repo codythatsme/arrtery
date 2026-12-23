@@ -26,7 +26,7 @@ class Tvmaze:
             return as_json([{"score": round(s, 7), "show": self.show(t)} for s, t in self.world.catalogue.search(r.arg("q", ""), "show")][:10])
         if bits == ["singlesearch", "shows"]:
             hit = self.world.catalogue.search(r.arg("q", ""), "show")
-            return as_json(self.embed(r, hit[0][1])) if hit else nothing
+            return self.embed(r, hit[0][1]) if hit else nothing
         if bits == ["lookup", "shows"]:
             field = next((f for f in ("thetvdb", "imdb", "tvrage") if r.arg(f)), None)
             hit = [t for t in shows if field and str({"thetvdb": t.tvdb_id, "imdb": t.imdb_id}.get(field)) == r.arg(field)]
@@ -49,7 +49,7 @@ class Tvmaze:
             return nothing
         what = bits[2] if len(bits) > 2 else None
         if what is None:
-            return as_json(self.embed(r, t))
+            return self.embed(r, t)
         if what == "episodes":
             return as_json([self.episode(u) for u in t.units if not u.special or r.arg("specials")])
         if what == "seasons":
@@ -64,17 +64,31 @@ class Tvmaze:
         if what == "images":
             return as_json([{"id": t.number, "type": "poster", "main": True, "resolutions": {k: {"url": v, "width": 500, "height": 750} for k, v in self.image(t).items()}}] if self.world.has_picture(t) else [])
         if what == "cast":
-            return as_json([{"person": {"id": i, "name": n}, "character": {"id": i, "name": ""}, "self": False, "voice": False} for i, n in enumerate(t.cast, 1)])
+            return as_json(self.cast(t))
         return None
+
+    def cast(self, t):
+        return [{"person": {"id": i, "name": n}, "character": {"id": i, "name": ""}, "self": False, "voice": False} for i, n in enumerate(t.cast, 1)]
+
+    def beside(self, t):
+        """The last episode that was shown and the first that will be. None where there is none."""
+        now, aired = self.world.now(), [u for u in t.units if u.airs and not u.special]
+        return next((u for u in reversed(aired) if u.airs <= now), None), next((u for u in aired if u.airs > now), None)
 
     def embed(self, r, t):
         out = self.show(t)
         parts = {"episodes": lambda: [self.episode(u) for u in t.units if not u.special], "seasons": lambda: [self.season(t, s) for s in t.season_numbers()], "akas": lambda: self.akas(t),
-                 "episodeswithspecials": lambda: [self.episode(u) for u in t.units]}
-        wanted = [v for k, v in r.query if k in ("embed", "embed[]") and v in parts]
-        if wanted:
-            out["_embedded"] = {w: parts[w]() for w in wanted}
-        return out
+                 "episodeswithspecials": lambda: [self.episode(u) for u in t.units], "cast": lambda: self.cast(t)}
+        last, coming = self.beside(t)
+        for name, u in (("previousepisode", last), ("nextepisode", coming)):
+            parts[name] = lambda u=u: self.episode(u) if u else None
+        wanted = [v for k, v in r.query if k in ("embed", "embed[]")]
+        if any(w not in parts for w in wanted):
+            return None         # a gap in the world, and written down as one
+        found = {w: parts[w]() for w in wanted}
+        if any(v is not None for v in found.values()):
+            out["_embedded"] = {w: v for w, v in found.items() if v is not None}
+        return as_json(out)
 
     def image(self, t):
         return {"medium": "https://static.tvmaze.com/uploads/images/medium_portrait/{}/{}.jpg".format(t.number, t.key), "original": "https://static.tvmaze.com/uploads/images/original_untouched/{}/{}.jpg".format(t.number, t.key)}
@@ -88,14 +102,14 @@ class Tvmaze:
         return [{"name": t.original, "country": None}] * (t.original != t.title) + [{"name": n, "country": self.country(c)} for n, c in names]
 
     def show(self, t):
-        now, aired = self.world.now(), [u for u in t.units if u.airs and not u.special]
-        last, coming = [u for u in aired if u.airs <= now], [u for u in aired if u.airs > now]
+        aired = [u for u in t.units if u.airs and not u.special]
+        last, coming = self.beside(t)
         link = lambda u: {"href": "https://api.tvmaze.com/episodes/{}".format(u.ident), "name": u.name}
         links = {"self": {"href": "https://api.tvmaze.com/shows/{}".format(t.tvmaze_id)}}
         if last:
-            links["previousepisode"] = link(last[-1])
+            links["previousepisode"] = link(last)
         if coming:
-            links["nextepisode"] = link(coming[0])
+            links["nextepisode"] = link(coming)
         days = sorted({self.weekday(u.day) for u in aired[-5:]}, key="Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split().index)
         return {"id": t.tvmaze_id, "url": "https://www.tvmaze.com/shows/{}/{}".format(t.tvmaze_id, t.key), "name": t.title, "type": t.type, "language": LANGUAGES[t.language], "genres": [g for g in t.genres if g != "Talk Show"], "status": t.status,
                 "runtime": t.minutes, "averageRuntime": t.minutes, "premiered": t.premiered, "ended": t.ended, "officialSite": None, "schedule": {"time": "" if t.web else self.local(t, aired[-1])[1], "days": days}, "rating": {"average": t.rating},

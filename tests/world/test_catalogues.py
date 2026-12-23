@@ -103,6 +103,15 @@ class Tvmaze(WorldCase):
         unknown = t["_embedded"]["episodes"][-1]
         self.assertEqual((unknown["name"], unknown["airdate"], unknown["airstamp"]), ("TBA", "", None))
 
+    def test_everything_that_can_be_embedded_is_or_is_said_to_be_missing(self):
+        t = self.maze("/shows/900001?embed[]=cast&embed[]=nextepisode&embed[]=previousepisode")
+        self.assertEqual((t["_embedded"]["nextepisode"]["number"], t["_embedded"]["previousepisode"]["number"]), (4, 3))
+        self.assertTrue(t["_embedded"]["cast"])
+        # A show with nothing to come has no such thing, there as here.
+        self.assertNotIn("nextepisode", self.maze("/shows/900002?embed=nextepisode").get("_embedded", {}))
+        self.ask("/at/api.tvmaze.com/shows/900001?embed=crew")
+        self.assertIn("/shows/900001", [q["path"] for q in self.control("requests?unknown=1") if q["service"] == "tvmaze"])
+
     def test_a_season_that_landed_all_at_once_has_no_hour(self):
         e = [x for x in self.maze("/shows/900010/episodes") if x["season"] == 2]
         self.assertEqual({(x["airdate"], x["airtime"], x["airstamp"]) for x in e}, {("2026-12-21", "", "2026-12-21T12:00:00+00:00")})
@@ -168,7 +177,8 @@ class OpenSubtitles(WorldCase):
         self.assertEqual(login["base_url"], "api.opensubtitles.com")
         head = dict(self.HEAD, Authorization="Bearer " + login["token"])
         number = self.subs("imdb_id=99000001&languages=en")["data"][0]["attributes"]["files"][0]["file_id"]
-        get = lambda: self.ask("/at/api.opensubtitles.com/api/v1/download", {"file_id": number}, **head)
+        get = lambda who=head: self.ask("/at/api.opensubtitles.com/api/v1/download", {"file_id": number}, **who)
+        self.assertEqual(get(self.HEAD).status, 401)
         a = get()
         self.assertEqual((a.status, a.json["remaining"]), (200, 19))
         self.assertTrue(a.json["link"].startswith("https://www.opensubtitles.com/download/"))
@@ -179,6 +189,13 @@ class OpenSubtitles(WorldCase):
         self.assertEqual((out.status, out.json["remaining"]), (406, 0))
         self.later(86401)
         self.assertEqual(get().json["remaining"], 19)
+        # Some keys allow a few without a login, counted by themselves.
+        self.control("limits", service="opensubtitles", anonymous=1)
+        try:
+            self.assertEqual([get(self.HEAD).status for _ in range(6)], [200] * 5 + [406])
+            self.assertEqual(get().json["remaining"], 18)
+        finally:
+            self.control("limits", service="opensubtitles", anonymous=0)
 
 
 if __name__ == "__main__":

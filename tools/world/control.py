@@ -181,14 +181,21 @@ def trouble(world, method, rest, ask):
 
 
 def limits(world, method, rest, ask):
+    """What may still be asked today, counted from now on."""
     if method == "POST" and ask.get("service") == "opensubtitles":
-        world.opensubtitles.left = int(ask["downloads"])
+        if "downloads" in ask:
+            world.opensubtitles.left = int(ask["downloads"])
+        if "anonymous" in ask:
+            world.opensubtitles.anonymous = yes(ask["anonymous"])
     elif method == "POST":
         site = world.services[ask.get("service", "newznab")]
-        for k, field in (("searches", "api_left"), ("grabs", "grabs_left")):
+        for k, most, used in (("searches", "most_asks", "asks"), ("grabs", "most_grabs", "grabs")):
             if k in ask:
-                setattr(site, field, None if ask[k] in (None, "none") else int(ask[k]))
-    return {**{s: {"searches": world.services[s].api_left, "grabs": world.services[s].grabs_left} for s in ("newznab", "newznab2")}, "opensubtitles": {"downloads": world.opensubtitles.left}}
+                setattr(site, most, None if ask[k] in (None, "none") else int(ask[k]))
+                setattr(site, used, 0)
+    left = lambda most, used: None if most is None else most - used
+    return {**{s: {"searches": left(world.services[s].most_asks, world.services[s].asks), "grabs": left(world.services[s].most_grabs, world.services[s].grabs)} for s in ("newznab", "newznab2")},
+            "opensubtitles": {"downloads": world.opensubtitles.left, "anonymous": world.opensubtitles.anonymous}}
 
 
 def watching(world, method, rest, ask):
@@ -247,6 +254,8 @@ def libraries(world, method, rest, ask):
     if ask.get("server"):
         chosen = [world.services[ask["server"]].library]
     if method == "POST":
+        if "old_keys" in ask:
+            world.jellyfin.old_keys = yes(ask["old_keys"])
         for lib in chosen:
             for kind, key in (("film", "films"), ("show", "tv")):
                 if key in ask:
