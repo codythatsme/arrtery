@@ -28,14 +28,14 @@ class App(E2E):
             os.makedirs(os.path.join(folder, "a"))
             for i in range(n):
                 open(os.path.join(folder, "a", "{}.mkv".format(i)), "w").close()
-        given = {"world": self.world.address, "who": self.world("")["people"][0], "tv": self.tv, "films": self.films, "found": "7 videos", "site": self.world.key("newznab")}
+        given = {"world": self.world.address, "who": self.world("")["people"][0], "tv": self.tv, "films": self.films, "found": "7 videos", "site": self.world.key("newznab"), "grabber": self.world.key("sabnzbd"), "subtitles": self.world.key("opensubtitles")}
         r = subprocess.run(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--out", str(ROOT / "out" / "ui"), "--setup", json.dumps(given)], capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         script = Client(self.server)
         script("POST", "/api/session", {"name": "Robin", "password": "a short sentence"})
-        self.assertEqual(script("GET", "/api/state")["setup"], "subtitles")
+        self.assertEqual(script("GET", "/api/state")["setup"], "done")
         self.assertEqual(script("GET", "/api/languages")["subtitles"], ["nl"])
-        self.assertEqual({c["part"] for c in script("GET", "/api/connections")["connections"]}, {"plex", "newznab", "tmdb", "tvmaze"})
+        self.assertEqual({c["part"] for c in script("GET", "/api/connections")["connections"]}, {"plex", "newznab", "sabnzbd", "opensubtitles", "tmdb", "tvmaze"})
         self.no_strangers()
 
     def test_everything_the_list_names_can_be_had_in_every_packing(self):

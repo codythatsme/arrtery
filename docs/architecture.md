@@ -28,7 +28,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `core`, `arrtery`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
-| `trial/*` | Pretend grabbers, for tests only: one hands files over, one lends them, one only has links. And `world`, which starts the [pretend world](world.md) for one test. | `arrtery` |
+| `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
 | `extensions/*` | One outside service each. | `arrtery` |
 | `app` | Wiring. The one package that names extensions. | all |
 
@@ -147,6 +147,16 @@ A title that shares its name with another real title is flagged when added. For 
 
 Every word between a title and its episode has to be explained: a year, a country, a season, another name of the same title. One word that is not makes it another title. Words such as "web" or "German" are no exception. The same goes for what stands in front of a title, where only sites, groups, counters and the title's other names are expected, and for what stands behind a whole season: "Part 1", "First Half" or anything else that is not about the copy means that it may not be all of it.
 
+## Media servers, wishes, subtitles and messages
+
+- **Telling a media server.** Only the folder of the film or show that changed is looked into, never a library. A place that none of its libraries looks into is a `Setup` snag that names the folder. `shows` asks for the newest and then by name, so its "no" is quick and can be wrong for an old file under another title; nothing is deleted because of it.
+- **What a media server says of a play** comes without the names others know a title by. The extension asks for those once and keeps them for as long as its layer lives, so a layer belongs to a loop and not to one question.
+- **Before arrtery was watching.** Plex remembers every play. Jellyfin remembers the last time each person saw each thing, and that is all there is to take over.
+- **A wish that is gone is taken back**, except one that is `fleeting`: it came from a list of only the newest, such as Plex's feed of what friends want.
+- **Which file it is, to a subtitle site**, is worked out by the site's own extension (`Subtitles.print`) from the size and the first and last 64 kB, which the core reads once and hands to all of them.
+- **A key that belongs to arrtery** and not to a person, such as the one OpenSubtitles gives each application, is a constant in its extension. When a service forbids asking people for one, there is no setting for it.
+- **Credit.** `Part.credit` is what a service wants to see, word for word and linked, wherever its things are searched or picked.
+
 ## Processes, tasks and failure
 
 One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
@@ -165,7 +175,7 @@ SQLite in WAL mode, one connection that writes and two that only read, all SQL i
 
 Sign-in is always on. Every address but three asks who you are: how things stand, making the owner, and signing in. A new address is protected without doing anything for it (`Desk` in `server/app/serve.blood`).
 
-**The first owner.** arrtery cannot see where a request comes from, so it cannot tell the sofa from the street. Instead an owner can be made only while there is none and only during the first hour after a start. Later the app says to restart arrtery, which only somebody at the machine can do. The hour is counted on a clock that setting the time does not change.
+**The first owner.** arrtery cannot see where a request comes from, so it cannot tell the sofa from the street. Instead an owner can be made only while there is none and only during the first hour after a start. Later the app says to restart arrtery, which only somebody at the machine can do. The hour is counted on a clock that setting the time does not change. What this does not keep out is somebody on the same network, or a hostile page open there, at just that time. Whoever finds an owner on the first day that is not them starts again with an empty folder.
 
 **Passwords** are Argon2id with 64 MB and four passes: a tenth of a second on a new Mac, about a second on a small board. At least eight characters, not the name, and not one of everybody's first guesses; nothing else is asked. When the cost goes up, whoever signs in brings their password along.
 
@@ -179,7 +189,7 @@ Sign-in is always on. Every address but three asks who you are: how things stand
 
 **Secrets of others**, such as API keys and Plex's token, are kept in the database as they are, because arrtery has to use them. The file belongs to its user alone (0600, in a folder that is 0700). That keeps out other users of the machine, and the web: no answer, log line or error has one. It does not keep out whoever runs programs as the same user, root, or whoever gets hold of a backup or of the disk. Encrypting them would not change that, since the key would lie beside them. A secret that is left out of a change is used only at the address it was given for: otherwise whoever got hold of one session could have every key sent to a server of their own.
 
-Outgoing requests go through one service, `arrtery.Web`, which checks certificates, limits size and time, and strips secrets from anything it reports.
+Outgoing requests go through one service, `arrtery.Web`, which checks certificates (or the one key of a server of the owner's own, when they named it), limits size and time, and strips secrets from anything it reports.
 
 TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, nginx, HAProxy). It also makes the app lighter on a phone: without HTTPS a browser gives Rune no GPU.
 
