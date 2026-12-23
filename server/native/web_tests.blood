@@ -1,7 +1,7 @@
 /// Against site/site.py, a small website on this machine that misbehaves on request. It needs python3 and openssl.
 namespace native
 
-@derive(std.Json) struct Ports { plain: u64, other: u64, good: u64, old: u64, elsewhere: u64, stranger: u64, gibberish: u64, shut: u64, trust: str }
+@derive(std.Json) struct Ports { plain: u64, other: u64, good: u64, eavesdrop: u64, old: u64, elsewhere: u64, stranger: u64, gibberish: u64, shut: u64, trust: str }
 @derive(std.Json) struct Seen { method: str, path: str, body: str, headers: Vec<Line>, visits: u64 }
 @derive(std.Json) struct Line { key: str, value: str }
 
@@ -87,6 +87,10 @@ test "every call ends in time" {
                 assert s == arrtery.Snag { cause: .Offline, said: "localhost:${at.plain} took longer than a second." }
                 assert took >= 1_000 && took < 3_000
             }
+            // Six short waits are one long one.
+            let began = std.sys.Clock.now()
+            assert snag_of(arrtery.Ask { wait_ms: 1_100, ..get(at.plain, "hops?left=5&seconds=0.5") }).said == "localhost:${at.plain} took longer than a second."
+            assert (std.sys.Clock.now() - began) / 1_000_000 < 2_000
             // No time at all is not all the time in the world.
             assert snag_of(arrtery.Ask { wait_ms: 0, ..get(at.plain, "slow?seconds=30") }).cause == .Offline
         }
@@ -129,10 +133,18 @@ test "redirects are followed a little way, and keys stay with whom they were mea
             let far = arrtery.Ask { headers: [key, own], ..get(at.plain, "to?url=http://localhost:${at.other}/echo") }
             let there = seen(arrtery.Web.send(far)?)?
             assert sent(there, "x-key").is_empty() && sent(there, "accept") == ["text/xml"]
+            // Not even when that one sends it on to another page of its own.
+            let on = arrtery.Ask { headers: far.headers.clone(), ..get(at.plain, "to?url=http://localhost:${at.other}/to%3Furl%3D/echo") }
+            let beyond = seen(arrtery.Web.send(on)?)?
+            assert beyond.path == "/echo" && sent(beyond, "x-key").is_empty() && sent(beyond, "accept") == ["text/xml"]
             // A form that was taken is followed by reading a page; one to be sent again is, but only at home.
             let form = std.bytes.of_str("name=s3cret")
             let taken = seen(arrtery.Web.send(arrtery.Ask { method: "POST", body: form.clone(), ..get(at.plain, "to?status=302&url=/echo") })?)?
             assert taken.method == "GET" && taken.body == ""
+            for method in ["PUT", "DELETE"] {
+                let read = seen(arrtery.Web.send(arrtery.Ask { method: method.clone(), body: form.clone(), ..get(at.plain, "to?status=303&url=/echo") })?)?
+                assert read.method == "GET" && read.body == ""
+            }
             let again = seen(arrtery.Web.send(arrtery.Ask { method: "POST", body: form.clone(), ..get(at.plain, "to?status=307&url=/echo") })?)?
             assert again.method == "POST" && again.body == "name=s3cret"
             let handed = arrtery.Web.send(arrtery.Ask { method: "POST", body: form, ..get(at.plain, "to?status=307&url=http://localhost:${at.other}/echo") })?
@@ -160,6 +172,11 @@ test "a certificate must be good, in date, for that name, and from someone trust
                 (at.stranger, "The certificate of localhost:${at.stranger} is not from anyone this machine trusts.")
                 (at.plain, "localhost:${at.plain} does not speak https. Is the address right?")
             ] { assert snag_of(arrtery.Ask { url: "https://localhost:$port/echo?k=s3cret" }) == arrtery.Snag { cause: .Setup, said: said.clone() } }
+        }
+        // What was broken long ago is not even offered: 0304 is TLS 1.3, and 0303 is 1.2.
+        provide { Curl(.OnlyThisMachine, at.trust) } {
+            assert snag_of(arrtery.Ask { url: "https://localhost:${at.eavesdrop}/" }).cause != .Unclear
+            assert std.text.from_utf8_lossy(arrtery.Web.send(get(at.plain, "offered"))?.body) == "0303 0304"
         }
         // And with what the system trusts, the good one is a stranger too.
         provide { Curl(.OnlyThisMachine, "") } {
@@ -205,7 +222,9 @@ test "a development build talks to this machine and nobody else" {
             assert snag_of(arrtery.Ask { wait_ms: 3_000, ..get(at.plain, "to?url=http://192.0.2.1/") }).said.contains("192.0.2.1 is somewhere else")
             for name in ["127.0.0.1", "localhost", "127.1"] { assert arrtery.Web.send(arrtery.Ask { url: "http://$name:${at.plain}/echo" })?.status == 200 }
         }
-        provide { Curl(.Anywhere, "") } { assert arrtery.Web.send(get(at.plain, "echo"))?.status == 200 }
+        // A connection from before was not checked, so it is not used again when only this machine will do.
+        provide { Curl(.Anywhere, "") } { for _ in 0..2 { assert seen(arrtery.Web.send(get(at.other, "echo"))?)?.visits == 1 } }
+        provide { Curl(.OnlyThisMachine, "") } { for _ in 0..2 { assert seen(arrtery.Web.send(get(at.other, "echo"))?)?.visits == 2 } }
     }
     assert Reach.of(true, "") == .OnlyThisMachine && Reach.of(true, "1") == .Anywhere && Reach.of(false, "") == .Anywhere
 }

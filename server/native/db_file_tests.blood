@@ -17,7 +17,7 @@ test "a file is private, kept in WAL and flushed right" {
             for p in [path.clone(), "$path-wal", "$path-shm"] { assert mode_of(p)? == 384 }     // 0600
             assert value<str>(sql"PRAGMA journal_mode")? == "wal"
             // Readers and the writer each have settings of their own.
-            assert value<u64>(sql"PRAGMA synchronous")? == 1 && value<u64>(sql"PRAGMA foreign_keys")? == 1
+            assert value<u64>(sql"PRAGMA synchronous")? == 2 && value<u64>(sql"PRAGMA foreign_keys")? == 1
             write { mut tx =>
                 // 2 is FULL. With less, what was written last is still only on its way to the disk.
                 assert tx.value<u64>(sql"PRAGMA synchronous")? == 2 && tx.value<u64>(sql"PRAGMA fullfsync")? == 1
@@ -127,6 +127,27 @@ test "many tasks write at once and none is lost" {
             assert value<u64>(sql"SELECT v FROM n")? == 200
         }
     }
+}
+test "what a write has read stays true until it ends" {
+    provide { std.sys.Host, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let path = "${temp.path()}/a.db"
+        provide { Db.Open(path, .{}) } {
+            write { mut tx => tx.script("CREATE TABLE n(v INTEGER NOT NULL); INSERT INTO n VALUES (0)")? }?
+            write { mut tx =>
+                let v = tx.value<i64>(sql"SELECT v FROM n")?
+                // Another program, at this very moment. It has to wait, and gives up.
+                assert meddle(path) == .Some(.Busy)
+                let _ = tx.run(sql"UPDATE n SET v = ${v + 1}")?
+            }?
+            assert value<i64>(sql"SELECT v FROM n")? == 1 && meddle(path) is .None
+        }
+    }
+}
+fn meddle(path: str) -> Option<DbWhy> needs { C } {
+    try { provide { Db.Open(path, wait_ms: 50) } { let _ = run(sql"UPDATE n SET v = 100")? } } catch { DbTrouble { why, .. } => return .Some(why) }
+    .None
 }
 fn add_one() needs { Db } fails { DbTrouble } {
     write { mut tx =>

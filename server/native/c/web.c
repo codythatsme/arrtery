@@ -254,6 +254,11 @@ static char *one_hop(call *c, const char *method, const char *url, struct curl_s
     SET(CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTPS | CURLPROTO_HTTP));
 #endif
     SET(CURLOPT_FOLLOWLOCATION, 0L);
+#if LIBCURL_VERSION_NUM >= 0x075700
+    /* A name that is still being looked up is left behind when time is up, or when arrtery stops. Without this libcurl
+       waits for the lookup, which may be a minute, whatever the limits below say. */
+    SET(CURLOPT_QUICK_EXIT, 1L);
+#endif
     SET(CURLOPT_PROXY, ""); /* whatever the environment says: a proxy would hide who is really connected to */
     SET(CURLOPT_SSL_VERIFYPEER, 1L);
     SET(CURLOPT_SSL_VERIFYHOST, 2L);

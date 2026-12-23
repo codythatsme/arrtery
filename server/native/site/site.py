@@ -113,13 +113,16 @@ class Page(http.server.BaseHTTPRequestHandler):
             seen = {"method": self.command, "path": self.path, "body": body.decode("latin-1"),
                     "headers": [{"key": k.lower(), "value": v} for k, v in self.headers.items()], "visits": self.server.visits}
             self.reply(200, json.dumps(seen).encode(), Content_Type="application/json", X_Empty="")
+        elif what == "offered":
+            self.reply(200, " ".join(sorted(OFFERED)).encode())
         elif what == "status":
             self.reply(int(ask["is"]), b"as you wish")
         elif what == "to":
             self.reply(int(ask.get("status", 302)), b"over there", Location=ask["url"])
         elif what == "hops":
-            left = int(ask["left"])
-            self.reply(200, b"arrived") if left == 0 else self.reply(302, Location=f"/hops?left={left - 1}")
+            left, seconds = int(ask["left"]), ask.get("seconds", "0")
+            time.sleep(float(seconds))
+            self.reply(200, b"arrived") if left == 0 else self.reply(302, Location=f"/hops?left={left - 1}&seconds={seconds}")
         elif what == "slow":
             time.sleep(float(ask["seconds"]))
             self.reply(200, b"at last")
@@ -185,6 +188,30 @@ class SafeSite(Site):
         super().finish_request(request, address)
 
 
+OFFERED = []  # the versions of TLS that whoever came to "eavesdrop" last was ready to speak
+
+
+def eavesdrop(door: socket.socket) -> None:
+    """Reads how somebody begins to speak TLS, and hangs up. RFC 8446, 4.1.2 and 4.2.1."""
+    while True:
+        guest, _ = door.accept()
+        with guest:
+            hello = guest.recv(65536)[5:]
+        at = 4 + 2 + 32
+        at += 1 + hello[at]  # the session
+        at += 2 + int.from_bytes(hello[at:at + 2], "big")  # the ciphers
+        at += 1 + hello[at]  # the ways to pack
+        at += 2
+        OFFERED[:] = [hello[4:6].hex()]
+        while at + 4 <= len(hello):
+            kind, size = (int.from_bytes(hello[at + k:at + k + 2], "big") for k in (0, 2))
+            if kind == 43:
+                all_of = hello[at + 5:at + 4 + size]
+                # Some offer versions that do not exist, to keep servers honest: 0x?a?a.
+                OFFERED[:] = [v.hex() for v in (all_of[k:k + 2] for k in range(0, len(all_of), 2)) if v[0] & 15 != 10]
+            at += 4 + size
+
+
 def gibberish(door: socket.socket) -> None:
     while True:
         guest, _ = door.accept()
@@ -211,6 +238,9 @@ def main() -> None:
         door = socket.create_server(("127.0.0.1", 0))
         ports["gibberish"] = door.getsockname()[1]
         threading.Thread(target=gibberish, args=(door,), daemon=True).start()
+        ear = socket.create_server(("127.0.0.1", 0))
+        ports["eavesdrop"] = ear.getsockname()[1]
+        threading.Thread(target=eavesdrop, args=(ear,), daemon=True).start()
         with socket.socket() as shut:  # a port where nobody listens
             shut.bind(("127.0.0.1", 0))
             ports["shut"] = shut.getsockname()[1]

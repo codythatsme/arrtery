@@ -2,6 +2,11 @@
 
 A development build has two addresses for this: see server/app/bench.blood.
 """
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -64,6 +69,46 @@ class Outside(E2E):
         self.server.stop()
         self.assertLess(time.monotonic() - began, 8)
         self.assertEqual(self.server.running.process.returncode, 0)
+
+
+class NamesTakeForEver(E2E):
+    """The internet is down, or the router's name server is: looking up a name takes longer than anybody waits."""
+    starts = False
+
+    def setUp(self):
+        super().setUp()
+        lib = os.path.join(self.folder, "slow_names.so")
+        # The server is built with clang, so there is one.
+        subprocess.run([shutil.which("clang") or "cc", "-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib, str(pathlib.Path(__file__).with_name("slow_names.c")), *([] if sys.platform == "darwin" else ["-ldl"])], check=True)
+        self.server.env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = lib
+        self.server.start()
+
+    def test_it_stops_all_the_same(self):
+        self.api("POST", "/dev/ask", {"url": "http://slow-name.example/"})
+        time.sleep(0.5)
+        began = time.monotonic()
+        self.server.stop()
+        self.assertLess(time.monotonic() - began, 8)
+
+    def test_a_question_ends_when_it_should(self):
+        began = time.monotonic()
+        self.api("POST", "/dev/ask", {"url": "http://slow-name.example/", "wait_ms": 1000})
+        a = self.eventually(lambda: self.api("GET", "/dev/asked"), wait=30)
+        self.assertLess(time.monotonic() - began, 6)
+        self.assertEqual((a["status"], a["said"]), (0, "slow-name.example took longer than a second."))
+
+
+class BehindAProxy(E2E):
+    """What the environment says of a proxy is for others. It would hide from arrtery who it is really talking to."""
+    starts = False
+
+    def test_no_proxy_is_used(self):
+        for name in ("http_proxy", "https_proxy", "all_proxy", "HTTPS_PROXY", "ALL_PROXY"):
+            self.server.env[name] = "http://127.0.0.1:9"
+        self.server.env.pop("no_proxy", None)
+        self.server.start()
+        self.api("POST", "/dev/ask", {"url": SHOW})
+        self.assertEqual(self.eventually(lambda: self.api("GET", "/dev/asked"))["status"], 200)
 
 
 if __name__ == "__main__":
