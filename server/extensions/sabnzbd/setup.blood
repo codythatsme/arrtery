@@ -24,10 +24,9 @@ fn setup_of(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> Setu
 fn read_setup(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web } fails { arrtery.Snag } {
     let category = memory.with { mut m => m.category.clone() }
     let s = Setup { categories: words_in(c.ask("get_cats", [])?, "categories") }
-    let config = std.json.Value.Null
-    // Its owner may let us at everything but its settings. Then there is nothing to warn of, and all else works.
-    try { config = part(c.ask("get_config", [])?, "config") } catch {
-        arrtery.Snag { cause: .Setup | .Login, .. } => {}
+    let config = try { part(c.ask("get_config", [])?, "config") } catch {
+        // Its owner may let us at everything but its settings. Then there is nothing to warn of, and all else works.
+        arrtery.Snag { cause: .Setup | .Login, .. } => std.json.Value.Null
         _ => ?
     }
     if !s.categories.any({ x => std.text.eq_ignore_ascii_case(x, category) }) { s.hints.push("SABnzbd has no category called “$category”. arrtery makes one with its first download. If SABnzbd does not allow that, add it there under Config, Categories.") }

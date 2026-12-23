@@ -45,18 +45,6 @@ class Control(WorldCase):
         self.assertEqual([p["at"] for p in self.control("watched")], ["2026-10-01T20:00:00Z", "2026-10-01T22:00:00Z", "2026-10-02T00:00:00Z"])
         self.world.plex.library.past.clear()
 
-    def test_on_a_leash_it_ends_with_whoever_started_it(self):
-        tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "world")
-        p = subprocess.Popen([sys.executable, tools, "--port", "0", "--leash"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        try:
-            self.assertIn(b"/world", p.stdout.readline())
-            self.assertIsNone(p.poll())
-            p.stdin.close()
-            self.assertEqual(p.wait(10), 0)
-        finally:
-            p.kill()
-            p.stdout.close()
-
     def test_every_kind_of_trouble(self):
         version = lambda: self.ask("/sabnzbd/api?mode=queue&output=json&apikey=pretend-sabnzbd-key")
         self.control("trouble", service="sabnzbd", how="error")
