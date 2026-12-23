@@ -172,7 +172,7 @@ fn replay_films(title: str, rows: Vec<FilmLabelled>, known: parse.Known, each: s
     for r in rows {
         let read = parse.read(r.name)
         let fit = known.fit(read)
-        let mark: Mark = match fit { .No { .. } => .None, .Unsure { .. } => .Unsure, .Sure { title, .. } => if title == r.movie { .Exact } else { .WrongTitle } }
+        let mark: Mark = match fit { .No { .. } => .None, .Unsure { .. } => .Unsure, .Sure { title: film, .. } => if film == r.movie { .Exact } else { .WrongTitle } }
         t.add(mark)
         if quality(read, true) == r.quality_id {
             quality_right = quality_right + 1
@@ -208,7 +208,7 @@ fn main() -> u8 {
     }
 }
 
-fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let folder: str = std.sys.Env.var("ARRTERY_PRIVATE_CORPUS") ?? ""
     if folder.is_empty() {
         say("Set ARRTERY_PRIVATE_CORPUS to the folder with train.jsonl, holdout.jsonl and series.json. Nothing was replayed.")
@@ -253,7 +253,38 @@ fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails {
     replay_films("holdout", film_holdout, films, path(each, "films-holdout.tsv"))?
     crossed(all, film_all, bare, films)
     removed(series, all, film_all)
+    damaged(all, listed, films)
     speed(all, listed)
+}
+
+/// Real names with a few bytes lost, doubled or turned. A trap would end the program here.
+fn damaged(rows: Vec<Labelled>, shows: parse.Known, films: parse.Known) needs { std.sys.Stdio } {
+    let rng = std.rand.seeded(4747)
+    let n: u64 = 0
+    let sure: u64 = 0
+    for r in rows {
+        for _ in 0..10 {
+            let bytes = std.bytes.of_str(r.name)
+            for _ in 0..1 + rng.below(6) {
+                let at = rng.below(bytes.len() + 1)
+                match rng.below(4) {
+                    0 => bytes.truncate(std.num.max(at, 1)),
+                    1 => bytes.push(rng.below(256).to_u8()),
+                    _ => if at < bytes.len() { bytes[at] = rng.below(128).to_u8() },
+                }
+            }
+            let read = parse.read(std.text.from_utf8_lossy(bytes))
+            read.posted = parse.Day.of(2020, 1 + rng.below(12).to_u32(), 1)
+            if shows.fit(read) is .Sure { .. } {
+                sure = sure + 1
+            }
+            if films.fit(read) is .Sure { .. } {
+                sure = sure + 1
+            }
+            n = n + 1
+        }
+    }
+    say("$n damaged names read and matched without a trap, $sure still sure")
 }
 
 fn both_ways(name: str, rows: Vec<Labelled>, bare: parse.Known, listed: parse.Known, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
