@@ -145,7 +145,9 @@ class LeavesNothing(unittest.TestCase):
         with open(broken, "w") as f:
             f.write("#!/bin/sh\necho no room at the inn\nexit 4\n")
         os.chmod(broken, 0o755)
-        result, seen, said = self.run_one(lambda self: None, broken)
+        for _ in range(4):      # it may be gone before or after the world is told about it
+            result, seen, said = self.run_one(lambda self: None, broken)
+            self.assertIn("arrtery ended while starting (4)", said)
         self.assertEqual(len(result.errors + result.failures), 1)
         self.assertIn("arrtery ended while starting (4):\nno room at the inn", said)
         self.gone(seen)
