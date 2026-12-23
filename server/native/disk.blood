@@ -30,6 +30,8 @@ pub fn DiskTrouble.snag(t: DiskTrouble) -> arrtery.Snag {
 pub shareable service Disk {
     /// What arrtery may still write there, and the size of the disk.
     fn room(path: str) -> Room fails { DiskTrouble }
+    /// Whether arrtery could put something in this folder, going by its permissions. Nothing is written to find out.
+    fn may_write(path: str) -> bool fails { DiskTrouble }
     /// Whether a link or a rename between the two should work. Both must exist. Some disks still say `Apart`.
     fn together(a: str, b: str) -> bool fails { DiskTrouble }
     /// A second name for a file, taking no space.
@@ -67,6 +69,7 @@ pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { 
 /// The disks of this machine.
 pub layer Disk.Real: Disk needs { C } {
     fn room(path: str) -> Room fails { DiskTrouble } { real_room(path)? }
+    fn may_write(path: str) -> bool fails { DiskTrouble } { real_may_write(path)? }
     fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? }
     fn link(from: str, to: str) fails { DiskTrouble } { real_link(from, to)? }
     fn rename(from: str, to: str, over: bool) fails { DiskTrouble } { real_rename(from, to, over)? }
@@ -85,6 +88,7 @@ pub layer Disk.Pretend(top: str): Disk, Drives needs { C } {
         real_room(path)?
         Room { free: free_on(free, drive_of(top, path)), total: PRETEND_TOTAL }
     }
+    fn may_write(path: str) -> bool fails { DiskTrouble } { real_may_write(path)? }
     fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? && drive_of(top, a) == drive_of(top, b) }
     fn link(from: str, to: str) fails { DiskTrouble } {
         one_drive(top, from, to)?
@@ -135,6 +139,13 @@ priv fn real_room(path: str) -> Room needs { C } fails { DiskTrouble } {
         let r = Room { free: 0, total: 0 }
         check(C.disk_room(c_path(path)?, mut r.free, mut r.total), path)?
         r
+    }
+}
+priv fn real_may_write(path: str) -> bool needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } {
+        let rc = C.disk_may_write(c_path(path)?)
+        check(rc, path)?
+        rc == 1
     }
 }
 priv fn real_together(a: str, b: str) -> bool needs { C } fails { DiskTrouble } {

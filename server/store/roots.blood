@@ -1,0 +1,30 @@
+/// The folders arrtery looks after. Their ids are what `arrtery.Place.root` says, so they never change: a root may
+/// move to another path and stays the same root.
+namespace store
+
+/// `mark` is what the file at its top says, or empty when none could be left there. `videos` is what was counted last.
+@derive(sql.Row, Eq, Show) pub struct Root { id: str, path: str, mark: str, videos: u64 = 0, counted: u64 = 0 }
+
+pub fn roots() -> Vec<Root> needs { native.Db } fails { native.DbTrouble } {
+    // Shows first, as everywhere.
+    native.rows<Root>(sql"SELECT id, path, mark, videos, counted FROM root ORDER BY id DESC")?
+}
+pub fn root(id: str) -> Option<Root> needs { native.Db } fails { native.DbTrouble } {
+    native.first<Root>(sql"SELECT id, path, mark, videos, counted FROM root WHERE id = $id")?
+}
+
+/// These, and no others.
+pub fn set_roots(all: Vec<Root>) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        tx.run(sql"DELETE FROM root")?
+        for r in all { tx.run(sql"INSERT INTO root(id, path, mark, videos, counted) VALUES (${r.id}, ${r.path}, ${r.mark}, ${r.videos}, ${r.counted})")? }
+    }?
+}
+
+/// Both do nothing when the root has gone to another path meanwhile.
+pub fn root_counted(id: str, path: str, videos: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE root SET videos = $videos, counted = $now WHERE id = $id AND path = $path")?
+}
+pub fn root_marked(id: str, path: str, mark: str) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE root SET mark = $mark WHERE id = $id AND path = $path")?
+}

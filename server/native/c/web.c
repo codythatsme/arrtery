@@ -14,6 +14,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     FINE, BAD_ADDRESS, NOT_HERE, NO_SUCH_NAME, NOBODY, SLOW, TOO_BIG, IN_CIRCLES, UNPROTECTED, CERT_OLD, CERT_UNKNOWN,
@@ -92,6 +93,23 @@ static int on_progress(void *u, curl_off_t a, curl_off_t b, curl_off_t c, curl_o
     return atomic_load(&stopping);
 }
 /* ---- the other direction: answers of our own web server, on a connection that somebody made to us */
+
+/* The address of ours that a packet to somewhere far away would leave from, as text. Connecting a UDP socket only picks
+   the way and sends nothing. 192.0.2.1 is an address that belongs to nobody. */
+int64_t nwb_my_address(uint8_t *out, size_t cap) {
+    struct sockaddr_in far = { .sin_family = AF_INET, .sin_port = htons(9) }, mine;
+    socklen_t size = sizeof mine;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0), known = 0;
+    if (fd < 0) return 0;
+    if (inet_pton(AF_INET, "192.0.2.1", &far.sin_addr) == 1 && !connect(fd, (struct sockaddr *)&far, sizeof far))
+        known = !getsockname(fd, (struct sockaddr *)&mine, &size);
+    close(fd);
+    char text[INET_ADDRSTRLEN];
+    if (!known || !inet_ntop(AF_INET, &mine.sin_addr, text, sizeof text)) return 0;
+    size_t n = strlen(text);
+    if (n <= cap) memcpy(out, text, n);
+    return (int64_t)n;
+}
 
 /* Limits what the system keeps for sending. Nothing is lost when it is refused. */
 void nwb_send_buffer(int32_t fd, int32_t most) { (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &most, sizeof most); }

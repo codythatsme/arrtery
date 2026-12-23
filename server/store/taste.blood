@@ -1,0 +1,48 @@
+/// What the owner likes: how sharp and how large, which languages, and the few things off to one side.
+namespace store
+
+/// Subtitles wanted, best first.
+pub fn languages() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { kept<Vec<str>>("languages")? ?? [] }
+pub fn set_languages(subtitles: Vec<str>, sound: str) needs { native.Db } fails { native.DbTrouble } {
+    let a = advanced()?
+    a.sound = sound.clone()
+    let (list, rest) = (std.json.encode(subtitles), std.json.encode(AdvancedText.of(a)))
+    native.write { mut tx =>
+        set_within(mut tx, "languages", list)?
+        set_within(mut tx, "advanced", rest)?
+    }?
+}
+
+@derive(std.Json) priv struct QualityText { shows: ChoiceText, films: ChoiceText }
+@derive(std.Json) priv struct ChoiceText { look: str, size: str }
+
+pub fn quality() -> core.Quality needs { native.Db } fails { native.DbTrouble } {
+    let q = core.Quality.default()
+    let .Some(k) = kept<QualityText>("quality")? else { return q }
+    core.Quality { shows: k.shows.read() ?? q.shows, films: k.films.read() ?? q.films }
+}
+pub fn set_quality(q: core.Quality) needs { native.Db } fails { native.DbTrouble } {
+    set("quality", std.json.encode(QualityText { shows: ChoiceText.of(q.shows), films: ChoiceText.of(q.films) }))?
+}
+priv fn ChoiceText.of(c: core.Choice) -> ChoiceText { ChoiceText { look: c.look.text(), size: c.size.text() } }
+priv fn ChoiceText.read(c: ChoiceText) -> Option<core.Choice> {
+    .Some(core.Choice { look: core.Look.from_text(c.look)?, size: core.Size.from_text(c.size)? })
+}
+
+@derive(std.Json) priv struct AdvancedText { avoid: Vec<str>, prefer: Vec<str>, most_mb_per_hour: Option<u64>, replace_by_itself: bool, sound: str }
+priv fn AdvancedText.of(a: core.Advanced) -> AdvancedText {
+    AdvancedText { avoid: a.avoid.clone(), prefer: a.prefer.clone(), most_mb_per_hour: a.most_mb_per_hour, replace_by_itself: a.replace_by_itself, sound: a.sound.clone() }
+}
+pub fn advanced() -> core.Advanced needs { native.Db } fails { native.DbTrouble } {
+    match kept<AdvancedText>("advanced")? {
+        .Some(a) => core.Advanced { avoid: a.avoid.clone(), prefer: a.prefer.clone(), most_mb_per_hour: a.most_mb_per_hour, replace_by_itself: a.replace_by_itself, sound: a.sound.clone() }
+        .None => core.Advanced {}
+    }
+}
+pub fn set_advanced(a: core.Advanced) needs { native.Db } fails { native.DbTrouble } { set("advanced", std.json.encode(AdvancedText.of(a)))? }
+
+/// Something kept as JSON. What a later arrtery wrote, and this one cannot read, counts as not there.
+priv fn kept<T: std.Json>(name: str) -> Option<T> needs { native.Db } fails { native.DbTrouble } {
+    let .Some(text) = setting(name)? else { return .None }
+    match (try std.json.decode<T>(text)) { .Ok(v) => .Some(move v), .Err(_) => .None }
+}

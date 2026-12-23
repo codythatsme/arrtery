@@ -1,0 +1,87 @@
+/// What is connected, with the settings it was given. They hold passwords and keys, so nothing here has a `Show`, and
+/// only the task that talks to the other side may read them. The file they are in is private: see docs/architecture.md.
+namespace store
+
+pub struct Linked { connection: core.Connection, settings: Map<str, str> }
+
+@derive(sql.Row) priv struct LinkedRow { id: u64, part: str, name: str, settings: str, cause: str, said: str, until: u64, since: u64, seen: u64, hints: str }
+
+priv fn LinkedRow.read(r: LinkedRow) -> Linked {
+    let snag: Option<arrtery.Snag> = if r.cause.is_empty() { .None } else { .Some(arrtery.Snag { cause: cause_of(r.cause), said: r.said.clone(), until: r.until }) }
+    Linked {
+        connection: core.Connection {
+            id: core.ConnectionId { n: r.id }, part: r.part.clone(), name: r.name.clone(), snag, since: r.since, seen: r.seen
+            hints: std.json.decode<Vec<str>>(r.hints) ?? []
+        }
+        settings: std.json.decode<Map<str, str>>(r.settings) ?? Map.new()
+    }
+}
+
+/// In the order the owner put them.
+pub fn connections() -> Vec<Linked> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<LinkedRow>(sql"SELECT id, part, name, settings, cause, said, until, since, seen, hints FROM connection ORDER BY place, id")?.map({ r => r.read() })
+}
+pub fn connection(id: u64) -> Option<Linked> needs { native.Db } fails { native.DbTrouble } {
+    match native.first<LinkedRow>(sql"SELECT id, part, name, settings, cause, said, until, since, seen, hints FROM connection WHERE id = $id")? {
+        .Some(r) => .Some(r.read())
+        .None => .None
+    }
+}
+
+/// A new one goes last.
+pub fn connect(part: str, name: str, settings: Map<str, str>, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let text = std.json.encode(settings)
+    native.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT $part, $name, $text, coalesce(max(place), 0) + 1, $now FROM connection")?.id.to_u64()
+}
+/// What was wrong with it before says nothing about how it is now.
+pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let text = std.json.encode(settings)
+    let _ = native.run(sql"UPDATE connection SET name = $name, settings = $text, cause = '', said = '', until = 0, since = $now, hints = '[]' WHERE id = $id")?
+}
+pub fn disconnect(id: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM connection WHERE id = $id")? }
+
+/// These take each other's places. All others stay where they are.
+pub fn order_connections(ids: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {
+    if ids.is_empty() { return }
+    native.write { mut tx =>
+        let places = tx.column<u64>(sql"SELECT place FROM connection WHERE id IN ${sql.list(ids)} ORDER BY place, id")?
+        let at = 0u64
+        for id in ids {
+            if places.get_cloned(at) is .Some(place) { tx.run(sql"UPDATE connection SET place = $place WHERE id = $id")? }
+            at += 1
+        }
+    }?
+}
+
+/// How it answered just now. True when that is news to somebody looking. `with` are the settings it was asked with:
+/// when they have changed since, the answer is about something that is no more. Written down only when it says
+/// something new, or once an hour, because every write wakes the disk.
+pub fn heard(id: u64, with: Map<str, str>, snag: Option<arrtery.Snag>, hints: Vec<str>, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let .Some(was) = connection(id)? else { return false }
+    if was.settings != with { return false }
+    let is = was.connection.heard(snag, now)
+    let same = was.connection.snag == is.snag && was.connection.hints == hints
+    if same && is.seen < was.connection.seen + 3_600 { return false }
+    let (cause, said, until): (str, str, u64) = match is.snag {
+        .Some(s) => (cause_word(s.cause), s.said.clone(), s.until)
+        .None => ("", "", 0u64)
+    }
+    let (since, seen, told) = (is.since, is.seen, std.json.encode(hints))
+    let text = std.json.encode(with)
+    let _ = native.run(sql"UPDATE connection SET cause = $cause, said = $said, until = $until, since = $since, seen = $seen, hints = $told WHERE id = $id AND settings = $text")?
+    !same
+}
+
+const CAUSES: [(str, arrtery.Cause); 8] = [
+    ("turn", .Turn), ("supply", .Supply), ("paused", .Paused), ("storage", .Storage)
+    ("login", .Login), ("offline", .Offline), ("setup", .Setup), ("unclear", .Unclear)
+]
+/// The same words in the database and in the API.
+pub fn cause_word(cause: arrtery.Cause) -> str {
+    for (word, c) in CAUSES { if c == cause { return word.clone() } }
+    "unclear"
+}
+priv fn cause_of(word: str) -> arrtery.Cause {
+    for (w, c) in CAUSES { if w == word { return c } }
+    .Unclear
+}
