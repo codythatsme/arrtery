@@ -172,5 +172,32 @@ class LeavesNothing(unittest.TestCase):
         self.assertEqual([why for _, why in result.skipped], ["the server is not built"])
 
 
+class BeingGoodToTheMachine(unittest.TestCase):
+    """The machine that runs the tests may be somebody's server."""
+    def test_a_program_that_takes_too_long_takes_its_children_along(self):
+        code = "import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); print(p.pid, flush=True); time.sleep(60)"
+        with self.assertRaises(AssertionError) as e:
+            harness.to_the_end([sys.executable, "-c", code], wait=2)
+        self.assertIn("nothing within 2 seconds", str(e.exception))
+        child = int(str(e.exception).splitlines()[-1])
+        for _ in range(50):
+            if subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()[:1] in ("", "Z"):
+                return
+            time.sleep(0.1)
+        self.fail("{} is still running".format(child))
+
+    def test_a_program_that_fails_says_what_it_said(self):
+        with self.assertRaises(AssertionError) as e:
+            harness.to_the_end([sys.executable, "-c", "import sys; print('the reason'); sys.exit(3)"], wait=20)
+        self.assertIn("the reason", str(e.exception))
+        harness.to_the_end([sys.executable, "-c", ""], wait=20)
+
+    def test_a_test_that_connects_without_end_is_stopped(self):
+        was, harness.calls = harness.calls, harness.MOST_CALLS
+        self.addCleanup(setattr, harness, "calls", was)
+        with self.assertRaises(RuntimeError):
+            call(harness.free_port(), "GET", "/")
+
+
 if __name__ == "__main__":
     unittest.main()
