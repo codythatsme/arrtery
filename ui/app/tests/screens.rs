@@ -1,41 +1,18 @@
 //! Presses the buttons, without a window, in front of the examples.
 
+mod common;
+
 use arrtery_app::api::Failure;
-use arrtery_app::api::asks::{Method, RawAsk};
+use arrtery_app::api::asks::Method;
 use arrtery_app::api::events::Event;
 use arrtery_app::api::types::*;
 use arrtery_app::model::{Model, Route};
 use arrtery_app::proof::{self, DESK, PHONE, Says, Stage, settle};
-use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+use common::*;
+use rune::{Env, Key, Runtime, TextEdit};
 
-fn open(stage: &Stage, route: Route) -> Runtime<Model> {
-    // As wide as a phone, and tall enough that nothing has to be scrolled to first.
-    let mut rt = stage.app(route).headless_runtime((PHONE.0, 1600.0), Env::new(false, 1.0));
-    settle(&mut rt);
-    rt
-}
-fn press(rt: &mut Runtime<Model>, role: &str, name: &str) {
-    rt.click_by_role(role, name);
-    settle(rt);
-}
-fn sees(rt: &Runtime<Model>, words: &str) -> bool {
-    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words)))
-}
-#[track_caller]
-fn see(rt: &Runtime<Model>, words: &str) {
-    assert!(sees(rt, words), "{words:?} is not on screen:\n{}", proof::tree(rt));
-}
-fn sent(stage: &Stage, method: Method) -> Vec<RawAsk> {
-    stage.asked.lock().unwrap().iter().filter(|a| a.method == method).cloned().collect()
-}
-fn asked(stage: &Stage, path: &str) -> usize {
-    stage.asked.lock().unwrap().iter().filter(|a| a.path == path).count()
-}
 fn state(setup: Step, signed_in: bool) -> Says {
     Says::Body(200, serde_json::json!({"version": "0.1.0", "setup": setup, "signed_in": signed_in}).to_string())
-}
-fn no(status: u16, code: &str, said: &str) -> Says {
-    Says::Body(status, serde_json::json!({"error": {"code": code, "said": said, "field": null}}).to_string())
 }
 const NOTHING_CONNECTED: &str = r#"{"connections":[]}"#;
 
@@ -104,6 +81,7 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "button", "Sign in");
     see(&rt, "Fill in your name first.");
+    assert_eq!(focus(&rt), "Name", "the keyboard is where something is missing");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is sent while something is missing");
 
     rt.update(|m, _| {
@@ -199,6 +177,8 @@ fn a_connection_is_tried_before_it_is_kept() {
     fill(&mut rt, "key", "wrong");
     press(&mut rt, "button", "Connect");
     see(&rt, "SABnzbd answered, but it does not accept this key. Copy the API Key, not the NZB Key just below it.");
+    // What is in a secret box is not told by its name either, so it is known by where it is.
+    assert!(rt.elements().iter().any(|e| e.focused && e.path.contains("/key/box/")), "the keyboard is where it is wrong");
     assert_eq!(
         sent(&stage, Method::Post).iter().map(|p| p.path.as_str()).collect::<Vec<_>>(),
         ["/api/connections/try"],
@@ -292,7 +272,6 @@ fn no_subtitles_at_all_skips_where_they_come_from() {
 fn news_from_the_server_fetches_what_is_on_screen() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
-    let changed = |what: &str| Some(Event { name: "changed".into(), data: format!(r#"{{"what":[{what}]}}"#) });
     let (orders, news, wants) = (asked(&stage, "/api/orders"), asked(&stage, "/api/news"), asked(&stage, "/api/wants?state=asked"));
     rt.update(|m, _| m.heard(changed(r#""orders","title:12""#)));
     settle(&mut rt);
@@ -408,17 +387,6 @@ fn a_question_about_a_name_can_be_answered() {
     assert_eq!((&bodies[0]["never"], &bodies[1]["units"]), (&true.into(), &serde_json::json!([1210])));
 }
 
-fn key(rt: &mut Runtime<Model>, key: Key) {
-    rt.key(KeyEvent { key, mods: Mods::default() });
-}
-/// What has the keyboard, by its name.
-fn focus(rt: &Runtime<Model>) -> String {
-    rt.elements()
-        .iter()
-        .find(|e| e.focused)
-        .map_or_else(String::new, |e| e.accessible_name.clone().or_else(|| e.text.clone()).unwrap_or_default())
-}
-
 #[test]
 fn by_keyboard_the_way_out_comes_first_and_a_new_screen_begins_at_its_first_words() {
     let stage = Stage::new(&[]);
@@ -456,7 +424,7 @@ fn in_setup_each_question_has_the_keyboard_when_it_comes() {
     key(&mut rt, Key::Tab);
     settle(&mut rt);
     stage.say("GET /api/browse", Says::Body(200, r#"{"path":"/media/tv","up":"/media","folders":[]}"#.into()));
-    rt.update(|m, _| m.setup_pick(Kind::Show, Some("/media/tv".into())));
+    rt.update(|m, _| m.pick(Kind::Show, Some("/media/tv".into())));
     settle(&mut rt);
     assert_eq!(focus(&rt), "Which folder holds your shows?", "another folder is another question");
     press(&mut rt, "button", "Use /media/tv");
@@ -495,7 +463,7 @@ fn back_from_a_form_leads_to_the_list_it_was_chosen_from() {
 fn the_navigation_can_be_read_over_whatever_is_under_it() {
     for route in [Route::Library, Route::Home, Route::Title(12)] {
         let stage = Stage::new(&[]);
-        let mut rt = stage.app(route).headless_runtime(DESK, Env::new(false, 1.0));
+        let mut rt = stage.app(route.clone()).headless_runtime(DESK, Env::new(false, 1.0));
         settle(&mut rt);
         assert!(!rt.state.under_bar);
         rt.wheel(640.0, 500.0, -170.0);

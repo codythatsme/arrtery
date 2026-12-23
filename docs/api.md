@@ -40,7 +40,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 | | | |
 |---|---|---|
-| `GET` | `/api/recognition` | What is in the folders and how much of it is known, counted in videos. `first` until everything was gone through once; then the front page is about something else. `fresh` is what was recognised last, newest first; `unclear` is what only the owner can say, with guesses, and `more` how many of those there are beyond these. |
+| `GET` | `/api/recognition` | What is in the folders and how much of it is known, counted in videos. `first` until everything was gone through once; then the front page is about something else. `fresh` is what was recognised last, newest first; `unclear` is what only the owner can say, with guesses, and `more` how many of those there are beyond these. `snag` says why it does not go on. |
 | `POST` | `/api/recognition/{id}` | What an unclear one is: `{kind, ids}`, or `{never: true}` to leave it alone. |
 | `GET` | `/api/find?words=&kind=` | Films and shows that exist. One we have carries our `id` and its `status`. `looking` while somebody outside is still being asked: `changed` with `find` says when there is more. |
 | `GET` | `/api/find/{kind}/{key}:{value}` | One of them, by an id from its `ids`, with its seasons. |
