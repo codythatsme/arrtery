@@ -1,0 +1,13 @@
+/// What the API says when it cannot do as asked. docs/api.md has the shape.
+namespace app
+
+@derive(std.Json, Eq, Show) struct Refusal { error: Why }
+@derive(std.Json, Eq, Show) struct Why { code: str, said: str, field: Option<str> }
+
+pub fn refuse(status: u16, code: str, said: str) -> http.Response {
+    fresh(http.Response.json(status, Refusal { error: Why { code: code.clone(), said: said.clone(), field: .None } }))
+}
+pub fn answer<T: std.Json>(value: T) -> http.Response { fresh(http.Response.json(200, value)) }
+
+/// Facts change, so nobody may keep an answer.
+fn fresh(move r: http.Response) -> http.Response { r.with_header("Cache-Control", "no-store") }

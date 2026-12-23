@@ -1,0 +1,113 @@
+/// The app, as ui/build.py leaves it: `files.json` names every file. Only what it names is ever served, so no address
+/// can lead out of the folder. All but index.html have a fingerprint in their name and may be kept for good.
+namespace app
+
+@derive(std.Json) struct Listing { scripts: Vec<str>, files: Vec<Listed> }
+@derive(std.Json) struct Listed { name: str, forever: bool, br: Option<u64>, gz: Option<u64> }
+
+pub struct Site {
+    folder: str
+    files: Map<str, Listed>
+    page: str       // a fingerprint of index.html, whose name has none
+    policy: str
+}
+
+pub fn Site.open(folder: str) -> Site needs { std.sys.Fs } fails { Hitch } {
+    let missing = Hitch { said: "The app is not in $folder. Everything else works. Say where it is with --web or ARRTERY_WEB; ui/build.py makes it." }
+    let text = std.sys.Fs.read("$folder/files.json") catch { _ => fail missing }
+    let page = std.sys.Fs.read("$folder/index.html") catch { _ => fail missing }
+    let listing = std.json.decode_bytes<Listing>(text) catch { _ => fail Hitch { said: "$folder/files.json makes no sense. Build the app again with ui/build.py." } }
+    let print = std.hash.Blake3.new()
+    print.update(page)
+    let whole = std.enc.hex_32(print.finish())
+    Site.of(folder, move listing, whole[0..16].clone())
+}
+
+fn Site.of(folder: str, move listing: Listing, page: str) -> Site {
+    let scripts = ""
+    for s in listing.scripts { scripts.push(" '$s'") }
+    let files: Map<str, Listed> = Map.new()
+    for f in listing.files { files.insert(f.name.clone(), f.clone()) }
+    Site {
+        folder: folder.clone(), files, page: page.clone()
+        // Rune writes its own styles, runs wasm, and draws from blobs. Nothing comes from anywhere else, and no other
+        // page may put arrtery in a frame.
+        policy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'$scripts; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    }
+}
+
+/// What to send for a name: a file on disk with its headers, or no body because the asker has it already.
+@derive(Eq, Show) struct Pick { status: u16, file: str, kind: str, headers: Vec<(str, str)> }
+
+/// `takes` and `has` are the asker's Accept-Encoding and If-None-Match.
+fn Site.pick(site: Site, path: str, takes: str, has: str) -> Option<Pick> {
+    let name: str = if path == "/" { "index.html" } else if path.starts_with("/") { path[1..path.len()].clone() } else { return .None }
+    let file = site.files.get_view(name)?
+    let way = if file.br is .Some(_) && takes_coding(takes, "br") { "br" } else if file.gz is .Some(_) && takes_coding(takes, "gzip") { "gzip" } else { "" }
+    let end = match way { "br" => ".br", "gzip" => ".gz", _ => "" }
+    // One tag for each way of packing it: they are different bytes.
+    let tag = "\"${if file.forever { name } else { site.page }}$end\""
+    let headers: Vec<(str, str)> = [
+        ("ETag", tag.clone())
+        ("Cache-Control", if file.forever { "public, max-age=31536000, immutable" } else { "no-cache" })
+        ("Vary", "Accept-Encoding")
+    ]
+    if name == "index.html" { headers.push(("Content-Security-Policy", site.policy.clone())) }
+    if has_tag(has, tag) { return .Some(Pick { status: 304, file: "", kind: "", headers }) }
+    if !way.is_empty() { headers.push(("Content-Encoding", way.clone())) }
+    .Some(Pick { status: 200, file: "$name$end", kind: kind_of(name), headers })
+}
+
+/// Browsers refuse to run a page's scripts and wasm under any other type.
+fn kind_of(name: str) -> str {
+    let bits = name.split(".")
+    match bits.try_pop() ?? "" {
+        "html" => "text/html; charset=utf-8"
+        "js" => "text/javascript; charset=utf-8"
+        "css" => "text/css; charset=utf-8"
+        "wasm" => "application/wasm"
+        "json" => "application/json"
+        "webmanifest" => "application/manifest+json"
+        "svg" => "image/svg+xml"
+        "png" => "image/png"
+        "webp" => "image/webp"
+        "woff2" => "font/woff2"
+        _ => "application/octet-stream"
+    }
+}
+
+/// `gzip, br;q=0.5` takes both, `br;q=0` refuses br.
+fn takes_coding(header: str, coding: str) -> bool {
+    for part in header.split(",") {
+        let bits = part.split(";")
+        if !std.text.eq_ignore_ascii_case(bits[0].trim(), coding) { continue }
+        for bit in bits {
+            let b = bit.trim()
+            if b.starts_with("q=") || b.starts_with("Q=") { return (std.num.parse_f64(b[2..b.len()]) ?? 0.0) > 0.0 }
+        }
+        return true
+    }
+    false
+}
+
+/// Proxies that pack an answer again mark its tag as weak. That is still the same page.
+fn has_tag(header: str, tag: str) -> bool {
+    for part in header.split(",") {
+        let t = part.trim()
+        if t == "*" || t == tag || t == "W/$tag" { return true }
+    }
+    false
+}
+
+pub fn Site.answer(site: Site, path: str, takes: str, has: str) -> Option<http.Response> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let pick = site.pick(path, takes, has)?
+    let r = if pick.status == 304 { http.Response.empty(304) } else {
+        let bytes = std.sys.Fs.read("${site.folder}/${pick.file}") catch { e => {
+            problem("The app's file ${pick.file} cannot be read: ${std.text.show(e.kind)}. Build the app again, or restart arrtery if it was just updated.")
+            return .Some(http.Response.text(500, "A part of the app is missing. The server's log says which.\n"))
+        } }
+        http.Response.bytes(200, bytes).with_content_type(pick.kind)
+    }
+    for (k, v) in pick.headers { r = (move r).with_header(k, v) }
+    .Some(r)
+}

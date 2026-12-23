@@ -1,0 +1,23 @@
+namespace store
+
+/// Step n takes a database from version n to n + 1. A step that has been in a release is never changed: add another.
+priv const STEPS: [str; 1] = ["
+    CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+"]
+
+/// Brings the database to today's version, all of it or none. One that has something in it is first copied to
+/// `<aside>.<its version>`.
+pub fn migrate(aside: str) needs { native.Db } fails { native.DbTrouble } { migrate_by(STEPS, aside)? }
+
+priv fn migrate_by(steps: [str], aside: str) needs { native.Db } fails { native.DbTrouble } {
+    let have = native.version()?.to_u64()
+    if have > steps.len {
+        fail native.DbTrouble { why: .Refused, said: "This database was last used by a newer arrtery. Update arrtery, or restore the copy it made before it changed the database." }
+    }
+    if have == steps.len { return }
+    if have > 0 { native.backup("$aside.$have")? }
+    native.reshape { mut tx =>
+        for i in have..steps.len { tx.script(steps[i])? }
+        tx.set_version(steps.len.to_u32())?
+    }?
+}

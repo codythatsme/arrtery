@@ -1,0 +1,102 @@
+/// The addresses arrtery answers. The network has one thread, so whatever touches the disk or the database is done by
+/// a worker; nothing that asks somebody else is done here at all (rule 8).
+namespace app
+
+const STATE: u32 = 1
+const EVENTS: u32 = 2
+const DEV_ASK: u32 = 3
+const DEV_ASKED: u32 = 4
+const HOME: u32 = 10
+const FILES: u32 = 100      // and one more for each file of the app
+
+/// Open pages listen here for what changed.
+const EVERYBODY: str = "everybody"
+
+pub layer Front(site: Site, development: bool): http.Exchange needs { http.SseHub } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/api/state", STATE, .Worker {})?
+        b.add_stream(.Get, "/api/events", EVENTS)?
+        b.add_with_plan(.Get, "/", HOME, .Worker {})?
+        let id = FILES
+        for name in site.files.keys_view() {
+            b.add_with_plan(.Get, "/$name", id, .Worker {})?
+            id += 1
+        }
+        if development {
+            b.add_with_plan(.Post, "/dev/ask", DEV_ASK, .Worker {})?
+            b.add_with_plan(.Get, "/dev/asked", DEV_ASKED, .Worker {})?
+        }
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if forged(req) is .Some(r) { return .Reply(move r) }
+        .Proceed
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id == EVENTS {
+            if !let_in(development) { return .Reply(refuse(401, "signed_out", "Sign in first.")) }
+            let _ = http.SseHub.subscribe(meta.conn_id, EVERYBODY)
+            // A proxy or a phone drops a line that is silent for long.
+            return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 20_000, write_timeout_ms: 30_000 } }
+        }
+        if forged(req) is .Some(r) { return .Reply(move r) }
+        .Reply(if meta.match_status == 405 {
+            refuse(405, "wrong_method", "That address does something else.")
+        } else {
+            refuse(404, "nothing", "There is nothing here.")
+        })
+    }
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        head.headers.set("X-Content-Type-Options", "nosniff") ?? ()
+        head.headers.set("Referrer-Policy", "same-origin") ?? ()
+    }
+}
+
+/// Another site can make a browser send a form here, with its cookies, but not with a header of ours.
+fn forged(req: http.Request) -> Option<http.Response> {
+    if req.method() is .Get | .Head | .Options { return .None }
+    if req.header("X-Arrtery") == Option.Some("1") { return .None }
+    .Some(refuse(403, "no_header", "This request did not come from the app. A script should send the header X-Arrtery: 1."))
+}
+
+/// Signing in comes with milestone 1. Until then a development build lets everybody in, and a real one nobody.
+fn let_in(development: bool) -> bool { development }
+
+@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool }
+
+pub layer Desk(site: Site, asks: std.sync.Channel<str>): http.WorkerHandler needs { native.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(try {
+            match meta.route_id {
+                STATE => answer(State { version: VERSION, setup: store.setup()?, signed_in: false })
+                DEV_ASK => bench.ask(req, asks)
+                DEV_ASKED => bench.asked()?
+                _ => app_file(site, req)
+            }
+        } catch {
+            native.DbTrouble { said, .. } => {
+                problem("${std.text.from_utf8_lossy(req.path())}: $said")
+                refuse(500, "broken", said)
+            }
+        })
+    }
+}
+
+fn app_file(site: Site, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let path = std.text.from_utf8_lossy(req.path())
+    site.answer(path, req.header("Accept-Encoding") ?? "", req.header("If-None-Match") ?? "")
+        ?? http.Response.text(503, "arrtery is running, but its app is not installed. The server's log says where it looked.\n").with_header("Cache-Control", "no-store")
+}
+
+/// Tells every open page what to fetch again: the words in docs/api.md.
+pub shareable service Bell { fn changed(what: [str]) }
+
+@derive(std.Json) struct Changed { what: Vec<str> }
+
+pub layer Bell.At(server: http.ServerHandle): Bell needs { http.SseHub } {
+    fn changed(what: [str]) {
+        let words: Vec<str> = []
+        for w in what { words.push(w.clone()) }
+        let _ = http.SseHub.publish(EVERYBODY, http.SseFrame { event: "changed", data: std.json.encode(Changed { what: words }) })
+        server.wake()
+    }
+}
