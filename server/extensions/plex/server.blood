@@ -48,12 +48,16 @@ priv fn close_book(move book: std.sync.Mutex<Map<str, Known>>) { let _ = std.syn
 // ---- asking -------------------------------------------------------------------------------------------------------
 
 fn at(kit: arrtery.Kit) -> str { arrtery.address(kit.setting("address"), "/web") }
+fn trust(kit: arrtery.Kit) -> arrtery.Trust {
+    let print = kit.setting("trust").trim()
+    if print.is_empty() { .Own } else { .Key { print } }
+}
 
 /// `.None` when Plex does not know what was asked for.
 fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
     let all = headers(kit, kit.setting("token"))
     all.append_cloned(more)
-    let a = arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "${at(kit)}$path", headers: all, most: 67_108_864 }) catch {
+    let a = arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "${at(kit)}$path", headers: all, most: 67_108_864, trust: trust(kit) }) catch {
         arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Plex running, and is that its address?", until }
         s => fail s
     }

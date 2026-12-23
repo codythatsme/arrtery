@@ -7,6 +7,7 @@ pub fn parts() -> Vec<arrtery.Part> {
         settings: [
             arrtery.Setting { key: "address", label: "Address", help: "Where Jellyfin answers, such as http://192.0.2.10:8096. You can copy it from your browser.", needed: true }
             arrtery.Setting { key: "key", label: "API key", help: "In Jellyfin: Dashboard, then API Keys. Make a new one and call it arrtery.", input: .Secret, needed: true }
+            arrtery.Setting { key: "trust", label: "Trust this certificate", help: "Only for an address of your own with https, when testing says that nobody vouches for it. The test names what to put here." }
         ]
     }]
 }
@@ -58,12 +59,17 @@ priv fn close_book(move book: std.sync.Mutex<Book>) { let _ = std.sync.Mutex.int
 fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
 fn not_jellyfin() -> arrtery.Snag { snag(.Setup, "Something answers at that address, but it is not Jellyfin. If Jellyfin has a path behind its address, such as /jellyfin, that belongs to it.") }
 
+fn trust(kit: arrtery.Kit) -> arrtery.Trust {
+    let print = kit.setting("trust").trim()
+    if print.is_empty() { .Own } else { .Key { print } }
+}
+
 /// `.None` when Jellyfin does not know what was asked for.
 fn send(kit: arrtery.Kit, method: str, path: str, body: str) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
     let key = ""
     std.enc.push_percent(mut key, kit.setting("key").trim(), .Component)
     let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Authorization", value: "MediaBrowser Token=\"$key\"" }, arrtery.Pair { key: "Accept", value: "application/json" }, arrtery.Pair { key: "Content-Type", value: "application/json" }]
-    let ask = arrtery.Ask { method: method.clone(), url: "${arrtery.address(kit.setting("address"), "/web")}$path", headers, body: std.bytes.of_str(body), most: 67_108_864 }
+    let ask = arrtery.Ask { method: method.clone(), url: "${arrtery.address(kit.setting("address"), "/web")}$path", headers, body: std.bytes.of_str(body), most: 67_108_864, trust: trust(kit) }
     let a = arrtery.Web.send(ask) catch {
         arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Jellyfin running, and is that its address?", until }
         s => fail s
