@@ -1,0 +1,311 @@
+/// How the types of `core` and `arrtery` are written down: a word for each case, and JSON for what nobody searches by.
+namespace store
+
+@derive(std.Json) struct PairDoc { key: str, value: str }
+@derive(std.Json) struct SnagDoc { cause: str, said: str, until: u64 }
+@derive(std.Json) struct FaultDoc { flaw: str, said: str }
+@derive(std.Json) struct PlaceDoc { root: str, path: str }
+@derive(std.Json) struct StateDoc { is: str, snag: Option<SnagDoc>, doing: str, fault: Option<FaultDoc> }
+@derive(std.Json) struct JobDoc { id: str, title: str, state: StateDoc, got: u64, bytes: u64 }
+@derive(std.Json) struct RefusedDoc { name: str, fault: FaultDoc }
+/// What an order has besides the columns of `orders`.
+@derive(std.Json) struct OrderDoc {
+    units: Vec<u64>
+    what: str
+    replaces: bool
+    prints: Vec<str>
+    holds: u64
+    untold: bool
+    skip: Vec<str>
+    passwords: Vec<str>
+    taken: Vec<str>
+    refused: Vec<RefusedDoc>
+    unsure: Vec<str>
+    filled: Vec<u64>
+    absent: u32
+    together: bool
+    looked: u64
+    moved: u64
+    still: u64
+    job: Option<JobDoc>
+    hitch: Option<SnagDoc>
+}
+@derive(std.Json) struct ParcelDoc { kind: str, prints: Vec<str>, bytes: u64, passwords: Vec<str>, extras: Vec<PairDoc> }
+@derive(std.Json) struct FileDoc {
+    id: u64
+    title: u64
+    units: Vec<u64>
+    place: PlaceDoc
+    bytes: u64
+    look: Option<str>
+    length_ms: u64
+    credits_ms: u64
+    post: str
+    crew: str
+    repack: u32
+    order: Option<u64>
+    added: u64
+    absent: Option<AbsenceDoc>
+}
+@derive(Copy, std.Json) struct AbsenceDoc { since: u64, looks: u32 }
+@derive(std.Json) struct TrackDoc { language: str, kind: str, for_deaf: bool, foreign_only: bool }
+@derive(std.Json) struct FilingDoc {
+    from: PlaceDoc
+    bytes: u64
+    may_move: bool
+    file: Option<FileDoc>
+    captions: Option<TrackDoc>
+    of: str
+    over: bool
+    replaces: Vec<FileDoc>
+}
+
+/// SQLite's numbers have a sign, and some of ours use all 64 bits. These are the same bits.
+fn signed(n: u64) -> i64 {
+    let most: u64 = 9_223_372_036_854_775_807
+    if n <= most { n.to_i64() } else { (n - most - 1).to_i64() + std.i64.MIN }
+}
+fn unsigned(n: i64) -> u64 {
+    if n >= 0 { n.to_u64() } else { (n - std.i64.MIN).to_u64() + 9_223_372_036_854_775_808 }
+}
+
+/// Something in the database is not as we write it. Better said than guessed.
+fn garbled(what: str) -> native.DbTrouble { native.DbTrouble { why: .Damaged, said: "arrtery's database has something in it that arrtery cannot read: $what." } }
+fn doc_of<T: std.Json>(text: str, what: str) -> T fails { native.DbTrouble } {
+    std.json.decode<T>(text) catch { _ => fail garbled(what) }
+}
+
+fn ids_text(ids: Vec<core.UnitId>) -> str { std.json.encode(ids.map({ u => u.n })) }
+fn unit_ids(ns: Vec<u64>) -> Vec<core.UnitId> { ns.map({ n => core.UnitId { n } }) }
+fn unit_ids_in(text: str) -> Vec<core.UnitId> fails { native.DbTrouble } { unit_ids(doc_of<Vec<u64>>(text, "a list of episodes")?) }
+
+fn pair_docs(pairs: Vec<arrtery.Pair>) -> Vec<PairDoc> { pairs.map({ p => PairDoc { key: p.key.clone(), value: p.value.clone() } }) }
+fn pairs_of(docs: Vec<PairDoc>) -> Vec<arrtery.Pair> { docs.map({ p => arrtery.Pair { key: p.key.clone(), value: p.value.clone() } }) }
+fn place_doc(p: arrtery.Place) -> PlaceDoc { PlaceDoc { root: p.root.clone(), path: p.path.clone() } }
+fn PlaceDoc.place(d: PlaceDoc) -> arrtery.Place { arrtery.Place { root: d.root.clone(), path: d.path.clone() } }
+
+// ---- words for cases. Each `…_of` takes back exactly what its `…_word` gives.
+
+fn kind_word(k: arrtery.Kind) -> str {
+    match k {
+        .Film => "film"
+        .Show => "show"
+    }
+}
+fn kind_of(s: str) -> arrtery.Kind { if s == "film" { .Film } else { .Show } }
+
+const CAUSES: [arrtery.Cause; 8] = [.Turn, .Supply, .Paused, .Storage, .Login, .Offline, .Setup, .Unclear]
+/// As in contract/README.md.
+pub fn cause_word(c: arrtery.Cause) -> str {
+    match c {
+        .Turn => "turn"
+        .Supply => "supply"
+        .Paused => "paused"
+        .Storage => "storage"
+        .Login => "login"
+        .Offline => "offline"
+        .Setup => "setup"
+        .Unclear => "unclear"
+    }
+}
+fn cause_of(s: str) -> arrtery.Cause {
+    for c in CAUSES { if cause_word(c) == s { return c } }
+    .Unclear
+}
+const FLAWS: [arrtery.Flaw; 5] = [.Missing, .Damaged, .Locked, .Unfit, .Unclear]
+fn flaw_word(f: arrtery.Flaw) -> str {
+    match f {
+        .Missing => "missing"
+        .Damaged => "damaged"
+        .Locked => "locked"
+        .Unfit => "unfit"
+        .Unclear => "unclear"
+    }
+}
+fn flaw_of(s: str) -> arrtery.Flaw {
+    for f in FLAWS { if flaw_word(f) == s { return f } }
+    .Unclear
+}
+fn end_word(e: core.End) -> str {
+    match e {
+        .Filed => "filed"
+        .Bad { flaw } => "bad ${flaw_word(flaw)}"
+        .Stalled => "stalled"
+        .Beaten => "beaten"
+        .Removed => "removed"
+        .Cancelled => "cancelled"
+        .Unplaced => "unplaced"
+    }
+}
+fn end_of(s: str) -> core.End fails { native.DbTrouble } {
+    if s.starts_with("bad ") { return .Bad { flaw: flaw_of(s[4..]) } }
+    for e in [core.End.Filed, core.End.Stalled, core.End.Beaten, core.End.Removed, core.End.Cancelled, core.End.Unplaced] {
+        if end_word(e) == s { return e }
+    }
+    fail garbled("an order that ended “$s”")
+}
+fn stage_words(s: core.Stage) -> (str, str) {
+    match s {
+        .Asked => ("asked", "")
+        .Held => ("held", "")
+        .Leaving { how } => ("leaving", end_word(how))
+        .Closed { how } => ("closed", end_word(how))
+    }
+}
+fn stage_of(stage: str, how: str) -> core.Stage fails { native.DbTrouble } {
+    match stage {
+        "asked" => .Asked
+        "held" => .Held
+        "leaving" => .Leaving { how: end_of(how)? }
+        "closed" => .Closed { how: end_of(how)? }
+        _ => fail garbled("an order that is “$stage”")
+    }
+}
+fn urgency_word(u: arrtery.Urgency) -> str {
+    match u {
+        .Now => "now"
+        .Soon => "soon"
+        .Whenever => "whenever"
+    }
+}
+fn urgency_of(s: str) -> arrtery.Urgency {
+    match s {
+        "now" => .Now
+        "soon" => .Soon
+        _ => .Whenever
+    }
+}
+fn look_word(l: Option<core.Look>) -> Option<str> { if l is .Some(x) { .Some(x.text()) } else { .None } }
+fn look_of(s: Option<str>) -> Option<core.Look> { if s is .Some(x) { core.Look.from_text(x) } else { .None } }
+fn answer_word(a: core.Answer) -> str {
+    match a {
+        .Asked => "asked"
+        .Approved => "approved"
+        .Declined => "declined"
+    }
+}
+fn answer_of(s: str) -> core.Answer {
+    match s {
+        "approved" => .Approved
+        "declined" => .Declined
+        _ => .Asked
+    }
+}
+fn track_word(k: core.TrackKind) -> str {
+    match k {
+        .Subtitles => "subtitles"
+        .Sound => "sound"
+    }
+}
+fn track_of(s: str) -> core.TrackKind { if s == "sound" { .Sound } else { .Subtitles } }
+fn delivery_word(d: arrtery.Delivery) -> str {
+    match d {
+        .Direct => "direct"
+        .Remuxed => "remuxed"
+        .Converted => "converted"
+    }
+}
+const WHATS: [core.What; 11] = [.Asked, .Answered, .Ordered, .Here, .SetAside, .LetGo, .Lost, .Back, .Watched, .Trouble, .Question]
+/// The `kind` of a line of news, as in contract/news.json.
+fn what_word(w: core.What) -> str {
+    match w {
+        .Asked => "asked"
+        .Answered => "approved"
+        .Ordered => "ordered"
+        .Here => "filed"
+        .SetAside => "fault"
+        .LetGo => "let_go"
+        .Lost => "lost"
+        .Back => "back"
+        .Watched => "watched"
+        .Trouble => "snag"
+        .Question => "question"
+    }
+}
+
+// ---- snags, faults and jobs
+
+fn snag_doc(s: arrtery.Snag) -> SnagDoc { SnagDoc { cause: cause_word(s.cause), said: s.said.clone(), until: s.until } }
+fn SnagDoc.snag(d: SnagDoc) -> arrtery.Snag { arrtery.Snag { cause: cause_of(d.cause), said: d.said.clone(), until: d.until } }
+fn fault_doc(f: arrtery.Fault) -> FaultDoc { FaultDoc { flaw: flaw_word(f.flaw), said: f.said.clone() } }
+fn FaultDoc.fault(d: FaultDoc) -> arrtery.Fault { arrtery.Fault { flaw: flaw_of(d.flaw), said: d.said.clone() } }
+
+fn job_doc(j: arrtery.Job) -> JobDoc {
+    let state = match j.state {
+        .Waiting { on } => StateDoc { is: "waiting", snag: .Some(snag_doc(on)), doing: "", fault: .None }
+        .Working { doing } => StateDoc { is: "working", snag: .None, doing: doing.clone(), fault: .None }
+        .Done => StateDoc { is: "done", snag: .None, doing: "", fault: .None }
+        .Failed { fault } => StateDoc { is: "failed", snag: .None, doing: "", fault: .Some(fault_doc(fault)) }
+    }
+    JobDoc { id: j.id.clone(), title: j.title.clone(), state, got: j.got, bytes: j.bytes }
+}
+fn JobDoc.job(d: JobDoc) -> arrtery.Job fails { native.DbTrouble } {
+    let state: arrtery.State = match d.state.is {
+        "waiting" => if d.state.snag is .Some(s) { .Waiting { on: s.snag() } } else { fail garbled("a job that waits for nothing") }
+        "working" => .Working { doing: d.state.doing.clone() }
+        "done" => .Done
+        "failed" => if d.state.fault is .Some(f) { .Failed { fault: f.fault() } } else { fail garbled("a job that failed without a reason") }
+        _ => fail garbled("a job that is “${d.state.is}”")
+    }
+    arrtery.Job { id: d.id.clone(), title: d.title.clone(), state, got: d.got, bytes: d.bytes }
+}
+
+// ---- orders
+
+fn order_doc(o: core.Order) -> OrderDoc {
+    OrderDoc {
+        units: o.units.map({ u => u.n }), what: o.what.clone(), replaces: o.replaces, prints: o.prints.clone(), holds: o.holds, untold: o.untold, skip: o.skip.clone(), passwords: o.passwords.clone(),
+        taken: o.taken.clone(), refused: o.refused.map({ r => RefusedDoc { name: r.name.clone(), fault: fault_doc(r.fault) } }), unsure: o.unsure.clone(), filled: o.filled.map({ u => u.n }),
+        absent: o.absent, together: o.together, looked: o.looked, moved: o.moved, still: o.still, job: if o.job is .Some(j) { .Some(job_doc(j)) } else { .None }, hitch: if o.hitch is .Some(h) { .Some(snag_doc(h)) } else { .None },
+    }
+}
+@derive(sql.Row) struct OrderRow {
+    id: u64
+    rev: u64
+    title: u64
+    grabber: u64
+    source: u64
+    stage: str
+    how: str
+    post: str
+    season: Option<u32>
+    crew: str
+    look: Option<str>
+    urgency: str
+    bytes: i64
+    made: i64
+    ended: i64
+    rest: str
+}
+fn OrderRow.order(r: OrderRow) -> core.Order fails { native.DbTrouble } {
+    let d = doc_of<OrderDoc>(r.rest, "order ${r.id}")?
+    core.Order {
+        id: core.OrderId { n: r.id }, rev: r.rev, title: core.TitleId { n: r.title }, units: unit_ids(d.units), what: d.what.clone(), replaces: d.replaces, grabber: core.ConnectionId { n: r.grabber },
+        source: core.ConnectionId { n: r.source }, post: r.post.clone(), prints: d.prints.clone(), season: r.season, group: r.crew.clone(), bytes: unsigned(r.bytes), holds: d.holds, look: look_of(r.look),
+        urgency: urgency_of(r.urgency), made: unsigned(r.made), stage: stage_of(r.stage, r.how)?, untold: d.untold, skip: d.skip.clone(), passwords: d.passwords.clone(), taken: d.taken.clone(),
+        refused: d.refused.map({ x => core.Refused { name: x.name.clone(), fault: x.fault.fault() } }), unsure: d.unsure.clone(), filled: unit_ids(d.filled), absent: d.absent, together: d.together,
+        looked: d.looked, moved: d.moved, still: d.still, job: if d.job is .Some(j) { .Some(j.job()?) } else { .None }, hitch: if d.hitch is .Some(h) { .Some(h.snag()) } else { .None }, ended: unsigned(r.ended),
+    }
+}
+@derive(sql.Row) struct NotedRow { title: u64, grabber: Option<u64>, season: Option<u32>, crew: str, how: str, at: i64, prints: str, units: str, filled: str }
+fn NotedRow.tried(r: NotedRow) -> core.Tried fails { native.DbTrouble } {
+    core.Tried {
+        title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, filled: unit_ids_in(r.filled)?, prints: doc_of<Vec<str>>(r.prints, "the prints of a post")?,
+        grabber: if r.grabber is .Some(n) { .Some(core.ConnectionId { n }) } else { .None }, season: r.season, group: r.crew.clone(), end: end_of(r.how)?, at: unsigned(r.at),
+    }
+}
+
+// ---- files
+
+fn file_doc(f: core.File) -> FileDoc {
+    FileDoc {
+        id: f.id.n, title: f.title.n, units: f.units.map({ u => u.n }), place: place_doc(f.place), bytes: f.bytes, look: look_word(f.look), length_ms: f.length_ms, credits_ms: f.credits_ms, post: f.post.clone(),
+        crew: f.group.clone(), repack: f.repack, order: if f.order is .Some(o) { .Some(o.n) } else { .None }, added: f.added, absent: if f.absent is .Some(a) { .Some(AbsenceDoc { since: a.since, looks: a.looks }) } else { .None },
+    }
+}
+fn FileDoc.file(d: FileDoc) -> core.File {
+    core.File {
+        id: core.FileId { n: d.id }, title: core.TitleId { n: d.title }, units: unit_ids(d.units), place: d.place.place(), bytes: d.bytes, look: look_of(d.look), length_ms: d.length_ms, credits_ms: d.credits_ms, post: d.post.clone(),
+        group: d.crew.clone(), repack: d.repack, order: if d.order is .Some(n) { .Some(core.OrderId { n }) } else { .None }, added: d.added, absent: if d.absent is .Some(a) { .Some(core.Absence { since: a.since, looks: a.looks }) } else { .None },
+    }
+}
