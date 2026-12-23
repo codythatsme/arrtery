@@ -1,0 +1,171 @@
+namespace plex
+
+const HOST: str = "http://192.0.2.10:32400"
+fn set() -> arrtery.Kit { kit([("address", "192.0.2.10:32400/web/index.html"), ("token", "t0ken")]) }
+fn mc(inside: str) -> Vec<u8> { json("{\"MediaContainer\": {$inside}}") }
+fn get(path: str, inside: str) -> arrtery.Exchange {
+    arrtery.Exchange { url: "$HOST$path", sends: [arrtery.Pair { key: "X-Plex-Token", value: "t0ken" }, arrtery.Pair { key: "Accept", value: "application/json" }], answer: mc(inside) }
+}
+fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+
+const WATCHING: str = """
+"size": 3, "Metadata": [
+  {"type": "movie", "ratingKey": "1001", "guid": "plex://movie/a", "sessionKey": "7", "title": "Paper Lanterns", "year": 2024, "duration": 5400000, "viewOffset": 60000,
+   "Media": [{"Part": [{"file": "/media/films/Paper Lanterns (2024)/Paper Lanterns.mkv", "decision": "directplay", "Stream": [
+     {"streamType": 1, "decision": "copy"}, {"streamType": 2, "selected": true, "decision": "copy"}, {"streamType": 3, "selected": true, "languageCode": "ger"}, {"streamType": 3, "languageCode": "eng"}]}]}],
+   "User": {"id": "1", "title": "robin"}, "Player": {"title": "Living room", "product": "Plex for Apple TV", "address": "192.0.2.21", "remotePublicAddress": "203.0.113.1", "state": "paused", "local": true},
+   "Session": {"id": "s7", "bandwidth": 8000, "location": "lan"}},
+  {"type": "episode", "ratingKey": "2002", "grandparentRatingKey": "2000", "guid": "plex://episode/b", "grandparentGuid": "plex://show/c", "sessionKey": "8", "title": "Low Water", "grandparentTitle": "Harbour Lights",
+   "parentIndex": 1, "index": 2, "duration": 2700000, "year": 2023, "Media": [{"Part": [{"file": "/elsewhere/x.mkv", "decision": "transcode", "Stream": []}]}],
+   "User": {"id": "40", "title": "imke"}, "Player": {"title": "Phone", "product": "Phone", "address": "10.0.0.0", "remotePublicAddress": "203.0.113.9", "state": "playing", "local": false},
+   "TranscodeSession": {"videoDecision": "transcode", "audioDecision": "copy", "sourceVideoCodec": "hevc", "videoCodec": "h264"}, "Session": {"bandwidth": 2000, "location": "wan"}},
+  {"type": "track", "ratingKey": "3", "title": "A song", "sessionKey": "9"}
+]
+"""
+
+test "who is watching what, how it gets there and why, with the names others know it by" {
+    provide { arrtery.Web.Canned([
+        get("/status/sessions", WATCHING)
+        get("/library/metadata/1001,2002,2000?includeMarkers=1", "\"Metadata\": [{\"ratingKey\": \"1001\", \"Guid\": [{\"id\": \"imdb://tt99000001\"}, {\"id\": \"tmdb://9000001\"}, {\"id\": \"local://1\"}], \"Marker\": [{\"type\": \"credits\", \"startTimeOffset\": 4000000}, {\"type\": \"intro\", \"startTimeOffset\": 1}, {\"type\": \"credits\", \"startTimeOffset\": 5000000}]}, {\"ratingKey\": \"2000\", \"year\": 2021, \"Guid\": [{\"id\": \"tvdb://8900001\"}]}, {\"ratingKey\": \"2002\", \"Guid\": [{\"id\": \"tvdb://1\"}]}]")
+        get("/status/sessions", WATCHING)
+    ]), Server(set()) } {
+        let on = arrtery.MediaServer.sittings()?
+        assert on.len() == 2
+        assert on[0] == arrtery.Sitting {
+            id: "7", who: arrtery.Person { id: "1", name: "robin" }
+            showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024), ids: [pair("imdb", "tt99000001"), pair("tmdb", "9000001")] }, place: .Some(arrtery.Place { root: "films", path: "Paper Lanterns (2024)/Paper Lanterns.mkv" }), key: "1001" }
+            at_ms: 60_000, length_ms: 5_400_000, credits_ms: 5_000_000, paused: true, kbps: 8_000, player: "Living room (Plex for Apple TV)", address: "192.0.2.21", captions: "de"
+        }
+        assert on[1] == arrtery.Sitting {
+            id: "8", who: arrtery.Person { id: "40", name: "imke" }
+            showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }
+            at_ms: 0, length_ms: 2_700_000, video: .Converted, sound: .Remuxed, why: "The picture is turned from HEVC into H.264, because the player cannot show it as it is.", kbps: 2_000, player: "Phone", address: "203.0.113.9", away: true
+        }
+        // The second time nothing is looked up again.
+        assert arrtery.MediaServer.sittings()? == on
+        assert arrtery.Canned.unmet() == []
+    }
+}
+test "nobody watching is no trouble, and a sitting whose names cannot be had is still one" {
+    provide { arrtery.Web.Canned([
+        get("/status/sessions", "\"size\": 0")
+        get("/status/sessions", "\"Metadata\": [{\"type\": \"movie\", \"ratingKey\": \"5\", \"title\": \"Two Moons\", \"sessionKey\": \"1\"}]")
+        arrtery.Exchange { url: "$HOST/library/metadata/5?includeMarkers=1", status: 500 }
+    ]), Server(set()) } {
+        assert arrtery.MediaServer.sittings()? == []
+        let on = arrtery.MediaServer.sittings()?
+        assert on.len() == 1 && on[0].showing.name.title == "Two Moons" && on[0].who.name == "Somebody"
+        assert arrtery.Canned.unmet() == []
+    }
+}
+
+fn why_of(tail: str) -> str {
+    let doc = std.json.Doc.parse("{\"TranscodeSession\": {$tail}}") ?? return "rubbish"
+    why(tone(doc.root()))
+}
+test "what is done to picture and sound is said in words" {
+    assert why_of("\"videoDecision\": \"copy\", \"audioDecision\": \"copy\"") == "The player cannot open this kind of file, so it is packed anew on the way. Nothing is lost."
+    assert why_of("\"videoDecision\": \"copy\", \"audioDecision\": \"transcode\", \"sourceAudioCodec\": \"truehd\", \"audioCodec\": \"aac\"") == "The sound is turned from Dolby TrueHD into AAC, because the player cannot play it as it is."
+    assert why_of("\"videoDecision\": \"transcode\", \"audioDecision\": \"copy\", \"sourceVideoCodec\": \"h264\", \"videoCodec\": \"h264\"").starts_with("The picture is made smaller.")
+    let burned = std.json.Doc.parse("{\"Media\": [{\"Part\": [{\"decision\": \"transcode\", \"Stream\": [{\"streamType\": 1, \"decision\": \"transcode\"}, {\"streamType\": 3, \"selected\": true, \"decision\": \"burn\"}]}]}]}")?
+    assert why(tone(burned.root())) == "The subtitles have to be drawn into the picture."
+    let plain = std.json.Doc.parse("{\"Media\": [{\"Part\": [{\"decision\": \"directplay\", \"Stream\": [{\"streamType\": 1, \"decision\": \"copy\"}]}]}]}")?
+    assert why(tone(plain.root())) == "" && tone(plain.root()).video == .Direct
+}
+
+test "what goes wrong is said so that somebody can do something about it, without the token" {
+    let cases: Vec<(arrtery.Exchange, arrtery.Cause, str)> = [
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 401 }, .Login, "Sign in again")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 403 }, .Login, "owns the server")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 503 }, .Offline, "by itself")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 500 }, .Offline, "trouble of its own")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 404 }, .Unclear, "404")
+        (arrtery.Exchange { url: "$HOST/status/sessions", answer: json("<html>") }, .Setup, "not Plex")
+        (arrtery.Exchange { url: "$HOST/status/sessions", answer: json("{}") }, .Setup, "not Plex")
+        (arrtery.Exchange { url: "$HOST/status/sessions", snag: .Some(snag(.Offline, "192.0.2.10:32400 does not answer.")) }, .Offline, "does not answer. Is Plex running")
+    ]
+    for c in cases {
+        provide { arrtery.Web.Canned([c.0.clone()]), Server(set()) } {
+            let r = try arrtery.MediaServer.sittings()
+            assert r is .Err(s) && s.cause == c.1 && s.said.contains(c.2) && !s.said.contains("t0ken")
+        }
+    }
+}
+
+test "the history comes whole, oldest first, with people's names and what the thing was" {
+    let first = "\"size\": 2, \"totalSize\": 3, \"offset\": 0, \"Metadata\": [{\"historyKey\": \"/status/sessions/history/11\", \"type\": \"episode\", \"title\": \"Low Water\", \"grandparentTitle\": \"Harbour Lights\", \"grandparentKey\": \"/library/metadata/2000\", \"ratingKey\": \"2002\", \"parentIndex\": 1, \"index\": 2, \"viewedAt\": 200, \"accountID\": 40}, {\"historyKey\": \"/status/sessions/history/12\", \"type\": \"track\", \"viewedAt\": 210, \"accountID\": 1}]"
+    let second = "\"size\": 1, \"totalSize\": 3, \"offset\": 2, \"Metadata\": [{\"historyKey\": \"/status/sessions/history/13\", \"type\": \"movie\", \"title\": \"Gone Since\", \"viewedAt\": 190, \"accountID\": 99}]"
+    let question = "/status/sessions/history/all?viewedAt%3E=150&sort=viewedAt%3Aasc"
+    provide { arrtery.Web.Canned([
+        get("/accounts", "\"Account\": [{\"id\": 0, \"name\": \"\"}, {\"id\": 1, \"name\": \"robin\"}, {\"id\": 40, \"name\": \"imke\"}]")
+        arrtery.Exchange { sends: page(0, 200), ..get(question, first) }
+        arrtery.Exchange { sends: page(2, 200), ..get(question, second) }
+        get("/library/metadata/2000?includeMarkers=1", "\"Metadata\": [{\"ratingKey\": \"2000\", \"year\": 2021, \"Guid\": [{\"id\": \"tvdb://8900001\"}]}]")
+    ]), Server(set()) } {
+        assert arrtery.MediaServer.past(150)? == [
+            arrtery.Past { key: "13", who: arrtery.Person { id: "99", name: "Somebody" }, showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Gone Since" } }, at: 190 }
+            arrtery.Past { key: "11", who: arrtery.Person { id: "40", name: "imke" }, showing: arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), episode_title: "Low Water", key: "2002" }, at: 200 }
+        ]
+        assert arrtery.Canned.unmet() == []
+    }
+    // It said three and sent two. Half a history would be taken for a whole one.
+    provide { arrtery.Web.Canned([get("/accounts", ""), get("/status/sessions/history/all?sort=viewedAt%3Aasc", first), get("/status/sessions/history/all?sort=viewedAt%3Aasc", "\"size\": 0, \"totalSize\": 3")]), Server(set()) } {
+        assert (try arrtery.MediaServer.past(0)) is .Err(_)
+    }
+}
+
+const LIBRARIES: str = "\"Directory\": [{\"key\": \"1\", \"type\": \"movie\", \"Location\": [{\"path\": \"/media/films\"}, {\"path\": \"/mnt/more\"}]}, {\"key\": \"2\", \"type\": \"show\", \"Location\": [{\"path\": \"/media/tv\"}]}, {\"key\": \"3\", \"type\": \"artist\", \"Location\": [{\"path\": \"/media/tv/music\"}]}]"
+fn at_place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
+fn scan(section: u64, path: str) -> arrtery.Exchange { arrtery.Exchange { method: "POST", ..get("/library/sections/$section/refresh?path=$path", "") } }
+
+test "only the folders that changed are looked into, each once" {
+    provide { arrtery.Web.Canned([
+        get("/library/sections/all", LIBRARIES)
+        scan(1, "%2Fmedia%2Ffilms%2FPaper%20Lanterns%20%282024%29")
+        scan(2, "%2Fmedia%2Ftv%2FHarbour%20Lights%20%282021%29")
+    ]), Server(set()) } {
+        arrtery.MediaServer.changed([
+            at_place("films", "Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv")
+            at_place("tv", "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv")
+            at_place("tv", "Harbour Lights (2021)/Season 02/Harbour Lights (2021) - S02E01.mkv")
+            at_place("films", "Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.en.srt")
+        ])?
+        arrtery.MediaServer.changed([])?
+        assert arrtery.Canned.unmet() == []
+    }
+}
+test "a place no library looks into is said, and the others are not kept waiting" {
+    provide { arrtery.Web.Canned([get("/library/sections/all", "\"Directory\": [{\"key\": \"1\", \"type\": \"movie\", \"Location\": [{\"path\": \"/media/films\"}]}]"), scan(1, "%2Fmedia%2Ffilms%2FA")]), Server(set()) } {
+        let r = try arrtery.MediaServer.changed([at_place("tv", "B/Season 1/b.mkv"), at_place("films", "A/a.mkv")])
+        assert r is .Err(s) && s.cause == .Setup && s.said.contains("/media/tv/B/Season 1")
+        assert arrtery.Canned.unmet() == []
+    }
+}
+test "nothing ever asks for a whole library to be gone through" {
+    assert folder_of("/media/films/A (2001)/a.mkv", "/media/films") == "/media/films/A (2001)"
+    assert folder_of("/media/films/Kids/A (2001)/a.mkv", "/media/films") == "/media/films/Kids/A (2001)"
+    assert folder_of("/media/tv/B/Specials/b.mkv", "/media/tv") == "/media/tv/B"
+    assert folder_of("/media/tv/B/Season 1/b.mkv", "/media/tv/B") == "/media/tv/B/Season 1"
+    // Loose files, for which the folder around them would be the library.
+    assert folder_of("/media/films/a.mkv", "/media/films") == "/media/films/a.mkv"
+    assert folder_of("/media/films/a.mkv", "/media/films/") == "/media/films/a.mkv"
+    assert folder_of("D:\\Films\\A\\a.mkv", "D:\\Films") == "D:\\Films\\A"
+}
+test "a file is looked for among the newest and then by name, never through everything" {
+    let at = at_place("tv", "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv")
+    let there = "\"Metadata\": [{\"Media\": [{\"Part\": [{\"file\": \"/media/tv/Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv\"}]}]}]"
+    let newest = "/library/sections/2/all?type=4&sort=updatedAt%3Adesc"
+    let by_name = "/library/sections/2/all?type=4&show.title=Harbour&season.index=1&episode.index=2"
+    provide { arrtery.Web.Canned([
+        get("/library/sections/all", LIBRARIES), arrtery.Exchange { sends: page(0, 100), ..get(newest, there) }
+        get("/library/sections/all", LIBRARIES), get(newest, "\"size\": 0"), get(by_name, there)
+        get("/library/sections/all", LIBRARIES), get(newest, "\"size\": 0"), get(by_name, "\"size\": 0")
+    ]), Server(set()) } {
+        assert arrtery.MediaServer.shows(at)?
+        assert arrtery.MediaServer.shows(at)?
+        assert !arrtery.MediaServer.shows(at)?
+        assert arrtery.Canned.unmet() == []
+    }
+    assert numbers_in("/a/Show s02e113 x.mkv") == .Some((2, 113)) && numbers_in("/a/Season.mkv") is .None && numbers_in("/a/s1e.mkv") is .None
+    assert title_in("/media/films/Mission - Low Tide [1999]/x.mkv") == "Mission - Low Tide" && longest_word("Mission - Low Tide") == "Mission" && longest_word("?!") == ""
+}

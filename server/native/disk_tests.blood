@@ -18,6 +18,20 @@ test "room, and whether two folders share a disk" {
     } }
 }
 
+test "whether a folder may be written to is known without writing" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        assert Disk.may_write(dir)?
+        std.sys.Fs.create_dir_mode("$dir/shut", 0o500)?
+        // Nothing is shut to root, so ask the disk what is true.
+        let true_answer = (try std.sys.Fs.create_dir("$dir/shut/a")) is .Ok(_)
+        assert Disk.may_write("$dir/shut")? == true_answer
+        assert (try Disk.may_write("$dir/no")) is .Err(DiskTrouble { why: .Missing, .. })
+    } }
+}
+
 test "a link is a second name, and takes nobody's place" {
     provide { std.sys.Host, C } { provide { Disk.Real } {
         let temp = folder()?

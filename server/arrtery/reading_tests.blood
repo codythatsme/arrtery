@@ -1,0 +1,18 @@
+namespace arrtery
+
+test "what is read is read whatever way it was written" {
+    let d = std.json.Doc.parse("{\"a\": 7, \"b\": \"7\", \"c\": 7.9, \"d\": true, \"e\": 1, \"f\": \"x\", \"g\": null, \"h\": -3, \"i\": [1], \"j\": 99999999999999999999999}")?
+    let n = d.root()
+    assert text(n, "a") == "7" && text(n, "b") == "7" && text(n, "g") == "" && text(n, "zz") == "" && text(n, "i") == ""
+    assert number(n, "a") == 7 && number(n, "b") == 7 && number(n, "c") == 7 && number(n, "h") == 0 && number(n, "f") == 0 && number(n, "j") == 0
+    assert number_if_any(n, "a") == .Some(7) && number_if_any(n, "f") is .None && number_if_any(n, "g") is .None
+    assert yes(n, "d") && yes(n, "e") && !yes(n, "a") && !yes(n, "f") && !yes(n, "zz")
+}
+
+test "a list that is not there is empty, and one thing alone is a list of one" {
+    let d = std.json.Doc.parse("{\"many\": [{\"a\": 1}, {\"a\": 9}, {\"a\": 2}], \"one\": {\"a\": 3}, \"none\": null}")?
+    let sums = gather(d.root(), "many", { e => if number(e, "a") == 9 { .None } else { .Some(number(e, "a")) } })
+    assert sums == [1, 2]
+    assert gather(d.root(), "one", { e => .Some(number(e, "a")) }) == [3]
+    for key in ["none", "zz"] { assert gather(d.root(), key, { e => .Some(number(e, "a")) }).is_empty() }
+}

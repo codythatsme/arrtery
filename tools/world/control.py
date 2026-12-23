@@ -174,10 +174,10 @@ def trouble(world, method, rest, ask):
         if how not in Trouble.HOWS + ("fine",):
             raise Wrong("a service can be {} or fine".format(", ".join(Trouble.HOWS)))
         for n in world.services if name == "all" else [name]:
-            world.trouble(n, how, float(ask.get("seconds", 5)), int(ask["times"]) if "times" in ask else None)
+            world.trouble(n, how, float(ask.get("seconds", 5)), int(ask["times"]) if "times" in ask else None, int(ask.get("after", 0)), ask.get("path", ""))
     if method == "DELETE":
         world.troubles.clear()
-    return {k: {"how": t.how, "seconds": t.seconds, "times": t.times} for k, t in world.troubles.items()}
+    return {k: {"how": t.how, "seconds": t.seconds, "times": t.times, "after": t.after, "path": t.path} for k, t in world.troubles.items()}
 
 
 def limits(world, method, rest, ask):

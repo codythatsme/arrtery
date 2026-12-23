@@ -1,0 +1,49 @@
+/// For extensions that ask over HTTP: addresses as people type them, and values that may hold anything.
+namespace arrtery
+
+/// The address of a server as somebody typed it, or copied it from their browser, ready to put a path behind.
+/// `pages` is where the server keeps its own pages, such as "/web": that and what follows is not part of the address.
+pub fn address(typed: str, pages: str) -> str {
+    let a = typed.trim()
+    for mark in ["#", "?"] { a = a[..a.find(mark) ?? a.len()].clone() }
+    if a.is_empty() { return a }
+    if !a.contains("://") { a = "http://$a" }
+    let host = (a.find("://") ?? 0) + 3
+    let at = if pages.is_empty() { a.len() } else { a.find_from("$pages/", host) ?? if a.ends_with(pages) { a.len() - pages.len() } else { a.len() } }
+    a = a[..at].clone()
+    while a.len() > host && a.ends_with("/") { a = a[..a.len() - 1].clone() }
+    a
+}
+
+/// "?a=1&b=two%20words", or nothing for nothing. Never put a secret in it: addresses end up in logs.
+pub fn query(all: Vec<Pair>) -> str {
+    let out = ""
+    for p in all {
+        std.text.push(mut out, if out.is_empty() { "?" } else { "&" })
+        std.enc.push_percent(mut out, p.key, .Component)
+        std.text.push(mut out, "=")
+        std.enc.push_percent(mut out, p.value, .Component)
+    }
+    out
+}
+
+/// Says a language the short way: "eng", "en-US" and "EN" are "en". What it does not know stays as it is.
+pub fn language(code: str) -> str {
+    let c = std.text.ascii_lower_str(code)
+    for mark in ["-", "_"] { c = c[..c.find(mark) ?? c.len()].clone() }
+    if c.len() != 3 { return c }
+    for l in LANGUAGES { if l.0 == c { return l.1.clone() } }
+    if c is "und" | "zxx" | "mis" | "mul" { return "" }
+    c
+}
+
+/// The long names of ISO 639-2, both kinds where there are two.
+priv const LANGUAGES: [(str, str); 70] = [
+    ("eng", "en"), ("spa", "es"), ("fre", "fr"), ("fra", "fr"), ("ger", "de"), ("deu", "de"), ("ita", "it"), ("por", "pt"), ("dut", "nl"), ("nld", "nl"),
+    ("swe", "sv"), ("nor", "no"), ("nob", "nb"), ("nno", "nn"), ("dan", "da"), ("fin", "fi"), ("ice", "is"), ("isl", "is"), ("pol", "pl"), ("cze", "cs"),
+    ("ces", "cs"), ("slo", "sk"), ("slk", "sk"), ("hun", "hu"), ("rum", "ro"), ("ron", "ro"), ("bul", "bg"), ("rus", "ru"), ("ukr", "uk"), ("srp", "sr"),
+    ("hrv", "hr"), ("bos", "bs"), ("slv", "sl"), ("gre", "el"), ("ell", "el"), ("tur", "tr"), ("ara", "ar"), ("heb", "he"), ("per", "fa"), ("fas", "fa"),
+    ("hin", "hi"), ("ben", "bn"), ("tam", "ta"), ("tel", "te"), ("mal", "ml"), ("urd", "ur"), ("chi", "zh"), ("zho", "zh"), ("jpn", "ja"), ("kor", "ko"),
+    ("tha", "th"), ("vie", "vi"), ("ind", "id"), ("may", "ms"), ("msa", "ms"), ("cat", "ca"), ("baq", "eu"), ("eus", "eu"), ("glg", "gl"), ("est", "et"),
+    ("lav", "lv"), ("lit", "lt"), ("alb", "sq"), ("sqi", "sq"), ("mac", "mk"), ("mkd", "mk"), ("geo", "ka"), ("kat", "ka"), ("arm", "hy"), ("hye", "hy"),
+]

@@ -1,0 +1,30 @@
+/// The folders arrtery looks after. Their ids are what `arrtery.Place.root` says, so they never change: a root may
+/// move to another path and stays the same root.
+namespace store
+
+/// `mark` is what the file at its top says, or empty when none could be left there. `videos` is what was counted last.
+@derive(sql.Row, Eq, Show) pub struct Root { id: str, path: str, mark: str, videos: u64 = 0, counted: u64 = 0 }
+
+pub fn roots() -> Vec<Root> needs { native.Db } fails { native.DbTrouble } {
+    // Shows first, as everywhere. A count is about a path: after a move it says nothing.
+    native.rows<Root>(sql"SELECT r.id, r.path, r.mark, coalesce(c.videos, 0) AS videos, coalesce(c.at, 0) AS counted FROM root r LEFT JOIN root_count c ON c.root = r.id AND c.path = r.path ORDER BY r.id DESC")?
+}
+pub fn root(id: str) -> Option<Root> needs { native.Db } fails { native.DbTrouble } { roots()?.find({ r => r.id == id }) }
+
+/// These, and no others.
+pub fn set_roots(all: Vec<Root>) needs { native.Db } fails { native.DbTrouble } {
+    let ids: Vec<str> = [""]       // a list for SQL has something in it
+    for r in all { ids.push(r.id.clone()) }
+    native.write { mut tx =>
+        tx.run(sql"DELETE FROM root WHERE id NOT IN ${sql.list(ids)}")?
+        for r in all { tx.run(sql"INSERT INTO root(id, path, mark) VALUES (${r.id}, ${r.path}, ${r.mark}) ON CONFLICT(id) DO UPDATE SET path = excluded.path, mark = excluded.mark")? }
+    }?
+}
+
+pub fn root_counted(id: str, path: str, videos: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO root_count(root, path, videos, at) VALUES ($id, $path, $videos, $now) ON CONFLICT(root) DO UPDATE SET path = excluded.path, videos = excluded.videos, at = excluded.at")?
+}
+/// Does nothing when the root has gone to another path meanwhile.
+pub fn root_marked(id: str, path: str, mark: str) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE root SET mark = $mark WHERE id = $id AND path = $path")?
+}
