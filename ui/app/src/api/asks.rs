@@ -120,8 +120,13 @@ pub fn reconnect(id: u64, new: &NewConnection) -> Ask<Connection> {
 pub fn disconnect(id: u64) -> Ask<Done> {
     ask(Method::Delete, format!("/api/connections/{id}"), None)
 }
-pub fn try_connection(new: &NewConnection) -> Ask<Tried> {
-    post("/api/connections/try", new.body())
+/// `id` is the connection being changed: a secret that was left out is the one it has.
+pub fn try_connection(new: &NewConnection, id: Option<u64>) -> Ask<Tried> {
+    let mut body = new.body();
+    if let Some(id) = id {
+        body["id"] = json!(id);
+    }
+    post("/api/connections/try", body)
 }
 pub fn open_door(part: &str) -> Ask<Door> {
     post("/api/connections/door", json!({"part": part}))

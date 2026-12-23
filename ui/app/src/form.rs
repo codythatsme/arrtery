@@ -154,9 +154,9 @@ pub fn connect(m: &mut Model, tx: &mut Tx) {
     }
     form.failed = None;
     form.busy = true;
-    let new = form.connection();
+    let (new, id) = (form.connection(), form.id);
     let part = new.part.clone();
-    m.api.send(asks::try_connection(&new), move |m, reply, tx| {
+    m.api.send(asks::try_connection(&new, id), move |m, reply, tx| {
         // They may have gone to another part meanwhile.
         let Some(form) = m.form.as_mut().filter(|f| f.part.id == part && f.busy) else { return };
         match reply {

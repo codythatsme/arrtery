@@ -28,7 +28,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `GET` | `/api/parts` | Everything that can be connected, with its settings form. |
 | `GET POST` | `/api/connections` | What is connected. Secrets read back as `{"set": true}`. |
 | `PUT DELETE` | `/api/connections/{id}` | A secret left out stays as it was. |
-| `POST` | `/api/connections/try` | The same body as `POST`, saved nowhere: `{ok, said, hints, field}`. `field` is the setting that is wrong, when it is one. |
+| `POST` | `/api/connections/try` | The same body as `POST`, saved nowhere: `{ok, said, hints, field}`. `field` is the setting that is wrong, when it is one. With `id`, a secret left out is the one that connection has. |
 | `POST` | `/api/connections/door` | `{part}` → `{url, ticket}` to sign in elsewhere; `POST …/door/{ticket}` → `{passed, settings}`. What it earned stays here: secrets read `{"set": true}`, and a body with `ticket` in it (`try`, `POST` or `PUT`) uses them. |
 | `GET PUT` | `/api/quality` | `{tv: {look, size}, films: {look, size}, choices}`. `choices` gives GB an hour for each. |
 | `GET PUT` | `/api/languages` | `{subtitles: ["en"], sound: null}` |
