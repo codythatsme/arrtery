@@ -1,0 +1,118 @@
+/// New facts about a show, and the units it has already. A list may be counted anew, lose an episode or come from
+/// somewhere else altogether; a unit stays the same thing, so whatever is known of it, its file above all, stays true.
+namespace core
+
+/// A unit as far as telling it from others goes.
+pub struct Counted {
+    unit: UnitId
+    ids: Vec<arrtery.Pair> = []           // what this catalogue calls it
+    mine: Option<(u32, u32)> = .None      // season and episode, as this catalogue had it until now
+    other: Option<(u32, u32)> = .None     // and as others count it
+    name: str = ""
+    day: str = ""
+}
+
+/// Which unit each episode of a new list is. `.None`: a new one. No unit is ever two episodes.
+/// First whoever has the same number at the catalogue, then who stood in the same place, then who has the same name
+/// or day, then, for a list from elsewhere, who has the same number and nothing against it.
+pub fn assign(known: Vec<Counted>, episodes: Vec<arrtery.Episode>) -> Vec<Option<UnitId>> {
+    let out: Vec<Option<UnitId>> = Vec.filled(episodes.len(), .None)
+    let taken: Set<u64> = Set.new()
+    let by_id: Map<str, u64> = Map.new()
+    let by_place: Map<str, u64> = Map.new()
+    let by_other: Map<str, u64> = Map.new()
+    for i in 0..known.len() {
+        for p in known[i].ids { by_id.insert("${p.key} ${p.value}", i) }
+        if known[i].mine is .Some(at) { by_place.insert("${at.0}x${at.1}", i) }
+        if known[i].other is .Some(at) { by_other.insert("${at.0}x${at.1}", i) }
+    }
+    for e in 0..episodes.len() {
+        for p in episodes[e].ids {
+            let i = by_id.get_cloned("${p.key} ${p.value}") ?? continue
+            if taken.contains(i) { continue }
+            let _ = taken.insert(i)
+            out[e] = .Some(known[i].unit)
+            break
+        }
+    }
+    for e in 0..episodes.len() {
+        if out[e].is_some() { continue }
+        let i = by_place.get_cloned("${episodes[e].season}x${episodes[e].episode}") ?? continue
+        // The one that stood here may only have moved: then it was found above. And where a catalogue gives numbers, a
+        // new number with a new name in an old place is something else.
+        if taken.contains(i) || (!known[i].ids.is_empty() && !episodes[e].ids.is_empty() && contradicts(known[i], episodes[e])) { continue }
+        let _ = taken.insert(i)
+        out[e] = .Some(known[i].unit)
+    }
+    // From here on it is a list that never counted these units.
+    let strangers: Vec<u64> = []
+    for i in 0..known.len() { if known[i].mine is .None && known[i].ids.is_empty() { strangers.push(i) } }
+    if strangers.is_empty() { return out }
+    for e in 0..episodes.len() {
+        if out[e].is_some() { continue }
+        let x = episodes[e]
+        let fits = strangers.filter({ i => !taken.contains(i) && same_episode(known[i], x) })
+        if fits.len() != 1 { continue }
+        // Two of one name on one day, and nobody can tell which is which by that.
+        if episodes.count({ y => same_episode(known[fits[0]], y) }) != 1 { continue }
+        let _ = taken.insert(fits[0])
+        out[e] = .Some(known[fits[0]].unit)
+    }
+    for e in 0..episodes.len() {
+        if out[e].is_some() { continue }
+        let x = episodes[e]
+        let i = by_other.get_cloned("${x.season}x${x.episode}") ?? continue
+        if taken.contains(i) || !strangers.contains(i) || contradicts(known[i], x) { continue }
+        let _ = taken.insert(i)
+        out[e] = .Some(known[i].unit)
+    }
+    out
+}
+fn same_episode(k: Counted, e: arrtery.Episode) -> bool {
+    let (a, b) = (plain_words(k.name), plain_words(e.title))
+    let day = day_of(e)
+    if a != "" && a == b && !is_placeholder(a) { return k.day == "" || day == "" || k.day == day || days_apart(k.day, day) <= 3 }
+    // A name that is not known yet says nothing against the day.
+    k.day != "" && k.day == day && (a == "" || b == "" || is_placeholder(a) || is_placeholder(b))
+}
+fn contradicts(k: Counted, e: arrtery.Episode) -> bool {
+    let (a, b) = (plain_words(k.name), plain_words(e.title))
+    let names = a != "" && b != "" && a != b && !is_placeholder(a) && !is_placeholder(b)
+    let day = day_of(e)
+    let days = k.day != "" && day != "" && days_apart(k.day, day) > 3
+    names || days
+}
+/// "TBA" and "Episode 5" are what lists say when they do not know.
+fn is_placeholder(name: str) -> bool {
+    if name is "tba" | "tbd" { return true }
+    for w in ["episode ", "chapter ", "part ", "folge "] { if name.starts_with(w) && parse.counted(name[w.len()..]) is .Some(_) { return true } }
+    false
+}
+fn day_of(e: arrtery.Episode) -> str { if e.airs.len() >= 10 && e.airs.is_char_boundary(10) { e.airs[..10].clone() } else { "" } }
+fn days_apart(a: str, b: str) -> u64 {
+    let (x, y) = (Out.from_text(a), Out.from_text(b))
+    if x is .Day { day: m } && y is .Day { day: n } { (std.num.max(m, n) - std.num.min(m, n)).to_u64() } else { std.u64.MAX }
+}
+
+/// When to ask about a title again. A show that is on is asked about every day, one between seasons every week, and
+/// what is finished hardly ever; but nothing is kept for more than 150 days without being asked for again.
+/// Each title has its own moment, so that a thousand that were added together do not come back together.
+pub fn ask_again(t: Title, units: Vec<Unit>, now: u64) -> u64 {
+    let near = units.any({ u => match out_near(u) {
+        .Some(at) => at + 14 * DAY > now && at < now + 14 * DAY
+        .None => false
+    } })
+    let coming = units.any({ u => if out_near(u) is .Some(at) { at > now } else { false } })
+    let gap = match t.name.kind {
+        .Film => if near || units.any({ u => u.out is .Unknown }) { 3 * DAY } else if coming { 7 * DAY } else { 60 * DAY }
+        .Show => if near { DAY } else if !t.ended { 7 * DAY } else { 100 * DAY }
+    }
+    now + gap - gap / 10 + jitter(UnitId { n: t.id.n }, 1, gap / 5)
+}
+fn out_near(u: Unit) -> Option<u64> {
+    match u.out {
+        .At { secs } => .Some(secs)
+        .Day { day } => .Some(seconds_at(day))
+        .Unknown => .None
+    }
+}

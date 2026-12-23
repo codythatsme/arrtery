@@ -54,12 +54,22 @@ test "loose episodes are kept together by show" {
     assert told(.Show, ["Harbour.Lights.S01E01.mkv", "Tin.Orchard.S01E01.mkv", "Harbour.Lights.S01E02.mkv"]) == [": Harbour Lights <- Harbour.Lights.S01E01.mkv, Harbour.Lights.S01E02.mkv", ": Tin Orchard <- Tin.Orchard.S01E01.mkv"]
     assert told(.Show, ["new/Harbour.Lights.S01E01.mkv", "new/Tin.Orchard.S01E01.mkv"]) == ["new: Harbour Lights <- Harbour.Lights.S01E01.mkv", "new: Tin Orchard <- Tin.Orchard.S01E01.mkv"]
 }
+test "videos of a folder that name no episode are one question" {
+    assert told(.Show, ["Holiday/beach.mkv", "Holiday/dunes.mkv", "Holiday/Tin.Orchard.S01E01.mkv"]) == ["Holiday: Holiday <- beach.mkv, dunes.mkv", "Holiday: Tin Orchard <- Tin.Orchard.S01E01.mkv"]
+}
 test "samples and extras are left alone" {
     assert told(.Film, ["Ember (2017)/Ember (2017).mkv", "Ember (2017)/Sample/ember-sample.mkv|3", "Ember (2017)/Featurettes/The Making.mkv|90", "Ember (2017)/Ember (2017)-trailer.mkv|2"]) == ["Ember (2017): Ember (2017) <- Ember (2017).mkv; beside ember-sample.mkv, The Making.mkv, Ember (2017)-trailer.mkv"]
     // A film may be called that.
     assert told(.Film, ["The Trailer (2017)/The Trailer (2017).mkv"]) == ["The Trailer (2017): The Trailer (2017) <- The Trailer (2017).mkv"]
     assert told(.Film, ["Ember (2017)/BDMV/STREAM/00001.m2ts|900", "Ember (2017)/BDMV/STREAM/00002.m2ts|20"]) == ["Ember (2017): Ember (2017) <- 00001.m2ts; beside 00002.m2ts"]
 }
+
+test "subtitles go with the video they are named after, or the only one there is" {
+    let films: Vec<File> = [a_file_at(1, "Ember (2017)/Ember (2017).mkv"), a_file_at(2, "Show/S01E01.mkv"), a_file_at(3, "Show/S01E01b.mkv"), a_file_at(4, "loose.mkv")]
+    let said = captions_beside(films, ["Ember (2017)/Ember (2017).en.sdh.srt", "Ember (2017)/Subs/2_Dutch.srt", "Show/S01E01b.srt", "Show/Subs/S01E01/3_English.forced.srt", "Show/Subs/what.srt", "loose.de.ass", "Other/x.srt"])
+    assert said.map({ c => "${c.file.n} ${c.language} ${c.for_deaf} ${c.foreign_only}" }) == ["1 en true false", "1 nl false false", "3  false false", "2 en false true", "4 de false false"]
+}
+fn a_file_at(n: u64, path: str) -> File { File { id: FileId { n }, title: TitleId { n: 1 }, units: [], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 1 } }
 
 fn a_hopeful(title: str, year: u32, id: str) -> Hopeful { Hopeful { name: arrtery.Name { kind: .Film, title: title.clone(), year: .Some(year), ids: [arrtery.Pair { key: "tmdb", value: id.clone() }] } } }
 fn sure_of(p: Pick) -> Option<u64> { if p is .Sure { at } { .Some(at) } else { .None } }

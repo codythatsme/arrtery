@@ -1,0 +1,280 @@
+namespace store
+
+const H: u64 = 3_600
+const D: u64 = 86_400
+
+fn seen(paths: [str]) -> Vec<core.Entry> {
+    let out: Vec<core.Entry> = []
+    for p in paths {
+        let bits = p.split("|")
+        out.push(core.Entry { path: bits[0].clone(), bytes: if bits.len() > 1 { std.num.parse_u64(bits[1]) ?? 0 } else { 1_000 + p.len() } })
+    }
+    out
+}
+fn look_at(root: str, at: u64, there: Vec<core.Entry>) -> Stock needs { native.Db } fails { native.DbTrouble } {
+    take_stock(core.Sweep { root: root.clone(), at, seen: there.clone(), mark: .There }, [], files_in_root(root)?)?
+}
+fn waiting(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT path FROM newcomer_file WHERE root = $root ORDER BY path")? }
+fn paths(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT path FROM file WHERE root = $root ORDER BY path")? }
+
+/// A show with ten episodes in one season, that every "S01E0n" is one of.
+fn library() -> core.TitleId needs { native.Db } fails { native.DbTrouble, std.Malformed, std.Overflow } {
+    migrate("/nowhere/aside")?
+    set_root("tv", "/media/tv")?
+    set_root("films", "/media/films")?
+    let t = add_title(new_show(), 1)?
+    let list: Vec<str> = []
+    for e in 1u64..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
+    let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 1)?
+    t
+}
+/// What the task does once it knows the title: every video that says "S01E0n" is that unit.
+fn recognise_all(t: core.TitleId, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    while next_newcomer("tv", now)? is .Some(n) {
+        let placed: Vec<Placed> = []
+        let unsure: Vec<Unsure> = []
+        for v in n.videos {
+            let l = core.label_of(v.path)
+            if l.counted.len() == 1 && l.counted[0].1 >= 1 && l.counted[0].1 <= 9 { placed.push(Placed { path: v.path.clone(), units: [core.UnitId { n: l.counted[0].1.to_u64() }] }) } else { unsure.push(Unsure { name: v.path.clone(), said: "?", could_be: [] }) }
+        }
+        settle_newcomer(n.id, t, placed, unsure, now)?
+    }
+}
+
+test "what is new waits by its folder, becomes ours when it is recognised, and is not new again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let there = seen(["Harbour Lights/S01E01.720p.WEB-GRP.mkv|900", "Harbour Lights/S01E02.mkv|900", "Harbour Lights/odd.mkv|900", "Harbour Lights/Sample/x.mkv|3"])
+        assert look_at("tv", 10, there)?.fresh == 3 && progress("tv")? == Progress { files: 0, waiting: 3, asked: 0, left: 0, questions: 0 }
+        let .Some(n) = next_newcomer("tv", 10)? else { return }
+        assert n.folder == "Harbour Lights" && n.videos.len() == 3 && next_newcomer("films", 10)? is .None
+        recognise_all(t, 20)?
+        assert paths("tv")?.len() == 2 && progress("tv")? == Progress { files: 2, waiting: 0, asked: 1, left: 0, questions: 1 }
+        let .Some(f) = folio(t)? else { return }
+        assert f.around.files[0].look == .Some(.P720) && f.around.files[0].group == "GRP" && f.around.files[0].post == "S01E01.720p.WEB-GRP" && f.around.files[1].look is .None && f.around.files[1].post == ""
+        assert unsure_names(t)?.map({ u => u.name.clone() }) == ["Harbour Lights/odd.mkv"]
+        // Nothing has changed on the disk, and nothing changes here. Not even the question is asked anew.
+        let again = look_at("tv", 30, there)?
+        assert again == Stock {} && asked_newcomers(0, 10)?.len() == 1 && next_newcomer("tv", 30)? is .None
+        // The owner says which one it is.
+        assert !settle_name(t, "Harbour Lights/odd.mkv", [core.UnitId { n: 99 }], 40)?
+        assert settle_name(t, "Harbour Lights/odd.mkv", [core.UnitId { n: 3 }], 40)?
+        assert paths("tv")?.len() == 3 && asked_newcomers(0, 10)?.is_empty() && unsure_names(t)?.is_empty() && settled_names(t)? == [Settled { name: "Harbour Lights/odd.mkv", units: [core.UnitId { n: 3 }] }]
+        assert title_in_folder("tv", "Harbour Lights")? == .Some(t) && title_in_folder("tv", "Harbour")? is .None && title_in_folder("tv", "")? is .None
+    } }
+}
+test "a video that is nothing of the title is left alone, and so is a whole folder" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let there = seen(["Harbour Lights/odd.mkv", "Holiday/beach.mkv", "Holiday/dunes.mkv"])
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 20)?
+        assert settle_name(t, "Harbour Lights/odd.mkv", [], 30)?
+        let .Some(n) = asked_newcomers(0, 10)?.find({ n => n.folder == "Holiday" }) else { return }
+        assert leave_newcomer(n.id, true, 30)? && !leave_newcomer(999, true, 30)?
+        assert look_at("tv", 40, there)?.fresh == 0
+        // One more holiday, and nobody is asked.
+        there.append_move(seen(["Holiday/rain.mkv", "Holiday/Tin.Orchard.S01E01.mkv"]))
+        let _ = look_at("tv", 50, there)?
+        assert next_newcomer("tv", 50)? is .None && asked_newcomers(0, 10)?.is_empty() && progress("tv")?.left == 5 && unsure_names(t)?.is_empty()
+    } }
+}
+test "a file that moved is the same file, and its title's folder goes with it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv|700", "Harbour Lights/S01E02.mkv|800"]))?
+        recognise_all(t, 20)?
+        native.run(sql"UPDATE title SET home_root = 'tv', home_path = 'Harbour Lights' WHERE id = ${t.n}")?
+        let ids = native.column<u64>(sql"SELECT id FROM file ORDER BY id")?
+        let s = look_at("tv", 30, seen(["Harbour Lights (2021)/Season 1/S01E01.mkv|700", "Harbour Lights (2021)/Season 1/S01E02.mkv|800"]))?
+        assert s.moved == 2 && s.fresh == 0 && s.titles == [t.n] && waiting("tv")?.is_empty()
+        assert paths("tv")? == ["Harbour Lights (2021)/Season 1/S01E01.mkv", "Harbour Lights (2021)/Season 1/S01E02.mkv"] && native.column<u64>(sql"SELECT id FROM file ORDER BY id")? == ids
+        assert native.value<str>(sql"SELECT home_path FROM title WHERE id = ${t.n}")? == "Harbour Lights (2021)"
+        // Two that changed places are still two.
+        let swapped = look_at("tv", 40, seen(["Harbour Lights (2021)/Season 1/S01E01.mkv|800", "Harbour Lights (2021)/Season 1/S01E02.mkv|700"]))?
+        assert swapped.moved == 0 && paths("tv")?.len() == 2
+    } }
+}
+test "a root that is away changes nothing but that it is away" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/odd.mkv"]))?
+        recognise_all(t, 20)?
+        let before = native.value<str>(sql"SELECT group_concat(path || coalesce(absent_since, '-')) FROM file")?
+        let off = arrtery.Snag { cause: .Storage, said: "The disk is not there." }
+        for s in [core.Sweep { root: "tv", at: 30, snag: .Some(off) }, core.Sweep { root: "tv", at: 40, mark: .Gone }, core.Sweep { root: "tv", at: 50, blind: [""] }, core.Sweep { root: "tv", at: 60 }] {
+            let r = take_stock(s, [], files_in_root("tv")?)?
+            assert r.away != "" && roots()?[1].away == r.away && roots()?[1].swept == 10
+            assert native.value<str>(sql"SELECT group_concat(path || coalesce(absent_since, '-')) FROM file")? == before && waiting("tv")? == ["Harbour Lights/odd.mkv"]
+        }
+        let _ = look_at("tv", 70, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/odd.mkv"]))?
+        assert roots()?[1].away == "" && roots()?[1].since == 70
+    } }
+}
+test "one that is gone for days is gone, and is not wanted back" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv"]))?
+        recognise_all(t, 20)?
+        native.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${t.n}, 1, 'all', 'approved', 5)")?
+        let rest = seen(["Harbour Lights/S01E02.mkv"])
+        for day in 1u64..=2 { assert look_at("tv", day * D, rest)?.missed == 1 }
+        let .Some(f) = folio(t)? else { return }
+        assert f.around.files[0].absent == .Some(core.Absence { since: D, looks: 2 }) && core.status(f.title, f.units[0], f.around, 2 * D).is == .Suspect
+        assert look_at("tv", 3 * D, rest)?.gone == 1
+        let .Some(f) = folio(t)? else { return }
+        assert f.around.files.len() == 1 && core.status(f.title, f.units[0], f.around, 3 * D).said == "You let it go."
+        assert native.value<str>(sql"SELECT said FROM news WHERE what = 'lost'")?.contains("S01E01.mkv")
+        // Asking again brings it back.
+        native.run(sql"INSERT INTO want(title, who, part, unit, answer, at) VALUES (${t.n}, 1, 'one', 1, 'approved', ${4 * D})")?
+        let .Some(f) = folio(t)? else { return }
+        assert core.wanted_since(f.title, f.units[0], f.around.wants) == .Some(4 * D)
+    } }
+}
+test "many that are gone at once are asked about, once, and both answers are kept" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv", "Harbour Lights/S01E03.mkv"]))?
+        recognise_all(t, 20)?
+        let rest = seen(["Harbour Lights/S01E03.mkv"])
+        for day in 1u64..=6 { assert look_at("tv", day * D, rest)?.gone == 0 }
+        assert vanished("tv")?.len() == 2 && vanished("films")?.is_empty() && native.value<u64>(sql"SELECT count(*) FROM news WHERE what = 'question'")? == 1
+        assert answer_vanished("tv", false, 6 * D)? == 2 && vanished("tv")?.is_empty() && paths("tv")?.len() == 3
+        for day in 7u64..=9 { let _ = look_at("tv", day * D, rest)? }
+        assert answer_vanished("tv", true, 9 * D)? == 2 && paths("tv")?.len() == 1 && answer_vanished("tv", true, 9 * D)? == 0
+    } }
+}
+test "what was filed while somebody was looking is not judged by that look" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv|700"]))?
+        recognise_all(t, 20)?
+        let believed = files_in_root("tv")?
+        // The look had passed this folder when the new one came, and the old one had been replaced by then.
+        let _ = put(t, 2, "Harbour Lights/S01E02.mkv")?
+        native.run(sql"UPDATE file SET path = 'Harbour Lights/better.mkv' WHERE path = 'Harbour Lights/S01E01.mkv'")?
+        let r = take_stock(core.Sweep { root: "tv", at: 30, seen: seen(["Other/S01E05.mkv|1"]), mark: .There }, [], believed)?
+        assert r.missed == 0 && r.moved == 0 && native.value<u64>(sql"SELECT count(*) FROM file WHERE absent_since IS NOT NULL")? == 0
+    } }
+}
+test "a video that arrtery is just putting there is no newcomer" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        let t = library()?
+        let .Some(o) = core.Ledger.open(core.Order { title: t, ..an_order(1, "p") }, a_parcel("p"), [], [])? else { return }
+        let f = a_filing(o.n, 1, "Harbour Lights/S01E01.mkv")
+        f.file = .Some(core.File { title: t, ..f.file.clone().unwrap_or(core.File { id: core.FileId { n: 0 }, title: t, units: [], place: f.to.clone(), bytes: 0 }) })
+        core.Library.begin([f.clone()], [])?
+        assert look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv|700"]))?.fresh == 0
+        core.Library.finish(f)?
+        assert look_at("tv", 20, seen(["Harbour Lights/S01E01.mkv|700"]))? == Stock {}
+    } }
+}
+test "subtitles beside a video are its own, and follow it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let sweep = core.Sweep { root: "tv", at: 10, seen: seen(["Harbour Lights/S01E01.mkv|700", "Harbour Lights/S01E02.mkv|800"]), mark: .There }
+        let _ = take_stock(sweep, ["Harbour Lights/S01E01.en.srt", "Harbour Lights/S01E01.nl.forced.srt", "Harbour Lights/Subs/S01E02/2_English.srt", "Harbour Lights/lost.srt"], [])?
+        recognise_all(t, 20)?
+        let tracks = sql"SELECT f.path || ' ' || t.language || t.foreign_only FROM track t JOIN file f ON f.id = t.file ORDER BY 1"
+        assert native.column<str>(tracks)? == ["Harbour Lights/S01E01.mkv en0", "Harbour Lights/S01E01.mkv nl1", "Harbour Lights/S01E02.mkv en0"]
+        let moved = core.Sweep { root: "tv", at: 30, seen: seen(["HL/S01E01.mkv|700", "Harbour Lights/S01E02.mkv|800"]), mark: .There }
+        let _ = take_stock(moved, ["HL/S01E01.en.srt", "Harbour Lights/Subs/S01E02/2_English.srt"], files_in_root("tv")?)?
+        assert native.column<str>(tracks)? == ["HL/S01E01.mkv en0", "Harbour Lights/S01E02.mkv en0"]
+    } }
+}
+test "the first look at a root can be used before it is over" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        assert stock_early("tv", seen(["Harbour Lights/S01E01.mkv"]), 5)? == 1
+        recognise_all(t, 6)?
+        assert stock_early("tv", seen(["Harbour Lights 2/S01E02.mkv"]), 7)? == 1 && stock_early("tv", seen(["Harbour Lights 2/S01E02.mkv"]), 7)? == 0
+        let r = take_stock(core.Sweep { root: "tv", at: 10, seen: seen(["Harbour Lights/S01E01.mkv", "Harbour Lights 2/S01E02.mkv", "Harbour Lights 3/S01E03.mkv"]), mark: .There }, [], [])?
+        assert r.fresh == 1 && paths("tv")?.len() == 1 && waiting("tv")?.len() == 2
+        assert stock_early("tv", seen(["Harbour Lights 9/S01E02.mkv"]), 11)? == 0
+    } }
+}
+
+// ---- anything may happen to a disk
+
+struct Dice { x: u64 }
+@overflow(wrap) fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.x = d.x * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407
+    (d.x >> 33) % n
+}
+fn name_for(mut d: Dice) -> str {
+    let folder = ["Harbour Lights", "Harbour Lights (2021)", "Harbour Lights/Season 1", "HL", ""][d.roll(5)]
+    let file = "S01E0${d.roll(9) + 1}${["", ".720p", ".b"][d.roll(3)]}.mkv"
+    if folder == "" { "Harbour.Lights.$file" } else { "$folder/$file" }
+}
+test "whatever happens to a disk, no record of a file is lost or made up" (seed: u64) {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let d = Dice { x: seed * 7_919 + 13 }
+        let disk: Vec<core.Entry> = []
+        let now: u64 = 100 * D
+        let recognised: u64 = 0
+        for _ in 0u64..120 {
+            // Something happens: files come, go, are renamed, become other files; or a whole folder is renamed.
+            for _ in 0..d.roll(3) {
+                match d.roll(7) {
+                    0 | 1 | 2 => {
+                        let p = name_for(mut d)
+                        if !disk.any({ e => e.path == p }) { disk.push(core.Entry { path: p, bytes: 500 + d.roll(6) * 100 }) }
+                    }
+                    3 => if disk.len() > 0 { let _ = disk.try_remove(d.roll(disk.len())) }
+                    4 => if disk.len() > 0 {
+                        let i = d.roll(disk.len())
+                        let p = name_for(mut d)
+                        if !disk.any({ e => e.path == p }) { disk[i].path = p }
+                    }
+                    5 => if disk.len() > 0 { disk[d.roll(disk.len())].bytes = 500 + d.roll(6) * 100 }
+                    _ => for i in 0..disk.len() {
+                        if !disk[i].path.starts_with("HL/") { continue }
+                        let p = "HL2/${disk[i].path[3..]}"
+                        if !disk_has(disk, p) { disk[i].path = p }
+                    }
+                }
+            }
+            now += d.roll(30) * H + 1
+            let before = files_in_root("tv")?
+            let count = before.len()
+            // The look itself may go wrong in every way there is.
+            let how = d.roll(10)
+            let blind: Vec<str> = if how == 3 { ["Harbour Lights"] } else { [] }
+            let there = if how is 0 | 1 { [] } else { disk.filter({ e => !blind.any({ b => e.path.starts_with("$b/") }) }) }
+            let s = core.Sweep { root: "tv", at: now, seen: there.clone(), blind: blind.clone(), mark: if how == 1 { .Gone } else { .There }, snag: if how == 0 { .Some(arrtery.Snag { cause: .Storage, said: "off" }) } else { .None } }
+            let r = take_stock(s, [], before)?
+            let after = files_in_root("tv")?
+            if how is 0 | 1 {
+                assert r.away != "" && same_files(before, after)
+                continue
+            }
+            // A record ends only by the rule, and by it alone. Everything else is still there, moved or not.
+            assert after.len() + r.gone == count && r.gone <= 1
+            for f in before {
+                let still = after.any({ a => a.id == f.id && a.units == f.units })
+                assert still || (r.gone == 1 && f.absent is .Some(_) && !disk_has(disk, f.place.path))
+            }
+            // Every video that could be seen is known, once: as ours or as a newcomer. Nobody else is.
+            for e in there {
+                let ours = after.count({ a => a.place.path == e.path })
+                let new = native.value<u64>(sql"SELECT count(*) FROM newcomer_file WHERE path = ${e.path}")?
+                assert ours + new == 1
+            }
+            for w in waiting("tv")? { assert disk_has(disk, w) }
+            for a in after { assert a.suspect() || there.any({ e => e.path == a.place.path && e.bytes == a.bytes }) || blind.any({ b => a.place.path.starts_with("$b/") }) }
+            if d.roll(3) > 0 {
+                let new = waiting("tv")?.len()
+                recognise_all(t, now)?
+                recognised += new
+                assert files_in_root("tv")?.len() == after.len() + new && waiting("tv")?.is_empty()
+            }
+            if d.roll(12) == 0 { let _ = answer_vanished("tv", d.roll(2) == 0, now)? }
+        }
+        // Nothing was made up: as many as were ever recognised, less those that ended.
+        assert files_in_root("tv")?.len() <= recognised && recognised > 20
+        assert native.value<u64>(sql"SELECT count(*) FROM file WHERE id NOT IN (SELECT file FROM file_unit)")? == 0
+    } }
+}
+fn disk_has(disk: Vec<core.Entry>, path: str) -> bool { disk.any({ e => e.path == path }) }
+fn same_files(a: Vec<core.File>, b: Vec<core.File>) -> bool { a.map({ f => (f.id, f.place.clone(), f.bytes, f.absent) }) == b.map({ f => (f.id, f.place.clone(), f.bytes, f.absent) }) }

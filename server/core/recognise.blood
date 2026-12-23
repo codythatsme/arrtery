@@ -111,7 +111,10 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
     let bands: Vec<Band> = []
     for i in 0..mains.len() {
         let g = said[i].clone()
-        let key = if g.title == "" { name_of(mains[i].path) } else { named(kind, g) }
+        // Each film is asked about by itself. Of shows, videos that name no episode are one question for the folder.
+        let lost = kind == .Show && pile.folder != "" && parse.read(name_of(mains[i].path)).says is .Nothing
+        let key = if lost { "" } else if g.title == "" { name_of(mains[i].path) } else { named(kind, g) }
+        if lost { g = own.clone() }
         if bands.find_index({ b => b.name == key }) is .Some(at) {
             bands[at].videos.push(mains[i].clone())
             continue
@@ -367,3 +370,82 @@ fn look_above(folders: Vec<str>) -> Option<Look> {
     }
     .None
 }
+
+// ---- subtitles beside a video
+
+/// Subtitles lying beside a video that is ours. `language` is empty when the name does not say it.
+@derive(Eq, Show) pub struct Companion { file: FileId, path: str, language: str, for_deaf: bool, foreign_only: bool }
+
+pub fn is_captions(path: str) -> bool { sort_of(path) == .Captions }
+
+/// Which subtitles go with which video, by their names: "x.en.srt" beside "x.mkv", or "Subs/x/2_English.srt".
+/// `files` and `captions` are of one root.
+pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<Companion> {
+    let in_folder: Map<str, Vec<u64>> = Map.new()
+    for i in 0..files.len() {
+        let folder = folder_of(files[i].place.path)
+        let have = in_folder.get_cloned(folder) ?? []
+        have.push(i)
+        in_folder.insert(folder, have)
+    }
+    let out: Vec<Companion> = []
+    for c in captions {
+        let name = name_of(without_ending(c))
+        let folder = folder_of(c)
+        let inner = name_of(folder)
+        // "Subs/x.srt" and "Subs/x/2_English.srt" belong to what lies beside "Subs".
+        let around: Vec<str> = [folder.clone()]
+        if is_subs(inner) { around.push(folder_of(folder)) } else if is_subs(name_of(folder_of(folder))) { around.push(folder_of(folder_of(folder))) }
+        let best: Option<u64> = .None
+        let longest: u64 = 0
+        for f in around {
+            let there = in_folder.get_cloned(f) ?? []
+            for i in there {
+                let stem = without_ending(name_of(files[i].place.path))
+                if (name.starts_with(stem) || inner == stem) && stem.len() > longest {
+                    longest = stem.len()
+                    best = .Some(i)
+                }
+            }
+            // "Subs/2_English.srt", and one video beside "Subs".
+            if best is .None && f != folder && there.len() == 1 { best = .Some(there[0]) }
+            if best.is_some() { break }
+        }
+        let .Some(i) = best else { continue }
+        let stem = without_ending(name_of(files[i].place.path))
+        let tail = if name.starts_with(stem) { name[stem.len()..].clone() } else { name.clone() }
+        out.push(Companion {
+            file: files[i].id, path: c.clone(), language: language_in(tail), for_deaf: has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi"), foreign_only: has_word(tail, "forced") || has_word(tail, "foreign"),
+        })
+    }
+    out
+}
+fn is_subs(folder: str) -> bool { std.text.lower(folder) is "subs" | "sub" | "subtitles" }
+fn folder_of(path: str) -> str {
+    let at = std.text.rfind(path, "/") ?? { return "" }
+    path[..at].clone()
+}
+
+// ---- the copy itself
+
+/// What a file's name says about the copy, whatever it holds.
+@derive(Eq, Show) pub struct Label {
+    look: Option<Look> = .None
+    group: str = ""
+    repack: u32 = 0
+    post: str = ""                        // the name it was posted under, if it still has that
+    counted: Vec<(u32, u32)> = []         // the seasons and episodes that it says itself
+}
+pub fn label_of(path: str) -> Label {
+    let (file, _) = without_ids(without_ending(name_of(path)))
+    let r = parse.read(file)
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    let said = look_said(r)
+    let l = Label { look: if said.is_some() { said } else { look_above(folders) }, group: r.group.clone(), repack: r.repack, post: if r.group != "" { file.clone() } else { "" } }
+    if r.says is .Episodes { season, episodes } { for e in episodes { l.counted.push((season, e)) } }
+    if r.says is .Numbers { season: .None, numbers, .. } && season_above(folders) is .Some(s) { for n in numbers { l.counted.push((s, n)) } }
+    l
+}
+/// The folder a title has for itself, going by where one of its videos is. "": none, the video lies at the top of the root.
+pub fn home_around(kind: arrtery.Kind, path: str) -> str { folder_of_title(kind, path) }
