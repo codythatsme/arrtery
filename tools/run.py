@@ -3,7 +3,7 @@
 
     --fresh   forget everything from last time (.dev/)
 
-ARRTERY_PORT and ARRTERY_WORLD_PORT choose other ports. What the server prints is shown, and kept in
+ARRTERY_PORT and ARRTERY_WORLD_PORT choose other ports, ARRTERY_DEV another folder than .dev/. What the server prints is shown, and kept in
 out/logs/run-server.log. When it ends by itself it is started again, as launchd or systemd would.
 """
 import os
@@ -17,7 +17,7 @@ import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEV, LOGS = ROOT / ".dev", ROOT / "out" / "logs"
+DEV, LOGS = pathlib.Path(os.environ.get("ARRTERY_DEV", ROOT / ".dev")), ROOT / "out" / "logs"
 BIN = pathlib.Path(os.environ.get("ARRTERY_BIN", ROOT / "out" / "arrtery"))
 PORT, WORLD_PORT = int(os.environ.get("ARRTERY_PORT", 4747)), int(os.environ.get("ARRTERY_WORLD_PORT", 4748))
 stopping = threading.Event()

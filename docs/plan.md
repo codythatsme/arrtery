@@ -3,12 +3,13 @@
 Each milestone is done when its checks pass in CI on Linux and macOS. The checks are the definition; the prose is a summary.
 
 ## 0. Foundation
-- [ ] `./dev setup`, `check`, `test`, `e2e`, `ui`, `run` and `verify` work from a clean clone on both systems
-- [ ] SQLite and libcurl services with tests, including kill -9 while writing
-- [ ] The pretend world, with a control API
-- [ ] CI green on macOS arm64, Linux x86-64 and Linux arm64
+- [x] `./dev setup`, `check`, `test`, `e2e`, `ui`, `run` and `verify` work from a clean clone on both systems
+- [x] SQLite and libcurl services with tests, including kill -9 while writing
+- [x] The pretend world, with a control API
+- [x] CI green on macOS arm64, Linux x86-64 and Linux arm64
 
 ## 1. Core, sign-in, onboarding
+- [ ] The tests of `Owner` in `tests/e2e/test_starting.py`, skipped until now, pass
 - [ ] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
 - [ ] Every connection can be tested before it is saved, and says what is wrong in plain words
 - [ ] Films and shows already in the folders are recognised
