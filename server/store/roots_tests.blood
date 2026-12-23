@@ -1,0 +1,21 @@
+namespace store
+
+test "roots are kept as they are, shows first, and a count is about one path" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        assert roots()?.is_empty()
+        set_roots([Root { id: "films", path: "/m/films", mark: "f" }, Root { id: "tv", path: "/m/tv", mark: "" }])?
+        assert roots()?.map({ r => r.id.clone() }) == ["tv", "films"]
+        root_counted("tv", "/m/tv", 12, 100)?
+        root_marked("tv", "/m/tv", "t")?
+        root_marked("films", "/m/elsewhere", "x")?
+        assert root("tv")? == .Some(Root { id: "tv", path: "/m/tv", mark: "t", videos: 12, counted: 100 })
+        assert root("films")? is .Some(r) && r.mark == "f"
+        // The library writes on the same rows, and what it wrote stays.
+        native.run(sql"UPDATE root SET swept = 77")?
+        set_roots([Root { id: "tv", path: "/m/new", mark: "n" }])?
+        assert root("tv")? == .Some(Root { id: "tv", path: "/m/new", mark: "n" })
+        assert native.value<u64>(sql"SELECT swept FROM root")? == 77
+        assert root("films")? is .None
+    } }
+}

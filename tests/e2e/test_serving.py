@@ -122,7 +122,8 @@ class FarAway(WithTheApp):
     def test_a_slow_phone_gets_everything_and_holds_nobody_up(self):
         line = socket.create_connection(("127.0.0.1", self.server.port), 60)
         self.addCleanup(line.close)
-        line.sendall(b"GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.owner()
+        line.sendall("GET /api/events HTTP/1.1\r\nHost: x\r\nCookie: {}\r\n\r\n".format(self.api.cookie()).encode())
         s = socket.socket()
         self.addCleanup(s.close)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)       # or the kernel takes most of it at once

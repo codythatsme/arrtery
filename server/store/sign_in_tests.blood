@@ -1,0 +1,67 @@
+namespace store
+
+test "setup waits for an owner, whatever was written down about how far it is" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        set("setup", "done")?
+        assert setup()? == "owner"
+        make_owner("rowan", "secret", 1_000)?
+        assert setup()? == "folders"
+        set("setup", "grabber")?
+        assert setup()? == "grabber"
+        // Nobody can go back to the one step that needs no sign-in.
+        set("setup", "owner")?
+        assert setup()? == "folders"
+    } }
+}
+
+test "there is one owner, and the second is told so" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        assert owner()? is .None
+        make_owner("rowan", "first", 1_000)?
+        set("setup", "quality")?
+        assert (try make_owner("intruder", "second", 1_001)) is .Err(native.DbTrouble { why: .Taken, .. })
+        let .Some(o) = owner()? else { assert false; return }
+        assert o.name == "rowan" && o.password == "first"
+        assert setup()? == "quality"
+        set_password("third")?
+        assert owner()? is .Some(x) && x.password == "third"
+    } }
+}
+
+test "a session is found until it ends, and old ones make room" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let a = begin_session(b"a", 1_000, 0)?
+        let b = begin_session(b"b", 2_000, 0)?
+        assert a != b
+        assert session(a)? is .Some(s) && s.mark == b"a" && s.seen == 1_000
+        session_seen(a, 3_000)?
+        // Whoever was last seen before 2,500 goes.
+        let c = begin_session(b"c", 3_000, 2_500)?
+        assert session(b)? is .None && session(a)? is .Some(_)
+        end_session(a)?
+        assert session(a)? is .None
+        let d = begin_session(b"d", 3_000, 0)?
+        assert end_other_sessions(c)? == [d]
+        assert session(d)? is .None && session(c)? is .Some(_)
+        for i in 0..SESSIONS { begin_session(b"x", 4_000 + i, 0)? }
+        assert session(c)? is .None
+        assert native.value<u64>(sql"SELECT count(*) FROM session")? == SESSIONS
+    } }
+}
+
+test "a key has a name and when it was last used, and the number of a dropped one is not given out again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let a = make_key("backup script", b"a", 1_000)?
+        assert keys()?.len() == 1 && keys()?[0].used is .None && keys()?[0].name == "backup script"
+        key_used(a, 2_000)?
+        assert keys()?[0].used == .Some(2_000)
+        assert key(a)? is .Some(k) && k.mark == b"a" && k.seen == 2_000
+        assert drop_key(a)? && !drop_key(a)?
+        assert key(a)? is .None
+        assert make_key("another", b"b", 1_000)? > a
+    } }
+}

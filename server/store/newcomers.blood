@@ -3,31 +3,10 @@ namespace store
 
 // ---- roots
 
-@derive(Eq, Show, sql.Row) pub struct Root {
-    id: str                               // "films" or "tv"
-    path: str
-    mark: str                             // what our small file at its top says. "": there is none
-    swept: u64
-    away: str                             // why it cannot be seen. "": it can
-    since: u64
-    free: Option<u64>
-    total: Option<u64>
-}
-pub fn Root.kind(r: Root) -> arrtery.Kind { kind_of_root(r.id) }
+/// What the last look at a root found. `away`: why it could not be seen. "": it could.
+@derive(Eq, Show, sql.Row) pub struct Look { id: str, path: str, swept: u64, away: str, since: u64 }
+pub fn looks() -> Vec<Look> needs { native.Db } fails { native.DbTrouble } { native.rows<Look>(sql"SELECT id, path, swept, away, since FROM root ORDER BY id")? }
 
-pub fn roots() -> Vec<Root> needs { native.Db } fails { native.DbTrouble } { native.rows<Root>(sql"SELECT id, path, mark, swept, away, since, free, total FROM root ORDER BY id")? }
-
-/// Where the films or the shows are from now on. `path` empty: nowhere. A folder that is another one than before is
-/// not known yet, and what we had stays on the books until somebody has looked.
-pub fn set_root(id: str, path: str) needs { native.Db } fails { native.DbTrouble } {
-    if path == "" {
-        let _ = native.run(sql"DELETE FROM root WHERE id = $id")?
-        return
-    }
-    let _ = native.run(sql"INSERT INTO root(id, path) VALUES ($id, $path) ON CONFLICT(id) DO UPDATE SET mark = CASE WHEN path = excluded.path AND away = '' THEN mark ELSE '' END, swept = CASE WHEN path = excluded.path THEN swept ELSE 0 END, away = '', path = excluded.path")?
-}
-pub fn mark_root(id: str, mark: str) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE root SET mark = $mark WHERE id = $id")? }
-pub fn note_room(id: str, free: u64, total: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE root SET free = $free, total = $total WHERE id = $id AND (free IS NOT $free OR total IS NOT $total)")? }
 /// True when that is news.
 pub fn note_away(id: str, why: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.run(sql"UPDATE root SET away = $why, since = $now WHERE id = $id AND away <> $why")?.changed > 0
