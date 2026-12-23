@@ -1,0 +1,160 @@
+/// What TVmaze sends, and what it comes to. No asking here.
+namespace tvmaze
+
+@derive(std.Json) struct Hit { show: Show }
+@derive(std.Json) struct Show {
+    id: u64
+    name: str
+    @std.Json(rename: "type") kind: Option<str>
+    language: Option<str>                 // its English name: "Japanese"
+    genres: Option<Vec<str>>
+    status: Option<str>
+    runtime: Option<u32>
+    @std.Json(rename: "averageRuntime") usual: Option<u32>
+    premiered: Option<str>
+    network: Option<Channel>
+    @std.Json(rename: "webChannel") web: Option<Channel>
+    externals: Option<Others>
+    image: Option<Image>
+    summary: Option<str>                  // HTML
+}
+@derive(std.Json) struct Channel { country: Option<Country> }
+@derive(std.Json) struct Country { code: Option<str> }
+@derive(std.Json) struct Others { thetvdb: Option<u64>, imdb: Option<str> }
+@derive(std.Json) struct Image { medium: Option<str>, original: Option<str> }
+/// Without a country it is a name in the show's own country.
+@derive(std.Json) struct Aka { name: Option<str>, country: Option<Country> }
+@derive(std.Json) struct Episode {
+    id: u64
+    name: Option<str>
+    season: Option<u32>
+    number: Option<u32>                   // specials have none
+    airdate: Option<str>
+    airtime: Option<str>
+    airstamp: Option<str>
+    runtime: Option<u32>
+}
+
+fn some(o: Option<str>) -> str { match o { .Some(s) => s.clone(), .None => "" } }
+
+fn Show.year(s: Show) -> Option<u32> {
+    let day = s.premiered ?? ""
+    if day.len() < 4 { return .None }
+    let n = std.num.parse_u64(day[0..4]) ?? return .None
+    .Some(n.to_u32())
+}
+fn Show.title(s: Show) -> arrtery.Name {
+    let ids: Vec<arrtery.Pair> = [arrtery.Pair { key: "tvmaze", value: "${s.id}" }]
+    if s.externals is .Some(o) {
+        if o.thetvdb is .Some(n) { ids.push(arrtery.Pair { key: "tvdb", value: "$n" }) }
+        if o.imdb is .Some(t) && !t.is_empty() { ids.push(arrtery.Pair { key: "imdb", value: t.clone() }) }
+    }
+    arrtery.Name { kind: .Show, title: s.name.clone(), year: s.year(), ids }
+}
+fn Show.found(s: Show) -> arrtery.Found {
+    arrtery.Found { name: s.title(), about: plain(some(s.summary)), poster: s.poster(true) }
+}
+fn Show.poster(s: Show, small: bool) -> str {
+    let .Some(i) = s.image else { return "" }
+    let (a, b) = (some(i.medium), some(i.original))
+    if (small && !a.is_empty()) || b.is_empty() { a } else { b }
+}
+/// A channel that is watched everywhere is from nowhere.
+fn Channel.at(c: Channel) -> str { if c.country is .Some(there) { some(there.code) } else { "" } }
+fn Show.country(s: Show) -> str {
+    let network = if s.network is .Some(c) { c.at() } else { "" }
+    if network.is_empty() && s.web is .Some(c) { c.at() } else { network }
+}
+
+fn facts_of(s: Show, akas: Vec<Aka>, episodes: Vec<Episode>) -> arrtery.Facts {
+    let country = s.country()
+    let aliases: Vec<arrtery.Alias> = []
+    for a in akas {
+        let title = some(a.name).trim()
+        if title.is_empty() || std.text.eq_fold(title, s.name) || aliases.any({ x => std.text.eq_fold(x.title, title) }) { continue }
+        let there = if a.country is .Some(c) { some(c.code) } else { country.clone() }
+        aliases.push(arrtery.Alias { title, country: there })
+    }
+    arrtery.Facts {
+        name: s.title(), about: plain(some(s.summary)), country, aliases, poster: s.poster(false),
+        language: code_of(some(s.language)),
+        minutes: s.usual ?? s.runtime ?? 0,
+        ended: s.status == .Some("Ended"),
+        episodes: list(s, episodes),
+    }
+}
+
+/// Specials are season 0, counted in the order in which TVmaze first heard of them. By date a special that is added
+/// late would take the number of another, and files are named by it.
+fn list(s: Show, all: Vec<Episode>) -> Vec<arrtery.Episode> {
+    let out: Vec<arrtery.Episode> = []
+    let regular = all.filter({ e => e.number.is_some() && e.season.is_some() })
+    let absolute = if s.counts_through() { through(regular) } else { Map.new<u64, u32>() }
+    for e in regular { out.push(e.told(e.season ?? 0, e.number ?? 0, absolute.lookup(e.id))) }
+    let special = all.filter({ e => e.number.is_none() || e.season.is_none() })
+    special.sort_by({ (a: Episode, b: Episode) -> Ordering => a.id.cmp(b.id) })
+    let n: u32 = 0
+    for e in special {
+        n += 1
+        out.push(e.told(0, n, .None))
+    }
+    out
+}
+fn Episode.told(e: Episode, season: u32, number: u32, absolute: Option<u32>) -> arrtery.Episode {
+    let name = some(e.name).trim()
+    arrtery.Episode {
+        season, episode: number, absolute, airs: e.airs(), minutes: e.runtime ?? 0,
+        title: if name == "TBA" || name == "TBD" { "" } else { name },
+        ids: [arrtery.Pair { key: "tvmaze", value: "${e.id}" }],
+    }
+}
+/// The moment when there is one. For something that comes out some time in a day TVmaze says noon, which nobody meant.
+fn Episode.airs(e: Episode) -> str {
+    let (day, hour, moment) = (some(e.airdate), some(e.airtime), some(e.airstamp))
+    if !hour.is_empty() && !moment.is_empty() { moment } else { day }
+}
+
+/// Whether people count this show's episodes from the very first, whatever the season. That is how anime is posted.
+fn Show.counts_through(s: Show) -> bool {
+    if s.genres is .Some(g) && g.contains("Anime") { return true }
+    s.kind == .Some("Animation") && s.language == .Some("Japanese")
+}
+/// The running number of each episode, by its id. A gap in a season stays a gap, and a season that goes on counting
+/// where the last one stopped is counted already.
+fn through(regular: Vec<Episode>) -> Map<u64, u32> {
+    let seasons: Vec<u32> = []
+    for e in regular { if e.season is .Some(n) && n > 0 && !seasons.contains(n) { seasons.push(n) } }
+    seasons.sort()
+    let out = Map.new<u64, u32>()
+    let before: u32 = 0
+    for n in seasons {
+        let mine = regular.filter({ e => e.season == .Some(n) && e.number != .Some(0) })
+        let (first, last) = (std.u32.MAX, 0u32)
+        for e in mine {
+            first = std.num.min(first, e.number ?? first)
+            last = std.num.max(last, e.number ?? last)
+        }
+        // Numbers this large are a mistake, or a show that is known by its days.
+        if last > 10_000 { return Map.new<u64, u32>() }
+        let add = if first == before + 1 { 0 } else { before }
+        for e in mine { out.insert(e.id, (e.number ?? 0) + add) }
+        before = last + add
+    }
+    out
+}
+
+/// Their summaries are a few paragraphs of HTML.
+fn plain(html: str) -> str {
+    let text = ""
+    let inside = false
+    for c in html.chars() {
+        if c == '<' { inside = true } else if c == '>' && inside {
+            inside = false
+            std.text.push(mut text, " ")
+        } else if !inside { std.text.push(mut text, std.text.from_scalar(c)) }
+    }
+    for (from, to) in [("&nbsp;", " "), ("&quot;", "\""), ("&#39;", "'"), ("&#039;", "'"), ("&apos;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")] { text = text.replace(from, to) }
+    let words = std.text.split_whitespace(text)
+    // A tag in the middle of a sentence leaves a space where none was.
+    std.text.join(words, " ").replace(" ,", ",").replace(" .", ".")
+}
