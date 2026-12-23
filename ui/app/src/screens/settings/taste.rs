@@ -23,7 +23,9 @@ pub fn replaced(m: &Model, l: &Look) -> Option<El> {
         return Some(sure(
             l,
             &format!("Is what is in {} now all there is?", root.path),
-            &format!("Say yes only when you replaced the disk. arrtery then takes the {what} that are missing for gone, and gets them again. If the disk is only unplugged or still starting, wait: it is noticed by itself."),
+            &format!(
+                "Say yes only when you replaced the disk. arrtery then takes the {what} that are missing for gone, and gets them again. If the disk is only unplugged or still starting, wait: it is noticed by itself."
+            ),
             "Yes, the disk is new",
             "No, wait for it",
             move |m, _| {
@@ -64,9 +66,10 @@ pub fn folder_ways(m: &Model, l: &Look) -> Option<El> {
                 },
             ));
         }
-        ways = ways.child(Button::new(this.clone(), format!("Stop looking after {what}"), Loud::Soft).small().go(l, move |m: &mut Model| {
-            m.desk.sure = Some(this.clone());
-        }));
+        ways =
+            ways.child(Button::new(this.clone(), format!("Stop looking after {what}"), Loud::Soft).small().go(l, move |m: &mut Model| {
+                m.desk.sure = Some(this.clone());
+            }));
     }
     Some(ways.key("folder-ways"))
 }
@@ -96,7 +99,12 @@ impl Words {
     fn read(&self) -> Option<Advanced> {
         let most = self.most.text.trim();
         let most_gb_per_hour = if most.is_empty() { None } else { Some(words::typed_number(most)?) };
-        Some(Advanced { avoid: split(&self.avoid.text), prefer: split(&self.prefer.text), most_gb_per_hour, replace_by_itself: self.replace })
+        Some(Advanced {
+            avoid: split(&self.avoid.text),
+            prefer: split(&self.prefer.text),
+            most_gb_per_hour,
+            replace_by_itself: self.replace,
+        })
     }
 }
 
@@ -203,7 +211,9 @@ pub fn languages(m: &Model, l: &Look) -> Page {
     let now = sound(m);
     let mut spoken = vec![chip(l, "original", "As it was made", now.is_none(), |m: &mut Model| m.desk.sound = Some(None))];
     spoken.extend(words::LANGUAGES.iter().map(|(code, name)| {
-        chip(l, format!("sound-{code}"), *name, now.as_deref() == Some(code), move |m: &mut Model| m.desk.sound = Some(Some((*code).into())))
+        chip(l, format!("sound-{code}"), *name, now.as_deref() == Some(code), move |m: &mut Model| {
+            m.desk.sound = Some(Some((*code).into()))
+        })
     }));
     let was = m.languages.value.as_ref();
     let changed = was.is_some_and(|was| was.sound != now || was.subtitles != m.chosen_languages());

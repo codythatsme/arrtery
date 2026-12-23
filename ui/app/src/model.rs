@@ -699,7 +699,11 @@ impl Model {
     /// An answer that comes in pieces, because somebody outside is still being asked. The server says when there is
     /// more; should its word get lost, this looks again by itself.
     fn load_growing<T: DeserializeOwned + Send + 'static>(
-        &mut self, ask: Ask<T>, slot: fn(&mut Model) -> &mut Slot<T>, growing: fn(&T) -> bool, again: fn(&mut Model),
+        &mut self,
+        ask: Ask<T>,
+        slot: fn(&mut Model) -> &mut Slot<T>,
+        growing: fn(&T) -> bool,
+        again: fn(&mut Model),
     ) {
         let turn = slot(self).begin();
         self.api.send(ask, move |m, reply, _| {
@@ -841,16 +845,17 @@ impl Model {
         {
             self.fetch_offers(unit);
         }
-        if on.tab() == Route::Settings
-            && ["connections", "folders", "quality", "languages", "requesters", "keys"].into_iter().any(has)
-        {
+        if on.tab() == Route::Settings && ["connections", "folders", "quality", "languages", "requesters", "keys"].into_iter().any(has) {
             self.visit(false);
         }
     }
 
     /// Tells the server something, and says so on screen: `done` when it is done, and why when it is not.
     pub fn tell<T: DeserializeOwned + Send + 'static>(
-        &mut self, ask: Ask<T>, done: impl FnOnce(&mut Model, T, &mut Tx) + Send + 'static, not: impl FnOnce(&mut Model) + Send + 'static,
+        &mut self,
+        ask: Ask<T>,
+        done: impl FnOnce(&mut Model, T, &mut Tx) + Send + 'static,
+        not: impl FnOnce(&mut Model) + Send + 'static,
     ) {
         self.api.send(ask, move |m, reply, tx| {
             m.look_out(&reply);

@@ -96,7 +96,11 @@ pub fn view(m: &Model, l: &Look) -> El {
     match &m.titles.value {
         Some(t) if t.titles.is_empty() => {
             if named.is_empty() {
-                page = page.child(empty(l, "Search for something to begin", "What you ask for, and what is already in your folders, shows up here."));
+                page = page.child(empty(
+                    l,
+                    "Search for something to begin",
+                    "What you ask for, and what is already in your folders, shows up here.",
+                ));
             }
         }
         Some(t) => {

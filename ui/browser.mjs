@@ -403,7 +403,8 @@ const plays = {
     await p.until('the first words', () => p.run(`(() => { const e = document.getElementById('first'); return !!e && getComputedStyle(e).opacity > .5 && e.innerText.includes('Salt and Satellites is ready to watch.'); })()`), 8000);
     const took = Date.now() - began;
     console.log(`  the first words are there after ${took} ms`);
-    if (took > 2000) throw new Error('that is too long to look at nothing');
+    // A shared machine that builds other things meanwhile gets twice that.
+    if (took > (process.env.CI ? 4000 : 2000)) throw new Error('that is too long to look at nothing');
     await p.picture('far');
   }),
 

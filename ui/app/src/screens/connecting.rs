@@ -99,10 +99,6 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
 /// To the other page and back. While that one is open there is nothing to press here.
 pub fn door(l: &Look, form: &Form, words: &str) -> Option<El> {
     (!matches!(form.door, Doorway::Open(_))).then(|| {
-        Button::new("main", words, Loud::Main)
-            .full(true)
-            .glyph(&icons::AWAY)
-            .busy(form.door == Doorway::Opening)
-            .go(l, form::knock)
+        Button::new("main", words, Loud::Main).full(true).glyph(&icons::AWAY).busy(form.door == Doorway::Opening).go(l, form::knock)
     })
 }

@@ -70,7 +70,11 @@ pub fn some(m: &Model, l: &Look) -> Option<El> {
     if n == 0 {
         return None;
     }
-    let title = if n == 1 { "One folder needs a word from you".to_owned() } else { format!("{} folders need a word from you", words::number(n as usize)) };
+    let title = if n == 1 {
+        "One folder needs a word from you".to_owned()
+    } else {
+        format!("{} folders need a word from you", words::number(n as usize))
+    };
     let said = known.unclear.first().map_or_else(String::new, |u| format!("“{}”: {}", u.name, u.said));
     Some(col().key("unclear").w_full().max_w(720.0).child(leads(l, "open", &title, &said, Route::Unclear)))
 }
@@ -101,11 +105,16 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
         .gap(if l.wide { 18.0 } else { 14.0 })
         .child(l.small_strong(words::part_of_day(m.clock, now)))
         .child(l.voice(voice))
-        .child(l.soft("arrtery is looking at every video in your folders, to find out which film or episode it is. It moves and changes nothing."))
+        .child(l.soft(
+            "arrtery is looking at every video in your folders, to find out which film or episode it is. It moves and changes nothing.",
+        ))
         .child(
-            col().w_full().pt(6.0).gap(10.0).child(bar(l, "known", part, "Recognised so far")).child(
-                row().w_full().min_h(40.0).gap(12.0).items_center().child(l.small(how_long).grow(1.0).shrink()).child_if(rest),
-            ),
+            col()
+                .w_full()
+                .pt(6.0)
+                .gap(10.0)
+                .child(bar(l, "known", part, "Recognised so far"))
+                .child(row().w_full().min_h(40.0).gap(12.0).items_center().child(l.small(how_long).grow(1.0).shrink()).child_if(rest)),
         );
 
     // A wall of posters, the newest first. They move over when another one comes.
@@ -117,23 +126,17 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
     for t in &known.fresh {
         let id = t.id;
         wall = wall.child(
-            col()
-                .key(id.to_string())
-                .role("listitem")
-                .w(w)
-                .motion(motion::MOVE)
-                .transition(Transition::opacity())
-                .child(
-                    rune::el()
-                        .key("open")
-                        .role("link")
-                        .label(t.title.clone())
-                        .focusable(true)
-                        .radius(8.0)
-                        .press_scale(0.97)
-                        .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
-                        .child(poster(&m.posters, l, t, w, w * 1.5, 8.0)),
-                ),
+            col().key(id.to_string()).role("listitem").w(w).motion(motion::MOVE).transition(Transition::opacity()).child(
+                rune::el()
+                    .key("open")
+                    .role("link")
+                    .label(t.title.clone())
+                    .focusable(true)
+                    .radius(8.0)
+                    .press_scale(0.97)
+                    .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
+                    .child(poster(&m.posters, l, t, w, w * 1.5, 8.0)),
+            ),
         );
     }
     let page = col()
@@ -199,7 +202,8 @@ pub fn view(m: &Model, l: &Look) -> El {
         let w = ((inside - gap * (columns as f32 - 1.0)) / columns as f32).floor();
         let mut grid = col().role("list").label("Guesses").w_full().gap(20.0);
         for line in list.chunks(columns) {
-            grid = grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| guess(m, l, id, f, w)).collect::<Vec<_>>()));
+            grid =
+                grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| guess(m, l, id, f, w)).collect::<Vec<_>>()));
         }
         grid
     };

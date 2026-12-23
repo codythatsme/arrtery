@@ -505,7 +505,10 @@ mod tests {
         assert_eq!([time(NOW - 19 * 3600, UTC), time(NOW - 7 * 3600, UTC)], ["12:40\u{a0}AM", "12:40\u{a0}PM"]);
         assert_eq!(day("2027-11-02", UTC, NOW), "November 2, 2027");
         write_like(Habits::english());
-        assert_eq!([typed_number("3,5"), typed_number(" 14 "), typed_number("a lot"), typed_number("-2")], [Some(3.5), Some(14.0), None, None]);
+        assert_eq!(
+            [typed_number("3,5"), typed_number(" 14 "), typed_number("a lot"), typed_number("-2")],
+            [Some(3.5), Some(14.0), None, None]
+        );
     }
 
     #[test]

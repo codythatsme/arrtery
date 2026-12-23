@@ -376,7 +376,8 @@ fn own_colour(id: u64) -> Color {
 /// About how wide a word is, in times its size. What can be broken anywhere, as Chinese, Japanese, Korean and Thai can,
 /// asks for no more than a few letters side by side.
 fn width_of(word: &str) -> f32 {
-    let anywhere = |c: char| matches!(c, '\u{e00}'..='\u{eff}' | '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}');
+    let anywhere =
+        |c: char| matches!(c, '\u{e00}'..='\u{eff}' | '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}');
     if word.chars().any(anywhere) {
         return 4.6;
     }

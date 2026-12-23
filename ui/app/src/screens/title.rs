@@ -24,11 +24,15 @@ impl Model {
         };
         t.want = word.to_owned();
         self.say(said, tx);
-        self.tell(asks::want(id, how_much), move |m, _, _| m.fetch_title(id), move |m| {
-            if let Some(t) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
-                t.want = was;
-            }
-        });
+        self.tell(
+            asks::want(id, how_much),
+            move |m, _, _| m.fetch_title(id),
+            move |m| {
+                if let Some(t) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
+                    t.want = was;
+                }
+            },
+        );
     }
 
     /// The order that brings a unit right now.
@@ -58,7 +62,10 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
     let slot = m.title.get(&id);
     let Some(t) = slot.and_then(|s| s.value.as_ref()) else {
         let failed = slot.and_then(|s| s.failed.as_ref());
-        return scroller(l, col().w_full().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).gap(20.0).child(back(l)).child(missing(l, failed)));
+        return scroller(
+            l,
+            col().w_full().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).gap(20.0).child(back(l)).child(missing(l, failed)),
+        );
     };
 
     let mut facts: Vec<String> = t.title.year.iter().map(u32::to_string).collect();
@@ -84,20 +91,27 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
     let unsure = t.unsure.first().map(|u| which(l, t.title.id, u));
 
     let page = if l.wide {
-        row().w_full().px(l.margin()).pt(48.0).gap(56.0).items_start().child(col().w(300.0).gap(24.0).child(art(m, l, &t.title, 300.0))).child(
-            col()
-                .grow(1.0)
-                .flex_basis(0.0)
-                .shrink()
-                .gap(26.0)
-                .pt(6.0)
-                .child(lead)
-                .child(standing(l, t))
-                .child(about)
-                .child_if(unsure)
-                .child(body)
-                .child(more(l, t)),
-        )
+        row()
+            .w_full()
+            .px(l.margin())
+            .pt(48.0)
+            .gap(56.0)
+            .items_start()
+            .child(col().w(300.0).gap(24.0).child(art(m, l, &t.title, 300.0)))
+            .child(
+                col()
+                    .grow(1.0)
+                    .flex_basis(0.0)
+                    .shrink()
+                    .gap(26.0)
+                    .pt(6.0)
+                    .child(lead)
+                    .child(standing(l, t))
+                    .child(about)
+                    .child_if(unsure)
+                    .child(body)
+                    .child(more(l, t)),
+            )
     } else {
         col()
             .w_full()
@@ -113,7 +127,10 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
             .child(body)
             .child(more(l, t))
     };
-    scroller(l, col().w_full().child(glow(l, &m.posters, Some(&t.title), if l.wide { 640.0 } else { 540.0 }).offset(0.0, -top(l))).child(page))
+    scroller(
+        l,
+        col().w_full().child(glow(l, &m.posters, Some(&t.title), if l.wide { 640.0 } else { 540.0 }).offset(0.0, -top(l))).child(page),
+    )
 }
 
 /// The text, the question and the episodes end at the same line.
@@ -131,7 +148,8 @@ fn more(l: &Look, t: &TitleDetail) -> El {
     let all = if t.title.kind == Kind::Film { "films" } else { "shows" };
     let choice = look_and_size(Choice { look: t.quality.look, size: t.quality.size });
     let quality = if t.quality.own { format!("{choice}, only for this one") } else { format!("{choice}, like all {all}") };
-    let files = if t.bytes > 0 { format!("With or without its files, {}", words::space(t.bytes)) } else { "It has no files yet".to_owned() };
+    let files =
+        if t.bytes > 0 { format!("With or without its files, {}", words::space(t.bytes)) } else { "It has no files yet".to_owned() };
     let line = |key: &'static str, name: &str, second: String, to: Route| {
         col().key(key).w_full().child(hair(l)).child(
             row()
@@ -166,7 +184,10 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
     let (id, unit) = (t.title.id, u.id);
     let what = u.episode.map_or_else(|| t.title.title.clone(), |n| format!("episode {n}"));
     let button = |key: &'static str, words: &'static str, loud: Loud, press: fn(&mut Model, u64, u64, &mut Tx)| {
-        Button::new(key, words, loud).small().label(format!("{words}: {what}")).go(l, move |m: &mut Model, tx: &mut Tx| press(m, id, unit, tx))
+        Button::new(key, words, loud)
+            .small()
+            .label(format!("{words}: {what}"))
+            .go(l, move |m: &mut Model, tx: &mut Tx| press(m, id, unit, tx))
     };
     let film = t.title.kind == Kind::Film;
     let get: fn(&mut Model, u64, u64, &mut Tx) =
@@ -185,13 +206,16 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
             }
         }
         Status::Ordered | Status::Fetching | Status::Filing => {
-            out = out.child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, false, tx))).child(choose);
+            out = out
+                .child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, false, tx)))
+                .child(choose);
             if m.order_of(unit).is_some() {
                 out = out.child(button("stop", "Stop", Loud::Soft, |m, id, unit, tx| m.stop(id, unit, tx)));
             }
         }
         Status::Here => {
-            out = out.child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, true, tx))).child(choose);
+            out =
+                out.child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, true, tx))).child(choose);
         }
         // The file is out of sight because its folder is, so that is where to look.
         Status::Suspect => {
@@ -357,10 +381,13 @@ fn how_much(l: &Look, t: &TitleDetail) -> El {
         "none" => "arrtery gets nothing by itself. What is here stays.",
         _ => "arrtery gets the parts that were asked for.",
     };
-    let answers = [("all", "Everything", HowMuch::All), ("new", "Only new episodes", HowMuch::New), ("none", "Nothing more", HowMuch::None)]
-        .into_iter()
-        .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
-        .map(|(word, words, how_much)| chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx)));
+    let answers =
+        [("all", "Everything", HowMuch::All), ("new", "Only new episodes", HowMuch::New), ("none", "Nothing more", HowMuch::None)]
+            .into_iter()
+            .filter(|(word, ..)| *word != "new" || !t.ended || t.want == "new")
+            .map(|(word, words, how_much)| {
+                chip(l, word, words, t.want == word, move |m: &mut Model, tx: &mut Tx| m.want(id, how_much, tx))
+            });
     col()
         .key("how-much")
         .w_full()
@@ -433,7 +460,11 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
             .press_on_return()
             .hover_fill(l.c.line.alpha(0.5))
             .on_press(move |m: &mut Model| m.asking.unit = (!open).then_some(id))
-            .child(sign(&icons::ONWARD, 16.0, l.c.soft).icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }).motion(motion::TOUCH));
+            .child(
+                sign(&icons::ONWARD, 16.0, l.c.soft)
+                    .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                    .motion(motion::TOUCH),
+            );
     } else {
         face = face.role("group").child(el().w(16.0));
     }

@@ -83,7 +83,8 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
         out = out.child(notice(l, "find-snag", None, &snag.said));
     }
     // What we have is above already.
-    let shown: Vec<&Found> = finds.found.iter().filter(|f| !m.titles.value.iter().flat_map(|t| &t.titles).any(|t| Some(t.title.id) == f.id)).collect();
+    let shown: Vec<&Found> =
+        finds.found.iter().filter(|f| !m.titles.value.iter().flat_map(|t| &t.titles).any(|t| Some(t.title.id) == f.id)).collect();
     if shown.is_empty() && !finds.looking {
         if finds.snag.is_none() {
             let more = if finds.found.is_empty() { "Check the spelling, or try fewer words." } else { "You have it already." };
@@ -160,7 +161,16 @@ fn tile(m: &Model, l: &Look, f: &Found, w: f32) -> El {
 /// One we do not have: what it is, and one clear way to ask.
 pub fn found(m: &Model, l: &Look, now: i64) -> El {
     let Some(whole) = &m.found.value else {
-        return scroller(l, col().w_full().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).gap(20.0).child(back(l)).child(missing(l, m.found.failed.as_ref())));
+        return scroller(
+            l,
+            col()
+                .w_full()
+                .px(l.margin())
+                .pt(if l.wide { 28.0 } else { 4.0 })
+                .gap(20.0)
+                .child(back(l))
+                .child(missing(l, m.found.failed.as_ref())),
+        );
     };
     let f = &whole.found;
     let mut title = f.as_title();
@@ -193,9 +203,14 @@ pub fn found(m: &Model, l: &Look, now: i64) -> El {
     // Beside the poster there is room for it. On a phone it stays under the thumb, however long the page is.
     let (beside, under) = if l.wide { (Some(row().child(main)), None) } else { (None, Some(main)) };
     let page = if l.wide {
-        row().w_full().px(l.margin()).pt(48.0).gap(56.0).items_start().child(col().w(300.0).child(art(m, l, &title, 300.0))).child(
-            col().grow(1.0).flex_basis(0.0).shrink().gap(26.0).pt(6.0).child(lead).child(about).child(ask).child_if(beside),
-        )
+        row()
+            .w_full()
+            .px(l.margin())
+            .pt(48.0)
+            .gap(56.0)
+            .items_start()
+            .child(col().w(300.0).child(art(m, l, &title, 300.0)))
+            .child(col().grow(1.0).flex_basis(0.0).shrink().gap(26.0).pt(6.0).child(lead).child(about).child(ask).child_if(beside))
     } else {
         col()
             .w_full()
@@ -222,7 +237,11 @@ fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
         (Kind::Show, _) => "Get all of it".into(),
         _ => "Get this film".into(),
     };
-    Button::new("main", words, Loud::Main).full(!l.wide).busy(m.asking.busy).go(l, |m: &mut Model, tx: &mut Tx| m.ask_for(tx)).default_button()
+    Button::new("main", words, Loud::Main)
+        .full(!l.wide)
+        .busy(m.asking.busy)
+        .go(l, |m: &mut Model, tx: &mut Tx| m.ask_for(tx))
+        .default_button()
 }
 
 fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
@@ -240,7 +259,9 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
             answers.push(answer("new".into(), "Only new episodes".into(), HowMuch::New));
         }
         if seasons.len() > 1 {
-            answers.extend(seasons.iter().map(|s| answer(format!("season-{}", s.number), format!("Season {}", s.number), HowMuch::Season(s.number))));
+            answers.extend(
+                seasons.iter().map(|s| answer(format!("season-{}", s.number), format!("Season {}", s.number), HowMuch::Season(s.number))),
+            );
         }
         out = out.child(col().w_full().gap(12.0).child(l.heading("How much of it?")).child(chips("How much of it", answers)));
     }
@@ -275,8 +296,10 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
     let today = m.clock.local(now);
     let today = format!("{:04}-{:02}-{:02}", today.year, today.month, today.day);
     // Its year alone would not say that there is nothing to fetch yet.
-    let later = f.out.as_ref().filter(|out| **out > today).map(|day| {
-        l.soft(format!("It comes out {}. arrtery gets it as soon as it is there.", words::on(day, m.clock, now)))
-    });
+    let later = f
+        .out
+        .as_ref()
+        .filter(|out| **out > today)
+        .map(|day| l.soft(format!("It comes out {}. arrtery gets it as soon as it is there.", words::on(day, m.clock, now))));
     out.child_if(later)
 }
