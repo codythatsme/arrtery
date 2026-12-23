@@ -20,7 +20,7 @@ pub fn as_poster(bytes: Vec<u8>) -> Option<Picture> {
         let src = image.decode(bytes, caps)?
         let small = if src.w <= WIDE { move src } else { image.resample(src, WIDE, std.num.clamp(src.h.to_u64() * WIDE.to_u64() / src.w.to_u64(), 1, 4_000).to_u32(), .Lanczos)? }
         .Some(Picture { bytes: image.jpeg_encode_420(small, 84)?, ending: "jpg", kind: "image/jpeg" })
-    } catch { _ => .None }
+    } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None }
 }
 fn ending_of(f: image.Format) -> str {
     match f {
@@ -58,7 +58,7 @@ fn keep_picture(home: str, name: str, p: Picture) needs { std.sys.Fs } fails { s
 }
 
 /// The poster of a title whose turn it is. False: there is none to fetch.
-fn paint_one(home: str) -> bool needs { native.Db, arrtery.Web, Now, Bell, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble, arrtery.Snag } {
+fn paint_one(home: str) -> bool needs { native.Db, arrtery.Web, Now, Bell, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
     let due = store.due_posters(Now.seconds(), 1)?
     let d = due.get_view(0) ?? { return false }
     let name = ""
@@ -128,7 +128,7 @@ fn poster(id: str, home: str, has: str) -> http.Response needs { native.Db, std.
     // Another picture has another name, so the name says whether somebody has it already.
     let tag = "\"$file\""
     if has_tag(has, tag) { return http.Response.empty(304).with_header("ETag", tag).with_header("Cache-Control", "private, no-cache") }
-    let bytes = std.sys.Fs.read("${posters_in(home)}/$file") catch { _ => return refuse(404, "nothing", "There is no poster for this one.") }
+    let bytes = std.sys.Fs.read("${posters_in(home)}/$file") catch { std.sys.IoError { .. } => return refuse(404, "nothing", "There is no poster for this one.") }
     http.Response.bytes(200, bytes).with_content_type(kind_of_picture(file)).with_header("ETag", tag).with_header("Cache-Control", "private, no-cache")
 }
 fn is_hex(s: str) -> bool {
