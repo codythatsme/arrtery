@@ -46,10 +46,14 @@ pub fn Known.fit(k: Known, name: Read) -> Fit {
         }
         match ruling {
             .In { case } => cases.push(case.clone()),
-            .Out { why } => if hit.to >= reach {
-                nearest = why.clone()
-                reach = hit.to
-            },
+            .Out { why } => {
+                // Of two equally near misses, tell the one about the right kind of thing.
+                let likely = hit.key.film == (name.says is .Nothing)
+                if hit.to > reach || hit.to == reach && likely {
+                    nearest = why.clone()
+                    reach = hit.to
+                }
+            }
         }
     }
     if cases.is_empty() {
@@ -301,6 +305,9 @@ priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
         case.doubt = "it does not say which country's ${t.name} it is"
     }
 
+    if m.says is .Episodes { .. } | .Seasons { .. } && b.season is .Some(_) && b.season != season {
+        say(mut case, "it names two different seasons")
+    }
     settle(k, name, hit.key, m, b, season, mut case)
     if (hit.key.shared || t.has_namesake) && !case.backed && (case.doubt.is_empty() || case.doubt == NO_EPISODES) {
         case.doubt = "another show is called ${t.name} too, and the name has no year or country"
@@ -620,11 +627,29 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
                 settled = "only one of the possible episodes had been shown when it was posted"
             }
             readings = possible
+            if m.says is .Numbers { season: .None, numbers, .. } && newer(t, numbers, posted) is .Some(u) && !readings[0].units.contains(u) {
+                say(mut case, "a newer episode with that number was shown just then")
+            }
             // A new episode is posted within days. That is as good as a year.
             case.backed = case.backed || readings.len() == 1 && readings[0].units.all { u => days_after(airs(t, u), posted) <= 3 }
         }
     }
     settled
+}
+
+/// An episode of some season with one of these numbers that was new when the name was posted.
+priv fn newer(t: Title, numbers: Vec<u32>, posted: Day) -> Option<u64> {
+    for n in t.numberings {
+        for s in n.spots {
+            if n.seasons && numbers.contains(s.episode) {
+                let days = days_after(airs(t, s.unit), posted)
+                if days >= -2 && days <= 3 {
+                    return .Some(s.unit)
+                }
+            }
+        }
+    }
+    .None
 }
 
 /// How many days `posted` is after `aired`. Far apart when it is not known when it aired.

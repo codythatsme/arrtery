@@ -1,0 +1,348 @@
+/// Every title here is made up.
+namespace parse
+
+/// Seasons with so many episodes each. A unit's id is its title, season and episode: 10203 is title 1, S02E03.
+fn aired(id: u64, seasons: Vec<u32>) -> Numbering {
+    let n = Numbering { name: "aired" }
+    for s in 0..seasons.len() {
+        for e in 1..=seasons[s] {
+            let season = s.to_u32() + 1
+            n.spots.push(Spot { season, episode: e, unit: id * 10000 + (season * 100 + e).to_u64() })
+        }
+    }
+    n
+}
+fn counted_from_first(aired: Numbering) -> Numbering {
+    let n = Numbering { name: "absolute", seasons: false }
+    for s in aired.spots {
+        n.spots.push(Spot { episode: n.spots.len().to_u32() + 1, unit: s.unit })
+    }
+    n
+}
+fn a_show(id: u64, name: str, year: u32, country: str, seasons: Vec<u32>) -> Title {
+    let n = aired(id, seasons)
+    let units: Vec<Unit> = [Unit { id: s.unit } for s in n.spots]
+    Title { id, kind: .Show, name: name.clone(), year: .Some(year), country: country.clone(), units, numberings: [n] }
+}
+fn a_film(id: u64, name: str, year: u32) -> Title {
+    Title { id, kind: .Film, name: name.clone(), year: .Some(year), units: [Unit { id: id * 10000 }] }
+}
+fn call(mut t: Title, unit: u64, name: str, airs: str) {
+    for u in mut t.units {
+        if u.id == unit {
+            u.name = name.clone()
+            u.airs = Day.read(airs)
+        }
+    }
+}
+
+fn library() -> Vec<Title> {
+    let lanterns = a_show(1, "Paper Lanterns", 2014, "US", [3, 3])
+    call(mut lanterns, 10101, "The Long Road", "2014-03-01")
+    call(mut lanterns, 10102, "Glass", "2014-03-08")
+    call(mut lanterns, 10201, "Episode 1", "2016-01-10")
+    call(mut lanterns, 10202, "A Cold Spring", "2016-01-17")
+    call(mut lanterns, 10203, "Low Tide", "2016-01-24")
+    let umi = a_show(5, "Hoshi no Umi", 2018, "JP", [12, 12])
+    umi.numberings.push(counted_from_first(umi.numberings[0]))
+    umi.aliases = [Alias { name: "Star Harbour" }, Alias { name: "Hoshi no Umi S2" }, Alias { name: "Hoshi no Umi: Kaikou-hen", season: .Some(2) }, Alias { name: "Star Harbour 2", season: .Some(2) }]
+    // Two sites cut this one into seasons differently.
+    let gate = a_show(7, "Gate of Reeds", 2001, "JP", [4, 4])
+    gate.numberings.push(Numbering { name: "scene", spots: [Spot { season: 1, episode: 1, unit: 70101 }, Spot { season: 2, episode: 1, unit: 70103 }, Spot { season: 2, episode: 2, unit: 70104 }] })
+    call(mut gate, 70103, "The Heron Waits", "2001-05-03")
+    call(mut gate, 70201, "Nine Bridges", "2002-01-07")
+    call(mut gate, 70204, "Return to the Marsh", "2002-01-28")
+    let desk = a_show(8, "The Night Desk", 2011, "US", [4])
+    call(mut desk, 80101, "", "2026-01-12")
+    call(mut desk, 80102, "", "2026-01-13")
+    call(mut desk, 80103, "", "2026-05-06")
+    call(mut desk, 80104, "", "2026-06-05")
+    let larkspur = a_show(6, "Larkspur", 2005, "GB", [6, 6])
+    larkspur.has_namesake = true
+    call(mut larkspur, 60205, "The Orchard Wall", "2007-02-14")
+    let canada = a_show(12, "Kitchen Duel (CA)", 2014, "CA", [9])
+    canada.aliases = [Alias { name: "Kitchen Duel" }]
+    [
+        lanterns, umi, gate, desk, larkspur, canada
+        a_show(2, "The Quiet Harbour", 2010, "GB", [6, 6]), a_show(3, "The Quiet Harbour (US)", 2015, "US", [10, 10])
+        a_show(4, "Ember", 2017, "DE", [8, 8]), a_show(9, "Room 9", 2013, "US", [5]), a_show(10, "1987", 2020, "US", [5]), a_show(11, "Kitchen Duel Australia", 2009, "AU", [9])
+        a_show(13, "S.A.B.L.E.", 2012, "US", [5]), a_show(14, "Fern's Kitchen & Garden", 2012, "GB", [5]), a_show(15, "Space 2031", 2019, "US", [5])
+        a_film(21, "Salt & Smoke", 2019), a_film(22, "Lantern", 1994), a_film(23, "Harbour II: The Return", 2003), a_film(24, "Harbour", 1998), a_film(25, "2031", 2009)
+        a_film(26, "The Lamplighter", 2004), a_film(27, "The Lamplighter", 2005), a_film(28, "Ember", 2017)
+    ]
+}
+
+/// The answer as short text: "sure 1: 10102", "unsure 1: 10102 or 1: 10203", "no".
+fn short(f: Fit) -> str {
+    match f {
+        .Sure { title, units, pack, .. } => "sure $title:${if pack { " pack" } else { "" }}${ids(units)}",
+        .Unsure { maybe, .. } => "unsure ${std.text.join(maybe.map { g => "${g.title}:${ids(g.units)}" }, " or ")}",
+        .No { .. } => "no",
+    }
+}
+fn ids(units: Vec<u64>) -> str { std.text.join(units.map { u => " $u" }, "") }
+fn why(f: Fit) -> str {
+    match f { .Sure { why, .. } | .Unsure { why, .. } | .No { why } => why.clone() }
+}
+fn ask(k: Known, name: str) -> str { short(k.fit(read(name))) }
+
+const WEB: str = "1080p.WEB.h264-GRP"
+
+test "one unit" {
+    let k = Known.of(library())
+    for name in ["Paper.Lanterns.S02E03.Low.Tide.$WEB", "paper_lanterns_s02e03_$WEB", "Paper Lanterns - 2x03 [1080p]", "Paper.Lanterns.2014.S02E03.$WEB", "Paper.Lanterns.US.S02E03.$WEB",
+        "Paper.Lanterns.2016.S02E03.$WEB", "Paper Lanterns (2014) - Season 2 Episode 3 (1080p WEB x265 Grp)", "Paper.Lanterns.Season.02E03.$WEB", "www.example.org - Paper Lanterns S02E03 $WEB",
+        "[ example.org ] Paper.Lanterns.S02E03.$WEB", "[04/12] - \"Paper.Lanterns.S02E03.$WEB.part1.rar\" yEnc"] {
+        assert ask(k, name) == "sure 1: 10203"
+    }
+}
+test "names are compared without what people write differently" {
+    let k = Known.of(library())
+    for name in ["Fern's Kitchen & Garden", "Ferns.Kitchen.and.Garden", "Fern.Kitchen.and.Garden", "Fern&#39;s Kitchen &amp;amp; Garden", "FERNS KITCHEN GARDEN"] {
+        assert ask(k, "$name S01E02 1080p WEB-GRP") == "sure 14: 140102"
+    }
+    assert ask(k, "Sable.S01E02.$WEB") == "sure 13: 130102" && ask(k, "S.A.B.L.E.S01E02.$WEB") == "sure 13: 130102"
+    assert ask(k, "Quiet.Harbour.US.S01E02.$WEB") == "sure 3: 30102"
+}
+test "titles that are numbers" {
+    let k = Known.of(library())
+    assert ask(k, "Room.9.S01E02.$WEB") == "sure 9: 90102" && ask(k, "Room 9 - 1x02 [1080p]") == "sure 9: 90102"
+    assert ask(k, "1987.S01E02.$WEB") == "sure 10: 100102" && ask(k, "1987.2020.S01E02.$WEB") == "sure 10: 100102"
+    assert ask(k, "Space.2031.S01E02.$WEB") == "sure 15: 150102" && ask(k, "Space.S01E02.$WEB") == "no"
+}
+test "a word that nobody can explain means another title" {
+    let k = Known.of(library())
+    for name in ["Ember.Web.S02E05", "Ember.HD.S02E05", "Ember.German.S02E05", "Ember.Uncut.S02E05", "Ember.Dual.S02E05", "Ember.2017.Web.S02E05", "Paper.Lanterns.Junior.S01E02", "Paper.Lanterns.2014.Shorts.S01E02"] {
+        assert ask(k, "$name.$WEB") == "no"
+    }
+    assert why(k.fit(read("Ember.Web.S02E05.$WEB"))) == "“web” stands between the title and the episode, so it is probably another show"
+    assert ask(k, "Ember.S02E05.Web.$WEB") == "sure 4: 40205"
+    assert ask(k, "Ember.Season.S02E05.$WEB") == "no" && ask(k, "Ember.Season.02E05.$WEB") == "sure 4: 40205" && ask(k, "[Grp] Hoshi no Umi Season - 05 [1080p]") == "no"
+}
+test "the right year does not excuse the wrong country, nor the other way round" {
+    let k = Known.of(library())
+    assert ask(k, "Kitchen.Duel.Brasil.2014.S01E02.$WEB") == "no" && ask(k, "Kitchen.Duel.2014.Brasil.S01E02.$WEB") == "no"
+    assert ask(k, "Paper.Lanterns.UK.2014.S01E02.$WEB") == "no"
+    assert ask(k, "Paper.Lanterns.US.1999.S01E02.$WEB") == "no"
+}
+test "countries" {
+    let k = Known.of(library())
+    assert ask(k, "The.Quiet.Harbour.US.S01E02.$WEB") == "sure 3: 30102"
+    assert ask(k, "The.Quiet.Harbour.UK.S01E02.$WEB") == "sure 2: 20102"
+    assert ask(k, "The.Quiet.Harbour.2015.S01E02.$WEB") == "sure 3: 30102"
+    assert ask(k, "The.Quiet.Harbour.AU.S01E02.$WEB") == "no"
+    // Both are called that, and we know both.
+    assert ask(k, "The.Quiet.Harbour.S01E02.$WEB").starts_with("unsure 2: 20102 or 3: 30102")
+    assert ask(k, "Kitchen.Duel.AU.S01E02.$WEB") == "sure 11: 110102" && ask(k, "Kitchen.Duel.Australia.S01E02.$WEB") == "sure 11: 110102"
+    assert ask(k, "kitchen.duel.au.s01e02.1080p.web.h264-grp") == "sure 11: 110102"
+    assert ask(k, "Kitchen.Duel.S01E02.$WEB") == "unsure 12: 120102"
+}
+test "a title with a namesake needs more than its name" {
+    let k = Known.of(library())
+    assert ask(k, "Larkspur.S02E05.$WEB") == "unsure 6: 60205"
+    assert why(k.fit(read("Larkspur.S02E05.$WEB"))) == "another show is called Larkspur too, and the name has no year or country"
+    assert ask(k, "Larkspur.2005.S02E05.$WEB") == "sure 6: 60205"
+    assert ask(k, "Larkspur.UK.S02E05.$WEB") == "sure 6: 60205"
+    assert ask(k, "Larkspur.2007.S02E05.$WEB") == "sure 6: 60205"       // the year of that season
+    assert ask(k, "Larkspur.2006.S01E05.$WEB") == "unsure 6: 60105"     // only nearly the year
+    assert ask(k, "Larkspur.S02E05.The.Orchard.Wall.$WEB") == "sure 6: 60205"
+    let fresh = Read { posted: Day.of(2007, 2, 15), ..read("Larkspur.S02E05.$WEB") }
+    assert short(k.fit(fresh)) == "sure 6: 60205"
+    let old = Read { posted: Day.of(2019, 8, 1), ..read("Larkspur.S02E05.$WEB") }
+    assert short(k.fit(old)) == "unsure 6: 60205"
+}
+test "an alias of one title is not surer than another title's own name" {
+    let quiet = a_show(1, "Marrow", 2010, "GB", [5])
+    quiet.has_namesake = true
+    let loud = a_show(2, "Marrow and Bone", 2018, "US", [5])
+    loud.aliases = [Alias { name: "Marrow" }]
+    let k = Known.of([quiet, loud])
+    assert ask(k, "Marrow.S01E02.$WEB") == "unsure 2: 20102 or 1: 10102"
+    assert ask(k, "Marrow.and.Bone.S01E02.$WEB") == "sure 2: 20102"
+}
+test "an alias with a year or country counts only with it" {
+    let t = a_show(1, "Tidewater", 2010, "GB", [5])
+    t.aliases = [Alias { name: "The Ferrymen (2012)" }, Alias { name: "Harbour Watch", country: "CA" }]
+    let k = Known.of([t])
+    assert ask(k, "The.Ferrymen.2012.S01E02.$WEB") == "sure 1: 10102" && ask(k, "The.Ferrymen.S01E02.$WEB") == "no" && ask(k, "The.Ferrymen.2019.S01E02.$WEB") == "no"
+    assert ask(k, "Harbour.Watch.CA.S01E02.$WEB") == "sure 1: 10102" && ask(k, "Harbour.Watch.S01E02.$WEB") == "no"
+}
+test "several units" {
+    let k = Known.of(library())
+    for name in ["Paper.Lanterns.S01E01E02", "Paper.Lanterns.S01E01-E02", "Paper.Lanterns.S01E01-02", "Paper.Lanterns.1x01-1x02", "Paper Lanterns S01E01 & E02", "Paper.Lanterns.S01E01.E02"] {
+        assert ask(k, "$name.$WEB") == "sure 1: 10101 10102"
+    }
+    // The list ends at 3. Half of what the name promises is not enough to be sure.
+    let f = k.fit(read("Paper.Lanterns.S02E03E04.$WEB"))
+    assert short(f) == "unsure 1: 10203" && why(f) == "episode 4 is not in the list of episodes"
+    assert ask(k, "Paper.Lanterns.S01E03-S02E01.$WEB").starts_with("unsure")
+}
+test "whole seasons" {
+    let k = Known.of(library())
+    assert ask(k, "Paper.Lanterns.S02.$WEB") == "sure 1: pack 10201 10202 10203"
+    assert ask(k, "Paper Lanterns (2014) Season 2 S02 (1080p WEB x265 Grp)") == "sure 1: pack 10201 10202 10203"
+    assert ask(k, "Paper.Lanterns.S01-S02.$WEB") == "sure 1: pack 10101 10102 10103 10201 10202 10203"
+    assert ask(k, "Paper.Lanterns.S02.Extras.$WEB") == "unsure 1:" && ask(k, "Paper.Lanterns.S02.Part.1.$WEB") == "unsure 1:"
+    assert ask(k, "Paper.Lanterns.The.Complete.Series.$WEB").starts_with("unsure 1: 10101")
+    assert ask(k, "Paper.Lanterns.S07.$WEB") == "unsure 1:"
+}
+test "not an episode of anything" {
+    let k = Known.of(library())
+    assert ask(k, "Paper.Lanterns.2014.1080p.BluRay.x264-GRP") == "no"
+    assert why(k.fit(read("Paper.Lanterns.$WEB"))) == "it names Paper Lanterns, but no episode, season or day"
+    assert ask(k, "Paper.Lanterns.203.$WEB") == "no"                    // a bare number, and nobody counts this show that way
+    assert ask(k, "Completely.Different.S01E01.$WEB") == "no" && ask(k, "") == "no"
+}
+test "daily shows" {
+    let k = Known.of(library())
+    assert ask(k, "The.Night.Desk.2026.01.12.Some.Guest.$WEB") == "sure 8: 80101"
+    assert ask(k, "The Night Desk 2026-01-12 1080p WEB-GRP") == "sure 8: 80101"
+    assert ask(k, "The.Night.Desk.13.01.2026.$WEB") == "sure 8: 80102"
+    // The twelfth of January was shown; the first of December was not.
+    assert ask(k, "The.Night.Desk.12.01.2026.$WEB") == "sure 8: 80101"
+    assert ask(k, "The.Night.Desk.05.06.2026.$WEB") == "unsure 8: 80104 or 8: 80103"
+    assert ask(k, "The.Night.Desk.2026.01.20.$WEB") == "unsure 8:"
+    assert ask(k, "The.Night.Desk.Late.Edition.2026.01.12.$WEB") == "no"
+}
+test "a fansub counts from the first episode" {
+    let k = Known.of(library())
+    assert ask(k, "[Grp] Hoshi no Umi - 02 [1080p]") == "sure 5: 50102"
+    assert ask(k, "[Grp] Hoshi no Umi - 14v2 (1080p) [1A2B3C4D].mkv") == "sure 5: 50202"
+    assert ask(k, "[Grp] Star Harbour - 14 [1080p]") == "sure 5: 50202"
+    assert ask(k, "[Grp] Hoshi no Umi - 01-03 (BD 1080p)") == "sure 5: 50101 50102 50103"
+    assert ask(k, "[Grp] Hoshi no Umi - 40 [1080p]") == "unsure 5:"
+    assert ask(k, "Hoshi.no.Umi.E14.$WEB") == "sure 5: 50202"
+    assert ask(k, "Hoshi.no.Umi.S01E14.$WEB") == "sure 5: 50202"        // there is no S01E14, but a 14th
+}
+test "an alias that ends in a season teaches a name, not a season" {
+    let k = Known.of(library())
+    // The alias "Hoshi no Umi S2" must not turn this into S02E02.
+    assert ask(k, "[Grp] Hoshi no Umi - 02 [1080p]") == "sure 5: 50102"
+    let t = a_show(1, "Gull Point", 2018, "JP", [12, 12])
+    t.numberings.push(counted_from_first(t.numberings[0]))
+    t.aliases = [Alias { name: "Kamome Misaki 2nd Season", season: .Some(2) }]
+    let k = Known.of([t])
+    assert ask(k, "[Grp] Kamome Misaki - 02 [1080p]") == "sure 1: 10102"
+    assert ask(k, "[Grp] Kamome Misaki S2 - 02 [1080p]") == "sure 1: 10202"
+    assert ask(k, "[Grp] Kamome Misaki 2nd Season - 02 [1080p]") == "sure 1: 10202"
+}
+test "a season with a name of its own" {
+    let k = Known.of(library())
+    assert ask(k, "[Grp] Hoshi no Umi - Kaikou-hen - 05 [1080p]") == "sure 5: 50205"
+    assert ask(k, "[Grp] Star Harbour 2 - 05 [1080p]") == "sure 5: 50205"
+    assert ask(k, "Hoshi.no.Umi.Kaikou-hen.S02E05.$WEB") == "sure 5: 50205"
+    // It may start again at S01, or mean the first season. Nothing here says which.
+    assert ask(k, "Hoshi.no.Umi.Kaikou-hen.S01E05.$WEB") == "unsure 5: 50105 or 5: 50205"
+}
+test "a number behind a season could count from either" {
+    let k = Known.of(library())
+    assert ask(k, "[Grp] Hoshi no Umi S2 - 05 [1080p]") == "sure 5: 50205"
+    assert ask(k, "[Grp] Hoshi no Umi S2 - 20 [1080p]") == "sure 5: 50208"
+    let t = a_show(1, "Gull Point", 2018, "JP", [12, 24])
+    t.numberings.push(counted_from_first(t.numberings[0]))
+    let k = Known.of([t])
+    assert ask(k, "[Grp] Gull Point S2 - 14 [1080p]") == "unsure 1: 10214 or 1: 10202"
+}
+test "a digit behind the title is a season or another show" {
+    let k = Known.of(library())
+    let f = k.fit(read("[Grp] Hoshi no Umi 2 - 05 [1080p]"))
+    assert short(f) == "unsure 5: 50105" && why(f) == "the 2 behind the title could be a season or another show"
+    assert ask(k, "[Grp] Hoshi no Umi Part 2 - 05 [1080p]").starts_with("unsure")
+}
+test "specials are asked about" {
+    let k = Known.of(library())
+    assert ask(k, "[Grp] Hoshi no Umi - 13.5 (1080p) [1A2B3C4D].mkv") == "unsure 5:"
+    assert why(k.fit(read("[Grp] Hoshi no Umi - 13.5 (1080p)"))) == "13.5 is not one of the numbered episodes"
+    assert ask(k, "[Grp] Hoshi no Umi - OVA 1 [1080p]") == "no" && ask(k, "[Grp] Hoshi no Umi - NCOP01 [1080p]") == "no"
+    assert ask(k, "Paper.Lanterns.S02E00.Special.$WEB") == "unsure 1:"
+}
+test "numberings that disagree are settled by a name or a day, or not at all" {
+    let k = Known.of(library())
+    // S02E01 is the fifth episode for one site and the third for the other.
+    let f = k.fit(read("Gate.of.Reeds.S02E01.$WEB"))
+    assert short(f) == "unsure 7: 70201 or 7: 70103" && why(f) == "the ways this show is counted disagree about which episode it is"
+    assert ask(k, "Gate.of.Reeds.S02E01.The.Heron.Waits.$WEB") == "sure 7: 70103"
+    assert ask(k, "Gate.of.Reeds.S02E01.Nine.Bridges.$WEB") == "sure 7: 70201"
+    assert ask(k, "Gate.of.Reeds.S02E01.2001.05.03.$WEB") == "sure 7: 70103"
+    let early = Read { posted: Day.of(2001, 6, 1), ..read("Gate.of.Reeds.S02E01.$WEB") }
+    assert short(k.fit(early)) == "sure 7: 70103"
+    assert ask(k, "Gate.of.Reeds.S01E01.$WEB") == "sure 7: 70101"       // here they agree
+    assert ask(k, "Gate.of.Reeds.S02E03.$WEB") == "sure 7: 70203"       // only one of them has it
+}
+test "the name of an episode is worth more than its number" {
+    let k = Known.of(library())
+    assert ask(k, "Gate.of.Reeds.S01E02.Return.to.the.Marsh.$WEB") == "sure 7: 70204"
+    // Words that only begin like a name are not that name.
+    assert ask(k, "Gate.of.Reeds.S01E02.Nine.Bridges.Burning.$WEB") == "sure 7: 70102"
+    // "Episode 1" is no name.
+    assert ask(k, "Paper.Lanterns.S01E03.Episode.1.$WEB") == "sure 1: 10103"
+}
+test "nothing is posted before it was shown" {
+    let k = Known.of(library())
+    let early = Read { posted: Day.of(2016, 1, 2), ..read("Paper.Lanterns.S02E03.$WEB") }
+    assert short(k.fit(early)) == "unsure 1: 10203"
+    let night_before = Read { posted: Day.of(2016, 1, 23), ..read("Paper.Lanterns.S02E03.$WEB") }
+    assert short(k.fit(night_before)) == "sure 1: 10203"
+}
+test "a bare number posted while a later season is on may mean that one" {
+    let umi = a_show(1, "Gull Point", 2018, "JP", [12, 12])
+    umi.numberings.push(counted_from_first(umi.numberings[0]))
+    call(mut umi, 10105, "", "2018-05-01")
+    call(mut umi, 10205, "", "2020-05-01")
+    let k = Known.of([umi])
+    let now = Read { posted: Day.of(2020, 5, 2), ..read("[Grp] Gull Point - 05 [1080p]") }
+    assert short(k.fit(now)) == "unsure 1: 10105" && why(k.fit(now)) == "a newer episode with that number was shown just then"
+    let then = Read { posted: Day.of(2018, 5, 2), ..read("[Grp] Gull Point - 05 [1080p]") }
+    assert short(k.fit(then)) == "sure 1: 10105"
+}
+test "a name with two seasons in it is not sure" {
+    let k = Known.of(library())
+    assert ask(k, "Paper.Lanterns.Season.2.S01E02.$WEB") == "unsure 1: 10102"
+    assert ask(k, "Paper.Lanterns.Season.1.S01E02.$WEB") == "sure 1: 10102"
+}
+test "a show whose episodes are not known yet" {
+    let k = Known.of([Title { id: 1, kind: .Show, name: "Tidewater", year: .Some(2010) }])
+    let f = k.fit(read("Tidewater.S01E02.$WEB"))
+    assert short(f) == "unsure 1:" && why(f) == NO_EPISODES
+    assert f == .Unsure { maybe: [Guess { title: 1, units: [], says: .Episodes { season: 1, episodes: [2] } }], why: NO_EPISODES }
+}
+test "films" {
+    let k = Known.of(library())
+    for name in ["Salt.and.Smoke.2019.1080p.BluRay.x264-GRP", "Salt & Smoke (2019) [1080p]", "Salt.and.Smoke.Extended.2019.1080p.BluRay-GRP", "Salt.and.Smoke.2019.PROPER.MULTi.1080p.BluRay.x264-GRP",
+        "Salt.and.Smoke.2019.Harbour.Cut.1080p.BluRay.x264-GRP", "Salt.and.Smoke.2019.35th.Anniversary.Edition.1080p.BluRay-GRP", "Salt.and.Smoke.2019", "Sel.et.Fumee.AKA.Salt.and.Smoke.2019.1080p.WEB-GRP",
+        "Salt.and.Smoke.2020.1080p.WEB.h264-GRP"] {
+        assert ask(k, name) == "sure 21: 210000"
+    }
+    assert ask(k, "Harbour.2.The.Return.2003.1080p.WEB-GRP") == "sure 23: 230000"
+    assert ask(k, "2031.2009.1080p.WEB-GRP") == "sure 25: 250000"
+}
+test "another film" {
+    let k = Known.of(library())
+    for name in ["Salt.and.Smoke.2011.1080p.WEB-GRP", "Lantern.1996.1080p.WEB-GRP", "Lantern.Festival.1994.1080p.WEB-GRP", "Harbour.2.1998.1080p.WEB-GRP", "Lantern.1994.Extras.1080p.BluRay.x264-GRP",
+        "Salt.and.Smoke.2019.Documentary.1080p.WEB-GRP", "Salt.and.Smoke.2019.S01E01.1080p.WEB-GRP", "Lantern.1080p.WEB-GRP.sample.mkv"] {
+        assert !ask(k, name).starts_with("sure")
+    }
+    assert ask(k, "Lantern.1994.Extras.1080p.BluRay.x264-GRP") == "no" && ask(k, "Salt.and.Smoke.2019.Documentary.1080p.WEB-GRP") == "no"
+}
+test "a film is never sure without its year" {
+    let k = Known.of(library())
+    assert ask(k, "Salt.and.Smoke.1080p.BluRay.x264-GRP") == "unsure 21: 210000"
+    assert ask(k, "Salt.and.Smoke.The.Coppice.Restoration.2019.1080p.BluRay.x264-GRP") == "unsure 21: 210000"
+    assert ask(k, "Salt.and.Smoke.2019.Once.More.1080p.BluRay.x264-GRP") == "unsure 21: 210000"
+}
+test "films with one name a year apart" {
+    let k = Known.of(library())
+    assert ask(k, "The.Lamplighter.2004.1080p.WEB-GRP") == "sure 26: 260000" && ask(k, "The.Lamplighter.2005.1080p.WEB-GRP") == "sure 27: 270000"
+    assert ask(k, "The.Lamplighter.2006.1080p.WEB-GRP") == "unsure 27: 270000"
+    assert ask(k, "Lamplighter.2004.1080p.WEB-GRP") == "sure 26: 260000"
+}
+test "a film and a show with the same name" {
+    let k = Known.of(library())
+    assert ask(k, "Ember.2017.1080p.BluRay.x264-GRP") == "sure 28: 280000"
+    assert ask(k, "Ember.2017.S01E02.1080p.BluRay.x264-GRP") == "sure 4: 40102"
+    assert ask(k, "Ember.S01.1080p.BluRay.x264-GRP").starts_with("sure 4: pack")
+}
+test "namesakes are found by their plain name" {
+    assert plain_name("The Lamp (2019)") == plain_name("The Lamp!") && plain_name("Fern & Co (US)") == plain_name("Fern and Co")
+    assert plain_name("Harbour II") == plain_name("Harbour 2") && plain_name("Lamp Australia") != plain_name("Lamp")
+}

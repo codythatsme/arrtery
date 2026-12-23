@@ -29,8 +29,8 @@ pub fn marker(words: [Word], from: u64) -> Marker {
     let season: Option<SeasonAt> = .None
     for i in from..words.len() {
         if stated(word(words, i)) is .Some(s) && !s.episodes.is_empty() {
-            // "Season.01E01"
-            let at = if i > from && season_word(word(words, i - 1)) { i - 1 } else { i }
+            // "Season.01E01". A show called "Long Season" writes "Long.Season.S01E01".
+            let at = if i > from && season_word(word(words, i - 1)) && digits(word(words, i), 0) > 0 { i - 1 } else { i }
             return episodes(words, at, i + 1, .Some(s.season), s.episodes)
         }
         if i > stop {
@@ -153,7 +153,7 @@ pub fn episode_number(text: str) -> Option<u32> {
 pub fn season_at(words: [Word], i: u64) -> Option<SeasonAt> {
     let text = word(words, i)
     let next = word(words, i + 1)
-    if season_word(text) {
+    if season_word(text) && gap(words, i + 1) != " - " {
         let n = counted(next)?
         return if next.len() > 2 && number(next) is .Some(_) && year(next) is .None { .None } else { .Some(SeasonAt { season: n, used: 2 }) }
     }
