@@ -120,6 +120,23 @@ test "never more than twenty calls in any ten seconds" {
     assert made.len() > 200
     for i in 0..made.len() - 20 { assert made[i + 20] - made[i] > 10_000_000_000 }
 }
+/// Whoever is asked while another question is still open says so.
+layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { std.sys.Clock } {
+    fn send(ask: arrtery.Ask) -> arrtery.Answer {
+        let others = open.with { n => n.fetch_add(1, .SeqCst) }
+        std.sys.Clock.sleep(std.time.millis(20))
+        let _ = open.with { n => n.fetch_sub(1, .SeqCst) }
+        arrtery.Answer { status: if others == 0 { 200 } else { 500 }, headers: [], body: b"[]" }
+    }
+}
+test "one question at a time, whoever asks, so that one connection does" {
+    let open = std.sync.Shared.new_atomic<u64>(0)
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Crowd(open) } { provide { Pace.Shared() } { provide { Tvmaze(kit()) } {
+        let fine = std.tasks.par_map([i for i in 0..4u64], { i => (try arrtery.Catalogue.search("x$i", .Show)).is_ok() })
+        assert fine == [true, true, true, true]
+    } } } }
+    std.sync.Shared.release_atomic(move open)
+}
 test "who comes when the line is a minute long is told so" {
     let line: u64 = 0
     let taken: u64 = 0

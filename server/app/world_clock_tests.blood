@@ -1,0 +1,16 @@
+namespace app
+
+test "extensions live in the world's time of day, and wait in real seconds" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(1_000))
+        std.sys.Fs.write("/clock", b"+3600\n")?
+        std.sys.Fs.write("/still", b"=1798135200.250\n")?
+        provide { InWorldTime("/clock") } {
+            assert std.sys.Clock.wall().ns == 4_600_000_000_000 && std.sys.Clock.now() == 1_000_000_000_000
+            std.sys.Clock.sleep(std.time.seconds(5))
+            assert std.sys.Clock.wall().ns == 4_605_000_000_000
+        }
+        provide { InWorldTime("/still") } { assert std.sys.Clock.wall().ns == 1_798_135_200_000_000_000 }
+        for file in ["", "/not/there"] { provide { InWorldTime(file) } { assert std.sys.Clock.wall().ns == 1_005_000_000_000 } }
+    }
+}
