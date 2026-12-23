@@ -1,0 +1,30 @@
+/// The same layer over the real libcurl, against tools/world.
+namespace tmdb
+
+fn first(words: str) -> arrtery.Facts needs { arrtery.Catalogue } fails { arrtery.Snag } {
+    let found = arrtery.Catalogue.search(words, .Film)?
+    let .Some(f) = found.get_view(0) else { fail arrtery.Snag { cause: .Unclear, said: "no $words" } }
+    arrtery.Catalogue.facts(f.name)? ?? fail arrtery.Snag { cause: .Unclear, said: "no facts of $words" }
+}
+test "the pretend TMDB is understood: two of one name, a foreign film, one that is still in cinemas" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { world.Into(base) } {
+            provide { Tmdb(kit("pretend-tmdb-key")) } {
+                assert arrtery.Catalogue.search("harbour nine", .Film)?.len() == 2
+                assert first("Harbour Nine 2025")?.name.year == .Some(2025)
+                assert first("1987 kilometres")?.name.title == "1987 Kilometres"
+                let whale = first("鯨の郵便局")?
+                assert whale.language == "ja" && whale.country == "JP" && whale.minutes == 89 && whale.aliases.any({ a => a.title == "Kujira no Yubinkyoku" })
+                let bread = first("tomorrow's bread")?
+                assert bread.out == "2027-01-02" && bread.poster == "https://image.tmdb.org/t/p/w500/tomorrows-bread.jpg"
+                let same = arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "", ids: bread.name.ids.filter({ i => i.key == "imdb" }) })?
+                assert same == .Some(bread)
+                assert first("paper astronaut")?.poster == ""
+            }
+            provide { Tmdb(kit("wrong")) } { assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Snag { cause: .Login, .. }) }
+            assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+        } }
+    }
+}

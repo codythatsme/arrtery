@@ -1,0 +1,150 @@
+/// Films, when they can be watched at home, and their posters, from TMDB. Version 3 of its API is documented at
+/// https://developer.themoviedb.org/reference.
+namespace tmdb
+
+/// THE KEY ARRTERY BRINGS. EMPTY UNTIL SOMEBODY REGISTERS ARRTERY AT THEMOVIEDB.ORG AND PUTS IT HERE.
+/// It is no secret: TMDB gives each application one, to count what it asks. While it is empty, people need their own.
+const OURS: str = ""
+
+const SITE: str = "https://api.themoviedb.org/3"
+const PICTURES: str = "https://image.tmdb.org/t/p"
+
+pub fn parts() -> Vec<arrtery.Part> { [part(OURS)] }
+
+fn part(ours: str) -> arrtery.Part {
+    arrtery.Part {
+        id: "tmdb", name: "TMDB", role: .Catalogue,
+        about: "Names, dates and posters for films.",
+        settings: [arrtery.Setting {
+            key: "key", label: "Your own key", input: .Secret,
+            help: if ours.is_empty() {
+                "arrtery does not bring one yet, so films need yours. It is free: make an account at themoviedb.org, then Settings, API. Either of the two keys it shows will do."
+            } else {
+                "arrtery brings one. Fill this in only to use yours."
+            }
+        }],
+        // The words and the place, "About" or "Credits", are in TMDB's terms. They ask for one of their logos beside it.
+        credit: .Some(arrtery.Credit { said: "This product uses the TMDB API but is not endorsed or certified by TMDB.", link: "https://www.themoviedb.org" }),
+    }
+}
+
+pub layer Tmdb(kit: arrtery.Kit): arrtery.Catalogue needs { arrtery.Web, std.sys.Clock } {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+        if kind == .Show || words.trim().is_empty() { return [] }
+        look_for(key_in(kit, OURS)?, words.trim())?.map({ f => f.found() })
+    }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+        if name.kind == .Show { return .None }
+        let key = key_in(kit, OURS)?
+        let .Some(id) = number_of(key, name)? else { return .None }
+        match read<Film>(key, "/movie/$id?append_to_response=alternative_titles,release_dates")? {
+            .Some(f) => .Some(f.facts())
+            .None => .None
+        }
+    }
+}
+
+// ---- the key -------------------------------------------------------------------------------------
+
+struct Key { text: str, theirs: bool }        // no Show: it is somebody's
+
+fn key_in(kit: arrtery.Kit, ours: str) -> Key fails { arrtery.Snag } {
+    let own = (kit.settings.get("key") ?? "").trim()
+    if !own.is_empty() { return Key { text: own, theirs: true } }
+    if !ours.is_empty() { return Key { text: ours.clone(), theirs: false } }
+    fail arrtery.Snag { cause: .Setup, said: "arrtery cannot look up films without a key for TMDB, and does not bring one yet. themoviedb.org gives you one for free, under Settings, API. Put it into the settings of TMDB here." }
+}
+/// TMDB shows people two keys: a short one that goes into the address, and a long "read access token" with dots in it.
+fn Key.is_token(k: Key) -> bool { k.text.contains(".") }
+
+// ---- asking --------------------------------------------------------------------------------------
+
+const TRIES: u64 = 4
+@derive(std.Json) struct Trouble { @std.Json(rename: "status_code") code: Option<u32> }
+
+/// `.None`: there is no such thing. `path` may have a `?` of its own.
+fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let ask = arrtery.Ask { url: "$SITE$path", headers: [arrtery.Pair { key: "Accept", value: "application/json" }] }
+    if key.is_token() { ask.headers.push(arrtery.Pair { key: "Authorization", value: "Bearer ${key.text}" }) } else {
+        ask.url.push(if path.contains("?") { "&api_key=" } else { "?api_key=" })
+        std.enc.push_percent(mut ask.url, key.text, .Component)
+    }
+    let wait: u64 = 1
+    for i in 0..TRIES {
+        let a = arrtery.Web.send(ask)?
+        match a.status {
+            200 => {
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TMDB answered something that cannot be read." } }
+                return .Some(v)
+            }
+            404 => { return .None }
+            401 | 403 => fail arrtery.Snag { cause: .Login, said: if key.theirs { "TMDB does not accept your key. Look at it again at themoviedb.org, under Settings, API." } else { "TMDB no longer accepts the key that arrtery brings. Put one of your own into the settings of TMDB. It is free." } }
+            429 => {
+                // Too fast. It says for how long, and doubling is for when it does not.
+                if i + 1 < TRIES { std.sys.Clock.sleep(std.time.seconds(seconds_in(a, wait).to_i64())) }
+                wait *= 2
+            }
+            _ => fail arrtery.Snag { cause: .Offline, said: "TMDB has trouble of its own just now (error ${a.status})." }
+        }
+    }
+    fail arrtery.Snag { cause: .Offline, said: "TMDB is getting more questions from arrtery than it takes. arrtery asks again later." }
+}
+fn seconds_in(a: arrtery.Answer, otherwise: u64) -> u64 { std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? otherwise, 1, 30) }
+
+// ---- which film ----------------------------------------------------------------------------------
+
+@derive(std.Json) struct Results { results: Vec<Film> }
+@derive(std.Json) struct Match { @std.Json(rename: "movie_results") films: Option<Vec<Film>> }
+
+fn ask_for(key: Key, words: str, year: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let q = ""
+    std.enc.push_percent(mut q, words, .Component)
+    let dated = if year.is_empty() { "" } else { "&year=$year" }
+    match read<Results>(key, "/search/movie?query=$q&include_adult=false$dated")? {
+        .Some(r) => r.results.clone()
+        .None => []
+    }
+}
+
+/// People write "harbour nine 2025" and mean the year. They also write "1987 Kilometres" and mean the name, and at the
+/// end of the words nobody can tell. So both are asked, and a film that is called exactly that comes first.
+fn look_for(key: Key, words: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let all = ask_for(key, words, "")?
+    let (name, year) = split_year(words)
+    if year.is_empty() { return all }
+    let dated = ask_for(key, name, year)?
+    let out = all.filter({ f => std.text.eq_fold(f.title, words) })
+    for f in dated { if !out.any({ x => x.id == f.id }) { out.push(f.clone()) } }
+    for f in all { if !out.any({ x => x.id == f.id }) { out.push(f.clone()) } }
+    out
+}
+/// "Harbour Nine (2025)" is "Harbour Nine" and "2025". No year: the words, and nothing.
+fn split_year(words: str) -> (str, str) {
+    let at = words.rfind(" ") catch { std.NotFound { .. } => return (words.clone(), "") }
+    let last: str = words[at + 1..].clone()
+    if last.starts_with("(") && last.ends_with(")") { last = last[1..last.len() - 1].clone() }
+    let n = if last.len() == 4 { std.num.parse_u64(last) ?? 0 } else { 0 }
+    let name = words[0..at].trim()
+    if n < 1880 || n > 2100 || name.is_empty() { (words.clone(), "") } else { (name, "$n") }
+}
+
+/// TMDB's number for a film. By name only when one film and no other fits.
+fn number_of(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let known = false
+    for id in name.ids {
+        if id.key != "tmdb" { continue }
+        let n = std.num.parse_u64(id.value) ?? 0
+        if n > 0 { return .Some(n) }
+    }
+    for id in name.ids {
+        if id.key != "imdb" || id.value.is_empty() { continue }
+        known = true
+        let value = ""
+        std.enc.push_percent(mut value, id.value, .Component)
+        if read<Match>(key, "/find/$value?external_source=imdb_id")? is .Some(m) && m.films is .Some(films) && films.get_view(0) is .Some(f) { return .Some(f.id) }
+    }
+    if known || name.title.trim().is_empty() { return .None }
+    let year = if name.year is .Some(y) { "$y" } else { "" }
+    let same = ask_for(key, name.title.trim(), year)?.filter({ f => (std.text.eq_fold(f.title, name.title) || std.text.eq_fold(some(f.original), name.title)) && (year.is_empty() || f.year() == name.year) })
+    if same.len() == 1 { .Some(same[0].id) } else { .None }
+}
