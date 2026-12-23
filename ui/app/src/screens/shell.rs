@@ -218,6 +218,8 @@ fn toast(l: &Look, words: &str) -> El {
             .radius(24.0)
             .fill(l.c.ink)
             .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28))
+            // It lies over the page for a few seconds. Whoever wants what is under it presses it away.
+            .on_press(|m: &mut Model| m.toast = None)
             .child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap_anywhere().shrink())
             .transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
     )

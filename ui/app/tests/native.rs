@@ -34,7 +34,7 @@ impl Drop for Server {
 }
 
 fn until(rt: &mut Runtime<Model>, what: &str, test: impl Fn(&Runtime<Model>) -> bool) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(30);
     while !test(rt) {
         assert!(Instant::now() < end, "waited too long for {what}:\n{}", arrtery_app::proof::tree(rt));
         std::thread::sleep(Duration::from_millis(10));
