@@ -6,6 +6,7 @@
 ARRTERY_PORT and ARRTERY_WORLD_PORT choose other ports, ARRTERY_DEV another folder than .dev/. What the server prints is shown, and kept in
 out/logs/run-server.log. When it ends by itself it is started again, as launchd or systemd would.
 """
+import json
 import os
 import pathlib
 import shutil
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEV, LOGS = pathlib.Path(os.environ.get("ARRTERY_DEV", ROOT / ".dev")), ROOT / "out" / "logs"
@@ -61,6 +63,21 @@ def end(p):
             p.wait()
 
 
+def what_setup_asks(base):
+    """For somebody who opens it for the first time: what to type, and that none of it is real."""
+    with urllib.request.urlopen(base + "/world/", timeout=10) as r:
+        s = json.load(r)["services"]
+    say("""
+Open that and set it up, as you would at home. Nothing in it is real. When it asks for
+  the folders    choosing begins in {media}: tv, and films. They hold an old and untidy collection.
+  Plex           sign in, and say yes on the page that opens
+  a Newznab site {newznab[address]}   key {newznab[key]}
+  SABnzbd        {sabnzbd[address]}   key {sabnzbd[key]}
+  OpenSubtitles  {opensubtitles[name]}   password {opensubtitles[password]}
+More of this world: ./dev world, and docs/world.md. ./dev run --fresh begins again.
+""".format(media=DEV / "world" / "media", **s))
+
+
 def main():
     for port, name in ((PORT, "ARRTERY_PORT"), (WORLD_PORT, "ARRTERY_WORLD_PORT")):
         if taken(port):
@@ -80,14 +97,14 @@ def main():
             if stopping.wait(0.05):
                 return 0
         base = "http://127.0.0.1:{}".format(WORLD_PORT)
-        env = dict(os.environ, ARRTERY_HOME=str(DEV / "home"), ARRTERY_PORT=str(PORT), ARRTERY_WORLD=base, ARRTERY_CLOCK_FILE=str(DEV / "world" / "clock"))
+        env = dict(os.environ, ARRTERY_HOME=str(DEV / "home"), ARRTERY_PORT=str(PORT), ARRTERY_WORLD=base, ARRTERY_CLOCK_FILE=str(DEV / "world" / "clock"), ARRTERY_MEDIA=str(DEV / "world" / "media"))
         env.pop("ARRTERY_ALLOW_REAL", None)
-        say("the world   {}/world    (addresses and keys: ./dev world)".format(base))
-        say("films, tv   {}/{{films,tv}}".format(DEV / "world" / "media"))
+        say("the world   {}/world".format(base))
         if not BIN.exists():
             say("arrtery     is not built. Only the world is running.")
         else:
             say("arrtery     http://localhost:{}".format(PORT))
+            what_setup_asks(base)
         say("Ctrl-C stops everything.")
         wait, began = 1, 0.0
         while not stopping.is_set():

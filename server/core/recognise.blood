@@ -63,12 +63,12 @@ fn is_part_of(kind: arrtery.Kind, folder: str, around: str) -> bool {
     if kind == .Film { return false }
     if low == "specials" || low == "season 0" { return true }
     // "Harbour Lights/Harbour.Lights.S01.1080p-GRP"
-    !(r.says is .Nothing) && r.title != "" && same_name(r.title, guess_of(around, true).title)
+    !(r.says is .Nothing) && r.title != "" && same_name(r.title, guess_of(kind, around, true).title)
 }
 
 /// A folder may be one title's own, or a drawer with many.
 fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
-    let own = guess_of(name_of(pile.folder), true)
+    let own = guess_of(kind, name_of(pile.folder), true)
     let biggest: u64 = 0
     for v in pile.videos { biggest = std.num.max(biggest, v.bytes) }
     let (mains, beside): (Vec<Entry>, Vec<Entry>) = ([], [])
@@ -84,7 +84,7 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
             beside.push(d.clone())
         }
     }
-    let said = mains.map({ v => guess_of(name_of(v.path), false) })
+    let said = mains.map({ v => guess_of(kind, name_of(v.path), false) })
     // A file that names no title, or its folder's, is the folder's.
     let names: Vec<Guess> = []
     let ours: u64 = 0
@@ -163,7 +163,7 @@ fn goes_beside(path: str, bytes: u64, biggest: u64, title: str) -> bool {
 // ---- one name
 
 /// `folder`: it is the name of a folder, where a number belongs to the title: "Slow Thunder 2".
-pub fn guess_of(name: str, folder: bool) -> Guess {
+pub fn guess_of(kind: arrtery.Kind, name: str, folder: bool) -> Guess {
     let (bare, ids) = without_ids(if folder { name.clone() } else { without_ending(name) })
     let text = article_first(bare)
     let r = parse.read(text)
@@ -172,6 +172,11 @@ pub fn guess_of(name: str, folder: bool) -> Guess {
         let words = parse.words(text)
         let end = parse.first_technical(words, 1)
         if end > 0 && end <= words.len() { title = spaced(text[words[0].from..words[end - 1].to].clone()) }
+    }
+    // "Cartwheel Season 2008": films have no seasons, so that is a word and a year.
+    if kind == .Film && r.year is .None && r.says is .Seasons { first, last } && first == last && first >= 1900 {
+        let words = parse.words(text)
+        if words.find_index({ w => w.text == "$first" }) is .Some(i) && i > 0 { return Guess { title: spaced(text[words[0].from..words[i - 1].to].clone()), year: .Some(first), ids } }
     }
     Guess { title, year: r.year, ids }
 }
@@ -339,6 +344,8 @@ pub fn place_in(k: parse.Known, v: Volume, path: str, alone: bool) -> Match {
         if x.sure == .Certain { return Match { look, group: m.group.clone(), repack: m.repack, ..x } }
         if best.units.is_empty() || whole { best = x }
     }
+    // "3 - Low Water" beside no season at all: the number and the name say the same.
+    if numbered_and_named(v, file) is .Some(u) { return Match { sure: .Certain, units: [u], look, ..m } }
     // "The Making of the Lights": specials often have a name and no number.
     if by_name(v, file) is .Some(u) { return Match { sure: .Certain, units: [u], look, ..m } }
     // "Harbour.Lights.S01E02.1080p-GRP/6f2c.mkv"
@@ -354,6 +361,15 @@ pub fn place_in(k: parse.Known, v: Volume, path: str, alone: bool) -> Match {
 fn named_in(v: Volume, file: str) -> Option<UnitId> {
     let said = " ${plain_words(file)} "
     let fits = v.units.filter({ u => plain_words(u.name).len() >= 6 && said.contains(" ${plain_words(u.name)} ") })
+    if fits.len() == 1 { .Some(fits[0].id) } else { .None }
+}
+/// The one unit with this very name behind this very number.
+fn numbered_and_named(v: Volume, file: str) -> Option<UnitId> {
+    let said = plain_words(file)
+    let gap = said.find(" ") ?? { return .None }
+    let number = std.num.parse_u64(said[..gap]) ?? { return .None }
+    let name = said[gap + 1..].clone()
+    let fits = v.units.filter({ u => plain_words(u.name) == name && u.numbers.any({ n => n.episode.to_u64() == number }) })
     if fits.len() == 1 { .Some(fits[0].id) } else { .None }
 }
 /// The one unit with this very name, without a number to go by.

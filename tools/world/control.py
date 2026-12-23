@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 
-from . import library, newznab, opensubtitles, plextv
+from . import library, messy, newznab, opensubtitles, plextv
 from .catalogue import PEOPLE
 from .clock import iso, moment
 from .jellyfin import KEY as JELLYFIN_KEY, PASSWORD as JELLYFIN_PASSWORD
@@ -287,6 +287,13 @@ def shelve(world, method, rest, ask):
     return {"made": library.shelve(world, folder, chosen)}
 
 
+def mess(world, method, rest, ask):
+    """A library as people really have one, in {films, tv}: 60 films and 12 shows, named in every way there is. Answers what each video is."""
+    if method != "POST":
+        raise Wrong("POST {films, tv}")
+    return {"made": messy.lay(world, *(need(world.inside(ask[k]), "{} is not inside {}".format(ask.get(k), world.home)) for k in ("films", "tv")))}
+
+
 def requests(world, method, rest, ask):
     """What was asked of every service, oldest first. ?service=, ?since=<n>, ?path=, ?unknown=1. DELETE forgets it all."""
     if method == "DELETE":
@@ -328,14 +335,16 @@ def snare(world, method, rest, ask):
 
 
 PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
-         "signin": signin, "library": libraries, "shelve": shelve, "requests": requests, "snare": snare, "guard": guard}
+         "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard}
 
 
 def liven(world, films, tv):
-    """A scene worth looking at: a small collection, people watching, a watchlist, and a few posts gone bad."""
+    """A scene worth looking at: a collection as people have one, people watching, a watchlist, and a few posts gone bad."""
     c = world.catalogue
-    library.shelve(world, films, [c.title(k) for k in ("lighthouse-accountant", "whale-post-office", "two-moons", "slow-thunder", "slow-thunder-2", "unlikely-orchard", "up-down-strange", "button-museum", "copperwing", "last-chimney-sweep")])
-    library.shelve(world, tv, [c.title(k) for k in ("kettle-and-co", "sable-junction", "eleven-doors-down", "paper-comets", "glass-parish-2021")])
+    if not os.path.isdir(films) and not os.path.isdir(tv):      # whatever somebody did to it last time stays done
+        messy.lay(world, films, tv)
+    # As far away as the real ones, so that a first day takes most of a minute.
+    world.far.update(tmdb=0.2, tvmaze=0.2)
     for lib in (world.plex.library, world.jellyfin.library):
         lib.set_section("film", films)
         lib.set_section("show", tv)
@@ -343,7 +352,7 @@ def liven(world, films, tv):
     world.plex.library.play(world.person("imke"), c.unit("sable-junction/s03e06"), {"at": 1260, "player": "Kitchen", "product": "TV App"})
     world.plex.library.play(world.person("teodor"), c.unit("two-moons"), {"at": 4000, "player": "Phone", "product": "Phone App", "away": True, "delivery": "convert", "sound": "convert", "kbps": 3000, "why": "The connection is too slow for the original"})
     world.jellyfin.library.play(world.person("sunniva"), c.unit("paper-comets/s02e03"), {"at": 300, "player": "Bedroom", "product": "Jellyfin Web", "paused": True})
-    for name, key in (("imke", "harbour-nine-2025"), ("sunniva", "moth-department"), ("mirele", "grandmother-moon"), ("rowan", "tidewater-office"), ("teodor", "tomorrows-bread")):
+    for name, key in (("imke", "marrow-and-tin"), ("sunniva", "moth-department"), ("mirele", "grandmother-moon"), ("rowan", "tidewater-office"), ("teodor", "tomorrows-bread")):
         world.plextv.wish(world.person(name), c.title(key))
     for i, p in enumerate(world.posts):
         if i % 17 == 3:

@@ -13,7 +13,7 @@ from .serve import as_json
 
 KEY = "pretend-tmdb-key"
 GENRES = {n: i for i, n in enumerate(["Action", "Adventure", "Animation", "Anime", "Children", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History", "Mystery", "Nature", "Romance", "Science Fiction",
-                                      "Science-Fiction", "Talk Show", "Thriller", "Western"], 1)}
+                                      "Science-Fiction", "Talk Show", "Thriller", "Western", "Music", "War"], 1)}
 
 
 class Tmdb:

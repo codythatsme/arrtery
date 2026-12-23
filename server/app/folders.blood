@@ -126,8 +126,9 @@ fn plain_path(text: str) -> Option<str> {
 /// These are not on any disk, or not for anybody's films.
 fn is_no_disk(path: str) -> bool { path == "/dev" || path == "/proc" || path == "/sys" }
 
-pub fn browse(req: http.Request) -> http.Response needs { std.sys.Fs } fails { No } {
-    let wanted = "/"
+/// Told no path, it begins at `media`, or at the top when that is not there.
+pub fn browse(req: http.Request, media: str) -> http.Response needs { std.sys.Fs } fails { No } {
+    let wanted = if plain_path(media) is .Some(_) && (try std.sys.Fs.list(media)) is .Ok(_) { media.clone() } else { "/" }
     let pairs = http.parse_query_pairs(std.text.from_utf8_lossy(req.query())) catch { _ => fail bad("path", "That is not a path.") }
     for (key, value) in pairs { if key == "path" && !value.is_empty() { wanted = value.clone() } }
     let path = plain_path(wanted) ?? { fail bad("path", "That is not a whole path. It should begin with /.") }

@@ -23,7 +23,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(here))
 
 from world import control, serve            # noqa: E402
-from world.clock import moment              # noqa: E402
+from world.clock import left_at, moment     # noqa: E402
 from world.world import World               # noqa: E402
 
 
@@ -77,7 +77,16 @@ def main():
     scratch = None if a.home else tempfile.TemporaryDirectory(prefix="arrtery-world-")
     home = os.path.realpath(a.home or scratch.name)
     os.makedirs(home, exist_ok=True)
-    world = World(home, moment(a.at) if a.at else None, a.clock_file or os.path.join(home, "clock"), a.stopped)
+    clock, born = a.clock_file or os.path.join(home, "clock"), os.path.join(home, "born")
+    at, birth = moment(a.at) if a.at else None, None
+    # The same folder again is the same world, a little later: every episode keeps its day.
+    if at is None and os.path.exists(born):
+        with open(born) as f:
+            birth = float(f.read())
+        at = left_at(clock)
+    world = World(home, at, clock, a.stopped, birth)
+    with open(born, "w") as f:
+        f.write("{:.3f}\n".format(world.birth))
     if a.lively:
         control.liven(world, os.path.join(home, "media", "films"), os.path.join(home, "media", "tv"))
     server = serve.start(world, a.port)

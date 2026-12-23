@@ -11,6 +11,8 @@ pub struct Flags {
     address: Option<str>
     @cli.Command(env: "ARRTERY_WEB", help: "The folder with the app. `web` beside this program if you say nothing")
     web: Option<str>
+    @cli.Command(env: "ARRTERY_MEDIA", help: "Where choosing the folders for films and shows begins. / if you say nothing")
+    media: Option<str>
 }
 
 /// Everything decided before the start.
@@ -19,9 +21,11 @@ pub struct Settings {
     port: u16
     address: u32
     web: str
+    media: str
     development: bool
     world: str              // the pretend world's address, or empty
     clock_file: str         // the pretend world's clock, or empty
+    keyless: bool           // in the pretend world too, arrtery has no keys of its own: see brought.blood
     reach: native.Reach
 }
 
@@ -48,8 +52,10 @@ pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap
     }
     Settings {
         home, port: flags.port, address, web, development
+        media: match flags.media { .Some(m) if !m.is_empty() => m.clone(), _ => "/" }
         world: if development { env.get("ARRTERY_WORLD") ?? "" } else { "" }
         clock_file: if development { env.get("ARRTERY_CLOCK_FILE") ?? "" } else { "" }
+        keyless: development && (env.get("ARRTERY_KEYLESS") ?? "") == "1"
         reach: native.Reach.of(development, env.get("ARRTERY_ALLOW_REAL") ?? "")
     }
 }

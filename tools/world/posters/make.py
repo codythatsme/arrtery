@@ -3,7 +3,7 @@
 
     tools/world/posters/make.py --font DIR/Inter-SemiBold.ttf [key …]
 
-Everything is drawn here from circles, lines and Inter (SIL Open Font License), so there is nothing to credit.
+Everything is drawn here and in household.py from circles, lines and Inter (SIL Open Font License), so there is nothing to credit.
 Two titles have no poster on purpose: the app must look right without one.
 """
 import base64
@@ -11,12 +11,15 @@ import math
 import os
 import pathlib
 import random
+import subprocess
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent.parent)]
-from browser import Browser                     # noqa: E402
+import fetch                                    # noqa: E402
 from world.catalogue import Catalogue           # noqa: E402
+from world.posters.household import HOUSEHOLD   # noqa: E402
 
 W, H = 500, 750
 WITHOUT = {"paper-astronaut", "nowhere-street"}
@@ -297,6 +300,9 @@ DRAWINGS = {
 }
 
 
+DRAWINGS.update(HOUSEHOLD)
+
+
 def html(title, font):
     ground, ink, where, art = DRAWINGS[title.key]()
     back = "<defs>{}</defs>".format(fade("g", *ground)) + r(0, 0, W, H, "url(#g)") if isinstance(ground, tuple) else r(0, 0, W, H, ground)
@@ -318,13 +324,12 @@ def main():
     font = base64.b64encode(open(sys.argv[i + 1], "rb").read()).decode()
     only = sys.argv[1:i] + sys.argv[i + 2:]
     titles = [t for t in Catalogue(1_798_000_000).titles if t.key not in WITHOUT and (not only or t.key in only)]
-    with Browser() as b:
-        page = b.page(W, H)
-        frame = page.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+    with tempfile.TemporaryDirectory(prefix="arrtery-posters-") as folder:
+        page = pathlib.Path(folder, "page.html")
         for t in titles:
-            page.send("Page.setDocumentContent", frameId=frame, html=html(t, font))
-            page.eval("document.fonts.ready.then(() => 1)")
-            page.shot(str(HERE / (t.key + ".jpg")), format="jpeg", quality=84)
+            page.write_text(html(t, font), encoding="utf-8")
+            subprocess.run([str(fetch.chrome()), "--no-sandbox", "--hide-scrollbars", "--force-color-profile=srgb", "--user-data-dir=" + folder + "/profile", "--virtual-time-budget=2000",
+                            "--window-size={},{}".format(W, H), "--screenshot=" + str(HERE / (t.key + ".jpg")), page.as_uri()], check=True, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     print("drew {} posters, {} KB".format(len(titles), sum(os.path.getsize(HERE / (t.key + ".jpg")) for t in titles) // 1024))
 
 

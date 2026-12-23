@@ -252,6 +252,11 @@ class Browsing(Folders):
         self.assertTrue(top["folders"])
         self.assertFalse({"/proc", "/sys", "/dev"} & {f["path"] for f in top["folders"]})
         self.assertEqual(self.api("GET", "/api/browse"), top)
+        # Whoever starts it can say where the collection is, and then choosing begins there.
+        for told, begins in ((self.films, self.films), (self.films + "/nowhere", "/"), ("films", "/")):
+            self.server.env["ARRTERY_MEDIA"] = told
+            self.server.restart()
+            self.assertEqual((self.api("GET", "/api/browse")["path"], self.browse("/")), (begins, top))
 
     def test_what_cannot_be_looked_into(self):
         open(os.path.join(self.films, "file"), "w").close()

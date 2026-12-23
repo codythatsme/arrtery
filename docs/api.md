@@ -26,7 +26,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | | | |
 |---|---|---|
 | `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null, and always both. Both answer with what was found in each: writable, free space, how many videos. While `counting`, that number still grows, and `changed` with `folders` says when. A folder that cannot be used is a 422 with its `field`, and nothing is changed. The same path again leaves a folder that is away alone; `anew: ["films"]` says that its disk was replaced and what is there now is right. |
-| `GET` | `/api/browse?path=` | Folders on the server, for picking one. Hidden ones, and what systems leave lying around, are left out. |
+| `GET` | `/api/browse?path=` | Folders on the server, for picking one. Without a `path` it begins where whoever installed arrtery said (`ARRTERY_MEDIA`), or at the top. Hidden ones, and what systems leave lying around, are left out. |
 | `GET` | `/api/parts` | Everything that can be connected, with its settings form. |
 | `GET POST` | `/api/connections` | What is connected. `POST {part, settings, name?}`. Values are text, also numbers and `"true"`. Secrets read back as `{"set": true}`. Catalogues are there from the start. The same thing twice is the same connection. |
 | `PUT DELETE` | `/api/connections/{id}` | A secret left out stays as it was, unless the address now leads to another machine: then it is a 400 `say_again`. Anything else left out is taken away. A catalogue cannot be deleted; it forgets what was filled in. |

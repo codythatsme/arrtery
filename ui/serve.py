@@ -293,7 +293,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w.folders = {k: dict(found[k], path=ask[k]) if ask.get(k) else None for k in ("tv", "films")}
             return self.json(w.folders)
         if bits == ["browse"]:
-            path = query.get("path", "/")
+            path = query.get("path") or "/"
             if path == "/":
                 return self.json({"path": "/", "up": None, "folders": [{"name": "media", "path": "/media"}]})
             if path == "/media":

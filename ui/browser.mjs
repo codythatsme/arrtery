@@ -229,8 +229,8 @@ const plays = {
     await p.press('Open tv', 'button');
     await p.press('Use /media/tv', 'button');
     await p.see('1,284 videos');
+    // It begins beside the other one.
     await p.press('Choose the folder for films', 'button');
-    await p.press('Open media', 'button');
     await p.press('Open films', 'button');
     await p.press('Use /media/films', 'button');
     await p.see('312 videos');

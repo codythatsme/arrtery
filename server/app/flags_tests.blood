@@ -10,12 +10,12 @@ test "told nothing, it lives in the home folder, listens everywhere, and finds i
     assert s.home == "/home/me/.arrtery"
     assert s.port == 4747 && s.address == 0
     assert s.web == "/opt/arrtery/bin/web"
-    assert s.reach == .Anywhere
+    assert s.reach == .Anywhere && s.media == "/"
 }
 
 test "flags say otherwise" {
-    let s = given(["--home", "/data", "--port", "8000", "--address", "192.0.2.10", "--web", "/app"], [], false)?
-    assert s.home == "/data" && s.port == 8000 && s.web == "/app"
+    let s = given(["--home", "/data", "--port", "8000", "--address", "192.0.2.10", "--web", "/app", "--media", "/srv/media"], [], false)?
+    assert s.home == "/data" && s.port == 8000 && s.web == "/app" && s.media == "/srv/media"
     assert s.address == 192 * 16_777_216 + 2 * 256 + 10
 }
 
@@ -35,7 +35,15 @@ test "a development build keeps to this machine unless it is let out" {
 }
 
 test "nothing in the environment turns the real one into a development build" {
-    let s = given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock"), ("ARRTERY_ALLOW_REAL", "0")], false)?
+    let s = given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock"), ("ARRTERY_ALLOW_REAL", "0"), ("ARRTERY_KEYLESS", "1")], false)?
     assert s.world.is_empty() && s.clock_file.is_empty()
-    assert s.reach == .Anywhere && !s.development
+    assert s.reach == .Anywhere && !s.development && !s.keyless
 }
+
+test "arrtery brings keys in the pretend world only, and there only until it is told to be as it is today" {
+    let today = OwnKeys { tmdb: tmdb.OURS, opensubtitles: opensubtitles.OURS }
+    assert keys_for("", false) == today && keys_for("http://127.0.0.1:4748", true) == today
+    assert !keys_for("http://127.0.0.1:4748", false).tmdb.is_empty()
+    assert part_said("tmdb", today) != part_said("tmdb", keys_for("http://127.0.0.1:4748", false)) || !tmdb.OURS.is_empty()
+}
+fn part_said(id: str, keys: OwnKeys) -> str { if parts_with(keys).find({ p => p.id == id }) is .Some(p) { p.settings[0].help.clone() } else { "" } }

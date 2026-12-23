@@ -10,7 +10,7 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 ./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world; and a database killed 40 times
 ./dev e2e [-k name]        # the real server against the pretend world
 ./dev ui                   # the app, headless: screenshots and element trees in out/ui/
-./dev run                  # everything on http://localhost:4747
+./dev run                  # everything on http://localhost:4747, with an untidy collection to set it up with
 ./dev look                 # only the app, with example data, on http://localhost:4749
 ./dev build                # what people run: out/arrtery-release and out/web
 ./dev verify               # all of the above. CI runs exactly this.

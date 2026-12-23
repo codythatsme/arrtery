@@ -95,7 +95,8 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     defer handle.release()
     note("arrtery $VERSION${if s.development { ", for development," } else { "" }} is at ${whereabouts(s.address, handle.port(), native.my_address())} and keeps its things in ${s.home}")
     if ownerless { note("It has no owner yet. Open that address in a browser within the hour and make it yours. After that it has to be restarted first.") }
-    provide { IntoWorld(s.world), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, store.Glances.Kept, opensubtitles.Desk.Shared(if s.world.is_empty() { opensubtitles.OURS } else { "pretend-opensubtitles-key" }), Desk(site, Here { home: s.home.clone(), world: s.world.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    let keys = keys_for(s.world, s.keyless)
+    provide { IntoWorld(s.world), Brought.These(keys), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, store.Glances.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), Desk(site, Here { home: s.home.clone(), world: s.world.clone(), media: s.media.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
         defer std.sync.Channel.release(move stopping)
         let stopped: std.sync.Channel<bool> = std.sync.Channel.new(1)

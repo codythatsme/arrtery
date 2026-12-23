@@ -24,7 +24,9 @@ You need macOS 15+ on Apple silicon, or Linux with glibc 2.27+, Python 3.11 or l
 ./dev verify    # everything CI runs
 ```
 
-`./dev look` shows every screen, and `./dev look --fresh` begins with setup. In `./dev run` the server is the real one, and it stops at the first step of setup: signing in is [being built](docs/plan.md). It never contacts a real service. It brings its own pretend indexer, downloader and media server.
+`./dev run` begins with setup and says what to type into it. It has an old and untidy collection of films and shows that do not exist, and arrtery finds out what they are. The indexer, the downloader and the media server around it are pretend ones that it brings along; it never contacts a real service. Asking for something is [being built](docs/plan.md).
+
+`./dev look` shows every screen without a server, also those that are still to come.
 
 ## Documentation
 

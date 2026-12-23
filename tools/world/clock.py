@@ -54,6 +54,16 @@ class Clock:
             os.replace(self.path + ".new", self.path)
 
 
+def left_at(path):
+    """What a clock says now that was written to a file earlier. None when there is no such file."""
+    try:
+        with open(path) as f:
+            line = f.read().strip()
+        return float(line[1:]) if line.startswith("=") else time.time() + float(line)
+    except (OSError, ValueError):
+        return None
+
+
 def moment(text):
     """Seconds from a number, "2026-12-24" or "2026-12-24T20:00:00Z"."""
     if isinstance(text, (int, float)):

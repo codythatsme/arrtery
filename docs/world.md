@@ -1,6 +1,6 @@
 # The pretend world
 
-One process that plays every outside service: two Newznab indexers, SABnzbd, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 25 films and 15 shows that do not exist, about a thousand posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
+One process that plays every outside service: two Newznab indexers, SABnzbd, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 63 films and 15 shows that do not exist, about 1,300 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
 
 ## One minute
 
@@ -15,6 +15,8 @@ One process that plays every outside service: two Newznab indexers, SABnzbd, Ple
 ./dev world trouble -X DELETE                         # all is well again
 ./dev world requests -X GET service=sabnzbd           # what arrtery asked it
 ```
+
+`./dev run` keeps its world in `.dev/`. Started again it is the same world a little later, with whatever somebody did to its folders. `--fresh` makes a new one. The two catalogues take a fifth of a second for each answer there, as the real ones do.
 
 `./dev world PATH` reads, `key=value` changes (`key:=…` for JSON), `-X DELETE` removes. It is plain HTTP and JSON: `curl -d '{"advance": "6h"}' localhost:4748/world/clock` does the same. A mistake is answered with a 400 that says what was wrong.
 
@@ -43,7 +45,9 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `ARRTERY_PORT` `--port` | Where to listen. |
 | `ARRTERY_ADDRESS` `--address` | On which of this machine's addresses. Development builds listen on `127.0.0.1` unless told otherwise. |
 | `ARRTERY_WEB` `--web` | The folder with the app. `web` beside the program unless told otherwise. |
+| `ARRTERY_MEDIA` `--media` | Where choosing the folders for films and shows begins. `/` unless told otherwise. |
 | `ARRTERY_WORLD` | The world's address. Development builds only. |
+| `ARRTERY_KEYLESS` | `1`: as long as nobody has registered arrtery at TMDB and OpenSubtitles, people have to do without its keys there. In the pretend world it has them, unless this is set. Development builds only. |
 | `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then), perhaps with a fraction behind it. Development builds read it whenever they need the time. The world rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
 | `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. The harness always removes it. |
 
@@ -64,6 +68,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, `anonymous=1` for a key that lets people download without signing in, and `vip=1` for an account that is sent to another host. |
 | `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. `old_keys=1`: Jellyfin takes a key the old ways too, which since 12 it does only for owners who turned that on. |
 | `shelve` | `folder`, `titles`: put a finished collection there, neatly named. |
+| `mess` | `films`, `tv`: put a collection there as people really have one: about 60 films and 12 shows, named in every way there is, with a few videos nobody but their owner can explain. Answers what each of them is. `./dev run` begins with it. |
 | `watching` `watching/<id>` | Start with `who`, `unit`, and maybe `server`, `at`, `player`, `away`, `delivery` (`direct`, `remux`, `convert`), `paused`. Change with POST, stop with DELETE. |
 | `watched` | What the media server remembers; add to it with `who`, `unit`, `at`, and for a long history `times` and `every`. The unit `all` is each there is. |
 | `watchlist` | `who`, `title`. DELETE takes it off. |
