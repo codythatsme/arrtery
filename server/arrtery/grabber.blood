@@ -1,0 +1,67 @@
+namespace arrtery
+
+/// What a source hands over, passed on unopened.
+pub struct Parcel {
+    kind: str                     // media type: "application/x-nzb", "application/x-bittorrent"
+    body: Vec<u8>
+    prints: Vec<str>              // any print in common = the same post, whoever offers it
+    bytes: u64 = 0                // what it should come to. 0 = unknown
+    passwords: Vec<str> = []      // try them all before saying `Locked`
+    extras: Vec<Pair> = []        // from source to grabber, unread: a tracker's sharing rules, say
+}
+
+pub struct Order {
+    id: str                       // ours, saved before anyone is asked. The client's job must carry it, as "[id]" in its name or as a tag.
+    title: str
+    parcel: Parcel
+    urgency: Urgency = .Soon
+    skip: Vec<str> = []           // files nobody needs, by `File.name`. A wish: more may come, never less.
+}
+@derive(Copy, Eq, Show) pub enum Urgency { Now, Soon, Whenever }
+@derive(Copy, Eq, Show) pub enum When { AfterUse, Now }
+
+/// Everything in its care, now.
+@derive(Eq, Show) pub struct View {
+    jobs: Vec<Job>                // whoever added them
+    room: u64                     // how many more orders it would like. The backlog stays in arrtery.
+    snag: Option<Snag> = .None    // nothing at all can move, and why
+    hints: Vec<str> = []          // settings in the client that will hurt us, in plain words
+}
+
+@derive(Eq, Show) pub struct Job {
+    id: str                       // the order's id, or the client's own if no order made it
+    title: str
+    state: State
+    got: u64 = 0
+    bytes: u64 = 0                // 0 = not known yet
+}
+
+@derive(Eq, Show) pub enum State {
+    Waiting { on: Snag }          // there is no waiting without a reason
+    Working { doing: str }        // words for people. They and `got` change only when something really moved.
+    Done
+    Failed { fault: Fault }       // only ever the post. A full disk is `Waiting`.
+}
+
+/// `at` may be a folder; the core looks inside.
+@derive(Eq, Show) pub struct File { name: str, bytes: u64, hold: Hold }
+@derive(Eq, Show) pub enum Hold {
+    Coming
+    Lent { at: Place }            // whole, and still in use: link it or copy it
+    Yours { at: Place }           // whole, and never touched by the grabber again: the core moves or deletes it.
+                                  // Its path must hold "[id]", or the core treats it as lent.
+}
+
+/// Something that can fetch. One layer per kind of client or engine.
+pub shareable service Grabber {
+    /// All of it or a failure. A short list would mean the rest is gone.
+    fn look() -> View fails { Snag }
+    /// The files of one job, as soon as they are known.
+    fn files(id: str) -> Vec<File> fails { Snag }
+    /// Make this order true: start it, change it, or try it again. Never a second copy.
+    fn put(order: Order) -> () fails { Fault, Snag }
+    /// Undo what `put` did, no more. `AfterUse`: finish what you owe others first. Unknown ids are fine.
+    fn drop(id: str, when: When) -> () fails { Snag }
+    /// Runs beside the others for as long as the part is on. For engines; an adapter leaves it out.
+    fn work() -> () {}
+}

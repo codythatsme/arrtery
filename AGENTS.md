@@ -1,0 +1,46 @@
+# Working on arrtery
+
+Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](docs/architecture.md) before designing anything, and [docs/plan.md](docs/plan.md) for what is next. The numbered rules in the architecture are not suggestions.
+
+## One command
+
+```sh
+./dev setup                # pinned toolchains, vendored SQLite
+./dev check                # format, types, lints, package and vocabulary rules
+./dev test [name]          # unit tests: blood, then rust
+./dev e2e [-k name]        # the real server against the pretend world
+./dev ui                   # the app, headless: screenshots and element trees in out/ui/
+./dev run                  # everything on http://localhost:4747
+./dev verify               # all of the above. CI runs exactly this.
+```
+
+Finish by running `./dev verify` and reading what it says. A milestone in `docs/plan.md` is ticked only when a test proves it.
+
+## Hard rules
+
+- **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use `dev/world.py`. arrtery's ports are 4747 (server) and 4748 (world); tests pick free ones.
+- Credit any MIT-licensed code you use.
+- **No real release names, titles from anyone's library, addresses or keys in the repository.** Invent them.
+- `core` and `arrtery` never name a protocol or product. An extension imports `arrtery` and nothing else of ours.
+- A change to an API answer changes its file in `contract/`, the server and the app together.
+
+## Writing Blood
+
+Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show` and `blood map --sig 'std.x.*'` over memory. `~/.blood` holds the toolchain; `./dev` puts it on the path.
+
+- Rules are pure functions over plain structs with tests beside them (`foo_tests.blood`). Effects go through a `service` in `needs { … }`.
+- There are no trait objects. Runtime choice is a `match` in `app` around `provide { Layer(..) }`. A trait method cannot do I/O; a service can.
+- `blood check` does not reach code nothing calls. Build `app.main` before believing wiring.
+- A blocking C call ignores cancellation and holds a worker. Always pass a timeout. Never call `Web` or anything slow from an HTTP handler; hand it to a task.
+- A trap in a handler ends the process. No `v[i]`, unchecked arithmetic or `unwrap` on anything that came from outside: use `get_view`, `?`, `??`.
+- `std.Map` has a predictable hash. Use `std.SecureMap` for keys that strangers choose.
+- HTTP defaults cut off slow downloads (30 s) and big answers (16 MiB). `app` raises both; keep a test on it.
+- One statement a line. Say *why* in comments, in plain words, and only where the code cannot.
+
+## Writing the app
+
+Rune is pinned by revision in `ui/Cargo.toml`. Look at every change in `out/ui/` at phone and desktop size, light and dark, before calling it done. Words on screen come from the glossary and are written for someone who has never run a server.
+
+## Git
+
+Small commits, imperative subject, the reason in the body when it is not obvious. `main` stays green.
