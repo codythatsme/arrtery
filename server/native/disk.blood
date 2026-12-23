@@ -1,0 +1,137 @@
+/// The disk calls that filing needs and `std.sys.Fs` does not have, or not in this shape.
+namespace native
+
+@derive(Eq, Show) pub struct DiskTrouble { why: DiskWhy, said: str }
+@derive(Copy, Eq, Show) pub enum DiskWhy {
+    Missing     // the file, or the folder it should go in
+    Taken       // something has that name already
+    Full
+    Apart       // the two ends are not on one disk, or it has no links: copy instead
+    Refused     // no permission, or the disk is read-only
+    Unfit       // not a plain file
+    Away        // the disk failed, or a network share is gone
+    Changed     // somebody wrote to the file while it was copied
+    Stopped     // whoever asked for the copy stopped it
+    Unclear
+}
+
+pub fn DiskTrouble.snag(t: DiskTrouble) -> arrtery.Snag {
+    let cause: arrtery.Cause = match t.why {
+        .Refused => .Setup
+        .Unclear | .Unfit | .Stopped => .Unclear
+        .Missing | .Taken | .Full | .Apart | .Away | .Changed => .Storage
+    }
+    arrtery.Snag { cause, said: t.said.clone() }
+}
+
+@derive(Copy, Eq, Show) pub struct Room { free: u64, total: u64 }
+@derive(Copy) pub struct Copying { priv k: u64, priv total: u64 }
+
+pub shareable service Disk {
+    /// What arrtery may still write there, and the size of the disk.
+    fn room(path: str) -> Room fails { DiskTrouble }
+    /// Whether a link or a rename between the two should work. Both must exist. Some disks still say `Apart`.
+    fn together(a: str, b: str) -> bool fails { DiskTrouble }
+    /// A second name for a file, taking no space.
+    fn link(from: str, to: str) fails { DiskTrouble }
+    /// In one step: at any moment the file has one name or the other. Unless `over`, what is there already stays and
+    /// this is `Taken`.
+    fn rename(from: str, to: str, over: bool) fails { DiskTrouble }
+    /// After this a power cut cannot undo what was done to this file, or to the names in this folder.
+    fn settle(path: str) fails { DiskTrouble }
+
+    priv fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble }
+    priv fn copy_some(k: Copying, most: u64) -> u64 fails { DiskTrouble }
+    priv fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble }
+}
+
+priv const PIECE: u64 = 67_108_864
+
+/// Copies a file to a new name. Where the disk can share the blocks this takes no time and no space. `tell` hears how
+/// far it is, and stops it by answering false. When this returns the copy is whole and safe on the disk; when it
+/// fails there is none.
+pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { Disk } fails { DiskTrouble } {
+    let k = Disk.copy_begin(from, to)?
+    let whole = false
+    defer { if !whole { Disk.copy_end(k, to, false) ?? () } }
+    let done = 0u64
+    loop {
+        done = Disk.copy_some(k, PIECE)?
+        if !tell(done, k.total) { fail DiskTrouble { why: .Stopped, said: "Copying to $to was stopped." } }
+        if done >= k.total { break }
+    }
+    whole = true
+    Disk.copy_end(k, to, true)?
+}
+
+/// The disk of this machine.
+pub layer Disk.Real: Disk needs { C } {
+    fn room(path: str) -> Room fails { DiskTrouble } {
+        provide { std.mem.Arena } {
+            let r = Room { free: 0, total: 0 }
+            check(C.disk_room(c_path(path)?, mut r.free, mut r.total), path)?
+            r
+        }
+    }
+    fn together(a: str, b: str) -> bool fails { DiskTrouble } {
+        provide { std.mem.Arena } {
+            let rc = C.disk_together(c_path(a)?, c_path(b)?)
+            check(rc, a)?
+            rc == 1
+        }
+    }
+    fn link(from: str, to: str) fails { DiskTrouble } {
+        provide { std.mem.Arena } { check(C.disk_link(c_path(from)?, c_path(to)?), to)? }
+    }
+    fn rename(from: str, to: str, over: bool) fails { DiskTrouble } { rename_file(from, to, over)? }
+    fn settle(path: str) fails { DiskTrouble } { settle_file(path)? }
+    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } {
+        provide { std.mem.Arena } {
+            let total = 0u64
+            let rc = 0i32
+            let k = C.disk_copy_begin(c_path(from)?, c_path(to)?, mut total, mut rc)
+            check(rc, to)?
+            Copying { k, total }
+        }
+    }
+    fn copy_some(k: Copying, most: u64) -> u64 fails { DiskTrouble } {
+        let n = C.disk_copy_some(k.k, most)
+        if n < 0 { fail disk_trouble((-n).to_i32(), "the copy") }
+        n.to_u64()
+    }
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } { check(C.disk_copy_end(k.k, if keep { 1 } else { 0 }), to)? }
+}
+
+priv fn rename_file(from: str, to: str, over: bool) needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } { check(C.disk_rename(c_path(from)?, c_path(to)?, if over { 1 } else { 0 }), to)? }
+}
+priv fn settle_file(path: str) needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } { check(C.disk_settle(c_path(path)?), path)? }
+}
+priv fn folder_of(path: str) -> str {
+    let at = path.rfind("/") catch { _ => return "." }
+    if at == 0 { "/" } else { path[..at] }
+}
+
+priv fn c_path(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { DiskTrouble } {
+    std.ffi.CStr.from_str(path) catch { _ => fail disk_trouble(1_000, path) }
+}
+priv fn check(rc: i32, path: str) fails { DiskTrouble } {
+    if rc < 0 { fail disk_trouble(-rc, path) }
+}
+
+/// `code` is what `bad` in disk.c makes: what it means, times a thousand, and the system's own number.
+priv fn disk_trouble(code: i32, path: str) -> DiskTrouble {
+    let (why, said): (DiskWhy, str) = match code / 1_000 {
+        1 => (.Missing, "$path is not there.")
+        2 => (.Taken, "There is something at $path already.")
+        3 => (.Full, "There is no space left for $path.")
+        4 => (.Apart, "$path is on another disk, or its disk cannot do that.")
+        5 => (.Refused, "arrtery is not allowed to change $path.")
+        6 => (.Unfit, "$path is not a file arrtery can use.")
+        7 => (.Away, "The disk that holds $path does not answer.")
+        8 => (.Changed, "Something else changed the file while arrtery copied it to $path.")
+        _ => (.Unclear, "The disk refused $path (error ${code % 1_000}).")
+    }
+    DiskTrouble { why, said }
+}
