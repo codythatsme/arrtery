@@ -98,9 +98,11 @@ fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
         return e
     }
     // "Force" is the one kind that goes on when everything else is paused.
-    if stuck is .Some(s) && (s.cause != .Paused || e.priority != "Force") {
-        e.state = .Waiting { on: s.clone() }
-        return e
+    if stuck is .Some(s) {
+        if s.cause != .Paused || e.priority != "Force" {
+            e.state = .Waiting { on: s.clone() }
+            return e
+        }
     }
     e.state = match status {
         "Queued" => waits(.Turn, "Others go first in SABnzbd.")
@@ -125,9 +127,11 @@ fn finished(slot: std.json.Value, stuck: Option<arrtery.Snag>, theirs: Vec<(str,
     if status != "Failed" {
         e.stage = .Unpacking
         // What is already here still needs room to be unpacked.
-        if stuck is .Some(s) && s.cause == .Storage {
-            e.state = .Waiting { on: s.clone() }
-            return e
+        if stuck is .Some(s) {
+            if s.cause == .Storage {
+                e.state = .Waiting { on: s.clone() }
+                return e
+            }
         }
         e.state = works(match status {
             "Queued" => "Waiting to be unpacked"

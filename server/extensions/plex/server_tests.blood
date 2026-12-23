@@ -58,12 +58,12 @@ test "a server whose certificate nobody vouches for is known by its key" {
 test "nobody watching is no trouble, and a sitting whose names cannot be had is still one" {
     provide { arrtery.Web.Canned([
         get("/status/sessions", "\"size\": 0")
-        get("/status/sessions", "\"Metadata\": [{\"type\": \"movie\", \"ratingKey\": \"5\", \"title\": \"Two Moons\", \"sessionKey\": \"1\"}]")
+        get("/status/sessions", "\"Metadata\": [{\"type\": \"movie\", \"ratingKey\": \"5\", \"title\": \"Two Moons\", \"sessionKey\": \"1\", \"Session\": {\"location\": \"wan\"}}]")
         arrtery.Exchange { url: "$HOST/library/metadata/5?includeMarkers=1", status: 500 }
     ]), Server(set()) } {
         assert arrtery.MediaServer.sittings()? == []
         let on = arrtery.MediaServer.sittings()?
-        assert on.len() == 1 && on[0].showing.name.title == "Two Moons" && on[0].who.name == "Somebody"
+        assert on.len() == 1 && on[0].showing.name.title == "Two Moons" && on[0].who.name == "Somebody" && on[0].away
         assert arrtery.Canned.unmet() == []
     }
 }
@@ -119,7 +119,7 @@ test "the history comes whole, oldest first, with people's names and what the th
     }
     // It said three and sent two. Half a history would be taken for a whole one.
     provide { arrtery.Web.Canned([get("/accounts", ""), get("/status/sessions/history/all?sort=viewedAt%3Aasc", first), get("/status/sessions/history/all?sort=viewedAt%3Aasc", "\"size\": 0, \"totalSize\": 3")]), Server(set()) } {
-        assert (try arrtery.MediaServer.past(0)) is .Err(_)
+        assert (try arrtery.MediaServer.past(0)) is .Err(s) && s.said.contains("stopped after 2")
     }
 }
 

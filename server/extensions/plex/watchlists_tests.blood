@@ -52,6 +52,8 @@ test "a list is whole or it is a failure" {
     for bad in [
         posted(Question { query: FRIENDS }, "{\"errors\": [{\"message\": \"Cannot query field\"}]}")
         posted(Question { query: FRIENDS }, "{\"data\": {}}")
+        // Some of it, and an apology for the rest.
+        posted(Question { query: FRIENDS }, "{\"data\": {\"allFriendsV2\": []}, \"errors\": [{\"message\": \"Timed out\"}]}")
         arrtery.Exchange { status: 400, ..posted(Question { query: FRIENDS }, "") }
     ] {
         let s = trouble(set(), [begin[0].clone(), begin[1].clone(), bad.clone()])
@@ -62,6 +64,18 @@ test "a list is whole or it is a failure" {
     assert trouble(set(), [begin[0].clone(), begin[1].clone(), friend, posted(wishes_of("u-imke", .None), round), posted(wishes_of("u-imke", .Some("c1")), round)]).cause == .Setup
     assert trouble(set(), [arrtery.Exchange { status: 401, ..asked("https://plex.tv/api/v2/user", "") }]) == snag(.Login, SIGN_IN_AGAIN)
     assert trouble(set(), [begin[0].clone(), arrtery.Exchange { status: 429, ..own("") }]).cause == .Offline
+}
+test "trouble while looking up what others call a title does not hide the wish, and is mended next time" {
+    let two = "\"totalSize\": 2, \"Metadata\": [{\"ratingKey\": \"aa1\", \"type\": \"movie\", \"title\": \"Two Moons\"}, {\"ratingKey\": \"bb2\", \"type\": \"movie\", \"title\": \"Three Moons\"}]"
+    let k = kit([("token", "t0ken"), ("alone", "true")])
+    provide { arrtery.Web.Canned([
+        asked("https://plex.tv/api/v2/user", ME), own(two), arrtery.Exchange { url: "$DISCOVER/library/metadata/aa1", status: 429 }
+        asked("https://plex.tv/api/v2/user", ME), own(two), whole("aa1", "\"Guid\": [{\"id\": \"tmdb://1\"}]"), whole("bb2", "\"Guid\": [{\"id\": \"tmdb://2\"}]")
+    ]), Watchlists(k) } {
+        assert [w.name.ids.len() for w in arrtery.Requests.wishes()?] == [0, 0]
+        assert [w.name.ids.len() for w in arrtery.Requests.wishes()?] == [1, 1]
+        assert arrtery.Canned.unmet() == []
+    }
 }
 test "somebody can keep to their own list" {
     let k = kit([("token", "t0ken"), ("alone", "true"), ("feed", "https://rss.plex.tv/f-1")])
