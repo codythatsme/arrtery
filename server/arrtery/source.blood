@@ -14,10 +14,17 @@ pub struct Query { want: Want, names: Vec<str> = [], year: Option<u32> = .None, 
     copies: Option<u64> = .None   // who has it right now, where that can be known. 0 = nobody
     notes: Vec<Pair> = []         // for people
 }
-pub struct Page { offers: Vec<Offer>, more: str = "" }
+/// `more`: give it back as `after` and get what comes next. Empty when that was all.
+/// For `Newest` it is never the end but a bookmark: keep it, and look again with it when it is time.
+pub struct Page { offers: Vec<Offer>, more: str = "", spent: Option<Spent> = .None }
+/// How many questions a day a source allows, and how many it has counted, where it says so.
+@derive(Copy, Eq, Show) pub struct Spent { used: u64, per_day: u64 }
 
 /// Something that knows what exists. It opens and checks what it fetches, so rubbish is its fault, not a grabber's.
 pub shareable service Source {
+    /// What fits the query, one question at a time: ways that are less sure to find it come later, so whoever has
+    /// enough need not ask for more. With `Newest`, everything that came since the bookmark `after`; without one,
+    /// what a source shows first.
     fn find(query: Query, after: str) -> Page fails { Snag }
     fn fetch(key: str) -> Parcel fails { Fault, Snag }
 }
