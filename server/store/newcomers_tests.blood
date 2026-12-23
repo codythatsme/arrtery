@@ -44,21 +44,21 @@ test "what is new waits by its folder, becomes ours when it is recognised, and i
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let there = seen(["Harbour Lights/S01E01.720p.WEB-GRP.mkv|900", "Harbour Lights/S01E02.mkv|900", "Harbour Lights/odd.mkv|900", "Harbour Lights/Sample/x.mkv|3"])
-        assert look_at("tv", 10, there)?.fresh == 3 && progress("tv")? == Progress { files: 0, waiting: 3, asked: 0, left: 0, questions: 0 }
+        assert look_at("tv", 10, there)?.fresh == 3 && progress("tv")? == Progress { files: 0, waiting: 3, asked: 0, left: 0, questions: 0, folders: 1 }
         let .Some(n) = next_newcomer("tv", 10)? else { return }
         assert n.folder == "Harbour Lights" && n.videos.len() == 3 && next_newcomer("films", 10)? is .None
         recognise_all(t, 20)?
-        assert paths("tv")?.len() == 2 && progress("tv")? == Progress { files: 2, waiting: 0, asked: 1, left: 0, questions: 1 }
+        assert paths("tv")?.len() == 2 && progress("tv")? == Progress { files: 2, waiting: 0, asked: 1, left: 0, questions: 1, folders: 0 }
         let .Some(f) = folio(t)? else { return }
         assert f.around.files[0].look == .Some(.P720) && f.around.files[0].group == "GRP" && f.around.files[0].post == "S01E01.720p.WEB-GRP" && f.around.files[1].look is .None && f.around.files[1].post == ""
         assert unsure_names(t)?.map({ u => u.name.clone() }) == ["Harbour Lights/odd.mkv"]
         // Nothing has changed on the disk, and nothing changes here. Not even the question is asked anew.
         let again = look_at("tv", 30, there)?
-        assert again == Stock {} && asked_newcomers(0, 10)?.len() == 1 && next_newcomer("tv", 30)? is .None
+        assert again == Stock {} && progress("tv")?.questions == 1 && next_newcomer("tv", 30)? is .None
         // The owner says which one it is.
         assert !settle_name(t, "Harbour Lights/odd.mkv", [core.UnitId { n: 99 }], 40)?
         assert settle_name(t, "Harbour Lights/odd.mkv", [core.UnitId { n: 3 }], 40)?
-        assert paths("tv")?.len() == 3 && asked_newcomers(0, 10)?.is_empty() && unsure_names(t)?.is_empty() && settled_names(t)? == [Settled { name: "Harbour Lights/odd.mkv", units: [core.UnitId { n: 3 }] }]
+        assert paths("tv")?.len() == 3 && progress("tv")?.questions == 0 && unsure_names(t)?.is_empty() && settled_names(t)? == [Settled { name: "Harbour Lights/odd.mkv", units: [core.UnitId { n: 3 }] }]
         assert title_in_folder("tv", "Harbour Lights")? == .Some(t) && title_in_folder("tv", "Harbour")? is .None && title_in_folder("tv", "")? is .None
     } }
 }
@@ -69,13 +69,13 @@ test "a video that is nothing of the title is left alone, and so is a whole fold
         let _ = look_at("tv", 10, there)?
         recognise_all(t, 20)?
         assert settle_name(t, "Harbour Lights/odd.mkv", [], 30)?
-        let .Some(n) = asked_newcomers(0, 10)?.find({ n => n.folder == "Holiday" }) else { return }
+        let .Some(n) = get_newcomer(native.value<u64>(sql"SELECT id FROM newcomer WHERE folder = 'Holiday'")?)? else { return }
         assert leave_newcomer(n.id, true, 30)? && !leave_newcomer(999, true, 30)?
         assert look_at("tv", 40, there)?.fresh == 0
         // One more holiday, and nobody is asked.
         there.append_move(seen(["Holiday/rain.mkv", "Holiday/Tin.Orchard.S01E01.mkv"]))
         let _ = look_at("tv", 50, there)?
-        assert next_newcomer("tv", 50)? is .None && asked_newcomers(0, 10)?.is_empty() && progress("tv")?.left == 5 && unsure_names(t)?.is_empty()
+        assert next_newcomer("tv", 50)? is .None && progress("tv")?.questions == 0 && progress("tv")?.left == 5 && unsure_names(t)?.is_empty()
     } }
 }
 test "a file that moved is the same file, and its title's folder goes with it" {
@@ -277,3 +277,21 @@ test "whatever happens to a disk, no record of a file is lost or made up" (seed:
 }
 fn disk_has(disk: Vec<core.Entry>, path: str) -> bool { disk.any({ e => e.path == path }) }
 fn same_files(a: Vec<core.File>, b: Vec<core.File>) -> bool { a.map({ f => (f.id, f.place.clone(), f.bytes, f.absent) }) == b.map({ f => (f.id, f.place.clone(), f.bytes, f.absent) }) }
+
+test "a folder nobody can name is asked about, answered, and looked at again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let _ = look_at("films", 10, seen(["Ember/film.mkv", "What/1.mkv", "What/2.mkv"]))?
+        let .Some(n) = next_newcomer("films", 10)? else { return }
+        delay_newcomer(n.id, 500)?
+        let .Some(m) = next_newcomer("films", 10)? else { return }
+        assert m.id != n.id && next_newcomer("films", 10)?.is_some() && get_newcomer(n.id)? is .Some(x) && x.tries == 1
+        let guess = GuessDoc { ids: [PairDoc { key: "tmdb", value: "5" }], title: "Ember", year: .Some(2017), about: "Hot.", poster: "" }
+        ask_newcomer(n.id, "Two films are called this.", [guess.clone()], 20)?
+        let asked = asked_newcomers(0, 10)?
+        assert asked.len() == 1 && count_asked()? == 1 && asked[0].guesses == [guess.clone()] && asked[0].said == "Two films are called this."
+        assert tell_newcomer(n.id, guess)? && !tell_newcomer(99, guess)?
+        let .Some(again) = get_newcomer(n.id)? else { return }
+        assert again.asked is .None && again.told == .Some(guess) && again.tries == 0
+    } }
+}

@@ -279,10 +279,13 @@ pub fn get_newcomer(id: u64) -> Option<Newcomer> needs { native.Db } fails { nat
     let found = native.read { mut tx => newcomers_where(mut tx, sql"id = $id")? }?
     found.try_pop()
 }
-/// Those only the owner can settle, the ones with the most videos first.
+/// Those whose title only the owner can name, the ones with the most videos first. Where only the episodes are in
+/// question, that is asked on the title's own page: see `unsure_names`.
 pub fn asked_newcomers(after: u64, most: u64) -> Vec<Newcomer> needs { native.Db } fails { native.DbTrouble } {
-    native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL ORDER BY (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
+    native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL AND title IS NULL ORDER BY (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
 }
+
+pub fn count_asked() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL")? }
 
 /// Only the owner can say what it is.
 pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64) needs { native.Db } fails { native.DbTrouble } {
@@ -417,11 +420,13 @@ fn keep_captions(mut tx: native.Tx, s: core.Sweep, seen: Vec<str>, again: bool) 
     asked: u64                            // only the owner can say
     left: u64                             // left alone, and not counted
     questions: u64                        // how many folders that is
+    folders: u64                          // and in how many the ones are that are still to be looked at
 }
 pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbTrouble } {
     native.one<Progress>(sql"SELECT (SELECT count(*) FROM file WHERE root = $root) AS files,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NULL) AS waiting,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NOT NULL) AS asked,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NOT NULL) AS left,
-        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL) AS questions")?
+        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL) AS questions,
+        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NULL) AS folders")?
 }

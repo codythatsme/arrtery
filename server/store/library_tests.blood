@@ -78,3 +78,50 @@ test "what else would be welcome is wanted, not here, and not on its way" {
         assert core.Library.room(t)?.needed.map({ u => u.n }) == [3]
     } }
 }
+/// In November 2023.
+const NOW: u64 = 1_700_000_000
+test "what the owner asks for last is what counts" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let own = core.Choice { look: .K4, size: .Small }
+        let t = ask_for(new_show(), .All, .Some(own), NOW + 100)?
+        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "2x1 Salt 2030-01-15"])?), false, NOW + 100)?
+        assert wanted_units(t)? == "111" && folio(t)? is .Some(f) && f.title.choice == .Some(own)
+        assert want_title(t, .New, NOW + 200)? && wanted_units(t)? == "001"
+        assert want_title(t, .Season { season: 1 }, NOW + 300)? && wanted_units(t)? == "111"
+        assert want_title(t, .Nothing, NOW + 400)? && wanted_units(t)? == "000"
+        native.run(sql"UPDATE unit SET let_go = ${NOW + 500}")?
+        assert want_title(t, .One { unit: core.UnitId { n: 2 } }, NOW + 500)? && wanted_units(t)? == "010"
+        assert !want_title(t, .One { unit: core.UnitId { n: 99 } }, NOW + 600)? && !want_title(core.TitleId { n: 99 }, .All, NOW + 600)?
+        assert choose_for(t, .None)? && folio(t)? is .Some(g) && g.title.choice is .None
+        // Asked for twice it is one title.
+        assert ask_for(new_show(), .All, .None, NOW + 700)? == t
+    } }
+}
+fn wanted_units(t: core.TitleId) -> str needs { native.Db } fails { native.DbTrouble } {
+    let .Some(f) = folio(t)? else { return "" }
+    std.text.join(f.units.map({ u => if core.wanted_since(f.title, u, f.around.wants).is_some() { "1" } else { "0" } }), "")
+}
+test "a title that is taken out leaves its videos alone, and goes when its orders are over" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        let t = library()?
+        let there = seen(["Harbour Lights/S01E01.mkv|700", "Harbour Lights/S01E02.mkv|800"])
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 20)?
+        let .Some(o) = core.Ledger.open(core.Order { title: t, ..an_order(3, "p") }, a_parcel("p"), [], [])? else { return }
+        assert remove_title(t, true, 30)?.map({ p => p.path.clone() }) == ["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv"]
+        assert cards(.None, "", .Name)?.is_empty() && paths("tv")?.is_empty()
+        // The grabber still has something of it.
+        assert purge_removed()?.is_empty()
+        let .Some(x) = core.Ledger.get(o)? else { return }
+        assert x.stage == .Leaving { how: .Cancelled }
+        x.stage = .Closed { how: .Cancelled }
+        assert core.Ledger.save(x, [])?
+        let _ = purge_removed()?
+        assert folio(t)? is .None
+        assert look_at("tv", 40, there)?.fresh == 0 && next_newcomer("tv", 40)? is .None
+        // Somebody wants it back.
+        look_again("tv", "Harbour Lights")?
+        assert next_newcomer("tv", 50)? is .Some(_)
+    } }
+}

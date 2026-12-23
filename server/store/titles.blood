@@ -230,3 +230,98 @@ pub fn titles_like(kind: arrtery.Kind, name: str) -> Vec<core.TitleId> needs { n
     let found = native.column<u64>(sql"SELECT DISTINCT t.id FROM title t JOIN facts f ON f.title = t.id WHERE t.kind = ${kind_word(kind)} AND t.removed IS NULL AND (f.sorted = $first OR f.sorted LIKE ${"$first %"}) UNION SELECT a.title FROM alias a JOIN title t ON t.id = a.title WHERE t.kind = ${kind_word(kind)} AND t.removed IS NULL AND (a.words = $first OR a.words LIKE ${"$first %"} OR a.words LIKE ${"the $first%"})")?
     found.map({ n => core.TitleId { n } })
 }
+
+// ---- taking one out
+
+/// Takes a title out. It goes for good as soon as no order for it runs. `keep`: its videos stay in their folder, and
+/// are left alone from now on. Answers the videos and subtitles that were its own.
+pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let out: Vec<arrtery.Place> = []
+        for f in files_where(mut tx, sql"f.title = ${title.n}")? {
+            out.push(f.place.clone())
+            if keep { leave_file(mut tx, f, now)? }
+        }
+        for p in tx.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")? { out.push(arrtery.Place { root: p.root.clone(), path: p.path.clone() }) }
+        tx.run(sql"DELETE FROM file WHERE title = ${title.n}")?
+        for id in tx.column<u64>(sql"SELECT id FROM newcomer WHERE title = ${title.n}")? { tx.run(sql"UPDATE newcomer SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
+        for r in tx.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
+            tx.run(sql"UPDATE orders SET rev = rev + 1, stage = 'leaving', how = 'cancelled', ended = $now WHERE id = ${r.id}")?
+        }
+        tx.run(sql"UPDATE title SET removed = $now, home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
+        tx.run(sql"DELETE FROM want WHERE title = ${title.n}")?
+        out
+    }?
+}
+/// Its video stays where it is, and is nobody's.
+fn leave_file(mut tx: native.Tx, f: core.File, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found, left) VALUES (${f.place.root}, ${f.place.path}, '', $now, $now) ON CONFLICT(root, folder, name) DO UPDATE SET left = excluded.left RETURNING id")?
+    let _ = tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
+}
+/// Forgets the titles that were taken out and have nothing running any more. Answers the names of their pictures.
+pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    if native.value<u64>(sql"SELECT count(*) FROM title WHERE removed IS NOT NULL")? == 0 { return [] }
+    native.write { mut tx =>
+        let gone = sql"SELECT t.id FROM title t WHERE t.removed IS NOT NULL AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.title = t.id AND o.stage <> 'closed')"
+        let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE file <> '' AND title IN ($gone)")?
+        tx.run(sql"DELETE FROM title WHERE id IN ($gone)")?
+        pictures
+    }?
+}
+/// Videos that were left alone when their title was taken out are looked at again, now that somebody wants it back.
+/// What was left alone and never had a title stays so.
+pub fn look_again(root: str, folder: str) needs { native.Db } fails { native.DbTrouble } {
+    if folder == "" { return }
+    let _ = native.run(sql"UPDATE newcomer SET left = NULL, next = 0 WHERE root = $root AND left IS NOT NULL AND folder >= ${"$folder/"} AND folder < ${"${folder}0"}")?
+}
+
+// ---- wanting
+
+/// What the owner asks of a title from now on. Whatever they said about it before does not count any more.
+@derive(Copy, Eq, Show) pub enum Ask { All, New, Nothing, Season { season: u32 }, One { unit: core.UnitId } }
+
+/// False: there is no such title, or no such unit in it.
+pub fn want_title(title: core.TitleId, ask: Ask, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx => want_in(mut tx, title, ask, now)? }?
+}
+fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    if tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${title.n} AND removed IS NULL")? == 0 { return false }
+    let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
+    // Given up and asked for again in the same second is asked for.
+    let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${title.n}")? + 1)
+    match ask {
+        .All | .New | .Nothing => {
+            tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner")?
+            // Whoever else asked is told no as well: the owner has the last word.
+            if ask != .All { tx.run(sql"UPDATE want SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
+            if ask == .Nothing { return true }
+            let part = if ask == .All { "all" } else { "new" }
+            tx.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }})")?
+        }
+        .Season { season } => {
+            tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner AND part = 'season' AND season = $season")?
+            tx.run(sql"INSERT INTO want(title, who, part, season, answer, at) VALUES (${title.n}, $owner, 'season', $season, 'approved', $at)")?
+        }
+        .One { unit } => {
+            if tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${unit.n} AND title = ${title.n}")? == 0 { return false }
+            tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner AND part = 'one' AND unit = ${unit.n}")?
+            tx.run(sql"INSERT INTO want(title, who, part, unit, answer, at) VALUES (${title.n}, $owner, 'one', ${unit.n}, 'approved', $at)")?
+        }
+    }
+    true
+}
+/// Asks for a title, which is made if we do not have it: both or neither.
+pub fn ask_for(n: NewTitle, ask: Ask, own: Option<core.Choice>, now: u64) -> core.TitleId needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let t = add_title_in(mut tx, n, now)?
+        let _ = want_in(mut tx, t, ask, now)?
+        if own is .Some(c) { tx.run(sql"UPDATE title SET look = ${c.look.text()}, size = ${c.size.text()} WHERE id = ${t.n}")? }
+        t
+    }?
+}
+/// `.None`: as the others of its kind. False: there is no such title.
+pub fn choose_for(title: core.TitleId, own: Option<core.Choice>) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let look: Option<str> = if own is .Some(c) { .Some(c.look.text()) } else { .None }
+    let size: Option<str> = if own is .Some(c) { .Some(c.size.text()) } else { .None }
+    native.run(sql"UPDATE title SET look = $look, size = $size, changed = changed + 1 WHERE id = ${title.n} AND removed IS NULL")?.changed > 0
+}
