@@ -145,21 +145,40 @@ fn Board.urgency_of(b: Board, units: Vec<UnitId>) -> arrtery.Urgency {
     best
 }
 
+/// Somebody asked by name for what was already in line behind a back catalogue. It moves up, and its grabber is told.
+/// Never the other way: what was once urgent stays so.
+pub fn hurry(b: Board) -> u64 needs { Ledger } fails { arrtery.Snag } {
+    let n: u64 = 0
+    for o in Ledger.running(.None)? {
+        if o.title != b.title.id || !o.is_live() { continue }
+        let now = b.urgency_of(o.units)
+        if rank_of(now) >= rank_of(o.urgency) { continue }
+        let r = change(o.id, .None, b.now) { mut o =>
+            o.urgency = now
+            if o.stage == .Held { o.untold = true }
+            true
+        }?
+        if r.is_some() { n += 1 }
+    }
+    n
+}
+
 // ---- what the owner can do ----------------------------------------------------------------------
 
 /// Changes an order whoever else is busy with it. `.None`: there is no such order, or it has ended.
-fn change(id: OrderId, news: What, said: str, now: u64, how: |mut Order| -> bool) -> Option<Order> needs { Ledger } fails { arrtery.Snag } {
+fn change(id: OrderId, news: Option<(What, str)>, now: u64, how: |mut Order| -> bool) -> Option<Order> needs { Ledger } fails { arrtery.Snag } {
     for _ in 0..5 {
         let .Some(o) = Ledger.get(id)? else { return .None }
         if !o.is_open() || !how(mut o) { return .None }
-        if Ledger.save(o, told_people(o, news, said, now))? { return .Some(o) }
+        let told = if news is .Some(n) { told_people(o, n.0, n.1, now) } else { quiet() }
+        if Ledger.save(o, told)? { return .Some(o) }
     }
     fail arrtery.Snag { cause: .Unclear, said: "The order changes too fast to be changed. Try again." }
 }
 
 /// The owner stops it. Its post is not tried again. The grabber hears of it at the next look.
 pub fn cancel(id: OrderId, now: u64) -> bool needs { Ledger } fails { arrtery.Snag } {
-    let r = change(id, .SetAside, "you stopped it.", now) { mut o =>
+    let r = change(id, .Some((.SetAside, "you stopped it.")), now) { mut o =>
         if !o.is_live() { false } else {
             o.stage = .Leaving { how: .Cancelled }
             true
@@ -169,7 +188,7 @@ pub fn cancel(id: OrderId, now: u64) -> bool needs { Ledger } fails { arrtery.Sn
 }
 /// One more password to try. What was fetched so far is kept.
 pub fn add_password(id: OrderId, word: str, now: u64) -> bool needs { Ledger } fails { arrtery.Snag } {
-    let r = change(id, .Answered, "trying your password.", now) { mut o =>
+    let r = change(id, .Some((.Answered, "trying your password.")), now) { mut o =>
         if !o.is_live() || word == "" { false } else {
             if !o.passwords.contains(word) { o.passwords.push(word.clone()) }
             o.untold = true
@@ -183,7 +202,7 @@ pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs 
     let n: u64 = 0
     for o in Ledger.running(.Some(grabber))? {
         if !o.is_lost() { continue }
-        let r = change(o.id, .Answered, if removed { "you removed it." } else { "fetching it again." }, now) { mut o =>
+        let r = change(o.id, .Some((.Answered, if removed { "you removed it." } else { "fetching it again." })), now) { mut o =>
             if !o.is_lost() { false } else {
                 if removed {
                     o.stage = .Closed { how: .Removed }
@@ -203,7 +222,7 @@ pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs 
 /// The owner disconnected a grabber. Nobody is left to let these go, and no post is to blame.
 pub fn forget_grabber(grabber: ConnectionId, now: u64) -> () needs { Ledger } fails { arrtery.Snag } {
     for o in Ledger.running(.Some(grabber))? {
-        let _ = change(o.id, .LetGo, "its downloader was disconnected.", now) { mut o =>
+        let _ = change(o.id, .Some((.LetGo, "its downloader was disconnected.")), now) { mut o =>
             o.stage = .Closed { how: .Unplaced }
             o.ended = now
             true

@@ -105,7 +105,7 @@ fn Bench.look(b: Bench, mut m: Mind) -> () {
     m.desks[1].snag = m.lends.snag.clone()
 }
 
-enum Deed { Lost { removed: bool }, Password { word: str }, Stop, Disconnect }
+enum Deed { Lost { removed: bool }, Password { word: str }, Stop, Disconnect, Hurry { unit: UnitId } }
 /// The owner does something to the first order, or to the first grabber.
 fn Mind.owner(mut m: Mind, d: Deed) -> () {
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
@@ -115,6 +115,7 @@ fn Mind.owner(mut m: Mind, d: Deed) -> () {
             .Password { word } => { let _ = add_password(OrderId { n: 1 }, word, m.now) ?? false }
             .Stop => { let _ = cancel(OrderId { n: 1 }, m.now) ?? false }
             .Disconnect => forget_grabber(HANDS, m.now) ?? ()
+            .Hurry { unit } => { let _ = hurry(Board { urgent: [Urgent { unit, urgency: .Now }], ..a_board(1) }) ?? 0 }
         }
     }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
@@ -548,4 +549,20 @@ test "when no grabber can work, one order keeps its place; a second waits for on
     let three = b.chase(mut m, [u(1)], [hands("good-1"), hands("good-2"), lends("btih:ep", 1)])
     assert three.orders.len() == 1 && m.order(2).grabber == LENDS
     b.end()
+}
+test "what somebody asks for by name overtakes the line, and its grabber hears of it" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    for n in 1..=6 { let _ = m.write("good-$n", [u(n)], HANDS, 1) }
+    for o in mut m.pages.orders { o.urgency = .Whenever }
+    b.look(mut m)
+    m.owner(.Hurry { unit: u(6) })
+    m.owner(.Hurry { unit: u(3) })
+    assert m.order(6).urgency == .Now && m.order(6).stage == .Asked && m.order(3).untold
+    for _ in 0..3 { b.turn(mut m) }
+    let had = std.sync.Shared.with_mutex(b.client) { mut c => c.items.map({ i => i.id.clone() }) }
+    assert !m.order(3).untold && had.contains("a1-6") && !had.contains("a1-4")
+    let adds = b.adds()
+    b.end()
+    assert adds == 4                               // hearing of it again is not a second download
 }

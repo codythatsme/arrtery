@@ -62,6 +62,11 @@ test "what is wanted and not found says when it will be tried again" {
     assert status(t, e, a, JAN + 5).said == "3 uploads were found, and none of them will do."
     a.hunts[0].asks = 1
     assert status(t, e, a, JAN + 5).said == "Something was found, and only you can say whether it is this."
+    // An order that came to nothing since then is a reason to look at once.
+    a.tried = [Tried { units: [e.id], ..a_try(.Bad { flaw: .Missing }, "k", 1, JAN + 3) }]
+    assert status(t, e, a, JAN + 5) == Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(JAN + 5) }
+    a.tried[0].end = .Beaten
+    assert status(t, e, a, JAN + 5).next_try is .Some(n) && n > JAN + 3 * HOUR
 }
 test "an order that is over says nothing about the unit; of two that are not, the further one counts" {
     let t = a_show(1)
