@@ -8,6 +8,8 @@ pub shareable service Errands {
     fn wake(who: Hand)
     /// Waits for `wake`, or for so long. False: arrtery is stopping.
     fn rest(who: Hand, ms: u64) -> bool
+    /// Whether somebody woke this one since it was last asked.
+    fn was_woken(who: Hand) -> bool
     fn open() -> bool
     fn close()
 }
@@ -23,7 +25,17 @@ pub layer Errands.Handed: Errands {
     defer throw_away(move painter)
     let finder: std.sync.Channel<bool> = wake_up()
     defer throw_away(move finder)
+    let woken: std.sync.Mutex<Vec<Hand>> = nobody_woken()
+    defer drop_woken(move woken)
+    fn was_woken(who: Hand) -> bool {
+        woken.with { mut w => {
+            let was = w.contains(who)
+            w.retain({ x => x != who })
+            was
+        } }
+    }
     fn wake(who: Hand) {
+        woken.with { mut w => { if !w.contains(who) { w.push(who) } } }
         match who {
             .Shows => nudge(shows)
             .Films => nudge(films)
@@ -50,6 +62,8 @@ pub layer Errands.Handed: Errands {
         finder.close()
     }
 }
+fn nobody_woken() -> std.sync.Mutex<Vec<Hand>> { std.sync.Mutex.new([]) }
+fn drop_woken(move w: std.sync.Mutex<Vec<Hand>>) { let _ = std.sync.Mutex.into_inner(move w) }
 fn wait_ms(c: std.sync.Channel<bool>, ms: u64) -> bool { !(c.recv_timeout(ms * 1_000_000) is .Err(.Closed)) }
 
 // ---- looking for something that exists

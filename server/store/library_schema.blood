@@ -3,9 +3,9 @@ namespace store
 /// What arrtery knows of the library. Facts only: whether something is missing, on its way or here is asked of these
 /// by `core.status`, and is in no column.
 ///
-/// What a catalogue said is kept apart by catalogue (`source`), so that all of one can be taken out in one step:
-/// `forget_source`. Source '' is what the disk or a person said. Numbers of 64 bits that may be anything at all, such
-/// as the size a grabber claims, are kept as the same 64 bits with a sign: see `signed`.
+/// What a catalogue said is kept with that catalogue's name, so that all of one can be taken out in one step:
+/// `forget_catalogue`. Where the name is '', it is what the disk or a person said. Numbers of 64 bits that may be
+/// anything at all, such as the size a grabber claims, are kept as the same 64 bits with a sign: see `signed`.
 priv const LIBRARY: str = "
     CREATE TABLE IF NOT EXISTS root(
         id TEXT PRIMARY KEY,                    -- 'films' or 'tv'
@@ -21,7 +21,7 @@ priv const LIBRARY: str = "
     CREATE TABLE title(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
-        lead TEXT NOT NULL,                     -- the source whose facts are shown, and whose numbers name the files
+        lead TEXT NOT NULL,                     -- the catalogue whose facts are shown, and whose numbers name the files
         added INTEGER NOT NULL,
         home_root TEXT,                         -- the folder its files go in. Chosen once
         home_path TEXT,
@@ -33,7 +33,7 @@ priv const LIBRARY: str = "
 
     CREATE TABLE facts(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         name TEXT NOT NULL,
         year INTEGER,
         words TEXT NOT NULL,                    -- the name as it is looked for: core.plain_words
@@ -48,9 +48,9 @@ priv const LIBRARY: str = "
         namesake INTEGER NOT NULL DEFAULT 0,    -- the catalogue has another one of this name
         fetched INTEGER NOT NULL DEFAULT 0,     -- when it said all this. 0: it was not asked yet
         due INTEGER NOT NULL DEFAULT 0,         -- when to ask again
-        PRIMARY KEY (title, source)
+        PRIMARY KEY (title, catalogue)
     ) STRICT, WITHOUT ROWID;
-    CREATE INDEX facts_due ON facts(due) WHERE source <> '';
+    CREATE INDEX facts_due ON facts(due) WHERE catalogue <> '';
 
     CREATE TABLE later(                         -- a catalogue did not answer about this one
         title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
@@ -59,17 +59,17 @@ priv const LIBRARY: str = "
 
     CREATE TABLE ident(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         key TEXT NOT NULL,                      -- 'tmdb', 'tvmaze', 'tvdb', 'imdb'
         value TEXT NOT NULL,
-        PRIMARY KEY (title, source, key, value)
+        PRIMARY KEY (title, catalogue, key, value)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX ident_value ON ident(key, value);
 
     CREATE TABLE alias(
         id INTEGER PRIMARY KEY,
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         name TEXT NOT NULL,
         season INTEGER,
         country TEXT NOT NULL DEFAULT '',
@@ -79,7 +79,7 @@ priv const LIBRARY: str = "
 
     CREATE TABLE poster(
         title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         address TEXT NOT NULL,                  -- where it was fetched from
         file TEXT NOT NULL DEFAULT '',          -- its name in the posters folder. '': it could not be had
         kind TEXT NOT NULL DEFAULT '',
@@ -96,32 +96,32 @@ priv const LIBRARY: str = "
 
     CREATE TABLE unit_facts(
         unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         name TEXT NOT NULL DEFAULT '',
         airs TEXT NOT NULL DEFAULT '',          -- a day, or a moment with its zone
         minutes INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (unit, source)
+        PRIMARY KEY (unit, catalogue)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX unit_airs ON unit_facts(airs) WHERE airs <> '';
 
     CREATE TABLE unit_ident(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         key TEXT NOT NULL,
         value TEXT NOT NULL,
         unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
-        PRIMARY KEY (title, source, key, value)
+        PRIMARY KEY (title, catalogue, key, value)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX unit_ident_unit ON unit_ident(unit);
 
     CREATE TABLE number(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        source TEXT NOT NULL,
+        catalogue TEXT NOT NULL,
         by TEXT NOT NULL CHECK (by IN ('aired', 'absolute', 'scene')),
         season INTEGER NOT NULL,
         episode INTEGER NOT NULL,
         unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
-        PRIMARY KEY (title, source, by, season, episode)
+        PRIMARY KEY (title, catalogue, by, season, episode)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX number_unit ON number(unit);
 

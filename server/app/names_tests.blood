@@ -1,0 +1,38 @@
+namespace app
+
+fn shelf() -> core.TitleId needs { native.Db } fails { native.DbTrouble } {
+    furnish()?
+    let id = core.TitleId { n: 0 }
+    for f in [with_episodes(listed(.Show, "Tin Orchard", 2020, "12"), ["Pilot", "The Late Piano", "The Copper Kettle"]), with_episodes(listed(.Show, "Tin Orchard Stories", 2021, "13"), ["Pilot", "The Long Way"])] {
+        let t = store.add_title(store.NewTitle { kind: .Show, lead: "list", name: f.name.title.clone(), ids: f.name.ids.clone() }, 5)?
+        let _ = store.keep_facts(t, "list", f, false, 5)?
+        if id.n == 0 { id = t }
+    }
+    id
+}
+fn numbers(t: core.TitleId, m: core.Match) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let .Some(f) = store.folio(t)? else { return [] }
+    m.units.map({ u => if f.units.find({ x => x.id == u }) is .Some(x) { x.label() } else { "?" } })
+}
+
+test "a name is read, and what the owner said about it counts more" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Names.Read } {
+        let t = shelf()?
+        let m = core.Names.read(t, "Tin.Orchard.S01E02.PROPER.720p.WEB.h264-GRP")?
+        assert m.sure == .Certain && numbers(t, m)? == ["S01E02"] && m.look == .Some(.P720) && m.repack == 1 && m.group == "GRP"
+        // The other show has a claim to these words, and it is ours too.
+        assert core.Names.read(t, "Tin.Orchard.Stories.S01E02.720p-GRP")?.sure is .No { .. }
+        // A folder says what the file does not.
+        assert numbers(t, core.Names.read(t, "Tin.Orchard.S01E03.720p-GRP/6f2c.mkv")?)? == ["S01E03"]
+        assert numbers(t, core.Names.read(t, "Tin.Orchard.S01.720p-GRP/02 - The Late Piano.mkv")?)? == ["S01E02"]
+        assert core.Names.read(t, "Tin.Orchard.S01.720p-GRP/6f2c.mkv")?.sure is .Unsure { .. }
+        // Subtitles are numbered as well, and that is no episode.
+        assert core.Names.read(t, "Tin.Orchard.S01.720p-GRP/Subs/2_English.srt")?.sure != .Certain
+
+        let .Some(f) = store.folio(t)? else { return }
+        assert store.settle_name(t, "Some.Odd.Name-GRP", [f.units[2].id], 9)? && store.settle_name(t, "pack/what.mkv", [], 9)?
+        let odd = core.Names.read(t, "Some.Odd.Name-GRP")?
+        assert odd.sure == .Settled && odd.units == [f.units[2].id] && core.Names.read(t, "pack/what.mkv")?.sure is .No { .. }
+        assert core.Names.read(core.TitleId { n: 99 }, "Tin.Orchard.S01E02")?.sure is .No { .. }
+    } }
+}

@@ -23,19 +23,19 @@ pub struct Folio {
 }
 
 @derive(sql.Row) struct TitleRow { id: u64, kind: str, lead: str, added: u64, home_root: Option<str>, home_path: Option<str>, look: Option<str>, size: Option<str>, removed: Option<u64>, changed: u64, poster: Option<str> }
-@derive(sql.Row) struct FactsRow { title: u64, source: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, namesake: bool }
-@derive(sql.Row) struct IdentRow { title: u64, source: str, key: str, value: str }
+@derive(sql.Row) struct FactsRow { title: u64, catalogue: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, namesake: bool }
+@derive(sql.Row) struct IdentRow { title: u64, catalogue: str, key: str, value: str }
 @derive(sql.Row) struct AliasRow { title: u64, name: str, season: Option<u32>, country: str }
 @derive(sql.Row) struct UnitRow { id: u64, title: u64, let_go: Option<u64> }
-@derive(sql.Row) struct UnitFactsRow { unit: u64, title: u64, source: str, name: str, airs: str, minutes: u32 }
-@derive(sql.Row) struct NumberRow { title: u64, unit: u64, source: str, by: str, season: u32, episode: u32 }
+@derive(sql.Row) struct UnitFactsRow { unit: u64, title: u64, catalogue: str, name: str, airs: str, minutes: u32 }
+@derive(sql.Row) struct NumberRow { title: u64, unit: u64, catalogue: str, by: str, season: u32, episode: u32 }
 @derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, look: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
 @derive(Copy, sql.Row) struct FileUnitRow { file: u64, unit: u64 }
 @derive(sql.Row) struct WantRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str }
 @derive(Copy, sql.Row) struct HuntRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32 }
 
-/// How much a source's word counts: the one in charge, then any other catalogue, then what the disk says.
-fn rank_of_source(source: str, lead: str) -> u64 { if source == lead { 0 } else if source != "" { 1 } else { 2 } }
+/// How much a catalogue's word counts: the one in charge, then any other catalogue, then what the disk says.
+fn rank_of_word(catalogue: str, lead: str) -> u64 { if catalogue == lead { 0 } else if catalogue != "" { 1 } else { 2 } }
 
 /// The titles asked for, by number. All that was read agrees with itself.
 pub fn folios(which: Which) -> Vec<Folio> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => folios_in(mut tx, which)? }? }
@@ -70,9 +70,9 @@ fn text_or_none(s: Option<str>) -> str { if s is .Some(x) { x.clone() } else { "
 
 fn read_facts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
     let best: Vec<u64> = Vec.filled(out.len(), 9)
-    for r in tx.rows<FactsRow>(sql"SELECT title, source, name, year, about, poster, language, country, minutes, out, ended, namesake FROM facts WHERE ${among(sql"title", which)}")? {
+    for r in tx.rows<FactsRow>(sql"SELECT title, catalogue, name, year, about, poster, language, country, minutes, out, ended, namesake FROM facts WHERE ${among(sql"title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
-        let rank = rank_of_source(r.source, leads[i])
+        let rank = rank_of_word(r.catalogue, leads[i])
         if rank >= best[i] { continue }
         best[i] = rank
         let t = out[i].title.clone()
@@ -81,7 +81,7 @@ fn read_facts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
             about: r.about.clone(), poster: r.poster.clone(), language: r.language.clone(), country: r.country.clone(), minutes: r.minutes, ended: r.ended, namesake: r.namesake, ..t.clone()
         }
     }
-    for r in tx.rows<IdentRow>(sql"SELECT title, source, key, value FROM ident WHERE ${among(sql"title", which)}")? {
+    for r in tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE ${among(sql"title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
         let p = arrtery.Pair { key: r.key.clone(), value: r.value.clone() }
         if !out[i].title.name.ids.contains(p) { out[i].title.name.ids.push(p) }
@@ -109,21 +109,21 @@ fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
         out[i].units.push(core.Unit { id: core.UnitId { n: r.id }, title: core.TitleId { n: r.title }, let_go: r.let_go })
     }
     let best: Map<u64, u64> = Map.new()
-    for r in tx.rows<UnitFactsRow>(sql"SELECT f.unit, u.title, f.source, f.name, f.airs, f.minutes FROM unit u JOIN unit_facts f ON f.unit = u.id WHERE ${among(sql"u.title", which)}")? {
+    for r in tx.rows<UnitFactsRow>(sql"SELECT f.unit, u.title, f.catalogue, f.name, f.airs, f.minutes FROM unit u JOIN unit_facts f ON f.unit = u.id WHERE ${among(sql"u.title", which)}")? {
         let p = place.get_cloned(r.unit) ?? continue
-        let rank = rank_of_source(r.source, leads[p.0])
+        let rank = rank_of_word(r.catalogue, leads[p.0])
         if (best.get_cloned(r.unit) ?? 9) <= rank { continue }
         best.insert(r.unit, rank)
         let old = out[p.0].units[p.1].clone()
         out[p.0].units[p.1] = core.Unit { name: r.name.clone(), out: core.Out.from_text(r.airs), day: day_in(r.airs), minutes: r.minutes, ..old }
     }
-    // The numbers of the source in charge are the ones people see. Those of others count too, under their own name.
-    for r in tx.rows<NumberRow>(sql"SELECT title, unit, source, by, season, episode FROM number WHERE ${among(sql"title", which)} ORDER BY title, source, by, season, episode")? {
+    // The numbers of the catalogue in charge are the ones people see. Those of others count too, under their own name.
+    for r in tx.rows<NumberRow>(sql"SELECT title, unit, catalogue, by, season, episode FROM number WHERE ${among(sql"title", which)} ORDER BY title, catalogue, by, season, episode")? {
         let p = place.get_cloned(r.unit) ?? continue
         let by: core.Numbering = match r.by {
             "absolute" => .Absolute
             "scene" => .Scene
-            _ => if r.source == leads[p.0] { .Aired } else { .Other { name: if r.source == "" { "disk" } else { r.source.clone() } } }
+            _ => if r.catalogue == leads[p.0] { .Aired } else { .Other { name: if r.catalogue == "" { "disk" } else { r.catalogue.clone() } } }
         }
         let n = core.Number { by, season: r.season, episode: r.episode }
         if !out[p.0].units[p.1].numbers.any({ x => x.by == n.by }) { out[p.0].units[p.1].numbers.push(n) }
@@ -137,7 +137,7 @@ fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
         } })
     }
 }
-/// A unit that the source in charge does not count keeps the number somebody else gave it.
+/// A unit that the catalogue in charge does not count keeps the number somebody else gave it.
 fn settle_numbers(mut u: core.Unit) -> () {
     if u.number(.Aired) is .Some(_) { return }
     let other = u.numbers.find({ n => n.by is .Other { .. } })

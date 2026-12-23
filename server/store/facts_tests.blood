@@ -98,7 +98,7 @@ test "a second catalogue adds a way of counting, and takes nothing away" {
         let .Some(f) = folio(t)? else { return }
         assert f.units[2].number(.Other { name: "tmdb" }) == .Some(core.Number { by: .Other { name: "tmdb" }, season: 1, episode: 2 })
         // Take out the first: the numbers of the second are what is left, and the units are the same.
-        assert forget_source("tvmaze")?.is_empty()
+        assert forget_catalogue("tvmaze")?.is_empty()
         assert list_of(t)? == ["2:1x1 The Copper Kettle", "3:1x2 Salt", "1:0x1 Pilot"]
     } }
 }
@@ -110,17 +110,17 @@ test "everything one catalogue said goes in one step, and what is ours stays" {
         for x in [(t, "Ember!", "7"), (asked, "Tin Orchard", "8")] {
             let facts = arrtery.Facts { name: arrtery.Name { kind: .Film, title: x.1.clone(), year: .Some(2018), ids: pairs(["tmdb ${x.2}"]) }, about: "Hot.", poster: "https://pictures.example/${x.2}.jpg", minutes: 90, out: "2017-05-05", aliases: [arrtery.Alias { title: "Glut" }] }
             let _ = keep_facts(x.0, "tmdb", facts, false, 1_000)?
-            keep_poster(PosterDue { title: x.0.n, source: "tmdb", address: facts.poster.clone(), old: "" }, "${x.2}.jpg", "image/jpeg", 1_000)?
+            keep_poster(PosterDue { title: x.0.n, catalogue: "tmdb", address: facts.poster.clone(), old: "" }, "${x.2}.jpg", "image/jpeg", 1_000)?
         }
         let _ = put(t, 1, "Ember (2017)/Ember.mkv")?
         assert poster_of(t.n)? == .Some(Picture { file: "7.jpg", kind: "image/jpeg" })
-        assert forget_source("tmdb")? == ["7.jpg", "8.jpg"]
+        assert forget_catalogue("tmdb")? == ["7.jpg", "8.jpg"]
         let .Some(f) = folio(t)? else { return }
         assert f.title.name == arrtery.Name { kind: .Film, title: "Ember", year: .Some(2017), ids: pairs(["imdb tt5"]) }
         assert f.title.about == "" && f.title.aliases.is_empty() && f.units[0].out == .Unknown && f.around.files.len() == 1 && f.poster == ""
         let .Some(g) = folio(asked)? else { return }
         assert g.title.name.title == "A film (tmdb 8)"
-        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number"] { assert native.value<u64>(sql"SELECT count(*) FROM ${sql.ident(table)} WHERE source = 'tmdb'")? == 0 }
+        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number"] { assert native.value<u64>(sql"SELECT count(*) FROM ${sql.ident(table)} WHERE catalogue = 'tmdb'")? == 0 }
         // The next catalogue in charge is asked about both.
         assert due_titles(2_000, 10)?.map({ d => d.title }) == [t, asked]
     } }
@@ -130,7 +130,7 @@ test "a title is due when it was never asked about, or its time has come, and no
         migrate("/nowhere/aside")?
         let t = add_title(new_show(), 10)?
         let u = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: "Ember", ids: pairs(["tvmaze 5"]) }, 11)?
-        assert due_titles(20, 10)?.map({ d => (d.title, d.fetched, d.source.clone()) }) == [(t, 0, "tvmaze"), (u, 0, "tvmaze")]
+        assert due_titles(20, 10)?.map({ d => (d.title, d.fetched, d.catalogue.clone()) }) == [(t, 0, "tvmaze"), (u, 0, "tvmaze")]
         ask_later(t, 500)?
         assert due_titles(20, 10)?.map({ d => d.title }) == [u] && due_titles(500, 10)?.len() == 2
         let _ = keep_facts(t, "tvmaze", a_show(["tvmaze 77"], []), false, 1_000)?
@@ -146,7 +146,7 @@ test "a picture is fetched once, again when it is another one, and after a week 
         let facts = arrtery.Facts { poster: "https://pictures.example/a.jpg", ..a_show([], []) }
         let _ = keep_facts(t, "tvmaze", facts, false, 1_000)?
         let due = due_posters(1_000, 5)?
-        assert due == [PosterDue { title: t.n, source: "tvmaze", address: "https://pictures.example/a.jpg", old: "" }]
+        assert due == [PosterDue { title: t.n, catalogue: "tvmaze", address: "https://pictures.example/a.jpg", old: "" }]
         keep_poster(due[0], "", "", 1_000)?
         assert due_posters(1_000, 5)?.is_empty() && due_posters(700_000, 5)?.len() == 1 && poster_of(t.n)? is .None
         keep_poster(due[0], "a.jpg", "image/jpeg", 700_000)?
