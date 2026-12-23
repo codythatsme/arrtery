@@ -1,0 +1,35 @@
+namespace parse
+
+fn days(name: str) -> str {
+    match day_at(words(name), 0) {
+        .Some(d) => std.text.join(d.days.map { x => "${x.year}-${x.month}-${x.day}" }, " or "),
+        .None => "none",
+    }
+}
+
+test "a day is written in many ways" {
+    assert days("2026.01.12") == "2026-1-12" && days("2026-01-12") == "2026-1-12" && days("20260112") == "2026-1-12"
+    assert days("9th Dec 2026") == "2026-12-9" && days("December 9 2026") == "2026-12-9" && days("2026 Dec 9") == "2026-12-9"
+}
+test "day or month first is only certain past the twelfth" {
+    assert days("13.01.2026") == "2026-1-13" && days("01.13.2026") == "2026-1-13"
+    assert days("12.01.2026") == "2026-1-12 or 2026-12-1"
+    assert days("05.05.2026") == "2026-5-5"
+}
+test "a day that does not exist is not a day" {
+    assert days("2026.02.30") == "none" && days("2026.13.01") == "none" && days("31.31.2026") == "none" && days("20261301") == "none"
+    assert days("2024.02.29") == "2024-2-29" && days("2026.02.29") == "none"
+    assert days("2026") == "none" && days("") == "none" && days("1.2.2026") == "none"
+}
+test "a day is read from an episode list" {
+    assert Day.read("2026-12-24T20:00:00+01:00") == Day.of(2026, 12, 24)
+    assert Day.read("") is .None && Day.read("2026-12") is .None && Day.read("2026/12/24") is .None && Day.read("éééééééé") is .None
+}
+test "days are counted across months and leap years" {
+    let count = 0i64
+    for (y, m, d) in [(1900u32, 1u32, 1u32), (1900, 1, 2), (1900, 3, 1), (2000, 1, 1)] {
+        let .Some(day) = Day.of(y, m, d) else { continue }
+        count = count + day.count()
+    }
+    assert count == 0 + 1 + 59 + 36524
+}

@@ -1,0 +1,56 @@
+namespace parse
+
+fn texts(name: str) -> str { std.text.join(words(name).map { w => w.text.clone() }, " ") }
+
+test "a name is cut wherever there is no letter or digit" {
+    assert texts("The.Long_Road - S01E02 (2019) [1080p]") == "the long road s01e02 2019 1080p"
+    assert texts("") == "" && texts("...---[[") == ""
+}
+test "accents, apostrophes and capitals do not matter" {
+    assert texts("Élodie's Straße") == "elodies strasse"
+    assert texts("Ørsted Æon œuvre Łódź Þing") == "orsted aeon oeuvre lodz thing"
+    assert texts("Naïve Çelik ĳs ſ ×") == "naive celik ijs s x"
+    assert texts("Drifters³") == "drifters3"
+    assert texts("Nguyễn Phượng") == "nguyen phuong"
+}
+test "an accent on its own is dropped" {
+    assert texts("Cafe\u{301} Noir") == "cafe noir"
+}
+test "letters read with the wrong alphabet are put right" {
+    assert texts("CafÃ© Noir") == "cafe noir"
+}
+test "other alphabets stay as they are, without capitals" {
+    assert texts("Долгая Дорога") == "долгая дорога"
+    assert texts("【星組】長い道 － ０５") == "星組 長い道 05"
+}
+test "an ampersand is a word, however often it was escaped" {
+    assert texts("Salt & Smoke") == "salt and smoke"
+    assert texts("Salt &amp;amp; Smoke") == "salt and smoke"
+    assert texts("Fern&#39;s &quot;Road&quot;") == "ferns road"
+}
+test "a word knows its bracket and what stood before it" {
+    let w = words("[Grp] Long Road - 05 (BD [x])")
+    assert w[0].bracket == 1 && w[0].gap == "["
+    assert w[1].bracket == 0 && w[1].gap == "] "
+    assert w[3].text == "05" && w[3].gap == " - "
+    assert w[4].bracket == 2 && w[5].bracket == 3
+}
+test "a word knows where it stands in the name" {
+    let name = "Zoë &amp; Co"
+    let w = words(name)
+    assert name[w[0].from..w[0].to] == "Zoë"
+    assert name[w[1].from..w[1].to] == "&amp;"
+    assert name[w[2].from..w[2].to] == "Co"
+}
+test "capitals are remembered" {
+    let w = words("Us US uS 24 S01")
+    assert w.map { x => x.loud } == [false, true, false, false, true]
+}
+test "a very long name is not read to the end" {
+    assert words("a ".repeat(5000)).len() == MOST_WORDS
+}
+test "numbers and years" {
+    assert number("017") == .Some(17) && number("1x") is .None && number("") is .None
+    assert number("99999999999999999999") is .None
+    assert year("1999") == .Some(1999) && year("2160") is .None && year("199") is .None
+}

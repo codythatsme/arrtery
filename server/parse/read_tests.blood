@@ -1,0 +1,136 @@
+namespace parse
+
+test "an episode, with everything a name can carry" {
+    let r = read("Paper.Lanterns.US.2019.S02E05.The.Long.Road.REPACK.1080p.AMZN.WEB-DL.DDP5.1.Atmos.H.264-GRP")
+    assert r.title == "Paper Lanterns" && r.year == .Some(2019) && r.country == "US"
+    assert r.says == .Episodes { season: 2, episodes: [5] }
+    assert r.look == .Some(.P1080) && r.origin == .Some(.Web) && r.video == .Some(.H264)
+    assert r.sounds == [Sound.Eac3] && r.channels == "5.1" && r.atmos
+    assert r.group == "GRP" && r.repack == 1
+    assert !r.sample && !r.extras && !r.remux
+}
+test "a film" {
+    let r = read("Salt.and.Smoke.2019.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.TrueHD.7.1.Atmos-GRP")
+    assert r.title == "Salt and Smoke" && r.year == .Some(2019) && r.says is .Nothing
+    assert r.look == .Some(.P2160) && r.origin == .Some(.Disc) && r.remux && r.video == .Some(.H265)
+    assert r.bright == [Bright.Hdr, Bright.DolbyVision] && r.channels == "7.1"
+}
+test "a film with a number or a year in its name" {
+    assert read("Lantern.7.2019.1080p.WEB.h264-GRP").title == "Lantern 7"
+    assert read("2031.2019.1080p.WEB.h264-GRP").title == "2031"
+    let r = read("Lantern.2031.2019.1080p.WEB.h264-GRP")
+    assert r.title == "Lantern 2031" && r.year == .Some(2019)
+}
+test "a fansub" {
+    let r = read("[Tall-Subs] Hoshi no Umi - 05v2 (BD 1080p HEVC FLAC) [1A2B3C4D].mkv")
+    assert r.title == "Hoshi no Umi" && r.group == "Tall-Subs" && r.repack == 1
+    assert r.says == .Numbers { season: .None, numbers: [5], marked: false }
+    assert r.origin == .Some(.Disc) && r.sounds == [Sound.Flac]
+}
+test "a plain title" {
+    let r = read("Paper Lanterns (2019)")
+    assert r.title == "Paper Lanterns" && r.year == .Some(2019) && r.says is .Nothing && r.group.is_empty()
+    assert read("Paper Lanterns").title == "Paper Lanterns" && read("Paper Lanterns.mp4").title == "Paper Lanterns"
+    assert read("").title == "" && read("- [] -").title == ""
+}
+test "a site or a subject line around the name" {
+    assert read("www.example.org - Paper Lanterns S01E02 720p WEB-GRP").title == "Paper Lanterns"
+    assert read("[ example.org ] Paper.Lanterns.S01E02.720p.WEB-GRP").title == "Paper Lanterns"
+    assert read("www.example.movie - Paper Lanterns S01E02 720p WEB-GRP").title == "Paper Lanterns"
+    assert read("[Example.ORG] - Paper.Lanterns.S01E02.720p.WEB").group == ""
+    assert read("www.example.org.Paper.Lanterns.S01E02.720p.WEB-GRP").title == "Paper Lanterns"
+    let r = read("[03/12] - \"Paper.Lanterns.S01E02.720p.WEB-GRP.part1.rar\" yEnc (1/50)")
+    assert r.title == "Paper Lanterns" && r.group == "GRP"
+}
+test "a file or folder without a title" {
+    let r = read("S01E02 - The Long Road.mkv")
+    assert r.title == "" && r.says == .Episodes { season: 1, episodes: [2] }
+    let r = read("Season 01")
+    assert r.title == "" && r.says == .Seasons { first: 1, last: 1 }
+    assert read("Series.7.The.Lanterns.2001.1080p.BluRay.x264-GRP").title == "Series 7 The Lanterns"
+}
+test "how sharp" {
+    assert read("Lantern.S01E01.1920x1080.WEB-GRP").look == .Some(.P1080)
+    assert read("Lantern.S01E01.1080i.HDTV-GRP").look == .Some(.P1080)
+    assert read("Lantern.S01E01.2160p60.WEB-GRP").look == .Some(.P2160)
+    assert read("Lantern.S01E01.576p.WEB-GRP").look == .Some(.Lower)
+    assert read("Lantern.S01E01.4K.WEB.x265-GRP").look == .Some(.P2160)
+    assert read("Lantern.2019.UHD.BluRay.1080p.x265-GRP").look == .Some(.P1080)
+    assert read("Lantern.S01E01.HDTV.x264-GRP").look is .None
+}
+test "where it came from" {
+    for (name, origin) in [("BDRip.x264", Origin.Disc), ("Blu-ray.x264", .Disc), ("1080p.WEBRip", .WebRip), ("1080p.WEB-Rip", .WebRip), ("1080p.WEB.h264", .Web), ("1080p.WEB-DL", .Web), ("WEB", .Web),
+        ("HDTV", .Tv), ("DVDRip", .Dvd), ("DVD.Rip", .Dvd), ("DVDSCR", .Screener), ("HDCAM", .Cinema), ("HD-TS.x264", .Cinema), ("1080p.TS.x264", .Cinema), ("TELESYNC.x264", .Cinema), ("PRE-HD.1080p", .Cinema)] {
+        assert read("Lantern.2019.$name").origin == .Some(origin)
+    }
+    assert read("Lantern.2019-GRP").origin is .None
+}
+test "ordinary words are not technical ones" {
+    let r = read("Lantern.S01E05.Caught.in.the.Web.720p.HDTV.x264-GRP")
+    assert r.origin == .Some(.Tv)
+    assert read("Lantern.S01E05.The.French.Kitchen.1080p.WEB.h264-GRP").languages.is_empty()
+}
+test "which sound" {
+    assert read("Lantern.2019.1080p.BluRay.DTS-HD.MA.5.1.x264-GRP").sounds == [Sound.DtsHd]
+    assert read("Lantern.2019.1080p.BluRay.DTS-HD.MA.5.1.x264-GRP").channels == "5.1"
+    assert read("Lantern.2019.1080p.BluRay.TrueHD71.x264-GRP").channels == "7.1"
+    assert read("Lantern.2019.1080p.WEB.AAC2.0.x264-GRP").sounds == [Sound.Aac]
+    assert read("Lantern.2019.1080p.WEB.AC-3.x264-GRP").sounds == [Sound.Ac3]
+    assert read("Lantern.2019.1080p.WEB.DD+5.1.x264-GRP").channels == "5.1"
+}
+test "colour" {
+    assert read("Lantern.2019.2160p.WEB.HDR10+.HEVC-GRP").bright == [Bright.Hdr10Plus]
+    assert read("Lantern.2019.2160p.WEB.DoVi.HEVC.10bit-GRP").bits == .Some(10)
+}
+test "which languages" {
+    assert read("Lantern.S01E01.GERMAN.DL.1080p.WEB.h264-GRP").languages == ["de"]
+    assert read("Lantern.S01E01.GERMAN.DL.1080p.WEB.h264-GRP").many_languages
+    assert !read("Lantern.S01E01.1080p.WEB-DL.h264-GRP").many_languages
+    assert read("Lantern.2019.1080p.BluRay.Ita.Eng.x265-GRP").languages == ["it", "en"]
+    let r = read("Lantern.2019.1080p.WEB.H265.Ita.AC3.5.1.Sub.Ita.Eng-GRP")
+    assert r.languages == ["it"] && r.subtitles == ["it", "en"]
+    assert read("Lantern.2019.ENG.SUBS.1080p.WEB.h264-GRP").subtitles == ["en"]
+    assert read("Lantern.2019.VOSTFR.1080p.WEB.h264-GRP").subtitles == ["fr"]
+}
+fn made_by(tail: str) -> str { read("Lantern.S01E01.$tail").group }
+
+test "the group is the last word" {
+    for tail in ["1080p.WEB.h264-GRP", "1080p.WEB.h264-GRP.mkv", "1080p.WEB.h264-GRP[site]", "1080p.WEB.h264-GRP [site].mkv", "1080p.WEB.h264-GRP.REPACK", "1080p.WEB.h264-GRP-Obfuscated",
+        "1080p.WEB.h264-GRP-AsRequested-Obfuscated", "1080p.WEB.h264-GRP[42]-AsRequested", "1080p.WEB.h264-GRP REPOST", "1080p.WEB.x265.GRP", "1080p.WEB.x265.GRP.REPACK", "1080p.BluRay.DTS.5.1.GRP", "1080p.WEB.h264-GRP.site",
+        "Title (1080p WEB x265 AAC 5.1 GRP)", "Title (1080p WEB x265 AAC 5.1 GRP) [site]", "GERMAN.1080p.WEB.h264-GRP.vol03+04.par2"] {
+        assert made_by(tail) == "GRP"
+    }
+    assert made_by("1080p.WEB.h264-MAX") == "MAX" && made_by("1080p.WEB.h264-FLAC") == ""
+    assert made_by("1080p.WEB.h264-Grp_One") == "Grp_One" && made_by("1080p.WEB.h264-G.R.P") == "G.R.P"
+}
+test "no group is better than a wrong one" {
+    for tail in ["1080p.WEB-DL", "1080p.WEB-DL.AAC2.0.H.264", "1080p.Blu-ray", "1080p.WEB.h264", "The.Long.Road", "1080p.BluRay.AC-3", "1080p.WEB [1A2B3C4D]", "DVD-R", "Going-Home.[DVDRip]", ""] {
+        assert made_by(tail) == ""
+    }
+}
+test "the group in front" {
+    assert read("[Tall-Subs] Hoshi no Umi - 05 [1080p]").group == "Tall-Subs"
+    assert read("[Tall & Wide] Hoshi no Umi - 05 [1080p]").group == "Tall & Wide"
+    assert read("[03/12] Hoshi no Umi - 05 [1080p]").group == ""
+    assert read("[1080p] Hoshi no Umi - 05").group == ""
+    assert read("[ www.example.org ] Lantern.S01E01.1080p.WEB.h264-GRP").group == "GRP"
+}
+test "second and third tries" {
+    assert read("Lantern.S01E01.1080p.WEB.h264-GRP").repack == 0
+    assert read("Lantern.S01E01.PROPER.1080p.WEB.h264-GRP").repack == 1
+    assert read("Lantern.S01E01.REAL.PROPER.1080p.WEB.h264-GRP").repack == 2
+    assert read("Lantern.S01E01.REPACK2.1080p.WEB.h264-GRP").repack == 2
+    assert read("Lantern.S01E01v3.1080p.WEB.h264-GRP").repack == 2
+    assert read("[Grp] Lantern - 05 v2 [1080p]").repack == 1
+    assert read("Lantern.S01E01.A.Proper.Lamp.1080p.WEB.h264-GRP").repack == 0
+}
+test "samples and extras" {
+    assert read("Lantern.S01E01.1080p.WEB.h264-GRP.sample.mkv").sample
+    assert read("sample-lantern.s01e01.1080p.web.h264-grp.mkv").sample
+    assert !read("Lantern.S01E01.Free.Sample.Day.1080p.WEB.h264-GRP").sample
+    assert read("Lantern.1994.Extras.1080p.BluRay.x264-GRP").extras
+    assert read("Lantern.2013.Documentary.1080p.BluRay.x264-GRP").extras
+    assert read("Lantern.S03.Extras.1080p.BluRay.x264-GRP").extras
+    assert !read("Lantern (1995) + Featurettes (1080p BluRay x265 Grp)").extras
+    assert !read("Lantern.S01E05.Extras.1080p.WEB.h264-GRP").extras
+}

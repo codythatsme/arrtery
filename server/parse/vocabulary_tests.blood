@@ -1,0 +1,20 @@
+namespace parse
+
+fn from_where(name: str) -> str {
+    match country_at(words(name), 1) { .Some(c) => c.code, .None => "" }
+}
+test "a short country is only one in capitals, or where nothing is" {
+    assert from_where("Lantern US S01") == "US" && from_where("lantern us s01") == "US" && from_where("Lantern Us S01") == ""
+    assert from_where("Lantern it S01") == "" && from_where("Lantern IT S01") == "IT"
+    assert from_where("Lantern Au S01") == "AU"                          // no word in any title
+    assert from_where("Lantern Australia S01") == "AU" && from_where("Lantern New Zealand") == "NZ"
+}
+test "sizes in two numbers" {
+    assert look_of("1920x816") == .Some(.P1080) && look_of("1280x534") == .Some(.P720) && look_of("3840x1600") == .Some(.P2160) && look_of("640x360") == .Some(.Lower)
+    assert look_of("1x02") is .None && look_of("10x265") is .None && look_of("1081p") is .None && look_of("p") is .None && look_of("") is .None
+}
+test "a word is technical only where it cannot be anything else" {
+    assert technical(words("The Web Between"), 1) == false
+    assert technical(words("Lantern WEB h264"), 1) && technical(words("Lantern WEB-GRP"), 1) && technical(words("Lantern (WEB)"), 1)
+    assert !technical(words("Cam Goes Home"), 0) && technical(words("Lantern 1080p CAM"), 2)
+}

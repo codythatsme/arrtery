@@ -1,0 +1,737 @@
+/// Deciding which title and which units a name means. Sure, or ask: see "Numbering" in docs/architecture.md.
+namespace parse
+
+/// Every answer says why, in words for a person.
+@derive(Eq, Show) pub enum Fit {
+    Sure { title: u64, units: Vec<u64>, pack: bool, why: str }
+    Unsure { maybe: Vec<Guess>, why: str }      // the likeliest first
+    No { why: str }
+}
+/// `says` is what the name says in its own numbers. `units` is empty when we do not know which it means.
+@derive(Eq, Show) pub struct Guess { title: u64, units: Vec<u64>, says: Says }
+
+pub const NO_EPISODES: str = "the title fits, but its episodes are not known yet"
+
+/// What one title could make of a name.
+@derive(Eq, Show) priv enum Ruling { Out { why: str }, In { case: Case } }
+@derive(Eq, Show) priv struct Case {
+    title: u64                    // index
+    readings: Vec<Reading> = []   // the units it could mean, the likeliest first
+    says: Says = .Nothing
+    pack: bool = false
+    doubt: str = ""               // empty = sure
+    why: str = ""
+    words: u64 = 0                // of the name that the title explains
+    main: bool = false
+    backed: bool = false          // by a year or a country
+}
+
+/// Which title and units `name` means.
+pub fn Known.fit(k: Known, name: Read) -> Fit {
+    let words = name.words[..]
+    let hits: Vec<Hit> = []
+    for start in title_starts(words) {
+        hits_at(k, words, start, mut hits)
+    }
+    if hits.is_empty() {
+        return .No { why: "no title we know starts like this" }
+    }
+    let cases: Vec<Case> = []
+    let nearest = ""
+    let reach: u64 = 0
+    for hit in hits {
+        let ruling = match k.titles[hit.key.title].kind {
+            .Film => film(k, name, hit),
+            .Show => show(k, name, hit),
+        }
+        match ruling {
+            .In { case } => cases.push(case.clone()),
+            .Out { why } => {
+                // Of two equally near misses, tell the one about the right kind of thing.
+                let likely = hit.key.film == (name.says is .Nothing)
+                if hit.to > reach || hit.to == reach && likely {
+                    nearest = why.clone()
+                    reach = hit.to
+                }
+            }
+        }
+    }
+    if cases.is_empty() {
+        return .No { why: nearest }
+    }
+    cases.sort_by { a, b => std.Ord.cmp(rank(b), rank(a)) }
+    let best = cases[0].clone()
+    let maybe: Vec<Guess> = []
+    for c in cases {
+        // A sure answer is only in question when another title has a claim on the same words.
+        if best.doubt.is_empty() && !rivals(c, best) && c.title != best.title {
+            continue
+        }
+        let title = k.titles[c.title].id
+        if c.readings.is_empty() && !maybe.any({ g => g.title == title }) {
+            maybe.push(Guess { title, units: [], says: c.says.clone() })
+        }
+        for r in c.readings {
+            if !maybe.any({ g => g.title == title && g.units == r.units }) {
+                maybe.push(Guess { title, units: r.units.clone(), says: c.says.clone() })
+            }
+        }
+    }
+    maybe.truncate(MOST_GUESSES)
+    let rival = cases.find_index { c => c.title != best.title && rivals(c, best) }
+    if rival is .Some(r) {
+        return .Unsure { maybe, why: "it could be ${full_name(k.titles[best.title])} or ${full_name(k.titles[cases[r].title])}" }
+    }
+    if !best.doubt.is_empty() {
+        return .Unsure { maybe, why: best.doubt }
+    }
+    let units: Vec<u64> = if best.readings.is_empty() { [] } else { best.readings[0].units.clone() }
+    .Sure { title: k.titles[best.title].id, units, pack: best.pack, why: best.why }
+}
+
+priv const MOST_GUESSES: u64 = 6
+
+/// Sure before unsure, then who explains more words, then a title's own name before an alias, then a year that fits.
+priv fn rank(c: Case) -> u64 {
+    let sure: u64 = if c.doubt.is_empty() { 2 } else if c.doubt == NO_EPISODES { 1 } else { 0 }
+    sure * 1000000 + c.words * 4 + (if c.main { 2 } else { 0 }) + (if c.backed { 1 } else { 0 })
+}
+
+/// Whether another title could be meant just as well, or is waiting for something this name does not say.
+priv fn rivals(other: Case, best: Case) -> bool {
+    if rank(other) == rank(best) {
+        return true
+    }
+    other.words >= best.words && best.doubt.is_empty() && !best.main && !best.backed
+}
+
+priv fn full_name(t: Title) -> str {
+    let .Some(y) = t.year else { return t.name.clone() }
+    if t.name.contains("$y") { t.name.clone() } else { "${t.name} ($y)" }
+}
+
+// ---- between the title and the episode
+
+/// What stands there. Anything that is not one of these belongs to the title of something else.
+@derive(Eq, Show) priv struct Between {
+    year: Option<u32> = .None
+    country: str = ""
+    season: Option<u32> = .None
+    day: Option<Day> = .None
+    part: str = ""                // "Part 2 - 05" may count from the start of the part
+    number: str = ""              // "Lamp 2 - 05"
+    other: str = ""               // the words nobody can explain
+}
+
+priv fn between(k: Known, words: [Word], from: u64, to: u64, title: u64) -> Between {
+    let b = Between {}
+    let i = from
+    while i < to {
+        let text = word(words, i)
+        let same = same_title(k, words, i, to, title)
+        if same > i + 1 || same > i && words[i].bracket != 0 {
+            i = same                                        // "9 - Number Nine - 05": its other name
+        } else if day_at(words, i) is .Some(d) && i + d.used <= to && d.days.len() == 1 {
+            b.day = .Some(d.days[0])
+            i = i + d.used
+        } else if b.year is .None && year(text) is .Some(y) {
+            b.year = .Some(y)
+            i = i + 1
+        } else if season_at(words, i) is .Some(s) && i + s.used <= to {
+            b.season = .Some(s.season)
+            i = i + s.used
+        } else if text is "part" | "cour" && counted(word(words, i + 1)) is .Some(_) && i + 1 < to {
+            b.part = "$text ${word(words, i + 1)}"
+            i = i + 2
+        } else if b.country.is_empty() && b.other.is_empty() && country_at(words, i) is .Some(c) && i + c.used <= to {
+            b.country = c.code
+            i = i + c.used
+        } else if i == from && i + 1 == to && counted(text) is .Some(n) && n > 1 && n < 20 {
+            b.number = text.to_owned()
+            i = i + 1
+        } else {
+            if text != "complete" && b.other.len() < 60 {
+                if !b.other.is_empty() {
+                    b.other.push(" ")
+                }
+                b.other.push(text)
+            }
+            i = i + 1
+        }
+    }
+    b
+}
+
+/// Behind the last word of the same title's name, if it starts at `from` and ends by `to`.
+priv fn same_title(k: Known, words: [Word], from: u64, to: u64, title: u64) -> u64 {
+    let found: Vec<Hit> = []
+    hits_at(k, words[..to], from, mut found)
+    let end = from
+    for h in found {
+        if h.key.title == title {
+            end = std.num.max(end, h.to)
+        }
+    }
+    end
+}
+
+// ---- films
+
+/// A film is its name and its year. Without the year it is never sure.
+priv fn film(k: Known, name: Read, hit: Hit) -> Ruling {
+    let words = name.words[..]
+    let t = k.titles[hit.key.title]
+    let stop = first_technical(words, hit.to)
+    for i in hit.to..stop {
+        if stated(word(words, i)) is .Some(_) {
+            return .Out { why: "it is an episode, and ${t.name} is a film" }
+        }
+    }
+    let case = Case { title: hit.key.title, readings: [Reading { units: t.units.map { u => u.id }, missing: [] }], words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
+    let at = last_year(words, hit.to, stop) ?? stop
+    let extra = before_year(words, hit.to, at)
+    if at == stop {
+        if !extra.is_empty() || hit.key.words < 2 && stop > hit.to {
+            return .Out { why: "“$extra” stands behind the title, and there is no year" }
+        }
+        case.doubt = "the name gives no year"
+        return .In(case)
+    }
+    if t.units.is_empty() {
+        case.doubt = "we know nothing about this film yet"
+        return .In(case)
+    }
+    let said = year(word(words, at)) ?? 0
+    let .Some(own) = t.year else {
+        case.doubt = "we do not know which year this film is from"
+        return .In(case)
+    }
+    let apart = if said > own { said - own } else { own - said }
+    let twin = t.has_namesake || hit.key.shared
+    if apart > 1 {
+        return .Out { why: "it is from $said, and ${t.name} is from $own" }
+    }
+    if name.extras || name.sample {
+        return .Out { why: "it is something that goes with the film, not the film" }
+    }
+    if !extra.is_empty() {
+        if apart > 0 || hit.key.words < 2 {
+            return .Out { why: "“$extra” stands between the title and the year, so it is probably another film" }
+        }
+        case.doubt = "title and year fit, but “$extra” stands between them"
+        return .In(case)
+    }
+    let behind = behind_year(words, at + 1, stop)
+    if !behind.is_empty() {
+        case.doubt = "title and year fit, but “$behind” stands behind them"
+        return .In(case)
+    }
+    case.backed = apart == 0
+    if apart > 0 && twin {
+        case.doubt = "the year is off by one, and another film has the same name"
+    }
+    case.why = if apart == 0 { "title and year fit" } else { "the title fits, and the year is off by one" }
+    .In(case)
+}
+
+/// The words between title and year that could belong to the title of another film.
+priv fn before_year(words: [Word], from: u64, to: u64) -> str {
+    let own = word(words, to)
+    unexplained(words, from, to) { i =>
+        let text = word(words, i)
+        // "Final" alone could be a title. "Final Cut" could not.
+        let cut = edition(text) && (sure_edition(text) || (i + 1 < to && edition(word(words, i + 1))) || (i > from && edition(word(words, i - 1))))
+        cut || text == own || text is "the" | "movie" | "film" | "part" | "one" | "i" | "1" | "s"
+    }
+}
+
+/// The words behind the year that are not about the copy. `to` is where the technical part begins.
+priv fn behind_year(words: [Word], from: u64, to: u64) -> str {
+    // With nothing technical in it, the name is a file's own: "Lantern (2019) {id-1}.mkv", "Lantern.2019-GRP".
+    let file = to == words.len()
+    unexplained(words, from, to) { i =>
+        let text = word(words, i)
+        // "Harbour Cut", "35th Anniversary": the name of an edition ends in one of these.
+        let named = [i, i + 1, i + 2, i + 3].any { at => at < to && word(words, at) is "cut" | "version" | "edition" | "ed" | "anniversary" | "remastered" | "collection" }
+        named || edition(text) || label(words, i) || country_at(words, i) is .Some(_) || text is "eur" | "the" | "movie" | "film" | "s" || (text.len() == 1 && number(text) is .Some(_))
+            || gap(words, i).contains("+") || (file && (file_end(text) || words[i].bracket != 0 || i + 1 == to && gap(words, i) == "-"))
+    }
+}
+
+priv fn unexplained(words: [Word], from: u64, to: u64, fine: |u64| -> bool) -> str {
+    let out = ""
+    for i in from..to {
+        if !fine(i) {
+            if !out.is_empty() {
+                out.push(" ")
+            }
+            out.push(word(words, i))
+        }
+    }
+    out
+}
+
+// ---- shows
+
+priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
+    let words = name.words[..]
+    let t = k.titles[hit.key.title]
+    let m = marker(words, hit.to)
+    if m.says is .Nothing {
+        return .Out { why: "it names ${t.name}, but no episode, season or day" }
+    }
+    let b = between(k, words, hit.to, m.at, hit.key.title)
+    if !b.other.is_empty() {
+        return .Out { why: "“${b.other}” stands between the title and the episode, so it is probably another show" }
+    }
+    if m.says is .Numbers { season: .None, marked: false, .. } && b.season is .None && !t.numberings.any({ n => !n.seasons }) {
+        return .Out { why: "it has only a bare number, and ${t.name} is not counted that way" }
+    }
+    let season = match m.says {
+        .Episodes { season, .. } => Option.Some(season),
+        .Seasons { first, .. } => Option.Some(first),
+        .Numbers { season, .. } => either(season, either(b.season, hit.key.season)),
+        _ => Option<u32>.None,
+    }
+    let case = Case { title: hit.key.title, says: m.says.clone(), words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
+
+    // Year and country: a wrong one means another show, and a right one tells it from its namesakes.
+    if hit.key.said {
+        case.backed = true
+    } else if hit.key.must && (hit.key.year is .Some(_) && b.year != hit.key.year || !hit.key.country.is_empty() && b.country != hit.key.country && !(b.country.is_empty() && b.year is .Some(_) && b.year == t.year)) {
+        return .Out { why: "that name only means ${full_name(t)} with its year or country" }
+    }
+    if b.year is .Some(y) {
+        match year_fits(t, hit.key, y, season) {
+            .Exact => case.backed = true,
+            .Close if hit.key.shared || t.has_namesake => case.doubt = "the year is close, but another show has the same name",
+            .Close => {}
+            .No => return .Out { why: "the year $y does not fit ${full_name(t)}" },
+        }
+    }
+    if !b.country.is_empty() {
+        if b.country == t.country || b.country == hit.key.country || t.aliases.any({ a => a.country == b.country }) {
+            case.backed = true
+        } else if t.country.is_empty() && hit.key.country.is_empty() {
+            case.doubt = "it says ${b.country}, and we do not know where ${t.name} is from"
+        } else {
+            return .Out { why: "it is the one from ${b.country}, and ${t.name} is not" }
+        }
+    } else if !hit.key.country.is_empty() && !hit.key.must && !case.backed {
+        case.doubt = "it does not say which country's ${t.name} it is"
+    }
+
+    if m.says is .Episodes { .. } | .Seasons { .. } && b.season is .Some(_) && b.season != season {
+        say(mut case, "it names two different seasons")
+    }
+    settle(k, name, hit.key, m, b, season, mut case)
+    if (hit.key.shared || t.has_namesake) && !case.backed && (case.doubt.is_empty() || case.doubt == NO_EPISODES) {
+        case.doubt = "another show is called ${t.name} too, and the name has no year or country"
+    }
+    .In(case)
+}
+
+priv fn either(a: Option<u32>, b: Option<u32>) -> Option<u32> { if a is .Some(_) { a } else { b } }
+
+@derive(Copy, Eq, Show) priv enum YearFit { Exact, Close, No }
+
+priv fn year_fits(t: Title, key: Key, year: u32, season: Option<u32>) -> YearFit {
+    if t.year == .Some(year) || key.year == .Some(year) {
+        return .Exact
+    }
+    // Some write the year a later season came out. One may run past New Year.
+    let near = false
+    let dated = false
+    if season is .Some(s) && s > 0 {
+        for n in t.numberings {
+            for spot in n.spots {
+                if n.seasons && spot.season == s && airs(t, spot.unit) is .Some(d) {
+                    if d.year == year {
+                        return .Exact
+                    }
+                    dated = true
+                    near = near || d.year == year + 1 || d.year + 1 == year
+                }
+            }
+        }
+    }
+    if near {
+        return .Close
+    }
+    let .Some(own) = t.year else { return .Close }
+    let apart = if year > own { year - own } else { own - year }
+    if apart == 1 {
+        return .Close
+    }
+    // Without days there is only the calendar: a season takes half a year to three.
+    let guess = season ?? 1
+    if !dated && guess > 1 && year > own && apart * 2 >= guess - 1 && apart <= 3 * (guess - 1) { .Close } else { .No }
+}
+
+priv fn airs(t: Title, unit: u64) -> Option<Day> {
+    for u in t.units {
+        if u.id == unit {
+            return u.airs
+        }
+    }
+    .None
+}
+
+// ---- numberings
+
+/// What the name's numbers mean when they are read one way.
+@derive(Eq, Show) priv struct Reading {
+    units: Vec<u64>
+    missing: Vec<u32>             // said, but not in the list
+}
+
+/// Tries every way the show is counted, and lets days and names decide between them.
+priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Option<u32>, mut case: Case) {
+    let t = k.titles[key.title]
+    let doubt = if !m.unclear.is_empty() { m.unclear.clone() } else if !b.number.is_empty() { "the ${b.number} behind the title could be a season or another show" } else if !b.part.is_empty() { "it counts from ${b.part}" } else { "" }
+    if case.says is .Numbers { season: .None, numbers, marked } && season is .Some(_) {
+        case.says = .Numbers { season, numbers: numbers.clone(), marked }      // the title or the words behind it said so
+    }
+    if t.units.is_empty() || t.numberings.all({ n => n.spots.is_empty() }) {
+        let special = match m.says {
+            .Odd { what } => "$what is not one of the numbered episodes",
+            .Episodes { episodes, .. } if episodes.contains(0) => "episode 0 is a special",
+            .Numbers { numbers, .. } if numbers.contains(0) => "number 0 is a special",
+            _ => "",
+        }
+        let two_ways = m.says is .Numbers { marked: false, .. } && (season ?? 1) > 1
+        for why in [special, doubt, if two_ways { "its number could count from the season or from the first episode" } else { "" }, if key.season is .Some(_) && key.season != season { conflict(key.season, season) } else { "" }, NO_EPISODES] {
+            if !why.is_empty() {
+                say(mut case, why)
+            }
+        }
+        return
+    }
+    let readings: Vec<Reading> = []
+    match m.says {
+        .Episodes { season: s, episodes } => {
+            by_season(t, s, episodes, mut readings)
+            if key.season is .Some(own) && own != s {
+                by_season(t, own, episodes, mut readings)   // a season with a name of its own may start again at S01
+            }
+            if readings.is_empty() && s == 1 && key.season is .None {
+                by_count(t, episodes, .None, mut readings)  // "S01E41" of a show whose first season has 24
+            }
+        }
+        .Numbers { numbers, .. } => {
+            if season is .Some(s) {
+                by_season(t, s, numbers, mut readings)
+                by_count(t, numbers, .Some(s), mut readings)
+            } else {
+                by_count(t, numbers, .None, mut readings)
+                if only_season(t) is .Some(s) {
+                    by_season(t, s, numbers, mut readings)
+                } else if readings.is_empty() {
+                    say(mut case, "it gives no season")
+                }
+            }
+        }
+        .Seasons { first, last } => {
+            whole(t, first, last, mut readings)
+            if key.season is .Some(own) && first == last && own != first {
+                whole(t, own, own, mut readings)
+            }
+            case.pack = true
+        }
+        .Days { days } => {
+            for day in days {
+                for u in t.units {
+                    if u.airs == .Some(day) {
+                        readings.push(Reading { units: [u.id], missing: [] })
+                    }
+                }
+            }
+            if readings.is_empty() {
+                say(mut case, "no episode was shown that day")
+            }
+            case.backed = case.backed || readings.len() == 1
+        }
+        .Everything => {
+            readings.push(Reading { units: t.units.map { u => u.id }, missing: [] })
+            say(mut case, "it holds everything up to some point, and does not say which")
+            case.pack = true
+        }
+        .Odd { what } => say(mut case, "$what is not one of the numbered episodes"),
+        .Nothing => {}
+    }
+    drop_poorer(mut readings)
+    let settled = weigh(k, name, key.title, m, b, mut readings, mut case)
+    if readings.is_empty() {
+        say(mut case, "that is not in the list of episodes")
+        return
+    }
+    case.readings = readings.clone()
+    if !doubt.is_empty() {
+        say(mut case, doubt)
+    }
+    if readings.len() > 1 {
+        say(mut case, if m.says is .Days(_) { "more than one episode fits that day" } else { "the ways this show is counted disagree about which episode it is" })
+    }
+    if !readings[0].missing.is_empty() {
+        say(mut case, "${numbers_text(readings[0].missing)} is not in the list of episodes")
+    }
+    case.why = if settled.is_empty() { "title and ${if case.pack { "season" } else { "episode" }} fit" } else { settled }
+}
+
+priv fn conflict(own: Option<u32>, said: Option<u32>) -> str { "the name means season ${own ?? 0}, and it says season ${said ?? 0}" }
+
+/// The first doubt is the one worth telling.
+priv fn say(mut case: Case, doubt: str) {
+    if case.doubt.is_empty() {
+        case.doubt = doubt.clone()
+    }
+}
+
+priv fn numbers_text(ns: Vec<u32>) -> str { "episode ${std.text.join(ns.map { n => "$n" }, ", ")}" }
+
+/// The season, when the show has had only one.
+priv fn only_season(t: Title) -> Option<u32> {
+    let only: Option<u32> = .None
+    for n in t.numberings {
+        for s in n.spots {
+            if n.seasons && s.season > 0 {
+                if only is .Some(o) && o != s.season {
+                    return .None
+                }
+                only = .Some(s.season)
+            }
+        }
+    }
+    only
+}
+
+priv fn by_season(t: Title, season: u32, episodes: Vec<u32>, mut out: Vec<Reading>) {
+    for n in t.numberings {
+        if n.seasons {
+            look_up(n, season, episodes, mut out)
+        }
+    }
+}
+
+/// Counted from the first episode. With a season, only what falls inside it.
+priv fn by_count(t: Title, episodes: Vec<u32>, season: Option<u32>, mut out: Vec<Reading>) {
+    for n in t.numberings {
+        if n.seasons {
+            continue
+        }
+        let found: Vec<Reading> = []
+        look_up(n, 0, episodes, mut found)
+        for r in found {
+            let inside = match season {
+                .Some(s) => r.units.all { u => t.numberings.any { o => o.seasons && o.spots.any { x => x.unit == u && x.season == s } } },
+                .None => true,
+            }
+            if inside {
+                add_reading(mut out, r)
+            }
+        }
+    }
+}
+
+priv fn look_up(n: Numbering, season: u32, episodes: Vec<u32>, mut out: Vec<Reading>) {
+    let r = Reading { units: [], missing: [] }
+    for e in episodes {
+        let before = r.units.len()
+        for s in n.spots {
+            if s.season == season && s.episode == e && !r.units.contains(s.unit) {
+                r.units.push(s.unit)
+            }
+        }
+        if r.units.len() == before {
+            r.missing.push(e)
+        }
+    }
+    if !r.units.is_empty() {
+        add_reading(mut out, r)
+    }
+}
+
+priv fn whole(t: Title, first: u32, last: u32, mut out: Vec<Reading>) {
+    for n in t.numberings {
+        if !n.seasons {
+            continue
+        }
+        let r = Reading { units: [], missing: [] }
+        for season in first..=last {
+            let before = r.units.len()
+            for s in n.spots {
+                if s.season == season && !r.units.contains(s.unit) {
+                    r.units.push(s.unit)
+                }
+            }
+            if r.units.len() == before {
+                r.units.clear()
+                break
+            }
+        }
+        if !r.units.is_empty() {
+            add_reading(mut out, r)
+        }
+    }
+}
+
+priv fn add_reading(mut out: Vec<Reading>, r: Reading) {
+    let sorted = r.units.clone()
+    sorted.sort()
+    let same = out.any { have =>
+        let other = have.units.clone()
+        other.sort()
+        other == sorted && have.missing.len() <= r.missing.len()
+    }
+    if !same {
+        out.push(r.clone())
+    }
+}
+
+/// A reading that lacks an episode gives way to one that has the same ones and more.
+priv fn drop_poorer(mut readings: Vec<Reading>) {
+    let full: Vec<Reading> = [r.clone() for r in readings if r.missing.is_empty()]
+    readings.retain { r => r.missing.is_empty() || !full.any { f => r.units.all { u => f.units.contains(u) } } }
+}
+
+/// Uses what else the name says: the episode's own name, a day beside the number, and when it was posted.
+/// Answers what settled it, if something had to.
+priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readings: Vec<Reading>, mut case: Case) -> str {
+    let t = k.titles[title]
+    let settled = ""
+    if case.pack || readings.is_empty() {
+        return settled
+    }
+    let single = readings.all { r => r.units.len() == 1 }
+    let called = if single { units_called(k, title, name.words[..], m.to) } else { [] }
+    if !called.is_empty() {
+        let fits: Vec<Reading> = [r.clone() for r in readings if called.contains(r.units[0])]
+        if fits.len() == 1 {
+            if readings.len() > 1 {
+                settled = "the episode's name settles which one it is"
+            }
+            case.backed = true
+            readings = fits
+        } else if fits.is_empty() && called.len() == 1 && case.doubt.is_empty() && unlike(k, title, called[0], readings) {
+            // Shows get renumbered, and then the number is from before or after. Names stay.
+            settled = "the number belongs to another episode in our list, but the episode's name is this one's"
+            case.backed = true
+            readings = [Reading { units: called.clone(), missing: [] }]
+        } else if fits.is_empty() {
+            say(mut case, "number and episode name do not belong together")
+        }
+    }
+    let beside = if b.day is .Some(_) { b.day } else { day_behind(name.words[..], m.to) }
+    if beside is .Some(day) && m.says is .Episodes { .. } | .Numbers { .. } {
+        let fits: Vec<Reading> = [r.clone() for r in readings if r.units.any { u => airs(t, u) == .Some(day) }]
+        if !fits.is_empty() {
+            if readings.len() > fits.len() {
+                settled = "the day it was shown settles which one it is"
+            }
+            case.backed = true
+            readings = fits
+        } else if t.units.any({ u => u.airs == .Some(day) }) {
+            say(mut case, "number and day belong to different episodes")
+        }
+    }
+    if name.posted is .Some(posted) {
+        let possible: Vec<Reading> = [r.clone() for r in readings if !r.units.any { u => days_after(airs(t, u), posted) < -2 }]
+        if possible.is_empty() {
+            say(mut case, "it was posted before that episode was shown")
+        } else {
+            if possible.len() < readings.len() {
+                settled = "only one of the possible episodes had been shown when it was posted"
+            }
+            readings = possible
+            if m.says is .Numbers { season: .None, numbers, .. } && newer(t, numbers, posted) is .Some(u) && !readings[0].units.contains(u) {
+                say(mut case, "a newer episode with that number was shown just then")
+            }
+            // A new episode is posted within days. That is as good as a year.
+            case.backed = case.backed || readings.len() == 1 && readings[0].units.all { u => days_after(airs(t, u), posted) <= 3 }
+        }
+    }
+    settled
+}
+
+/// Whether an episode's name is long enough, and different enough from those the number could mean, to overrule
+/// the number. "Return Home" could be a careless "The Return Home".
+priv fn unlike(k: Known, title: u64, unit: u64, readings: Vec<Reading>) -> bool {
+    let name = unit_name(k, title, unit)
+    name.len() >= 10 && readings.all { r =>
+        let other = unit_name(k, title, r.units[0])
+        other.is_empty() || !other.contains(name) && !name.contains(other)
+    }
+}
+priv fn unit_name(k: Known, title: u64, unit: u64) -> str {
+    let units = k.titles[title].units
+    for i in 0..units.len() {
+        if units[i].id == unit {
+            return k.unit_names[title][i].clone()
+        }
+    }
+    ""
+}
+
+/// An episode of some season with one of these numbers that was new when the name was posted.
+priv fn newer(t: Title, numbers: Vec<u32>, posted: Day) -> Option<u64> {
+    for n in t.numberings {
+        for s in n.spots {
+            if n.seasons && numbers.contains(s.episode) {
+                let days = days_after(airs(t, s.unit), posted)
+                if days >= -2 && days <= 3 {
+                    return .Some(s.unit)
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// How many days `posted` is after `aired`. Far apart when it is not known when it aired.
+priv fn days_after(aired: Option<Day>, posted: Day) -> i64 {
+    match aired {
+        .Some(d) => posted.count() - d.count(),
+        .None => 99999,
+    }
+}
+
+priv fn day_behind(words: [Word], from: u64) -> Option<Day> {
+    for i in from..first_technical(words, from) {
+        if day_at(words, i) is .Some(d) && d.days.len() == 1 {
+            return .Some(d.days[0])
+        }
+    }
+    .None
+}
+
+/// The units whose name stands right behind the number: "S02E05.The.Long.Road.1080p".
+priv fn units_called(k: Known, title: u64, words: [Word], from: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let said = ""
+    let ends_at: Vec<(u64, u64)> = []
+    for i in from..std.num.min(from + 16, words.len()) {
+        said.push(words[i].text)
+        ends_at.push((said.len(), i + 1))
+    }
+    let units = k.titles[title].units
+    for i in 0..units.len() {
+        let name = k.unit_names[title][i]
+        if name.len() < 6 || !said.starts_with(name) || nameless(name) {
+            continue
+        }
+        if ends_at.any({ e => e.0 == name.len() && ends(words, e.1) }) {
+            out.push(units[i].id)
+        }
+    }
+    out
+}
+
+/// "Episode 5" is not a name.
+priv fn nameless(name: str) -> bool {
+    for word in ["episode", "chapter", "part", "folge"] {
+        if name.starts_with(word) && digits(name, word.len()) == name.len() {
+            return true
+        }
+    }
+    false
+}
