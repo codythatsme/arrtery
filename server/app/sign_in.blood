@@ -73,8 +73,9 @@ const FIRST_HOUR: u64 = 3_600
 
 /// The one place that decides who may come in.
 pub fn let_in(req: http.Request) -> Option<Caller> needs { native.Db, Now } fails { native.DbTrouble } {
-    // A script that sends a key means that key, whatever else a browser put beside it.
-    if req.header("Authorization") is .Some(text) { return by_key(text)? }
+    // A script that sends a key means that key, whatever else a browser put beside it. Any other kind is for a proxy in
+    // front of us that has a sign-in of its own, and passes it on.
+    if req.header("Authorization") is .Some(text) && std.text.lower(text.trim()).starts_with("bearer") { return by_key(text)? }
     let header = req.header("Cookie") ?? ""
     for secure in [true, false] {
         for token in cookies(header, cookie_name(SESSION, secure)) {
