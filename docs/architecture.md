@@ -25,8 +25,8 @@ arrtery is one server process and one app. The server is a small core that knows
 | `arrtery` | The public interface. The only package an extension imports. | nothing |
 | `parse` | Release names. Pure text in, facts out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
-| `native` | SQLite and libcurl through C. Gives `Db` and `arrtery.Web`. | C |
-| `store` | The schema, migrations and every SQL statement. | `core`, `native` |
+| `native` | SQLite, libcurl and the disk calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
+| `store` | The schema, migrations and every SQL statement. | `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `extensions/*` | One outside service each. | `arrtery` |
 | `app` | Wiring. The one package that names extensions. | all |
@@ -91,7 +91,7 @@ One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per gra
 
 ## Storage
 
-SQLite in WAL mode, one writer connection and one reader, all SQL in `store`. The file is private to its user (0600) because it holds keys. Migrations only go forward, run inside a transaction, and copy the database file aside first.
+SQLite in WAL mode, one connection that writes and two that only read, all SQL in `store`. Of Blood's `sql` package we use the text, `sql"…"`, and the reading of rows, `@derive(sql.Row)`; asking, transactions and errors are `native.Db`'s. The file is private to its user (0600) because it holds keys. Migrations only go forward, run inside a transaction, and copy the database file aside first.
 
 ## Security
 
