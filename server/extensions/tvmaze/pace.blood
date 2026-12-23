@@ -1,9 +1,11 @@
-/// At most twenty calls in any ten seconds, whoever in arrtery makes them.
+/// How TVmaze wants to be asked: at most twenty calls in any ten seconds, and never more than one connection left
+/// open, or they shut an address out. Both go for the whole of arrtery.
 namespace tvmaze
 
 pub shareable service Pace {
-    /// Waits until this many calls may be made. A `Snag` when too many others are waiting already.
-    fn turn(calls: u64) -> () fails { arrtery.Snag }
+    /// Asks when it is this one's turn, one after the other. `calls`: how many TVmaze will count for it. A `Snag` when
+    /// too many others are waiting already.
+    fn send(ask: arrtery.Ask, calls: u64) -> arrtery.Answer fails { arrtery.Snag }
     /// Nobody asks anything for so many seconds.
     fn rest(seconds: u64) -> ()
 }
@@ -14,15 +16,22 @@ const STEP: u64 = 667_000_000
 const PATIENCE: u64 = 60_000_000_000
 
 /// Provide it once, where arrtery starts.
-pub layer Pace.Shared(): Pace needs { std.sys.Clock } {
+pub layer Pace.Shared(): Pace needs { arrtery.Web, std.sys.Clock } {
     // When the line will be empty, on the clock that never goes back.
     let line: std.sync.Mutex<u64> = open_line()
     defer close_line(move line)
-    fn turn(calls: u64) -> () fails { arrtery.Snag } {
+    let door: std.sync.Mutex<u64> = open_line()
+    defer close_line(move door)
+    fn send(ask: arrtery.Ask, calls: u64) -> arrtery.Answer fails { arrtery.Snag } {
         let now = std.sys.Clock.now()
         let wait = line.with { mut at => take_turn(mut at, now, calls) }
         let .Some(ns) = wait else { fail arrtery.Snag { cause: .Turn, said: "There is a long line of questions for TVmaze. This one comes later." } }
         std.sys.Clock.sleep(std.time.nanos(ns))
+        let heard = door.with { mut n => {
+            n += 1
+            try arrtery.Web.send(ask)
+        } }
+        match move heard { .Ok(a) => a, .Err(s) => fail s }
     }
     fn rest(seconds: u64) -> () {
         let until = std.sys.Clock.now() + seconds * 1_000_000_000 + AT_ONCE * STEP
