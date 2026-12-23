@@ -63,6 +63,8 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `GET` | `/api/now` | Who is watching what. |
 | `GET` | `/api/plays?who=&title=&after=` | What was watched. |
 | `GET` | `/api/overview` | Totals and a daily series for the front page. |
+| `GET` | `/api/questions` | What only the owner can say: downloads or files that vanished all at once, or a missing password. |
+| `POST` | `/api/questions/{id}` | `{removed: true \| false}` or `{password}` |
 | `GET` | `/api/suggestions` | Things to delete or replace. `POST …/{id}` `{do: "yes" \| "no"}` |
 | `GET` | `/api/news?after=` | What happened, newest first. |
 | `GET` | `/api/health` | Every connection and root, and its snag if it has one. |
