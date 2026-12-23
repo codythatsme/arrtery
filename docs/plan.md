@@ -51,6 +51,9 @@ Small, known, and nobody's milestone yet.
 - Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
 - An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
+- No video is opened yet. How long it runs, how sharp it really is and which languages are in it wait for `core.Disk.probe`, and a file whose name does not say has the look `unknown` until then. `core.Disk` and `core.Sources` have no layer yet; `Ledger`, `Library` and `Names` have.
+- Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.
+- A film copied as a disc with `.vob` files is not seen at all.
 - Settings and the picture beside setup are plain next to the rest of the app.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What another program calls our folders, when it runs in a container, has no setting yet: `Kit.roots` says our own paths.

@@ -178,6 +178,7 @@ Measured with an invented library of 2,000 films and 500 shows with 40,000 episo
 | one show with 80 episodes | 0.4 ms |
 | the totals of the front page | 9 ms |
 | taking stock of 38,000 videos when nothing has changed | 220 ms |
+| sorting 38,000 new videos by the folders they belong to | 300 ms |
 
 ## Numbering
 
