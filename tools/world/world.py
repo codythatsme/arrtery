@@ -7,6 +7,7 @@ import threading
 from . import control, posts, video
 from .catalogue import PEOPLE, Catalogue
 from .clock import Clock, iso
+from .hook import Hook
 from .jellyfin import Jellyfin
 from .newznab import Indexer
 from .opensubtitles import OpenSubtitles
@@ -44,7 +45,7 @@ class World:
         self.plex, self.jellyfin, self.sabnzbd = Plex(self), Jellyfin(self), Sabnzbd(self)
         self.opensubtitles = OpenSubtitles(self)
         self.services = {"newznab": Indexer(self, "newznab"), "newznab2": Indexer(self, "newznab2"), "sabnzbd": self.sabnzbd, "plex": self.plex, "plextv": self.plextv,
-                         "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Sink()}
+                         "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook()}
         self.closed = threading.Event()
         threading.Thread(target=self._live, daemon=True).start()
 
@@ -177,9 +178,3 @@ class World:
                 self.spring({"pid": pid})
             if folder:
                 shutil.rmtree(folder, ignore_errors=True)
-
-
-class Sink:
-    """Takes anything. Read it back with GET /world/requests?service=hook."""
-    def answer(self, r, refuse):
-        return Reply(403, "no") if refuse else Reply(200, "ok\n")
