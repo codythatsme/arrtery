@@ -51,7 +51,7 @@ let id = native.write { mut tx =>
 
 ## Requests
 
-`Reach.OnlyThisMachine` is for development builds: `Reach.of(development, allowed)` with `ARRTERY_ALLOW_REAL` decides. It is checked against the address each connection is really made to. A call blocks its thread for up to `wait_ms`; `native.hang_up()` ends them all when arrtery stops. The caller may not set `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Accept-Encoding` or `Expect`; they are dropped. A body has no `Content-Type` unless one is given.
+`Reach.OnlyThisMachine` is for development builds: `Reach.of(development, allowed)` with `ARRTERY_ALLOW_REAL` decides. It is checked against the address each connection is really made to. A call blocks its thread for up to `wait_ms`; `native.hang_up()` ends them all when arrtery stops. With a libcurl older than 7.87, and of the systems below only Ubuntu 22.04 has one, neither holds while a name is being looked up: the call then waits for as long as the system goes on asking its name server, half a minute or so. The caller may not set `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Accept-Encoding` or `Expect`; they are dropped. A body has no `Content-Type` unless one is given.
 
 ## Building
 

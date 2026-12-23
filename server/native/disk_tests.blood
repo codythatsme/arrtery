@@ -77,11 +77,24 @@ test "a copy tells how far it is, and is whole or not there" {
         assert std.sys.Fs.read("$dir/b")? == film
         assert trouble_of(try copy("$dir/a", "$dir/c", { _, _ => false })) == .Some(.Stopped)
         assert !std.sys.Fs.exists("$dir/c")?
+        // Somebody goes on writing to it meanwhile. Half of one and half of another is nothing to keep.
+        for how in [std.sys.OpenHow.Append, .ReadWrite] {
+            std.sys.Fs.write("$dir/w", film)?
+            assert trouble_of(try copy("$dir/w", "$dir/x", { _, _ => scribble("$dir/w", how) ?? (); true })) == .Some(.Changed)
+            assert !std.sys.Fs.exists("$dir/x")?
+        }
         assert trouble_of(try copy("$dir/a", "$dir/no/c", { _, _ => true })) == .Some(.Missing)
         std.sys.Fs.write("$dir/empty", [])?
         copy("$dir/empty", "$dir/empty2", { _, _ => true })?
         assert std.sys.Fs.stat("$dir/empty2")?.len == 0
     } }
+}
+
+/// Into the file that is there. `Fs.write` would put a new one in its place.
+fn scribble(path: str, how: std.sys.OpenHow) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open(path, how)?
+    defer std.sys.Fs.close_quiet(move f)
+    std.sys.Fs.write_all(f, [7, 7, 7])?
 }
 
 test "in the pretend disk every folder is a disk of its own, and can be full" {
