@@ -146,8 +146,12 @@ test "what the server remembers is added once" {
     let _ = d.watch("s", 0, 39)
     let past = arrtery.Past { key: "h1", who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at: d.now }
     assert from_past(SERVER, past, d.plays) is .None
-    let older = arrtery.Past { at: JAN - 9 * DAY, ..past }
+    let older = arrtery.Past { at: JAN - 9 * DAY, ..past.clone() }
     assert from_past(SERVER, older, d.plays) is .Some(p) && p.began == JAN - 9 * DAY && !p.on
+    // From the end of time, as a server with a broken clock may say.
+    let last = arrtery.Past { at: std.u64.MAX, ..past.clone() }
+    let .Some(p) = from_past(SERVER, last, d.plays) else { assert false; return }
+    assert from_past(SERVER, last, [p.clone()]) is .None && from_past(SERVER, past, [p.clone()]) is .Some(_)
 }
 test "what is on screen is recognised by its file, then by its ids, then by its name" {
     let t = a_show(1)

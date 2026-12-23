@@ -29,9 +29,9 @@ const EXTRA_WORDS: [str; 6] = ["sample", "trailer", "featurette", "teaser", "nco
 
 /// A sample, a trailer or a making-of. A title may have such a word in its own name, so the word alone is not enough:
 /// the file must be small beside the biggest one as well.
-fn is_extra(p: Piece, biggest: u64, t: Title) -> bool {
-    let small = p.bytes < biggest / 3
-    let parts = p.path.split("/")
+fn is_extra(path: str, bytes: u64, biggest: u64, t: Title) -> bool {
+    let small = bytes < biggest / 3
+    let parts = path.split("/")
     for i in 0..parts.len() {
         let part = std.text.lower(parts[i])
         if i + 1 < parts.len() {
@@ -51,17 +51,26 @@ pub struct Sorted {
     take: Vec<Taking> = []
     captions: Vec<Beside> = []             // `of` is the path of the video they belong to
     ignored: Vec<Ignored> = []
-    unsure: Vec<str> = []                 // videos nobody can put a number to
+    unsure: Vec<str> = []                 // videos nobody can put a number to, while something ordered is missing
     fault: Option<arrtery.Fault> = .None  // nothing here is of any use, and why
 }
 fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { flaw: .Unfit, said: said.clone() }) }
 
+/// Another video of the same job. Some grabbers hand their files over one at a time.
+@derive(Eq, Show) pub struct Sibling { path: str, bytes: u64 }
+/// The videos a job has besides one of its files. A name without an ending may be a folder with anything in it.
+pub fn siblings_of(file: str, job: Vec<arrtery.File>) -> Vec<Sibling> {
+    job.filter({ f => f.name != file && (ending(f.name) == "" || is_video(f.name)) }).map({ f => Sibling { path: f.name.clone(), bytes: f.bytes } })
+}
+
 /// `ordered`: what the order was for. `needed`: every unit of the title that would be welcome, those included.
-pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: Vec<Piece>) -> Sorted {
+/// `siblings`: what else the job has that is not among the pieces.
+pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, siblings: Vec<Sibling>, pieces: Vec<Piece>) -> Sorted {
     let r = Sorted {}
     let videos: Vec<u64> = []
     let (programs, packed, discs) = (false, false, false)
     let biggest: u64 = 0
+    for s in siblings { biggest = std.num.max(biggest, s.bytes) }
     for i in 0..pieces.len() {
         let p = pieces[i]
         match sort_of(p.path) {
@@ -85,7 +94,7 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: Vec
     }
     let mains: Vec<u64> = []
     for i in videos {
-        if is_extra(pieces[i], biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "A sample or an extra." }) } else { mains.push(i) }
+        if is_extra(pieces[i].path, pieces[i].bytes, biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "A sample or an extra." }) } else { mains.push(i) }
     }
     // The biggest first, so that of two files for one unit the better one is met first.
     mains.sort_by({ (a: u64, b: u64) -> Ordering => {
@@ -93,16 +102,17 @@ pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: Vec
         if o != .Equal { return o }
         a.cmp(b)
     } })
-    if t.name.kind == .Film { sort_film(mut r, ordered, pieces, mains) } else { sort_show(mut r, ordered, needed, pieces, mains) }
-    if r.fault is .None && r.take.is_empty() {
-        r.fault = if r.unsure.len() > 0 { unfit("It does not say which episode is which.") } else { unfit("It holds nothing that is missing.") }
-    }
-    for p in pieces { if sort_of(p.path) == .Captions { sort_captions(mut r, p) } }
+    let others = siblings.filter({ s => !is_extra(s.path, s.bytes, biggest, t) })
+    let alone = mains.len() == 1 && others.is_empty()
+    if t.name.kind == .Film { sort_film(mut r, ordered, needed, others, pieces, mains) } else { sort_show(mut r, ordered, needed, alone, pieces, mains) }
+    if r.fault is .None && r.take.is_empty() && r.unsure.is_empty() { r.fault = unfit("It holds nothing that is missing.") }
+    for p in pieces { if sort_of(p.path) == .Captions { sort_captions(mut r, p, alone) } }
     r
 }
 
-fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
-    let parts = mains.count({ i => part_of(pieces[i].path) > 0 })
+fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, others: Vec<Sibling>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
+    if mains.is_empty() { return }
+    let parts = mains.count({ i => part_of(pieces[i].path) > 0 }) + others.count({ s => part_of(s.path) > 0 })
     if parts > 1 {
         r.fault = unfit("The film is in $parts pieces.")
         return
@@ -110,6 +120,14 @@ fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, pieces: Vec<Piece>, mains: Vec
     let first = pieces[mains[0]]
     if first.read.sure is .No { said } {
         r.fault = unfit(said)
+        return
+    }
+    if !ordered.any({ u => needed.contains(u) }) {
+        r.ignored.push(Ignored { path: first.path.clone(), why: "The film is here already." })
+        return
+    }
+    if others.any({ s => s.bytes > first.bytes }) {
+        r.ignored.push(Ignored { path: first.path.clone(), why: "Smaller than the film itself." })
         return
     }
     r.take.push(Taking { path: first.path.clone(), units: ordered.clone(), bytes: first.bytes })
@@ -124,7 +142,7 @@ fn part_of(path: str) -> u64 {
     0
 }
 
-fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
+fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, alone: bool, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
     let had: Vec<UnitId> = []
     for i in mains {
         let p = pieces[i]
@@ -136,7 +154,7 @@ fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: V
                 continue
             }
             // Many uploads hide what they are inside. With one video and one thing ordered there is nothing to mix up.
-            .Unsure { .. } => if mains.len() == 1 { holds = ordered.clone() }
+            .Unsure { .. } => if alone && ordered.len() == 1 { holds = ordered.clone() }
         }
         if holds.is_empty() {
             r.unsure.push(p.path.clone())
@@ -153,19 +171,25 @@ fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: V
         had.append_cloned(holds)
         r.take.push(Taking { path: p.path.clone(), units: move holds, bytes: p.bytes })
     }
+    // Nobody needs to be asked about what is left over when everything has come.
+    if !ordered.any({ u => needed.contains(u) && !had.contains(u) }) {
+        for path in std.mem.replace(mut r.unsure, []) { r.ignored.push(Ignored { path: path.clone(), why: "Everything that was ordered is here without it." }) }
+    }
 }
 
 /// Subtitles go with the video they are named after, or with the only one there is.
-fn sort_captions(mut r: Sorted, p: Piece) -> () {
-    let name = without_ending(p.path)
+/// Whoever made the upload chose these names. They may hold anything, so every cut is of a string that was compared.
+fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
+    let name = name_of(without_ending(p.path))
     let of = ""
     for v in r.take {
         let stem = without_ending(name_of(v.path))
         // "Subs/Show.S01E02/2_English.srt" is as common as "Show.S01E02.en.srt".
-        if stem != "" && (name_of(p.path).starts_with(stem) || p.path.split("/").any({ part => part == stem })) && stem.len() > without_ending(name_of(of)).len() { of = v.path.clone() }
+        if stem != "" && (name.starts_with(stem) || p.path.split("/").any({ part => part == stem })) && stem.len() > without_ending(name_of(of)).len() { of = v.path.clone() }
     }
-    if of == "" && r.take.len() == 1 { of = r.take[0].path.clone() }
-    let tail = if of != "" && name_of(p.path).starts_with(without_ending(name_of(of))) { name_of(name)[without_ending(name_of(of)).len()..].clone() } else { name_of(name) }
+    if of == "" && alone && r.take.len() == 1 { of = r.take[0].path.clone() }
+    let stem = without_ending(name_of(of))
+    let tail = if stem != "" && name.starts_with(stem) { name[stem.len()..].clone() } else { name.clone() }
     let language = language_in(tail)
     if of == "" || language == "" {
         r.ignored.push(Ignored { path: p.path.clone(), why: if of == "" { "Subtitles for nothing that was taken." } else { "Subtitles that do not say their language." } })
@@ -205,11 +229,12 @@ fn language_in(tail: str) -> str {
     found
 }
 /// ".en.forced.srt", as media servers read it.
-pub fn Beside.tail(a: Beside) -> str {
-    let e = ".${a.language}"
-    if a.foreign_only { e.push(".forced") }
-    if a.for_deaf { e.push(".sdh") }
-    "$e.${ending(a.path)}"
+pub fn Beside.tail(a: Beside) -> str { tail_for(a.language, a.foreign_only, a.for_deaf, ending(a.path)) }
+fn tail_for(language: str, foreign_only: bool, for_deaf: bool, e: str) -> str {
+    let out = ".$language"
+    if foreign_only { out.push(".forced") }
+    if for_deaf { out.push(".sdh") }
+    "$out.$e"
 }
 
 // ---- believing it -------------------------------------------------------------------------------
@@ -237,13 +262,15 @@ pub fn doubt(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Opti
     let long = Minutes.exactly(0)
     for x in units { long = long.plus(x.long(t)) }
     // Lists count the advertisements and the length of the slot, so half is still possible. Specials are any length at all.
+    // Of two episodes one is exactly half, and it is never both of them.
+    let short = if units.len() > 1 { minutes * 3 < long.least * 2 } else { minutes * 2 < long.least }
     if known || t.name.kind == .Film {
-        if minutes * 2 < long.least { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.least}.") }
+        if short { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.least}.") }
         if minutes > long.most * 5 / 2 + 10 { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.most}.") }
     }
     if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("At ${said_bytes(bytes)} for ${said_minutes(minutes)} it cannot be a real picture.") }
     // A post of forty billion bytes with a tiny video in it is a trick.
-    let share = o.bytes / std.num.max(o.holds, 1) * std.num.max(units.len(), 1)
+    let share = std.u64.saturating_mul(o.bytes / std.num.max(o.holds, 1), std.num.max(units.len(), 1))
     if bytes < share / 3 { return unfit("It is ${said_bytes(bytes)}, much smaller than the upload said.") }
     if o.look is .Some(says) && Look.from_picture(p.width, p.height) is .Some(is_really) && step_of(is_really) < step_of(says) {
         return unfit("It says ${says.text()} and is only ${is_really.text()}.")

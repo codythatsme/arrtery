@@ -1,7 +1,8 @@
 /// Filing over a disk and a library in memory, stopped at every moment there is.
 namespace core
 
-struct Thing { at: arrtery.Place, bytes: u64 }
+/// `holds` stands for its bytes: two things with the same are copies.
+struct Thing { at: arrtery.Place, bytes: u64, holds: u64 }
 struct House {
     things: Vec<Thing> = []
     films: Vec<File> = []                 // what the library says it has
@@ -12,8 +13,12 @@ struct House {
     needed: Vec<UnitId> = []
     probe: Probe = Probe { length_ms: 2_580_000, width: 1920, height: 1080 }
     broken: Vec<str> = []                 // files that do not open
+    brief: Vec<str> = []                  // files that run for two minutes
+    answers: Vec<(str, Match)> = []       // what the owner said a name means
+    cuts: bool = false                    // the disk loses the end of what it moves
     away: str = ""                        // a root that is not there
     fuse: Option<u64> = .None             // effects until the process is dead
+    guest: Option<Thing> = .None          // somebody else puts this down at the very moment when we move something
     next: u64 = 1
 }
 fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
@@ -38,10 +43,17 @@ fn House.list(h: House, at: arrtery.Place) -> Option<Vec<Entry>> {
     }
     if out.is_empty() { .None } else { .Some(out) }
 }
-fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, keep: bool) -> () {
-    let .Some(e) = h.stat(from) else { return }
+fn House.thing(h: House, at: arrtery.Place) -> Option<Thing> { h.things.find({ t => t.at == at }) }
+fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, over: bool, keep: bool) -> bool {
+    if h.guest is .Some(g) {
+        h.things.push(g.clone())
+        h.guest = .None
+    }
+    if !over && h.thing(to).is_some() { return false }
+    let .Some(t) = h.thing(from) else { return true }
     h.things.retain({ t => t.at != to && (keep || t.at != from) })
-    h.things.push(Thing { at: to.clone(), bytes: e.bytes })
+    h.things.push(Thing { at: to.clone(), bytes: if h.cuts { t.bytes / 2 } else { t.bytes }, ..t })
+    true
 }
 fn House.finish(mut h: House, f: Filing) -> () {
     for x in mut h.filings { if x.to == f.to && x.order == f.order { x.done = true } }
@@ -68,15 +80,20 @@ layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
         if stop { fail off() }
         std.sync.Shared.with_mutex(s) { mut h => h.stat(at) }
     }
-    fn relocate(from: arrtery.Place, to: arrtery.Place) -> () fails { arrtery.Snag } {
+    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(to, true) || from.root == h.away }
         if stop { fail off() }
-        std.sync.Shared.with_mutex(s) { mut h => h.carry(from, to, false) }
+        std.sync.Shared.with_mutex(s) { mut h => h.carry(from, to, over, false) }
     }
-    fn duplicate(from: arrtery.Place, to: arrtery.Place) -> () fails { arrtery.Snag } {
+    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(to, true) || from.root == h.away }
         if stop { fail off() }
-        std.sync.Shared.with_mutex(s) { mut h => h.carry(from, to, true) }
+        std.sync.Shared.with_mutex(s) { mut h => h.carry(from, to, over, true) }
+    }
+    fn same(a: arrtery.Place, b: arrtery.Place) -> bool fails { arrtery.Snag } {
+        let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(b, false) || a.root == h.away }
+        if stop { fail off() }
+        std.sync.Shared.with_mutex(s) { mut h => h.thing(a) is .Some(x) && h.thing(b) is .Some(y) && x.holds == y.holds }
     }
     fn remove(at: arrtery.Place) -> () fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, true) }
@@ -86,7 +103,7 @@ layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
     fn probe(at: arrtery.Place) -> Probe fails { arrtery.Fault, arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, false) }
         if stop { fail off() }
-        let (broken, p) = std.sync.Shared.with_mutex(s) { mut h => (h.broken.contains(name_of(at.path)), h.probe.clone()) }
+        let (broken, p) = std.sync.Shared.with_mutex(s) { mut h => (h.broken.contains(name_of(at.path)), if h.brief.contains(name_of(at.path)) { Probe { length_ms: 2 * MIN, ..h.probe.clone() } } else { h.probe.clone() }) }
         if broken { fail arrtery.Fault { flaw: .Damaged, said: "It does not open." } }
         p
     }
@@ -104,10 +121,13 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
         out
     } } }
     fn filings(order: OrderId, parcel: str) -> Vec<Filing> { std.sync.Shared.with_mutex(s) { mut h => h.filings.filter({ f => f.order == order && f.parcel == parcel }) } }
-    fn begin(all: Vec<Filing>) -> () fails { arrtery.Snag } {
+    fn begin(all: Vec<Filing>, instead: Vec<Filing>) -> () fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
         if stop { fail off() }
-        std.sync.Shared.with_mutex(s) { mut h => h.filings.append_cloned(all) }
+        std.sync.Shared.with_mutex(s) { mut h => {
+            h.filings.retain({ f => !instead.any({ x => x.to == f.to }) })
+            h.filings.append_cloned(all)
+        } }
     }
     fn finish(filing: Filing) -> () fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
@@ -120,9 +140,11 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
         std.sync.Shared.with_mutex(s) { mut h => h.filings.retain({ f => f.to != filing.to }) }
     }
 }
-/// Understands "S01E02" and "S01E02E03", as far as these tests write it.
-layer Reads(): Names {
+/// Understands "S01E02" and "S01E02E03", as far as these tests write it, and what the owner said.
+layer House.Names(s: std.sync.Shared<std.sync.Mutex<House>>): Names {
     fn read(title: TitleId, path: str) -> Match {
+        let told = std.sync.Shared.with_mutex(s) { mut h => h.answers.find({ a => a.0 == path }) }
+        if told is .Some(a) { return a.1.clone() }
         let units: Vec<UnitId> = []
         let name = name_of(path)
         for e in 1u64..=9 { if name.contains("E0$e") { units.push(u(100 + e)) } }
@@ -131,13 +153,19 @@ layer Reads(): Names {
 }
 
 /// One go at taking a file. What it answered, or what was in the way.
-enum Outcome { Took { units: Vec<UnitId> }, Bad { fault: arrtery.Fault }, Stuck { snag: arrtery.Snag } }
+enum Outcome { Took { units: Vec<UnitId>, unsure: Vec<str> = [], refused: Vec<Refused> = [] }, Bad { fault: arrtery.Fault }, Stuck { snag: arrtery.Snag } }
 fn House.take(mut h: House, o: Order, name: str, at: arrtery.Place, may_move: bool, fuse: Option<u64>) -> Outcome {
+    h.take_of(o, name, [arrtery.File { name: name.clone(), bytes: 1, hold: .Yours { at: at.clone() } }], at, may_move, fuse)
+}
+fn House.take_of(mut h: House, o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, fuse: Option<u64>) -> Outcome {
     h.fuse = fuse
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut h, move an_empty_house()))
     let r = Outcome.Took { units: [] }
-    provide { House.Disk(s), House.Library(s), Reads, Shelf.Filing } {
-        try { r = .Took { units: Shelf.take(o, name, at, may_move, JAN)? } } catch {
+    provide { House.Disk(s), House.Library(s), House.Names(s), Shelf.Filing } {
+        try {
+            let h = Shelf.take(o, name, job, at, may_move, JAN)?
+            r = .Took { units: h.units.clone(), unsure: h.unsure.clone(), refused: h.refused.clone() }
+        } catch {
             arrtery.Fault { flaw, said } => r = .Bad { fault: arrtery.Fault { flaw, said } }
             arrtery.Snag { cause, said, until } => r = .Stuck { snag: arrtery.Snag { cause, said, until } }
         }
@@ -150,7 +178,7 @@ fn House.take(mut h: House, o: Order, name: str, at: arrtery.Place, may_move: bo
 fn House.useless(mut h: House, o: Order, names: Vec<str>) -> Vec<str> {
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut h, move an_empty_house()))
     let r: Vec<str> = []
-    provide { House.Disk(s), House.Library(s), Reads, Shelf.Filing } { r = Shelf.useless(o, names) ?? [] }
+    provide { House.Disk(s), House.Library(s), House.Names(s), Shelf.Filing } { r = Shelf.useless(o, names) ?? [] }
     h = std.sync.Shared.with_mutex(s) { mut x => std.mem.replace(mut x, move an_empty_house()) }
     std.sync.Shared.release_mutex(move s)
     r
@@ -162,7 +190,7 @@ fn a_house() -> House {
     for e in 1u32..=5 { units.push(an_episode(t, 1, e)) }
     House { title: move t, units }
 }
-fn House.put(mut h: House, root: str, path: str, bytes: u64) -> () { h.things.push(Thing { at: place(root, path), bytes }) }
+fn House.put(mut h: House, root: str, path: str, bytes: u64) -> () { h.things.push(Thing { at: place(root, path), bytes, holds: h.things.len() + 1_000 * h.next }) }
 fn House.at_root(h: House, root: str) -> Vec<str> {
     let out = h.things.filter({ t => t.at.root == root }).map({ t => t.at.path.clone() })
     out.sort()
@@ -176,7 +204,7 @@ test "a finished episode goes where it belongs, with its subtitles, and what is 
     h.put("done", "job/H.S01E01.en.srt", 5)
     h.put("done", "job/sample/H.S01E01.sample.mkv", 9_000_000)
     h.put("done", "job/readme.txt", 5)
-    assert h.take(an_order([u(101)]), "job", place("done", "job"), true, .None) is .Took { units } && units == [u(101)]
+    assert h.take(an_order([u(101)]), "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(101)]
     assert h.at_root("tv") == ["Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E01 - Part 1.en.srt", "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E01 - Part 1.mkv"]
     assert h.at_root("done") == ["job/readme.txt", "job/sample/H.S01E01.sample.mkv"]
     assert h.films.len() == 1 && h.films[0].order == .Some(OrderId { n: 7 }) && h.films[0].look == .Some(.P1080) && h.films[0].length_ms == 43 * MIN
@@ -187,7 +215,7 @@ test "a film is called by what it is, not by what the upload said" {
     h.probe = Probe { length_ms: 119 * MIN, width: 3840, height: 1600 }
     h.put("done", "job.mkv", 9 * GIG)
     let o = an_order([u(1)])
-    assert h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) is .Took { units } && units == [u(1)]
+    assert h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) is .Took { units, .. } && units == [u(1)]
     assert h.at_root("films") == ["Paper Lanterns (2024)/Paper Lanterns (2024) - 4K.mkv"]
 }
 test "a lent file is copied and stays; one that is ours moves" {
@@ -206,6 +234,45 @@ test "nothing of anybody else's is ever written over" {
     let _ = h.take(an_order([u(101)]), "job", place("done", "job"), true, .None)
     assert h.at_root("tv") == ["$name (2).mkv", "$name.mkv"] && h.stat(place("tv", "$name.mkv")) is .Some(e) && e.bytes == 77
 }
+const STEM: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E0"
+test "subtitles that are there already stay, and ours are read by the same players" {
+    for replaces in [false, true] {
+        let h = a_house()
+        h.put("tv", "${STEM}1 - Part 1.en.srt", 99)
+        h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        h.put("done", "job/H.S01E01.en.srt", 5)
+        assert h.take(Order { replaces, ..an_order([u(101)]) }, "job", place("done", "job"), true, .None) is .Took { .. }
+        assert h.at_root("tv") == ["${STEM}1 - Part 1.2.en.srt", "${STEM}1 - Part 1.en.srt", "${STEM}1 - Part 1.mkv"]
+        assert h.stat(place("tv", "${STEM}1 - Part 1.en.srt")) is .Some(e) && e.bytes == 99
+        assert h.tracks[0].beside == .Some(place("tv", "${STEM}1 - Part 1.2.en.srt"))
+    }
+}
+test "whatever somebody puts in the way after a place was chosen stays, even of the very same size, and even in the last moment" {
+    for may_move in [true, false] { for bytes in [77u64, 2 * GIG] { for last in [false, true] {
+        let h = a_house()
+        h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        h.put("done", "job/H.S01E01.en.srt", 5)
+        let stranger = Thing { at: place("tv", "${STEM}1 - Part 1.mkv"), bytes, holds: 5 }
+        if last { h.guest = .Some(stranger.clone()) } else {
+            // Written down, and then arrtery was stopped.
+            assert h.take(an_order([u(101)]), "job", place("done", "job"), may_move, .Some(1)) is .Stuck { .. }
+            assert h.filings.len() == 2
+            h.things.push(stranger.clone())
+        }
+        assert h.take(an_order([u(101)]), "job", place("done", "job"), may_move, .None) is .Took { units, .. } && units == [u(101)]
+        assert h.thing(stranger.at) is .Some(t) && t.holds == 5
+        assert h.at_root("tv") == ["${STEM}1 - Part 1 (2).en.srt", "${STEM}1 - Part 1 (2).mkv", "${STEM}1 - Part 1.mkv"]
+        assert h.films.len() == 1 && h.films[0].place.path == "${STEM}1 - Part 1 (2).mkv" && h.tracks[0].file == h.films[0].id
+        assert h.filings.len() == 2 && h.filings.all({ f => f.done })
+    } } }
+}
+test "a copy that comes out shorter is not said to be here" {
+    let h = a_house()
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    h.cuts = true
+    assert h.take(an_order([u(101)]), "job", place("done", "job"), false, .None) is .Stuck { snag } && snag.cause == .Storage
+    assert h.films.is_empty() && !h.filings[0].done
+}
 test "what does not open, or is not what it says, is turned down and moves nothing" {
     let h = a_house()
     h.put("done", "job/H.S01E01.mkv", 2 * GIG)
@@ -220,7 +287,42 @@ test "one bad episode does not spoil a pack" {
     let h = a_house()
     for e in 1..=3 { h.put("done", "job/H.S01E0$e.mkv", 2 * GIG) }
     h.broken = ["H.S01E02.mkv"]
-    assert h.take(an_order([u(101), u(102), u(103)]), "job", place("done", "job"), true, .None) is .Took { units } && units == [u(101), u(103)]
+    assert h.take(an_order([u(101), u(102), u(103)]), "job", place("done", "job"), true, .None) is .Took { units, unsure, refused } && units == [u(101), u(103)] && unsure.is_empty() && refused.map({ r => r.name.clone() }) == ["job/H.S01E02.mkv"]
+}
+test "what nobody can name stays where it is and is said, and is taken once somebody names it" {
+    let h = a_house()
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    h.put("done", "job/H.S01E02.mkv", 2 * GIG)
+    h.put("done", "job/the last one.mkv", 2 * GIG)
+    let o = an_order([u(101), u(102), u(103)])
+    for _ in 0..3 {
+        assert h.take(o, "job", place("done", "job"), true, .None) is .Took { units, unsure, .. } && units == [u(101), u(102)] && unsure == ["job/the last one.mkv"]
+        o.filled = [u(101), u(102)]
+    }
+    assert h.at_root("done") == ["job/the last one.mkv"]
+    h.answers = [("job/the last one.mkv", sure([u(103)]))]
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { units, unsure, .. } && units.contains(u(103)) && unsure.is_empty()
+    assert h.at_root("tv").len() == 3 && h.at_root("done").is_empty() && h.films.len() == 3
+    // Once everything ordered is here there is nothing left to ask.
+    h.put("done", "job/a trailer or so.mkv", 2 * GIG)
+    o.filled.push(u(103))
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { unsure, .. } && unsure.is_empty()
+}
+test "files with names that say nothing, handed over one by one, are not guessed at" {
+    let h = a_house()
+    h.put("done", "a8f3.mkv", 2 * GIG)
+    h.put("done", "b911.mkv", 2 * GIG)
+    let job: Vec<arrtery.File> = [
+        arrtery.File { name: "a8f3.mkv", bytes: 2 * GIG, hold: .Lent { at: place("done", "a8f3.mkv") } },
+        arrtery.File { name: "b911.mkv", bytes: 2 * GIG, hold: .Coming },
+    ]
+    let orders: Vec<Vec<UnitId>> = [[u(101)], [u(101), u(102)]]
+    for of in orders {
+        assert h.take_of(an_order(of), "a8f3.mkv", job, place("done", "a8f3.mkv"), false, .None) is .Took { units, unsure, .. } && units.is_empty() && unsure == ["a8f3.mkv"]
+    }
+    // The folder that the downloader names it with may say what the file does not.
+    h.answers = [("Harbour.S01E01/a8f3.mkv", sure([u(101)]))]
+    assert h.take_of(an_order([u(101)]), "Harbour.S01E01/a8f3.mkv", [], place("done", "a8f3.mkv"), false, .None) is .Took { units, .. } && units == [u(101)]
 }
 test "a library that is away blames nobody, and nothing there yet is not nothing" {
     let h = a_house()
@@ -257,6 +359,27 @@ test "a better copy takes the place of the old one, whatever the old one was cal
         assert h.at_root("tv") == [NAME] && h.films.len() == 1 && h.films[0].bytes == 2 * GIG
     }
 }
+test "a better copy of the very same size is moved, not taken for the old one" {
+    for may_move in [true, false] {
+        let h = a_house_with(NAME, [u(101)])
+        h.put("done", "job/H.S01E01.mkv", 700_000_000)
+        let new = h.thing(place("done", "job/H.S01E01.mkv")) ?? Thing { at: place("", ""), bytes: 0, holds: 0 }
+        assert h.take(Order { replaces: true, bytes: 0, ..an_order([u(101)]) }, "job", place("done", "job"), may_move, .None) is .Took { .. }
+        assert h.thing(place("tv", NAME)) is .Some(t) && t.holds == new.holds
+    }
+}
+test "a file that the owner put in the place of the old one is neither written over nor deleted" {
+    for old in [NAME, "Harbour/old name.avi"] { for early in [false, true] {
+        let h = a_house_with(old, [u(101)])
+        h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        let o = Order { replaces: true, ..an_order([u(101)]) }
+        if !early { assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck { .. } }
+        h.things.retain({ t => t.at != place("tv", old) })
+        h.things.push(Thing { at: place("tv", old), bytes: 900, holds: 5 })
+        assert h.take(o, "job", place("done", "job"), true, .None) is .Took { .. }
+        assert h.thing(place("tv", old)) is .Some(t) && t.holds == 5 && h.at_root("tv").len() == 2
+    } }
+}
 test "an old file with another episode in it is kept" {
     let h = a_house_with("double.mkv", [u(101), u(102)])
     h.put("done", "job/H.S01E01.mkv", 2 * GIG)
@@ -287,7 +410,7 @@ test "killed at any moment and started again, the end is the same" {
         whole.put("done", "job/H.S01E02.en.srt", 5)
         let o = Order { replaces, ..an_order([u(101), u(102), u(103)]) }
         let calm = whole.clone()
-        assert calm.take(o, "job", place("done", "job"), may_move, .None) is .Took { units } && units.len() == 3
+        assert calm.take(o, "job", place("done", "job"), may_move, .None) is .Took { units, .. } && units.len() == 3
         let moments: u64 = 0
         for k in 0u64..40 {
             let h = whole.clone()
@@ -300,6 +423,31 @@ test "killed at any moment and started again, the end is the same" {
         assert moments >= 9
     } }
 }
+test "killed at any moment, and then somebody puts other files where ours should go" {
+    for may_move in [true, false] { for bytes in [77u64, 2 * GIG + 2] {
+        let whole = a_house()
+        for e in 1..=3 { whole.put("done", "job/H.S01E0$e.mkv", 2 * GIG + e) }
+        whole.put("done", "job/H.S01E02.en.srt", 5)
+        let o = an_order([u(101), u(102), u(103)])
+        let met: u64 = 0
+        for k in 0u64..60 {
+            let h = whole.clone()
+            if !(h.take(o, "job", place("done", "job"), may_move, .Some(k)) is .Stuck { .. }) { break }
+            let mine: Vec<Thing> = [Thing { at: place("tv", "${STEM}2 - Part 2.mkv"), bytes, holds: 5 }, Thing { at: place("tv", "${STEM}2 - Part 2.en.srt"), bytes: 5, holds: 6 }]
+            mine.retain({ t => h.thing(t.at) is .None })
+            h.things.append_cloned(mine)
+            met += mine.len()
+            // And killed once more, a little later.
+            let _ = h.take(o, "job", place("done", "job"), may_move, .Some(k / 2))
+            assert h.take(o, "job", place("done", "job"), may_move, .None) is .Took { units, .. } && units.len() == 3
+            for t in mine { assert h.thing(t.at) is .Some(x) && x.holds == t.holds }
+            assert h.films.len() == 3 && h.films.all({ f => h.stat(f.place) is .Some(e) && e.bytes == f.bytes })
+            assert h.tracks.len() == 1 && h.tracks[0].beside is .Some(at) && h.thing(at) is .Some(t) && t.holds != 6
+            assert h.filings.all({ f => f.done }) && h.at_root("done").len() == if may_move { 0 } else { 4 }
+        }
+        assert met > 8
+    } }
+}
 test "what vanishes between two moments is not said to be here" {
     let h = a_house()
     h.put("done", "job/H.S01E01.mkv", 2 * GIG)
@@ -309,4 +457,13 @@ test "what vanishes between two moments is not said to be here" {
     h.things.clear()
     assert h.take(an_order([u(101)]), "job", place("done", "job"), true, .None) is .Bad { fault } && fault.flaw == .Missing
     assert h.films.is_empty() && h.filings.is_empty()
+}
+test "subtitles do not go to the library without their video" {
+    let h = a_house()
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    h.put("done", "job/H.S01E01.en.srt", 5)
+    let _ = h.take(an_order([u(101)]), "job", place("done", "job"), true, .Some(1))
+    h.things.retain({ t => !t.at.path.ends_with(".mkv") })
+    assert h.take(an_order([u(101)]), "job", place("done", "job"), true, .None) is .Bad { fault } && fault.flaw == .Missing
+    assert h.at_root("tv").is_empty() && h.tracks.is_empty() && h.filings.is_empty()
 }

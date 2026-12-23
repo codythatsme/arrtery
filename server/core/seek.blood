@@ -70,7 +70,8 @@ fn Budget.left(b: Budget, u: arrtery.Urgency, now: u64) -> u64 {
     if !b.well { return 0 }
     if b.per_day == 0 { return std.u64.MAX }
     let used = if b.renews <= now { 0 } else { b.used }
-    let top = if u == .Whenever { b.per_day * 3 / 4 } else { b.per_day }
+    // Some sites say "no limit" with the largest number there is.
+    let top = if u == .Whenever { std.num.min(b.per_day, 1_000_000_000) * 3 / 4 } else { b.per_day }
     top - std.num.min(top, used)
 }
 
@@ -119,7 +120,7 @@ pub fn plan_seek(all: Vec<Quarry>, budgets: Vec<Budget>, most: u64, now: u64) ->
         for b in mut left {
             if b.left(q.urgency, now) < queries.len() { continue }
             sources.push(b.source)
-            b.used = if b.renews <= now { queries.len() } else { b.used + queries.len() }
+            b.used = if b.renews <= now { queries.len() } else { std.u64.saturating_add(b.used, queries.len()) }
             if b.renews <= now { b.renews = now + DAY }
         }
         if sources.is_empty() {

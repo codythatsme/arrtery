@@ -289,12 +289,12 @@ fn any_candidate(mut t: std.Tape, i: u64) -> Candidate {
     let sure: Sure = match t.pick(9) { 0 => .Unsure { said: "?" }, 1 => .No { said: "no" }, 2 => .Settled, _ => .Certain }
     // Three times out of four the size fits, so that the rarer rules get their turn.
     let each = mb_per_hour(look ?? Look.Sd, .Standard) * 750_000
-    let bytes = if t.pick(4) == 0 { t.uint_span(0, 30) * 700_000_000 } else { units.len() * each }
+    let bytes = match t.pick(8) { 0 | 1 => t.uint_span(0, 30) * 700_000_000, 2 => std.u64.MAX - t.pick(2), _ => units.len() * each }
     Candidate {
         source: ConnectionId { n: t.uint_span(7, 9) },
         offer: arrtery.Offer {
             key: "k$i", title: "post $i", kind: if t.pick(8) == 0 { "text/x-other" } else { HERE_KIND },
-            bytes, posted: JAN - t.uint_span(0, 2_400) * DAY,
+            bytes, posted: if t.pick(20) == 0 { std.u64.MAX } else { JAN - t.uint_span(0, 2_400) * DAY },
             copies: match t.pick(6) { 0 => .Some(t.pick(4)), _ => .None },
         },
         read: Match { sure, units, look, repack: t.pick(2).to_u32(), group: "g${t.pick(2)}", rough: t.pick(10) == 0, proven: t.bool() },

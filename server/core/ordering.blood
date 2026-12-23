@@ -20,7 +20,8 @@ pub fn stuck(o: Order, desks: Vec<Desk>, now: u64) -> bool {
             desks.any({ d => d.id == o.grabber && d.snag.is_some() }) && now - std.num.min(now, o.made) > wait
         }
         .Held => {
-            if o.is_locked() { return true }
+            // An answer may take days. Whoever waits for the unit should not.
+            if o.is_locked() || o.is_asking() { return true }
             let .Some(job) = o.job else { return false }
             let its_turn = job.state is .Waiting { on } && on.cause == .Turn
             if its_turn || job.state is .Done { return false }
@@ -242,6 +243,7 @@ pub fn forget_grabber(grabber: ConnectionId, now: u64) -> () needs { Ledger } fa
 @derive(Eq, Show) pub enum Question {
     Vanished { grabber: ConnectionId, orders: Vec<OrderId> }      // `answer_lost`
     Password { order: OrderId, post: str }                        // `add_password`
+    Which { order: OrderId, file: str }                           // what it is. `Names` keeps the answer, and the next look reads it
 }
 pub fn questions(running: Vec<Order>) -> Vec<Question> {
     let out: Vec<Question> = []
@@ -252,6 +254,7 @@ pub fn questions(running: Vec<Order>) -> Vec<Question> {
             out.push(.Vanished { grabber: o.grabber, orders: running.filter({ x => x.is_lost() && x.grabber == o.grabber }).map({ x => x.id }) })
         }
         if o.is_live() && o.is_locked() { out.push(.Password { order: o.id, post: o.post.clone() }) }
+        if o.is_live() { for file in o.unsure { out.push(.Which { order: o.id, file: file.clone() }) } }
     }
     out
 }
