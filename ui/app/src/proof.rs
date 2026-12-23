@@ -301,7 +301,7 @@ pub fn scenes() -> Vec<Scene> {
         typed(m, "address", "http://192.0.2.10:8080");
         typed(m, "key", "3f9c2a71d0");
     };
-    let plex_there = r#"{"passed":true,"settings":{"address":"http://192.0.2.10:32400","token":{"set":true}}}"#;
+    let plex_there = r#"{"passed":true,"settings":{"address":"http://192.0.2.10:32400","token":{"set":true}},"choices":[]}"#;
     let plex_works = r#"{"ok":true,"said":"arrtery can talk to Plex on 192.0.2.10.","hints":[],"field":null}"#;
     vec![
         Scene::new("away", Route::Home).with("GET /api/state", Says::Nothing),
@@ -318,6 +318,11 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-3-media-server", Step::MediaServer),
         setup("setup-3-plex", Step::MediaServer).act(choose("plex")),
         setup("setup-3-plex-waiting", Step::MediaServer).act(choose("plex")).act(form::knock),
+        setup("setup-3-plex-several", Step::MediaServer)
+            .with("POST /api/connections/door/t-5d0c2f", Says::File("door.several.json"))
+            .act(choose("plex"))
+            .act(form::knock)
+            .act(|m, _| form::look_through(m, "t-5d0c2f".into())),
         setup("setup-3-plex-done", Step::MediaServer)
             .with("POST /api/connections/door/t-5d0c2f", Says::Body(200, plex_there.into()))
             .with("POST /api/connections/try", Says::Body(200, plex_works.into()))
@@ -398,6 +403,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
         Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
         Scene::new("settings-folders", Route::Setting(Corner::Folders)),
+        Scene::new("settings-folders-away", Route::Setting(Corner::Folders)).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| m.desk.sure = Some("anew-shows".into())),
         Scene::new("settings-folders-pick", Route::Setting(Corner::Folders)).act(|m, _| m.pick(Kind::Film, None)),
         Scene::new("settings-quality", Route::Setting(Corner::Quality)).act(|m, _| {
             if let Some((tv, films)) = m.chosen_quality() {

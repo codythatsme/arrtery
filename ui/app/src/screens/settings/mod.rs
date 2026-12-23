@@ -151,7 +151,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
                 key: "folders".into(),
                 ask: "Where your shows and films live.".into(),
                 why: "Another folder moves nothing and deletes nothing. arrtery looks through the new one, and forgets what it knew of the old.".into(),
-                body: col().w_full().gap(28.0).child(choices::folders(m, l)).child_if(taste::give_up(m, l)),
+                body: col().w_full().gap(28.0).child(choices::folders(m, l)).child_if(taste::replaced(m, l)).child_if(taste::give_up(m, l)),
                 main: None,
                 skip: None,
             },
