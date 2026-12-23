@@ -1,0 +1,68 @@
+/// Whatever a stranger writes, the answer is an answer. More: `blood test -k mangled --seeds 0:5000`
+namespace parse
+
+const PIECES: str = "S01E02|s1|E05|1x02|2x|01e02|-|.|_| |  | - |~|[|]|(|)|{|}|\"|'|&|&amp;|&#39;|+|13.5|1080p|2160|x264|h|264|web|web-dl|2019|1898|2026.01.12|12.01.2026|20260112|season|season 1|2nd season|part 2|complete|series|of|3of6|v2|05v2|repack|proper|www.|.org|.mkv|aka|a.k.a|to|and|99999999|18446744073709551615|0|00|é|ß|İ|第3話|【|】|⭐|\u{301}|\u{fffd}|Ã©|Ã|us|US|german|Hoshi no Umi|Paper Lanterns|Salt & Smoke|Gate.of.Reeds"
+
+/// A name put together from pieces that mean something, then cut and stirred.
+fn mangled(mut rng: std.rand.Rng, pieces: Vec<str>) -> str {
+    let name = ""
+    for _ in 0..rng.below(14) {
+        name.push(pieces[rng.below(pieces.len())])
+        if rng.below(3) == 0 {
+            name.push(".")
+        }
+    }
+    let bytes = std.bytes.of_str(name)
+    for _ in 0..rng.below(6) {
+        if bytes.is_empty() {
+            break
+        }
+        let at = rng.below(bytes.len())
+        match rng.below(3) {
+            0 => bytes[at] = rng.below(256).to_u8(),
+            1 => bytes.truncate(at),
+            _ => bytes.push(rng.below(256).to_u8()),
+        }
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// Units that are answered must be units of the title that is answered.
+fn sound(titles: Vec<Title>, f: Fit) -> bool {
+    match f {
+        .Sure { title, units, why, .. } => !units.is_empty() && !why.is_empty() && titles.any { t => t.id == title && units.all { u => t.units.any { x => x.id == u } } },
+        .Unsure { maybe, why } => !why.is_empty() && !maybe.is_empty() && maybe.all { g => titles.any { t => t.id == g.title && g.units.all { u => t.units.any { x => x.id == u } } } },
+        .No { why } => !why.is_empty(),
+    }
+}
+
+test "mangled names never trap and never mean units that are not there" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let pieces = PIECES.split("|")
+    let titles = library()
+    let k = Known.of(library())
+    for _ in 0..500 {
+        let name = mangled(mut rng, pieces)
+        let r = read(name)
+        let dated = Read { posted: Day.of(2001, 1 + rng.below(12).to_u32(), 1), ..r.clone() }
+        assert sound(titles, k.fit(r)) && sound(titles, k.fit(dated))
+    }
+}
+test "names nobody should send" {
+    let k = Known.of(library())
+    for name in ["[".repeat(3000), "S01E01".repeat(3000), "E01".repeat(3000), "S01E01-E9999".repeat(50), "Paper.Lanterns.".repeat(500), "a".repeat(100000), "1".repeat(100000), "\"".repeat(3000), "&amp;".repeat(3000),
+        "Paper.Lanterns.S01E01${"E02".repeat(2000)}", "Paper.Lanterns.S99999999E1", "Paper.Lanterns.S9999E9999", "Hoshi no Umi - 4294967295", "Hoshi no Umi - 0"] {
+        assert !(k.fit(read(name)) is .Sure { .. })
+    }
+}
+test "titles nobody should have" {
+    let odd: Vec<Title> = []
+    for (i, name) in [(1u64, ""), (2, "..."), (3, "S01E01"), (4, "Season 2"), (5, "(2019)"), (6, "US"), (7, "The"), (8, "&"), (9, "第3話"), (10, "2nd Season")] {
+        odd.push(Title { id: i, kind: .Show, name: name.clone(), aliases: [Alias { name: name.clone(), season: .Some(2) }] })
+    }
+    let k = Known.of(odd)
+    for name in ["S01E01.S01E01.1080p", "Season 2 S01E01", "2019.S01E01", "US.S01E01", "The.S01E01", "and S01E01", "第3話 - 05", "2nd Season - 05", ""] {
+        assert !(k.fit(read(name)) is .Sure { .. })
+    }
+    assert Known.of([]).fit(read("Paper.Lanterns.S01E01")) is .No { .. }
+}
