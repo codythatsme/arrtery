@@ -21,6 +21,11 @@ pub fn main() -> u8 needs { std.sys.Host } {
 }
 
 fn check() needs { native.Db, std.sys.Stdio } fails { native.DbTrouble, std.sys.IoError } {
+    // Killed before its very first write was kept: an empty database, and nothing was reported safe.
+    if native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE name = 'kept'")? == 0 {
+        say("sound")?
+        return
+    }
     let sound = native.column<str>(sql"PRAGMA integrity_check")? == ["ok"]
         && native.value<u64>(sql"SELECT count(*) FROM kept WHERE id NOT IN (SELECT of FROM pair)")? == 0
     say(if sound { "sound" } else { "broken" })?
