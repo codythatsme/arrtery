@@ -63,9 +63,17 @@ fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64
     claim(mut r, v, mine, desk, me)?
     mine.sort_by({ (a: Order, b: Order) -> Ordering => before(a, b) })
     let together = vanished_together(mine, v, me)
+    // First of all, and for all of them, write down who is missing. A look that is cut short after closing one of
+    // them would otherwise leave the next look with a single job gone, which means something else.
+    for o in mut mine {
+        try { miss(mut o, v, together, me, now)? } catch {
+            Changed {} => {}
+            _ => ?
+        }
+    }
     let room = v.room
     for o in mut mine {
-        try { step(mut o, v, together, mut room, me, now)? } catch {
+        try { step(mut o, v, mut room, me, now)? } catch {
             Changed {} => {}
             arrtery.Snag { cause, said, until } => hitch(mut o, arrtery.Snag { cause, said, until }, now)?
         }
@@ -111,7 +119,8 @@ fn vanished_together(mine: Vec<Order>, v: arrtery.View, me: str) -> bool {
     let fresh: u64 = 0
     let known = false
     for o in mine {
-        if o.stage != .Held { continue }
+        // One that is on its way out was there as well, and its going says as much.
+        if o.stage == .Asked { continue }
         let told = o.id.told(me)
         if v.jobs.any({ j => j.id == told }) { return false }
         if o.absent == 0 { fresh += 1 }
@@ -150,7 +159,7 @@ fn hitch(mut o: Order, s: arrtery.Snag, now: u64) -> () needs { Ledger } fails {
     let _ = Ledger.save(o, quiet())?
 }
 
-fn step(mut o: Order, v: arrtery.View, together: bool, mut room: u64, me: str, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
+fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
     let told = o.id.told(me)
     if o.is_live() && !o.replaces {
         let here = Shelf.here(o.units)?
@@ -177,7 +186,11 @@ fn step(mut o: Order, v: arrtery.View, together: bool, mut room: u64, me: str, n
             hold(mut o, seen, v.snag, told, mut room, now)?
         }
         .Held => {
-            if seen is .None { vanished(mut o, together, now)? } else { hold(mut o, seen, v.snag, told, mut room, now)? }
+            if seen is .None {
+                if o.absent >= GONE_AFTER && !o.together { close(mut o, .Removed, now)? }
+                return
+            }
+            hold(mut o, seen, v.snag, told, mut room, now)?
         }
     }
 }
@@ -218,19 +231,14 @@ fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arr
     held(mut o, now)?
 }
 
-fn vanished(mut o: Order, together: bool, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
+/// Counts one more look without a sign of its job.
+fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
+    let told = o.id.told(me)
+    if o.stage != .Held || o.absent >= GONE_AFTER || v.jobs.any({ j => j.id == told }) { return }
     if o.absent == 0 { o.together = together }
-    if o.absent >= GONE_AFTER && o.together { return }
     o.absent += 1
-    if o.absent < GONE_AFTER {
-        keep(mut o, quiet())?
-        return
-    }
-    if o.together {
-        keep(mut o, told_people(o, .Question, "every download vanished at once. Did you remove them?", now))?
-        return
-    }
-    close(mut o, .Removed, now)?
+    let ask = o.together && o.absent == GONE_AFTER
+    keep(mut o, if ask { told_people(o, .Question, "every download vanished at once. Did you remove them?", now) } else { quiet() })?
 }
 
 /// One look at a job the grabber still has.
@@ -242,25 +250,7 @@ fn hold(mut o: Order, seen: Option<arrtery.Job>, stuck: Option<arrtery.Snag>, to
         hand_over(mut o, told, mut room, now)?
         return
     }
-    // Whatever is whole is taken now, whether or not the job ever ends well.
-    let coming = false
-    let listed: u64 = 0
-    for f in arrtery.Grabber.files(told)? {
-        listed += 1
-        if o.taken.contains(f.name) || o.refused.any({ r => r.name == f.name }) { continue }
-        if !Shelf.needs(o, f.name)? {
-            if f.hold is .Coming && !o.skip.contains(f.name) {
-                o.skip.push(f.name.clone())
-                o.untold = true
-            }
-            continue
-        }
-        match f.hold {
-            .Coming => coming = true
-            .Lent { at } => take(mut o, f.name, at, false, now)?
-            .Yours { at } => take(mut o, f.name, at, at.belongs(told), now)?
-        }
-    }
+    let (listed, coming) = gather(mut o, told, now)?
     settle(mut o, job, listed, coming, now)?
     if o.stage is .Leaving { how } {
         let_go(mut o, how, told, true, now)?
@@ -279,6 +269,30 @@ fn hold(mut o: Order, seen: Option<arrtery.Job>, stuck: Option<arrtery.Snag>, to
         o.hitch = .None
         keep(mut o, quiet())?
     }
+}
+
+/// Takes whatever is whole and needed, whether or not the job ever ends well. Answers how many files it has, and
+/// whether a needed one is still to come.
+fn gather(mut o: Order, told: str, now: u64) -> (u64, bool) needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
+    let coming = false
+    let listed: u64 = 0
+    for f in arrtery.Grabber.files(told)? {
+        listed += 1
+        if o.taken.contains(f.name) || o.refused.any({ r => r.name == f.name }) { continue }
+        if !Shelf.needs(o, f.name)? {
+            if f.hold is .Coming && !o.skip.contains(f.name) {
+                o.skip.push(f.name.clone())
+                o.untold = true
+            }
+            continue
+        }
+        match f.hold {
+            .Coming => coming = true
+            .Lent { at } => take(mut o, f.name, at, false, now)?
+            .Yours { at } => take(mut o, f.name, at, at.belongs(told), now)?
+        }
+    }
+    (listed, coming)
 }
 
 /// Notes what the job looks like, and how long it has not moved. True when that is worth writing down.
@@ -377,8 +391,10 @@ fn close(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrter
     keep(mut o, news)?
 }
 fn let_go(mut o: Order, how: End, told: str, seen: bool, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
-    // What is left in a place that was this order's alone is ours to throw away. Everything worth having was taken before.
     if seen {
+        // It may have gone on since we gave it up. Nothing that is whole is ever thrown away.
+        if how is .Stalled | .Bad { .. } | .Filed { let _ = gather(mut o, told, now)? }
+        // What is left in a place that was this order's alone is ours to throw away.
         for f in arrtery.Grabber.files(told)? {
             if f.hold is .Yours { at } && at.sound() && at.belongs(told) { Shelf.clear(at)? }
         }
