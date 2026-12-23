@@ -1,0 +1,235 @@
+namespace core
+
+fn a_seen(path: str, bytes: u64) -> Entry { Entry { path: path.clone(), bytes } }
+fn a_known(n: u64, path: str, bytes: u64) -> File {
+    File { place: arrtery.Place { root: "tv", path: path.clone() }, bytes, ..a_file(n, [u(n)], .P1080) }
+}
+fn a_sweep(seen: Vec<Entry>) -> Sweep { Sweep { root: "tv", at: JAN, seen: seen.clone(), mark: .There } }
+fn fid(n: u64) -> FileId { FileId { n } }
+
+test "a library that is as we left it has nothing to say" {
+    let f = compare_root(a_sweep([a_seen("a/1.mkv", 10), a_seen("a/2.mkv", 20)]), [a_known(1, "a/1.mkv", 10), a_known(2, "a/2.mkv", 20)])
+    assert f.away == "" && f.fresh.is_empty() && f.moved.is_empty() && f.back.is_empty() && f.missed.is_empty() && f.gone.is_empty() && f.ask.is_empty() && f.resized.is_empty()
+}
+test "the other spelling of a name is the same file, and we take over the disk's spelling" {
+    let (one, two) = ("Caf\u{E9}/1.mkv", "Cafe\u{301}/1.mkv")
+    let f = compare_root(a_sweep([a_seen(two, 10), a_seen("x.mkv", 5)]), [a_known(1, one, 10), a_known(2, "x.mkv", 5)])
+    assert f.fresh.is_empty() && f.missed.is_empty()
+    assert f.moved.len() == 1 && f.moved[0].file == fid(1) && f.moved[0].to.path == two
+    // Where both can exist side by side, each keeps to its own.
+    let both = compare_root(a_sweep([a_seen(two, 11), a_seen(one, 10)]), [a_known(1, one, 10), a_known(2, two, 11)])
+    assert both.moved.is_empty() && both.fresh.is_empty() && both.resized.is_empty()
+}
+test "new files are new, moved ones are moved, and changed ones are said" {
+    let known: Vec<File> = [a_known(1, "old/1.mkv", 10), a_known(2, "old/2.mkv", 20), a_known(3, "c.mkv", 30)]
+    let f = compare_root(a_sweep([a_seen("new/1.mkv", 10), a_seen("new/2.mkv", 20), a_seen("c.mkv", 31), a_seen("n.mkv", 99)]), known)
+    assert f.moved.map({ m => m.to.path.clone() }) == ["new/1.mkv", "new/2.mkv"] && f.missed.is_empty()
+    assert f.resized.len() == 1 && f.resized[0].file == fid(3) && f.resized[0].bytes == 31
+    assert f.fresh == [a_seen("n.mkv", 99)]
+}
+test "two files of one size are told apart by name, or not at all" {
+    let known: Vec<File> = [a_known(1, "a/1.mkv", 10), a_known(2, "a/2.mkv", 10), a_known(3, "stays.mkv", 5)]
+    let by_name = compare_root(a_sweep([a_seen("b/2.mkv", 10), a_seen("b/1.mkv", 10), a_seen("stays.mkv", 5)]), known)
+    assert by_name.moved.map({ m => "${m.file.n} ${m.to.path}" }) == ["1 b/1.mkv", "2 b/2.mkv"]
+    let no_idea = compare_root(a_sweep([a_seen("b/x.mkv", 10), a_seen("b/y.mkv", 10), a_seen("stays.mkv", 5)]), known)
+    assert no_idea.moved.is_empty() && no_idea.fresh.len() == 2 && no_idea.missed.len() == 2 && no_idea.gone.is_empty()
+}
+test "a root that is away says nothing about its files" {
+    let known: Vec<File> = [a_known(1, "a.mkv", 10), a_known(2, "b.mkv", 20)]
+    let ways: Vec<Sweep> = [
+        Sweep { snag: .Some(snag(.Storage, "It is not mounted.")), ..a_sweep([]) },
+        Sweep { mark: .Gone, ..a_sweep([a_seen("left behind.mkv", 5)]) },
+        Sweep { mark: .Never, ..a_sweep([]) },
+        Sweep { blind: [""], ..a_sweep([a_seen("a.mkv", 10)]) },
+    ]
+    for w in ways {
+        let f = compare_root(w, known)
+        assert f.away != "" && f.missed.is_empty() && f.gone.is_empty() && f.fresh.is_empty() && f.ask.is_empty()
+    }
+    // With our mark in it, it is the right disk, and somebody emptied it. That is a question, not trouble.
+    let emptied = compare_root(a_sweep([]), known)
+    assert emptied.away == "" && emptied.missed.len() == 2 && emptied.gone.is_empty()
+    // An empty folder that never held anything is simply empty.
+    assert compare_root(Sweep { mark: .Never, ..a_sweep([]) }, []).away == ""
+}
+test "what is in a folder that could not be read is neither here nor missing" {
+    let known: Vec<File> = [a_known(1, "Caf\u{E9}/1.mkv", 10), a_known(2, "Caf\u{E9}teria/1.mkv", 20), a_known(3, "x.mkv", 1), a_known(4, "y.mkv", 2)]
+    let f = compare_root(Sweep { blind: ["Cafe\u{301}"], ..a_sweep([a_seen("x.mkv", 1), a_seen("y.mkv", 2)]) }, known)
+    assert f.missed.map({ m => m.file }) == [fid(2)]
+}
+/// Sweeps once a day with what is really there, and keeps what comes of it, as the app would.
+fn days(mut known: Vec<File>, seen: Vec<Entry>, n: u64) -> Findings {
+    let last = Findings {}
+    for d in 0..n {
+        last = compare_root(Sweep { at: JAN + d * DAY, ..a_sweep(seen) }, known)
+        for m in last.missed { for f in mut known { if f.id == m.file { f.absent = .Some(m.absent) } } }
+        known.retain({ f => !last.gone.contains(f.id) })
+    }
+    last
+}
+test "one file gone from a healthy root is believed after three looks and two days" {
+    let known: Vec<File> = [a_known(1, "a.mkv", 10), a_known(2, "b.mkv", 20), a_known(3, "c.mkv", 30)]
+    let seen: Vec<Entry> = [a_seen("a.mkv", 10), a_seen("b.mkv", 20)]
+    let two = known.clone()
+    assert days(mut two, seen, 2).gone.is_empty() && two.len() == 3 && two[2].suspect()
+    assert gone_for_good("tv", two).is_empty()
+    let three = known.clone()
+    assert days(mut three, seen, 3).gone == [fid(3)] && three.len() == 2
+}
+test "looking a hundred times in an hour proves nothing" {
+    let known: Vec<File> = [a_known(1, "a.mkv", 10), a_known(2, "b.mkv", 20)]
+    known[1].absent = .Some(Absence { since: JAN - HOUR, looks: 100 })
+    assert compare_root(a_sweep([a_seen("a.mkv", 10)]), known).gone.is_empty()
+}
+test "several files gone are asked about for as long as it takes, and never dropped" {
+    let known: Vec<File> = [a_known(1, "a.mkv", 10), a_known(2, "b.mkv", 20), a_known(3, "c.mkv", 30)]
+    let f = days(mut known, [a_seen("a.mkv", 10)], 60)
+    assert f.gone.is_empty() && f.ask == [fid(2), fid(3)] && known.len() == 3
+    assert gone_for_good("tv", known) == [fid(2), fid(3)] && gone_for_good("films", known).is_empty()
+}
+test "the only film in a library is asked about too" {
+    let known: Vec<File> = [a_known(1, "a.mkv", 10)]
+    let f = days(mut known, [a_seen("something else.mkv", 5)], 60)
+    assert f.gone.is_empty() && f.ask == [fid(1)]
+}
+test "a file that comes back is back, and starts from nothing" {
+    let known: Vec<File> = [a_known(1, "a.mkv", 10), a_known(2, "b.mkv", 20)]
+    known[1].absent = .Some(Absence { since: 5, looks: 90 })
+    let f = compare_root(a_sweep([a_seen("a.mkv", 10), a_seen("b.mkv", 20)]), known)
+    assert f.back == [fid(2)] && f.missed.is_empty()
+    let moved = compare_root(a_sweep([a_seen("a.mkv", 10), a_seen("sub/b.mkv", 20)]), known)
+    assert moved.back == [fid(2)] && moved.moved.len() == 1
+}
+test "files of another root are passed over" {
+    let other = a_known(9, "z.mkv", 1)
+    other.place.root = "films"
+    assert compare_root(a_sweep([a_seen("a.mkv", 10)]), [a_known(1, "a.mkv", 10), other]).missed.is_empty()
+}
+test "twenty thousand files are compared in one go" {
+    let (known, seen): (Vec<File>, Vec<Entry>) = ([], [])
+    for i in 0u64..20_000 {
+        known.push(a_known(i, "Show ${i % 300}/S01E$i \u{E9}.mkv", i + 1))
+        if i != 7 { seen.push(a_seen("Show ${i % 300}/S01E$i e\u{301}.mkv", i + 1)) }
+    }
+    let f = compare_root(a_sweep(seen), known)
+    assert f.missed.len() == 1 && f.moved.len() == 19_999 && f.fresh.is_empty()
+}
+
+// ---- every state a small library can reach -------------------------------------------------------
+
+/// How the root can be when somebody looks.
+@derive(Copy, Eq, Hash, Show) enum Mount { Fine, Unreachable, Hollow, HollowWithJunk, HalfRead }
+@derive(Copy, Eq, Show) enum Turn { Look, Days, Mount { to: Mount }, Delete { n: u64 }, Rename { n: u64 }, Restore { n: u64 } }
+
+struct Shelfful {
+    disk: Vec<Option<bool>>               // for each file: there under its old name, or its new one, or not at all
+    known: Vec<File>
+    mount: Mount = .Fine
+    now: u64 = JAN
+    wrong: str = ""
+    key: str = ""
+}
+impl std.Eq for Shelfful { fn eq(a: Shelfful, b: Shelfful) -> bool { a.key == b.key } }
+impl std.Hash for Shelfful { fn hash(v: Shelfful) -> u64 { std.Hash.hash(v.key) } }
+@derive(Copy) struct Library_model { files: u64, marked: bool }
+
+/// The first is in a folder of its own, the others are not.
+fn path_at(n: u64, renamed: bool) -> str { if n == 0 { if renamed { "sub/new0.mkv" } else { "sub/0.mkv" } } else if renamed { "new$n.mkv" } else { "$n.mkv" } }
+
+fn Shelfful.look(mut s: Shelfful, marked: bool) -> () {
+    let seen: Vec<Entry> = []
+    for n in 0..s.disk.len() { if s.disk[n] is .Some(renamed) { seen.push(a_seen(path_at(n, renamed), 100 + n)) } }
+    let w = Sweep { root: "tv", at: s.now, seen, mark: if marked { .There } else { .Never } }
+    match s.mount {
+        .Fine => {}
+        .Unreachable => w.snag = .Some(snag(.Storage, "gone"))
+        .Hollow => {
+            w.seen = []
+            if marked { w.mark = .Gone }
+        }
+        .HollowWithJunk => {
+            w.seen = [a_seen("junk.mkv", 7)]
+            if marked { w.mark = .Gone }
+        }
+        .HalfRead => {
+            w.seen.retain({ e => !e.path.starts_with("sub/") })
+            w.blind = ["sub"]
+        }
+    }
+    let f = compare_root(w, s.known)
+    for g in f.gone {
+        if s.mount is .Unreachable | .Hollow | .HollowWithJunk { s.wrong = "a record ended while the root was away" }
+        if s.disk[g.n] is .Some(_) { s.wrong = "a record ended and the file is there" }
+        if f.gone.len() + f.missed.len() > 1 { s.wrong = "a record ended though several were missing" }
+    }
+    for k in mut s.known {
+        k.absent = .None
+        for m in f.missed { if m.file == k.id { k.absent = .Some(m.absent) } }
+        for m in f.moved { if m.file == k.id { k.place = m.to.clone() } }
+    }
+    if f.away != "" && s.mount == .Fine && s.disk.any({ d => d is .Some(_) }) { s.wrong = "a healthy root was called away" }
+    s.known.retain({ k => !f.gone.contains(k.id) })
+}
+fn Shelfful.tidy(mut s: Shelfful) -> () {
+    // Only how long ago matters, and beyond two days nothing changes any more.
+    for k in mut s.known {
+        if k.absent is .Some(a) { k.absent = .Some(Absence { since: JAN - std.num.min(s.now - a.since, SURE_AFTER), looks: std.num.min(a.looks, 3) }) }
+    }
+    s.now = JAN
+    let key = "${s.disk} ${s.mount} ${s.wrong}|"
+    for k in s.known { key.push("${k.id.n} ${k.place.path} ${k.absent};") }
+    s.key = move key
+}
+impl verify.Model<Shelfful, Turn> for Library_model {
+    fn init(m: Self, mut out: Vec<Shelfful>) {
+        let s = Shelfful { disk: [], known: [] }
+        for n in 0..m.files {
+            s.disk.push(.Some(false))
+            s.known.push(a_known(n, path_at(n, false), 100 + n))
+        }
+        s.tidy()
+        out.push(move s)
+    }
+    fn actions(m: Self, s: Shelfful, mut out: Vec<Turn>) {
+        out.push(.Look)
+        out.push(.Days)
+        for to in [Mount.Fine, Mount.Unreachable, Mount.Hollow, Mount.HollowWithJunk, Mount.HalfRead] { if to != s.mount { out.push(.Mount { to }) } }
+        for n in 0..m.files {
+            if s.disk[n] is .Some(renamed) {
+                out.push(.Delete { n })
+                if !renamed && n == 1 { out.push(.Rename { n }) }
+            } else { out.push(.Restore { n }) }
+        }
+    }
+    fn step(m: Self, s: Shelfful, a: Turn) -> Option<Shelfful> {
+        let x = s.clone()
+        match a {
+            .Look => x.look(m.marked)
+            .Days => x.now += 2 * DAY
+            .Mount { to } => x.mount = to
+            .Delete { n } => x.disk[n] = .None
+            .Rename { n } => x.disk[n] = .Some(true)
+            .Restore { n } => x.disk[n] = .Some(false)
+        }
+        x.tidy()
+        .Some(x)
+    }
+    fn check(m: Self, s: Shelfful, mut broken: Vec<verify.FailureId>) {
+        if s.wrong != "" { broken.push(verify.FailureId.invariant("roots", verify.FailureKind.Custom(s.wrong.clone()))) }
+        // And from here, with the root well and one file really deleted, its record does end.
+        let really = m.files - s.disk.count({ d => d is .Some(_) })
+        if really != 1 || s.known.len() < 2 { return }
+        let x = s.clone()
+        x.mount = .Fine
+        for _ in 0..5 {
+            x.look(m.marked)
+            x.now += DAY
+        }
+        if x.known.any({ k => x.disk[k.id.n] is .None }) { broken.push(verify.FailureId.invariant("roots", verify.FailureKind.Custom("a deleted file is kept for ever"))) }
+    }
+}
+test "in every state it can reach: no record ends because a root was away, half read, or because several files went" {
+    for marked in [true, false] {
+        verify.spec<Library_model, Shelfful, Turn>(Library_model { files: 3, marked }).try_explore(.{ name: "roots", max_states: .Some(300_000), deadlock: true }).verdict.assert_proved()
+    }
+}

@@ -1,0 +1,253 @@
+/// What to keep of what arrived, and whether to believe it. Pure; `shelf` carries it out.
+namespace core
+
+/// One file that came with a job. `path` is below the job's folder, or just the file's name.
+pub struct Piece { path: str, bytes: u64, read: Match }
+
+@derive(Copy, Eq, Show) enum Sort { Video, Captions, Program, Packed, Disc, Paper }
+const VIDEOS: [str; 14] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv"]
+const CAPTIONS: [str; 4] = ["srt", "ass", "ssa", "vtt"]
+const PROGRAMS: [str; 14] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "vbs", "ps1", "jar", "apk", "dmg", "pkg"]
+const PACKED: [str; 6] = ["rar", "zip", "7z", "tar", "gz", "001"]
+const DISCS: [str; 6] = ["iso", "img", "vob", "ifo", "bdmv", "mpls"]
+
+fn sort_of(path: str) -> Sort {
+    let e = ending(path)
+    for x in VIDEOS { if x == e { return .Video } }
+    for x in CAPTIONS { if x == e { return .Captions } }
+    for x in PROGRAMS { if x == e { return .Program } }
+    for x in PACKED { if x == e { return .Packed } }
+    for x in DISCS { if x == e { return .Disc } }
+    // "name.r00", "name.r01" and so on.
+    if e.len() == 3 && e.byte(0) == 114 && std.text.is_ascii_digit(e.byte(1)) && std.text.is_ascii_digit(e.byte(2)) { return .Packed }
+    .Paper
+}
+pub fn is_video(path: str) -> bool { sort_of(path) == .Video }
+
+const EXTRA_FOLDERS: [str; 14] = ["sample", "samples", "extras", "extra", "featurettes", "featurette", "bonus", "trailers", "trailer", "proof", "interviews", "deleted scenes", "behind the scenes", "shorts"]
+const EXTRA_WORDS: [str; 6] = ["sample", "trailer", "featurette", "teaser", "ncop", "nced"]
+
+/// A sample, a trailer or a making-of. A title may have such a word in its own name, so the word alone is not enough:
+/// the file must be small beside the biggest one as well.
+fn is_extra(p: Piece, biggest: u64, t: Title) -> bool {
+    let small = p.bytes < biggest / 3
+    let parts = p.path.split("/")
+    for i in 0..parts.len() {
+        let part = std.text.lower(parts[i])
+        if i + 1 < parts.len() {
+            for f in EXTRA_FOLDERS { if part == f && small { return true } }
+            continue
+        }
+        for w in EXTRA_WORDS { if has_word(part, w) && small && !has_word(t.name.title, w) { return true } }
+    }
+    false
+}
+
+/// Which files are worth taking, and what they hold.
+@derive(Eq, Show) pub struct Taking { path: str, units: Vec<UnitId>, bytes: u64 }
+@derive(Eq, Show) pub struct Beside { path: str, of: str, language: str, for_deaf: bool = false, foreign_only: bool = false }
+@derive(Eq, Show) pub struct Ignored { path: str, why: str }
+pub struct Sorted {
+    take: Vec<Taking> = []
+    captions: Vec<Beside> = []             // `of` is the path of the video they belong to
+    ignored: Vec<Ignored> = []
+    unsure: Vec<str> = []                 // videos nobody can put a number to
+    fault: Option<arrtery.Fault> = .None  // nothing here is of any use, and why
+}
+fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { flaw: .Unfit, said: said.clone() }) }
+
+/// `ordered`: what the order was for. `needed`: every unit of the title that would be welcome, those included.
+pub fn sort_out(t: Title, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: Vec<Piece>) -> Sorted {
+    let r = Sorted {}
+    let videos: Vec<u64> = []
+    let (programs, packed, discs) = (false, false, false)
+    let biggest: u64 = 0
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        match sort_of(p.path) {
+            .Video => {
+                videos.push(i)
+                biggest = std.num.max(biggest, p.bytes)
+            }
+            .Program => {
+                programs = true
+                r.ignored.push(Ignored { path: p.path.clone(), why: "A program. It is never opened." })
+            }
+            .Packed => packed = true
+            .Disc => discs = true
+            .Captions => {}
+            .Paper => r.ignored.push(Ignored { path: p.path.clone(), why: "Not a video." })
+        }
+    }
+    if videos.is_empty() {
+        r.fault = if programs { unfit("It holds a program and no video.") } else if packed { unfit("It holds packed files and no video.") } else if discs { unfit("It is a copy of a disc, not a video.") } else { unfit("It holds no video.") }
+        return r
+    }
+    let mains: Vec<u64> = []
+    for i in videos {
+        if is_extra(pieces[i], biggest, t) { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "A sample or an extra." }) } else { mains.push(i) }
+    }
+    // The biggest first, so that of two files for one unit the better one is met first.
+    mains.sort_by({ (a: u64, b: u64) -> Ordering => {
+        let o = pieces[b].bytes.cmp(pieces[a].bytes)
+        if o != .Equal { return o }
+        a.cmp(b)
+    } })
+    if t.name.kind == .Film { sort_film(mut r, ordered, pieces, mains) } else { sort_show(mut r, ordered, needed, pieces, mains) }
+    if r.fault is .None && r.take.is_empty() {
+        r.fault = if r.unsure.len() > 0 { unfit("It does not say which episode is which.") } else { unfit("It holds nothing that is missing.") }
+    }
+    for p in pieces { if sort_of(p.path) == .Captions { sort_captions(mut r, p) } }
+    r
+}
+
+fn sort_film(mut r: Sorted, ordered: Vec<UnitId>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
+    let parts = mains.count({ i => part_of(pieces[i].path) > 0 })
+    if parts > 1 {
+        r.fault = unfit("The film is in $parts pieces.")
+        return
+    }
+    let first = pieces[mains[0]]
+    if first.read.sure is .No { said } {
+        r.fault = unfit(said)
+        return
+    }
+    r.take.push(Taking { path: first.path.clone(), units: ordered.clone(), bytes: first.bytes })
+    for i in mains { if i != mains[0] { r.ignored.push(Ignored { path: pieces[i].path.clone(), why: "Smaller than the film itself." }) } }
+}
+/// "film.cd2.avi" is part 2. 0: a whole one.
+fn part_of(path: str) -> u64 {
+    let name = std.text.lower(name_of(path))
+    for n in 1u64..=4 {
+        for w in ["cd$n", "disc$n", "disk$n", "part$n", "pt$n"] { if has_word(name, w) { return n } }
+    }
+    0
+}
+
+fn sort_show(mut r: Sorted, ordered: Vec<UnitId>, needed: Vec<UnitId>, pieces: Vec<Piece>, mains: Vec<u64>) -> () {
+    let had: Vec<UnitId> = []
+    for i in mains {
+        let p = pieces[i]
+        let holds: Vec<UnitId> = []
+        match p.read.sure {
+            .Certain | .Settled => holds = p.read.units.clone()
+            .No { said } => {
+                r.ignored.push(Ignored { path: p.path.clone(), why: said.clone() })
+                continue
+            }
+            // Many uploads hide what they are inside. With one video and one thing ordered there is nothing to mix up.
+            .Unsure { .. } => if mains.len() == 1 { holds = ordered.clone() }
+        }
+        if holds.is_empty() {
+            r.unsure.push(p.path.clone())
+            continue
+        }
+        if holds.all({ u => had.contains(u) }) {
+            r.ignored.push(Ignored { path: p.path.clone(), why: "A bigger file has the same episode." })
+            continue
+        }
+        if !holds.any({ u => needed.contains(u) && !had.contains(u) }) {
+            r.ignored.push(Ignored { path: p.path.clone(), why: "Nobody is waiting for this one." })
+            continue
+        }
+        had.append_cloned(holds)
+        r.take.push(Taking { path: p.path.clone(), units: move holds, bytes: p.bytes })
+    }
+}
+
+/// Subtitles go with the video they are named after, or with the only one there is.
+fn sort_captions(mut r: Sorted, p: Piece) -> () {
+    let name = without_ending(p.path)
+    let of = ""
+    for v in r.take {
+        let stem = without_ending(name_of(v.path))
+        // "Subs/Show.S01E02/2_English.srt" is as common as "Show.S01E02.en.srt".
+        if stem != "" && (name_of(p.path).starts_with(stem) || p.path.split("/").any({ part => part == stem })) && stem.len() > without_ending(name_of(of)).len() { of = v.path.clone() }
+    }
+    if of == "" && r.take.len() == 1 { of = r.take[0].path.clone() }
+    let tail = if of != "" && name_of(p.path).starts_with(without_ending(name_of(of))) { name_of(name)[without_ending(name_of(of)).len()..].clone() } else { name_of(name) }
+    let language = language_in(tail)
+    if of == "" || language == "" {
+        r.ignored.push(Ignored { path: p.path.clone(), why: if of == "" { "Subtitles for nothing that was taken." } else { "Subtitles that do not say their language." } })
+        return
+    }
+    let deaf = has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi")
+    let foreign = has_word(tail, "forced") || has_word(tail, "foreign")
+    if r.captions.any({ c => c.of == of && c.language == language && c.for_deaf == deaf && c.foreign_only == foreign }) {
+        r.ignored.push(Ignored { path: p.path.clone(), why: "There are others in the same language." })
+        return
+    }
+    r.captions.push(Beside { path: p.path.clone(), of, language, for_deaf: deaf, foreign_only: foreign })
+}
+
+/// Two-letter code, then every way it is written in file names.
+const LANGUAGES: [str; 30] = [
+    "en eng english", "es spa spanish", "fr fre fra french", "de ger deu german", "it ita italian", "pt por portuguese",
+    "nl dut nld dutch", "sv swe swedish", "no nor nob norwegian", "da dan danish", "fi fin finnish", "is ice isl icelandic",
+    "pl pol polish", "cs cze ces czech", "sk slo slk slovak", "hu hun hungarian", "ro rum ron romanian", "bg bul bulgarian",
+    "el gre ell greek", "tr tur turkish", "ru rus russian", "uk ukr ukrainian", "ar ara arabic", "he heb hebrew",
+    "ja jpn japanese", "ko kor korean", "zh chi zho chinese", "vi vie vietnamese", "th tha thai", "id ind indonesian",
+]
+/// The last language named wins: "Italian.Job.en.srt" is in English.
+fn language_in(tail: str) -> str {
+    let found = ""
+    let furthest: u64 = 0
+    let low = std.text.lower(tail)
+    for l in LANGUAGES {
+        for w in std.text.split(l, " ") {
+            if !has_word(low, w) { continue }
+            let at = (std.text.rfind(low, w) ?? 0) + 1
+            if at <= furthest { continue }
+            furthest = at
+            found = l[0..2].clone()
+        }
+    }
+    found
+}
+/// ".en.forced.srt", as media servers read it.
+pub fn Beside.tail(a: Beside) -> str {
+    let e = ".${a.language}"
+    if a.foreign_only { e.push(".forced") }
+    if a.for_deaf { e.push(".sdh") }
+    "$e.${ending(a.path)}"
+}
+
+// ---- believing it -------------------------------------------------------------------------------
+
+/// What opening a video showed.
+@derive(Eq, Show) pub struct Probe {
+    length_ms: u64
+    width: u32
+    height: u32
+    credits_ms: u64 = 0
+    tracks: Vec<Inside> = []
+}
+/// Subtitles or sound inside a file.
+@derive(Eq, Show) pub struct Inside { kind: TrackKind, language: str, for_deaf: bool = false, foreign_only: bool = false }
+
+/// Below this no picture is worth the name: 150 thousand bits a second.
+const LEAST_BYTES_PER_SECOND: u64 = 18_750
+
+/// Whether a file that opens is what it was ordered as. `.None`: it is.
+pub fn doubt(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
+    if p.width == 0 || p.height == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "It has no picture." }) }
+    if p.length_ms == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "It does not say how long it is, so it is cut short." }) }
+    let minutes = p.length_ms / 60_000
+    let known = !units.is_empty() && units.all({ x => x.minutes > 0 || (t.minutes > 0 && x.season() != .Some(0)) })
+    let long = Minutes.exactly(0)
+    for x in units { long = long.plus(x.long(t)) }
+    // Lists count the advertisements and the length of the slot, so half is still possible. Specials are any length at all.
+    if known || t.name.kind == .Film {
+        if minutes * 2 < long.least { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.least}.") }
+        if minutes > long.most * 5 / 2 + 10 { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.most}.") }
+    }
+    if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("At ${said_bytes(bytes)} for ${said_minutes(minutes)} it cannot be a real picture.") }
+    // A post of forty billion bytes with a tiny video in it is a trick.
+    let share = o.bytes / std.num.max(o.holds, 1) * std.num.max(units.len(), 1)
+    if bytes < share / 3 { return unfit("It is ${said_bytes(bytes)}, much smaller than the upload said.") }
+    if o.look is .Some(says) && Look.from_picture(p.width, p.height) is .Some(is_really) && step_of(is_really) < step_of(says) {
+        return unfit("It says ${says.text()} and is only ${is_really.text()}.")
+    }
+    .None
+}
+fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } }

@@ -1,0 +1,153 @@
+namespace trial
+
+/// Good: three files. Dead: it can never arrive. Locked: opens with "sesame".
+@derive(Copy, Eq, Show) pub enum Sort { Good, Dead, Locked }
+
+/// The world outside the grabber, played by its author: a fake client, a fake server, a disk.
+pub shareable service World {
+    /// `.None` = this kind of grabber never meets one.
+    fn parcel(sort: Sort, name: str) -> Option<arrtery.Parcel>
+    fn tick() -> ()
+    fn jam(on: bool) -> ()        // its disk is gone
+    fn hide(on: bool) -> ()       // it cannot be reached
+    fn by_hand(parcel: arrtery.Parcel) -> ()    // a person adds it in the client's own window
+}
+
+@derive(Eq, Show) pub struct Broken { law: str, saw: str }
+
+const PATIENCE: u64 = 60
+
+fn order(id: str, p: arrtery.Parcel) -> arrtery.Order { arrtery.Order { id: id.clone(), title: "Trial $id", parcel: p.clone() } }
+
+fn jobs(law: str) -> Vec<arrtery.Job> needs { arrtery.Grabber } fails { Broken } {
+    try { arrtery.Grabber.look()?.jobs } catch { arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } } }
+}
+fn job(law: str, id: str) -> Option<arrtery.Job> needs { arrtery.Grabber } fails { Broken } {
+    let mine: Vec<arrtery.Job> = jobs(law)?.filter({ j => j.id == id })
+    if mine.len() > 1 { fail Broken { law: "one order is one job", saw: "${mine.len()} jobs for $id" } }
+    mine.get_cloned(0)
+}
+fn put(law: str, o: arrtery.Order) -> () needs { arrtery.Grabber } fails { Broken } {
+    try { arrtery.Grabber.put(o)? } catch {
+        arrtery.Fault { said, .. } => { fail Broken { law: law.clone(), saw: said } }
+        arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } }
+    }
+}
+fn drop(law: str, id: str, when: arrtery.When) -> () needs { arrtery.Grabber } fails { Broken } {
+    try { arrtery.Grabber.drop(id, when)? } catch { arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } } }
+}
+/// Time passes until the job is settled one way or the other.
+fn settle(law: str, id: str) -> arrtery.State needs { arrtery.Grabber, World } fails { Broken } {
+    let last: arrtery.State = .Working { doing: "never seen" }
+    for _ in 0..PATIENCE {
+        World.tick()
+        let .Some(j) = job(law, id)? else { continue }
+        last = j.state.clone()
+        if last is .Done | .Failed { .. } { return last }
+    }
+    last
+}
+/// Every file that was not skipped is whole and in a place of its own.
+fn whole(law: str, id: str, skip: Vec<str>) -> Vec<arrtery.File> needs { arrtery.Grabber } fails { Broken } {
+    let fs = try { arrtery.Grabber.files(id)? } catch { arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } } }
+    if fs.len() == 0 { fail Broken { law: law.clone(), saw: "no files" } }
+    for f in fs {
+        let ok = match f.hold { .Lent { at } | .Yours { at } => at.sound(), .Coming => skip.contains(f.name) }
+        if !ok { fail Broken { law: law.clone(), saw: "$f" } }
+        if f.hold is .Yours { at } && !at.belongs(id) { fail Broken { law: "what is ours to move says whose it is", saw: "$at" } }
+    }
+    fs
+}
+fn sample(sort: Sort, name: str) -> arrtery.Parcel needs { World } fails { Broken } {
+    World.parcel(sort, name) ?? { fail Broken { law: "every grabber has one of these", saw: "no $sort parcel" } }
+}
+
+/// The first life. It leaves `kept` finished and never dropped.
+pub fn first() -> () needs { arrtery.Grabber, World } fails { Broken } {
+    let theirs = sample(.Good, "by-hand")?
+    World.by_hand(theirs)
+    let before = jobs("a job added by hand is listed")?
+    if before.len() != 1 { fail Broken { law: "a job added by hand is listed", saw: "${before.len()} jobs" } }
+
+    put("an order is taken", order("kept", sample(.Good, "kept")?))?
+    put("the same order twice is one job", order("kept", sample(.Good, "kept")?))?
+    if job("an accepted order is listed at once", "kept")? is .None { fail Broken { law: "an accepted order is listed at once", saw: "nothing" } }
+    let end = settle("a good post is finished", "kept")?
+    if end != .Done { fail Broken { law: "a good post is finished", saw: "$end" } }
+    let had = whole("done means every file is there", "kept", [])?
+
+    put("an order is taken", order("dead", sample(.Dead, "dead")?))?
+    let dead = settle("a dead post never looks like work", "dead")?
+    let honest = match dead { .Failed { .. } => true, .Waiting { on } => on.cause == .Supply, _ => false }
+    if !honest { fail Broken { law: "a dead post never looks like work", saw: "$dead" } }
+    drop("a job can be dropped", "dead", .AfterUse)?
+    drop("dropping twice, or something unknown, is fine", "dead", .Now)?
+    drop("dropping twice, or something unknown, is fine", "never-heard-of-it", .Now)?
+    if job("a dropped job is gone", "dead")? is .Some(j) { fail Broken { law: "a dropped job is gone", saw: "$j" } }
+
+    World.hide(true)
+    let blind = try arrtery.Grabber.look()
+    if blind is .Ok(v) { fail Broken { law: "a grabber that cannot see says so", saw: "${v.jobs.len()} jobs" } }
+    let far = order("far", sample(.Good, "far")?)
+    let took = true
+    try { arrtery.Grabber.put(far)? } catch { arrtery.Fault { .. } | arrtery.Snag { .. } => took = false }
+    World.hide(false)
+    if job("what it says it took it has", "far")?.is_some() != took { fail Broken { law: "what it says it took it has", saw: "took it: $took" } }
+    put("an order is taken", far)?
+    drop("a job can be dropped", "far", .Now)?
+    if job("a dropped job is gone", "far")? is .Some(j) { fail Broken { law: "a dropped job is gone", saw: "$j" } }
+    // The client lost it, and the owner wants it after all.
+    put("an order whose job is gone can be put again", far)?
+    let anew = settle("an order whose job is gone can be put again", "far")?
+    if anew != .Done { fail Broken { law: "an order whose job is gone can be put again", saw: "$anew" } }
+    drop("a job can be dropped", "far", .Now)?
+
+    put("an order is taken", order("jam", sample(.Good, "jam")?))?
+    World.jam(true)
+    World.tick()
+    let still = job("a missing disk is not the post's fault", "jam")?
+    for _ in 0..5 {
+        World.tick()
+        let now = job("a missing disk is not the post's fault", "jam")?
+        if now is .Some(j) && j.state is .Failed { .. } | .Working { .. } | .Done { fail Broken { law: "a missing disk is not the post's fault", saw: "$j" } }
+        if now != still { fail Broken { law: "a report changes only when something moved", saw: "$now" } }
+    }
+    World.jam(false)
+    let after = settle("work goes on when the disk is back", "jam")?
+    if after != .Done { fail Broken { law: "work goes on when the disk is back", saw: "$after" } }
+    drop("a job can be dropped", "jam", .Now)?
+
+    if World.parcel(.Locked, "locked") is .Some(p) {
+        put("an order is taken", order("locked", p))?
+        let shut = settle("a missing password is said as such", "locked")?
+        if !(shut is .Failed { fault } && fault.flaw == .Locked) { fail Broken { law: "a missing password is said as such", saw: "$shut" } }
+        put("a failed job can be put again", order("locked", arrtery.Parcel { passwords: ["wrong", "sesame"], ..p.clone() }))?
+        let open = settle("every password is tried", "locked")?
+        if open != .Done { fail Broken { law: "every password is tried", saw: "$open" } }
+        drop("a job can be dropped", "locked", .Now)?
+    }
+
+    let some = arrtery.Order { skip: [had[0].name.clone()], ..order("some", sample(.Good, "some")?) }
+    put("an order is taken", some)?
+    let _ = settle("a skipped file holds nothing up", "some")?
+    let _ = whole("skipping one file loses no other", "some", some.skip)?
+    drop("a job can be dropped", "some", .Now)?
+
+    put("an order for something already there is taken", order("again", theirs))?
+    let _ = settle("a good post is finished", "again")?
+    drop("a job can be dropped", "again", .Now)?
+    let left = jobs("what a person added is never touched")?.filter({ j => j.id == before[0].id })
+    if left.len() != 1 { fail Broken { law: "what a person added is never touched", saw: "${left.len()} left" } }
+}
+
+/// The second life: arrtery was killed and started again over the same world.
+pub fn second() -> () needs { arrtery.Grabber, World } fails { Broken } {
+    let j = job("a finished job outlives a restart", "kept")?
+    if !(j is .Some(k) && k.state == .Done) { fail Broken { law: "a finished job outlives a restart", saw: "$j" } }
+    let had = whole("a finished file stays where it is", "kept", [])?
+    put("putting a finished order again changes nothing", order("kept", sample(.Good, "kept")?))?
+    for _ in 0..5 { World.tick() }
+    if whole("a finished file stays where it is", "kept", [])? != had { fail Broken { law: "a finished file stays where it is", saw: "it moved" } }
+    drop("a job can be dropped", "kept", .Now)?
+    if job("a dropped job is gone", "kept")? is .Some(k) { fail Broken { law: "a dropped job is gone", saw: "$k" } }
+}

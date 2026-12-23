@@ -1,0 +1,82 @@
+/// The whole way, with every service in place: asked, decided, ordered, fetched, filed, here.
+namespace core
+
+struct Tale { house: House, pages: Pages, client: pretend.Client, wants: Vec<Want>, now: u64, hunts: Vec<Hunt> }
+
+fn Tale.around(t: Tale) -> Around {
+    Around {
+        wants: t.wants.clone(), files: t.house.films.clone(), orders: t.pages.orders.filter({ o => o.is_open() }), hunts: t.hunts.clone(),
+        desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()] }], names: [arrtery.Pair { key: "1", value: "Downloader" }],
+    }
+}
+fn Tale.how(t: Tale, x: Unit) -> Status { status(t.house.title, x, t.around(), t.now) }
+
+/// What one turn of the server does: order what is needed, let the outside move on, look at the grabber.
+fn Tale.turn(mut t: Tale, offers: Vec<Candidate>) -> () {
+    t.now += MINUTE
+    let a = t.around()
+    let b = Board {
+        title: t.house.title.clone(), units: t.house.units.clone(), needed: needed(t.house.title, t.house.units, a, t.now), have: t.house.films.clone(),
+        choice: Quality.default().of(t.house.title.name.kind, .None), tried: t.pages.tried(t.house.title.id), desks: a.desks.clone(), now: t.now,
+    }
+    let parcels = offers.map({ c => (c.offer.key.clone(), pretend.parcel(c.offer.key)) })
+    t.client.tick()
+    // The fake client finishes jobs in its own head. This is its disk.
+    for i in t.client.items {
+        let at = place("done", "${i.title}.[${i.id}]/${i.title}.mkv")
+        if i.got == 3 && i.failed is .None && t.house.stat(at) is .None && !t.house.filings.any({ f => f.from == at }) { t.house.things.push(Thing { at, bytes: 2 * GIG }) }
+    }
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut t.pages, move Pages {}))
+    let house = std.sync.Shared.new_mutex(std.mem.replace(mut t.house, move an_empty_house()))
+    let client = std.sync.Shared.new_mutex(std.mem.replace(mut t.client, move pretend.Client {}))
+    provide { Ledger.Memory(pages), House.Disk(house), House.Library(house), Reads, Shelf.Filing, Stall(parcels), pretend.Pretend(client) } {
+        let _ = order_best(mut b, offers, decide(b, offers)) ?? Placed {}
+        let _ = tend(HANDS, "a1", t.now)
+    }
+    t.pages = std.sync.Shared.with_mutex(pages) { mut x => std.mem.replace(mut x, move Pages {}) }
+    t.house = std.sync.Shared.with_mutex(house) { mut x => std.mem.replace(mut x, move an_empty_house()) }
+    t.client = std.sync.Shared.with_mutex(client) { mut x => std.mem.replace(mut x, move pretend.Client {}) }
+    std.sync.Shared.release_mutex(move pages)
+    std.sync.Shared.release_mutex(move house)
+    std.sync.Shared.release_mutex(move client)
+}
+fn an_offer(key: str, units: Vec<UnitId>) -> Candidate {
+    let c = a_post(key, units)
+    c.offer.kind = pretend.KIND.clone()
+    c
+}
+
+test "somebody asks for a show: the dead upload is set aside, the next one arrives, and every step says what it is" {
+    let h = a_house()
+    let t = Tale { house: move h, pages: Pages {}, client: pretend.Client {}, wants: [], now: JAN, hunts: [] }
+    let one = t.house.units[0].clone()
+    t.house.units = [one.clone()]
+    let offers: Vec<Candidate> = [an_offer("dead-H.S01E01", [u(101)]), an_offer("good-H.S01E01", [u(101)])]
+    offers[1].offer.posted -= DAY                      // the dead one looks better
+    assert t.how(one).is == .Unwanted
+    t.turn(offers)
+    assert t.pages.orders.is_empty()
+    t.wants = [Want { answer: .Asked, ..a_want(t.house.title, .All, JAN) }]
+    assert t.how(one).said == "Waiting for a yes."
+    t.wants[0].answer = .Approved
+    assert t.how(one).is == .Wanted
+    let seen: Vec<Is> = []
+    for _ in 0..14 {
+        t.turn(offers)
+        let s = t.how(one)
+        if !seen.contains(s.is) { seen.push(s.is) }
+    }
+    assert t.pages.orders.len() == 2
+    assert t.pages.orders[0].stage == .Closed { how: .Bad { flaw: .Missing } } && t.pages.orders[1].stage == .Closed { how: .Filed }
+    assert seen.contains(.Ordered) && seen.contains(.Fetching) && t.how(one) == Status { is: .Here, said: "Here in 1080p." }
+    assert t.house.at_root("tv") == [NAME] && t.house.at_root("done").is_empty() && t.client.items.is_empty()
+    assert t.pages.news.map({ n => n.said.clone() }) == [
+        "Harbour Lights S01E01: found it.",
+        "Harbour Lights S01E01: Parts of it are gone for good. This upload is set aside.",
+        "Harbour Lights S01E01: found it.",
+        "Harbour Lights S01E01: it is here.",
+    ]
+    // And it stays that way.
+    for _ in 0..5 { t.turn(offers) }
+    assert t.pages.orders.len() == 2
+}
