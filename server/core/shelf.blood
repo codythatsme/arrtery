@@ -1,0 +1,216 @@
+/// Putting finished files where they belong.
+///
+/// Every move is written down before it is made, and made in one step on the disk. Killed at any moment, arrtery
+/// reads what it meant to do, looks at what is there, and finishes. `shelf_tests` kills it at every moment.
+namespace core
+
+/// The disk, as far as arrtery needs it. Every path is a place under a root, and a root that is away is a `Snag`,
+/// never an empty answer.
+pub shareable service Disk {
+    /// Every file below a folder with its path from there, or one entry with an empty path for a file.
+    /// `.None`: the root is well and nothing is there.
+    fn list(at: arrtery.Place) -> Option<Vec<Entry>> fails { arrtery.Snag }
+    fn stat(at: arrtery.Place) -> Option<Entry> fails { arrtery.Snag }
+    /// Afterwards `to` is all of `from` and `from` is gone, even between disks. Until then `to` is what it was before.
+    /// Folders on the way are made.
+    fn relocate(from: arrtery.Place, to: arrtery.Place) -> () fails { arrtery.Snag }
+    /// The same and `from` stays. A link where the disk can do that.
+    fn duplicate(from: arrtery.Place, to: arrtery.Place) -> () fails { arrtery.Snag }
+    /// A file or a folder with all that is in it. Fine when it is not there.
+    fn remove(at: arrtery.Place) -> () fails { arrtery.Snag }
+    /// Opens a video. A `Fault` when it does not open.
+    fn probe(at: arrtery.Place) -> Probe fails { arrtery.Fault, arrtery.Snag }
+}
+
+/// What a file's name means for this title. `path` may have folders in it, and those may say more than the name.
+/// The store has the title's names and numbers, and `parse` does the reading.
+pub shareable service Names { fn read(title: TitleId, path: str) -> Match fails { arrtery.Snag } }
+
+/// One file on its way to its place.
+pub struct Filing {
+    order: OrderId
+    parcel: str                           // what the grabber calls the file or folder it came in
+    from: arrtery.Place
+    to: arrtery.Place
+    bytes: u64
+    may_move: bool
+    file: Option<File> = .None            // the record it will have. `.None`: these are subtitles
+    captions: Option<Track> = .None       // `beside` is `to`; `file` is filled in when their video has its number
+    of: str = ""                          // for subtitles: the path of the video they go with
+    over: bool = false                    // something of ours that it takes the place of is there already
+    replaces: Vec<File> = []              // records that end when this one begins
+    done: bool = false
+}
+
+/// Everything about one title that filing asks for.
+pub struct Room {
+    title: Title
+    units: Vec<Unit>
+    files: Vec<File>
+    needed: Vec<UnitId>                   // units that would be welcome, besides those of the order
+    home: arrtery.Place
+}
+
+/// What we have, kept by the store.
+pub shareable service Library {
+    fn room(title: TitleId) -> Room fails { arrtery.Snag }
+    /// Units that have a file, and the order that brought it.
+    fn here(units: Vec<UnitId>) -> Vec<Arrived> fails { arrtery.Snag }
+    /// What was written down for this part of an order, done or not, in the order it was given.
+    fn filings(order: OrderId, parcel: str) -> Vec<Filing> fails { arrtery.Snag }
+    /// Writes them all down, or none.
+    fn begin(all: Vec<Filing>) -> () fails { arrtery.Snag }
+    /// It is in its place. In one step: marks it done, adds its file or its track, and ends the records it replaces.
+    fn finish(filing: Filing) -> () fails { arrtery.Snag }
+    /// It never got there and never will.
+    fn give_up(filing: Filing) -> () fails { arrtery.Snag }
+}
+
+pub layer Shelf.Filing(): Shelf needs { Disk, Library, Names } {
+    fn take(order: Order, file: str, at: arrtery.Place, may_move: bool, now: u64) -> Vec<UnitId> fails { arrtery.Fault, arrtery.Snag } {
+        let begun = Library.filings(order.id, file)?
+        if begun.is_empty() { begun = plan_filing(order, file, at, may_move, now)? }
+        carry_out(begun)?
+    }
+    fn useless(order: Order, files: Vec<str>) -> Vec<str> fails { arrtery.Snag } { useless_of(order, files)? }
+    fn here(units: Vec<UnitId>) -> Vec<Arrived> fails { arrtery.Snag } { Library.here(units)? }
+    fn clear(at: arrtery.Place) -> () fails { arrtery.Snag } {
+        if at.sound() { Disk.remove(at)? }
+    }
+}
+
+fn useless_of(o: Order, files: Vec<str>) -> Vec<str> needs { Library, Names } fails { arrtery.Snag } {
+    let out: Vec<str> = []
+    let welcome: Option<Vec<UnitId>> = .None
+    for file in files {
+        // A folder, or a name without an ending, may hold anything.
+        if ending(file) == "" { continue }
+        match sort_of(file) {
+            .Video | .Captions => {}
+            // A packed file may be all there is while it is being fetched, so it is not ours to turn away.
+            .Packed | .Disc => { continue }
+            .Program | .Paper => {
+                out.push(file.clone())
+                continue
+            }
+        }
+        let r = Names.read(o.title, file)?
+        if !(r.sure is .Certain | .Settled) || r.units.is_empty() { continue }
+        if welcome is .None {
+            let room = Library.room(o.title)?
+            welcome = .Some(room.welcome(o))
+        }
+        if welcome is .Some(w) && !r.units.any({ u => w.contains(u) }) { out.push(file.clone()) }
+    }
+    out
+}
+/// The units that still have use for a file: those of the order and those nobody has ordered yet, less what is here.
+fn Room.welcome(r: Room, o: Order) -> Vec<UnitId> {
+    let all = o.units.clone()
+    for u in r.needed { if !all.contains(u) { all.push(u) } }
+    if o.replaces { return all }
+    all.filter({ u => !r.files.any({ f => f.units.contains(u) }) })
+}
+
+/// Looks at what arrived, opens it, decides where each part goes, and writes that down. Nothing has moved yet.
+fn plan_filing(o: Order, name: str, at: arrtery.Place, may_move: bool, now: u64) -> Vec<Filing> needs { Disk, Library, Names } fails { arrtery.Fault, arrtery.Snag } {
+    let seen = Disk.list(at)? ?? []
+    if seen.is_empty() { fail arrtery.Snag { cause: .Supply, said: "It is said to be finished, and nothing is there yet." } }
+    let room = Library.room(o.title)?
+    let pieces: Vec<Piece> = []
+    for e in seen {
+        let path = if e.path == "" { name_of(at.path) } else { e.path.clone() }
+        // The folder's name often says what the file's does not.
+        let read = Names.read(o.title, if e.path == "" { path } else { "$name/$path" })?
+        pieces.push(Piece { path, bytes: e.bytes, read })
+    }
+    let sorted = sort_out(room.title, o.units, room.welcome(o), pieces)
+    if sorted.fault is .Some(f) { fail f.clone() }
+
+    let all: Vec<Filing> = []
+    let doubts: Vec<arrtery.Fault> = []
+    for t in sorted.take {
+        let from = inside(at, seen, t.path)
+        let bad: Option<arrtery.Fault> = .None
+        let p = Probe { length_ms: 0, width: 0, height: 0 }
+        try { p = Disk.probe(from)? } catch {
+            arrtery.Fault { flaw, said } => bad = .Some(arrtery.Fault { flaw, said })
+            _ => ?
+        }
+        let units = room.units.filter({ x => t.units.contains(x.id) })
+        if bad is .None { bad = doubt(room.title, units, o, t.bytes, p) }
+        if bad is .Some(f) {
+            doubts.push(f.clone())
+            continue
+        }
+        let look = Look.from_picture(p.width, p.height)
+        // Only an order that was meant to replace something ever does. Anything else is the owner's to decide.
+        let replaces: Vec<File> = if o.replaces { room.files.filter({ f => f.units.all({ u => t.units.contains(u) }) }) } else { [] }
+        let (to, over) = free_place(room, all, units, look, ending(t.path), replaces)?
+        let file = File {
+            id: FileId { n: 0 }, title: o.title, units: t.units.clone(), place: to.clone(), bytes: t.bytes, look, length_ms: p.length_ms,
+            credits_ms: p.credits_ms, post: o.post.clone(), group: o.group.clone(), order: .Some(o.id), added: now,
+        }
+        all.push(Filing { order: o.id, parcel: name.clone(), from, to, bytes: t.bytes, may_move, file: .Some(file), over, replaces })
+    }
+    if all.is_empty() && doubts.get_cloned(0) is .Some(first) { fail first }
+    for c in sorted.captions {
+        let of = inside(at, seen, c.of)
+        let .Some(v) = all.find({ f => f.file.is_some() && f.from == of }) else { continue }
+        let to = arrtery.Place { root: v.to.root.clone(), path: "${without_ending(v.to.path)}${c.tail()}" }
+        let track = Track { id: TrackId { n: 0 }, file: FileId { n: 0 }, kind: .Subtitles, language: c.language.clone(), beside: .Some(to.clone()), for_deaf: c.for_deaf, foreign_only: c.foreign_only }
+        let bytes = if seen.find({ e => e.path == c.path }) is .Some(e) { e.bytes } else { 0 }
+        all.push(Filing { order: o.id, parcel: name.clone(), from: inside(at, seen, c.path), to, bytes, may_move, captions: .Some(track), of: v.to.path.clone() })
+    }
+    Library.begin(all)?
+    all
+}
+fn inside(at: arrtery.Place, seen: Vec<Entry>, path: str) -> arrtery.Place {
+    // `at` was the file itself.
+    if seen.len() == 1 && seen[0].path == "" { return at.clone() }
+    arrtery.Place { root: at.root.clone(), path: "${at.path}/$path" }
+}
+
+/// The first name nobody else has. The place of a file it replaces is as good as free.
+fn free_place(room: Room, others: Vec<Filing>, units: Vec<Unit>, look: Option<Look>, e: str, replaces: Vec<File>) -> (arrtery.Place, bool) needs { Disk } fails { arrtery.Snag } {
+    for n in 1u64..=99 {
+        let to = arrtery.Place { root: room.home.root.clone(), path: "${room.home.path}/${stem_for(room.title, units, look, n)}.$e" }
+        if others.any({ f => same_place(f.to, to) }) { continue }
+        if replaces.any({ f => same_place(f.place, to) }) { return (to, true) }
+        if Disk.stat(to)? is .None { return (to, false) }
+    }
+    fail arrtery.Snag { cause: .Storage, said: "There are a hundred files of the same name in the library." }
+}
+
+/// Finishes what was written down, however far it had got. Answers with the units that are here because of it.
+fn carry_out(all: Vec<Filing>) -> Vec<UnitId> needs { Disk, Library } fails { arrtery.Fault, arrtery.Snag } {
+    let units: Vec<UnitId> = []
+    let lost = false
+    for f in all {
+        if !f.done && !carry(f)? {
+            Library.give_up(f)?
+            lost = true
+            continue
+        }
+        if f.file is .Some(file) { units.append_cloned(file.units) }
+    }
+    if units.is_empty() && lost { fail arrtery.Fault { flaw: .Missing, said: "It was finished, and vanished before it could be filed." } }
+    units
+}
+/// False when it is neither where it was nor where it should be.
+fn carry(f: Filing) -> bool needs { Disk, Library } fails { arrtery.Snag } {
+    let waiting = Disk.stat(f.from)?
+    let there = Disk.stat(f.to)?
+    let arrived = there is .Some(e) && e.bytes == f.bytes
+    // While what it replaces is still in its place, the size alone says nothing. Doing it again does no harm.
+    if waiting.is_some() && (!arrived || f.over) {
+        if f.may_move { Disk.relocate(f.from, f.to)? } else { Disk.duplicate(f.from, f.to)? }
+        let after = Disk.stat(f.to)?
+        if !(after is .Some(e) && e.bytes == f.bytes) { fail arrtery.Snag { cause: .Storage, said: "The copy in the library is not the size it should be." } }
+    } else if !arrived { return false }
+    for old in f.replaces {
+        if !same_place(old.place, f.to) { Disk.remove(old.place)? }
+    }
+    Library.finish(f)?
+    true
+}
