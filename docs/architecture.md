@@ -175,7 +175,7 @@ SQLite in WAL mode, one connection that writes and two that only read, all SQL i
 
 Sign-in is always on. Every address but three asks who you are: how things stand, making the owner, and signing in. A new address is protected without doing anything for it (`Desk` in `server/app/serve.blood`).
 
-**The first owner.** arrtery cannot see where a request comes from, so it cannot tell the sofa from the street. Instead an owner can be made only while there is none and only during the first hour after a start. Later the app says to restart arrtery, which only somebody at the machine can do. The hour is counted on a clock that setting the time does not change.
+**The first owner.** arrtery cannot see where a request comes from, so it cannot tell the sofa from the street. Instead an owner can be made only while there is none and only during the first hour after a start. Later the app says to restart arrtery, which only somebody at the machine can do. The hour is counted on a clock that setting the time does not change. What this does not keep out is somebody on the same network, or a hostile page open there, at just that time. Whoever finds an owner on the first day that is not them starts again with an empty folder.
 
 **Passwords** are Argon2id with 64 MB and four passes: a tenth of a second on a new Mac, about a second on a small board. At least eight characters, not the name, and not one of everybody's first guesses; nothing else is asked. When the cost goes up, whoever signs in brings their password along.
 

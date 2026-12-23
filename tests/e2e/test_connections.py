@@ -19,6 +19,10 @@ class Connecting(E2E):
         s = self.world.key("newznab")
         return {"part": "newznab", "settings": dict({"address": s["address"], "key": s["key"]}, **more)}
 
+    def client(self, **more):
+        s = self.world.key("sabnzbd")
+        return {"part": "sabnzbd", "settings": dict({"address": s["address"], "key": s["key"]}, **more)}
+
     def plex(self, **more):
         s = self.world.key("plex")
         return {"part": "plex", "settings": dict({"address": s["address"], "token": s["token"]}, **more)}
@@ -46,13 +50,13 @@ class Connecting(E2E):
 class Trying(Connecting):
     def test_everything_that_can_be_connected(self):
         parts = {p["id"]: p for p in self.api("GET", "/api/parts")["parts"]}
-        self.assertTrue({"plex", "plex.watchlist", "newznab", "tmdb", "tvmaze"} <= set(parts))
+        self.assertEqual(set(parts), {"plex", "plex.watchlist", "jellyfin", "newznab", "sabnzbd", "opensubtitles", "webhook", "tmdb", "tvmaze"})
         self.assertEqual(parts["plex"]["role"], "media_server")
         self.assertTrue(parts["plex"]["sign_in"])
         self.assertEqual([(s["key"], s["input"], s["needed"]) for s in parts["newznab"]["settings"]], [("address", "text", True), ("key", "secret", True)])
 
     def test_what_works_says_so_and_is_kept_nowhere(self):
-        for body in (self.site(), self.plex()):
+        for body in (self.site(), self.plex(), self.client()):
             t = self.tried(body)
             self.assertEqual((t["ok"], t["field"]), (True, None), t)
         self.assertEqual(self.mine(), [])
@@ -90,6 +94,17 @@ class Trying(Connecting):
                     self.assertEqual(self.api("POST", path, body, status=400)["error"]["field"], field)
         self.assertEqual(self.api("POST", "/api/connections/try", dict(self.site(), id=999), status=404)["error"]["code"], "nothing")
         self.assertEqual(self.mine(), [])
+
+    def test_a_paused_queue_is_connected_and_worth_knowing(self):
+        self.world("sab", paused=1)
+        t = self.tried(self.client())
+        self.assertTrue(t["ok"])
+        self.assertTrue(any("paused" in h.lower() for h in t["hints"]), t)
+        id = self.connect(self.client())["id"]
+        self.assertEqual(self.eventually(lambda: self.snag(id))["cause"], "paused")
+        self.world("sab", paused=0)
+        self.world("clock", advance=61)
+        self.eventually(lambda: self.snag(id) is None)
 
     def test_somebody_slow_is_given_up_on_and_holds_nobody_up(self):
         self.world("trouble", service="newznab", how="slow", seconds=60)
@@ -406,12 +421,13 @@ class Contract(Connecting):
 
     def test_every_answer_fits_its_example(self):
         tv, films = self.tv, self.films
-        site = self.connect(self.site())
+        site = self.connect(self.client())
+        self.connect(self.site())
         key = self.api("POST", "/api/keys", {"name": "x"})
         door = self.api("POST", "/api/connections/door", {"part": "plex"})
         real = {
             "/media/tv": tv, "/media/films": films, "%2Fmedia": tv,
-            "sabnzbd": "newznab", "http://192.0.2.10:8080": self.world.key("newznab")["address"], "example-key": self.world.key("newznab")["key"], "http://192.0.2.10:32400": self.world.key("plex")["address"],
+            "http://192.0.2.10:8080": self.world.key("sabnzbd")["address"], "example-key": self.world.key("sabnzbd")["key"], "http://192.0.2.10:32400": self.world.key("plex")["address"],
             "correct horse": "correct horse battery", "Robin": "rowan", "t-5d0c2f": door["ticket"], "/connections/3": "/connections/{}".format(site["id"]), "/keys/2": "/keys/{}".format(key["id"]),
         }
         mine = ("/api/state", "/api/setup", "/api/session", "/api/owner", "/api/keys", "/api/folders", "/api/browse", "/api/parts", "/api/connections", "/api/quality", "/api/languages", "/api/advanced", "/api/health")
@@ -425,8 +441,6 @@ class Contract(Connecting):
                 path = path.replace(a, b)
                 body = body and body.replace(a, b)
             body = body and json.loads(body)
-            if body and body.get("part") == "newznab":
-                body["settings"].pop("category", None)
             if body and "id" in body:
                 body["id"] = site["id"]
             if row["ask"].startswith("POST /api/connections/order"):
@@ -437,7 +451,7 @@ class Contract(Connecting):
                 self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
                 seen += 1
             if method == "DELETE" and "connections" in path:
-                site = self.connect(self.site())
+                site = self.connect(self.client())
                 real["/connections/3"] = "/connections/{}".format(site["id"])
         self.assertGreater(seen, 30)
 
