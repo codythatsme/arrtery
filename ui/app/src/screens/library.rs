@@ -1,5 +1,6 @@
 use super::shell::{TOP, tell_the_bar};
 use crate::api::types::*;
+use crate::form::Maybe;
 use crate::look::parts::{chip, chips, empty, notice, poster, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::{Model, Route};
@@ -37,9 +38,14 @@ pub fn view(m: &Model, l: &Look) -> El {
         }
     });
     let nothing = m.titles.value.as_ref().is_some_and(|t| t.total == 0);
-    let voice = count.unwrap_or_else(|| if nothing { "Nothing here matches.".into() } else { "Your library".into() });
+    let named = m.shelf.words.trim();
+    let voice = count.unwrap_or_else(|| match (nothing, named.is_empty()) {
+        (true, true) => "Your library is empty.".into(),
+        (true, false) => format!("\u{201c}{named}\u{201d} is not in your library."),
+        _ => "Your library".into(),
+    });
     let mut search = TextInput::new(&m.search)
-        .label("Search your library")
+        .label("Search for a film or show")
         .placeholder("Search")
         .width(None)
         .text_style(type_::BODY)
@@ -48,14 +54,12 @@ pub fn view(m: &Model, l: &Look) -> El {
         .leading_icon_size(20.0)
         .on_edit(|m: &mut Model| &mut m.search)
         .on_change(|m: &mut Model, _: &mut Tx| {
-            m.shelf.words.clone_from(&m.search.text);
-            m.fetch_titles();
+            m.look_for();
         });
     if !m.search.text.is_empty() {
         let clear = |m: &mut Model| {
             m.search = rune::TextEdit::default();
-            m.shelf.words.clear();
-            m.fetch_titles();
+            m.look_for();
         };
         search = search.trailing(
             rune::el()
@@ -91,11 +95,9 @@ pub fn view(m: &Model, l: &Look) -> El {
     let mut page = col().w_full().px(l.margin()).pt(if l.wide { TOP + 40.0 } else { l.safe[0] + 28.0 }).pb(48.0).gap(28.0).child(head);
     match &m.titles.value {
         Some(t) if t.titles.is_empty() => {
-            page = page.child(if m.shelf.words.trim().is_empty() {
-                empty(l, "Nothing here yet", "What you ask for, and what is already in your folders, shows up here.")
-            } else {
-                empty(l, &format!("Nothing called \u{201c}{}\u{201d} here", m.shelf.words.trim()), "Try fewer words.")
-            });
+            if named.is_empty() {
+                page = page.child(empty(l, "Search for something to begin", "What you ask for, and what is already in your folders, shows up here."));
+            }
         }
         Some(t) => {
             page = page.child(col().key("grid").w_full().role("list").label("Titles").gap(gap).virtual_grid(
@@ -121,6 +123,10 @@ pub fn view(m: &Model, l: &Look) -> El {
                 page = page.child(notice(l, "failed", None, &why.said()));
             }
         }
+    }
+    // Only when all of the library that matches is on screen: else nobody would ever see the end of it.
+    if m.titles.value.as_ref().is_some_and(|t| t.next.is_none()) {
+        page = page.child_if(super::asking::beyond(m, l, columns as usize, w, gap));
     }
     tell_the_bar(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
         .on_far_from_bottom(900.0, |m: &mut Model, far| {

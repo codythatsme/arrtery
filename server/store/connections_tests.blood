@@ -1,0 +1,53 @@
+namespace store
+
+fn given(pairs: [(str, str)]) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    for (k, v) in pairs { m.insert(k.clone(), v.clone()) }
+    m
+}
+fn names() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { connections()?.map({ c => c.connection.name.clone() }) }
+
+test "a connection is kept with what it was given, and in the order the owner put them" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let a = connect("newznab", "one", given([("address", "https://one.example"), ("key", "k\"1")]), 10)?
+        let grabber = connect("sabnzbd", "client", given([]), 10)?
+        let b = connect("newznab", "two", given([]), 10)?
+        let c = connect("newznab", "three", given([]), 10)?
+        assert names()? == ["one", "client", "two", "three"]
+        order_connections([c, a, b])?
+        assert names()? == ["three", "client", "one", "two"]
+        order_connections([])?
+        assert connection(a)? is .Some(k) && k.settings == given([("address", "https://one.example"), ("key", "k\"1")]) && k.connection.part == "newznab"
+        disconnect(grabber)?
+        assert connection(grabber)? is .None
+        assert connect("sabnzbd", "client", given([]), 10)? > c
+        assert names()? == ["three", "one", "two", "client"]
+    } }
+}
+
+test "how it answers is news only when it changed, and not when it is about older settings" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let first = given([("key", "wrong")])
+        let id = connect("sabnzbd", "client", first, 10)?
+        let snag = arrtery.Snag { cause: .Login, said: "It does not accept this key.", until: 99 }
+        assert heard(id, first, .Some(snag.clone()), [], 100)?
+        assert !heard(id, first, .Some(snag.clone()), [], 160)?
+        assert connection(id)? is .Some(k) && k.connection.snag == .Some(snag.clone()) && k.connection.since == 100
+        assert heard(id, first, .Some(snag.clone()), ["Turn that off."], 170)?
+        assert connection(id)? is .Some(k) && k.connection.hints == ["Turn that off."] && k.connection.since == 100
+        let second = given([("key", "right")])
+        reconnect(id, "client", second, 200)?
+        assert connection(id)? is .Some(k) && k.connection.snag is .None && k.connection.hints.is_empty()
+        // The answer to a question that was on its way while the settings changed.
+        assert !heard(id, first, .Some(snag.clone()), [], 201)?
+        assert connection(id)? is .Some(k) && k.connection.snag is .None
+        assert !heard(id + 1, first, .Some(snag.clone()), [], 201)?
+    } }
+}
+
+test "every cause has a word of its own" {
+    for (word, cause) in CAUSES { assert cause_word(cause) == word && cause_of(word) == cause }
+    assert cause_of("something newer") == .Unclear
+}

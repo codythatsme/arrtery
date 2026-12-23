@@ -3,7 +3,7 @@
 use super::shell::scroller;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, beat, glow, hair, halted, notice, poster, progress, sign, snag};
+use crate::look::parts::{Button, Loud, beat, glow, hair, halted, notice, poster, progress, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -37,26 +37,14 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let (words, about) = opening(m, now);
     let day = words::part_of_day(m.clock, now);
 
-    let mut trouble = col().w_full().gap(10.0);
-    let mut any = false;
-    if let Some(health) = &m.health.value {
-        for root in health.roots.iter().filter(|r| r.snag.is_some()) {
-            any = true;
-            trouble =
-                trouble.child(snag(l, &format!("root-{}", root.id), Some(&words::root(&root.id, &root.path)), root.snag.as_ref().unwrap()));
-        }
-        // What mends itself is not worth the front page. It is in Settings.
-        for c in health.connections.iter().filter(|c| c.snag.as_ref().is_some_and(|s| words::needs_you(s.cause))) {
-            any = true;
-            trouble = trouble.child(snag(l, &format!("connection-{}", c.id), Some(&c.name), c.snag.as_ref().unwrap()));
-        }
+    let failed = m.overview.failed.as_ref().filter(|_| m.overview.value.is_none()).map(|why| notice(l, "failed", None, &why.said()));
+    let trouble = super::settings::trouble(m, l);
+    if let Some(known) = m.recognition.value.as_ref().filter(|r| r.first && r.of > 0) {
+        return super::unclear::first_day(m, l, known, trouble, now);
     }
-    if m.overview.value.is_none()
-        && let Some(failed) = &m.overview.failed
-    {
-        any = true;
-        trouble = trouble.child(notice(l, "failed", None, &failed.said()));
-    }
+    let unclear = super::unclear::some(m, l);
+    let any = failed.is_some() || trouble.is_some() || unclear.is_some();
+    let trouble = col().w_full().gap(10.0).child_if(failed).child_if(trouble).child_if(unclear);
 
     let press = |t: &TitleRef| {
         let id = t.id;
@@ -77,7 +65,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     };
 
     let words = col().key("opening").w_full().gap(if l.wide { 14.0 } else { 6.0 }).child(l.small_strong(day)).child(l.voice(words));
-    let trouble = any.then_some(trouble.key("trouble"));
+    let trouble = any.then_some(trouble.key("notices"));
     let wants = asked(m, l);
     // On a desk there is room beside the poster for the one thing that waits for an answer.
     let (beside, mut wants) = if l.wide { (wants, None) } else { (None, wants) };
