@@ -1,0 +1,153 @@
+/// What a look at a folder tree means for the files we believe are in it.
+///
+/// Not seen is not gone (ADR 5). A record ends only for one file by itself, that a healthy root has been without
+/// for days. Everything else is either nothing at all, because the root is away, or a question for the owner.
+namespace core
+
+/// A video on disk. `path` is below its root and spelled as the disk spells it.
+@derive(Eq, Show) pub struct Entry { path: str, bytes: u64 }
+
+/// We leave one small file at the top of every root we may write to. A disk that is not there takes it along, and
+/// the empty folder it leaves behind does not have it.
+@derive(Copy, Eq, Show) pub enum Mark { Never, There, Gone }
+
+pub struct Sweep {
+    root: str
+    at: u64
+    seen: Vec<Entry> = []
+    blind: Vec<str> = []                  // folders that could not be read. "" is the root itself
+    mark: Mark = .Never
+    snag: Option<arrtery.Snag> = .None    // the root could not be reached at all
+}
+
+pub struct Moved { file: FileId, to: arrtery.Place }
+pub struct Missed { file: FileId, absent: Absence }
+pub struct Resized { file: FileId, bytes: u64 }
+pub struct Findings {
+    away: str = ""                        // why nothing here was believed. Empty: the root is well
+    fresh: Vec<Entry> = []                // nobody knows these
+    moved: Vec<Moved> = []                // the same file under another name, or another spelling of the same name
+    back: Vec<FileId> = []
+    resized: Vec<Resized> = []       // another file in the same place
+    missed: Vec<Missed> = []              // to be kept as `File.absent`. None of them is treated as deleted
+    gone: Vec<FileId> = []                // these records end
+    ask: Vec<FileId> = []                 // "Did you remove these?" Nothing happens to them until somebody says so
+}
+
+/// How many files may go missing without anybody being asked.
+const ALONE: u64 = 1
+const SURE_AFTER_LOOKS: u32 = 3
+const SURE_AFTER: u64 = 2 * DAY
+
+/// `believed` may hold files of other roots; they are passed over.
+pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
+    let f = Findings {}
+    let ours: Vec<u64> = []
+    for i in 0..believed.len() { if believed[i].place.root == s.root { ours.push(i) } }
+    f.away = why_away(s, ours.len())
+    if f.away != "" { return f }
+
+    // Everything seen, by its one true spelling.
+    let index: Vec<(str, u64)> = []
+    for i in 0..s.seen.len() { index.push((nfc(s.seen[i].path), i)) }
+    index.sort_by({ (a: (str, u64), b: (str, u64)) -> Ordering => {
+        let o = a.0.cmp(b.0)
+        if o != .Equal { return o }
+        a.1.cmp(b.1)
+    } })
+    let claimed: Vec<bool> = std.Vec.filled(s.seen.len(), false)
+    // First the exact names, then the other spellings: on some disks both can exist side by side.
+    let unclear: Vec<u64> = []
+    for i in ours { if !f.claim(s, believed[i], index, true, mut claimed) { unclear.push(i) } }
+    let missing: Vec<u64> = []
+    for i in unclear { if !f.claim(s, believed[i], index, false, mut claimed) { missing.push(i) } }
+
+    let blind = s.blind.map({ b => nfc(b) })
+    missing.retain({ i => !is_below(nfc(believed[i].place.path), blind) })
+    let fresh: Vec<u64> = []
+    for x in index { if !claimed[x.1] { fresh.push(x.1) } }
+    find_moves(mut f, s, believed, mut missing, mut fresh)
+    f.fresh = fresh.map({ i => s.seen[i].clone() })
+
+    for i in missing {
+        let absent = match believed[i].absent {
+            .Some(a) => Absence { since: a.since, looks: std.num.min(a.looks, 1_000) + 1 }
+            .None => Absence { since: s.at, looks: 1 }
+        }
+        f.missed.push(Missed { file: believed[i].id, absent })
+    }
+    // One film in the whole library and it is not there: that is a disk that is away as often as a deleted film.
+    let alone = f.missed.len() <= ALONE && f.missed.len() < ours.len()
+    let sure = f.missed.filter({ m => m.absent.looks >= SURE_AFTER_LOOKS })
+    if alone {
+        for m in sure {
+            if s.at - std.num.min(s.at, m.absent.since) >= SURE_AFTER { f.gone.push(m.file) }
+        }
+        f.missed.retain({ m => !f.gone.contains(m.file) })
+    } else if sure.len() > 0 { f.ask = f.missed.map({ m => m.file }) }
+    f
+}
+
+fn why_away(s: Sweep, believed: u64) -> str {
+    if s.snag is .Some(x) { return x.said.clone() }
+    if s.mark == .Gone { return "The folder is there, and it is not the disk we know." }
+    if s.blind.contains("") { return "The folder cannot be read." }
+    // With our mark still in it, it is the right disk and really empty. Without one, nobody can tell.
+    if s.seen.is_empty() && believed > 0 && s.mark != .There { return "The folder is empty, and should not be." }
+    ""
+}
+fn is_below(path: str, folders: Vec<str>) -> bool { folders.any({ d => path.starts_with("$d/") }) }
+
+/// Finds a believed file among what was seen. True when it is there.
+fn Findings.claim(mut f: Findings, s: Sweep, file: File, index: Vec<(str, u64)>, exact: bool, mut claimed: Vec<bool>) -> bool {
+    let key = nfc(file.place.path)
+    let (lo, hi) = (0u64, index.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if index[mid].0 < key { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < index.len() && index[lo].0 == key {
+        let at = index[lo].1
+        let e = s.seen[at]
+        lo += 1
+        if claimed[at] || (exact && e.path != file.place.path) { continue }
+        claimed[at] = true
+        if e.path != file.place.path { f.moved.push(Moved { file: file.id, to: arrtery.Place { root: s.root.clone(), path: e.path.clone() } }) }
+        if e.bytes != file.bytes { f.resized.push(Resized { file: file.id, bytes: e.bytes }) }
+        if file.suspect() { f.back.push(file.id) }
+        return true
+    }
+    false
+}
+
+/// A file that is missing here and one of exactly its size that nobody knows there: somebody moved it. Only when
+/// there is one of each, or the name settles which is which.
+fn find_moves(mut f: Findings, s: Sweep, believed: Vec<File>, mut missing: Vec<u64>, mut fresh: Vec<u64>) -> () {
+    let found: Vec<u64> = []
+    for m in missing {
+        let file = believed[m]
+        if file.bytes == 0 { continue }
+        let same = fresh.filter({ i => s.seen[i].bytes == file.bytes })
+        let rivals = missing.count({ x => believed[x].bytes == file.bytes })
+        if same.len() != 1 || rivals != 1 {
+            let name = nfc(name_of(file.place.path))
+            same.retain({ i => nfc(name_of(s.seen[i].path)) == name })
+            if same.len() != 1 || missing.count({ x => believed[x].bytes == file.bytes && nfc(name_of(believed[x].place.path)) == name }) != 1 { continue }
+        }
+        let to = same[0]
+        fresh.retain({ i => i != to })
+        found.push(m)
+        f.moved.push(Moved { file: file.id, to: arrtery.Place { root: s.root.clone(), path: s.seen[to].path.clone() } })
+        if file.suspect() { f.back.push(file.id) }
+    }
+    missing.retain({ m => !found.contains(m) })
+}
+
+/// The last part of a path.
+pub fn name_of(path: str) -> str {
+    let at = std.text.rfind(path, "/") ?? { return path.clone() }
+    path[at + 1..].clone()
+}
+
+/// Whether two places are the same file, whatever the spelling.
+pub fn same_place(a: arrtery.Place, b: arrtery.Place) -> bool { a.root == b.root && same_text(a.path, b.path) }

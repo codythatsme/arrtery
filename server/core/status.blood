@@ -32,6 +32,7 @@ pub struct Around {
     files: Vec<File> = []
     orders: Vec<Order> = []               // the open ones
     hunts: Vec<Hunt> = []
+    away: Vec<str> = []                   // roots that cannot be seen now
     filing: Vec<UnitId> = []              // being put in their place at this moment
     desks: Vec<Desk> = []
     names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
@@ -39,11 +40,15 @@ pub struct Around {
 
 pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     let copies = a.files.filter({ f => f.units.contains(u.id) })
-    if copies.any({ f => !f.suspect() }) {
+    let in_sight = copies.filter({ f => !f.suspect() && !a.away.contains(f.place.root) })
+    if in_sight.len() > 0 {
         let better = a.orders.any({ o => o.replaces && o.is_live() && o.units.contains(u.id) })
-        return Status { is: .Here, said: if better { "Here. A better copy is on its way." } else { said_copy(copies) } }
+        return Status { is: .Here, said: if better { "Here. A better copy is on its way." } else { said_copy(in_sight) } }
     }
-    if copies.len() > 0 { return Status { is: .Suspect, said: "It could not be seen last time. It is not treated as deleted." } }
+    if copies.len() > 0 {
+        let away = copies.any({ f => a.away.contains(f.place.root) })
+        return Status { is: .Suspect, said: if away { "The folder it is in is away. Nothing is lost." } else { "It could not be seen last time. It is not treated as deleted." } }
+    }
     if a.filing.contains(u.id) { return Status { is: .Filing, said: "Being put in its place." } }
 
     let best: Option<Status> = .None
@@ -81,7 +86,6 @@ fn step_in(i: Is) -> u64 {
 fn said_copy(copies: Vec<File>) -> str {
     let best: Option<Look> = .None
     for f in copies {
-        if f.suspect() { continue }
         let .Some(l) = f.look else { continue }
         if best is .Some(b) && step_of(b) >= step_of(l) { continue }
         best = .Some(l)
