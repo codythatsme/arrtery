@@ -1,7 +1,7 @@
 /// `arrtery.Web` over libcurl. A call holds its thread until it ends, so it belongs in a task and never in an HTTP
 /// handler; `wait_ms` is the longest it can take, redirects included.
 ///
-/// Certificates are always checked. At most five redirects are followed, never from https to http; one that leads to
+/// Certificates are always checked, or the key of the one server that its owner named (`arrtery.Trust`). At most five redirects are followed, never from https to http; one that leads to
 /// another address gets no headers that could hold a key, and never a body. Answers are unpacked before they are
 /// measured against `most`. No proxy is used, whatever the environment says.
 namespace native
@@ -44,17 +44,28 @@ priv fn send_one(reach: Reach, trust: str, ask: arrtery.Ask) -> arrtery.Answer n
         if h.key.is_empty() || !one_line(h.key) || !one_line(h.value) || h.key.contains(":") { fail unusable("A name or key for that request has a character in it that cannot be sent.") }
         std.text.push(mut lines, "${h.key}: ${h.value}\n")
     }
+    let (pin, ask_who): (str, i32) = match ask.trust {
+        .Usual => ("", 0)
+        .Own => ("", 1)
+        .Key { print } => (print.clone(), 1)
+    }
+    if ask.trust is .Key { .. } && !is_print(pin) { fail unusable("That is not a fingerprint. It should begin with sha256// and end with =.") }
     let call = provide { std.mem.Arena } {
         let method = std.ffi.CStr.from_str(ask.method) catch { _ => fail unusable("That is not a kind of request.") }
         let url = std.ffi.CStr.from_str(ask.url) catch { _ => fail unusable(NO_ADDRESS) }
         let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("That is not a file of certificates.") }
+        let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("That is not a fingerprint.") }
         let wait = std.num.clamp(ask.wait_ms, 1, 3_600_000).to_i64()
-        C.web_send(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file)
+        C.web_send(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, ask_who)
     }
     if call == 0 { fail arrtery.Snag { cause: .Unclear, said: "This machine is out of memory." } }
     defer C.web_free(call)
     let why = C.web_why(call)
-    if why != 0 { fail web_snag(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask) }
+    if why != 0 {
+        let s = web_snag(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
+        if print_of(part(call, 3)) is .Some(print) { s.said.push(" Its fingerprint is $print") }
+        fail s
+    }
     let headers = read_headers(std.text.from_utf8_lossy(part(call, 0)))
     arrtery.Answer { status: C.web_status(call).to_u32(), headers, body: part(call, 1) }
 }
@@ -111,6 +122,7 @@ priv fn web_snag(why: i32, code: i32, at: str, ask: arrtery.Ask) -> arrtery.Snag
         14 => (.Setup, "What answers at $at is not a website.")
         15 => (.Offline, "arrtery is stopping.")
         16 => (.Setup, "This machine has no list of certificates to trust. On Debian and Ubuntu the package is ca-certificates.")
+        17 => (.Setup, "$at does not have the key you trusted. If nobody gave it a new certificate, somebody may be listening in.")
         _ => (.Unclear, "Talking to $at failed: ${curl_words(code)}.")
     }
     arrtery.Snag { cause, said }

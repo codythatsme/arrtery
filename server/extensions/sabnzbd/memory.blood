@@ -1,0 +1,68 @@
+/// What is remembered between two looks. Losing it costs a few questions and never a file: everything that matters is
+/// read back from SABnzbd.
+namespace sabnzbd
+
+struct Memory {
+    category: str
+    full: bool = false                    // its disk was full, and it has been paused since
+    begun: bool = false                   // the archive was searched once
+    stamp: str = ""                       // when its history last changed
+    history: Vec<std.json.Value> = []     // and what was in it
+    archived: Vec<std.json.Value> = []
+    jobs: Vec<Known> = []
+    leaving: Vec<str> = []                // let go while SABnzbd was still busy with them
+    setup: Option<Setup> = .None
+    setup_at: u64 = 0
+}
+/// An order that SABnzbd took.
+struct Known {
+    order: str
+    nzo: str
+    last: Option<arrtery.Job> = .None
+    absent: u32 = 0                       // looks in a row in which it was nowhere
+    left: Vec<str> = []                   // passwords still to be tried
+    tried: Vec<str> = []
+    again_at: u64 = 0                     // when it was last tried again after the disk was full
+}
+fn Known.used(mut k: Known, word: str) {
+    k.left.retain({ w => w != word })
+    k.tried.push(word.clone())
+}
+const ABSENT: u32 = 3
+
+fn open_memory(kit: arrtery.Kit) -> std.sync.Mutex<Memory> {
+    let own = (kit.settings.get("category") ?? "").trim()
+    std.sync.Mutex.new(Memory { category: if own.is_empty() { "arrtery" } else { own } })
+}
+fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+fn Memory.find(m: Memory, order: str) -> Option<Known> { m.jobs.find({ k => k.order == order }) }
+/// Changes what is known of an order, beginning with nothing.
+fn Memory.know(mut m: Memory, order: str, how: |mut Known| -> ()) {
+    let at = m.jobs.find_index({ k => k.order == order }) ?? m.jobs.len()
+    if at == m.jobs.len() { m.jobs.push(Known { order: order.clone(), nzo: "" }) }
+    how(mut m.jobs[at])
+}
+fn Memory.forget(mut m: Memory, order: str) {
+    let nzos = m.jobs.filter({ k => k.order == order }).map({ k => k.nzo.clone() })
+    m.jobs.retain({ k => k.order != order })
+    m.archived.retain({ s => read_name(text(s, "name")).1 != order && !nzos.contains(text(s, "nzo_id")) })
+}
+
+/// Notes who is there. Answers the jobs that are in neither list just now: SABnzbd takes one out of the queue before
+/// it appears in the history. They are listed as they last were, for a few looks and no longer.
+fn Memory.missed(mut m: Memory, here: Vec<Entry>) -> Vec<arrtery.Job> {
+    for e in here {
+        if e.order.is_empty() { continue }
+        m.know(e.order) { mut k =>
+            k.nzo = e.nzo.clone()
+            k.last = .Some(e.job())
+            k.absent = 0
+        }
+    }
+    for k in mut m.jobs { if !here.any({ e => e.order == k.order }) { k.absent += 1 } }
+    m.jobs.retain({ k => k.absent < ABSENT })
+    let out: Vec<arrtery.Job> = []
+    for k in m.jobs { if k.absent > 0 && k.last is .Some(j) { out.push(j.clone()) } }
+    out
+}

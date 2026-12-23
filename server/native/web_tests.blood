@@ -1,7 +1,7 @@
 /// Against site/site.py, a small website on this machine that misbehaves on request. It needs python3 and openssl.
 namespace native
 
-@derive(std.Json) struct Ports { plain: u64, other: u64, good: u64, eavesdrop: u64, old: u64, elsewhere: u64, stranger: u64, gibberish: u64, shut: u64, trust: str }
+@derive(std.Json) struct Ports { plain: u64, other: u64, good: u64, eavesdrop: u64, old: u64, elsewhere: u64, stranger: u64, gibberish: u64, shut: u64, trust: str, print: str }
 @derive(std.Json) struct Seen { method: str, path: str, body: str, headers: Vec<Line>, visits: u64 }
 @derive(std.Json) struct Line { key: str, value: str }
 
@@ -186,6 +186,42 @@ test "a certificate must be good, in date, for that name, and from someone trust
             assert snag_of(arrtery.Ask { url: "https://localhost:${at.good}/echo" }).said.starts_with("This machine has no list of certificates")
         }
     }
+}
+
+test "a server of one's own is known by its key when nobody vouches for it" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Curl(.OnlyThisMachine, at.trust) } {
+            for (port, why) in [(at.stranger, "is not from anyone"), (at.old, "is out of date"), (at.elsewhere, "belongs to another name")] {
+                let ask = arrtery.Ask { url: "https://localhost:$port/echo?mine=$port" }
+                // Only who asks for it hears the fingerprint: for a public address it would be bad advice.
+                let usual = snag_of(ask)
+                assert usual.said.contains(why) && !usual.said.contains("sha256//")
+                assert snag_of(arrtery.Ask { trust: .Own, ..ask.clone() }).said == "${usual.said} Its fingerprint is ${at.print}"
+                let mine = arrtery.Ask { trust: .Key { print: at.print.clone() }, ..ask.clone() }
+                assert seen(arrtery.Web.send(mine)?)?.path == "/echo?mine=$port"
+                // That it was believed once is nothing to anybody else, not even over a connection that is still open.
+                assert snag_of(ask).said.contains(why)
+            }
+            // Somebody else answers there: not a word is said to him, however good his certificate is.
+            let other = arrtery.Trust.Key { print: "sha256//${"A".repeat(43)}=" }
+            for port in [at.good, at.stranger] {
+                let s = snag_of(arrtery.Ask { trust: other.clone(), url: "https://localhost:$port/echo?not=his" })
+                assert s.cause == .Setup && s.said.contains("does not have the key you trusted") && s.said.ends_with("Its fingerprint is ${at.print}")
+            }
+            // It goes for this server only, and not for whoever it sends us on to.
+            let on = arrtery.Ask { trust: .Key { print: at.print.clone() }, url: "https://localhost:${at.stranger}/to?url=https://localhost:${at.old}/echo" }
+            assert snag_of(on).said.contains("is out of date")
+            for bad in ["", "sha256//", "s3cret", "/etc/hosts", "${at.print};${at.print}"] { assert snag_of(arrtery.Ask { trust: .Key { print: bad.clone() }, url: "https://localhost:${at.good}/echo?not=his" }).said.starts_with("That is not a fingerprint") }
+            let heard = std.text.from_utf8_lossy(arrtery.Web.send(get(at.plain, "heard"))?.body)
+            assert heard.contains("mine=${at.old}") && !heard.contains("not=his")
+        }
+    }
+}
+test "a certificate that makes no sense has no fingerprint" {
+    assert print_of(b"") is .None && print_of(b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----") is .None && print_of(b"nonsense!") is .None
+    for n in 0..12u64 { assert public_key(Vec.filled(n, 0x30)) is .None && public_key(Vec.filled(n, 0xFF)) is .None }
 }
 
 test "whatever goes wrong is said in words, without a secret" {

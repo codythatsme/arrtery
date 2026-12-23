@@ -1,0 +1,68 @@
+/// Why a download failed, out of the sentence SABnzbd has for it. There is no code beside it.
+namespace sabnzbd
+
+@derive(Copy, Eq, Show) enum Why {
+    Post { flaw: arrtery.Flaw }
+    Room                                  // it could not write. The post may be fine
+    Twice                                 // it was refused for looking like something it has had
+    Script                                // the files are there, and a script of the owner's was not happy
+}
+
+/// Sentences in English, and what they mean. `said` is searched for the words in this order.
+const MEANINGS: [(str, Why); 21] = [
+    // This address is in the sentence in every language.
+    ("sabnzbd.org/not-complete", .Post { flaw: .Missing })
+    ("cannot be completed", .Post { flaw: .Missing })
+    ("disk is full", .Room)
+    ("disk full", .Room)
+    ("write error", .Room)
+    ("no space", .Room)
+    ("failed to move", .Room)
+    ("cannot create", .Room)
+    ("permission denied", .Room)
+    ("requires a password", .Post { flaw: .Locked })
+    ("encrypt", .Post { flaw: .Locked })
+    ("password", .Post { flaw: .Locked })
+    ("unwanted extension", .Post { flaw: .Unfit })
+    ("duplicate", .Twice)
+    ("script", .Script)
+    ("skript", .Script)
+    ("repair", .Post { flaw: .Damaged })
+    ("crc", .Post { flaw: .Damaged })
+    ("corrupt", .Post { flaw: .Damaged })
+    ("damaged", .Post { flaw: .Damaged })
+    ("unpacking failed", .Post { flaw: .Damaged })
+]
+/// `theirs`: the same sentences in the language of this SABnzbd, where it has another one.
+fn why(said: str, theirs: Vec<(str, Why)>) -> Why {
+    let s = std.text.lower(said)
+    for (words, w) in theirs { if !words.is_empty() && s.contains(words) { return w } }
+    for (words, w) in MEANINGS { if s.contains(words) { return w } }
+    .Post { flaw: .Unclear }
+}
+/// What SABnzbd is asked to translate: whole sentences, for it knows no others. What they have in common with those
+/// it writes later is the longest piece between the gaps.
+const SENTENCES: [(str, Why); 5] = [
+    ("Unpacking failed, archive requires a password", .Post { flaw: .Locked })
+    ("Aborted, encryption detected", .Post { flaw: .Locked })
+    ("Repair failed, not enough repair blocks (%s short)", .Post { flaw: .Damaged })
+    ("Unpacking failed, write error or disk is full?", .Room)
+    ("Aborted, unwanted extension detected", .Post { flaw: .Unfit })
+]
+fn longest_piece(sentence: str) -> str {
+    let best = ""
+    for p in sentence.split("%s") { if p.trim().len() > best.len() { best = p.trim() } }
+    std.text.lower(best)
+}
+
+/// For a person: what it means, and then the very words.
+fn in_words(flaw: arrtery.Flaw, said: str) -> str {
+    let plain = match flaw {
+        .Missing => "Parts of it are gone from the servers."
+        .Damaged => "It arrived broken."
+        .Locked => "It needs a password."
+        .Unfit => "There is something in it that SABnzbd was told to refuse."
+        .Unclear => "SABnzbd could not finish it."
+    }
+    if said.trim().is_empty() { plain.clone() } else { "$plain SABnzbd says: “${said.trim()}”" }
+}

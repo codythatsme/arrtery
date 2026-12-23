@@ -1,0 +1,93 @@
+/// Asking SABnzbd, and what it means when it will not answer.
+namespace sabnzbd
+
+/// Where it is, and what must never be said aloud.
+struct Client { api: str, key: str, host: str, trust: arrtery.Trust = .Own }
+
+/// People paste the address of its pages: with a folder behind it or without.
+fn Client.of(kit: arrtery.Kit) -> Client {
+    let address = (kit.settings.get("address") ?? "").trim().split("?")[0].trim()
+    let key = (kit.settings.get("key") ?? "").trim()
+    if address.is_empty() { return Client { api: "", key, host: "" } }
+    if !address.contains("://") { address = "http://$address" }
+    while address.ends_with("/") { address = address[0..address.len() - 1].clone() }
+    if address.ends_with("/api") { address = address[0..address.len() - 4].clone() }
+    let host = address.split("://")[1].split("/")[0].split("@")
+    let print = (kit.settings.get("trust") ?? "").trim()
+    Client { api: "$address/api", key, host: host[host.len() - 1].clone(), trust: if print.is_empty() { .Own } else { .Key { print } } }
+}
+
+fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+
+/// One question. The key travels in the body, where no log of addresses has it.
+fn Client.ask(c: Client, mode: str, more: Vec<arrtery.Pair>) -> std.json.Value needs { arrtery.Web } fails { arrtery.Snag } {
+    let form = "mode=$mode&output=json&apikey="
+    std.enc.push_percent(mut form, c.key, .Component)
+    for p in more {
+        form.push("&${p.key}=")
+        std.enc.push_percent(mut form, p.value, .Component)
+    }
+    c.send(arrtery.Pair { key: "Content-Type", value: "application/x-www-form-urlencoded" }, std.bytes.of_str(form))?
+}
+/// One question with a file.
+fn Client.upload(c: Client, mode: str, more: Vec<arrtery.Pair>, field: str, name: str, file: Vec<u8>) -> std.json.Value needs { arrtery.Web } fails { arrtery.Snag } {
+    // The file comes from a stranger. Did it hold the line that keeps the parts apart, it could add parts of its own.
+    let line = "arrtery-0"
+    let n: u64 = 0
+    while std.bytes.rfind(file, std.bytes.of_str(line)) is .Some(_) || more.any({ p => p.value.contains(line) }) {
+        n += 1
+        line = "arrtery-$n"
+    }
+    let b = std.bytes.Bytes.with_capacity(file.len() + 2_048)
+    let head: Vec<arrtery.Pair> = [say("mode", mode), say("output", "json"), say("apikey", c.key)]
+    head.append_cloned(more)
+    for p in head { b.push_str("--$line\r\nContent-Disposition: form-data; name=\"${p.key}\"\r\n\r\n${p.value}\r\n") }
+    b.push_str("--$line\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"$name.nzb\"\r\nContent-Type: application/x-nzb\r\n\r\n")
+    b.push_bytes(file)
+    b.push_str("\r\n--$line--\r\n")
+    c.send(arrtery.Pair { key: "Content-Type", value: "multipart/form-data; boundary=$line" }, std.bytes.Bytes.into_vec(move b))?
+}
+
+fn Client.send(c: Client, kind: arrtery.Pair, body: Vec<u8>) -> std.json.Value needs { arrtery.Web } fails { arrtery.Snag } {
+    if c.api.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of SABnzbd is missing." } }
+    // A history of years is large.
+    let ask = arrtery.Ask { method: "POST", url: c.api.clone(), headers: [kind.clone()], body: body.clone(), most: 67_108_864, trust: c.trust.clone() }
+    let a = try { arrtery.Web.send(ask)? } catch { arrtery.Snag { cause, said, until } => {
+        // SABnzbd makes its own certificate, and nobody vouches for those.
+        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If this is your own SABnzbd, copy that into “Trust this certificate” here, all of it from sha256 to =", until } }
+        fail arrtery.Snag { cause, said, until }
+    } }
+    let said = std.text.from_utf8_lossy(a.body.view_of()[0..std.num.min(a.body.len(), 600)])
+    if a.status != 200 { fail c.refusal(a.status, said) }
+    let v = std.json.Value.parse_bytes(a.body) catch { std.json.Bad { .. } => fail if said.contains("API Key") { c.refusal(403, said) } else { c.stranger() } }
+    // Older ones refuse with a 200.
+    if text(v, "error").contains("API Key") { fail c.refusal(403, text(v, "error")) }
+    v
+}
+fn Client.stranger(c: Client) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "What answers at ${c.host} is not SABnzbd. Its address looks like http://192.0.2.10:8080, sometimes with /sabnzbd behind it." } }
+
+const REFUSED: str = "SABnzbd does not accept this API key."
+const WHERE: str = "In SABnzbd it is under Config, General."
+fn Client.refusal(c: Client, status: u32, said: str) -> arrtery.Snag {
+    let small = std.text.lower(said)
+    match status {
+        403 => {
+            if small.contains("api key") { return arrtery.Snag { cause: .Login, said: if c.key.is_empty() { "SABnzbd wants its API key. $WHERE" } else { "$REFUSED $WHERE" } } }
+            if small.contains("hostname") {
+                return arrtery.Snag { cause: .Setup, said: "SABnzbd does not know that it is called “${c.host.split(":")[0]}”. In SABnzbd, add that name to host_whitelist under Config, Special. Or use its number for an address." }
+            }
+            // It is as short when api_warnings is off: then it refuses a wrong key without a word.
+            arrtery.Snag { cause: .Setup, said: "SABnzbd turns arrtery away and does not say why. Look at the API key first, and then at “External internet access”: both are in SABnzbd under Config, General. arrtery needs “API (no Config)” or more." }
+        }
+        401 => arrtery.Snag { cause: .Login, said: "Something in front of SABnzbd at ${c.host} asks for a name and a password. Give arrtery an address that leads straight to it." }
+        404 | 405 => c.stranger()
+        _ => arrtery.Snag { cause: .Offline, said: "SABnzbd has trouble of its own just now (error $status). It may be starting." }
+    }
+}
+/// SABnzbd has two keys, and the wrong one of them adds downloads and answers no question. Asking to add nothing at all
+/// tells them apart.
+fn Client.explain(c: Client, s: arrtery.Snag) -> arrtery.Snag needs { arrtery.Web } {
+    if !s.said.starts_with(REFUSED) { return s.clone() }
+    let half = try c.ask("addurl", [])
+    if half is .Ok(_) { arrtery.Snag { cause: .Login, said: "That is SABnzbd's NZB key, which can only add downloads. arrtery needs the API key beside it. $WHERE" } } else { s.clone() }
+}
