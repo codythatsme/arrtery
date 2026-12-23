@@ -1,0 +1,170 @@
+//! Holds the app's types against contract/: every example is read and written back unchanged, and every
+//! body in contract/index.json is what the app would send.
+
+use arrtery_app::api::asks::{self, NewConnection, RawAsk};
+use arrtery_app::api::types::*;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::path::PathBuf;
+
+fn contract() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../contract")
+}
+fn index() -> Vec<Value> {
+    serde_json::from_str(&std::fs::read_to_string(contract().join("index.json")).unwrap()).unwrap()
+}
+fn text(file: &str) -> String {
+    std::fs::read_to_string(contract().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+}
+
+fn round<T: Serialize + DeserializeOwned>(file: &str) {
+    let example: Value = serde_json::from_str(&text(file)).unwrap();
+    let read: T = serde_json::from_value(example.clone()).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let back = serde_json::to_value(&read).unwrap();
+    // `900.0` and `900` are the same number to a reader.
+    assert_eq!(plain(back), plain(example), "{file} says something the app does not read, or the other way round");
+}
+fn plain(value: Value) -> Value {
+    match value {
+        Value::Number(n) => Value::from(n.as_f64().unwrap()),
+        Value::Array(a) => a.into_iter().map(plain).collect(),
+        Value::Object(o) => o.into_iter().map(|(k, v)| (k, plain(v))).collect(),
+        other => other,
+    }
+}
+
+#[test]
+fn every_example_is_read_whole() {
+    let mut seen = Vec::new();
+    for row in index() {
+        let (ask, file) = (row["ask"].as_str().unwrap(), row["answer"].as_str().unwrap());
+        seen.push(file.to_owned());
+        if row["status"].as_u64().is_some_and(|s| s >= 400) {
+            round::<Wrong>(file);
+            continue;
+        }
+        let (method, path) = ask.split_once(' ').unwrap();
+        let path = path.split('?').next().unwrap();
+        let bits: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+        match (method, bits.as_slice()) {
+            ("GET", ["state"]) => round::<ServerState>(file),
+            ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
+            ("POST", ["setup", "step"] | ["wants", _]) | ("DELETE", _) => round::<Done>(file),
+            (_, ["folders"]) => round::<Folders>(file),
+            ("GET", ["browse"]) => round::<Browse>(file),
+            ("GET", ["parts"]) => round::<Parts>(file),
+            ("GET", ["connections"]) => round::<Connections>(file),
+            ("POST", ["connections", "try"]) => round::<Tried>(file),
+            ("POST", ["connections", "door"]) => round::<Door>(file),
+            ("POST", ["connections", "door", _]) => round::<Passed>(file),
+            ("POST" | "PUT", ["connections", ..]) => round::<Connection>(file),
+            (_, ["quality"]) => round::<Quality>(file),
+            (_, ["languages"]) => round::<Languages>(file),
+            (_, ["advanced"]) => round::<Advanced>(file),
+            ("GET", ["titles"]) => round::<Titles>(file),
+            ("GET", ["titles", _]) => round::<TitleDetail>(file),
+            ("GET", ["orders"]) => round::<Orders>(file),
+            ("GET", ["wants"]) => round::<Wants>(file),
+            ("GET", ["now"]) => round::<Now>(file),
+            ("GET", ["overview"]) => round::<Overview>(file),
+            ("GET", ["news"]) => round::<News>(file),
+            ("GET", ["health"]) => round::<Health>(file),
+            ("GET", ["events"]) => {} // read in src/api/events.rs
+            _ => panic!("the app has no type for {ask}"),
+        }
+    }
+    for entry in std::fs::read_dir(contract()).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".json") && name != "index.json" {
+            assert!(seen.contains(&name), "{name} is in contract/ but not in index.json");
+        }
+    }
+}
+
+#[test]
+fn every_picture_named_is_there() {
+    let mut named = 0;
+    for entry in std::fs::read_dir(contract()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            for bit in std::fs::read_to_string(&path).unwrap().split("\"/api/posters/").skip(1) {
+                let id = bit.split('"').next().unwrap();
+                assert!(contract().join(format!("posters/{id}.webp")).exists(), "{} names poster {id}", path.display());
+                named += 1;
+            }
+        }
+    }
+    assert!(named > 20);
+}
+
+/// The app asks each question exactly as index.json does.
+#[test]
+fn every_question_is_asked_as_agreed() {
+    let settings = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+    let sab = NewConnection {
+        part: "sabnzbd".into(),
+        settings: settings(&[("address", "http://192.168.1.10:8080"), ("key", "example-key"), ("category", "arrtery")]),
+        ticket: None,
+    };
+    let kept = NewConnection { settings: settings(&[("address", "http://192.168.1.10:8080"), ("category", "arrtery")]), ..sab.clone() };
+    let wrong = NewConnection { settings: settings(&[("address", "http://192.168.1.10:8080"), ("key", "wrong")]), ..sab.clone() };
+    let plex = NewConnection {
+        part: "plex".into(),
+        settings: settings(&[("address", "http://192.168.1.10:32400")]),
+        ticket: Some("t-5d0c2f".into()),
+    };
+    let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
+    let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
+    let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
+    let asked: Vec<RawAsk> = vec![
+        asks::state().raw,
+        asks::make_owner("Robin", "correct horse").raw,
+        asks::at_step(Step::Grabber).raw,
+        asks::sign_in("Robin", "correct horse").raw,
+        asks::sign_in("Robin", "wrong").raw,
+        asks::sign_out().raw,
+        asks::folders().raw,
+        asks::set_folders(Some("/media/tv"), Some("/media/films")).raw,
+        asks::browse("/media").raw,
+        asks::parts().raw,
+        asks::connections().raw,
+        asks::connect(&sab).raw,
+        asks::reconnect(3, &kept).raw,
+        asks::disconnect(3).raw,
+        asks::try_connection(&sab, None).raw,
+        asks::try_connection(&kept, Some(3)).raw,
+        asks::try_connection(&wrong, None).raw,
+        asks::open_door("plex").raw,
+        asks::through_door("t-5d0c2f").raw,
+        asks::connect(&plex).raw,
+        asks::quality().raw,
+        asks::set_quality(tv, films).raw,
+        asks::languages().raw,
+        asks::set_languages(&languages).raw,
+        asks::advanced().raw,
+        asks::set_advanced(&advanced).raw,
+        asks::titles(&Default::default()).raw,
+        asks::title(12).raw,
+        asks::title(14).raw,
+        asks::orders().raw,
+        asks::drop_order("o7f3a", true).raw,
+        asks::wants().raw,
+        asks::answer_want(71, true).raw,
+        asks::now().raw,
+        asks::overview().raw,
+        asks::news().raw,
+        asks::health().raw,
+    ];
+    let agreed: Vec<(String, Option<Value>)> = index()
+        .iter()
+        .filter(|row| row["ask"] != "GET /api/events") // a stream, not a question
+        .map(|row| (row["ask"].as_str().unwrap().to_owned(), row.get("body").cloned().map(plain)))
+        .collect();
+    let mine: Vec<_> = asked.into_iter().map(|a| (format!("{} {}", a.method.word(), a.path), a.body.map(plain))).collect();
+    for ask in &mine {
+        assert!(agreed.contains(ask), "not in index.json: {ask:?}");
+    }
+    for ask in &agreed {
+        assert!(mine.contains(ask), "the app never asks {ask:?}");
+    }
+}
