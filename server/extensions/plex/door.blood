@@ -1,0 +1,91 @@
+/// Signing in on Plex's own page: https://developer.plex.tv/pms/#section/API-Info/Authenticating-with-Plex
+/// arrtery never sees the password. The ticket is the number of the pin.
+namespace plex
+
+/// `servers`: also find the servers of whoever signed in, one `Earned` for each. Otherwise only the token.
+pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.Web } {
+    fn open() -> arrtery.Door fails { arrtery.Snag } {
+        let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: "https://plex.tv/api/v2/pins?strong=true", headers: headers(kit, "") })?
+        if a.status != 201 && a.status != 200 { fail refusal(a.status, "plex.tv") }
+        let doc = document(a, "plex.tv")?
+        let (id, code) = (arrtery.text(doc.root(), "id"), arrtery.text(doc.root(), "code"))
+        if id.is_empty() || code.is_empty() { fail snag(.Unclear, "plex.tv did not begin a sign-in.") }
+        let about = arrtery.query([
+            arrtery.Pair { key: "clientID", value: headers(kit, "")[3].value.clone() }
+            arrtery.Pair { key: "code", value: code }
+            arrtery.Pair { key: "context[device][product]", value: "arrtery" }
+        ])
+        arrtery.Door { url: "https://app.plex.tv/auth#$about", ticket: id }
+    }
+    fn passed(ticket: str) -> Option<Vec<arrtery.Earned>> fails { arrtery.Snag } {
+        let _ = std.num.parse_u64(ticket) ?? fail snag(.Login, "That is not a sign-in that arrtery began.")
+        let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/pins/$ticket", headers: headers(kit, "") })?
+        if a.status == 404 { fail snag(.Login, "That took too long, and Plex has forgotten about it. Begin again.") }
+        if a.status != 200 { fail refusal(a.status, "plex.tv") }
+        let token = arrtery.text(document(a, "plex.tv")?.root(), "authToken")
+        if token.is_empty() { return .None }
+        if !servers { return .Some([arrtery.Earned { settings: [arrtery.Pair { key: "token", value: token }] }]) }
+        .Some(servers_of(kit, token)?)
+    }
+}
+
+/// One address under which Plex says a server can be found.
+struct Way { url: str, near: bool }
+
+/// The servers this person owns, each with an address that answers from here if there is one.
+fn servers_of(kit: arrtery.Kit, token: str) -> Vec<arrtery.Earned> needs { arrtery.Web } fails { arrtery.Snag } {
+    let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/resources?includeHttps=1", headers: headers(kit, token) })?
+    if a.status != 200 { fail refusal(a.status, "plex.tv") }
+    let doc = document(a, "plex.tv")?
+    let answering: Vec<arrtery.Earned> = []
+    let silent: Vec<arrtery.Earned> = []
+    let i = 0u64
+    while doc.root().at(i) is .Some(d) {
+        i += 1
+        if !arrtery.text(d, "provides").split(",").contains("server") || !arrtery.yes(d, "owned") { continue }
+        let machine = arrtery.text(d, "clientIdentifier")
+        let ways = ways_to(d)
+        let own = arrtery.text(d, "accessToken")
+        let found = ways.find_index { w => is_here(kit, w.url, machine) }
+        let name = arrtery.text(d, "name")
+        if own.is_empty() { own = token.clone() }
+        if found is .Some(n) {
+            answering.push(arrtery.Earned { name: if ways[n].near { name } else { "$name (only by way of the internet)" }, settings: way_in(ways[n].url, own) })
+        } else {
+            // The address Plex gives is still the best guess. Trying it says what is wrong.
+            silent.push(arrtery.Earned { name: "$name (does not answer from here)", settings: way_in(if ways.is_empty() { "" } else { ways[0].url.clone() }, own) })
+        }
+    }
+    answering.append_cloned(silent)
+    if answering.is_empty() { fail snag(.Setup, "This Plex account has no server of its own. Sign in with the account that owns the server.") }
+    answering
+}
+
+fn way_in(address: str, token: str) -> Vec<arrtery.Pair> { [arrtery.Pair { key: "address", value: address.clone() }, arrtery.Pair { key: "token", value: token.clone() }] }
+
+/// Near ones first. Plex's relay is not among them: it is slow, and not meant for this.
+fn ways_to(d: std.json.DocNode) -> Vec<Way> {
+    let safe_only = arrtery.yes(d, "httpsRequired")
+    let all = arrtery.gather(d, "connections", { c => {
+        let url = arrtery.address(arrtery.text(c, "uri"), "")
+        let near = arrtery.yes(c, "local")
+        if url.is_empty() || arrtery.yes(c, "relay") { return Option<Vec<Way>>.None }
+        let ways: Vec<Way> = [Way { url: url.clone(), near }]
+        // Some routers refuse to look up the name that Plex made for its certificate. At home the bare address does too.
+        let (address, port) = (arrtery.text(c, "address"), arrtery.text(c, "port"))
+        if near && url.starts_with("https://") && !safe_only && !address.is_empty() && !address.contains(":") { ways.push(Way { url: "http://$address:$port", near }) }
+        .Some(ways)
+    } })
+    let out: Vec<Way> = []
+    for near in [true, false] { for ways in all { if ways[0].near == near { out.append_cloned(ways) } } }
+    out
+}
+
+/// Whether that very server answers there. Another one may live at the same address in this home, so it is asked who
+/// it is before it is sent a token.
+fn is_here(kit: arrtery.Kit, url: str, machine: str) -> bool needs { arrtery.Web } {
+    let a = arrtery.Web.send(arrtery.Ask { url: "$url/identity", headers: headers(kit, ""), wait_ms: 3_000 }) ?? return false
+    let doc = document(a, "Plex") ?? return false
+    let .Some(m) = doc.root().get("MediaContainer") else { return false }
+    a.status == 200 && !machine.is_empty() && arrtery.text(m, "machineIdentifier") == machine
+}

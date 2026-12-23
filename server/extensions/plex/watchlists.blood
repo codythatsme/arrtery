@@ -1,0 +1,202 @@
+/// What people put on a watchlist in Plex. See package.blood for which of these addresses Plex stands behind.
+namespace plex
+
+pub layer Watchlists(kit: arrtery.Kit): arrtery.Requests needs { arrtery.Web } {
+    let book: std.sync.Mutex<Map<str, Known>> = open_book()
+    defer close_book(move book)
+
+    fn wishes() -> Vec<arrtery.Wish> fails { arrtery.Snag } {
+        let me = myself(kit)?
+        let all = [Entry { who: me.clone(), item: i.clone() } for i in own_list(kit)?]
+        if !is_on(kit.setting("alone")) && kit.setting("feed").trim().is_empty() {
+            for f in friends(kit)? { for i in list_of(kit, f)? { all.push(Entry { who: f.clone(), item: i.clone() }) } }
+        }
+        // A list says no more than a title. Everybody else's names for it are asked for once, and kept as long as we run.
+        let out: Vec<arrtery.Wish> = []
+        for e in all {
+            let k = book.with { mut b => b.lookup(e.item.key) }
+            if k is .None {
+                let found = details(kit, e.item.key)?
+                book.with { mut b => {
+                    if b.len() > 20_000 { b.clear() }
+                    if !found.ids.is_empty() { b.insert(e.item.key.clone(), found.clone()) }
+                } }
+                k = .Some(found)
+            }
+            let known = k ?? Known {}
+            out.push(arrtery.Wish {
+                key: "${e.who.id} ${e.item.key}", who: e.who.clone()
+                name: arrtery.Name { kind: e.item.kind, title: e.item.title.clone(), year: if e.item.year is .None { known.year } else { e.item.year }, ids: known.ids.clone() }
+            })
+        }
+        if !is_on(kit.setting("alone")) && !kit.setting("feed").trim().is_empty() { out.append_cloned(feed(kit)?) }
+        out
+    }
+}
+
+fn is_on(switch: str) -> bool { switch is "true" | "1" | "on" | "yes" }
+
+struct Item { key: str, kind: arrtery.Kind, title: str, year: Option<u32> = .None }
+struct Entry { who: arrtery.Person, item: Item }
+
+const DISCOVER: str = "https://discover.provider.plex.tv"
+const COMMUNITY: str = "https://community.plex.tv/api"
+
+fn hear(kit: arrtery.Kit, url: str, more: Vec<arrtery.Pair>) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
+    let all = headers(kit, kit.setting("token"))
+    all.append_cloned(more)
+    let a = arrtery.Web.send(arrtery.Ask { url: url.clone(), headers: all })?
+    if a.status == 404 { return .None }
+    if a.status != 200 { fail refusal(a.status, "plex.tv") }
+    .Some(a)
+}
+
+/// The owner is account 1 on their own server, but here they go by the number that all of Plex knows them by.
+fn myself(kit: arrtery.Kit) -> arrtery.Person needs { arrtery.Web } fails { arrtery.Snag } {
+    let a = hear(kit, "https://plex.tv/api/v2/user", [])? ?? fail refusal(404, "plex.tv")
+    let doc = document(a, "plex.tv")?
+    let u = doc.root()
+    if arrtery.text(u, "uuid").is_empty() { fail snag(.Unclear, "plex.tv did not say whose account this is.") }
+    arrtery.Person { id: arrtery.text(u, "uuid"), name: if arrtery.text(u, "username") != "" { arrtery.text(u, "username") } else { arrtery.text(u, "title") } }
+}
+
+/// More than 49 at a time are refused.
+const AT_ONCE: u64 = 40
+
+fn own_list(kit: arrtery.Kit) -> Vec<Item> needs { arrtery.Web } fails { arrtery.Snag } {
+    let out: Vec<Item> = []
+    let start = 0u64
+    loop {
+        let a = hear(kit, "$DISCOVER/library/sections/watchlist/all", page(start, AT_ONCE))? ?? fail refusal(404, "plex.tv")
+        let doc = document(a, "plex.tv")?
+        let root = doc.root()
+        let .Some(c) = root.get("MediaContainer") else { fail refusal(200, "plex.tv") }
+        let got = 0u64
+        arrtery.each(c, "Metadata", { m => {
+            got += 1
+            let kind = arrtery.text(m, "type")
+            let key = arrtery.text(m, "ratingKey")
+            if kind is "movie" | "show" && is_word(key) { out.push(Item { key, kind: if kind == "movie" { .Film } else { .Show }, title: arrtery.text(m, "title"), year: year(m) }) }
+        } })
+        start += got
+        let total = arrtery.number(c, "totalSize")
+        if start >= total { return out }
+        if got == 0 { fail snag(.Unclear, "Your watchlist has $total titles, and plex.tv stopped after $start.") }
+    }
+}
+
+/// It becomes part of an address.
+fn is_word(key: str) -> bool { !key.is_empty() && std.text.skip_bytes(key, 0, { b => std.text.is_ascii_alnum(b) || b == '-' }) == key.len() }
+
+/// Nothing for a title that Plex no longer has.
+fn details(kit: arrtery.Kit, key: str) -> Known needs { arrtery.Web } fails { arrtery.Snag } {
+    let .Some(a) = hear(kit, "$DISCOVER/library/metadata/$key", [])? else { return Known {} }
+    let doc = document(a, "plex.tv")?
+    let root = doc.root()
+    let .Some(c) = root.get("MediaContainer") else { return Known {} }
+    let all = arrtery.gather(c, "Metadata", { m => .Some(Known { ids: ids(m), year: year(m) }) })
+    all.get_cloned(0) ?? Known {}
+}
+
+// ---- friends, the way Plex's own pages ask ------------------------------------------------------------------------
+
+@derive(std.Json) struct Question { query: str, variables: Variables = Variables {} }
+@derive(std.Json) struct Variables { uuid: Option<str> = .None, first: Option<u64> = .None, after: Option<str> = .None }
+
+const FRIENDS: str = "query Friends { allFriendsV2 { user { id username } } }"
+const WISHES: str = "query Wishes($$uuid: ID!, $$first: PaginationInt!, $$after: String) { user(id: $$uuid) { watchlist(first: $$first, after: $$after) { nodes { id title type } pageInfo { hasNextPage endCursor } } } }"
+
+/// They owe nobody an explanation when they change this, so say what to do until arrtery has caught up.
+fn changed_their_mind() -> arrtery.Snag {
+    snag(.Setup, "Plex does not tell what your friends would like in the way arrtery knows. Until there is a new arrtery, turn on “Only my own watchlist”, or fill in the address of your friends' feed.")
+}
+
+/// `f` gets what is in `data`.
+fn community<T>(kit: arrtery.Kit, q: Question, f: |std.json.DocNode| -> T from { f }) -> T needs { arrtery.Web } fails { arrtery.Snag } {
+    let all = headers(kit, kit.setting("token"))
+    all.push(arrtery.Pair { key: "Content-Type", value: "application/json" })
+    let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: COMMUNITY, headers: all, body: std.bytes.of_str(std.json.encode(q)) })?
+    if a.status is 401 | 429 || a.status >= 500 { fail refusal(a.status, "plex.tv") }
+    if a.status != 200 { fail changed_their_mind() }
+    let doc = document(a, "plex.tv")?
+    let root = doc.root()
+    if root.get("errors") is .Some(e) && e.len() > 0 { fail changed_their_mind() }
+    let .Some(data) = root.get("data") else { fail changed_their_mind() }
+    f(data)
+}
+
+fn friends(kit: arrtery.Kit) -> Vec<arrtery.Person> needs { arrtery.Web } fails { arrtery.Snag } {
+    let there = false
+    let all = community(kit, Question { query: FRIENDS }, { d => {
+        there = d.get("allFriendsV2") is .Some(l) && l.is_array()
+        arrtery.gather(d, "allFriendsV2", { f => {
+            let .Some(u) = f.get("user") else { return .None }
+            if arrtery.text(u, "id").is_empty() { return .None }
+            .Some(arrtery.Person { id: arrtery.text(u, "id"), name: arrtery.text(u, "username") })
+        } })
+    } })?
+    if !there { fail changed_their_mind() }
+    all
+}
+
+/// Empty when they do not let the owner see it.
+fn list_of(kit: arrtery.Kit, who: arrtery.Person) -> Vec<Item> needs { arrtery.Web } fails { arrtery.Snag } {
+    let out: Vec<Item> = []
+    let after: Option<str> = .None
+    loop {
+        let next = community(kit, Question { query: WISHES, variables: Variables { uuid: .Some(who.id.clone()), first: .Some(100), after: after.clone() } }, { d => {
+            let .Some(u) = d.get("user") else { return "" }
+            let .Some(w) = u.get("watchlist") else { return "" }
+            arrtery.each(w, "nodes", { n => {
+                let kind = std.text.lower(arrtery.text(n, "type"))
+                let key = arrtery.text(n, "id")
+                if kind is "movie" | "show" && is_word(key) { out.push(Item { key, kind: if kind == "movie" { .Film } else { .Show }, title: arrtery.text(n, "title") }) }
+            } })
+            let .Some(p) = w.get("pageInfo") else { return "" }
+            if arrtery.yes(p, "hasNextPage") { arrtery.text(p, "endCursor") } else { "" }
+        } })?
+        if next.is_empty() { return out }
+        // The same page for ever would be a list without an end.
+        if after == .Some(next.clone()) { fail changed_their_mind() }
+        after = .Some(next)
+    }
+}
+
+// ---- friends, the official way --------------------------------------------------------------------------------------
+
+const SOME_FRIEND: str = "A friend"
+
+/// The newest of what all friends would like, without saying who. What falls off its end is not taken back.
+fn feed(kit: arrtery.Kit) -> Vec<arrtery.Wish> needs { arrtery.Web } fails { arrtery.Snag } {
+    let address = arrtery.address(kit.setting("feed"), "")
+    if !address.starts_with("https://rss.plex.tv/") { fail snag(.Setup, "That is not the address of a feed from Plex. It begins with https://rss.plex.tv/.") }
+    let a = arrtery.Web.send(arrtery.Ask { url: "$address?format=json" })?
+    if a.status is 404 | 401 | 403 | 410 { fail snag(.Setup, "Plex does not know that feed any more. Copy its address again from the settings of Plex, under Watchlist.") }
+    if a.status != 200 { fail refusal(a.status, "plex.tv") }
+    let doc = document(a, "plex.tv")?
+    arrtery.gather(doc.root(), "items", { i => {
+        let kind = arrtery.text(i, "category")
+        if !(kind is "movie" | "show") { return .None }
+        let label = arrtery.text(i, "title")
+        let (title, year) = year_apart(label)
+        let known: Vec<arrtery.Pair> = []
+        if i.get("guids") is .Some(g) {
+            let all = g.elems()
+            while all.next(g) is .Some(x) { if outside_id(x.as_str() ?? "") is .Some(p) { known.push(p) } }
+        }
+        let link = arrtery.text(i, "link")
+        .Some(arrtery.Wish {
+            key: "feed ${if link.is_empty() { label } else { link }}", who: arrtery.Person { id: "feed", name: SOME_FRIEND }
+            name: arrtery.Name { kind: if kind == "movie" { .Film } else { .Show }, title, year, ids: known }, fleeting: true
+        })
+    } })
+}
+
+/// "Harbour Nine (2025)" is a title and a year.
+fn year_apart(label: str) -> (str, Option<u32>) {
+    let at = label.rfind(" (") ?? return (label.clone(), .None)
+    let tail = label[at + 2..].clone()
+    if tail.len() != 5 || !tail.ends_with(")") { return (label.clone(), .None) }
+    let year = std.num.parse_u64(tail[..4]) ?? return (label.clone(), .None)
+    (label[..at].clone(), .Some(year.to_u32()))
+}
