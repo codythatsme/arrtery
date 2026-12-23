@@ -31,7 +31,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `/at/api.tvmaze.com` `/at/static.tvmaze.com` | |
 | `/at/plex.tv` `/at/app.plex.tv` `/at/discover.provider.plex.tv` `/at/community.plex.tv` `/at/rss.plex.tv` | Sign-in, people, and watchlists three ways. Open `/at/app.plex.tv/auth` in a browser to say yes. |
 | `/at/api.opensubtitles.com` `/at/www.opensubtitles.com` | |
-| `/hook/…` | Takes anything. |
+| `/hook/…` | Takes anything. `/hook/discord/…`, `/hook/slack/…`, `/hook/ntfy` and `/hook/gotify/message` are as particular as the real ones. |
 
 **A development build of the server sends `https://<host>/<path>` to `$ARRTERY_WORLD/at/<host>/<path>`** whenever `ARRTERY_WORLD` is set, in the one place where requests leave (`arrtery.Web`). Extensions keep the real addresses and never know. A host the world does not play is answered with 502 and written down, so a test can ask whether anything strange was contacted. The same goes for an address given to a person's browser, such as Plex's sign-in page.
 
