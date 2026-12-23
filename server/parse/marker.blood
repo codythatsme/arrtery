@@ -1,0 +1,359 @@
+/// Finding the part of a name that says which episode it is.
+namespace parse
+
+/// What a name says it holds, in its own numbers.
+@derive(Eq, Show) pub enum Says {
+    Nothing
+    Episodes { season: u32, episodes: Vec<u32> }                        // "S01E02", "1x02"
+    Numbers { season: Option<u32>, numbers: Vec<u32>, marked: bool }    // "- 105", "S2 - 05", and marked: "E05"
+    Seasons { first: u32, last: u32 }                                   // "S01", "Season 1-3"
+    Days { days: Vec<Day> }                                             // two when "05.06.2026" could be read either way
+    Everything                                                          // "The Complete Series"
+    Odd { what: str }                                                   // "13.5", "S03 extras": outside the usual count
+}
+
+/// `at` is its first word and `to` the one behind it. With `Nothing`, both are where the technical part starts.
+@derive(Eq, Show) pub struct Marker {
+    says: Says
+    at: u64
+    to: u64
+    unclear: str = ""             // why it could also be read another way
+}
+
+/// More episodes than this between two dashes is not a range.
+priv const LONGEST_RANGE: u32 = 200
+
+/// The first sign of an episode, season or day from `from` on. The strongest kind wins, wherever it stands.
+pub fn marker(words: [Word], from: u64) -> Marker {
+    let stop = first_technical(words, from)
+    let season: Option<SeasonAt> = .None
+    for i in from..words.len() {
+        if stated(word(words, i)) is .Some(s) && !s.episodes.is_empty() {
+            // "Season.01E01"
+            let at = if i > from && season_word(word(words, i - 1)) { i - 1 } else { i }
+            return episodes(words, at, i + 1, .Some(s.season), s.episodes)
+        }
+        if i > stop {
+            continue
+        }
+        let .Some(s) = season_at(words, i) else { continue }
+        let behind = i + s.used
+        if episode_text(word(words, behind)) is .Some(first) {
+            return episodes(words, i, behind + 1, .Some(s.season), first)
+        }
+        if episode_word(word(words, behind)) || word(words, behind) == "e" {
+            if episode_number(word(words, behind + 1)) is .Some(first) {
+                return episodes(words, i, behind + 2, .Some(s.season), [first])
+            }
+        }
+        if season is .None {
+            season = .Some(SeasonAt { at: i, ..s })
+        }
+    }
+    for i in from..std.num.min(stop + 1, words.len()) {
+        if day_at(words, i) is .Some(d) {
+            return Marker { says: .Days(d.days.clone()), at: i, to: i + d.used }
+        }
+    }
+    if season is .Some(s) {
+        return from_season(words, s, stop)
+    }
+    from_number(words, from, stop)
+}
+
+/// The first word at or after `from` that only the technical end of a name has.
+pub fn first_technical(words: [Word], from: u64) -> u64 {
+    for i in from..words.len() {
+        if technical(words, i) {
+            return i
+        }
+    }
+    std.num.max(from, words.len())
+}
+
+@derive(Eq, Show) pub struct Stated { season: u32, episodes: Vec<u32> }
+
+/// One word that states a season, and usually episodes: "s01", "s01e02e03v2", "1x02", "01e02".
+pub fn stated(text: str) -> Option<Stated> {
+    if text.is_empty() {
+        return .None
+    }
+    let first = text.byte(0)
+    if std.text.is_ascii_digit(first) {
+        let i = digits(text, 0)
+        let end = digits(text, i + 1)
+        let count = end - std.num.min(end, i + 1)
+        if i > 2 || i >= text.len() || end < text.len() || count < 2 || count > 3 {
+            return .None
+        }
+        let cross = text.byte(i) == 'x'
+        let e = text.byte(i) == 'e' && i == 2
+        let episode = number_in(text, i + 1, end)?
+        if !(cross || e) || episode == 264 || episode == 265 {
+            return .None
+        }
+        return .Some(Stated { season: number_in(text, 0, i)?, episodes: [episode] })
+    }
+    if first != 's' && first != 't' {
+        return .None
+    }
+    let at = digits(text, 1)
+    if at < 2 || at > 5 {
+        return .None
+    }
+    let season = number_in(text, 1, at)?
+    let episodes: Vec<u32> = []
+    while at < text.len() {
+        if is_version(text, at) {
+            break
+        }
+        // "s01xe02", "s01ep02"
+        let e = if text.matches_at(at, "xe") { at + 1 } else { at }
+        let start = if text.matches_at(e, "ep") { e + 2 } else { e + 1 }
+        let end = digits(text, start)
+        if e >= text.len() || text.byte(e) != 'e' || end == start {
+            // "S01E02As.the.Tide.Turns": what follows belongs to the episode's name.
+            return if episodes.is_empty() { .None } else { .Some(Stated { season, episodes }) }
+        }
+        episodes.push(number_in(text, start, std.num.min(end, start + 5))?)
+        if end - start > 4 {
+            return .None
+        }
+        at = end
+    }
+    if episodes.is_empty() && first == 't' { .None } else { .Some(Stated { season, episodes }) }
+}
+
+/// "v2" at the end of a word.
+priv fn is_version(text: str, at: u64) -> bool {
+    at + 1 < text.len() && text.byte(at) == 'v' && digits(text, at + 1) == text.len()
+}
+
+/// "e01", "ep01", "e01e02v2".
+pub fn episode_text(text: str) -> Option<Vec<u32>> {
+    if !text.starts_with("e") {
+        return .None
+    }
+    let s = stated("s1$text")?
+    if s.episodes.is_empty() { .None } else { .Some(s.episodes) }
+}
+
+/// "017", "017v2".
+pub fn episode_number(text: str) -> Option<u32> {
+    let end = digits(text, 0)
+    if end > 4 || (end < text.len() && !is_version(text, end)) {
+        return .None
+    }
+    number_in(text, 0, end)
+}
+
+@derive(Copy, Eq, Show) pub struct SeasonAt { season: u32, used: u64, at: u64 = 0 }
+
+/// "season 2", "season two", "2nd season", "s02".
+pub fn season_at(words: [Word], i: u64) -> Option<SeasonAt> {
+    let text = word(words, i)
+    let next = word(words, i + 1)
+    if season_word(text) {
+        let n = counted(next)?
+        return if next.len() > 2 && number(next) is .Some(_) && year(next) is .None { .None } else { .Some(SeasonAt { season: n, used: 2 }) }
+    }
+    if ordinal(text) is .Some(n) && season_word(next) {
+        return .Some(SeasonAt { season: n, used: 2 })
+    }
+    let s = stated(text)?
+    if s.episodes.is_empty() { .Some(SeasonAt { season: s.season, used: 1 }) } else { .None }
+}
+
+/// Follows a list of episodes to its end: "-E05", "E05", "-05", "-S01E05", "& E05".
+priv fn episodes(words: [Word], at: u64, from: u64, season: Option<u32>, move found: Vec<u32>) -> Marker {
+    let unclear = ""
+    let to = from
+    loop {
+        let last = found[found.len() - 1]
+        let between = gap(words, to).trim_view()
+        let dash = between is "-" | "~" | "–" | "—"
+        let joined = word(words, to) is "and" | "to"
+        let k = if joined { to + 1 } else { to }
+        if k >= words.len() || !(dash || joined || between is "" | "." | "," | "_" | "+") {
+            break
+        }
+        let text = word(words, k)
+        let more: Vec<u32> = match episode_text(text) {
+            .Some(more) => more,
+            .None => match stated(text) {
+                .Some(s) if !s.episodes.is_empty() => {
+                    if season != .Some(s.season) {
+                        unclear = "it runs into another season"
+                        break
+                    }
+                    s.episodes
+                }
+                _ => match second_number(words, k, last, dash && (between == gap(words, to) || between == "~"), mut unclear) {
+                    .Some(n) => Vec.filled(1, n),
+                    .None => break,
+                },
+            },
+        }
+        if more[0] <= last {
+            break
+        }
+        if dash || word(words, to) == "to" {
+            if more[0] - last > LONGEST_RANGE {
+                unclear = "it covers too many episodes to be one"
+                break
+            }
+            for n in last + 1..more[0] {
+                found.push(n)
+            }
+        }
+        for n in more {
+            found.push(n)
+        }
+        to = k + 1
+    }
+    // "13.5" is a recap or a special between two episodes.
+    let half = word(words, to)
+    if gap(words, to) == "." && half.len() == 1 && number(half) is .Some(_) && ends(words, to + 1) {
+        return Marker { says: .Odd("${found[found.len() - 1]}.$half"), at, to: to + 1 }
+    }
+    let says = match season {
+        .Some(s) => Says.Episodes { season: s, episodes: found },
+        .None => Says.Numbers { season: .None, numbers: found, marked: true },
+    }
+    Marker { says, at, to, unclear }
+}
+
+/// A bare number behind an episode is the end of a range when a dash joins them: "S01E01-02".
+priv fn second_number(words: [Word], k: u64, last: u32, tight: bool, mut unclear: str) -> Option<u32> {
+    let text = word(words, k)
+    let n = number(text)?
+    if text.len() > 3 || n <= last {
+        return .None
+    }
+    let over = ends(words, k + 1)
+    if tight {
+        if n > last + 1 && !over {
+            unclear = "$text could be the last of a range or belong to the episode's name"
+        }
+        return .Some(n)
+    }
+    if n == last + 1 && text.len() > 1 && over {
+        unclear = "$text could be a second episode"
+    }
+    .None
+}
+
+/// Nothing of the title or episode name comes at `i` any more.
+priv fn ends(words: [Word], i: u64) -> bool {
+    i >= words.len() || technical(words, i) || label(words, i) || year(word(words, i)) is .Some(_) || gap(words, i).contains("[") || gap(words, i).contains("(") || gap(words, i).contains(" - ")
+}
+
+/// A season with no episode beside it: the whole of it, several, or a fansub's "S2 - 05".
+priv fn from_season(words: [Word], s: SeasonAt, stop: u64) -> Marker {
+    let at = s.at
+    let to = s.at + s.used
+    // "Season 1 S01"
+    if to < stop && season_at(words, to) is .Some(same) && same.season == s.season {
+        to = to + same.used
+    }
+    let last = s.season
+    let width = word(words, to - 1).len()
+    while to < stop {
+        let k = if word(words, to) is "to" | "and" && to + 1 < stop { to + 1 } else { to }
+        let text = word(words, k)
+        let next = match season_at(words, k) {
+            .Some(more) => SeasonAt { season: more.season, used: more.used },
+            .None => {
+                let .Some(n) = number(text) else { break }
+                if !season_word(word(words, at)) || (text.len() != width && n != last + 1) || text.starts_with("0") && width < 2 {
+                    break
+                }
+                SeasonAt { season: n, used: 1 }
+            }
+        }
+        if next.season <= last || next.season > 99 {
+            break
+        }
+        last = next.season
+        to = k + next.used
+    }
+    if last > s.season {
+        return Marker { says: .Seasons { first: s.season, last }, at, to }
+    }
+    let text = word(words, to)
+    if to < stop && episode_number(text) is .Some(n) && year(text) is .None {
+        let between = gap(words, to)
+        if between.contains("-") || between is " " | "_" | "." {
+            let list = episodes(words, at, to + 1, .Some(s.season), [n])
+            let numbers = match list.says {
+                .Episodes { episodes, .. } => episodes.clone(),
+                _ => return list,
+            }
+            let could_be_seasons = between == "-" && text.len() + 1 == word(words, to - 1).len() && !season_word(word(words, at))
+            return Marker {
+                says: .Numbers { season: .Some(s.season), numbers, marked: false }
+                at
+                to: list.to
+                unclear: if could_be_seasons { "it could be a range of seasons or an episode" } else { list.unclear.clone() }
+            }
+        }
+    }
+    // "S03 + Extras" is all of season 3 and more. "S03 Extras" is only the extras.
+    for k in to..std.num.min(to + 2, words.len()) {
+        let text = word(words, k)
+        let piece = text is "special" | "specials" | "part" | "vol" | "volume" | "disc" | "disk" | "cour" || extra(text)
+            || (text.len() > 1 && text.len() < 4 && text.byte(0) is 'd' | 'p' && digits(text, 1) == text.len())
+        if piece && !gap(words, k).contains("+") && word(words, k - 1) != "and" {
+            return Marker { says: .Odd("season ${s.season} $text"), at, to: k + 1 }
+        }
+    }
+    Marker { says: .Seasons { first: s.season, last: s.season }, at, to }
+}
+
+/// No season anywhere: "E05", "Episode 5", "2of6", or a bare number.
+priv fn from_number(words: [Word], from: u64, stop: u64) -> Marker {
+    for i in from..stop {
+        let text = word(words, i)
+        if episode_text(text) is .Some(first) {
+            return episodes(words, i, i + 1, .None, first)
+        }
+        if episode_word(text) && episode_number(word(words, i + 1)) is .Some(first) {
+            return episodes(words, i, i + 2, .None, [first])
+        }
+        if text == "of" && i > from && number(word(words, i - 1)) is .Some(n) && number(word(words, i + 1)) is .Some(all) && n <= all {
+            return episodes(words, i - 1, i + 2, .None, [n])
+        }
+        let end = digits(text, 0)
+        if text.matches_at(end, "of") && number_in(text, 0, end) is .Some(n) && number_in(text, end + 2, text.len()) is .Some(all) && n <= all {
+            return episodes(words, i, i + 1, .None, [n])    // "2of6"
+        }
+        if text == "complete" && word(words, i + 1) is "series" | "collection" | "show" && counted(word(words, i + 2)) is .None {
+            let at = if i > from && word(words, i - 1) == "the" { i - 1 } else { i }
+            return Marker { says: .Everything, at, to: i + 2 }
+        }
+    }
+    // Of several numbers, the one behind a dash is the episode: "Room 9 - 05". Otherwise the first is.
+    let best: Option<u64> = .None
+    for i in from..stop {
+        let text = word(words, i)
+        if episode_number(text) is .None || year(text) is .Some(_) {
+            continue
+        }
+        let dash = gap(words, i).contains("-")
+        if best is .Some(b) && b + 1 == i && gap(words, i) == "-" && word(words, b).len() == text.len() {
+            break                                           // "01-26"
+        }
+        if best is .None || dash {
+            best = .Some(i)
+        }
+        if dash {
+            break
+        }
+    }
+    let .Some(i) = best else { return Marker { says: .Nothing, at: stop, to: stop } }
+    let list = episodes(words, i, i + 1, .None, [episode_number(word(words, i)) ?? 0])
+    match list.says {
+        .Numbers { numbers, .. } => Marker { says: .Numbers { season: .None, numbers: numbers.clone(), marked: false }, at: list.at, to: list.to, unclear: list.unclear.clone() },
+        _ => list,
+    }
+}

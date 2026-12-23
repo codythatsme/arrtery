@@ -1,0 +1,382 @@
+/// The words of the trade: what groups write behind a title, and what it means.
+/// They come from the public naming rules of release groups and from counting real names.
+namespace parse
+
+/// How sharp a copy is. Everything under 720p is `Lower`.
+@derive(Copy, Eq, Ord, Show) pub enum Look { Lower, P720, P1080, P2160 }
+
+/// What a copy was made from.
+@derive(Copy, Eq, Show) pub enum Origin {
+    Cinema                        // filmed or recorded in one
+    Screener                      // meant for critics
+    Tv
+    Dvd
+    WebRip                        // recorded off a streaming service
+    Web                           // taken from one as it is
+    Disc                          // Blu-ray
+}
+@derive(Copy, Eq, Show) pub enum Video { Xvid, Mpeg2, Vc1, H264, H265, Vp9, Av1 }
+@derive(Copy, Eq, Show) pub enum Sound { Mp3, Aac, Ac3, Eac3, Dts, DtsHd, TrueHd, Opus, Flac, Pcm }
+@derive(Copy, Eq, Show) pub enum Bright { Hdr, Hdr10Plus, DolbyVision, Hlg }
+
+/// "1080p", "1080p60", "1920x1080". "4K" and "UHD" are weaker: they are often said of the disc a 1080p copy came from.
+pub fn look_of(text: str) -> Option<Look> {
+    let first = digits(text, 0)
+    let tall = number_in(text, 0, first)?
+    let rest = digits(text, first + 1)
+    if first >= text.len() || rest < text.len() {
+        return .None
+    }
+    match text.byte(first) {
+        'p' | 'i' => match tall {
+            2160 => .Some(.P2160),
+            1080 | 1440 => .Some(.P1080),
+            720 => .Some(.P720),
+            576 | 540 | 480 | 404 | 400 | 360 | 240 => .Some(.Lower),
+            _ => .None,
+        },
+        'x' => {
+            let wide = tall
+            let tall = number_in(text, first + 1, rest)?
+            if wide < 320 || tall < 200 {
+                .None
+            } else if wide > 3000 || tall > 2000 {
+                .Some(.P2160)
+            } else if wide > 1800 || tall > 1000 {
+                .Some(.P1080)
+            } else if wide > 1200 || tall > 700 {
+                .Some(.P720)
+            } else {
+                .Some(.Lower)
+            }
+        }
+        _ => .None,
+    }
+}
+
+/// `used` is how many words it took: "Blu-ray" is two.
+@derive(Copy, Eq, Show) pub struct Made { origin: Origin, used: u64 }
+
+pub fn origin_at(words: [Word], i: u64) -> Option<Made> {
+    let next = word(words, i + 1)
+    let made = match word(words, i) {
+        "bluray" | "bdrip" | "brrip" | "bdiso" | "bd" | "bdremux" | "bdmux" | "bdr" | "bd25" | "bd50" | "bd66" | "bd100" | "bd3d" | "bdmv" | "blurayrip" | "uhdbluray" | "bdrips" =>
+            Made { origin: .Disc, used: if next == "rip" { 2 } else { 1 } },
+        "blu" if next == "ray" => Made { origin: .Disc, used: 2 },
+        "webrip" | "webcap" | "webmux" | "webdlrip" | "hdrip" => Made { origin: .WebRip, used: 1 },
+        "webdl" | "webhd" | "webuhd" | "webdlmux" | "amazonhd" | "netflixhd" => Made { origin: .Web, used: 1 },
+        "web" => match next {
+            "rip" | "cap" | "mux" => Made { origin: .WebRip, used: 2 },
+            "dl" | "hd" => Made { origin: .Web, used: 2 },
+            _ => Made { origin: .Web, used: 1 },
+        },
+        "hdtv" | "pdtv" | "sdtv" | "dsr" | "dsrip" | "tvrip" | "satrip" | "hdtvrip" | "ahdtv" | "uhdtv" | "dthrip" | "dvbrip" | "dtvrip" | "iptvrip" => Made { origin: .Tv, used: 1 },
+        "dvd" if next == "scr" || next == "screener" => Made { origin: .Screener, used: 2 },
+        "dvd" | "dvdrip" | "dvdr" | "dvd5" | "dvd9" | "dvdmux" | "dvdremux" => Made { origin: .Dvd, used: if next == "rip" { 2 } else { 1 } },
+        "dvdscr" | "bdscr" | "webscr" | "screener" | "dvdscreener" | "scr" => Made { origin: .Screener, used: 1 },
+        "cam" | "camrip" | "hdcam" | "hdcamrip" | "hqcam" | "ts" | "hdts" | "tsrip" | "hdtsrip" | "telesync" | "tc" | "hdtc" | "telecine" | "predvd" | "predvdrip" | "prehd" | "cinemarip" =>
+            Made { origin: .Cinema, used: 1 },
+        "hd" | "hq" if next is "cam" | "ts" | "tc" => Made { origin: .Cinema, used: 2 },
+        "pre" if next is "hd" | "dvd" | "dvdrip" => Made { origin: .Cinema, used: 2 },
+        _ => return .None,
+    }
+    .Some(made)
+}
+
+pub fn video_at(words: [Word], i: u64) -> Option<Video> {
+    match word(words, i) {
+        "x264" | "h264" | "avc" => .Some(.H264),
+        "x265" | "h265" | "hevc" => .Some(.H265),
+        "h" | "x" => match word(words, i + 1) {
+            "264" => .Some(.H264),
+            "265" => .Some(.H265),
+            _ => .None,
+        },
+        "av1" => .Some(.Av1),
+        "vp9" => .Some(.Vp9),
+        "xvid" | "divx" => .Some(.Xvid),
+        "vc1" => .Some(.Vc1),
+        "vc" if word(words, i + 1) == "1" => .Some(.Vc1),
+        "mpeg2" => .Some(.Mpeg2),
+        "mpeg" if word(words, i + 1) == "2" => .Some(.Mpeg2),
+        _ => .None,
+    }
+}
+
+/// `digits` is what was glued to it: "DDP5" is Dolby Digital Plus and a 5.
+@derive(Copy, Eq, Show) pub struct Heard { sound: Option<Sound>, atmos: bool, digits: Option<u32> }
+
+pub fn sound_at(words: [Word], i: u64) -> Option<Heard> {
+    let text = word(words, i)
+    if text is "ac3" | "eac3" | "mp3" {
+        return .Some(Heard { sound: .Some(match text { "ac3" => .Ac3, "eac3" => .Eac3, _ => .Mp3 }), atmos: false, digits: .None })
+    }
+    let end = text.len()
+    while end > 0 && std.text.is_ascii_digit(text.byte(end - 1)) {
+        end = end - 1
+    }
+    let sound: Sound = match text[..end] {
+        "aac" => .Aac,
+        "ac" if text == "ac" && word(words, i + 1) == "3" => .Ac3,
+        "dd" => .Ac3,
+        "ddp" | "ddpa" => .Eac3,
+        "dts" | "dtsx" => .Dts,
+        "dtshd" | "dtsma" | "dtshdma" | "hdma" => .DtsHd,
+        "truehd" => .TrueHd,
+        "opus" => .Opus,
+        "flac" => .Flac,
+        "pcm" | "lpcm" => .Pcm,
+        "atmos" => return .Some(Heard { sound: .None, atmos: true, digits: number_in(text, end, text.len()) }),
+        _ => return .None,
+    }
+    .Some(Heard { sound: .Some(sound), atmos: text.starts_with("ddpa"), digits: number_in(text, end, text.len()) })
+}
+
+pub fn bright_at(words: [Word], i: u64) -> Option<Bright> {
+    match word(words, i) {
+        "hdr10plus" | "hdr10p" => .Some(.Hdr10Plus),
+        "hdr10" if gap(words, i + 1).starts_with("+") => .Some(.Hdr10Plus),
+        "hdr" | "hdr10" => .Some(.Hdr),
+        "dv" | "dovi" => .Some(.DolbyVision),
+        "dolby" if word(words, i + 1) == "vision" => .Some(.DolbyVision),
+        "hlg" => .Some(.Hlg),
+        _ => .None,
+    }
+}
+
+/// How many bits a colour has, when the name says so.
+pub fn bits_at(words: [Word], i: u64) -> Option<u32> {
+    match word(words, i) {
+        "10bit" | "10bits" | "hi10" | "hi10p" => .Some(10),
+        "8bit" | "8bits" => .Some(8),
+        "12bit" | "12bits" => .Some(12),
+        "10" if word(words, i + 1) is "bit" | "bits" => .Some(10),
+        "8" if word(words, i + 1) is "bit" | "bits" => .Some(8),
+        _ => .None,
+    }
+}
+
+/// A word that nobody puts in a title, so the title and the episode's name are over.
+pub fn technical(words: [Word], i: u64) -> bool {
+    let text = word(words, i)
+    if look_of(text) is .Some(_) || video_at(words, i) is .Some(_) || bits_at(words, i) is .Some(_) {
+        return true
+    }
+    if text is "remux" | "flac" | "aac" | "ac3" | "eac3" | "truehd" | "dtshd" | "hdr10" | "hdr10plus" | "uhd" | "4k" {
+        return true
+    }
+    let .Some(made) = origin_at(words, i) else { return false }
+    // These are also ordinary words and initials. They count beside something certain.
+    let doubtful = made.used == 1 && text is "web" | "cam" | "ts" | "tc" | "scr" | "bd" | "dvd" | "bdr" | "screener"
+    if !doubtful {
+        return true
+    }
+    let next = i + 1
+    if next >= words.len() || gap(words, next).contains("-") || gap(words, next).contains("]") || gap(words, next).contains(")") {
+        return true
+    }
+    look_of(word(words, next)) is .Some(_) || video_at(words, next) is .Some(_) || bits_at(words, next) is .Some(_) || label(words, next)
+        || (i > 0 && (look_of(word(words, i - 1)) is .Some(_) || service(word(words, i - 1))))
+}
+
+/// Streaming services and channels, as groups shorten them.
+pub fn service(text: str) -> bool {
+    text is "amzn" | "nf" | "dsnp" | "hmax" | "max" | "atvp" | "hulu" | "pcok" | "pmtp" | "stan" | "crav" | "ip" | "itv" | "itvx" | "all4" | "roku" | "tubi" | "cr"
+        | "hidive" | "bili" | "adn" | "sho" | "stz" | "vudu" | "red" | "amazon" | "netflix" | "hulu" | "hbo" | "disney" | "ma" | "viki" | "wetv" | "iqiyi" | "gplay" | "vrv" | "funi"
+}
+
+/// A word that is part of the technical end only when it stands beside something certain. In a title it is just a word.
+pub fn label(words: [Word], i: u64) -> bool {
+    let text = word(words, i)
+    if again_of(text) is .Some(_) || language_of(text) is .Some(_) || sound_at(words, i) is .Some(_) || bright_at(words, i) is .Some(_) || service(text) || edition(text) {
+        return true
+    }
+    text is "real" | "internal" | "int" | "limited" | "retail" | "readnfo" | "nfofix" | "dirfix" | "custom" | "complete" | "multi" | "multi2" | "multi3" | "multi4" | "multisub" | "multisubs"
+        | "multilang" | "dual" | "audio" | "dl" | "ml" | "md" | "ld" | "dub" | "dubbed" | "sub" | "subs" | "subbed" | "softsub" | "softsubs" | "hardsub" | "hardsubs" | "hc" | "sdr" | "hd" | "fhd"
+        | "sd" | "3d" | "hsbs" | "sbs" | "hou" | "ds4k" | "upscale" | "upscaled" | "ai" | "nordic" | "vostfr" | "subfrench" | "nordicsubs" | "sample" | "proof" | "anime" | "tv" | "ad" | "hq" | "esub" | "esubs" | "msubs"
+        // "2160" without its "p", right before something certain
+        || text is "2160" | "1080" | "720" && technical(words, i + 1)
+}
+
+/// PROPER, REPACK and v2 are the second try, REPACK2 and v3 the third: 1 and 2.
+pub fn again_of(text: str) -> Option<u32> {
+    let end = text.len()
+    while end > 0 && std.text.is_ascii_digit(text.byte(end - 1)) {
+        end = end - 1
+    }
+    let n = number_in(text, end, text.len())
+    match text[..end] {
+        "proper" | "repack" | "rerip" => match n {
+            .Some(n) if n > 0 && n < 10 => .Some(n),
+            .Some(_) => .None,
+            .None => .Some(1),
+        },
+        "v" => match n {
+            .Some(n) if n > 0 && n < 10 => .Some(n - 1),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+/// What films are sold as. None of it changes which film it is.
+pub fn edition(text: str) -> bool {
+    text is "extended" | "unrated" | "uncut" | "uncensored" | "theatrical" | "directors" | "director" | "cut" | "remastered" | "remaster" | "restored" | "special" | "edition" | "final"
+        | "ultimate" | "imax" | "criterion" | "version" | "anniversary" | "collectors" | "dc" | "open" | "matte" | "hybrid" | "despecialized" | "roadshow" | "alternate"
+}
+
+/// The language a word stands for, as "en". Three letters are only sure beside other such words, which `label` sees to.
+pub fn language_of(text: str) -> Option<str> {
+    let code = match text {
+        "english" | "eng" => "en",
+        "french" | "fre" | "fra" | "truefrench" | "vff" | "vfq" | "vf2" | "vfi" => "fr",
+        "german" | "ger" | "deu" | "deutsch" => "de",
+        "italian" | "ita" => "it",
+        "spanish" | "spa" | "esp" | "castellano" | "latino" => "es",
+        "portuguese" | "por" | "dublado" | "ptbr" => "pt",
+        "russian" | "rus" => "ru",
+        "ukrainian" | "ukr" => "uk",
+        "japanese" | "jpn" | "jap" => "ja",
+        "korean" | "kor" => "ko",
+        "chinese" | "chi" | "zho" | "mandarin" | "cantonese" => "zh",
+        "hindi" | "hin" => "hi",
+        "tamil" | "tam" => "ta",
+        "telugu" | "tel" => "te",
+        "malayalam" => "ml",
+        "kannada" => "kn",
+        "bengali" => "bn",
+        "dutch" | "nld" | "flemish" => "nl",
+        "polish" | "pol" => "pl",
+        "czech" | "cze" | "ces" => "cs",
+        "slovak" | "slk" => "sk",
+        "hungarian" | "hun" => "hu",
+        "romanian" | "ron" | "rum" => "ro",
+        "bulgarian" | "bul" => "bg",
+        "greek" | "gre" => "el",
+        "turkish" | "tur" => "tr",
+        "arabic" | "ara" => "ar",
+        "hebrew" | "heb" => "he",
+        "thai" | "tha" => "th",
+        "vietnamese" | "vie" => "vi",
+        "indonesian" => "id",
+        "danish" | "dan" => "da",
+        "swedish" | "swe" => "sv",
+        "norwegian" | "nor" => "no",
+        "finnish" | "fin" => "fi",
+        "icelandic" => "is",
+        _ => return .None,
+    }
+    .Some(code)
+}
+
+@derive(Eq, Show) pub struct Where { code: str, used: u64 }
+
+/// The country at `i`, as "US". Short ones must be in capitals, unless nothing in the name is: "it" and "no" are words.
+pub fn country_at(words: [Word], i: u64) -> Option<Where> {
+    let text = word(words, i)
+    let long = match text {
+        "usa" | "america" => "US",
+        "britain" => "GB",
+        "australia" | "australie" => "AU",
+        "canada" => "CA",
+        "new" if word(words, i + 1) == "zealand" => return .Some(Where { code: "NZ", used: 2 }),
+        "south" if word(words, i + 1) == "africa" => return .Some(Where { code: "ZA", used: 2 }),
+        "ireland" => "IE",
+        "israel" => "IL",
+        "india" => "IN",
+        "japan" => "JP",
+        "korea" => "KR",
+        "sweden" | "sverige" => "SE",
+        "norway" | "norge" => "NO",
+        "denmark" | "danmark" => "DK",
+        "finland" | "suomi" => "FI",
+        "germany" | "deutschland" => "DE",
+        "france" => "FR",
+        "spain" | "espana" => "ES",
+        "italy" | "italia" => "IT",
+        "netherlands" | "holland" => "NL",
+        "belgium" | "belgique" => "BE",
+        "brazil" | "brasil" => "BR",
+        "mexico" => "MX",
+        "philippines" => "PH",
+        "poland" | "polska" => "PL",
+        _ => "",
+    }
+    if !long.is_empty() {
+        return .Some(Where { code: long, used: 1 })
+    }
+    if text.len() > 3 || i >= words.len() {
+        return .None
+    }
+    let word_too = !(text is "uk" | "gb" | "au" | "aus" | "nz" | "za" | "dk" | "nl" | "kr" | "jp" | "br" | "mx" | "ph" | "pl")
+    if word_too && !words[i].loud && words.any({ w => w.loud }) {
+        return .None
+    }
+    let short = match text {
+        "us" => "US",
+        "uk" | "gb" => "GB",
+        "au" | "aus" => "AU",
+        "ca" | "can" => "CA",
+        "nz" => "NZ",
+        "za" => "ZA",
+        "ie" => "IE",
+        "il" => "IL",
+        "in" => "IN",
+        "jp" => "JP",
+        "kr" => "KR",
+        "se" => "SE",
+        "no" => "NO",
+        "dk" => "DK",
+        "fi" => "FI",
+        "de" => "DE",
+        "fr" => "FR",
+        "es" => "ES",
+        "it" => "IT",
+        "nl" => "NL",
+        "be" => "BE",
+        "br" => "BR",
+        "mx" => "MX",
+        "ph" => "PH",
+        "pl" => "PL",
+        _ => return .None,
+    }
+    .Some(Where { code: short, used: 1 })
+}
+
+pub fn season_word(text: str) -> bool {
+    text is "season" | "seasons" | "series" | "saison" | "staffel" | "temporada" | "temporadas" | "stagione" | "sezon" | "seizoen" | "sasong" | "saeson" | "сезон"
+}
+pub fn episode_word(text: str) -> bool {
+    text is "episode" | "episodes" | "ep" | "eps" | "episodio" | "capitulo" | "folge" | "odcinek" | "avsnitt" | "afsnit" | "серия"
+}
+
+/// Things that come with a film or a season and are neither.
+pub fn extra(text: str) -> bool {
+    text is "extras" | "extra" | "bonus" | "featurette" | "featurettes" | "trailer" | "trailers" | "teaser" | "interview" | "interviews" | "documentary" | "soundtrack" | "ost" | "making"
+        | "bloopers" | "outtakes"
+}
+
+/// What a file name ends in.
+pub fn file_end(text: str) -> bool {
+    text is "mkv" | "mp4" | "avi" | "m4v" | "wmv" | "mov" | "ts" | "m2ts" | "nzb" | "torrent" | "par2" | "rar" | "zip" | "7z" | "001" | "srt" | "nfo" | "sfv" | "iso"
+        || (text.starts_with("part") && digits(text, 4) == text.len()) || (text.starts_with("vol") && digits(text, 3) == text.len())
+        || (text.len() == 3 && text.starts_with("r") && digits(text, 1) == 3)
+}
+
+/// The number a little word stands for: "II", "two".
+pub fn counted(text: str) -> Option<u32> {
+    let n: u32 = match text {
+        "one" | "i" => 1,
+        "two" | "ii" => 2,
+        "three" | "iii" => 3,
+        "four" | "iv" => 4,
+        "five" => 5,
+        "six" | "vi" => 6,
+        "seven" | "vii" => 7,
+        "eight" | "viii" => 8,
+        "nine" | "ix" => 9,
+        "ten" => 10,
+        _ => return number(text),
+    }
+    .Some(n)
+}
