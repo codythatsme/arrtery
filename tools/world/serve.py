@@ -6,7 +6,8 @@ import threading
 import time
 import traceback
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 from xml.sax.saxutils import escape
 
 
@@ -119,7 +120,8 @@ class Trouble:
         self.how, self.seconds, self.times = how, seconds, times
 
 
-class Server(ThreadingHTTPServer):
+class Server(ThreadingTCPServer):
+    """Not Python's own HTTPServer: it asks for the full name of this machine, which can take half a minute on a Mac."""
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128

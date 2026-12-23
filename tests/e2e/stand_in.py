@@ -95,7 +95,8 @@ def ask():
         time.sleep(0.5)
 
 
-class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+class S(socketserver.ThreadingTCPServer):     # not HTTPServer, which can take half a minute to find its own name
+    allow_reuse_address = True
     daemon_threads = True
 
 
