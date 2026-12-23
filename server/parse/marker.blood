@@ -323,10 +323,17 @@ priv fn from_season(words: [Word], s: SeasonAt, stop: u64) -> Marker {
     // "S03 + Extras" is all of season 3 and more. "S03 Extras" is only the extras.
     for k in to..std.num.min(to + 2, words.len()) {
         let text = word(words, k)
-        let piece = text is "special" | "specials" | "part" | "vol" | "volume" | "disc" | "disk" | "cour" || extra(text)
+        let some = text is "special" | "specials" || about(text) || piece(words, k)
             || (text.len() > 1 && text.len() < 4 && text.byte(0) is 'd' | 'p' && digits(text, 1) == text.len())
-        if piece && !gap(words, k).contains("+") && word(words, k - 1) != "and" {
+        if some && !gap(words, k).contains("+") && !(word(words, k - 1) is "and" | "plus") {
             return Marker { says: .Odd("season ${s.season} $text"), at, to: k + 1 }
+        }
+    }
+    // The same further back, up to who made it: "S02.1080p.Part1.WEB-GRP", "S02.First.Half".
+    let end = if group(words) is .Some(g) && g.from >= to { g.from } else { file_name(words).to }
+    for k in to..end {
+        if piece(words, k) {
+            return Marker { says: .Odd("season ${s.season} ${word(words, k)}"), at, to: k + 1 }
         }
     }
     Marker { says: .Seasons { first: s.season, last: s.season }, at, to }

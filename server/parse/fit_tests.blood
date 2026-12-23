@@ -191,6 +191,61 @@ test "whole seasons" {
     assert ask(k, "Paper.Lanterns.The.Complete.Series.$WEB").starts_with("unsure 1: 10101")
     assert ask(k, "Paper.Lanterns.S07.$WEB") == "unsure 1:"
 }
+test "a part of a season is not the season" {
+    let k = Known.of(library())
+    for name in ["S02.Part.1", "S02.Part1", "S02.Pt1", "S02.Pt.1", "S02.Vol1", "S02.Volume1", "S02.Volume.2", "S02.Cour1", "S02.Disc1", "S02.First.Half", "S02.1st.Half", "S02.Incomplete", "Season.2.Part.1", "S02.COMPLETE.Part2",
+        "S02.Recap", "S02.Aftershow", "S02.Podcast", "S02.Behind.the.Scenes", "S02.The.Making.Of", "S02.Some.Fan.Cut.Nobody.Knows"] {
+        assert ask(k, "Paper.Lanterns.$name.$WEB").starts_with("unsure 1:")
+    }
+    for name in ["Paper.Lanterns.S02.1080p.Part1.WEB.h264-GRP", "Paper.Lanterns.S02.1080p.WEB.h264.Incomplete-GRP", "Paper.Lanterns.S02.Part1.mkv", "Paper Lanterns Season 2 First Half"] {
+        assert ask(k, name).starts_with("unsure 1:")
+    }
+    assert why(k.fit(read("Paper.Lanterns.S02.Midwinter.$WEB"))) == "“midwinter” stands behind the season, so it may not be the whole of it"
+}
+test "what groups write behind a whole season takes nothing from it" {
+    let k = Known.of(library())
+    for name in ["Paper.Lanterns.S02.COMPLETE.$WEB", "Paper.Lanterns.S02.German.DL.$WEB", "Paper.Lanterns.S02.2016.$WEB", "Paper.Lanterns.S02.US.$WEB", "Paper.Lanterns.S02.PROPER.REPACK.$WEB", "Paper Lanterns - Season 2 (2016) [1080p]",
+        "Paper.Lanterns.S02-GRP", "Paper.Lanterns.S02.Plus.Extras.$WEB", "Paper Lanterns S02 + Extras 1080p WEB h264-GRP", "Paper.Lanterns.S02.AMZN.$WEB", "Paper.Lanterns.S02.UNCUT.$WEB", "\"Paper.Lanterns.S02.$WEB.part01.rar\" yEnc", "\"Paper.Lanterns.S02.$WEB.vol03+04.par2\" yEnc"] {
+        assert "$name: ${ask(k, name)}" == "$name: sure 1: pack 10201 10202 10203"
+    }
+}
+test "words in front of the title belong to another one" {
+    let k = Known.of(library())
+    for name in ["Harbour Kids \"Ember\" S01E02 $WEB", "(The Making Of) Ember S01E02 $WEB", "[The Making Of] Ember S01E02 $WEB", "[Bonus] Ember S01E02 $WEB", "Glut / Ember S01E02 $WEB", "Glut.AKA.Ember.S01E02.$WEB", "Glut.A.K.A.Ember.S01E02.$WEB"] {
+        assert ask(k, name) == "unsure 4: 40102"
+    }
+    assert ask(k, "Behind the scenes of \"Paper Lanterns\" S01E02 $WEB") == "unsure 1: 10102"
+    assert ask(k, "Behind the scenes of \"Salt and Smoke\" 2019 $WEB") == "unsure 21: 210000"
+    assert why(k.fit(read("Harbour Kids \"Ember\" S01E02 $WEB"))) == "“harbour kids” stands before the title"
+}
+test "what groups and sites write in front of a title says nothing" {
+    let k = Known.of(library())
+    for name in ["[Grp] Ember S01E02 $WEB", "[Some Group] Ember S01E02 $WEB", "[ example.org ] Ember.S01E02.$WEB", "www.example.org - Ember.S01E02.$WEB", "[04/12] - \"Ember.S01E02.$WEB.part1.rar\" yEnc", "(12345) [04/12] - \"Ember.S01E02.$WEB.part1.rar\" yEnc",
+        "a word about it: \"Ember.S01E02.$WEB.part1.rar\" yEnc", "[1080p] Ember S01E02 $WEB"] {
+        assert ask(k, name) == "sure 4: 40102"
+    }
+    // Its other names are not strangers, and neither is a stranger whom the year vouches for.
+    assert ask(k, "Star Harbour / Hoshi no Umi S01E02 $WEB") == "sure 5: 50102" && ask(k, "Star.Harbour.AKA.Hoshi.no.Umi.S01E02.$WEB") == "sure 5: 50102"
+    assert ask(k, "Glut.AKA.Ember.2017.S01E02.$WEB") == "sure 4: 40102"
+}
+test "what stands behind the number is held against it" {
+    let k = Known.of(library())
+    for name in ["1999", "UK", "Trailer", "Extras", "Recap", "Reaction", "Behind.the.Scenes", "Commentary", "XXX", "XXX.Parody", "The.Making.Of"] {
+        assert ask(k, "Paper.Lanterns.S02E03.$name.$WEB") == "unsure 1: 10203"
+    }
+    assert ask(k, "Paper.Lanterns.S02E03.sample.mkv") == "no" && ask(k, "Paper.Lanterns.S02E03.$WEB-sample.mkv") == "no"
+    assert why(k.fit(read("Paper.Lanterns.S02E03.1999.$WEB"))) == "the year 1999 behind the number does not fit Paper Lanterns (2014)"
+    for name in ["2014", "2016", "US", "Low.Tide", "Trailer.Park", "1999.And.All.That", "The.Recap.Problem", "German", "PROPER"] {
+        assert ask(k, "Paper.Lanterns.S02E03.$name.$WEB") == "sure 1: 10203"
+    }
+    // An episode may be called just that.
+    let t = a_show(1, "Tidewater", 2010, "GB", [3])
+    call(mut t, 10101, "Trailer", "")
+    call(mut t, 10102, "1999", "")
+    call(mut t, 10103, "Recap", "")
+    let k = Known.of([t])
+    for (n, name) in [(1u64, "Trailer"), (2, "1999"), (3, "Recap")] { assert ask(k, "Tidewater.S01E0$n.$name.$WEB") == "sure 1: 1010$n" }
+}
 test "not an episode of anything" {
     let k = Known.of(library())
     assert ask(k, "Paper.Lanterns.2014.1080p.BluRay.x264-GRP") == "no"

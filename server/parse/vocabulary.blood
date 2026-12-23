@@ -359,6 +359,27 @@ pub fn extra(text: str) -> bool {
         | "bloopers" | "outtakes"
 }
 
+/// What people make about an episode or a season, on top of `extra`. None of it is the thing itself.
+pub fn about(text: str) -> bool {
+    extra(text) || text is "recap" | "recaps" | "aftershow" | "podcast" | "reaction" | "commentary" | "behind" | "scenes" | "sample" | "xxx" | "parody"
+}
+
+/// Says that a season is not whole: "part", "pt1", "vol2", "cour1", "disc1", "half". `i` is where it stands.
+pub fn piece(words: [Word], i: u64) -> bool {
+    let text = word(words, i)
+    // "name.part1.rar" and "name.vol003+04.par2" are how a file was cut up to be sent, and say nothing of what is in it.
+    let sent = i + 1 < words.len() && (gap(words, i + 1).contains("+") || word(words, i + 1) is "rar" | "zip" | "7z" | "par2" | "nzb" | "yenc")
+    if sent {
+        return false
+    }
+    for kind in ["part", "pt", "vol", "volume", "cour", "disc", "disk"] {
+        if text.starts_with(kind) && digits(text, kind.len()) == text.len() && text.len() <= kind.len() + 2 {
+            return true
+        }
+    }
+    text is "half" | "incomplete"
+}
+
 /// What a file name ends in.
 pub fn file_end(text: str) -> bool {
     text is "mkv" | "mp4" | "avi" | "m4v" | "wmv" | "mov" | "ts" | "m2ts" | "nzb" | "torrent" | "par2" | "rar" | "zip" | "7z" | "001" | "srt" | "nfo" | "sfv" | "iso"
