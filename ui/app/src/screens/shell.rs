@@ -1,6 +1,6 @@
 //! The frame around every screen once setup is done: where you are, and the way to everywhere else.
 
-use super::{activity, home, library, requests, settings, title};
+use super::{activity, asking, home, keeping, library, requests, settings, title, unclear};
 use crate::form::Maybe;
 use crate::look::parts::{hair, sign};
 use crate::look::{Look, icons, motion, type_};
@@ -8,7 +8,7 @@ use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Icon, ScrollSpec, Transition, Tx, col, el, row, text};
 
-const PLACES: [(Route, &str, &Icon); 5] = [
+static PLACES: [(Route, &str, &Icon); 5] = [
     (Route::Home, "Home", &icons::HOME),
     (Route::Library, "Library", &icons::LIBRARY),
     (Route::Requests, "Requests", &icons::ASKED),
@@ -19,7 +19,7 @@ pub const TOP: f32 = 72.0;
 pub const BOTTOM: f32 = 62.0;
 
 /// How many things wait behind a place.
-fn waiting(m: &Model, route: Route) -> usize {
+fn waiting(m: &Model, route: &Route) -> usize {
     match route {
         Route::Requests => m.wants.value.as_ref().map_or(0, |w| w.wants.len()),
         _ => 0,
@@ -33,16 +33,17 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let l = if l.wide { l } else { &below };
     let page = match m.route {
         Route::Home => home::view(m, l, now),
+        Route::Unclear => unclear::view(m, l),
         Route::Library => library::view(m, l),
         Route::Title(id) => title::view(m, l, now, id),
+        Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) => keeping::view(m, l, now),
+        Route::Found(..) => asking::found(m, l, now),
         Route::Requests => requests::view(m, l, now),
         Route::Activity => activity::view(m, l, now),
         Route::Settings => settings::view(m, l, now),
+        Route::Setting(corner) => settings::corner(m, l, now, corner),
     };
-    let key = match m.route {
-        Route::Title(id) => format!("title-{id}"),
-        other => format!("{other:?}"),
-    };
+    let key = m.route.url();
     let body = col().key(key).w_full().grow(1.0).min_h(0.0).role("main").child(page);
     let mut whole = col().w_full().h_full();
     whole = if l.wide {
@@ -106,10 +107,10 @@ fn top(m: &Model, l: &Look) -> El {
             .child(sign(&icons::MARK, 24.0, l.c.ink))
             .child(text("arrtery").font(type_::HEADING).color(l.c.ink)),
     );
-    for (route, words, _) in PLACES {
-        let on = m.route.tab() == route;
+    for (route, words, _) in &PLACES {
+        let on = m.route.tab() == *route;
         let mut link = row()
-            .key(words)
+            .key(*words)
             .role("link")
             .label(named(words, waiting(m, route)))
             .current_if(on)
@@ -122,8 +123,8 @@ fn top(m: &Model, l: &Look) -> El {
             .focusable(true)
             .press_scale(0.97)
             .motion(motion::TOUCH)
-            .on_press(move |m: &mut Model, tx: &mut Tx| m.go(route, tx))
-            .child(text(words).font(type_::STRONG).color(if on { l.c.ink } else { l.c.soft }));
+            .on_press(move |m: &mut Model, tx: &mut Tx| m.go(route.clone(), tx))
+            .child(text(*words).font(type_::STRONG).color(if on { l.c.ink } else { l.c.soft }));
         if waiting(m, route) > 0 {
             link = link.child(tally(l, waiting(m, route)));
         }
@@ -140,7 +141,7 @@ fn top(m: &Model, l: &Look) -> El {
                     .a11y_hidden(),
             );
         }
-        if route == Route::Settings {
+        if *route == Route::Settings {
             bar = bar.child(el().grow(1.0));
         }
         bar = bar.child(link);
@@ -150,15 +151,15 @@ fn top(m: &Model, l: &Look) -> El {
 
 fn bottom(m: &Model, l: &Look) -> El {
     let mut bar = row().role("navigation").label("Main").w_full().h(BOTTOM).px(6.0);
-    for (route, words, glyph) in PLACES {
-        let on = m.route.tab() == route;
+    for (route, words, glyph) in &PLACES {
+        let on = m.route.tab() == *route;
         let ink = if on { l.c.ink } else { l.c.soft };
         let mut face = row().size(50.0, 26.0).justify_center().child(sign(glyph, 26.0, ink));
         if waiting(m, route) > 0 {
             face = face.child(tally(l, waiting(m, route)).absolute(29.0, -5.0));
         }
         let mut link = col()
-            .key(words)
+            .key(*words)
             .role("link")
             .label(named(words, waiting(m, route)))
             .current_if(on)
@@ -169,9 +170,9 @@ fn bottom(m: &Model, l: &Look) -> El {
             .focusable(true)
             .press_scale(0.94)
             .motion(motion::TOUCH)
-            .on_press(move |m: &mut Model, tx: &mut Tx| m.go(route, tx))
+            .on_press(move |m: &mut Model, tx: &mut Tx| m.go(route.clone(), tx))
             .child(face)
-            .child(text(words).font(type_::SMALL_STRONG.size_of(11.5)).color(ink));
+            .child(text(*words).font(type_::SMALL_STRONG.size_of(11.5)).color(ink));
         if on {
             link = link.child(
                 el().key("here")

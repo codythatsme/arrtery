@@ -1,0 +1,268 @@
+//! Changing things in Settings, without a window, in front of the examples.
+
+mod common;
+
+use arrtery_app::api::asks::Method;
+use arrtery_app::api::types::{Approve, Role};
+use arrtery_app::model::{Corner, Route};
+use arrtery_app::proof::{Says, Stage, settle};
+use common::*;
+use rune::TextEdit;
+
+const TWO: &str = r#"{"connections":[
+    {"id":2,"part":"newznab","name":"Example Index","role":"source","settings":{"address":"https://api.example.org","key":{"set":true}},"snag":null},
+    {"id":3,"part":"sabnzbd","name":"SABnzbd","role":"grabber","settings":{"address":"http://192.0.2.10:8080","key":{"set":true}},"snag":null},
+    {"id":6,"part":"newznab","name":"Lantern Index","role":"source","settings":{"address":"https://api.example.net","key":{"set":true}},"snag":null}]}"#;
+
+#[test]
+fn every_notice_leads_to_the_thing_it_is_about() {
+    for start in [Route::Home, Route::Activity, Route::Settings] {
+        let stage = Stage::new(&[("GET /api/health", Says::File("health.trouble.json"))]);
+        let mut rt = open(&stage, start.clone());
+        press_starting(&mut rt, "link", "SABnzbd. SABnzbd no longer accepts the key");
+        assert_eq!(rt.state.route, Route::Setting(Corner::Connection(3)), "from {start:?}");
+        see(&rt, "SABnzbd no longer accepts the key it was given.");
+        rt.update(move |m, _| m.turn_to(start.clone()));
+        settle(&mut rt);
+        press_starting(&mut rt, "link", "Shows. The disk with your shows is not there.");
+        assert_eq!(rt.state.route, Route::Setting(Corner::Folders));
+    }
+}
+
+#[test]
+fn a_connection_is_changed_with_the_form_of_setup() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "SABnzbd. Fetches");
+    see(&rt, "SABnzbd does the downloading.");
+    assert!(!sees(&rt, "Save"), "there is nothing to save yet");
+
+    press(&mut rt, "button", "Try it now");
+    see(&rt, "arrtery can talk to SABnzbd 4.5.");
+    let tried = sent(&stage, Method::Post).remove(0);
+    assert_eq!((tried.path.as_str(), &tried.body.as_ref().unwrap()["id"]), ("/api/connections/try", &3.into()));
+    assert!(sent(&stage, Method::Put).is_empty(), "trying keeps nothing");
+
+    stage.say("POST /api/connections/try", Says::File("try.failed.json"));
+    rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut("key").unwrap() = TextEdit::new("wrong"));
+    settle(&mut rt);
+    press(&mut rt, "button", "Save");
+    see(&rt, "it does not accept this key. Copy the API Key");
+    assert!(sent(&stage, Method::Put).is_empty(), "what does not work is not kept");
+
+    stage.say("POST /api/connections/try", Says::File("try.json"));
+    press(&mut rt, "button", "Save");
+    let put = sent(&stage, Method::Put).remove(0);
+    assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["settings"]["key"]), ("/api/connections/3", &"wrong".into()));
+    see(&rt, "arrtery can talk to SABnzbd 4.5.");
+    assert!(!sees(&rt, "Save"), "it is saved");
+}
+
+#[test]
+fn another_one_is_added_and_leads_back() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press(&mut rt, "link", "Add a media server");
+    see(&rt, "What do you watch with?");
+    rt.click("jellyfin");
+    settle(&mut rt);
+    see(&rt, "Connect your Jellyfin.");
+    press(&mut rt, "button", "Back");
+    see(&rt, "What do you watch with?");
+    rt.click("jellyfin");
+    settle(&mut rt);
+    rt.update(|m, _| {
+        let form = m.form.as_mut().unwrap();
+        *form.text.get_mut("address").unwrap() = TextEdit::new("http://192.0.2.10:8096");
+        *form.text.get_mut("key").unwrap() = TextEdit::new("example");
+    });
+    press(&mut rt, "button", "Connect");
+    see(&rt, "Your Jellyfin is connected.");
+    assert_eq!(sent(&stage, Method::Post).last().unwrap().path, "/api/connections");
+    press(&mut rt, "button", "Done");
+    see(&rt, "Everything works.");
+}
+
+/// Where there is one way to do it, that is no question.
+#[test]
+fn a_site_is_added_without_choosing_what_kind_it_is() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Source)));
+    see(&rt, "Connect your Newznab site.");
+    press(&mut rt, "button", "Back");
+    see(&rt, "Everything works.");
+}
+
+#[test]
+fn removing_a_connection_says_what_is_lost_and_asks_once_more() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(2)));
+    press(&mut rt, "button", "Remove Example Index");
+    see(&rt, "It is the only place arrtery looks, so nothing new turns up until you add another.");
+    assert_eq!(focus(&rt), "Keep it", "the harmless answer has the keyboard");
+    press(&mut rt, "button", "Keep it");
+    assert!(!sees(&rt, "It is the only place"));
+    assert!(sent(&stage, Method::Delete).is_empty());
+
+    stage.say("DELETE /api/connections/2", no(503, "busy", "Not right now."));
+    press(&mut rt, "button", "Remove Example Index");
+    press_in(&mut rt, "sure", "button", "Remove Example Index");
+    see(&rt, "Not right now.");
+    assert_eq!(rt.state.route, Route::Setting(Corner::Connection(2)));
+
+    stage.say("DELETE /api/connections/2", Says::File("done.json"));
+    stage.say("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into()));
+    press_in(&mut rt, "sure", "button", "Remove Example Index");
+    see(&rt, "Example Index is removed.");
+    see(&rt, "arrtery cannot find anything new yet.");
+}
+
+#[test]
+fn which_site_goes_first_can_be_changed_and_changes_back_when_refused() {
+    let stage = Stage::new(&[("GET /api/connections", Says::Body(200, TWO.into()))]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(6)));
+    see(&rt, "Which one goes first");
+    press(&mut rt, "button", "Earlier: Lantern Index");
+    assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["ids"], serde_json::json!([6, 2]), "only the ones of its kind");
+    let names = |rt: &rune::Runtime<arrtery_app::model::Model>| {
+        rt.state.connections.value.as_ref().unwrap().connections.iter().map(|c| c.id).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&rt), [6, 3, 2]);
+    stage.say("POST /api/connections/order", no(503, "busy", "Not right now."));
+    press(&mut rt, "button", "Later: Lantern Index");
+    see(&rt, "Not right now.");
+    assert_eq!(names(&rt), [2, 3, 6], "it is what the server says it is");
+}
+
+#[test]
+fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "Shows. /media/tv");
+    press(&mut rt, "button", "Change the folder for films");
+    see(&rt, "Which folder holds your films?");
+    press(&mut rt, "button", "Use /media");
+    let put = sent(&stage, Method::Put).remove(0).body.unwrap();
+    assert_eq!(put, serde_json::json!({"tv": "/media/tv", "films": "/media"}), "the other one stays");
+    press(&mut rt, "button", "Stop looking after shows");
+    see(&rt, "The files stay where they are.");
+    press_in(&mut rt, "sure", "button", "Stop looking after shows");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"tv": null, "films": "/media/films"}));
+    press(&mut rt, "button", "Back");
+
+    press_starting(&mut rt, "link", "Films. 1080p, best");
+    assert!(disabled(&rt, "Save"));
+    rt.click_by_role_in("Films", "radio", "4K");
+    settle(&mut rt);
+    press(&mut rt, "button", "Save");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap()["films"], serde_json::json!({"look": "4k", "size": "best"}));
+    see(&rt, "Saved.");
+    assert_eq!(rt.state.route, Route::Settings);
+
+    press_starting(&mut rt, "link", "Languages. English and Dutch");
+    press(&mut rt, "checkbox", "Dutch");
+    rt.click("sound-fr");
+    settle(&mut rt);
+    press(&mut rt, "button", "Save");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"subtitles": ["en"], "sound": "fr"}));
+}
+
+#[test]
+fn what_else_matters_is_read_as_it_was_typed() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "Also. Never cam, upscaled");
+    type_into(&mut rt, "avoid", ", screener");
+    type_into(&mut rt, "most_gb_per_hour", "a lot");
+    press(&mut rt, "button", "Save");
+    see(&rt, "That is not a number.");
+    assert!(sent(&stage, Method::Put).is_empty());
+    clear(&mut rt, "most_gb_per_hour");
+    type_into(&mut rt, "most_gb_per_hour", "4,5");
+    press_starting(&mut rt, "switch", "Replace a copy when a better one turns up");
+    press(&mut rt, "button", "Save");
+    assert_eq!(
+        sent(&stage, Method::Put).remove(0).body.unwrap(),
+        serde_json::json!({"avoid": ["cam", "upscaled", "screener"], "prefer": [], "most_gb_per_hour": 4.5, "replace_by_itself": true})
+    );
+}
+
+#[test]
+fn people_can_be_trusted_and_it_is_taken_back_when_refused() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "Who may ask. Always yes to Sam");
+    rt.click_by_role_in("person-3", "radio", "Always yes");
+    settle(&mut rt);
+    see(&rt, "What Noor asks for is on the list at once.");
+    let put = &sent(&stage, Method::Put)[0];
+    assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["approve"]), ("/api/requesters/3", &"always".into()));
+    stage.say("PUT /api/requesters/2", no(503, "busy", "Not right now."));
+    rt.click_by_role_in("person-2", "radio", "Ask me");
+    settle(&mut rt);
+    see(&rt, "Not right now.");
+    let sam = rt.state.requesters.value.as_ref().unwrap().requesters.iter().find(|r| r.id == 2).unwrap().approve;
+    assert_eq!(sam, Approve::Always);
+}
+
+#[test]
+fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
+    let stage = Stage::new(&[("PUT /api/owner", Says::Body(422, std::fs::read_to_string(arrtery_app::proof::contract().join("error.json")).unwrap()))]);
+    let mut rt = open(&stage, Route::Setting(Corner::Password));
+    see(&rt, "You sign in as Robin.");
+    press(&mut rt, "button", "Change it");
+    see(&rt, "Fill in the password you have now.");
+    type_into(&mut rt, "password", "correct horse");
+    type_into(&mut rt, "new", "short");
+    press(&mut rt, "button", "Change it");
+    see(&rt, "Make it at least 8 characters.");
+    assert!(sent(&stage, Method::Put).is_empty());
+    type_into(&mut rt, "new", " but long enough");
+    press(&mut rt, "button", "Change it");
+    see(&rt, "That name and password do not go together.");
+    stage.say("PUT /api/owner", Says::File("session.json"));
+    press(&mut rt, "button", "Change it");
+    see(&rt, "Your password is changed. Everybody else is signed out.");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"password": "correct horse", "new": "short but long enough"}));
+    assert!(rt.state.desk.new.text.is_empty(), "no password is kept");
+}
+
+#[test]
+fn a_key_is_shown_once_and_can_be_ended() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Keys));
+    press(&mut rt, "button", "Make a key");
+    see(&rt, "Give it a name");
+    type_into(&mut rt, "name", "Doorbell");
+    press(&mut rt, "button", "Make a key");
+    see(&rt, "arrtery-example-7Qm2xV9tKc4LhR8w");
+    press(&mut rt, "button", "I have it");
+    assert!(!sees(&rt, "arrtery-example-7Qm2xV9tKc4LhR8w"));
+    press(&mut rt, "button", "End it: the key for Backup script");
+    see(&rt, "Whatever uses it can no longer talk to arrtery");
+    press_in(&mut rt, "sure", "button", "End it");
+    assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/keys/2");
+    see(&rt, "Backup script can no longer talk to arrtery.");
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("key-2") && !e.exiting));
+}
+
+/// A form half filled in is nobody's to throw away, whatever the server says changed.
+#[test]
+fn news_from_the_server_leaves_what_is_being_typed_alone() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(3)));
+    type_into(&mut rt, "key", "half a k");
+    rt.update(|m, _| m.heard(changed(r#""connections","health""#)));
+    settle(&mut rt);
+    assert_eq!(rt.state.form.as_ref().unwrap().text["key"].text, "half a k");
+}
+
+#[test]
+fn back_in_settings_the_keyboard_is_where_it_was() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "SABnzbd. Fetches");
+    assert_eq!(focus(&rt), "SABnzbd does the downloading.");
+    press(&mut rt, "button", "Back");
+    assert!(focus(&rt).starts_with("SABnzbd. Fetches"), "{}", focus(&rt));
+}
