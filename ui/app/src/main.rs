@@ -1,1 +1,3 @@
-fn main() {}
+fn main() {
+    arrtery_app::start();
+}

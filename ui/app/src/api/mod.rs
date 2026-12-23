@@ -108,12 +108,16 @@ impl<S: 'static> Api<S> {
         }
     }
 
-    /// Bytes from the server, such as a poster. The browser build lets the browser do this.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Bytes from the server, such as a poster.
     pub fn bytes(&self, path: &str, then: impl FnOnce(&mut S, Option<Vec<u8>>, &mut Tx) + Send + 'static) {
-        if let Line::Server(base) = &self.line {
-            let handle = self.handle.clone();
-            self.client.bytes(base, path, move |got| handle.update(move |s, tx| then(s, got, tx)));
+        let handle = self.handle.clone();
+        let done = move |got| handle.update(move |s, tx| then(s, got, tx));
+        match &self.line {
+            Line::Canned(_) => done(None),
+            #[cfg(target_arch = "wasm32")]
+            Line::Server(_) => web::bytes(path, done),
+            #[cfg(not(target_arch = "wasm32"))]
+            Line::Server(base) => self.client.bytes(base, path, done),
         }
     }
 

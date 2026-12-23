@@ -116,3 +116,18 @@ impl Ear {
         self.calls.replace(calls);
     }
 }
+
+pub fn bytes(path: &str, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    let path = near(path).to_owned();
+    spawn_local(async move {
+        let got = async {
+            let window = web_sys::window().ok_or(JsValue::NULL)?;
+            let answer: Response = JsFuture::from(window.fetch_with_str(&path)).await?.dyn_into()?;
+            if !answer.ok() {
+                return Err(JsValue::NULL);
+            }
+            Ok::<_, JsValue>(js_sys::Uint8Array::new(&JsFuture::from(answer.array_buffer()?).await?).to_vec())
+        };
+        done(got.await.ok());
+    });
+}
