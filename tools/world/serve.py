@@ -180,6 +180,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.connection.close()
                 entry["status"] = 0
                 return
+        snare = world.caught(name, "{} {}\n".format(self.command, self.path) + entry["body"])
+        if snare and snare["when"] == "before":     # it died asking: nobody ever heard the question
+            entry["status"], self.close_connection = 0, True
+            return world.spring(snare)
         if reply is None:
             try:
                 reply = world.answer(name, request, refuse=bool(trouble and trouble.how == "refuse"))
@@ -191,6 +195,9 @@ class Handler(BaseHTTPRequestHandler):
             entry["known"] = False
             reply = Reply(404, "the pretend world has no {} {} for {}\n".format(self.command, rest, name or "anybody"))
         entry["status"] = reply.status
+        if snare and snare["when"] == "after":      # it was done, but the answer never arrived
+            self.close_connection = True
+            return world.spring(snare)
         try:
             self.send_response(reply.status)
             self.send_header("Content-Type", reply.kind)
@@ -203,6 +210,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(out + (b"" if self.command == "HEAD" else reply.body))
         except OSError:
             self.close_connection = True
+        if snare:
+            world.spring(snare)
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _any
 

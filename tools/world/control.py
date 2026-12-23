@@ -1,6 +1,7 @@
 """The strings behind the world: everything under /world/. Described in docs/world.md."""
 import json
 import os
+import subprocess
 
 from . import library, newznab, opensubtitles, plextv
 from .catalogue import PEOPLE
@@ -277,8 +278,39 @@ def requests(world, method, rest, ask):
             and (not yes(ask.get("unknown", False)) or not e["known"] or e["service"] == "stranger")]
 
 
+def is_ours(pid):
+    """A number typed wrong must not end somebody else's program."""
+    return pid > 1 and "arrtery" in subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+
+
+def guard(world, method, rest, ask):
+    """If the tests are killed outright, the world ends this server and removes this folder before it goes itself."""
+    if method == "POST":
+        pid, folder = int(ask["pid"]), ask.get("folder", "")
+        if not is_ours(pid):
+            raise Wrong("process {} is not arrtery".format(pid))
+        if folder and not os.path.basename(folder).startswith("arrtery-"):
+            raise Wrong("the folder must be a temporary arrtery-… one")
+        world.guarded = [(pid, folder)]
+    return [{"pid": p, "folder": f} for p, f in world.guarded]
+
+
+def snare(world, method, rest, ask):
+    """Kill the server when it asks for something: {pid, service, contains?, when: before|after|sent, skip?}"""
+    if method == "POST":
+        pid, when = int(ask["pid"]), ask.get("when", "before")
+        if ask.get("service") not in world.services or when not in ("before", "after", "sent"):
+            raise Wrong("a snare needs a service, and `when` is before, after or sent")
+        if not is_ours(pid):
+            raise Wrong("process {} is not arrtery".format(pid))
+        world.snares.append({"pid": pid, "service": ask["service"], "contains": ask.get("contains", ""), "when": when, "skip": int(ask.get("skip", 0)), "sprung": False})
+    if method == "DELETE":
+        world.snares.clear()
+    return world.snares
+
+
 PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
-         "signin": signin, "library": libraries, "shelve": shelve, "requests": requests}
+         "signin": signin, "library": libraries, "shelve": shelve, "requests": requests, "snare": snare, "guard": guard}
 
 
 def liven(world, films, tv):

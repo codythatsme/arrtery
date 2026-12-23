@@ -52,6 +52,16 @@ def ask(argv):
         sys.exit("no world at {}: {}".format(base, e.reason))
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 def main():
     if sys.argv[1:2] == ["ask"]:
         return ask(sys.argv[2:])
@@ -60,6 +70,7 @@ def main():
     p.add_argument("--home", help="where its files go. Without it: a temporary folder, removed at the end")
     p.add_argument("--at", help="the moment the world begins (default: now)")
     p.add_argument("--clock-file", help="where to write the clock for the server to read (default: <home>/clock)")
+    p.add_argument("--with", dest="friend", type=int, help="end when the process with this number does")
     p.add_argument("--stopped", action="store_true", help="the clock stands still until it is told to move")
     p.add_argument("--lively", action="store_true", help="begin with a collection, people watching, wishes, and a few bad posts")
     a = p.parse_args()
@@ -74,7 +85,11 @@ def main():
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: done.set())
     print("world {}/world".format(world.base), flush=True)      # whoever started us waits for this line
-    done.wait()
+    while not done.wait(0.5):
+        if a.friend and not alive(a.friend):
+            world.stop()
+            world.tidy()
+            break
     world.stop()
     server.shutdown()
     server.server_close()

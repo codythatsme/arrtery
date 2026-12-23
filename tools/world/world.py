@@ -1,5 +1,7 @@
 """The world itself: what everybody shares, and which service answers which address."""
 import os
+import shutil
+import signal
 import threading
 
 from . import control, posts, video
@@ -36,8 +38,8 @@ class World:
         self.base = ""
         self.catalogue = Catalogue(self.birth)
         self.posts = posts.make(self.catalogue)
-        self.troubles, self.asked, self.count = {}, [], 0
-        self._hashes = {}
+        self.troubles, self.snares, self.asked, self.count = {}, [], [], 0
+        self._hashes, self.guarded = {}, []
         self.plextv = PlexTv(self)
         self.plex, self.jellyfin, self.sabnzbd = Plex(self), Jellyfin(self), Sabnzbd(self)
         self.opensubtitles = OpenSubtitles(self)
@@ -107,6 +109,24 @@ class World:
         else:
             self.troubles[name] = Trouble(how, seconds, times)
 
+    def caught(self, name, text):
+        """A snare waits for one request of the server under test, and ends the server there. See docs/world.md."""
+        with self.lock:
+            s = next((s for s in self.snares if not s["sprung"] and s["service"] == name and s["contains"] in text), None)
+            if s:
+                s["skip"] -= 1
+                if s["skip"] >= 0:
+                    return None
+                s["sprung"] = True
+            return s
+
+    @staticmethod
+    def spring(snare):
+        try:
+            os.kill(snare["pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
     # Looking things up -------------------------------------------------------------------------------------
 
     def post(self, ident):
@@ -144,6 +164,14 @@ class World:
 
     def stop(self):
         self.closed.set()
+
+    def tidy(self):
+        """Our friend was killed and could not clean up. See `guard`."""
+        for pid, folder in self.guarded:
+            if control.is_ours(pid):
+                self.spring({"pid": pid})
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
 
 
 class Sink:
