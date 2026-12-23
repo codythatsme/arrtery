@@ -97,7 +97,7 @@ class World:
     def take_trouble(self, name, path=""):
         with self.lock:
             t = self.troubles.get(name)
-            if t and t.path not in path:
+            if t and t.only not in path:
                 return None
             if t and t.after > 0:
                 t.after -= 1
@@ -108,11 +108,11 @@ class World:
                     del self.troubles[name]
             return t
 
-    def trouble(self, name, how, seconds=5.0, times=None, after=0, path=""):
+    def trouble(self, name, how, seconds=5.0, times=None, after=0, only=""):
         if how in (None, "", "fine"):
             self.troubles.pop(name, None)
         else:
-            self.troubles[name] = Trouble(how, seconds, times, after, path)
+            self.troubles[name] = Trouble(how, seconds, times, after, only)
 
     def caught(self, name, text):
         """A snare waits for one request of the server under test, and ends the server there. See docs/world.md."""

@@ -1,0 +1,91 @@
+namespace world
+
+/// The world as the stage for the laws in `trial`. `service` is what docs/world.md calls it, and `long` a piece of the
+/// addresses under which it hands out long lists. When a string cannot be pulled, nothing happens, and a law says so.
+pub layer Rig(base: str, service: str, long: str, secrets: Vec<str>): trial.Stage, trial.House, trial.Wishers needs { arrtery.Web } {
+    let since: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    defer forget(move since)
+
+    fn hide(on: bool) -> () { trouble(base, service, if on { "\"how\": \"away\"" } else { "\"how\": \"fine\"" }) }
+    fn refuse(on: bool) -> () { trouble(base, service, if on { "\"how\": \"refuse\"" } else { "\"how\": \"fine\"" }) }
+    fn stumble(on: bool) -> () { trouble(base, service, if on { "\"how\": \"error\", \"after\": 1, \"only\": \"$long\"" } else { "\"how\": \"fine\"" }) }
+    fn secrets() -> Vec<str> { secrets.clone() }
+    fn tick() -> () { pull(base, "clock", "{\"advance\": 2}") }
+
+    fn sit(n: u32) -> () {
+        undo(base, "watching")
+        for i in 0..std.num.min(n, 3).to_u64() { pull(base, "watching", "{\"server\": \"$service\", ${WATCHING[i]}}") }
+    }
+    fn remember(n: u32) -> () { pull(base, "watched", "{\"server\": \"$service\", \"who\": \"imke\", \"unit\": \"slow-thunder\", \"at\": \"2026-10-01T20:00:00Z\", \"times\": $n}") }
+    fn arrive() -> arrtery.Place {
+        pull(base, "shelve", "{\"folder\": \"${home(base)}/media/films\", \"titles\": [\"copperwing\"]}")
+        arrtery.Place { root: "films", path: "Copperwing (2025)/Copperwing (2025) 1080p.mkv" }
+    }
+    fn elsewhere() -> arrtery.Place { arrtery.Place { root: "attic", path: "Copperwing (2025)/Copperwing (2025) 1080p.mkv" } }
+    fn looked() -> Vec<str> {
+        let (seen, last) = sent_to_look(base, service, since.with { mut n => n })
+        since.with { mut n => n = std.num.max(n, last) }
+        seen
+    }
+
+    fn wish(who: u32, what: u32) -> () { pull(base, "watchlist", "{\"who\": \"${PEOPLE[who.to_u64()]}\", \"title\": \"${title(base, what)}\"}") }
+    fn unwish(who: u32, what: u32) -> () { undo(base, "watchlist?who=${PEOPLE[who.to_u64()]}&title=${title(base, what)}") }
+}
+priv fn forget(move n: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move n) }
+
+/// The owner first.
+priv const PEOPLE: [str; 5] = ["rowan", "imke", "teodor", "sunniva", "mirele"]
+priv const WATCHING: [str; 3] = [
+    "\"who\": \"rowan\", \"unit\": \"slow-thunder\", \"at\": 600",
+    "\"who\": \"imke\", \"unit\": \"kettle-and-co/s02e03\", \"at\": 60, \"delivery\": \"convert\"",
+    "\"who\": \"teodor\", \"unit\": \"two-moons\", \"at\": 5, \"paused\": true",
+]
+
+/// Puts a small collection on its disk, and tells the media servers where it is. They call the folders what they are
+/// called. Answers with what a part needs to know of them; "attic" is a root that no library looks into.
+pub fn furnish(base: str) -> Vec<arrtery.Root> needs { arrtery.Web } fails { arrtery.Snag } {
+    let home = home(base)
+    let _ = tell(base, "shelve", "{\"folder\": \"$home/media/films\", \"titles\": [\"slow-thunder\", \"two-moons\", \"harbour-nine-2025\"]}")?
+    let _ = tell(base, "shelve", "{\"folder\": \"$home/media/tv\", \"titles\": [\"kettle-and-co\", \"glass-parish-2021\"]}")?
+    let _ = tell(base, "library", "{\"films\": \"$home/media/films\", \"tv\": \"$home/media/tv\"}")?
+    [arrtery.Root { id: "films", theirs: "$home/media/films" }, arrtery.Root { id: "tv", theirs: "$home/media/tv" }, arrtery.Root { id: "attic", theirs: "$home/attic" }]
+}
+
+/// Takes something away again: the DELETE of docs/world.md.
+pub fn undo(base: str, path: str) needs { arrtery.Web } { let _ = try arrtery.Web.send(arrtery.Ask { method: "DELETE", url: "$base/world/$path" }) }
+
+priv fn pull(base: str, path: str, body: str) needs { arrtery.Web } { let _ = try tell(base, path, body) }
+priv fn trouble(base: str, service: str, how: str) needs { arrtery.Web } { pull(base, "trouble", "{\"service\": \"$service\", $how}") }
+
+priv fn home(base: str) -> str needs { arrtery.Web } {
+    let said = look(base, "") ?? "{}"
+    let doc = std.json.Doc.parse(said) ?? return ""
+    arrtery.text(doc.root(), "home")
+}
+priv fn title(base: str, what: u32) -> str needs { arrtery.Web } {
+    let said = "{\"all\": ${look(base, "titles") ?? "[]"}}"
+    let doc = std.json.Doc.parse(said) ?? return ""
+    let keys = arrtery.gather(doc.root(), "all", { t => .Some(arrtery.text(t, "key")) })
+    keys.get_cloned(what.to_u64()) ?? ""
+}
+
+/// Where it was sent to look since the request with number `since`, and the number of the last one.
+priv fn sent_to_look(base: str, service: str, since: u64) -> (Vec<str>, u64) needs { arrtery.Web } {
+    let out: Vec<str> = []
+    let last = since
+    let said = "{\"all\": ${look(base, "requests?service=$service&since=$since") ?? "[]"}}"
+    let doc = std.json.Doc.parse(said) ?? return (out, last)
+    let whole = home(base)
+    arrtery.each(doc.root(), "all", { q => {
+        last = std.num.max(last, arrtery.number(q, "n"))
+        let path = std.text.lower(arrtery.text(q, "path"))
+        if path.ends_with("/library/refresh") { out.push("*") }
+        if path.contains("/sections/") && path.ends_with("/refresh") && q.get("query") is .Some(x) { out.push(arrtery.text(x, "path")) }
+        if path.ends_with("/media/updated") {
+            let body = arrtery.text(q, "body")
+            if (try std.json.Doc.parse(body)) is .Ok(d) { arrtery.each(d.root(), "Updates", { u => out.push(arrtery.text(u, "Path")) }) }
+        }
+    } })
+    // No folder at all, or a library's own, is everything.
+    (out.map({ p => if p == "" || p.ends_with("/media/films") || p.ends_with("/media/tv") || p == whole { "*" } else { p.clone() } }), last)
+}

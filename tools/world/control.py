@@ -174,10 +174,10 @@ def trouble(world, method, rest, ask):
         if how not in Trouble.HOWS + ("fine",):
             raise Wrong("a service can be {} or fine".format(", ".join(Trouble.HOWS)))
         for n in world.services if name == "all" else [name]:
-            world.trouble(n, how, float(ask.get("seconds", 5)), int(ask["times"]) if "times" in ask else None, int(ask.get("after", 0)), ask.get("path", ""))
+            world.trouble(n, how, float(ask.get("seconds", 5)), int(ask["times"]) if "times" in ask else None, int(ask.get("after", 0)), ask.get("only", ""))
     if method == "DELETE":
         world.troubles.clear()
-    return {k: {"how": t.how, "seconds": t.seconds, "times": t.times, "after": t.after, "path": t.path} for k, t in world.troubles.items()}
+    return {k: {"how": t.how, "seconds": t.seconds, "times": t.times, "after": t.after, "only": t.only} for k, t in world.troubles.items()}
 
 
 def limits(world, method, rest, ask):
@@ -224,10 +224,11 @@ def watching(world, method, rest, ask):
 
 
 def watched(world, method, rest, ask):
-    """What the media servers remember. POST adds one from the past."""
+    """What the media servers remember. POST adds one from the past, or `times` of them, `every` so long."""
     lib = world.jellyfin.library if ask.get("server") == "jellyfin" else world.plex.library
     if method == "POST":
-        lib.remember(who(world, ask), unit(world, ask), moment(ask.get("at", world.now())))
+        for i in range(int(ask.get("times", 1))):
+            lib.remember(who(world, ask), unit(world, ask), moment(ask.get("at", world.now())) + i * seconds(ask.get("every", "1h")))
     return [{"who": p.who["key"], "unit": p.unit.key, "at": iso(p.at)} for p in lib.past]
 
 
