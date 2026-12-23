@@ -27,10 +27,10 @@ PICTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posters")
 
 
 class World:
-    def __init__(self, home, at=None, clock_file=None):
+    def __init__(self, home, at=None, clock_file=None, stopped=False):
         self.home = os.path.realpath(home)
         os.makedirs(self.home, exist_ok=True)
-        self.clock = Clock(at, clock_file)
+        self.clock = Clock(at, clock_file, stopped)
         self.birth = self.clock.now()
         self.lock = threading.RLock()
         self.base = ""

@@ -1,0 +1,185 @@
+"""TMDB, TVmaze and OpenSubtitles."""
+import struct
+import unittest
+
+from case import WorldCase
+
+TMDB = "/at/api.themoviedb.org/3"
+
+
+class Tmdb(WorldCase):
+    def tmdb(self, path, status=200, **q):
+        a = self.ask(self.query(TMDB + path, api_key="pretend-tmdb-key", **q))
+        self.assertEqual(a.status, status, a.text)
+        return a.json
+
+    def test_both_ways_to_give_the_key(self):
+        self.assertEqual(self.ask(TMDB + "/configuration").json["status_code"], 7)
+        self.assertEqual(self.ask(TMDB + "/configuration").status, 401)
+        self.assertEqual(self.ask(TMDB + "/authentication", Authorization="Bearer pretend-tmdb-key").status, 200)
+
+    def test_films_have_titles_and_shows_have_names(self):
+        f = self.tmdb("/search/movie", query="harbour nine")
+        self.assertEqual((f["total_results"], {x["release_date"][:4] for x in f["results"]}), (2, {"2017", "2025"}))
+        self.assertEqual(self.tmdb("/search/movie", query="harbour nine", year=2025)["total_results"], 1)
+        s = self.tmdb("/search/tv", query="glass parish")
+        self.assertEqual({(x["name"], x["origin_country"][0], x["first_air_date"][:4]) for x in s["results"]}, {("The Glass Parish", "GB", "2008"), ("The Glass Parish", "US", "2021")})
+        self.assertEqual({x["media_type"] for x in self.tmdb("/search/multi", query="slow thunder")["results"]}, {"movie"})
+        self.assertEqual(self.tmdb("/search/movie", query="no such thing at all"), {"page": 1, "results": [], "total_pages": 1, "total_results": 0})
+
+    def test_a_foreign_film(self):
+        f = self.tmdb("/search/movie", query="鯨の郵便局")["results"][0]
+        self.assertEqual((f["title"], f["original_title"], f["original_language"]), ("The Whale Post Office", "鯨の郵便局", "ja"))
+        names = self.tmdb("/movie/{}/alternative_titles".format(f["id"]))["titles"]
+        self.assertIn({"iso_3166_1": "JP", "title": "Kujira no Yubinkyoku", "type": "romanization"}, names)
+
+    def test_one_film_with_everything_at_once(self):
+        f = self.tmdb("/movie/9000001", append_to_response="release_dates,alternative_titles,external_ids,images")
+        self.assertEqual((f["imdb_id"], f["runtime"], f["status"]), ("tt99000001", 104, "Released"))
+        us = next(r for r in f["release_dates"]["results"] if r["iso_3166_1"] == "US")["release_dates"]
+        self.assertEqual([d["type"] for d in us], [1, 3, 4, 5])
+        self.assertRegex(us[0]["release_date"], r"T00:00:00\.000Z$")
+        self.assertEqual(f["images"]["posters"][0]["file_path"], f["poster_path"])
+        self.assertNotIn("id", f["images"])
+        self.assertEqual(self.tmdb("/movie/1", 404)["status_code"], 34)
+
+    def test_a_film_still_in_cinemas(self):
+        f = self.tmdb("/search/movie", query="tomorrow's bread")["results"][0]
+        dates = self.tmdb("/movie/{}/release_dates".format(f["id"]))["results"][0]["release_dates"]
+        cinema, home = (next(d["release_date"][:10] for d in dates if d["type"] == k) for k in (3, 4))
+        self.assertEqual((cinema, home), ("2026-11-14", "2027-01-02"))
+
+    def test_a_show_and_its_seasons(self):
+        t = self.tmdb("/tv/9500001")
+        self.assertEqual((t["number_of_seasons"], t["status"], t["next_episode_to_air"]["air_date"], t["next_episode_to_air"]["episode_number"]), (3, "Returning Series", "2026-12-24", 4))
+        s = self.tmdb("/tv/9500001/season/3")
+        self.assertEqual((len(s["episodes"]), s["episodes"][3]["name"], s["episodes"][9]["air_date"]), (10, t["next_episode_to_air"]["name"], None))
+        self.assertEqual(self.tmdb("/tv/9500001/season/3/episode/4")["id"], t["next_episode_to_air"]["id"])
+
+    def test_it_counts_differently_from_tvmaze(self):
+        comets = self.tmdb("/tv/9500004")
+        self.assertEqual([(s["season_number"], s["episode_count"]) for s in comets["seasons"]], [(1, 24)])
+        mops = self.tmdb("/tv/9500014")
+        self.assertEqual([(s["season_number"], s["episode_count"]) for s in mops["seasons"]], [(0, 1), (1, 10)])
+        self.assertEqual(self.tmdb("/tv/9500014/season/0")["episodes"][0]["name"], "Pilot")
+
+    def test_finding_by_somebody_elses_id(self):
+        self.assertEqual([t["id"] for t in self.tmdb("/find/8900001", external_source="tvdb_id")["tv_results"]], [9500001])
+        self.assertEqual([t["id"] for t in self.tmdb("/find/tt99000001", external_source="imdb_id")["movie_results"]], [9000001])
+        self.assertEqual(self.tmdb("/tv/9500001/external_ids")["tvdb_id"], 8900001)
+
+    def test_pictures(self):
+        path = self.tmdb("/movie/9000001")["poster_path"]
+        a = self.ask("/at/image.tmdb.org/t/p/w500" + path)
+        self.assertEqual((a.status, a.headers["Content-Type"], a.body[:3]), (200, "image/jpeg", b"\xff\xd8\xff"))
+        without = [t.key for t in self.world.catalogue.titles if not self.world.has_picture(t)]
+        self.assertEqual(without, ["paper-astronaut", "nowhere-street"])
+        self.assertIsNone(self.tmdb("/search/movie", query="paper astronaut")["results"][0]["poster_path"])
+
+
+class Tvmaze(WorldCase):
+    def maze(self, path, status=200):
+        a = self.ask("/at/api.tvmaze.com" + path)
+        self.assertEqual(a.status, status, a.text)
+        return a.json
+
+    def test_search_forgives_a_typo(self):
+        found = self.maze("/search/shows?q=tidewatr+ofice")
+        self.assertEqual(found[0]["show"]["name"], "The Tidewater Office")
+        self.assertLess(found[0]["score"], 1)
+        self.assertEqual({s["show"]["premiered"][:4] for s in self.maze("/search/shows?q=the+glass+parish")}, {"2008", "2021"})
+
+    def test_lookup_is_a_redirect_that_stays_here(self):
+        a = self.ask("/at/api.tvmaze.com/lookup/shows?thetvdb=8900001")
+        self.assertEqual((a.status, a.headers["Location"]), (301, self.world.base + "/at/api.tvmaze.com/shows/900001"))
+        self.assertEqual((self.ask("/at/api.tvmaze.com/lookup/shows?thetvdb=1").status, self.ask("/at/api.tvmaze.com/lookup/shows?thetvdb=1").text), (404, "null"))
+        self.assertEqual(self.maze("/shows/1", 404)["name"], "Not Found")
+
+    def test_the_show_airing_now(self):
+        t = self.maze("/shows/900001?embed[]=episodes&embed[]=akas")
+        self.assertEqual((t["status"], t["network"]["country"]["timezone"], t["webChannel"], t["externals"]["thetvdb"]), ("Running", "America/New_York", None, 8900001))
+        coming = next(e for e in t["_embedded"]["episodes"] if t["_links"]["nextepisode"]["href"].endswith("/{}".format(e["id"])))
+        self.assertEqual((coming["season"], coming["number"], coming["airdate"], coming["airtime"], coming["airstamp"]), (3, 4, "2026-12-24", "13:15", "2026-12-24T18:15:00+00:00"))
+        unknown = t["_embedded"]["episodes"][-1]
+        self.assertEqual((unknown["name"], unknown["airdate"], unknown["airstamp"]), ("TBA", "", None))
+
+    def test_a_season_that_landed_all_at_once_has_no_hour(self):
+        e = [x for x in self.maze("/shows/900010/episodes") if x["season"] == 2]
+        self.assertEqual({(x["airdate"], x["airtime"], x["airstamp"]) for x in e}, {("2026-12-21", "", "2026-12-21T12:00:00+00:00")})
+        self.assertIsNone(self.maze("/shows/900010")["network"])
+
+    def test_specials_only_when_asked(self):
+        self.assertEqual(len(self.maze("/shows/900011/episodes")), 8)
+        specials = [e for e in self.maze("/shows/900011/episodes?specials=1") if e["number"] is None]
+        self.assertEqual([(e["season"], e["type"]) for e in specials], [(1, "significant_special")] * 2)
+
+    def test_a_daily_show_counts_by_year(self):
+        e = self.maze("/shows/900003/episodesbydate?date=2026-12-23")[0]
+        self.assertEqual((e["season"], e["airtime"]), (2026, "23:35"))
+        self.assertEqual({s["number"] for s in self.maze("/shows/900003/seasons")}, {2026, 2027})
+        self.maze("/shows/900003/episodesbydate?date=2026-12-26", 404)       # a Saturday
+
+    def test_other_names(self):
+        self.assertEqual([(a["name"], a["country"] and a["country"]["code"]) for a in self.maze("/shows/900004/akas")], [("紙の彗星", None), ("Kami no Suisei", "JP"), ("Paper Comets: Second Fold", "US")])
+        self.assertEqual(self.maze("/shows/900001/akas"), [])
+
+
+class OpenSubtitles(WorldCase):
+    HEAD = {"Api_Key": "pretend-opensubtitles-key", "User_Agent": "arrtery test"}
+
+    def subs(self, query, **more):
+        a = self.ask("/at/api.opensubtitles.com/api/v1/subtitles?" + query, **dict(self.HEAD, **more))
+        self.assertEqual(a.status, 200, a.text)
+        return a.json
+
+    def test_no_key_no_service(self):
+        self.assertEqual(self.ask("/at/api.opensubtitles.com/api/v1/subtitles?imdb_id=99000001", User_Agent="x").status, 403)
+
+    def test_an_untidy_question_is_sent_to_a_tidy_address(self):
+        a = self.ask("/at/api.opensubtitles.com/api/v1/subtitles?languages=EN&imdb_id=tt099000001", **self.HEAD)
+        self.assertEqual((a.status, a.headers["Location"]), (301, self.world.base + "/at/api.opensubtitles.com/api/v1/subtitles?imdb_id=99000001&languages=en"))
+
+    def test_a_film_in_two_languages(self):
+        found = self.subs("imdb_id=99000001&languages=en,es")
+        self.assertEqual({d["attributes"]["language"] for d in found["data"]}, {"en", "es"})
+        a = found["data"][0]["attributes"]
+        self.assertNotIn("moviehash_match", a)
+        self.assertEqual((a["feature_details"]["imdb_id"], a["feature_details"]["feature_type"]), (99000001, "Movie"))
+        self.assertIsInstance(found["data"][0]["id"], str)
+        self.assertIsInstance(a["files"][0]["file_id"], int)
+        self.assertTrue(all(not d["attributes"]["hearing_impaired"] for d in self.subs("hearing_impaired=exclude&imdb_id=99000001&languages=en")["data"]))
+
+    def test_the_hash_of_the_very_file_finds_it(self):
+        post = next(p for p in self.world.posts if p.name.startswith("The.Lighthouse.Accountant") and p.group == "HARBR" and p.height == 1080)
+        data = post.files()[0][1]
+        n = len(data) + sum(struct.unpack("<8192Q", data[:65536])) + sum(struct.unpack("<8192Q", data[-65536:]))
+        rows = self.subs("languages=en&moviehash={:016x}".format(n % 2 ** 64))["data"]
+        self.assertEqual([r["attributes"]["moviehash_match"] for r in rows][:1], [True])
+        self.assertEqual(rows[0]["attributes"]["release"], post.name)
+        self.assertFalse(rows[-1]["attributes"]["moviehash_match"])
+
+    def test_an_episode_by_its_shows_id(self):
+        found = self.subs("episode_number=3&languages=en&parent_tmdb_id=9500002&season_number=2")["data"]
+        d = found[0]["attributes"]["feature_details"]
+        self.assertEqual((d["season_number"], d["episode_number"], d["parent_title"]), (2, 3, "Kettle & Co."))
+
+    def test_downloading_until_the_quota_is_used_up(self):
+        login = self.ask("/at/api.opensubtitles.com/api/v1/login", {"username": "rowanhale", "password": "pretend-password"}, **self.HEAD).json
+        self.assertEqual(login["base_url"], "api.opensubtitles.com")
+        head = dict(self.HEAD, Authorization="Bearer " + login["token"])
+        number = self.subs("imdb_id=99000001&languages=en")["data"][0]["attributes"]["files"][0]["file_id"]
+        get = lambda: self.ask("/at/api.opensubtitles.com/api/v1/download", {"file_id": number}, **head)
+        a = get()
+        self.assertEqual((a.status, a.json["remaining"]), (200, 19))
+        self.assertTrue(a.json["link"].startswith("https://www.opensubtitles.com/download/"))
+        text = self.ask("/at/" + a.json["link"][len("https://"):]).text
+        self.assertRegex(text, r"^1\n00:00:20,000 --> 00:00:23,000\n")
+        self.control("limits", service="opensubtitles", downloads=0)
+        out = get()
+        self.assertEqual((out.status, out.json["remaining"]), (406, 0))
+        self.later(86401)
+        self.assertEqual(get().json["remaining"], 19)
+
+
+if __name__ == "__main__":
+    unittest.main()
