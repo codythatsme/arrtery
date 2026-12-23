@@ -33,6 +33,8 @@ arrtery is one server process and one app. The server is a small core that knows
 
 Dependencies point down the table's "may use" column and nowhere else. `./dev check` enforces it.
 
+`tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI.
+
 ## Rules that hold everywhere
 
 1. **Store facts, derive status.** Wants, orders, files, tracks and plays are facts. "Downloading" or "missing" is a question asked of them, in one function (`core.status`), and never a column.
@@ -81,9 +83,11 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 
 ## Numbering
 
-A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it.
+A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`, and more when sources disagree. Changing where metadata comes from adds a numbering; it never renumbers a file. Release names are tried against every numbering a title has, and the answer is only certain when they agree or air date or episode name settles it. An episode's name even outweighs its number when it is long and clearly another episode's: shows get renumbered, and names stay.
 
-A title that shares its name with another real title is flagged when added. For those, a name alone is never enough: the release must carry the year or country, or the air date must fit.
+A title that shares its name with another real title is flagged when added. For those, a name alone is never enough: the release must carry the year, the country or the episode's name, or the air date must fit. An air date fits when it is in the name, or when the release was posted within three days of it.
+
+Every word between a title and its episode has to be explained: a year, a country, a season, another name of the same title. One word that is not makes it another title. Words such as "web" or "German" are no exception.
 
 ## Processes, tasks and failure
 
