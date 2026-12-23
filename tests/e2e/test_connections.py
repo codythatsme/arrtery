@@ -82,7 +82,7 @@ class Trying(Connecting):
     def test_what_is_wrong_is_said_under_its_field(self):
         t = self.tried(self.site(key="wrong"))
         self.assertEqual((t["ok"], t["field"]), (False, "key"))
-        self.assertIn("You find it on your profile page at the site.", t["hints"])
+        self.assertIn("You find the key on your profile page at the site.", t["hints"])
         t = self.tried(self.site(address="http://127.0.0.1:9"))
         self.assertEqual((t["ok"], t["field"]), (False, "address"))
         self.assertTrue(any("running" in h for h in t["hints"]))

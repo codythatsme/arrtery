@@ -98,7 +98,11 @@ fn folders(l: &Look, known: &Recognition, n: u64) -> El {
 pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, now: i64) -> El {
     let part = known.known as f32 / known.of.max(1) as f32;
     let voice = format!("{} of {} recognised.", words::thousands(known.known as i64), words::thousands(known.of as i64));
+    let mut health = m.health.value.iter().flat_map(|h| &h.connections).filter_map(|c| c.snag.as_ref());
+    let above = known.snag.as_ref().is_some_and(|s| health.any(|h| h.said == s.said));
     let how_long = match (&known.snag, known.left_s) {
+        // The notice at the top says why already, and leads to where it can be mended.
+        (Some(_), _) if above => "It waits for that, and then goes on by itself.".into(),
         (Some(s), _) => {
             let until = s.until.map_or_else(String::new, |at| format!(" It goes on {}.", words::until(at, m.clock, now)));
             format!("{}{until}", s.said)

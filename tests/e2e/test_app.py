@@ -8,17 +8,13 @@ import tempfile
 import time
 import unittest
 
-from harness import BIN, E2E, ROOT, call, free_port, to_the_end
-
-WEB = ROOT / "out" / "web"
+from harness import BIN, E2E, ROOT, WEB, call, free_port, play
 
 
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
 class App(E2E):
     def test_it_opens_on_the_first_step_of_setup(self):
-        # The browser driver is Node's: ui/browser.mjs. It fails on any error the page reports, and on anything the
-        # page's own security policy forbids.
-        to_the_end(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--out", str(ROOT / "out" / "ui")], wait=120)
+        play(self.server.address, "", wait=120)
         self.assertNotIn("problem: ", self.server.tail())
 
     def test_everything_the_list_names_can_be_had_in_every_packing(self):
@@ -35,7 +31,7 @@ class DevRun(unittest.TestCase):
     """What a person does first."""
     @unittest.skipUnless(os.path.exists(BIN), "the server is not built")
     def test_everything_comes_up_and_goes_away(self):
-        folder, port, world = tempfile.mkdtemp(prefix="arrtery-run-"), free_port(), free_port()
+        folder, port, world = os.path.realpath(tempfile.mkdtemp(prefix="arrtery-run-")), free_port(), free_port()
         self.addCleanup(shutil.rmtree, folder)
         env = dict(os.environ, ARRTERY_BIN=BIN, ARRTERY_DEV=folder, ARRTERY_PORT=str(port), ARRTERY_WORLD_PORT=str(world))
         p = subprocess.Popen([str(ROOT / "dev"), "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
@@ -52,11 +48,16 @@ class DevRun(unittest.TestCase):
                 time.sleep(0.1)
         self.assertEqual(state["setup"], "owner")
         self.assertEqual(call(world, "GET", "/world/clock").status, 200)
+        # A newcomer sets it up with what is said on the screen: nothing to look up, and no file to change.
+        if (WEB / "index.html").exists():
+            play("http://127.0.0.1:{}".format(port), "http://127.0.0.1:{}".format(world), "first-half", out=folder)
         os.killpg(p.pid, signal.SIGINT)
         said, _ = p.communicate(timeout=20)
         self.assertEqual(p.returncode, 0, said)
         self.assertIn("http://localhost:{}".format(port), said)
         self.assertIn("arrtery has stopped", said)
+        for told in ("http://127.0.0.1:{}/newznab".format(world), "pretend-newznab-key", "http://127.0.0.1:{}/sabnzbd".format(world), "pretend-sabnzbd-key", os.path.join(folder, "world", "media")):
+            self.assertIn(told, said)
 
 
 if __name__ == "__main__":
