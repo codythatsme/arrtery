@@ -1,0 +1,407 @@
+//! Connecting something: a form drawn from the part's own settings, tried before it is kept.
+
+use crate::api::Failure;
+use crate::api::asks::{self, NewConnection};
+use crate::api::types::*;
+use crate::look::parts::{Button, Field, Loud, chip, chips, notice, sign};
+use crate::look::{Look, icons, type_};
+use crate::model::{Model, field_key};
+use rune::{El, TextEdit, Tx, col, row, text};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Signing in at somebody else's page, for parts that offer it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Doorway {
+    #[default]
+    Shut,
+    Opening,
+    /// The other page is open and we wait for them to come back through.
+    Open(Door),
+    Through,
+}
+
+pub struct Form {
+    pub part: Part,
+    /// The connection being changed, or none for a new one.
+    pub id: Option<u64>,
+    pub text: BTreeMap<String, TextEdit>,
+    pub switch: BTreeMap<String, bool>,
+    pub choice: BTreeMap<String, String>,
+    /// Secrets the server has already. Left empty, they stay as they were.
+    pub kept: BTreeSet<String>,
+    pub ticket: Option<String>,
+    pub door: Doorway,
+    /// They would rather fill it in than sign in elsewhere.
+    pub by_hand: bool,
+    pub shown: bool,
+    /// The settings nobody has to touch are unfolded.
+    pub more: bool,
+    pub busy: bool,
+    pub tried: Option<Tried>,
+    pub failed: Option<Failure>,
+    /// It works, and it is saved.
+    pub done: Option<Connection>,
+}
+
+impl Form {
+    pub fn new(part: Part, was: Option<&Connection>) -> Form {
+        let mut form = Form {
+            id: was.map(|c| c.id),
+            text: BTreeMap::new(),
+            switch: BTreeMap::new(),
+            choice: BTreeMap::new(),
+            kept: BTreeSet::new(),
+            ticket: None,
+            door: Doorway::Shut,
+            by_hand: was.is_some(),
+            shown: false,
+            more: false,
+            busy: false,
+            tried: None,
+            failed: None,
+            done: None,
+            part,
+        };
+        for setting in &form.part.settings {
+            let key = setting.key.clone();
+            match setting.input {
+                Input::Switch => drop(form.switch.insert(key, true)),
+                Input::Choice => drop(form.choice.insert(key, setting.of.first().cloned().unwrap_or_default())),
+                _ => drop(form.text.insert(key, TextEdit::default())),
+            }
+        }
+        if let Some(was) = was {
+            form.fill(&was.settings);
+        }
+        form
+    }
+
+    /// Puts in what the server knows. It never says a secret, only that it has one.
+    fn fill(&mut self, settings: &Settings) {
+        for (key, given) in settings {
+            match given {
+                Given::Secret { set: true } => drop(self.kept.insert(key.clone())),
+                Given::Secret { set: false } => {}
+                Given::Text(value) => {
+                    if let Some(edit) = self.text.get_mut(key) {
+                        *edit = TextEdit::new(value.clone());
+                    } else if let Some(on) = self.switch.get_mut(key) {
+                        *on = value == "true";
+                    } else if let Some(choice) = self.choice.get_mut(key) {
+                        choice.clone_from(value);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn connection(&self) -> NewConnection {
+        let mut settings = BTreeMap::new();
+        for (key, edit) in &self.text {
+            let value = edit.text.trim();
+            if !value.is_empty() {
+                settings.insert(key.clone(), value.to_owned());
+            }
+        }
+        settings.extend(self.switch.iter().map(|(k, on)| (k.clone(), on.to_string())));
+        settings.extend(self.choice.iter().map(|(k, v)| (k.clone(), v.clone())));
+        NewConnection { part: self.part.id.clone(), settings, ticket: self.ticket.clone() }
+    }
+
+    /// The first thing still missing.
+    fn missing(&self) -> Option<&Setting> {
+        self.part.settings.iter().find(|s| s.needed && !self.kept.contains(&s.key) && self.text.get(&s.key).is_some_and(|e| e.text.trim().is_empty()))
+    }
+
+    /// What to say under one field.
+    fn wrong_with(&self, key: &str) -> Option<String> {
+        if let Some(tried) = self.tried.as_ref().filter(|t| !t.ok && t.field.as_deref() == Some(key)) {
+            // How to mend it belongs right where it is wrong.
+            return Some(std::iter::once(&tried.said).chain(&tried.hints).cloned().collect::<Vec<_>>().join(" "));
+        }
+        self.failed.as_ref().filter(|f| f.field() == Some(key)).map(Failure::said)
+    }
+
+    pub fn asks_door(&self) -> bool {
+        self.part.sign_in && !self.by_hand && self.ticket.is_none()
+    }
+}
+
+/// Something in the form changed, so what we heard about it no longer counts.
+fn touched(m: &mut Model) {
+    if let Some(form) = &mut m.form {
+        form.tried = None;
+        form.failed = None;
+        form.done = None;
+    }
+}
+
+/// Tries it, and keeps it only when it works.
+pub fn connect(m: &mut Model, tx: &mut Tx) {
+    let Some(form) = &mut m.form else { return };
+    if form.busy {
+        return;
+    }
+    form.tried = None;
+    if let Some(missing) = form.missing() {
+        let (key, label) = (missing.key.clone(), missing.label.clone());
+        form.failed = Some(Failure::No { code: "empty".into(), said: format!("{label} is still empty."), field: Some(key.clone()) });
+        tx.focus(field_key(&key), true);
+        return;
+    }
+    form.failed = None;
+    form.busy = true;
+    let new = form.connection();
+    let part = new.part.clone();
+    m.api.send(asks::try_connection(&new), move |m, reply, tx| {
+        // They may have gone to another part meanwhile.
+        let Some(form) = m.form.as_mut().filter(|f| f.part.id == part && f.busy) else { return };
+        match reply {
+            Ok(tried) if tried.ok => {
+                form.tried = Some(tried);
+                keep(m, new);
+            }
+            Ok(tried) => {
+                form.busy = false;
+                if let Some(key) = &tried.field {
+                    tx.focus(field_key(key), true);
+                }
+                form.tried = Some(tried);
+            }
+            Err(why) => {
+                form.busy = false;
+                form.failed = Some(why);
+            }
+        }
+    });
+}
+
+fn keep(m: &mut Model, new: NewConnection) {
+    let id = m.form.as_ref().and_then(|f| f.id);
+    let ask = match id {
+        Some(id) => asks::reconnect(id, &new),
+        None => asks::connect(&new),
+    };
+    m.api.send(ask, move |m, reply, _| {
+        let Some(form) = m.form.as_mut().filter(|f| f.part.id == new.part) else { return };
+        form.busy = false;
+        match reply {
+            Ok(connection) => {
+                form.id = Some(connection.id);
+                form.done = Some(connection);
+                m.load(asks::connections(), |m| &mut m.connections);
+            }
+            Err(why) => {
+                form.tried = None;
+                form.failed = Some(why);
+            }
+        }
+    });
+}
+
+/// Opens the other page, and starts looking whether they came through.
+pub fn knock(m: &mut Model, _: &mut Tx) {
+    let Some(form) = &mut m.form else { return };
+    form.door = Doorway::Opening;
+    form.failed = None;
+    let part = form.part.id.clone();
+    m.api.send(asks::open_door(&part), move |m, reply, tx| {
+        let Some(form) = m.form.as_mut().filter(|f| f.part.id == part) else { return };
+        match reply {
+            Ok(door) => {
+                // A browser may refuse to open it by itself. The button on the screen does it then.
+                let _ = tx.open_url(&door.url);
+                let ticket = door.ticket.clone();
+                form.door = Doorway::Open(door);
+                wait_at(m, ticket);
+            }
+            Err(why) => {
+                form.door = Doorway::Shut;
+                form.failed = Some(why);
+            }
+        }
+    });
+}
+
+fn wait_at(m: &mut Model, ticket: String) {
+    m.api.later(2.0, move |m, _| look_through(m, ticket));
+}
+
+pub fn look_through(m: &mut Model, ticket: String) {
+    let waiting = |m: &Model| matches!(m.form.as_ref().map(|f| &f.door), Some(Doorway::Open(door)) if door.ticket == ticket);
+    if !waiting(m) {
+        return;
+    }
+    let mine = ticket.clone();
+    m.api.send(asks::through_door(&ticket), move |m, reply, tx| {
+        let Some(form) = m.form.as_mut().filter(|f| matches!(&f.door, Doorway::Open(door) if door.ticket == mine)) else { return };
+        match reply {
+            Ok(Passed { passed: true, settings }) => {
+                form.door = Doorway::Through;
+                form.ticket = Some(mine);
+                form.fill(&settings.unwrap_or_default());
+                connect(m, tx);
+            }
+            // Not yet, or the network blinked.
+            Ok(_) | Err(Failure::Away) => wait_at(m, mine),
+            Err(why) => {
+                form.door = Doorway::Shut;
+                form.failed = Some(why);
+            }
+        }
+    });
+}
+
+/// The host of an address, for telling somebody where they are going.
+fn host(url: &str) -> &str {
+    url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or(url)
+}
+
+/// The form itself. The buttons under it belong to the screen it is on.
+pub fn view(l: &Look, form: &Form) -> El {
+    let mut out = col().w_full().gap(22.0);
+    if form.done.is_some() {
+        return out.child_if(outcome(l, form));
+    }
+    if form.asks_door() {
+        return out.child(door(l, form));
+    }
+    // Something wrong in a folded part would be a riddle, so that unfolds it.
+    let more = form.more || form.part.settings.iter().any(|s| !s.needed && form.wrong_with(&s.key).is_some());
+    let mut folded = false;
+    for setting in &form.part.settings {
+        let key = setting.key.clone();
+        if !setting.needed && !more {
+            folded = true;
+            continue;
+        }
+        // Signing in took care of it, and there is nothing a person could type.
+        if form.ticket.is_some() && setting.input == Input::Secret {
+            continue;
+        }
+        match setting.input {
+            Input::Switch => {
+                let on = form.switch.get(&key).copied().unwrap_or(false);
+                out = out.child(switch(l, &key, &setting.label, &setting.help, on, {
+                    let key = key.clone();
+                    move |m: &mut Model| {
+                        touched(m);
+                        if let Some(on) = m.form.as_mut().and_then(|f| f.switch.get_mut(&key)) {
+                            *on = !*on;
+                        }
+                    }
+                }));
+            }
+            Input::Choice => {
+                let now = form.choice.get(&key).cloned().unwrap_or_default();
+                let answers = setting.of.iter().map(|answer| {
+                    let (key, value) = (key.clone(), answer.clone());
+                    chip(l, format!("{key}-{answer}"), answer.clone(), *answer == now, move |m: &mut Model| {
+                        touched(m);
+                        if let Some(choice) = m.form.as_mut().and_then(|f| f.choice.get_mut(&key)) {
+                            choice.clone_from(&value);
+                        }
+                    })
+                });
+                out = out.child(col().key(key.clone()).w_full().gap(10.0).child(l.small_strong(setting.label.clone()).a11y_hidden()).child(chips(&setting.label, answers.collect::<Vec<_>>())));
+            }
+            _ => {
+                let Some(edit) = form.text.get(&key) else { continue };
+                let label = setting.label.clone();
+                let mut field = Field::new(key.clone(), label, edit).help(setting.help.clone()).wrong(form.wrong_with(&key)).address();
+                let secret = setting.input == Input::Secret;
+                if secret {
+                    field = field.secret(form.shown);
+                    if form.kept.contains(&key) {
+                        field = field.placeholder("Unchanged");
+                    }
+                }
+                let eye: Option<fn(&mut Model)> = secret.then_some(|m: &mut Model| {
+                    if let Some(form) = &mut m.form {
+                        form.shown = !form.shown;
+                    }
+                });
+                out = out.child(field.build(l, move |m: &mut Model| m.form.as_mut().and_then(|f| f.text.get_mut(&key)), connect, eye));
+            }
+        }
+    }
+    if folded {
+        out = out.child(row().child(Button::new("more", "More choices", Loud::Soft).small().go(l, |m: &mut Model| {
+            if let Some(form) = &mut m.form {
+                form.more = true;
+            }
+        })));
+    }
+    out.child_if(outcome(l, form))
+}
+
+/// What came of trying it, when that is not about one field.
+fn outcome(l: &Look, form: &Form) -> Option<El> {
+    if form.done.is_some() {
+        let tried = form.tried.as_ref();
+        let said = tried.map_or("It works.", |t| t.said.as_str());
+        let mut good = col().key("worked").role("status").w_full().gap(14.0).child(
+            row().w_full().gap(12.0).items_center().child(sign(&icons::CHECK, 24.0, l.c.ink)).child(text(said.to_owned()).font(type_::STRONG).color(l.c.ink).wrap().grow(1.0).shrink()),
+        );
+        for (i, hint) in tried.iter().flat_map(|t| &t.hints).enumerate() {
+            good = good.child(notice(l, &format!("hint-{i}"), None, hint));
+        }
+        return Some(good);
+    }
+    if let Some(tried) = form.tried.as_ref().filter(|t| !t.ok) {
+        if tried.field.is_some() {
+            return None; // said under that field
+        }
+        let mut bad = col().key("failed").w_full().gap(10.0).child(notice(l, "said", Some("That did not work"), &tried.said));
+        for hint in &tried.hints {
+            bad = bad.child(l.soft(hint.clone()));
+        }
+        return Some(bad);
+    }
+    let failed = form.failed.as_ref().filter(|f| f.field().is_none())?;
+    Some(notice(l, "failed", None, &failed.said()))
+}
+
+fn door(l: &Look, form: &Form) -> El {
+    let name = &form.part.name;
+    let mut out = col().key("door").w_full().gap(18.0);
+    if let Doorway::Open(door) = &form.door {
+        let url = door.url.clone();
+        out = out
+            .child(l.body(format!("A page has opened at {}. Sign in there, then come back here. This page notices by itself.", host(&door.url))))
+            .child(row().w_full().gap(10.0).items_center().child(crate::look::parts::beat(l)).child(l.soft(format!("Waiting for {name}")).live_region(rune::LiveRegion::Polite)))
+            .child(row().child(Button::new("open-again", "It did not open. Open it now", Loud::Soft).small().glyph(&icons::AWAY).go(l, move |_: &mut Model, tx: &mut Tx| {
+                let _ = tx.open_url(&url);
+            })));
+    } else {
+        out = out.child(l.body(format!("You sign in on {name}'s own page. arrtery never sees your password.")));
+    }
+    if let Some(failed) = &form.failed {
+        out = out.child(notice(l, "failed", None, &failed.said()));
+    }
+    out
+}
+
+/// Yes or no, with what it means beside it.
+pub fn switch(l: &Look, key: &str, label: &str, help: &str, on: bool, turn: impl Fn(&mut Model) + 'static) -> El {
+    let knob = rune::el().key("knob").size(24.0, 24.0).radius(12.0).fill(if on { l.c.bg } else { l.c.edge }).absolute(if on { 23.0 } else { 3.0 }, 3.0).motion(crate::look::motion::TOUCH);
+    let track = rune::el().key("track").size(50.0, 30.0).radius(15.0).fill(if on { l.c.ink } else { l.c.raised }).border(1.0, if on { l.c.ink } else { l.c.edge }).motion(crate::look::motion::TOUCH).child(knob);
+    let mut words = col().grow(1.0).shrink().gap(2.0).child(l.strong(label.to_owned()));
+    if !help.is_empty() {
+        words = words.child(l.small(help.to_owned()));
+    }
+    row().key(key.to_owned()).role("switch").checked(on).focusable(true).press_on_return().w_full().gap(16.0).items_center().py(6.0).radius(12.0).on_press(turn).child(words).child(track)
+}
+
+/// `child`, when there is one.
+pub trait Maybe {
+    fn child_if(self, child: Option<El>) -> Self;
+}
+impl Maybe for El {
+    fn child_if(self, child: Option<El>) -> El {
+        match child {
+            Some(child) => self.child(child),
+            None => self,
+        }
+    }
+}
