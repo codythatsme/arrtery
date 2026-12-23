@@ -1,0 +1,59 @@
+/// Paths as another program writes them, and what a path says about what is in it. One on Windows writes `D:\\Films`.
+namespace arrtery
+
+priv fn slashes(path: str) -> str { if path.contains("/") { path.clone() } else { path.replace("\\", "/") } }
+
+/// Whether `path` is somewhere in `folder`, and not the folder itself.
+pub fn below(folder: str, path: str) -> bool {
+    let top = slashes(folder)
+    slashes(path).starts_with(if top.ends_with("/") { top } else { "$top/" })
+}
+/// The folder something is in. Empty at the top.
+pub fn above(path: str) -> str { path[..std.num.max(path.rfind("/") ?? 0, path.rfind("\\") ?? 0)].clone() }
+/// The last part of a path.
+pub fn last_of(path: str) -> str {
+    let p = slashes(path)
+    let at = p.rfind("/") ?? return p
+    p[at + 1..].clone()
+}
+/// "Season 01", "S2" or "Specials": a folder that says nothing about the show it belongs to. "Season of Moths" is none.
+pub fn is_season(folder: str) -> bool {
+    let name = std.text.lower(last_of(folder))
+    let word = std.text.skip_bytes(name, 0, { b => b >= 'a' && b <= 'z' })
+    let number = std.text.skip_bytes(name, word, { b => b == ' ' || b == '.' || b == '_' || b == '-' })
+    let end = std.text.skip_bytes(name, number, { b => b >= '0' && b <= '9' })
+    if end != name.len() { return false }
+    match name[..word] { "special" | "specials" => true, "season" | "series" | "s" | "staffel" | "saison" | "temporada" | "stagione" => end > number, _ => false }
+}
+
+/// "Paper Lanterns" for "/films/Paper Lanterns (2024)/x.mkv".
+pub fn title_in(path: str) -> str {
+    let own = above(path)
+    let name = last_of(if is_season(own) { above(own) } else { own })
+    for mark in [" (", " [", " {"] { name = name[..name.find(mark) ?? name.len()].clone() }
+    name
+}
+/// For asking somebody about a title: it may have signs that no folder can have, so a single word is asked for.
+pub fn longest_word(title: str) -> str {
+    let best = ""
+    let word = ""
+    for c in title.chars() {
+        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if word.len() > best.len() { best = word.clone() }
+        word = ""
+    }
+    if word.len() > best.len() { word } else { best }
+}
+/// Season and episode out of "… S01E02 …".
+pub fn numbers_in(path: str) -> Option<(u32, u32)> {
+    let name = std.text.lower(last_of(path))
+    for i in 0..name.len() {
+        if name.byte(i) != 's' { continue }
+        let e = std.text.skip_bytes(name, i + 1, { b => b >= '0' && b <= '9' })
+        if e == i + 1 || e >= name.len() || name.byte(e) != 'e' { continue }
+        let end = std.text.skip_bytes(name, e + 1, { b => b >= '0' && b <= '9' })
+        if end == e + 1 || end - i > 12 { continue }
+        return .Some(((std.num.parse_u64(name[i + 1..e]) ?? continue).to_u32(), (std.num.parse_u64(name[e + 1..end]) ?? continue).to_u32()))
+    }
+    .None
+}

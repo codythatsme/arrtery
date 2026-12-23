@@ -224,11 +224,12 @@ def watching(world, method, rest, ask):
 
 
 def watched(world, method, rest, ask):
-    """What the media servers remember. POST adds one from the past, or `times` of them, `every` so long."""
+    """What the media servers remember. POST adds one from the past, or `times` of them, `every` so long. The unit "all" is each that is on the shelf."""
     lib = world.jellyfin.library if ask.get("server") == "jellyfin" else world.plex.library
     if method == "POST":
-        for i in range(int(ask.get("times", 1))):
-            lib.remember(who(world, ask), unit(world, ask), moment(ask.get("at", world.now())) + i * seconds(ask.get("every", "1h")))
+        units = [i.unit for i in lib.items.values() if i.unit] if ask.get("unit") == "all" else [unit(world, ask)]
+        for i, u in enumerate(units * int(ask.get("times", 1))):
+            lib.remember(who(world, ask), u, moment(ask.get("at", world.now())) + i * seconds(ask.get("every", "1h")))
     return [{"who": p.who["key"], "unit": p.unit.key, "at": iso(p.at)} for p in lib.past]
 
 
