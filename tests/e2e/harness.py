@@ -172,7 +172,11 @@ class Server:
     def start(self, wait=20):
         self.running = Process("arrtery", [BIN], self.env, self.log)
         if self.world:
-            self.world("guard", pid=self.running.pid, folder=os.path.dirname(self.home))
+            try:
+                self.world("guard", pid=self.running.pid, folder=os.path.dirname(self.home))
+            except AssertionError:
+                if self.alive():        # otherwise it ended at once, which is said better below
+                    raise
         end = time.monotonic() + wait
         while time.monotonic() < end:
             if not self.running.alive():
