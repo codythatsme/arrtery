@@ -1,0 +1,73 @@
+/// The same layer over the real libcurl, against tools/world.
+namespace opensubtitles
+
+const KEY: str = "pretend-opensubtitles-key"
+const PASSWORD: str = "pretend-password"
+
+layer Rig(base: str): trial.Stage, trial.Shelf needs { arrtery.Web } {
+    fn hide(on: bool) -> () { trouble(base, if on { "\"away\"" } else { "\"fine\"" }) }
+    fn refuse(on: bool) -> () { trouble(base, if on { "\"refuse\"" } else { "\"fine\"" }) }
+    fn stumble(on: bool) -> () { trouble(base, if on { "\"error\", \"after\": 1" } else { "\"fine\"" }) }
+    fn secrets() -> Vec<str> { [KEY, PASSWORD, "pretend.opensubtitles.token"] }
+    fn tick() -> () {}
+    fn known() -> arrtery.Heard { arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Slow Thunder", year: .Some(2013), ids: number_of(base, "slow-thunder") }, file: "x.mkv" } }
+    fn second() -> str { "es" }
+    fn unknown() -> arrtery.Heard { arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Nobody ever made this", ids: [arrtery.Pair { key: "imdb", value: "tt77" }] }, file: "x.mkv" } }
+    fn use_up(on: bool) -> () { let _ = try world.tell(base, "limits", "{\"service\": \"opensubtitles\", \"downloads\": ${if on { 0u32 } else { 20 }}}") }
+}
+fn trouble(base: str, how: str) needs { arrtery.Web } { let _ = try world.tell(base, "trouble", "{\"service\": \"opensubtitles\", \"how\": $how}") }
+fn number_of(base: str, title: str) -> Vec<arrtery.Pair> needs { arrtery.Web } {
+    let said = world.look(base, "titles/$title") ?? "{}"
+    let doc = std.json.Doc.parse(said) ?? return []
+    [arrtery.Pair { key: "imdb", value: arrtery.text(doc.root(), "imdb") }]
+}
+fn at_world() -> arrtery.Kit {
+    let all: Map<str, str> = Map.new()
+    all.insert("name", "rowanhale")
+    all.insert("password", PASSWORD.clone())
+    arrtery.Kit { settings: all, home: "", roots: [] }
+}
+
+test "OpenSubtitles keeps the laws of subtitles" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { world.Into(base) } {
+            provide { OpenSubtitles(at_world(), KEY), Rig(base) } {
+                let r = try trial.subtitles()
+                assert (match r { .Ok(_) => "", .Err(b) => "${b.law}: ${b.saw}" }) == ""
+            }
+            assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+            // Sent tidy, or every search would take two questions.
+            assert !world.look(base, "requests?service=opensubtitles")?.contains("\"status\": 301")
+        } }
+    }
+}
+test "the subtitles of a very file, on the host of somebody who pays, and again a day later" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { world.Into(base) } {
+            let _ = world.tell(base, "limits", "{\"service\": \"opensubtitles\", \"vip\": 1}")?
+            let posts = std.json.Doc.parse("{\"all\": ${world.look(base, "posts?title=slow-thunder&look=1080&group=HARBR")?}}")?
+            let ids = arrtery.gather(posts.root(), "all", { p => .Some((arrtery.text(p, "id"), arrtery.text(p, "name"))) })
+            let whole = std.json.Doc.parse("{\"all\": ${world.look(base, "posts/${ids[0].0}?video=1")?}}")?
+            let video = arrtery.gather(whole.root(), "all", { p => .Some((arrtery.text(p, "video"), arrtery.text(p, "moviehash"))) })
+            let bytes = std.enc.base64_decode_vec(video[0].0, .Standard)?
+            provide { OpenSubtitles(at_world(), KEY) } {
+                let print = arrtery.Subtitles.print(bytes.len(), bytes.slice(0, 65_536), bytes.slice(bytes.len() - 65_536, bytes.len()))
+                assert print == video[0].1
+                let about = arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Slow Thunder", ids: number_of(base, "slow-thunder") }, file: "x.mkv", print }
+                let found = arrtery.Subtitles.find(about, ["en"])?
+                assert found[0].exact && found[0].title == ids[0].1 && !found[found.len() - 1].exact && !found.any({ c => c.title.contains("machine translation") })
+                assert std.text.from_utf8_lossy(arrtery.Subtitles.fetch(found[0].key)?).contains(" --> ")
+                let _ = world.tell(base, "clock", "{\"advance\": \"25h\"}")?
+                assert arrtery.Subtitles.fetch(found[0].key)?.len() > 100
+            }
+            let all = world.look(base, "requests?service=opensubtitles")?
+            assert all.contains("vip-api.opensubtitles.com") && !all.contains("\"status\": 301")
+            let logins = std.json.Doc.parse("{\"all\": ${world.look(base, "requests?service=opensubtitles&path=/login")?}}")?
+            assert arrtery.gather(logins.root(), "all", { q => .Some(arrtery.text(q, "n")) }).len() == 2
+        } }
+    }
+}

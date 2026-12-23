@@ -148,6 +148,26 @@ class OpenSubtitles(WorldCase):
         a = self.ask("/at/api.opensubtitles.com/api/v1/subtitles?languages=EN&imdb_id=tt099000001", **self.HEAD)
         self.assertEqual((a.status, a.headers["Location"]), (301, self.world.base + "/at/api.opensubtitles.com/api/v1/subtitles?imdb_id=99000001&languages=en"))
 
+    def test_what_is_the_default_anyway_is_untidy_too(self):
+        where = lambda q: self.ask("/at/api.opensubtitles.com/api/v1/subtitles?" + q, **self.HEAD).headers["Location"]
+        self.assertTrue(where("imdb_id=99000001&languages=en&machine_translated=exclude").endswith("?imdb_id=99000001&languages=en"))
+        self.assertTrue(where("imdb_id=99000001&languages=es%2Cen").endswith("languages=en%2Ces"))
+        self.assertIsNone(where("ai_translated=exclude&imdb_id=99000001&languages=en"))
+
+    def test_translations_by_machines(self):
+        kinds = lambda q: {(d["attributes"]["ai_translated"], d["attributes"]["machine_translated"]) for d in self.subs(q)["data"]}
+        self.assertEqual(kinds("imdb_id=99000001&languages=en"), {(False, False), (True, False)})
+        self.assertEqual(kinds("ai_translated=exclude&imdb_id=99000001&languages=en"), {(False, False)})
+        self.assertEqual(kinds("imdb_id=99000001&languages=en&machine_translated=include"), {(False, False), (True, False), (False, True)})
+
+    def test_who_pays_is_sent_to_another_host(self):
+        self.control("limits", service="opensubtitles", vip=1)
+        try:
+            a = self.ask("/at/api.opensubtitles.com/api/v1/login", {"username": "rowanhale", "password": "pretend-password"}, **self.HEAD).json
+            self.assertEqual((a["base_url"], a["user"]["vip"]), ("vip-api.opensubtitles.com", True))
+        finally:
+            self.control("limits", service="opensubtitles", vip=0)
+
     def test_a_film_in_two_languages(self):
         found = self.subs("imdb_id=99000001&languages=en,es")
         self.assertEqual({d["attributes"]["language"] for d in found["data"]}, {"en", "es"})
@@ -186,9 +206,14 @@ class OpenSubtitles(WorldCase):
         self.assertRegex(text, r"^1\n00:00:20,000 --> 00:00:23,000\n")
         self.control("limits", service="opensubtitles", downloads=0)
         out = get()
-        self.assertEqual((out.status, out.json["remaining"]), (406, 0))
+        self.assertEqual((out.status, out.json["remaining"]), (406, -1))
+        self.assertRegex(out.json["reset_time_utc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$")
         self.later(86401)
+        # A token is good for 24 hours. https://opensubtitles.stoplight.io/docs/opensubtitles-api: "Error codes"
+        self.assertEqual((get().status, get().json), (406, {"message": "invalid token"}))
+        head["Authorization"] = "Bearer " + self.ask("/at/api.opensubtitles.com/api/v1/login", {"username": "rowanhale", "password": "pretend-password"}, **self.HEAD).json["token"]
         self.assertEqual(get().json["remaining"], 19)
+        self.assertEqual(self.ask("/at/api.opensubtitles.com/api/v1/download", {"file_id": 1}, **head).json, {"message": "Invalid file_id", "status": 406})
         # Some keys allow a few without a login, counted by themselves.
         self.control("limits", service="opensubtitles", anonymous=1)
         try:

@@ -1,4 +1,5 @@
 """The strings behind the world: everything under /world/. Described in docs/world.md."""
+import base64
 import json
 import os
 import subprocess
@@ -143,6 +144,9 @@ def posts(world, method, rest, ask):
                 world._hashes.pop(p.id, None)
             if "password" in ask:
                 p.password = ask["password"]
+    if rest and yes(ask.get("video", False)):
+        video = next(data for name, data in found[0].files() if name.endswith(".mkv"))
+        return [dict(found[0].about(world.now()), moviehash=world.hash(found[0]), video=base64.b64encode(video).decode())]
     return [p.about(world.now()) for p in found]
 
 
@@ -187,6 +191,8 @@ def limits(world, method, rest, ask):
             world.opensubtitles.left = int(ask["downloads"])
         if "anonymous" in ask:
             world.opensubtitles.anonymous = yes(ask["anonymous"])
+        if "vip" in ask:
+            world.opensubtitles.vip = yes(ask["vip"])
     elif method == "POST":
         site = world.services[ask.get("service", "newznab")]
         for k, most, used in (("searches", "most_asks", "asks"), ("grabs", "most_grabs", "grabs")):
@@ -195,7 +201,7 @@ def limits(world, method, rest, ask):
                 setattr(site, used, 0)
     left = lambda most, used: None if most is None else most - used
     return {**{s: {"searches": left(world.services[s].most_asks, world.services[s].asks), "grabs": left(world.services[s].most_grabs, world.services[s].grabs)} for s in ("newznab", "newznab2")},
-            "opensubtitles": {"downloads": world.opensubtitles.left, "anonymous": world.opensubtitles.anonymous}}
+            "opensubtitles": {"downloads": world.opensubtitles.left, "anonymous": world.opensubtitles.anonymous, "vip": world.opensubtitles.vip}}
 
 
 def watching(world, method, rest, ask):
