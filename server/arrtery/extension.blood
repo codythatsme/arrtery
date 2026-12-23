@@ -24,7 +24,11 @@ pub struct Kit {
     settings: Map<str, str>
     roots: Vec<Root>
     home: str                     // a folder of its own. Losing it may cost work, never files.
+    me: str = ""                  // what others tell this arrtery from another by: made once, at random, and kept
 }
+
+/// What was typed, or nothing.
+pub fn Kit.setting(k: Kit, key: str) -> str { k.settings.lookup(key) ?? "" }
 
 /// A folder tree arrtery knows, and what the other program calls it (another machine, a container).
 pub struct Root { id: str, theirs: str }
@@ -35,17 +39,35 @@ pub struct Root { id: str, theirs: str }
 @derive(Eq, Show) pub struct Pair { key: str, value: str }
 
 /// Their path to ours, by the longest root that holds it. `.None` is a `Setup` snag: say which folder is unknown.
-pub fn Kit.place(k: Kit, theirs: str) -> Option<Place> {
+pub fn Kit.place(k: Kit, path: str) -> Option<Place> {
     let best: Option<Place> = .None
     let longest: u64 = 0
+    // A program on Windows says `D:\Films\a.mkv`. On anything else that is a name with odd signs in it.
+    let windows = !path.contains("/") && path.contains("\\")
+    let theirs = if windows { path.replace("\\", "/") } else { path.clone() }
     for r in k.roots {
-        let top = if r.theirs.ends_with("/") { r.theirs.clone() } else { "${r.theirs}/" }
+        let root = if windows { r.theirs.replace("\\", "/") } else { r.theirs.clone() }
+        let top = if root.ends_with("/") { root } else { "$root/" }
         if theirs.starts_with(top) && top.len() > longest {
             longest = top.len()
             best = .Some(Place { root: r.id.clone(), path: theirs[top.len()..].clone() })
         }
     }
     if best is .Some(p) && p.sound() { best } else { .None }
+}
+
+/// The way back: what they call our place. `.None` when they were never told of its root.
+pub fn Kit.theirs(k: Kit, at: Place) -> Option<str> {
+    if !at.sound() { return .None }
+    for r in k.roots {
+        if r.id != at.root || r.theirs.is_empty() { continue }
+        // A program on Windows is told in its own way of writing.
+        let windows = r.theirs.contains("\\") && !r.theirs.contains("/")
+        let mark = if windows { "\\" } else { "/" }
+        let path = if windows { at.path.replace("/", mark) } else { at.path.clone() }
+        return .Some(if r.theirs.ends_with(mark) { "${r.theirs}$path" } else { "${r.theirs}$mark$path" })
+    }
+    .None
 }
 
 /// True when the path itself says whose it is: some part of it holds "[<order id>]".

@@ -1,0 +1,395 @@
+/// Somebody's Plex server: https://developer.plex.tv/pms/
+namespace plex
+
+/// What a session does not say of itself: outside ids, the year, and where the credits begin.
+struct Known { ids: Vec<arrtery.Pair> = [], year: Option<u32> = .None, credits_ms: u64 = 0 }
+
+pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
+    let book: std.sync.Mutex<Map<str, Known>> = open_book()
+    defer close_book(move book)
+
+    fn sittings() -> Vec<arrtery.Sitting> fails { arrtery.Snag } {
+        let on = read(kit, "/status/sessions", [], { c => arrtery.gather(c, "Metadata", { m => read_session(kit, m) }) })? ?? fail refusal(404, "Plex")
+        // They are asked for once, and kept: this is called every few seconds.
+        let missing: Vec<str> = []
+        for s in on { for n in s.things() {
+            if n.key.is_empty() || missing.contains(n.key) || book.with({ mut b => b.contains(n.name()) }) { continue }
+            missing.push(n.key.clone())
+        } }
+        // A sitting without its ids is still a sitting, so trouble here is not trouble.
+        let found = look_up(kit, missing) ?? Map.new()
+        book.with { mut b => {
+            if b.len() > 5_000 { b.clear() }
+            for s in on { for n in s.things() {
+                let k = found.lookup(n.key) ?? continue
+                if !k.ids.is_empty() || k.credits_ms > 0 { b.insert(n.name(), k) }
+            } }
+        } }
+        let out: Vec<arrtery.Sitting> = []
+        for s in on {
+            let title = book.with { mut b => b.lookup(s.title.name()) } ?? Known {}
+            let leaf = book.with { mut b => b.lookup(s.leaf.name()) } ?? Known {}
+            let sitting = s.sitting.clone()
+            if sitting.showing.name.ids.is_empty() { sitting.showing.name.ids = title.ids.clone() }
+            if sitting.showing.name.year is .None { sitting.showing.name.year = title.year }
+            sitting.credits_ms = leaf.credits_ms
+            out.push(sitting)
+        }
+        out
+    }
+    fn past(since: u64) -> Vec<arrtery.Past> fails { arrtery.Snag } { history(kit, since)? }
+    fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { look_again(kit, places)? }
+    fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { is_there(kit, place)? }
+}
+
+priv fn open_book() -> std.sync.Mutex<Map<str, Known>> { std.sync.Mutex.new(Map.new<str, Known>()) }
+priv fn close_book(move book: std.sync.Mutex<Map<str, Known>>) { let _ = std.sync.Mutex.into_inner(move book) }
+
+// ---- asking -------------------------------------------------------------------------------------------------------
+
+fn at(kit: arrtery.Kit) -> str { arrtery.address(kit.setting("address"), "/web") }
+
+/// `.None` when Plex does not know what was asked for.
+fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
+    let all = headers(kit, kit.setting("token"))
+    all.append_cloned(more)
+    let a = arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "${at(kit)}$path", headers: all, most: 67_108_864 }) catch {
+        arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Plex running, and is that its address?", until }
+        s => fail s
+    }
+    if a.status == 404 { return .None }
+    if a.status < 200 || a.status > 299 { fail refusal(a.status, "Plex") }
+    .Some(a)
+}
+
+/// Reads something. `f` gets the container that everything of theirs comes in.
+fn read<T>(kit: arrtery.Kit, path: str, more: Vec<arrtery.Pair>, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Snag } {
+    let .Some(a) = send(kit, "GET", path, more)? else { return .None }
+    let doc = document(a, "Plex")?
+    let root = doc.root()
+    let .Some(c) = root.get("MediaContainer") else { fail snag(.Setup, "Something answers at that address, but it is not Plex.") }
+    .Some(f(c))
+}
+
+/// A long list, page by page. The whole of it or a failure: they say how many there are.
+fn pages<T>(kit: arrtery.Kit, path: str, f: |std.json.DocNode| -> Option<T> from { f }) -> Vec<T> needs { arrtery.Web } fails { arrtery.Snag } {
+    let out: Vec<T> = []
+    let start = 0u64
+    loop {
+        let got = 0u64
+        let total = read(kit, path, page(start, 200), { c => {
+            arrtery.each(c, "Metadata", { m => { got += 1; if f(m) is .Some(t) { out.push(t) } } })
+            arrtery.number(c, "totalSize")
+        } })? ?? fail refusal(404, "Plex")
+        start += got
+        if start >= total { return out }
+        if got == 0 { fail snag(.Unclear, "Plex says there are $total, and stopped after $start.") }
+    }
+}
+
+/// Facts about any number of things by their `ratingKey`. What Plex no longer knows is left out.
+fn look_up(kit: arrtery.Kit, keys: Vec<str>) -> Map<str, Known> needs { arrtery.Web } fails { arrtery.Snag } {
+    let out: Map<str, Known> = Map.new()
+    let i = 0u64
+    while i < keys.len() {
+        let some = keys.slice(i, std.num.min(i + 40, keys.len()))
+        i += some.len()
+        let _ = read(kit, "/library/metadata/${std.text.join(some, ",")}?includeMarkers=1", [], { c => arrtery.each(c, "Metadata", { m => {
+            // There can be more than one. Something may come between them, but not after the last.
+            let credits = arrtery.gather(m, "Marker", { k => if arrtery.text(k, "type") == "credits" { .Some(arrtery.number(k, "startTimeOffset")) } else { .None } })
+            out.insert(arrtery.text(m, "ratingKey"), Known { ids: ids(m), year: year(m), credits_ms: if credits.is_empty() { 0 } else { credits[credits.len() - 1] } })
+        } }) })?
+    }
+    out
+}
+
+// ---- who is watching ----------------------------------------------------------------------------------------------
+
+/// Something in the library. `key` changes when a library is made again and may then mean another film; `guid` does not.
+struct Thing { key: str, guid: str }
+fn Thing.name(t: Thing) -> str { "${t.guid} ${t.key}" }
+
+/// `title` is the film itself, or the show.
+struct Session { sitting: arrtery.Sitting, leaf: Thing, title: Thing }
+fn Session.things(s: Session) -> Vec<Thing> { [s.leaf.clone(), s.title.clone()] }
+
+/// Films and episodes. Music, photos and trailers are none of our business.
+fn read_session(kit: arrtery.Kit, m: std.json.DocNode) -> Option<Session> {
+    let episode = arrtery.text(m, "type") == "episode"
+    if !episode && arrtery.text(m, "type") != "movie" { return .None }
+    let part = first_part(m)
+    let user = person(m)
+    let t = tone(m)
+    let leaf = Thing { key: arrtery.text(m, "ratingKey"), guid: arrtery.text(m, "guid") }
+    let title = if episode { Thing { key: arrtery.text(m, "grandparentRatingKey"), guid: arrtery.text(m, "grandparentGuid") } } else { Thing { key: leaf.key.clone(), guid: leaf.guid.clone() } }
+    let id = arrtery.text(m, "sessionKey")
+    let away = false
+    let (player, address) = ("", "")
+    let kbps = 0u64
+    if m.get("Player") is .Some(p) {
+        player = player_name(arrtery.text(p, "title"), arrtery.text(p, "product"))
+        away = p.get("local") is .Some(_) && !arrtery.yes(p, "local")
+        address = arrtery.text(p, "address")
+        if away && arrtery.text(p, "remotePublicAddress") != "" { address = arrtery.text(p, "remotePublicAddress") }
+    }
+    if m.get("Session") is .Some(s) {
+        if id.is_empty() { id = arrtery.text(s, "id") }
+        away = away || arrtery.text(s, "location") == "wan"
+        kbps = arrtery.number(s, "bandwidth")
+    }
+    .Some(Session { leaf, title, sitting: arrtery.Sitting {
+        id, who: user, showing: showing(m, if part.is_empty() { .None } else { kit.place(part) })
+        at_ms: arrtery.number(m, "viewOffset"), length_ms: arrtery.number(m, "duration"), paused: m.get("Player") is .Some(p) && arrtery.text(p, "state") == "paused"
+        video: t.video, sound: t.sound, why: why(t), kbps, player, address, away, captions: t.captions.clone()
+    } })
+}
+
+/// The owner is always account 1 on their own server, here and in the history.
+fn person(m: std.json.DocNode) -> arrtery.Person {
+    let .Some(u) = m.get("User") else { return arrtery.Person { id: "", name: SOMEBODY } }
+    let name = arrtery.text(u, "title")
+    arrtery.Person { id: arrtery.text(u, "id"), name: if name.is_empty() { SOMEBODY } else { name } }
+}
+const SOMEBODY: str = "Somebody"
+
+/// What a session and a line of the history have in common.
+fn showing(m: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.Showing {
+    let key = arrtery.text(m, "ratingKey")
+    if arrtery.text(m, "type") != "episode" {
+        return arrtery.Showing { name: arrtery.Name { kind: .Film, title: arrtery.text(m, "title"), year: year(m), ids: ids(m) }, place, key }
+    }
+    // The ids in here would be the episode's own, and its year the season's.
+    arrtery.Showing {
+        name: arrtery.Name { kind: .Show, title: arrtery.text(m, "grandparentTitle") }
+        season: arrtery.number_if_any(m, "parentIndex"), episode: arrtery.number_if_any(m, "index"), episode_title: arrtery.text(m, "title"), place, key
+    }
+}
+
+fn first_part(m: std.json.DocNode) -> str {
+    let files = arrtery.gather(m, "Media", { v => {
+        let own = arrtery.gather(v, "Part", { p => if arrtery.text(p, "file").is_empty() { .None } else { .Some(arrtery.text(p, "file")) } })
+        if own.is_empty() { .None } else { .Some(own[0].clone()) }
+    } })
+    if files.is_empty() { "" } else { files[0].clone() }
+}
+
+fn player_name(title: str, product: str) -> str {
+    if title.is_empty() || product.is_empty() || title == product { return if title.is_empty() { product.clone() } else { title.clone() } }
+    "$title ($product)"
+}
+
+/// How it gets to the screen.
+struct Tone { video: arrtery.Delivery = .Direct, sound: arrtery.Delivery = .Direct, captions: str = "", burned: bool = false, from: str = "", to: str = "", sound_from: str = "", sound_to: str = "" }
+
+fn tone(m: std.json.DocNode) -> Tone {
+    let t = Tone {}
+    let turned = false
+    let (video, sound) = ("", "")
+    arrtery.each(m, "Media", { v => { arrtery.each(v, "Part", { p => {
+        turned = turned || arrtery.text(p, "decision") == "transcode"
+        arrtery.each(p, "Stream", { s => {
+            let kind = arrtery.number(s, "streamType")
+            let how = arrtery.text(s, "decision")
+            if kind == 1 { video = how }
+            else if kind == 2 && arrtery.yes(s, "selected") { sound = how }
+            else if kind == 3 && arrtery.yes(s, "selected") {
+                t.captions = arrtery.language(if arrtery.text(s, "languageTag") != "" { arrtery.text(s, "languageTag") } else { arrtery.text(s, "languageCode") })
+                t.burned = how == "burn"
+            }
+        } })
+    } }) } })
+    if m.get("TranscodeSession") is .Some(x) {
+        turned = true
+        if arrtery.text(x, "videoDecision") != "" { video = arrtery.text(x, "videoDecision") }
+        if arrtery.text(x, "audioDecision") != "" { sound = arrtery.text(x, "audioDecision") }
+        t.from = arrtery.text(x, "sourceVideoCodec")
+        t.to = arrtery.text(x, "videoCodec")
+        t.sound_from = arrtery.text(x, "sourceAudioCodec")
+        t.sound_to = arrtery.text(x, "audioCodec")
+    }
+    // Without any of this it goes out as it is on disk, whatever the streams say of themselves.
+    if turned { t.video = delivery(video); t.sound = delivery(sound) }
+    t
+}
+fn delivery(how: str) -> arrtery.Delivery { match how { "transcode" | "burn" => .Converted, "copy" => .Remuxed, _ => .Direct } }
+
+/// Plex does not say why. This is what can be seen from outside, and no more than that.
+fn why(t: Tone) -> str {
+    let all: Vec<str> = []
+    if t.video == .Converted {
+        all.push(if t.burned { "The subtitles have to be drawn into the picture." }
+            else if t.from != "" && t.to != "" && t.from != t.to { "The picture is turned from ${codec(t.from)} into ${codec(t.to)}, because the player cannot show it as it is." }
+            else { "The picture is made smaller. The connection is too slow for it, or the player was set that way." })
+    }
+    if t.sound == .Converted {
+        all.push(if t.sound_from != "" && t.sound_to != "" && t.sound_from != t.sound_to { "The sound is turned from ${codec(t.sound_from)} into ${codec(t.sound_to)}, because the player cannot play it as it is." } else { "The sound is made simpler for the player." })
+    }
+    if all.is_empty() && (t.video == .Remuxed || t.sound == .Remuxed) { return "The player cannot open this kind of file, so it is packed anew on the way. Nothing is lost." }
+    std.text.join(all, " ")
+}
+fn codec(c: str) -> str {
+    match c {
+        "h264" => "H.264", "hevc" | "h265" => "HEVC", "av1" => "AV1", "vc1" => "VC-1", "mpeg2video" => "MPEG-2", "mpeg4" => "MPEG-4", "vp9" => "VP9"
+        "aac" => "AAC", "ac3" => "Dolby Digital", "eac3" => "Dolby Digital Plus", "truehd" => "Dolby TrueHD", "dca" | "dts" => "DTS", "flac" => "FLAC", "opus" => "Opus", "mp3" => "MP3", "pcm" => "PCM"
+        _ => std.text.upper(c)
+    }
+}
+
+// ---- what was watched before --------------------------------------------------------------------------------------
+
+/// Plex writes a play down when it was nearly finished, and says who by a number.
+fn history(kit: arrtery.Kit, since: u64) -> Vec<arrtery.Past> needs { arrtery.Web } fails { arrtery.Snag } {
+    let names = accounts(kit)?
+    // The documentation has it as `viewedAt>=…`: the name of the question ends in ">".
+    let ask: Vec<arrtery.Pair> = if since == 0 { [] } else { [arrtery.Pair { key: "viewedAt>", value: "$since" }] }
+    ask.push(arrtery.Pair { key: "sort", value: "viewedAt:asc" })
+    let lines = pages(kit, "/status/sessions/history/all${arrtery.query(ask)}", { m => {
+        let kind = arrtery.text(m, "type")
+        let at = arrtery.number(m, "viewedAt")
+        if at < since || !(kind is "movie" | "episode") { return .None }
+        let who = arrtery.text(m, "accountID")
+        let key = last_of(arrtery.text(m, "historyKey"))
+        let past = arrtery.Past { key: if key.is_empty() { "$who $at" } else { key }, who: arrtery.Person { name: names.lookup(who) ?? SOMEBODY, id: who }, showing: showing(m, .None), at }
+        .Some((past, if kind == "movie" { arrtery.text(m, "ratingKey") } else { last_of(arrtery.text(m, "grandparentKey")) }))
+    } })?
+    // Once a file is gone Plex has no key for it any more, and a name is all that is left.
+    let keys: Vec<str> = []
+    for l in lines { if !l.1.is_empty() && !keys.contains(l.1) { keys.push(l.1.clone()) } }
+    let found = look_up(kit, keys)?
+    let out: Vec<arrtery.Past> = []
+    for l in lines {
+        let p = l.0.clone()
+        if found.lookup(l.1) is .Some(k) { p.showing.name.ids = k.ids; p.showing.name.year = k.year }
+        out.push(p)
+    }
+    out.sort_by({ (a: arrtery.Past, b: arrtery.Past) -> std.Ordering => a.at.cmp(b.at) })
+    out
+}
+fn last_of(path: str) -> str { path[(path.rfind("/") ?? return path.clone()) + 1..].clone() }
+
+/// A server without this still has a history worth having.
+fn accounts(kit: arrtery.Kit) -> Map<str, str> needs { arrtery.Web } fails { arrtery.Snag } {
+    let names: Map<str, str> = Map.new()
+    let _ = read(kit, "/accounts", [], { c => arrtery.each(c, "Account", { a => if arrtery.text(a, "name") != "" { names.insert(arrtery.text(a, "id"), arrtery.text(a, "name")) } }) })?
+    names
+}
+
+// ---- new files ------------------------------------------------------------------------------------------------------
+
+struct Section { id: str, films: bool, folder: str }
+
+fn sections(kit: arrtery.Kit) -> Vec<Section> needs { arrtery.Web } fails { arrtery.Snag } {
+    let out: Vec<Section> = []
+    read(kit, "/library/sections/all", [], { c => arrtery.each(c, "Directory", { d => {
+        let kind = arrtery.text(d, "type")
+        if kind is "movie" | "show" {
+            arrtery.each(d, "Location", { l => if arrtery.text(l, "path") != "" { out.push(Section { id: arrtery.text(d, "key"), films: kind == "movie", folder: arrtery.text(l, "path") }) } })
+        }
+    } }) })? ?? fail refusal(404, "Plex")
+    out
+}
+
+/// Of all libraries that look into this place, the one that looks closest.
+fn section_of(all: Vec<Section>, path: str) -> Option<Section> {
+    let best: Option<Section> = .None
+    for s in all {
+        if !below(s.folder, path) { continue }
+        if best is .Some(b) && b.folder.len() >= s.folder.len() { continue }
+        best = .Some(s.clone())
+    }
+    best
+}
+/// Plex on Windows says `D:\Films`.
+fn slashes(path: str) -> str { path.replace("\\", "/") }
+fn below(folder: str, path: str) -> bool {
+    let top = slashes(folder)
+    slashes(path).starts_with(if top.ends_with("/") { top } else { "$top/" })
+}
+fn above(path: str) -> str { path[..std.num.max(path.rfind("/") ?? 0, path.rfind("\\") ?? 0)].clone() }
+fn is_season(folder: str) -> bool {
+    let name = std.text.lower(last_of(slashes(folder)))
+    for w in ["season", "special", "staffel", "saison", "series "] { if name.starts_with(w) { return true } }
+    false
+}
+
+/// The one folder worth looking into: that of the film or the show. A season's folder may have gone with its last
+/// episode, and then only the show's knows.
+fn folder_of(path: str, library: str) -> str {
+    let own = above(path)
+    let show = if is_season(own) { above(own) } else { own.clone() }
+    for f in [show, own] { if below(library, f) { return f.clone() } }
+    // It lies loose in the library. The folder around it is all of it, and nobody asked for that. Whether Plex heeds the
+    // name of a file is not documented; if not, it sees it at its next own look.
+    path.clone()
+}
+
+fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web } fails { arrtery.Snag } {
+    if places.is_empty() { return }
+    let all = sections(kit)?
+    let trouble: Option<arrtery.Snag> = .None
+    let asked: Vec<str> = []
+    for p in places {
+        let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "arrtery does not know what Plex calls one of your folders.")); continue }
+        let .Some(s) = section_of(all, path) else { trouble = .Some(snag(.Setup, "No library in Plex looks into ${above(path)}. Add its folder to one, in Plex under Settings, Libraries.")); continue }
+        let there = "/library/sections/${s.id}/refresh${arrtery.query([arrtery.Pair { key: "path", value: folder_of(path, s.folder) }])}"
+        if asked.contains(there) { continue }
+        // What went wrong with one place must not keep the others waiting.
+        if send(kit, "POST", there, [])? is .None { trouble = .Some(refusal(404, "Plex")) }
+        asked.push(there)
+    }
+    if trouble is .Some(t) { fail t.clone() }
+}
+
+/// Looks where a new or changed file must be, then under its title. Never through the whole library.
+fn is_there(kit: arrtery.Kit, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Snag } {
+    let path = kit.theirs(place) ?? fail snag(.Setup, "arrtery does not know what Plex calls one of your folders.")
+    let s = section_of(sections(kit)?, path) ?? return false
+    let all = "/library/sections/${s.id}/all"
+    let kind = arrtery.Pair { key: "type", value: if s.films { "1" } else { "4" } }
+    if holds(kit, "$all${arrtery.query([kind.clone(), arrtery.Pair { key: "sort", value: "updatedAt:desc" }])}", path)? { return true }
+    let word = longest_word(title_in(path))
+    if word.is_empty() { return false }
+    let by_name: Vec<arrtery.Pair> = [kind, arrtery.Pair { key: if s.films { "title" } else { "show.title" }, value: word }]
+    if !s.films && numbers_in(path) is .Some(n) {
+        by_name.push(arrtery.Pair { key: "season.index", value: "${n.0}" })
+        by_name.push(arrtery.Pair { key: "episode.index", value: "${n.1}" })
+    }
+    holds(kit, "$all${arrtery.query(by_name)}", path)?
+}
+fn holds(kit: arrtery.Kit, question: str, path: str) -> bool needs { arrtery.Web } fails { arrtery.Snag } {
+    let found = false
+    let _ = read(kit, question, page(0, 100), { c => arrtery.each(c, "Metadata", { m => arrtery.each(m, "Media", { v => arrtery.each(v, "Part", { p => found = found || arrtery.text(p, "file") == path }) }) }) })?
+    found
+}
+
+/// "Paper Lanterns" for "/films/Paper Lanterns (2024)/x.mkv". Titles in Plex have signs that no folder can have, so a
+/// single word of it is asked for.
+fn title_in(path: str) -> str {
+    let own = above(path)
+    let name = last_of(slashes(if is_season(own) { above(own) } else { own }))
+    for mark in [" (", " [", " {"] { name = name[..name.find(mark) ?? name.len()].clone() }
+    name
+}
+fn longest_word(title: str) -> str {
+    let best = ""
+    let word = ""
+    for c in title.chars() {
+        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if word.len() > best.len() { best = word.clone() }
+        word = ""
+    }
+    if word.len() > best.len() { word } else { best }
+}
+/// Season and episode out of "… S01E02 …".
+fn numbers_in(path: str) -> Option<(u32, u32)> {
+    let name = std.text.lower(last_of(slashes(path)))
+    for i in 0..name.len() {
+        if name.byte(i) != 's' { continue }
+        let e = std.text.skip_bytes(name, i + 1, { b => b >= '0' && b <= '9' })
+        if e == i + 1 || e >= name.len() || name.byte(e) != 'e' { continue }
+        let end = std.text.skip_bytes(name, e + 1, { b => b >= '0' && b <= '9' })
+        if end == e + 1 || end - i > 12 { continue }
+        return .Some(((std.num.parse_u64(name[i + 1..e]) ?? continue).to_u32(), (std.num.parse_u64(name[e + 1..end]) ?? continue).to_u32()))
+    }
+    .None
+}

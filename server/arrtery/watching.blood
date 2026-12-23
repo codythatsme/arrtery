@@ -61,6 +61,8 @@ pub shareable service MediaServer {
 pub shareable service Subtitles {
     fn find(about: Heard, languages: Vec<str>) -> Vec<Caption> fails { Snag }
     fn fetch(key: str) -> Vec<u8> fails { Fault, Snag }
+    /// What they call a file, worked out from its size and its first and last 64 kB: `Heard.print`. Empty: they do not.
+    fn print(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str { "" }
 }
 
 @derive(Copy, Eq, Show) pub enum Weight { Quiet, Normal, Urgent }
@@ -69,8 +71,11 @@ pub shareable service Notifier { fn tell(note: Note) -> () fails { Snag } }
 
 /// For services people sign in to in their browser instead of pasting a key. A part that offers it sets `sign_in`.
 @derive(Eq, Show) pub struct Door { url: str, ticket: str }
+/// Settings, ready to be used. It holds secrets, so it has no `Show`. `name` tells it from others: "Attic".
+@derive(Eq) pub struct Earned { name: str = "", settings: Vec<Pair> }
 pub shareable service SignIn {
     fn open() -> Door fails { Snag }
-    /// The settings it earned, once the person is through the door. `.None` until then.
-    fn passed(ticket: str) -> Option<Vec<Pair>> fails { Snag }
+    /// What it earned, once the person is through the door. `.None` until then. More than one, best first, when there
+    /// is something to pick, such as which of their servers. It may be asked again.
+    fn passed(ticket: str) -> Option<Vec<Earned>> fails { Snag }
 }
