@@ -10,11 +10,11 @@ pub fn parts() -> Vec<arrtery.Part> {
 }
 
 /// One per hash, however many orders want it. `users` are the order ids that still do.
-pub struct Torrent {
+pub struct Upload {
     hash: str, title: str, have: Vec<bool>, users: Vec<str> = [], skip: Vec<str> = [], by_hand: bool = false, shared: u64 = 0
 }
 pub struct Engine {
-    torrents: Vec<Torrent> = []
+    uploads: Vec<Upload> = []
     share: u64 = 4                // ticks to go on sharing once nobody here needs it
     adds: u64 = 0
     hidden: bool = false
@@ -22,31 +22,31 @@ pub struct Engine {
     erased: Vec<str> = []
 }
 
-fn name(t: Torrent, i: u64) -> str { "${t.title}.E${i + 1}.mkv" }
-fn wanted(t: Torrent, i: u64) -> bool { !t.skip.contains(name(t, i)) }
-fn left(t: Torrent) -> u64 {
+fn name(t: Upload, i: u64) -> str { "${t.title}.E${i + 1}.mkv" }
+fn wanted(t: Upload, i: u64) -> bool { !t.skip.contains(name(t, i)) }
+fn left(t: Upload) -> u64 {
     let n: u64 = 0
     for i in 0..t.have.len() { if wanted(t, i) && !t.have[i] { n += 1 } }
     n
 }
-fn seedless(t: Torrent) -> bool { t.hash.contains("dead") }
+fn seedless(t: Upload) -> bool { t.hash.contains("dead") }
 fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
 
 pub fn Engine.tick(mut e: Engine) -> () {
     if e.jammed { return }
-    for t in mut e.torrents {
+    for t in mut e.uploads {
         if left(t) == 0 { t.shared += 1; continue }
         if seedless(t) { continue }
         for i in 0..t.have.len() { if wanted(t, i) && !t.have[i] { t.have[i] = true; break } }
     }
     let share = e.share
-    let kept: Vec<Torrent> = []
-    for t in std.mem.take(mut e.torrents) {
+    let kept: Vec<Upload> = []
+    for t in std.mem.take(mut e.uploads) {
         if t.users.len() == 0 && !t.by_hand && t.shared >= share { e.erased.push(t.hash.clone()) } else { kept.push(t.clone()) }
     }
-    e.torrents = move kept
+    e.uploads = move kept
 }
-fn state(e: Engine, t: Torrent) -> arrtery.State {
+fn state(e: Engine, t: Upload) -> arrtery.State {
     if left(t) == 0 { return .Done }
     if e.jammed { return .Waiting { on: snag(.Storage, "the disk is not there") } }
     if seedless(t) { return .Waiting { on: snag(.Supply, "nobody has it right now") } }
@@ -54,7 +54,7 @@ fn state(e: Engine, t: Torrent) -> arrtery.State {
 }
 fn view(e: Engine) -> arrtery.View {
     let jobs: Vec<arrtery.Job> = []
-    for t in e.torrents {
+    for t in e.uploads {
         let got: u64 = 0
         for h in t.have { if h { got += 1 } }
         let ids = t.users.clone()
@@ -65,16 +65,16 @@ fn view(e: Engine) -> arrtery.View {
 }
 fn files(e: Engine, id: str) -> Vec<arrtery.File> {
     let out: Vec<arrtery.File> = []
-    for t in e.torrents { if t.users.contains(id) || t.hash == id {
+    for t in e.uploads { if t.users.contains(id) || t.hash == id {
         for i in 0..t.have.len() {
-            let at = arrtery.Place { root: "torrents", path: "${t.title}/${name(t, i)}" }
+            let at = arrtery.Place { root: "uploads", path: "${t.title}/${name(t, i)}" }
             out.push(arrtery.File { name: name(t, i), bytes: 1, hold: if t.have[i] { .Lent { at } } else { .Coming } })
         }
     } }
     out
 }
 fn add(mut e: Engine, o: arrtery.Order) -> () {
-    for t in mut e.torrents { if o.parcel.prints.contains(t.hash) {
+    for t in mut e.uploads { if o.parcel.prints.contains(t.hash) {
         if !t.users.contains(o.id) { t.users.push(o.id.clone()) }
         // Alone with it we may narrow it; with others in it, more may come but never less.
         if t.users.len() == 1 && !t.by_hand { t.skip = o.skip.clone() }
@@ -83,18 +83,18 @@ fn add(mut e: Engine, o: arrtery.Order) -> () {
     e.adds += 1
     let have: Vec<bool> = []
     for _ in 0..o.parcel.bytes { have.push(false) }
-    e.torrents.push(Torrent { hash: o.parcel.prints[0].clone(), title: o.title.clone(), have, users: [o.id.clone()], skip: o.skip.clone() })
+    e.uploads.push(Upload { hash: o.parcel.prints[0].clone(), title: o.title.clone(), have, users: [o.id.clone()], skip: o.skip.clone() })
 }
 fn leave(mut e: Engine, id: str, when: arrtery.When) -> () {
-    let kept: Vec<Torrent> = []
-    for t in std.mem.take(mut e.torrents) {
+    let kept: Vec<Upload> = []
+    for t in std.mem.take(mut e.uploads) {
         let u = t.clone()
         let mine = u.users.contains(id)
         u.users.retain({ x => x != id })
         let idle = mine && u.users.len() == 0 && !u.by_hand
         if idle && (when == .Now || left(u) > 0) { e.erased.push(u.hash.clone()) } else { kept.push(move u) }
     }
-    e.torrents = move kept
+    e.uploads = move kept
 }
 pub layer Swarm(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Grabber {
     fn look() -> arrtery.View fails { arrtery.Snag } {

@@ -86,9 +86,21 @@ pub fn first() -> () needs { arrtery.Grabber, World } fails { Broken } {
     if job("a dropped job is gone", "dead")? is .Some(j) { fail Broken { law: "a dropped job is gone", saw: "$j" } }
 
     World.hide(true)
-    let blind = try { "${arrtery.Grabber.look()?.jobs.len()} jobs" } catch { arrtery.Snag { .. } => "" }
-    if blind != "" { fail Broken { law: "a grabber that cannot see says so", saw: blind } }
+    let blind = try arrtery.Grabber.look()
+    if blind is .Ok(v) { fail Broken { law: "a grabber that cannot see says so", saw: "${v.jobs.len()} jobs" } }
+    let far = order("far", sample(.Good, "far")?)
+    let took = true
+    try { arrtery.Grabber.put(far)? } catch { arrtery.Fault { .. } | arrtery.Snag { .. } => took = false }
     World.hide(false)
+    if job("what it says it took it has", "far")?.is_some() != took { fail Broken { law: "what it says it took it has", saw: "took it: $took" } }
+    put("an order is taken", far)?
+    drop("a job can be dropped", "far", .Now)?
+    if job("a dropped job is gone", "far")? is .Some(j) { fail Broken { law: "a dropped job is gone", saw: "$j" } }
+    // The client lost it, and the owner wants it after all.
+    put("an order whose job is gone can be put again", far)?
+    let anew = settle("an order whose job is gone can be put again", "far")?
+    if anew != .Done { fail Broken { law: "an order whose job is gone can be put again", saw: "$anew" } }
+    drop("a job can be dropped", "far", .Now)?
 
     put("an order is taken", order("jam", sample(.Good, "jam")?))?
     World.jam(true)

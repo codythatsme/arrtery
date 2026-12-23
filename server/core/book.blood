@@ -32,7 +32,7 @@ pub struct Round {
 }
 
 /// Somebody else changed the order meanwhile. Nothing is wrong; the next look starts from what they wrote.
-struct Changed {}
+@derive(Copy) struct Changed {}
 
 const GONE_AFTER: u32 = 3
 /// The most time one look may add to `Order.still`. While arrtery was off, nobody was watching whether things moved.
@@ -68,14 +68,14 @@ fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64
     // them would otherwise leave the next look with a single job gone, which means something else.
     for o in mut mine {
         try { miss(mut o, v, together, me, now)? } catch {
-            Changed {} => {}
+            Changed {} => continue
             _ => ?
         }
     }
     let room = v.room
     for o in mut mine {
         try { step(mut o, v, mut room, me, now)? } catch {
-            Changed {} => {}
+            Changed {} => continue
             arrtery.Snag { cause, said, until } => hitch(mut o, arrtery.Snag { cause, said, until }, now)?
         }
         if o.is_live() && o.is_lost() { r.lost.push(o.id) }
@@ -105,7 +105,8 @@ fn claim(mut r: Round, v: arrtery.View, mine: Vec<Order>, desk: ConnectionId, me
         let known = Ledger.get(id)?
         if known is .Some(o) && o.grabber == desk {
             // We are done with it and the grabber still has it: it came back from a backup, or never heard us.
-            if !o.is_open() { try { arrtery.Grabber.drop(j.id, .AfterUse)? } catch { arrtery.Snag { .. } => {} } }
+            // Should it not listen now either, the next look tries again.
+            if !o.is_open() { arrtery.Grabber.drop(j.id, .AfterUse) ?? continue }
             continue
         }
         // Ours by name, and not in the book: the book was put back to an older day. Never use that number again.
@@ -151,7 +152,7 @@ fn hitch(mut o: Order, s: arrtery.Snag, now: u64) -> () needs { Ledger } fails {
     // "It is there" and nothing is there: that may be a slow network share, or it may never come.
     if o.stage == .Held && s.cause == .Supply && o.still > patience(o.urgency).give_up {
         try { leave(mut o, .Stalled, now)? } catch {
-            Changed {} => {}
+            Changed {} => { return }
             _ => ?
         }
         return
@@ -173,7 +174,7 @@ fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () n
         }
     }
     let seen = v.jobs.find({ j => j.id == told })
-    match o.stage.clone() {
+    match o.stage {
         .Closed { .. } => {}
         .Leaving { how } => let_go(mut o, how, told, seen.is_some(), now)?
         .Asked => {
@@ -208,7 +209,7 @@ fn held(mut o: Order, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Cha
 }
 
 /// Tells the grabber, whether for the first time or again. The order was written down long before.
-fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
+fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arrtery.Grabber, Ledger } fails { arrtery.Snag, Changed } {
     let p = Ledger.parcel(o.id)?
     for w in o.passwords {
         if !p.passwords.contains(w) { p.passwords.push(w.clone()) }
