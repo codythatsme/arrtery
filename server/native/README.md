@@ -58,7 +58,9 @@ let id = native.write { mut tx =>
 | | Needs |
 |---|---|
 | macOS, arm64 | The command line tools. libcurl is part of the system. |
-| Debian 12 and 13, Ubuntu 22.04 and newer; x86-64 and arm64 | To build: `clang libc6-dev libcurl4-openssl-dev`. To run: `ca-certificates` and `libcurl4`, which newer releases call `libcurl4t64`. |
+| Debian 12 and newer, Ubuntu 22.04 and newer; x86-64 and arm64 | To build: `clang libc6-dev libcurl4-openssl-dev`. To run: `ca-certificates` and `libcurl4`, called `libcurl4t64` from Debian 13 and Ubuntu 24.04 on. |
+
+Blood wants clang 16 or newer. On Debian 12 the package is `clang-16`; Ubuntu 22.04 has none that new, so take it from [apt.llvm.org](https://apt.llvm.org).
 
 `-lcurl` is the only thing linked, on every system. SQLite is compiled from [`vendor/`](vendor/README.md) with the settings in [`c/sqlite.c`](c/sqlite.c).
 

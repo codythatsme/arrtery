@@ -64,6 +64,18 @@ test "text and bytes of any length and content" {
     } }
 }
 
+test "a list is several holes, and an empty one a mistake" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        for name in ["one", "two", "three"] { run(sql"INSERT INTO films(name) VALUES ($name)")? }
+        let some: Vec<i64> = [1, 3]
+        assert column<str>(sql"SELECT name FROM films WHERE id IN ${sql.list(some)} ORDER BY id")? == ["one", "three"]
+        let none: Vec<i64> = []
+        assert (try column<str>(sql"SELECT name FROM films WHERE id IN ${sql.list(none)}")) is .Err(DbTrouble { why: .Wrong, .. })
+        assert value<Option<f64>>(sql"SELECT ${0.0f64 / 0.0f64}")? is .None         // SQLite has no NaN
+    } }
+}
+
 test "a write is all or nothing" {
     provide { C } { provide { Db.Memory } {
         films()?
