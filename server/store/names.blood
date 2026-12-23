@@ -1,0 +1,48 @@
+/// Names that could mean two things, and what the owner said they mean.
+namespace store
+
+/// A name nobody could settle. `could_be`: the likeliest first.
+@derive(Eq, Show) pub struct Unsure { name: str, said: str, could_be: Vec<core.UnitId> }
+/// What the owner said. No units: it is nothing of this title.
+@derive(Eq, Show) pub struct Settled { name: str, units: Vec<core.UnitId> }
+
+@derive(sql.Row) struct UnsureRow { name: str, said: str, units: str }
+@derive(sql.Row) struct SettledRow { name: str, units: str }
+
+pub fn unsure_names(title: core.TitleId) -> Vec<Unsure> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<Unsure> = []
+    for r in native.rows<UnsureRow>(sql"SELECT name, said, units FROM unsure WHERE title = ${title.n} ORDER BY id")? { out.push(Unsure { name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)? }) }
+    out
+}
+pub fn settled_names(title: core.TitleId) -> Vec<Settled> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<Settled> = []
+    for r in native.rows<SettledRow>(sql"SELECT name, units FROM settled WHERE title = ${title.n}")? { out.push(Settled { name: r.name.clone(), units: unit_ids_in(r.units)? }) }
+    out
+}
+/// Asked once: the same name again changes only why, and what it could be.
+fn put_unsure(mut tx: native.Tx, title: u64, u: Unsure, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"INSERT INTO unsure(title, name, said, units, at) VALUES ($title, ${u.name}, ${u.said}, ${ids_text(u.could_be)}, $now) ON CONFLICT(title, name) DO UPDATE SET said = excluded.said, units = excluded.units")?
+}
+pub fn ask_name(title: core.TitleId, u: Unsure, now: u64) needs { native.Db } fails { native.DbTrouble } { native.write { mut tx => put_unsure(mut tx, title.n, u, now)? }? }
+
+/// Keeps the answer for good. When the name is that of a video in a root, the video is ours from now on, or left alone.
+/// False: some of these units are not of this title.
+pub fn settle_name(title: core.TitleId, name: str, units: Vec<core.UnitId>, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        for u in units {
+            if tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${u.n} AND title = ${title.n}")? == 0 { return false }
+        }
+        tx.run(sql"INSERT INTO settled(title, name, units, at) VALUES (${title.n}, $name, ${ids_text(units)}, $now) ON CONFLICT(title, name) DO UPDATE SET units = excluded.units, at = excluded.at")?
+        tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $name")?
+        for v in tx.rows<VideoRow>(sql"SELECT f.newcomer, f.root, f.path, f.bytes FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE f.path = $name AND n.title = ${title.n}")? {
+            if units.is_empty() {
+                leave_video(mut tx, v, now)?
+                continue
+            }
+            place_video(mut tx, title, v, units, now)?
+            match_captions(mut tx, v.root, core.folder_of(v.path))?
+        }
+        tidy_newcomers(mut tx)?
+        true
+    }?
+}
