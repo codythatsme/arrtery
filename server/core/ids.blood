@@ -1,0 +1,33 @@
+/// Numbers the store gives out. Each has a type of its own, so one can never stand in for another.
+/// None of them ever leaves arrtery, except an order's, which travels as `OrderId.told`.
+namespace core
+
+@derive(Copy, Eq, Ord, Hash, Show) pub struct TitleId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct UnitId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct WantId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct RequesterId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct OrderId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct FileId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct TrackId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct PlayId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct ConnectionId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct SuggestionId { n: u64 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct NewsId { n: u64 }
+
+/// What a grabber calls an order: "k3-17". `me` tells one arrtery from another that uses the same client.
+pub fn OrderId.told(id: OrderId, me: str) -> str { "$me-${id.n}" }
+
+/// The order behind a grabber's job, if this arrtery made it.
+pub fn OrderId.from_told(told: str, me: str) -> Option<OrderId> {
+    let front = "$me-"
+    if me == "" || !told.starts_with(front) { return .None }
+    let digits = told[front.len()..].clone()
+    if digits == "" || digits.len() > 18 { return .None }
+    for i in 0..digits.len() {
+        if !std.text.is_ascii_digit(digits.byte(i)) { return .None }
+    }
+    let n = std.text.parse_u64(digits) ?? { return .None }
+    // "k3-007" was not made by us, whatever it looks like.
+    let id = OrderId { n }
+    if id.told(me) == told { .Some(id) } else { .None }
+}

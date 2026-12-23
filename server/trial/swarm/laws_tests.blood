@@ -1,0 +1,22 @@
+namespace swarm
+
+layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.World {
+    fn parcel(sort: trial.Sort, name: str) -> Option<arrtery.Parcel> {
+        match sort { .Good => .Some(parcel("btih:$name", 3)), .Dead => .Some(parcel("btih:dead-$name", 3)), .Locked => .None }
+    }
+    fn tick() -> () { std.sync.Shared.with_mutex(e) { mut e => e.tick() } }
+    fn jam(on: bool) -> () { std.sync.Shared.with_mutex(e) { mut e => e.jammed = on } }
+    fn hide(on: bool) -> () { std.sync.Shared.with_mutex(e) { mut e => e.hidden = on } }
+    fn by_hand(parcel: arrtery.Parcel) -> () {
+        std.sync.Shared.with_mutex(e) { mut e => e.torrents.push(Torrent { hash: parcel.prints[0].clone(), title: "By hand", have: [false, false, false], by_hand: true }) }
+    }
+}
+
+test "the stand-in torrent engine keeps the same laws" {
+    let e = std.sync.Shared.new_mutex(Engine {})
+    let r = try { provide { std.tasks.PoolTasks, Swarm(e), Rig(e) } { trial.first()? } }
+    let again = try { provide { std.tasks.PoolTasks, Swarm(e), Rig(e) } { trial.second()? } }
+    std.sync.Shared.release_mutex(move e)
+    r?
+    again?
+}

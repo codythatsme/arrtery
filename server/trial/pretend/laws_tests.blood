@@ -1,0 +1,41 @@
+namespace pretend
+
+layer Rig(c: std.sync.Shared<std.sync.Mutex<Client>>): trial.World {
+    fn parcel(sort: trial.Sort, name: str) -> Option<arrtery.Parcel> {
+        let p = match sort { .Good => "good", .Dead => "dead", .Locked => "locked" }
+        .Some(parcel("$p-$name"))
+    }
+    fn tick() -> () { std.sync.Shared.with_mutex(c) { mut c => c.tick() } }
+    fn jam(on: bool) -> () { std.sync.Shared.with_mutex(c) { mut c => c.jammed = on } }
+    fn hide(on: bool) -> () { std.sync.Shared.with_mutex(c) { mut c => c.hidden = on } }
+    fn by_hand(parcel: arrtery.Parcel) -> () {
+        std.sync.Shared.with_mutex(c) { mut c => c.items.push(Item { id: "nzo_${c.items.len()}", title: "By hand", parcel: parcel.clone() }) }
+    }
+}
+
+fn lives(fault: Bug) -> Result<(), trial.Broken> {
+    let c = std.sync.Shared.new_mutex(Client { fault })
+    let r = try { provide { Pretend(c), Rig(c) } { trial.first()? } }
+    if r.is_ok() {
+        if fault == .Forgets { std.sync.Shared.with_mutex(c) { mut c => c.items.clear() } }
+        r = try { provide { Pretend(c), Rig(c) } { trial.second()? } }
+    }
+    std.sync.Shared.release_mutex(move c)
+    r
+}
+test "the pretend client keeps the laws" { lives(.None)? }
+test "each mistake breaks the law it should" {
+    let want: Vec<(Bug, str)> = [
+        (.Doubles, "one order is one job"),
+        (.Forgets, "a finished job outlives a restart"),
+        (.Empties, "a grabber that cannot see says so"),
+        (.Blames, "a missing disk is not the post's fault"),
+        (.Fidgets, "a report changes only when something moved"),
+        (.Grabs, "what a person added is never touched"),
+        (.Shares, "what is ours to move says whose it is"),
+    ]
+    for w in want {
+        let r = lives(w.0)
+        assert r is .Err(b) && b.law == w.1
+    }
+}

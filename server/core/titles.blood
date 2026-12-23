@@ -1,0 +1,134 @@
+/// Facts about films, shows and the units in them. Whether something is "missing" is not a fact; see `status`.
+namespace core
+
+pub struct Title {
+    id: TitleId
+    name: arrtery.Name
+    about: str = ""
+    poster: str = ""
+    language: str = ""                    // the one it was made in, as "en"
+    country: str = ""
+    minutes: u32 = 0                      // of a film, or a usual episode. 0: nobody says
+    ended: bool = false                   // no more episodes are expected
+    aliases: Vec<arrtery.Alias> = []
+    namesake: bool = false                // another real title goes by this name, so the name alone settles nothing
+    home: Option<arrtery.Place> = .None   // the folder its files go in. Chosen once, so a new name moves nothing
+    choice: Option<Choice> = .None        // only when the owner chose for this title alone
+    added: u64 = 0
+}
+
+/// The smallest thing a person can watch. Its id never changes, however sources come to count it.
+pub struct Unit {
+    id: UnitId
+    title: TitleId
+    numbers: Vec<Number> = []             // none for a film
+    name: str = ""
+    out: Out = .Unknown
+    minutes: u32 = 0                      // 0: as long as its title says
+    let_go: Option<u64> = .None           // when the owner gave it up. Only somebody asking later brings it back
+}
+
+/// Ways of counting a show's episodes. `Aired` is the one people see and files are named by.
+@derive(Eq, Show) pub enum Numbering { Aired, Absolute, Scene, Other { name: str } }
+/// Season 0 holds the specials. Absolute numbers have no season, so it is 0 there too and means nothing.
+@derive(Eq, Show) pub struct Number { by: Numbering, season: u32, episode: u32 }
+
+/// When a unit can first be watched.
+@derive(Copy, Eq, Show) pub enum Out { Unknown, Day { day: i64 }, At { secs: u64 } }
+
+const DAY: u64 = 86_400
+const HOUR: u64 = 3_600
+const MINUTE: u64 = 60
+
+/// "2026-12-24", or a moment such as "2026-12-24T20:00:00-05:00". Anything else is unknown.
+pub fn Out.from_text(s: str) -> Out {
+    if s.len() == 10 {
+        let d = std.time.parse_date(s) ?? { return .Unknown }
+        return .Day { day: std.time.days_from_civil(d) }
+    }
+    let t = std.time.parse_rfc3339(s) ?? { return .Unknown }
+    let secs = if t.ns > 0 { t.ns.to_u64() / 1_000_000_000 } else { 0 }
+    .At { secs }
+}
+/// Midnight UTC at the start of a day. Days before 1970 all count as 1970, which is long enough ago for every use here.
+fn seconds_at(day: i64) -> u64 {
+    if day <= 0 { 0 } else { day.to_u64() * DAY }
+}
+
+/// From when it can be looked for. A day without a time counts from its end, UTC.
+/// `.None`: nobody knows, and nothing suggests that it is out.
+pub fn out_at(t: Title, u: Unit) -> Option<u64> {
+    match u.out {
+        .At { secs } => .Some(secs)
+        .Day { day } => .Some(seconds_at(day + 1))
+        .Unknown => match t.name.kind {
+            .Film => match t.name.year {
+                .Some(y) => .Some(year_begins(y + 1))
+                .None => .None
+            }
+            // A show that has ended has shown everything it had.
+            .Show => if t.ended { .Some(0) } else { .None }
+        }
+    }
+}
+/// The earliest moment a real copy could exist. A day begins fourteen hours early in the farthest east.
+pub fn real_from(u: Unit) -> u64 {
+    match u.out {
+        .At { secs } => secs - std.num.min(secs, DAY)
+        .Day { day } => {
+            let s = seconds_at(day)
+            s - std.num.min(s, DAY)
+        }
+        .Unknown => 0
+    }
+}
+fn year_begins(year: u32) -> u64 {
+    if year < 1970 || year > 9999 { return 0 }
+    seconds_at(std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: 1, day: 1 }))
+}
+pub fn is_out(t: Title, u: Unit, now: u64) -> bool { out_at(t, u) is .Some(at) && at <= now }
+
+/// "24 December 2026", or nothing when it is not known.
+pub fn Out.said(o: Out) -> str {
+    let day = match o {
+        .Unknown => { return "" }
+        .Day { day } => day
+        .At { secs } => (secs / DAY).to_i64()
+    }
+    if day < std.time.CIVIL_MIN_DAY || day > std.time.CIVIL_MAX_DAY { return "" }
+    let d = std.time.civil_from_days(day)
+    "${d.day.to_u64()} ${std.time.month_long(d.month)} ${d.year}"
+}
+
+pub fn Unit.number(u: Unit, by: Numbering) -> Option<Number> {
+    for n in u.numbers {
+        if n.by == by { return .Some(n.clone()) }
+    }
+    .None
+}
+/// The season people see it in. A film has none.
+pub fn Unit.season(u: Unit) -> Option<u32> {
+    match u.number(.Aired) {
+        .Some(n) => .Some(n.season)
+        .None => .None
+    }
+}
+/// "S01E02", or nothing for a film.
+pub fn Unit.label(u: Unit) -> str {
+    if u.number(.Aired) is .Some(n) { return "S${two(n.season)}E${two(n.episode)}" }
+    if u.number(.Absolute) is .Some(n) { return "E${two(n.episode)}" }
+    ""
+}
+fn two(n: u32) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+/// "The Long Quiet S01E02", as News puts it.
+pub fn said_unit(t: Title, u: Unit) -> str {
+    let l = u.label()
+    if l == "" { t.name.title.clone() } else { "${t.name.title} $l" }
+}
+
+pub fn Unit.long(u: Unit, t: Title) -> Minutes {
+    let n = if u.minutes > 0 { u.minutes } else { t.minutes }
+    if n > 0 { Minutes.exactly(n.to_u64()) } else { Minutes.usual(t.name.kind) }
+}
