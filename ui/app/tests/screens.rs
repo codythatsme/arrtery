@@ -169,6 +169,7 @@ fn a_connection_done_before_is_shown_and_can_be_changed_without_its_secret() {
     press(&mut rt, "button", "Change it");
     see(&rt, "Connect SABnzbd.");
     press(&mut rt, "button", "Connect");
+    assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["id"], 3, "a try can use the secret the server has");
     let put = &sent(&stage, Method::Put)[0];
     assert_eq!(put.path, "/api/connections/3");
     let settings = &put.body.as_ref().unwrap()["settings"];
