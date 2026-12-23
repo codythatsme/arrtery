@@ -39,11 +39,15 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 
 | | |
 |---|---|
-| `ARRTERY_HOME` | Its folder: database, keys, everything. |
-| `ARRTERY_PORT` | Where to listen. |
+| `ARRTERY_HOME` `--home` | Its folder: database, keys, everything. |
+| `ARRTERY_PORT` `--port` | Where to listen. |
+| `ARRTERY_ADDRESS` `--address` | On which of this machine's addresses. Development builds listen on `127.0.0.1` unless told otherwise. |
+| `ARRTERY_WEB` `--web` | The folder with the app. `web` beside the program unless told otherwise. |
 | `ARRTERY_WORLD` | The world's address. Development builds only. |
-| `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then). Development builds read it whenever they need the time. The world rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
+| `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then), perhaps with a fraction behind it. Development builds read it whenever they need the time. The world rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
 | `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. The harness always removes it. |
+
+A development build also has `POST /dev/ask {"url": …}`, which makes a task ask that address and write the answer down, and `GET /dev/asked`, which shows it. They stand in for the first extension until there is one.
 
 It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`, and lose nothing on `KILL`.
 

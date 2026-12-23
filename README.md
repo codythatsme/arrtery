@@ -15,7 +15,7 @@ Ask for a film or a show. arrtery finds it, downloads it, files it, adds subtitl
 
 ## Try it
 
-You need macOS 15+ on Apple silicon, or Linux with glibc 2.27+, and Python 3.11 or later.
+You need macOS 15+ on Apple silicon, or Linux with glibc 2.27+, Python 3.11 or later, [rustup](https://rustup.rs) and Node 22 or later. `./dev setup` says what is missing.
 
 ```sh
 ./dev setup     # fetch the pinned toolchains

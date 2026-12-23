@@ -5,12 +5,13 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 ## One command
 
 ```sh
-./dev setup                # pinned toolchains, vendored SQLite
+./dev setup                # pinned toolchains and tools
 ./dev check                # format, types, lints, and the rules in tools/rules.py
-./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world
+./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world; and a database killed 40 times
 ./dev e2e [-k name]        # the real server against the pretend world
 ./dev ui                   # the app, headless: screenshots and element trees in out/ui/
 ./dev run                  # everything on http://localhost:4747
+./dev build                # what people run: out/arrtery-release and out/web
 ./dev verify               # all of the above. CI runs exactly this.
 ```
 
@@ -32,11 +33,12 @@ Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show
 
 - Rules are pure functions over plain structs with tests beside them (`foo_tests.blood`). Effects go through a `service` in `needs { … }`.
 - There are no trait objects. Runtime choice is a `match` in `app` around `provide { Layer(..) }`. A trait method cannot do I/O; a service can.
-- `blood check` does not reach code nothing calls. Build `app.main` before believing wiring.
+- `blood check` does not reach code nothing calls. Build the server before believing wiring.
+- The server has two entries: `app.main` is what people run, `app.dev.main` is for `./dev` and the tests. Only the second knows of the pretend world.
 - A blocking C call ignores cancellation and holds a worker. Always pass a timeout. Never call `Web` or anything slow from an HTTP handler; hand it to a task.
 - A trap in a handler ends the process. No `v[i]`, unchecked arithmetic or `unwrap` on anything that came from outside: use `get_view`, `?`, `??`.
 - `std.Map` has a predictable hash. Use `std.SecureMap` for keys that strangers choose.
-- HTTP defaults cut off slow downloads (30 s) and big answers (16 MiB). `app` raises both; keep a test on it.
+- HTTP defaults cut off slow downloads (30 s) and big answers (16 MiB). `server/app/start.blood` raises both, and `tests/e2e/test_serving.py` downloads slowly to prove it.
 - One statement a line. Say *why* in comments, in plain words, and only where the code cannot.
 
 ## Writing the app
