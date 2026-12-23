@@ -522,7 +522,6 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
                     row()
                         .key(part.id.clone())
                         .role("button")
-                        .label(format!("{}. {}", part.name, part.about))
                         .w_full()
                         .gap(14.0)
                         .py(18.0)

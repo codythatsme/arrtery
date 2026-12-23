@@ -7,6 +7,7 @@ Every file but index.html carries a fingerprint in its name, so it can be cached
 brotli (.br) and a gzip (.gz) copy beside it. `files.json` lists them with their sizes.
 """
 import argparse
+import base64
 import concurrent.futures
 import gzip
 import hashlib
@@ -19,7 +20,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tomllib
 import urllib.request
 
 UI = pathlib.Path(__file__).resolve().parent
@@ -41,9 +41,9 @@ BINDGEN_SUMS = {
 
 def bindgen() -> pathlib.Path:
     """The pinned wasm-bindgen, fetched once."""
-    locked = {p["name"]: p["version"] for p in tomllib.loads((UI / "Cargo.lock").read_text())["package"]}
-    if locked["wasm-bindgen"] != BINDGEN:
-        sys.exit(f"Cargo.lock has wasm-bindgen {locked['wasm-bindgen']} but build.py pins {BINDGEN}")
+    locked = re.search(r'name = "wasm-bindgen"\nversion = "([^"]+)"', (UI / "Cargo.lock").read_text()).group(1)
+    if locked != BINDGEN:
+        sys.exit(f"Cargo.lock has wasm-bindgen {locked} but build.py pins {BINDGEN}")
     cpu = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
     host = f"{cpu}-apple-darwin" if sys.platform == "darwin" else f"{cpu}-unknown-linux-musl"
     name = f"wasm-bindgen-{BINDGEN}-{host}"
@@ -61,7 +61,7 @@ def bindgen() -> pathlib.Path:
     pack = fresh / "pack.tar.gz"
     pack.write_bytes(body)
     with tarfile.open(pack) as tar:
-        tar.extractall(fresh, filter="data")
+        tar.extractall(fresh)  # its checksum was just checked
     pack.unlink()
     shutil.rmtree(tool.parent, ignore_errors=True)
     (fresh / name).rename(tool.parent)
@@ -148,8 +148,9 @@ def main() -> None:
             sys.exit(f"{bit} imports another file, which build.py does not rename yet")
         where = bit.relative_to(glue).as_posix()
         named[where] = hashed(made, f"js/{bit.stem}.js", bit.read_bytes())
-        js = js.replace(f"./{where}", f"./{named[where]}")
-    left = re.findall(r"""['"]\./snippets/[^'"]+""", js)
+        # Only where it is imported. The wasm asks for its imports by the old name, which has to stay.
+        js = re.sub(rf"""(from\s*['"])\./{re.escape(where)}(['"])""", rf"\g<1>./{named[where]}\g<2>", js)
+    left = re.findall(r"""from\s*['"]\./snippets/[^'"]+""", js)
     if left:
         sys.exit(f"files left without a fingerprint: {left}")
     js_name = hashed(made, "app.js", js.encode())
@@ -164,7 +165,7 @@ def main() -> None:
         page = page.replace(hole, name)
     page = page.replace("{bits}", "\n".join(f'<link rel="modulepreload" href="./{n}">' for n in named.values()))
     # What a strict Content-Security-Policy needs to know about the scripts written in the page.
-    inline = ["sha256-" + __import__("base64").b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in re.findall(r"<script[^>]*>(.+?)</script>", page, re.S)]
+    inline = ["sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in re.findall(r"<script[^>]*>(.+?)</script>", page, re.S)]
     (made / "index.html").write_text(page)
 
     files = sorted(p for p in made.rglob("*") if p.is_file())

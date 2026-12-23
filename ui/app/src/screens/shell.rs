@@ -4,7 +4,7 @@ use super::{activity, home, library, requests, settings, title};
 use crate::look::parts::{hair, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
-use rune::{El, Icon, LiveRegion, ScrollSpec, Transition, Tx, col, el, row, text};
+use rune::{El, Icon, ScrollSpec, Transition, Tx, col, el, row, text};
 
 const PLACES: [(Route, &str, &Icon); 5] = [
     (Route::Home, "Home", &icons::HOME),
@@ -136,8 +136,8 @@ fn tally(l: &Look, n: usize) -> El {
 
 fn toast(l: &Look, words: &str) -> El {
     let up = if l.wide { 28.0 } else { BOTTOM + l.safe[2] + 14.0 };
-    row().key("toast").pin(Some(20.0), None, Some(20.0), Some(up)).justify_center().raise().inert().child(
-        row().key("words").max_w_full().px(20.0).py(13.0).radius(24.0).fill(l.c.ink).shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28)).child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap().shrink()).live_region(LiveRegion::Polite).transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
+    row().key("toast").pin(Some(20.0), None, Some(20.0), Some(up)).justify_center().raise().child(
+        row().key("words").max_w_full().px(20.0).py(13.0).radius(24.0).fill(l.c.ink).shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28)).child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap().shrink()).transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
     )
 }
 

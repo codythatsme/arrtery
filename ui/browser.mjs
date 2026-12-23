@@ -1,0 +1,280 @@
+#!/usr/bin/env node
+// The real browser build in headless Chromium, in front of ui/serve.py.
+//
+//     ui/browser.mjs [--out out/ui] [--web out/web] [NAME…]
+//
+// Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
+// http from another name, where a browser gives a page less. Writes browser-*.png and fails loudly.
+// Set CHROMIUM to use another Chromium.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ui = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flag = (name, usual) => { const at = args.indexOf(name); return at < 0 ? usual : args.splice(at, 2)[1]; };
+const out = path.resolve(flag('--out', path.join(ui, '../out/ui')));
+const web = path.resolve(flag('--web', path.join(ui, '../out/web')));
+fs.mkdirSync(out, { recursive: true });
+
+function chromium() {
+  if (process.env.CHROMIUM) return process.env.CHROMIUM;
+  for (const home of ['Library/Caches/ms-playwright', '.cache/ms-playwright'].map((p) => path.join(os.homedir(), p))) {
+    if (!fs.existsSync(home)) continue;
+    for (const kind of fs.readdirSync(home).filter((n) => n.startsWith('chromium')).sort().reverse()) {
+      for (const inner of fs.readdirSync(path.join(home, kind))) {
+        for (const name of ['chrome-headless-shell', 'headless_shell', 'chrome']) {
+          const tool = path.join(home, kind, inner, name);
+          if (fs.existsSync(tool)) return tool;
+        }
+      }
+    }
+  }
+  throw new Error('No Chromium found. Set CHROMIUM to one.');
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const firstLine = (stream, match) => new Promise((done, fail) => {
+  let said = '';
+  stream.on('data', (d) => { said += d; const m = said.match(match); if (m) done(m[0]); });
+  stream.on('end', () => fail(new Error(`ended before saying ${match}: ${said.slice(-400)}`)));
+});
+
+/** One browser, one page, one pretend server. Everything it starts, it stops. */
+async function visit({ fresh = false, size, touch = false, dark = false, host = '127.0.0.1', at = '' }, play) {
+  const server = spawn(path.join(ui, 'serve.py'), ['--web', web, ...(fresh ? ['--fresh'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arrtery-browser-'));
+  let browser;
+  try {
+    const base = await firstLine(server.stdout, /http:\S+/);
+    const port = new URL(base).port;
+    browser = spawn(chromium(), ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-background-networking', '--host-resolver-rules=MAP arrtery.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const socket = new WebSocket(await firstLine(browser.stderr, /ws:\/\/\S+/));
+    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+    let id = 0;
+    const waiting = new Map(), trouble = [];
+    socket.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
+      else if (m.method === 'Runtime.exceptionThrown') trouble.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+      else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') trouble.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+    };
+    const call = (method, params = {}, sessionId) => new Promise((done, fail) => {
+      waiting.set(++id, (m) => (m.error ? fail(new Error(`${method}: ${m.error.message}`)) : done(m.result)));
+      socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+    const { targetInfos } = await call('Target.getTargets');
+    const { sessionId } = await call('Target.attachToTarget', { targetId: targetInfos.find((t) => t.type === 'page').targetId, flatten: true });
+    const send = (method, params) => call(method, params, sessionId);
+    await send('Runtime.enable');
+    await send('Page.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: touch ? 2 : 1, mobile: touch });
+    if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+
+    const page = {
+      trouble, send, sleep, dev: (what, body = []) => fetch(`${base}dev/${what}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json()),
+      async run(code) {
+        const { result, exceptionDetails } = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+        return result.value;
+      },
+      words: () => page.run(`document.querySelector('[data-rune-a11y]')?.innerText ?? ''`),
+      async until(what, test, ms = 15000) {
+        for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await test()) return;
+        throw new Error(`waited too long for ${what}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
+      },
+      see: (words) => page.until(JSON.stringify(words), async () => (await page.words()).replace(/\s+/g, ' ').includes(words)),
+      /** The middle of the thing with this name, as a screen reader would find it. */
+      async where(name, role = '') {
+        let found;
+        await page.until(`something called ${JSON.stringify(name)}`, async () => {
+          found = await page.run(`(() => {
+            for (const e of document.querySelectorAll('[data-rune-a11y] *')) {
+              const called = (e.getAttribute('aria-label') || e.innerText || e.placeholder || '').replace(/\\s+/g, ' ').trim();
+              if (called !== ${JSON.stringify(name)}) continue;
+              const role = e.getAttribute('role') || e.tagName.toLowerCase();
+              if (${JSON.stringify(role)} && role !== ${JSON.stringify(role)}) continue;
+              const r = e.getBoundingClientRect();
+              if (r.width && r.height) return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            }
+          })()`);
+          return found;
+        });
+        return found;
+      },
+      async press(name, role) {
+        await sleep(450); // let what is moving arrive
+        const { x, y } = await page.where(name, role);
+        if (touch) {
+          await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await sleep(40);
+          await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else {
+          for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+        }
+      },
+      async type(name, words) {
+        await page.press(name, 'textbox');
+        await sleep(150);
+        await send('Input.insertText', { text: words });
+        await sleep(100);
+      },
+      async drag(from, to) {
+        const x = size[0] / 2, steps = 16;
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] });
+        for (let i = 1; i <= steps; i++) { await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: from + ((to - from) * i) / steps }] }); await sleep(16); }
+        await sleep(80);
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await sleep(600);
+      },
+      async picture(name) {
+        await sleep(700);
+        const { data } = await send('Page.captureScreenshot', { format: 'png' });
+        fs.writeFileSync(path.join(out, `browser-${name}.png`), Buffer.from(data, 'base64'));
+      },
+    };
+    const began = Date.now();
+    await send('Page.navigate', { url: `http://${host}:${port}/${at}` });
+    await page.until('the app', () => page.run(`!!document.querySelector('[data-rune-a11y]')?.innerText.trim()`), 30000);
+    console.log(`  on screen after ${Date.now() - began} ms, ${await page.run(`isSecureContext ? 'a secure page' : 'plain http'`)}, ${await page.run(`navigator.gpu ? 'WebGPU offered' : 'no WebGPU'`)}`);
+    await play(page);
+    if (trouble.length) throw new Error(`the page complained: ${trouble.slice(0, 5).join('\n')}`);
+  } finally {
+    browser?.kill();
+    server.kill();
+    await sleep(300);
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+const equal = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
+
+const plays = {
+  // Seven steps, by touch, from nothing to the front page.
+  setup: () => visit({ fresh: true, size: [390, 844], touch: true, dark: true }, async (p) => {
+    await p.see('Welcome. Let’s make this yours.');
+    await p.press('Start', 'button');
+    await p.see('What should arrtery call you?');
+    await p.type('Your name', 'Robin');
+    await p.type('A password', 'short');
+    await p.press('Start', 'button');
+    await p.see('Make it at least 8 characters.');
+    await p.type('A password', ' but long enough');
+    await p.press('Start', 'button');
+    await p.see('Where do your shows and films live?');
+    await p.press('Choose the folder for shows', 'button');
+    await p.press('Open media', 'button');
+    await p.press('Open tv', 'button');
+    await p.press('Use /media/tv', 'button');
+    await p.see('1,284 videos');
+    await p.press('Choose the folder for films', 'button');
+    await p.press('Open media', 'button');
+    await p.press('Open films', 'button');
+    await p.press('Use /media/films', 'button');
+    await p.see('312 videos');
+    await p.press('Continue', 'button');
+    await p.see('What do you watch with?');
+    // Closing the page here must not lose anything.
+    await p.send('Page.reload');
+    await p.see('What do you watch with?');
+    await p.press('Plex Signs in through plex.tv and finds your server.', 'button');
+    await p.press('Sign in with Plex', 'button');
+    await p.see('Plex is connected.');
+    await p.press('Continue', 'button');
+    await p.see('Where should arrtery look?');
+    await p.press('Newznab site Any Usenet search site. Your account there shows an API address and key.', 'button');
+    await p.type('API address', 'https://api.example.org');
+    await p.type('API key', 'wrong');
+    await p.press('Connect', 'button');
+    await p.see('it does not accept this key.');
+    await p.picture('setup-wrong');
+    await p.press('Show api key', 'button');
+    await p.press('API key', 'textbox');
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: 'a-good-key' });
+    await p.press('Connect', 'button');
+    await p.see('Newznab site is connected.');
+    await p.press('Continue', 'button');
+    await p.see('What does the downloading?');
+    await p.press('Do this later', 'button');
+    await p.see('How good should it look?');
+    await p.press('Continue', 'button');
+    await p.see('Which subtitles do you like to have?');
+    await p.press('Dutch', 'checkbox');
+    await p.press('Continue with English and Dutch', 'button');
+    await p.see('Where do subtitles come from?');
+    await p.press('Do this later', 'button');
+    await p.see('That’s everything.');
+    await p.picture('setup-done');
+    await p.press('Open arrtery', 'button');
+    await p.see('Salt and Satellites is ready to watch.');
+    const asked = await p.dev('asked');
+    equal(asked.filter((a) => a.startsWith('POST /api/setup')), ['POST /api/setup/owner', ...Array(6).fill('POST /api/setup/step')], 'setup told the server');
+  }),
+
+  // Everyday use on a desk, with a mouse, the Back button and news from the server.
+  desk: () => visit({ size: [1280, 800] }, async (p) => {
+    await p.see('Salt and Satellites is ready to watch.');
+    await p.picture('home');
+    await p.press('Yes to Moth Season', 'button');
+    await p.see('Moth Season is on the list.');
+    await p.press('Library', 'link');
+    await p.see('318 titles');
+    equal(await p.run('location.hash'), '#/library', 'the address');
+    await p.picture('library');
+    await p.type('Search your library', 'lantern');
+    await p.see('1 title');
+    await p.press('The Lantern Keepers On its way', 'link');
+    await p.see('A Ship Without Lights');
+    await p.picture('title');
+    await p.run('history.back()');
+    await p.until('the library again', () => p.run(`location.hash === '#/library'`));
+    await p.press('Activity', 'link');
+    await p.see('Three things are on their way.');
+    const count = async () => (await p.dev('asked')).filter((a) => a === 'GET /api/orders').length;
+    let before = await count();
+    await p.dev('changed', ['orders']);
+    await p.until('orders to be fetched again', async () => (await count()) > before);
+    before = await count();
+    await p.dev('drop');
+    await p.until('the line to open again, and everything on screen with it', async () => (await count()) > before);
+    before = await count();
+    await p.dev('changed', ['orders']);
+    await p.until('the new line to work', async () => (await count()) > before);
+  }),
+
+  // A phone at home, before anybody set up https: no GPU, no getCoalescedEvents.
+  phone: () => visit({ size: [390, 844], touch: true, host: 'arrtery.test', at: '#/library' }, async (p) => {
+    await p.see('Paper Harbour');
+    equal(await p.run('isSecureContext'), false, 'a secure page');
+    // The first event the page sees is one Rune passed on itself, as happens when a finger lands on a link.
+    // Without the workaround in index.html, every drag after it is lost.
+    await p.run(`(() => {
+      const e = new PointerEvent('pointermove', { pointerId: 9, pointerType: 'mouse', isPrimary: true, button: -1, clientX: 5, clientY: 5 });
+      Object.defineProperty(e, 'getCoalescedEvents', { value: () => [e] });
+      document.querySelector('canvas[data-rune-canvas]').dispatchEvent(e);
+    })()`);
+    const top = async () => (await p.where('Paper Harbour')).y;
+    const start = await top();
+    for (let i = 0; i < 3; i++) {
+      const before = await top();
+      await p.drag(620, 560);
+      const moved = before - (await top());
+      if (moved < 30) throw new Error(`drag ${i + 1} moved the page ${moved} points, not about 60`);
+    }
+    if (start - (await top()) < 120) throw new Error('scrolling by touch stopped');
+    await p.picture('phone-plain-http');
+    await p.press('Home', 'link');
+    await p.see('Salt and Satellites is ready to watch.');
+  }),
+};
+
+const only = args.length ? args : Object.keys(plays);
+for (const name of only) {
+  console.log(name);
+  await plays[name]();
+  console.log('  in order');
+}
