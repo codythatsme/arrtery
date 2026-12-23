@@ -53,8 +53,18 @@ class Answer:
         return "{} {}".format(self.status, self.body[:500].decode("utf-8", "replace"))
 
 
+# Each connection keeps one of this machine's 16,000 ports for half a minute after it is closed. A test that asks in a
+# loop without a pause takes them all, and then nothing on the machine can connect to anything.
+MOST_CALLS = 1500
+calls = 0
+
+
 def call(port, method, path, data=None, headers=None, wait=30):
     """One request. Each is its own connection, as an impatient browser's might be."""
+    global calls
+    calls += 1
+    if calls > MOST_CALLS:
+        raise RuntimeError("This test opened {} connections. Pause between questions, or ask fewer.".format(MOST_CALLS))
     headers = dict(headers or {})
     if data is not None and not isinstance(data, bytes):
         data = json.dumps(data).encode()
@@ -241,13 +251,16 @@ class Client:
     def __init__(self, server):
         self.server, self.cookies, self.key = server, {}, None
 
+    def cookie(self):
+        return "; ".join("{}={}".format(*c) for c in self.cookies.items())
+
     def ask(self, method, path, data=None, headers=None, wait=30):
         """Whatever the answer is."""
         h = dict(headers or {})
         if method not in ("GET", "HEAD"):
             h.setdefault("X-Arrtery", "1")
         if self.cookies:
-            h.setdefault("Cookie", "; ".join("{}={}".format(*c) for c in self.cookies.items()))
+            h.setdefault("Cookie", self.cookie())
         if self.key:
             h.setdefault("Authorization", "Bearer " + self.key)
         a = call(self.server.port, method, path, data, {k: v for k, v in h.items() if v is not None}, wait)
@@ -270,7 +283,7 @@ class Client:
         """(name, data) of each server-sent event as it comes."""
         c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=wait)
         try:
-            c.request("GET", "/api/events", headers={"Cookie": "; ".join("{}={}".format(*x) for x in self.cookies.items()), "Accept": "text/event-stream"})
+            c.request("GET", "/api/events", headers={"Cookie": self.cookie(), "Accept": "text/event-stream"})
             r = c.getresponse()
             if r.status != 200:
                 raise AssertionError("/api/events answered {}".format(r.status))
@@ -294,6 +307,8 @@ class E2E(unittest.TestCase):
     needs_server = True
 
     def setUp(self):
+        global calls
+        calls = 0
         if self.needs_server and not os.path.exists(BIN):
             self.skipTest("the server is not built")
         self.folder = os.path.realpath(tempfile.mkdtemp(prefix="arrtery-e2e-"))

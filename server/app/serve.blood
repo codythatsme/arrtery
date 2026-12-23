@@ -1,21 +1,30 @@
 /// The addresses arrtery answers. The network has one thread, so whatever touches the disk or the database is done by
-/// a worker; nothing that asks somebody else is done here at all (rule 8).
+/// a worker; nothing that asks somebody else is done here at all (rule 8), or on the workers that everybody shares:
+/// see `lanes`.
+///
+/// Every address asks who you are, except the three in `is_open`. A new one is safe without doing anything for it.
 namespace app
 
+// Numbers say which lane a request goes to: see `lanes`.
 const STATE: u32 = 1
 const EVENTS: u32 = 2
 const DEV_ASK: u32 = 3
 const DEV_ASKED: u32 = 4
 const HOME: u32 = 10
+const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
 const FILES: u32 = 100      // and one more for each file of the app
 
-/// Open pages listen here for what changed.
-const EVERYBODY: str = "everybody"
-
-pub layer Front(site: Site, development: bool): http.Exchange needs { http.SseHub } {
+pub layer Front(site: Site, development: bool): http.Exchange needs { Pages } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/api/state", STATE, .Worker {})?
-        b.add_stream(.Get, "/api/events", EVENTS)?
+        b.add_with_plan(.Get, "/api/events", EVENTS, .Worker {})?
+        sign_in_routes(mut b)?
+        settings_routes(mut b)?
+        let n = ANYTHING
+        for method in [http.Method.Get, .Post, .Put, .Delete, .Patch] {
+            b.add_with_plan(method, "/api/*rest", n, .Worker {})?
+            n += 1
+        }
         b.add_with_plan(.Get, "/", HOME, .Worker {})?
         let id = FILES
         for name in site.files.keys_view() {
@@ -31,55 +40,87 @@ pub layer Front(site: Site, development: bool): http.Exchange needs { http.SseHu
         if forged(req) is .Some(r) { return .Reply(move r) }
         .Proceed
     }
+    /// Only what no route fits comes here.
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if meta.route_id == EVENTS {
-            if !let_in(development) { return .Reply(refuse(401, "signed_out", "Sign in first.")) }
-            let _ = http.SseHub.subscribe(meta.conn_id, EVERYBODY)
-            // A proxy or a phone drops a line that is silent for long.
-            return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 20_000, write_timeout_ms: 30_000 } }
-        }
         if forged(req) is .Some(r) { return .Reply(move r) }
-        .Reply(if meta.match_status == 405 {
-            refuse(405, "wrong_method", "That address does something else.")
-        } else {
-            // The app asks for all of docs/api.md, and most of it comes with the milestones of docs/plan.md.
-            refuse(404, "nothing", if std.text.from_utf8_lossy(req.path()).starts_with("/api/") { "This part of arrtery is not built yet." } else { "There is nothing here." })
-        })
+        .Reply(if meta.match_status == 405 { refuse(405, "wrong_method", "That address does something else.") } else { refuse(404, "nothing", "There is nothing here.") })
     }
-    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
-        head.headers.set("X-Content-Type-Options", "nosniff") ?? ()
-        head.headers.set("Referrer-Policy", "same-origin") ?? ()
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        if meta.route_id == EVENTS && head.status == 200 { Pages.open(meta.conn_id) }
+        for (name, value) in SAFE { head.headers.set(name, value) ?? () }
+        // The app has a policy of its own. Nothing else is a page, and must not become one.
+        if !head.headers.contains("Content-Security-Policy") { head.headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'") ?? () }
     }
+    fn on_close(meta: http.RequestMeta, _why: http.StreamCloseReason) { if meta.route_id == EVENTS { Pages.gone(meta.conn_id) } }
 }
 
-/// Another site can make a browser send a form here, with its cookies, but not with a header of ours.
+/// Said with every answer. HTTPS is somebody else's work, in front of us, and so is telling browsers to insist on it.
+const SAFE: [(str, str); 5] = [
+    ("X-Content-Type-Options", "nosniff")
+    ("X-Frame-Options", "DENY")
+    ("Referrer-Policy", "same-origin")
+    ("Cross-Origin-Resource-Policy", "same-origin")
+    ("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+]
+
+/// Another site can make a browser send a form here, but not with a header of ours, and browsers say where it is from.
 fn forged(req: http.Request) -> Option<http.Response> {
     if req.method() is .Get | .Head | .Options { return .None }
-    if req.header("X-Arrtery") == Option.Some("1") { return .None }
-    .Some(refuse(403, "no_header", "This request did not come from the app. A script should send the header X-Arrtery: 1."))
+    if req.header("X-Arrtery") != Option.Some("1") {
+        return .Some(refuse(403, "no_header", "This request did not come from the app. A script should send the header X-Arrtery: 1."))
+    }
+    if from_elsewhere(req.header("Sec-Fetch-Site"), req.header("Origin"), req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "") {
+        return .Some(refuse(403, "from_elsewhere", "This request came from another site. If it did not, the proxy in front of arrtery has to pass on the Host it was asked for."))
+    }
+    .None
 }
 
-/// Signing in comes with milestone 1. Until then a development build lets everybody in, and a real one nobody.
-fn let_in(development: bool) -> bool { development }
+/// What anybody may ask: how things stand, and to be let in. The app itself is no secret either, and a development
+/// build is a workbench.
+fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route == HOME || route >= FILES || route == DEV_ASK || route == DEV_ASKED }
 
-@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool }
-
-pub layer Desk(site: Site, asks: std.sync.Channel<bench.Ask>): http.WorkerHandler needs { native.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub layer Desk(site: Site, asks: std.sync.Channel<bench.Ask>, cost: Cost): http.WorkerHandler needs { native.Db, Now, Bell, Pages, Tries, std.sys.Random, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        .Reply(try {
-            match meta.route_id {
-                STATE => answer(State { version: VERSION, setup: store.setup()?, signed_in: false })
+        try {
+            let route = meta.route_id
+            // Whoever comes to sign in is not helped by an old cookie, and a file is the same for everybody.
+            let caller: Option<Caller> = if route == STATE || !is_open(route) { let_in(req)? } else { .None }
+            if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Sign in first.")) }
+            let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
+            if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
+            let r = match route {
+                STATE => state(caller)?
                 DEV_ASK => bench.ask(req, asks)
                 DEV_ASKED => bench.asked()?
-                _ => app_file(site, req)
+                _ => if route == HOME || route >= FILES { app_file(site, req) } else {
+                    sign_in_answers(route, req, caller, cost)?
+                        ?? settings_answers(route, req)?
+                        // The app asks for all of docs/api.md, and most of it comes with the milestones of docs/plan.md.
+                        ?? refuse(404, "nothing", "This part of arrtery is not built yet.")
+                }
             }
+            if !cookie.is_empty() { r = (move r).with_added_header("Set-Cookie", cookie) }
+            .Reply(move r)
         } catch {
             native.DbTrouble { said, .. } => {
                 problem("${std.text.from_utf8_lossy(req.path())}: $said")
-                refuse(500, "broken", said)
+                .Reply(refuse(500, "broken", said))
             }
-        })
+            no => .Reply(no.answer())
+        }
     }
+}
+
+/// The line on which a page hears what changed. It is looked at once more after `Pages` knows of it, because somebody
+/// may have signed out in between.
+fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome needs { native.Db, Now, Pages } fails { native.DbTrouble } {
+    Pages.expect(conn, caller.who)
+    if let_in(req)? is .None {
+        Pages.gone(conn)
+        return .Reply(refuse(401, "signed_out", "Sign in first."))
+    }
+    // A proxy or a phone drops a line that is silent for long.
+    .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 20_000, write_timeout_ms: 30_000 } }
 }
 
 fn app_file(site: Site, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {

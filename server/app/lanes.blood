@@ -1,0 +1,44 @@
+/// Who works on a request. Most need the database for a moment and share four workers. Two kinds would keep those from
+/// everybody else, so each has a line of its own: what waits for a disk or for somebody outside, and what computes a
+/// password's fingerprint, one at a time.
+namespace app
+
+@derive(Copy, Eq, Show) pub enum Lane { Quick, Slow, Secret }
+
+/// Routes from here to 99 may take seconds. All below are quick.
+pub const SLOW: u32 = 70
+/// And from here on they take a password.
+pub const SECRET: u32 = 95
+
+fn lane_of(route: u32) -> Lane {
+    if route >= SECRET && route < FILES { return .Secret }
+    if route >= SLOW && route < FILES { .Slow } else { .Quick }
+}
+
+/// Sends the requests of one lane to `pool`, and all others on to the workers it is wrapped around.
+pub layer Beside(lane: Lane, pool: http.WorkerPool): http.WorkerLane needs { http.WorkerLane, http.SseHub } {
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(reactor_id: u64, move wake: http.OffloadWake) -> bool {
+        let ours = wake.share()
+        if !http.WorkerLane.claim_reactor(reactor_id, move wake) {
+            ours.release()
+            return false
+        }
+        provide { http.WorkerLane.FromPool(pool) } { http.WorkerLane.claim_reactor(reactor_id, move ours) }
+    }
+    fn release_reactor(reactor_id: u64) {
+        http.WorkerLane.release_reactor(reactor_id)
+        provide { http.WorkerLane.FromPool(pool) } { http.WorkerLane.release_reactor(reactor_id) }
+    }
+    fn try_submit(reactor_id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        if lane_of(meta.route_id) != lane { return http.WorkerLane.try_submit(reactor_id, conn, meta, move req, move body) }
+        provide { http.WorkerLane.FromPool(pool) } { http.WorkerLane.try_submit(reactor_id, conn, meta, move req, move body) }
+    }
+    fn drain_into(reactor_id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let n = http.WorkerLane.drain_into(reactor_id, mut out)
+        n + provide { http.WorkerLane.FromPool(pool) } { http.WorkerLane.drain_into(reactor_id, mut out) }
+    }
+    fn in_flight() -> u64 { http.WorkerLane.in_flight() + pool.in_flight() }
+}

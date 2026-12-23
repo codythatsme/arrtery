@@ -21,14 +21,24 @@ priv const SIGN_IN_AND_SETTINGS: str = "
         name TEXT NOT NULL,
         mark BLOB NOT NULL,
         made INTEGER NOT NULL,
-        seen INTEGER
+        used INTEGER
     ) STRICT;
-    CREATE TABLE root(
-        id TEXT PRIMARY KEY CHECK (id IN ('tv', 'films')),
+    -- The same as the library's, which may have made it already.
+    CREATE TABLE IF NOT EXISTS root(
+        id TEXT PRIMARY KEY,                    -- 'films' or 'tv'
         path TEXT NOT NULL,
-        mark TEXT NOT NULL,
-        videos INTEGER NOT NULL DEFAULT 0,
-        counted INTEGER NOT NULL DEFAULT 0
+        mark TEXT NOT NULL DEFAULT '',          -- what is in the small file we left at its top. '': we never left one
+        swept INTEGER NOT NULL DEFAULT 0,       -- when it was last gone through to the end
+        away TEXT NOT NULL DEFAULT '',          -- why nothing there was believed the last time
+        since INTEGER NOT NULL DEFAULT 0,       -- when that began, or ended
+        free INTEGER,
+        total INTEGER
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE root_count(                    -- how many videos were in it, whatever they are
+        root TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        videos INTEGER NOT NULL,
+        at INTEGER NOT NULL
     ) STRICT, WITHOUT ROWID;
     CREATE TABLE connection(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -48,7 +58,7 @@ priv const SIGN_IN_AND_SETTINGS: str = "
 @derive(sql.Row) pub struct Owner { name: str, password: str }
 /// A session or a key: `mark` is the fingerprint of its secret half.
 @derive(sql.Row) pub struct Pass { id: i64, mark: Vec<u8>, made: u64, seen: u64 }
-@derive(sql.Row) pub struct KeyRow { id: i64, name: str, made: u64, seen: Option<u64> }
+@derive(sql.Row) pub struct KeyRow { id: i64, name: str, made: u64, used: Option<u64> }
 
 pub fn owner() -> Option<Owner> needs { native.Db } fails { native.DbTrouble } { native.first<Owner>(sql"SELECT name, password FROM owner")? }
 
@@ -76,12 +86,20 @@ pub fn begin_session(mark: Vec<u8>, now: u64, old: u64) -> i64 needs { native.Db
 pub fn session(id: i64) -> Option<Pass> needs { native.Db } fails { native.DbTrouble } { native.first<Pass>(sql"SELECT id, mark, made, seen FROM session WHERE id = $id")? }
 pub fn session_seen(id: i64, now: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE session SET seen = $now WHERE id = $id")? }
 pub fn end_session(id: i64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM session WHERE id = $id")? }
+/// All but this one. Answers which they were.
+pub fn end_other_sessions(but: i64) -> Vec<i64> needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let others = tx.column<i64>(sql"SELECT id FROM session WHERE id <> $but")?
+        tx.run(sql"DELETE FROM session WHERE id <> $but")?
+        others
+    }?
+}
 
 pub fn make_key(name: str, mark: Vec<u8>, now: u64) -> i64 needs { native.Db } fails { native.DbTrouble } {
     native.run(sql"INSERT INTO api_key(name, mark, made) VALUES ($name, $mark, $now)")?.id
 }
-pub fn keys() -> Vec<KeyRow> needs { native.Db } fails { native.DbTrouble } { native.rows<KeyRow>(sql"SELECT id, name, made, seen FROM api_key ORDER BY id")? }
-pub fn key(id: i64) -> Option<Pass> needs { native.Db } fails { native.DbTrouble } { native.first<Pass>(sql"SELECT id, mark, made, coalesce(seen, 0) AS seen FROM api_key WHERE id = $id")? }
-pub fn key_seen(id: i64, now: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE api_key SET seen = $now WHERE id = $id")? }
+pub fn keys() -> Vec<KeyRow> needs { native.Db } fails { native.DbTrouble } { native.rows<KeyRow>(sql"SELECT id, name, made, used FROM api_key ORDER BY id")? }
+pub fn key(id: i64) -> Option<Pass> needs { native.Db } fails { native.DbTrouble } { native.first<Pass>(sql"SELECT id, mark, made, coalesce(used, 0) AS seen FROM api_key WHERE id = $id")? }
+pub fn key_used(id: i64, now: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE api_key SET used = $now WHERE id = $id")? }
 /// False when there was none.
 pub fn drop_key(id: i64) -> bool needs { native.Db } fails { native.DbTrouble } { native.run(sql"DELETE FROM api_key WHERE id = $id")?.changed > 0 }
