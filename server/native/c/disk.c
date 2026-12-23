@@ -123,8 +123,9 @@ static int flush(int fd) {
     return fsync(fd) ? errno : 0;
 }
 
+/* This one does follow a link: a root may well be one, and nothing is read or changed. */
 int32_t ndk_settle(const char *path) {
-    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return bad(errno);
     struct stat s;
     int e = fstat(fd, &s) ? errno : flush(fd);
