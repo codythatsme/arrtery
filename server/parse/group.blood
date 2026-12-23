@@ -95,7 +95,7 @@ priv fn leading(words: [Word], all: Span) -> Option<Span> {
         }
         end = end + 1
     }
-    if end >= all.to || words[all.to - 1].bracket == bracket || site(words, all.from) is .Some(_) || end == all.from + 1 && number(word(words, all.from)) is .Some(_) {
+    if end >= all.to || words[all.to - 1].bracket == bracket || site(words, all.from) is .Some(_) || end > all.from + 1 && gap(words, end - 1) == "." && tld(word(words, end - 1)) || end == all.from + 1 && number(word(words, all.from)) is .Some(_) {
         return .None
     }
     .Some(Span { from: all.from, to: end })
@@ -157,8 +157,7 @@ pub fn site(words: [Word], i: u64) -> Option<u64> {
     let www = word(words, i) == "www"
     let end = i + 1
     while end < words.len() && gap(words, end) == "." {
-        let last = word(words, end) is "com" | "org" | "net" | "info" | "to" | "cc" | "tv" | "me" | "io" | "eu" | "ws" | "se" | "nl" | "it" | "ru" | "pl" | "in" | "xyz" | "club" | "site" | "link" | "pw"
-            | "nz" | "am" | "bz" | "li" | "lol" | "vip" | "mx" | "cx"
+        let last = tld(word(words, end)) || www && end > i + 1 && gap(words, end + 1).contains(" ")
         end = end + 1
         // Without "www" it could be a title. A site is followed by more than a dot.
         if last && (www && end > i + 2 || gap(words, end).len() > 1 || end == words.len()) {
@@ -166,4 +165,9 @@ pub fn site(words: [Word], i: u64) -> Option<u64> {
         }
     }
     .None
+}
+
+priv fn tld(text: str) -> bool {
+    text is "com" | "org" | "net" | "info" | "to" | "cc" | "tv" | "me" | "io" | "eu" | "ws" | "se" | "nl" | "it" | "ru" | "pl" | "in" | "xyz" | "club" | "site" | "link" | "pw"
+        | "nz" | "am" | "bz" | "li" | "lol" | "vip" | "mx" | "cx"
 }
