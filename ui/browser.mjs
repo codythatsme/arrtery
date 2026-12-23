@@ -188,6 +188,14 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await sleep(600);
       },
+      /** Runs something on the page that was opened beside this one, until it answers true, and closes that page. */
+      async beside(match, code) {
+        let other;
+        await page.until(`another page at ${match}`, async () => (other = (await call('Target.getTargets')).targetInfos.find((t) => t.type === 'page' && t.url.includes(match))));
+        const there = (await call('Target.attachToTarget', { targetId: other.targetId, flatten: true })).sessionId;
+        await page.until(`the page at ${match} to do its part`, async () => (await call('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true }, there)).result?.value === true);
+        await call('Target.closeTarget', { targetId: other.targetId });
+      },
       /** How busy the page is while nobody touches it, as a part of one processor. */
       async busy() {
         await send('Performance.enable');
@@ -651,8 +659,8 @@ if (real) {
     await p.press(`Sign in with ${plex.name}`, 'button');
     await p.see(`Waiting for ${plex.name}`);
     await album(p, 'waiting-for-plex');
-    // The other page is somebody else's. The world says yes on it.
-    await p.until('somebody to be let in', async () => (await told('signin', { service: 'plex', who: 'rowan' })).let_in > 0);
+    // Another page has opened, which is Plex's. Somebody says yes there.
+    await p.beside('/at/app.plex.tv/auth', `(() => { const yes = document.querySelector('[data-who="rowan"]'); if (yes) yes.click(); return !!yes; })()`);
     await p.see(`Your ${plex.name} is connected.`);
     await album(p, 'plex');
     await p.press('Continue', 'button');

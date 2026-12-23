@@ -161,6 +161,7 @@ What a catalogue says is kept with its name beside every single fact (`facts`, `
 - **A unit is a number and nothing else.** A new list is laid beside the units there are by `core.assign`: first by the catalogue's own number for an episode, then by its place, and for a list from elsewhere by name and day. An episode the catalogue drops stays when it has a file, a want, an order or a play.
 - **Asked again in time.** A show that is on every day, one between seasons every week, a finished one after three months, an old film after two. Never later than after 150 days, and each title at its own moment.
 - **An episode's day is the one on the wall where it was shown**, because daily shows are named by it.
+- **What was there already is not new.** A file counts from when it was first seen, not from when somebody could say what it is, and the front page calls new only what came after the first day (`found` in `/api/overview`).
 - **Posters** are fetched once, made 480 wide, and kept in `posters/`. Another picture is another file with another name, so the name is its ETag. Those of titles that were only looked at go after a week.
 
 ## Lists
@@ -195,7 +196,9 @@ Every word between a title and its episode has to be explained: a year, a countr
 - **Before arrtery was watching.** Plex remembers every play. Jellyfin remembers the last time each person saw each thing, and that is all there is to take over.
 - **A wish that is gone is taken back**, except one that is `fleeting`: it came from a list of only the newest, such as Plex's feed of what friends want.
 - **Which file it is, to a subtitle site**, is worked out by the site's own extension (`Subtitles.print`) from the size and the first and last 64 kB, which the core reads once and hands to all of them.
-- **A key that belongs to arrtery** and not to a person, such as the one OpenSubtitles gives each application, is a constant in its extension. When a service forbids asking people for one, there is no setting for it.
+- **A key that belongs to arrtery** and not to a person, such as the one OpenSubtitles gives each application, is a constant in its extension. When a service forbids asking people for one, there is no setting for it. `app.Brought` hands them out, and in the pretend world they are there already, so that what is developed is what people will have. `ARRTERY_KEYLESS=1` shows how it is without.
+- **Where a grabber leaves what it has fetched** need not be in the library, so a grabber gets one root more than the others: the whole machine (`arrtery.MACHINE`). It says which folder it uses (`View.puts`), and arrtery looks whether that is here while somebody still sits at the form. A program in a container or on another machine has another name for that folder, and a setting for what it is called here. That is the extension's to translate, because only it knows how its paths look.
+- **A switch that nobody touched is off.** So its words ask for what is unusual.
 - **Credit.** `Part.credit` is what a service wants to see, word for word and linked, wherever its things are searched or picked.
 
 ## Processes, tasks and failure

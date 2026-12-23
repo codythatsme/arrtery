@@ -16,6 +16,8 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] Restarting halfway through setup carries on where it was
 - [x] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
 - [x] The first day says how far it is: "412 of 1,596 recognised"
+- [x] One product: from nothing to an evening on the sofa in a real browser, with an old and untidy library of 60 films and 12 shows, a restart in the middle of setup, and the questions only the owner can answer (`tests/e2e/test_first_run.py`). Every video is taken for what it is, or asked about (`tests/e2e/test_household.py`)
+- [x] `./dev run` gives a newcomer the same, and says what to type
 
 ## 2. Ask, download, file
 - [ ] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself
@@ -58,10 +60,13 @@ Small, known, and nobody's milestone yet.
 - Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.
 - A film copied as a disc with `.vob` files is not seen at all.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
-- What another program calls our folders, when it runs in a container, has no setting yet: `Kit.roots` says our own paths.
+- What a media server in a container calls our folders has no setting yet: `Kit.roots` says our own paths. A grabber's folder has one.
+- Whether arrtery may read and write in the folder of a grabber is not tried when that is connected, only whether it is there.
+- A folder whose name a catalogue always answers with an error is tried again and again, further and further apart, and the first day does not end before it is settled.
+- The page of a title offers to choose a copy, to try another one and to get what is missing. Until milestone 2 has their addresses, pressing those says that this part is not built yet, and Activity and Requests say so as well.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
-- Nothing shows `Part.credit` yet. OpenSubtitles wants it where subtitles are searched or picked, and TMDB under "About".
+- OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
 - Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
 - Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
 - SABnzbd takes a job out of its queue a moment before it shows it in its history. Should arrtery be killed after it handed an order over and before it wrote that down, and start again in that very moment, the order is added twice.
