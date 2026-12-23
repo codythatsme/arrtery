@@ -1,0 +1,134 @@
+namespace core
+
+fn sure(units: Vec<UnitId>) -> Match { Match { sure: .Certain, units: units.clone() } }
+fn mute() -> Match { Match { sure: .Unsure { said: "It says nothing." } } }
+fn a_piece(path: str, mb: u64, read: Match) -> Piece { Piece { path: path.clone(), bytes: mb * 1_000_000, read: read.clone() } }
+fn whys(r: Sorted) -> Vec<str> { r.ignored.map({ i => "${i.path}: ${i.why}" }) }
+
+test "a film: the film itself, and nothing else" {
+    let f = a_film(1)
+    let r = sort_out(f, [u(1)], [u(1)], [
+        a_piece("Paper.Lanterns.2024.1080p.mkv", 6000, sure([u(1)])),
+        a_piece("Sample/paper.sample.mkv", 60, mute()),
+        a_piece("Featurettes/Making of.mkv", 700, mute()),
+        a_piece("notes.nfo", 1, mute()),
+        a_piece("setup.exe", 1, mute()),
+    ])
+    assert r.fault is .None && r.take == [Taking { path: "Paper.Lanterns.2024.1080p.mkv", units: [u(1)], bytes: 6_000_000_000 }]
+    assert r.ignored.len() == 4 && r.ignored.any({ i => i.why == "A program. It is never opened." })
+}
+test "a film with a word like sample in its title is not a sample" {
+    let f = a_film(1)
+    f.name.title = "The Trailer"
+    let r = sort_out(f, [u(1)], [u(1)], [a_piece("The.Trailer.2024.mkv", 100, sure([u(1)])), a_piece("other.mkv", 6000, mute())])
+    assert !whys(r).contains("The.Trailer.2024.mkv: A sample or an extra.")
+    let alone = sort_out(a_film(1), [u(1)], [u(1)], [a_piece("sample.mkv", 100, mute())])
+    assert alone.take.len() == 1                  // it is all there is; how long it runs will tell
+}
+test "what cannot be used is said, and blames the post" {
+    let f = a_film(1)
+    let cases: Vec<(Vec<Piece>, str)> = [
+        ([a_piece("a.exe", 700, mute()), a_piece("b.txt", 1, mute())], "It holds a program and no video."),
+        ([a_piece("a.rar", 700, mute()), a_piece("a.r00", 700, mute())], "It holds packed files and no video."),
+        ([a_piece("VIDEO_TS/VTS_01_1.VOB", 700, mute())], "It is a copy of a disc, not a video."),
+        ([a_piece("a.txt", 1, mute())], "It holds no video."),
+        ([], "It holds no video."),
+        ([a_piece("film.cd1.avi", 700, mute()), a_piece("film.cd2.avi", 690, mute())], "The film is in 2 pieces."),
+        ([a_piece("Other.Film.mkv", 700, Match { sure: .No { said: "It is another film." } })], "It is another film."),
+    ]
+    for c in cases {
+        let r = sort_out(f, [u(1)], [u(1)], c.0)
+        assert r.take.is_empty() && r.fault is .Some(x) && x.said == c.1 && x.flaw == .Unfit
+    }
+}
+test "a season: each file where it belongs, what is here already is left, and a bonus is welcome" {
+    let s = a_show(1)
+    let r = sort_out(s, [u(101), u(102)], [u(101), u(102), u(105)], [
+        a_piece("p/Harbour.S01E01.mkv", 2000, sure([u(101)])),
+        a_piece("p/Harbour.S01E02.mkv", 2100, sure([u(102)])),
+        a_piece("p/Harbour.S01E02.small.mkv", 900, sure([u(102)])),
+        a_piece("p/Harbour.S01E03.mkv", 2000, sure([u(103)])),
+        a_piece("p/Harbour.S01E05.mkv", 2000, sure([u(105)])),
+        a_piece("p/unknown.mkv", 2000, mute()),
+    ])
+    assert r.take.map({ x => x.units[0] }) == [u(102), u(101), u(105)]
+    assert r.unsure == ["p/unknown.mkv"]
+    assert whys(r).contains("p/Harbour.S01E03.mkv: Nobody is waiting for this one.") && whys(r).contains("p/Harbour.S01E02.small.mkv: A bigger file has the same episode.")
+}
+test "one video with a name that says nothing is what was ordered; several are not guessed at" {
+    let s = a_show(1)
+    let one = sort_out(s, [u(101)], [u(101)], [a_piece("a8f3bc.mkv", 2000, mute()), a_piece("sample.mkv", 20, mute())])
+    assert one.take == [Taking { path: "a8f3bc.mkv", units: [u(101)], bytes: 2_000_000_000 }]
+    let two = sort_out(s, [u(101), u(102)], [u(101), u(102)], [a_piece("x1.mkv", 2000, mute()), a_piece("x2.mkv", 2000, mute())])
+    assert two.take.is_empty() && two.fault is .Some(f) && f.said == "It does not say which episode is which." && two.unsure.len() == 2
+}
+test "a file that says it is another episode is not filed as the one that was ordered" {
+    let s = a_show(1)
+    let r = sort_out(s, [u(101)], [u(101)], [a_piece("Harbour.S01E09.mkv", 2000, sure([u(109)]))])
+    assert r.take.is_empty() && r.fault is .Some(_)
+}
+test "subtitles find their video and say their language" {
+    let s = a_show(1)
+    let r = sort_out(s, [u(101), u(102)], [u(101), u(102)], [
+        a_piece("H.S01E01.mkv", 2000, sure([u(101)])),
+        a_piece("H.S01E02.mkv", 2000, sure([u(102)])),
+        a_piece("H.S01E01.en.srt", 1, mute()),
+        a_piece("H.S01E01.eng.sdh.srt", 1, mute()),
+        a_piece("H.S01E01.English.srt", 1, mute()),
+        a_piece("Subs/H.S01E02/3_French.srt", 1, mute()),
+        a_piece("H.S01E02.pt.forced.ass", 1, mute()),
+        a_piece("H.S01E02.srt", 1, mute()),
+        a_piece("lost.en.srt", 1, mute()),
+    ])
+    assert r.captions.map({ c => "${name_of(c.of)}${c.tail()}" }) == ["H.S01E01.mkv.en.srt", "H.S01E01.mkv.en.sdh.srt", "H.S01E02.mkv.fr.srt", "H.S01E02.mkv.pt.forced.ass"]
+    assert whys(r) == ["H.S01E01.English.srt: There are others in the same language.", "H.S01E02.srt: Subtitles that do not say their language.", "lost.en.srt: Subtitles for nothing that was taken."]
+    let f = sort_out(a_film(1), [u(1)], [u(1)], [a_piece("film.mkv", 5000, sure([u(1)])), a_piece("English.srt", 1, mute())])
+    assert f.captions.map({ c => c.tail() }) == [".en.srt"]
+}
+
+// ---- believing it --------------------------------------------------------------------------------
+
+fn an_order_of(units: Vec<UnitId>, bytes: u64) -> Order { Order { units: units.clone(), bytes, look: .Some(.P1080), holds: units.len(), ..a_plain_order("p", 1, src(1)) } }
+fn a_probe(minutes: u64) -> Probe { Probe { length_ms: minutes * MIN, width: 1920, height: 1080 } }
+
+test "a real copy is believed, and each kind of fake is not" {
+    let s = a_show(1)                             // 45 minutes each
+    let one: Vec<Unit> = [an_episode(s, 1, 1)]
+    let o = an_order_of([u(101)], 2_300_000_000)
+    let good: u64 = 2_100_000_000
+    assert doubt(s, one, o, good, a_probe(43)) is .None && doubt(s, one, o, good, a_probe(24)) is .None && doubt(s, one, o, good, a_probe(88)) is .None
+}
+test "why it is not believed is said" {
+    let s = a_show(1)
+    let one: Vec<Unit> = [an_episode(s, 1, 1)]
+    let o = an_order_of([u(101)], 2_300_000_000)
+    let good: u64 = 2_100_000_000
+    let cases: Vec<(u64, Probe, str)> = [
+        (good, a_probe(3), "It runs for 3 minutes and should run for about 45."),
+        (good, a_probe(200), "It runs for 200 minutes and should run for about 45."),
+        (good, a_probe(0), "It does not say how long it is, so it is cut short."),
+        (good, Probe { width: 0, ..a_probe(43) }, "It has no picture."),
+        (good, Probe { width: 640, height: 360, ..a_probe(43) }, "It says 1080p and is only SD."),
+        (300_000_000, a_probe(43), "It is 300 MB, much smaller than the upload said."),
+        (20_000_000, a_probe(43), "At 20 MB for 43 minutes it cannot be a real picture."),
+    ]
+    for c in cases { assert doubt(s, one, o, c.0, c.1) is .Some(f) && f.said == c.2 }
+}
+test "two episodes run twice as long, one of a pack is a share of it, and a special may be any length" {
+    let s = a_show(1)
+    let two: Vec<Unit> = [an_episode(s, 1, 1), an_episode(s, 1, 2)]
+    assert doubt(s, two, an_order_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(88)) is .None
+    assert doubt(s, two, an_order_of([u(101), u(102)], 4_000_000_000), 3_900_000_000, a_probe(30)) is .Some(_)
+    let of_ten = Order { holds: 10, ..an_order_of([u(101)], 20_000_000_000) }
+    assert doubt(s, [an_episode(s, 1, 1)], of_ten, 1_900_000_000, a_probe(43)) is .None
+    assert doubt(s, [an_episode(s, 0, 1)], an_order_of([u(1)], 0), 200_000_000, a_probe(4)) is .None
+}
+test "when nobody knows how long it should be, only nonsense is turned down" {
+    let f = a_film(1)
+    f.minutes = 0
+    assert doubt(f, [a_unit(f, 1, .Unknown)], an_order_of([u(1)], 0), 3_000_000_000, a_probe(62)) is .None
+    assert doubt(f, [a_unit(f, 1, .Unknown)], an_order_of([u(1)], 0), 3_000_000_000, a_probe(5)) is .Some(_)
+    let s = a_show(1)
+    s.minutes = 0
+    assert doubt(s, [an_episode(s, 1, 1)], an_order_of([u(101)], 0), 100_000_000, a_probe(4)) is .None
+}
