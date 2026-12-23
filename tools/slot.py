@@ -5,6 +5,11 @@
 
 Several checkouts may be building at once. Compilers here use one to two gigabytes each.
 ARRTERY_SLOTS sets how many run together (default 2).
+
+    tools/slot.py --alone blood check
+
+takes no slot, but waits for other commands started this way in this checkout. Two Bloods in one checkout
+do not wait for each other: the older gives up with "superseded by a newer owner".
 """
 import fcntl
 import os
@@ -15,6 +20,13 @@ import time
 def main() -> None:
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    if sys.argv[1] == "--alone":
+        folder = pathlib.Path(__file__).resolve().parent.parent / ".dev"
+        folder.mkdir(exist_ok=True)
+        f = open(folder / "blood.lock", "w")
+        fcntl.flock(f, fcntl.LOCK_EX)
+        os.set_inheritable(f.fileno(), True)
+        os.execvp(sys.argv[2], sys.argv[2:])
     if os.environ.get("ARRTERY_IN_SLOT"):
         os.execvp(sys.argv[1], sys.argv[1:])
     home = pathlib.Path.home() / ".cache" / "arrtery" / "slots"
