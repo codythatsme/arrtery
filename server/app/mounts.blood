@@ -1,0 +1,47 @@
+/// Whether a folder is only the place where a disk or a network share belongs, and the disk itself is not there.
+///
+/// Such a folder is empty and looks like any other. Taken for the real one, arrtery would think that everything is
+/// gone, and would fill the small disk it runs from with new films. Nothing here touches a disk.
+namespace app
+
+/// One folder on the way from "/" to the one we ask about, and the number of the disk it is on.
+@derive(Eq, Show) pub struct Level { path: str, disk: u64 }
+
+/// `sure`: something should be mounted at `at`, and is not. Otherwise it only looks like that.
+@derive(Eq, Show) pub struct Unmounted { at: str, sure: bool }
+
+/// Where people and systems mount things.
+const USUAL: [str; 3] = ["/mnt", "/media", "/run/media"]
+
+/// `levels` begins with "/" and ends with the folder. `table` is /etc/fstab, or nothing where there is none.
+pub fn unmounted(levels: Vec<Level>, empty: bool, table: str) -> Option<Unmounted> {
+    let listed = mount_points(table)
+    for i in 1..levels.len() {
+        let (above, here) = (levels[i - 1].clone(), levels[i].clone())
+        let own_disk = here.disk != above.disk
+        if own_disk { continue }
+        if listed.contains(here.path) { return .Some(Unmounted { at: here.path.clone(), sure: true }) }
+        // Nobody keeps things directly in /Volumes. A Mac sometimes leaves a folder behind there when a disk goes.
+        if above.path == "/Volumes" { return .Some(Unmounted { at: here.path.clone(), sure: empty }) }
+    }
+    // A plain folder on the system's own disk, in a place meant for others, with nothing in it.
+    if !empty || levels.len() < 2 { return .None }
+    let last = levels[levels.len() - 1].clone()
+    if last.disk != levels[0].disk { return .None }
+    for top in USUAL { if last.path == top || last.path.starts_with("$top/") { return .Some(Unmounted { at: last.path.clone(), sure: false }) } }
+    .None
+}
+
+/// The second word of each line. Spaces in a name are written \040 there.
+fn mount_points(table: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for line in table.split("\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() < 3 || words[0].starts_with("#") { continue }
+        let at = words[1].replace("\\040", " ").replace("\\011", "\t")
+        // A bind mount can be on the same disk as what is around it, so nobody could tell from here.
+        if at == "/" || !at.starts_with("/") || words[2] == "none" || words[2] == "swap" || (words.len() > 3 && words[3].contains("bind")) { continue }
+        found.push(if at.len() > 1 && at.ends_with("/") { at[..at.len() - 1].clone() } else { at })
+    }
+    found
+}

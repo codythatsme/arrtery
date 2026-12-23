@@ -17,6 +17,7 @@ class Outside(E2E):
         return self.eventually(lambda: (lambda a: a if a and a["url"] == url else None)(self.api("GET", "/dev/asked")), what="the answer")
 
     def test_an_answer_is_written_down_and_open_pages_hear_of_it(self):
+        self.owner()
         events, heard = self.api.events(wait=15), []
         threading.Thread(target=lambda: heard.append(next(events)), daemon=True).start()
         # Nothing says when the line is open, so ask until something comes through it.

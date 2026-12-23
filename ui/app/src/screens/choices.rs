@@ -131,7 +131,12 @@ pub fn folders(m: &Model, l: &Look) -> El {
         about = match folder {
             None => about.child(l.soft("Not chosen yet")),
             Some(f) => {
-                let mut facts = vec![if f.videos == 0 { "empty so far".to_owned() } else { words::count(f.videos as i64, "video") }];
+                let found = words::count(f.videos as i64, "video");
+                let mut facts = vec![match (f.counting, f.videos) {
+                    (true, _) => format!("{found} so far"),
+                    (false, 0) => "empty so far".to_owned(),
+                    (false, _) => found,
+                }];
                 facts.extend(f.free_bytes.map(|b| format!("{} free", words::space(b))));
                 about.child(text(f.path.clone()).font(type_::BODY).color(l.c.ink).wrap_anywhere()).child(l.small(facts.join(", ")))
             }

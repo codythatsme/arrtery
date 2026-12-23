@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from harness import BIN, E2E, ROOT, call, free_port
+from harness import BIN, E2E, ROOT, Client, call, free_port
 
 WEB = ROOT / "out" / "web"
 
@@ -21,6 +21,22 @@ class App(E2E):
         r = subprocess.run(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--out", str(ROOT / "out" / "ui")], capture_output=True, text=True, timeout=90)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("problem: ", self.server.tail())
+
+    def test_setting_it_all_up(self):
+        """From nothing to the last page, by touch, with the pretend world behind every form."""
+        for folder, n in ((self.tv, 7), (self.films, 5)):
+            os.makedirs(os.path.join(folder, "a"))
+            for i in range(n):
+                open(os.path.join(folder, "a", "{}.mkv".format(i)), "w").close()
+        given = {"world": self.world.address, "who": self.world("")["people"][0], "tv": self.tv, "films": self.films, "found": "7 videos", "site": self.world.key("newznab")}
+        r = subprocess.run(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--out", str(ROOT / "out" / "ui"), "--setup", json.dumps(given)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        script = Client(self.server)
+        script("POST", "/api/session", {"name": "Robin", "password": "a short sentence"})
+        self.assertEqual(script("GET", "/api/state")["setup"], "subtitles")
+        self.assertEqual(script("GET", "/api/languages")["subtitles"], ["nl"])
+        self.assertEqual({c["part"] for c in script("GET", "/api/connections")["connections"]}, {"plex", "newznab", "tmdb", "tvmaze"})
+        self.no_strangers()
 
     def test_everything_the_list_names_can_be_had_in_every_packing(self):
         listing = json.loads((WEB / "files.json").read_text())

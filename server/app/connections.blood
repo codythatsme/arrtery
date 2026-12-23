@@ -1,0 +1,304 @@
+/// Everything that is connected, and connecting more: the forms, trying one, keeping it, and the order they go in.
+///
+/// Secrets go in and do not come out (rule 9). Three things see to that: `shown` never says one, a secret left out is
+/// used only at the address it was given for, and nothing here writes settings to the log.
+namespace app
+
+@derive(std.Json, Eq, Show) struct Parts { parts: Vec<PartSaid> }
+@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid> }
+@derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str> }
+@derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
+@derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid> }
+@derive(std.Json, Eq, Show) struct Tried { ok: bool, said: str, hints: Vec<str>, field: Option<str> }
+
+fn role_word(r: arrtery.Role) -> str {
+    match r {
+        .Source => "source"
+        .Grabber { .. } => "grabber"
+        .MediaServer => "media_server"
+        .Requests => "requests"
+        .Subtitles => "subtitles"
+        .Notifier => "notifier"
+        .Catalogue => "catalogue"
+    }
+}
+
+fn PartSaid.of(p: arrtery.Part) -> PartSaid {
+    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }) }
+}
+fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
+    let (input, of): (str, Vec<str>) = match s.input {
+        .Text => ("text", [])
+        .Secret => ("secret", [])
+        .Number => ("number", [])
+        .Switch => ("switch", [])
+        .Choice { of } => ("choice", of.clone())
+    }
+    SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, of }
+}
+pub fn parts() -> http.Response { answer(Parts { parts: every_part().map({ p => PartSaid.of(p) }) }) }
+
+/// What may be said of settings: that a secret is there, and never what it is.
+fn shown(part: arrtery.Part, settings: Map<str, str>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for s in part.settings {
+        if settings.lookup(s.key) is .Some(v) { out.insert(s.key.clone(), if s.input is .Secret { is_set() } else { .Str { value: v.clone() } }) }
+    }
+    out
+}
+@derive(std.Json, Copy) struct IsSet { set: bool }
+fn is_set() -> std.json.Value { std.json.decode<std.json.Value>(std.json.encode(IsSet { set: true })) ?? .Null }
+
+fn said(c: store.Linked) -> ConnectionSaid {
+    let c0 = c.connection
+    let (role, settings): (str, Map<str, std.json.Value>) = match part_of(c0.part) {
+        .Some(p) => (role_word(p.role), shown(p, c.settings))
+        // It was made by an arrtery that knew more. Which of its settings are secret nobody can say.
+        .None => ("unknown", Map.new())
+    }
+    ConnectionSaid { id: c0.id.n, part: c0.part.clone(), name: c0.name.clone(), role, settings, snag: snag_of(c) }
+}
+fn snag_of(c: store.Linked) -> Option<SnagSaid> {
+    if part_of(c.connection.part) is .None { return .Some(snag_said(unknown(c.connection.name))) }
+    match c.connection.snag { .Some(s) => .Some(snag_said(s)), .None => .None }
+}
+
+pub fn connections() -> http.Response needs { native.Db } fails { native.DbTrouble } { answer(Connections { connections: store.connections()?.map({ c => said(c) }) }) }
+
+fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { native.DbTrouble } {
+    store.connections()?.map({ c => {
+        let s = said(c)
+        ConnectionHealth { id: s.id, part: s.part.clone(), name: s.name.clone(), role: s.role.clone(), snag: s.snag.clone() }
+    } })
+}
+
+// ---- what somebody sends
+
+/// A connection as it is typed in, checked against the form of its part.
+struct Typed { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str }
+
+/// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
+fn read_typed(req: http.Request, of: Option<u64>) -> Typed needs { native.Db, Doors, Now } fails { native.DbTrouble, No } {
+    let v = body_of<std.json.Value>(req)?
+    if !v.is_object() { fail bad("", "arrtery does not understand that request.") }
+    let part_id = (v.get_view("part") ?? { fail bad("part", "Say which part it is.") }).as_str() ?? ""
+    let part = part_of(part_id) ?? { fail bad("part", "arrtery knows nothing called \"$part_id\".") }
+    let id = of
+    if id is .None && v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "That is not a number.") }) }
+    let kept: Option<Map<str, str>> = .None
+    if id is .Some(n) {
+        let c = store.connection(n)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
+        if c.connection.part != part.id { fail bad("part", "That connection is something else.") }
+        kept = .Some(c.settings.clone())
+    }
+    let given: Map<str, std.json.Value> = Map.new()
+    if v.get_view("settings") is .Some(s) { given = std.json.decode<Map<str, std.json.Value>>(s.encode()) catch { std.json.Bad { .. } => fail bad("settings", "Settings are names with values.") } }
+    let earned: Option<arrtery.Earned> = .None
+    if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(Doors.earned(t.as_str() ?? "", part.id, given, Now.running()) ?? { fail door_gone() }) }
+    let name = if v.get_view("name") is .Some(n) { (n.as_str() ?? "").trim() } else { "" }
+    if !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "That name is too long.") }
+    let earned_name = if earned is .Some(e) { e.name.clone() } else { "" }
+    Typed { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name, id, earned_name }
+}
+
+const LONGEST_SETTING: u64 = 4_000
+
+/// What to keep of what was given. Pure, and the only way settings get into the database.
+fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map<str, str>>, earned: Vec<arrtery.Pair>) -> Map<str, str> fails { No } {
+    for key in given.keys_view() { if !part.settings.any({ s => s.key == key }) { fail bad(key, "${part.name} has no setting called \"$key\".") } }
+    let out: Map<str, str> = Map.new()
+    let held: Option<str> = .None           // the first secret that was not said again
+    for s in part.settings {
+        let value: Option<str> = .None
+        let left_out = true
+        match given.get_view(s.key) {
+            .None => {}
+            .Some(v) => match v {
+                .Null => { left_out = false }
+                .Bool { value: b } => { value = .Some(if b { "true" } else { "false" }) }
+                .Number { value: n } => { value = .Some(n.text.clone()) }
+                .Str { value: t } => { if !t.trim().is_empty() { value = .Some(t.trim()) } }
+                // {"set": true} is what we say ourselves. Whoever sends it back means "as it was".
+                .Object { .. } => { if !(s.input is .Secret) { fail bad(s.key, "${s.label} is not filled in as it should be.") } }
+                .List { .. } => fail bad(s.key, "${s.label} is not filled in as it should be.")
+            }
+        }
+        if value is .None && left_out {
+            if earned.find({ p => p.key == s.key }) is .Some(p) { value = .Some(p.value.clone()) }
+            else if s.input is .Secret && kept is .Some(k) && k.lookup(s.key) is .Some(old) {
+                value = .Some(old.clone())
+                if held is .None { held = .Some(s.key.clone()) }
+            }
+        }
+        let .Some(text) = value else {
+            if s.needed { fail bad(s.key, "${s.label} is still empty.") }
+            continue
+        }
+        if text.len() > LONGEST_SETTING || !one_line(text) { fail bad(s.key, "${s.label} has something in it that does not belong there.") }
+        let fits_input = match s.input {
+            .Text | .Secret => true
+            .Number => (try std.num.parse_f64(text)) is .Ok(n) && std.f64.is_finite(n)
+            .Switch => text == "true" || text == "false"
+            .Choice { of } => of.contains(text)
+        }
+        if !fits_input { fail bad(s.key, "${s.label} is not filled in as it should be.") }
+        out.insert(s.key.clone(), text)
+    }
+    if held is .Some(secret) && kept is .Some(k) {
+        for s in part.settings {
+            if s.input is .Text && where_to(s.key, out.lookup(s.key) ?? "") != where_to(s.key, k.lookup(s.key) ?? "") {
+                let label = if part.settings.find({ x => x.key == secret }) is .Some(x) { x.label.clone() } else { secret.clone() }
+                fail No { status: 400, code: "say_again", said: "The address is another one, so $label has to be filled in again. arrtery sends it only where you meant it to go.", field: secret }
+            }
+        }
+    }
+    out
+}
+
+/// The machine an address leads to, or nothing for a setting that is no address.
+fn where_to(key: str, value: str) -> str {
+    let at = value.find("://") catch { std.NotFound { .. } => if key != "address" { return "" } else { return std.text.lower(value.split("/")[0]) } }
+    let rest: str = value[at + 3..].clone()
+    // "http://nas@evil.example" leads to evil.example.
+    std.text.lower("${value[..at]} ${rest.split("/")[0].split("?")[0].split("#")[0]}")
+}
+/// "https://api.example.org/x" is "example.org" to a person.
+fn site_name(address: str) -> str {
+    let host = where_to("address", address)
+    if host.contains(" ") { host = host.split(" ")[1].clone() }
+    let bits = host.split("@")
+    host = bits[bits.len() - 1].clone()
+    for front in ["api.", "www."] { if host.starts_with(front) && host.len() > front.len() + 3 { host = host[front.len()..].clone() } }
+    host
+}
+
+/// What a connection is called unless somebody says otherwise. Two never have the same name.
+fn call_it(t: Typed, others: Vec<store.Linked>) -> str {
+    if !t.name.is_empty() { return t.name.clone() }
+    let site = site_name(t.settings.lookup("address") ?? "")
+    let base = if t.part.role is .Source && !site.is_empty() { site.clone() } else { t.part.name.clone() }
+    let taken = others.map({ o => o.connection.name.clone() })
+    if !taken.contains(base) { return base }
+    for more in [t.earned_name.clone(), site] { if !more.is_empty() && more != base && !taken.contains("$base ($more)") { return "$base ($more)" } }
+    let n = 2u64
+    while taken.contains("$base $n") { n += 1 }
+    "$base $n"
+}
+
+// ---- trying
+
+/// Longer than this nobody waits at a form.
+const TRY_S: u64 = 20
+
+pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    let t = read_typed(req, .None)?
+    let kit = kit_for(t.part.id, t.settings, home)?
+    let word = do_within(TRY_S, t.part.id, kit, .Try) catch { s => return answer(did_not_work(t.part, t.settings, s)) }
+    if word.snag is .Some(s) && s.cause is .Login | .Offline | .Setup { return answer(did_not_work(t.part, t.settings, s)) }
+    let hints = word.hints.clone()
+    // Paused or full is worth knowing, and it is connected all the same.
+    if word.snag is .Some(s) { hints.push(s.said.clone()) }
+    answer(Tried { ok: true, said: "arrtery can talk to ${t.part.name}.", hints, field: .None })
+}
+
+fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) -> Tried {
+    let secret = part.settings.find({ x => x.input is .Secret && settings.contains(x.key) })
+    let address = part.settings.find({ x => x.key == "address" })
+    let hints: Vec<str> = []
+    let field: Option<str> = match s.cause {
+        .Login => match secret {
+            .Some(x) => {
+                if !x.help.is_empty() { hints.push(x.help.clone()) }
+                .Some(x.key.clone())
+            }
+            .None => .None
+        }
+        .Offline | .Setup => match address {
+            .Some(x) => {
+                let to = settings.lookup("address") ?? ""
+                if s.cause == .Offline && s.until == 0 {
+                    hints.push("Check that it is running, and that the address and the number behind the colon are right.")
+                    if to.contains("localhost") || to.contains("127.0.0.1") { hints.push("localhost means the machine arrtery itself runs on. In a container that is the container.") }
+                }
+                .Some(x.key.clone())
+            }
+            .None => .None
+        }
+        _ => .None
+    }
+    Tried { ok: false, said: s.said.clone(), hints, field }
+}
+
+// ---- keeping
+
+pub fn connect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding } fails { native.DbTrouble, No } {
+    let t = read_typed(req, .None)?
+    if t.id is .Some(_) { fail bad("id", "To change a connection, send this with PUT to its own address.") }
+    let all = store.connections()?
+    let same = all.filter({ c => c.connection.part == t.part.id })
+    // An answer that got lost is asked for again, and that must not connect it twice.
+    if same.find({ c => c.settings == t.settings }) is .Some(c) { return answer(said(c)) }
+    if t.part.role is .Catalogue && !same.is_empty() { fail No { status: 409, code: "connected", said: "${t.part.name} is connected already. Change that one instead." } }
+    let id = store.connect(t.part.id, call_it(t, all), t.settings, Now.seconds())?
+    kept_now(id)?
+}
+
+pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding } fails { native.DbTrouble, No } {
+    let id = number_in(req)?
+    let t = read_typed(req, .Some(id))?
+    let others = store.connections()?
+    let was = if others.find({ c => c.connection.id.n == id }) is .Some(c) { c.connection.name.clone() } else { "" }
+    others.retain({ c => c.connection.id.n != id })
+    // A site's name goes with its address. A name somebody chose stays.
+    let name = if !t.name.is_empty() || (t.part.role is .Source && was.contains(".")) || was.is_empty() { call_it(t, others) } else { was }
+    store.reconnect(id, name, t.settings, Now.seconds())?
+    kept_now(id)?
+}
+
+fn kept_now(id: u64) -> http.Response needs { native.Db, Bell, Minding } fails { native.DbTrouble, No } {
+    Minding.look(id)
+    Bell.changed(["connections", "health"])
+    let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
+    answer(said(c))
+}
+
+/// A catalogue stays, because without one nothing has a name. It forgets what was filled in.
+pub fn disconnect(req: http.Request) -> http.Response needs { native.Db, Now, Bell, Minding } fails { native.DbTrouble, No } {
+    let id = number_in(req)?
+    let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
+    if part_of(c.connection.part) is .Some(p) && p.role is .Catalogue {
+        store.reconnect(id, p.name, Map.new(), Now.seconds())?
+        Minding.look(id)
+    } else { store.disconnect(id)? }
+    Bell.changed(["connections", "health"])
+    answer(Nothing {})
+}
+
+@derive(std.Json) struct Order { ids: Vec<u64> }
+
+/// All of one kind, first choice first.
+pub fn put_in_order(req: http.Request) -> http.Response needs { native.Db, Bell } fails { native.DbTrouble, No } {
+    let ids = body_of<Order>(req)?.ids
+    let all = store.connections()?
+    let role = ""
+    for i in 0..ids.len() {
+        let id = ids[i]
+        let c = all.find({ x => x.connection.id.n == id }) ?? { fail bad("ids", "$id is not connected any more.") }
+        for j in 0..i { if ids[j] == id { fail bad("ids", "$id is in there twice.") } }
+        let r = said(c).role
+        if i > 0 && r != role { fail bad("ids", "Only things of one kind can be put in order.") }
+        role = r
+    }
+    if all.count({ x => said(x).role == role }) != ids.len() { fail bad("ids", "Name all of that kind, so that it is clear where each goes.") }
+    store.order_connections(ids)?
+    Bell.changed(["connections"])
+    answer(Nothing {})
+}
+
+/// Catalogues work without anybody doing anything, so they are connected from the start.
+pub fn connect_catalogues(now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let there = store.connections()?
+    for p in every_part() {
+        if p.role is .Catalogue && !there.any({ c => c.connection.part == p.id }) && !p.settings.any({ s => s.needed }) { let _ = store.connect(p.id, p.name, Map.new(), now)? }
+    }
+}

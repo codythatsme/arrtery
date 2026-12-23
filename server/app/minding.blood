@@ -1,0 +1,96 @@
+/// Asks every connection now and then how it is, so that Settings tells the truth before anybody needs it.
+///
+/// Whoever really uses a connection knows better and says so with `store.heard`. What was heard of in time is not
+/// asked again here, so with every loop that comes this one has less to do.
+namespace app
+
+pub shareable service Minding {
+    /// This one is new, or was changed.
+    fn look(id: u64)
+    // For the task that minds.
+    fn due(id: u64, role: arrtery.Role, snag: Option<arrtery.Snag>, now: u64, today: u64) -> bool
+    fn asked(id: u64, ok: bool, now: u64)
+    fn forget(but: Vec<u64>)
+    fn next(wait_s: u64) -> bool
+    fn close()
+}
+
+@derive(Copy, Eq, Show) struct Minded { id: u64, asked: Option<u64> = .None, failed: u32 = 0 }
+
+/// Programs at home are asked every minute, because it costs nobody anything. A site counts every question, so it is
+/// asked once after a start and then only while something is wrong.
+fn is_due(m: Minded, role: arrtery.Role, snag: Option<arrtery.Snag>, now: u64, today: u64) -> bool {
+    let .Some(at) = m.asked else { return true }
+    let at_home = role is .Grabber { .. } || role is .MediaServer
+    let .Some(s) = snag else { return at_home && now >= at + 60 }
+    if s.until > today { return false }
+    // Asking with a wrong password again and again gets an account locked.
+    if s.cause == .Login && !at_home { return now >= at + 21_600 }
+    now >= at + std.num.min(30 << std.num.min(m.failed, 5).to_u64(), 900)
+}
+
+pub layer Minding.Kept: Minding {
+    let all: std.sync.Mutex<Vec<Minded>> = nobody_minded()
+    defer stop_minding(move all)
+    let bell: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move bell)
+    fn look(id: u64) {
+        all.with { mut a => a.retain { m => m.id != id } }
+        nudge(bell)
+    }
+    fn due(id: u64, role: arrtery.Role, snag: Option<arrtery.Snag>, now: u64, today: u64) -> bool {
+        let m = all.with { mut a => a.find({ x => x.id == id }) } ?? Minded { id }
+        is_due(m, role, snag, now, today)
+    }
+    fn asked(id: u64, ok: bool, now: u64) {
+        all.with { mut a =>
+            let was = a.find({ x => x.id == id }) ?? Minded { id }
+            a.retain { x => x.id != id }
+            a.push(Minded { id, asked: .Some(now), failed: if ok { 0 } else { std.num.min(was.failed, 100) + 1 } })
+        }
+    }
+    fn forget(but: Vec<u64>) { all.with { mut a => a.retain { x => but.contains(x.id) } } }
+    fn next(wait_s: u64) -> bool { wait_for(bell, wait_s) }
+    fn close() { bell.close() }
+}
+fn nobody_minded() -> std.sync.Mutex<Vec<Minded>> { std.sync.Mutex.new([]) }
+fn stop_minding(move all: std.sync.Mutex<Vec<Minded>>) { let _ = std.sync.Mutex.into_inner(move all) }
+
+const MIND_S: u64 = 15
+
+/// Runs until `Minding.close`.
+pub fn mind(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    loop {
+        try { mind_all(home)? } catch {
+            native.DbTrouble { said, .. } => problem("Asking how the connections are: $said")
+            No { said, .. } => problem(said)
+        }
+        // Short steps, because the pretend world moves the clock.
+        if !Minding.next(2) { return }
+    }
+}
+
+fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No } {
+    // Nobody is asked anything before somebody lives here.
+    if store.owner()? is .None { return }
+    let all = store.connections()?
+    Minding.forget(all.map({ c => c.connection.id.n }))
+    for c in all {
+        let id = c.connection.id.n
+        let .Some(part) = part_of(c.connection.part) else { continue }
+        // To try a messenger is to send a message.
+        if part.role is .Notifier || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
+        let kit = kit_for(part.id, c.settings, home)?
+        let (snag, hints): (Option<arrtery.Snag>, Vec<str>) = match (try do_within(MIND_S, part.id, kit, .Try)) {
+            .Ok(w) => (w.snag.clone(), w.hints.clone())
+            .Err(s) => (.Some(s), [])
+        }
+        // Told to stop in the middle of it, every question fails, and that is nobody's fault.
+        if snag is .Some(s) && s.said == "arrtery is stopping." { return }
+        Minding.asked(id, snag is .None, Now.running())
+        if store.heard(id, c.settings, snag, hints, Now.seconds())? {
+            if snag is .Some(s) { problem("${c.connection.name}: ${s.said}") } else { note("${c.connection.name} is well again.") }
+            Bell.changed(["connections", "health"])
+        }
+    }
+}

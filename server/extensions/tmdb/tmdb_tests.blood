@@ -1,0 +1,120 @@
+namespace tmdb
+
+fn kit(key: str) -> arrtery.Kit {
+    let settings = Map.new<str, str>()
+    if !key.is_empty() { settings.insert("key", key.clone()) }
+    arrtery.Kit { settings, roots: [], home: "" }
+}
+fn named(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Film, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
+fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.themoviedb.org/3$path", answer: std.bytes.of_str(answer) } }
+
+const MORE: str = "?append_to_response=alternative_titles,release_dates&api_key=k"
+const FERRY: str = r#"{"adult": false, "id": 12, "title": "The Night Ferry", "original_title": "Nattfergen", "original_language": "no", "release_date": "2024-02-01", "overview": "A boat.", "poster_path": "/a.jpg",
+    "runtime": 104, "imdb_id": "tt0000012", "origin_country": ["NO"], "production_countries": [{"iso_3166_1": "SE", "name": "Sweden"}], "genres": [], "belongs_to_collection": null,
+    "alternative_titles": {"titles": [{"iso_3166_1": "DE", "title": "Die Nachtfähre", "type": ""}, {"iso_3166_1": "GB", "title": "the night ferry", "type": ""}, {"iso_3166_1": "NO", "title": "Nattfergen", "type": "x"}]},
+    "release_dates": {"results": [{"iso_3166_1": "NO", "release_dates": [{"release_date": "2024-01-10T00:00:00.000Z", "type": 1}, {"release_date": "2024-02-01T00:00:00.000Z", "type": 3}, {"release_date": "2024-05-20T00:00:00.000Z", "type": 5}]},
+                                  {"iso_3166_1": "US", "release_dates": [{"release_date": "2024-04-02T00:00:00.000Z", "type": 4}, {"release_date": null, "type": 4}]}]}}"#
+
+test "a film comes with its names, its country and the day it can be watched at home" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("/movie/12$MORE", FERRY)]) } { provide { Tmdb(kit(" k ")) } {
+        let .Some(f) = arrtery.Catalogue.facts(named("tmdb", "12"))? else { fail std.NotFound {} }
+        assert f.name == arrtery.Name { kind: .Film, title: "The Night Ferry", year: .Some(2024), ids: [arrtery.Pair { key: "tmdb", value: "12" }, arrtery.Pair { key: "imdb", value: "tt0000012" }] }
+        assert f.about == "A boat." && f.language == "no" && f.country == "NO" && f.minutes == 104 && f.episodes.is_empty()
+        assert f.poster == "https://image.tmdb.org/t/p/w500/a.jpg"
+        assert f.aliases == [arrtery.Alias { title: "Nattfergen", country: "NO" }, arrtery.Alias { title: "Die Nachtfähre", country: "DE" }]
+        // The first day anywhere, disc or digital, and not the cinema's.
+        assert f.out == "2024-04-02"
+        assert arrtery.Canned.unmet() == []
+    } }
+}
+fn out_of(first: str, dates: Vec<(str, u32)>) -> str {
+    let all = dates.map({ d => Dated { at: .Some(d.0.clone()), kind: .Some(d.1) } })
+    let f = Film { id: 1, title: "x", original: .None, language: .None, first: .Some(first.clone()), overview: .None, poster: .None, runtime: .None, imdb: .None, origin: .None, made_in: .None, others: .None, released: .Some(Releases { results: .Some([Release { dates: .Some(all) }]) }) }
+    f.at_home()
+}
+test "a new edition of an old film is not when it came out, and nobody's word is no word" {
+    assert out_of("1981-05-01", [("1981-05-01T00:00:00.000Z", 3), ("2027-03-01T00:00:00.000Z", 5)]) == ""
+    assert out_of("2025-11-20", [("2025-11-20T00:00:00.000Z", 3), ("2026-01-15T00:00:00.000Z", 4)]) == "2026-01-15"
+    assert out_of("2026-12-01", [("2026-12-01T00:00:00.000Z", 3)]) == ""
+    // Made for television, or straight to a streaming service.
+    assert out_of("2026-12-01", [("2026-12-01T00:00:00.000Z", 6)]) == "2026-12-01"
+    assert out_of("", [("soon", 4), ("", 4)]) == ""
+}
+
+fn hit(id: u64, title: str, day: str) -> str { "{\"id\": $id, \"title\": \"$title\", \"release_date\": \"$day\", \"poster_path\": null}" }
+test "a year behind the words is a year, unless a film is called that" {
+    let q = "&include_adult=false"
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        told("/search/movie?query=harbour%20nine%20%282025%29$q&api_key=k", "{\"results\": []}")
+        told("/search/movie?query=harbour%20nine$q&year=2025&api_key=k", "{\"results\": [${hit(2, "Harbour Nine", "2025-03-01")}]}")
+        told("/search/movie?query=Moon%20Base%202049$q&api_key=k", "{\"results\": [${hit(3, "Moon", "2009-01-01")}, ${hit(4, "Moon Base 2049", "2021-01-01")}]}")
+        told("/search/movie?query=Moon%20Base$q&year=2049&api_key=k", "{\"results\": [${hit(5, "Moon Base", "2049-01-01")}]}")
+        told("/search/movie?query=2012$q&api_key=k", "{\"results\": [${hit(6, "2012", "")}]}")
+    ]) } { provide { Tmdb(kit("k")) } {
+        assert arrtery.Catalogue.search("harbour nine (2025)", .Film)?.map({ f => f.name.year }) == [.Some(2025u32)]
+        assert arrtery.Catalogue.search("Moon Base 2049", .Film)?.map({ f => f.name.title.clone() }) == ["Moon Base 2049", "Moon Base", "Moon"]
+        let one = arrtery.Catalogue.search("2012", .Film)?
+        assert one.len() == 1 && one[0].poster == "" && one[0].name.year is .None
+        assert arrtery.Catalogue.search("  ", .Film)? == [] && arrtery.Catalogue.search("x", .Show)? == []
+        assert arrtery.Canned.unmet() == []
+    } }
+}
+
+test "a film is found by IMDb's number, and by name only when no other fits" {
+    let q = "&include_adult=false"
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        told("/find/tt0000012?external_source=imdb_id&api_key=k", "{\"movie_results\": [${hit(12, "The Night Ferry", "2024-02-01")}], \"tv_results\": []}"), told("/movie/12$MORE", FERRY)
+        told("/find/tt9?external_source=imdb_id&api_key=k", "{\"movie_results\": []}")
+        told("/search/movie?query=Harbour%20Nine$q&api_key=k", "{\"results\": [${hit(1, "Harbour Nine", "2017-03-01")}, ${hit(2, "Harbour Nine", "2025-03-01")}]}")
+        told("/search/movie?query=Nattfergen$q&year=2024&api_key=k", "{\"results\": [{\"id\": 12, \"title\": \"The Night Ferry\", \"original_title\": \"Nattfergen\", \"release_date\": \"2024-02-01\"}]}"), told("/movie/12$MORE", FERRY)
+        arrtery.Exchange { url: "https://api.themoviedb.org/3/movie/13$MORE", status: 404, answer: b"{\"status_code\": 34}" }
+    ]) } { provide { Tmdb(kit("k")) } {
+        assert arrtery.Catalogue.facts(named("imdb", "tt0000012"))? is .Some(_)
+        assert arrtery.Catalogue.facts(arrtery.Name { title: "The Night Ferry", ..named("imdb", "tt9") })? is .None
+        assert arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "Harbour Nine" })? is .None
+        assert arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "Nattfergen", year: .Some(2024) })? is .Some(_)
+        assert arrtery.Catalogue.facts(named("tmdb", "13"))? is .None
+        assert arrtery.Canned.unmet() == []
+    } }
+}
+
+test "without any key it says so, and where to get one" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([]) } { provide { Tmdb(kit("")) } {
+        let s = try arrtery.Catalogue.search("x", .Film)
+        // Until arrtery brings a key. Then this is about the settings form alone.
+        if OURS.is_empty() { assert s is .Err(x) && x.cause == .Setup && x.said.contains("themoviedb.org") }
+        assert arrtery.Canned.asks().len() == 0 || !OURS.is_empty()
+    } }
+    assert part("").settings[0].help.contains("free") && part("k").settings[0].help == "arrtery brings one. Fill this in only to use yours." && !part("").settings[0].needed
+    assert key_in(kit(""), "ours")?.text == "ours" && key_in(kit("mine"), "ours")?.text == "mine"
+}
+test "a long key goes where nobody writes it down, and a refused key is said to be one" {
+    let auth = arrtery.Pair { key: "Authorization", value: "Bearer aaa.bbb.ccc" }
+    let bare = "https://api.themoviedb.org/3/search/movie?query=x&include_adult=false"
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        arrtery.Exchange { url: bare.clone(), sends: [auth], answer: b"{\"results\": []}" }
+        arrtery.Exchange { url: bare, status: 401, answer: b"{\"status_code\": 7, \"status_message\": \"Invalid API key\"}" }
+    ]) } { provide { Tmdb(kit("aaa.bbb.ccc")) } {
+        assert arrtery.Catalogue.search("x", .Film)? == []
+        assert (try arrtery.Catalogue.search("x", .Film)) is .Err(s) && s.cause == .Login && !s.said.contains("aaa")
+        assert arrtery.Canned.unmet() == []
+    } }
+}
+test "told to slow down, it waits longer each time and then gives up for now" {
+    let busy = arrtery.Exchange { url: "https://api.themoviedb.org/3/search/movie?query=x&include_adult=false&api_key=k", status: 429 }
+    let slow = arrtery.Exchange { headers: [arrtery.Pair { key: "retry-after", value: "9" }], ..busy.clone() }
+    let fine = arrtery.Exchange { status: 200, answer: b"{\"results\": []}", ..busy.clone() }
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([busy.clone(), slow, fine, busy.clone(), busy.clone(), busy.clone(), busy]) } { provide { Tmdb(kit("k")) } {
+        assert arrtery.Catalogue.search("x", .Film)? == []
+        assert std.sys.Clock.now() == 10_000_000_000
+        assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Snag { cause: .Offline, .. })
+        assert std.sys.Clock.now() == 17_000_000_000
+        assert arrtery.Canned.unmet() == []
+    } }
+}
+test "what cannot be read, and trouble over there, is a snag" {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([told("/movie/1$MORE", "<html>"), arrtery.Exchange { url: "https://api.themoviedb.org/3/movie/1$MORE", status: 503 }]) } { provide { Tmdb(kit("k")) } {
+        assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Snag { cause: .Unclear, .. })
+        assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Snag { cause: .Offline, .. })
+    } }
+}

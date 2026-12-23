@@ -1,0 +1,48 @@
+/// For extensions that speak JSON over HTTP. Nobody keeps to their own documentation: a number arrives as text, a
+/// switch as 1, an empty list not at all. So nothing here fails; what is missing or strange is empty.
+namespace arrtery
+
+/// The thing called `key` as text, also when it was sent as a number.
+pub fn text(n: std.json.DocNode, key: str) -> str {
+    let .Some(x) = n.get(key) else { return "" }
+    if x.as_str() is .Some(s) { return s }
+    if x.is_number() { return std.text.from_utf8_lossy(x.raw_bytes()) }
+    ""
+}
+
+/// The same as a whole number. Nothing below nought, and no fraction.
+pub fn number(n: std.json.DocNode, key: str) -> u64 { whole(text(n, key)) ?? 0 }
+
+/// As `number`, for where nought is an answer: a season, say.
+pub fn number_if_any(n: std.json.DocNode, key: str) -> Option<u32> {
+    let .Some(x) = whole(text(n, key)) else { return .None }
+    if x > 4_294_967_295 { .None } else { .Some(x.to_u32()) }
+}
+
+/// `true`, 1, "1" and "true".
+pub fn yes(n: std.json.DocNode, key: str) -> bool {
+    let .Some(x) = n.get(key) else { return false }
+    if x.as_bool() is .Some(b) { return b }
+    text(n, key) is "1" | "true"
+}
+
+/// Goes through the list called `key`. A single thing where a list should be counts as a list of one.
+pub fn each(n: std.json.DocNode, key: str, f: |std.json.DocNode| -> () from { f } fails E) fails E {
+    let .Some(x) = n.get(key) else { return }
+    if x.is_object() { f(x)? }
+    let i = x.elems()
+    while i.next(x) is .Some(e) { f(e)? }
+}
+
+/// The same, and keeps what `f` makes of each.
+pub fn gather<T>(n: std.json.DocNode, key: str, f: |std.json.DocNode| -> Option<T> from { f } fails E) -> Vec<T> fails E {
+    let all: Vec<T> = []
+    each(n, key, { e => if f(e)? is .Some(t) { all.push(t) } })?
+    all
+}
+
+priv fn whole(s: str) -> Option<u64> {
+    let end = std.text.skip_bytes(s, 0, { b => b >= '0' && b <= '9' })
+    if end == 0 || (end < s.len() && s.byte(end) != '.') { return .None }
+    .Some(std.num.parse_u64(s[..end]) ?? return .None)
+}

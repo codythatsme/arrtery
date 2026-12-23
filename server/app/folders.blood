@@ -1,0 +1,174 @@
+/// Choosing the two folders, and looking through the disk for them.
+namespace app
+
+@derive(std.Json, Eq, Show) struct Folders { tv: Option<Folder>, films: Option<Folder> }
+@derive(std.Json, Eq, Show) struct Folder { path: str, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<str> }
+
+fn Seen.folder(s: Seen) -> Folder {
+    Folder { path: s.path.clone(), there: s.there, writable: s.writable, free_bytes: s.free, videos: s.videos, counting: s.counting, said: if s.said.is_empty() { .None } else { .Some(s.said.clone()) } }
+}
+
+/// How long an answer waits for the counting. Most folders are done by then, and whoever has a large one sees the
+/// number grow.
+const PATIENCE_MS: u64 = 1_500
+
+pub fn folders() -> http.Response needs { native.Db, Roots } fails { native.DbTrouble } {
+    let out = Folders { tv: .None, films: .None }
+    for r in store.roots()? {
+        if Roots.seen(r.id, r.path) is .None { Roots.settle(r.id, r.path, PATIENCE_MS) }
+        // Nobody could look yet, which a disk that hangs from the start can do.
+        let f = (Roots.seen(r.id, r.path) ?? Seen { path: r.path.clone(), there: false, videos: r.videos, said: "arrtery is still waiting for this disk to answer." }).folder()
+        if r.id == "tv" { out.tv = .Some(f) } else { out.films = .Some(f) }
+    }
+    answer(out)
+}
+
+/// Both are always said, so that nobody takes one away by not mentioning it. `anew` are those whose disk was replaced:
+/// what is at that path now is the right one, whatever arrtery thinks.
+struct Chosen { tv: Option<str>, films: Option<str>, anew: Vec<str> }
+fn read_chosen(req: http.Request) -> Chosen fails { No } {
+    let v = body_of<std.json.Value>(req)?
+    let paths: Vec<Option<str>> = []
+    for id in ROOTS {
+        paths.push(match v.get_view(id) {
+            .Some(x) => if x.is_null() { .None } else { .Some(x.as_str() ?? { fail bad(id, "That is not a folder.") }) }
+            .None => fail bad(id, "Say both, tv and films. One you do not have is null.")
+        })
+    }
+    let anew: Vec<str> = []
+    if v.get_view("anew") is .Some(list) {
+        let i = 0u64
+        while list.at_view(i) is .Some(x) {
+            anew.push(x.as_str() ?? "")
+            i += 1
+        }
+    }
+    Chosen { tv: paths[0].clone(), films: paths[1].clone(), anew }
+}
+fn Chosen.path(c: Chosen, id: str) -> Option<str> { if id == "tv" { c.tv.clone() } else { c.films.clone() } }
+
+/// Everything is looked at before anything is written, here or on the disks.
+pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Roots, Bell, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    let chosen = read_chosen(req)?
+    let had = store.roots()?
+    let all: Vec<store.Root> = []
+    for id in ROOTS {
+        let .Some(typed) = chosen.path(id) else { continue }
+        let path = plain_path(typed) ?? { fail bad(id, "That is not a whole path. It should look like /media/${if id == "tv" { "tv" } else { "films" }}.") }
+        // One that stays where it is may be away just now. That is nobody's fault and nothing to be asked about.
+        if !chosen.anew.contains(id) && had.find({ r => r.id == id && r.path == path }) is .Some(same) {
+            all.push(same.clone())
+            continue
+        }
+        all.push(store.Root { id: id.clone(), path: path.clone(), mark: "" })
+    }
+    if all.len() == 2 { keep_apart(all[0].path, all[1].path)? }
+    for r in all {
+        if is_within(home, r.path) { fail No { status: 422, code: "not_there", said: "arrtery keeps its own things inside ${r.path}. Choose a folder below it, for your ${what_is_in(r.id)} alone.", field: r.id.clone() } }
+    }
+    let grounds: Vec<Option<Ground>> = []
+    for r in all {
+        if had.any({ h => h == r }) { grounds.push(.None) } else {
+            let g = look_at(r.path, what_is_in(r.id))
+            if g.snag is .Some(s) { fail No { status: 422, code: "not_there", said: newly_chosen(r.path, s), field: r.id.clone() } }
+            grounds.push(.Some(g))
+        }
+    }
+    let marked: Vec<store.Root> = []
+    for i in 0..all.len() {
+        let r = all[i].clone()
+        if grounds[i] is .Some(g) {
+            // One that arrtery left there before, perhaps from another machine, is as good as a new one.
+            if !g.mark.is_empty() { r.mark = g.mark.clone() } else if g.doubt.is_empty() {
+                let mark = new_mark()?
+                if leave_mark(r.path, mark) { r.mark = mark }
+            }
+        }
+        marked.push(r)
+    }
+    if marked.len() == 2 && !marked[0].mark.is_empty() && marked[0].mark == marked[1].mark {
+        fail No { status: 422, code: "same_folder", said: "${marked[0].path} and ${marked[1].path} are the same folder. Shows and films need one each.", field: "films" }
+    }
+    store.set_roots(marked)?
+    for id in ROOTS { Roots.look(id) }
+    for r in marked { Roots.settle(r.id, r.path, PATIENCE_MS) }
+    Bell.changed(["folders", "health"])
+    folders()?
+}
+
+/// What is wrong with a folder somebody just chose. Nothing of theirs is in it yet, so "nothing is deleted" would only
+/// frighten them.
+fn newly_chosen(path: str, s: arrtery.Snag) -> str {
+    if s.said.starts_with("The disk with your") { return if s.said.contains("not there") { "There is no folder $path." } else { "The disk that holds $path does not answer." } }
+    s.said.replace(WAITS, "Connect it first.")
+}
+
+/// Every film below the folder with the shows would be taken for a show, and moved about as one. No way of nesting them
+/// is harmless.
+fn keep_apart(tv: str, films: str) needs { std.sys.Fs } fails { No } {
+    let (films_in_tv, tv_in_films) = (is_within(films, tv), is_within(tv, films))
+    if films_in_tv && tv_in_films { fail No { status: 422, code: "same_folder", said: "Shows and films need a folder each. That is how arrtery knows which is which.", field: "films" } }
+    if films_in_tv { fail No { status: 422, code: "inside", said: "$films is inside $tv, so every film would be taken for a show. Choose two folders side by side.", field: "films" } }
+    if tv_in_films { fail No { status: 422, code: "inside", said: "$tv is inside $films, so every show would be taken for a film. Choose two folders side by side.", field: "tv" } }
+}
+
+/// "/media//tv/" as "/media/tv". `.None` for what is no whole path.
+fn plain_path(text: str) -> Option<str> {
+    if !text.starts_with("/") || text.len() > 1_000 || text.contains("\0") { return .None }
+    .Some(std.path.normalize(text))
+}
+
+// ---- looking through the disk
+
+@derive(std.Json, Eq, Show) struct Browse { path: str, up: Option<str>, folders: Vec<Named> }
+@derive(std.Json, Eq, Show) struct Named { name: str, path: str }
+
+/// These are not on any disk, or not for anybody's films.
+fn is_no_disk(path: str) -> bool { path == "/dev" || path == "/proc" || path == "/sys" }
+
+pub fn browse(req: http.Request) -> http.Response needs { std.sys.Fs } fails { No } {
+    let wanted = "/"
+    let pairs = http.parse_query_pairs(std.text.from_utf8_lossy(req.query())) catch { _ => fail bad("path", "That is not a path.") }
+    for (key, value) in pairs { if key == "path" && !value.is_empty() { wanted = value.clone() } }
+    let path = plain_path(wanted) ?? { fail bad("path", "That is not a whole path. It should begin with /.") }
+    let found = std.sys.Fs.list(path) catch { std.sys.IoError { kind, .. } => fail match kind {
+        .NotFound => No { status: 404, code: "nothing", said: "There is no folder $path.", field: "path" }
+        .NotDir => No { status: 400, code: "bad_input", said: "$path is not a folder.", field: "path" }
+        .Denied => No { status: 403, code: "not_allowed", said: "arrtery may not look into $path. The user it runs as has no permission to read it.", field: "path" }
+        _ => No { status: 503, code: "disk", said: "The disk that holds $path does not answer.", field: "path" }
+    } }
+    let all: Vec<Named> = []
+    for e in found {
+        let to = if path == "/" { "/${e.name}" } else { "$path/${e.name}" }
+        if is_noise(e.name) || is_no_disk(to) { continue }
+        // A link counts as what it leads to. One that leads nowhere is no folder.
+        let kind = if e.kind == .File || e.kind == .Dir { e.kind } else { match (try follow(to)) { .Ok(s) => s.kind, .Err(_) => std.sys.FileKind.Other } }
+        if kind == .Dir { all.push(Named { name: e.name.clone(), path: to }) }
+    }
+    all.sort_by({ (a: Named, b: Named) -> Ordering => {
+        let o = std.text.lower(a.name).cmp(std.text.lower(b.name))
+        if o == .Equal { a.name.cmp(b.name) } else { o }
+    } })
+    let up: Option<str> = if path == "/" { .None } else { .Some(std.path.parent(path) ?? "/") }
+    answer(Browse { path, up, folders: all })
+}
+
+// ---- health
+
+@derive(std.Json, Eq, Show) struct RootHealth { id: str, path: str, there: bool, free_bytes: Option<u64>, snag: Option<SnagSaid> }
+@derive(std.Json, Eq, Show) struct SnagSaid { cause: str, said: str, until: Option<u64> }
+pub fn snag_said(s: arrtery.Snag) -> SnagSaid { SnagSaid { cause: store.cause_word(s.cause), said: s.said.clone(), until: if s.until == 0 { .None } else { .Some(s.until) } } }
+
+fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbTrouble } {
+    let out: Vec<RootHealth> = []
+    for r in store.roots()? {
+        // Until somebody has looked there is nothing to complain about.
+        let s = Roots.seen(r.id, r.path) ?? Seen { path: r.path.clone(), there: true }
+        let snag: Option<SnagSaid> = match s.snag {
+            .Some(x) => .Some(snag_said(x))
+            .None => if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: "setup", said: s.said.clone(), until: .None }) }
+        }
+        out.push(RootHealth { id: r.id.clone(), path: r.path.clone(), there: s.there, free_bytes: s.free, snag })
+    }
+    out
+}

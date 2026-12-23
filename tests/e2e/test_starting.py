@@ -4,7 +4,7 @@ import socket
 import subprocess
 import unittest
 
-from harness import BIN, E2E, Client, call
+from harness import BIN, E2E
 
 
 class Starting(E2E):
@@ -20,6 +20,7 @@ class Starting(E2E):
         self.assertEqual(self.api("GET", "/api/state")["setup"], "owner")
 
     def test_an_address_that_is_not_there(self):
+        self.owner()
         self.assertEqual(self.api("GET", "/api/nowhere", status=404)["error"], {"code": "nothing", "said": "This part of arrtery is not built yet.", "field": None})
         self.assertEqual(self.api("GET", "/nowhere", status=404)["error"]["said"], "There is nothing here.")
         self.assertEqual(self.api("DELETE", "/api/state", status=405)["error"]["code"], "wrong_method")
@@ -73,40 +74,6 @@ class Refusing(E2E):
         with open(os.path.join(self.server.home, "arrtery.db"), "wb") as f:
             f.write(b"this is not a database, whatever its name says" * 100)
         self.refused()
-
-
-@unittest.skip("signing in is not written yet: milestone 1")
-class Owner(E2E):
-    """These follow docs/api.md."""
-    def test_the_owner_can_be_set_once(self):
-        self.owner()
-        s = self.api("GET", "/api/state")
-        self.assertTrue(s["signed_in"])
-        self.assertNotEqual(s["setup"], "owner")
-        a = Client(self.server).ask("POST", "/api/setup/owner", {"name": "intruder", "password": "let me in please"})
-        self.assertIn(a.status, (403, 409))
-        self.assertTrue(a.json["error"]["said"])
-
-    def test_signing_in_and_out(self):
-        self.owner()
-        other = Client(self.server)
-        other("GET", "/api/titles", status=401)
-        other("POST", "/api/session", {"name": "rowan", "password": "wrong"}, status=401)
-        other("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
-        other("DELETE", "/api/session")
-        self.assertFalse(other("GET", "/api/state")["signed_in"])
-
-    def test_being_killed_forgets_nothing(self):
-        self.owner()
-        self.server.restart()
-        self.assertTrue(self.api("GET", "/api/state")["signed_in"])
-
-    def test_rubbish_is_a_400_and_not_the_end(self):
-        for body in (b"{", b"[]", b'{"name": 7}', b"\xff\xfe", b""):
-            with self.subTest(body):
-                a = call(self.server.port, "POST", "/api/setup/owner", body, {"X-Arrtery": "1", "Content-Type": "application/json"})
-                self.assertEqual(a.status, 400, a)
-        self.assertTrue(self.server.alive())
 
 
 if __name__ == "__main__":
