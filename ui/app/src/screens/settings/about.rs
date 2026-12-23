@@ -6,10 +6,8 @@ use crate::look::{Look, icons};
 use crate::model::Model;
 use rune::{El, Tx, col, icon, row};
 
-/// Who, what for, on which terms, and where to read more. The first two are what their terms ask us to say.
-const THANKS: [(&str, &str, &str); 8] = [
-    ("TMDB", "This product uses the TMDB API but is not endorsed or certified by TMDB.", "https://www.themoviedb.org/"),
-    ("TVmaze", "What arrtery knows about shows comes from TVmaze, under CC BY-SA 4.0.", "https://www.tvmaze.com/"),
+/// Who, what for, on which terms, and where to read more. What a service wants said comes with its part, and goes first.
+const THANKS: [(&str, &str, &str); 6] = [
     ("Bricolage Grotesque", "The letters, by Mathieu Triay. SIL Open Font License.", "https://github.com/ateliertriay/bricolage"),
     ("Rune", "Draws everything you see here. MIT.", "https://github.com/anomalyco/rune"),
     ("Blood", "The language the server is written in. MIT.", "https://github.com/anomalyco/blood"),
@@ -21,9 +19,15 @@ const THANKS: [(&str, &str, &str); 8] = [
 pub fn view(m: &Model, l: &Look) -> Page {
     let version = m.server.value.as_ref().map_or_else(String::new, |s| s.version.clone());
     let mut list = col().w_full().role("list").label("With thanks to");
-    for (name, what, url) in THANKS {
+    let services = m
+        .parts
+        .value
+        .iter()
+        .flat_map(|p| &p.parts)
+        .filter_map(|p| p.credit.as_ref().map(|c| (p.name.clone(), c.said.clone(), c.link.clone())));
+    for (name, what, url) in services.chain(THANKS.map(|(name, what, url)| (name.into(), what.into(), url.into()))) {
         list = list.child(hair(l)).child(
-            col().key(name).w_full().role("listitem").child(
+            col().key(name.clone()).w_full().role("listitem").child(
                 row()
                     .key("open")
                     .role("link")
@@ -36,9 +40,11 @@ pub fn view(m: &Model, l: &Look) -> Page {
                     .hover_fill(l.c.line.alpha(0.6))
                     .focusable(true)
                     .on_press(move |_: &mut Model, tx: &mut Tx| {
-                        let _ = tx.open_url(url);
+                        let _ = tx.open_url(&url);
                     })
-                    .child(col().grow(1.0).shrink().gap(if name == "TMDB" { 8.0 } else { 2.0 }).child(called(l, name)).child(l.small(what)))
+                    .child(
+                        col().grow(1.0).shrink().gap(if name == "TMDB" { 8.0 } else { 2.0 }).child(called(l, &name)).child(l.small(what)),
+                    )
                     .child(sign(&icons::AWAY, 18.0, l.c.soft)),
             ),
         );
@@ -54,9 +60,9 @@ pub fn view(m: &Model, l: &Look) -> Page {
 }
 
 /// TMDB asks for its logo, unchanged. Everybody else is happy with a name.
-fn called(l: &Look, name: &'static str) -> El {
+fn called(l: &Look, name: &str) -> El {
     if name != "TMDB" {
-        return l.strong(name);
+        return l.strong(name.to_owned());
     }
     const W: f32 = 124.0;
     const H: f32 = 18.0;

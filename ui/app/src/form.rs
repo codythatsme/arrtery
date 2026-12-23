@@ -72,7 +72,7 @@ impl Form {
         for setting in &form.part.settings {
             let key = setting.key.clone();
             match setting.input {
-                Input::Switch => drop(form.switch.insert(key, true)),
+                Input::Switch => drop(form.switch.insert(key, false)),
                 Input::Choice => drop(form.choice.insert(key, setting.of.first().cloned().unwrap_or_default())),
                 _ => drop(form.text.insert(key, TextEdit::default())),
             }
@@ -426,7 +426,27 @@ pub fn fields(l: &Look, form: &Form) -> El {
             }
         })));
     }
-    out.child_if(outcome(l, form))
+    out.child_if(outcome(l, form)).child_if(form.part.credit.as_ref().map(|c| credit(l, c)))
+}
+
+/// Their words, and the way to them.
+fn credit(l: &Look, credit: &Credit) -> El {
+    let link = credit.link.clone();
+    row()
+        .key("credit")
+        .role("link")
+        .label(credit.said.clone())
+        .w_full()
+        .gap(10.0)
+        .min_h(36.0)
+        .items_center()
+        .radius(10.0)
+        .focusable(true)
+        .on_press(move |_: &mut Model, tx: &mut Tx| {
+            let _ = tx.open_url(&link);
+        })
+        .child(l.small(credit.said.clone()).shrink())
+        .child(sign(&icons::AWAY, 16.0, l.c.soft))
 }
 
 /// What came of trying it, when that is not about one field.

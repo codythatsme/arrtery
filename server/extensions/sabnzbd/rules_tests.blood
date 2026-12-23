@@ -23,20 +23,28 @@ test "the folder of an order is the one that carries its number, whatever SABnzb
 fn entry(order: str, at: str) -> Entry { Entry { nzo: "n", name: "", title: "X", order: order.clone(), stage: .Ended, state: .Done, got: 5, bytes: 5, at: at.clone() } }
 /// Where its files are said to be, or why nobody can say.
 fn where(k: arrtery.Kit, e: Entry) -> str {
-    try { std.text.show(place(k, e)?.hold) } catch { arrtery.Snag { cause, said, .. } => "$cause: $said" }
+    try { std.text.show(place(k, "/data/complete", e)?.hold) } catch { arrtery.Snag { cause, said, .. } => "$cause: $said" }
 }
 test "a finished job is handed over by its folder, and only when that is its own" {
     let k = kit()
-    assert place(k, entry("k3-1", "/data/complete/arrtery/X.[k3-1]/x.mkv"))? == arrtery.File { name: "X.[k3-1]", bytes: 5, hold: .Yours { at: arrtery.Place { root: "done", path: "arrtery/X.[k3-1]" } } }
+    assert place(k, "/data/complete", entry("k3-1", "/data/complete/arrtery/X.[k3-1]/x.mkv"))? == arrtery.File { name: "X.[k3-1]", bytes: 5, hold: .Yours { at: arrtery.Place { root: "done", path: "arrtery/X.[k3-1]" } } }
     // Somebody's own, and a single film that sorting has moved: to copy, and to leave where they are.
-    assert place(k, entry("", "/data/complete/By hand"))?.hold == .Lent { at: arrtery.Place { root: "done", path: "By hand" } }
-    assert place(k, entry("k3-1", "/data/complete/films/X (2024).MKV"))?.hold is .Lent { .. }
+    assert place(k, "/data/complete", entry("", "/data/complete/By hand"))?.hold == .Lent { at: arrtery.Place { root: "done", path: "By hand" } }
+    assert place(k, "/data/complete", entry("k3-1", "/data/complete/films/X (2024).MKV"))?.hold is .Lent { .. }
     let shared = where(k, entry("k3-1", "/data/complete/tv"))
     assert shared.starts_with("Cause.Setup") && shared.contains("/data/complete/tv") && shared.contains("not its own folder")
     let unknown = where(k, entry("k3-1", "/downloads/X.[k3-1]"))
-    assert unknown.starts_with("Cause.Setup") && unknown.contains("/downloads/X.[k3-1]") && unknown.contains("It knows /data/complete")
+    assert unknown.starts_with("Cause.Setup") && unknown.contains("/downloads/X.[k3-1]") && unknown.contains("Say in the settings")
     let windows = arrtery.Kit { settings: Map.new(), home: "", roots: [arrtery.Root { id: "pc", theirs: "C:\\Down\\" }] }
-    assert place(windows, entry("k3-1", "C:\\Down\\tv\\X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: "pc", path: "tv/X.[k3-1]" } }
+    assert place(windows, "C:\\Down", entry("k3-1", "C:\\Down\\tv\\X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: "pc", path: "tv/X.[k3-1]" } }
+    // Its folder has another name here, and the rest of its disk has none.
+    let settings: Map<str, str> = Map.new()
+    settings.insert("folder", "/mnt/nas/done/")
+    let far = arrtery.Kit { settings, home: "", roots: [arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
+    assert place(far, "/downloads/complete", entry("k3-1", "/downloads/complete/X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done/X.[k3-1]" } }
+    assert place(far, "D:\\Done", entry("k3-1", "D:\\Done\\X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done/X.[k3-1]" } }
+    assert finished_folder(far, "/downloads/complete/") == .Some(arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done" }) && finished_folder(kit(), "/data/complete") == .Some(arrtery.Place { root: "done", path: "" })
+    assert place_of(far, "/downloads/complete", "/downloads/completed/x") == .Some(arrtery.Place { root: arrtery.MACHINE, path: "downloads/completed/x" })
 }
 
 test "a sentence is understood, or its words are kept and nobody is blamed for more than is known" {
@@ -97,6 +105,6 @@ test "settings that would hurt are named, one by one, and good ones are left in 
 test "the settings form is one that a person can fill in" {
     let p = parts()[0].clone()
     assert p.role is .Grabber { accepts } && accepts == [KIND]
-    assert p.settings.map({ s => (s.key.clone(), s.needed) }) == [("address", true), ("key", true), ("category", false), ("priority", false), ("trust", false)]
+    assert p.settings.map({ s => (s.key.clone(), s.needed) }) == [("address", true), ("key", true), ("category", false), ("priority", false), ("folder", false), ("trust", false)]
     assert p.settings[1].input is .Secret && p.settings.all({ s => s.input is .Choice { .. } || !s.help.is_empty() })
 }

@@ -13,7 +13,9 @@ use rune::{El, Tx, col, el, row, text};
 fn opening(m: &Model, now: i64) -> (String, Option<TitleRef>) {
     let fresh = m.overview.value.as_ref().and_then(|o| o.fresh.first());
     if let Some(f) = fresh.filter(|f| now - f.at < 3 * 86_400) {
-        let words = if f.label.is_some() {
+        let words = if f.found {
+            "Your library is here.".into()
+        } else if f.label.is_some() {
             format!("A new episode of {} is ready.", f.title.title)
         } else {
             format!("{} is ready to watch.", f.title.title)
@@ -252,11 +254,13 @@ fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
     }
     // Five across on a desk, and on a phone two and a bit, so it is plain that there are more.
     let w = if l.wide { ((l.inside() - 4.0 * 22.0) / 5.0).min(224.0) } else { 128.0 };
+    // What was there before arrtery came is not new.
+    let heading = if rest.iter().all(|f| f.found) { "From your library" } else { "New here" };
     let mut line =
-        row().key("fresh-row").role("list").label("New here").w_full().gap(if l.wide { 22.0 } else { 14.0 }).px(l.margin()).scroll_x();
+        row().key("fresh-row").role("list").label(heading).w_full().gap(if l.wide { 22.0 } else { 14.0 }).px(l.margin()).scroll_x();
     for f in rest {
         let id = f.title.id;
-        let when = words::ago(f.at, m.clock, now);
+        let when = if f.found { f.title.year.map(|y| y.to_string()).unwrap_or_default() } else { words::ago(f.at, m.clock, now) };
         line = line.child(
             col().key(format!("fresh-{id}")).w(w).role("listitem").child(
                 col()
@@ -279,7 +283,7 @@ fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
             ),
         );
     }
-    Some(col().key("New here").w_full().gap(16.0).child(row().px(l.margin()).child(l.heading("New here"))).child(line))
+    Some(col().key("fresh").w_full().gap(16.0).child(row().px(l.margin()).child(l.heading(heading))).child(line))
 }
 
 fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {

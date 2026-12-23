@@ -4,6 +4,7 @@ namespace sabnzbd
 struct Setup {
     hints: Vec<str> = []
     categories: Vec<str> = []
+    complete: str = ""                    // its folder for what is finished, as it says it
     refuses_twice: bool = false           // it throws away what looks like something it has had
     theirs: Vec<(str, Why)> = []          // why things fail, in its own language
 }
@@ -29,10 +30,10 @@ fn read_setup(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> Se
         arrtery.Snag { cause: .Setup | .Login, .. } => std.json.Value.Null
         _ => ?
     }
-    if !s.categories.any({ x => std.text.eq_ignore_ascii_case(x, category) }) { s.hints.push("SABnzbd has no category called “$category”. arrtery makes one with its first download. If SABnzbd does not allow that, add it there under Config, Categories.") }
     if !config.is_object() { return s }
     s.hints.append_cloned(hints_from(config, kit, category))
     let misc = part(config, "misc")
+    s.complete = text(misc, "complete_dir")
     s.refuses_twice = whole(text(misc, "no_dupes")) > 0 || whole(text(misc, "no_smart_dupes")) > 0
     let tongue = text(misc, "language")
     if tongue != "" && !tongue.starts_with("en") {
@@ -49,16 +50,15 @@ fn hints_from(config: std.json.Value, kit: arrtery.Kit, category: str) -> Vec<st
     let out: Vec<str> = []
     let misc = part(config, "misc")
     let complete = text(misc, "complete_dir")
-    let inside = "${if complete.ends_with("/") { complete[0..complete.len() - 1].clone() } else { complete.clone() }}/x"
-    if complete != "" && place_of(kit, inside) is .None { out.push("SABnzbd puts what is finished into $complete, and arrtery does not know that folder. ${known_as(kit)}") }
+    if complete != "" && finished_folder(kit, complete) is .None { out.push("SABnzbd puts what is finished into $complete, and arrtery does not know that folder. $SAY_WHERE") }
 
     let ours = std.json.Value.Null
     for x in list(config, "categories") { if std.text.eq_ignore_ascii_case(text(x, "name"), category) { ours = x.clone() } }
     let folder = text(ours, "dir")
     if folder.ends_with("*") {
         out.push("In SABnzbd the folder of the category “$category” ends in *, so downloads do not get folders of their own and nobody can tell which file came with which. Take the * away under Config, Categories.")
-    } else if is_absolute(folder) && place_of(kit, "${folder}/x") is .None {
-        out.push("In SABnzbd the category “$category” has a folder of its own, $folder, and arrtery does not know it. Leave it empty under Config, Categories, or tell arrtery about it.")
+    } else if is_absolute(folder) && place_of(kit, complete, "${folder}/x") is .None {
+        out.push("In SABnzbd the category “$category” has a folder of its own, $folder, and arrtery does not know it. Leave it empty under Config, Categories.")
     }
 
     let sorts = list(config, "sorters").any({ x =>
@@ -92,11 +92,7 @@ fn covers(strict: bool, categories: Vec<str>, ours: str) -> bool {
     if categories.is_empty() { return !strict }
     categories.any({ c => std.text.eq_ignore_ascii_case(c, ours) })
 }
-/// Which folders arrtery has been told of, as SABnzbd would call them.
-fn known_as(kit: arrtery.Kit) -> str {
-    let all = kit.roots.map({ r => r.theirs.clone() }).filter({ t => !t.is_empty() })
-    if all.is_empty() { "Tell arrtery where that folder is." } else { "It knows ${std.text.join(all, " and ")}. Tell it which folder this is." }
-}
+const SAY_WHERE: str = "Say in the settings of SABnzbd here where arrtery finds it."
 
 /// The category to give a download. It is made the first time it is needed, in a folder of its own beside the others.
 /// "*", which is SABnzbd's word for none, when it cannot be: then only the overview there is poorer.
