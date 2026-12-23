@@ -45,8 +45,7 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
 fn ring(mut r: Reading, now: bool) needs { Bell, std.sys.Clock } {
     if r.ring.is_empty() || (!now && std.sys.Clock.now() < r.rung + 1_000_000_000) { return }
     r.rung = std.sys.Clock.now()
-    let words = r.ring.clone()
-    r.ring = []
+    let words = std.mem.take(mut r.ring)
     Bell.changed(words)
 }
 fn Reading.tell(mut r: Reading, words: [str]) -> () { for w in words { if !r.ring.contains(w) { r.ring.push(w.clone()) } } }
@@ -96,7 +95,7 @@ fn no_answer(mut r: Reading, kind: arrtery.Kind, s: arrtery.Snag, now: u64) need
 }
 
 /// When nothing is left to look at in any root, the first day is over.
-fn finish_first(mut r: Reading) needs { native.Db, Doings, Now } fails { native.DbTrouble } {
+fn finish_first(mut r: Reading) needs { native.Db, Now } fails { native.DbTrouble } {
     if store.setting(FIRST_DONE)? is .Some(_) { return }
     let looks = store.looks()?
     if looks.is_empty() || looks.any({ l => l.swept == 0 }) { return }

@@ -280,7 +280,7 @@ fn wake_left(kind: arrtery.Kind, name: arrtery.Name) needs { native.Db } fails {
     }
 }
 
-fn want(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble, No } {
+fn want(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let a = body_of<WantAsked>(req)?
     if !store.want_title(id, how_much(a.want, a.season, a.unit)?, Now.seconds())? { fail no_title() }
@@ -303,7 +303,7 @@ fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { 
 }
 
 @derive(std.Json) struct MatchAsked { name: str, units: Option<Vec<u64>>, never: Option<bool> }
-fn match_name(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble, No } {
+fn match_name(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let a = body_of<MatchAsked>(req)?
     let units = a.units ?? []
@@ -367,16 +367,16 @@ fn status_of(id: core.TitleId) -> Option<str> needs { native.Db, store.Glances, 
     let g = glances_of(c)?.get_cloned(id.n) ?? { return .None }
     .Some(g.is.text())
 }
-fn found_said(kind: arrtery.Kind, name: arrtery.Name, about: str, address: str, out: str, home: str) -> FoundSaid needs { native.Db, store.Glances, Roots, Now, std.sys.Fs } fails { native.DbTrouble } {
-    let ours = store.title_by_ids(kind, name.ids)?
+fn found_said(f: arrtery.Found, out: str, home: str) -> FoundSaid needs { native.Db, store.Glances, Roots, Now, std.sys.Fs } fails { native.DbTrouble } {
+    let ours = store.title_by_ids(f.name.kind, f.name.ids)?
     let status: Option<str> = .None
-    let picture = guess_poster(home, address)
+    let picture = guess_poster(home, f.poster)
     if ours is .Some(t) {
         status = status_of(t)?
         // Taken out, and somebody still has to let go of it.
         if status is .None { ours = .None } else if store.poster_of(t.n)? is .Some(_) { picture = .Some("/api/posters/${t.n}") }
     }
-    FoundSaid { kind: kind_said(kind), ids: pairs_said(name.ids), title: name.title.clone(), year: name.year, poster: picture, about: about.clone(), out: some_text(out), id: if ours is .Some(t) { .Some(t.n) } else { .None }, status }
+    FoundSaid { kind: kind_said(f.name.kind), ids: pairs_said(f.name.ids), title: f.name.title.clone(), year: f.name.year, poster: picture, about: f.about.clone(), out: some_text(out), id: if ours is .Some(t) { .Some(t.n) } else { .None }, status }
 }
 fn snag_out(s: Option<arrtery.Snag>) -> Option<SnagSaid> { if s is .Some(x) { .Some(snag_said(x)) } else { .None } }
 
@@ -388,7 +388,7 @@ fn find(req: http.Request, home: str) -> http.Response needs { native.Db, store.
     if core.plain_words(words) == "" { return answer(FindsSaid { looking: false, found: [], snag: .None }) }
     let s = Searches.ask(words, kind, Now.seconds())
     let found: Vec<FoundSaid> = []
-    for f in s.found { found.push(found_said(f.name.kind, f.name, f.about, f.poster, "", home)?) }
+    for f in s.found { found.push(found_said(f, "", home)?) }
     answer(FindsSaid { looking: s.looking, found, snag: snag_out(s.snag) })
 }
 fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, store.Glances, Catalogues, Roots, Now, std.sys.Fs } fails { native.DbTrouble, No } {
@@ -417,7 +417,7 @@ fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, st
         if day != "" && (seasons[i].from is .None || seasons[i].from is .Some(d) && day < d) { seasons[i].from = .Some(day) }
     }
     seasons.sort_by({ (a: FoundSeason, b: FoundSeason) -> Ordering => a.number.cmp(b.number) })
-    let s = found_said(kind, x.name, x.about, x.poster, if kind == .Film { x.out } else { first }, home)?
+    let s = found_said(arrtery.Found { name: x.name.clone(), about: x.about.clone(), poster: x.poster.clone() }, if kind == .Film { x.out } else { first }, home)?
     answer(FoundWhole { kind: s.kind.clone(), ids: s.ids.clone(), title: s.title.clone(), year: s.year, poster: s.poster.clone(), about: s.about.clone(), out: s.out.clone(), id: s.id, status: s.status.clone(), minutes: x.minutes, ended: x.ended, seasons })
 }
 
@@ -447,7 +447,7 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
     for n in store.asked_newcomers(0, UNCLEAR_AT_ONCE)? {
         let kind: arrtery.Kind = if n.root == "films" { .Film } else { .Show }
         let guesses: Vec<FoundSaid> = []
-        for g in n.guesses { guesses.push(found_said(kind, g.name(kind), g.about, g.poster, "", home)?) }
+        for g in n.guesses { guesses.push(found_said(arrtery.Found { name: g.name(kind), about: g.about.clone(), poster: g.poster.clone() }, "", home)?) }
         // One that lies among others is called by its own name, not by its folder's.
         let own = n.folder == "" || n.name != ""
         let path = if own && n.videos.get_view(0) is .Some(v) { v.path.clone() } else { n.folder.clone() }
