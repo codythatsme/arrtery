@@ -110,7 +110,10 @@ impl Form {
 
     /// The first thing still missing.
     fn missing(&self) -> Option<&Setting> {
-        self.part.settings.iter().find(|s| s.needed && !self.kept.contains(&s.key) && self.text.get(&s.key).is_some_and(|e| e.text.trim().is_empty()))
+        self.part
+            .settings
+            .iter()
+            .find(|s| s.needed && !self.kept.contains(&s.key) && self.text.get(&s.key).is_some_and(|e| e.text.trim().is_empty()))
     }
 
     /// What to say under one field.
@@ -303,7 +306,14 @@ pub fn view(l: &Look, form: &Form) -> El {
                         }
                     })
                 });
-                out = out.child(col().key(key.clone()).w_full().gap(10.0).child(l.small_strong(setting.label.clone()).a11y_hidden()).child(chips(&setting.label, answers.collect::<Vec<_>>())));
+                out = out.child(
+                    col()
+                        .key(key.clone())
+                        .w_full()
+                        .gap(10.0)
+                        .child(l.small_strong(setting.label.clone()).a11y_hidden())
+                        .child(chips(&setting.label, answers.collect::<Vec<_>>())),
+                );
             }
             _ => {
                 let Some(edit) = form.text.get(&key) else { continue };
@@ -341,7 +351,12 @@ fn outcome(l: &Look, form: &Form) -> Option<El> {
         let tried = form.tried.as_ref();
         let said = tried.map_or("It works.", |t| t.said.as_str());
         let mut good = col().key("worked").role("status").w_full().gap(14.0).child(
-            row().w_full().gap(12.0).items_center().child(sign(&icons::CHECK, 24.0, l.c.ink)).child(text(said.to_owned()).font(type_::STRONG).color(l.c.ink).wrap().grow(1.0).shrink()),
+            row()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(sign(&icons::CHECK, 24.0, l.c.ink))
+                .child(text(said.to_owned()).font(type_::STRONG).color(l.c.ink).wrap().grow(1.0).shrink()),
         );
         for (i, hint) in tried.iter().flat_map(|t| &t.hints).enumerate() {
             good = good.child(notice(l, &format!("hint-{i}"), None, hint));
@@ -368,11 +383,24 @@ fn door(l: &Look, form: &Form) -> El {
     if let Doorway::Open(door) = &form.door {
         let url = door.url.clone();
         out = out
-            .child(l.body(format!("A page has opened at {}. Sign in there, then come back here. This page notices by itself.", host(&door.url))))
-            .child(row().w_full().gap(10.0).items_center().child(crate::look::parts::beat(l)).child(l.soft(format!("Waiting for {name}")).live_region(rune::LiveRegion::Polite)))
-            .child(row().child(Button::new("open-again", "It did not open. Open it now", Loud::Soft).small().glyph(&icons::AWAY).go(l, move |_: &mut Model, tx: &mut Tx| {
-                let _ = tx.open_url(&url);
-            })));
+            .child(l.body(format!(
+                "A page has opened at {}. Sign in there, then come back here. This page notices by itself.",
+                host(&door.url)
+            )))
+            .child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .child(crate::look::parts::beat(l))
+                    .child(l.soft(format!("Waiting for {name}")).live_region(rune::LiveRegion::Polite)),
+            )
+            .child(row().child(Button::new("open-again", "It did not open. Open it now", Loud::Soft).small().glyph(&icons::AWAY).go(
+                l,
+                move |_: &mut Model, tx: &mut Tx| {
+                    let _ = tx.open_url(&url);
+                },
+            )));
     } else {
         out = out.child(l.body(format!("You sign in on {name}'s own page. arrtery never sees your password.")));
     }
@@ -384,13 +412,39 @@ fn door(l: &Look, form: &Form) -> El {
 
 /// Yes or no, with what it means beside it.
 pub fn switch(l: &Look, key: &str, label: &str, help: &str, on: bool, turn: impl Fn(&mut Model) + 'static) -> El {
-    let knob = rune::el().key("knob").size(24.0, 24.0).radius(12.0).fill(if on { l.c.bg } else { l.c.edge }).absolute(if on { 23.0 } else { 3.0 }, 3.0).motion(crate::look::motion::TOUCH);
-    let track = rune::el().key("track").size(50.0, 30.0).radius(15.0).fill(if on { l.c.ink } else { l.c.raised }).border(1.0, if on { l.c.ink } else { l.c.edge }).motion(crate::look::motion::TOUCH).child(knob);
+    let knob = rune::el()
+        .key("knob")
+        .size(24.0, 24.0)
+        .radius(12.0)
+        .fill(if on { l.c.bg } else { l.c.edge })
+        .absolute(if on { 23.0 } else { 3.0 }, 3.0)
+        .motion(crate::look::motion::TOUCH);
+    let track = rune::el()
+        .key("track")
+        .size(50.0, 30.0)
+        .radius(15.0)
+        .fill(if on { l.c.ink } else { l.c.raised })
+        .border(1.0, if on { l.c.ink } else { l.c.edge })
+        .motion(crate::look::motion::TOUCH)
+        .child(knob);
     let mut words = col().grow(1.0).shrink().gap(2.0).child(l.strong(label.to_owned()));
     if !help.is_empty() {
         words = words.child(l.small(help.to_owned()));
     }
-    row().key(key.to_owned()).role("switch").checked(on).focusable(true).press_on_return().w_full().gap(16.0).items_center().py(6.0).radius(12.0).on_press(turn).child(words).child(track)
+    row()
+        .key(key.to_owned())
+        .role("switch")
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .gap(16.0)
+        .items_center()
+        .py(6.0)
+        .radius(12.0)
+        .on_press(turn)
+        .child(words)
+        .child(track)
 }
 
 /// `child`, when there is one.

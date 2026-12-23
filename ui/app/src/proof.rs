@@ -81,7 +81,11 @@ impl Stage {
         // Any other want or connection answers like the one in the examples.
         let (method, path) = ask.split_once(' ').unwrap_or_default();
         let like = path.rsplit_once('/').map(|(start, _)| format!("{method} {start}/")).unwrap_or_default();
-        self.usual.iter().find(|(known, _)| known.starts_with(&like)).map(|(_, name)| file(name)).unwrap_or_else(|| panic!("nothing in contract/ answers {ask}"))
+        self.usual
+            .iter()
+            .find(|(known, _)| known.starts_with(&like))
+            .map(|(_, name)| file(name))
+            .unwrap_or_else(|| panic!("nothing in contract/ answers {ask}"))
     }
 
     /// The app in front of this stage.
@@ -284,7 +288,11 @@ pub fn faults(rt: &Runtime<Model>) -> Vec<String> {
         if e.opacity < 0.05 || e.exiting {
             continue;
         }
-        let named = |words: &str| up(Some(all.iter().position(|x| std::ptr::eq(x, e)).unwrap()), &|p| p.accessible_name.as_deref().is_some_and(|n| n.contains(words)) && p.role != "text");
+        let named = |words: &str| {
+            up(Some(all.iter().position(|x| std::ptr::eq(x, e)).unwrap()), &|p| {
+                p.accessible_name.as_deref().is_some_and(|n| n.contains(words)) && p.role != "text"
+            })
+        };
         if let Some(words) = &e.text {
             // Cut short on purpose is fine when the whole of it is still said aloud.
             if e.text_cut && !named(words) {
@@ -300,7 +308,11 @@ pub fn faults(rt: &Runtime<Model>) -> Vec<String> {
             }
         }
         // Fingers need more than the 24 points the audit asks for.
-        if e.focusable && !e.disabled && matches!(e.role, "button" | "link" | "radio" | "checkbox" | "switch") && (e.rect[3] < 34.0 || e.rect[2] < 34.0) {
+        if e.focusable
+            && !e.disabled
+            && matches!(e.role, "button" | "link" | "radio" | "checkbox" | "switch")
+            && (e.rect[3] < 34.0 || e.rect[2] < 34.0)
+        {
             out.push(format!("small to press, {}x{}: {}", e.rect[2], e.rect[3], e.path));
         }
     }
@@ -332,7 +344,14 @@ pub fn tree(rt: &Runtime<Model>) -> String {
             at = all[i].parent;
         }
         let [x, y, w, h] = e.rect.map(f32::round);
-        out.push_str(&format!("{:indent$}{} {} [{x} {y} {w} {h}]{}\n", "", e.role, says.map(|s| format!("{s:?}")).unwrap_or_else(|| format!("#{}", e.key.clone().unwrap_or_default())), if e.focusable { " focusable" } else { "" }, indent = depth));
+        out.push_str(&format!(
+            "{:indent$}{} {} [{x} {y} {w} {h}]{}\n",
+            "",
+            e.role,
+            says.map(|s| format!("{s:?}")).unwrap_or_else(|| format!("#{}", e.key.clone().unwrap_or_default())),
+            if e.focusable { " focusable" } else { "" },
+            indent = depth
+        ));
     }
     out
 }

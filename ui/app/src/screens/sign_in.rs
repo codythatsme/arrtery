@@ -13,8 +13,19 @@ pub fn view(m: &Model, l: &Look) -> El {
         .gap(22.0)
         .role("form")
         .label("Sign in")
-        .child(Field::new("name", "Name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(l, |m| Some(&mut m.sign_in.name), |_, tx| tx.focus(field_key("password"), true), None))
-        .child(Field::new("password", "Password", &s.password).secret(s.shown).autofill(Autofill::CurrentPassword).wrong(wrong("password")).build(l, |m| Some(&mut m.sign_in.password), send, Some(|m| m.sign_in.shown = !m.sign_in.shown)));
+        .child(Field::new("name", "Name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
+            l,
+            |m| Some(&mut m.sign_in.name),
+            |_, tx| tx.focus(field_key("password"), true),
+            None,
+        ))
+        .child(
+            Field::new("password", "Password", &s.password)
+                .secret(s.shown)
+                .autofill(Autofill::CurrentPassword)
+                .wrong(wrong("password"))
+                .build(l, |m| Some(&mut m.sign_in.password), send, Some(|m| m.sign_in.shown = !m.sign_in.shown)),
+        );
     if let Some(why) = s.wrong.as_ref().filter(|w| w.field().is_none()) {
         form = form.child(notice(l, "wrong", None, &why.said()));
     }
@@ -25,7 +36,13 @@ pub fn view(m: &Model, l: &Look) -> El {
         .child(sign(&icons::MARK, 56.0, l.c.ink))
         .child(col().w_full().gap(8.0).child(l.voice("Good to see you.")).child(l.soft("Sign in to see what is on.")))
         .child(form)
-        .child(Button::new("main", if s.busy { "Signing in" } else { "Sign in" }, Loud::Main).full(true).busy(s.busy).go(l, send).default_button());
+        .child(
+            Button::new("main", if s.busy { "Signing in" } else { "Sign in" }, Loud::Main)
+                .full(true)
+                .busy(s.busy)
+                .go(l, send)
+                .default_button(),
+        );
     let page = col().w_full().min_h(l.height - l.safe[0] - l.safe[2]).items_center().child(sheet);
     // Low enough to reach with a thumb on a phone, in the middle on a desk.
     let page = if l.wide { page.justify_center() } else { page.justify_end() };

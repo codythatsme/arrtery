@@ -161,7 +161,14 @@ fn kit(dark: bool, c: &Colours) -> Kit {
     k.c.danger.fg = c.amber;
     k.ring = None;
     k.elevation = k.elevation.with_input(vec![Shadow { spread: 1.0, color: c.edge, ..Shadow::default() }]);
-    k.metrics.field = Some(rune_kit::FieldMetrics { height: 52.0, large_height: 52.0, padding_x: 16.0, radius: 14.0, focus_width: 2.0, focus_offset: 0.0 });
+    k.metrics.field = Some(rune_kit::FieldMetrics {
+        height: 52.0,
+        large_height: 52.0,
+        padding_x: 16.0,
+        radius: 14.0,
+        focus_width: 2.0,
+        focus_offset: 0.0,
+    });
     k.ty.ui_compact = type_::BODY;
     k
 }
@@ -182,7 +189,9 @@ mod tests {
     fn every_pair_we_use_can_be_read() {
         for dark in [false, true] {
             let c = Colours::of(dark);
-            for (name, fg, least) in [("ink", c.ink, 7.0), ("soft", c.soft, 4.5), ("amber", c.amber, 4.5), ("pulse", c.pulse, 4.5), ("edge", c.edge, 3.0)] {
+            for (name, fg, least) in
+                [("ink", c.ink, 7.0), ("soft", c.soft, 4.5), ("amber", c.amber, 4.5), ("pulse", c.pulse, 4.5), ("edge", c.edge, 3.0)]
+            {
                 for (on, bg) in [("bg", c.bg), ("raised", c.raised), ("wash", c.wash)] {
                     if on == "wash" && matches!(name, "pulse" | "edge") {
                         continue; // never drawn there

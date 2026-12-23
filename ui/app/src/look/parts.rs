@@ -73,10 +73,21 @@ impl Button {
             Loud::Soft | Loud::Plain => l.c.ink,
         };
         let height = if self.small { 40.0 } else { 52.0 };
-        let mut face = row().key(self.key).role("button").label(self.label.unwrap_or_else(|| self.words.clone())).h(height).radius(height / 2.0).gap(8.0).center();
+        let mut face = row()
+            .key(self.key)
+            .role("button")
+            .label(self.label.unwrap_or_else(|| self.words.clone()))
+            .h(height)
+            .radius(height / 2.0)
+            .gap(8.0)
+            .center();
         face = match self.loud {
             Loud::Main => face.fill(l.c.ink).hover_fill(l.c.ink.mix(l.c.bg, 0.12)).px(if self.small { 18.0 } else { 26.0 }),
-            Loud::Soft => face.border(1.0, l.c.edge).fill(l.c.raised.alpha(0.0)).hover_fill(l.c.line.alpha(0.6)).px(if self.small { 17.0 } else { 25.0 }),
+            Loud::Soft => face.border(1.0, l.c.edge).fill(l.c.raised.alpha(0.0)).hover_fill(l.c.line.alpha(0.6)).px(if self.small {
+                17.0
+            } else {
+                25.0
+            }),
             Loud::Plain => face.fill(l.c.raised.alpha(0.0)).hover_fill(l.c.line.alpha(0.6)).px(if self.small { 12.0 } else { 16.0 }),
         };
         if self.full {
@@ -100,16 +111,26 @@ impl Button {
 struct Dots;
 impl Dots {
     fn build(self, colour: Color) -> El {
-        let dot = |i: u8| {
-            el().size(5.0, 5.0).radius(2.5).fill(colour).looping(rune::LoopSpec::opacity(1.1, f64::from(i) * 0.16, 0.25, 1.0))
-        };
+        let dot =
+            |i: u8| el().size(5.0, 5.0).radius(2.5).fill(colour).looping(rune::LoopSpec::opacity(1.1, f64::from(i) * 0.16, 0.25, 1.0));
         row().gap(4.0).items_center().a11y_hidden().child(dot(0)).child(dot(1)).child(dot(2))
     }
 }
 
 /// Back, with its arrow on the margin and room for a thumb around it.
 pub fn back<M>(l: &Look, label: &str, press: impl IntoPressHandler<M>) -> El {
-    row().key("back").role("button").label(label).size(48.0, 48.0).items_center().radius(12.0).focusable(true).press_on_return().press_scale(0.94).motion(motion::TOUCH).on_press(press)
+    row()
+        .key("back")
+        .role("button")
+        .label(label)
+        .size(48.0, 48.0)
+        .items_center()
+        .radius(12.0)
+        .focusable(true)
+        .press_on_return()
+        .press_scale(0.94)
+        .motion(motion::TOUCH)
+        .on_press(press)
         .child(sign(&icons::BACK, 26.0, l.c.ink))
 }
 
@@ -223,8 +244,19 @@ impl<'a> Field<'a> {
             if let Some(turn) = eye {
                 let words = if shown { "Hide" } else { "Show" };
                 input = input.trailing(
-                    row().key("eye").role("button").label(format!("{words} {}", self.label.to_lowercase())).h(36.0).px(10.0).radius(18.0).center().focusable(true).press_on_return()
-                        .hover_fill(l.c.line.alpha(0.6)).on_press(turn).child(text(words).font(type_::SMALL_STRONG).color(l.c.ink)),
+                    row()
+                        .key("eye")
+                        .role("button")
+                        .label(format!("{words} {}", self.label.to_lowercase()))
+                        .h(36.0)
+                        .px(10.0)
+                        .radius(18.0)
+                        .center()
+                        .focusable(true)
+                        .press_on_return()
+                        .hover_fill(l.c.line.alpha(0.6))
+                        .on_press(turn)
+                        .child(text(words).font(type_::SMALL_STRONG).color(l.c.ink)),
                 );
             }
         }
@@ -233,9 +265,17 @@ impl<'a> Field<'a> {
             input = input.description(words.clone());
         }
         let wrong = self.wrong.is_some();
-        let mut out = col().key(self.key).w_full().gap(8.0).child(l.small_strong(self.label).a11y_hidden()).child(input.invalid(wrong).build(&l.kit).key("box"));
+        let mut out = col()
+            .key(self.key)
+            .w_full()
+            .gap(8.0)
+            .child(l.small_strong(self.label).a11y_hidden())
+            .child(input.invalid(wrong).build(&l.kit).key("box"));
         if let Some(words) = self.wrong {
-            out = out.child(row().key("wrong").w_full().gap(6.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(text(words).font(type_::SMALL_STRONG).color(l.c.amber).wrap().grow(1.0).shrink().live_region(LiveRegion::Polite)));
+            out =
+                out.child(row().key("wrong").w_full().gap(6.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(
+                    text(words).font(type_::SMALL_STRONG).color(l.c.amber).wrap().grow(1.0).shrink().live_region(LiveRegion::Polite),
+                ));
         } else if !self.help.is_empty() {
             out = out.child(l.small(self.help).key("help"));
         }
@@ -250,8 +290,17 @@ pub fn notice(l: &Look, key: &str, title: Option<&str>, said: &str) -> El {
         words = words.child(text(title.to_owned()).font(type_::STRONG).color(l.c.ink).wrap());
     }
     words = words.child(text(said.to_owned()).font(type_::BODY).color(if title.is_some() { l.c.soft } else { l.c.ink }).wrap());
-    row().key(key).role("status").w_full().gap(12.0).py(14.0).px(16.0).radius(16.0).fill(l.c.wash)
-        .child(col().pt(1.0).child(sign(&icons::NOTICE, 22.0, l.c.amber))).child(words)
+    row()
+        .key(key)
+        .role("status")
+        .w_full()
+        .gap(12.0)
+        .py(14.0)
+        .px(16.0)
+        .radius(16.0)
+        .fill(l.c.wash)
+        .child(col().pt(1.0).child(sign(&icons::NOTICE, 22.0, l.c.amber)))
+        .child(words)
 }
 
 pub fn snag(l: &Look, key: &str, title: Option<&str>, snag: &Snag) -> El {
@@ -261,7 +310,16 @@ pub fn snag(l: &Look, key: &str, title: Option<&str>, snag: &Snag) -> El {
 /// How far something got. The one place the accent always means the same: it is moving.
 pub fn progress(l: &Look, key: &str, part: f32, label: &str) -> El {
     let part = part.clamp(0.0, 1.0);
-    row().key(key).role("progressbar").label(label).range_value(f64::from(part * 100.0).round(), 0.0, 100.0).w_full().h(4.0).radius(2.0).fill(l.c.line).clip_rounded(2.0)
+    row()
+        .key(key)
+        .role("progressbar")
+        .label(label)
+        .range_value(f64::from(part * 100.0).round(), 0.0, 100.0)
+        .w_full()
+        .h(4.0)
+        .radius(2.0)
+        .fill(l.c.line)
+        .clip_rounded(2.0)
         .child(el().key("fill").h_full().w_frac(part.max(0.02)).radius(2.0).fill(l.c.pulse).motion(motion::FLOW))
 }
 
@@ -282,7 +340,13 @@ pub fn poster(posters: &Posters, l: &Look, title: &TitleRef, w: f32, h: f32, rad
         Shown::None => face = face.fill(own_colour(title.id)).child(own_poster(title, w, h)),
     }
     // A line of light keeps a dark poster from melting into a dark page, and a white one into a white page.
-    face.child(el().absolute(0.0, 0.0).w(w).h(h).radius(radius).border(1.0, if l.dark { Color::WHITE.alpha(0.09) } else { Color::BLACK.alpha(0.08) }))
+    face.child(
+        el().absolute(0.0, 0.0)
+            .w(w)
+            .h(h)
+            .radius(radius)
+            .border(1.0, if l.dark { Color::WHITE.alpha(0.09) } else { Color::BLACK.alpha(0.08) }),
+    )
 }
 
 fn own_colour(id: u64) -> Color {
@@ -295,10 +359,18 @@ fn own_poster(title: &TitleRef, w: f32, h: f32) -> El {
     let size = size.min((w * 0.84) / (longest * 0.56));
     let pad = w * 0.08;
     let mut face = col().absolute(0.0, 0.0).w(w).h(h).padding(pad).justify_between().child(
-        text(title.title.clone()).font(rune::TextStyle::new(size, 660.0).lh(size * 1.02).tracking(-size * 0.02)).color(oklch(0.96, 0.02, (title.id * 47 % 360) as f32)).wrap().max_w_full(),
+        text(title.title.clone())
+            .font(rune::TextStyle::new(size, 660.0).lh(size * 1.02).tracking(-size * 0.02))
+            .color(oklch(0.96, 0.02, (title.id * 47 % 360) as f32))
+            .wrap()
+            .max_w_full(),
     );
     if let Some(year) = title.year {
-        face = face.child(text(year.to_string()).font(rune::TextStyle::new((size * 0.55).max(10.0), 500.0)).color(oklch(0.86, 0.05, (title.id * 47 % 360) as f32)));
+        face = face.child(text(year.to_string()).font(rune::TextStyle::new((size * 0.55).max(10.0), 500.0)).color(oklch(
+            0.86,
+            0.05,
+            (title.id * 47 % 360) as f32,
+        )));
     }
     face
 }
@@ -308,7 +380,14 @@ pub fn glow(l: &Look, posters: &Posters, title: Option<&TitleRef>, h: f32) -> El
     let light = title.and_then(|t| t.poster.as_deref()).and_then(|path| posters.glow(path, l.c.bg, l.dark));
     let mut out = el().key("glow").absolute(0.0, 0.0).w(l.width).h(h).a11y_hidden();
     if let (Some(light), Some(title)) = (light, title) {
-        out = out.child(el().key(format!("light-{}", title.id)).absolute(0.0, 0.0).w(l.width).h(h).pixels_fit(&light, SurfaceFit::Stretch).transition(rune::Transition::opacity()));
+        out = out.child(
+            el().key(format!("light-{}", title.id))
+                .absolute(0.0, 0.0)
+                .w(l.width)
+                .h(h)
+                .pixels_fit(&light, SurfaceFit::Stretch)
+                .transition(rune::Transition::opacity()),
+        );
     }
     out
 }

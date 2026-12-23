@@ -294,7 +294,8 @@ impl Model {
             m.look_out(&reply);
             let before = m.titles.value.take().map(|t| t.titles).unwrap_or_default();
             let whole = reply.map(|mut page| {
-                let fresh: Vec<Card> = page.titles.into_iter().filter(|new| before.iter().all(|old| old.title.id != new.title.id)).collect();
+                let fresh: Vec<Card> =
+                    page.titles.into_iter().filter(|new| before.iter().all(|old| old.title.id != new.title.id)).collect();
                 // A page of nothing new would have us ask for ever.
                 page.next = page.next.filter(|_| !fresh.is_empty());
                 page.titles = before.iter().cloned().chain(fresh).collect();
@@ -408,7 +409,8 @@ impl Model {
         }
         if form.name.text.trim().is_empty() || form.password.text.is_empty() {
             let field = if form.name.text.trim().is_empty() { "name" } else { "password" };
-            form.wrong = Some(Failure::No { code: "empty".into(), said: format!("Fill in your {field} first."), field: Some(field.into()) });
+            form.wrong =
+                Some(Failure::No { code: "empty".into(), said: format!("Fill in your {field} first."), field: Some(field.into()) });
             tx.focus(field_key(field), true);
             return;
         }
