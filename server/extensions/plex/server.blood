@@ -248,9 +248,9 @@ fn history(kit: arrtery.Kit, since: u64) -> Vec<arrtery.Past> needs { arrtery.We
         let at = arrtery.number(m, "viewedAt")
         if at < since || !(kind is "movie" | "episode") { return .None }
         let who = arrtery.text(m, "accountID")
-        let key = last_of(arrtery.text(m, "historyKey"))
+        let key = arrtery.last_of(arrtery.text(m, "historyKey"))
         let past = arrtery.Past { key: if key.is_empty() { "$who $at" } else { key }, who: arrtery.Person { name: names.lookup(who) ?? SOMEBODY, id: who }, showing: showing(m, .None), at }
-        .Some((past, if kind == "movie" { arrtery.text(m, "ratingKey") } else { last_of(arrtery.text(m, "grandparentKey")) }))
+        .Some((past, if kind == "movie" { arrtery.text(m, "ratingKey") } else { arrtery.last_of(arrtery.text(m, "grandparentKey")) }))
     } })?
     // Once a file is gone Plex has no key for it any more, and a name is all that is left.
     let keys: Vec<str> = []
@@ -265,7 +265,6 @@ fn history(kit: arrtery.Kit, since: u64) -> Vec<arrtery.Past> needs { arrtery.We
     out.sort_by({ (a: arrtery.Past, b: arrtery.Past) -> std.Ordering => a.at.cmp(b.at) })
     out
 }
-fn last_of(path: str) -> str { path[(path.rfind("/") ?? return path.clone()) + 1..].clone() }
 
 /// A server without this still has a history worth having.
 fn accounts(kit: arrtery.Kit) -> Map<str, str> needs { arrtery.Web } fails { arrtery.Snag } {
@@ -293,31 +292,18 @@ fn sections(kit: arrtery.Kit) -> Vec<Section> needs { arrtery.Web } fails { arrt
 fn section_of(all: Vec<Section>, path: str) -> Option<Section> {
     let best: Option<Section> = .None
     for s in all {
-        if !below(s.folder, path) { continue }
+        if !arrtery.below(s.folder, path) { continue }
         if best is .Some(b) && b.folder.len() >= s.folder.len() { continue }
         best = .Some(s.clone())
     }
     best
 }
-/// Plex on Windows says `D:\Films`.
-fn slashes(path: str) -> str { path.replace("\\", "/") }
-fn below(folder: str, path: str) -> bool {
-    let top = slashes(folder)
-    slashes(path).starts_with(if top.ends_with("/") { top } else { "$top/" })
-}
-fn above(path: str) -> str { path[..std.num.max(path.rfind("/") ?? 0, path.rfind("\\") ?? 0)].clone() }
-fn is_season(folder: str) -> bool {
-    let name = std.text.lower(last_of(slashes(folder)))
-    for w in ["season", "special", "staffel", "saison", "series "] { if name.starts_with(w) { return true } }
-    false
-}
-
 /// The one folder worth looking into: that of the film or the show. A season's folder may have gone with its last
 /// episode, and then only the show's knows.
 fn folder_of(path: str, library: str) -> str {
-    let own = above(path)
-    let show = if is_season(own) { above(own) } else { own.clone() }
-    for f in [show, own] { if below(library, f) { return f.clone() } }
+    let own = arrtery.above(path)
+    let show = if arrtery.is_season(own) { arrtery.above(own) } else { own.clone() }
+    for f in [show, own] { if arrtery.below(library, f) { return f.clone() } }
     // It lies loose in the library. The folder around it is all of it, and nobody asked for that. Whether Plex heeds the
     // name of a file is not documented; if not, it sees it at its next own look.
     path.clone()
@@ -330,7 +316,7 @@ fn look_again(kit: arrtery.Kit, places: Vec<arrtery.Place>) needs { arrtery.Web 
     let asked: Vec<str> = []
     for p in places {
         let .Some(path) = kit.theirs(p) else { trouble = .Some(snag(.Setup, "arrtery does not know what Plex calls one of your folders.")); continue }
-        let .Some(s) = section_of(all, path) else { trouble = .Some(snag(.Setup, "No library in Plex looks into ${above(path)}. Add its folder to one, in Plex under Settings, Libraries.")); continue }
+        let .Some(s) = section_of(all, path) else { trouble = .Some(snag(.Setup, "No library in Plex looks into ${arrtery.above(path)}. Add its folder to one, in Plex under Settings, Libraries.")); continue }
         let there = "/library/sections/${s.id}/refresh${arrtery.query([arrtery.Pair { key: "path", value: folder_of(path, s.folder) }])}"
         if asked.contains(there) { continue }
         // What went wrong with one place must not keep the others waiting.
@@ -347,10 +333,10 @@ fn is_there(kit: arrtery.Kit, place: arrtery.Place) -> bool needs { arrtery.Web 
     let all = "/library/sections/${s.id}/all"
     let kind = arrtery.Pair { key: "type", value: if s.films { "1" } else { "4" } }
     if holds(kit, "$all${arrtery.query([kind.clone(), arrtery.Pair { key: "sort", value: "updatedAt:desc" }])}", path)? { return true }
-    let word = longest_word(title_in(path))
+    let word = arrtery.longest_word(arrtery.title_in(path))
     if word.is_empty() { return false }
     let by_name: Vec<arrtery.Pair> = [kind, arrtery.Pair { key: if s.films { "title" } else { "show.title" }, value: word }]
-    if !s.films && numbers_in(path) is .Some(n) {
+    if !s.films && arrtery.numbers_in(path) is .Some(n) {
         by_name.push(arrtery.Pair { key: "season.index", value: "${n.0}" })
         by_name.push(arrtery.Pair { key: "episode.index", value: "${n.1}" })
     }
@@ -360,36 +346,4 @@ fn holds(kit: arrtery.Kit, question: str, path: str) -> bool needs { arrtery.Web
     let found = false
     let _ = read(kit, question, page(0, 100), { c => arrtery.each(c, "Metadata", { m => arrtery.each(m, "Media", { v => arrtery.each(v, "Part", { p => found = found || arrtery.text(p, "file") == path }) }) }) })?
     found
-}
-
-/// "Paper Lanterns" for "/films/Paper Lanterns (2024)/x.mkv". Titles in Plex have signs that no folder can have, so a
-/// single word of it is asked for.
-fn title_in(path: str) -> str {
-    let own = above(path)
-    let name = last_of(slashes(if is_season(own) { above(own) } else { own }))
-    for mark in [" (", " [", " {"] { name = name[..name.find(mark) ?? name.len()].clone() }
-    name
-}
-fn longest_word(title: str) -> str {
-    let best = ""
-    let word = ""
-    for c in title.chars() {
-        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
-        if word.len() > best.len() { best = word.clone() }
-        word = ""
-    }
-    if word.len() > best.len() { word } else { best }
-}
-/// Season and episode out of "… S01E02 …".
-fn numbers_in(path: str) -> Option<(u32, u32)> {
-    let name = std.text.lower(last_of(slashes(path)))
-    for i in 0..name.len() {
-        if name.byte(i) != 's' { continue }
-        let e = std.text.skip_bytes(name, i + 1, { b => b >= '0' && b <= '9' })
-        if e == i + 1 || e >= name.len() || name.byte(e) != 'e' { continue }
-        let end = std.text.skip_bytes(name, e + 1, { b => b >= '0' && b <= '9' })
-        if end == e + 1 || end - i > 12 { continue }
-        return .Some(((std.num.parse_u64(name[i + 1..e]) ?? continue).to_u32(), (std.num.parse_u64(name[e + 1..end]) ?? continue).to_u32()))
-    }
-    .None
 }

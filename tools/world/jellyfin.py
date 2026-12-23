@@ -8,6 +8,8 @@
   The old ways, X-Emby-Token, X-MediaBrowser-Token, X-Emby-Authorization and ?api_key=, are refused since 12
   unless the owner turned them on again: `./dev world library old_keys=1`.
 * POST /Library/Media/Updated says 204 to anything, and looks a while later.
+* It keeps no history: of each thing only how often somebody saw it and when they last did.
+* Where the credits begin is a "media segment" of the type Outro, since 10.10.
 """
 import hashlib
 import re
@@ -15,6 +17,7 @@ import re
 from .catalogue import PEOPLE
 from .clock import iso
 from .library import Library
+from .plex import LONG, credits_at
 from .serve import Reply, as_json
 
 KEY = "pretend-jellyfin-key"
@@ -106,6 +109,12 @@ class Jellyfin:
                     if ours:
                         lib.told(s, ours if "." not in ours.rsplit("/", 1)[1] else ours.rsplit("/", 1)[0])
             return Reply(204)
+        m = re.fullmatch(r"/mediasegments/([0-9a-f]+)", low)
+        if m:
+            length = next((i.unit.minutes * 60 * TICKS for i in lib.items.values() if i.unit and self.item(i)["Id"] == m.group(1)), None)
+            wanted = (r.arg("includeSegmentTypes") or "Outro").lower().split(",")
+            found = [{"Id": ident("outro" + m.group(1)), "ItemId": m.group(1), "Type": "Outro", "StartTicks": credits_at(length), "EndTicks": length}] if length and "outro" in wanted else []
+            return as_json({"Items": found, "TotalRecordCount": len(found), "StartIndex": 0}) if length else Reply(404, "")
         m = re.fullmatch(r"(?:/users/([^/]+))?/items(?:/([0-9a-f]+))?", low)
         if m:
             user = next((p for p in PEOPLE if ident(p["key"]) == (m.group(1) or (r.arg("userId") or "").replace("-", ""))), who)
@@ -117,7 +126,7 @@ class Jellyfin:
 
     def items(self, r, user, one):
         lib, wanted = self.library, [w for w in (r.arg("includeItemTypes") or "").lower().split(",") if w]
-        fields = (r.arg("fields") or "").lower().split(",")
+        fields = (r.arg("fields") or "").lower().split(",") + (["datecreated"] if (r.arg("sortBy") or "").lower() == "datecreated" else [])
         found = []
         for i in lib.items.values():
             found.append((self.kind(i), self.item(i, fields + (["path", "providerids", "mediasources"] if one else []), user)))
@@ -133,12 +142,20 @@ class Jellyfin:
             found = [f for f in found if f[1]["Id"] in r.arg("ids").replace("-", "").split(",")]
         elif r.arg("recursive", "false").lower() != "true":     # without it: only the top level, which is the libraries
             found = [("collectionfolder", {"Name": s.name, "Id": ident(s.kind), "Type": "CollectionFolder", "IsFolder": True}) for s in lib.sections] if not r.arg("parentId") else [f for f in found if f[0] in ("movie", "series")]
+        elif r.arg("parentId"):
+            found = [f for f in found if r.arg("parentId").replace("-", "") in (f[1].get("SeriesId"), f[1].get("SeasonId"))]
         if wanted:
             found = [f for f in found if f[0] in wanted]
+        for asked, key in (("parentIndexNumber", "ParentIndexNumber"), ("indexNumber", "IndexNumber")):
+            if r.arg(asked):
+                found = [f for f in found if str(f[1].get(key)) == r.arg(asked)]
         if r.arg("searchTerm"):
             found = [f for f in found if r.arg("searchTerm").lower() in f[1]["Name"].lower()]
         if "isplayed" in (r.arg("filters") or "").lower() or r.arg("isPlayed", "").lower() == "true":
             found = [f for f in found if f[1].get("UserData", {}).get("Played")]
+        order = {"datecreated": lambda f: f[1].get("DateCreated", ""), "dateplayed": lambda f: f[1].get("UserData", {}).get("LastPlayedDate", "")}.get((r.arg("sortBy") or "").lower())
+        if order:
+            found.sort(key=order, reverse=r.arg("sortOrder", "").lower().startswith("desc"))
         start, limit = r.number("startIndex"), r.number("limit")
         return as_json({"Items": [d for _, d in (found[start:start + limit] if limit else found[start:])], "TotalRecordCount": len(found), "StartIndex": start})
 
@@ -160,6 +177,8 @@ class Jellyfin:
                 out["PremiereDate"] = self.world.day(t.cinema) + "T00:00:00.0000000Z"
             if "providerids" in fields:
                 out["ProviderIds"] = provider(t) if t.kind == "film" else {"Tvdb": str(8_000_000 + u.ident % 1_000_000)}
+        if "datecreated" in fields:
+            out["DateCreated"] = date(i.added)
         if "path" in fields:
             out["Path"] = i.section.seen(i.path)
         if "mediasources" in fields:
@@ -182,7 +201,7 @@ class Jellyfin:
 
     def idle(self, who, now):
         return {"PlayState": {"CanSeek": False, "IsPaused": False, "IsMuted": False, "RepeatMode": "RepeatNone", "PlaybackOrder": "Default"}, "AdditionalUsers": [], "Capabilities": {"PlayableMediaTypes": [], "SupportedCommands": []},
-                "RemoteEndPoint": "192.0.2.30", "PlayableMediaTypes": [], "Id": ident("idle" + who["key"]), "UserId": ident(who["key"]), "UserName": who["username"], "Client": "Jellyfin Web", "LastActivityDate": date(now - 40),
+                "RemoteEndPoint": "10.0.0.30", "PlayableMediaTypes": [], "Id": ident("idle" + who["key"]), "UserId": ident(who["key"]), "UserName": who["username"], "Client": "Jellyfin Web", "LastActivityDate": date(now - 40),     # check: invented
                 "LastPlaybackCheckIn": "0001-01-01T00:00:00.0000000Z", "DeviceName": "Browser", "DeviceId": "pretend-browser", "ApplicationVersion": VERSION, "IsActive": True, "SupportsMediaControl": False, "SupportsRemoteControl": False,
                 "NowPlayingQueue": [], "HasCustomDeviceName": False, "ServerId": self.server, "SupportedCommands": []}
 
@@ -191,6 +210,9 @@ class Jellyfin:
         out = self.idle(p.who, now)
         playing = self.item(item, ("path", "providerids")) if item else {"Name": p.unit.name or p.unit.title.title, "Id": ident(p.unit.key), "Type": "Movie" if p.unit.title.kind == "film" else "Episode", "RunTimeTicks": p.unit.minutes * 60 * TICKS,
                                                                         "ProductionYear": p.unit.title.year, "Path": "/media/{}.mkv".format(p.unit.key)}
+        playing["MediaStreams"] = [{"Index": 0, "Type": "Video", "Codec": "h264", "IsDefault": True}, {"Index": 1, "Type": "Audio", "Codec": "ac3", "Language": "eng", "Channels": 6}]
+        if p.captions:
+            playing["MediaStreams"].append({"Index": 2, "Type": "Subtitle", "Codec": "subrip", "Language": LONG.get(p.captions, p.captions), "IsExternal": False})
         if not item and p.unit.title.kind == "show":
             playing.update({"SeriesName": p.unit.title.title, "IndexNumber": p.unit.episode, "ParentIndexNumber": p.unit.season})
         out.update({"Id": ident("session{}".format(p.number)), "RemoteEndPoint": "198.51.100.20" if p.away else p.address, "Client": p.product, "DeviceName": p.player, "DeviceId": "pretend-" + p.player.lower().replace(" ", "-"),

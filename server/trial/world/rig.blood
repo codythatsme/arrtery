@@ -16,7 +16,11 @@ pub layer Rig(base: str, service: str, long: str, secrets: Vec<str>): trial.Stag
         undo(base, "watching")
         for i in 0..std.num.min(n, 3).to_u64() { pull(base, "watching", "{\"server\": \"$service\", ${WATCHING[i]}}") }
     }
-    fn remember(n: u32) -> () { pull(base, "watched", "{\"server\": \"$service\", \"who\": \"imke\", \"unit\": \"slow-thunder\", \"at\": \"2026-10-01T20:00:00Z\", \"times\": $n}") }
+    fn remember(n: u32) -> u32 {
+        // Jellyfin keeps no more than the last time of each, so there it is one of everything.
+        pull(base, "watched", "{\"server\": \"$service\", \"who\": \"imke\", \"at\": \"2026-10-01T20:00:00Z\", ${if service == "jellyfin" { "\"unit\": \"all\"" } else { "\"unit\": \"slow-thunder\", \"times\": $n" }}}")
+        listed(base, "watched?server=$service")
+    }
     fn arrive() -> arrtery.Place {
         pull(base, "shelve", "{\"folder\": \"${home(base)}/media/films\", \"titles\": [\"copperwing\"]}")
         arrtery.Place { root: "films", path: "Copperwing (2025)/Copperwing (2025) 1080p.mkv" }
@@ -67,6 +71,13 @@ priv fn title(base: str, what: u32) -> str needs { arrtery.Web } {
     let doc = std.json.Doc.parse(said) ?? return ""
     let keys = arrtery.gather(doc.root(), "all", { t => .Some(arrtery.text(t, "key")) })
     keys.get_cloned(what.to_u64()) ?? ""
+}
+
+/// How many things a string of the world lists.
+priv fn listed(base: str, path: str) -> u32 needs { arrtery.Web } {
+    let said = "{\"all\": ${look(base, path) ?? "[]"}}"
+    let doc = std.json.Doc.parse(said) ?? return 0
+    arrtery.gather(doc.root(), "all", { _ => .Some(true) }).len().to_u32()
 }
 
 /// Where it was sent to look since the request with number `since`, and the number of the last one.

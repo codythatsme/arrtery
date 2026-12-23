@@ -65,7 +65,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. `old_keys=1`: Jellyfin takes a key the old ways too, which since 12 it does only for owners who turned that on. |
 | `shelve` | `folder`, `titles`: put a finished collection there, neatly named. |
 | `watching` `watching/<id>` | Start with `who`, `unit`, and maybe `server`, `at`, `player`, `away`, `delivery` (`direct`, `remux`, `convert`), `paused`. Change with POST, stop with DELETE. |
-| `watched` | What the media server remembers; add to it with `who`, `unit`, `at`, and for a long history `times` and `every`. |
+| `watched` | What the media server remembers; add to it with `who`, `unit`, `at`, and for a long history `times` and `every`. The unit `all` is each there is. |
 | `watchlist` | `who`, `title`. DELETE takes it off. |
 | `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
 | `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
