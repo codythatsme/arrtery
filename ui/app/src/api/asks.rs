@@ -96,6 +96,21 @@ pub fn sign_in(name: &str, password: &str) -> Ask<Session> {
 pub fn sign_out() -> Ask<Done> {
     ask(Method::Delete, "/api/session", None)
 }
+pub fn owner() -> Ask<Session> {
+    get("/api/owner")
+}
+pub fn set_password(now: &str, new: &str) -> Ask<Session> {
+    put("/api/owner", json!({"password": now, "new": new}))
+}
+pub fn keys() -> Ask<Keys> {
+    get("/api/keys")
+}
+pub fn make_key(name: &str) -> Ask<NewKey> {
+    post("/api/keys", json!({"name": name}))
+}
+pub fn drop_key(id: u64) -> Ask<Done> {
+    ask(Method::Delete, format!("/api/keys/{id}"), None)
+}
 pub fn folders() -> Ask<Folders> {
     get("/api/folders")
 }
@@ -119,6 +134,10 @@ pub fn reconnect(id: u64, new: &NewConnection) -> Ask<Connection> {
 }
 pub fn disconnect(id: u64) -> Ask<Done> {
     ask(Method::Delete, format!("/api/connections/{id}"), None)
+}
+/// Which of several goes first. The ones not named come after, as they were.
+pub fn order_connections(ids: &[u64]) -> Ask<Done> {
+    post("/api/connections/order", json!({"ids": ids}))
 }
 /// `id` is the connection being changed: a secret that was left out is the one it has.
 pub fn try_connection(new: &NewConnection, id: Option<u64>) -> Ask<Tried> {
@@ -156,6 +175,25 @@ pub fn health() -> Ask<Health> {
     get("/api/health")
 }
 
+pub fn recognition() -> Ask<Recognition> {
+    get("/api/recognition")
+}
+/// What an unclear folder is, or, without a title, that arrtery should leave it alone.
+pub fn recognise(id: u64, is: Option<&Found>) -> Ask<Done> {
+    post(format!("/api/recognition/{id}"), is.map_or_else(|| json!({"never": true}), |f| json!({"kind": f.kind, "ids": f.ids})))
+}
+fn word(kind: Kind) -> &'static str {
+    if kind == Kind::Film { "film" } else { "show" }
+}
+/// Everything there is by a name, whether we have it or not.
+pub fn find(words: &str, kind: Option<Kind>) -> Ask<Finds> {
+    let kind = kind.map_or_else(String::new, |k| format!("&kind={}", word(k)));
+    get(format!("/api/find?words={}{kind}", escaped(words.trim())))
+}
+pub fn found(kind: Kind, key: &str) -> Ask<FoundWhole> {
+    get(format!("/api/find/{}/{}", word(kind), escaped(key)))
+}
+
 /// What the library grid shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shelf {
@@ -185,6 +223,67 @@ pub fn title(id: u64) -> Ask<TitleDetail> {
 pub fn settle_match(id: u64, name: &str, units: &[u64]) -> Ask<Done> {
     let body = if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) };
     post(format!("/api/titles/{id}/match"), body)
+}
+/// How much of a title somebody would like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HowMuch {
+    All,
+    /// What comes out from now on.
+    New,
+    None,
+    Season(u32),
+    Unit(u64),
+}
+impl HowMuch {
+    fn into(self, mut body: Value) -> Value {
+        let (word, more) = match self {
+            HowMuch::All => ("all", None),
+            HowMuch::New => ("new", None),
+            HowMuch::None => ("none", None),
+            HowMuch::Season(n) => ("season", Some(("season", u64::from(n)))),
+            HowMuch::Unit(id) => ("unit", Some(("unit", id))),
+        };
+        body["want"] = json!(word);
+        if let Some((key, value)) = more {
+            body[key] = json!(value);
+        }
+        body
+    }
+}
+/// Asks for something we do not have yet. `quality` only when it is not the usual one.
+pub fn ask_for(what: &Found, part: HowMuch, quality: Option<Choice>) -> Ask<Asked> {
+    let mut body = part.into(json!({"kind": what.kind, "ids": what.ids}));
+    if let Some(quality) = quality {
+        body["quality"] = json!(quality);
+    }
+    post("/api/titles", body)
+}
+pub fn want(id: u64, part: HowMuch) -> Ask<Done> {
+    post(format!("/api/titles/{id}/want"), part.into(json!({})))
+}
+/// A look and size of its own, or the usual one again.
+pub fn set_own_quality(id: u64, quality: Option<Choice>) -> Ask<Done> {
+    put(format!("/api/titles/{id}/quality"), json!({"own": quality}))
+}
+pub fn remove_title(id: u64, files_too: bool) -> Ask<Done> {
+    ask(Method::Delete, format!("/api/titles/{id}?files={}", if files_too { "delete" } else { "keep" }), None)
+}
+pub fn offers(unit: u64) -> Ask<Offers> {
+    get(format!("/api/units/{unit}/offers"))
+}
+/// Not this copy: it is set aside, and the next one is looked for.
+pub fn another(unit: u64) -> Ask<Done> {
+    ask(Method::Post, format!("/api/units/{unit}/another"), None)
+}
+/// This very one, whatever arrtery thinks of it.
+pub fn take_offer(unit: u64, offer: &str) -> Ask<Done> {
+    post("/api/orders", json!({"unit": unit, "offer": offer}))
+}
+pub fn requesters() -> Ask<Requesters> {
+    get("/api/requesters")
+}
+pub fn set_approve(id: u64, approve: Approve) -> Ask<Done> {
+    put(format!("/api/requesters/{id}"), json!({"approve": approve}))
 }
 pub fn orders() -> Ask<Orders> {
     get("/api/orders")
