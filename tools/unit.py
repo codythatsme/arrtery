@@ -8,6 +8,7 @@
 import collections
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -60,7 +61,14 @@ def blood(name):
     return p.returncode
 
 
+def stop(*_):
+    raise KeyboardInterrupt
+
+
 def main():
+    # `./dev` ends a part with TERM. Leave by the door, so that what the tests started is stopped too.
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     args = sys.argv[1:]
     name = None
     if "-k" in args:
