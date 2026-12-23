@@ -1,7 +1,7 @@
 /// The real order book in every state a small world can reach, with arrtery killed between any two steps.
 ///
 /// Two units, three posts, one grabber, one library. Nothing here copies the rules: each step runs `tend` and
-/// `place` themselves over a world small enough to try everything.
+/// `order_best` themselves over a world small enough to try everything.
 namespace core
 
 // ---- the world -----------------------------------------------------------------------------------
@@ -197,7 +197,10 @@ layer World.Shelf(s: std.sync.Shared<std.sync.Mutex<World>>): Shelf {
         } }
         order.units.clone()
     }
-    fn needs(order: Order, file: str) -> bool { file == "main" && !std.sync.Shared.with_mutex(s) { mut w => order.units.all({ x => w.units.contains(x) }) } }
+    fn useless(order: Order, files: Vec<str>) -> Vec<str> {
+        let all_here = std.sync.Shared.with_mutex(s) { mut w => order.units.all({ x => w.units.contains(x) }) }
+        files.filter({ f => f != "main" || all_here })
+    }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> fails { arrtery.Snag } {
         let gone = std.sync.Shared.with_mutex(s) { mut w => w.gone() }
         if gone { fail dead() }
@@ -265,7 +268,7 @@ fn World.run(mut w: World, m: Small, e: Errand) -> () {
     provide { World.Ledger(s), World.Grabber(s), World.Shelf(s), World.Sources(s) } {
         match e {
             .Look => { let _ = tend(DESK, "m", JAN) }
-            .Chase => { let _ = place(mut b, all, decide(b, all)) ?? Placed {} }
+            .Chase => { let _ = order_best(mut b, all, decide(b, all)) ?? Placed {} }
             .Answer { removed } => { let _ = answer_lost(DESK, removed, JAN) ?? 0 }
         }
     }

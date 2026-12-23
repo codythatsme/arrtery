@@ -37,8 +37,8 @@ layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
         if broken { fail arrtery.Fault { flaw: .Damaged, said: "It does not play." } }
         std.sync.Shared.with_mutex(l) { mut c => c.take(order, file, may_move) }
     }
-    fn needs(order: Order, file: str) -> bool {
-        std.sync.Shared.with_mutex(l) { mut c => units_in(order, file).any({ x => order.units.contains(x) && !c.units.contains(x) }) }
+    fn useless(order: Order, files: Vec<str>) -> Vec<str> {
+        std.sync.Shared.with_mutex(l) { mut c => files.filter({ f => !units_in(order, f).any({ x => order.units.contains(x) && !c.units.contains(x) }) }) }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(l) { mut c => c.here(units) } }
     fn clear(at: arrtery.Place) -> () { std.sync.Shared.with_mutex(l) { mut c => c.cleared.push(at.path.clone()) } }
@@ -157,7 +157,7 @@ fn Bench.chase(b: Bench, mut m: Mind, units: Vec<UnitId>, offers: Vec<(str, arrt
     }
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
     let done = Placed {}
-    provide { Ledger.Memory(pages), Stall(offers) } { done = place(mut board, all, decide(board, all)) ?? Placed {} }
+    provide { Ledger.Memory(pages), Stall(offers) } { done = order_best(mut board, all, decide(board, all)) ?? Placed {} }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
     std.sync.Shared.release_mutex(move pages)
     done

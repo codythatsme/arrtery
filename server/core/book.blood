@@ -11,8 +11,9 @@ pub shareable service Shelf {
     /// are here from now on. Taking the same file again is fine and answers the same.
     /// A `Fault` is about the file. `may_move` is false when its grabber still uses it.
     fn take(order: Order, file: str, at: arrtery.Place, may_move: bool, now: u64) -> Vec<UnitId> fails { arrtery.Fault, arrtery.Snag }
-    /// False when a file by this name can bring nothing the order is still needed for.
-    fn needs(order: Order, file: str) -> bool fails { arrtery.Snag }
+    /// Those of a job's files that can bring nothing the order is still needed for, going by their names.
+    /// Whatever may be of use, or says nothing, is not among them.
+    fn useless(order: Order, files: Vec<str>) -> Vec<str> fails { arrtery.Snag }
     /// Those of the units that are here, and which order brought them.
     fn here(units: Vec<UnitId>) -> Vec<Arrived> fails { arrtery.Snag }
     /// Throws away what is left at a place that was this order's alone.
@@ -275,11 +276,12 @@ fn hold(mut o: Order, seen: Option<arrtery.Job>, stuck: Option<arrtery.Snag>, to
 /// whether a needed one is still to come.
 fn gather(mut o: Order, told: str, now: u64) -> (u64, bool) needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
     let coming = false
-    let listed: u64 = 0
-    for f in arrtery.Grabber.files(told)? {
-        listed += 1
-        if o.taken.contains(f.name) || o.refused.any({ r => r.name == f.name }) { continue }
-        if !Shelf.needs(o, f.name)? {
+    let files = arrtery.Grabber.files(told)?
+    let open = files.filter({ f => !o.taken.contains(f.name) && !o.refused.any({ r => r.name == f.name }) })
+    if open.is_empty() { return (files.len(), false) }
+    let useless = Shelf.useless(o, open.map({ f => f.name.clone() }))?
+    for f in open {
+        if useless.contains(f.name) {
             if f.hold is .Coming && !o.skip.contains(f.name) {
                 o.skip.push(f.name.clone())
                 o.untold = true
@@ -292,7 +294,7 @@ fn gather(mut o: Order, told: str, now: u64) -> (u64, bool) needs { arrtery.Grab
             .Yours { at } => take(mut o, f.name, at, at.belongs(told), now)?
         }
     }
-    (listed, coming)
+    (files.len(), coming)
 }
 
 /// Notes what the job looks like, and how long it has not moved. True when that is worth writing down.
