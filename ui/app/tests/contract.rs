@@ -1,7 +1,7 @@
 //! Holds the app's types against contract/: every example is read and written back unchanged, and every
 //! body in contract/index.json is what the app would send.
 
-use arrtery_app::api::asks::{self, NewConnection, RawAsk};
+use arrtery_app::api::asks::{self, HowMuch, NewConnection, RawAsk};
 use arrtery_app::api::types::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -49,7 +49,20 @@ fn every_example_is_read_whole() {
         match (method, bits.as_slice()) {
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
-            ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match"]) | ("DELETE", _) => round::<Done>(file),
+            ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match" | "want"] | ["recognition", _] | ["orders"])
+            | ("POST", ["units", _, "another"] | ["connections", "order"])
+            | ("PUT", ["requesters", _])
+            | ("PUT", ["titles", _, "quality"])
+            | ("DELETE", _) => round::<Done>(file),
+            (_, ["owner"]) => round::<Session>(file),
+            ("GET", ["keys"]) => round::<Keys>(file),
+            ("POST", ["keys"]) => round::<NewKey>(file),
+            ("GET", ["recognition"]) => round::<Recognition>(file),
+            ("GET", ["find"]) => round::<Finds>(file),
+            ("GET", ["find", _, _]) => round::<FoundWhole>(file),
+            ("POST", ["titles"]) => round::<Asked>(file),
+            ("GET", ["units", _, "offers"]) => round::<Offers>(file),
+            ("GET", ["requesters"]) => round::<Requesters>(file),
             (_, ["folders"]) => round::<Folders>(file),
             ("GET", ["browse"]) => round::<Browse>(file),
             ("GET", ["parts"]) => round::<Parts>(file),
@@ -116,6 +129,10 @@ fn every_question_is_asked_as_agreed() {
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
+    let known: Recognition = serde_json::from_str(&text("recognition.json")).unwrap();
+    let show: FoundWhole = serde_json::from_str(&text("found.json")).unwrap();
+    let film: FoundWhole = serde_json::from_str(&text("found.film.json")).unwrap();
+    let small = Choice { look: Look::K4, size: Size::Small };
     let asked: Vec<RawAsk> = vec![
         asks::state().raw,
         asks::make_owner("Robin", "correct horse").raw,
@@ -123,6 +140,32 @@ fn every_question_is_asked_as_agreed() {
         asks::sign_in("Robin", "correct horse").raw,
         asks::sign_in("Robin", "wrong").raw,
         asks::sign_out().raw,
+        asks::owner().raw,
+        asks::set_password("correct horse", "battery staple").raw,
+        asks::keys().raw,
+        asks::make_key("Doorbell").raw,
+        asks::drop_key(2).raw,
+        asks::order_connections(&[6, 2]).raw,
+        asks::recognition().raw,
+        asks::recognise(3, known.unclear[0].guesses.first()).raw,
+        asks::recognise(3, None).raw,
+        asks::find(" moth", None).raw,
+        asks::found(Kind::Show, &show.found.key()).raw,
+        asks::found(Kind::Film, &film.found.key()).raw,
+        asks::title(31).raw,
+        asks::ask_for(&film.found, HowMuch::All, None).raw,
+        asks::ask_for(&show.found, HowMuch::Season(2), Some(small)).raw,
+        asks::want(12, HowMuch::New).raw,
+        asks::want(12, HowMuch::Season(1)).raw,
+        asks::want(12, HowMuch::Unit(1215)).raw,
+        asks::set_own_quality(12, Some(small)).raw,
+        asks::set_own_quality(12, None).raw,
+        asks::remove_title(12, false).raw,
+        asks::offers(3100).raw,
+        asks::another(1213).raw,
+        asks::take_offer(3100, "f1b").raw,
+        asks::requesters().raw,
+        asks::set_approve(3, Approve::Always).raw,
         asks::folders().raw,
         asks::set_folders(Some("/media/tv"), Some("/media/films")).raw,
         asks::browse("/media").raw,
