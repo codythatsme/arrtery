@@ -2,6 +2,7 @@
 import concurrent.futures
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import socket
@@ -113,6 +114,12 @@ class FarAway(WithTheApp):
     big = os.urandom(1 << 20) * 20
     more = {"big.0123456789ab.bin": big}
 
+    def all_of_it(self, times):
+        with concurrent.futures.ThreadPoolExecutor(times) as pool:
+            for a in pool.map(lambda _: self.get("/big.0123456789ab.bin"), range(times)):
+                self.assertEqual((a.status, len(a.body)), (200, len(self.big)), a if len(a.body) < 1000 else "")
+                self.assertEqual(hashlib.sha256(a.body).digest(), hashlib.sha256(self.big).digest())
+
     def test_a_slow_phone_gets_everything_and_holds_nobody_up(self):
         line = socket.create_connection(("127.0.0.1", self.server.port), 60)
         self.addCleanup(line.close)
@@ -159,10 +166,27 @@ class FarAway(WithTheApp):
         self.server.stop()
         self.assertLess(time.monotonic() - began, 8)
 
+    def test_when_the_network_has_no_memory_an_answer_is_cut_and_never_wrong(self):
+        """A busy Mac fails like this now and then. Whoever sends the rest again sends some of it twice."""
+        self.server.stop()
+        self.server.on_a_sick_host()
+        self.server.start()
+        whole = cut = 0
+        for _ in range(8):
+            try:
+                a = self.get("/big.0123456789ab.bin")
+                self.assertEqual(hashlib.sha256(a.body).digest(), hashlib.sha256(self.big).digest())
+                whole += 1
+            except (http.client.IncompleteRead, ConnectionResetError):
+                cut += 1
+        said = [line for line in self.server.tail().splitlines() if "problem:" in line]
+        self.assertGreater(cut, 0)
+        self.assertEqual(len(said), cut)
+        self.assertIn("no memory left for the network", said[0])
+        self.assertTrue(self.server.alive())
+
     def test_many_at_once(self):
-        with concurrent.futures.ThreadPoolExecutor(8) as pool:
-            got = list(pool.map(lambda _: hashlib.sha256(self.get("/big.0123456789ab.bin").body).digest(), range(8)))
-        self.assertEqual(set(got), {hashlib.sha256(self.big).digest()})
+        self.all_of_it(8)
 
 
 if __name__ == "__main__":

@@ -169,6 +169,13 @@ class Server:
             self.env.update(ARRTERY_WORLD=world.address, ARRTERY_CLOCK_FILE=world.clock_file)
         self.address = "http://127.0.0.1:{}".format(self.port)
 
+    def on_a_sick_host(self):
+        """From the next start on: see sick_host.c. The server is built with clang, so there is one."""
+        lib = os.path.join(os.path.dirname(self.home), "sick_host.so")
+        mac = sys.platform == "darwin"
+        subprocess.run(["clang", "-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib, str(pathlib.Path(__file__).with_name("sick_host.c"))] + ([] if mac else ["-ldl"]), check=True)
+        self.env["DYLD_INSERT_LIBRARIES" if mac else "LD_PRELOAD"] = lib
+
     def start(self, wait=20):
         self.running = Process("arrtery", [BIN], self.env, self.log)
         if self.world:

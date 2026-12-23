@@ -2,11 +2,6 @@
 
 A development build has two addresses for this: see server/app/bench.blood.
 """
-import os
-import pathlib
-import shutil
-import subprocess
-import sys
 import threading
 import time
 import unittest
@@ -77,10 +72,7 @@ class NamesTakeForEver(E2E):
 
     def setUp(self):
         super().setUp()
-        lib = os.path.join(self.folder, "slow_names.so")
-        # The server is built with clang, so there is one.
-        subprocess.run([shutil.which("clang") or "cc", "-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib, str(pathlib.Path(__file__).with_name("slow_names.c")), *([] if sys.platform == "darwin" else ["-ldl"])], check=True)
-        self.server.env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = lib
+        self.server.on_a_sick_host()
         self.server.start()
 
     def test_it_stops_all_the_same(self):

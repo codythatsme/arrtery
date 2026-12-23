@@ -25,7 +25,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `arrtery` | The public interface. The only package an extension imports. | nothing |
 | `parse` | Release names. Pure text in, facts out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
-| `native` | SQLite, libcurl and the disk calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
+| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend grabbers, for tests only: one hands files over, one lends them, one only has links. | `arrtery` |
@@ -127,7 +127,7 @@ Every word between a title and its episode has to be explained: a year, a countr
 
 One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
-The web server has one thread for the network and four workers for whatever touches the disk or the database. Neither ever waits for somebody outside: that is a task's work, and when it is done it tells the open pages what to fetch again. An answer may take fifteen minutes to leave, because the app is five megabytes and a phone can be far away.
+The web server has one thread for the network and four workers for whatever touches the disk or the database. Neither ever waits for somebody outside: that is a task's work, and when it is done it tells the open pages what to fetch again. An answer may take fifteen minutes to leave, because the app is five megabytes and a phone can be far away. A connection may hold a quarter of a megabyte that is on its way: a Mac gives sixteen times that, all connections share one pool, and when it runs dry answers are cut off in the middle.
 
 On `SIGTERM` it takes no new requests, gives those under way five seconds, ends every request to the outside and stops. On anything worse it loses nothing that was said to be saved. Two servers never share a folder: the first holds a lock in it.
 
