@@ -19,11 +19,12 @@ You need macOS 15+ on Apple silicon, or Linux with glibc 2.27+, Python 3.11 or l
 
 ```sh
 ./dev setup     # fetch the pinned toolchains
-./dev run       # arrtery on http://localhost:4747, against pretend services
+./dev look      # the app with example data, on http://localhost:4749
+./dev run       # the real server on http://localhost:4747, against pretend services
 ./dev verify    # everything CI runs
 ```
 
-`./dev run` never contacts a real service. It brings its own pretend indexer, downloader and media server.
+`./dev look` shows every screen, and `./dev look --fresh` begins with setup. In `./dev run` the server is the real one, and it stops at the first step of setup: signing in is [being built](docs/plan.md). It never contacts a real service. It brings its own pretend indexer, downloader and media server.
 
 ## Documentation
 

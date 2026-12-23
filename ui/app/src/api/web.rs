@@ -107,6 +107,7 @@ impl Ear {
             if let Some(old) = ear.source.take() {
                 old.close();
             }
+            (ear.tell)(Some(Event::lost()));
             let wait = wait_s(ear.failed.get());
             ear.failed.set(ear.failed.get() + 1);
             let again = ear.clone();

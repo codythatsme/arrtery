@@ -3,8 +3,8 @@
 use super::shell::scroller;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, beat, glow, hair, notice, poster, progress, snag};
-use crate::look::{Look, type_};
+use crate::look::parts::{Button, Loud, beat, glow, hair, halted, notice, poster, progress, sign, snag};
+use crate::look::{Look, icons, type_};
 use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
@@ -46,11 +46,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
                 trouble.child(snag(l, &format!("root-{}", root.id), Some(&words::root(&root.id, &root.path)), root.snag.as_ref().unwrap()));
         }
         // What mends itself is not worth the front page. It is in Settings.
-        for c in health
-            .connections
-            .iter()
-            .filter(|c| c.snag.as_ref().is_some_and(|s| matches!(s.cause, Cause::Login | Cause::Setup | Cause::Storage | Cause::Paused)))
-        {
+        for c in health.connections.iter().filter(|c| c.snag.as_ref().is_some_and(|s| words::needs_you(s.cause))) {
             any = true;
             trouble = trouble.child(snag(l, &format!("connection-{}", c.id), Some(&c.name), c.snag.as_ref().unwrap()));
         }
@@ -84,7 +80,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let trouble = any.then_some(trouble.key("trouble"));
     let wants = asked(m, l);
     // On a desk there is room beside the poster for the one thing that waits for an answer.
-    let (beside, wants) = if l.wide { (wants, None) } else { (None, wants) };
+    let (beside, mut wants) = if l.wide { (wants, None) } else { (None, wants) };
+    // The sentence comes before the picture: a poster takes a third of the window, and stands beside the words when a
+    // phone is held sideways.
+    let art_w = 188.0_f32.min(l.height / 3.0 / 1.5).max(72.0);
+    let sideways = !l.wide && l.width > l.height && l.width >= 560.0;
     let hero = if l.wide {
         row().key("hero").w_full().px(l.margin()).pt(40.0).gap(64.0).items_start().child_if(art(272.0)).child(
             col()
@@ -97,6 +97,10 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
                 .child(col().w_full().gap(14.0).child(words).child(facts(m, l)))
                 .child_if(beside),
         )
+    } else if sideways {
+        row().key("hero").w_full().px(l.margin()).pt(20.0).gap(28.0).items_start().child_if(art(128.0)).child(
+            col().key("beside").grow(1.0).shrink().gap(18.0).child_if(trouble).child(words).child(facts(m, l)).child_if(wants.take()),
+        )
     } else {
         col()
             .key("hero")
@@ -105,9 +109,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             .pt(28.0)
             .gap(22.0)
             .child_if(trouble)
-            .child_if(art(188.0).map(|a| row().key("art").w_full().justify_center().child(a)))
+            .child_if(art(art_w).map(|a| row().key("art").w_full().justify_center().child(a)))
             .child(words)
             .child(facts(m, l))
+            // The one thing that waits for an answer comes before everything that is only nice to know.
+            .child_if(wants.take().map(|w| w.pt(22.0)))
     };
 
     let moving = moving(m, l);
@@ -124,16 +130,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             .child(col().key("left").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(moving).child_if(weeks))
             .child(col().key("right").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(watching).child_if(soon))
     } else {
-        col()
-            .key("lower")
-            .w_full()
-            .px(l.margin())
-            .gap(44.0)
-            .child_if(wants)
-            .child_if(moving)
-            .child_if(watching)
-            .child_if(soon)
-            .child_if(weeks)
+        col().key("lower").w_full().px(l.margin()).gap(44.0).child_if(moving).child_if(watching).child_if(soon).child_if(weeks)
     };
     let page = col().w_full().gap(if l.wide { 64.0 } else { 44.0 }).child(hero).child_if(fresh(m, l, now)).child(lower);
     let top = if l.wide { super::shell::TOP } else { l.safe[0] };
@@ -185,26 +182,27 @@ fn asked(m: &Model, l: &Look) -> Option<El> {
 pub fn order(m: &Model, l: &Look, o: &Order) -> El {
     let moving = matches!(o.status, Status::Fetching | Status::Filing);
     let id = o.title.id;
-    let mut said = o.snag.as_ref().map_or_else(|| o.said.clone(), |s| s.said.clone());
-    if let Some(left) = o.left_s {
-        said = words::left(left);
-    }
+    // What is in the way matters more than how long it would take without it.
+    let said = match (&o.snag, o.left_s) {
+        (Some(s), _) => s.said.clone(),
+        (None, Some(left)) => words::left(left),
+        (None, None) => o.said.clone(),
+    };
+    let trouble = o.snag.as_ref().is_some_and(|s| s.cause != Cause::Turn);
     let mut words = col().grow(1.0).shrink().gap(3.0).child(text(o.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
     if let Some(label) = &o.label {
         words = words.child(l.small(label.clone()));
     }
     let mut line = row().w_full().gap(8.0).items_center();
-    if moving {
+    if trouble {
+        line = line.child(sign(&icons::NOTICE, 18.0, l.c.amber));
+    } else if moving {
         line = line.child(beat(l));
     }
     words = words.child(line.child(l.small(said).grow(1.0).shrink()));
     if o.status == Status::Fetching && o.bytes > 0 {
-        words = words.child(el().h(5.0)).child(progress(
-            l,
-            "progress",
-            o.got as f32 / o.bytes as f32,
-            &format!("{} downloaded", o.title.title),
-        ));
+        let bar = if trouble { halted } else { progress };
+        words = words.child(el().h(5.0)).child(bar(l, "progress", o.got as f32 / o.bytes as f32, &format!("{} downloaded", o.title.title)));
     }
     row()
         .key(o.id.clone())
@@ -236,17 +234,7 @@ fn watching(m: &Model, l: &Look) -> Option<El> {
         let state = if s.paused { "Paused".to_owned() } else { format!("{} left", words::length(left as u32)) };
         let part = s.at_ms as f32 / s.length_ms.max(1) as f32;
         let bar = if s.paused {
-            row()
-                .key("progress")
-                .role("progressbar")
-                .label(format!("{}, paused", s.title.title))
-                .range_value(f64::from(part * 100.0).round(), 0.0, 100.0)
-                .w_full()
-                .h(4.0)
-                .radius(2.0)
-                .fill(l.c.line)
-                .clip_rounded(2.0)
-                .child(el().h_full().w_frac(part).radius(2.0).fill(l.c.soft))
+            halted(l, "progress", part, &format!("{}, paused", s.title.title))
         } else {
             progress(l, "progress", part, &format!("{} watched", s.title.title))
         };

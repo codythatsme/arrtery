@@ -308,6 +308,13 @@ pub fn snag(l: &Look, key: &str, title: Option<&str>, snag: &Snag) -> El {
 
 /// How far something got. The one place the accent always means the same: it is moving.
 pub fn progress(l: &Look, key: &str, part: f32, label: &str) -> El {
+    bar(l, key, part, label, l.c.pulse)
+}
+/// The same for something that stands still.
+pub fn halted(l: &Look, key: &str, part: f32, label: &str) -> El {
+    bar(l, key, part, label, l.c.soft)
+}
+fn bar(l: &Look, key: &str, part: f32, label: &str, colour: Color) -> El {
     let part = part.clamp(0.0, 1.0);
     row()
         .key(key)
@@ -319,7 +326,7 @@ pub fn progress(l: &Look, key: &str, part: f32, label: &str) -> El {
         .radius(2.0)
         .fill(l.c.line)
         .clip_rounded(2.0)
-        .child(el().key("fill").h_full().w_frac(part.max(0.02)).radius(2.0).fill(l.c.pulse).motion(motion::FLOW))
+        .child(el().key("fill").h_full().w_frac(part.max(0.02)).radius(2.0).fill(colour).motion(motion::FLOW))
 }
 
 /// A small dot that beats slowly: something is alive here.

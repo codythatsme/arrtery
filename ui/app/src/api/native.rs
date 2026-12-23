@@ -84,6 +84,7 @@ impl Client {
                         }
                     }
                 }
+                tell(Some(Event::lost()));
                 std::thread::sleep(Duration::from_secs_f64(wait_s(failed)));
                 failed += 1;
             }
@@ -156,8 +157,8 @@ mod tests {
         Client::default().listen(&base, move |event| {
             let _ = tx.send(event.map(|e| e.name));
         });
-        let heard: Vec<_> = (0..4).map(|_| rx.recv_timeout(Duration::from_secs(10)).unwrap()).collect();
-        assert_eq!(heard, [None, Some("changed".into()), None, Some("changed".into())]);
+        let heard: Vec<_> = (0..5).map(|_| rx.recv_timeout(Duration::from_secs(10)).unwrap()).collect();
+        assert_eq!(heard, [None, Some("changed".into()), Some(super::super::events::LOST.into()), None, Some("changed".into())]);
     }
 
     #[test]

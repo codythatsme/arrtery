@@ -145,14 +145,6 @@ def main() -> None:
     manifest_name = hashed(made, "app.webmanifest", json.dumps(manifest).encode())
     shutil.rmtree(glue)
 
-    page = (UI / "web" / "index.html").read_text()
-    for hole, name in {"{js}": js_name, "{wasm}": wasm_name, "{icon}": icon, "{touch}": touch, "{manifest}": manifest_name}.items():
-        page = page.replace(hole, name)
-    page = page.replace("{bits}", "\n".join(f'<link rel="modulepreload" href="./{n}">' for n in named.values()))
-    # What a strict Content-Security-Policy needs to know about the scripts written in the page.
-    inline = ["sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in re.findall(r"<script[^>]*>(.+?)</script>", page, re.S)]
-    (made / "index.html").write_text(page)
-
     files = sorted(p for p in made.rglob("*") if p.is_file())
 
     def press(path: pathlib.Path) -> dict:
@@ -166,6 +158,18 @@ def main() -> None:
 
     with concurrent.futures.ThreadPoolExecutor() as pool:
         rows = list(pool.map(press, files))
+    sizes = {r["name"]: r for r in rows}
+
+    # The page comes last: it names all the others, and says how large they are.
+    page = (UI / "web" / "index.html").read_text()
+    for hole, name in {"{js}": js_name, "{wasm}": wasm_name, "{icon}": icon, "{touch}": touch, "{manifest}": manifest_name}.items():
+        page = page.replace(hole, name)
+    page = page.replace("{bytes}", str(sizes[wasm_name]["bytes"])).replace("{mb}", str(round(sum(r.get("br", r["bytes"]) for r in rows) / 1e6)))
+    page = page.replace("{bits}", "\n".join(f'<link rel="modulepreload" href="./{n}">' for n in named.values()))
+    # What a strict Content-Security-Policy needs to know about the scripts written in the page.
+    inline = ["sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in re.findall(r"<script[^>]*>(.+?)</script>", page, re.S)]
+    (made / "index.html").write_text(page)
+    rows.append(press(made / "index.html"))
     (made / "files.json").write_text(json.dumps({"made_from": now, "scripts": inline, "files": rows}, indent=2) + "\n")
     shutil.rmtree(out, ignore_errors=True)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-use super::shell::TOP;
+use super::shell::{TOP, tell_the_bar};
 use crate::api::types::*;
 use crate::look::parts::{chip, chips, empty, notice, poster, sign};
 use crate::look::{Look, icons, type_};
@@ -28,8 +28,16 @@ pub fn view(m: &Model, l: &Look) -> El {
             Some(Kind::Show) => "show",
             _ => "title",
         };
-        words::count(t.total as i64, thing)
+        let named = m.shelf.words.trim();
+        let (some, are) = (words::count(t.total as i64, thing), if t.total == 1 { "is" } else { "are" });
+        if named.is_empty() {
+            format!("{some} {are} in your library.")
+        } else {
+            format!("{some} {} \u{201c}{named}\u{201d}.", if t.total == 1 { "matches" } else { "match" })
+        }
     });
+    let nothing = m.titles.value.as_ref().is_some_and(|t| t.total == 0);
+    let voice = count.unwrap_or_else(|| if nothing { "Nothing here matches.".into() } else { "Your library".into() });
     let mut search = TextInput::new(&m.search)
         .label("Search your library")
         .placeholder("Search")
@@ -70,11 +78,14 @@ pub fn view(m: &Model, l: &Look) -> El {
         [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))]
             .map(|(words, kind)| chip(l, words, words, m.shelf.kind == kind, move |m: &mut Model| m.shelve(kind))),
     );
-    let title = row().w_full().items_baseline().gap(14.0).child(l.voice("Library")).child(l.soft(count.unwrap_or_default()).nowrap());
     let head = if l.wide {
-        row().w_full().items_center().gap(24.0).child(title.w_fit().grow(1.0)).child(kinds.w_fit()).child(col().w(280.0).child(search))
+        col()
+            .w_full()
+            .gap(26.0)
+            .child(l.voice(voice))
+            .child(row().w_full().items_center().gap(24.0).child(col().w(320.0).child(search)).child(kinds.w_fit()))
     } else {
-        col().w_full().gap(16.0).child(title).child(search).child(kinds)
+        col().w_full().gap(16.0).child(l.voice(voice)).child(search).child(kinds)
     };
 
     let mut page = col().w_full().px(l.margin()).pt(if l.wide { TOP + 40.0 } else { l.safe[0] + 28.0 }).pb(48.0).gap(28.0).child(head);
@@ -111,12 +122,7 @@ pub fn view(m: &Model, l: &Look) -> El {
             }
         }
     }
-    col()
-        .key("scroll")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
+    tell_the_bar(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
         .on_far_from_bottom(900.0, |m: &mut Model, far| {
             if !far {
                 m.more_titles();

@@ -124,7 +124,7 @@ impl<S: 'static> Api<S> {
     }
 
     /// Hears about changes for as long as the app runs, coming back by itself. `heard` gets `None` each
-    /// time the line opens again, because what happened meanwhile was missed.
+    /// time the line opens again, because what happened meanwhile was missed, and `events::LOST` when it breaks.
     pub fn listen(&self, heard: impl Fn(&mut S, Option<events::Event>, &mut Tx) + Send + Sync + 'static) {
         let handle = self.handle.clone();
         let heard = Arc::new(heard);

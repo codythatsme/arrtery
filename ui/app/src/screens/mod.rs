@@ -13,7 +13,7 @@ mod title;
 use crate::api::types::Step;
 use crate::look::parts::{beat, notice, sign};
 use crate::look::{Look, icons};
-use crate::model::Model;
+use crate::model::{Model, Route};
 use rune::{Cx, El, Transition, col, row};
 
 pub fn view(m: &Model, cx: &mut Cx<Model>) -> El {
@@ -24,6 +24,8 @@ pub fn view(m: &Model, cx: &mut Cx<Model>) -> El {
         Some(s) if s.setup == Step::Owner => setup::view(m, &l),
         Some(s) if !s.signed_in => sign_in::view(m, &l),
         Some(s) if s.setup != Step::Done => setup::view(m, &l),
+        // Half a front page says less than none. It is there with the first answer about it.
+        Some(_) if m.route == Route::Home && m.overview.value.is_none() && m.overview.failed.is_none() => waiting(m, &l),
         Some(_) => shell::view(m, &l, now),
     };
     col().w_full().h_full().fill(l.c.bg).child(whole)
