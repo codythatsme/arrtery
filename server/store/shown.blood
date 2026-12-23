@@ -1,0 +1,169 @@
+/// Titles as lists show them, and everything the front page counts. Status is worked out by `core` and never written
+/// down; what was worked out is only remembered for as long as nothing around the title has changed.
+namespace store
+
+/// One title at a glance.
+@derive(Eq, Show) pub struct Glance {
+    is: core.Is
+    said: str
+    here: u64
+    of: u64
+    bytes: u64
+}
+struct Remembered { changed: u64, until: u64, glance: Glance }
+struct Memo { away: str = "", all: Map<u64, Remembered> = Map.new() }
+
+/// What was worked out about titles, kept in memory.
+pub shareable service Glances {
+    /// One for each of `titles`, which are ids with their `changed`. Those that are not remembered are worked out now.
+    /// `away`: roots that cannot be seen.
+    fn of(titles: Vec<(u64, u64)>, away: Vec<str>, now: u64) -> Map<u64, Glance> fails { native.DbTrouble }
+}
+
+pub layer Glances.Kept: Glances needs { native.Db } {
+    let memo: std.sync.Mutex<Memo> = empty_memo()
+    defer drop_memo(move memo)
+    fn of(titles: Vec<(u64, u64)>, away: Vec<str>, now: u64) -> Map<u64, Glance> fails { native.DbTrouble } {
+        let gone = std.text.join(away, " ")
+        let out: Map<u64, Glance> = Map.new()
+        let stale: Vec<u64> = memo.with { mut m => {
+            // A root that comes or goes changes what is true of everything in it.
+            if m.away != gone { m = Memo { away: gone.clone() } }
+            let stale: Vec<u64> = []
+            for t in titles {
+                match m.all.get_view(t.0) {
+                    .Some(r) if r.changed == t.1 && now < r.until => out.insert(t.0, r.glance.clone())
+                    _ => stale.push(t.0)
+                }
+            }
+            stale
+        } }
+        let from: u64 = 0
+        while from < stale.len() {
+            let some = stale.slice(from, std.num.min(from + AT_ONCE, stale.len()))
+            from += AT_ONCE
+            let done: Vec<(u64, Remembered)> = []
+            for f in folios(.These { ids: some })? { done.push((f.title.id.n, work_out(f, away, now))) }
+            for d in done { out.insert(d.0, d.1.glance.clone()) }
+            memo.with { mut m => { if m.away == gone { for d in done { m.all.insert(d.0, d.1.clone()) } } } }
+        }
+        out
+    }
+}
+/// So many titles are read together. More would keep a reader from everybody else for longer.
+const AT_ONCE: u64 = 250
+fn empty_memo() -> std.sync.Mutex<Memo> { std.sync.Mutex.new(Memo {}) }
+fn drop_memo(move m: std.sync.Mutex<Memo>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+fn work_out(f: Folio, away: Vec<str>, now: u64) -> Remembered {
+    let s = core.summary(f.title, f.units, core.Around { away: away.clone(), ..f.around.clone() }, now)
+    let bytes: u64 = 0
+    for x in f.around.files { bytes += x.bytes }
+    // Without anybody writing anything, only the time changes it: when something comes out, or is looked for again.
+    let until = now + 6 * 3_600
+    for u in f.units { if core.out_at(f.title, u) is .Some(at) && at > now { until = std.num.min(until, at) } }
+    if s.next_try is .Some(at) { until = std.num.min(until, std.num.max(at, now + 1)) }
+    Remembered { changed: f.changed, until, glance: Glance { is: s.is, said: s.said.clone(), here: s.here + s.suspect, of: s.units, bytes } }
+}
+
+// ---- lists
+
+/// A title as every list has it.
+@derive(Eq, Show, sql.Row) pub struct Card { id: u64, kind: str, name: str, year: Option<u32>, picture: bool, added: u64, changed: u64 }
+@derive(Copy, Eq, Show) pub enum SortBy { Name, Added, Year }
+
+/// The best row of facts of each title: the source in charge, then any other, then what the disk says.
+fn shown_facts() -> sql.Query { sql"facts f ON f.title = t.id AND f.source = (SELECT x.source FROM facts x WHERE x.title = t.id ORDER BY x.source <> t.lead, x.source = '', x.source LIMIT 1)" }
+fn card_columns() -> sql.Query {
+    sql"t.id, t.kind, coalesce(f.name, (SELECT CASE t.kind WHEN 'film' THEN 'A film (' ELSE 'A show (' END || i.key || ' ' || i.value || ')' FROM ident i WHERE i.title = t.id LIMIT 1), '?') AS name, f.year, EXISTS (SELECT 1 FROM poster p WHERE p.title = t.id AND p.file <> '') AS picture, t.added, t.changed"
+}
+
+/// Every title that fits, in order. `words`: each of them begins a word of one of its names.
+pub fn cards(kind: Option<arrtery.Kind>, words: str, sort: SortBy) -> Vec<Card> needs { native.Db } fails { native.DbTrouble } {
+    let fits = sql"t.removed IS NULL"
+    if kind is .Some(k) { fits = sql"$fits AND t.kind = ${kind_word(k)}" }
+    for w in core.plain_words(words).split(" ") {
+        if w == "" { continue }
+        let like = "% $w%"
+        fits = sql"$fits AND (' ' || f.words LIKE $like OR EXISTS (SELECT 1 FROM alias a WHERE a.title = t.id AND ' ' || a.words LIKE $like))"
+    }
+    let order = match sort {
+        .Name => sql"f.sorted, f.year, t.id"
+        .Added => sql"t.added DESC, t.id DESC"
+        .Year => sql"f.year DESC, f.sorted, t.id"
+    }
+    native.rows<Card>(sql"SELECT ${card_columns()} FROM title t LEFT JOIN ${shown_facts()} WHERE $fits ORDER BY $order")?
+}
+pub fn cards_of(ids: Vec<u64>) -> Vec<Card> needs { native.Db } fails { native.DbTrouble } {
+    if ids.is_empty() { return [] }
+    native.rows<Card>(sql"SELECT ${card_columns()} FROM title t LEFT JOIN ${shown_facts()} WHERE t.id IN ${sql.list(ids)}")?
+}
+/// Titles whose files were recognised last, the newest first.
+pub fn newest_known(most: u64) -> Vec<Card> needs { native.Db } fails { native.DbTrouble } {
+    let ids = native.column<u64>(sql"SELECT title FROM file GROUP BY title ORDER BY max(id) DESC LIMIT $most")?
+    in_order(ids, cards_of(ids)?)
+}
+fn in_order(ids: Vec<u64>, all: Vec<Card>) -> Vec<Card> {
+    let out: Vec<Card> = []
+    for id in ids { if all.find({ c => c.id == id }) is .Some(c) { out.push(c.clone()) } }
+    out
+}
+
+// ---- the front page
+
+@derive(Copy, Eq, Show, sql.Row) pub struct Totals { films: u64, film_bytes: u64, shows: u64, episodes: u64, show_bytes: u64 }
+/// What is here, by its files.
+pub fn totals() -> Totals needs { native.Db } fails { native.DbTrouble } {
+    native.one<Totals>(sql"SELECT
+        (SELECT count(DISTINCT f.title) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'film' AND t.removed IS NULL) AS films,
+        (SELECT coalesce(sum(f.bytes), 0) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'film' AND t.removed IS NULL) AS film_bytes,
+        (SELECT count(DISTINCT f.title) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'show' AND t.removed IS NULL) AS shows,
+        (SELECT count(DISTINCT x.unit) FROM file_unit x JOIN file f ON f.id = x.file JOIN title t ON t.id = f.title WHERE t.kind = 'show' AND t.removed IS NULL) AS episodes,
+        (SELECT coalesce(sum(f.bytes), 0) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'show' AND t.removed IS NULL) AS show_bytes")?
+}
+@derive(Eq, Show, sql.Row) pub struct PlayedDay { day: u64, minutes: u64, plays: u64 }
+/// Days since 1970 on which something was watched.
+pub fn played_days(since: u64) -> Vec<PlayedDay> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<PlayedDay>(sql"SELECT began / 86400 AS day, sum(watched_ms) / 60000 AS minutes, count(*) AS plays FROM play WHERE began >= $since GROUP BY 1 ORDER BY 1")?
+}
+/// A unit that arrived, or is about to.
+@derive(Eq, Show, sql.Row) pub struct Moment { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, at: u64, day: str }
+/// What came last, one line for each title.
+pub fn arrived_last(most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Moment>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at, '' AS day
+        FROM (SELECT f.title, f.id, f.added, row_number() OVER (PARTITION BY f.title ORDER BY f.added DESC, f.id DESC) AS nth FROM file f JOIN title t ON t.id = f.title WHERE t.removed IS NULL AND f.id IN (SELECT id FROM file ORDER BY added DESC, id DESC LIMIT 400)) l
+        JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.source = (SELECT lead FROM title WHERE id = l.title)
+        WHERE l.nth = 1 ORDER BY l.added DESC, l.id DESC LIMIT $most")?
+}
+/// What comes out from `today` until before `end`, of titles somebody wants or has. The next one of each title.
+pub fn out_soon(today: str, end: str, most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Moment>(sql"SELECT title, unit, season, episode, at, day FROM (
+        SELECT u.title, u.id AS unit, n.season, n.episode, 0 AS at, substr(f.airs, 1, 10) AS day, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, n.season, n.episode) AS nth
+        FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND t.lead = f.source LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.source = f.source
+        WHERE f.airs >= $today AND f.airs < $end AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)
+          AND (EXISTS (SELECT 1 FROM file y WHERE y.title = t.id) OR EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved'))
+        ) WHERE nth = 1 ORDER BY day, title LIMIT $most")?
+}
+
+@derive(Eq, Show, sql.Row) pub struct Line { id: u64, at: u64, what: str, said: str, title: Option<u64> }
+/// The newest first, below number `before`. 0: from the top.
+pub fn news(before: u64, most: u64) -> Vec<Line> needs { native.Db } fails { native.DbTrouble } {
+    let top = if before == 0 { 9_000_000_000_000_000_000 } else { before }
+    native.rows<Line>(sql"SELECT n.id, n.at, n.what, n.said, t.id AS title FROM news n LEFT JOIN title t ON t.id = n.title AND t.removed IS NULL WHERE n.id < $top ORDER BY n.id DESC LIMIT $most")?
+}
+pub fn tell(all: Vec<core.News>) needs { native.Db } fails { native.DbTrouble } { native.write { mut tx => add_news(mut tx, all)? }? }
+
+/// Who has watched each unit of a title to the end.
+@derive(Eq, Show, sql.Row) pub struct Watcher { unit: u64, name: str }
+pub fn watchers(title: u64) -> Vec<Watcher> needs { native.Db } fails { native.DbTrouble } {
+    // As `core.Play.watched` has it: past nine tenths, or into the credits.
+    native.rows<Watcher>(sql"SELECT DISTINCT p.unit, p.person_name AS name FROM play p JOIN unit u ON u.id = p.unit WHERE u.title = $title AND p.reached_ms > 0 AND p.length_ms > 0 AND (p.reached_ms / 9 >= p.length_ms / 10 OR (p.credits_ms > p.length_ms / 2 AND p.reached_ms >= p.credits_ms)) ORDER BY p.unit, p.person_name")?
+}
+/// Who asked for a title, without the owner.
+pub fn askers(title: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    native.column<str>(sql"SELECT r.name FROM want w JOIN requester r ON r.id = w.who WHERE w.title = $title AND r.owner = 0 AND w.answer <> 'declined' GROUP BY r.id ORDER BY min(w.id)")?
+}
+@derive(Eq, Show, sql.Row) pub struct TrackLine { file: u64, kind: str, language: str, inside: bool }
+pub fn tracks_of(title: u64) -> Vec<TrackLine> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<TrackLine>(sql"SELECT t.file, t.kind, t.language, t.path IS NULL AS inside FROM track t JOIN file f ON f.id = t.file WHERE f.title = $title ORDER BY t.kind, t.id")?
+}
