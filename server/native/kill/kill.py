@@ -21,7 +21,8 @@ def build(folder: str) -> str:
     program = f"{folder}/writer"
     blood = ["blood", "build", "native.kill.main", "--dev", "-o", program]
     path = f"{pathlib.Path.home()}/.blood/bin:{os.environ['PATH']}"
-    subprocess.run([str(ROOT / "dev" / "slot.py"), *blood], cwd=ROOT, check=True, env={**os.environ, "PATH": path})
+    slot = [sys.executable, str(ROOT / "tools" / "slot.py")]
+    subprocess.run([*slot, "--alone", *slot, *blood], cwd=ROOT, check=True, env={**os.environ, "PATH": path})
     return program
 
 
@@ -53,7 +54,7 @@ def main() -> None:
                 sys.exit(f"round {turn}: {len(lost)} rows were reported safe and are gone")
     if told < rounds:
         sys.exit("the writer was killed before it wrote anything, so this proved nothing")
-    print(f"killed {rounds} times: {told} rows reported safe, all there, every file sound")
+    print(f"= killed {rounds} times: {told} rows reported safe, all there, every file sound")
 
 
 main()

@@ -111,8 +111,6 @@ def bindgen():
 
 
 def rust():
-    if not (ROOT / "ui" / "Cargo.toml").is_file():
-        return say("not yet: rust, for there is no ui/")
     rustup = shutil.which("rustup") or str(pathlib.Path.home() / ".cargo" / "bin" / "rustup")
     if not os.path.exists(rustup):
         sys.exit("Rust is missing. Install rustup from https://rustup.rs and run ./dev setup again.")
@@ -127,52 +125,30 @@ def rust():
     return "rust " + channel
 
 
-def sqlite():
-    """The one file SQLite is made of. Kept in the repository or fetched, whichever server/native does."""
-    native = ROOT / "server" / "native"
-    if not native.is_dir():
-        return say("not yet: sqlite, for there is no server/native")
-    if (native / "vendor" / "sqlite3.c").is_file():
-        return native / "vendor" / "sqlite3.c"
-    year, number = pins.SQLITE
-    data = download("https://www.sqlite.org/{}/sqlite-amalgamation-{}.zip".format(year, number), pins.SQLITE_SHA3_256, "sha3_256")
-    (native / "vendor").mkdir(exist_ok=True)
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for name in ("sqlite3.h", "sqlite3.c"):
-            part = native / "vendor" / (name + ".part")
-            part.write_bytes(z.read("sqlite-amalgamation-{}/{}".format(number, name)))
-            part.rename(native / "vendor" / name)
-    return native / "vendor" / "sqlite3.c"
-
-
 def system():
     """What we cannot fetch ourselves."""
     missing = []
-    if sys.version_info < (3, 11) and (ROOT / "ui").is_dir():
+    if sys.version_info < (3, 11):
         missing.append("Python 3.11 or newer: " + ("brew install python3" if MACHINE == "macos-arm64" else "sudo apt-get install python3.12"))
     if not any(shutil.which(c) for c in ("clang", "clang-18", "clang-17", "clang-16")):
         missing.append("clang (16 or newer): " + ("xcode-select --install" if MACHINE == "macos-arm64" else "sudo apt-get install clang"))
     if MACHINE != "macos-arm64" and not any(os.path.exists(p) for p in ("/usr/include/curl/curl.h", "/usr/include/x86_64-linux-gnu/curl/curl.h", "/usr/include/aarch64-linux-gnu/curl/curl.h")):
         missing.append("libcurl headers: sudo apt-get install libcurl4-openssl-dev")
-    if (ROOT / "ui").is_dir():
-        node = shutil.which("node")
-        said = subprocess.run([node, "--version"], capture_output=True, text=True).stdout if node else ""
-        if int((re.match(r"v(\d+)", said) or [0, 0])[1]) < 22:
-            missing.append("Node 22 or newer, which drives the browser in ./dev ui: " + ("brew install node" if MACHINE == "macos-arm64" else "https://nodejs.org/en/download"))
+    node = shutil.which("node")
+    said = subprocess.run([node, "--version"], capture_output=True, text=True).stdout if node else ""
+    if int((re.match(r"v(\d+)", said) or [0, 0])[1]) < 22:
+        missing.append("Node 22 or newer, which drives the browser in ./dev ui: " + ("brew install node" if MACHINE == "macos-arm64" else "https://nodejs.org/en/download"))
     if missing:
         sys.exit("Please install:\n  " + "\n  ".join(missing))
 
 
-ALL = {"system": system, "blood": blood, "sqlite": sqlite, "rust": rust, "bindgen": bindgen, "chrome": chrome}
+ALL = {"system": system, "blood": blood, "rust": rust, "bindgen": bindgen, "chrome": chrome}
 
 
 def main():
     if not MACHINE:
         sys.exit("arrtery builds on macOS arm64, Linux x86-64 and Linux arm64. This is {} {}.".format(platform.system(), platform.machine()))
     for name in sys.argv[1:] or ALL:
-        if name in ("bindgen", "chrome") and not sys.argv[1:] and not (ROOT / "ui" / "Cargo.toml").is_file():
-            say("not yet: {}, for there is no ui/".format(name))
-            continue
         where = ALL[name]()
         if where:
             print(where)
