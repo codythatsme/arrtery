@@ -8,7 +8,6 @@ import json
 import os
 import signal
 import socketserver
-import sys
 import threading
 import time
 import urllib.request
@@ -100,6 +99,7 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+# At once: Python sometimes crashes when it tidies up around threads that are still busy.
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 threading.Thread(target=ask, daemon=True).start()
 S(("127.0.0.1", int(os.environ["ARRTERY_PORT"])), H).serve_forever()

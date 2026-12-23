@@ -50,7 +50,7 @@ def python(where, name):
 
 
 def blood(name):
-    p = subprocess.run(["blood", "test"] + (["-k", name] if name else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(["blood", "test", "--timeout=300"] + (["-k", name] if name else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if not (name and "no matching tests" in p.stdout):
         print(p.stdout, end="")
     if name and "no matching tests" in p.stdout:
