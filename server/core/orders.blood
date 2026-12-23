@@ -2,7 +2,7 @@
 namespace core
 
 /// arrtery asking one grabber for one post. Written down before the grabber hears of it, and never forgotten:
-/// a closed order is what keeps its post from being tried again.
+/// one that has been settled is what keeps its post from being tried again.
 pub struct Order {
     id: OrderId = OrderId { n: 0 }        // the ledger gives it out
     rev: u64 = 0                          // goes up with every change, so that two writers never undo each other
@@ -35,7 +35,7 @@ pub struct Order {
     still: u64 = 0                        // seconds in which it could have moved and did not
     job: Option<arrtery.Job> = .None      // as last seen
     hitch: Option<arrtery.Snag> = .None   // what kept us from going on with it last time
-    ended: u64 = 0
+    ended: u64 = 0                        // when it was settled here, though its grabber may still have it
 }
 @derive(Copy, Eq, Show) pub enum Stage {
     Asked                                 // written down. The grabber may or may not know
@@ -72,8 +72,12 @@ fn says_locked(s: arrtery.State) -> bool { s is .Failed { fault } && fault.flaw 
     end: End
     at: u64
 }
+/// `.None`: it is not settled yet. One whose grabber has still to let it go is, and may be so for days.
 pub fn Order.tried(o: Order) -> Option<Tried> {
-    let .Closed { how } = o.stage else { return .None }
+    let how = match o.stage {
+        .Asked | .Held => { return .None }
+        .Leaving { how } | .Closed { how } => how
+    }
     .Some(Tried {
         title: o.title, units: o.units.clone(), filled: o.filled.clone(), prints: o.prints.clone(),
         grabber: .Some(o.grabber), season: o.season, group: o.group.clone(), end: how, at: o.ended,
