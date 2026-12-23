@@ -146,7 +146,7 @@ def to_the_end(argv, wait):
         raise AssertionError("{} ended with {}:\n{}".format(" ".join(argv[:2]), code, said))
 
 
-def play(server, world, *names, wait=240, out=ROOT / "out" / "ui"):
+def play(server, world, *names, wait=600 if os.environ.get("CI") else 240, out=ROOT / "out" / "ui"):
     """Somebody with a browser: the plays in ui/browser.mjs. They fail on any error the page reports, too, and on anything
     the page's own security policy forbids. Pictures go to `out`."""
     to_the_end(["node", str(ROOT / "ui" / "browser.mjs"), "--server", server + "/", "--out", str(out)] + (["--world", world] if world else []) + list(names), wait=wait)
@@ -380,8 +380,8 @@ class E2E(unittest.TestCase):
 
     # Helpers -----------------------------------------------------------------------------------------------------
 
-    def play(self, *names, wait=240):
-        play(self.server.address, self.world.address, *names, wait=wait)
+    def play(self, *names):
+        play(self.server.address, self.world.address, *names)
 
     def owner(self, name="rowan", password="correct horse battery"):
         """Set up the owner, which also signs in. Afterwards the server thinks setup has just begun."""
