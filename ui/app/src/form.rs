@@ -356,7 +356,7 @@ fn outcome(l: &Look, form: &Form) -> Option<El> {
                 .gap(12.0)
                 .items_center()
                 .child(sign(&icons::CHECK, 24.0, l.c.ink))
-                .child(text(said.to_owned()).font(type_::STRONG).color(l.c.ink).wrap().grow(1.0).shrink()),
+                .child(text(said.to_owned()).font(type_::STRONG).color(l.c.ink).wrap_anywhere().grow(1.0).shrink()),
         );
         for (i, hint) in tried.iter().flat_map(|t| &t.hints).enumerate() {
             good = good.child(notice(l, &format!("hint-{i}"), None, hint));

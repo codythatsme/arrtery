@@ -485,7 +485,7 @@ fn folders(m: &Model, l: &Look) -> Page {
             (Some(path), Some(f)) => {
                 let mut facts = vec![if f.videos == 0 { "empty so far".to_owned() } else { words::count(f.videos as i64, "video") }];
                 facts.extend(f.free_bytes.map(|b| format!("{} free", words::space(b))));
-                about.child(text(path.clone()).font(type_::BODY).color(l.c.ink).wrap()).child(l.small(facts.join(", ")))
+                about.child(text(path.clone()).font(type_::BODY).color(l.c.ink).wrap_anywhere()).child(l.small(facts.join(", ")))
             }
         };
         let press = move |m: &mut Model| m.setup_pick(kind, None);

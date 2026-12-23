@@ -63,6 +63,8 @@ def bindgen() -> pathlib.Path:
     with tarfile.open(pack) as tar:
         tar.extractall(fresh)  # its checksum was just checked
     pack.unlink()
+    for other in ("wasm-bindgen-test-runner", "wasm2es6js"):  # large, and not needed here
+        (fresh / name / other).unlink(missing_ok=True)
     shutil.rmtree(tool.parent, ignore_errors=True)
     (fresh / name).rename(tool.parent)
     fresh.rmdir()

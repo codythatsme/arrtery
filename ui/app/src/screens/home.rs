@@ -256,7 +256,7 @@ fn watching(m: &Model, l: &Look) -> Option<El> {
                     .grow(1.0)
                     .shrink()
                     .gap(3.0)
-                    .child(text(format!("{} · {}", s.who.name, s.title.title)).font(type_::STRONG).color(l.c.ink).truncate())
+                    .child(text(format!("{} · {}", s.who.name, s.title.title)).font(type_::STRONG).color(l.c.ink).wrap_anywhere())
                     .child(l.small(s.label.clone().unwrap_or_else(|| s.player.clone())))
                     .child(l.small(state))
                     .child(el().h(5.0))
@@ -297,7 +297,7 @@ fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
                         col()
                             .w_full()
                             .gap(1.0)
-                            .child(text(f.title.title.clone()).font(type_::SMALL_STRONG).color(l.c.ink).wrap().max_lines(2))
+                            .child(text(f.title.title.clone()).font(type_::SMALL_STRONG).color(l.c.ink).wrap_anywhere().max_lines(2))
                             .child(text(words::capital(&when)).font(type_::SMALL).color(l.c.soft).truncate()),
                     ),
             ),

@@ -130,6 +130,15 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
         await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await sleep(600);
       },
+      /** How busy the page is while nobody touches it, as a part of one processor. */
+      async busy() {
+        await send('Performance.enable');
+        const spent = async () => (await send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration').value;
+        await sleep(1500);
+        const before = await spent();
+        await sleep(2000);
+        return ((await spent()) - before) / 2;
+      },
       async picture(name) {
         await sleep(700);
         const { data } = await send('Page.captureScreenshot', { format: 'png' });
@@ -244,6 +253,12 @@ const plays = {
     before = await count();
     await p.dev('changed', ['orders']);
     await p.until('the new line to work', async () => (await count()) > before);
+    // Nothing moves in Settings, so nothing may be drawn there: this page stays open for days.
+    await p.press('Settings', 'link');
+    await p.see('One thing needs a look.');
+    const busy = await p.busy();
+    console.log(`  at rest it takes ${(busy * 100).toFixed(1)}% of a processor`);
+    if (busy > 0.03) throw new Error('the page works while nothing happens');
   }),
 
   // A phone at home, before anybody set up https: no GPU, no getCoalescedEvents.
@@ -269,6 +284,7 @@ const plays = {
     await p.picture('phone-plain-http');
     await p.press('Home', 'link');
     await p.see('Salt and Satellites is ready to watch.');
+    console.log(`  at rest, drawn without a GPU, it takes ${((await p.busy()) * 100).toFixed(1)}% of a processor`);
   }),
 };
 

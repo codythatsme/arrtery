@@ -97,11 +97,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 }
 
 fn line(l: &Look, key: &str, name: &str, second: &str, snag: Option<&Snag>, m: &Model, now: i64) -> El {
-    let mut words_of = col().grow(1.0).shrink().gap(2.0).child(text(name.to_owned()).font(type_::STRONG).color(l.c.ink).wrap());
+    let mut words_of = col().grow(1.0).shrink().gap(2.0).child(text(name.to_owned()).font(type_::STRONG).color(l.c.ink).wrap_anywhere());
     words_of = match snag {
         None => words_of.child(l.small(second.to_owned())),
         Some(s) => {
-            let said = words_of.child(text(s.said.clone()).font(type_::SMALL).color(l.c.ink).wrap());
+            let said = words_of.child(text(s.said.clone()).font(type_::SMALL).color(l.c.ink).wrap_anywhere());
             match s.until {
                 Some(at) => said.child(l.small(format!("Tries again {}", words::until(at, m.clock, now)))),
                 None => said,

@@ -77,7 +77,7 @@ pub fn want(m: &Model, l: &Look, w: &Want) -> El {
             .shrink()
             .gap(2.0)
             .child(l.small(format!("{} would like", w.who.name)))
-            .child(text(w.title.title.clone()).font(type_::STRONG).color(l.c.ink).wrap())
+            .child(text(w.title.title.clone()).font(type_::STRONG).color(l.c.ink).wrap_anywhere())
             .child(l.small(facts.join(", ")))
             .child(rune::el().h(8.0))
             .child(buttons(l, w)),
@@ -107,7 +107,7 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
             .child(l.small(format!("{} asked {}", w.who.name, words::ago(w.at, m.clock, now))))
             .child(l.heading(w.title.title.clone()))
             .child(l.small(facts.join(" · ")))
-            .child(text(w.about.clone()).font(type_::BODY).color(l.c.soft).wrap().max_lines(if l.wide { 3 } else { 4 }))
+            .child(text(w.about.clone()).font(type_::BODY).color(l.c.soft).wrap_anywhere().max_lines(if l.wide { 3 } else { 4 }))
             .child(rune::el().h(6.0))
             .child(buttons(l, w)),
     )

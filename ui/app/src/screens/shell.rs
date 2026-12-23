@@ -185,7 +185,7 @@ fn toast(l: &Look, words: &str) -> El {
             .radius(24.0)
             .fill(l.c.ink)
             .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28))
-            .child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap().shrink())
+            .child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap_anywhere().shrink())
             .transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
     )
 }

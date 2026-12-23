@@ -180,7 +180,7 @@ fn episode(m: &Model, l: &Look, u: &Unit, now: i64) -> El {
         .grow(1.0)
         .shrink()
         .gap(2.0)
-        .child(text(u.title.clone()).font(type_::BODY).color(if quiet { l.c.soft } else { l.c.ink }).wrap());
+        .child(text(u.title.clone()).font(type_::BODY).color(if quiet { l.c.soft } else { l.c.ink }).wrap_anywhere());
     let mut second = Vec::new();
     if let Some(said) = &u.said {
         second.push(said.clone());
