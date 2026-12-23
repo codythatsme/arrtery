@@ -43,6 +43,9 @@ test "a session is found until it ends, and old ones make room" {
         assert session(b)? is .None && session(a)? is .Some(_)
         end_session(a)?
         assert session(a)? is .None
+        let d = begin_session(b"d", 3_000, 0)?
+        assert end_other_sessions(c)? == [d]
+        assert session(d)? is .None && session(c)? is .Some(_)
         for i in 0..SESSIONS { begin_session(b"x", 4_000 + i, 0)? }
         assert session(c)? is .None
         assert native.value<u64>(sql"SELECT count(*) FROM session")? == SESSIONS
@@ -53,9 +56,9 @@ test "a key has a name and when it was last used, and the number of a dropped on
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         migrate("/nowhere/aside")?
         let a = make_key("backup script", b"a", 1_000)?
-        assert keys()?.len() == 1 && keys()?[0].seen is .None && keys()?[0].name == "backup script"
-        key_seen(a, 2_000)?
-        assert keys()?[0].seen == .Some(2_000)
+        assert keys()?.len() == 1 && keys()?[0].used is .None && keys()?[0].name == "backup script"
+        key_used(a, 2_000)?
+        assert keys()?[0].used == .Some(2_000)
         assert key(a)? is .Some(k) && k.mark == b"a" && k.seen == 2_000
         assert drop_key(a)? && !drop_key(a)?
         assert key(a)? is .None
