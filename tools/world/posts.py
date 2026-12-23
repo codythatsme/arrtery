@@ -71,7 +71,7 @@ class Post:
         """The message ids are what makes two posts the same post, whoever lists them."""
         esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
         meta = '  <meta type="title">{}</meta>\n'.format(esc(self.name))
-        if self.password:
+        if self.password and self.trouble != "locked":      # a locked one is locked because nobody says how to open it
             meta += '  <meta type="password">{}</meta>\n'.format(esc(self.password))
         out, left = [], self.bytes
         count = min(12, self.parts)

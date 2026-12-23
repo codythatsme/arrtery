@@ -179,7 +179,7 @@ Sign-in is always on. Every address but three asks who you are: how things stand
 
 **Secrets of others**, such as API keys and Plex's token, are kept in the database as they are, because arrtery has to use them. The file belongs to its user alone (0600, in a folder that is 0700). That keeps out other users of the machine, and the web: no answer, log line or error has one. It does not keep out whoever runs programs as the same user, root, or whoever gets hold of a backup or of the disk. Encrypting them would not change that, since the key would lie beside them. A secret that is left out of a change is used only at the address it was given for: otherwise whoever got hold of one session could have every key sent to a server of their own.
 
-Outgoing requests go through one service, `arrtery.Web`, which checks certificates, limits size and time, and strips secrets from anything it reports.
+Outgoing requests go through one service, `arrtery.Web`, which checks certificates (or the one key of a server of the owner's own, when they named it), limits size and time, and strips secrets from anything it reports.
 
 TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, nginx, HAProxy). It also makes the app lighter on a phone: without HTTPS a browser gives Rune no GPU.
 

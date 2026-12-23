@@ -1,0 +1,102 @@
+/// The parts that ask nobody: names, folders, reasons and warnings.
+namespace sabnzbd
+
+test "a job is known again by its name, and a person's job is not taken for one of ours" {
+    assert job_name("Harbour.Lights.S01E02.1080p", "k3-17") == "Harbour.Lights.S01E02.1080p.[k3-17]"
+    assert read_name("Harbour.Lights.S01E02.1080p.[k3-17]") == ("Harbour.Lights.S01E02.1080p", "k3-17")
+    // "Replace dots in folder name" and a stray space do not lose it.
+    assert read_name(" Harbour Lights S01E02 [k3-17] ").1 == "k3-17"
+    for name in ["Harbour.Lights.S01E02", "[Tansu] Comets - 03 [1A2B3C4D]", "Comets.[1080p].mkv", "Comets.S01E01-GROUP[abc]", "[k3-17]", "", "X.[]", "X.[K3-17]", "X.[k3 17]"] { assert read_name(name).1 == "" }
+}
+test "nothing in a title is taken for a password or a folder" {
+    for (title, name) in [("A{{b}}c", "A((b))c"), ("A password=b", "A password-b"), ("A / b", "A _ b"), ("a\\b:c*?\"<>|", "a_b_c______"), ("  a \t\nb.. ", "a b"), ("", "arrtery"), ("...", "arrtery"), ("Børn & Is", "Børn & Is")] { assert clean(title) == name }
+    let long = job_name("é".repeat(300), "k3-17")
+    assert long.len() < 200 && read_name(long).1 == "k3-17"
+}
+test "the folder of an order is the one that carries its number, whatever SABnzbd names" {
+    assert own_folder("/data/complete/tv/X.[k3-1]/Season 1/x.mkv", "k3-1") == .Some("/data/complete/tv/X.[k3-1]")
+    assert own_folder("/data/complete/tv/X.[k3-1].1", "k3-1") == .Some("/data/complete/tv/X.[k3-1].1")
+    assert own_folder("/data/complete/tv/X.[k3-11]", "k3-1") is .None && own_folder("", "k3-1") is .None
+    assert own_folder("C:\\Down\\X.[k3-1]\\x.mkv", "k3-1") == .Some("C:/Down/X.[k3-1]")
+}
+
+fn entry(order: str, at: str) -> Entry { Entry { nzo: "n", name: "", title: "X", order: order.clone(), stage: .Ended, state: .Done, got: 5, bytes: 5, at: at.clone() } }
+/// Where its files are said to be, or why nobody can say.
+fn where(k: arrtery.Kit, e: Entry) -> str {
+    try { std.text.show(place(k, e)?.hold) } catch { arrtery.Snag { cause, said, .. } => "$cause: $said" }
+}
+test "a finished job is handed over by its folder, and only when that is its own" {
+    let k = kit()
+    assert place(k, entry("k3-1", "/data/complete/arrtery/X.[k3-1]/x.mkv"))? == arrtery.File { name: "X.[k3-1]", bytes: 5, hold: .Yours { at: arrtery.Place { root: "done", path: "arrtery/X.[k3-1]" } } }
+    // Somebody's own, and a single film that sorting has moved: to copy, and to leave where they are.
+    assert place(k, entry("", "/data/complete/By hand"))?.hold == .Lent { at: arrtery.Place { root: "done", path: "By hand" } }
+    assert place(k, entry("k3-1", "/data/complete/films/X (2024).MKV"))?.hold is .Lent { .. }
+    let shared = where(k, entry("k3-1", "/data/complete/tv"))
+    assert shared.starts_with("Cause.Setup") && shared.contains("/data/complete/tv") && shared.contains("not its own folder")
+    let unknown = where(k, entry("k3-1", "/downloads/X.[k3-1]"))
+    assert unknown.starts_with("Cause.Setup") && unknown.contains("/downloads/X.[k3-1]") && unknown.contains("It knows /data/complete")
+    let windows = arrtery.Kit { settings: Map.new(), home: "", roots: [arrtery.Root { id: "pc", theirs: "C:\\Down\\" }] }
+    assert place(windows, entry("k3-1", "C:\\Down\\tv\\X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: "pc", path: "tv/X.[k3-1]" } }
+}
+
+test "a sentence is understood, or its words are kept and nobody is blamed for more than is known" {
+    for (said, w) in [
+        ("Aborted, cannot be completed - https://sabnzbd.org/not-complete", Why.Post { flaw: .Missing })
+        ("Abgebrochen, kann nicht fertiggestellt werden - https://sabnzbd.org/not-complete", .Post { flaw: .Missing })
+        ("Repair failed, not enough repair blocks (212 short)", .Post { flaw: .Damaged }), ("Unpacking failed, CRC error", .Post { flaw: .Damaged })
+        ("Unpacking failed, archive requires a password", .Post { flaw: .Locked }), ("Aborted, encryption detected", .Post { flaw: .Locked })
+        ("Aborted, unwanted extension detected", .Post { flaw: .Unfit })
+        ("Unpacking failed, write error or disk is full?", .Room), ("Failed to move files", .Room)
+        ("Duplicate NZB", .Twice), ("Script exit code is 1", .Script), ("Skript wurde mit 1 beendet", .Script)
+        ("Post-processing was aborted", .Post { flaw: .Unclear }), ("Etwas ging schief", .Post { flaw: .Unclear }), ("", .Post { flaw: .Unclear })
+    ] { assert why(said, []) == w }
+    assert why("Entpacken fehlgeschlagen, Archiv benötigt ein Kennwort", [("archiv benötigt ein kennwort", .Post { flaw: .Locked })]) == .Post { flaw: .Locked }
+    assert longest_piece("Reparatie mislukt, niet genoeg blokken (%s tekort)") == "reparatie mislukt, niet genoeg blokken ("
+    assert in_words(.Unclear, " Etwas ging schief ") == "SABnzbd could not finish it. SABnzbd says: “Etwas ging schief”"
+}
+test "a script that is not happy costs nothing that arrived" {
+    let done = finished(std.json.Value.parse(past("h", "X.[k3-1]", "Failed", "Script exit code is 1", "/data/complete/X.[k3-1]"))?, .None, [])
+    assert done.state == .Done && done.script
+    // Unless it failed before that, and the script only spoke last.
+    let not = finished(std.json.Value.parse(past("h", "X.[k3-1]", "Failed", "Script exit code is 1", "/data/complete/_FAILED_X.[k3-1]"))?, .None, [])
+    assert flaw_of(not.state) == .Some(.Unclear)
+}
+test "progress is told where SABnzbd tells it" {
+    for (line, far) in [("Repairing: 45%", "45%"), ("Unpacking: X", ""), ("%", ""), ("", ""), ("100% done", "100%"), ("1234%", "")] { assert percent(line) == far }
+}
+
+fn hints(change: str, to: str) -> Vec<str> fails { std.json.Bad } {
+    hints_from(std.json.Value.parse(CONFIG.replace(change, to))?.get_view("config") ?? std.json.Value.Null, kit(), "arrtery")
+}
+test "settings that would hurt are named, one by one, and good ones are left in peace" {
+    assert hints("", "")? == []
+    for (from, to, word) in [
+        ("\"complete_dir\": \"/data/complete\"", "\"complete_dir\": \"/downloads\"", "/downloads")
+        ("\"dir\": \"arrtery\"", "\"dir\": \"tv*\"", "ends in *")
+        ("\"dir\": \"arrtery\"", "\"dir\": \"/mnt/other\"", "/mnt/other")
+        ("\"sorters\": []", "\"sorters\": [{\"name\": \"tv\", \"is_active\": 1, \"sort_cats\": [\"tv\", \"Arrtery\"]}]", "Sorting")
+        ("\"language\"", "\"enable_tv_sorting\": 1, \"language\"", "Sorting")
+        ("\"history_retention_option\": \"all\"", "\"history_retention_option\": \"all-delete\"", "History Retention")
+        ("\"history_retention_option\": \"all\"", "\"history_retention_option\": \"days-delete\", \"history_retention_number\": 1", "History Retention")
+        ("\"no_smart_dupes\": 0", "\"no_smart_dupes\": 2", "Smart duplicate detection")
+        ("\"no_dupes\": 0", "\"no_dupes\": \"1\"", "Identical download detection")
+        ("\"fail_hopeless_jobs\": 1", "\"fail_hopeless_jobs\": 0", "Abort jobs")
+    ] {
+        let said = hints(from, to)?
+        assert said.len() == 1 && said[0].contains(word)
+    }
+    for (from, to) in [
+        ("\"complete_dir\": \"/data/complete\"", "\"complete_dir\": \"/data/complete/\"")
+        ("\"dir\": \"arrtery\"", "\"dir\": \"/data/complete/mine\"")
+        ("\"sorters\": []", "\"sorters\": [{\"name\": \"tv\", \"is_active\": 1, \"sort_cats\": [\"tv\"]}, {\"name\": \"off\", \"is_active\": 0, \"sort_cats\": [\"arrtery\"]}, {\"name\": \"none\", \"sort_cats\": []}]")
+        ("\"language\"", "\"enable_tv_sorting\": 1, \"tv_categories\": [\"tv\"], \"language\"")
+        ("\"history_retention_option\": \"all\"", "\"history_retention_option\": \"days-delete\", \"history_retention_number\": 30")
+        ("\"history_retention_option\": \"all\"", "\"history_retention_option\": \"all-archive\"")
+    ] { assert hints(from, to)? == [] }
+}
+test "the settings form is one that a person can fill in" {
+    let p = parts()[0].clone()
+    assert p.role is .Grabber { accepts } && accepts == [KIND]
+    assert p.settings.map({ s => (s.key.clone(), s.needed) }) == [("address", true), ("key", true), ("category", false), ("priority", false), ("trust", false)]
+    assert p.settings[1].input is .Secret && p.settings.all({ s => s.input is .Choice { .. } || !s.help.is_empty() })
+}
