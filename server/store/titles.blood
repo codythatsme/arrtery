@@ -325,3 +325,16 @@ pub fn choose_for(title: core.TitleId, own: Option<core.Choice>) -> bool needs {
     let size: Option<str> = if own is .Some(c) { .Some(c.size.text()) } else { .None }
     native.run(sql"UPDATE title SET look = $look, size = $size, changed = changed + 1 WHERE id = ${title.n} AND removed IS NULL")?.changed > 0
 }
+/// Folders in a root in which something was left alone.
+pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<str> = []
+    for f in native.column<str>(sql"SELECT DISTINCT folder FROM newcomer WHERE root = $root AND left IS NOT NULL AND instr(folder, '/') > 0")? {
+        let top = f.split("/")[0].clone()
+        if !out.contains(top) { out.push(top) }
+    }
+    out
+}
+/// The subtitles beside a title's videos.
+pub fn captions_of(title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")?.map({ p => arrtery.Place { root: p.root.clone(), path: p.path.clone() } })
+}
