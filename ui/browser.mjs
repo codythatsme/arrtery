@@ -405,7 +405,11 @@ const plays = {
     await p.see('2,1 TB free');
     await p.press('Library', 'link');
     await p.type('Search for a film or show', 'letters');
-    for (const words of ['月曜日のない一週間と、その次の日', '달빛 우체국', '紙燈籠守望者', 'Последний трубочист', 'Το νησί', 'حارس المنارة', 'המגדלור']) await p.see(words);
+    for (const words of ['月曜日のない一週間と、その次の日', '달빛 우체국', '紙燈籠守望者', 'Последний трубочист', 'Το νησί', 'حارس المنارة', 'המגדלור']) {
+      // Where a line is broken depends on the fonts of this machine.
+      const whole = (text) => text.replace(/\s+/g, '');
+      await p.until(words, async () => whole(await p.words()).includes(whole(words)));
+    }
     await p.picture('letters');
     await p.press('حارس المنارة الأخير وابنته الصغيرة, 2018, Film. Not in your library', 'link');
     await p.see('حارس المنارة الأخير وابنته الصغيرة');
