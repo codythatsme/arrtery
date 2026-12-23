@@ -31,7 +31,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `extensions/*` | One outside service each. | `arrtery` |
 | `app` | Wiring. The one package that names extensions. | all |
 
-Dependencies point down the table's "may use" column and nowhere else. `./dev check` enforces it.
+Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and the pretend grabbers in `trial/*`.
 
 `tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI.
 
@@ -46,7 +46,7 @@ Dependencies point down the table's "may use" column and nowhere else. `./dev ch
 7. **Nothing waits without a reason.** Anything not moving can say why, in words a person understands.
 8. **Every outside call ends.** Timeouts everywhere, and none of them on an HTTP worker.
 9. **Secrets go in and do not come out.** The API never returns one; logs and `said` text never carry one.
-10. **Protocol words stay outside.** `core` and `arrtery` contain no `usenet`, `nzb`, `torrent`, `plex` or `sabnzbd`. `./dev check` greps for them.
+10. **Protocol words stay outside.** `core` and `arrtery` contain no `usenet`, `nzb`, `torrent`, `plex` or `sabnzbd`. `./dev check` looks for them. A comment may name one as an example; code may not.
 
 ## How a want becomes something to watch
 
@@ -135,4 +135,6 @@ TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, n
 
 ## Development without the outside world
 
-`dev/world.py` is a pretend world: an indexer, a SABnzbd, a Plex, a Jellyfin, a TMDB, a TVmaze and a subtitle site, all in one process with a control API to make things go wrong. `./dev run` and every end-to-end test use it. A development build refuses to talk to anything but this machine unless `ARRTERY_ALLOW_REAL=1` is set.
+The [pretend world](world.md) plays two indexers, a SABnzbd, a Plex, a Jellyfin, a TMDB, a TVmaze and a subtitle site in one process, with a control API to move time and make things go wrong. `./dev run` and every end-to-end test use it.
+
+A development build refuses to talk to anything but this machine unless `ARRTERY_ALLOW_REAL=1` is set. With `ARRTERY_WORLD` set it sends requests for public sites to the world instead, and with `ARRTERY_CLOCK_FILE` it takes the time from there. Both are described in [world.md](world.md), and neither exists in a release build.

@@ -6,21 +6,23 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 
 ```sh
 ./dev setup                # pinned toolchains, vendored SQLite
-./dev check                # format, types, lints, package and vocabulary rules
-./dev test [name]          # unit tests: blood, then rust
+./dev check                # format, types, lints, and the rules in tools/rules.py
+./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world
 ./dev e2e [-k name]        # the real server against the pretend world
 ./dev ui                   # the app, headless: screenshots and element trees in out/ui/
 ./dev run                  # everything on http://localhost:4747
 ./dev verify               # all of the above. CI runs exactly this.
 ```
 
+What was not run says `skip` and why. Whole logs are in `out/logs/`. On a shared machine, put `./dev slot` in front of any big compile you start yourself.
+
 Finish by running `./dev verify` and reading what it says. A milestone in `docs/plan.md` is ticked only when a test proves it.
 
 ## Hard rules
 
-- **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use `dev/world.py`. arrtery's ports are 4747 (server) and 4748 (world); tests pick free ones.
+- **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use the [pretend world](docs/world.md). arrtery's ports are 4747 (server) and 4748 (world); tests pick free ones.
 - Credit any MIT-licensed code you use.
-- **No real release names, titles from anyone's library, addresses or keys in the repository.** Invent them.
+- **No real release names, titles from anyone's library, addresses or keys in the repository.** Invent them. `./dev check` looks for some; `check: invented` on a line lets one through.
 - `core` and `arrtery` never name a protocol or product. An extension imports `arrtery` and nothing else of ours.
 - A change to an API answer changes its file in `contract/`, the server and the app together.
 

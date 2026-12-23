@@ -1,0 +1,176 @@
+"""The harness, proved on a stand-in for the server. If these fail, do not trust the others."""
+import io
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import unittest
+
+import harness
+from harness import E2E, KEPT, Client, call
+
+STAND_IN = str(pathlib.Path(__file__).with_name("stand_in.py"))
+
+
+class OnAStandIn(E2E):
+    def setUp(self):
+        self._real, harness.BIN = harness.BIN, STAND_IN
+        self.addCleanup(setattr, harness, "BIN", self._real)
+        super().setUp()
+
+    def test_signing_in_and_out(self):
+        self.assertEqual(self.api("GET", "/api/state")["setup"], "owner")
+        self.api("GET", "/api/clock", status=401)
+        self.owner()
+        self.assertTrue(self.api("GET", "/api/state")["signed_in"])
+        other = Client(self.server)
+        self.assertFalse(other("GET", "/api/state")["signed_in"])
+        other("POST", "/api/session", {"name": "rowan", "password": "guess"}, status=401)
+        other("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
+        self.assertTrue(other("GET", "/api/state")["signed_in"])
+        other("DELETE", "/api/session")
+        self.assertFalse(other("GET", "/api/state")["signed_in"])
+
+    def test_a_change_without_the_header_is_refused(self):
+        a = self.api.ask("POST", "/api/setup/owner", {"name": "x", "password": "y"}, headers={"X-Arrtery": None})
+        self.assertEqual((a.status, a.json["error"]["code"]), (403, "no_header"))
+
+    def test_an_unexpected_answer_fails_in_the_servers_own_words(self):
+        with self.assertRaisesRegex(AssertionError, "GET /api/clock answered 401.*Please sign in"):
+            self.api("GET", "/api/clock")
+
+    def test_the_server_lives_in_the_worlds_time(self):
+        self.owner()
+        self.world("clock", set="2030-01-01T00:00:00Z")
+        self.assertAlmostEqual(self.api("GET", "/api/clock")["now"], 1893456000, delta=5)
+        self.world("clock", stop=True)
+        self.world("clock", set="2031-01-01T00:00:00Z")
+        self.assertEqual(self.api("GET", "/api/clock")["now"], 1924992000)
+
+    def test_a_restart_keeps_the_folder_and_the_port(self):
+        self.owner()
+        first = self.server.running.pid
+        self.server.restart()
+        self.server.restart(gently=True)
+        self.assertNotEqual(first, self.server.running.pid)
+        self.assertTrue(self.api("GET", "/api/state")["signed_in"])
+
+    def test_dying_at_a_chosen_request(self):
+        for when, heard in (("before", False), ("after", True), ("sent", True)):
+            with self.subTest(when):
+                asked = len(self.world.asked("sabnzbd"))
+                self.server.die_when("sabnzbd", "mode=queue", when, skip=1)
+                self.server.wait_dead()
+                last = self.world.asked("sabnzbd")[-1]
+                self.assertEqual(last["status"], 200 if heard else 0)
+                self.assertGreaterEqual(len(self.world.asked("sabnzbd")), asked + 1)
+                self.server.restart()
+
+    def test_only_arrtery_can_be_caught(self):
+        with self.assertRaisesRegex(AssertionError, "is not arrtery"):
+            self.world("snare", pid=1, service="sabnzbd")
+
+    def test_a_crash_is_noticed(self):
+        self.owner()
+        with self.assertRaises((OSError, harness.http.client.HTTPException)):
+            self.api("GET", "/api/crash")
+        self.server.wait_dead(5)
+        self.assertFalse(self.server.alive())
+
+    def test_events(self):
+        self.owner()
+        self.assertEqual(list(self.api.events()), [("changed", {"what": ["orders", "title:{}".format(n)]}) for n in range(3)])
+
+    def test_waiting(self):
+        began, n = time.monotonic(), iter(range(100))
+        self.assertEqual(self.eventually(lambda: [None, 0, 7][min(next(n), 2)], every=0.01), 7)
+        self.assertLess(time.monotonic() - began, 2)
+        with self.assertRaisesRegex(AssertionError, "not within 0.05 seconds: tea. Last seen: 0"):
+            self.eventually(lambda: 0, wait=0.05, every=0.01, what="tea")
+        with self.assertRaisesRegex(AssertionError, "Last seen: KeyError"):     # an error on the way is not the end
+            self.eventually(lambda: {}["tea"], wait=0.05, every=0.01)
+        self.never(lambda: False, wait=0.05)
+        with self.assertRaises(AssertionError):
+            self.never(lambda: True, wait=0.05)
+
+    def test_strangers_are_noticed(self):
+        self.no_strangers()
+        call(self.world.port, "GET", "/at/tracker.example/hello")
+        with self.assertRaisesRegex(AssertionError, "tracker.example/hello"):
+            self.no_strangers()
+
+
+class LeavesNothing(unittest.TestCase):
+    """What happens when a test, or the server, goes wrong."""
+    def run_one(self, body, binary=STAND_IN, **more):
+        case = type("Inner", (E2E,), dict({"test_it": body, "__module__": "inner"}, **more))
+        seen = {}
+        real, harness.BIN = harness.BIN, binary
+        keep = E2E._keep
+
+        def remember(this):
+            seen.update(folder=this.folder, pids=[this.world.running.pid] + ([this.server.running.pid] if this.server.running else []))
+            keep(this)
+        E2E._keep = remember
+        out = io.StringIO()
+        try:
+            result = unittest.TextTestRunner(stream=out, buffer=True).run(unittest.defaultTestLoader.loadTestsFromTestCase(case))
+        finally:
+            harness.BIN, E2E._keep = real, keep
+        return result, seen, out.getvalue()
+
+    def gone(self, seen):
+        self.assertFalse(os.path.exists(seen["folder"]))
+        for pid in seen["pids"]:
+            self.assertEqual(subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip().replace("Z", ""), "")
+
+    def test_a_good_test_leaves_nothing(self):
+        result, seen, _ = self.run_one(lambda self: None)
+        self.assertTrue(result.wasSuccessful())
+        self.gone(seen)
+
+    def test_a_bad_test_leaves_only_the_evidence(self):
+        result, seen, _ = self.run_one(lambda self: self.fail("on purpose"))
+        self.assertEqual(len(result.failures), 1)
+        self.gone(seen)
+        there = KEPT / "Inner.test_it"
+        self.assertEqual({p.name for p in there.iterdir()}, {"requests.json", "server.log", "world.log"})
+        harness.shutil.rmtree(there)
+
+    def test_a_server_that_does_not_start_says_what_it_said(self):
+        folder = harness.tempfile.mkdtemp(prefix="arrtery-harness-")
+        self.addCleanup(harness.shutil.rmtree, folder)
+        broken = os.path.join(folder, "arrtery-broken")
+        with open(broken, "w") as f:
+            f.write("#!/bin/sh\necho no room at the inn\nexit 4\n")
+        os.chmod(broken, 0o755)
+        for _ in range(4):      # it may be gone before or after the world is told about it
+            result, seen, said = self.run_one(lambda self: None, broken)
+            self.assertIn("arrtery ended while starting (4)", said)
+        self.assertEqual(len(result.errors + result.failures), 1)
+        self.assertIn("arrtery ended while starting (4):\nno room at the inn", said)
+        self.gone(seen)
+        harness.shutil.rmtree(KEPT / "Inner.test_it")
+
+    def test_tests_that_are_killed_outright_leave_nothing_either(self):
+        script = ("import harness, sys, tempfile, time\nharness.BIN = sys.argv[1]\nfolder = tempfile.mkdtemp(prefix='arrtery-e2e-')\nw = harness.World(folder)\n"
+                  "s = harness.Server(folder, w).start()\nprint(folder, w.running.pid, s.running.pid, flush=True)\ntime.sleep(60)\n")
+        p = subprocess.Popen([sys.executable, "-c", script, STAND_IN], cwd=str(pathlib.Path(__file__).parent), stdout=subprocess.PIPE, text=True)
+        folder, *pids = p.stdout.readline().split()
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        end = time.monotonic() + 10
+        while time.monotonic() < end and os.path.exists(folder):
+            time.sleep(0.1)
+        time.sleep(0.5)
+        self.gone({"folder": folder, "pids": pids})
+
+    def test_without_a_server_a_test_is_skipped_out_loud(self):
+        result, _, _ = self.run_one(lambda self: None, "/nowhere/arrtery")
+        self.assertEqual([why for _, why in result.skipped], ["the server is not built"])
+
+
+if __name__ == "__main__":
+    unittest.main()
