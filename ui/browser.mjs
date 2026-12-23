@@ -44,8 +44,8 @@ const firstLine = (stream, match) => new Promise((done, fail) => {
   stream.on('end', () => fail(new Error(`ended before saying ${match}: ${said.slice(-400)}`)));
 });
 
-/** One browser, one page, one pretend server. Everything it starts, it stops. */
-async function visit({ fresh = false, cut = false, size, touch = false, dark = false, host = '127.0.0.1', at = '', first = () => {} }, play) {
+/** One browser, one page, one pretend server. Everything it starts, it stops. `early` begins before the app is there. */
+async function visit({ fresh = false, cut = false, size, touch = false, dark = false, host = '127.0.0.1', at = '', language = '', early = false, first = () => {} }, play) {
   const serve = (...more) => spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : []), ...(cut ? ['--cut'] : []), ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
   let server = real ? undefined : serve();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arrtery-browser-'));
@@ -78,6 +78,11 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: touch ? 2 : 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    if (language) {
+      const { userAgent } = await call('Browser.getVersion');
+      await send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: language });
+      await send('Emulation.setLocaleOverride', { locale: language });
+    }
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
 
     const page = {
@@ -135,7 +140,15 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
       },
       async press(name, role) {
         await sleep(450); // let what is moving arrive
-        const { x, y } = await page.where(name, role);
+        let { x, y } = await page.where(name, role);
+        // A person scrolls to what is further down. The bars cover a little at both ends.
+        for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
+          const by = Math.min(y - size[1] / 2, size[1] * 0.55);
+          if (touch) await page.drag(size[1] * 0.75, size[1] * 0.75 - by);
+          else await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: size[0] / 2, y: size[1] / 2, deltaX: 0, deltaY: by });
+          await sleep(400);
+          ({ x, y } = await page.where(name, role));
+        }
         if (touch) {
           await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
           await sleep(40);
@@ -145,7 +158,8 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         }
       },
       async type(name, words) {
-        await page.press(name, 'textbox');
+        // A field that was found wrong has the keyboard already.
+        if ((await page.focus()) !== name) await page.press(name, 'textbox');
         await sleep(150);
         await send('Input.insertText', { text: words });
         await sleep(100);
@@ -176,8 +190,8 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     await first(page);
     const began = Date.now();
     await send('Page.navigate', { url: `http://${host}:${port}/${at}` });
-    await page.until('the app', () => page.run(`!!document.querySelector('[data-rune-a11y]')?.innerText.trim()`), 30000);
-    console.log(`  on screen after ${Date.now() - began} ms, ${await page.run(`isSecureContext ? 'a secure page' : 'plain http'`)}, ${await page.run(`navigator.gpu ? 'WebGPU offered' : 'no WebGPU'`)}`);
+    if (!early) await page.until('the app', () => page.run(`!!document.querySelector('[data-rune-a11y]')?.innerText.trim()`), 30000);
+    if (!early) console.log(`  on screen after ${Date.now() - began} ms, ${await page.run(`isSecureContext ? 'a secure page' : 'plain http'`)}, ${await page.run(`navigator.gpu ? 'WebGPU offered' : 'no WebGPU'`)}`);
     await play(page);
     if (trouble.length && !page.expects) throw new Error(`the page complained: ${trouble.slice(0, 5).join('\n')}`);
   } finally {
@@ -248,7 +262,24 @@ const plays = {
     await p.see('That’s everything.');
     await p.picture('setup-done');
     await p.press('Open arrtery', 'button');
-    await p.see('Salt and Satellites is ready to watch.');
+    // The first day: the count grows by itself, and posters appear.
+    await p.see('recognised.');
+    const known = async () => Number(((await p.words()).match(/([\d,.]+) of [\d,.]+ recognised/) ?? [])[1]?.replace(/\D/g, '') ?? 0);
+    const before = await known();
+    await p.until('more to be recognised', async () => (await known()) > before + 100);
+    await p.picture('first-day');
+    await p.press('Four folders need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
+    await p.see('Which film is this?');
+    await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
+    await p.see('Which show is this?');
+    await p.press('Ask me later', 'button');
+    await p.see('slow thndr');
+    await p.type('Something else? Look it up', 'moon');
+    await p.press('Grandmother Versus the Moon 2024', 'button');
+    await p.see('holiday 2019');
+    await p.picture('unclear');
+    await p.press('Home', 'link');
+    await p.until('the day to pass', async () => (await p.words()).includes('Salt and Satellites is ready to watch.'), 45000);
     const asked = await p.dev('asked');
     equal(asked.filter((a) => a.startsWith('POST /api/setup')), ['POST /api/setup/owner', ...Array(6).fill('POST /api/setup/step')], 'setup told the server');
   }),
@@ -263,8 +294,9 @@ const plays = {
     await p.see('318 titles');
     equal(await p.run('location.hash'), '#/library', 'the address');
     await p.picture('library');
-    await p.type('Search your library', 'lantern');
+    await p.type('Search for a film or show', 'lantern');
     await p.see('1 title matches “lantern”.');
+    await p.see('You have it already.');
     await p.press('The Lantern Keepers On its way', 'link');
     await p.see('A Ship Without Lights');
     await p.picture('title');
@@ -284,10 +316,88 @@ const plays = {
     await p.until('the new line to work', async () => (await count()) > before);
     // Nothing moves in Settings, so nothing may be drawn there: this page stays open for days.
     await p.press('Settings', 'link');
-    await p.see('Everything works. OpenSubtitles goes on');
+    await p.see('Everything works.');
+    await p.see('Today\'s subtitle downloads are used up. Goes on');
+    await p.picture('settings');
     const busy = await p.busy();
     console.log(`  at rest it takes ${(busy * 100).toFixed(1)}% of a processor`);
     if (busy > 0.03) throw new Error('the page works while nothing happens');
+  }),
+
+  // Something that is not there yet: found, asked for, a copy chosen by hand, and let go again.
+  asking: () => visit({ size: [390, 844], touch: true, dark: true, at: '#/library' }, async (p) => {
+    await p.see('318 titles');
+    await p.type('Search for a film or show', 'moth dep');
+    await p.see('“moth dep” is not in your library.');
+    await p.press('The Moth Department, 2025, Show. Not in your library', 'link');
+    await p.see('How much of it?');
+    equal(await p.run('location.hash'), '#/find/show/tvmaze:900044', 'the address');
+    await p.send('Page.reload');
+    await p.press('Season 2', 'radio');
+    await p.press('Get season 2', 'button');
+    await p.see('The Moth Department is on the list.');
+    await p.press('Remove it from the library. It has no files yet', 'link');
+    await p.press('Remove it', 'button');
+    await p.see('318 titles');
+    await p.run(`location.hash = '#/title/31'`);
+    await p.press('Choose a copy myself: Moth Season', 'button');
+    await p.see('Filmed in a cinema. You asked arrtery to avoid those.');
+    await p.picture('copies');
+    await p.press('Take this one: 1080p, 4.6 GB from Example Index', 'button');
+    await p.see('Good. That one it is.');
+  }),
+
+  // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.
+  settings: () => visit({ size: [1280, 800], at: '#/settings' }, async (p) => {
+    await p.press('SABnzbd. Fetches what was chosen', 'link');
+    await p.type('API key', 'wrong');
+    await p.press('Save', 'button');
+    await p.see('Copy the API Key, not the NZB Key just below it.');
+    // The wrong one is selected by typing over it: the field has the keyboard already.
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: 'a-good-key' });
+    await p.sleep(100);
+    await p.press('Save', 'button');
+    await p.see('arrtery can talk to SABnzbd.');
+    await p.press('Back', 'button');
+    await p.press('Who may ask. Always yes to Sam', 'link');
+    await p.see('has not asked yet');
+    await p.picture('people');
+    await p.run('history.back()');
+    await p.press('Password. You sign in as Robin', 'link');
+    await p.type('The password you have now', 'wrong');
+    await p.type('The new one', 'another sentence');
+    await p.press('Change it', 'button');
+    await p.see('That is not the password you have now.');
+    await p.picture('password');
+  }),
+
+  // Titles in the letters of the world, which our own font does not have: the browser's fonts draw them.
+  letters: () => visit({ size: [390, 1400], touch: true, at: '#/library', language: 'nl-NL' }, async (p) => {
+    // Numbers as the reader writes them.
+    await p.press('Settings', 'link');
+    await p.see('2,1 TB free');
+    await p.press('Library', 'link');
+    await p.type('Search for a film or show', 'letters');
+    for (const words of ['月曜日のない一週間と、その次の日', '달빛 우체국', '紙燈籠守望者', 'Последний трубочист', 'Το νησί', 'حارس المنارة', 'המגדלור']) await p.see(words);
+    await p.picture('letters');
+    await p.press('حارس المنارة الأخير وابنته الصغيرة, 2018, Film. Not in your library', 'link');
+    await p.see('حارس المنارة الأخير وابنته الصغيرة');
+    await p.see('Get this film');
+    await p.picture('letters-title');
+  }),
+
+  // A phone far from home. The app takes half a minute, and what it will say first is there long before.
+  far: () => visit({ size: [390, 844], early: true, first: async (p) => {
+    await p.send('Network.enable');
+    await p.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 });
+  } }, async (p) => {
+    const began = Date.now();
+    await p.until('the first words', () => p.run(`(() => { const e = document.getElementById('first'); return !!e && getComputedStyle(e).opacity > .5 && e.innerText.includes('Salt and Satellites is ready to watch.'); })()`), 8000);
+    const took = Date.now() - began;
+    console.log(`  the first words are there after ${took} ms`);
+    if (took > 2000) throw new Error('that is too long to look at nothing');
+    await p.picture('far');
   }),
 
   // Without a mouse: in at the top, to a title and back, and always on from where they were.

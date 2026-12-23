@@ -251,6 +251,29 @@ fn one_title() -> String {
     page["next"] = serde_json::Value::Null;
     page.to_string()
 }
+/// Titles in the letters of the world.
+fn letters() -> String {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../letters.json")).unwrap();
+    let found: Vec<_> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut row)| {
+            for (key, value) in [("about", "".into()), ("out", serde_json::Value::Null), ("poster", serde_json::Value::Null), ("id", serde_json::Value::Null), ("status", serde_json::Value::Null)] {
+                row[key] = value;
+            }
+            row["ids"] = serde_json::json!([{"key": "tmdb", "value": (9900 + i).to_string()}]);
+            row
+        })
+        .collect();
+    serde_json::json!({"looking": false, "found": found, "snag": null}).to_string()
+}
+fn one_in_letters() -> String {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../letters.json")).unwrap();
+    let mut whole = example("found.film.json");
+    whole["title"] = rows[5]["title"].clone();
+    whole["poster"] = serde_json::Value::Null;
+    whole.to_string()
+}
 fn two_sources() -> String {
     let mut all = example("connections.json");
     let mut more = all["connections"][1].clone();
@@ -333,6 +356,8 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-scrolled", Route::Library).down(170.0),
         Scene::new("library-empty", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())),
         Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
+        Scene::new("library-letters", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, letters())).act(|m, _| search_for(m, "letters")).tall(1500.0, 1100.0),
+        Scene::new("found-letters", Route::Found(Kind::Film, "tmdb:9000041".into())).with("GET /api/find/film/tmdb%3A9000041", Says::Body(200, one_in_letters())),
         Scene::new("library-looking", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":true,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "moth")),
         Scene::new("library-nobody-knows", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":false,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "zebra")),
         Scene::new("library-find-failed", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Nothing).act(|m, _| search_for(m, "zebra")),
