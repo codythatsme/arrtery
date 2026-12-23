@@ -295,7 +295,9 @@ fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {
         if i > 0 {
             out = out.child(hair(l));
         }
-        let when = words::capital(&words::day(&s.day, m.clock, now));
+        // It is still to come, so a day that is over here is not over where it comes from.
+        let when = words::day(&s.day, m.clock, now);
+        let when = if when == "yesterday" { "Today".to_owned() } else { words::capital(&when) };
         out = out.child(
             row()
                 .key(format!("soon-{id}-{i}"))

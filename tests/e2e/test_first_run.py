@@ -18,7 +18,7 @@ class FirstRun(E2E):
     def missing(self):
         """What the second half needs and this server does not have yet."""
         parts = {p["id"] for p in self.api("GET", "/api/parts")["parts"]}
-        addresses = ["/api/recognition", "/api/overview", "/api/health", "/api/orders", "/api/wants?state=asked", "/api/now", "/api/requesters"]
+        addresses = ["/api/recognition", "/api/overview", "/api/health", "/api/titles"]
         return sorted({"sabnzbd", "opensubtitles"} - parts) + [a for a in addresses if self.api.ask("GET", a).status == 404]
 
     def test_from_nothing_to_the_front_page_with_a_restart_in_the_middle(self):
@@ -43,7 +43,8 @@ class FirstRun(E2E):
         known = robin("GET", "/api/recognition")
         self.assertEqual(known["known"] + sum(u["videos"] for u in known["unclear"]), known["of"])
         self.no_strangers()
-        self.assertNotIn("problem: ", self.server.tail(400))
+        # That films need a key is a problem until somebody fills it in, which the second half does.
+        self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem: " in line and "TMDB" not in line], [])
 
 
 if __name__ == "__main__":
