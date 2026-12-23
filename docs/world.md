@@ -1,0 +1,120 @@
+# The pretend world
+
+One process that plays every outside service: two Newznab indexers, SABnzbd, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 25 films and 15 shows that do not exist, about a thousand posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
+
+## One minute
+
+```sh
+./dev run                                             # the world on 4748, arrtery on 4747
+./dev world                                           # every address and key
+./dev world titles/tidewater-office                   # a show: its next episode airs 15 minutes after the start
+./dev world posts title=copperwing trouble=dead       # its posts are gone for good
+./dev world clock advance=6h                          # an evening passes
+./dev world watching who=imke unit=slow-thunder       # somebody sits down to watch
+./dev world trouble service=sabnzbd how=away          # it stops answering
+./dev world trouble -X DELETE                         # all is well again
+./dev world requests -X GET service=sabnzbd           # what arrtery asked it
+```
+
+`./dev world PATH` reads, `key=value` changes (`key:=…` for JSON), `-X DELETE` removes. It is plain HTTP and JSON: `curl -d '{"advance": "6h"}' localhost:4748/world/clock` does the same. A mistake is answered with a 400 that says what was wrong.
+
+## Where things are
+
+Each service is at `/<name>`, and each public site also at `/at/<its real host>`:
+
+| | |
+|---|---|
+| `/newznab` `/newznab2` | Harbour Index searches by id and by words. Lantern Index knows only words, writes local time, and has some posts of its own. |
+| `/sabnzbd` | Leaves small real files in `<home>/downloads/complete`. |
+| `/plex` `/jellyfin` | Know what is in the folders they were given, once told to look. |
+| `/at/api.themoviedb.org` `/at/image.tmdb.org` | |
+| `/at/api.tvmaze.com` `/at/static.tvmaze.com` | |
+| `/at/plex.tv` `/at/app.plex.tv` `/at/discover.provider.plex.tv` `/at/community.plex.tv` `/at/rss.plex.tv` | Sign-in, people, and watchlists three ways. Open `/at/app.plex.tv/auth` in a browser to say yes. |
+| `/at/api.opensubtitles.com` `/at/www.opensubtitles.com` | |
+| `/hook/…` | Takes anything. |
+
+**A development build of the server sends `https://<host>/<path>` to `$ARRTERY_WORLD/at/<host>/<path>`** whenever `ARRTERY_WORLD` is set, in the one place where requests leave (`arrtery.Web`). Extensions keep the real addresses and never know. A host the world does not play is answered with 502 and written down, so a test can ask whether anything strange was contacted. The same goes for an address given to a person's browser, such as Plex's sign-in page.
+
+## What the server is told
+
+| | |
+|---|---|
+| `ARRTERY_HOME` | Its folder: database, keys, everything. |
+| `ARRTERY_PORT` | Where to listen. |
+| `ARRTERY_WORLD` | The world's address. Development builds only. |
+| `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then). Development builds read it whenever they need the time. The world rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
+| `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. The harness always removes it. |
+
+It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`, and lose nothing on `KILL`.
+
+## The strings
+
+| `/world/…` | |
+|---|---|
+| `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `stop`, `run`. |
+| `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
+| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`), `slow` (thirty times), `fake` (a 90-second clip), `fine`. |
+| `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
+| `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, and SABnzbd's own switches such as `pause_on_pwrar`. |
+| `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself. |
+| `limits` | `service=newznab searches=0 grabs=3`, `service=opensubtitles downloads=0`. |
+| `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. |
+| `shelve` | `folder`, `titles`: put a finished collection there, neatly named. |
+| `watching` `watching/<id>` | Start with `who`, `unit`, and maybe `server`, `at`, `player`, `away`, `delivery` (`direct`, `remux`, `convert`), `paused`. Change with POST, stop with DELETE. |
+| `watched` | What the media server remembers; add to it with `who`, `unit`, `at`. |
+| `watchlist` | `who`, `title`. DELETE takes it off. |
+| `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
+| `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
+| `snare` | Kill the server when it asks for something: `pid`, `service`, `contains`, `when` (`before`, `after` or `sent`), `skip`. (`guard` is the harness's own: what to end if the tests are killed.) |
+
+A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-office/s03e04`). The world writes and looks only inside its own folder.
+
+## Titles worth knowing
+
+| | |
+|---|---|
+| `tidewater-office` | An episode airs 15 minutes after the world begins, then weekly. The last two have no date. |
+| `moth-department` | A whole season three days ago, on a web channel, so without an hour. |
+| `late-with-odalys` | Five nights a week, known by its date. |
+| `paper-comets` | Anime: two seasons on TVmaze, one of 24 on TMDB, 1 to 24 in most release names. |
+| `orbital-janitors` | TVmaze counts the pilot, TMDB does not. Half the releases follow one, half the other. |
+| `glass-parish-2008` `glass-parish-2021` | Two shows with one name. One group never says which. |
+| `harbour-nine-2017` `harbour-nine-2025` | Two films with one name. |
+| `quillfeather` | Two episodes to a file. |
+| `beekeepers-route-9` | Has specials. |
+| `sable-junction` | Between seasons. `nowhere-street` is renewed without dates. |
+| `ice-factory` `whale-post-office` `two-moons` `o` `halvorsens-hage` `casa-del-reloj` | Not in English. One is a single letter. |
+| `1987-kilometres` | Begins with what looks like a year. |
+| `tomorrows-bread` | In cinemas; at home in nine days. Only a `CAM` post so far. |
+| `paper-astronaut` | Not out at all, and has no poster. |
+
+## Where it differs from the real thing
+
+- A file is about 200 KB, whatever the post says. It is valid Matroska with the right running time, picture size and languages, so judge a file by those and not by its size.
+- Every poster size is the same picture. There are no backdrops.
+- Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.
+- `away` resets the connection. For a refused one, use a port where nobody listens.
+- Newznab answers only in XML.
+- plex.tv, its watchlists and its feeds are mostly undocumented. They follow what other projects have seen.
+
+## Writing an end-to-end test
+
+```python
+from harness import E2E
+
+class Fetching(E2E):
+    def test_a_dead_post_is_followed_by_another(self):
+        self.owner()
+        self.world("posts", title="copperwing", group="HARBR", trouble="dead")
+        ...
+        self.server.die_when("sabnzbd", "addfile", "after")     # the worst moment there is
+        ...
+        self.server.wait_dead()
+        self.server.restart()
+        self.eventually(lambda: ..., what="the film to be ready")
+        self.no_strangers()
+```
+
+Put it in `tests/e2e/test_<what>.py`; [`harness.py`](../tests/e2e/harness.py) has the rest. Each test gets its own world, server and folder. `./dev e2e -k dead_post` runs one. When a test fails, the logs and every request are in `out/e2e/<test>/`. `ARRTERY_BIN=path ./dev e2e` tests another build.
+
+Changing the world? Its shapes are pinned in [`tests/world/`](../tests/world/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/world/posters/make.py`](../tools/world/posters/make.py).

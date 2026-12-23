@@ -280,7 +280,8 @@ def requests(world, method, rest, ask):
 
 def is_ours(pid):
     """A number typed wrong must not end somebody else's program."""
-    return pid > 1 and "arrtery" in subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+    command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout if pid > 1 else ""
+    return "arrtery" in command or "tests/e2e/stand_in" in command
 
 
 def guard(world, method, rest, ask):

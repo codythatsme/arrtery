@@ -34,9 +34,9 @@ class Browser:
         self.folder = tempfile.mkdtemp(prefix="arrtery-chrome-")
         to_child, self._out = os.pipe()
         self._in, from_child = os.pipe()
-        # It reads commands from descriptor 3 and answers on 4. sh puts them there.
+        # It reads commands from descriptor 3 and answers on 4. bash puts them there; dash cannot, past number 9.
         self.process = subprocess.Popen(
-            ["/bin/sh", "-c", 'r=$1; w=$2; shift 2; eval "exec \\"\\$@\\" 3<&$r 4>&$w"', "sh", str(to_child), str(from_child), str(fetch.chrome()), "--remote-debugging-pipe", "--user-data-dir=" + self.folder,
+            ["bash", "-c", 'r=$1 w=$2; shift 2; exec "$@" 3<&"$r" 4>&"$w"', "bash", str(to_child), str(from_child), str(fetch.chrome()), "--remote-debugging-pipe", "--user-data-dir=" + self.folder,
              "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-background-networking", "--force-color-profile=srgb"]
             + (["--no-sandbox"] if os.environ.get("CI") else []) + list(self.flags) + ["about:blank"],
             pass_fds=(to_child, from_child), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -142,7 +142,7 @@ class Page:
 
         def walk(n, depth):
             role, name = n.get("role", {}).get("value", ""), n.get("name", {}).get("value", "")
-            shown = not n.get("ignored") and role not in ("none", "generic", "InlineTextBox") and (name or role not in ("StaticText",))
+            shown = bool(not n.get("ignored") and role not in ("none", "generic", "InlineTextBox") and (name or role != "StaticText"))
             if shown:
                 more = " ".join("{}={}".format(p["name"], p["value"].get("value")) for p in n.get("properties", []) if p["name"] in ("disabled", "checked", "expanded", "selected", "focused") and p["value"].get("value") not in (False, None))
                 out.append("{}{} {!r} {}".format("  " * depth, role, name, more).rstrip())

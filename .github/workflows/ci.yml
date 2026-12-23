@@ -1,0 +1,85 @@
+# Every job runs `./dev verify` and nothing else, so what is green here is green on your own machine.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes the older run pointless. The weekly run is left alone.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &tools
+        name: Toolchains and tools, by pinned version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.blood
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cache/arrtery/tools
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood', 'ui/rust-toolchain.toml', 'ui/build.py') }}
+      - &built
+        name: Rust dependencies, by Cargo.lock
+        if: hashFiles('ui/Cargo.lock') != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/arrtery/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/Cargo.lock', 'ui/rust-toolchain.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-
+      # libcurl for the server, the rest for the app's own tests and the headless browser.
+      - name: System libraries
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -q
+          sudo apt-get -o Acquire::Retries=3 install -qy --no-install-recommends clang libcurl4-openssl-dev \
+            libxkbcommon-dev libwayland-dev \
+            libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64
+      - &verify
+        name: ./dev verify
+        run: ./dev verify
+      - &keep
+        name: Keep the logs and pictures of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: out-${{ runner.os }}-${{ runner.arch }}-${{ github.run_attempt }}
+          path: out/
+          retention-days: 7
+
+  # A minute of macOS costs as much as ten of Linux, so once a week and by hand.
+  macos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *tools
+      - *built
+      - *verify
+      - *keep

@@ -98,7 +98,7 @@ def blood():
 
 def rust():
     if not (ROOT / "ui" / "Cargo.toml").is_file():
-        return say("skip rust: there is no ui/ yet")
+        return say("not yet: rust, for there is no ui/")
     rustup = shutil.which("rustup") or str(pathlib.Path.home() / ".cargo" / "bin" / "rustup")
     if not os.path.exists(rustup):
         sys.exit("Rust is missing. Install rustup from https://rustup.rs and run ./dev setup again.")
@@ -117,7 +117,7 @@ def sqlite():
     """The one file SQLite is made of. Kept in the repository or fetched, whichever server/native does."""
     native = ROOT / "server" / "native"
     if not native.is_dir():
-        return say("skip sqlite: there is no server/native yet")
+        return say("not yet: sqlite, for there is no server/native")
     if (native / "vendor" / "sqlite3.c").is_file():
         return native / "vendor" / "sqlite3.c"
     year, number = pins.SQLITE
@@ -150,7 +150,7 @@ def main():
         sys.exit("arrtery builds on macOS arm64, Linux x86-64 and Linux arm64. This is {} {}.".format(platform.system(), platform.machine()))
     for name in sys.argv[1:] or ALL:
         if name == "chrome" and not sys.argv[1:] and not (ROOT / "ui" / "Cargo.toml").is_file():
-            say("skip {}: there is no ui/ yet".format(name))
+            say("not yet: {}, for there is no ui/".format(name))
             continue
         where = ALL[name]()
         if where:
