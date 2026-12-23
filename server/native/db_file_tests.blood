@@ -1,0 +1,160 @@
+namespace native
+
+@derive(Copy, Eq, Show, sql.Row) struct Sums { lines: u64, total: i64, most: i64 }
+
+/// A folder of its own for each test, removed afterwards.
+fn folder() -> std.r#test.TempDir needs { std.sys.Fs } fails { std.sys.IoError } { std.r#test.TempDir.new_in("/tmp", "arrtery")? }
+fn mode_of(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(path)?.mode.to_u32() % 512 }
+
+test "a file is private, kept in WAL and flushed right" {
+    provide { std.sys.Host, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let path = "$dir/a.db"
+        provide { Db.Open(path, .{}) } {
+            films()?
+            for p in [path.clone(), "$path-wal", "$path-shm"] { assert mode_of(p)? == 384 }     // 0600
+            assert value<str>(sql"PRAGMA journal_mode")? == "wal"
+            // Readers and the writer each have settings of their own.
+            assert value<u64>(sql"PRAGMA synchronous")? == 1 && value<u64>(sql"PRAGMA foreign_keys")? == 1
+            write { mut tx =>
+                assert tx.value<u64>(sql"PRAGMA synchronous")? == 1
+                assert tx.value<u64>(sql"PRAGMA foreign_keys")? == 1
+                assert tx.value<u64>(sql"PRAGMA checkpoint_fullfsync")? == 1
+            }?
+            // A reader cannot write, even when asked to.
+            assert (try value<i64>(sql"INSERT INTO films(name) VALUES ('x') RETURNING id")) is .Err(DbTrouble { why: .Wrong, .. })
+            assert write { mut tx => tx.value<i64>(sql"INSERT INTO films(name) VALUES ('x') RETURNING id")? }? == 1
+        }
+        // Closing folded the log back into the file.
+        assert !std.sys.Fs.exists("$path-wal")?
+        // One that was copied here by hand is made private too.
+        std.sys.Fs.write("$dir/b.db", std.sys.Fs.read(path)?)?
+        let mode = std.sys.command("chmod")
+        mode.args = ["644", "$dir/b.db"]
+        let _ = std.sys.Process.run(mode)?
+        provide { Db.Open("$dir/b.db", .{}) } { assert count()? == 1 && mode_of("$dir/b.db")? == 384 }
+        provide { Db.Open(path, read_only: true) } {
+            assert count()? == 1
+            assert (try run(sql"DELETE FROM films")) is .Err(DbTrouble { why: .Wrong, .. })
+        }
+    }
+}
+
+test "what cannot be opened says why" {
+    provide { std.sys.Host, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        assert opening("$dir/no/such/folder.db") == .Some(.Broken)
+        assert opening(dir) == .Some(.Broken)
+        assert opening("zero\0byte") == .Some(.Broken)
+        std.sys.Fs.write("$dir/junk.db", std.bytes.of_str("this is a letter and not a database. ".repeat(200)))?
+        assert opening("$dir/junk.db") == .Some(.Damaged)
+    }
+}
+fn opening(path: str) -> Option<DbWhy> needs { C } {
+    try { provide { Db.Open(path, .{}) } { .None } } catch { DbTrouble { why, .. } => .Some(why) }
+}
+
+test "two read while one writes, and every read adds up" {
+    provide { std.sys.Host, std.tasks.PoolTasks, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        provide { Db.Open("$dir/a.db", readers: 2) } {
+            write { mut tx => tx.script("CREATE TABLE sums(id INTEGER PRIMARY KEY, v INTEGER NOT NULL) STRICT")? }?
+            let done = std.sync.Atomic.new<bool>(false)
+            let looks = scope {
+                let writer = fork { sevens(done) }
+                let a = fork { watch(done) }
+                let b = fork { watch(done) }
+                assert writer.join_ok()
+                (a.join_ok(), b.join_ok())
+            }
+            assert looks.0 > 10 && looks.1 > 10
+            assert value<u64>(sql"SELECT count(*) FROM sums")? == 800
+        }
+    }
+}
+/// Each transaction adds 7 and takes 7 away. A reader that sees half of one gets a sum that is not zero.
+fn sevens(done: std.sync.Atomic<bool>) -> bool needs { Db } {
+    defer done.store(true, .Release)
+    try {
+        for _ in 0..400u64 {
+            write { mut tx =>
+                tx.run(sql"INSERT INTO sums(v) VALUES (7)")?
+                tx.run(sql"INSERT INTO sums(v) VALUES (-7)")?
+            }?
+        }
+        true
+    } catch { _ => false }
+}
+/// How often it looked, or 0 when something did not add up.
+fn watch(done: std.sync.Atomic<bool>) -> u64 needs { Db } {
+    try {
+        let looks = 0u64
+        let before = 0u64
+        loop {
+            let last = done.load(.Acquire)
+            let s = one<Sums>(sql"SELECT count(*) AS lines, coalesce(sum(v), 0) AS total, coalesce(max(id), 0) AS most FROM sums")?
+            if s.total != 0 || s.lines % 2 != 0 || s.lines < before { return 0 }
+            before = s.lines
+            looks += 1
+            // Two questions in one `read` have the same answer behind them.
+            let agree = read { mut tx =>
+                let lines = tx.value<i64>(sql"SELECT count(*) FROM sums")?
+                lines == tx.value<i64>(sql"SELECT coalesce(max(id), 0) FROM sums")?
+            }?
+            if !agree { return 0 }
+            if last { break looks }
+        }
+    } catch { _ => 0 }
+}
+
+test "many tasks write at once and none is lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        provide { Db.Open("$dir/a.db", .{}) } {
+            write { mut tx => tx.script("CREATE TABLE n(v INTEGER NOT NULL); INSERT INTO n VALUES (0)")? }?
+            let ok = std.tasks.par_map([i for i in 0..200u64], { _ => (try add_one()) is .Ok(_) })
+            assert ok.filter { good => !good }.is_empty()
+            assert value<u64>(sql"SELECT v FROM n")? == 200
+        }
+    }
+}
+fn add_one() needs { Db } fails { DbTrouble } {
+    write { mut tx =>
+        let v = tx.value<i64>(sql"SELECT v FROM n")?
+        let _ = tx.run(sql"UPDATE n SET v = ${v + 1}")?
+    }?
+}
+
+test "a backup is whole, private, and taken while others write" {
+    provide { std.sys.Host, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let to = "$dir/copy.db"
+        provide { Db.Open("$dir/a.db", .{}) } {
+            films()?
+            for i in 0..300u64 { run(sql"INSERT INTO films(name, art) VALUES (${"film $i"}, zeroblob(3000))")? }
+            std.sys.Fs.write("$to.part", [1, 2, 3])?        // what a crash might have left
+            std.sys.Fs.write(to, [1, 2, 3])?
+            write { mut tx =>
+                tx.run(sql"INSERT INTO films(name) VALUES ('not yet')")?
+                backup(to)?
+            }?
+            assert count()? == 301
+            assert (try backup("$dir/no/such/copy.db")) is .Err(DbTrouble { why: .Broken, .. })
+        }
+        assert mode_of(to)? == 384 && !std.sys.Fs.exists("$to.part")?
+        provide { Db.Open(to, .{}) } {
+            assert count()? == 300
+            assert column<str>(sql"PRAGMA integrity_check")? == ["ok"]
+        }
+    }
+}

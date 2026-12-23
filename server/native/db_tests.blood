@@ -1,0 +1,194 @@
+namespace native
+
+@derive(Eq, Show, sql.Row) struct Film { id: i64, name: str, year: Option<u32>, score: f64, art: Vec<u8> }
+@derive(Copy, Eq, Show) struct Halt { at: u64 }
+
+fn films() needs { Db } fails { DbTrouble } {
+    write { mut tx => tx.script("
+        CREATE TABLE films(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, year INTEGER, score REAL NOT NULL DEFAULT 0, art BLOB NOT NULL DEFAULT x'') STRICT;
+        CREATE TABLE files(id INTEGER PRIMARY KEY, film INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE, path TEXT NOT NULL) STRICT;
+    ")? }?
+}
+fn count() -> u64 needs { Db } fails { DbTrouble } { value<u64>(sql"SELECT count(*) FROM films")? }
+fn said_of(r: Result<Done, DbTrouble>) -> str { if r is .Err(t) { t.said.clone() } else { "it worked" } }
+
+test "the vendored SQLite is the one that is linked" { provide { C } { assert C.db_library() == 3_055_000 } }
+
+test "a row goes in and comes out" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        let name = "A Quiet Harbour"
+        assert run(sql"INSERT INTO films(name, year, score, art) VALUES ($name, 1987, 7.5, x'00ff')")? == Done { changed: 1, id: 1 }
+        assert one<Film>(sql"SELECT * FROM films WHERE name = $name")? == Film { id: 1, name: "A Quiet Harbour", year: .Some(1987), score: 7.5, art: [0, 255] }
+        assert first<Film>(sql"SELECT * FROM films WHERE id = 2")? is .None
+        assert run(sql"UPDATE films SET score = 8 WHERE id > 0")?.changed == 1
+        assert column<str>(sql"SELECT name FROM films")? == ["A Quiet Harbour"]
+    } }
+}
+
+test "text and bytes of any length and content" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        let odd = "a\0b ü 字 \u{1F3AC}"
+        let long = "字".repeat(1_500_000)
+        let blob: Vec<u8> = Vec.filled(5_000_000, 7)
+        let nothing: Vec<u8> = []
+        run(sql"INSERT INTO films(name, art) VALUES ($odd, $nothing)")?
+        run(sql"INSERT INTO films(name, art) VALUES ($long, $blob)")?
+        run(sql"INSERT INTO films(name) VALUES (${""})")?
+        let all = rows<Film>(sql"SELECT * FROM films ORDER BY id")?
+        assert all.len() == 3
+        assert all[0].name == odd && all[0].art.is_empty() && all[0].year is .None
+        assert all[1].name == long && all[1].art == blob
+        assert all[2].name == ""
+        assert value<u64>(sql"SELECT count(*) FROM films WHERE art IS NULL OR name IS NULL")? == 0
+        // Not UTF-8, as some other program might leave it.
+        assert value<str>(sql"SELECT CAST(x'61ff62' AS TEXT)")? == "a\u{FFFD}b"
+        assert value<Vec<u8>>(sql"SELECT CAST($odd AS BLOB)")? == std.bytes.of_str(odd)
+        assert value<i64>(sql"SELECT ${-9_223_372_036_854_775_807i64}")? == -9_223_372_036_854_775_807
+        assert value<bool>(sql"SELECT ${true}")?
+        let none: Option<u32> = .None
+        assert value<Option<u32>>(sql"SELECT $none")? is .None
+    } }
+}
+
+test "a write is all or nothing" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        // A failure of the caller's own.
+        let halted = try {
+            write { mut tx =>
+                tx.run(sql"INSERT INTO films(name) VALUES ('one')")?
+                if tx.value<u64>(sql"SELECT count(*) FROM films")? == 1 { fail Halt { at: 1 } }
+            }?
+            false
+        } catch { Halt { at } => at == 1, DbTrouble { .. } => false }
+        assert halted && count()? == 0
+        // A failure of the database.
+        let taken = try write { mut tx =>
+            tx.run(sql"INSERT INTO films(name) VALUES ('two')")?
+            tx.run(sql"INSERT INTO films(name) VALUES ('two')")?
+        }
+        assert taken is .Err(DbTrouble { why: .Taken, .. })
+        assert count()? == 0
+        // One that was dealt with inside does not undo the rest.
+        write { mut tx =>
+            tx.run(sql"INSERT INTO films(name) VALUES ('three')")?
+            tx.run(sql"INSERT INTO films(name) VALUES ('three')")? catch { _ => Done { changed: 0, id: 0 } }
+        }?
+        assert count()? == 1
+    } }
+}
+
+test "each kind of trouble has its name" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        run(sql"INSERT INTO films(name) VALUES ('one')")?
+        assert (try one<Film>(sql"SELECT * FROM films WHERE id = 9")) is .Err(DbTrouble { why: .Absent, .. })
+        assert (try run(sql"INSERT INTO films(name) VALUES ('one')")) is .Err(DbTrouble { why: .Taken, .. })
+        assert (try run(sql"INSERT INTO films(id, name) VALUES (1, 'two')")) is .Err(DbTrouble { why: .Taken, .. })
+        assert (try run(sql"INSERT INTO films(name) VALUES (NULL)")) is .Err(DbTrouble { why: .Refused, .. })
+        assert (try run(sql"INSERT INTO files(film, path) VALUES (99, 'x')")) is .Err(DbTrouble { why: .Refused, .. })
+        for q in [
+            sql"SELECT nonsense FROM films"
+            sql"SELECT \"nonsense\" FROM films"
+            sql"SELECT 1; SELECT 2"
+            sql""
+            sql"SELECT ?"
+            sql"SELECT ${18_446_744_073_709_551_615u64}"
+            sql"SELECT 'text'"
+            sql"SELECT 1, 2"
+            sql"SELECT 1 UNION SELECT 2"
+        ] { assert (try value<i64>(q)) is .Err(DbTrouble { why: .Wrong, .. }) }
+        assert (try rows<Film>(sql"SELECT id FROM films")) is .Err(DbTrouble { why: .Wrong, .. })
+        // The words name the rule and never the value.
+        let secret = "s3cret"
+        let said = if (try value<i64>(sql"SELECT $secret")) is .Err(t) { t.said } else { secret }
+        assert !said.contains(secret)
+        assert said_of(try run(sql"INSERT INTO films(name) VALUES ('one')")) == "arrtery's database would not take that: UNIQUE constraint failed: films.name."
+    } }
+}
+
+test "asking beside an open transaction in memory is found out" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        assert (try write { _ => count()? }) is .Err(DbTrouble { why: .Busy, .. })
+        assert count()? == 0
+    } }
+}
+
+test "a full disk is told apart, and what came before in the transaction still counts or falls as one" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        run(sql"PRAGMA max_page_count = 20")?
+        let big: Vec<u8> = Vec.filled(200_000, 1)
+        assert (try write { mut tx =>
+            tx.run(sql"INSERT INTO films(name) VALUES ('small')")?
+            tx.run(sql"INSERT INTO films(name, art) VALUES ('big', $big)")?
+        }) is .Err(DbTrouble { why: .Full, .. })
+        assert count()? == 0
+        let _ = run(sql"INSERT INTO films(name) VALUES ('small')")?
+    } }
+}
+
+test "when SQLite undid a transaction by itself, nothing after it slips in on its own" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        run(sql"INSERT INTO films(name) VALUES ('one')")?
+        // Some failures do this. This is one that can be asked for.
+        let after: Result<Done, DbTrouble> = try write { mut tx =>
+            let _ = tx.run(sql"INSERT OR ROLLBACK INTO films(name) VALUES ('one')") catch { _ => Done { changed: 0, id: 0 } }
+            tx.run(sql"INSERT INTO films(name) VALUES ('after')")?
+        }
+        assert after is .Err(DbTrouble { why: .Wrong, .. }) && count()? == 1
+        let quiet = try write { mut tx =>
+            let _ = tx.run(sql"INSERT OR ROLLBACK INTO films(name) VALUES ('one')") catch { _ => Done { changed: 0, id: 0 } }
+        }
+        assert quiet is .Err(DbTrouble { why: .Wrong, .. })
+        let _ = run(sql"INSERT INTO films(name) VALUES ('two')")?
+    } }
+}
+
+test "a schema number is part of its transaction" {
+    provide { C } { provide { Db.Memory } {
+        assert version()? == 0
+        write { mut tx => tx.set_version(3)? }?
+        let undone = try write { mut tx =>
+            tx.set_version(4)?
+            tx.script("CREATE TABLE a(x) STRICT")?
+        }
+        assert undone is .Err(_) && version()? == 3
+    } }
+}
+
+test "a table can be rebuilt without losing what points at it" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        run(sql"INSERT INTO films(name) VALUES ('one')")?
+        run(sql"INSERT INTO files(film, path) VALUES (1, 'one.mkv')")?
+        reshape { mut tx => tx.script("
+            CREATE TABLE films2(id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
+            INSERT INTO films2 SELECT id, name FROM films;
+            DROP TABLE films;
+            ALTER TABLE films2 RENAME TO films;
+        ")? }?
+        assert value<u64>(sql"SELECT count(*) FROM files")? == 1
+        // Left pointing at nothing, it is not kept.
+        assert (try reshape { mut tx => tx.run(sql"DELETE FROM films")? }) is .Err(DbTrouble { why: .Refused, .. })
+        assert count()? == 1
+        // And the rule is on again afterwards.
+        assert (try run(sql"INSERT INTO files(film, path) VALUES (99, 'x')")) is .Err(DbTrouble { why: .Refused, .. })
+    } }
+}
+
+test "more statements than are kept, and a table that changes under them" {
+    provide { C } { provide { Db.Memory } {
+        films()?
+        for round in 0..3u64 {
+            for i in 0..100u64 { assert value<u64>(sql.frag("SELECT $i + 0"))? == i }
+            for i in 0..5u64 { run(sql"INSERT INTO films(name) VALUES (${"$round.$i"})")? }
+            assert rows<Film>(sql"SELECT * FROM films")?.len() == (round + 1) * 5
+            write { mut tx => tx.script("ALTER TABLE films ADD COLUMN more$round TEXT")? }?
+        }
+    } }
+}

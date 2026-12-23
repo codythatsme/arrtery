@@ -1,0 +1,56 @@
+/// `writer <database> write` adds rows until it dies, and says a row's number only after the database took it.
+/// `writer <database> check` says whether the file is sound, then the number of every whole row in it.
+namespace native.kill
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks, native.C } {
+        let args = std.os.args()
+        try {
+            provide { native.Db.Open(args[0], .{}) } {
+                if args[1] == "check" { check()? } else { write()? }
+            }
+            0
+        } catch {
+            native.DbTrouble { said, .. } => {
+                std.sys.Stdio.eprintln(said)
+                1
+            }
+            std.sys.IoError { .. } => 1
+        }
+    }
+}
+
+fn check() needs { native.Db, std.sys.Stdio } fails { native.DbTrouble, std.sys.IoError } {
+    let sound = native.column<str>(sql"PRAGMA integrity_check")? == ["ok"]
+        && native.value<u64>(sql"SELECT count(*) FROM kept WHERE id NOT IN (SELECT of FROM pair)")? == 0
+    say(if sound { "sound" } else { "broken" })?
+    for id in native.column<i64>(sql"SELECT id FROM kept")? { say("$id")? }
+}
+
+/// Three at once, with rows of different sizes, so a kill lands in a commit, between two and in a checkpoint.
+fn write() needs { native.Db, std.sys.Stdio, std.tasks.Tasks } fails { native.DbTrouble } {
+    native.write { mut tx => tx.script("
+        CREATE TABLE IF NOT EXISTS kept(id INTEGER PRIMARY KEY, body BLOB NOT NULL) STRICT;
+        CREATE TABLE IF NOT EXISTS pair(of INTEGER PRIMARY KEY REFERENCES kept(id)) STRICT;
+    ")? }?
+    let _ = all { lane(1), lane(3_000), lane(20_000) }
+}
+
+fn lane(size: u64) needs { native.Db, std.sys.Stdio } {
+    let body: Vec<u8> = Vec.filled(size, 5)
+    try {
+        while true {
+            let id = native.write { mut tx =>
+                let id = tx.run(sql"INSERT INTO kept(body) VALUES ($body)")?.id
+                tx.run(sql"INSERT INTO pair(of) VALUES ($id)")?
+                id
+            }?
+            say("$id")?
+        }
+    } catch {
+        native.DbTrouble { said, .. } => std.sys.Stdio.eprintln(said)
+        std.sys.IoError { .. } => ()
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

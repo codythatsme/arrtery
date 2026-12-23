@@ -1,0 +1,253 @@
+/* What Blood's own file calls leave out. Every function answers 0 or more when it worked and bad(errno) when not.
+   The last step of a path is never followed when it is a symbolic link: what arrives in a download is not to be
+   trusted, and a link in it could point anywhere. */
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+#define _FILE_OFFSET_BITS 64
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <sys/clonefile.h>
+#include <sys/mount.h>
+#include <sys/param.h>
+#else
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#include <sys/statvfs.h>
+#include <sys/syscall.h>
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
+#endif
+
+enum { CHANGED = 999 }; /* no errno: the file was not the same all along */
+
+/* -(what it means * 1000 + errno). disk.blood has the same list in the same order. */
+static int32_t bad(int e) {
+    int why;
+    switch (e) {
+    case ENOENT: case ENOTDIR: why = 1; break;
+    case EEXIST: case ENOTEMPTY: why = 2; break;
+    case ENOSPC: case EDQUOT: why = 3; break;
+    case EXDEV: case EMLINK: case ENOTSUP: why = 4; break;
+#if EOPNOTSUPP != ENOTSUP
+    case EOPNOTSUPP: why = 4; break;
+#endif
+    case EACCES: case EPERM: case EROFS: why = 5; break;
+    case EINVAL: case ELOOP: case EISDIR: why = 6; break;
+    case EIO: case ENODEV: case ENXIO: case ESTALE: case ETIMEDOUT: case EHOSTDOWN: case EHOSTUNREACH: case ENOTCONN:
+        why = 7; break;
+    case CHANGED: why = 8; break;
+    default: why = 9;
+    }
+    return -(why * 1000 + e);
+}
+
+int32_t ndk_room(const char *path, uint64_t *free_bytes, uint64_t *all_bytes) {
+#ifdef __APPLE__ /* statvfs counts blocks in 32 bits there and wraps around on a big disk */
+    struct statfs s;
+    if (statfs(path, &s)) return bad(errno);
+    uint64_t block = s.f_bsize;
+#else
+    struct statvfs s;
+    if (statvfs(path, &s)) return bad(errno);
+    uint64_t block = s.f_frsize;
+#endif
+    *free_bytes = (uint64_t)s.f_bavail * block;
+    *all_bytes = (uint64_t)s.f_blocks * block;
+    return 0;
+}
+
+/* Two folders of one disk mounted separately, as Docker does with two volumes, share a device number and still
+   refuse a link or a rename between them. The number of the mount tells them apart. */
+static uint64_t mount_of(const char *path) {
+#if defined(__linux__) && defined(STATX_MNT_ID)
+    struct statx x;
+    if (!statx(AT_FDCWD, path, 0, STATX_MNT_ID, &x) && x.stx_mask & STATX_MNT_ID) return x.stx_mnt_id;
+#endif
+    (void)path;
+    return 0;
+}
+
+int32_t ndk_together(const char *a, const char *b) {
+    struct stat x, y;
+    if (stat(a, &x) || stat(b, &y)) return bad(errno);
+    return x.st_dev == y.st_dev && mount_of(a) == mount_of(b);
+}
+
+/* 0 or an errno. */
+static int second_name(const char *from, const char *to) {
+    struct stat s;
+    if (lstat(from, &s)) return errno;
+    if (!S_ISREG(s.st_mode)) return EINVAL;
+    if (!linkat(AT_FDCWD, from, AT_FDCWD, to, 0)) return 0;
+    return errno == EPERM ? ENOTSUP : errno; /* what Linux says when a disk has no links at all */
+}
+
+int32_t ndk_link(const char *from, const char *to) {
+    int e = second_name(from, to);
+    return e ? bad(e) : 0;
+}
+
+static int unsupported(int e) { return e == EINVAL || e == ENOTSUP || e == EOPNOTSUPP || e == ENOSYS || e == ENOTTY; }
+
+int32_t ndk_rename(const char *from, const char *to, int32_t over) {
+    if (over) return rename(from, to) ? bad(errno) : 0;
+#ifdef __APPLE__
+    if (!renamex_np(from, to, RENAME_EXCL)) return 0;
+#else
+    if (!syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE)) return 0;
+#endif
+    if (!unsupported(errno)) return bad(errno);
+    /* A disk that cannot do it in one step: some network shares, FAT. A second name and then one less is as safe;
+       where that is impossible too, looking first is the best there is. */
+    int e = second_name(from, to);
+    if (!e) return unlink(from) ? bad(errno) : 0;
+    struct stat s;
+    if (e == EEXIST || !lstat(to, &s)) return bad(EEXIST);
+    return rename(from, to) ? bad(errno) : 0;
+}
+
+/* 0 or an errno. */
+static int flush(int fd) {
+#ifdef __APPLE__ /* fsync leaves it in the drive's cache */
+    if (fcntl(fd, F_FULLFSYNC) != -1) return 0;
+#endif
+    return fsync(fd) ? errno : 0;
+}
+
+int32_t ndk_settle(const char *path) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return bad(errno);
+    struct stat s;
+    int e = fstat(fd, &s) ? errno : flush(fd);
+    if (e && S_ISDIR(s.st_mode) && unsupported(e)) e = 0; /* some shares keep folders safe by themselves */
+    close(fd);
+    return e ? bad(e) : 0;
+}
+
+/* ---- copying, a piece at a time */
+
+enum { PIECE = 1 << 20 };
+
+typedef struct {
+    int in, out;
+    int slow; /* the system will not copy for us: read and write */
+    struct stat was;
+    uint64_t done;
+    char *buffer;
+    char *to;
+} copying;
+
+static copying *K(uint64_t h) { return (copying *)(uintptr_t)h; }
+
+static void end(copying *k) {
+    if (k->in >= 0) close(k->in);
+    if (k->out >= 0) close(k->out);
+    free(k->buffer);
+    free(k->to);
+    free(k);
+}
+
+/* `to` must not be there yet. Answers 0 when it cannot start, and why in `rc`. */
+uint64_t ndk_copy_begin(const char *from, const char *to, uint64_t *all, int32_t *rc) {
+    copying *k = calloc(1, sizeof *k);
+    if (!k) { *rc = bad(ENOMEM); return 0; }
+    k->in = k->out = -1;
+    k->in = open(from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC); /* never waits on a pipe in disguise */
+    if (k->in < 0 || fstat(k->in, &k->was)) goto failed;
+    if (!S_ISREG(k->was.st_mode)) { errno = EINVAL; goto failed; }
+    if (!(k->to = strdup(to))) goto failed;
+#ifdef __APPLE__
+    if (!fclonefileat(k->in, AT_FDCWD, to, 0)) {
+        k->done = (uint64_t)k->was.st_size;
+        k->out = open(to, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (k->out < 0) { int e = errno; unlink(to); errno = e; goto failed; }
+        *all = k->done;
+        *rc = 0;
+        return (uint64_t)(uintptr_t)k;
+    }
+    if (errno == EEXIST) goto failed;
+#endif
+    k->out = open(to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (k->out < 0) goto failed;
+#ifdef __APPLE__
+    k->slow = 1;
+#else
+    if (k->was.st_size && !ioctl(k->out, FICLONE, k->in)) k->done = (uint64_t)k->was.st_size;
+#endif
+    *all = (uint64_t)k->was.st_size;
+    *rc = 0;
+    return (uint64_t)(uintptr_t)k;
+failed:
+    *rc = bad(errno);
+    end(k);
+    return 0;
+}
+
+/* The next piece, at most `most` bytes. Answers what is done in all. */
+int64_t ndk_copy_some(uint64_t h, uint64_t most) {
+    copying *k = K(h);
+    uint64_t all = (uint64_t)k->was.st_size;
+    uint64_t stop = most > all - k->done ? all : k->done + most;
+    while (k->done < stop) {
+        uint64_t want = stop - k->done;
+#ifdef __linux__
+        if (!k->slow) {
+            ssize_t n = copy_file_range(k->in, 0, k->out, 0, want, 0);
+            if (n > 0) { k->done += (uint64_t)n; continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && errno != EXDEV && errno != EPERM && errno != EIO && !unsupported(errno)) return bad(errno);
+            k->slow = 1; /* some kernels also answer 0 for files they cannot copy. Both files stand where it stopped */
+        }
+#endif
+        if (!k->buffer && !(k->buffer = malloc(PIECE))) return bad(ENOMEM);
+        ssize_t n = read(k->in, k->buffer, want < PIECE ? want : PIECE);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return bad(errno);
+        if (n == 0) return bad(CHANGED);
+        for (ssize_t at = 0; at < n;) {
+            ssize_t w = write(k->out, k->buffer + at, (size_t)(n - at));
+            if (w < 0 && errno == EINTR) continue;
+            if (w < 0) return bad(errno);
+            at += w;
+        }
+        k->done += (uint64_t)n;
+    }
+    return (int64_t)k->done;
+}
+
+/* Keeps the copy, once it is whole and on the disk, or removes it. */
+int32_t ndk_copy_end(uint64_t h, int32_t keep) {
+    copying *k = K(h);
+    int e = 0;
+    if (keep) {
+        struct stat in, out;
+        if (fstat(k->in, &in) || fstat(k->out, &out)) e = errno;
+#ifdef __APPLE__
+#define MTIME st_mtimespec
+#else
+#define MTIME st_mtim
+#endif
+        else if (in.st_size != k->was.st_size || out.st_size != k->was.st_size || k->done != (uint64_t)k->was.st_size ||
+                 in.MTIME.tv_sec != k->was.MTIME.tv_sec || in.MTIME.tv_nsec != k->was.MTIME.tv_nsec)
+            e = CHANGED;
+        else {
+            struct timespec times[2] = { { 0, UTIME_OMIT }, k->was.MTIME };
+            /* Shares that know no permissions or times refuse these, and nothing is lost by it. */
+            (void)fchmod(k->out, k->was.st_mode & 0777);
+            (void)futimens(k->out, times);
+            e = flush(k->out);
+        }
+    }
+    if (!keep || e) unlink(k->to);
+    end(k);
+    return e ? bad(e) : 0;
+}
