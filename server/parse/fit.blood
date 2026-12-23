@@ -612,7 +612,7 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
             }
             case.backed = true
             readings = fits
-        } else if fits.is_empty() && called.len() == 1 && case.doubt.is_empty() {
+        } else if fits.is_empty() && called.len() == 1 && case.doubt.is_empty() && unlike(k, title, called[0], readings) {
             // Shows get renumbered, and then the number is from before or after. Names stay.
             settled = "the number belongs to another episode in our list, but the episode's name is this one's"
             case.backed = true
@@ -651,6 +651,25 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
         }
     }
     settled
+}
+
+/// Whether an episode's name is long enough, and different enough from those the number could mean, to overrule
+/// the number. "Return Home" could be a careless "The Return Home".
+priv fn unlike(k: Known, title: u64, unit: u64, readings: Vec<Reading>) -> bool {
+    let name = unit_name(k, title, unit)
+    name.len() >= 10 && readings.all { r =>
+        let other = unit_name(k, title, r.units[0])
+        other.is_empty() || !other.contains(name) && !name.contains(other)
+    }
+}
+priv fn unit_name(k: Known, title: u64, unit: u64) -> str {
+    let units = k.titles[title].units
+    for i in 0..units.len() {
+        if units[i].id == unit {
+            return k.unit_names[title][i].clone()
+        }
+    }
+    ""
 }
 
 /// An episode of some season with one of these numbers that was new when the name was posted.
