@@ -54,6 +54,9 @@ Small, known, and nobody's milestone yet.
 - The picture beside setup is plain next to the rest of the app.
 - arrtery brings no key for TMDB yet, and setup does not ask for one: films are not recognised until somebody follows the notice on the front page and fills it in.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
+- No video is opened yet. How long it runs, how sharp it really is and which languages are in it wait for `core.Disk.probe`, and a file whose name does not say has the look `unknown` until then. `core.Disk` and `core.Sources` have no layer yet; `Ledger`, `Library` and `Names` have.
+- Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.
+- A film copied as a disc with `.vob` files is not seen at all.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What another program calls our folders, when it runs in a container, has no setting yet: `Kit.roots` says our own paths.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
