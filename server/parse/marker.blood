@@ -46,6 +46,10 @@ pub fn marker(words: [Word], from: u64) -> Marker {
                 return episodes(words, i, behind + 2, .Some(s.season), [first])
             }
         }
+        // "3 sezon 22 seria": the numbers come first.
+        if episode_number(word(words, behind)) is .Some(first) && episode_word(word(words, behind + 1)) && !several(word(words, behind + 1)) {
+            return episodes(words, i, behind + 2, .Some(s.season), [first])
+        }
         if season is .None {
             season = .Some(SeasonAt { at: i, ..s })
         }
@@ -160,9 +164,16 @@ pub fn season_at(words: [Word], i: u64) -> Option<SeasonAt> {
     if ordinal(text) is .Some(n) && season_word(next) {
         return .Some(SeasonAt { season: n, used: 2 })
     }
+    // "3 temporada", but "Room 9 Season 2" is about season 2.
+    if text.len() < 3 && number(text) is .Some(n) && season_word(next) && !several(next) && (counted(word(words, i + 2)) is .None || episode_word(word(words, i + 3))) {
+        return .Some(SeasonAt { season: n, used: 2 })
+    }
     let s = stated(text)?
     if s.episodes.is_empty() { .Some(SeasonAt { season: s.season, used: 1 }) } else { .None }
 }
+
+/// "Seasons", "episodes": what comes before it is how many there are.
+priv fn several(text: str) -> bool { text is "seasons" | "episodes" | "eps" | "temporadas" | "series" }
 
 /// Follows a list of episodes to its end: "-E05", "E05", "-05", "-S01E05", "& E05".
 priv fn episodes(words: [Word], at: u64, from: u64, season: Option<u32>, move found: Vec<u32>) -> Marker {
@@ -188,7 +199,7 @@ priv fn episodes(words: [Word], at: u64, from: u64, season: Option<u32>, move fo
                     }
                     s.episodes
                 }
-                _ => match second_number(words, k, last, dash && (between == gap(words, to) || between == "~"), mut unclear) {
+                _ => match second_number(words, k, last, dash && (between == gap(words, to) || between == "~"), season is .Some(_), mut unclear) {
                     .Some(n) => Vec.filled(1, n),
                     .None => break,
                 },
@@ -224,28 +235,36 @@ priv fn episodes(words: [Word], at: u64, from: u64, season: Option<u32>, move fo
 }
 
 /// A bare number behind an episode is the end of a range when a dash joins them: "S01E01-02".
-priv fn second_number(words: [Word], k: u64, last: u32, tight: bool, mut unclear: str) -> Option<u32> {
+priv fn second_number(words: [Word], k: u64, last: u32, tight: bool, seasoned: bool, mut unclear: str) -> Option<u32> {
     let text = word(words, k)
     let n = number(text)?
-    if text.len() > 3 || n <= last {
+    if text.len() > 3 || n <= last && !(gap(words, k) is "." | "_") {
         return .None
     }
     let over = ends(words, k + 1)
+    let between = gap(words, k)
+    if between is "." | "_" && text.len() == 2 && over && (!seasoned || n == last + 1) {
+        unclear = if seasoned { "$text could be a second episode" } else { "$last.$text could be a season and an episode" }
+        return .None
+    }
+    if between.trim_view() == "-" && !tight {
+        if over && text.len() == word(words, k - 1).len() {
+            unclear = "$text could be the last of a range"
+        }
+        return .None
+    }
     if tight {
         if n > last + 1 && !over {
             unclear = "$text could be the last of a range or belong to the episode's name"
         }
         return .Some(n)
     }
-    if n == last + 1 && text.len() > 1 && over {
-        unclear = "$text could be a second episode"
-    }
     .None
 }
 
 /// Nothing of the title or episode name comes at `i` any more.
 priv fn ends(words: [Word], i: u64) -> bool {
-    i >= words.len() || technical(words, i) || label(words, i) || year(word(words, i)) is .Some(_) || gap(words, i).contains("[") || gap(words, i).contains("(") || gap(words, i).contains(" - ")
+    i >= words.len() || technical(words, i) || label(words, i) || (file_end(word(words, i)) && gap(words, i) == ".") || year(word(words, i)) is .Some(_) || gap(words, i).contains("[") || gap(words, i).contains("(") || gap(words, i).contains(" - ")
 }
 
 /// A season with no episode beside it: the whole of it, several, or a fansub's "S2 - 05".
@@ -258,6 +277,7 @@ priv fn from_season(words: [Word], s: SeasonAt, stop: u64) -> Marker {
     }
     let last = s.season
     let width = word(words, to - 1).len()
+    let many = word(words, at) is "seasons" | "temporadas"
     while to < stop {
         let k = if word(words, to) is "to" | "and" && to + 1 < stop { to + 1 } else { to }
         let text = word(words, k)
@@ -265,7 +285,7 @@ priv fn from_season(words: [Word], s: SeasonAt, stop: u64) -> Marker {
             .Some(more) => SeasonAt { season: more.season, used: more.used },
             .None => {
                 let .Some(n) = number(text) else { break }
-                if !season_word(word(words, at)) || (text.len() != width && n != last + 1) || text.starts_with("0") && width < 2 {
+                if !season_word(word(words, at)) || (text.len() != width && n != last + 1 && !many && k == to) || text.starts_with("0") && width < 2 {
                     break
                 }
                 SeasonAt { season: n, used: 1 }
@@ -281,15 +301,17 @@ priv fn from_season(words: [Word], s: SeasonAt, stop: u64) -> Marker {
         return Marker { says: .Seasons { first: s.season, last }, at, to }
     }
     let text = word(words, to)
-    if to < stop && episode_number(text) is .Some(n) && year(text) is .None {
+    if to < stop && episode_number(text) is .Some(n) && year(text) is .None && !several(word(words, to + 1)) {
         let between = gap(words, to)
-        if between.contains("-") || between is " " | "_" | "." {
-            let list = episodes(words, at, to + 1, .Some(s.season), [n])
+        let list = episodes(words, at, to + 1, .Some(s.season), [n])
+        // "S01 (01-12)" may be only half of a season. "S01 (12)" is how many there are.
+        let listed = between.contains("(") && list.to > to + 1
+        if between.contains("-") || listed || between is " " | "_" | "." {
             let numbers = match list.says {
                 .Episodes { episodes, .. } => episodes.clone(),
                 _ => return list,
             }
-            let could_be_seasons = between == "-" && text.len() + 1 == word(words, to - 1).len() && !season_word(word(words, at))
+            let could_be_seasons = between == "-" && (text.len() + 1 == word(words, to - 1).len() || season_word(word(words, at)))
             return Marker {
                 says: .Numbers { season: .Some(s.season), numbers, marked: false }
                 at
@@ -332,22 +354,23 @@ priv fn from_number(words: [Word], from: u64, stop: u64) -> Marker {
             return Marker { says: .Everything, at, to: i + 2 }
         }
     }
-    // Of several numbers, the one behind a dash is the episode: "Room 9 - 05". Otherwise the first is.
+    // Of several numbers, the one behind a dash with nothing of a name after it is the episode:
+    // "Room 9 - 05", "100 Lamps - 05". Failing that, one behind a dash; failing that, the first.
     let best: Option<u64> = .None
+    let sign: u64 = 0
     for i in from..stop {
         let text = word(words, i)
+        let between = gap(words, i)
         if episode_number(text) is .None || year(text) is .Some(_) {
             continue
         }
-        let dash = gap(words, i).contains("-")
-        if best is .Some(b) && b + 1 == i && gap(words, i) == "-" && word(words, b).len() == text.len() {
-            break                                           // "01-26"
+        if i > from && between == "-" && number(word(words, i - 1)) is .Some(_) && word(words, i - 1).len() == text.len() {
+            continue                                        // "01-26"
         }
-        if best is .None || dash {
+        let strength: u64 = if !between.contains("-") { 1 } else if !ends(words, i + 1) { 2 } else if between.contains(" ") { 4 } else { 3 }
+        if strength > sign {
             best = .Some(i)
-        }
-        if dash {
-            break
+            sign = strength
         }
     }
     let .Some(i) = best else { return Marker { says: .Nothing, at: stop, to: stop } }

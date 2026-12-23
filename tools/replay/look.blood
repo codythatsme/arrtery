@@ -1,0 +1,24 @@
+namespace replay
+
+/// Shows what `parse` reads in each line of standard input.
+fn look() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
+    for name in std.text.from_utf8_lossy(input).lines() {
+        say(one_line(parse.read(name)))
+    }
+}
+
+fn one_line(r: parse.Read) -> str {
+    let says = match r.says {
+        .Nothing => "-",
+        .Episodes { season, episodes } => "S$season E${numbers(episodes)}",
+        .Numbers { season, numbers: ns, .. } => "S${match season { .Some(s) => "$s", .None => "?" }} #${numbers(ns)}",
+        .Seasons { first, last } => "S$first-$last",
+        .Days { days } => std.text.join(days.map { d => "${d.year}-${d.month}-${d.day}" }, "|"),
+        .Everything => "everything",
+        .Odd { what } => what.clone(),
+    }
+    "${r.title}\t${match r.year { .Some(y) => "$y", .None => "-" }}\t$says\t${std.text.show(r.look)}\t${std.text.show(r.origin)}\t${r.group}\t${r.repack}\t${std.text.join(r.languages, ",")}\t${std.text.join(r.subtitles, ",")}"
+}
+fn numbers(ns: Vec<u32>) -> str { std.text.join(ns.map { n => "$n" }, ",") }
