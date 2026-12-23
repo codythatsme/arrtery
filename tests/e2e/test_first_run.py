@@ -41,7 +41,7 @@ class FirstRun(E2E):
         self.assertEqual((known["busy"], known["unclear"], known["more"]), (False, [], 0))
         # Everything but what somebody said to leave alone.
         self.assertEqual((known["known"], known["of"]), (len(made) - 5, len(made) - 5))
-        self.assertEqual(robin("GET", "/api/quality")["films"]["size"], "small")
+        self.assertEqual(robin("GET", "/api/quality")["tv"]["size"], "small")
         self.assertTrue(any(t["title"] == "Harbour Nine" and t["year"] == 2017 for t in robin("GET", "/api/titles?words=harbour")["titles"]))
         self.no_strangers()
         self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem: " in line], [])

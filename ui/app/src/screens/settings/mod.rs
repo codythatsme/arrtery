@@ -54,7 +54,7 @@ impl Model {
             }
             Corner::Password => self.load(asks::owner(), |m| &mut m.owner),
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
-            Corner::About => {}
+            Corner::About => self.fetch_parts(),
         }
     }
 
