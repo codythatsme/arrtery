@@ -93,6 +93,7 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 `core.tend` takes one look at one grabber. Everything it knows is in the `Ledger`, and everything it decides is written there first, so it can be killed between any two steps. `book_model_tests` runs the real code through every state a small world can reach, killed at every step.
 
 - A post is out for good when it is damaged, locked, not what it said, or thrown out by a person. Missing or unclear, it is out at that grabber only. Stalled, it is out there for a week.
+- After a start, nothing is ordered from a grabber before it has been looked at once. Should our database have been put back to an older day, jobs of ours are still there under numbers that would be given out again.
 - One job gone for three looks was removed by hand. If every job we had there is gone at once, only the owner can say what happened, and nothing is fetched in their place until then.
 - Nothing that moves is hurried. After ten minutes, two hours or twelve hours without movement (tonight's, recent, back catalogue) another post is tried beside it. After six hours, a day or three days it is given up. The second clock stands still while something on our side is in the way.
 - Whole files are taken before a job is let go, however it ended.
@@ -134,7 +135,7 @@ What goes wrong is one line on standard error with the word `problem:` in it. Be
 
 ## Storage
 
-SQLite in WAL mode, one connection that writes and two that only read, all SQL in `store`. Of Blood's `sql` package we use the text, `sql"…"`, and the reading of rows, `@derive(sql.Row)`; asking, transactions and errors are `native.Db`'s. The file is private to its user (0600) because it holds keys. Migrations only go forward, run inside a transaction, and copy the database file aside first.
+SQLite in WAL mode, one connection that writes and two that only read, all SQL in `store`. A write has reached the disk when it returns (`synchronous = FULL`, `fullfsync`), so a power cut cannot take back an order that a grabber has heard of. Of Blood's `sql` package we use the text, `sql"…"`, and the reading of rows, `@derive(sql.Row)`; asking, transactions and errors are `native.Db`'s. The file is private to its user (0600) because it holds keys. Migrations only go forward, run inside a transaction, and copy the database file aside first.
 
 ## Security
 

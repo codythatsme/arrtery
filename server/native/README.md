@@ -46,7 +46,7 @@ let id = native.write { mut tx =>
 - Inside a transaction, ask through its `tx`. Asking beside it does not see what it changed; a second `write` in there waits for itself and fails as `Busy` after ten seconds.
 - `write` returns what its last line gives, so a last line like `tx.run(…)?` makes it a `Done`. Write `let _ =` in front when nobody wants it.
 - A list goes in as `sql"… WHERE id IN ${sql.list(ids)}"`. An empty list is `Wrong`, so check first.
-- A power cut may take back the last moments before it, never corrupt the file. SIGKILL and a crash take back nothing.
+- What was written stays written: a crash, SIGKILL or a power cut takes back nothing that `run` or `write` came back from, as long as the disk does not lie about having stored it. A write waits for the disk because of that, some milliseconds each, so put what belongs together into one `write`.
 - `NaN` is stored as NULL. That is SQLite's doing.
 
 ## Requests

@@ -5,7 +5,7 @@
                                                 sees to it), but the lock costs next to nothing. */
 #define SQLITE_OMIT_LOAD_EXTENSION 1
 #define SQLITE_DEFAULT_FOREIGN_KEYS 1
-#define SQLITE_DEFAULT_WAL_SYNCHRONOUS 1     /* NORMAL */
+#define SQLITE_DEFAULT_WAL_SYNCHRONOUS 2     /* FULL */
 #define SQLITE_DEFAULT_CKPTFULLFSYNC 1       /* On a Mac plain fsync stops at the drive's cache. */
 #define SQLITE_DQS 0                         /* "x" is a name, never text, so a misspelt column is an error. */
 #define SQLITE_TRUSTED_SCHEMA 0
