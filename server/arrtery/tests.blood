@@ -28,3 +28,21 @@ test "a header is found whatever its case" {
     assert a.header("content-type") == .Some("text/xml")
     assert a.header("etag") is .None
 }
+test "a pretend web answers what was written down, once each, and tells what was not" {
+    let key = Pair { key: "X-Key", value: "k" }
+    provide { Web.Canned([
+        Exchange { url: "http://a.example/one", sends: [key.clone()], answer: b"first" }
+        Exchange { url: "http://a.example/one", sends: [key.clone()], status: 404 }
+        Exchange { method: "POST", url: "http://a.example/two", body: .Some(b"x=1"), snag: .Some(Snag { cause: .Offline, said: "gone" }) }
+        Exchange { url: "http://a.example/three" }
+    ]) } {
+        let one = Ask { url: "http://a.example/one", headers: [Pair { key: "x-key", value: "k" }, Pair { key: "Accept", value: "*/*" }] }
+        assert Web.send(one)?.body == b"first"
+        assert Web.send(one)?.status == 404
+        assert (try Web.send(Ask { method: "POST", url: "http://a.example/two", body: b"x=1" })) is .Err(Snag { cause: .Offline, .. })
+        assert (try Web.send(one)) is .Err(Snag { cause: .Unclear, .. })
+        assert (try Web.send(Ask { method: "POST", url: "http://a.example/three" })) is .Err(_)
+        assert Canned.asks().len() == 5
+        assert Canned.unmet() == ["not expected: GET http://a.example/one", "not expected: POST http://a.example/three", "never asked: GET http://a.example/three"]
+    }
+}

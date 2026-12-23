@@ -41,7 +41,7 @@ pub shareable service Disk {
     fn settle(path: str) fails { DiskTrouble }
 
     priv fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble }
-    priv fn copy_some(k: Copying, most: u64) -> u64 fails { DiskTrouble }
+    priv fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble }
     priv fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble }
 }
 
@@ -56,7 +56,7 @@ pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { 
     defer { if !whole { Disk.copy_end(k, to, false) ?? () } }
     let done = 0u64
     loop {
-        done = Disk.copy_some(k, PIECE)?
+        done = Disk.copy_some(k, to, PIECE)?
         if !tell(done, k.total) { fail DiskTrouble { why: .Stopped, said: "Copying to $to was stopped." } }
         if done >= k.total { break }
     }
@@ -64,50 +64,111 @@ pub fn copy(from: str, to: str, tell: |u64, u64| -> bool from { tell }) needs { 
     Disk.copy_end(k, to, true)?
 }
 
-/// The disk of this machine.
+/// The disks of this machine.
 pub layer Disk.Real: Disk needs { C } {
-    fn room(path: str) -> Room fails { DiskTrouble } {
-        provide { std.mem.Arena } {
-            let r = Room { free: 0, total: 0 }
-            check(C.disk_room(c_path(path)?, mut r.free, mut r.total), path)?
-            r
-        }
-    }
-    fn together(a: str, b: str) -> bool fails { DiskTrouble } {
-        provide { std.mem.Arena } {
-            let rc = C.disk_together(c_path(a)?, c_path(b)?)
-            check(rc, a)?
-            rc == 1
-        }
-    }
-    fn link(from: str, to: str) fails { DiskTrouble } {
-        provide { std.mem.Arena } { check(C.disk_link(c_path(from)?, c_path(to)?), to)? }
-    }
-    fn rename(from: str, to: str, over: bool) fails { DiskTrouble } { rename_file(from, to, over)? }
-    fn settle(path: str) fails { DiskTrouble } { settle_file(path)? }
-    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } {
-        provide { std.mem.Arena } {
-            let total = 0u64
-            let rc = 0i32
-            let k = C.disk_copy_begin(c_path(from)?, c_path(to)?, mut total, mut rc)
-            check(rc, to)?
-            Copying { k, total }
-        }
-    }
-    fn copy_some(k: Copying, most: u64) -> u64 fails { DiskTrouble } {
-        let n = C.disk_copy_some(k.k, most)
-        if n < 0 { fail disk_trouble((-n).to_i32(), "the copy") }
-        n.to_u64()
-    }
-    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } { check(C.disk_copy_end(k.k, if keep { 1 } else { 0 }), to)? }
+    fn room(path: str) -> Room fails { DiskTrouble } { real_room(path)? }
+    fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? }
+    fn link(from: str, to: str) fails { DiskTrouble } { real_link(from, to)? }
+    fn rename(from: str, to: str, over: bool) fails { DiskTrouble } { real_rename(from, to, over)? }
+    fn settle(path: str) fails { DiskTrouble } { real_settle(path)? }
+    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } { real_copy_begin(from, to)? }
+    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble } { real_copy_some(k, to, most)? }
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } { real_copy_end(k, to, keep)? }
 }
 
-priv fn rename_file(from: str, to: str, over: bool) needs { C } fails { DiskTrouble } {
-    provide { std.mem.Arena } { check(C.disk_rename(c_path(from)?, c_path(to)?, if over { 1 } else { 0 }), to)? }
+/// For tests: real files below `top`, a temporary folder, where every folder directly in it is a disk of its own with
+/// as much room as the test says. Between two of them nothing can be linked or renamed.
+pub layer Disk.Pretend(top: str): Disk, Drives needs { C } {
+    let free: std.sync.Mutex<Map<str, u64>> = std.sync.Mutex.new<Map<str, u64>>(Map.new())
+    defer forget_drives(move free)
+    fn room(path: str) -> Room fails { DiskTrouble } {
+        real_room(path)?
+        Room { free: free_on(free, drive_of(top, path)), total: PRETEND_TOTAL }
+    }
+    fn together(a: str, b: str) -> bool fails { DiskTrouble } { real_together(a, b)? && drive_of(top, a) == drive_of(top, b) }
+    fn link(from: str, to: str) fails { DiskTrouble } {
+        one_drive(top, from, to)?
+        real_link(from, to)?
+    }
+    fn rename(from: str, to: str, over: bool) fails { DiskTrouble } {
+        one_drive(top, from, to)?
+        real_rename(from, to, over)?
+    }
+    fn settle(path: str) fails { DiskTrouble } { real_settle(path)? }
+    fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } { real_copy_begin(from, to)? }
+    fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble } {
+        let done = real_copy_some(k, to, most)?
+        if done > free_on(free, drive_of(top, to)) { fail disk_trouble(3_000, to) }
+        done
+    }
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } {
+        real_copy_end(k, to, keep)?
+        if keep { take_from(free, drive_of(top, to), k.total) }
+    }
+    fn set_free(drive: str, bytes: u64) { free.with { mut m => m.insert(drive.clone(), bytes) } }
 }
-priv fn settle_file(path: str) needs { C } fails { DiskTrouble } {
+
+/// What a test may do to the disks of `Disk.Pretend`.
+pub shareable service Drives { fn set_free(drive: str, bytes: u64) }
+
+priv const PRETEND_TOTAL: u64 = 1_000_000_000_000
+priv fn drive_of(top: str, path: str) -> str {
+    if !path.starts_with("$top/") { return "" }
+    let below = path[top.len() + 1..]
+    let at = below.find("/") catch { std.NotFound { .. } => return below.clone() }
+    below[..at].clone()
+}
+priv fn one_drive(top: str, from: str, to: str) fails { DiskTrouble } { if drive_of(top, from) != drive_of(top, to) { fail disk_trouble(4_000, to) } }
+priv fn free_on(free: std.sync.Mutex<Map<str, u64>>, drive: str) -> u64 { free.with { mut m => m.get_cloned(drive) ?? PRETEND_TOTAL } }
+priv fn take_from(free: std.sync.Mutex<Map<str, u64>>, drive: str, bytes: u64) {
+    free.with { mut m =>
+        let left = m.get_cloned(drive) ?? PRETEND_TOTAL
+        m.insert(drive.clone(), left - std.num.min(left, bytes))
+    }
+}
+priv fn forget_drives(move free: std.sync.Mutex<Map<str, u64>>) { let _ = std.sync.Mutex.into_inner(move free) }
+
+// ---- the calls themselves
+
+priv fn real_room(path: str) -> Room needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } {
+        let r = Room { free: 0, total: 0 }
+        check(C.disk_room(c_path(path)?, mut r.free, mut r.total), path)?
+        r
+    }
+}
+priv fn real_together(a: str, b: str) -> bool needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } {
+        let rc = C.disk_together(c_path(a)?, c_path(b)?)
+        check(rc, "$a or $b")?
+        rc == 1
+    }
+}
+priv fn real_link(from: str, to: str) needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } { check_both(C.disk_link(c_path(from)?, c_path(to)?), from, to)? }
+}
+priv fn real_rename(from: str, to: str, over: bool) needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } { check_both(C.disk_rename(c_path(from)?, c_path(to)?, if over { 1 } else { 0 }), from, to)? }
+}
+priv fn real_settle(path: str) needs { C } fails { DiskTrouble } {
     provide { std.mem.Arena } { check(C.disk_settle(c_path(path)?), path)? }
 }
+priv fn real_copy_begin(from: str, to: str) -> Copying needs { C } fails { DiskTrouble } {
+    provide { std.mem.Arena } {
+        let total = 0u64
+        let rc = 0i32
+        let k = C.disk_copy_begin(c_path(from)?, c_path(to)?, mut total, mut rc)
+        check_both(rc, from, to)?
+        Copying { k, total }
+    }
+}
+priv fn real_copy_some(k: Copying, to: str, most: u64) -> u64 needs { C } fails { DiskTrouble } {
+    let n = C.disk_copy_some(k.k, most)
+    if n < 0 { fail disk_trouble((-n).to_i32(), to) }
+    n.to_u64()
+}
+priv fn real_copy_end(k: Copying, to: str, keep: bool) needs { C } fails { DiskTrouble } { check(C.disk_copy_end(k.k, if keep { 1 } else { 0 }), to)? }
+
 priv fn folder_of(path: str) -> str {
     let at = path.rfind("/") catch { _ => return "." }
     if at == 0 { "/" } else { path[..at] }
@@ -118,6 +179,12 @@ priv fn c_path(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { DiskTr
 }
 priv fn check(rc: i32, path: str) fails { DiskTrouble } {
     if rc < 0 { fail disk_trouble(-rc, path) }
+}
+
+/// The system does not say which of the two it missed.
+priv fn check_both(rc: i32, from: str, to: str) fails { DiskTrouble } {
+    if rc < 0 && -rc / 1_000 == 1 { fail DiskTrouble { why: .Missing, said: "$from is not there, or the folder for $to is not." } }
+    check(rc, to)?
 }
 
 /// `code` is what `bad` in disk.c makes: what it means, times a thousand, and the system's own number.
