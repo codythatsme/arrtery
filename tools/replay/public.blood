@@ -1,0 +1,68 @@
+/// A public list of shows, to see how many strangers would be let in. One JSON list a line:
+/// name, year, TheTVDB id, kind, language, country, weight.
+namespace replay
+
+struct Other { name: str, year: str, tvdb: u64, country: str }
+
+fn public_titles(path: str, series: Vec<Series>) -> Vec<Other> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let ours: Set<u64> = Set.new()
+    for s in series {
+        ours.insert(s.tvdb)
+    }
+    let out: Vec<Other> = []
+    for v in lines<std.json.Value>(path)? {
+        let id = (v.at_view(2) ?? std.json.Value.Null).as_u64() ?? 0
+        if !ours.contains(id) {
+            out.push(Other { name: text(v, 0), year: text(v, 1), tvdb: id, country: text(v, 5) })
+        }
+    }
+    out
+}
+fn text(v: std.json.Value, i: u64) -> str { (v.at_view(i) ?? std.json.Value.Null).as_str() ?? "" }
+
+fn plain(name: str) -> str { parse.squash(parse.words(name)) }
+
+/// Our shows whose name another show has too.
+fn namesakes(series: Vec<Series>, others: Vec<Other>) -> Vec<u64> {
+    let names: Set<str> = Set.new()
+    for o in others {
+        names.insert(plain(o.name))
+    }
+    let out: Vec<u64> = []
+    for s in series {
+        let bare = parse.read(s.title).title
+        if names.contains(plain(s.title)) || names.contains(plain(bare)) {
+            out.push(s.id)
+        }
+    }
+    out
+}
+
+fn dots(name: str) -> str {
+    std.text.join(parse.words(name).map { w => w.text.clone() }, ".")
+}
+
+fn strangers(others: Vec<Other>, known: parse.Known, title: str) needs { std.sys.Stdio } {
+    let plainly: u64 = 0
+    let with_year: u64 = 0
+    let years: u64 = 0
+    let with_country: u64 = 0
+    let countries: u64 = 0
+    let fansub: u64 = 0
+    for o in others {
+        let name = dots(o.name)
+        plainly = plainly + takes(known, "$name.S02E05.1080p.WEB.h264-GRP")
+        if !o.year.is_empty() {
+            years = years + 1
+            with_year = with_year + takes(known, "$name.${o.year}.S02E05.1080p.WEB.h264-GRP")
+        }
+        if !o.country.is_empty() {
+            countries = countries + 1
+            let code = if o.country == "GB" { "UK" } else { o.country }
+            with_country = with_country + takes(known, "$name.$code.S02E05.1080p.WEB.h264-GRP")
+        }
+        fansub = fansub + takes(known, "[Grp] ${o.name} - 05 (1080p) [ABCD1234].mkv")
+    }
+    say("  $title: by name ${part(plainly, others.len())}, with its year $with_year of $years, with its country $with_country of $countries, as a fansub $fansub")
+}
+fn takes(known: parse.Known, name: str) -> u64 { if accepted(known.fit(parse.read(name))) { 1 } else { 0 } }
