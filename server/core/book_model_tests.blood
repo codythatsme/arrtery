@@ -486,3 +486,24 @@ test "the model notices a store, a client or a memory that makes mistakes" {
         verify.breaks(c.0, explored(c.1), op: .Some("book"), kind: .Some(verify.FailureKind.Custom(c.2.clone()))).assert_caught()
     }
 }
+
+impl verify.Named<Act> for Small {
+    fn action_name(m: Self, a: Act) -> str { "$a" }
+}
+test "long walks through everything at once" {
+    let m = Small { posts: ["a", "b", "c"], kills: 6, wipes: 2, removals: 2, stops: 2, naps: 2, rivals: 2, trouble: true }
+    let v = verify.spec<Small, World, Act>(m).try_campaign(.{ name: "book", seed: 41, trials: 400, max_steps: 60 })
+    v.assert_ok()
+}
+test "killed again and again while noticing that everything vanished, it still asks about all of it" {
+    let m = Small { posts: ["a", "c"], kills: 9 }
+    let w = World { kills: 9, wipes: 1 }
+    let acts: Vec<Act> = [.Chase { kill: .None }, .Look { kill: .None }, .Look { kill: .None }, .Wipe]
+    for _ in 0..6 { acts.push(.Look { kill: .Some(1) }) }
+    for a in acts { w = m.go(w, a) }
+    let marked = w.pages.orders.count({ o => o.absent > 0 && o.together })
+    assert marked == 2
+    w = m.go(w, .Answer { removed: true })
+    for _ in 0..4 { w = m.go(w, .Look { kill: .None }) }
+    assert m.broken_by(w).is_empty() && !w.judged
+}
