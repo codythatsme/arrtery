@@ -34,22 +34,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Kept apart from saving, so that a failed run need not build everything again.
       - &tools
         name: Toolchains and tools, by pinned version
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &tools-path |
             ~/.blood
             ~/.rustup/toolchains
             ~/.rustup/update-hashes
             ~/.cache/arrtery/tools
+            ~/.cache/blood
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood', 'ui/rust-toolchain.toml') }}
       - &built
         name: Rust dependencies, by Cargo.lock
-        if: hashFiles('ui/Cargo.lock') != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: built
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &built-path |
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cache/arrtery/target
@@ -65,6 +68,20 @@ jobs:
       - &verify
         name: ./dev verify
         run: ./dev verify
+      - &save-tools
+        name: Save the tools
+        if: ${{ !cancelled() && steps.tools.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *tools-path
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - &save-built
+        name: Save the Rust dependencies
+        if: ${{ !cancelled() && steps.built.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *built-path
+          key: ${{ steps.built.outputs.cache-primary-key }}
       - &keep
         name: Keep the logs and pictures of a failure
         if: failure()
@@ -86,4 +103,6 @@ jobs:
       - *tools
       - *built
       - *verify
+      - *save-tools
+      - *save-built
       - *keep
