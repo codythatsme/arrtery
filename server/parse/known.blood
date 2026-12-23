@@ -1,0 +1,244 @@
+/// The titles names are compared with, and every way they are written.
+namespace parse
+
+@derive(Copy, Eq, Show) pub enum Kind { Film, Show }
+
+pub struct Title {
+    id: u64
+    kind: Kind
+    name: str
+    year: Option<u32> = .None
+    country: str = ""                 // where it was made, as "US"
+    aliases: Vec<Alias> = []
+    has_namesake: bool = false        // another real title has this name too, known to us or not
+    units: Vec<Unit> = []             // a film has one
+    numberings: Vec<Numbering> = []   // of a show
+}
+/// `season` is set when the name is only used for that one. With a `year` or `country`, a release must state it too.
+pub struct Alias { name: str, season: Option<u32> = .None, year: Option<u32> = .None, country: str = "" }
+pub struct Unit { id: u64, name: str = "", airs: Option<Day> = .None }
+
+/// One way of counting a show's episodes. With `seasons` off it counts from the first episode on, as fansubs do.
+/// A show without such a numbering is never matched by a bare number. An empty one is filled in by counting.
+pub struct Numbering { name: str, seasons: bool = true, spots: Vec<Spot> = [] }
+@derive(Copy, Eq, Show) pub struct Spot { season: u32 = 0, episode: u32, unit: u64 }
+
+/// Built once when titles change, and then asked about every name that comes by.
+pub struct Known {
+    titles: Vec<Title>
+    priv keys: Map<str, Vec<Key>>
+    priv unit_names: Vec<Vec<str>>    // run together, beside `titles[i].units`
+    priv longest: u64                 // the longest key, so that looking stops early
+}
+
+/// One way of writing one title.
+@derive(Eq, Show) priv struct Key {
+    title: u64                        // index into `titles`
+    film: bool
+    main: bool                        // the title's own name, not an alias
+    loose: bool = false               // written less exactly than usual: "Quiet Harbour" for "The Quiet Harbour"
+    words: u64 = 0
+    season: Option<u32> = .None
+    year: Option<u32> = .None         // the name carries it
+    country: str = ""
+    must: bool = false                // a release that leaves out the year or country means something else
+    said: bool = false                // the year or country is part of these very words
+    shared: bool = false              // another title we know has the same name
+}
+
+pub fn Known.of(move titles: Vec<Title>) -> Known {
+    let k = Known { titles: [], keys: Map.new(), unit_names: [], longest: 0 }
+    for i in 0..titles.len() {
+        let t = titles[i]
+        let film = t.kind is .Film
+        add_name(mut k, t, t.name, Key { title: i, film, main: true })
+        for a in t.aliases {
+            let must = a.year is .Some(_) || !a.country.is_empty()
+            add_name(mut k, t, a.name, Key { title: i, film, main: false, season: a.season, year: a.year, country: a.country.clone(), must })
+        }
+        k.unit_names.push([squash(words(u.name)) for u in t.units])
+    }
+    for t in mut titles {
+        count_up(mut t)
+    }
+    k.titles = titles
+    mark_shared(mut k)
+    k
+}
+
+/// Fills in an empty count from the first episode, from the first way of counting that has seasons.
+priv fn count_up(mut t: Title) {
+    let spots: Vec<Spot> = []
+    for n in t.numberings {
+        if n.seasons && spots.is_empty() {
+            spots = [s for s in n.spots if s.season > 0]
+        }
+    }
+    spots.sort_by_key { s => s.season.to_u64() * 100000 + s.episode.to_u64() }
+    for n in mut t.numberings {
+        if !n.seasons && n.spots.is_empty() {
+            for i in 0..spots.len() {
+                n.spots.push(Spot { episode: i.to_u32() + 1, unit: spots[i].unit })
+            }
+        }
+    }
+}
+
+/// Two titles with the same name of their own cannot be told apart by it.
+priv fn mark_shared(mut k: Known) {
+    k.keys.for_each_mut { _, mut keys => share(mut keys) }
+}
+priv fn share(mut keys: Vec<Key>) {
+    let own: Vec<Key> = [key.clone() for key in keys if key.main && !key.loose && !key.must && !key.said]
+    for key in mut keys {
+        let title = key.title
+        let film = key.film
+        key.shared = own.any({ o => o.title == title }) && own.any({ o => o.title != title && o.film == film })
+    }
+}
+
+priv fn add_name(mut k: Known, t: Title, name: str, base: Key) {
+    let w = words(name)
+    if w.is_empty() {
+        return
+    }
+    let key = Key { words: w.len(), ..base.clone() }
+    // "The Lamp (2019)", "The Lamp (US)": people who add that tell it apart from another one.
+    let end = w.len()
+    while end > 1 {
+        let text = word(w, end - 1)
+        let year = year(text)
+        if key.year is .None && year is .Some(_) && (w[end - 1].bracket != 0 || year == t.year) {
+            key.year = year
+        } else if key.country.is_empty() && country_at(w, end - 1) is .Some(c) && c.used == 1 && (w[end - 1].bracket != 0 || w[end - 1].loud || text.len() > 3) {
+            key.country = c.code
+            key.must = key.must || w[end - 1].bracket == 0      // "Lamp Australia" is never called just "Lamp"
+        } else {
+            break
+        }
+        key.must = key.must || !key.main
+        end = end - 1
+    }
+    // An alias such as "Hoshi no Umi S2" also teaches us "Hoshi no Umi", but not that it means season 2.
+    let short: Option<u64> = .None
+    if !key.main {
+        for from in 1..end {
+            if season_at(w, from) is .Some(s) && from + s.used == end {
+                short = .Some(from)
+                if key.season is .None {
+                    key.season = .Some(s.season)
+                }
+                break
+            }
+        }
+    }
+    if end < w.len() {
+        // Written out in full, the name says it all by itself.
+        spell(mut k, name, w[..], Key { said: true, ..key.clone() })
+    }
+    spell(mut k, name, w[..end], key)
+    if short is .Some(from) {
+        spell(mut k, name, w[..from], Key { season: .None, words: from, ..key.clone() })
+    }
+}
+
+/// What is left of a title once everything that people write differently is gone. Two titles for which this is
+/// the same are namesakes: a release name cannot tell them apart.
+pub fn plain_name(name: str) -> str {
+    let w = words(name)
+    let end = w.len()
+    while end > 1 && w[end - 1].bracket != 0 && (year(word(w, end - 1)) is .Some(_) || country_at(w, end - 1) is .Some(_)) {
+        end = end - 1
+    }
+    counted_squash(w[..end])
+}
+
+/// Files a name under every way groups write it.
+priv fn spell(mut k: Known, name: str, w: [Word], key: Key) {
+    let plain = squash(w)
+    file(mut k, plain, key)
+    let loose = Key { loose: true, ..key.clone() }
+    file(mut k, counted_squash(w), loose)
+    // A film has its year to go by. "The Lamp" and "Lamp" could well be two shows.
+    if (w.len() > 2 || w.len() == 2 && key.film) && word(w, 0) is "the" | "a" | "an" {
+        file(mut k, squash(w[1..]), loose)
+    }
+    let short = ""
+    let bare = ""
+    for x in w {
+        let raw = name[x.from..x.to]
+        let owned = x.text.len() > 3 && x.text.ends_with("s") && (raw.contains("'") || raw.contains("’"))
+        short.push(if owned { x.text[..x.text.len() - 1] } else { x.text })        // "Fern's" as "Fern"
+        if !raw.starts_with("&") {
+            bare.push(x.text)
+        }
+    }
+    file(mut k, short, loose)
+    file(mut k, bare, key)
+}
+
+priv fn file(mut k: Known, text: str, key: Key) {
+    if text.is_empty() {
+        return
+    }
+    k.longest = std.num.max(k.longest, text.len())
+    if k.keys.index_of_str_opt(text) is .Some(at) {
+        // A title's own name was filed first. An alias that is spelled the same adds nothing, and must not take
+        // away that "Lamp Australia" is only meant when the release says Australia.
+        let same = k.keys.values_view()[at].any { have => have.title == key.title && (have.main || have.season == key.season && have.year == key.year && have.country == key.country) }
+        if !same {
+            k.keys.push_at(at, key.clone())
+        }
+        return
+    }
+    k.keys.insert(text.clone(), Vec.filled(1, key.clone()))
+}
+
+/// "II", "Two" and "2" are the same in a title, and so are "Part" and "Pt".
+priv fn counted_squash(w: [Word]) -> str {
+    let out = ""
+    for x in w {
+        push_counted(mut out, x.text)
+    }
+    out
+}
+priv fn push_counted(mut out: str, text: str) {
+    match text {
+        "vol" | "volume" => {}
+        "pt" => out.push("part"),
+        "pt1" | "pt2" | "pt3" => {
+            out.push("part")
+            out.push(text[2..])
+        }
+        _ => match counted(text) {
+            .Some(n) if number(text) is .None => out.push("$n"),
+            _ => out.push(text),
+        },
+    }
+}
+
+/// A title found in a name: `from` is its first word, `to` the one behind it.
+@derive(Eq, Show) priv struct Hit { from: u64, to: u64, key: Key }
+
+/// Every known title that starts at the word `from`.
+priv fn hits_at(k: Known, words: [Word], from: u64, mut out: Vec<Hit>) {
+    let plain = ""
+    let loose = ""
+    for i in from..words.len() {
+        plain.push(words[i].text)
+        push_counted(mut loose, words[i].text)
+        if loose.len() > k.longest && plain.len() > k.longest {
+            return
+        }
+        if k.keys.get_view_str(plain) is .Some(keys) {
+            for j in 0..keys.len() {
+                out.push(Hit { from, to: i + 1, key: keys[j].clone() })
+            }
+        }
+        if loose != plain && k.keys.get_view_str(loose) is .Some(keys) {
+            for j in 0..keys.len() {
+                out.push(Hit { from, to: i + 1, key: Key { loose: true, ..keys[j].clone() } })
+            }
+        }
+    }
+}

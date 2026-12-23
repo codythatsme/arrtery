@@ -1,0 +1,101 @@
+/// Days, as release names and episode lists write them.
+namespace parse
+
+@derive(Copy, Eq, Ord, Show) pub struct Day { year: u32, month: u32, day: u32 }
+
+/// Only a day that exists.
+pub fn Day.of(year: u32, month: u32, day: u32) -> Option<Day> {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let last: u32 = match month {
+        2 => if leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return .None,
+    }
+    if year < 1900 || year > 2100 || day < 1 || day > last { .None } else { .Some(Day { year, month, day }) }
+}
+
+/// The day at the front of "2026-12-24" or "2026-12-24T20:00:00Z".
+pub fn Day.read(text: str) -> Option<Day> {
+    if text.len() < 10 || text.byte(4) != '-' || text.byte(7) != '-' {
+        return .None
+    }
+    Day.of(number_in(text, 0, 4)?, number_in(text, 5, 7)?, number_in(text, 8, 10)?)
+}
+
+/// Days since 1 January 1900, for telling how far apart two are.
+pub fn Day.count(d: Day) -> i64 {
+    // March comes first, so the leap day is the last of the year.
+    let y = if d.month > 2 { d.year } else { d.year - 1 }
+    let m = if d.month > 2 { d.month - 3 } else { d.month + 9 }
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d.day
+    days.to_i64() - 693902
+}
+
+/// `days` holds two when "05.06.2026" could be read either way.
+@derive(Eq, Show) pub struct Dated { days: Vec<Day>, used: u64 }
+
+pub fn day_at(words: [Word], i: u64) -> Option<Dated> {
+    let a = word(words, i)
+    let b = word(words, i + 1)
+    let c = word(words, i + 2)
+    if a.len() == 8 && number(a) is .Some(_) {
+        let day = Day.of(number_in(a, 0, 4)?, number_in(a, 4, 6)?, number_in(a, 6, 8)?)?
+        return .Some(Dated { days: [day], used: 1 })
+    }
+    if year(a) is .Some(y) {
+        let day = if b.len() == 2 && c.len() == 2 { Day.of(y, number(b)?, number(c)?)? } else { Day.of(y, month(b)?, day_number(c)?)? }
+        return .Some(Dated { days: [day], used: 3 })
+    }
+    let y = year(c)?
+    if month(b) is .Some(m) {
+        return .Some(Dated { days: [Day.of(y, m, day_number(a)?)?], used: 3 })
+    }
+    if month(a) is .Some(m) {
+        return .Some(Dated { days: [Day.of(y, m, day_number(b)?)?], used: 3 })
+    }
+    if a.len() != 2 || b.len() != 2 {
+        return .None
+    }
+    let days: Vec<Day> = []
+    if Day.of(y, number(b)?, number(a)?) is .Some(d) {
+        days.push(d)
+    }
+    if Day.of(y, number(a)?, number(b)?) is .Some(d) && !days.contains(d) {
+        days.push(d)
+    }
+    if days.is_empty() { .None } else { .Some(Dated { days, used: 3 }) }
+}
+
+/// "9", "9th".
+priv fn day_number(text: str) -> Option<u32> {
+    if text.len() < 3 { number(text) } else { ordinal(text) }
+}
+
+/// "2nd" is 2.
+pub fn ordinal(text: str) -> Option<u32> {
+    let end = digits(text, 0)
+    if end > 2 || !(text[end..] is "st" | "nd" | "rd" | "th") {
+        return .None
+    }
+    number_in(text, 0, end)
+}
+
+priv fn month(text: str) -> Option<u32> {
+    let n: u32 = match text {
+        "jan" | "january" => 1,
+        "feb" | "february" => 2,
+        "mar" | "march" => 3,
+        "apr" | "april" => 4,
+        "may" => 5,
+        "jun" | "june" => 6,
+        "jul" | "july" => 7,
+        "aug" | "august" => 8,
+        "sep" | "sept" | "september" => 9,
+        "oct" | "october" => 10,
+        "nov" | "november" => 11,
+        "dec" | "december" => 12,
+        _ => return .None,
+    }
+    .Some(n)
+}

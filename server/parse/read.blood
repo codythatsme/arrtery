@@ -1,0 +1,311 @@
+/// Reading a name with no idea of what it could be.
+namespace parse
+
+/// All that a name says. What it does not say is absent, never guessed.
+@derive(Eq, Show) pub struct Read {
+    name: str
+    title: str = ""               // the best guess: what stands before the episode, the year or the technical end
+    year: Option<u32> = .None
+    country: str = ""             // as "US"
+    says: Says = .Nothing
+    look: Option<Look> = .None
+    origin: Option<Origin> = .None
+    remux: bool = false           // the disc's own picture, not made smaller
+    whole_disc: bool = false      // the disc with its menus. There is no one file to play.
+    video: Option<Video> = .None
+    bits: Option<u32> = .None
+    bright: Vec<Bright> = []
+    three_d: bool = false
+    sounds: Vec<Sound> = []
+    atmos: bool = false
+    channels: str = ""            // as "5.1"
+    languages: Vec<str> = []      // spoken, as "en"
+    subtitles: Vec<str> = []      // written, as "en"
+    many_languages: bool = false  // "MULTi", "DUAL"
+    group: str = ""
+    repack: u32 = 0               // 1 for the second try, 2 for the third
+    sample: bool = false
+    extras: bool = false          // trailers, a documentary: something beside the film or show
+    posted: Option<Day> = .None   // not in the name. Whoever knows it may fill it in, and `Known.fit` will use it.
+    priv words: Vec<Word> = []
+}
+
+pub fn read(name: str) -> Read {
+    let words = words(name)
+    let r = Read { name: name.clone() }
+    let from = title_start(words)
+    if from < words.len() {
+        let end = guess_title(words, from, mut r)
+        technical_end(words, end, mut r)
+    }
+    r.words = words
+    r
+}
+
+/// Where titles can begin: at the front, behind leading brackets, a site or an "a.k.a.", and where a quote or a long bracket opens.
+pub fn title_starts(words: [Word]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if words.is_empty() {
+        return out
+    }
+    out.push(0)
+    let i: u64 = 0
+    while i < words.len() && words[i].bracket != 0 {
+        let end = i
+        while end < words.len() && words[end].bracket == words[i].bracket {
+            end = end + 1
+        }
+        if end - i > 4 && i > 0 {
+            out.push(i)
+        }
+        if end < words.len() {
+            out.push(end)
+        }
+        i = end
+    }
+    if site(words, i) is .Some(behind) {
+        out.push(behind)
+    }
+    for i in 1..words.len() {
+        let aka = word(words, i - 1) == "aka" || (word(words, i - 1) == "a" && i > 2 && word(words, i - 2) == "k" && word(words, i - 3) == "a")
+        // "Название / Title (2019)"
+        let slash = words[i].gap == " / "
+        if (words[i].gap.contains("\"") || aka || slash) && out.len() < 12 {
+            out.push(i)
+        }
+    }
+    out
+}
+
+priv fn title_start(words: [Word]) -> u64 {
+    let starts = title_starts(words)
+    let from: u64 = 0
+    // The last one that is not inside a bracket and not an "a.k.a.": a site or a group may come before it.
+    for s in starts {
+        if s < words.len() && (from == s || words[from].bracket != 0 || site(words, from) is .Some(_) || words[s].gap.contains("\"") && s < file_name(words).to) {
+            from = s
+        }
+    }
+    from
+}
+
+/// Fills in title, year, country and what the name holds. Answers where the rest of the name begins.
+priv fn guess_title(words: [Word], from: u64, mut r: Read) -> u64 {
+    let m = marker(words, if untitled(words, from) { from } else { from + 1 })
+    let end = m.at
+    let rest = m.to
+    // "Lantern.7.2019.1080p" is a film with a 7 in its name.
+    let bare = m.says is .Numbers { season: .None, marked: false, .. } && !gap(words, m.at).contains("-") && words[m.at].bracket == 0
+    if bare || m.says is .Nothing {
+        let stop = first_technical(words, from + 1)
+        if last_year(words, from + 1, stop) is .Some(at) && (at >= m.to || m.says is .Nothing) {
+            r.year = year(word(words, at))
+            r.title = title_text(r.name, words, from, at)
+            return at + 1
+        }
+        if m.says is .Nothing {
+            while stop > from + 1 && stop == words.len() && file_end(word(words, stop - 1)) && gap(words, stop - 1) == "." {
+                stop = stop - 1
+            }
+            r.title = title_text(r.name, words, from, stop)
+            return stop
+        }
+    }
+    // Year and country stand at the end of a show's name: "Lantern.US.2019.S01E02".
+    while end > from + 1 {
+        if r.year is .None && year(word(words, end - 1)) is .Some(y) {
+            r.year = .Some(y)
+        } else if r.country.is_empty() && country_at(words, end - 1) is .Some(c) && words[end - 1].loud {
+            r.country = c.code
+        } else {
+            break
+        }
+        end = end - 1
+    }
+    for i in m.at..m.to {
+        let text = word(words, i)
+        let v = text.rfind("v") ?? 0
+        if v > 0 && again_of(text[v..]) is .Some(n) {
+            r.repack = std.num.max(r.repack, n)                  // "05v2"
+        }
+    }
+    r.title = title_text(r.name, words, from, end)
+    r.says = m.says.clone()
+    r.extras = m.says is .Odd(_) && m.to > 0 && extra(word(words, m.to - 1))
+    rest
+}
+
+/// "S01E02.mkv", "Season 1": a file or folder that leaves the title to the folder above.
+priv fn untitled(words: [Word], from: u64) -> bool {
+    if stated(word(words, from)) is .Some(s) && !s.episodes.is_empty() {
+        return true
+    }
+    season_at(words, from) is .Some(s) && (from + s.used >= words.len() || technical(words, from + s.used))
+}
+
+/// The last year from `from` on, which is a film's own: "2031.2019.1080p".
+pub fn last_year(words: [Word], from: u64, to: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in from..to {
+        if year(word(words, i)) is .Some(_) {
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+priv fn title_text(name: str, words: [Word], from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to {
+        if !out.is_empty() {
+            out.push(" ")
+        }
+        let raw = name[words[i].from..words[i].to]
+        out.push(if raw.starts_with("&") { "&" } else { raw })
+    }
+    out
+}
+
+/// Where the technical end begins: its first certain word, and the labels right before it.
+pub fn tail_start(words: [Word], from: u64, group: Option<Span>) -> u64 {
+    let at = first_technical(words, from)
+    if group is .Some(g) && g.from >= from && g.from < at {
+        at = g.from
+    }
+    while at > from && label(words, at - 1) {
+        at = at - 1
+    }
+    at
+}
+
+/// Fills in everything behind the title and episode.
+priv fn technical_end(words: [Word], from: u64, mut r: Read) {
+    let group = group(words)
+    if group is .Some(g) {
+        r.group = r.name[words[g.from].from..words[g.to - 1].to].clone()
+    }
+    r.sample = word(words, 0) == "sample" || word(words, words.len() - 1) == "sample"
+    let tail = tail_start(words, from, group)
+    for i in from..tail {
+        r.extras = r.extras || (r.says is .Nothing && extra(word(words, i)) && !gap(words, i).contains("+"))
+    }
+    let sharp = false
+    let certain = false           // about where it came from: an episode's name can end in "Web"
+    let written = false           // inside "Sub.Ita.Eng"
+    let i = tail
+    while i < words.len() {
+        if group is .Some(g) && i >= g.from && i < g.to {
+            i = g.to
+            continue
+        }
+        let text = word(words, i)
+        if look_of(text) is .Some(look) && !sharp {
+            r.look = .Some(look)
+            sharp = true
+        } else if text is "4k" | "uhd" | "2160" && !sharp {
+            r.look = .Some(.P2160)
+        } else if text is "fhd" | "1080" && r.look is .None {
+            r.look = .Some(.P1080)
+        } else if text == "720" && r.look is .None {
+            r.look = .Some(.P720)
+        }
+        if again_of(text) is .Some(n) {
+            // "REAL.PROPER" is a proper of a proper.
+            r.repack = std.num.max(r.repack, if i > 0 && word(words, i - 1) == "real" { n + 1 } else { n })
+        }
+        r.remux = r.remux || text is "remux" | "bdremux"
+        r.whole_disc = r.whole_disc || text is "bdmv" | "bdiso" | "iso" | "bd25" | "bd50" | "bd66" | "bd100" | "dvd5" | "dvd9"
+            || text == "complete" && (origin_at(words, i + 1) is .Some(_) || word(words, i + 1) == "uhd" && origin_at(words, i + 2) is .Some(_)) && r.says is .Nothing
+        r.three_d = r.three_d || text is "3d" | "hsbs" | "bd3d" | "hou"
+        r.sample = r.sample || text == "sample"
+        r.extras = r.extras || (r.says is .Nothing && extra(text) && !gap(words, i).contains("+"))
+        r.many_languages = r.many_languages || text is "multi" | "multi2" | "multi3" | "multi4" | "multilang" | "dual" | "dl" | "ml"
+        if r.video is .None {
+            r.video = video_at(words, i)
+        }
+        if r.bits is .None {
+            r.bits = bits_at(words, i)
+        }
+        if bright_at(words, i) is .Some(b) && !r.bright.contains(b) {
+            r.bright.push(b)
+        }
+        if sound_at(words, i) is .Some(heard) {
+            hear(words, i, heard, mut r)
+        }
+        written = languages(words, i, written, mut r)
+        let step: u64 = 1
+        if origin_at(words, i) is .Some(made) {
+            step = made.used
+            r.remux = r.remux || word(words, i + made.used) == "remux"
+            if !certain || made.origin is .Screener | .Cinema {
+                r.origin = .Some(made.origin)
+                certain = made.origin != .Web || text != "web" || made.used == 2
+            }
+        }
+        i = i + step
+    }
+    if r.remux {
+        r.whole_disc = false
+        if r.origin is .None {
+            r.origin = .Some(.Disc)
+        }
+    }
+}
+
+priv fn hear(words: [Word], i: u64, heard: Heard, mut r: Read) {
+    r.atmos = r.atmos || heard.atmos
+    // "DTS-HD" is one thing in two words.
+    let sound = if heard.sound == .Some(.Dts) && word(words, i + 1).starts_with("hd") { Option.Some(Sound.DtsHd) } else { heard.sound }
+    if sound is .Some(s) && !r.sounds.contains(s) {
+        r.sounds.push(s)
+    }
+    if !r.channels.is_empty() {
+        return
+    }
+    if heard.digits is .Some(n) {
+        if n > 9 && n < 100 {
+            r.channels = "${n / 10}.${n % 10}"              // "TrueHD71"
+        } else if n < 10 && word(words, i + 1) is "0" | "1" {
+            r.channels = "$n.${word(words, i + 1)}"         // "DDP5.1"
+        }
+        return
+    }
+    for k in i + 1..std.num.min(i + 5, words.len()) {
+        let text = word(words, k)
+        if text is "1" | "2" | "5" | "6" | "7" && word(words, k + 1) is "0" | "1" {
+            r.channels = "$text.${word(words, k + 1)}"
+            return
+        }
+    }
+}
+
+/// `written` is whether a "Sub" came before, which makes the languages behind it subtitles. Answers whether that still holds.
+priv fn languages(words: [Word], i: u64, written: bool, mut r: Read) -> bool {
+    let text = word(words, i)
+    let next = word(words, i + 1)
+    if text is "nordic" | "nordicsubs" {
+        for code in ["da", "sv", "no", "fi"] {
+            add(mut r.subtitles, code)
+        }
+        return false
+    }
+    if text is "vostfr" | "subfrench" {
+        add(mut r.subtitles, "fr")
+        return false
+    }
+    if text is "sub" | "subs" | "subbed" {
+        return language_of(next) is .Some(_)
+    }
+    let .Some(code) = language_of(text) else { return false }
+    if written || next is "sub" | "subs" | "subbed" {
+        add(mut r.subtitles, code)
+    } else {
+        add(mut r.languages, code)
+    }
+    written
+}
+priv fn add(mut list: Vec<str>, code: str) {
+    if !list.contains(code) {
+        list.push(code.clone())
+    }
+}

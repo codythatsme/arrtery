@@ -1,0 +1,233 @@
+/// Cutting a name into words. Everything else in this package is a walk over the result.
+namespace parse
+
+/// Letters and digits with nothing between them.
+@derive(Eq, Show) pub struct Word {
+    text: str                     // lower case, without accents or apostrophes
+    from: u64                     // where it stands in the name, in bytes
+    to: u64
+    gap: str                      // what stands between it and the word before
+    bracket: u64                  // the innermost bracket around it, counted from 1. 0 = none
+    loud: bool                    // written in capitals: "US" and not "us"
+}
+
+/// More than any real name has. It keeps a hostile one from taking long.
+priv const MOST_WORDS: u64 = 150
+
+/// What one character does to the word being read.
+@derive(Copy) priv enum Mark { Letter { first: u8, second: u8 }, Foreign { c: u32 }, Skip, And, Open, Close, Gap }
+
+pub fn words(name: str) -> Vec<Word> {
+    let out: Vec<Word> = Vec.with_capacity(24)
+    let around: Vec<u64> = []
+    let brackets: u64 = 0
+    let text = ""
+    let from: u64 = 0
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < name.len() && out.len() < MOST_WORDS {
+        let c = std.text.decode_char(name, at)
+        let next = at + c.len
+        let mark = mark_of(c.c)
+        if mark is .And {
+            next = after_escapes(name, next)
+            // An escaped quote or apostrophe came through as "&#39;" or "&quot;".
+            if next > at + 1 && name.byte(next - 1) == ';' && !name[at..next].ends_with("amp;") {
+                mark = if name[at..next].ends_with("quot;") { Mark.Gap } else { Mark.Skip }
+            }
+        } else if c.c >= 0xC3 && c.c <= 0xC5 && next < name.len() {
+            // "Ã©" is an "é" that was read with the wrong alphabet on its way here.
+            let d = std.text.decode_char(name, next)
+            if d.c >= 0x80 && d.c <= 0xBF {
+                mark = mark_of(((c.c & 31) << 6) | (d.c & 63))
+                next = next + d.len
+            }
+        }
+        if text.is_empty() {
+            from = at
+        }
+        match mark {
+            .Letter { first, second } => {
+                text.push_byte(first & 127)
+                if second != 0 {
+                    text.push_byte(second & 127)
+                }
+            }
+            .Foreign { c } => text.push_scalar(c)
+            .Skip => {}
+            .And | .Open | .Close | .Gap => {
+                if !text.is_empty() {
+                    out.push(Word { text: std.mem.take(mut text), from, to: at, gap: name[end..from].clone(), bracket: innermost(around), loud: loud(name[from..at]) })
+                    end = at
+                }
+                if mark is .And {
+                    out.push(Word { text: "and", from: at, to: next, gap: name[end..at].clone(), bracket: innermost(around), loud: false })
+                    end = next
+                } else if mark is .Open {
+                    brackets = brackets + 1
+                    around.push(brackets)
+                } else if mark is .Close {
+                    let _ = around.try_pop()
+                }
+            }
+        }
+        at = next
+    }
+    if !text.is_empty() {
+        out.push(Word { text: move text, from, to: at, gap: name[end..from].clone(), bracket: innermost(around), loud: loud(name[from..at]) })
+    }
+    out
+}
+
+priv fn loud(raw: str) -> bool {
+    let letters = false
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if std.text.is_ascii_lower(b) {
+            return false
+        }
+        letters = letters || std.text.is_ascii_upper(b)
+    }
+    letters
+}
+
+priv fn innermost(around: Vec<u64>) -> u64 {
+    if around.is_empty() { 0 } else { around[around.len() - 1] }
+}
+
+/// Sites escape "&" more than once: "&amp;amp;". `at` is just behind the "&".
+priv fn after_escapes(name: str, from: u64) -> u64 {
+    let at = from
+    while name.matches_at(at, "amp;") {
+        at = at + 4
+    }
+    for tail in ["#39;", "#039;", "apos;", "quot;"] {
+        if name.matches_at(at, tail) {
+            return at + tail.len()
+        }
+    }
+    at
+}
+
+// The plain letters behind U+00C0 to U+017F. "2" = two letters, "." = not a letter.
+priv const LATIN: str = "aaaaaa2ceeeeiiiidnoooooxouuuuy22aaaaaa2ceeeeiiiidnooooo.ouuuuy2yaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii22jjkkkllllllllllnnnnnnnnnoooooo22rrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+
+priv fn mark_of(c: u32) -> Mark {
+    if c < 128 {
+        let b = c.to_u8()
+        if std.text.is_ascii_alnum(b) {
+            return .Letter { first: std.text.ascii_lower(b), second: 0 }
+        }
+        return match b {
+            '\'' | '`' => .Skip,
+            '&' => .And,
+            '[' | '(' | '{' => .Open,
+            ']' | ')' | '}' => .Close,
+            _ => .Gap,
+        }
+    }
+    if c >= 0xC0 && c <= 0x17F {
+        let first = LATIN.byte((c - 0xC0).to_u64())
+        if first == '.' {
+            return .Gap
+        }
+        if first != '2' {
+            return .Letter { first, second: 0 }
+        }
+        return match c {
+            0xC6 | 0xE6 => .Letter { first: 'a', second: 'e' },
+            0xDE | 0xFE => .Letter { first: 't', second: 'h' },
+            0xDF => .Letter { first: 's', second: 's' },
+            0x152 | 0x153 => .Letter { first: 'o', second: 'e' },
+            _ => .Letter { first: 'i', second: 'j' },
+        }
+    }
+    match c {
+        0xB4 | 0x2B9 | 0x2BC | 0x2018 | 0x2019 => return .Skip,
+        0xB9 => return .Letter { first: '1', second: 0 },
+        0xB2 => return .Letter { first: '2', second: 0 },
+        0xB3 => return .Letter { first: '3', second: 0 },
+        0x1A0 | 0x1A1 => return .Letter { first: 'o', second: 0 },
+        0x1AF | 0x1B0 => return .Letter { first: 'u', second: 0 },
+        0x218 | 0x219 => return .Letter { first: 's', second: 0 },
+        0x21A | 0x21B => return .Letter { first: 't', second: 0 },
+        0x3010 | 0x300C | 0x300E | 0xFF08 | 0xFF3B => return .Open,
+        0x3011 | 0x300D | 0x300F | 0xFF09 | 0xFF3D => return .Close,
+        _ => {}
+    }
+    if c < 0xC0 || (c >= 0x2000 && c < 0x2C00) || (c >= 0x3000 && c < 0x3030) || (c >= 0xE000 && c < 0xF900) || c >= 0x1F000 {
+        return .Gap                                         // punctuation, symbols, emoji
+    }
+    if c >= 0x300 && c < 0x370 {
+        return .Skip                                        // an accent on its own
+    }
+    if c >= 0xFF01 && c <= 0xFF5E {
+        return mark_of(c - 0xFEE0)                          // full-width letters and digits
+    }
+    if (c >= 0xFE00 && c < 0xFE10) || c >= 0xFFF0 && c < 0x10000 {
+        return .Gap
+    }
+    if c >= 0x1EA0 && c <= 0x1EF9 {
+        let first: u8 = if c < 0x1EB8 { 'a' } else if c < 0x1EC8 { 'e' } else if c < 0x1ECC { 'i' } else if c < 0x1EE4 { 'o' } else if c < 0x1EF2 { 'u' } else { 'y' }
+        return .Letter { first, second: 0 }                 // Vietnamese
+    }
+    if c >= 0x410 && c <= 0x42F || c >= 0x391 && c <= 0x3A9 {
+        return .Foreign(c + 32)                             // Cyrillic and Greek capitals
+    }
+    if c >= 0x400 && c <= 0x40F {
+        return .Foreign(c + 80)
+    }
+    .Foreign(c)
+}
+
+/// The word at `i`, or nothing past the end.
+pub fn word(words: [Word], i: u64) -> view str {
+    if i < words.len() { words[i].text } else { "" }
+}
+pub fn gap(words: [Word], i: u64) -> view str {
+    if i < words.len() { words[i].gap } else { "" }
+}
+
+/// How many digits `text` has from `from` on, as the index behind the last one.
+pub fn digits(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && std.text.is_ascii_digit(text.byte(at)) {
+        at = at + 1
+    }
+    at
+}
+
+/// The number between two places. Nothing when there is none, or one too long to mean anything.
+pub fn number_in(text: str, from: u64, to: u64) -> Option<u32> {
+    if from >= to || to > text.len() || to - from > 8 {
+        return .None
+    }
+    let n: u32 = 0
+    for i in from..to {
+        let b = text.byte(i)
+        if !std.text.is_ascii_digit(b) {
+            return .None
+        }
+        n = n * 10 + (b - 48).to_u32()
+    }
+    .Some(n)
+}
+pub fn number(text: str) -> Option<u32> { number_in(text, 0, text.len()) }
+
+/// A year people have made films in.
+pub fn year(text: str) -> Option<u32> {
+    if text.len() != 4 {
+        return .None
+    }
+    let n = number(text)?
+    if n >= 1900 && n < 2100 { .Some(n) } else { .None }
+}
+
+/// All the words run together, which is how titles are compared: "S.A.B.L.E." is "SABLE".
+pub fn squash(words: [Word]) -> str {
+    let out = ""
+    for w in words {
+        out.push(w.text)
+    }
+    out
+}
