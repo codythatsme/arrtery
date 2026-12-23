@@ -824,6 +824,13 @@ impl Model {
         if matches!(on, Route::Library | Route::Unclear) && has("find") {
             self.find();
         }
+        // Its picture came after it.
+        if let Route::Found(kind, key) = &on
+            && has("find")
+            && self.found.value.as_ref().is_some_and(|f| f.found.poster.is_none())
+        {
+            self.load(asks::found(*kind, key), |m| &mut m.found);
+        }
         if let Some(id) = on.title()
             && has(&format!("title:{id}"))
         {
