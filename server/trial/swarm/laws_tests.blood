@@ -4,6 +4,9 @@ layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.World {
     fn parcel(sort: trial.Sort, name: str) -> Option<arrtery.Parcel> {
         match sort { .Good => .Some(parcel("btih:$name", 3)), .Dead => .Some(parcel("btih:dead-$name", 3)), .Locked => .None }
     }
+    fn whole(id: str, name: str) -> bool {
+        std.sync.Shared.with_mutex(e) { mut e => e.uploads.any({ t => t.users.contains(id) && has(t, name) }) }
+    }
     fn tick() -> () { std.sync.Shared.with_mutex(e) { mut e => e.tick() } }
     fn jam(on: bool) -> () { std.sync.Shared.with_mutex(e) { mut e => e.jammed = on } }
     fn hide(on: bool) -> () { std.sync.Shared.with_mutex(e) { mut e => e.hidden = on } }
@@ -12,6 +15,10 @@ layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.World {
     }
 }
 
+fn has(t: Upload, file: str) -> bool {
+    for i in 0..t.have.len() { if name(t, i) == file { return t.have[i] } }
+    false
+}
 test "the stand-in swarm engine keeps the same laws" {
     let e = std.sync.Shared.new_mutex(Engine {})
     let r = try { provide { Swarm(e), Rig(e) } { trial.first()? } }

@@ -11,6 +11,9 @@ pub shareable service World {
     fn jam(on: bool) -> ()        // its disk is gone
     fn hide(on: bool) -> ()       // it cannot be reached
     fn by_hand(parcel: arrtery.Parcel) -> ()    // a person adds it in the client's own window
+    /// Whether every byte of a job's file has arrived and is where it belongs. The rig looks for itself: this is held
+    /// against what the grabber says. `id` is the order's, `name` as in `arrtery.File`. A folder is whole when all in it is.
+    fn whole(id: str, name: str) -> bool
 }
 
 @derive(Eq, Show) pub struct Broken { law: str, saw: str }
@@ -36,11 +39,19 @@ fn put(law: str, o: arrtery.Order) -> () needs { arrtery.Grabber } fails { Broke
 fn drop(law: str, id: str, when: arrtery.When) -> () needs { arrtery.Grabber } fails { Broken } {
     try { arrtery.Grabber.drop(id, when)? } catch { arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } } }
 }
+/// The core takes a file away in the very moment in which it is `Lent` or `Yours`. One byte too early is too early.
+fn never_early(id: str) -> () needs { arrtery.Grabber, World } fails { Broken } {
+    // Not knowing its files yet, or not being able to say, is fine.
+    let fs = arrtery.Grabber.files(id) ?? []
+    for f in fs { if !(f.hold is .Coming) && !World.whole(id, f.name) { fail Broken { law: "a file is handed over only when all of it is there", saw: "$f" } } }
+}
 /// Time passes until the job is settled one way or the other.
 fn settle(law: str, id: str) -> arrtery.State needs { arrtery.Grabber, World } fails { Broken } {
     let last: arrtery.State = .Working { doing: "never seen" }
+    never_early(id)?
     for _ in 0..PATIENCE {
         World.tick()
+        never_early(id)?
         let .Some(j) = job(law, id)? else { continue }
         last = j.state.clone()
         if last is .Done | .Failed { .. } { return last }
@@ -108,6 +119,7 @@ pub fn first() -> () needs { arrtery.Grabber, World } fails { Broken } {
     let still = job("a missing disk is not the post's fault", "jam")?
     for _ in 0..5 {
         World.tick()
+        never_early("jam")?
         let now = job("a missing disk is not the post's fault", "jam")?
         if now is .Some(j) && j.state is .Failed { .. } | .Working { .. } | .Done { fail Broken { law: "a missing disk is not the post's fault", saw: "$j" } }
         if now != still { fail Broken { law: "a report changes only when something moved", saw: "$now" } }
