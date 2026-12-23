@@ -615,13 +615,21 @@ if (real) {
   });
 
   // Another browser, after a restart: signed out, and then right where it was.
-  plays['second-half'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
-    const { services } = await told('');
+  const comeBack = async (p) => {
     await p.see('Good to see you.');
     await p.type('Name', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
     await p.see('What does the downloading?');
+    await p.press('Back', 'button');
+    await p.see('Your Newznab site is connected.');
+    await p.press('Continue', 'button');
+    await p.see('What does the downloading?');
+  };
+  plays['back-again'] = () => visit({ size: [390, 844], touch: true, dark: true }, comeBack);
+  plays['second-half'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    const { services } = await told('');
+    await comeBack(p);
     const sab = await part(p, 'sabnzbd');
     await choose(p, sab);
     await connect(p, sab, services.sabnzbd);
