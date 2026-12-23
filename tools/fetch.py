@@ -134,6 +134,8 @@ def sqlite():
 def system():
     """What we cannot fetch ourselves."""
     missing = []
+    if sys.version_info < (3, 11) and (ROOT / "ui").is_dir():
+        missing.append("Python 3.11 or newer: " + ("brew install python3" if MACHINE == "macos-arm64" else "sudo apt-get install python3.12"))
     if not any(shutil.which(c) for c in ("clang", "clang-18", "clang-17", "clang-16")):
         missing.append("clang (16 or newer): " + ("xcode-select --install" if MACHINE == "macos-arm64" else "sudo apt-get install clang"))
     if MACHINE != "macos-arm64" and not any(os.path.exists(p) for p in ("/usr/include/curl/curl.h", "/usr/include/x86_64-linux-gnu/curl/curl.h", "/usr/include/aarch64-linux-gnu/curl/curl.h")):
