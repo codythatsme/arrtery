@@ -2,12 +2,12 @@
 
 use super::super::page::{Page, missing};
 use super::super::setup::too_short;
-use super::{saved, sure};
+use super::sure;
 use crate::api::Failure;
 use crate::api::asks;
 use crate::look::parts::{Button, Field, Loud, hair};
 use crate::look::{Look, type_};
-use crate::model::{Model, to_field};
+use crate::model::{Corner, Model, Route, to_field};
 use crate::words;
 use rune::{Autofill, El, TextEdit, Tx, col, row, text};
 
@@ -32,7 +32,7 @@ fn change(m: &mut Model, tx: &mut Tx) {
         match reply {
             Ok(owner) => {
                 m.owner.value = Some(owner);
-                saved(m, tx);
+                m.go_from(&Route::Setting(Corner::Password), Route::Settings, tx);
                 m.say("Your password is changed. Everybody else is signed out.", tx);
             }
             Err(why) => {

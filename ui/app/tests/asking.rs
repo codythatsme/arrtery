@@ -287,6 +287,19 @@ fn removing_keeps_the_files_unless_they_say_twice_that_they_should_go() {
     assert_eq!(sent(&stage, Method::Delete)[1].path, "/api/titles/12?files=delete");
 }
 
+/// An answer can take a while, and by then they may be somewhere else.
+#[test]
+fn an_answer_that_comes_late_pulls_nobody_back() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::TitleRemove(12));
+    // Pressed, and gone before the answer is here.
+    rt.click_by_role("button", "Remove it, keep the files");
+    rt.update(|m, _| m.turn_to(Route::Requests));
+    settle(&mut rt);
+    see(&rt, "The Lantern Keepers is removed.");
+    assert_eq!(rt.state.route, Route::Requests);
+}
+
 /// Whichever way they left it, what was begun on one title is not carried to the next.
 #[test]
 fn a_choice_begun_on_one_title_is_not_made_for_another() {

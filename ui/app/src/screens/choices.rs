@@ -96,14 +96,18 @@ impl Model {
         let Some((tv, films)) = self.chosen_quality() else { return };
         self.draft.busy = true;
         self.draft.wrong = None;
+        let from = self.route.clone();
         self.api.send(asks::set_quality(tv, films), move |m, reply, tx| {
             m.draft.busy = false;
             match reply {
                 Ok(quality) => {
                     m.quality.value = Some(quality);
-                    then(m, tx);
+                    if m.route == from {
+                        then(m, tx);
+                    }
                 }
-                Err(why) => m.draft.wrong = Some(why),
+                Err(why) if m.route == from => m.draft.wrong = Some(why),
+                Err(why) => m.say(why.said(), tx),
             }
         });
     }
@@ -116,14 +120,18 @@ impl Model {
         let subtitles = self.chosen_languages();
         self.draft.busy = true;
         self.draft.wrong = None;
+        let from = self.route.clone();
         self.api.send(asks::set_languages(&Languages { subtitles, sound }), move |m, reply, tx| {
             m.draft.busy = false;
             match reply {
                 Ok(languages) => {
                     m.languages.value = Some(languages);
-                    then(m, tx);
+                    if m.route == from {
+                        then(m, tx);
+                    }
                 }
-                Err(why) => m.draft.wrong = Some(why),
+                Err(why) if m.route == from => m.draft.wrong = Some(why),
+                Err(why) => m.say(why.said(), tx),
             }
         });
     }

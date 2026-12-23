@@ -38,7 +38,7 @@ impl Model {
         self.quality.value.as_ref().map(|q| if kind == Kind::Show { q.tv } else { q.films })
     }
 
-    fn ask_for(&mut self, tx: &mut Tx) {
+    fn ask_for(&mut self) {
         let Some(whole) = &self.found.value else { return };
         if self.asking.busy {
             return;
@@ -46,15 +46,14 @@ impl Model {
         self.asking.busy = true;
         let (what, how_much) = (whole.found.clone(), self.asking.how_much.unwrap_or(HowMuch::All));
         let quality = self.asking.quality.filter(|q| Some(*q) != self.usual(what.kind));
-        let _ = tx;
-        let title = what.title.clone();
+        let (title, from) = (what.title.clone(), self.route.clone());
         self.tell(
             asks::ask_for(&what, how_much, quality),
             move |m, asked, tx| {
                 m.asking.busy = false;
                 m.finds.forget();
                 m.say(format!("{title} is on the list."), tx);
-                m.go(Route::Title(asked.id), tx);
+                m.go_from(&from, Route::Title(asked.id), tx);
             },
             |m| m.asking.busy = false,
         );
@@ -237,11 +236,7 @@ fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
         (Kind::Show, _) => "Get all of it".into(),
         _ => "Get this film".into(),
     };
-    Button::new("main", words, Loud::Main)
-        .full(!l.wide)
-        .busy(m.asking.busy)
-        .go(l, |m: &mut Model, tx: &mut Tx| m.ask_for(tx))
-        .default_button()
+    Button::new("main", words, Loud::Main).full(!l.wide).busy(m.asking.busy).go(l, |m: &mut Model| m.ask_for()).default_button()
 }
 
 fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {

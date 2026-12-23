@@ -528,6 +528,12 @@ impl Model {
         }
         self.turn_to(route);
     }
+    /// The same, once an answer is here, unless they have gone somewhere else meanwhile: nobody is pulled back.
+    pub fn go_from(&mut self, from: &Route, to: Route, tx: &mut Tx) {
+        if self.route == *from {
+            self.go(to, tx);
+        }
+    }
     /// To the page this one was opened from.
     pub fn go_up(&mut self, tx: &mut Tx) {
         self.go(self.route.up(), tx);

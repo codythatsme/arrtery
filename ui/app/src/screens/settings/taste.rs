@@ -9,7 +9,7 @@ use crate::api::types::*;
 use crate::form::switch;
 use crate::look::Look;
 use crate::look::parts::{Button, Field, Loud, chip, chips, hair};
-use crate::model::{Model, to_field};
+use crate::model::{Corner, Model, Route, to_field};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
 
@@ -139,7 +139,9 @@ fn keep(m: &mut Model, tx: &mut Tx) {
         match reply {
             Ok(new) => {
                 m.advanced.value = Some(new);
-                saved(m, tx);
+                if m.route == Route::Setting(Corner::Advanced) {
+                    saved(m, tx);
+                }
             }
             Err(why) => m.draft.wrong = Some(why),
         }
