@@ -272,6 +272,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({"requesters": w.people})
         if bits == ["health"]:
             return self.json(w.health())
+        if bits == ["recognition"] and way == "POST":
+            return self.json({})
         if bits[0] == "recognition":
             if way == "POST":
                 w.unclear = [u for u in w.unclear if str(u["id"]) != bits[1]]
