@@ -129,7 +129,7 @@ fn every_question_is_asked_as_agreed() {
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
-    let known: Recognition = serde_json::from_str(&text("recognition.json")).unwrap();
+    let known: Recognition = serde_json::from_str(&text("recognition.first.json")).unwrap();
     let show: FoundWhole = serde_json::from_str(&text("found.json")).unwrap();
     let film: FoundWhole = serde_json::from_str(&text("found.film.json")).unwrap();
     let small = Choice { look: Look::K4, size: Size::Small };

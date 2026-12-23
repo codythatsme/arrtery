@@ -1,0 +1,236 @@
+//! What can be decided about one title: how good it should look, which copy to take, and letting it go.
+
+use super::choices::{look_and_size, weigh};
+use super::page::{Page, missing, sheet, soon};
+use crate::api::asks;
+use crate::api::types::*;
+use crate::form::Maybe;
+use crate::look::parts::{Button, Loud, chip, chips, dots, empty, hair, notice};
+use crate::look::{Look, type_};
+use crate::model::{Model, Route};
+use crate::words;
+use rune::{El, Tx, col, row, text};
+
+/// The page behind a title, or what stands in its place until the title is here.
+pub fn view(m: &Model, l: &Look, now: i64) -> El {
+    let page = match m.titled(&m.route) {
+        None => {
+            let failed = m.route.title().and_then(|id| m.title.get(&id)).and_then(|t| t.failed.as_ref());
+            Page { key: "soon".into(), ask: String::new(), why: String::new(), body: missing(l, failed), main: None, skip: None }
+        }
+        Some(t) => match m.route {
+            Route::TitleQuality(_) => quality(m, l, t),
+            Route::TitleRemove(_) => remove(m, l, t),
+            Route::Copies(_, unit) => copies(m, l, t, unit, now),
+            _ => return col(),
+        },
+    };
+    sheet(m, l, page, "Back to the title", |m: &mut Model, tx: &mut Tx| m.go_up(tx))
+}
+
+fn quality(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+    let id = t.title.id;
+    let was = t.quality.own.then_some(Choice { look: t.quality.look, size: t.quality.size });
+    let own = m.asking.own.unwrap_or(t.quality.own);
+    let choice = m.asking.quality.unwrap_or(Choice { look: t.quality.look, size: t.quality.size });
+    let new = own.then_some(choice);
+    let body = match (&m.quality.value, m.usual(t.title.kind)) {
+        (Some(q), Some(usual)) => {
+            let all = if t.title.kind == Kind::Film { "films" } else { "shows" };
+            let answers = [("usual", format!("Like all {all}"), false), ("own", "Only for this one".to_owned(), true)]
+                .map(|(key, words, is)| chip(l, key, words, own == is, move |m: &mut Model| m.asking.own = Some(is)));
+            let body = col().w_full().gap(24.0).child(chips("Which choice", answers));
+            if own {
+                body.child(weigh(l, q, "Just for this one", choice, None, |m: &mut Model, now| m.asking.quality = Some(now)))
+            } else {
+                body.child(l.soft(format!("{}. You change that for all of them in Settings.", look_and_size(usual))))
+            }
+        }
+        _ => missing(l, m.quality.failed.as_ref()),
+    };
+    let keep = move |m: &mut Model, tx: &mut Tx| {
+        if m.asking.busy {
+            return;
+        }
+        m.asking.busy = true;
+        let done = move |m: &mut Model, _, tx: &mut Tx| {
+            m.asking.busy = false;
+            m.say("Saved.", tx);
+            m.go(Route::Title(id), tx);
+        };
+        let _ = tx;
+        m.tell(asks::set_own_quality(id, new), done, |m| m.asking.busy = false);
+    };
+    Page {
+        key: "quality".into(),
+        ask: format!("How good should {} look?", t.title.title),
+        why: "This is for what arrtery gets from now on. What is here stays, until you ask for another copy.".into(),
+        body,
+        main: Some(Button::new("main", "Save", Loud::Main).full(true).busy(m.asking.busy).off(new == was).go(l, keep).default_button()),
+        skip: None,
+    }
+}
+
+impl Model {
+    fn remove_title(&mut self, id: u64, files_too: bool, tx: &mut Tx) {
+        let Some(t) = self.title.get(&id).and_then(|t| t.value.as_ref()) else { return };
+        if self.asking.busy {
+            return;
+        }
+        let name = t.title.title.clone();
+        self.asking.busy = true;
+        self.say(format!("Removing {name}."), tx);
+        let done = move |m: &mut Model, _, tx: &mut Tx| {
+            m.asking.busy = false;
+            let files = if files_too { "Its files are gone." } else { "Its files stay where they are." };
+            m.say(format!("{name} is removed. {files}"), tx);
+            m.finds.forget();
+            m.go(Route::Library, tx);
+            m.title.remove(&id);
+        };
+        self.tell(asks::remove_title(id, files_too), done, |m| m.asking.busy = false);
+    }
+}
+
+fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+    let id = t.title.id;
+    let film = t.title.kind == Kind::Film;
+    let space = words::space(t.bytes);
+    let mut body = col().w_full().gap(28.0);
+    let busy = m.asking.busy;
+    let forget = |words: &str, loud: Loud| {
+        Button::new("keep", words, loud).full(!l.wide).busy(busy).go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, false, tx))
+    };
+    if t.bytes == 0 {
+        body = body.child(l.body("arrtery stops looking for it and forgets it. You can always ask for it again.")).child(row().child(forget("Remove it", Loud::Main)));
+    } else {
+        let have = if film { format!("The film, {space}, stays") } else { format!("{}, {space}, stay", words::count(i64::from(t.here), "episode")) };
+        let way = |title: &str, said: String, button: El| {
+            col().w_full().gap(8.0).child(l.heading(title.to_owned())).child(l.soft(said)).child(row().w_full().pt(6.0).child(button))
+        };
+        body = body
+            .child(way("Keep the files", format!("arrtery forgets it and stops looking after it. {have} where they are."), forget("Remove it, keep the files", Loud::Main)))
+            .child(hair(l));
+        body = body.child(if m.asking.sure {
+            let gone = if film { "The film would be gone for good.".to_owned() } else { format!("{} would be gone for good.", words::count(i64::from(t.here), "episode")) };
+            col().w_full().gap(12.0).child(notice(l, "warning", Some("Delete the files?"), &format!("{gone} There is no way back."))).child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(8.0)
+                    .child(Button::new("yes", format!("Delete {space}"), Loud::Main).small().busy(busy).go(l, move |m: &mut Model, tx: &mut Tx| {
+                        m.remove_title(id, true, tx)
+                    }))
+                    .child(Button::new("no", "Keep them", Loud::Soft).small().go(l, |m: &mut Model| m.asking.sure = false)),
+            )
+        } else {
+            let ask = Button::new("delete", "Delete the files too", Loud::Soft).full(!l.wide).go(l, |m: &mut Model, tx: &mut Tx| {
+                m.asking.sure = true;
+                tx.focus_when_shown("no", false);
+            });
+            way("Delete the files too", format!("This frees {space}. There is no way back."), ask)
+        });
+    }
+    Page { key: "remove".into(), ask: format!("Remove {}?", t.title.title), why: String::new(), body, main: None, skip: None }
+}
+
+/// Every copy that was found of one unit, with why it is or is not the one, and a way to take it all the same.
+fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
+    let season = t.seasons.iter().find(|s| s.units.iter().any(|u| u.id == unit));
+    let it = t.unit.iter().chain(season.iter().flat_map(|s| &s.units)).find(|u| u.id == unit);
+    let what = match (season, it.and_then(|u| u.episode)) {
+        (Some(s), Some(n)) if s.number > 0 => format!("season {}, episode {n}", s.number),
+        (Some(_), Some(n)) => format!("special {n}"),
+        _ => t.title.title.clone(),
+    };
+    let mut body = col().w_full().gap(32.0);
+    let mut why = "arrtery takes the best one by itself. Here you see what it sees, and can take another.".to_owned();
+    match &m.offers.value {
+        None => {
+            body = body.child(match &m.offers.failed {
+                Some(_) => missing(l, m.offers.failed.as_ref()),
+                None => soon(l),
+            });
+        }
+        Some(o) => {
+            if let Some(snag) = &o.snag {
+                body = body.child(notice(l, "snag", None, &snag.said));
+            }
+            if o.looking {
+                body = body.child(
+                    row().key("looking").role("status").w_full().gap(12.0).items_center().child(dots(l.c.soft)).child(l.soft("Still looking").shrink()),
+                );
+            } else if let Some(at) = o.at {
+                why = format!("{why} Looked {}.", words::ago(at, m.clock, now));
+            }
+            if o.offers.is_empty() && !o.looking {
+                let next = it.and_then(|u| u.next_try).map_or_else(
+                    || "arrtery keeps looking.".to_owned(),
+                    |at| format!("arrtery looks again {}.", words::until(at, m.clock, now)),
+                );
+                body = body.child(empty(l, "Nobody has it right now", &next));
+            }
+            for (title, is) in [
+                ("On its way", Verdict::Coming),
+                ("What you have", Verdict::Here),
+                ("The best one", Verdict::Best),
+                ("These would do", Verdict::Fine),
+                ("Not these, and why", Verdict::No),
+            ] {
+                let some: Vec<&Offer> = o.offers.iter().filter(|x| x.verdict == is).collect();
+                if some.is_empty() {
+                    continue;
+                }
+                let mut list = col().key(title).role("list").label(title).w_full().child(l.heading(title).pb(6.0));
+                for offer in some {
+                    list = list.child(hair(l)).child(one(m, l, t.title.id, unit, offer, now));
+                }
+                body = body.child(list);
+            }
+        }
+    }
+    Page { key: format!("copies-{unit}"), ask: format!("Copies of {what}."), why, body, main: None, skip: None }
+}
+
+fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
+    let look = o.look.map(|look| format!("{}, ", words::look(look))).unwrap_or_default();
+    let head = format!("{look}{}", words::space(o.bytes));
+    let from = match o.posted {
+        Some(at) => format!("{}, {}", o.source, words::ago(at, m.clock, now)),
+        None => o.source.clone(),
+    };
+    let id = o.id.clone();
+    let (words, loud) = match o.verdict {
+        Verdict::Best => ("Take this one", Loud::Main),
+        Verdict::No => ("Take it anyway", Loud::Soft),
+        _ => ("Take this one", Loud::Soft),
+    };
+    let take = matches!(o.verdict, Verdict::Best | Verdict::Fine | Verdict::No).then(|| {
+        Button::new("take", words, loud).small().busy(m.asking.taking.as_ref() == Some(&o.id)).label(format!("{words}: {head} from {}", o.source)).go(
+            l,
+            move |m: &mut Model, tx: &mut Tx| {
+                if m.asking.taking.is_some() {
+                    return;
+                }
+                m.asking.taking = Some(id.clone());
+                let _ = tx;
+                let done = move |m: &mut Model, _, tx: &mut Tx| {
+                    m.asking.taking = None;
+                    m.say("Good. That one it is.", tx);
+                    m.go(Route::Title(title), tx);
+                };
+                m.tell(asks::take_offer(unit, &id), done, |m| m.asking.taking = None);
+            },
+        )
+    });
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(200.0)
+        .gap(3.0)
+        .child(l.strong(head))
+        .child(l.body(o.said.clone()))
+        .child(l.small(from))
+        .child(text(o.name.clone()).font(type_::SMALL).color(l.c.soft).wrap_anywhere());
+    row().key(o.id.clone()).role("listitem").w_full().flex_wrap().gap(14.0).py(14.0).items_center().child(words).child_if(take)
+}
