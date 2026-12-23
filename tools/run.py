@@ -75,8 +75,10 @@ def main():
     server = None
     try:
         while not taken(WORLD_PORT):
-            if world.poll() is not None or stopping.wait(0.05):
+            if world.poll() is not None:
                 return "the world did not start. See out/logs/run-world.log"
+            if stopping.wait(0.05):
+                return 0
         base = "http://127.0.0.1:{}".format(WORLD_PORT)
         env = dict(os.environ, ARRTERY_HOME=str(DEV / "home"), ARRTERY_PORT=str(PORT), ARRTERY_WORLD=base, ARRTERY_CLOCK_FILE=str(DEV / "world" / "clock"))
         env.pop("ARRTERY_ALLOW_REAL", None)
