@@ -1,8 +1,10 @@
 namespace swarm
 
+pub const KIND: str = "x-scheme-handler/magnet"
+
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
-        id: "swarm", name: "Pretend torrents", role: .Grabber { accepts: ["application/x-bittorrent", "x-scheme-handler/magnet"] },
+        id: "swarm", name: "Pretend torrents", role: .Grabber { accepts: ["application/x-bittorrent", KIND.clone()] },
         settings: [arrtery.Setting { key: "share", label: "Share for this long", help: "In ticks", input: .Number }],
     }]
 }
@@ -94,14 +96,7 @@ fn leave(mut e: Engine, id: str, when: arrtery.When) -> () {
     }
     e.torrents = move kept
 }
-fn dig(e: std.sync.Shared<std.sync.Mutex<Engine>>) -> () needs { std.tasks.Tasks } {
-    loop {
-        std.sync.Shared.with_mutex(e) { mut e => e.tick() }
-        try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => { return } }
-    }
-}
-
-pub layer Swarm(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Grabber needs { std.tasks.Tasks } {
+pub layer Swarm(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Grabber {
     fn look() -> arrtery.View fails { arrtery.Snag } {
         let (hidden, v) = std.sync.Shared.with_mutex(e) { mut e => (e.hidden, view(e)) }
         if hidden { fail snag(.Offline, "the engine is not running") }
@@ -110,8 +105,7 @@ pub layer Swarm(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Grabber nee
     fn files(id: str) -> Vec<arrtery.File> { std.sync.Shared.with_mutex(e) { mut e => files(e, id) } }
     fn put(order: arrtery.Order) -> () { std.sync.Shared.with_mutex(e) { mut e => add(mut e, order) } }
     fn drop(id: str, when: arrtery.When) -> () { std.sync.Shared.with_mutex(e) { mut e => leave(mut e, id, when) } }
-    fn work() -> () { dig(e) }
 }
 
 /// `n` files behind one hash.
-pub fn parcel(hash: str, n: u64) -> arrtery.Parcel { arrtery.Parcel { kind: "x-scheme-handler/magnet", body: [], prints: [hash.clone()], bytes: n } }
+pub fn parcel(hash: str, n: u64) -> arrtery.Parcel { arrtery.Parcel { kind: KIND.clone(), body: [], prints: [hash.clone()], bytes: n } }

@@ -14,9 +14,49 @@ layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.World {
 
 test "the stand-in torrent engine keeps the same laws" {
     let e = std.sync.Shared.new_mutex(Engine {})
-    let r = try { provide { std.tasks.PoolTasks, Swarm(e), Rig(e) } { trial.first()? } }
-    let again = try { provide { std.tasks.PoolTasks, Swarm(e), Rig(e) } { trial.second()? } }
+    let r = try { provide { Swarm(e), Rig(e) } { trial.first()? } }
+    let again = try { provide { Swarm(e), Rig(e) } { trial.second()? } }
     std.sync.Shared.release_mutex(move e)
     r?
     again?
+}
+
+// ---- an engine that does its own work ------------------------------------------------------------
+
+fn dig(e: std.sync.Shared<std.sync.Mutex<Engine>>) -> () needs { std.tasks.Tasks } {
+    loop {
+        std.sync.Shared.with_mutex(e) { mut e => e.tick() }
+        try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => { return } }
+    }
+}
+
+
+/// The same engine, turning its own clock as a built-in one would.
+layer Busy(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Grabber needs { std.tasks.Tasks } {
+    fn look() -> arrtery.View { std.sync.Shared.with_mutex(e) { mut e => view(e) } }
+    fn files(id: str) -> Vec<arrtery.File> { std.sync.Shared.with_mutex(e) { mut e => files(e, id) } }
+    fn put(order: arrtery.Order) -> () { std.sync.Shared.with_mutex(e) { mut e => add(mut e, order) } }
+    fn drop(id: str, when: arrtery.When) -> () { std.sync.Shared.with_mutex(e) { mut e => leave(mut e, id, when) } }
+    fn work() -> () { dig(e) }
+}
+test "work() runs beside the questions for as long as the part is on, and stops when it is told to" {
+    let e = std.sync.Shared.new_mutex(Engine {})
+    let done = false
+    provide { std.tasks.PoolTasks, Busy(e) } {
+        scope {
+            let own = fork { arrtery.Grabber.work() }
+            arrtery.Grabber.put(arrtery.Order { id: "o", title: "T", parcel: parcel("btih:x", 3) }) ?? ()
+            for _ in 0..2_000 {
+                let v = arrtery.Grabber.look() ?? break
+                if v.jobs.any({ j => j.state == .Done }) {
+                    done = true
+                    break
+                }
+                std.tasks.sleep(std.time.millis(1)) ?? break
+            }
+            std.tasks.Task.cancel(move own)
+        }
+    }
+    std.sync.Shared.release_mutex(move e)
+    assert done
 }
