@@ -126,8 +126,10 @@ V6 = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){3,7})(?![\w:
 FINE_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "0.0.0.0/32", "255.255.255.255/32", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "::1/128", "::/128", "2001:db8::/32")]
 # The networks themselves have to be named somewhere: the server decides by them who is near.
 NETWORKS = {"10.0.0.0", "172.16.0.0", "192.168.0.0", "169.254.0.0", "100.64.0.0"}
-HEX = re.compile(r"(?<!\w)(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{32,}(?!\w)", re.I)
-FINE_HEX = re.compile(r"(?i)\b\w*(?:sha|rev|commit|checksum|digest|integrity|sums?)\w*\b|^\s*(?:- )?uses: ")
+# Longer runs than this are tables, not keys.
+HEX = re.compile(r"(?<!\w)(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{32,128}(?!\w)", re.I)
+FINE_# Longer runs than this are tables, not keys.
+HEX = re.compile(r"(?i)\b\w*(?:sha|rev|commit|checksum|digest|integrity|sums?)\w*\b|^\s*(?:- )?uses: ")
 SECRET = re.compile(r"\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bsk-[\w-]{20,}|\bxox[abp]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bops_[\w-]{40,}")
 HOME = re.compile(r"(?<!\w)/(?:Users|home)/(?!(?:you|me|someone|somebody|runner|user|arrtery|name|<|\$|\{|\.|\*)\b|[<${.*])[\w.-]+/")
 HOSTS = re.compile(r"(?i)\b[\w-]+\.(?:ts\.net|duckdns\.org|myds\.me|synology\.me|plex\.direct)\b")
