@@ -11,46 +11,54 @@ WEB = ROOT / "out" / "web"
 
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
 class FirstRun(E2E):
+    def setUp(self):
+        super().setUp()
+        # As ./dev run does, and whoever packs arrtery for a box with a folder for media.
+        self.server.env["ARRTERY_MEDIA"] = os.path.dirname(self.films)
+        self.server.restart()
+
     def play(self, *names):
         """The browser driver is Node's: ui/browser.mjs. It fails on any error the page reports, too."""
         to_the_end(["node", str(ROOT / "ui" / "browser.mjs"), "--server", self.server.address + "/", "--world", self.world.address, "--out", str(ROOT / "out" / "ui"), *names], wait=240)
 
-    def missing(self):
-        """What the second half needs and this server does not have yet."""
-        parts = {p["id"] for p in self.api("GET", "/api/parts")["parts"]}
-        addresses = ["/api/recognition", "/api/overview", "/api/health", "/api/titles"]
-        return sorted({"sabnzbd", "opensubtitles"} - parts) + [a for a in addresses if self.api.ask("GET", a).status == 404]
-
-    def test_from_nothing_to_the_front_page_with_a_restart_in_the_middle(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "harbour-nine-2017"])
-        self.world("shelve", folder=self.tv, titles=["tidewater-office", "paper-comets"])
+    def test_from_nothing_to_an_evening_on_the_sofa(self):
+        """What somebody does who has an old and untidy collection: all of setup, with a restart in the middle of it, a
+        first day, the questions only they can answer, and a look around. Every step leaves a picture in out/ui/."""
+        made = self.world("mess", films=self.films, tv=self.tv)["made"]
         self.world("library", films=self.films, tv=self.tv, scan=True)
-
+        for service in ("tmdb", "tvmaze"):
+            self.world("trouble", service=service, how="slow", seconds=1)
         self.play("first-half")
         self.server.restart()
+        self.play("second-half")
         robin = self.api
         robin("POST", "/api/session", {"name": "Robin", "password": "a sentence nobody knows"})
-        missing = self.missing()
-        if missing:
-            # As far as it goes: signed out by nobody, and right where it was.
-            self.play("back-again")
-            self.skipTest("the first half works. Not built yet: " + ", ".join(missing))
-        self.play("second-half")
         self.assertEqual(robin("GET", "/api/state")["setup"], "done")
-        self.assertEqual({c["role"] for c in robin("GET", "/api/connections")["connections"]} & {"media_server", "source", "grabber", "subtitles"},
-                         {"media_server", "source", "grabber", "subtitles"})
-        self.eventually(lambda: robin("GET", "/api/recognition")["busy"] is False, what="everything to be gone through")
+        self.assertLessEqual({"media_server", "source", "grabber", "subtitles"}, {c["role"] for c in robin("GET", "/api/connections")["connections"]})
+        self.assertEqual(robin("GET", "/api/languages")["subtitles"], ["en", "nl"])
+        self.play("third-part")
         known = robin("GET", "/api/recognition")
-        self.assertEqual(known["known"] + sum(u["videos"] for u in known["unclear"]), known["of"])
+        self.assertEqual((known["busy"], known["unclear"], known["more"]), (False, [], 0))
+        # Everything but what somebody said to leave alone.
+        self.assertEqual((known["known"], known["of"]), (len(made) - 5, len(made) - 5))
+        self.assertEqual(robin("GET", "/api/quality")["films"]["size"], "small")
+        self.assertTrue(any(t["title"] == "Harbour Nine" and t["year"] == 2017 for t in robin("GET", "/api/titles?words=harbour")["titles"]))
         self.no_strangers()
-        # That films need a key is a problem until somebody fills it in, which the second half does.
-        self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem: " in line and "TMDB" not in line], [])
+        self.assertEqual([line for line in self.server.tail(400).splitlines() if "problem: " in line], [])
+
+    def test_films_need_a_key_as_long_as_arrtery_brings_none(self):
+        self.server.env["ARRTERY_KEYLESS"] = "1"
+        self.server.restart()
+        self.world("shelve", folder=self.films, titles=["copperwing", "whale-post-office"])
+        self.owner()
+        self.api("PUT", "/api/folders", {"tv": None, "films": self.films})
+        self.api("POST", "/api/setup/step", {"at": "done"})
+        self.play("keyless")
+        self.no_strangers()
 
     def set_up(self):
         """Everything setup leaves behind, without going through it."""
         self.owner()
-        tmdb = next(c for c in self.api("GET", "/api/connections")["connections"] if c["part"] == "tmdb")
-        self.api("PUT", "/api/connections/{}".format(tmdb["id"]), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
         for part in ("newznab", "sabnzbd"):
             given = self.world.key(part)
             self.api("POST", "/api/connections", {"part": part, "settings": {"address": given["address"], "key": given["key"]}})

@@ -82,7 +82,9 @@ answers! {
     Named { name: String, path: String }
 
     Parts { parts: Vec<Part> }
-    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting> }
+    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting>, credit: Option<Credit> }
+    /// What a service wants said wherever its facts are used, word for word and with the link.
+    Credit { said: String, link: String }
     Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String> }
 
     Connections { connections: Vec<Connection> }
@@ -148,16 +150,19 @@ answers! {
     Films { count: u64, bytes: u64 }
     Shows { count: u64, episodes: u64, bytes: u64 }
     Day { day: String, minutes: u32, plays: u32 }
-    Fresh { title: TitleRef, label: Option<String>, at: i64 }
+    /// `found`: it was in the folders already when arrtery came.
+    Fresh { title: TitleRef, label: Option<String>, at: i64, found: bool }
     Soon { title: TitleRef, label: Option<String>, day: String }
 
     News { news: Vec<Item>, next: Option<String> }
     Item { id: u64, at: i64, kind: String, said: String, title: Option<u64> }
 
+    /// Videos of a title that do not say which episode they are. The page of the title asks.
+    Episodes { title: TitleRef, videos: u64 }
     /// How far working out what is in the folders is. `first` until all of them were gone through once.
     Recognition {
         first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
-        snag: Option<Snag>,
+        episodes: Vec<Episodes>, snag: Option<Snag>,
     }
     /// A folder or file whose title only the owner can name.
     Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, said: String, guesses: Vec<Found> }

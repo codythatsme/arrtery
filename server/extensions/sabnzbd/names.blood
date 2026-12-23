@@ -38,10 +38,23 @@ fn slashed(path: str) -> str {
     let windows = path.starts_with("\\\\") || (path.len() > 2 && path.byte(1) == ':' && path.byte(2) == '\\')
     if windows { path.replace("\\", "/").clone() } else { path.clone() }
 }
-/// The same for both sides, and then the longest root that holds it.
-fn place_of(kit: arrtery.Kit, theirs: str) -> Option<arrtery.Place> {
+fn without_end(path: str) -> str { if path.ends_with("/") { path[..path.len() - 1].clone() } else { path.clone() } }
+
+/// Where one of its paths is for us. `complete` is its folder for what is finished, which may go by another name here.
+fn place_of(kit: arrtery.Kit, complete: str, path: str) -> Option<arrtery.Place> {
+    let theirs = slashed(path)
+    let (top, here) = (without_end(slashed(complete)), without_end(slashed(kit.setting("folder").trim())))
+    if !here.is_empty() && !top.is_empty() && (theirs == top || theirs.starts_with("$top/")) { theirs = "$here${theirs[top.len()..]}" }
+    // The same for both sides, and then the longest root that holds it.
     let roots = kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: slashed(r.theirs) } })
-    arrtery.Kit { settings: Map.new(), roots, home: "" }.place(slashed(theirs))
+    arrtery.Kit { settings: Map.new(), roots, home: "" }.place(theirs)
+}
+
+/// Its folder for what is finished, for us. It may be a root itself.
+fn finished_folder(kit: arrtery.Kit, complete: str) -> Option<arrtery.Place> {
+    if complete.is_empty() { return .None }
+    let inside = place_of(kit, complete, "${without_end(slashed(complete))}/x") ?? { return .None }
+    .Some(arrtery.Place { root: inside.root.clone(), path: without_end(inside.path[..inside.path.len() - 1].clone()) })
 }
 
 /// The part of a path that is this order's alone. SABnzbd may name one file inside of it. `.None`: no part of it is.

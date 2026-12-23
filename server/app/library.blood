@@ -454,11 +454,15 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
         let top = if roots.find({ r => r.id == n.root }) is .Some(r) { "${r.path}/" } else { "" }
         unclear.push(UnclearSaid { id: n.id, kind: kind_said(kind), name: core.name_of(path), path: "$top$path", videos: n.videos.len(), said: n.said.clone(), guesses })
     }
+    let lost = store.asked_titles()?
+    let cards = store.cards_of(lost.map({ l => l.title }))?
+    let episodes: Vec<EpisodesSaid> = []
+    for l in lost { if cards.find({ c => c.id == l.title }) is .Some(c) { episodes.push(EpisodesSaid { title: ref_of(c), videos: l.videos }) } }
     let fresh = if first || busy { store.newest_known(FRESH_AT_ONCE)?.map({ c => ref_of(c) }) } else { [] }
     let of = known + waiting + asked
     answer(RecognitionSaid {
         first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), left_s: if busy && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
-        fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, snag: snag_out(snag)
+        fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, episodes, snag: snag_out(snag)
     })
 }
 
@@ -531,8 +535,10 @@ fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.Db
     for m in last { if !ids.contains(m.title) { ids.push(m.title) } }
     for m in soon { if !ids.contains(m.title) { ids.push(m.title) } }
     let cards = store.cards_of(ids)?
+    // What was in the folders when arrtery came is no news.
+    let came = std.num.parse_u64(store.setting(FIRST_DONE)? ?? "") ?? now
     let fresh: Vec<FreshSaid> = []
-    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode), at: m.at }) } }
+    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode), at: m.at, found: m.at <= came }) } }
     let coming: Vec<SoonSaid> = []
     for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode), day: m.day.clone() }) } }
     answer(OverviewSaid { films: FilmsSaid { count: t.films, bytes: t.film_bytes }, shows: ShowsSaid { count: t.shows, episodes: t.episodes, bytes: t.show_bytes }, free_bytes: free_room()?, days, fresh, soon: coming })

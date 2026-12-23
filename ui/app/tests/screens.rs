@@ -205,10 +205,19 @@ fn the_form_is_drawn_from_the_parts_own_settings() {
     press(&mut rt, "button", "More choices");
     see(&rt, "Category");
     press(&mut rt, "radio", "Always first");
-    rt.click("check");
-    settle(&mut rt);
     let new = rt.state.form.as_ref().unwrap().connection();
-    assert_eq!((new.settings["priority"].as_str(), new.settings["check"].as_str()), ("Always first", "false"));
+    assert_eq!(new.settings["priority"].as_str(), "Always first");
+    // A switch, which is another part's. One that nobody touches is off.
+    rt.update(|m, _| {
+        m.choose_part("plex.watchlist");
+        let form = m.form.as_mut().unwrap();
+        (form.by_hand, form.more) = (true, true);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.form.as_ref().unwrap().connection().settings["alone"].as_str(), "false");
+    rt.click("alone");
+    settle(&mut rt);
+    assert_eq!(rt.state.form.as_ref().unwrap().connection().settings["alone"].as_str(), "true");
 }
 
 #[test]

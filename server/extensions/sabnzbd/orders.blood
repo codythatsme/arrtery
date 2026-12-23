@@ -188,7 +188,7 @@ fn remove(c: Client, e: Entry) needs { arrtery.Web } fails { arrtery.Snag } {
 }
 
 fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let (v, _) = all_of(c, kit, memory)?
+    let (v, s) = all_of(c, kit, memory)?
     let e = match entry_for(v.entries, id) {
         .Some(e) => e.clone()
         .None => match v.entries.find({ e => e.order.is_empty() && e.nzo == id }) {
@@ -198,13 +198,13 @@ fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -
         }
     }
     if e.state != .Done || e.at.is_empty() { return [] }
-    [place(kit, e)?]
+    [place(kit, s.complete, e)?]
 }
 /// The folder of one finished job. SABnzbd is done with it for good, so it is ours to move, if it is this job's alone.
-fn place(kit: arrtery.Kit, e: Entry) -> arrtery.File fails { arrtery.Snag } {
+fn place(kit: arrtery.Kit, complete: str, e: Entry) -> arrtery.File fails { arrtery.Snag } {
     let own = if e.order.is_empty() { Option<str>.None } else { own_folder(e.at, e.order) }
     let path = match own { .Some(p) => p.clone(), .None => e.at.clone() }
-    let .Some(at) = place_of(kit, path) else { fail snag(.Setup, "SABnzbd put “${e.title}” into $path, and arrtery does not know that folder. ${known_as(kit)}") }
+    let .Some(at) = place_of(kit, complete, path) else { fail snag(.Setup, "SABnzbd put “${e.title}” into $path, and arrtery does not know that folder. $SAY_WHERE") }
     let name = last_part(path)
     if own is .Some(_) { return arrtery.File { name, bytes: e.bytes, hold: .Yours { at } } }
     // A person's own download, or one file by itself. Copying it does no harm.

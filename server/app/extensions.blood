@@ -58,7 +58,8 @@ pub fn part_of(id: str) -> Option<arrtery.Part> { every_part().find({ p => p.id 
 @derive(Copy, Eq, Show) pub enum Job { Try }
 
 /// How it went. A `snag` here is about its own work, such as a paused queue: it was reached, and it let us in.
-pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None }
+/// `puts`: where a grabber leaves what it has fetched.
+pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None }
 
 fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
     match job { .Try => {
@@ -69,7 +70,7 @@ fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
 fn as_grabber(job: Job) -> Word needs { arrtery.Grabber } fails { arrtery.Snag } {
     match job { .Try => {
         let v = arrtery.Grabber.look()?
-        Word { hints: v.hints.clone(), snag: v.snag.clone() }
+        Word { hints: v.hints.clone(), snag: v.snag.clone(), puts: v.puts.clone() }
     } }
 }
 fn as_media_server(job: Job) -> Word needs { arrtery.MediaServer } fails { arrtery.Snag } {
@@ -162,7 +163,9 @@ pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit nee
     let own = "$home/parts/${part.split(".")[0]}"
     // It can live without one, and says so itself when it cannot.
     std.sys.Fs.make_dir_all(own) ?? ()
-    arrtery.Kit { settings: settings.clone(), roots: store.roots()?.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.path.clone() } }), home: own, me: me()? }
+    let roots = store.roots()?.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.path.clone() } })
+    if part_of(part) is .Some(p) && p.role is .Grabber { .. } { roots.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }
+    arrtery.Kit { settings: settings.clone(), roots, home: own, me: me()? }
 }
 
 /// What others know this arrtery by. It is short because it travels in the name of every download.

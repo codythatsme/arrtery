@@ -53,6 +53,28 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
 }
 
 #[test]
+fn what_was_there_before_arrtery_came_is_not_called_new() {
+    let mut home = example("overview.json");
+    for f in home["fresh"].as_array_mut().unwrap() {
+        f["found"] = true.into();
+    }
+    let mut known = example("recognition.json");
+    let title = home["fresh"][1]["title"].clone();
+    known["episodes"] = json!([{ "title": title, "videos": 1 }]);
+    let stage = Stage::new(&[
+        ("GET /api/overview", Says::Body(200, home.to_string())),
+        ("GET /api/recognition", Says::Body(200, known.to_string())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    see(&rt, "Your library is here.");
+    see(&rt, "From your library");
+    assert!(!sees(&rt, "ready to watch") && !sees(&rt, "New here"));
+    // A video that does not say which episode it is would otherwise never be heard of.
+    press(&mut rt, "link", "One video of Kitchen for Strangers needs a word from you. Its name does not say which episode it is.");
+    assert_eq!(rt.state.route, Route::Title(24));
+}
+
+#[test]
 fn unclear_folders_are_asked_about_one_at_a_time() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
     let mut rt = open(&stage, Route::Home);

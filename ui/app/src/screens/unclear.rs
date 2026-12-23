@@ -63,20 +63,35 @@ pub fn how_many(r: &Recognition) -> u64 {
     r.unclear.len() as u64 + r.more
 }
 
-/// The way to them, for the front page.
+/// The way to them, for the front page, and to the shows with an episode that nobody can place.
 pub fn some(m: &Model, l: &Look) -> Option<El> {
     let known = m.recognition.value.as_ref()?;
     let n = how_many(known);
-    if n == 0 {
+    if n == 0 && known.episodes.is_empty() {
         return None;
     }
+    let mut out = col().key("unclear").w_full().max_w(720.0).gap(10.0);
+    if n > 0 {
+        out = out.child(folders(l, known, n));
+    }
+    // More than a few of these at once would be all there is to see.
+    for lost in known.episodes.iter().take(3) {
+        let (what, whose) = if lost.videos == 1 { ("One video", "Its name does") } else { ("Some videos", "Their names do") };
+        let title = format!("{what} of {} {} a word from you", lost.title.title, if lost.videos == 1 { "needs" } else { "need" });
+        let said = format!("{whose} not say which episode {}.", if lost.videos == 1 { "it is" } else { "they are" });
+        out = out.child(leads(l, &format!("lost-{}", lost.title.id), &title, &said, Route::Title(lost.title.id)));
+    }
+    Some(out)
+}
+
+fn folders(l: &Look, known: &Recognition, n: u64) -> El {
     let title = if n == 1 {
         "One folder needs a word from you".to_owned()
     } else {
         format!("{} folders need a word from you", words::number(n as usize))
     };
     let said = known.unclear.first().map_or_else(String::new, |u| format!("“{}”: {}", u.name, u.said));
-    Some(col().key("unclear").w_full().max_w(720.0).child(leads(l, "open", &title, &said, Route::Unclear)))
+    leads(l, "open", &title, &said, Route::Unclear)
 }
 
 /// The front page while everything is gone through for the first time. It fills with posters as they are recognised.

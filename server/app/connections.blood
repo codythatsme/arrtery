@@ -5,7 +5,8 @@
 namespace app
 
 @derive(std.Json, Eq, Show) struct Parts { parts: Vec<PartSaid> }
-@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid> }
+@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid> }
+@derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
 @derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str> }
 @derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
 @derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid> }
@@ -24,7 +25,7 @@ fn role_word(r: arrtery.Role) -> str {
 }
 
 fn PartSaid.of(p: arrtery.Part) -> PartSaid {
-    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }) }
+    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None } }
 }
 fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
     let (input, of): (str, Vec<str>) = match s.input {
@@ -196,9 +197,20 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     let word = do_within(TRY_S, t.part.id, kit, .Try) catch { s => return answer(did_not_work(t.part, t.settings, s)) }
     if word.snag is .Some(s) && s.cause is .Login | .Offline | .Setup { return answer(did_not_work(t.part, t.settings, s)) }
     let hints = word.hints.clone()
+    if word.puts is .Some(p) && nowhere(t.part, p)? is .Some(said) { hints.push(said.clone()) }
     // Paused or full is worth knowing, and it is connected all the same.
     if word.snag is .Some(s) { hints.push(s.said.clone()) }
     answer(Tried { ok: true, said: "arrtery can talk to ${t.part.name}.", hints, field: .None })
+}
+
+/// What a grabber fetches has to be in a folder that is here. Another machine and a container have other names for it, and
+/// that is better said while somebody sits at the form than after the first download.
+fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+    let top = if puts.root == arrtery.MACHINE { "" } else { if store.roots()?.find({ r => r.id == puts.root }) is .Some(r) { r.path.clone() } else { return .None } }
+    let path = "$top/${puts.path}"
+    if (try follow(path)) is .Ok(s) && s.kind == .Dir { return .None }
+    let how = if part.settings.find({ x => x.key == "folder" }) is .Some(x) { " If ${part.name} runs in a container or on another machine, fill in “${x.label}”." } else { "" }
+    .Some("${part.name} puts what is finished into $path, and there is no such folder on the machine arrtery runs on.$how")
 }
 
 fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) -> Tried {

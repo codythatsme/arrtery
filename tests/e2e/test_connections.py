@@ -62,10 +62,27 @@ class Trying(Connecting):
         self.assertEqual(self.mine(), [])
         self.no_strangers()
 
+    def test_a_grabber_with_other_names_for_folders(self):
+        # On the same machine there is nothing to say.
+        self.assertEqual(self.tried(self.client())["hints"], [])
+        # In a container its folder is called something that is not here, and there is a place to say what it is here.
+        self.world("sab", downloads_as="/downloads")
+        t = self.tried(self.client())
+        self.assertTrue(t["ok"])
+        self.assertEqual(len(t["hints"]), 1, t)
+        self.assertIn("/downloads/complete", t["hints"][0])
+        folder = next(s for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "sabnzbd" for s in p["settings"] if s["key"] == "folder")
+        self.assertIn("“{}”".format(folder["label"]), t["hints"][0])
+        here = self.client()
+        here["settings"]["folder"] = os.path.join(self.world.home, "downloads", "complete")
+        self.assertEqual(self.tried(here)["hints"], [])
+        here["settings"]["folder"] = "/nowhere/at/all"
+        self.assertIn("/nowhere/at/all", self.tried(here)["hints"][0])
+
     def test_what_is_wrong_is_said_under_its_field(self):
         t = self.tried(self.site(key="wrong"))
         self.assertEqual((t["ok"], t["field"]), (False, "key"))
-        self.assertIn("On your profile page at the site.", t["hints"])
+        self.assertIn("You find it on your profile page at the site.", t["hints"])
         t = self.tried(self.site(address="http://127.0.0.1:9"))
         self.assertEqual((t["ok"], t["field"]), (False, "address"))
         self.assertTrue(any("running" in h for h in t["hints"]))
@@ -418,6 +435,10 @@ class Contract(Connecting):
         elif isinstance(got, list) and example:
             for i, x in enumerate(got):
                 self.fits(x, example[0], "{}[{}]".format(where, i))
+
+    def test_the_forms_are_the_very_ones_in_the_example(self):
+        """The app is drawn and looked at with contract/parts.json. Whoever changes a form changes it there too."""
+        self.assertEqual(self.api("GET", "/api/parts"), json.loads((ROOT / "contract" / "parts.json").read_text()))
 
     def test_every_answer_fits_its_example(self):
         tv, films = self.tv, self.films

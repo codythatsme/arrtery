@@ -3,7 +3,7 @@
 //
 //     ui/browser.mjs [--out out/ui] [--web out/web] [NAME…]
 //     ui/browser.mjs --server http://127.0.0.1:4747/          the real one, which nobody has set up yet
-//     ui/browser.mjs --server … --world http://127.0.0.1:4748/ first-half second-half
+//     ui/browser.mjs --server … --world http://127.0.0.1:4748/ first-half second-half third-part
 //                                                             all of setup, against the real server and the pretend world
 //
 // Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
@@ -486,8 +486,8 @@ if (real) {
     await p.picture('real-server');
   });
 
-  const told = async (path, body) => {
-    const answer = await fetch(`${world}/world/${path}`, body ? { method: 'POST', body: JSON.stringify(body) } : {});
+  const told = async (path, body, method = body ? 'POST' : 'GET') => {
+    const answer = await fetch(`${world}/world/${path}`, { method, body: body && JSON.stringify(body) });
     if (!answer.ok) throw new Error(`the world says ${await answer.text()}`);
     return answer.json();
   };
@@ -509,19 +509,6 @@ if (real) {
     await p.press('Connect', 'button');
     await p.see(`Your ${it.name} is connected.`);
   };
-  /** From the top of the server's folders down to `folder`, one press at a time. */
-  const down = async (p, folder) => {
-    let here = await p.run(`fetch('api/browse?path=' + encodeURIComponent('/')).then((r) => r.json())`);
-    for (const name of folder.split('/').filter(Boolean)) {
-      if (!here.folders.some((f) => f.name === name)) throw new Error(`${name} is not among the folders in ${here.path}`);
-      const next = here.folders.find((f) => f.name === name).path;
-      await p.press(`Open ${name}`, 'button');
-      await p.see(`You are in ${next}`);
-      here = await p.run(`fetch('api/browse?path=' + encodeURIComponent(${JSON.stringify(next)})).then((r) => r.json())`);
-    }
-    await p.press(`Use ${folder}`, 'button');
-  };
-
   /** Signs in as the owner the tests make. */
   const signIn = async (p) => {
     await p.see('Good to see you.');
@@ -619,27 +606,46 @@ if (real) {
     await p.see('arrtery knows them all.');
   });
 
-  // Up to the site that is searched. Then the test pulls the plug.
+  // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/test_first_run.py
+
+  /** A picture for each thing a newcomer sees, in order. */
+  let page_no = 0;
+  const album = async (p, name) => p.picture(`first-run-${String(++page_no).padStart(2, '0')}-${name}`);
+
+  // On a phone, up to the site that is searched. Then the test pulls the plug.
   plays['first-half'] = () => visit({ size: [390, 844], touch: true }, async (p) => {
     const { home, services } = await told('');
     await p.see('Welcome. Let’s make this yours.');
+    await album(p, 'welcome');
     await p.type('Your name', 'Robin');
     await p.type('A password', PASSWORD);
     await p.press('Start', 'button');
     await p.see('Where do your shows and films live?');
+    // Choosing begins where the collection is, and the second time beside the first.
     await p.press('Choose the folder for shows', 'button');
-    await down(p, `${home}/media/tv`);
+    await p.see(`You are in ${home}/media`);
+    await album(p, 'choosing');
+    await p.press('Open tv', 'button');
+    await p.press(`Use ${home}/media/tv`, 'button');
     await p.press('Choose the folder for films', 'button');
-    await down(p, `${home}/media/films`);
+    await p.press('Open films', 'button');
+    await p.see('Gravelmouth');
+    await album(p, 'inside-films');
+    await p.press(`Use ${home}/media/films`, 'button');
+    await p.until('both to be counted', async () => /\d+ videos,.* \d+ videos,/.test((await p.words()).replace(/\s+/g, ' ')) && !(await p.words()).includes('so far'));
+    await album(p, 'folders');
     await p.press('Continue', 'button');
     await p.see('What do you watch with?');
+    await album(p, 'watch-with');
     const plex = await part(p, 'plex');
     await choose(p, plex);
     await p.press(`Sign in with ${plex.name}`, 'button');
     await p.see(`Waiting for ${plex.name}`);
+    await album(p, 'waiting-for-plex');
     // The other page is somebody else's. The world says yes on it.
     await p.until('somebody to be let in', async () => (await told('signin', { service: 'plex', who: 'rowan' })).let_in > 0);
     await p.see(`Your ${plex.name} is connected.`);
+    await album(p, 'plex');
     await p.press('Continue', 'button');
     await p.see('Where should arrtery look?');
     const site = await part(p, 'newznab');
@@ -650,19 +656,20 @@ if (real) {
     await p.type(key, 'not-the-key');
     await p.press('Connect', 'button');
     await p.until('it to say that the key is wrong', async () => !(await p.words()).includes(`Asking ${site.name}`) && !(await p.words()).includes('is connected'));
-    await p.picture('first-run-wrong-key');
-    await p.press(key, 'textbox');
-    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
-    await p.send('Input.insertText', { text: services.newznab.key });
+    await album(p, 'wrong-key');
+    await replace(p, key, services.newznab.key);
     await p.press('Connect', 'button');
     await p.see(`Your ${site.name} is connected.`);
     await p.press('Continue', 'button');
     await p.see('What does the downloading?');
   });
 
-  // Another browser, after a restart: signed out, and then right where it was.
-  const comeBack = async (p) => {
+  // After a restart, on a desk this time: signed out, and then right where it was.
+  plays['second-half'] = () => visit({ size: [1280, 800], dark: true }, async (p) => {
+    page_no = 20;
+    const { services } = await told('');
     await p.see('Good to see you.');
+    await album(p, 'signed-out');
     await p.type('Name', 'Robin');
     await p.type('Password', PASSWORD);
     await p.press('Sign in', 'button');
@@ -671,20 +678,19 @@ if (real) {
     await p.see('Your Newznab site is connected.');
     await p.press('Continue', 'button');
     await p.see('What does the downloading?');
-  };
-  plays['back-again'] = () => visit({ size: [390, 844], touch: true, dark: true }, comeBack);
-  plays['second-half'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
-    const { services } = await told('');
-    await comeBack(p);
     const sab = await part(p, 'sabnzbd');
     await choose(p, sab);
+    await album(p, 'sabnzbd');
     await connect(p, sab, services.sabnzbd);
+    await album(p, 'connected');
     await p.press('Continue', 'button');
     await p.see('How good should it look?');
+    await album(p, 'quality');
     await p.press('Continue', 'button');
     await p.see('Which subtitles do you like to have?');
     await p.press('Dutch', 'checkbox');
     await p.until('both languages', async () => /Continue with .*Dutch/.test(await p.words()));
+    await album(p, 'languages');
     await p.press((await p.words()).match(/Continue with .*/)[0].trim(), 'button');
     await p.see('Where do subtitles come from?');
     const subtitles = await part(p, 'opensubtitles');
@@ -692,29 +698,98 @@ if (real) {
     await connect(p, subtitles, services.opensubtitles);
     await p.press('Continue', 'button');
     await p.see('That’s everything.');
-    await p.picture('first-run-done');
+    await album(p, 'done');
     await p.press('Open arrtery', 'button');
-    // Either the first day is under way, or it was over before anybody looked.
-    await p.until('the front page', async () => /recognised\.|ready to watch\.|is ready\.|All is quiet\./.test(await p.words()), 30000);
-    await p.picture('first-run-home');
-    // Films need a key of one's own as long as arrtery brings none. The notice about it leads to where it goes.
-    const { connections } = await p.run(`fetch('api/health').then((r) => r.json())`);
-    if (connections.some((c) => c.part === 'tmdb' && c.snag)) {
-      await p.see('TMDB arrtery cannot look up films');
-      const notice = await p.run(`[...document.querySelectorAll('[data-rune-a11y] [aria-label^="TMDB. "]')][0].getAttribute('aria-label')`);
-      await p.press(notice, 'link');
-      await p.see('TMDB knows names, dates and posters.');
-      const { settings } = await part(p, 'tmdb');
-      await p.type(settings.find((s) => s.key === 'key').label, services.tmdb.key);
-      await p.press('Save', 'button');
-      await p.see('arrtery can talk to TMDB.');
-      await p.press('Home', 'link');
-      await p.until('the films to be known', async () => /[1-9]\d* films?/.test(await p.words()), 60000);
-      await p.picture('first-run-films');
+    // The library is being recognised, and the number grows by itself.
+    const known = async () => Number((await p.words()).match(/(\d+) of \d+ recognised/)?.[1] ?? -1);
+    await p.until('how far it is', async () => (await known()) >= 0);
+    const before = await known();
+    await p.until('the number to grow by itself', async () => (await known()) > before + 5, 60000);
+    await album(p, 'first-day');
+    // Nobody wants to watch the rest at this pace.
+    await told('trouble', undefined, 'DELETE');
+    await p.until('all of it to be gone through', async () => (await known()) < 0, 120000);
+    await p.see('Three folders need a word from you');
+    await album(p, 'home');
+    await p.run('window.scrollTo(0, 0)');
+  });
+
+  // The same evening on the sofa: what only the owner knows, a look around, something changed, out and in again.
+  plays['third-part'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    page_no = 40;
+    await p.see('Good to see you.');
+    await p.type('Name', 'Robin');
+    await p.type('Password', PASSWORD);
+    await p.press('Sign in', 'button');
+    await p.see('need a word from you');
+    await album(p, 'home');
+    await p.press(await named(p, 'Three folders need a word from you'), 'link');
+    const asked = [];
+    for (let i = 0; i < 3; i++) {
+      await p.see('Which film is this?');
+      await p.sleep(600);
+      const words = await p.words();
+      const folder = ['Harbour Nine', 'Holiday 2019', 'untitled folder'].find((n) => words.includes(`/films/${n},`));
+      asked.push(folder);
+      await album(p, `question-${String(folder).split(' ')[0].toLowerCase()}`);
+      if (folder === 'Harbour Nine') await p.press(await named(p, 'Harbour Nine 2017'), 'button');
+      else await p.press(`Leave ${folder} alone, it is none of arrtery's business`, 'button');
+      await p.until('the next one', async () => !(await p.words()).includes(`/films/${folder},`));
     }
+    equal([...asked].sort(), ['Harbour Nine', 'Holiday 2019', 'untitled folder'], 'the questions');
+    await p.see('arrtery knows them all.');
+    await album(p, 'all-known');
+    // One episode does not say which it is. The page of its show asks.
+    await p.press('Library', 'link');
+    await p.see('titles are in your library.');
+    await album(p, 'library');
+    await p.type('Search for a film or show', 'kettle');
+    await p.press(await named(p, 'Kettle & Co.'), 'link');
+    await p.see('Which episode is this?');
+    await album(p, 'which-episode');
+    await p.press('Something else', 'button');
+    await p.see('Then arrtery leaves it alone.');
+    await p.press('Back to the library', 'button');
+    // Something changed in Settings.
     await p.press('Settings', 'link');
     await p.see('Everything works.');
-    await p.picture('first-run-settings');
+    await album(p, 'settings');
+    await p.press(await named(p, 'Films. 1080p'), 'link');
+    await p.see('How good it should look.');
+    await p.press('Small', 'radio');
+    await album(p, 'change-quality');
+    await p.press('Save', 'button');
+    await p.see('Saved.');
+    await p.press(await named(p, 'About'), 'link');
+    await p.see('TMDB');
+    await album(p, 'about');
+    await p.press('Back', 'button');
+    // Out, and in again.
+    await p.press('Sign out', 'button');
+    await p.see('Good to see you.');
+    await p.type('Name', 'Robin');
+    await p.type('Password', PASSWORD);
+    await p.press('Sign in', 'button');
+    await p.press('Home', 'link');
+    await p.until('the front page without a question', async () => /films · \d+ shows/.test(await p.words()) && !(await p.words()).includes('need a word'));
+    await album(p, 'in-again');
+  });
+
+  // As long as arrtery brings no key for TMDB, films need one of their own. The notice about it leads to where it goes.
+  plays.keyless = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    const { services } = await told('');
+    await signIn(p);
+    await p.see('TMDB arrtery cannot look up films');
+    await p.picture('keyless-home');
+    await p.press(await named(p, 'TMDB. '), 'link');
+    await p.see('TMDB knows names, dates and posters.');
+    const { settings } = await part(p, 'tmdb');
+    await p.type(settings.find((s) => s.key === 'key').label, services.tmdb.key);
+    await p.press('Save', 'button');
+    await p.see('arrtery can talk to TMDB.');
+    await p.press('Home', 'link');
+    await p.until('the films to be known', async () => /[1-9]\d* films?/.test(await p.words()), 60000);
+    await p.picture('keyless-films');
   });
 }
 

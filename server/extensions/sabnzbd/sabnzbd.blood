@@ -12,6 +12,7 @@ pub fn parts() -> Vec<arrtery.Part> {
             arrtery.Setting { key: "key", label: "API key", help: "In SABnzbd: Config, General, API Key.", input: .Secret, needed: true },
             arrtery.Setting { key: "category", label: "Category", help: "The label its downloads get. Leave it empty for arrtery." },
             arrtery.Setting { key: "priority", label: "When several things are waiting", input: .Choice { of: [BY_NEED.clone(), FIRST.clone(), LAST.clone()] } },
+            arrtery.Setting { key: "folder", label: "Where arrtery finds what is finished", help: "Only when SABnzbd runs in a container or on another machine. It puts finished downloads into a folder: this is that folder as arrtery sees it." },
             arrtery.Setting { key: "trust", label: "Trust this certificate", help: "Only for a server of your own at an https address, when testing says that nobody vouches for it. The test names what to put here." },
         ],
     }]
@@ -63,7 +64,7 @@ fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.
     let hints = s.hints.clone()
     if script { hints.push("A script that SABnzbd runs after a download says that it failed. arrtery takes the files all the same. The script is under Config, Categories there.") }
     if v.warnings { hints.append_cloned(login_trouble(c)?) }
-    arrtery.View { jobs, room: ROOM - std.num.min(ROOM, busy), snag: v.stuck.clone(), hints }
+    arrtery.View { jobs, room: ROOM - std.num.min(ROOM, busy), snag: v.stuck.clone(), hints, puts: finished_folder(kit, s.complete) }
 }
 /// Of all that SABnzbd warns about, one thing stops every download and shows nowhere else: its news server turns it away.
 fn login_trouble(c: Client) -> Vec<str> needs { arrtery.Web } fails { arrtery.Snag } {

@@ -287,6 +287,12 @@ pub fn asked_newcomers(after: u64, most: u64) -> Vec<Newcomer> needs { native.Db
 
 pub fn count_asked() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL")? }
 
+/// Titles with videos that do not say which episode they are.
+@derive(Eq, Show, sql.Row) pub struct Lost { title: u64, videos: u64 }
+pub fn asked_titles() -> Vec<Lost> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Lost>(sql"SELECT n.title, count(*) AS videos FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.asked IS NOT NULL AND n.left IS NULL AND n.title IS NOT NULL GROUP BY n.title ORDER BY n.title")?
+}
+
 /// Only the owner can say what it is.
 pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, guesses = ${std.json.encode(guesses)}, tries = 0 WHERE id = $id")?
@@ -347,14 +353,15 @@ fn unsure_said(all: Vec<Unsure>) -> str {
     "${all.len()} videos do not say which episodes they are."
 }
 
-/// A newcomer becomes a file.
+/// A newcomer becomes a file. It has been here since somebody first saw it, however long it took to find out what it is.
 fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let since = tx.value<u64>(sql"SELECT coalesce((SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE f.root = ${v.root} AND f.path = ${v.path}), $now)")?
     forget_video(mut tx, v.root, v.path)?
     tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${v.path}")?
     // Filed by us since it was seen.
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE root = ${v.root} AND path = ${v.path}")? > 0 { return }
     let l = core.label_of(v.path)
-    let file = core.File { id: core.FileId { n: 0 }, title, units: units.clone(), place: arrtery.Place { root: v.root.clone(), path: v.path.clone() }, bytes: v.bytes, look: l.look, post: l.post.clone(), group: l.group.clone(), repack: l.repack, added: now }
+    let file = core.File { id: core.FileId { n: 0 }, title, units: units.clone(), place: arrtery.Place { root: v.root.clone(), path: v.path.clone() }, bytes: v.bytes, look: l.look, post: l.post.clone(), group: l.group.clone(), repack: l.repack, added: since }
     let _ = put_file(mut tx, file)?
     // What the name on disk says is ours to keep, whichever catalogue comes and goes.
     if l.counted.len() == units.len() {

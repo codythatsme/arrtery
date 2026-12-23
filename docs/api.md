@@ -41,7 +41,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 | | | |
 |---|---|---|
-| `GET` | `/api/recognition` | What is in the folders and how much of it is known, counted in videos. `first` until everything was gone through once; then the front page is about something else. `fresh` is what was recognised last, newest first; `unclear` is what only the owner can say, with guesses, and `more` how many of those there are beyond these. `snag` says why it does not go on. |
+| `GET` | `/api/recognition` | What is in the folders and how much of it is known, counted in videos. `first` until everything was gone through once; then the front page is about something else. `fresh` is what was recognised last, newest first; `unclear` is what only the owner can say, with guesses, and `more` how many of those there are beyond these. `episodes` are titles with videos that do not say which episode they are: the page of the title asks. `snag` says why it does not go on. |
 | `POST` | `/api/recognition` | `{do: "stop" \| "go"}`. Stopped, it rests until somebody says go, over any number of restarts, and `snag` says so with the cause `paused`. `go` also looks through the folders now. |
 | `POST` | `/api/recognition/{id}` | What an unclear one is: `{kind, ids}`, or `{never: true}` to leave it alone. With `folder: true` nothing else in the same folder is asked about either, now or later. |
 | `GET` | `/api/find?words=&kind=` | Films and shows that exist. One we have carries our `id` and its `status`. `looking` while somebody outside is still being asked: `changed` with `find` says when there is more. |
@@ -73,7 +73,7 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `GET` | `/api/requesters` | People who ask, through what, and how often they did. `PUT …/{id}` `{approve: "always" \| "ask"}`. |
 | `GET` | `/api/now` | Who is watching what. |
 | `GET` | `/api/plays?who=&title=&after=` | What was watched. |
-| `GET` | `/api/overview` | For the front page: totals, a daily series, what is new (`fresh`, newest first) and what comes out soon (`soon`). |
+| `GET` | `/api/overview` | For the front page: totals, a daily series, what is new (`fresh`, newest first, and `found` when it was in the folders before arrtery came) and what comes out soon (`soon`). |
 | `GET` | `/api/questions` | What only the owner can say: downloads or files that vanished all at once, a missing password, or which episode a finished video is. |
 | `POST` | `/api/questions/{id}` | `{removed: true \| false}`, `{password}`, or as for `match` above |
 | `GET` | `/api/suggestions` | Things to delete or replace. `POST …/{id}` `{do: "yes" \| "no"}` |
