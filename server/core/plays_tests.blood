@@ -1,0 +1,208 @@
+namespace core
+
+const SERVER: ConnectionId = ConnectionId { n: 5 }
+const MIN: u64 = 60_000
+
+fn a_showing(episode: u32) -> arrtery.Showing {
+    arrtery.Showing { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [arrtery.Pair { key: "tvmaze", value: "77" }] }, season: .Some(1), episode: .Some(episode) }
+}
+fn a_sitting(id: str, at_ms: u64) -> arrtery.Sitting {
+    arrtery.Sitting { id: id.clone(), who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at_ms, length_ms: 40 * MIN }
+}
+/// What the store does with the answers.
+fn keep_plays(mut all: Vec<Play>, changed: Vec<Play>) -> () {
+    for c in changed {
+        if c.id.n == 0 {
+            all.push(Play { id: PlayId { n: all.len() + 1 }, ..c.clone() })
+            continue
+        }
+        for i in 0..all.len() { if all[i].id == c.id { all[i] = c.clone() } }
+    }
+}
+struct Diary { plays: Vec<Play> = [], now: u64 = JAN }
+fn Diary.hear(mut d: Diary, now_on: Vec<arrtery.Sitting>) -> () { keep_plays(mut d.plays, follow(d.plays, SERVER, now_on, d.now)) }
+/// Watches for so many minutes from a position, asked every ten seconds. Answers where that got them.
+fn Diary.watch(mut d: Diary, id: str, from: u64, minutes: u64) -> u64 {
+    let at = from
+    d.hear([a_sitting(id, at)])
+    for _ in 0..minutes * 6 {
+        d.now += 10
+        at += 10_000
+        d.hear([a_sitting(id, at)])
+    }
+    at
+}
+
+test "watching it to the end is one play, watched" {
+    let d = Diary {}
+    let _ = d.watch("s", 0, 38)
+    d.hear([])
+    assert d.plays.len() == 1 && d.plays[0].watched_ms == 38 * MIN && d.plays[0].watched() && !d.plays[0].on
+}
+test "a break, a pause and another device are the same sitting; tomorrow is not" {
+    let d = Diary {}
+    let at = d.watch("s", 0, 10)
+    for _ in 0..60 {
+        d.now += 10
+        d.hear([arrtery.Sitting { paused: true, ..a_sitting("s", at) }])
+    }
+    at = d.watch("s", at, 5)
+    d.hear([])
+    d.now += 30 * MINUTE
+    at = d.watch("another stream", at, 5)
+    assert d.plays.len() == 1 && d.plays[0].watched_ms == 20 * MIN && !d.plays[0].watched()
+    d.hear([])
+    d.now += DAY
+    let _ = d.watch("s3", at, 17)
+    assert d.plays.len() == 2 && d.plays[1].watched_ms == 17 * MIN && d.plays[1].watched()
+}
+test "skipping ahead is not watching, and landing near the end is not having seen it" {
+    let d = Diary {}
+    let _ = d.watch("s", 0, 2)
+    d.now += 10
+    d.hear([a_sitting("s", 39 * MIN)])
+    assert d.plays[0].watched_ms <= 2 * MIN + 12_000 && !d.plays[0].watched()
+    d.now += 10
+    d.hear([a_sitting("s", 3 * MIN)])
+    assert !d.plays[0].watched()
+}
+test "going back over a scene counts the time it took" {
+    let d = Diary {}
+    let at = d.watch("s", 0, 10)
+    d.now += 10
+    let _ = d.watch("s", at - 5 * MIN, 5)
+    assert d.plays.len() == 1 && d.plays[0].watched_ms >= 15 * MIN && d.plays[0].watched_ms <= 15 * MIN + 20_000
+}
+test "the credits are the end, where somebody knows where they begin" {
+    let d = Diary {}
+    let at = d.watch("s", 0, 33)
+    assert !d.plays[0].watched()
+    d.now += 10
+    d.hear([arrtery.Sitting { credits_ms: 33 * MIN, ..a_sitting("s", at + 10_000) }])
+    assert d.plays[0].watched()
+    // Credits in the first half are a mistake, or the opening ones.
+    d.plays[0].credits_ms = 2 * MIN
+    assert !d.plays[0].watched()
+}
+test "the next episode on the same stream is another play" {
+    let d = Diary {}
+    let _ = d.watch("s", 0, 39)
+    d.now += 10
+    d.hear([arrtery.Sitting { showing: a_showing(2), ..a_sitting("s", 5_000) }])
+    assert d.plays.len() == 2 && d.plays[1].showing.episode == .Some(2) && !d.plays[0].on
+}
+test "seen to the end and started again is seen twice" {
+    let d = Diary {}
+    let _ = d.watch("s", 0, 39)
+    let _ = d.watch("s", 0, 39)
+    assert d.plays.len() == 2 && d.plays[0].watched() && d.plays[1].watched()
+}
+test "two people, and one person with two screens, are kept apart" {
+    let d = Diary {}
+    let other = arrtery.Sitting { who: arrtery.Person { id: "p2", name: "Bo" }, ..a_sitting("t", 0) }
+    d.hear([a_sitting("s", 0), other.clone(), a_sitting("s2", 20 * MIN)])
+    d.now += 10
+    d.hear([a_sitting("s2", 20 * MIN + 10_000), a_sitting("s", 10_000), arrtery.Sitting { at_ms: 10_000, ..other.clone() }])
+    assert d.plays.len() == 3 && d.plays.all({ p => p.watched_ms == 10_000 })
+}
+test "a server that does not answer ends nothing, and what was watched meanwhile counts" {
+    let d = Diary {}
+    let at = d.watch("s", 0, 5)
+    d.now += 10 * MINUTE
+    d.hear([a_sitting("s", at + 9 * MIN)])
+    assert d.plays.len() == 1 && d.plays[0].watched_ms == 14 * MIN
+}
+test "a server that gives everything new numbers does not break a play in two" {
+    let d = Diary {}
+    d.hear([a_sitting("s", 0)])
+    d.now += 10
+    let s = a_sitting("s", 10_000)
+    s.showing.key = "9001"
+    d.hear([s.clone()])
+    s.showing.name.title = "Harbour Lights (2021)"
+    s.at_ms = 20_000
+    d.now += 10
+    d.hear([s.clone()])
+    assert d.plays.len() == 1 && d.plays[0].watched_ms == 20_000
+}
+test "converted for a minute is converted" {
+    let d = Diary {}
+    d.hear([arrtery.Sitting { video: .Converted, why: "The player cannot show it.", kbps: 900, address: "192.0.2.7", away: true, ..a_sitting("s", 0) }])
+    d.now += 10
+    d.hear([arrtery.Sitting { kbps: 400, ..a_sitting("s", 10_000) }])
+    let p = d.plays[0].clone()
+    assert p.video == .Converted && p.why == "The player cannot show it." && p.most_kbps == 900 && p.away && p.address == "192.0.2.7"
+}
+test "something without a length is never watched, and nothing divides by it" {
+    let d = Diary {}
+    let live = arrtery.Sitting { length_ms: 0, ..a_sitting("s", 5) }
+    d.hear([live.clone()])
+    d.now += 10
+    d.hear([arrtery.Sitting { at_ms: std.u64.MAX, ..live }])
+    assert !d.plays[0].watched() && d.plays[0].percent() == 0
+}
+test "what the server remembers is added once" {
+    let d = Diary {}
+    let _ = d.watch("s", 0, 39)
+    let past = arrtery.Past { key: "h1", who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at: d.now }
+    assert from_past(SERVER, past, d.plays) is .None
+    let older = arrtery.Past { at: JAN - 9 * DAY, ..past }
+    assert from_past(SERVER, older, d.plays) is .Some(p) && p.began == JAN - 9 * DAY && !p.on
+}
+test "what is on screen is recognised by its file, then by its ids, then by its name" {
+    let t = a_show(1)
+    t.name.ids = [arrtery.Pair { key: "tvmaze", value: "77" }]
+    let units: Vec<Unit> = [an_episode(t, 1, 1), an_episode(t, 1, 2)]
+    let double = a_known(1, "Caf\u{E9}/1.mkv", 5)
+    double.units = [u(101), u(102)]
+    let s = a_showing(2)
+    assert recognise(s, [t.clone()], units, []) == .Some(u(102))
+    s.name.ids = []
+    assert recognise(s, [t.clone()], units, []) == .Some(u(102))
+    s.name.title = "Something else"
+    assert recognise(s, [t.clone()], units, []) is .None
+    s.place = .Some(arrtery.Place { root: "tv", path: "Cafe\u{301}/1.mkv" })
+    assert recognise(s, [t.clone()], units, [double]) == .Some(u(102))
+    // Two titles of one name: nobody can say.
+    let twin = a_show(2)
+    assert recognise(a_showing(1), [Title { name: a_show(1).name, ..t.clone() }, twin], units, []) is .None
+}
+
+/// Somebody at home with a remote control, and the truth about what they watched.
+test "whatever people do with the remote, the time counted is the time they watched" {
+    verify.property(seed: 21, trials: 400) { mut t =>
+        let d = Diary {}
+        let (at, truth, id, playing, stopped): (u64, u64, u64, bool, bool) = (0, 0, 1, true, false)
+        let skips: u64 = 0
+        d.hear([a_sitting("s1", 0)])
+        for _ in 0..t.uint_span(5, 80) {
+            d.now += 10
+            if playing && !stopped {
+                at += 10_000
+                truth += 10_000
+            }
+            match t.pick(12) {
+                0 => playing = !playing
+                1 => {
+                    at = t.uint_span(0, 35) * MIN
+                    skips += 1
+                }
+                2 => {
+                    // The app is closed, and opened again on another device.
+                    stopped = !stopped
+                    if !stopped { id += 1 }
+                }
+                _ => {}
+            }
+            if at > 40 * MIN { at = 40 * MIN }
+            // Now and then the server does not answer.
+            if t.pick(9) == 0 { continue }
+            d.hear(if stopped { [] } else { [arrtery.Sitting { paused: !playing, ..a_sitting("s$id", at) }] })
+        }
+        let counted: u64 = 0
+        for p in d.plays { counted += p.watched_ms }
+        // Every change of mind may cost or add a little, for we only look every ten seconds.
+        let off = if counted > truth { counted - truth } else { truth - counted }
+        off <= (skips + 3) * 30_000 + truth / 4
+    }
+}
