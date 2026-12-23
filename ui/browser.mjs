@@ -120,6 +120,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
       words: () => page.run(`document.querySelector('[data-rune-a11y]')?.innerText ?? ''`),
       async until(what, test, ms = 15000) {
         for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await test()) return;
+        await page.picture('failed').catch(() => {});
         throw new Error(`waited too long for ${what}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
       },
       see: (words) => page.until(JSON.stringify(words), async () => (await page.words()).replace(/\s+/g, ' ').includes(words)),
@@ -146,6 +147,14 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         if (role === 'textbox' && (await page.focus()) === name) return;
         await sleep(450); // let what is moving arrive
         let { x, y } = await page.where(name, role);
+        // On a busy machine it may only just have appeared, and still be on its way to its place.
+        for (let i = 0; i < 20; i++) {
+          await sleep(120);
+          const next = await page.where(name, role);
+          const still = Math.abs(next.x - x) + Math.abs(next.y - y) < 0.5;
+          ({ x, y } = next);
+          if (still) break;
+        }
         // A person scrolls to what is further down. The bars cover a little at both ends.
         for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
           const before = y;
@@ -688,10 +697,11 @@ if (real) {
     await album(p, 'quality');
     await p.press('Continue', 'button');
     await p.see('Which subtitles do you like to have?');
+    await p.press('English', 'checkbox');
     await p.press('Dutch', 'checkbox');
-    await p.until('both languages', async () => /Continue with .*Dutch/.test(await p.words()));
+    await p.see('Continue with English and Dutch');
     await album(p, 'languages');
-    await p.press((await p.words()).match(/Continue with .*/)[0].trim(), 'button');
+    await p.press('Continue with English and Dutch', 'button');
     await p.see('Where do subtitles come from?');
     const subtitles = await part(p, 'opensubtitles');
     await choose(p, subtitles);
@@ -711,7 +721,6 @@ if (real) {
     await p.until('all of it to be gone through', async () => (await known()) < 0, 120000);
     await p.see('Three folders need a word from you');
     await album(p, 'home');
-    await p.run('window.scrollTo(0, 0)');
   });
 
   // The same evening on the sofa: what only the owner knows, a look around, something changed, out and in again.
@@ -747,20 +756,20 @@ if (real) {
     await p.press(await named(p, 'Kettle & Co.'), 'link');
     await p.see('Which episode is this?');
     await album(p, 'which-episode');
-    await p.press('Something else', 'button');
+    await p.press('None of these', 'button');
     await p.see('Then arrtery leaves it alone.');
     await p.press('Back to the library', 'button');
     // Something changed in Settings.
     await p.press('Settings', 'link');
     await p.see('Everything works.');
     await album(p, 'settings');
-    await p.press(await named(p, 'Films. 1080p'), 'link');
+    await p.press(await named(p, 'Shows. 1080p'), 'link');
     await p.see('How good it should look.');
-    await p.press('Small', 'radio');
+    await p.press('Small', 'radio'); // the first of the two, which is for shows
     await album(p, 'change-quality');
     await p.press('Save', 'button');
     await p.see('Saved.');
-    await p.press(await named(p, 'About'), 'link');
+    await p.press(await named(p, 'About. '), 'link');
     await p.see('TMDB');
     await album(p, 'about');
     await p.press('Back', 'button');
