@@ -19,7 +19,8 @@ test "a file is private, kept in WAL and flushed right" {
             // Readers and the writer each have settings of their own.
             assert value<u64>(sql"PRAGMA synchronous")? == 1 && value<u64>(sql"PRAGMA foreign_keys")? == 1
             write { mut tx =>
-                assert tx.value<u64>(sql"PRAGMA synchronous")? == 1
+                // 2 is FULL. With less, what was written last is still only on its way to the disk.
+                assert tx.value<u64>(sql"PRAGMA synchronous")? == 2 && tx.value<u64>(sql"PRAGMA fullfsync")? == 1
                 assert tx.value<u64>(sql"PRAGMA foreign_keys")? == 1
                 assert tx.value<u64>(sql"PRAGMA checkpoint_fullfsync")? == 1
             }?

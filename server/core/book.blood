@@ -33,6 +33,7 @@ pub shareable service Shelf {
 pub struct Round {
     snag: Option<arrtery.Snag> = .None    // nothing moves there, and why
     ours: Option<arrtery.Snag> = .None    // the book itself could not be read or written
+    met: bool = false                     // every job it has was seen, and no new order will get the number of one of them
     hints: Vec<str> = []
     strays: Vec<arrtery.Job> = []         // jobs no order made
     lost: Vec<OrderId> = []               // these vanished all at once. Only the owner knows whether that was meant
@@ -71,6 +72,7 @@ pub fn tend(desk: ConnectionId, me: str, now: u64) -> Round needs { arrtery.Grab
 fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag } {
     let mine = Ledger.running(.Some(desk))?
     claim(mut r, v, mine, desk, me)?
+    r.met = true
     mine.sort_by({ (a: Order, b: Order) -> Ordering => before(a, b) })
     let together = vanished_together(mine, v, me)
     // First of all, and for all of them, write down who is missing. A look that is cut short after closing one of

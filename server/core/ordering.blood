@@ -37,11 +37,13 @@ pub fn needs_more(unit: UnitId, running: Vec<Order>, desks: Vec<Desk>, now: u64)
 }
 
 /// The first grabber, in the owner's order, that takes this kind and has not failed with this very post.
+/// One that was not looked at yet is passed over. If our book was put back to an older day, the grabber may still have
+/// a job under the very number that the next order gets, and would hand us that one's files.
 /// It never learns what a kind means. `any`: one that cannot work right now will do, so that the order keeps its place.
 pub fn desk_for(b: Board, running: Vec<Order>, prints: Vec<str>, kind: str, units: Vec<UnitId>, any: bool) -> Option<ConnectionId> {
     let waiting: Option<ConnectionId> = .None
     for d in b.desks {
-        if !d.accepts.contains(kind) { continue }
+        if !d.accepts.contains(kind) || !d.met { continue }
         if b.tried.any({ t => t.rules_out(prints, d.id, units, b.now) }) { continue }
         if running.any({ o => o.grabber == d.id && share_print(o.prints, prints) }) { continue }
         if d.snag is .None { return .Some(d.id) }
@@ -57,6 +59,9 @@ pub struct Placed { orders: Vec<OrderId> = [], snags: Vec<arrtery.Snag> = [] }
 /// `verdicts` are what `decide` made of the same board and candidates.
 pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -> Placed needs { Ledger, Sources } fails { arrtery.Snag } {
     let done = Placed {}
+    for d in b.desks {
+        if !d.met { done.snags.push(d.snag.clone() ?? arrtery.Snag { cause: .Turn, said: "A downloader has not been looked at yet." }) }
+    }
     let left = verdicts.filter({ v => v.good() })
     let running = Ledger.running(.None)?
     let needed = b.needed.filter({ u => needs_more(u, running, b.desks, b.now) })

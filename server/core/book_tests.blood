@@ -88,7 +88,7 @@ struct Mind { me: str, now: u64 = JAN, pages: Pages, desks: Vec<Desk>, hands: Ro
 fn a_mind(me: str) -> Mind {
     Mind {
         me: me.clone(), pages: Pages {}, hands: Round {}, lends: Round {},
-        desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()] }, Desk { id: LENDS, accepts: [swarm.KIND.clone()] }],
+        desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()], met: true }, Desk { id: LENDS, accepts: [swarm.KIND.clone()], met: true }],
     }
 }
 /// The outside world moves on by one, and both grabbers are looked at.
@@ -108,6 +108,8 @@ fn Bench.look(b: Bench, mut m: Mind) -> () {
     std.sync.Shared.release_mutex(move pages)
     m.desks[0].snag = m.hands.snag.clone()
     m.desks[1].snag = m.lends.snag.clone()
+    if m.hands.met { m.desks[0].met = true }
+    if m.lends.met { m.desks[1].met = true }
 }
 
 enum Deed { Lost { removed: bool }, Password { word: str }, Stop, Disconnect, Hurry { unit: UnitId } }
@@ -517,6 +519,34 @@ test "a job that comes back after we were done with it is let go again; one we k
     // Its number is never given to something else.
     assert m.write("good-2", [u(2)], HANDS, 1) == 45
     b.end()
+}
+test "after the book was put back to an older day, no order gets the number of a job that is still there" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    for i in 0..2 { m.desks[i].met = false }              // arrtery has only just started
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(pretend.Item { id: "a1-1", title: "old", parcel: pretend.parcel("good-old"), got: 3 }) }
+    let early = b.chase(mut m, [u(1)], [hands("good-new")])
+    assert early.orders.is_empty() && early.snags.len() == 2 && m.pages.orders.is_empty()
+    for _ in 0..12 {
+        b.turn(mut m)
+        let _ = b.chase(mut m, [u(1)], [hands("good-new")])
+    }
+    let (lib, had) = (b.library(), std.sync.Shared.with_mutex(b.client) { mut c => c.items.map({ i => i.id.clone() }) })
+    b.end()
+    assert m.pages.orders.map({ o => o.id.n }) == [2] && m.end(2) == .Some(.Filed)
+    assert lib == ["good-new.[a1-2]"] && had == ["a1-1"]
+}
+test "a grabber that does not answer is not met, and one whose queue is paused is" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    for i in 0..2 { m.desks[i].met = false }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.hidden = true }
+    b.look(mut m)
+    assert !m.desks[0].met && m.desks[1].met
+    std.sync.Shared.with_mutex(b.client) { mut c => { c.hidden = false; c.paused = true } }
+    b.look(mut m)
+    b.end()
+    assert m.desks[0].met
 }
 test "what the owner stops is let go and not tried again" {
     let b = Bench.new()
