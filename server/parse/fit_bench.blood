@@ -1,0 +1,65 @@
+/// How long one name takes against 500 titles: `blood bench -k parse.`
+namespace parse
+
+/// 500 shows of 60 episodes, each counted two ways and known by four names.
+priv fn many_titles() -> Known {
+    let first: Vec<str> = ["Paper", "Silent", "Copper", "Winter", "Hollow", "Amber", "Distant", "Broken", "Little", "Crimson"]
+    let second: Vec<str> = ["Lanterns", "Harbour", "Orchard", "Bridges", "Marsh", "Ferry", "Kitchen", "Garden", "Tide", "Letters"]
+    let third: Vec<str> = ["", " of the North", " Street", " and Smoke", " at Night"]
+    let titles: Vec<Title> = []
+    for i in 0..500u64 {
+        let name = "${first[i % 10]} ${second[i / 10 % 10]}${third[i / 100]}"
+        let t = Title { id: i, kind: .Show, name: name.clone(), year: .Some(2000 + (i % 20).to_u32()), country: "US" }
+        t.aliases = [Alias { name: "The $name" }, Alias { name: "$name Kai", season: .Some(2) }, Alias { name: "Zweite $name (${2000 + i % 20})" }]
+        let aired = Numbering { name: "aired" }
+        let absolute = Numbering { name: "absolute", seasons: false }
+        for e in 0..60u32 {
+            let unit = i * 100 + e.to_u64()
+            t.units.push(Unit { id: unit, name: "The ${second[(e % 10).to_u64()]} of ${first[(e / 10).to_u64()]}", airs: Day.of(2000 + e / 12, 1 + e % 12, 3) })
+            aired.spots.push(Spot { season: 1 + e / 12, episode: 1 + e % 12, unit })
+            absolute.spots.push(Spot { episode: e + 1, unit })
+        }
+        t.numberings = [aired, absolute]
+        titles.push(t)
+    }
+    Known.of(titles)
+}
+
+priv const NAMES: [str; 6] = [
+    "Paper.Lanterns.S02E05.The.Ferry.of.Silent.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP"
+    "[Tall-Subs] Copper Harbour Street - 29v2 (BD 1080p HEVC FLAC) [1A2B3C4D].mkv"
+    "Winter.Orchard.at.Night.2003.S01.COMPLETE.720p.WEBRip.x265-GRP[site]"
+    "Somebody.Elses.Show.S01E01.1080p.WEB.h264-GRP"
+    "Hollow.Marsh.Junior.S03E11.GERMAN.DL.1080p.BluRay.x264-GRP"
+    "Amber.Tide.2004.03.03.Some.Guest.1080p.WEB.h264-GRP"
+]
+
+pub fn bench_read(mut b: std.perf.Bencher) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while b.step() {
+        n = n + read(NAMES[i % 6]).title.len()
+        i = i + 1
+    }
+    n
+}
+pub fn bench_fit_500_titles(mut b: std.perf.Bencher) -> u64 {
+    let k = many_titles()
+    let names = [read(name) for name in NAMES]
+    let sure: u64 = 0
+    let i: u64 = 0
+    while b.step() {
+        if k.fit(names[i % 6]) is .Sure { .. } {
+            sure = sure + 1
+        }
+        i = i + 1
+    }
+    sure
+}
+pub fn bench_index_500_titles(mut b: std.perf.Bencher) -> u64 {
+    let n: u64 = 0
+    while b.step() {
+        n = n + many_titles().titles.len()
+    }
+    n
+}
