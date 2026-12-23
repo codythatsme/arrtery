@@ -55,3 +55,7 @@ Small, known, and nobody's milestone yet.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What another program calls our folders, when it runs in a container, has no setting yet: `Kit.roots` says our own paths.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
+- arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
+- Nothing shows `Part.credit` yet. OpenSubtitles wants it where subtitles are searched or picked, and TMDB under "About".
+- Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
+- Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
