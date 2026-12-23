@@ -20,8 +20,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 def build(folder: str) -> str:
     program = f"{folder}/writer"
     blood = ["blood", "build", "native.kill.main", "--dev", "-o", program]
-    slot = ROOT / "dev" / "slot.py"
-    subprocess.run([str(slot), *blood] if slot.exists() else blood, cwd=ROOT, check=True)
+    path = f"{pathlib.Path.home()}/.blood/bin:{os.environ['PATH']}"
+    subprocess.run([str(ROOT / "dev" / "slot.py"), *blood], cwd=ROOT, check=True, env={**os.environ, "PATH": path})
     return program
 
 
@@ -45,9 +45,9 @@ def main() -> None:
             if not os.path.exists(database):
                 continue  # it had not even begun
             check = subprocess.run([program, database, "check"], stdout=subprocess.PIPE, timeout=60)
-            sound, *there = check.stdout.split()
+            sound, *there = check.stdout.split() or [b"unreadable"]
             if check.returncode or sound != b"sound":
-                sys.exit(f"round {turn}: the database is {sound.decode() or 'unreadable'}")
+                sys.exit(f"round {turn}: the database is {sound.decode()}")
             lost = safe - set(there)
             if lost:
                 sys.exit(f"round {turn}: {len(lost)} rows were reported safe and are gone")
