@@ -91,6 +91,13 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
         await sleep(120);
       },
+      /** On to the next thing, however long a slow machine takes to draw it. */
+      async tab() {
+        const before = await page.focus();
+        await page.key('Tab');
+        for (const end = Date.now() + 3000; Date.now() < end && (await page.focus()) === before;) await sleep(50);
+        return page.focus();
+      },
       /** What has the keyboard, by the name a screen reader says. */
       focus: () => page.run(`(() => {
         const e = document.activeElement, id = e?.getAttribute('aria-activedescendant'), it = id ? document.getElementById(id) : e;
@@ -288,13 +295,13 @@ const plays = {
     await p.see('Salt and Satellites is ready to watch.');
     equal(await p.run('document.title'), 'arrtery', 'the tab');
     const walk = [];
-    for (let i = 0; i < 3; i++) { await p.key('Tab'); walk.push(await p.focus()); }
+    for (let i = 0; i < 3; i++) walk.push(await p.tab());
     equal(walk, ['arrtery, home', 'Home', 'Library'], 'the first three stops');
     await p.key('Enter');
     await p.see('318 titles are in your library.');
     await p.until('the library to have the keyboard', async () => (await p.focus()) === '318 titles are in your library.');
     equal(await p.run('document.title'), 'Library · arrtery', 'the tab');
-    for (let i = 0; !(await p.focus()).startsWith('The Lantern Keepers'); i++) { if (i > 12) throw new Error('the first title is far away'); await p.key('Tab'); }
+    for (let i = 0; !(await p.focus()).startsWith('The Lantern Keepers'); i++) { if (i > 12) throw new Error('the first title is far away'); await p.tab(); }
     await p.key('Enter');
     await p.until('the title to have the keyboard', async () => (await p.focus()) === 'The Lantern Keepers');
     equal(await p.run('document.title'), 'The Lantern Keepers · arrtery', 'the tab');
