@@ -1,0 +1,75 @@
+namespace core
+
+test "the scheme" {
+    let f = a_film(1)
+    assert titled(f) == "Paper Lanterns (2024)"
+    assert stem_for(f, [a_unit(f, 1, .Unknown)], .Some(.P1080), 1) == "Paper Lanterns (2024) - 1080p"
+    assert stem_for(f, [a_unit(f, 1, .Unknown)], .None, 2) == "Paper Lanterns (2024) (2)"
+    let s = a_show(1)
+    let e = an_episode(s, 1, 2)
+    e.name = "Low Water"
+    assert stem_for(s, [e.clone()], .Some(.P1080), 1) == "Season 01/Harbour Lights (2021) - S01E02 - Low Water"
+    e.name = ""
+    assert stem_for(s, [e.clone()], .None, 1) == "Season 01/Harbour Lights (2021) - S01E02"
+    assert stem_for(s, [an_episode(s, 1, 2), an_episode(s, 1, 3), an_episode(s, 1, 4)], .None, 1) == "Season 01/Harbour Lights (2021) - S01E02-E04 - Part 2 + Part 3 + Part 4"
+    assert stem_for(s, [an_episode(s, 1, 2), an_episode(s, 1, 7)], .None, 1) == "Season 01/Harbour Lights (2021) - S01E02 S01E07 - Part 2 + Part 7"
+    assert stem_for(s, [an_episode(s, 0, 1)], .None, 1).starts_with("Season 00/")
+}
+test "names that would hurt somewhere are made harmless" {
+    let cases: Vec<(str, str)> = [
+        ("Lanterns: The Return", "Lanterns - The Return"),
+        ("3:10 to Nowhere", "3-10 to Nowhere"),
+        ("Who? What*Where", "Who What-Where"),
+        ("AC/DC\\EF", "AC-DC-EF"),
+        ("\"Quoted\" <x>|y", "'Quoted' x-y"),
+        (".hidden//SIGN...", "hidden--SIGN"),
+        ("  much \t  space \n here ", "much space here"),
+        ("...", "Untitled"),
+        ("", "Untitled"),
+        ("con", "con_"),
+        ("Com7", "Com7_"),
+        ("Aux.old", "Aux_.old"),
+        ("Contact", "Contact"),
+        ("Ame\u{301}lie", "Am\u{E9}lie"),
+        ("a\u{200B}b\u{202E}c\u{0}", "abc"),
+        ("\u{65E5}\u{672C}\u{8A9E}", "\u{65E5}\u{672C}\u{8A9E}"),
+    ]
+    for c in cases { assert safe_name(c.0) == c.1 }
+}
+test "a year that is in the title is not said twice, and no year is no year" {
+    let f = a_film(1)
+    f.name.title = "Paper Lanterns (2024)"
+    assert titled(f) == "Paper Lanterns (2024)"
+    f.name.year = .None
+    f.name.title = "Nameless"
+    assert titled(f) == "Nameless"
+}
+test "two titles never share a folder, even on a disk that cannot tell them apart" {
+    let f = a_film(1)
+    assert home_for(f, "films", []).path == "Paper Lanterns (2024)"
+    assert home_for(f, "films", ["paper lanterns (2024)", "PAPER LANTERNS (2024) (2)"]).path == "Paper Lanterns (2024) (3)"
+}
+test "endings" {
+    assert ending("a/b.MKV") == "mkv" && ending("a.b/c") == "" && ending(".mkv") == "" && ending("Mr. Somebody") == "" && ending("x.") == ""
+    assert without_ending("a/b.mkv") == "a/b" && without_ending("a/b") == "a/b"
+}
+test "whatever a title is called, its files have a name every disk takes" {
+    let odd: Vec<str> = ["/", ":", ": ", "?", "*", "\"", "<", "|", "\\", ".", " ", "\u{0}", "\u{7}", "\u{301}", "e", "Z", "\u{1F468}\u{200D}\u{1F469}", "\u{D55C}", "\u{E9}", "\u{202E}", "CON", "nul", "\u{FEFF}", "\u{3000}", "very long words indeed "]
+    verify.property(seed: 13, trials: 3000) { mut t =>
+        let s = ""
+        for _ in 0..t.pick(40) { s.push(odd[t.pick(odd.len())]) }
+        let show = a_show(1)
+        show.name.title = s.clone()
+        let e = an_episode(show, 1, 2)
+        e.name = s.clone()
+        let path = "${titled(show)}/${stem_for(show, [e.clone()], .None, if t.bool() { 2 } else { 1 })}"
+        let ok = safe_name(safe_name(s)) == safe_name(s) && path == nfc(path)
+        let parts = path.split("/")
+        if parts.len() != 3 { ok = false }
+        for p in parts {
+            if p.len() == 0 || p.len() > 220 || p.starts_with(".") || p.ends_with(".") || p.ends_with(" ") || p.starts_with(" ") { ok = false }
+            for bad in ["\\", ":", "*", "?", "\"", "<", ">", "|", "\u{0}", "\u{202E}"] { if p.contains(bad) { ok = false } }
+        }
+        ok && arrtery.Place { root: "r", path }.sound()
+    }
+}

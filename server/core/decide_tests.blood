@@ -1,0 +1,373 @@
+namespace core
+
+const GIG: u64 = 1_000_000_000
+const HERE_KIND: str = "text/x-post"
+
+fn a_desk(n: u64) -> Desk { Desk { id: ConnectionId { n }, accepts: [HERE_KIND] } }
+/// A show with one season of `n` episodes that aired long ago, all of them needed.
+fn a_board(n: u32) -> Board {
+    let t = a_show(1)
+    let units: Vec<Unit> = []
+    for e in 1..=n { units.push(an_episode(t, 1, e)) }
+    let needed = units.map({ x => x.id })
+    Board {
+        title: move t, units, needed, choice: Choice { look: .P1080, size: .Standard },
+        desks: [a_desk(1)], sources: [ConnectionId { n: 9 }, ConnectionId { n: 8 }], now: JAN,
+    }
+}
+/// A fine 1080p copy of the given units, about the size that is wanted.
+fn a_post(name: str, units: Vec<UnitId>) -> Candidate {
+    Candidate {
+        source: ConnectionId { n: 9 },
+        offer: arrtery.Offer { key: name.clone(), title: name.clone(), kind: HERE_KIND, bytes: 2_250_000_000 * units.len(), posted: JAN - 90 * DAY },
+        read: Match { sure: .Certain, units: units.clone(), look: .Some(.P1080), group: "crew" },
+    }
+}
+fn with_look(c: Candidate, l: Option<Look>) -> Candidate { Candidate { read: Match { look: l, ..c.read.clone() }, ..c.clone() } }
+fn with_bytes(c: Candidate, n: u64) -> Candidate { Candidate { offer: arrtery.Offer { bytes: n, ..c.offer.clone() }, ..c.clone() } }
+fn with_posted(c: Candidate, at: u64) -> Candidate { Candidate { offer: arrtery.Offer { posted: at, ..c.offer.clone() }, ..c.clone() } }
+fn names(cs: Vec<Candidate>, vs: Vec<Verdict>) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in vs { if v.good() { out.push(cs[v.at].offer.title.clone()) } }
+    out
+}
+fn only_no(b: Board, c: Candidate) -> No {
+    let v = decide(b, [c.clone()])
+    assert v.len() == 1 && v[0].no.len() == 1
+    v[0].no[0].clone()
+}
+
+test "a good post is taken, and says why" {
+    let b = a_board(1)
+    let v = decide(b, [a_post("one", [u(101)])])
+    assert v[0].good() && v[0].units == [u(101)] && v[0].why == [Why.RightLook { look: .P1080 }]
+}
+test "each thing that is wrong with a post is said" {
+    let b = a_board(2)
+    let good = a_post("one", [u(101)])
+    assert only_no(b, with_bytes(good, 800_000_000)) is .TooSmall { .. }
+    assert only_no(b, with_bytes(good, 9 * GIG)) is .TooBig { .. }
+    assert only_no(b, with_look(good, .Some(.K4))) is .WrongLook { .. } | .TooSmall { .. } | .TooBig { .. }
+    assert only_no(b, a_post("two", [])) is .Other { .. }
+    assert only_no(b, Candidate { read: Match { rough: true, ..good.read.clone() }, ..good.clone() }) == .Rough
+    assert only_no(b, Candidate { read: Match { languages: ["de"], ..good.read.clone() }, ..good.clone() }) is .WrongSound { .. }
+    assert only_no(b, Candidate { read: Match { sure: .No { said: "Another show." }, ..good.read.clone() }, ..good.clone() }) == .Other { said: "Another show." }
+    assert only_no(b, Candidate { offer: arrtery.Offer { kind: "text/x-other", ..good.offer.clone() }, ..good.clone() }) == .NoGrabber
+    assert only_no(b, Candidate { offer: arrtery.Offer { copies: .Some(0), ..good.offer.clone() }, ..good.clone() }) == .NobodyHasIt
+    b.advanced.avoid = ["one"]
+    assert only_no(b, good) == .Avoided { word: "one" }
+}
+test "several things wrong are all said" {
+    let b = a_board(1)
+    let c = with_bytes(a_post("one", [u(101)]), 1)
+    c.read.rough = true
+    let v = decide(b, [c.clone()])
+    assert v[0].no.len() == 2
+}
+test "nothing posted before it was out is believed" {
+    let b = a_board(1)
+    b.units[0].out = .At { secs: JAN - 5 * DAY }
+    assert only_no(b, with_posted(a_post("fake", [u(101)]), JAN - 10 * DAY)) == .TooEarly
+    // The far east is a day ahead of the date most people know.
+    assert decide(b, [with_posted(a_post("real", [u(101)]), JAN - 5 * DAY - 10 * HOUR)])[0].good()
+}
+test "a season pack posted half way through is not taken for the whole season" {
+    let b = a_board(4)
+    b.units[2].out = .At { secs: JAN - 5 * DAY }
+    b.units[3].out = .At { secs: JAN - 5 * DAY }
+    let c = with_bytes(with_posted(a_post("half", [u(101), u(102), u(103), u(104)]), JAN - 20 * DAY), 4_500_000_000)
+    let v = decide(b, [c.clone()])
+    assert v[0].good() && v[0].units == [u(101), u(102)] && v[0].of == 2
+}
+
+// ---- looks ---------------------------------------------------------------------------------------
+
+test "the look that was chosen comes first; a softer one will do only when there has been time for better" {
+    let b = a_board(1)
+    let right = a_post("right", [u(101)])
+    let soft = with_bytes(with_look(a_post("soft", [u(101)]), .Some(.P720)), 1 * GIG)
+    let old = with_bytes(with_look(a_post("old", [u(101)]), .Some(.Sd)), 600_000_000)
+    let mute = with_bytes(with_look(a_post("mute", [u(101)]), .None), 600_000_000)
+    let all: Vec<Candidate> = [mute.clone(), old.clone(), soft.clone(), right.clone()]
+    assert names(all, decide(b, all)) == ["right", "soft", "old", "mute"]
+    b.units[0].out = .At { secs: JAN - 3 * DAY }
+    let fresh = all.map({ c => with_posted(c, JAN - 2 * DAY) })
+    assert names(fresh, decide(b, fresh)) == ["right", "soft"]
+    b.units[0].out = .At { secs: JAN - HOUR }
+    assert names(fresh, decide(b, fresh.map({ c => with_posted(c, JAN - 30 * MINUTE) }))) == ["right"]
+    let v = decide(b, [with_posted(soft, JAN - 30 * MINUTE)])
+    assert v[0].no == [No.Waiting { look: .Some(.P720), until: JAN - HOUR + 2 * DAY }]
+}
+test "1080p may stand in for 720p within its room; 4K never stands in" {
+    let b = a_board(1)
+    b.choice = Choice { look: .P720, size: .Standard }
+    let sharp = with_bytes(a_post("sharp", [u(101)]), 1_200_000_000)
+    let small = with_bytes(with_look(a_post("sd", [u(101)]), .Some(.Sd)), 600_000_000)
+    let all: Vec<Candidate> = [small.clone(), sharp.clone(), with_look(sharp, .Some(.K4))]
+    assert names(all, decide(b, all)) == ["sharp", "sd"]
+    assert only_no(b, with_bytes(sharp, 3 * GIG)) is .TooBig { .. }
+}
+
+// ---- names that are not certain ------------------------------------------------------------------
+
+test "a title with a namesake needs more than its name" {
+    let b = a_board(1)
+    b.title.namesake = true
+    let c = a_post("one", [u(101)])
+    let v = decide(b, [c.clone()])
+    assert v[0].no == [No.Namesake] && v[0].ask()
+    c.read.proven = true
+    assert decide(b, [c.clone()])[0].good()
+    c.read.proven = false
+    c.read.sure = .Settled
+    assert decide(b, [c.clone()])[0].good()
+}
+test "the owner is asked only about posts that would otherwise do" {
+    let b = a_board(1)
+    let c = a_post("one", [u(101)])
+    c.read.sure = .Unsure { said: "Episode 1 of season 1 or of season 2." }
+    assert decide(b, [c.clone()])[0].ask()
+    assert !decide(b, [with_bytes(c, 40 * GIG)])[0].ask()
+    assert !decide(b, [a_post("fine", [u(101)])])[0].ask()
+}
+
+// ---- packs ---------------------------------------------------------------------------------------
+
+test "a pack goes first when it covers enough, last when it covers little, and never for next to nothing" {
+    let b = a_board(8)
+    let ids = b.needed.clone()
+    let pack = a_post("pack", ids)
+    let single = a_post("single", [u(101)])
+    let all: Vec<Candidate> = [single.clone(), pack.clone()]
+    assert names(all, decide(b, all)) == ["pack", "single"]
+    b.needed = [u(101), u(102)]
+    assert names(all, decide(b, all)) == ["single", "pack"]
+    b.needed = [u(101)]
+    let v = decide(b, all)
+    assert names(all, v) == ["single"] && v[1].no == [No.MostlyHere { wanted: 1, of: 8 }]
+}
+test "each episode is ordered once: singles first where they do, and the pack only if it still has work" {
+    let b = a_board(8)
+    let pack = a_post("pack", b.needed)
+    b.needed = [u(101), u(102), u(103)]
+    let all: Vec<Candidate> = [pack.clone(), a_post("one", [u(101)]), a_post("two", [u(102)])]
+    let picks = choose(decide(b, all), b.needed)
+    // Three of eight is a last resort, and after the singles only one of eight is left for it.
+    assert names(all, picks) == ["one", "two"]
+    let only: Vec<Candidate> = [pack.clone()]
+    let one = choose(decide(b, only), b.needed)
+    assert names(only, one) == ["pack"] && one[0].units == [u(101), u(102), u(103)]
+}
+test "two episodes in one post fill both" {
+    let b = a_board(3)
+    let all: Vec<Candidate> = [a_post("single", [u(101)]), a_post("double", [u(101), u(102)]), a_post("three", [u(103)])]
+    let picks = choose(decide(b, all), b.needed)
+    assert names(all, picks) == ["double", "single", "three"] || names(all, picks) == ["double", "three"]
+    let covered: Vec<UnitId> = []
+    for p in picks { covered.append_cloned(p.units) }
+    assert covered == [u(101), u(102), u(103)]
+}
+
+// ---- files already here --------------------------------------------------------------------------
+
+fn a_file(n: u64, units: Vec<UnitId>, look: Look) -> File {
+    File { id: FileId { n }, title: TitleId { n: 1 }, units: units.clone(), place: arrtery.Place { root: "tv", path: "f$n.mkv" }, bytes: 1, look: .Some(look), group: "crew" }
+}
+test "what is here is not fetched again, unless better copies are taken by themselves" {
+    let b = a_board(1)
+    b.needed = []
+    b.have = [a_file(1, [u(101)], .P720)]
+    let c = a_post("one", [u(101)])
+    assert only_no(b, c) == .Here
+    b.advanced.replace_by_itself = true
+    let v = decide(b, [c.clone()])
+    assert v[0].good() && v[0].replaces && v[0].units == [u(101)]
+    assert choose(v, b.needed).len() == 1
+    assert choose(decide(b, [c.clone(), a_post("two", [u(101)])]), b.needed).len() == 1
+    b.have = [a_file(1, [u(101)], .P1080)]
+    assert only_no(b, c) == .NotBetter
+    c.read.repack = 1
+    assert decide(b, [c.clone()])[0].replaces
+    c.read.group = "others"
+    assert only_no(b, c) == .NotBetter
+}
+test "a file that cannot be seen is not replaced behind its back" {
+    let b = a_board(1)
+    b.needed = []
+    b.advanced.replace_by_itself = true
+    b.have = [a_file(1, [u(101)], .P720)]
+    b.have[0].absent = .Some(Absence { since: 5, looks: 1 })
+    assert only_no(b, a_post("one", [u(101)])) == .NotBetter
+}
+
+// ---- memory --------------------------------------------------------------------------------------
+
+fn a_try(end: End, key: str, grabber: u64, at: u64) -> Tried {
+    Tried { title: TitleId { n: 1 }, units: [u(101)], prints: [offer_print(ConnectionId { n: 9 }, key)], grabber: .Some(ConnectionId { n: grabber }), season: .Some(1), group: "crew", end, at }
+}
+test "a post that failed is set aside; missing at one grabber, it may still be tried at another" {
+    let b = a_board(1)
+    let c = a_post("one", [u(101)])
+    b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, 5)]
+    assert only_no(b, c) == .SetAside { said: "Parts of it are gone for good." }
+    b.desks.push(a_desk(2))
+    assert decide(b, [c.clone()])[0].good()
+    b.tried = [a_try(.Bad { flaw: .Damaged }, "one", 1, 5)]
+    assert only_no(b, c) is .SetAside { .. }
+    assert decide(b, [a_post("the same name, another upload", [u(101)])])[0].good()
+}
+test "after two failures in a row from the same people, others go first; one success clears them" {
+    let b = a_board(1)
+    let theirs = a_post("theirs", [u(101)])
+    let others = with_bytes(a_post("others", [u(101)]), 3 * GIG)
+    others.read.group = "someone else"
+    let all: Vec<Candidate> = [theirs.clone(), others.clone()]
+    assert names(all, decide(b, all)) == ["theirs", "others"]
+    b.tried = [a_try(.Bad { flaw: .Missing }, "a", 1, 5)]
+    assert names(all, decide(b, all)) == ["theirs", "others"]
+    b.tried.push(a_try(.Stalled, "b", 1, 6))
+    assert names(all, decide(b, all)) == ["others", "theirs"]
+    b.tried.push(a_try(.Beaten, "c", 1, 7))
+    assert names(all, decide(b, all)) == ["others", "theirs"]
+    b.tried.push(a_try(.Filed, "d", 1, 8))
+    assert names(all, decide(b, all)) == ["theirs", "others"]
+    // What went wrong in one season says nothing about another.
+    b.tried = [Tried { season: .Some(4), ..a_try(.Stalled, "a", 1, 5) }, Tried { season: .Some(4), ..a_try(.Stalled, "b", 1, 6) }]
+    assert names(all, decide(b, all)) == ["theirs", "others"]
+}
+test "very old, very new and very rare posts go behind the others, and are still taken" {
+    let b = a_board(1)
+    let plain = a_post("plain", [u(101)])
+    let rare = a_post("rare", [u(101)])
+    rare.offer.copies = .Some(1)
+    let all: Vec<Candidate> = [with_posted(a_post("new", [u(101)]), JAN - 5 * MINUTE), rare.clone(), plain.clone()]
+    let v = decide(b, all)
+    assert names(all, v)[0] == "plain" && names(all, v).len() == 3
+}
+
+// ---- words, sizes, sources -----------------------------------------------------------------------
+
+test "words count only when they are whole" {
+    assert has_word("Harbour.Lights.S01E01.SUB.1080p", "sub") && has_word("a b", " B ")
+    assert !has_word("Harbour.Subway", "sub") && !has_word("Unsubbed", "sub") && !has_word("x", "") && !has_word("", "x")
+    assert has_word("subway sub", "sub") && !has_word("süb", "s")
+}
+test "among equals: a liked word, then the nearer size, then the repair, then the source you like" {
+    let b = a_board(1)
+    b.advanced.prefer = ["nice"]
+    let base = a_post("plain", [u(101)])
+    let nice = with_bytes(a_post("a nice one", [u(101)]), 3_200_000_000)
+    let far = with_bytes(a_post("far", [u(101)]), 3_200_000_000)
+    let repaired = a_post("repaired", [u(101)])
+    repaired.read.repack = 1
+    let other = a_post("other source", [u(101)])
+    other.source = ConnectionId { n: 8 }
+    let all: Vec<Candidate> = [far.clone(), other.clone(), base.clone(), repaired.clone(), nice.clone()]
+    assert names(all, decide(b, all)) == ["a nice one", "repaired", "plain", "other source", "far"]
+}
+test "sound: what the name says must fit, and silence means the language it was made in" {
+    let b = a_board(1)
+    let c = a_post("one", [u(101)])
+    c.read.languages = ["de", "en"]
+    assert decide(b, [c.clone()])[0].good()
+    b.advanced.sound = "de"
+    assert decide(b, [c.clone()])[0].good()
+    c.read.languages = []
+    assert only_no(b, c) is .WrongSound { .. }
+    b.title.language = "de"
+    assert decide(b, [c.clone()])[0].good()
+}
+
+// ---- laws over anything --------------------------------------------------------------------------
+
+fn any_candidate(mut t: std.Tape, i: u64) -> Candidate {
+    let units: Vec<UnitId> = []
+    if t.bool() { units.push(u(t.uint_span(101, 106))) } else {
+        for n in 101..=106 { if t.pick(4) > 0 { units.push(u(n)) } }
+    }
+    let look: Option<Look> = match t.pick(8) { 0 => .None, 1 => .Some(.Sd), 2 | 3 => .Some(.P720), 4 | 5 | 6 => .Some(.P1080), _ => .Some(.K4) }
+    let sure: Sure = match t.pick(9) { 0 => .Unsure { said: "?" }, 1 => .No { said: "no" }, 2 => .Settled, _ => .Certain }
+    // Three times out of four the size fits, so that the rarer rules get their turn.
+    let each = mb_per_hour(look ?? Look.Sd, .Standard) * 750_000
+    let bytes = if t.pick(4) == 0 { t.uint_span(0, 30) * 700_000_000 } else { units.len() * each }
+    Candidate {
+        source: ConnectionId { n: t.uint_span(7, 9) },
+        offer: arrtery.Offer {
+            key: "k$i", title: "post $i", kind: if t.pick(8) == 0 { "text/x-other" } else { HERE_KIND },
+            bytes, posted: JAN - t.uint_span(0, 2_400) * DAY,
+            copies: match t.pick(6) { 0 => .Some(t.pick(4)), _ => .None },
+        },
+        read: Match { sure, units, look, repack: t.pick(2).to_u32(), group: "g${t.pick(2)}", rough: t.pick(10) == 0, proven: t.bool() },
+    }
+}
+fn any_board(mut t: std.Tape) -> Board {
+    let b = a_board(6)
+    b.needed.retain({ _x => t.bool() })
+    b.title.namesake = t.pick(4) == 0
+    b.advanced.replace_by_itself = t.bool()
+    b.choice.look = match t.pick(3) { 0 => .P720, 1 => .P1080, _ => .K4 }
+    b.choice.size = match t.pick(3) { 0 => .Small, 1 => .Standard, _ => .Best }
+    for n in 101..=106 {
+        if !b.needed.contains(u(n)) && t.bool() { b.have.push(a_file(n, [u(n)], if t.bool() { .P720 } else { .P1080 })) }
+    }
+    for i in 0..t.pick(5) {
+        let end: End = match t.pick(4) { 0 => .Bad { flaw: .Missing }, 1 => .Stalled, 2 => .Filed, _ => .Bad { flaw: .Damaged } }
+        b.tried.push(Tried { group: "g${t.pick(2)}", ..a_try(end, "k${t.pick(6)}", 1, i) })
+    }
+    b
+}
+test "whatever is on offer: one verdict each, always with a reason, and nothing is ordered twice or without need" {
+    let (good, bad, replaced, several): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    verify.property(seed: 77, trials: 5000) { mut t =>
+        let b = any_board(mut t)
+        let all: Vec<Candidate> = []
+        for i in 0..t.pick(7) { all.push(any_candidate(mut t, i)) }
+        let vs = decide(b, all)
+        let ok = vs.len() == all.len()
+        let seen: Vec<u64> = []
+        let bad_before = false
+        for v in vs {
+            if seen.contains(v.at) { ok = false }
+            seen.push(v.at)
+            // Good ones first, and both kinds say why.
+            if v.good() && bad_before { ok = false }
+            if v.good() { good += 1 } else { bad += 1 }
+            if !v.good() { bad_before = true }
+            if v.good() && (v.why.is_empty() || v.units.is_empty()) { ok = false }
+            for n in v.no { if n.said() == "" { ok = false } }
+            for w in v.why { if w.said() == "" { ok = false } }
+            // Never a post that failed here before, however it is offered.
+            if v.good() && b.tried.any({ x => x.rules_out([offer_print(all[v.at].source, all[v.at].offer.key)], ConnectionId { n: 1 }, v.units, b.now) }) { ok = false }
+            if v.good() && !v.replaces && v.units.any({ x => b.have.any({ f => f.units.contains(x) }) }) { ok = false }
+        }
+        let covered: Vec<UnitId> = []
+        let picks = choose(vs, b.needed)
+        if picks.len() > 1 { several += 1 }
+        for p in picks {
+            if p.replaces { replaced += 1 }
+            for x in p.units {
+                if covered.contains(x) || (!p.replaces && !b.needed.contains(x)) { ok = false }
+                covered.push(x)
+            }
+        }
+        ok
+    }
+    // The laws above mean little unless all of this really happened.
+    assert good > 1000 && bad > 1000
+    assert replaced > 25
+    assert several > 100
+}
+test "the order in which offers arrive does not change what is chosen" {
+    verify.property(seed: 5, trials: 600) { mut t =>
+        let b = any_board(mut t)
+        let all: Vec<Candidate> = []
+        for i in 0..t.uint_span(2, 6) {
+            let c = any_candidate(mut t, i)
+            c.offer.posted = JAN - 90 * DAY - i      // no two alike, so there are no ties
+            all.push(move c)
+        }
+        let back = all.clone()
+        back.reverse()
+        names(all, decide(b, all)) == names(back, decide(b, back))
+    }
+}

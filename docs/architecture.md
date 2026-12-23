@@ -27,7 +27,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
 | `native` | SQLite, libcurl and the disk calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `core`, `native`, Blood's `sql` |
-| `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
+| `trial` | The laws each kind of part must keep, as shared tests. `trial/*` are pretend grabbers for tests only: one hands files over, one lends them, one only has links. | `arrtery` |
 | `extensions/*` | One outside service each. | `arrtery` |
 | `app` | Wiring. The one package that names extensions. | all |
 
@@ -67,6 +67,10 @@ Want ──approved──▶ wanted Units ──seek──▶ Offers ──decid
 
 In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (age, source's own hint, how its neighbours did), closeness to the wanted size, repack over original, source preference. No scores for people to tune.
 
+A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything.
+
+A season pack is judged by how much of it is needed. Half or more: it goes before single episodes. A quarter or more: only when nothing else will do. Less: never. Anything posted before the thing itself came out is something else.
+
 Neighbour memory: outcomes are kept per title and season. After two failures in a row from the same uploader group in a season, others go first. Nothing is ever banned by name; only the exact post is set aside.
 
 ## Look and Size
@@ -77,7 +81,33 @@ Neighbour memory: outcomes are kept per title and season. After two failures in 
 | 1080p | 1.3 GB/h | 3 GB/h | 14 GB/h |
 | 4K | 5 GB/h | 9 GB/h | 28 GB/h |
 
+SD (0.4, 0.8 and 1.5 GB/h) cannot be chosen and may stand in for old things that exist in nothing better.
+
 These are targets. A copy may be a third under to a half over; Best has no upper limit. The numbers live in one table in `core` and are shown to people as "about N GB an hour".
+
+## Orders
+
+`core.tend` takes one look at one grabber. Everything it knows is in the `Ledger`, and everything it decides is written there first, so it can be killed between any two steps. `book_model_tests` runs the real code through every state a small world can reach, killed at every step.
+
+- A post is out for good when it is damaged, locked, not what it said, or thrown out by a person. Missing or unclear, it is out at that grabber only. Stalled, it is out there for a week.
+- One job gone for three looks was removed by hand. If every job we had there is gone at once, only the owner can say what happened, and nothing is fetched in their place until then.
+- Nothing that moves is hurried. After ten minutes, two hours or twelve hours without movement (tonight's, recent, back catalogue) another post is tried beside it. After six hours, a day or three days it is given up. The second clock stands still while something on our side is in the way.
+- Whole files are taken before a job is let go, however it ended.
+
+What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), `Disk` (`native`), and `Names` and `Sources` (`app`, over `parse` and the extensions). `core.ledger_laws` says what a ledger must keep; run it against every one.
+
+## Files
+
+```
+Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv
+Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv
+```
+
+A title's folder is chosen once and kept. Names are composed Unicode (NFC) without anything a filesystem refuses. A path read from a disk is kept exactly as the disk spells it, and compared whatever the spelling.
+
+A file is opened before it is believed: it must have a picture, run for about the right time (half to two and a half times what the lists say), be no less sharp than it claims, and not be much smaller than its post. Nothing is ever written over except the file an order was meant to replace.
+
+arrtery leaves a small file of its own at the top of each root it may write to. A folder without it is not the disk we know. A single file missing from a healthy root for three looks and two days is gone. Two or more, or all there is, are asked about.
 
 ## Numbering
 

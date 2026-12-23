@@ -1,0 +1,509 @@
+/// The real order book in every state a small world can reach, with arrtery killed between any two steps.
+///
+/// Two units, three posts, one grabber, one library. Nothing here copies the rules: each step runs `tend` and
+/// `order_best` themselves over a world small enough to try everything.
+namespace core
+
+// ---- the world -----------------------------------------------------------------------------------
+
+const DESK: ConnectionId = ConnectionId { n: 1 }
+
+struct Item { told: str, print: str, got: u64 = 0, dead: bool = false }
+/// Mistakes that somebody could make in a store, a grabber or a shelf. The model must notice every one.
+@derive(Copy, Eq, Show) enum Slip { None, SavesOver, OpensBlindly, Doubles, ForgetsWipes }
+
+struct World {
+    pages: Pages = Pages {}
+    items: Vec<Item> = []
+    units: Vec<UnitId> = []               // in the library
+    by: Vec<OrderId> = []
+    away: bool = false
+    hidden: bool = false
+    // How much bad luck is left.
+    kills: u64 = 0
+    wipes: u64 = 0
+    removals: u64 = 0
+    stops: u64 = 0
+    naps: u64 = 0
+    rivals: u64 = 0
+    // What the laws are about.
+    begun: Vec<str> = []                  // prints of every download the client ever began
+    excused: Vec<str> = []                // prints that may be begun once more: see `World.excuse`
+    lost_work: bool = false               // a finished file was thrown away while somebody needed it
+    wiped: Vec<OrderId> = []              // vanished all at once, and nobody has answered
+    stopped: Vec<OrderId> = []            // the owner said stop
+    judged: bool = false                  // one of those was given up without asking
+    slip: Slip = .None
+    // One step's fuse: when it is spent, the process is dead and nothing it does counts.
+    fuse: Option<u64> = .None
+    stop_at: Option<u64> = .None          // the owner stops the first order after so many effects
+    rival: bool = false                   // another task orders for the same units a moment earlier
+    key: str = ""
+}
+impl std.Eq for World { fn eq(a: World, b: World) -> bool { a.key == b.key } }
+impl std.Hash for World { fn hash(v: World) -> u64 { std.Hash.hash(v.key) } }
+
+fn dead() -> arrtery.Snag { arrtery.Snag { cause: .Unclear, said: "killed" } }
+
+/// True when the process is still alive to do this.
+fn World.lives(mut w: World) -> bool {
+    if w.stop_at is .Some(n) {
+        if n == 0 {
+            w.stop_at = .None
+            w.owner_stops()
+        } else { w.stop_at = .Some(n - 1) }
+    }
+    let .Some(n) = w.fuse else { return true }
+    if n == 0 { return false }
+    w.fuse = .Some(n - 1)
+    true
+}
+fn World.owner_stops(mut w: World) -> () {
+    let .Some(i) = w.pages.orders.find_index({ o => o.is_live() }) else { return }
+    w.stopped.push(w.pages.orders[i].id)
+    w.pages.orders[i].stage = .Leaving { how: .Cancelled }
+    w.pages.orders[i].rev += 1
+}
+/// A job that went before we could write down that it was there looks just like one that never got there.
+/// Asking again is then right, and nobody could do better.
+fn World.excuse(mut w: World, i: Item) -> () {
+    if w.pages.orders.any({ o => o.stage == .Asked && o.id.told("m") == i.told }) { w.excused.push(i.print.clone()) }
+}
+fn World.gone(w: World) -> bool { w.fuse == .Some(0) }
+
+
+// ---- everything the book talks to, over that world -----------------------------------------------
+
+layer World.Ledger(s: std.sync.Shared<std.sync.Mutex<World>>): Ledger {
+    fn open(order: Order, parcel: arrtery.Parcel, beside: Vec<OrderId>, news: Vec<News>) -> Option<OrderId> fails { arrtery.Snag } {
+        let alive = std.sync.Shared.with_mutex(s) { mut w => w.lives() }
+        if !alive { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.open(order, parcel, beside, news) }
+    }
+    fn running(grabber: Option<ConnectionId>) -> Vec<Order> fails { arrtery.Snag } {
+        let gone = std.sync.Shared.with_mutex(s) { mut w => w.gone() }
+        if gone { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.pages.orders.filter({ o => o.is_open() }) }
+    }
+    fn get(id: OrderId) -> Option<Order> { std.sync.Shared.with_mutex(s) { mut w => w.pages.orders.find({ o => o.id == id }) } }
+    fn parcel(id: OrderId) -> arrtery.Parcel fails { arrtery.Snag } {
+        let p = std.sync.Shared.with_mutex(s) { mut w => w.pages.parcels.find({ x => x.0 == id }) }
+        let .Some(x) = p else { fail dead() }
+        x.1.clone()
+    }
+    fn save(order: Order, news: Vec<News>) -> bool fails { arrtery.Snag } {
+        let alive = std.sync.Shared.with_mutex(s) { mut w => w.lives() }
+        if !alive { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.save(order, news) }
+    }
+    fn tried(title: TitleId) -> Vec<Tried> { std.sync.Shared.with_mutex(s) { mut w => w.pages.tried(title) } }
+    fn note(tried: Tried) -> () fails { arrtery.Snag } {
+        let alive = std.sync.Shared.with_mutex(s) { mut w => w.lives() }
+        if !alive { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.pages.notes.push(tried.clone()) }
+    }
+    fn skip_past(id: OrderId) -> () { std.sync.Shared.with_mutex(s) { mut w => w.pages.last = std.num.max(w.pages.last, id.n) } }
+}
+fn World.open(mut w: World, order: Order, parcel: arrtery.Parcel, beside: Vec<OrderId>, news: Vec<News>) -> Option<OrderId> {
+    if w.rival {
+        w.rival = false
+        let first = w.pages.open(order, parcel, beside, news)
+        if w.slip == .OpensBlindly {
+            w.pages.last += 1
+            w.pages.orders.push(Order { id: OrderId { n: w.pages.last }, rev: 1, ..order.clone() })
+            w.pages.parcels.push((OrderId { n: w.pages.last }, parcel.clone()))
+            return .Some(OrderId { n: w.pages.last })
+        }
+        if first is .Some(_) { return w.pages.open(order, parcel, beside, news) }
+    }
+    w.pages.open(order, parcel, beside, news)
+}
+fn World.save(mut w: World, order: Order, news: Vec<News>) -> bool {
+    let o = order.clone()
+    if w.slip == .SavesOver && w.pages.orders.find({ x => x.id == o.id }) is .Some(x) { o.rev = x.rev }
+    let ok = w.pages.save(o, news)
+    if ok && order.stage is .Closed { how } && how == .Removed && w.wiped.contains(order.id) { w.judged = true }
+    ok
+}
+
+layer World.Grabber(s: std.sync.Shared<std.sync.Mutex<World>>): arrtery.Grabber {
+    fn look() -> arrtery.View fails { arrtery.Snag } {
+        let hidden = std.sync.Shared.with_mutex(s) { mut w => w.hidden || w.gone() }
+        if hidden { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.view() }
+    }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } {
+        let hidden = std.sync.Shared.with_mutex(s) { mut w => w.hidden || w.gone() }
+        if hidden { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.listed(id) }
+    }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+        let alive = std.sync.Shared.with_mutex(s) { mut w => !w.hidden && w.lives() }
+        if !alive { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.put(order) }
+    }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } {
+        let alive = std.sync.Shared.with_mutex(s) { mut w => !w.hidden && w.lives() }
+        if !alive { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => w.drop(id) }
+    }
+}
+fn World.view(w: World) -> arrtery.View {
+    let jobs: Vec<arrtery.Job> = []
+    let busy: u64 = 0
+    for i in w.items {
+        let state: arrtery.State = if i.dead { .Failed { fault: arrtery.Fault { flaw: .Missing, said: "" } } } else if i.got == 2 { .Done } else { .Working { doing: "" } }
+        if state is .Working { .. } { busy += 1 }
+        jobs.push(arrtery.Job { id: i.told.clone(), title: "", state, got: i.got })
+    }
+    arrtery.View { jobs, room: if busy < 2 { 2 - busy } else { 0 } }
+}
+/// Two files each. The first is whole when half of it has come; the second is only a sample.
+fn World.listed(w: World, id: str) -> Vec<arrtery.File> {
+    let out: Vec<arrtery.File> = []
+    for i in w.items {
+        if i.told != id { continue }
+        let at = arrtery.Place { root: "r", path: "[$id]/main" }
+        out.push(arrtery.File { name: "main", bytes: 2, hold: if i.got >= 1 { .Yours { at } } else { .Coming } })
+        out.push(arrtery.File { name: "sample", bytes: 1, hold: if i.got == 2 { .Yours { at: arrtery.Place { root: "r", path: "[$id]/sample" } } } else { .Coming } })
+    }
+    out
+}
+fn World.put(mut w: World, o: arrtery.Order) -> () {
+    if w.slip != .Doubles && w.items.any({ i => i.told == o.id }) { return }
+    w.begun.push(o.parcel.prints[0].clone())
+    w.items.push(Item { told: o.id.clone(), print: o.parcel.prints[0].clone() })
+}
+fn World.drop(mut w: World, id: str) -> () {
+    for i in w.items {
+        if i.told != id || i.got == 0 { continue }
+        let unit = unit_of(i.print)
+        let cancelled = w.pages.orders.any({ o => o.id.told("m") == id && o.stage == .Leaving { how: .Cancelled } })
+        if !cancelled && !w.units.contains(unit) { w.lost_work = true }
+    }
+    w.items.retain({ i => i.told != id })
+}
+
+layer World.Shelf(s: std.sync.Shared<std.sync.Mutex<World>>): Shelf {
+    fn take(order: Order, file: str, at: arrtery.Place, may_move: bool, now: u64) -> Vec<UnitId> fails { arrtery.Fault, arrtery.Snag } {
+        let alive = std.sync.Shared.with_mutex(s) { mut w => !w.away && w.lives() }
+        if !alive { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => {
+            for x in order.units {
+                if w.units.contains(x) { continue }
+                w.units.push(x)
+                w.by.push(order.id)
+            }
+        } }
+        order.units.clone()
+    }
+    fn useless(order: Order, files: Vec<str>) -> Vec<str> {
+        let all_here = std.sync.Shared.with_mutex(s) { mut w => order.units.all({ x => w.units.contains(x) }) }
+        files.filter({ f => f != "main" || all_here })
+    }
+    fn here(units: Vec<UnitId>) -> Vec<Arrived> fails { arrtery.Snag } {
+        let gone = std.sync.Shared.with_mutex(s) { mut w => w.gone() }
+        if gone { fail dead() }
+        std.sync.Shared.with_mutex(s) { mut w => {
+            let out: Vec<Arrived> = []
+            for i in 0..w.units.len() { if units.contains(w.units[i]) { out.push(Arrived { unit: w.units[i], by: .Some(w.by[i]) }) } }
+            out
+        } }
+    }
+    fn clear(at: arrtery.Place) -> () fails { arrtery.Snag } {
+        let gone = std.sync.Shared.with_mutex(s) { mut w => w.gone() }
+        if gone { fail dead() }
+    }
+}
+layer World.Sources(s: std.sync.Shared<std.sync.Mutex<World>>): Sources {
+    fn find(source: ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page { arrtery.Page { offers: [] } }
+    fn fetch(source: ConnectionId, key: str) -> arrtery.Parcel { arrtery.Parcel { kind: HERE_KIND.clone(), body: [], prints: [key.clone()] } }
+}
+
+// ---- what can happen -----------------------------------------------------------------------------
+
+/// "a" and "b" both hold unit 1; "c" holds unit 2.
+fn unit_of(print: str) -> UnitId { if print == "c" { u(2) } else { u(1) } }
+
+@derive(Copy, Eq, Show) enum Act {
+    Look { kill: Option<u64> }            // one look, killed after so many effects
+    Chase { kill: Option<u64> }           // order what is needed, killed after so many effects
+    ChaseBeaten                           // another task orders the same thing in the same moment
+    LookAndStop { after: u64 }            // the owner stops an order in the middle of a look
+    Work { at: u64 }
+    Die { at: u64 }                       // the post turns out to be dead
+    Remove { at: u64 }                    // a person removes one job
+    Wipe                                  // the client loses its whole list
+    Answer { removed: bool }
+    Library
+    Hide
+    Nap                                   // a long time in which nothing moves
+}
+
+struct Small { slip: Slip = .None, kills: u64 = 1, wipes: u64 = 1, removals: u64 = 1, stops: u64 = 0, naps: u64 = 0, rivals: u64 = 0, trouble: bool = false, posts: Vec<str> }
+
+fn Small.board(m: Small, w: World) -> (Board, Vec<Candidate>) {
+    let b = a_board(2)
+    b.units[0].id = u(1)
+    b.units[1].id = u(2)
+    let wanted: Vec<UnitId> = []
+    let all: Vec<Candidate> = []
+    for p in m.posts {
+        let x = unit_of(p)
+        if !wanted.contains(x) && !w.units.contains(x) { wanted.push(x) }
+        let c = a_post(p, [x])
+        c.offer.posted = JAN - 90 * DAY - all.len()
+        all.push(move c)
+    }
+    b.needed = move wanted
+    b.desks = [Desk { id: DESK, accepts: [HERE_KIND.clone()] }]
+    b.tried = w.pages.tried(TitleId { n: 1 })
+    (b, all)
+}
+
+@derive(Copy, Eq) enum Errand { Look, Chase, Answer { removed: bool } }
+fn World.run(mut w: World, m: Small, e: Errand) -> () {
+    let (b, all) = m.board(w)
+    let s = std.sync.Shared.new_mutex(std.mem.replace(mut w, move World {}))
+    provide { World.Ledger(s), World.Grabber(s), World.Shelf(s), World.Sources(s) } {
+        match e {
+            .Look => { let _ = tend(DESK, "m", JAN) }
+            .Chase => { let _ = order_best(mut b, all, decide(b, all)) ?? Placed {} }
+            .Answer { removed } => { let _ = answer_lost(DESK, removed, JAN) ?? 0 }
+        }
+    }
+    w = std.sync.Shared.with_mutex(s) { mut x => std.mem.replace(mut x, move World {}) }
+    std.sync.Shared.release_mutex(move s)
+}
+
+fn Small.go(m: Small, from: World, a: Act) -> World {
+    let w = from.clone()
+    w.fuse = .None
+    w.stop_at = .None
+    match a {
+        .Look { kill } => {
+            if kill.is_some() { w.kills -= 1 }
+            w.fuse = kill
+            w.run(m, .Look)
+        }
+        .Chase { kill } => {
+            if kill.is_some() { w.kills -= 1 }
+            w.fuse = kill
+            w.run(m, .Chase)
+        }
+        .ChaseBeaten => {
+            w.rivals -= 1
+            w.rival = true
+            w.run(m, .Chase)
+        }
+        .LookAndStop { after } => {
+            w.stops -= 1
+            w.stop_at = .Some(after)
+            w.run(m, .Look)
+        }
+        .Work { at } => w.items[at].got += 1
+        .Die { at } => w.items[at].dead = true
+        .Remove { at } => {
+            w.removals -= 1
+            if w.items.try_remove(at) is .Some(i) { w.excuse(i) }
+        }
+        .Wipe => {
+            w.wipes -= 1
+            // Jobs the book already knew are there. It cannot miss what it never saw.
+            let known = w.pages.orders.filter({ o => o.stage == .Held && o.absent == 0 && w.items.any({ i => i.told == o.id.told("m") }) })
+            if known.len() > 1 { for o in known { w.wiped.push(o.id) } }
+            for i in std.mem.replace(mut w.items, []) { w.excuse(i) }
+        }
+        .Answer { removed } => {
+            for o in w.pages.orders {
+                if !o.is_lost() { continue }
+                w.wiped.retain({ x => x != o.id })
+                if !removed { w.excused.push(o.post.clone()) }
+            }
+            w.run(m, .Answer { removed })
+        }
+        .Library => w.away = !w.away
+        .Hide => w.hidden = !w.hidden
+        .Nap => {
+            w.naps -= 1
+            for o in mut w.pages.orders {
+                if o.stage != .Held { continue }
+                o.looked = JAN - DAY
+                o.moved = JAN - 5 * DAY
+                o.still = patience(o.urgency).give_up
+            }
+        }
+    }
+    if w.slip == .ForgetsWipes { for o in mut w.pages.orders { o.together = false } }
+    w.tidy()
+    w
+}
+/// Forgets what nobody looks at, so that two states that will behave the same are the same.
+fn World.tidy(mut w: World) -> () {
+    w.fuse = .None
+    w.stop_at = .None
+    w.rival = false
+    w.pages.news.clear()
+    let k = "${w.away} ${w.hidden} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.judged}|"
+    for o in mut w.pages.orders {
+        o.rev = 1
+        if o.looked > JAN - MINUTE { o.looked = JAN }
+    }
+    for o in w.pages.orders {
+        k.push("${o.id.n} ${o.post} ${o.stage} ${o.untold} ${o.absent} ${o.together} ${o.looked} ${o.moved} ${o.still} ${o.taken} ${o.filled} ${o.skip} ${o.hitch} ")
+        if o.job is .Some(j) { k.push("${j.got} ${j.state}") }
+        k.push(";")
+    }
+    k.push("|")
+    for i in w.items { k.push("${i.told} ${i.print} ${i.got} ${i.dead};") }
+    k.push("|${w.units} ${w.by} ${w.begun} ${w.excused} ${w.wiped} ${w.stopped}")
+    w.key = move k
+}
+/// How many effects a full run has: the moments at which it can be killed.
+fn Small.effects(m: Small, from: World, e: Errand) -> u64 {
+    let w = from.clone()
+    w.fuse = .Some(1_000)
+    w.stop_at = .None
+    w.run(m, e)
+    1_000 - (w.fuse ?? 0)
+}
+
+impl verify.Model<World, Act> for Small {
+    fn init(m: Self, mut out: Vec<World>) {
+        let w = World { kills: m.kills, wipes: m.wipes, removals: m.removals, stops: m.stops, naps: m.naps, rivals: m.rivals, slip: m.slip }
+        w.tidy()
+        out.push(move w)
+    }
+    fn actions(m: Self, s: World, mut out: Vec<Act>) {
+        out.push(.Look { kill: .None })
+        out.push(.Chase { kill: .None })
+        if s.rivals > 0 { out.push(.ChaseBeaten) }
+        if s.kills > 0 {
+            for n in 0..m.effects(s, .Look) { out.push(.Look { kill: .Some(n) }) }
+            for n in 0..m.effects(s, .Chase) { out.push(.Chase { kill: .Some(n) }) }
+        }
+        if s.stops > 0 && s.pages.orders.any({ o => o.is_live() }) {
+            for n in 0..=m.effects(s, .Look) { out.push(.LookAndStop { after: n }) }
+        }
+        for i in 0..s.items.len() {
+            if !s.items[i].dead && s.items[i].got < 2 {
+                out.push(.Work { at: i })
+                out.push(.Die { at: i })
+            }
+            if s.removals > 0 { out.push(.Remove { at: i }) }
+        }
+        if s.wipes > 0 && s.items.len() > 0 { out.push(.Wipe) }
+        if s.pages.orders.any({ o => o.is_lost() }) {
+            out.push(.Answer { removed: true })
+            out.push(.Answer { removed: false })
+        }
+        if m.trouble {
+            out.push(.Library)
+            out.push(.Hide)
+        }
+        if s.naps > 0 && s.pages.orders.any({ o => o.stage == .Held }) { out.push(.Nap) }
+    }
+    fn step(m: Self, s: World, a: Act) -> Option<World> { .Some(m.go(s, a)) }
+    fn check(m: Self, s: World, mut broken: Vec<verify.FailureId>) {
+        for law in move m.broken_by(s) { broken.push(verify.FailureId.invariant("book", verify.FailureKind.Custom(law))) }
+    }
+}
+
+// ---- the laws ------------------------------------------------------------------------------------
+
+fn Small.broken_by(m: Small, w: World) -> Vec<str> {
+    let out: Vec<str> = []
+    // Written down before it was asked for, so nothing of ours is ever a stranger.
+    for i in w.items { if !w.pages.orders.any({ o => o.id.told("m") == i.told }) { out.push("a job nobody wrote down") } }
+    // One order is one job, and one post is one download, unless the owner said that a lost one should be fetched again.
+    for a in 0..w.items.len() { for b in 0..a { if w.items[a].told == w.items[b].told || w.items[a].print == w.items[b].print { out.push("two jobs for one post") } } }
+    for p in m.posts {
+        if w.begun.count({ x => x == p }) > 1 + w.excused.count({ x => x == p }) { out.push("one post was begun twice") }
+        if w.pages.orders.count({ o => o.post == p }) > 1 { out.push("one post was ordered twice") }
+    }
+    for x in [u(1), u(2)] {
+        let at = w.pages.orders.count({ o => o.is_live() && o.units.contains(x) })
+        if at > 1 && m.naps == 0 { out.push("two orders for one unit, with nothing wrong with the first") }
+    }
+    for o in w.pages.orders {
+        if w.stopped.contains(o.id) && !(o.stage == .Leaving { how: .Cancelled } || o.stage == .Closed { how: .Cancelled }) { out.push("the owner's stop was forgotten") }
+    }
+    if w.lost_work { out.push("finished work was thrown away") }
+    if w.judged { out.push("a job that vanished with all the others was given up without asking") }
+    if m.ends_from(w) is .Some(why) { out.push(why) }
+    out
+}
+/// From here on nothing goes wrong. Everything must then come to an end, and what can be had must be here.
+fn Small.ends_from(m: Small, from: World) -> Option<str> {
+    let w = from.clone()
+    w.away = false
+    w.hidden = false
+    let kind = Small { posts: m.posts.clone(), slip: m.slip }
+    for _ in 0..14 {
+        if w.pages.orders.any({ o => o.is_lost() }) { w = kind.go(w, .Answer { removed: false }) }
+        w = kind.go(w, .Chase { kill: .None })
+        w = kind.go(w, .Look { kill: .None })
+        for i in 0..w.items.len() { if !w.items[i].dead && w.items[i].got < 2 { w = kind.go(w, .Work { at: i }) } }
+    }
+    if w.pages.orders.any({ o => o.is_open() }) { return .Some("an order never ends") }
+    if w.items.len() > 0 { return .Some("a job is left behind") }
+    for p in m.posts {
+        let x = unit_of(p)
+        if w.units.contains(x) { continue }
+        // Nothing left to try is a fine reason not to have it. Anything else is not.
+        let untried = m.posts.any({ q => unit_of(q) == x && !w.pages.orders.any({ o => o.post == q }) })
+        if untried { return .Some("a unit is forgotten while there is still something to try") }
+    }
+    .None
+}
+
+fn explored(m: Small) -> verify.Proof<Act> {
+    verify.spec<Small, World, Act>(m.clone()).try_explore(.{ name: "book", max_states: .Some(400_000), deadlock: true }).verdict
+}
+test "in every state it can reach: one post, arrtery killed twice, a job removed by hand" {
+    explored(Small { posts: ["a"], kills: 2, wipes: 0 }).assert_proved()
+}
+test "in every state it can reach: a second post, long silences, a rival" {
+    explored(Small { posts: ["a", "b"], wipes: 0, naps: 1, rivals: 1 }).assert_proved()
+}
+test "in every state it can reach: two units, and the client loses its whole list" {
+    explored(Small { posts: ["a", "c"], removals: 0 }).assert_proved()
+}
+test "in every state it can reach: the owner stops orders in the middle of a look" {
+    explored(Small { posts: ["a", "b"], kills: 0, wipes: 0, removals: 0, stops: 2 }).assert_proved()
+}
+test "in every state it can reach: the grabber and the library come and go" {
+    explored(Small { posts: ["a", "b"], wipes: 0, removals: 0, trouble: true }).assert_proved()
+}
+test "the model notices a store, a client or a memory that makes mistakes" {
+    let cases: Vec<(str, Small, str)> = [
+        ("a store that lets the last writer win", Small { slip: .SavesOver, posts: ["a"], kills: 0, wipes: 0, removals: 0, stops: 1 }, "the owner's stop was forgotten"),
+        ("a store that opens without looking", Small { slip: .OpensBlindly, posts: ["a", "b"], kills: 0, wipes: 0, removals: 0, rivals: 1 }, "one post was ordered twice"),
+        ("a client that starts a second copy", Small { slip: .Doubles, posts: ["a"], kills: 1, wipes: 0, removals: 0 }, "two jobs for one post"),
+        ("a book that forgets what vanished together", Small { slip: .ForgetsWipes, posts: ["a", "c"], kills: 0, removals: 0 }, "a job that vanished with all the others was given up without asking"),
+    ]
+    for c in cases {
+        verify.breaks(c.0, explored(c.1), op: .Some("book"), kind: .Some(verify.FailureKind.Custom(c.2.clone()))).assert_caught()
+    }
+}
+
+impl verify.Named<Act> for Small {
+    fn action_name(m: Self, a: Act) -> str { "$a" }
+}
+test "long walks through everything at once" {
+    let m = Small { posts: ["a", "b", "c"], kills: 6, wipes: 2, removals: 2, stops: 2, naps: 2, rivals: 2, trouble: true }
+    let v = verify.spec<Small, World, Act>(m).try_campaign(.{ name: "book", seed: 41, trials: 400, max_steps: 60 })
+    v.assert_ok()
+}
+test "killed again and again while noticing that everything vanished, it still asks about all of it" {
+    let m = Small { posts: ["a", "c"], kills: 9 }
+    let w = World { kills: 9, wipes: 1 }
+    let acts: Vec<Act> = [.Chase { kill: .None }, .Look { kill: .None }, .Look { kill: .None }, .Wipe]
+    for _ in 0..6 { acts.push(.Look { kill: .Some(1) }) }
+    for a in acts { w = m.go(w, a) }
+    let marked = w.pages.orders.count({ o => o.absent > 0 && o.together })
+    assert marked == 2
+    w = m.go(w, .Answer { removed: true })
+    for _ in 0..4 { w = m.go(w, .Look { kill: .None }) }
+    assert m.broken_by(w).is_empty() && !w.judged
+}

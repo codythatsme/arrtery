@@ -1,0 +1,137 @@
+/// Orders, how they end, and what is remembered of that.
+namespace core
+
+/// arrtery asking one grabber for one post. Written down before the grabber hears of it, and never forgotten:
+/// a closed order is what keeps its post from being tried again.
+pub struct Order {
+    id: OrderId = OrderId { n: 0 }        // the ledger gives it out
+    rev: u64 = 0                          // goes up with every change, so that two writers never undo each other
+    title: TitleId
+    units: Vec<UnitId>                    // what it is for
+    what: str = ""                        // the same in words: "Harbour Lights S01E02"
+    replaces: bool = false                // these units are here, and this copy would be better
+    grabber: ConnectionId
+    source: ConnectionId
+    post: str                             // the name it was posted under
+    prints: Vec<str>
+    season: Option<u32> = .None
+    group: str = ""
+    bytes: u64 = 0
+    holds: u64 = 1                        // how many units the post has in all, wanted or not
+    look: Option<Look> = .None            // what its name says
+    urgency: arrtery.Urgency = .Soon
+    made: u64 = 0
+    stage: Stage = .Asked
+    untold: bool = false                  // changed since the grabber last heard of it
+    skip: Vec<str> = []
+    passwords: Vec<str> = []              // on top of what the parcel brought
+    taken: Vec<str> = []                  // files of the job that are ours now
+    refused: Vec<Refused> = []            // files that came whole and were no good
+    filled: Vec<UnitId> = []              // units it brought
+    absent: u32 = 0                       // looks in a row without a sign of its job
+    together: bool = false                // it vanished along with every other job we had there
+    looked: u64 = 0
+    moved: u64 = 0                        // when something last happened
+    still: u64 = 0                        // seconds in which it could have moved and did not
+    job: Option<arrtery.Job> = .None      // as last seen
+    hitch: Option<arrtery.Snag> = .None   // what kept us from going on with it last time
+    ended: u64 = 0
+}
+@derive(Copy, Eq, Show) pub enum Stage {
+    Asked                                 // written down. The grabber may or may not know
+    Held                                  // the grabber has it
+    Leaving { how: End }                  // settled here, and the grabber is still to let it go
+    Closed { how: End }
+}
+@derive(Copy, Eq, Show) pub enum End {
+    Filed                                 // it brought something
+    Bad { flaw: arrtery.Flaw }
+    Stalled                               // nothing moved for too long, and nothing on our side was in the way
+    Beaten                                // everything it was for came from elsewhere
+    Removed                               // somebody took it out of the grabber
+    Cancelled                             // the owner stopped it here
+    Unplaced                              // its grabber was disconnected
+}
+@derive(Eq, Show) pub struct Refused { name: str, fault: arrtery.Fault }
+
+pub fn Order.is_open(o: Order) -> bool { !(o.stage is .Closed { .. }) }
+/// Still hoping: neither closed nor on its way out.
+pub fn Order.is_live(o: Order) -> bool { o.stage is .Asked | .Held }
+pub fn Order.is_locked(o: Order) -> bool { o.job is .Some(j) && says_locked(j.state) }
+fn says_locked(s: arrtery.State) -> bool { s is .Failed { fault } && fault.flaw == .Locked }
+
+/// How one try at one post ended: all that deciding needs to remember.
+@derive(Eq, Show) pub struct Tried {
+    title: TitleId
+    units: Vec<UnitId>
+    filled: Vec<UnitId> = []
+    prints: Vec<str>
+    grabber: Option<ConnectionId> = .None // `.None`: it never got as far as a grabber
+    season: Option<u32> = .None
+    group: str = ""
+    end: End
+    at: u64
+}
+pub fn Order.tried(o: Order) -> Option<Tried> {
+    let .Closed { how } = o.stage else { return .None }
+    .Some(Tried {
+        title: o.title, units: o.units.clone(), filled: o.filled.clone(), prints: o.prints.clone(),
+        grabber: .Some(o.grabber), season: o.season, group: o.group.clone(), end: how, at: o.ended,
+    })
+}
+
+/// A source's own key for a post is a print too: two offers of it are the same post before anything is fetched.
+pub fn offer_print(source: ConnectionId, key: str) -> str { "offer:${source.n}:$key" }
+
+pub fn share_print(a: Vec<str>, b: Vec<str>) -> bool { a.any({ p => b.contains(p) }) }
+
+const STALLED_FOR: u64 = 7 * DAY
+
+/// Whether this keeps a post from being tried for `units` at one grabber.
+/// Missing here may be there elsewhere. Damaged is damaged everywhere. What a person threw out stays out.
+/// Nothing is ever ruled out by its name.
+pub fn Tried.rules_out(t: Tried, prints: Vec<str>, grabber: ConnectionId, units: Vec<UnitId>, now: u64) -> bool {
+    if !share_print(t.prints, prints) { return false }
+    let here = t.grabber is .None || t.grabber == .Some(grabber)
+    match t.end {
+        .Beaten | .Unplaced => false
+        .Bad { flaw } => match flaw {
+            .Missing | .Unclear => here
+            .Damaged | .Locked | .Unfit => true
+        }
+        .Stalled => here && now < t.at + STALLED_FOR
+        .Removed | .Cancelled => true
+        // It was fine, and it did not hold these.
+        .Filed => units.any({ u => t.units.contains(u) && !t.filled.contains(u) })
+    }
+}
+
+/// Why something came to nothing, for people.
+pub fn End.said(e: End) -> str {
+    match e {
+        .Filed => "It is here."
+        .Bad { flaw } => match flaw {
+            .Missing => "Parts of it are gone for good."
+            .Damaged => "It arrived and does not open."
+            .Locked => "It needs a password nobody has."
+            .Unfit => "It is not what it says it is."
+            .Unclear => "It failed, and nobody said why."
+        }
+        .Stalled => "Nothing moved for too long."
+        .Beaten => "Another copy was faster."
+        .Removed => "Somebody removed it from the downloader."
+        .Cancelled => "You stopped it."
+        .Unplaced => "Its downloader was disconnected."
+    }
+}
+
+/// How long to wait for something that does not move, in seconds: before another post is tried beside it, and
+/// before it is given up. The clock of the second runs only while nothing on our side is in the way.
+@derive(Copy, Eq, Show) pub struct Patience { beside: u64, give_up: u64 }
+pub fn patience(u: arrtery.Urgency) -> Patience {
+    match u {
+        .Now => Patience { beside: 10 * MINUTE, give_up: 6 * HOUR }
+        .Soon => Patience { beside: 2 * HOUR, give_up: DAY }
+        .Whenever => Patience { beside: 12 * HOUR, give_up: 3 * DAY }
+    }
+}

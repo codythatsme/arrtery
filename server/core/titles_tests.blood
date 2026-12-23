@@ -1,0 +1,127 @@
+namespace core
+
+// ---- a small made-up world, used by every test in core --------------------------------------------
+
+const JAN: u64 = 1_800_000_000        // some moment in January 2027
+fn a_film(n: u64) -> Title {
+    Title { id: TitleId { n }, name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024) }, minutes: 120, language: "en" }
+}
+fn a_show(n: u64) -> Title {
+    Title { id: TitleId { n }, name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021) }, minutes: 45, language: "en" }
+}
+fn a_unit(t: Title, n: u64, out: Out) -> Unit { Unit { id: UnitId { n }, title: t.id, out } }
+/// Unit `season * 100 + episode`, aired long ago.
+fn an_episode(t: Title, season: u32, episode: u32) -> Unit {
+    Unit {
+        id: UnitId { n: (season * 100 + episode).to_u64() }, title: t.id, name: "Part $episode",
+        numbers: [Number { by: .Aired, season, episode }], out: .At { secs: 1_600_000_000 },
+    }
+}
+fn a_want(t: Title, of: Of, at: u64) -> Want {
+    Want { id: WantId { n: 1 }, title: t.id, who: RequesterId { n: 1 }, of, answer: .Approved, at }
+}
+fn u(n: u64) -> UnitId { UnitId { n } }
+
+// ---- dates ---------------------------------------------------------------------------------------
+
+test "a day and a moment are both read, and nonsense is not a date" {
+    assert Out.from_text("1970-01-02") == .Day { day: 1 }
+    assert Out.from_text("2027-01-15T08:00:00Z") == .At { secs: JAN }
+    assert Out.from_text("2027-01-15T03:00:00-05:00") == .At { secs: JAN }
+    for bad in ["", "soon", "2026-13-40", "2026-02-30", "0000-00-00", "2026"] { assert Out.from_text(bad) == .Unknown }
+}
+test "a day without a time is over before anybody starts looking" {
+    let s = a_show(1)
+    let e = a_unit(s, 1, Out.from_text("2027-01-15"))
+    let at = out_at(s, e) ?? 0
+    assert at > JAN && at - JAN < DAY
+    assert !is_out(s, e, JAN) && is_out(s, e, at)
+    assert real_from(e) < JAN
+    assert e.out.said() == "15 January 2027"
+}
+test "a film with only a year is out when that year is over; an episode with no date is not out until its show has ended" {
+    let f = a_film(1)
+    let part = a_unit(f, 1, .Unknown)
+    assert !is_out(f, part, 1_730_000_000) && is_out(f, part, 1_736_000_000)
+    let s = a_show(2)
+    let e = a_unit(s, 2, .Unknown)
+    assert !is_out(s, e, JAN)
+    s.ended = true
+    assert is_out(s, e, JAN)
+}
+test "very old and very odd dates break nothing" {
+    assert out_at(a_film(1), a_unit(a_film(1), 1, Out.from_text("1922-03-04"))) == .Some(0)
+    assert real_from(a_unit(a_film(1), 1, .At { secs: 5 })) == 0
+    assert Out.Day { day: std.i64.MAX - 1 }.said() == ""
+    let f = a_film(1)
+    f.name.year = .Some(4_000_000_000)
+    assert out_at(f, a_unit(f, 1, .Unknown)) == .Some(0)
+}
+test "an episode is called what people call it" {
+    let s = a_show(1)
+    assert an_episode(s, 1, 2).label() == "S01E02" && an_episode(s, 12, 104).label() == "S12E104"
+    assert said_unit(s, an_episode(s, 1, 2)) == "Harbour Lights S01E02"
+    assert said_unit(a_film(1), a_unit(a_film(1), 1, .Unknown)) == "Paper Lanterns"
+}
+
+// ---- wants ---------------------------------------------------------------------------------------
+
+test "asking for a show leaves its specials alone, unless they are what was asked for" {
+    let s = a_show(1)
+    let (one, special) = (an_episode(s, 1, 1), an_episode(s, 0, 1))
+    assert wanted_since(s, one, [a_want(s, .All, 50)]) == .Some(50)
+    assert wanted_since(s, special, [a_want(s, .All, 50)]) is .None
+    assert wanted_since(s, special, [a_want(s, .Season { season: 0 }, 50)]) == .Some(50)
+    assert wanted_since(s, special, [a_want(s, .One { unit: special.id }, 50)]) == .Some(50)
+}
+test "only what comes later is new" {
+    let s = a_show(1)
+    let (old, coming, undated) = (an_episode(s, 1, 1), a_unit(s, 2, .At { secs: JAN + 5 }), a_unit(s, 3, .Unknown))
+    let w: Vec<Want> = [a_want(s, .New, JAN)]
+    assert wanted_since(s, old, w) is .None
+    assert wanted_since(s, coming, w).is_some() && wanted_since(s, undated, w).is_some()
+}
+test "a Want that is not approved wants nothing yet" {
+    let s = a_show(1)
+    let w = a_want(s, .All, 50)
+    w.answer = .Asked
+    assert wanted_since(s, an_episode(s, 1, 1), [w.clone()]) is .None && is_asked(s, an_episode(s, 1, 1), [w.clone()])
+    w.answer = .Declined
+    assert wanted_since(s, an_episode(s, 1, 1), [w.clone()]) is .None && !is_asked(s, an_episode(s, 1, 1), [w.clone()])
+}
+test "what the owner let go stays gone until somebody asks again" {
+    let s = a_show(1)
+    let e = an_episode(s, 1, 1)
+    e.let_go = .Some(100)
+    assert wanted_since(s, e, [a_want(s, .All, 50)]) is .None
+    assert wanted_since(s, e, [a_want(s, .All, 50), a_want(s, .One { unit: e.id }, 101)]) == .Some(101)
+}
+test "somebody else's title is somebody else's" {
+    assert wanted_since(a_show(1), an_episode(a_show(1), 1, 1), [a_want(a_show(2), .All, 50)]) is .None
+}
+test "tonight's episode and what was just asked for come first, a back catalogue last" {
+    let s = a_show(1)
+    let all: Vec<Want> = [a_want(s, .All, JAN - 100 * DAY)]
+    assert urgency(s, a_unit(s, 1, .At { secs: JAN - HOUR }), all, false, JAN) == .Now
+    assert urgency(s, a_unit(s, 1, .At { secs: JAN - 5 * DAY }), all, false, JAN) == .Soon
+    assert urgency(s, an_episode(s, 1, 1), all, true, JAN) == .Whenever
+    let fresh: Vec<Want> = [a_want(s, .All, JAN - HOUR)]
+    assert urgency(s, an_episode(s, 1, 1), fresh, true, JAN) == .Now
+    assert urgency(s, an_episode(s, 5, 1), fresh, false, JAN) == .Soon
+    assert urgency(s, an_episode(s, 5, 1), [a_want(s, .One { unit: u(501) }, JAN)], false, JAN) == .Now
+    assert urgency(a_film(1), a_unit(a_film(1), 1, .At { secs: 5 }), [a_want(a_film(1), .All, JAN)], false, JAN) == .Now
+    assert urgency(s, an_episode(s, 1, 1), [], true, JAN) == .Whenever
+}
+
+// ---- connections ---------------------------------------------------------------------------------
+
+test "a connection is unwell since the first failure, not since the last" {
+    let c = Connection { id: ConnectionId { n: 1 }, part: "p", name: "P" }
+    let bad = arrtery.Snag { cause: .Offline, said: "no answer" }
+    let one = c.heard(.None, 10)
+    let two = one.heard(.Some(bad.clone()), 20)
+    let three = two.heard(.Some(arrtery.Snag { said: "still no answer", ..bad }), 30)
+    assert one.seen == 10 && two.since == 20 && two.seen == 10 && three.since == 20 && three.seen == 10
+    let four = three.heard(.None, 40)
+    assert four.since == 40 && four.seen == 40 && four.snag is .None
+}

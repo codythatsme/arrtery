@@ -1,0 +1,149 @@
+/// How sharp a copy should be and how much room it may take. The table is the only place these numbers live.
+namespace core
+
+/// From least to most sharp. Nobody chooses `Sd`; it is only ever met.
+@derive(Copy, Eq, Ord, Hash, Show) pub enum Look { Sd, P720, P1080, K4 }
+@derive(Copy, Eq, Ord, Hash, Show) pub enum Size { Small, Standard, Best }
+
+/// What the owner picked: for a kind of title, or for one title.
+@derive(Copy, Eq, Show) pub struct Choice { look: Look, size: Size }
+@derive(Copy, Eq, Show) pub struct Quality { shows: Choice, films: Choice }
+
+/// Off to one side for people who want it.
+@derive(Eq, Show) pub struct Advanced {
+    avoid: Vec<str> = []                    // words in a post's name that rule it out
+    prefer: Vec<str> = []                   // words that put it first among equals
+    most_mb_per_hour: Option<u64> = .None
+    replace_by_itself: bool = false         // trade a copy for a better one without asking
+    sound: str = ""                         // the language people must be able to hear, as "en". Empty: the one it was made in
+}
+
+pub fn Look.text(l: Look) -> str {
+    match l {
+        .Sd => "SD"
+        .P720 => "720p"
+        .P1080 => "1080p"
+        .K4 => "4K"
+    }
+}
+pub fn Look.from_text(s: str) -> Option<Look> {
+    match s {
+        "SD" => .Some(.Sd)
+        "720p" => .Some(.P720)
+        "1080p" => .Some(.P1080)
+        "4K" => .Some(.K4)
+        _ => .None
+    }
+}
+/// Widths count as well as heights: a wide film in 4K is only 1600 lines high.
+pub fn Look.from_picture(width: u32, height: u32) -> Option<Look> {
+    if width == 0 || height == 0 { return .None }
+    if width > 2600 || height > 1500 { return .Some(.K4) }
+    if width > 1400 || height > 800 { return .Some(.P1080) }
+    if width > 1000 || height > 620 { return .Some(.P720) }
+    .Some(.Sd)
+}
+pub fn Size.text(s: Size) -> str {
+    match s {
+        .Small => "small"
+        .Standard => "standard"
+        .Best => "best"
+    }
+}
+pub fn Size.from_text(s: str) -> Option<Size> {
+    match s {
+        "small" => .Some(.Small)
+        "standard" => .Some(.Standard)
+        "best" => .Some(.Best)
+        _ => .None
+    }
+}
+
+pub fn Quality.default() -> Quality {
+    Quality { shows: Choice { look: .P1080, size: .Standard }, films: Choice { look: .P1080, size: .Standard } }
+}
+/// A title's own choice, or the one for its kind.
+pub fn Quality.of(q: Quality, kind: arrtery.Kind, own: Option<Choice>) -> Choice {
+    if own is .Some(c) { return c }
+    match kind {
+        .Show => q.shows
+        .Film => q.films
+    }
+}
+
+/// What a copy should come to, in millions of bytes for an hour of it.
+pub fn mb_per_hour(look: Look, size: Size) -> u64 {
+    match look {
+        .Sd => match size { .Small => 400, .Standard => 800, .Best => 1_500 }
+        .P720 => match size { .Small => 700, .Standard => 1_300, .Best => 2_500 }
+        .P1080 => match size { .Small => 1_300, .Standard => 3_000, .Best => 14_000 }
+        .K4 => match size { .Small => 5_000, .Standard => 9_000, .Best => 28_000 }
+    }
+}
+/// "about 1.3 GB an hour"
+pub fn Choice.said(c: Choice) -> str {
+    let mb = mb_per_hour(c.look, c.size)
+    let tenths = mb % 1000 / 100
+    if tenths == 0 { "about ${mb / 1000} GB an hour" } else { "about ${mb / 1000}.$tenths GB an hour" }
+}
+
+/// How long something runs. Two numbers, because it is often only roughly known.
+@derive(Copy, Eq, Show) pub struct Minutes { least: u64, most: u64 }
+
+pub fn Minutes.exactly(n: u64) -> Minutes { Minutes { least: n, most: n } }
+/// What to believe when nobody says how long it is.
+pub fn Minutes.usual(kind: arrtery.Kind) -> Minutes {
+    match kind {
+        .Film => Minutes { least: 80, most: 170 }
+        .Show => Minutes { least: 20, most: 65 }
+    }
+}
+pub fn Minutes.plus(a: Minutes, b: Minutes) -> Minutes { Minutes { least: a.least + b.least, most: a.most + b.most } }
+
+/// The sizes worth having, in bytes. `most` is `.None` for Best, which has no upper limit.
+@derive(Copy, Eq, Show) pub struct Window { least: u64, aim: u64, most: Option<u64> }
+
+/// A third under to a half over what the table says, and never more than the owner's own limit.
+pub fn window(look: Look, size: Size, long: Minutes, most_mb_per_hour: Option<u64>) -> Window {
+    let rate = mb_per_hour(look, size)
+    let limit = most_mb_per_hour
+    if limit is .Some(l) && l < rate { rate = l }
+    let least = bytes_at(rate, long.least) * 2 / 3
+    let aim = (bytes_at(rate, long.least) + bytes_at(rate, long.most)) / 2
+    let most: Option<u64> = .None
+    if size != .Best { most = .Some(bytes_at(rate, long.most) * 3 / 2) }
+    if limit is .Some(l) {
+        let top = bytes_at(l, long.most)
+        most = .Some(if most is .Some(m) && m < top { m } else { top })
+    }
+    Window { least, aim, most }
+}
+fn bytes_at(mb_per_hour: u64, minutes: u64) -> u64 {
+    // An hour is 60 minutes and a megabyte a million bytes. Both limits keep the product far from the end of a u64.
+    std.num.min(mb_per_hour, 1_000_000) * std.num.min(minutes, 1_000_000) * 1_000_000 / 60
+}
+
+@derive(Copy, Eq, Show) pub enum Weighed { Right, Small, Big, Unknown }
+pub fn Window.weigh(w: Window, bytes: u64) -> Weighed {
+    if bytes == 0 { return .Unknown }
+    if bytes < w.least { return .Small }
+    if w.most is .Some(m) && bytes > m { return .Big }
+    .Right
+}
+/// How far from the aim, in tenths of it. Best is never too big, so only being smaller counts against it.
+pub fn Window.off_by(w: Window, bytes: u64) -> u64 {
+    if bytes == 0 || w.aim == 0 { return 100 }
+    let gap = if bytes > w.aim { bytes - w.aim } else { w.aim - bytes }
+    let tenths = gap / std.num.max(w.aim / 10, 1)
+    if w.most is .None && bytes > w.aim { return tenths / 10 }
+    std.num.min(tenths, 100)
+}
+
+/// "4.2 GB", "850 MB"
+pub fn said_bytes(n: u64) -> str {
+    if n >= 1_000_000_000 {
+        let tenths = n / 100_000_000
+        return if tenths % 10 == 0 || tenths >= 1000 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
+    }
+    if n >= 1_000_000 { "${n / 1_000_000} MB" } else { "less than 1 MB" }
+}

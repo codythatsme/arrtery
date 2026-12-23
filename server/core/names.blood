@@ -1,0 +1,137 @@
+/// What files and folders are called. One scheme, safe on every filesystem:
+///
+///     Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv
+///     Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv
+namespace core
+
+/// Most filesystems stop at 255 bytes for one name. The rest is kept for an ending such as ".en.forced.srt" and
+/// for whatever a half-written copy is called.
+const LONGEST: u64 = 200
+const LONGEST_TITLE: u64 = 120
+
+/// Text as one part of a path: composed, without anything that some system refuses or hides.
+pub fn safe_name(text: str) -> str { safe_within(text, LONGEST) }
+
+fn safe_within(text: str, most: u64) -> str {
+    let out = ""
+    let space = false                              // one is owed before the next letter
+    let s = nfc(text)
+    let at: u64 = 0
+    while at < s.len() {
+        let c = std.text.scalar_at(s, at)
+        let next = std.text.next_grapheme(s, at)
+        let whole = s[at..next].clone()
+        at += std.text.scalar_len(s.byte(at))
+        if is_hidden(c) { continue }
+        if std.text.Char.check(c) is .Some(x) && std.text.is_whitespace(x) {
+            space = !out.is_empty()
+            continue
+        }
+        let put = match c {
+            0x22 => "'"                            // "
+            0x2A | 0x7C | 0x2F | 0x5C => "-"       // * | / \
+            0x3A => {
+                // "Name: more" becomes "Name - more".
+                if s.len() > at && s.byte(at) == 32 && !out.is_empty() { space = true }
+                "-"
+            }
+            0x3C | 0x3E | 0x3F => ""               // < > ?
+            _ => std.text.from_scalar(c)
+        }
+        if put == "" { continue }
+        // Never leave half a letter behind: what would not fit whole is where the name ends.
+        if out.len() + whole.len() + 2 > most { break }
+        if space { out.push(" ") }
+        space = false
+        out.push(put)
+    }
+    // A dot in front hides a file, and Windows drops dots and spaces at the end.
+    let (from, to) = (0u64, out.len())
+    while from < to && (out.byte(from) == 46 || out.byte(from) == 32) { from += 1 }
+    while to > from && (out.byte(to - 1) == 46 || out.byte(to - 1) == 32) { to -= 1 }
+    let name = nfc(out[from..to].clone())
+    if name == "" { return "Untitled" }
+    if !is_device(name) { return name }
+    let stem = std.text.split(name, ".")[0].clone()
+    "${stem}_${name[stem.len()..]}"
+}
+/// Characters nobody sees and that make two names look like one.
+fn is_hidden(c: u32) -> bool {
+    c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0xAD || c == 0xFEFF || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F)
+}
+/// Names Windows keeps for itself, whatever follows the first dot.
+fn is_device(name: str) -> bool {
+    let stem = std.text.upper(std.text.split(name, ".")[0])
+    let known: Vec<str> = ["CON", "PRN", "AUX", "NUL"]
+    if known.contains(std.text.trim(stem)) { return true }
+    stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.byte(3) >= 49 && stem.byte(3) <= 57
+}
+
+/// "Paper Lanterns (2024)", which begins the name of every folder and file of a title.
+pub fn titled(t: Title) -> str {
+    let name = safe_within(t.name.title, LONGEST_TITLE)
+    let .Some(y) = t.name.year else { return name }
+    if name.ends_with("($y)") { name } else { "$name ($y)" }
+}
+
+/// Where a title's files will live. `taken` are the folders other titles have there. Asked once: the answer is
+/// kept as `Title.home`, so that a title that gets a new name does not leave half its files behind.
+pub fn home_for(t: Title, root: str, taken: Vec<str>) -> arrtery.Place {
+    let name = titled(t)
+    let others = taken.map({ x => std.text.lower(nfc(x)) })
+    let path = name.clone()
+    let n: u64 = 2
+    while others.contains(std.text.lower(path)) {
+        path = "$name ($n)"
+        n += 1
+    }
+    arrtery.Place { root: root.clone(), path }
+}
+
+/// The path below its home of a file holding these units, without its ending. `copy`: 2 for a second file of the same name.
+pub fn stem_for(t: Title, units: Vec<Unit>, look: Option<Look>, copy: u64) -> str {
+    let again = if copy > 1 { " ($copy)" } else { "" }
+    if t.name.kind == .Film || units.is_empty() {
+        let l = if look is .Some(l) { " - ${l.text()}" } else { "" }
+        return "${titled(t)}$l$again"
+    }
+    let season = units[0].season() ?? 0
+    let name = "${titled(t)} - ${labels(units)}"
+    let words = std.text.join(units.map({ x => x.name.clone() }).filter({ x => x != "" }), " + ")
+    let room = LONGEST - std.num.min(LONGEST, name.len() + again.len() + 3)
+    if words != "" && room > 12 { name = "$name - ${safe_within(words, room)}" }
+    "Season ${two(season)}/$name$again"
+}
+/// "S01E02", "S01E02-E04" for a run, "S01E02 S01E07" for anything else.
+fn labels(units: Vec<Unit>) -> str {
+    if units.len() == 1 { return units[0].label() }
+    let numbers: Vec<Number> = []
+    for x in units { if x.number(.Aired) is .Some(n) { numbers.push(n.clone()) } }
+    if numbers.len() == units.len() {
+        numbers.sort_by({ (a: Number, b: Number) -> Ordering => {
+            let o = a.season.cmp(b.season)
+            if o != .Equal { return o }
+            a.episode.cmp(b.episode)
+        } })
+        let run = true
+        for i in 1..numbers.len() {
+            if numbers[i].season != numbers[0].season || numbers[i].episode != numbers[i - 1].episode + 1 { run = false }
+        }
+        if run { return "S${two(numbers[0].season)}E${two(numbers[0].episode)}-E${two(numbers[numbers.len() - 1].episode)}" }
+    }
+    std.text.join(units.map({ x => x.label() }), " ")
+}
+
+/// "mkv" of "a/b.MKV". Empty when there is none.
+pub fn ending(path: str) -> str {
+    let name = name_of(path)
+    let at = std.text.rfind(name, ".") ?? { return "" }
+    if at == 0 || name.len() - at > 6 { return "" }
+    let e = std.text.lower(name[at + 1..])
+    for i in 0..e.len() { if !std.text.is_ascii_alnum(e.byte(i)) { return "" } }
+    e
+}
+fn without_ending(path: str) -> str {
+    let e = ending(path)
+    if e == "" { path.clone() } else { path[0..path.len() - e.len() - 1].clone() }
+}

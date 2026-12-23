@@ -1,0 +1,185 @@
+/// From "who is watching now", asked every few seconds, to a record of what was watched.
+namespace core
+
+/// One sitting of somebody watching a unit. Pausing, or stopping and going on a little later, is the same Play.
+/// `showing` is kept as the media server put it, so that history outlives a title, a file and the server's own numbers.
+pub struct Play {
+    id: PlayId = PlayId { n: 0 }          // 0 until the store has it
+    server: ConnectionId
+    stream: str                           // the server's name for the stream, for as long as it runs
+    who: arrtery.Person
+    unit: Option<UnitId> = .None
+    showing: arrtery.Showing
+    began: u64
+    seen: u64                             // when it was last seen
+    on: bool = true                       // it was there the last time the server answered
+    watched_ms: u64 = 0                   // time spent watching. Not the clock, and not what was skipped
+    at_ms: u64 = 0                        // where they are, or stopped
+    reached_ms: u64 = 0                   // the furthest they watched, rather than skipped to
+    length_ms: u64 = 0
+    credits_ms: u64 = 0
+    paused: bool = false
+    video: arrtery.Delivery = .Direct
+    sound: arrtery.Delivery = .Direct
+    why: str = ""
+    most_kbps: u64 = 0
+    player: str = ""
+    address: str = ""
+    away: bool = false
+    captions: str = ""
+}
+
+/// Going on within this long is the same sitting: dinner, not another evening.
+const SAME_SITTING: u64 = 4 * HOUR
+/// The server's idea of a position and ours of the time are never quite in step.
+const SLACK_MS: u64 = 1_500
+/// The most that one answer may add after they went back to an earlier scene.
+const AFTER_GOING_BACK_MS: u64 = 30_000
+
+/// Past nine tenths of it, or into the credits.
+pub fn Play.watched(p: Play) -> bool {
+    if p.reached_ms == 0 || p.length_ms == 0 { return false }
+    if p.credits_ms > 0 && p.credits_ms > p.length_ms / 2 && p.reached_ms >= p.credits_ms { return true }
+    p.reached_ms / 9 >= p.length_ms / 10
+}
+/// How far they got, of a hundred.
+pub fn Play.percent(p: Play) -> u64 {
+    if p.length_ms == 0 { return 0 }
+    std.num.min(p.at_ms / std.num.max(p.length_ms / 100, 1), 100)
+}
+/// Whether it may still go on as the same sitting. Only those need to be given to `follow`.
+pub fn Play.may_go_on(p: Play, now: u64) -> bool { now - std.num.min(now, p.seen) <= SAME_SITTING }
+
+/// What one answer of a media server means. `recent`: its plays that may still go on. Answers with every play that
+/// changed or began, to be kept. When a server does not answer, do not call this: not seen is not over.
+pub fn follow(recent: Vec<Play>, server: ConnectionId, now_on: Vec<arrtery.Sitting>, now: u64) -> Vec<Play> {
+    let plays = recent.filter({ p => p.server == server && p.may_go_on(now) })
+    let used: Vec<u64> = []
+    let out: Vec<Play> = []
+    let streams: Vec<str> = []
+    // Streams that went on first, so that somebody with two screens keeps two plays.
+    let rest: Vec<u64> = []
+    for i in 0..now_on.len() {
+        let s = now_on[i]
+        if streams.contains(s.id) { continue }
+        streams.push(s.id.clone())
+        if latest(plays, used, s, true) is .Some(at) {
+            used.push(at)
+            out.push(plays[at].go_on(s, now))
+        } else { rest.push(i) }
+    }
+    for i in rest {
+        let s = now_on[i]
+        if latest(plays, used, s, false) is .Some(at) {
+            used.push(at)
+            out.push(plays[at].go_on(s, now))
+        } else { out.push(begin(server, s, now)) }
+    }
+    for k in 0..plays.len() {
+        if used.contains(k) || !plays[k].on { continue }
+        out.push(Play { on: false, ..plays[k].clone() })
+    }
+    out
+}
+
+/// The play this stream goes on with: of all that fit, the one seen last.
+fn latest(plays: Vec<Play>, used: Vec<u64>, s: arrtery.Sitting, same_stream: bool) -> Option<u64> {
+    let best: Option<u64> = .None
+    for k in 0..plays.len() {
+        let p = plays[k]
+        if used.contains(k) || p.who.id != s.who.id || (same_stream && p.stream != s.id) { continue }
+        if !same_showing(p.showing, s.showing) || again_from_the_start(p, s) { continue }
+        if best is .Some(b) && (plays[b].seen > p.seen || (plays[b].seen == p.seen && plays[b].began >= p.began)) { continue }
+        best = .Some(k)
+    }
+    best
+}
+
+/// They saw it to the end and began anew. Children do.
+fn again_from_the_start(p: Play, s: arrtery.Sitting) -> bool { p.watched() && s.at_ms < p.length_ms / 10 }
+
+/// The same thing on screen. The server's own key is not asked, for it changes.
+pub fn same_showing(a: arrtery.Showing, b: arrtery.Showing) -> bool {
+    if a.season != b.season || a.episode != b.episode { return false }
+    if a.name.kind != b.name.kind { return false }
+    if share_id(a.name.ids, b.name.ids) { return true }
+    if a.place is .Some(x) && b.place is .Some(y) && same_place(x, y) { return true }
+    std.text.eq_fold(a.name.title, b.name.title) && (a.name.year == b.name.year || a.name.year is .None || b.name.year is .None)
+}
+fn share_id(a: Vec<arrtery.Pair>, b: Vec<arrtery.Pair>) -> bool { a.any({ x => x.value != "" && b.contains(x) }) }
+
+fn begin(server: ConnectionId, s: arrtery.Sitting, now: u64) -> Play {
+    let p = Play { server, stream: s.id.clone(), who: s.who.clone(), showing: s.showing.clone(), began: now, seen: now, at_ms: s.at_ms }
+    p.note(s)
+    p
+}
+fn Play.go_on(old: Play, s: arrtery.Sitting, now: u64) -> Play {
+    let p = old.clone()
+    let passed = (now - std.num.min(now, p.seen)) * 1_000 + SLACK_MS
+    // While it was not on, nobody was watching it here, wherever they are now.
+    let watching = p.on && !(p.paused && s.paused)
+    if watching && s.at_ms > p.at_ms {
+        let moved = s.at_ms - p.at_ms
+        p.watched_ms += std.num.min(moved, passed)
+        // Skipping ahead is not getting there. Playing on from there is.
+        if moved <= passed { p.reached_ms = std.num.max(p.reached_ms, s.at_ms) }
+    }
+    if watching && s.at_ms < p.at_ms && !s.paused { p.watched_ms += std.num.min(std.num.min(s.at_ms, passed - SLACK_MS), AFTER_GOING_BACK_MS) }
+    p.at_ms = s.at_ms
+    p.seen = now
+    p.on = true
+    p.stream = s.id.clone()
+    p.note(s)
+    p
+}
+fn Play.note(mut p: Play, s: arrtery.Sitting) -> () {
+    p.paused = s.paused
+    if s.length_ms > 0 { p.length_ms = s.length_ms }
+    if s.credits_ms > 0 { p.credits_ms = s.credits_ms }
+    p.video = worse(p.video, s.video)
+    p.sound = worse(p.sound, s.sound)
+    if s.why != "" { p.why = s.why.clone() }
+    p.most_kbps = std.num.max(p.most_kbps, s.kbps)
+    if s.player != "" { p.player = s.player.clone() }
+    if s.address != "" { p.address = s.address.clone() }
+    if s.captions != "" { p.captions = s.captions.clone() }
+    p.away = p.away || s.away
+}
+/// A play counts as converted if any of it was.
+fn worse(a: arrtery.Delivery, b: arrtery.Delivery) -> arrtery.Delivery {
+    if a == .Converted || b == .Converted { return .Converted }
+    if a == .Remuxed || b == .Remuxed { return .Remuxed }
+    .Direct
+}
+
+/// A play the server remembers from before we were watching it, unless we have it already.
+pub fn from_past(server: ConnectionId, past: arrtery.Past, known: Vec<Play>) -> Option<Play> {
+    let had = known.any({ p => p.server == server && p.who.id == past.who.id && same_showing(p.showing, past.showing) && past.at + SAME_SITTING >= p.began && past.at <= p.seen + SAME_SITTING })
+    if had { return .None }
+    .Some(Play { server, stream: past.key.clone(), who: past.who.clone(), showing: past.showing.clone(), began: past.at, seen: past.at, on: false })
+}
+
+/// Which unit is on screen. Where the file is settles it; failing that, what everybody calls the title does.
+pub fn recognise(s: arrtery.Showing, titles: Vec<Title>, units: Vec<Unit>, files: Vec<File>) -> Option<UnitId> {
+    if s.place is .Some(at) {
+        for f in files {
+            if !same_place(f.place, at) { continue }
+            // A file with two episodes: the server says which of them it is showing.
+            for id in f.units {
+                if units.find({ x => x.id == id }) is .Some(x) && is_number(x, s) { return .Some(id) }
+            }
+            return f.units.get_cloned(0)
+        }
+    }
+    let by_id = titles.filter({ t => t.name.kind == s.name.kind && share_id(t.name.ids, s.name.ids) })
+    let by_name = titles.filter({ t => t.name.kind == s.name.kind && std.text.eq_fold(t.name.title, s.name.title) && (s.name.year is .None || t.name.year == s.name.year) })
+    let t = if by_id.len() == 1 { by_id[0].id } else if by_id.is_empty() && by_name.len() == 1 { by_name[0].id } else { return .None }
+    for x in units { if x.title == t && is_number(x, s) { return .Some(x.id) } }
+    .None
+}
+fn is_number(x: Unit, s: arrtery.Showing) -> bool {
+    match x.number(.Aired) {
+        .Some(n) => s.season == .Some(n.season) && s.episode == .Some(n.episode)
+        .None => s.season is .None && s.episode is .None
+    }
+}

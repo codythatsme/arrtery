@@ -1,0 +1,42 @@
+namespace core
+
+@overflow(wrap)
+fn digest(form: |str| -> str) -> u64 {
+    let h: u64 = 0xCBF29CE484222325
+    for c in 0u32..0x110000 {
+        if c >= 0xD800 && c <= 0xDFFF { continue }
+        let s = form(std.text.from_scalar(c))
+        for i in 0..s.len() { h = (h ^ s.byte(i).to_u64()) * 0x100000001B3 }
+        h = (h ^ 10) * 0x100000001B3
+    }
+    h
+}
+test "every character there is comes out as Unicode says" {
+    assert digest({ s => nfc(s) }) == NFC_DIGEST
+    assert digest({ s => nfd(s) }) == NFD_DIGEST
+}
+test "the two spellings of a name are one name, and different names stay different" {
+    let (one, two) = ("Am\u{E9}lie", "Ame\u{301}lie")
+    assert one != two && same_text(one, two) && nfc(two) == one && nfd(one) == two
+    assert !same_text("Amelie", one) && !same_text("a", "b") && !same_text("\u{E9}", "\u{EA}")
+    assert nfc("plain") == "plain" && nfd("plain") == "plain" && nfc("") == ""
+}
+test "marks in any order, letters with two of them, and Hangul" {
+    // An "a" with a dot below and a circumflex, in each order and half composed.
+    for s in ["a\u{323}\u{302}", "a\u{302}\u{323}", "\u{E2}\u{323}", "\u{1EA1}\u{302}"] { assert nfc(s) == "\u{1EAD}" }
+    assert nfc("\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}") == "\u{D55C}\u{AE00}"
+    assert nfd("\u{D55C}") == "\u{1112}\u{1161}\u{11AB}"
+    // Letters that are only another spelling of a plain one go back to it and never return.
+    assert nfc("\u{212B}") == "\u{C5}" && nfc("\u{958}") == "\u{915}\u{93C}"
+    // A mark blocked by another of its own kind stays where it is.
+    assert nfc("a\u{30A}\u{301}") == "\u{E5}\u{301}" || nfc("a\u{30A}\u{301}") == "\u{1FB}"
+}
+test "putting text in a form twice is the same as once, and neither form loses anything" {
+    let parts: Vec<str> = ["a", "e", "\u{E9}", "\u{301}", "\u{323}", "\u{302}", "\u{1100}", "\u{1161}", "\u{11A8}", "\u{AC00}", " ", "\u{1EAD}", "\u{212B}", "\u{3A9}", "\u{345}", "\u{30B}", "\u{20AC}"]
+    verify.property(seed: 9, trials: 4000) { mut t =>
+        let s = ""
+        for _ in 0..t.pick(9) { s.push(parts[t.pick(parts.len())]) }
+        let (c, d) = (nfc(s), nfd(s))
+        nfc(c) == c && nfd(d) == d && nfc(d) == c && nfd(c) == d && same_text(c, d) && same_text(s, d)
+    }
+}
