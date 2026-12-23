@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build the browser app into a folder the server can serve as it is.
 
-    ui/build.py [--out DIR] [--dev] [--no-compile]
+    ui/build.py [--out DIR] [--dev] [--no-compile] [--again]
 
-Every file but index.html carries a fingerprint in its name, so it can be cached for good. Each has a
+It does nothing when nothing changed since the last time; --again builds anyway. Every file but index.html carries a fingerprint in its name, so it can be cached for good. Each has a
 brotli (.br) and a gzip (.gz) copy beside it. `files.json` lists them with their sizes.
 """
 import argparse
@@ -77,6 +77,17 @@ def brotli(body: bytes) -> bytes:
     return subprocess.run(["node", "-e", script], input=body, stdout=subprocess.PIPE, check=True).stdout
 
 
+def made_from(dev: bool) -> str:
+    """A fingerprint of everything the app is made from, and of the tools that would press it."""
+    sum = hashlib.sha256(f"{dev} {bool(shutil.which('wasm-opt'))}".encode())
+    pieces = [p for top in (UI / "app" / "src", UI / "app" / "fonts", UI / "web") for p in top.rglob("*")]
+    pieces += [UI / n for n in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/Cargo.toml", "build.py")]
+    pieces += [REPO / "assets" / "icon.svg", REPO / "assets" / "icon-180.png", REPO / "tools" / "pins.py"]
+    for p in sorted(p for p in pieces if p.is_file()):
+        sum.update(f"{p.relative_to(REPO)} {hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
+    return sum.hexdigest()
+
+
 def hashed(out: pathlib.Path, name: str, body: bytes) -> str:
     stem, dot, end = name.rpartition(".")
     fresh = f"{stem}.{hashlib.sha256(body).hexdigest()[:12]}{dot}{end}"
@@ -90,8 +101,13 @@ def main() -> None:
     ask.add_argument("--out", type=pathlib.Path, default=REPO / "out" / "web")
     ask.add_argument("--dev", action="store_true", help="quick to build, large to download")
     ask.add_argument("--no-compile", action="store_true", help="use the wasm that is already built")
+    ask.add_argument("--again", action="store_true", help="even when nothing changed")
     want = ask.parse_args()
 
+    now, last = made_from(want.dev), want.out / "files.json"
+    if not (want.again or want.no_compile) and last.is_file() and json.loads(last.read_text()).get("made_from") == now:
+        print(f"= nothing changed, so {want.out} is as it was")
+        return
     tool = bindgen()
     wasm = TARGET / WASM / ("debug" if want.dev else "release") / "arrtery_app.wasm" if want.no_compile else compile_wasm(want.dev)
     out = want.out.resolve()
@@ -150,7 +166,7 @@ def main() -> None:
 
     with concurrent.futures.ThreadPoolExecutor() as pool:
         rows = list(pool.map(press, files))
-    (made / "files.json").write_text(json.dumps({"scripts": inline, "files": rows}, indent=2) + "\n")
+    (made / "files.json").write_text(json.dumps({"made_from": now, "scripts": inline, "files": rows}, indent=2) + "\n")
     shutil.rmtree(out, ignore_errors=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     made.rename(out)
@@ -158,7 +174,7 @@ def main() -> None:
     for row in rows:
         print(f"{row['name']:44}{row['bytes']:>12,}{row.get('gz', row['bytes']):>12,}{row.get('br', row['bytes']):>12,}")
     print(f"{'first visit':44}{sum(r['bytes'] for r in rows):>12,}{sum(r.get('gz', r['bytes']) for r in rows):>12,}{sum(r.get('br', r['bytes']) for r in rows):>12,}")
-    print(out)
+    print(f"= {sum(r.get('br', r['bytes']) for r in rows) / 1e6:.1f} MB to a browser that takes brotli")
 
 
 main()

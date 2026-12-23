@@ -2,6 +2,7 @@
 // The real browser build in headless Chromium, in front of ui/serve.py.
 //
 //     ui/browser.mjs [--out out/ui] [--web out/web] [NAME…]
+//     ui/browser.mjs --server http://127.0.0.1:4747/          the real one, which nobody has set up yet
 //
 // Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
 // http from another name, where a browser gives a page less. Writes browser-*.png and fails loudly.
@@ -17,6 +18,7 @@ const args = process.argv.slice(2);
 const flag = (name, usual) => { const at = args.indexOf(name); return at < 0 ? usual : args.splice(at, 2)[1]; };
 const out = path.resolve(flag('--out', path.join(ui, '../out/ui')));
 const web = path.resolve(flag('--web', path.join(ui, '../out/web')));
+const real = flag('--server', '');
 fs.mkdirSync(out, { recursive: true });
 
 function chromium() {
@@ -44,11 +46,11 @@ const firstLine = (stream, match) => new Promise((done, fail) => {
 
 /** One browser, one page, one pretend server. Everything it starts, it stops. */
 async function visit({ fresh = false, size, touch = false, dark = false, host = '127.0.0.1', at = '' }, play) {
-  const server = spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const server = real ? undefined : spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arrtery-browser-'));
   let browser;
   try {
-    const base = await firstLine(server.stdout, /http:\S+/);
+    const base = real || await firstLine(server.stdout, /http:\S+/);
     const port = new URL(base).port;
     browser = spawn(chromium(), ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-background-networking', ...(process.env.CI ? ['--no-sandbox'] : []), '--host-resolver-rules=MAP arrtery.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
     const socket = new WebSocket(await firstLine(browser.stderr, /ws:\/\/\S+/));
@@ -59,6 +61,8 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
       const m = JSON.parse(e.data);
       if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
       else if (m.method === 'Runtime.exceptionThrown') trouble.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+      // What the page's own Content-Security-Policy forbids is only said here.
+      else if (m.method === 'Log.entryAdded' && m.params.entry.source === 'security') trouble.push(m.params.entry.text);
       else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') trouble.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
     };
     const call = (method, params = {}, sessionId) => new Promise((done, fail) => {
@@ -69,6 +73,7 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
     const { sessionId } = await call('Target.attachToTarget', { targetId: targetInfos.find((t) => t.type === 'page').targetId, flatten: true });
     const send = (method, params) => call(method, params, sessionId);
     await send('Runtime.enable');
+    await send('Log.enable');
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: touch ? 2 : 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -153,7 +158,7 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
     if (trouble.length) throw new Error(`the page complained: ${trouble.slice(0, 5).join('\n')}`);
   } finally {
     browser?.kill();
-    server.kill();
+    server?.kill();
     await sleep(300);
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -288,7 +293,14 @@ const plays = {
   }),
 };
 
-const only = args.length ? args : Object.keys(plays);
+if (real) {
+  plays.real = () => visit({ size: [390, 844], touch: true }, async (p) => {
+    await p.see('Welcome. Let’s make this yours.');
+    await p.picture('real-server');
+  });
+}
+
+const only = args.length ? args : real ? ['real'] : Object.keys(plays);
 for (const name of only) {
   console.log(name);
   await plays[name]();
