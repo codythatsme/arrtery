@@ -1,0 +1,81 @@
+/// What we have, what is in it, and what is happening around it.
+namespace core
+
+/// A video at a place, holding one or more units.
+pub struct File {
+    id: FileId
+    title: TitleId
+    units: Vec<UnitId>
+    place: arrtery.Place                  // spelled exactly as the disk spells it
+    bytes: u64
+    look: Option<Look> = .None
+    length_ms: u64 = 0
+    credits_ms: u64 = 0                   // where the credits begin. 0: not known
+    post: str = ""                        // the name it was posted under. Subtitles are looked for by it
+    group: str = ""
+    repack: u32 = 0
+    order: Option<OrderId> = .None        // the order that brought it, if one did
+    added: u64 = 0
+    absent: Option<Absence> = .None       // it could not be seen last time
+}
+/// How long, and how many times, a healthy root has been without a file. A root that is away adds nothing.
+@derive(Copy, Eq, Show) pub struct Absence { since: u64, looks: u32 }
+
+/// A File that could not be seen last time. It still counts as ours.
+pub fn File.suspect(f: File) -> bool { f.absent.is_some() }
+
+@derive(Copy, Eq, Show) pub enum TrackKind { Subtitles, Sound }
+/// Subtitles or sound in one language, inside a File or beside it.
+pub struct Track {
+    id: TrackId
+    file: FileId
+    kind: TrackKind
+    language: str                         // "en". Empty: the file does not say
+    beside: Option<arrtery.Place> = .None // `.None`: it is inside
+    for_deaf: bool = false
+    foreign_only: bool = false
+}
+
+/// A Part set up and in use, and how it is doing.
+pub struct Connection {
+    id: ConnectionId
+    part: str
+    name: str
+    snag: Option<arrtery.Snag> = .None
+    since: u64 = 0                        // when it last went from well to unwell, or back
+    seen: u64 = 0                         // when it last answered
+    hints: Vec<str> = []
+}
+/// The connection after another try. `since` moves only when something really changed.
+pub fn Connection.heard(c: Connection, snag: Option<arrtery.Snag>, now: u64) -> Connection {
+    let changed = cause_of(c.snag) != cause_of(snag)
+    Connection {
+        since: if changed { now } else { c.since }
+        seen: if cause_of(snag) is .Some(.Offline) { c.seen } else { now }
+        snag: snag.clone()
+        ..c.clone()
+    }
+}
+fn cause_of(s: Option<arrtery.Snag>) -> Option<arrtery.Cause> {
+    match s {
+        .Some(x) => .Some(x.cause)
+        .None => .None
+    }
+}
+
+@derive(Eq, Show) pub enum Idea { Delete { files: Vec<FileId> }, Replace { file: FileId } }
+/// Something arrtery would like to do to files and will not do by itself.
+pub struct Suggestion {
+    id: SuggestionId
+    title: TitleId
+    idea: Idea
+    why: str
+    frees: u64 = 0                        // bytes
+    made: u64
+    answer: Option<bool> = .None
+    answered: u64 = 0
+}
+
+@derive(Copy, Eq, Show) pub enum What { Asked, Answered, Ordered, Here, SetAside, LetGo, Lost, Back, Watched, Trouble, Question }
+/// One line of what happened. `said` is for people and never holds a secret.
+@derive(Eq, Show) pub struct News { at: u64, what: What, said: str, title: Option<TitleId> = .None, units: Vec<UnitId> = [] }

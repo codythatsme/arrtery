@@ -1,0 +1,419 @@
+/// Which of the things on offer to fetch, and why not the others.
+///
+/// Pure: the same offers, wants and memory always give the same list. People see that list when they choose for
+/// themselves, so everything on it says why it is where it is.
+namespace core
+
+/// What a post's name was understood to mean. `parse` makes these; this is all that deciding needs from it.
+@derive(Eq, Show) pub struct Match {
+    sure: Sure
+    units: Vec<UnitId> = []               // every unit it holds, wanted or not
+    look: Option<Look> = .None            // `.None`: the name does not say
+    repack: u32 = 0                       // 1 for a first repair of the same thing, 2 for the next
+    group: str = ""                       // who made it
+    languages: Vec<str> = []              // of its sound. Empty: nothing said, so the one it was made in
+    rough: bool = false                   // filmed off a screen, or otherwise not a real copy
+    proven: bool = false                  // the year, country, air date or episode name fits too, not only the title
+}
+@derive(Eq, Show) pub enum Sure {
+    Certain
+    Settled                               // the owner said what this name means
+    Unsure { said: str }                  // it could be two things
+    No { said: str }                      // it is something else
+}
+
+pub struct Candidate { source: ConnectionId, offer: arrtery.Offer, read: Match }
+
+/// One grabber as deciding sees it. A list of them is in the owner's order of liking.
+pub struct Desk { id: ConnectionId, accepts: Vec<str>, snag: Option<arrtery.Snag> = .None }
+
+/// Everything there is to know about one title before choosing.
+pub struct Board {
+    title: Title
+    units: Vec<Unit>                      // all of its units
+    needed: Vec<UnitId>                   // those to look for now
+    have: Vec<File> = []                  // its files
+    choice: Choice
+    advanced: Advanced = Advanced {}
+    tried: Vec<Tried> = []
+    desks: Vec<Desk>
+    sources: Vec<ConnectionId> = []       // in the owner's order of liking
+    now: u64
+}
+
+/// Why a post was turned down.
+@derive(Eq, Show) pub enum No {
+    Other { said: str }
+    Unsure { said: str }
+    Namesake
+    Here                                  // everything in it is here already
+    MostlyHere { wanted: u64, of: u64 }
+    NotBetter
+    TooEarly                              // posted before the thing itself was out
+    WrongLook { look: Look }
+    Waiting { look: Option<Look>, until: u64 }  // it would do, if nothing better comes first
+    TooSmall { bytes: u64, least: u64 }
+    TooBig { bytes: u64, most: u64 }
+    Rough
+    Avoided { word: str }
+    WrongSound { languages: Vec<str> }
+    NobodyHasIt
+    NoGrabber
+    SetAside { said: str }
+}
+/// What speaks for a post, or slightly against it.
+@derive(Eq, Show) pub enum Why {
+    RightLook { look: Look }
+    StandIn { look: Option<Look> }        // not the look that was chosen, and the best there is
+    Pack { wanted: u64, of: u64 }
+    BadCompany                            // the last ones from the same people failed
+    Old
+    Fresh                                 // may still be arriving
+    Rare                                  // hardly anybody has it
+    Repaired
+    Preferred { word: str }
+    Settled
+    SizeUnknown
+}
+
+pub struct Verdict {
+    at: u64                               // which candidate
+    units: Vec<UnitId>                    // the needed units it would bring
+    of: u64 = 0                           // how many units it holds in all
+    replaces: bool = false
+    why: Vec<Why> = []
+    no: Vec<No> = []                      // empty: it is good
+    rank: Vec<u64> = []                   // smaller is better, first number first
+}
+pub fn Verdict.good(v: Verdict) -> bool { v.no.is_empty() }
+/// Good in every way except that nobody knows for sure what it is. The owner is asked once.
+pub fn Verdict.ask(v: Verdict) -> bool {
+    !v.no.is_empty() && v.no.all({ n => n is .Unsure { .. } | .Namesake })
+}
+
+/// A lesser look is not taken while a better one may still be on its way.
+const WAIT_ONE_STEP: u64 = 2 * DAY
+const WAIT_MORE: u64 = 14 * DAY
+const OLD: u64 = 3_000 * DAY
+const FRESH: u64 = 15 * MINUTE
+
+/// Every candidate with its verdict: the good ones best first, then the others in the order they came.
+pub fn decide(b: Board, candidates: Vec<Candidate>) -> Vec<Verdict> {
+    let all: Vec<Verdict> = []
+    for i in 0..candidates.len() { all.push(b.judge(i, candidates[i])) }
+    all.sort_by({ (a: Verdict, b: Verdict) -> Ordering => compare(a, b) })
+    all
+}
+fn compare(a: Verdict, b: Verdict) -> Ordering {
+    if a.good() != b.good() { return if a.good() { Ordering.Less } else { Ordering.Greater } }
+    if a.good() {
+        for i in 0..std.num.min(a.rank.len(), b.rank.len()) {
+            let o = a.rank[i].cmp(b.rank[i])
+            if o != .Equal { return o }
+        }
+    }
+    a.at.cmp(b.at)
+}
+
+/// What to order, given the verdicts: each needed unit once, from the best post that has it.
+pub fn choose(verdicts: Vec<Verdict>, needed: Vec<UnitId>) -> Vec<Verdict> {
+    let done: Vec<UnitId> = []
+    let picks: Vec<Verdict> = []
+    for v in verdicts {
+        if !v.good() { continue }
+        let brings = v.units.filter({ u => !done.contains(u) && (v.replaces || needed.contains(u)) })
+        if brings.is_empty() { continue }
+        // A pack is judged again by what is still missing: the better posts before it may have left it little to do.
+        if v.of > 1 && worth(brings.len(), v.of) == .Not { continue }
+        done.append_cloned(brings)
+        picks.push(Verdict { units: move brings, ..v.clone() })
+    }
+    picks
+}
+
+/// Fetching a whole season for one episode is a waste, and sometimes the only way.
+@derive(Copy, Eq, Show) enum Worth { Good, LastResort, Not }
+fn worth(wanted: u64, of: u64) -> Worth {
+    if of <= 1 || wanted * 2 >= of { return .Good }
+    if wanted * 4 >= of { return .LastResort }
+    .Not
+}
+
+fn Board.unit(b: Board, id: UnitId) -> Option<Unit> { b.units.find({ x => x.id == id }) }
+fn Board.copy_of(b: Board, id: UnitId) -> Option<File> { b.have.find({ f => f.units.contains(id) }) }
+
+fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
+    let v = Verdict { at, units: [] }
+    let r = c.read
+    match r.sure {
+        .Certain => if b.title.namesake && !r.proven { v.no.push(.Namesake) }
+        .Settled => v.why.push(.Settled)
+        .Unsure { said } => v.no.push(.Unsure { said: said.clone() })
+        .No { said } => {
+            v.no.push(.Other { said: said.clone() })
+            return v
+        }
+    }
+    let held = b.really_in(c)
+    if held.is_empty() {
+        v.no.push(if r.units.is_empty() { No.Other { said: "It does not say which episodes it has." } } else { No.TooEarly })
+        return v
+    }
+    v.of = held.len()
+    let look = b.weigh_look(c, held, mut v)
+    b.weigh_units(c, held, look, mut v)
+    let off = b.weigh_size(c, held, look, mut v)
+    b.weigh_words(c, mut v)
+    b.weigh_memory(c, mut v)
+    let odds = b.odds(c, mut v)
+    if r.repack > 0 { v.why.push(.Repaired) }
+    let resort = if worth(v.units.len(), v.of) == .LastResort { 1 } else { 0 }
+    let liked = v.why.count({ w => w is .Preferred { .. } })
+    v.rank = [
+        look, resort, odds,
+        // One post with six wanted episodes before six posts with one.
+        1_000_000 - std.num.min(v.units.len(), 1_000_000),
+        1_000 - std.num.min(liked, 1_000),
+        off / 2,
+        1_000 - std.num.min(r.repack.to_u64(), 1_000),
+        b.sources.find_index({ s => s == c.source }) ?? b.sources.len(),
+        std.u64.MAX - c.offer.posted,
+    ]
+    v
+}
+
+/// The units a post can really hold: not those that were still to come when it was posted.
+fn Board.really_in(b: Board, c: Candidate) -> Vec<UnitId> {
+    let held: Vec<UnitId> = []
+    for id in c.read.units {
+        let .Some(x) = b.unit(id) else { continue }
+        if c.offer.posted > 0 && c.offer.posted < real_from(x) { continue }
+        if !held.contains(id) { held.push(id) }
+    }
+    held
+}
+
+/// 0 for the look that was chosen; more the further from it. Too sharp is less of a loss than too soft.
+fn distance(chosen: Look, has: Option<Look>) -> u64 {
+    let (want, got) = (step_of(chosen), step_of(has ?? Look.Sd))
+    if got > want { return (got - want) * 2 - 1 }
+    // A name that says nothing about it is most likely old and soft.
+    if has is .None { (want - got) * 2 + 1 } else { (want - got) * 2 }
+}
+fn step_of(l: Look) -> u64 {
+    match l {
+        .Sd => 0
+        .P720 => 1
+        .P1080 => 2
+        .K4 => 3
+    }
+}
+
+/// 1080p may stand in for 720p, because everything plays it. 4K never stands in for anything. A lesser look may
+/// stand in once there has been time for the right one to come.
+fn Board.weigh_look(b: Board, c: Candidate, held: Vec<UnitId>, mut v: Verdict) -> u64 {
+    let has = c.read.look
+    let want = b.choice.look
+    if has == .Some(want) {
+        v.why.push(.RightLook { look: want })
+        return 0
+    }
+    let far = distance(want, has)
+    if has is .Some(l) && step_of(l) > step_of(want) {
+        if l == .P1080 { v.why.push(.StandIn { look: has }) } else { v.no.push(.WrongLook { look: l }) }
+        return far
+    }
+    // The newest thing in it decides how long there has been.
+    let out: u64 = 0
+    for id in held {
+        if b.unit(id) is .Some(x) && out_at(b.title, x) is .Some(at) { out = std.num.max(out, at) }
+    }
+    let one_step = has is .Some(l) && step_of(l) + 1 == step_of(want)
+    let until = out + if one_step { WAIT_ONE_STEP } else { WAIT_MORE }
+    if until > b.now { v.no.push(.Waiting { look: has, until }) } else { v.why.push(.StandIn { look: has }) }
+    far
+}
+
+fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> () {
+    v.units = held.filter({ u => b.needed.contains(u) })
+    if v.units.is_empty() {
+        let better = held.filter({ u => b.improves(c, u, look) })
+        if better.is_empty() {
+            let had = held.any({ u => b.copy_of(u).is_some() })
+            v.no.push(if had && b.advanced.replace_by_itself { No.NotBetter } else { No.Here })
+            return
+        }
+        v.units = move better
+        v.replaces = true
+    }
+    let n = v.units.len()
+    if v.of > 1 {
+        if worth(n, v.of) == .Not { v.no.push(.MostlyHere { wanted: n, of: v.of }) } else { v.why.push(.Pack { wanted: n, of: v.of }) }
+    }
+}
+/// Only a copy nearer to what was chosen, or a repair of the very one we have, is worth replacing a file for.
+fn Board.improves(b: Board, c: Candidate, id: UnitId, look: u64) -> bool {
+    if !b.advanced.replace_by_itself { return false }
+    let .Some(f) = b.copy_of(id) else { return false }
+    if f.suspect() { return false }
+    let now = distance(b.choice.look, f.look)
+    look < now || (look == now && c.read.repack > f.repack && f.group != "" && f.group == c.read.group)
+}
+
+fn Board.weigh_size(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> u64 {
+    let long = Minutes.exactly(0)
+    for id in held {
+        if b.unit(id) is .Some(x) { long = long.plus(x.long(b.title)) }
+    }
+    // A sharper stand-in takes the room of what was chosen; a lesser one takes its own.
+    let has = c.read.look ?? Look.Sd
+    let by = if step_of(has) > step_of(b.choice.look) { b.choice.look } else { has }
+    let w = window(by, b.choice.size, long, b.advanced.most_mb_per_hour)
+    match w.weigh(c.offer.bytes) {
+        .Small => v.no.push(.TooSmall { bytes: c.offer.bytes, least: w.least })
+        .Big => v.no.push(.TooBig { bytes: c.offer.bytes, most: w.most ?? 0 })
+        .Unknown => v.why.push(.SizeUnknown)
+        .Right => {}
+    }
+    w.off_by(c.offer.bytes)
+}
+
+fn Board.weigh_words(b: Board, c: Candidate, mut v: Verdict) -> () {
+    if c.read.rough { v.no.push(.Rough) }
+    for w in b.advanced.avoid {
+        if has_word(c.offer.title, w) { v.no.push(.Avoided { word: w.clone() }) }
+    }
+    for w in b.advanced.prefer {
+        if has_word(c.offer.title, w) { v.why.push(.Preferred { word: w.clone() }) }
+    }
+    let wants = if b.advanced.sound == "" { b.title.language } else { b.advanced.sound }
+    let says = c.read.languages
+    if wants == "" { return }
+    // A name that says nothing has the sound it was made with.
+    let silent_and_wrong = says.is_empty() && b.advanced.sound != "" && b.title.language != "" && b.title.language != wants
+    if silent_and_wrong || (!says.is_empty() && !says.any({ l => std.text.eq_ignore_ascii_case(l, wants) })) {
+        v.no.push(.WrongSound { languages: says.clone() })
+    }
+}
+
+/// A whole word, whatever its case. "sub" is not in "Subway".
+pub fn has_word(text: str, word: str) -> bool {
+    let (t, w) = (std.text.lower(text), std.text.lower(std.text.trim(word)))
+    if w == "" { return false }
+    let from: u64 = 0
+    loop {
+        let at = t.find_from(w, from) ?? { return false }
+        let end = at + w.len()
+        let before = at == 0 || !joins(t.byte(at - 1))
+        let after = end >= t.len() || !joins(t.byte(end))
+        if before && after { return true }
+        from = end
+    }
+}
+fn joins(b: u8) -> bool { b >= 128 || std.text.is_ascii_alnum(b) }
+
+fn Board.weigh_memory(b: Board, c: Candidate, mut v: Verdict) -> () {
+    let able = b.desks.filter({ d => d.accepts.contains(c.offer.kind) })
+    if able.is_empty() {
+        v.no.push(.NoGrabber)
+        return
+    }
+    let prints: Vec<str> = [offer_print(c.source, c.offer.key)]
+    for d in able {
+        if !b.tried.any({ t => t.rules_out(prints, d.id, v.units, b.now) }) { return }
+    }
+    let said = ""
+    for t in b.tried {
+        if able.any({ d => t.rules_out(prints, d.id, v.units, b.now) }) { said = t.end.said() }
+    }
+    v.no.push(.SetAside { said: move said })
+}
+
+/// How likely it is that all of it is still there. Small steps only: nothing here is certain.
+fn Board.odds(b: Board, c: Candidate, mut v: Verdict) -> u64 {
+    let worse: u64 = 0
+    if c.offer.copies is .Some(n) {
+        if n == 0 { v.no.push(.NobodyHasIt) }
+        if n > 0 && n < 3 {
+            v.why.push(.Rare)
+            worse += 1
+        }
+    }
+    if c.offer.posted > 0 {
+        let age = b.now - std.num.min(b.now, c.offer.posted)
+        if age > OLD {
+            v.why.push(.Old)
+            worse += 1
+        }
+        if age < FRESH {
+            v.why.push(.Fresh)
+            worse += 1
+        }
+    }
+    let season: Option<u32> = .None
+    if v.units.get_cloned(0) is .Some(id) && b.unit(id) is .Some(x) { season = x.season() }
+    if failing(b.tried, c.read.group, season) {
+        v.why.push(.BadCompany)
+        worse += 2
+    }
+    worse
+}
+/// True when the last two tries from the same people, in the same season, both failed.
+pub fn failing(tried: Vec<Tried>, group: str, season: Option<u32>) -> bool {
+    if group == "" { return false }
+    let run: u64 = 0
+    for t in tried {
+        if t.season != season || !std.text.eq_ignore_ascii_case(t.group, group) { continue }
+        match t.end {
+            .Filed => run = 0
+            .Bad { .. } | .Stalled => run += 1
+            .Beaten | .Removed | .Cancelled => {}
+        }
+    }
+    run >= 2
+}
+
+// ---- in words -----------------------------------------------------------------------------------
+
+pub fn No.said(n: No) -> str {
+    match n {
+        .Other { said } => said.clone()
+        .Unsure { said } => said.clone()
+        .Namesake => "Another title has the same name, and this does not say which one it is."
+        .Here => "You have this already."
+        .MostlyHere { wanted, of } => "Only $wanted of its $of episodes are missing."
+        .NotBetter => "It is no better than what you have."
+        .TooEarly => "It was posted before this came out, so it is something else."
+        .WrongLook { look } => "It is ${look.text()}, which you did not choose."
+        .Waiting { look, .. } => match look {
+            .Some(l) => "It is only ${l.text()}. Something better may still come."
+            .None => "It does not say how sharp it is. Something better may still come."
+        }
+        .TooSmall { bytes, .. } => "At ${said_bytes(bytes)} it is too small to look good."
+        .TooBig { bytes, .. } => "At ${said_bytes(bytes)} it is bigger than you want."
+        .Rough => "It was filmed off a screen."
+        .Avoided { word } => "It has \"$word\" in its name, which you avoid."
+        .WrongSound { languages } => if languages.is_empty() { "It is not in the language you want to hear." } else { "Its sound is in ${std.text.join(languages, ", ")}." }
+        .NobodyHasIt => "Nobody has it right now."
+        .NoGrabber => "None of your downloaders can fetch this kind."
+        .SetAside { said } => "It was tried before. $said"
+    }
+}
+pub fn Why.said(w: Why) -> str {
+    match w {
+        .RightLook { look } => "${look.text()}, as you chose."
+        .StandIn { look } => match look {
+            .Some(l) => "Only ${l.text()}, which will do."
+            .None => "It does not say how sharp it is."
+        }
+        .Pack { wanted, of } => if wanted == of { "Has all $of episodes." } else { "Has $wanted of the missing episodes, and ${of - std.num.min(of, wanted)} more." }
+        .BadCompany => "The last ones from the same people did not work."
+        .Old => "It is very old, so parts may be gone."
+        .Fresh => "It was posted minutes ago."
+        .Rare => "Hardly anybody has it."
+        .Repaired => "A repaired version."
+        .Preferred { word } => "It has \"$word\" in its name, which you like."
+        .Settled => "You said what this is."
+        .SizeUnknown => "Nobody says how big it is."
+    }
+}

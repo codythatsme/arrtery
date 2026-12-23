@@ -1,0 +1,65 @@
+namespace cloud
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "cloud", name: "Pretend cloud service", role: .Grabber { accepts: ["application/x-bittorrent", "x-scheme-handler/magnet"] },
+        settings: [arrtery.Setting { key: "token", label: "Token", input: .Secret, needed: true }],
+    }]
+}
+
+const FILES: u64 = 3
+const LINK_LIVES: u64 = 2
+
+/// `there` counts to 2 while the service fetches; then `here` files are pulled over HTTP, one per tick.
+pub struct Thing { id: str, title: str, print: str, there: u64 = 0, here: u64 = 0, link_age: u64 = 0 }
+pub struct Account { things: Vec<Thing> = [], others: Vec<Thing> = [], links: u64 = 0, hidden: bool = false, jammed: bool = false }
+
+pub fn Account.tick(mut a: Account) -> () {
+    let jammed = a.jammed
+    let links: u64 = 0
+    for t in mut a.things {
+        if t.print.contains("dead") { continue }
+        if t.there < 2 { t.there += 1; continue }
+        if jammed || t.here == FILES { continue }
+        if t.link_age == LINK_LIVES { t.link_age = 0; links += 1 }     // an expired link is asked for again, and nobody else hears of it
+        t.link_age += 1
+        t.here += 1
+    }
+    a.links += links
+}
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn state(a: Account, t: Thing) -> arrtery.State {
+    if t.here == FILES { return .Done }
+    if t.print.contains("dead") { return .Waiting { on: snag(.Supply, "the service finds nobody who has it") } }
+    if a.jammed { return .Waiting { on: snag(.Storage, "the disk is not there") } }
+    .Working { doing: if t.there < 2 { "Fetching in the cloud, ${t.there} of 2" } else { "Downloading" } }
+}
+fn view(a: Account) -> arrtery.View {
+    let jobs: Vec<arrtery.Job> = []
+    for t in a.things { jobs.push(arrtery.Job { id: t.id.clone(), title: t.title.clone(), state: state(a, t), got: t.here, bytes: FILES }) }
+    for t in a.others { jobs.push(arrtery.Job { id: t.id.clone(), title: t.title.clone(), state: .Done, got: FILES, bytes: FILES }) }
+    arrtery.View { jobs, room: 5, snag: if a.jammed { .Some(snag(.Storage, "the disk is not there")) } else { .None } }
+}
+fn files(a: Account, id: str) -> Vec<arrtery.File> {
+    let out: Vec<arrtery.File> = []
+    for t in a.things { if t.id == id { for i in 0..FILES {
+        let at = arrtery.Place { root: "done", path: "${t.title}.[$id]/E${i + 1}.mkv" }
+        out.push(arrtery.File { name: "E${i + 1}.mkv", bytes: 1, hold: if i < t.here { .Yours { at } } else { .Coming } })
+    } } }
+    out
+}
+fn add(mut a: Account, o: arrtery.Order) -> () {
+    if a.things.any({ t => t.id == o.id }) { return }
+    a.things.push(Thing { id: o.id.clone(), title: o.title.clone(), print: o.parcel.prints[0].clone() })
+}
+
+pub layer Cloud(a: std.sync.Shared<std.sync.Mutex<Account>>): arrtery.Grabber {
+    fn look() -> arrtery.View fails { arrtery.Snag } {
+        let (hidden, v) = std.sync.Shared.with_mutex(a) { mut a => (a.hidden, view(a)) }
+        if hidden { fail snag(.Offline, "no answer") }
+        v
+    }
+    fn files(id: str) -> Vec<arrtery.File> { std.sync.Shared.with_mutex(a) { mut a => files(a, id) } }
+    fn put(order: arrtery.Order) -> () { std.sync.Shared.with_mutex(a) { mut a => add(mut a, order) } }
+    fn drop(id: str, when: arrtery.When) -> () { std.sync.Shared.with_mutex(a) { mut a => a.things.retain({ t => t.id != id }) } }
+}

@@ -1,0 +1,69 @@
+/// Who asked for what, and which units that comes to.
+namespace core
+
+@derive(Eq, Show) pub enum Of { All, New, Season { season: u32 }, One { unit: UnitId } }
+@derive(Copy, Eq, Show) pub enum Answer { Asked, Approved, Declined }
+
+pub struct Want {
+    id: WantId
+    title: TitleId
+    who: RequesterId
+    of: Of
+    answer: Answer = .Asked
+    at: u64                       // when it was asked
+    key: str = ""                 // the request source's own, so that the same wish is one Want
+}
+
+/// Whoever asks. Not always somebody who can sign in.
+pub struct Requester {
+    id: RequesterId
+    name: str
+    trusted: bool = false         // their Wants need no yes from the owner
+    keys: Vec<arrtery.Pair> = []  // what each connection calls them
+}
+
+/// Whether this Want is for that unit, were it approved.
+pub fn Want.covers(w: Want, t: Title, u: Unit) -> bool {
+    if w.title != u.title { return false }
+    if u.let_go is .Some(at) && at >= w.at { return false }
+    match w.of {
+        // Nobody who asks for a show means its forty specials. Asking for season 0 or for one of them still works.
+        .All => u.season() != .Some(0)
+        .New => u.season() != .Some(0) && comes_after(t, u, w.at)
+        .Season { season } => u.season() == .Some(season)
+        .One { unit } => unit == u.id
+    }
+}
+fn comes_after(t: Title, u: Unit, at: u64) -> bool {
+    match out_at(t, u) {
+        .Some(out) => out > at
+        .None => true
+    }
+}
+
+/// Since when the unit is wanted: the newest approved Want that covers it. `.None`: nobody wants it.
+pub fn wanted_since(t: Title, u: Unit, wants: Vec<Want>) -> Option<u64> {
+    let since: Option<u64> = .None
+    for w in wants {
+        if w.answer != .Approved || !w.covers(t, u) { continue }
+        if since is .Some(s) && s >= w.at { continue }
+        since = .Some(w.at)
+    }
+    since
+}
+/// True when somebody asked and the owner has not answered.
+pub fn is_asked(t: Title, u: Unit, wants: Vec<Want>) -> bool {
+    wants.any({ w => w.answer == .Asked && w.covers(t, u) })
+}
+
+/// How much a unit matters now. `among_first`: it is in the earliest season still wanted, where people begin.
+pub fn urgency(t: Title, u: Unit, wants: Vec<Want>, among_first: bool, now: u64) -> arrtery.Urgency {
+    let .Some(since) = wanted_since(t, u, wants) else { return .Whenever }
+    let asked_ago = now - std.num.min(now, since)
+    let out_ago = if out_at(t, u) is .Some(at) { now - std.num.min(now, at) } else { 0 }
+    let by_name = wants.any({ w => w.answer == .Approved && w.at == since && w.of is .One { unit } && w.covers(t, u) })
+    if out_ago < 2 * DAY { return .Now }
+    if asked_ago < DAY && (t.name.kind == .Film || by_name || among_first) { return .Now }
+    if asked_ago < 7 * DAY || out_ago < 14 * DAY { return .Soon }
+    .Whenever
+}
