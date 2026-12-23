@@ -97,6 +97,12 @@ def blood():
     return home / "bin" / "blood"
 
 
+def packages():
+    """The packages of Blood's own that package.lock names, into .blood/. Blood does not fetch them by itself."""
+    env = dict(os.environ, PATH="{}{}{}".format(pathlib.Path.home() / ".blood" / "bin", os.pathsep, os.environ["PATH"]), BLOOD_CALLS="off", NO_COLOR="1")
+    subprocess.run([sys.executable, str(ROOT / "tools" / "slot.py"), "--alone", "blood", "pkg", "fetch"], cwd=ROOT, env=env, check=True, stdout=sys.stderr)
+
+
 def bindgen():
     """The pinned wasm-bindgen, for ui/build.py."""
     host = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl"}[MACHINE]
@@ -142,7 +148,7 @@ def system():
         sys.exit("Please install:\n  " + "\n  ".join(missing))
 
 
-ALL = {"system": system, "blood": blood, "rust": rust, "bindgen": bindgen, "chrome": chrome}
+ALL = {"system": system, "blood": blood, "packages": packages, "rust": rust, "bindgen": bindgen, "chrome": chrome}
 
 
 def main():
