@@ -28,6 +28,8 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     let mut rt = open(&stage, Route::Home);
     see(&rt, "412 of 1,596 recognised.");
     see(&rt, "14 minutes left. You can close this page.");
+    press(&mut rt, "button", "Pause");
+    assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap(), &json!({"do": "stop"}));
     let posters = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.path.contains("/wall/") && e.role == "listitem").count();
     let before = posters(&rt);
     assert!(before > 5);
@@ -96,7 +98,10 @@ fn what_nobody_guessed_can_be_looked_up() {
 
 #[test]
 fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
-    let stage = Stage::new(&[("GET /api/titles", Says::Body(200, NOTHING.into()))]);
+    // The picture of one can come later than what is known about it.
+    let mut bare = example("found.json");
+    bare["poster"] = serde_json::Value::Null;
+    let stage = Stage::new(&[("GET /api/titles", Says::Body(200, NOTHING.into())), ("GET /api/find/show/tvmaze%3A900044", Says::Body(200, bare.to_string()))]);
     let mut rt = open(&stage, Route::Library);
     search(&mut rt, "moth");
     see(&rt, "“moth” is not in your library.");
@@ -106,6 +111,7 @@ fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
     press_starting(&mut rt, "link", "The Moth Department, 2025, Show. Not in your library");
     assert_eq!(rt.state.route, Route::Found(Kind::Show, "tvmaze:900044".into()));
     see(&rt, "2 seasons, 16 episodes of 49 min");
+    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("The Moth Department")).count(), 1, "no poster is drawn from its name");
     see(&rt, "In 1080p, standard, about 39 GB.");
     press(&mut rt, "radio", "Season 2");
     see(&rt, "In 1080p, standard, about 20 GB.");

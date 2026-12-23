@@ -246,6 +246,14 @@ fn standing(l: &Look, t: &TitleDetail) -> El {
     row().key("standing").role("status").w_full().gap(10.0).items_center().child(lead).child(l.strong(said).grow(1.0).shrink())
 }
 
+/// How sharp and how large. What nobody could measure is not said.
+fn copy(file: &VideoFile) -> String {
+    match file.look {
+        crate::api::types::Look::Other => words::space(file.bytes),
+        look => format!("{}, {}", words::look(look), words::space(file.bytes)),
+    }
+}
+
 fn inside(file: &VideoFile) -> String {
     let named = |kind: TrackKind| {
         let mut names: Vec<String> = Vec::new();
@@ -273,7 +281,7 @@ fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
         list = std::mem::replace(&mut list, col()).child(hair(l)).child(made);
     };
     if let Some(file) = &unit.file {
-        line("Copy", format!("{}, {}", words::look(file.look), words::space(file.bytes)));
+        line("Copy", copy(file));
         line("Inside", inside(file));
     } else {
         if let Some(at) = unit.next_try {
@@ -389,7 +397,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
         second.push(format!("Next look {}", words::until(at, m.clock, now)));
     }
     if !second.is_empty() {
-        words_of = words_of.child(l.small(second.join(". ")));
+        words_of = words_of.child(l.small(words::sentences(&second)));
     }
     if let (Status::Fetching, Some(got), Some(of)) = (u.status, u.got, u.bytes.filter(|b| *b > 0)) {
         words_of = words_of.child(el().h(5.0)).child(progress(l, "progress", got as f32 / of as f32, &format!("{} downloaded", u.title)));
@@ -399,7 +407,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
     let label = format!(
         "Episode {number}, {}. {}{}",
         u.title,
-        if second.is_empty() { String::new() } else { format!("{}. ", second.join(". ")) },
+        if second.is_empty() { String::new() } else { format!("{}. ", words::sentences(&second).trim_end_matches('.')) },
         day.filter(|_| u.status == Status::NotOut).unwrap_or_else(|| words::status(u.status).into())
     );
     // Everything about one episode is behind a press on it.
@@ -433,7 +441,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
     if open && can {
         let mut inside_of = col().key("inside").w_full().pl(40.0).pb(16.0).gap(12.0).transition(rune::Transition::opacity());
         if let Some(file) = &u.file {
-            inside_of = inside_of.child(l.small(format!("{}, {}. {}", words::look(file.look), words::space(file.bytes), words::capital(&inside(file)))));
+            inside_of = inside_of.child(l.small(format!("{}. {}", copy(file), words::capital(&inside(file)))));
         }
         out = out.child(inside_of.child(ways(m, l, t, u)));
     }

@@ -301,6 +301,18 @@ fn a_new_disk_is_told_apart_from_one_that_is_only_away() {
     );
 }
 
+/// Films cannot be looked up without a key, though no setting is needed as far as the form knows.
+#[test]
+fn what_a_notice_is_about_is_never_folded_away() {
+    let one = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{},"snag":null}]}"#;
+    let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[]}"#;
+    let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one.into())), ("GET /api/health", Says::Body(200, ill.into()))]);
+    let mut rt = open(&stage, Route::Home);
+    press_starting(&mut rt, "link", "TMDB. Films cannot be looked up");
+    see(&rt, "Your own key");
+    assert!(!sees(&rt, "More choices"));
+}
+
 #[test]
 fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
     let one = |settings: &str| format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{settings},"snag":null}}]}}"#);

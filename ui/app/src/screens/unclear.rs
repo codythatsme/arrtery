@@ -45,6 +45,12 @@ impl Model {
         );
     }
 
+    /// Going through every video keeps a small machine busy, and tonight somebody may want to watch something on it.
+    pub fn go_through(&mut self, on: bool, tx: &mut Tx) {
+        self.say(if on { "arrtery goes through your folders." } else { "It rests until you say go on." }, tx);
+        self.tell(asks::go_through(on), |m, _, _| m.load(asks::recognition(), |m| &mut m.recognition), |_| {});
+    }
+
     fn put_off(&mut self, id: u64) {
         self.put_off.push(id);
         self.look_up = TextEdit::default();
@@ -82,6 +88,12 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
         (None, None) if known.busy => "This can take a while. You can close this page.".into(),
         (None, None) => "It goes on by itself.".into(),
     };
+    let resting = known.snag.as_ref().is_some_and(|s| s.cause == Cause::Paused);
+    let rest = (resting || known.busy).then(|| {
+        Button::new("rest", if resting { "Go on" } else { "Pause" }, Loud::Soft)
+            .small()
+            .go(l, move |m: &mut Model, tx: &mut Tx| m.go_through(resting, tx))
+    });
     let bar = if known.busy && known.snag.is_none() { progress } else { crate::look::parts::halted };
     let head = col()
         .w_full()
@@ -90,7 +102,11 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
         .child(l.small_strong(words::part_of_day(m.clock, now)))
         .child(l.voice(voice))
         .child(l.soft("arrtery is looking at every video in your folders, to find out which film or episode it is. It moves and changes nothing."))
-        .child(col().w_full().pt(6.0).gap(10.0).child(bar(l, "known", part, "Recognised so far")).child(l.small(how_long)));
+        .child(
+            col().w_full().pt(6.0).gap(10.0).child(bar(l, "known", part, "Recognised so far")).child(
+                row().w_full().min_h(40.0).gap(12.0).items_center().child(l.small(how_long).grow(1.0).shrink()).child_if(rest),
+            ),
+        );
 
     // A wall of posters, the newest first. They move over when another one comes.
     let gap = if l.wide { 18.0 } else { 10.0 };

@@ -148,11 +148,14 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         let { x, y } = await page.where(name, role);
         // A person scrolls to what is further down. The bars cover a little at both ends.
         for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
+          const before = y;
           const by = Math.min(y - size[1] / 2, size[1] * 0.55);
           if (touch) await page.drag(size[1] * 0.75, size[1] * 0.75 - by);
           else await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: size[0] / 2, y: size[1] / 2, deltaX: 0, deltaY: by });
           await sleep(400);
           ({ x, y } = await page.where(name, role));
+          // What stands still at the bottom is within reach already.
+          if (y === before) break;
         }
         if (touch) {
           await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -594,8 +597,23 @@ if (real) {
     await p.picture('first-run-done');
     await p.press('Open arrtery', 'button');
     // Either the first day is under way, or it was over before anybody looked.
-    await p.until('the front page', async () => /recognised\.|ready to watch\.|All is quiet\./.test(await p.words()), 30000);
+    await p.until('the front page', async () => /recognised\.|ready to watch\.|is ready\.|All is quiet\./.test(await p.words()), 30000);
     await p.picture('first-run-home');
+    // Films need a key of one's own as long as arrtery brings none. The notice about it leads to where it goes.
+    const { connections } = await p.run(`fetch('api/health').then((r) => r.json())`);
+    if (connections.some((c) => c.part === 'tmdb' && c.snag)) {
+      await p.see('TMDB arrtery cannot look up films');
+      const notice = await p.run(`[...document.querySelectorAll('[data-rune-a11y] [aria-label^="TMDB. "]')][0].getAttribute('aria-label')`);
+      await p.press(notice, 'link');
+      await p.see('TMDB knows names, dates and posters.');
+      const { settings } = await part(p, 'tmdb');
+      await p.type(settings.find((s) => s.key === 'key').label, services.tmdb.key);
+      await p.press('Save', 'button');
+      await p.see('arrtery can talk to TMDB.');
+      await p.press('Home', 'link');
+      await p.until('the films to be known', async () => /[1-9]\d* films?/.test(await p.words()), 60000);
+      await p.picture('first-run-films');
+    }
     await p.press('Settings', 'link');
     await p.see('Everything works.');
     await p.picture('first-run-settings');
