@@ -1,0 +1,161 @@
+use super::shell::TOP;
+use crate::api::types::*;
+use crate::look::parts::{chip, chips, empty, notice, poster, sign};
+use crate::look::{Look, icons, type_};
+use crate::model::{Model, Route};
+use crate::words;
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit::TextInput;
+use std::borrow::Cow;
+
+pub fn view(m: &Model, l: &Look) -> El {
+    let gap = if l.wide { 24.0 } else { 12.0 };
+    let inside = l.inside();
+    let least = if l.wide {
+        168.0
+    } else if l.width > 600.0 {
+        140.0
+    } else {
+        104.0
+    };
+    let columns = ((inside + gap) / (least + gap)).floor().max(2.0);
+    let w = ((inside - gap * (columns - 1.0)) / columns).floor();
+    let words_h = 68.0;
+
+    let count = m.titles.value.as_ref().filter(|t| t.total > 0).map(|t| {
+        let thing = match m.shelf.kind {
+            Some(Kind::Film) => "film",
+            Some(Kind::Show) => "show",
+            _ => "title",
+        };
+        words::count(t.total as i64, thing)
+    });
+    let mut search = TextInput::new(&m.search)
+        .label("Search your library")
+        .placeholder("Search")
+        .width(None)
+        .text_style(type_::BODY)
+        .height(44.0)
+        .leading_icon(&icons::SEARCH)
+        .leading_icon_size(20.0)
+        .on_edit(|m: &mut Model| &mut m.search)
+        .on_change(|m: &mut Model, _: &mut Tx| {
+            m.shelf.words.clone_from(&m.search.text);
+            m.fetch_titles();
+        });
+    if !m.search.text.is_empty() {
+        let clear = |m: &mut Model| {
+            m.search = rune::TextEdit::default();
+            m.shelf.words.clear();
+            m.fetch_titles();
+        };
+        search = search.trailing(
+            rune::el()
+                .key("clear")
+                .role("button")
+                .label("Clear the search")
+                .size(36.0, 36.0)
+                .radius(18.0)
+                .center()
+                .focusable(true)
+                .press_on_return()
+                .hover_fill(l.c.line.alpha(0.6))
+                .on_press(clear)
+                .child(sign(&icons::CLOSE, 20.0, l.c.ink)),
+        );
+    }
+    let search = search.build(&l.kit);
+    let kinds = chips(
+        "Which kind",
+        [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))]
+            .map(|(words, kind)| chip(l, words, words, m.shelf.kind == kind, move |m: &mut Model| m.shelve(kind))),
+    );
+    let title = row().w_full().items_baseline().gap(14.0).child(l.voice("Library")).child(l.soft(count.unwrap_or_default()).nowrap());
+    let head = if l.wide {
+        row().w_full().items_center().gap(24.0).child(title.w_fit().grow(1.0)).child(kinds.w_fit()).child(col().w(280.0).child(search))
+    } else {
+        col().w_full().gap(16.0).child(title).child(search).child(kinds)
+    };
+
+    let mut page = col().w_full().px(l.margin()).pt(if l.wide { TOP + 40.0 } else { l.safe[0] + 28.0 }).pb(48.0).gap(28.0).child(head);
+    match &m.titles.value {
+        Some(t) if t.titles.is_empty() => {
+            page = page.child(if m.shelf.words.trim().is_empty() {
+                empty(l, "Nothing here yet", "What you ask for, and what is already in your folders, shows up here.")
+            } else {
+                empty(l, &format!("Nothing called \u{201c}{}\u{201d} here", m.shelf.words.trim()), "Try fewer words.")
+            });
+        }
+        Some(t) => {
+            page = page.child(col().key("grid").w_full().role("list").label("Titles").gap(gap).virtual_grid(
+                t.titles.len(),
+                (w, w * 1.5 + words_h),
+                |m: &Model, i| {
+                    Cow::Owned(
+                        m.titles
+                            .value
+                            .as_ref()
+                            .and_then(|t| t.titles.get(i))
+                            .map_or_else(|| format!("gone-{i}"), |c| c.title.id.to_string()),
+                    )
+                },
+                {
+                    let l = l.clone();
+                    move |m: &Model, i| m.titles.value.as_ref().and_then(|t| t.titles.get(i)).map_or_else(col, |c| card(m, &l, c, w))
+                },
+            ));
+        }
+        None => {
+            if let Some(why) = &m.titles.failed {
+                page = page.child(notice(l, "failed", None, &why.said()));
+            }
+        }
+    }
+    col()
+        .key("scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .on_far_from_bottom(900.0, |m: &mut Model, far| {
+            if !far {
+                m.more_titles();
+            }
+        })
+        .child(page)
+}
+
+fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {
+    let id = c.title.id;
+    let here = c.status == Status::Here;
+    let moving = matches!(c.status, Status::Fetching | Status::Filing);
+    let art = poster(&m.posters, l, &c.title, w, w * 1.5, if l.wide { 10.0 } else { 8.0 });
+    // What is not here yet stands back a little.
+    let art = if here || moving { art } else { art.layer_opacity(0.45) };
+    let mut words_of =
+        col().w_full().child(text(c.title.title.clone()).font(type_::SMALL_STRONG).color(l.c.ink).wrap_anywhere().max_lines(2));
+    // Ready is what a library is for, so it goes without saying. Everything else says so.
+    if !here {
+        let mut line = row().w_full().gap(6.0).items_center();
+        if moving {
+            line = line.child(crate::look::parts::beat(l));
+        }
+        let (words, colour) = if c.status == Status::Suspect { ("Out of sight", l.c.amber) } else { (words::status(c.status), l.c.soft) };
+        words_of = words_of.child(line.child(text(words).font(type_::SMALL).color(colour).truncate().grow(1.0)));
+    }
+    col().w(w).role("listitem").child(
+        col()
+            .key("open")
+            .role("link")
+            .description(c.said.clone().unwrap_or_default())
+            .w(w)
+            .gap(8.0)
+            .radius(10.0)
+            .focusable(true)
+            .press_scale(0.98)
+            .motion(crate::look::motion::TOUCH)
+            .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
+            .child(art)
+            .child(words_of),
+    )
+}

@@ -1,0 +1,349 @@
+//! Numbers, dates and names as people say them.
+
+use crate::api::types::{Look, Size, Status, TitleRef};
+use rune::LocalTime;
+
+/// Now, and where on Earth. Tests and the headless proof hold it still.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Clock {
+    Running,
+    /// Seconds since 1970, and seconds east of Greenwich.
+    Held(i64, i32),
+}
+
+impl Clock {
+    pub fn now(self, running_ms: i64) -> i64 {
+        match self {
+            Clock::Running => running_ms.div_euclid(1000),
+            Clock::Held(at, _) => at,
+        }
+    }
+    pub fn local(self, at: i64) -> LocalTime {
+        match self {
+            Clock::Running => LocalTime::at(at.saturating_mul(1000)),
+            Clock::Held(_, east) => LocalTime::at_offset(at.saturating_mul(1000), east),
+        }
+    }
+}
+
+const MONTHS: [&str; 12] =
+    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEK: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/// Days since 1970 of a calendar date.
+fn days(year: i32, month: u32, day: u32) -> i64 {
+    let y = i64::from(year) - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (i64::from(month) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+fn days_of(t: LocalTime) -> i64 {
+    days(t.year, t.month, t.day)
+}
+/// "2026-12-24" as year, month, day.
+fn date(day: &str) -> Option<(i32, u32, u32)> {
+    let mut bits = day.get(..10)?.split('-');
+    let (y, m, d) = (bits.next()?.parse().ok()?, bits.next()?.parse().ok()?, bits.next()?.parse().ok()?);
+    ((1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+}
+
+fn weekday(days: i64) -> &'static str {
+    WEEK[(days + 3).rem_euclid(7) as usize]
+}
+
+/// With the year only when it is not the one we are in, nor a few weeks away across New Year.
+fn plain_date(year: i32, month: u32, day: u32, this_year: i32) -> String {
+    let month = MONTHS[(month as usize - 1).min(11)];
+    if year == this_year { format!("{day} {month}") } else { format!("{day} {month} {year}") }
+}
+
+/// A day still to come, or just past: "today", "tomorrow", "Saturday", "8 January".
+pub fn day(day: &str, clock: Clock, now: i64) -> String {
+    let Some((y, m, d)) = date(day) else { return day.to_owned() };
+    let today = clock.local(now);
+    match days(y, m, d) - days_of(today) {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        -1 => "yesterday".into(),
+        2..=6 => weekday(days(y, m, d)).into(),
+        far => plain_date(y, m, d, if far.abs() < 200 { y } else { today.year }),
+    }
+}
+
+/// A day by its date, whenever it is: "11 December".
+pub fn dated(day: &str) -> String {
+    date(day).map_or_else(|| day.to_owned(), |(y, m, d)| plain_date(y, m, d, y))
+}
+
+/// How long ago: "just now", "3 hours ago", "yesterday", "on Monday", "12 December".
+pub fn ago(at: i64, clock: Clock, now: i64) -> String {
+    let past = (now - at).max(0);
+    let (then, today) = (clock.local(at), clock.local(now));
+    let nights = days_of(today) - days_of(then);
+    match past {
+        0..=59 => "just now".into(),
+        60..=3599 => count(past / 60, "minute") + " ago",
+        _ if nights == 0 || past < 6 * 3600 => count(past / 3600, "hour") + " ago",
+        _ if nights == 1 => "yesterday".into(),
+        _ if nights < 7 => format!("on {}", weekday(days_of(then))),
+        _ => plain_date(then.year, then.month, then.day, if nights < 200 { then.year } else { today.year }),
+    }
+}
+
+/// A moment still to come: "in a moment", "in 12 minutes", "at 23:50", "tomorrow at 09:00".
+pub fn until(at: i64, clock: Clock, now: i64) -> String {
+    let left = at - now;
+    let (then, today) = (clock.local(at), clock.local(now));
+    let time = format!("{:02}:{:02}", then.hour, then.minute);
+    match left {
+        i64::MIN..=59 => "in a moment".into(),
+        60..=3599 => format!("in {}", count(left / 60, "minute")),
+        _ => match days_of(then) - days_of(today) {
+            0 => format!("at {time}"),
+            1 => format!("tomorrow at {time}"),
+            _ => format!("on {} at {time}", weekday(days_of(then))),
+        },
+    }
+}
+
+/// "Thursday evening".
+pub fn part_of_day(clock: Clock, now: i64) -> String {
+    let t = clock.local(now);
+    let part = match t.hour {
+        5..=11 => "morning",
+        12..=17 => "afternoon",
+        18..=22 => "evening",
+        _ => "night",
+    };
+    format!("{} {part}", weekday(days_of(t)))
+}
+
+/// The first letter large, for words that stand alone.
+pub fn capital(words: &str) -> String {
+    let mut all = words.chars();
+    all.next().map(|c| c.to_uppercase().chain(all).collect()).unwrap_or_default()
+}
+
+pub fn count(n: i64, thing: &str) -> String {
+    if n == 1 { format!("1 {thing}") } else { format!("{} {thing}s", thousands(n)) }
+}
+
+pub fn thousands(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = if n < 0 { "-".to_owned() } else { String::new() };
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn short(n: f64) -> String {
+    let s = if n < 10.0 { format!("{n:.1}") } else { format!("{n:.0}") };
+    s.strip_suffix(".0").map(str::to_owned).unwrap_or(s)
+}
+
+/// Disk space as disks are sold: thousands, not 1,024s.
+pub fn space(bytes: u64) -> String {
+    let b = bytes as f64;
+    match b {
+        _ if b >= 999.5e9 => format!("{} TB", short(b / 1e12)),
+        _ if b >= 999.5e6 => format!("{} GB", short(b / 1e9)),
+        _ if b >= 1e6 => format!("{:.0} MB", b / 1e6),
+        _ => "less than 1 MB".into(),
+    }
+}
+
+/// "about 3 GB an hour".
+pub fn an_hour(gb: f64) -> String {
+    format!("about {} GB an hour", short(gb))
+}
+
+pub fn left(seconds: u64) -> String {
+    match seconds {
+        0..=59 => "less than a minute left".into(),
+        60..=3569 => count(((seconds + 30) / 60) as i64, "minute") + " left",
+        _ => format!("{} left", length(((seconds + 30) / 60) as u32)),
+    }
+}
+
+pub fn length(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+pub fn look(look: Look) -> &'static str {
+    match look {
+        Look::P720 => "720p",
+        Look::P1080 => "1080p",
+        Look::K4 => "4K",
+        Look::Other => "Unknown",
+    }
+}
+pub fn size(size: Size) -> &'static str {
+    match size {
+        Size::Small => "Small",
+        Size::Standard => "Standard",
+        Size::Best => "Best",
+        Size::Other => "Unknown",
+    }
+}
+
+/// A status in a word or two, for when the server says nothing more.
+pub fn status(status: Status) -> &'static str {
+    match status {
+        Status::Unwanted => "Not asked for",
+        Status::NotOut => "Not out yet",
+        Status::Wanted => "Looking for it",
+        Status::Ordered => "Waiting its turn",
+        Status::Fetching => "On its way",
+        Status::Filing => "Being filed",
+        Status::Here => "Ready",
+        Status::Suspect => "Could not be seen",
+        Status::Other => "Update this app to see",
+    }
+}
+
+/// A folder tree by what is in it.
+pub fn root(id: &str, path: &str) -> String {
+    match id {
+        "tv" => "Shows".into(),
+        "films" => "Films".into(),
+        _ => path.to_owned(),
+    }
+}
+
+/// "The Lantern Keepers, season 2, episode 5".
+pub fn in_full(title: &TitleRef, label: Option<&str>) -> String {
+    match label {
+        Some(label) => {
+            let mut first = label.chars();
+            let label: String = first.next().into_iter().flat_map(char::to_lowercase).chain(first).collect();
+            format!("{}, {label}", title.title)
+        }
+        None => title.title.clone(),
+    }
+}
+
+/// The languages the app offers by name. Another one shows as its code.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("ar", "Arabic"),
+    ("zh", "Chinese"),
+    ("cs", "Czech"),
+    ("da", "Danish"),
+    ("nl", "Dutch"),
+    ("fi", "Finnish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("el", "Greek"),
+    ("he", "Hebrew"),
+    ("hi", "Hindi"),
+    ("hu", "Hungarian"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("no", "Norwegian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("ro", "Romanian"),
+    ("es", "Spanish"),
+    ("sv", "Swedish"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("vi", "Vietnamese"),
+];
+
+pub fn language(code: &str) -> String {
+    LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.to_uppercase(), |(_, name)| (*name).to_owned())
+}
+
+/// "English", "English and Dutch", "English, Dutch and French".
+pub fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Thursday 24 December 2026, 19:40 in London.
+    const NOW: i64 = 1_798_141_200;
+    const UTC: Clock = Clock::Held(NOW, 0);
+
+    #[test]
+    fn days_are_named_until_they_are_far_off() {
+        for (d, says) in [
+            ("2026-12-24", "today"),
+            ("2026-12-25", "tomorrow"),
+            ("2026-12-26", "Saturday"),
+            ("2026-12-30", "Wednesday"),
+            ("2026-12-31", "31 December"),
+            ("2027-01-08", "8 January"),
+            ("2027-11-02", "2 November 2027"),
+            ("2026-12-23", "yesterday"),
+            ("soon", "soon"),
+        ] {
+            assert_eq!(day(d, UTC, NOW), says, "{d}");
+        }
+    }
+
+    #[test]
+    fn the_past_and_the_future_read_naturally() {
+        for (before, says) in [
+            (5, "just now"),
+            (60, "1 minute ago"),
+            (3 * 3600, "3 hours ago"),
+            (27 * 3600, "yesterday"),
+            (3 * 86400, "on Monday"),
+            (30 * 86400, "24 November"),
+        ] {
+            assert_eq!(ago(NOW - before, UTC, NOW), says);
+        }
+        for (after, says) in [
+            (5, "in a moment"),
+            (720, "in 12 minutes"),
+            (4 * 3600, "at 23:40"),
+            (5 * 3600, "tomorrow at 00:40"),
+            (50 * 3600, "on Saturday at 21:40"),
+        ] {
+            assert_eq!(until(NOW + after, UTC, NOW), says);
+        }
+    }
+
+    #[test]
+    fn the_clock_is_where_the_person_is() {
+        assert_eq!(part_of_day(UTC, NOW), "Thursday evening");
+        assert_eq!(part_of_day(Clock::Held(NOW, 11 * 3600), NOW), "Friday morning");
+        assert_eq!(day("2026-12-25", Clock::Held(NOW, 11 * 3600), NOW), "today");
+    }
+
+    #[test]
+    fn sizes_and_lengths() {
+        assert_eq!(
+            [space(3_104_000_000), space(2_140_000_000_000), space(640_000_000), space(24_800_000_000), space(999_900_000_000)],
+            ["3.1 GB", "2.1 TB", "640 MB", "25 GB", "1 TB"]
+        );
+        assert_eq!([an_hour(0.7), an_hour(3.0), an_hour(28.0)], ["about 0.7 GB an hour", "about 3 GB an hour", "about 28 GB an hour"]);
+        assert_eq!([left(20), left(240), left(5400)], ["less than a minute left", "4 minutes left", "1 h 30 min left"]);
+        assert_eq!([length(48), length(112), length(120)], ["48 min", "1 h 52 min", "2 h"]);
+        assert_eq!([thousands(7), thousands(1284), thousands(1_000_000)], ["7", "1,284", "1,000,000"]);
+    }
+
+    #[test]
+    fn lists_end_in_and() {
+        let l = |s: &[&str]| listed(&s.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert_eq!([l(&[]), l(&["English"]), l(&["English", "Dutch", "French"])], ["", "English", "English, Dutch and French"]);
+    }
+}

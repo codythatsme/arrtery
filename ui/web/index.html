@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>arrtery</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Your films and shows, looked after.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f9f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#140b10" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="./{icon}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./{touch}">
+<link rel="manifest" href="./{manifest}">
+<link rel="modulepreload" href="./{js}">
+{bits}
+<link rel="preload" href="./{wasm}" as="fetch" type="application/wasm" crossorigin>
+<style>
+:root{--bg:#f9f4f7;--ink:#27151f;--soft:#695660;--line:#dfd6db}
+@media (prefers-color-scheme:dark){:root{--bg:#140b10;--ink:#f5eef2;--soft:#b9abb2;--line:#362930}}
+html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
+#wait{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:20px;padding:24px;color:var(--ink);font:16px/1.5 system-ui,sans-serif;text-align:center}
+#wait svg{width:64px;height:64px}
+#wait p{margin:0;max-width:26em;color:var(--soft)}
+#wait button{font:600 16px system-ui,sans-serif;color:var(--bg);background:var(--ink);border:0;border-radius:26px;height:52px;padding:0 26px}
+/* Only a slow start says anything. */
+#bar{width:120px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;opacity:0;animation:show .3s 1s forwards}
+#bar i{display:block;width:40%;height:100%;border-radius:2px;background:#d31340;animation:go 1.4s ease-in-out infinite alternate}
+@keyframes show{to{opacity:1}}
+@keyframes go{from{transform:translateX(0)}to{transform:translateX(150%)}}
+@media (prefers-reduced-motion:reduce){#bar i{animation:none;width:100%}}
+</style>
+</head>
+<body>
+<div id="wait">
+<svg viewBox="10.4 11.6 41.6 41.6" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M44 21.6V18a4 4 0 0 1 8 0v29a4 4 0 0 1-8 0v-3.6A18.5 18.5 0 1 1 44 21.6ZM23.5 25.1v14.8a2.2 2.2 0 0 0 3.3 1.9l12.6-7.4a2.2 2.2 0 0 0 0-3.8l-12.6-7.4a2.2 2.2 0 0 0-3.3 1.9Z"/></svg>
+<div id="bar" role="progressbar" aria-label="arrtery is starting"><i></i></div>
+<noscript><p>arrtery needs JavaScript. Turn it on for this page.</p></noscript>
+</div>
+<script>
+// Over plain http a browser hides getCoalescedEvents. Rune asks once whether events have it, and remembers.
+// When the first one it sees is one it passed on itself, which always has it, every real one after that
+// ends in an error, and scrolling by touch stops for good. So here every event has it.
+if (window.PointerEvent && !PointerEvent.prototype.getCoalescedEvents) {
+  PointerEvent.prototype.getCoalescedEvents = function () { return [this]; };
+}
+</script>
+<script type="module">
+const wait = document.getElementById('wait');
+let over = false;
+function stop(words) {
+  if (over) return;
+  over = true;
+  const say = document.createElement('p');
+  say.setAttribute('role', 'alert');
+  say.textContent = words;
+  const again = document.createElement('button');
+  again.textContent = 'Reload';
+  again.onclick = () => location.reload();
+  document.getElementById('bar')?.remove();
+  wait.append(say, again);
+  wait.style.background = 'var(--bg)';
+  wait.style.zIndex = 9;
+  document.body.append(wait);
+}
+addEventListener('runepanic', (e) => { console.error(e.detail); stop('Something went wrong on this page. Nothing on your server is affected.'); });
+try {
+  const app = await import('./{js}');
+  await app.default({ module_or_path: new URL('./{wasm}', import.meta.url) });
+  // The first picture of the app takes the place of this one.
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!over) wait.remove(); }));
+} catch (e) {
+  console.error(e);
+  stop(typeof WebAssembly === 'object' ? 'arrtery could not start. Check your connection and reload.' : 'This browser is too old for arrtery. Any browser from the last few years works.');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+//! arrtery's app: one set of views for the browser and the Mac.
+
+#![forbid(unsafe_code)]
+
+pub mod api;
+pub mod form;
+pub mod look;
+pub mod model;
+pub mod posters;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod proof;
+pub mod screens;
+pub mod words;
+
+use api::{Api, Line};
+use model::{Model, Route};
+use posters::Posters;
+use rune::{App, AppSpec, Tx};
+use words::Clock;
+
+/// The app around a model. The headless proof uses the same one.
+pub fn spec() -> AppSpec<Model> {
+    let mut spec = AppSpec::new("arrtery", (1280.0, 860.0), || unreachable!("App::init makes the model"), screens::view);
+    spec.fonts = look::FONTS;
+    spec.families = (look::FAMILY, "ui-monospace");
+    spec.setup = Some(|m: &mut Model, waker| m.posters.start(waker));
+    spec.poll = Some(|m: &mut Model, _, _| {
+        for path in m.posters.take_wanted() {
+            let place = path.clone();
+            m.api.bytes(&path, move |m, bytes, _| m.posters.arrived(&place, bytes));
+        }
+        m.posters.landed()
+    });
+    spec
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
+pub fn start() {
+    #[cfg(target_arch = "wasm32")]
+    let (line, route) = (Line::Server(String::new()), rune::web::current_url().map_or(Route::Home, |url| Route::read(&url)));
+    #[cfg(not(target_arch = "wasm32"))]
+    let (line, route) = (Line::Server(std::env::var("ARRTERY").unwrap_or_else(|_| "http://localhost:4747".into())), Route::Home);
+    let app = App::new(spec());
+    let (handle, ready) = (app.handle(), app.handle());
+    // The dots that beat need no more than this, and a phone's battery is worth it.
+    let app = app.ambient_fps(30.0);
+    app.init(move || Model::new(Api::new(handle, line), Clock::Running, Posters::default(), route))
+        .on_url_change(|m: &mut Model, url: &str, _: &mut Tx| m.turn_to(Route::read(url)))
+        .on_ready(move |_| ready.update(|m, _| m.start()))
+        .run();
+}
