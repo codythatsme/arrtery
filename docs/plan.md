@@ -48,7 +48,7 @@ Small, known, and nobody's milestone yet.
 
 - While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.
 - That a finished copy is flushed to the disk (`ndk_copy_end`) has no test: only a power cut would show it.
-- A Mac can still run out of network memory through other programs. arrtery then cuts an answer off and says so, and the app fetches itself again. Blood should tell ENOBUFS from a dead connection, though it must not simply send again (`server/app/modest.blood` says why).
+- Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
 - An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
 - Settings and the picture beside setup are plain next to the rest of the app.

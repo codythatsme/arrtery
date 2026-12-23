@@ -2,7 +2,6 @@
 import concurrent.futures
 import gzip
 import hashlib
-import http.client
 import json
 import os
 import socket
@@ -166,24 +165,14 @@ class FarAway(WithTheApp):
         self.server.stop()
         self.assertLess(time.monotonic() - began, 8)
 
-    def test_when_the_network_has_no_memory_an_answer_is_cut_and_never_wrong(self):
-        """A busy Mac fails like this now and then. Whoever sends the rest again sends some of it twice."""
+    def test_when_the_network_has_no_memory_nothing_is_cut_off_or_sent_twice(self):
+        """A busy Mac says ENOBUFS now and then. It passes, and is no reason to hang up on a browser."""
         self.server.stop()
         self.server.on_a_sick_host()
         self.server.start()
-        whole = cut = 0
-        for _ in range(8):
-            try:
-                a = self.get("/big.0123456789ab.bin")
-                self.assertEqual(hashlib.sha256(a.body).digest(), hashlib.sha256(self.big).digest())
-                whole += 1
-            except (http.client.IncompleteRead, ConnectionResetError):
-                cut += 1
-        said = [line for line in self.server.tail().splitlines() if "problem:" in line]
-        self.assertGreater(cut, 0)
-        self.assertEqual(len(said), cut)
-        self.assertIn("no memory left for the network", said[0])
-        self.assertTrue(self.server.alive())
+        for _ in range(4):
+            self.all_of_it(2)
+        self.assertNotIn("problem:", self.server.tail())
 
     def test_many_at_once(self):
         self.all_of_it(8)

@@ -91,8 +91,42 @@ static int on_progress(void *u, curl_off_t a, curl_off_t b, curl_off_t c, curl_o
     (void)u, (void)a, (void)b, (void)c, (void)d;
     return atomic_load(&stopping);
 }
-/* Not a request of ours but an answer: see send_from_less in web.blood. Nothing is lost when it is refused. */
+/* ---- the other direction: answers of our own web server, on a connection that somebody made to us */
+
+/* Limits what the system keeps for sending. Nothing is lost when it is refused. */
 void nwb_send_buffer(int32_t fd, int32_t most) { (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &most, sizeof most); }
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0 /* a Mac is told once for each connection, which Blood does */
+#endif
+
+/* One write that does not wait. Answers how much was taken, or minus the system's number for why not; minus 1000 when
+   the kernel had no memory just then and took nothing, so that the same can be sent again a moment later.
+
+   That it took nothing is the difficult part. A Mac cuts a write into pieces of 64 kB. When it finds no memory for the
+   second it says ENOBUFS, and not that the first is on its way (sosend in xnu's uipc_socket.c, sendit in
+   uipc_syscalls.c). Whoever sends all of it again sends that piece twice. So here a write is never more than one
+   piece, and never more than there is room for. The memory a Mac needs further down it waits for by itself
+   (tcp_output). Linux says how much it took before it ran out. */
+int64_t nwb_send_some(int32_t fd, const uint8_t *p, size_t n) {
+#ifdef __APPLE__
+    int room = 0, before = 0, after = 0;
+    socklen_t size = sizeof room;
+    if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &room, &size) || getsockopt(fd, SOL_SOCKET, SO_NWRITE, &before, &size)) return -errno;
+    if (before >= room) return -EAGAIN;
+    if (n > 65536) n = 65536;
+    if (n > (size_t)(room - before)) n = (size_t)(room - before);
+#endif
+    ssize_t sent = send(fd, p, n, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sent >= 0) return sent;
+    int e = errno;
+    if (e != ENOBUFS && e != ENOMEM) return -e;
+#ifdef __APPLE__
+    /* If more is waiting than before, something was taken after all, and nobody knows how much. */
+    if (getsockopt(fd, SOL_SOCKET, SO_NWRITE, &after, &size) || after > before) return -e;
+#endif
+    return -1000;
+}
 
 void nwb_stop(int32_t yes) { atomic_store(&stopping, yes); }
 
