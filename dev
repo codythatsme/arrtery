@@ -88,10 +88,17 @@ found_any() {
   if [ "$failed" = 0 ] && [ "$ran" = 0 ]; then echo "nothing is called ${2:-${1:-that}}"; failed=1; fi
 }
 
+# A part and everything it started, the youngest first.
+end_tree() {
+  local child
+  for child in $(pgrep -P "$1"); do end_tree "$child"; done
+  kill -TERM "$1" 2>/dev/null
+}
+
 stop_all() {
   trap - INT TERM
   local pid
-  for pid in ${pids[@]+"${pids[@]}"}; do kill -TERM -- "-$pid" 2>/dev/null; done
+  for pid in ${pids[@]+"${pids[@]}"}; do end_tree "$pid"; done
   echo "stopped"
   exit 130
 }
@@ -181,7 +188,6 @@ case $command in
 esac
 
 mkdir -p "$logs"
-set -m                      # each part is a process group, so that Ctrl-C can end all of it
 trap stop_all INT TERM
 case $command in
   setup) "$py" tools/fetch.py "$@" || exit 1 ;;
@@ -193,7 +199,6 @@ case $command in
   run)
     if have_server; then part build-server build_server; finish; [ "$failed" = 0 ] || exit 1; fi
     trap - INT TERM
-    set +m
     exec "$py" tools/run.py "$@" ;;
   verify)
     part setup "$py" tools/fetch.py; finish
