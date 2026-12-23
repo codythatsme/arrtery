@@ -169,8 +169,11 @@ class Recognising(Library):
         films = len(self.world("shelve", folder=self.films, titles="all", kind="film")["made"])
         self.api("POST", "/api/recognition", {"do": "stop"})
         self.choose()
-        r = self.eventually(lambda: self.recognition()["of"] == films and self.recognition())
-        self.assertEqual((r["busy"], r["known"], r["snag"]["cause"]), (False, 0, "paused"))
+        def resting():
+            r = self.recognition()
+            return r if r["of"] == films and not r["busy"] and r["snag"] else None
+        r = self.eventually(resting, what="all of them to be counted")
+        self.assertEqual((r["known"], r["snag"]["cause"]), (0, "paused"))
         self.server.restart()
         self.never(lambda: self.recognition()["known"], wait=1.5)
         self.world("trouble", service="tmdb", how="error")

@@ -386,7 +386,10 @@ fn width_of(word: &str) -> f32 {
         'i' | 'l' | 'j' | 't' | 'f' | 'I' => 0.42,
         'A'..='Z' => 0.7,
         c if c.is_ascii() => 0.6,
-        _ => 0.68,
+        // Latin letters with something on them are in our own font. Cyrillic, Greek and the rest come from whatever the
+        // system has, and the usual one on Linux is a wide one.
+        ..'\u{370}' => 0.68,
+        _ => 0.82,
     };
     word.chars().map(wide).sum()
 }
