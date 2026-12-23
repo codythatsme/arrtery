@@ -28,6 +28,8 @@ fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
     let mut rt = open(&stage, Route::Home);
     see(&rt, "412 of 1,596 recognised.");
     see(&rt, "14 minutes left. You can close this page.");
+    press(&mut rt, "button", "Pause");
+    assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap(), &json!({"do": "stop"}));
     let posters = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.path.contains("/wall/") && e.role == "listitem").count();
     let before = posters(&rt);
     assert!(before > 5);
