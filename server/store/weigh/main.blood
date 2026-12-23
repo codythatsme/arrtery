@@ -1,0 +1,118 @@
+/// `weigh <database>`: 2,000 films, 500 shows and 40,000 episodes, nearly all of them here.
+namespace store.weigh
+
+const FILMS: u64 = 2_000
+const SHOWS: u64 = 500
+const NOW: u64 = 1_798_134_000
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks, native.C } {
+        let args = std.os.args()
+        if args.is_empty() { return 2 }
+        try {
+            provide { native.Db.Open(args[0], .{}), store.Glances.Kept } {
+                store.migrate("${args[0]}.before")?
+                store.set_roots([store.Root { id: "tv", path: "/media/tv", mark: "" }, store.Root { id: "films", path: "/media/films", mark: "" }])?
+                if native.value<u64>(sql"SELECT count(*) FROM title")? == 0 {
+                    let at = std.perf.now_ns()
+                    fill()?
+                    took("filling it", at)
+                }
+                weigh()?
+            }
+            0
+        } catch {
+            native.DbTrouble { said, .. } => {
+                std.sys.Stdio.eprintln(said)
+                1
+            }
+        }
+    }
+}
+
+fn took(what: str, from: u64) needs { std.sys.Stdio } {
+    let us = (std.perf.now_ns() - from) / 1_000
+    std.sys.Stdio.eprintln("${us / 1_000}.${us / 100 % 10} ms  $what")
+}
+
+fn weigh() needs { native.Db, store.Glances, std.sys.Stdio } fails { native.DbTrouble } {
+    let at: u64 = 0
+    at = std.perf.now_ns()
+    let all = store.cards(.None, "", .Name)?
+    took("every title in order", at)
+    let ids = all.map({ c => (c.id, c.changed) })
+    at = std.perf.now_ns()
+    let first = store.Glances.of(ids, [], NOW)?
+    took("the status of all ${ids.len()}, worked out for the first time", at)
+    at = std.perf.now_ns()
+    let _ = store.Glances.of(ids, [], NOW)?
+    took("the same, remembered", at)
+    at = std.perf.now_ns()
+    let _ = store.cards(.None, "ha", .Name)?
+    took("a search for two letters", at)
+    at = std.perf.now_ns()
+    let _ = store.cards(.Some(.Film), "", .Added)?
+    took("the films, newest first", at)
+    let show = all.find({ c => c.kind == "show" })
+    if show is .Some(c) {
+        at = std.perf.now_ns()
+        let _ = store.folio(core.TitleId { n: c.id })?
+        took("everything about one show of 80 episodes", at)
+    }
+    at = std.perf.now_ns()
+    let _ = store.totals()?
+    took("the totals of the front page", at)
+    at = std.perf.now_ns()
+    let _ = store.arrived_last(12)?
+    took("what came last", at)
+    at = std.perf.now_ns()
+    let _ = store.out_soon("2026-12-24", "2027-01-24", 12)?
+    took("what comes soon", at)
+    at = std.perf.now_ns()
+    let believed = store.files_in_root("tv")?
+    took("every file of the shows", at)
+    let seen = believed.map({ f => core.Entry { path: f.place.path.clone(), bytes: f.bytes } })
+    at = std.perf.now_ns()
+    let _ = store.take_stock(core.Sweep { root: "tv", at: NOW + 60, seen: seen.clone(), mark: .There }, [], believed)?
+    took("taking stock of ${seen.len()} videos when nothing has changed", at)
+    let waiting = 0u64
+    first.for_each { _, g => { if g.is == .Wanted { waiting += 1 } } }
+    std.sys.Stdio.eprintln("${first.len()} titles, $waiting of them wanted")
+}
+
+const FIRST: [str; 20] = ["Harbour", "Paper", "Copper", "Quiet", "Tin", "Glass", "Salt", "Winter", "Lantern", "Moth", "Slow", "Second", "Borrowed", "Crooked", "Hollow", "Missing", "Late", "Folded", "Distant", "Wooden"]
+const SECOND: [str; 20] = ["Lights", "Orchard", "Ferry", "Kettle", "Museum", "Parish", "Office", "Thunder", "Signal", "Harvest", "Keyhole", "Anchor", "Postcard", "Compass", "Ledger", "Staircase", "Weather", "Umbrella", "Piano", "Alibi"]
+fn name_of(n: u64) -> str { "${if n % 3 == 0 { "The " } else { "" }}${FIRST[n % 20]} ${SECOND[n / 20 % 20]}${if n >= 400 { " ${n / 400 + 1}" } else { "" }}" }
+
+fn fill() needs { native.Db } fails { native.DbTrouble } {
+    for n in 0..FILMS {
+        let name = arrtery.Name { kind: .Film, title: name_of(n), year: .Some((1950 + n % 76).to_u32()), ids: [arrtery.Pair { key: "tmdb", value: "${9_000_000 + n}" }] }
+        let t = store.add_title(store.NewTitle { kind: .Film, lead: "tmdb", name: name.title.clone(), year: name.year, ids: name.ids.clone() }, NOW - n * 3_600)?
+        let _ = store.keep_facts(t, "tmdb", arrtery.Facts { name, about: "Somebody invented this film to see how long a list takes. It has two sentences.", minutes: 100, out: "20${10 + n % 17}-05-05", language: "en", country: "US" }, false, NOW)?
+        if n % 20 == 0 { want(t)? } else { put(t, "films", "${name_of(n)} $n/film.mkv", 1)? }
+    }
+    for n in 0..SHOWS {
+        let name = arrtery.Name { kind: .Show, title: "${name_of(n)} Show", year: .Some(2015), ids: [arrtery.Pair { key: "tvmaze", value: "${900_000 + n}" }] }
+        let t = store.add_title(store.NewTitle { kind: .Show, lead: "tvmaze", name: name.title.clone(), ids: name.ids.clone() }, NOW - n * 7_200)?
+        let episodes: Vec<arrtery.Episode> = []
+        for e in 0u64..80 {
+            // One show in ten is still on, and its last episodes are to come.
+            let day = if n % 10 == 0 && e > 75 { "2027-01-0${e - 75}" } else { "20${15 + e / 10}-03-${10 + e % 10}" }
+            episodes.push(arrtery.Episode { season: (e / 10 + 1).to_u32(), episode: (e % 10 + 1).to_u32(), title: "The ${FIRST[e % 20]} ${SECOND[(e + n) % 20]}", airs: day, minutes: 45, ids: [arrtery.Pair { key: "tvmaze", value: "${n * 1_000 + e}" }] })
+        }
+        let _ = store.keep_facts(t, "tvmaze", arrtery.Facts { name, about: "An invented show.", minutes: 45, ended: n % 10 != 0, episodes }, false, NOW)?
+        if n % 5 == 0 { want(t)? }
+        put(t, "tv", "${name_of(n)} Show", 76)?
+    }
+}
+fn want(t: core.TitleId) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${t.n}, 1, 'all', 'approved', ${NOW - 86_400})")? }
+fn put(t: core.TitleId, root: str, path: str, count: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let units = tx.column<u64>(sql"SELECT id FROM unit WHERE title = ${t.n} ORDER BY id LIMIT $count")?
+        for i in 0..units.len() {
+            let at = if count == 1 { path.clone() } else { "$path/Season ${i / 10 + 1}/$path - S0${i / 10 + 1}E${i % 10 + 1}.mkv" }
+            let id = tx.run(sql"INSERT INTO file(title, root, path, bytes, look, added) VALUES (${t.n}, $root, $at, ${1_000_000_000 + units[i]}, '1080p', ${NOW - units[i]})")?.id
+            tx.run(sql"INSERT INTO file_unit(file, at, unit) VALUES ($id, 0, ${units[i]})")?
+        }
+    }?
+}
