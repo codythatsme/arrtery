@@ -3,6 +3,7 @@
 
     tools/fetch.py              everything `./dev` needs on this machine
     tools/fetch.py chrome       one thing, and print where it is
+    tools/fetch.py apt          the packages this Debian or Ubuntu needs, for apt-get install
 """
 import hashlib
 import io
@@ -79,7 +80,13 @@ def chrome():
                 path = pathlib.Path(z.extract(entry, part))
                 if path.is_file():
                     path.chmod(path.stat().st_mode | (entry.external_attr >> 16 & 0o777) | stat.S_IRUSR | stat.S_IWUSR)
-    return place("chrome-" + pins.CHROME, unpack) / ("chrome-headless-shell-" + where) / "chrome-headless-shell"
+    program = place("chrome-" + pins.CHROME, unpack) / ("chrome-headless-shell-" + where) / "chrome-headless-shell"
+    # It is linked with a dozen libraries that a plain Linux does not have, and says so only when it is started.
+    p = subprocess.run([str(program), "--version"], capture_output=True, text=True)
+    if p.returncode:
+        sys.exit("The headless browser does not start: {}\n{}".format((p.stderr.strip().splitlines() or ["it does not say why"])[-1],
+                 "On Debian and Ubuntu: sudo apt-get install " + " ".join(apt_names()) if shutil.which("dpkg-query") else "It needs the libraries that tools/pins.py calls by their Debian names."))
+    return program
 
 
 def blood():
@@ -131,6 +138,23 @@ def rust():
     return "rust " + channel
 
 
+def apt_names(release="/etc/os-release"):
+    """pins.APT as this Debian or Ubuntu calls them."""
+    said = dict(re.findall(r'^(\w+)="?([^"\n]*)', pathlib.Path(release).read_text(), re.M)) if os.path.exists(release) else {}
+    major = int((re.match(r"\d+", said.get("VERSION_ID", "")) or [99])[0])
+    old = major < (24 if "ubuntu" in (said.get("ID", ""), said.get("ID_LIKE", "")) else 13)
+    return [p[:-3] if old and p.endswith("t64") else p for p in pins.APT]
+
+
+def apt():
+    return " ".join(apt_names())
+
+
+def apt_missing(names):
+    have = subprocess.run(["dpkg-query", "-W", "-f", "${Package} ${Status}\n"] + names, capture_output=True, text=True).stdout
+    return [n for n in names if n + " install ok installed" not in have.splitlines()]
+
+
 def system():
     """What we cannot fetch ourselves."""
     missing = []
@@ -140,6 +164,11 @@ def system():
         missing.append("clang (16 or newer): " + ("xcode-select --install" if MACHINE == "macos-arm64" else "sudo apt-get install clang"))
     if MACHINE != "macos-arm64" and not any(os.path.exists(p) for p in ("/usr/include/curl/curl.h", "/usr/include/x86_64-linux-gnu/curl/curl.h", "/usr/include/aarch64-linux-gnu/curl/curl.h")):
         missing.append("libcurl headers: sudo apt-get install libcurl4-openssl-dev")
+    if MACHINE != "macos-arm64" and shutil.which("dpkg-query"):
+        # The first two may be there under another name, and were looked for above.
+        lacks = apt_missing(apt_names()[2:])
+        if lacks:
+            missing.append("libraries for the app's tests and the headless browser: sudo apt-get install " + " ".join(lacks))
     node = shutil.which("node")
     said = subprocess.run([node, "--version"], capture_output=True, text=True).stdout if node else ""
     if int((re.match(r"v(\d+)", said) or [0, 0])[1]) < 22:
@@ -149,13 +178,14 @@ def system():
 
 
 ALL = {"system": system, "blood": blood, "packages": packages, "rust": rust, "bindgen": bindgen, "chrome": chrome}
+ONLY_WHEN_ASKED = {"apt": apt}
 
 
 def main():
     if not MACHINE:
         sys.exit("arrtery builds on macOS arm64, Linux x86-64 and Linux arm64. This is {} {}.".format(platform.system(), platform.machine()))
     for name in sys.argv[1:] or ALL:
-        where = ALL[name]()
+        where = {**ALL, **ONLY_WHEN_ASKED}[name]()
         if where:
             print(where)
 
