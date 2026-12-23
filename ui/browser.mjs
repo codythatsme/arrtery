@@ -5,7 +5,7 @@
 //
 // Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
 // http from another name, where a browser gives a page less. Writes browser-*.png and fails loudly.
-// Set CHROMIUM to use another Chromium.
+// It uses the Chromium that `./dev setup` fetched, or Playwright's, or the one ARRTERY_CHROME names.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,10 +20,10 @@ const web = path.resolve(flag('--web', path.join(ui, '../out/web')));
 fs.mkdirSync(out, { recursive: true });
 
 function chromium() {
-  if (process.env.CHROMIUM) return process.env.CHROMIUM;
-  for (const home of ['Library/Caches/ms-playwright', '.cache/ms-playwright'].map((p) => path.join(os.homedir(), p))) {
+  if (process.env.ARRTERY_CHROME) return process.env.ARRTERY_CHROME;
+  for (const home of ['.cache/arrtery/tools', 'Library/Caches/ms-playwright', '.cache/ms-playwright'].map((p) => path.join(os.homedir(), p))) {
     if (!fs.existsSync(home)) continue;
-    for (const kind of fs.readdirSync(home).filter((n) => n.startsWith('chromium')).sort().reverse()) {
+    for (const kind of fs.readdirSync(home).filter((n) => /^chrom(e|ium)/.test(n)).sort().reverse()) {
       for (const inner of fs.readdirSync(path.join(home, kind))) {
         for (const name of ['chrome-headless-shell', 'headless_shell', 'chrome']) {
           const tool = path.join(home, kind, inner, name);
@@ -32,7 +32,7 @@ function chromium() {
       }
     }
   }
-  throw new Error('No Chromium found. Set CHROMIUM to one.');
+  throw new Error('No Chromium found. Run ./dev setup, or set ARRTERY_CHROME to one.');
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -44,7 +44,7 @@ const firstLine = (stream, match) => new Promise((done, fail) => {
 
 /** One browser, one page, one pretend server. Everything it starts, it stops. */
 async function visit({ fresh = false, size, touch = false, dark = false, host = '127.0.0.1', at = '' }, play) {
-  const server = spawn(path.join(ui, 'serve.py'), ['--web', web, ...(fresh ? ['--fresh'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const server = spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arrtery-browser-'));
   let browser;
   try {

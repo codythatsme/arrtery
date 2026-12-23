@@ -79,7 +79,7 @@ def cargo_env() -> dict:
 
 
 def compile_wasm(dev: bool) -> pathlib.Path:
-    slot = [sys.executable, str(REPO / "dev" / "slot.py")]
+    slot = [sys.executable, str(next(p for p in (REPO / "tools" / "slot.py", REPO / "dev" / "slot.py") if p.is_file()))]
     args = ["cargo", "build", "--locked", "--lib", "-p", "arrtery-app", "--target", WASM]
     subprocess.run([*slot, *args, *([] if dev else ["--release"])], cwd=UI, env=cargo_env(), check=True)
     return TARGET / WASM / ("debug" if dev else "release") / "arrtery_app.wasm"
