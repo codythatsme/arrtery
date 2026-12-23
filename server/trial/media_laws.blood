@@ -3,7 +3,7 @@ namespace trial
 /// A household around a media server.
 pub shareable service House {
     fn sit(n: u32) -> ()                    // so many people are watching from now on, each something else
-    fn remember(n: u32) -> ()               // so many plays in its history, an hour apart. Asked with more than it hands out at once
+    fn remember(n: u32) -> u32              // so many plays in its history, an hour apart, or as many as it can keep. Says how many
     fn arrive() -> arrtery.Place            // a new file on the disk. The server has not heard of it
     fn elsewhere() -> arrtery.Place         // a place that no library of the server looks into
     fn looked() -> Vec<str>                 // where it was sent to look since this was last asked. "*" = through all of it
@@ -60,9 +60,10 @@ pub fn media_server() needs { arrtery.MediaServer, Stage, House } fails { Broken
     Stage.refuse(false)
     refused("a key that is not taken is said to be one", shut, .Login)?
 
-    House.remember(MANY)
+    let there = House.remember(MANY)
+    if there < 3 { fail broken("the stage is set", "a history of $there") }
     let all = past("the whole history, however long", 0)?
-    if all.len() != MANY.to_u64() { fail broken("the whole history, however long", "${all.len()} of $MANY") }
+    if all.len() != there.to_u64() { fail broken("the whole history, however long", "${all.len()} of $there") }
     unique("every play in the history has a key of its own", [p.key.clone() for p in all])?
     for i in 1..all.len() { if all[i].at < all[i - 1].at { fail broken("the oldest comes first", "${all[i - 1].at} before ${all[i].at}") } }
     for p in all { if p.who.id.is_empty() || p.showing.name.title.is_empty() { fail broken("a play says who and what", "$p") } }

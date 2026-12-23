@@ -1,0 +1,70 @@
+namespace webhook
+
+fn kit(all: Vec<(str, str)>) -> arrtery.Kit {
+    let settings: Map<str, str> = Map.new()
+    for s in all { settings.insert(s.0.clone(), s.1.clone()) }
+    arrtery.Kit { settings, home: "", roots: [] }
+}
+fn note() -> arrtery.Note { arrtery.Note { subject: "Marrow & <Tin>", words: "It can be \"watched\".", weight: .Urgent, link: "http://192.0.2.10:4747/titles/12" } }
+fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+/// What came of telling: nothing, or what was said.
+fn told(k: arrtery.Kit, n: arrtery.Note, x: arrtery.Exchange) -> str {
+    provide { arrtery.Web.Canned([x.clone()]), Webhook(k) } {
+        let r = try arrtery.Notifier.tell(n)
+        if arrtery.Canned.unmet() != [] { return std.text.join(arrtery.Canned.unmet(), "; ") }
+        match r { .Ok(_) => "", .Err(s) => "${s.cause}: ${s.said}" }
+    }
+}
+fn post(url: str, body: str, status: u32, answer: str) -> arrtery.Exchange {
+    arrtery.Exchange { method: "POST", url: url.clone(), sends: [pair("Content-Type", "application/json")], body: .Some(std.bytes.of_str(body)), status, answer: std.bytes.of_str(answer) }
+}
+
+test "Discord gets a card, and nobody is called by it" {
+    let body = "{\"username\":\"arrtery\",\"embeds\":[{\"title\":\"Marrow & <Tin>\",\"description\":\"It can be \\\"watched\\\".\",\"url\":\"http://192.0.2.10:4747/titles/12\",\"color\":15158332}],\"allowed_mentions\":{\"parse\":[]}}"
+    assert told(kit([("address", " https://discord.example/api/webhooks/1/s3cret ")]), note(), post("https://discord.example/api/webhooks/1/s3cret?wait=true", body, 200, "{\"id\": \"9\"}")) == ""
+    assert told(kit([("address", "https://discord.example/api/webhooks/1/s3cret?thread_id=5"), ("kind", GUESS)]), note(), post("https://discord.example/api/webhooks/1/s3cret?thread_id=5&wait=true", body, 200, "{\"id\": \"9\"}")) == ""
+}
+test "Slack gets a line, with its own signs taken out" {
+    let body = "{\"text\":\"*Marrow &amp; &lt;Tin&gt;*\\nIt can be \\\"watched\\\".\\nhttp://192.0.2.10:4747/titles/12\"}"
+    assert told(kit([("address", "https://hooks.slack.com/services/T/B/s3cret")]), note(), post("https://hooks.slack.com/services/T/B/s3cret", body, 200, "ok")) == ""
+    assert told(kit([("address", "https://chat.example/hooks/s3cret"), ("kind", KINDS[2])]), note(), post("https://chat.example/hooks/s3cret", body, 200, "")) == ""
+}
+test "ntfy gets JSON at its root, with the topic in it" {
+    let body = "{\"topic\":\"our-films\",\"title\":\"Marrow & <Tin>\",\"message\":\"It can be \\\"watched\\\".\",\"priority\":5,\"click\":\"http://192.0.2.10:4747/titles/12\"}"
+    let x = post("https://ntfy.sh", body, 200, "{\"id\": \"a\"}")
+    x.sends.push(pair("Authorization", "Bearer tk_s3cret"))
+    assert told(kit([("address", "https://ntfy.sh/our-films"), ("key", "tk_s3cret")]), note(), x) == ""
+}
+test "Gotify gets its key in a header, and an empty message says at least its subject" {
+    let body = "{\"title\":\"Hello\",\"message\":\"Hello\",\"priority\":5,\"extras\":{\"client::notification\":{\"click\":null}}}"
+    for address in ["https://push.example", "https://push.example/", "https://push.example/message"] {
+        let x = post("https://push.example/message", body, 200, "{\"id\": 25}")
+        x.sends.push(pair("X-Gotify-Key", "s3cret"))
+        assert told(kit([("address", address.clone()), ("kind", "Gotify"), ("key", "s3cret")]), arrtery.Note { subject: "Hello", words: "" }, x) == ""
+    }
+}
+test "a program of one's own gets everything as it is" {
+    assert told(kit([("address", "http://192.0.2.7:9000/films")]), note(), post("http://192.0.2.7:9000/films", "{\"from\":\"arrtery\",\"subject\":\"Marrow & <Tin>\",\"words\":\"It can be \\\"watched\\\".\",\"weight\":\"urgent\",\"link\":\"http://192.0.2.10:4747/titles/12\"}", 204, "")) == ""
+}
+
+fn refused_with(status: u32, answer: str) -> str { told(kit([("address", "https://discord.example/api/webhooks/1/s3cret")]), note(), arrtery.Exchange { method: "POST", url: "https://discord.example/api/webhooks/1/s3cret?wait=true", status, answer: std.bytes.of_str(answer) }) }
+test "a message that nobody got is said so, without the address" {
+    assert refused_with(401, "{}").starts_with("Cause.Login") && refused_with(404, "{}").starts_with("Cause.Setup") && refused_with(429, "{}").starts_with("Cause.Offline") && refused_with(502, "").starts_with("Cause.Offline") && refused_with(400, "").starts_with("Cause.Unclear")
+    // Sent on from http to https, a POST ends as a visit to the front page.
+    assert refused_with(200, "<!doctype html>").starts_with("Cause.Setup")
+    for s in [401u32, 404, 429, 502, 400, 200] { assert !refused_with(s, "").contains("s3cret") }
+}
+fn unsent(all: Vec<(str, str)>) -> str {
+    provide { arrtery.Web.Canned([]), Webhook(kit(all)) } { match (try arrtery.Notifier.tell(note())) { .Ok(_) => "it was sent", .Err(s) => s.said.clone() } }
+}
+test "what cannot work is not tried" {
+    assert unsent([("address", "https://ntfy.sh")]).contains("the topic at its end") && unsent([("address", "https://ntfy.sh/")]).contains("the topic at its end")
+    assert unsent([("address", "https://gotify.example")]).contains("wants a key")
+    assert unsent([("address", "discord")]).contains("not a web address") && unsent([]).contains("not a web address")
+}
+test "a long story is cut before anybody refuses it" {
+    assert cut("abc", 10) == "abc" && cut("紙の彗星です", 4) == "紙の彗…"
+    let n = 0u64
+    for _ in cut(std.text.repeat("é", 5_000), 4_000).chars() { n += 1 }
+    assert n == 4_000
+}
