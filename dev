@@ -29,6 +29,8 @@ for candidate in $(type -ap python3) $(type -ap python3.13) $(type -ap python3.1
   if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then py=$candidate; break; fi
 done
 slot=("$py" tools/slot.py)
+# Bloods in one checkout take turns. Whoever also needs a slot asks for it second, so that nobody waits in a circle.
+alone=("$py" tools/slot.py --alone)
 
 # --- Running parts side by side -------------------------------------------------------------------------------
 # `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits, and says how each went:
@@ -101,8 +103,8 @@ have_blood() { command -v blood >/dev/null || { echo "Blood is not here yet. Run
 
 check_parts() {
   have_blood
-  part blood-check blood check
-  part blood-lint blood lint
+  part blood-check "${alone[@]}" blood check
+  part blood-lint "${alone[@]}" blood lint
   for rule in $("$py" tools/rules.py --list); do part "rule-$rule" "$py" tools/rules.py "$rule"; done
   if [ -f ui/Cargo.toml ]; then
     part rust-format in_ui cargo fmt --all --check
@@ -122,7 +124,7 @@ test_parts() {
   esac
   if [ -n "$blood" ]; then
     have_blood
-    part blood-test "${slot[@]}" "$py" tools/unit.py --blood ${filter[@]+"${filter[@]}"}
+    part blood-test "${alone[@]}" "${slot[@]}" "$py" tools/unit.py --blood ${filter[@]+"${filter[@]}"}
   fi
   if [ -n "$rust" ]; then
     if [ -f ui/Cargo.toml ]; then part rust-test in_ui "$py" ../tools/slot.py cargo test --workspace ${filter[@]+"${filter[1]}"}
@@ -136,7 +138,7 @@ have_server() { [ -f server/app/package.blood ]; }
 
 build_server() {
   have_blood
-  "${slot[@]}" blood build app.main --dev -o out/arrtery.part && mv -f out/arrtery.part out/arrtery
+  "${alone[@]}" "${slot[@]}" blood build app.main --dev -o out/arrtery.part && mv -f out/arrtery.part out/arrtery
 }
 
 # Building comes first, alone: a server that does not build fails every test below it.
