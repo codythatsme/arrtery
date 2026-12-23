@@ -16,7 +16,7 @@ pub fn view(m: &Model, l: &Look) -> El {
     let w = ((inside - gap * (columns - 1.0)) / columns).floor();
     let words_h = 68.0;
 
-    let count = m.titles.value.as_ref().map(|t| {
+    let count = m.titles.value.as_ref().filter(|t| t.total > 0).map(|t| {
         let thing = match m.shelf.kind {
             Some(Kind::Film) => "film",
             Some(Kind::Show) => "show",
@@ -43,12 +43,26 @@ pub fn view(m: &Model, l: &Look) -> El {
             m.shelf.words.clear();
             m.fetch_titles();
         };
-        search = search.trailing(rune::el().key("clear").role("button").label("Clear the search").size(36.0, 36.0).radius(18.0).center().focusable(true).press_on_return().hover_fill(l.c.line.alpha(0.6)).on_press(clear).child(sign(&icons::CLOSE, 20.0, l.c.ink)));
+        search = search.trailing(
+            rune::el()
+                .key("clear")
+                .role("button")
+                .label("Clear the search")
+                .size(36.0, 36.0)
+                .radius(18.0)
+                .center()
+                .focusable(true)
+                .press_on_return()
+                .hover_fill(l.c.line.alpha(0.6))
+                .on_press(clear)
+                .child(sign(&icons::CLOSE, 20.0, l.c.ink)),
+        );
     }
     let search = search.build(&l.kit);
     let kinds = chips(
         "Which kind",
-        [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))].map(|(words, kind)| chip(l, words, words, m.shelf.kind == kind, move |m: &mut Model| m.shelve(kind))),
+        [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))]
+            .map(|(words, kind)| chip(l, words, words, m.shelf.kind == kind, move |m: &mut Model| m.shelve(kind))),
     );
     let title = row().w_full().items_baseline().gap(14.0).child(l.voice("Library")).child(l.soft(count.unwrap_or_default()).nowrap());
     let head = if l.wide {
@@ -70,7 +84,15 @@ pub fn view(m: &Model, l: &Look) -> El {
             page = page.child(col().key("grid").w_full().role("list").label("Titles").gap(gap).virtual_grid(
                 t.titles.len(),
                 (w, w * 1.5 + words_h),
-                |m: &Model, i| Cow::Owned(m.titles.value.as_ref().and_then(|t| t.titles.get(i)).map_or_else(|| format!("gone-{i}"), |c| c.title.id.to_string())),
+                |m: &Model, i| {
+                    Cow::Owned(
+                        m.titles
+                            .value
+                            .as_ref()
+                            .and_then(|t| t.titles.get(i))
+                            .map_or_else(|| format!("gone-{i}"), |c| c.title.id.to_string()),
+                    )
+                },
                 {
                     let l = l.clone();
                     move |m: &Model, i| m.titles.value.as_ref().and_then(|t| t.titles.get(i)).map_or_else(col, |c| card(m, &l, c, w))
@@ -83,11 +105,18 @@ pub fn view(m: &Model, l: &Look) -> El {
             }
         }
     }
-    col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).on_far_from_bottom(900.0, |m: &mut Model, far| {
-        if !far {
-            m.more_titles();
-        }
-    }).child(page)
+    col()
+        .key("scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .on_far_from_bottom(900.0, |m: &mut Model, far| {
+            if !far {
+                m.more_titles();
+            }
+        })
+        .child(page)
 }
 
 fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {

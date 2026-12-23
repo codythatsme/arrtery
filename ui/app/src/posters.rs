@@ -1,6 +1,6 @@
 //! Posters, by the path the server gives. The browser fetches and decodes its own; elsewhere a thread does.
 
-use rune::{Color, Image, ImageCache, Pixels, Waker, oklch};
+use rune::{Color, Image, ImageCache, Pixels, Waker};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,7 +102,10 @@ impl Posters {
     /// Nothing is still being read or fetched.
     pub fn all_here(&self) -> bool {
         let done = |image: &Image| image.size().is_some() || image.error().is_some();
-        self.wanted.borrow().is_empty() && self.awaited.borrow().is_empty() && self.glows.borrow().values().all(done) && self.whole.borrow().values().flatten().all(done)
+        self.wanted.borrow().is_empty()
+            && self.awaited.borrow().is_empty()
+            && self.glows.borrow().values().all(done)
+            && self.whole.borrow().values().flatten().all(done)
     }
 
     pub fn arrived(&self, path: &str, bytes: Option<Vec<u8>>) {
@@ -132,13 +135,15 @@ fn light(w: usize, h: usize, rgba: &[u8], bg: Color, dark: bool) -> Pixels {
     let (level, most) = if dark { (0.315, 0.10) } else { (0.885, 0.065) };
     // OKLab's two colour axes at every point of the small picture.
     let hues: Vec<[f32; 2]> = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
-            let [_, a, b] = lab([p[0], p[1], p[2]].map(|v| linear(f32::from(v) / 255.0)));
+            let [_, a, b, _] = Color::srgb_u8(p[0], p[1], p[2]).to_oklab();
             [a, b]
         })
         .collect();
-    let [ground, ga, gb] = lab([bg.r, bg.g, bg.b]);
+    let [ground, ga, gb, _] = bg.to_oklab();
     let mut out = Vec::with_capacity(W * H * 4);
     for y in 0..H {
         let v = (y as f32 + 0.5) / H as f32;
@@ -159,33 +164,13 @@ fn light(w: usize, h: usize, rgba: &[u8], bg: Color, dark: bool) -> Pixels {
             let (a, b) = (a / sum.max(1e-6), b / sum.max(1e-6));
             let chroma = (a * a + b * b).sqrt();
             let keep = if chroma > most { most / chroma } else { 1.0 };
-            let c = oklab(ground + (level - ground) * fade, ga + (a * keep - ga) * fade, gb + (b * keep - gb) * fade);
-            out.extend([c.r, c.g, c.b].map(|v| (coded(v.clamp(0.0, 1.0)) * 255.0).round() as u8));
+            let mix = |from: f32, to: f32| from + (to - from) * fade;
+            let c = Color::from_oklab_mapped([mix(ground, level), mix(ga, a * keep), mix(gb, b * keep), 1.0]);
+            out.extend([c.r, c.g, c.b].map(|v| (rune::color::srgb_encode(v.clamp(0.0, 1.0)) * 255.0).round() as u8));
             out.push(255);
         }
     }
     Pixels::from_rgba(W as u32, H as u32, out)
-}
-
-fn oklab(l: f32, a: f32, b: f32) -> Color {
-    oklch(l, (a * a + b * b).sqrt(), b.atan2(a).to_degrees())
-}
-fn linear(v: f32) -> f32 {
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-}
-fn coded(v: f32) -> f32 {
-    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
-}
-/// Linear sRGB to OKLab, by Björn Ottosson's matrices.
-fn lab([r, g, b]: [f32; 3]) -> [f32; 3] {
-    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
-    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    [
-        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
-        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
-        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
-    ]
 }
 
 #[cfg(test)]
@@ -202,13 +187,13 @@ mod tests {
                 let rgba: Vec<u8> = std::iter::repeat_n([poster[0], poster[1], poster[2], 255], 8 * 12).flatten().collect();
                 light(8, 12, &rgba, c.bg, dark)
                     .with_rgba(|_, _, out| {
-                        for p in out.chunks_exact(4) {
-                            let on = Color { r: linear(f32::from(p[0]) / 255.0), g: linear(f32::from(p[1]) / 255.0), b: linear(f32::from(p[2]) / 255.0), a: 1.0 };
+                        for p in out.as_chunks::<4>().0 {
+                            let on = Color::srgb_u8(p[0], p[1], p[2]);
                             let got = contrast(c.soft, on);
                             assert!(got >= 4.5, "{poster:?}, dark {dark}: {got:.2}");
                         }
                         let last = &out[out.len() - 4..];
-                        let bottom = Color { r: linear(f32::from(last[0]) / 255.0), g: linear(f32::from(last[1]) / 255.0), b: linear(f32::from(last[2]) / 255.0), a: 1.0 };
+                        let bottom = Color::srgb_u8(last[0], last[1], last[2]);
                         assert!(contrast(bottom, c.bg) < 1.01, "it ends in the page itself");
                     })
                     .unwrap();

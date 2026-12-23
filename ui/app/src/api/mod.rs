@@ -32,7 +32,9 @@ impl Failure {
             Failure::Away => "arrtery is not answering. Check that it is running and that you are on the same network.".into(),
             Failure::SignedOut => "You have been signed out. Sign in again to carry on.".into(),
             Failure::No { said, .. } => said.clone(),
-            Failure::Garbled(_) => "arrtery sent something this page does not understand. Reload the page. If that does not help, update arrtery.".into(),
+            Failure::Garbled(_) => {
+                "arrtery sent something this page does not understand. Reload the page. If that does not help, update arrtery.".into()
+            }
         }
     }
     pub fn field(&self) -> Option<&str> {
@@ -169,7 +171,10 @@ mod tests {
     fn every_way_to_fail_is_a_value() {
         assert_eq!(read::<Done>(None), Err(Failure::Away));
         assert_eq!(read::<Done>(reply(502, "<html>Bad gateway</html>")), Err(Failure::Away));
-        assert_eq!(read::<Done>(reply(401, r#"{"error":{"code":"signed_out","said":"Sign in first.","field":null}}"#)), Err(Failure::SignedOut));
+        assert_eq!(
+            read::<Done>(reply(401, r#"{"error":{"code":"signed_out","said":"Sign in first.","field":null}}"#)),
+            Err(Failure::SignedOut)
+        );
         assert_eq!(read::<Done>(reply(401, "")), Err(Failure::SignedOut));
         assert!(matches!(read::<Session>(reply(200, "{}")), Err(Failure::Garbled(_))));
         assert!(matches!(read::<Session>(reply(500, "oh no")), Err(Failure::Garbled(_))));

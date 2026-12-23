@@ -56,7 +56,13 @@ struct Ear {
 }
 
 pub fn listen(tell: impl Fn(Option<Event>) + 'static) {
-    let ear = Rc::new(Ear { source: RefCell::new(None), failed: Cell::new(0), turn: Cell::new(0), tell: Box::new(tell), calls: RefCell::default() });
+    let ear = Rc::new(Ear {
+        source: RefCell::new(None),
+        failed: Cell::new(0),
+        turn: Cell::new(0),
+        tell: Box::new(tell),
+        calls: RefCell::default(),
+    });
     ear.open();
     let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
     let page = document.clone();

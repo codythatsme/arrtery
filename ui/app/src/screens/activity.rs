@@ -46,7 +46,15 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             if i > 0 {
                 list = list.child(hair(l));
             }
-            list = list.child(col().key(format!("news-{}", item.id)).w_full().py(12.0).gap(2.0).child(l.body(item.said.clone())).child(l.small(capital(&words::ago(item.at, m.clock, now)))));
+            list = list.child(
+                col()
+                    .key(format!("news-{}", item.id))
+                    .w_full()
+                    .py(12.0)
+                    .gap(2.0)
+                    .child(l.body(item.said.clone()))
+                    .child(l.small(words::capital(&words::ago(item.at, m.clock, now)))),
+            );
         }
         list
     });
@@ -56,7 +64,16 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         // Growing from nothing only means something in a row.
         col().w_full().gap(44.0).child(left.flex_basis_frac(1.0).grow(0.0).h_fit()).child_if(news)
     };
-    scroller(l, col().w_full().px(l.margin()).pt(if l.wide { 56.0 } else { 28.0 }).gap(if l.wide { 40.0 } else { 28.0 }).child(l.voice(voice)).child(page))
+    scroller(
+        l,
+        col()
+            .w_full()
+            .px(l.margin())
+            .pt(if l.wide { 56.0 } else { 28.0 })
+            .gap(if l.wide { 40.0 } else { 28.0 })
+            .child(l.voice(voice))
+            .child(page),
+    )
 }
 
 fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
@@ -84,9 +101,4 @@ fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
 
 fn number(n: usize) -> String {
     ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"].get(n).map_or_else(|| n.to_string(), |w| (*w).to_owned())
-}
-
-fn capital(words: &str) -> String {
-    let mut all = words.chars();
-    all.next().map(|c| c.to_uppercase().chain(all).collect()).unwrap_or_default()
 }

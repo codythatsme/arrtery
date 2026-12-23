@@ -208,7 +208,11 @@ impl Model {
         let Some((kind, slot)) = self.setup.picking.take() else { return };
         self.setup.back = true;
         let path = slot.value.map(|b| b.path);
-        if kind == Kind::Show { self.setup.tv = path } else { self.setup.films = path }
+        if kind == Kind::Show {
+            self.setup.tv = path
+        } else {
+            self.setup.films = path
+        }
         self.setup.wrong = None;
         self.setup_check_folders();
     }
@@ -313,8 +317,25 @@ pub fn view(m: &Model, l: &Look) -> El {
     if !page.why.is_empty() {
         words = words.child(l.soft(page.why));
     }
-    let sheet = col().key(page.key).w(width).gap(28.0).pt(if l.wide { 44.0 } else { 20.0 }).pb(32.0).child(words).child(page.body).transition(turn).motion(motion::MOVE);
-    let scroll = col().key("setup-scroll").w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).scroll_edge_fade(28.0).child(sheet);
+    let sheet = col()
+        .key(page.key)
+        .w(width)
+        .gap(28.0)
+        .pt(if l.wide { 44.0 } else { 20.0 })
+        .pb(32.0)
+        .child(words)
+        .child(page.body)
+        .transition(turn)
+        .motion(motion::MOVE);
+    let scroll = col()
+        .key("setup-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(28.0)
+        .child(sheet);
 
     let mut foot = col().w(width).gap(4.0).pt(12.0).pb(if l.wide { 40.0 } else { 12.0 + l.safe[2] });
     if let Some(wrong) = m.setup.wrong.as_ref().filter(|w| w.field().is_none()) {
@@ -322,7 +343,14 @@ pub fn view(m: &Model, l: &Look) -> El {
     }
     foot = foot.child_if(page.main).child_if(page.skip);
 
-    let pane = col().h_full().grow(1.0).min_w(0.0).items_center().child(head(m, l, at, width)).child(scroll).child(col().w_full().items_center().child(foot));
+    let pane = col()
+        .h_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .items_center()
+        .child(head(m, l, at, width))
+        .child(scroll)
+        .child(col().w_full().items_center().child(foot));
     let page = row().w_full().h_full().fill(l.c.bg).pt(l.safe[0]).role("main").child(pane);
     if l.wide { page.child(picture(m, l, at)) } else { page }
 }
@@ -332,13 +360,37 @@ fn head(m: &Model, l: &Look, at: Step, width: f32) -> El {
     let deep = m.setup.picking.is_some() || m.setup.from_where || m.form.as_ref().is_some_and(|f| f.done.is_none());
     let can_go_back = at != Step::Owner && (deep || at != Step::Folders);
     let place = at.place().min(Step::ALL.len());
-    let mut bar = row().key("steps").role("progressbar").label(format!("Step {} of {}", (place + 1).min(7), 7)).range_value(place as f64, 0.0, 7.0).grow(1.0).gap(5.0).items_center();
+    let mut bar = row()
+        .key("steps")
+        .role("progressbar")
+        .label(format!("Step {} of {}", (place + 1).min(7), 7))
+        .range_value(place as f64, 0.0, 7.0)
+        .grow(1.0)
+        .gap(5.0)
+        .items_center();
     for i in 0..Step::ALL.len() {
-        let colour = if i < place { l.c.ink } else if i == place { l.c.pulse } else { l.c.line };
+        let colour = if i < place {
+            l.c.ink
+        } else if i == place {
+            l.c.pulse
+        } else {
+            l.c.line
+        };
         bar = bar.child(el().key(format!("s{i}")).grow(1.0).h(4.0).radius(2.0).fill(colour).motion(motion::MOVE));
     }
-    let way: El = if can_go_back { back(l, "Back", |m: &mut Model| m.setup_back()) } else { el().size(48.0, 48.0).items_center().child(sign(&icons::MARK, 32.0, l.c.ink)) };
-    row().w(width).h(64.0).gap(12.0).items_center().child(way).child(bar).child(l.small(if at == Step::Done { "Done".to_owned() } else { format!("{} of 7", place + 1) }).w_fit().nowrap())
+    let way: El = if can_go_back {
+        back(l, "Back", |m: &mut Model| m.setup_back())
+    } else {
+        el().size(48.0, 48.0).items_center().child(sign(&icons::MARK, 32.0, l.c.ink))
+    };
+    row()
+        .w(width)
+        .h(64.0)
+        .gap(12.0)
+        .items_center()
+        .child(way)
+        .child(bar)
+        .child(l.small(if at == Step::Done { "Done".to_owned() } else { format!("{} of 7", place + 1) }).w_fit().nowrap())
 }
 
 fn onward(l: &Look, m: &Model, words: &str) -> El {
@@ -371,9 +423,14 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
             "It searches a site you have an account with. Without one it can look after what you have, but not find anything new.",
             "Do this later",
         ),
-        Step::Grabber => {
-            connection(m, l, Role::Grabber, "What does the downloading?", "arrtery decides what to get. This is the program that fetches it.", "Do this later")
-        }
+        Step::Grabber => connection(
+            m,
+            l,
+            Role::Grabber,
+            "What does the downloading?",
+            "arrtery decides what to get. This is the program that fetches it.",
+            "Do this later",
+        ),
         Step::Quality => quality(m, l),
         Step::Subtitles if m.setup.from_where => {
             connection(m, l, Role::Subtitles, "Where do subtitles come from?", "Only for what has none inside already.", "Do this later")
@@ -392,7 +449,12 @@ fn owner(m: &Model, l: &Look) -> Page {
         .gap(22.0)
         .role("form")
         .label("Make your sign-in")
-        .child(Field::new("name", "Your name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(l, |m| Some(&mut m.setup.name), |_, tx| tx.focus(field_key("password"), true), None))
+        .child(Field::new("name", "Your name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
+            l,
+            |m| Some(&mut m.setup.name),
+            |_, tx| tx.focus(field_key("password"), true),
+            None,
+        ))
         .child(
             Field::new("password", "A password", &s.password)
                 .secret(s.shown)
@@ -429,14 +491,28 @@ fn folders(m: &Model, l: &Look) -> Page {
         let press = move |m: &mut Model| m.setup_pick(kind, None);
         let action = if path.is_some() { "Change" } else { "Choose" };
         let mut whole = col().key(words).w_full().gap(10.0).py(16.0).child(
-            row().w_full().gap(14.0).items_center().child(sign(&icons::FOLDER, 28.0, if path.is_some() { l.c.ink } else { l.c.soft })).child(about).child(
-                Button::new(format!("pick-{words}"), action, Loud::Soft).small().label(format!("{action} the folder for {}", words.to_lowercase())).go(l, press),
-            ),
+            row()
+                .w_full()
+                .gap(14.0)
+                .items_center()
+                .child(sign(&icons::FOLDER, 28.0, if path.is_some() { l.c.ink } else { l.c.soft }))
+                .child(about)
+                .child(
+                    Button::new(format!("pick-{words}"), action, Loud::Soft)
+                        .small()
+                        .label(format!("{action} the folder for {}", words.to_lowercase()))
+                        .go(l, press),
+                ),
         );
         if let Some(said) = folder.and_then(|f| f.said.as_deref()) {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.writable) {
-            whole = whole.child(notice(l, "said", None, "arrtery may look in this folder but not put anything there. Give it permission to write."));
+            whole = whole.child(notice(
+                l,
+                "said",
+                None,
+                "arrtery may look in this folder but not put anything there. Give it permission to write.",
+            ));
         }
         whole
     };
@@ -452,8 +528,20 @@ fn folders(m: &Model, l: &Look) -> Page {
             .child(hair(l))
             .child(line(Kind::Film, "Films", &s.films, found.and_then(|f| f.films.as_ref())))
             .child(hair(l)),
-        main: Some(Button::new("main", "Continue", Loud::Main).full(true).busy(s.busy).off(!ready).go(l, |m: &mut Model| m.setup_onward()).default_button()),
-        skip: (s.tv.is_none() != s.films.is_none()).then(|| l.small(if s.tv.is_none() { "No shows? Then leave that one empty." } else { "No films? Then leave that one empty." }).w_full().align(rune::Align::Center).py(12.0)),
+        main: Some(
+            Button::new("main", "Continue", Loud::Main)
+                .full(true)
+                .busy(s.busy)
+                .off(!ready)
+                .go(l, |m: &mut Model| m.setup_onward())
+                .default_button(),
+        ),
+        skip: (s.tv.is_none() != s.films.is_none()).then(|| {
+            l.small(if s.tv.is_none() { "No shows? Then leave that one empty." } else { "No films? Then leave that one empty." })
+                .w_full()
+                .align(rune::Align::Center)
+                .py(12.0)
+        }),
     }
 }
 
@@ -484,10 +572,18 @@ fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
     if let Some(browse) = &slot.value {
         here.clone_from(&browse.path);
         if let Some(up) = &browse.up {
-            list = list.child(row_of("up".into(), &icons::UP, "Up one level".into(), format!("Up one level, to {up}"), up.clone())).child(hair(l));
+            list = list
+                .child(row_of("up".into(), &icons::UP, "Up one level".into(), format!("Up one level, to {up}"), up.clone()))
+                .child(hair(l));
         }
         for folder in &browse.folders {
-            list = list.child(row_of(folder.path.clone(), &icons::FOLDER, folder.name.clone(), format!("Open {}", folder.name), folder.path.clone()));
+            list = list.child(row_of(
+                folder.path.clone(),
+                &icons::FOLDER,
+                folder.name.clone(),
+                format!("Open {}", folder.name),
+                folder.path.clone(),
+            ));
         }
         if browse.folders.is_empty() {
             list = list.child(l.soft("No folders in here.").py(16.0));
@@ -502,7 +598,10 @@ fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
         why: if here.is_empty() { "These are folders on the computer arrtery runs on.".into() } else { format!("You are in {here}") },
         body: list,
         main: Some(
-            Button::new("main", if here.is_empty() { "Use this folder".into() } else { format!("Use {here}") }, Loud::Main).full(true).off(slot.value.is_none() || here == "/").go(l, |m: &mut Model| m.setup_picked()),
+            Button::new("main", if here.is_empty() { "Use this folder".into() } else { format!("Use {here}") }, Loud::Main)
+                .full(true)
+                .off(slot.value.is_none() || here == "/")
+                .go(l, |m: &mut Model| m.setup_picked()),
         ),
         skip: None,
     }
@@ -534,7 +633,14 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
                             m.setup.back = false;
                             m.setup_choose(&id);
                         })
-                        .child(col().grow(1.0).shrink().gap(2.0).child(text(part.name.clone()).font(type_::HEADING).color(l.c.ink)).child(l.soft(part.about.clone())))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .gap(2.0)
+                                .child(text(part.name.clone()).font(type_::HEADING).color(l.c.ink))
+                                .child(l.soft(part.about.clone())),
+                        )
                         .child(sign(&icons::ONWARD, 22.0, l.c.soft)),
                 )
                 .child(hair(l));
@@ -558,7 +664,11 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
     } else if form.asks_door() {
         match &form.door {
             Doorway::Open(_) => col(),
-            _ => Button::new("main", format!("Sign in with {name}"), Loud::Main).full(true).glyph(&icons::AWAY).busy(form.door == Doorway::Opening).go(l, form::knock),
+            _ => Button::new("main", format!("Sign in with {name}"), Loud::Main)
+                .full(true)
+                .glyph(&icons::AWAY)
+                .busy(form.door == Doorway::Opening)
+                .go(l, form::knock),
         }
     } else {
         let words = if form.busy { format!("Asking {name}") } else { "Connect".into() };
@@ -589,10 +699,14 @@ fn quality(m: &Model, l: &Look) -> Page {
     if let (Some((tv, films)), Some(q)) = (m.setup_quality(), m.quality.value.as_ref()) {
         let free = |f: Option<&Folder>| f.and_then(|f| f.free_bytes);
         let folders = m.folders.value.as_ref();
-        body = body
-            .child(weigh(l, q, Kind::Show, "Shows", tv, free(folders.and_then(|f| f.tv.as_ref()))))
-            .child(hair(l))
-            .child(weigh(l, q, Kind::Film, "Films", films, free(folders.and_then(|f| f.films.as_ref()))));
+        body = body.child(weigh(l, q, Kind::Show, "Shows", tv, free(folders.and_then(|f| f.tv.as_ref())))).child(hair(l)).child(weigh(
+            l,
+            q,
+            Kind::Film,
+            "Films",
+            films,
+            free(folders.and_then(|f| f.films.as_ref())),
+        ));
     } else if let Some(failed) = &m.quality.failed {
         body = body.child(notice(l, "failed", None, &failed.said()));
     }
@@ -601,7 +715,14 @@ fn quality(m: &Model, l: &Look) -> Page {
         ask: "How good should it look?".into(),
         why: "Sharper and bigger copies look better and fill your disk sooner. You can choose differently for one film later.".into(),
         body,
-        main: Some(Button::new("main", "Continue", Loud::Main).full(true).busy(m.setup.busy).off(m.quality.value.is_none()).go(l, |m: &mut Model| m.setup_keep_quality()).default_button()),
+        main: Some(
+            Button::new("main", "Continue", Loud::Main)
+                .full(true)
+                .busy(m.setup.busy)
+                .off(m.quality.value.is_none())
+                .go(l, |m: &mut Model| m.setup_keep_quality())
+                .default_button(),
+        ),
         skip: None,
     }
 }
@@ -633,8 +754,24 @@ fn weigh(l: &Look, q: &Quality, kind: Kind, words: &str, now: Choice, free: Opti
         .w_full()
         .gap(14.0)
         .child(head)
-        .child(chips(&format!("How sharp, for {}", words.to_lowercase()), looks.into_iter().map(|look| chip(l, format!("{look:?}"), words::look(look), look == now.look, move |m: &mut Model| set(m, &|c| c.look = look))).collect::<Vec<_>>()))
-        .child(chips(&format!("How big, for {}", words.to_lowercase()), sizes.into_iter().map(|size| chip(l, format!("{size:?}"), words::size(size), size == now.size, move |m: &mut Model| set(m, &|c| c.size = size))).collect::<Vec<_>>()));
+        .child(chips(
+            &format!("How sharp, for {}", words.to_lowercase()),
+            looks
+                .into_iter()
+                .map(|look| {
+                    chip(l, format!("{look:?}"), words::look(look), look == now.look, move |m: &mut Model| set(m, &|c| c.look = look))
+                })
+                .collect::<Vec<_>>(),
+        ))
+        .child(chips(
+            &format!("How big, for {}", words.to_lowercase()),
+            sizes
+                .into_iter()
+                .map(|size| {
+                    chip(l, format!("{size:?}"), words::size(size), size == now.size, move |m: &mut Model| set(m, &|c| c.size = size))
+                })
+                .collect::<Vec<_>>(),
+        ));
     if let (Some(gb), Some(free)) = (gb, free) {
         let hours = (free as f64 / 1e9 / gb) as i64;
         let round = if hours > 100 { hours / 10 * 10 } else { hours };
@@ -665,11 +802,21 @@ fn languages(m: &Model, l: &Look) -> Page {
         why: "arrtery adds them to everything that does not have them yet. Choose as many as you want, or none.".into(),
         body: row().role("group").label("Subtitle languages").w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>()),
         main: Some(
-            Button::new("main", if names.is_empty() { "Continue without subtitles".into() } else if names.len() > 3 { format!("Continue with {} languages", names.len()) } else { format!("Continue with {}", words::listed(&names)) }, Loud::Main)
-                .full(true)
-                .busy(m.setup.busy)
-                .go(l, |m: &mut Model| m.setup_keep_languages())
-                .default_button(),
+            Button::new(
+                "main",
+                if names.is_empty() {
+                    "Continue without subtitles".into()
+                } else if names.len() > 3 {
+                    format!("Continue with {} languages", names.len())
+                } else {
+                    format!("Continue with {}", words::listed(&names))
+                },
+                Loud::Main,
+            )
+            .full(true)
+            .busy(m.setup.busy)
+            .go(l, |m: &mut Model| m.setup_keep_languages())
+            .default_button(),
         ),
         skip: None,
     }
@@ -682,9 +829,17 @@ fn done(m: &Model, l: &Look) -> Page {
     let mut line = |good: bool, words: String| {
         let (glyph, colour) = if good { (&icons::CHECK, l.c.ink) } else { (&icons::CLOCK, l.c.soft) };
         let words = if good { l.body(words) } else { l.soft(words) };
-        list = std::mem::replace(&mut list, col()).child(row().w_full().gap(12.0).child(sign(glyph, 24.0, colour)).child(words.grow(1.0).shrink()));
+        list = std::mem::replace(&mut list, col())
+            .child(row().w_full().gap(12.0).child(sign(glyph, 24.0, colour)).child(words.grow(1.0).shrink()));
     };
-    line(true, if videos > 0 { format!("{} found. arrtery is working out what they are.", words::count(videos as i64, "video")) } else { "Your folders are ready, and empty.".into() });
+    line(
+        true,
+        if videos > 0 {
+            format!("{} found. arrtery is working out what they are.", words::count(videos as i64, "video"))
+        } else {
+            "Your folders are ready, and empty.".into()
+        },
+    );
     for (role, yes, no) in [
         (Role::MediaServer, "hears about new files at once.", "Nothing tells your media server about new files yet."),
         (Role::Source, "is where arrtery looks.", "arrtery cannot find anything new yet."),
@@ -700,7 +855,13 @@ fn done(m: &Model, l: &Look) -> Page {
         ask: "That’s everything.".into(),
         why: String::new(),
         body: list,
-        main: Some(Button::new("main", "Open arrtery", Loud::Main).full(true).busy(m.setup.busy).go(l, |m: &mut Model| m.setup_finish()).default_button()),
+        main: Some(
+            Button::new("main", "Open arrtery", Loud::Main)
+                .full(true)
+                .busy(m.setup.busy)
+                .go(l, |m: &mut Model| m.setup_finish())
+                .default_button(),
+        ),
         skip: None,
     }
 }
@@ -713,10 +874,27 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
     let quality = m.setup.quality.is_some() || at.place() > Step::Quality.place();
     let nodes: [(Step, &'static Icon, &str, &str, Option<String>); 6] = [
         (Step::Source, &icons::FIND, "Find", "on a site you belong to", has(Role::Source)),
-        (Step::Quality, &icons::EYE, "Choose", "the copy that suits you", quality.then(|| m.setup_quality().map_or(String::new(), |(tv, _)| format!("{} {}", words::look(tv.look), words::size(tv.size).to_lowercase())))),
+        (
+            Step::Quality,
+            &icons::EYE,
+            "Choose",
+            "the copy that suits you",
+            quality.then(|| {
+                m.setup_quality()
+                    .map_or(String::new(), |(tv, _)| format!("{} {}", words::look(tv.look), words::size(tv.size).to_lowercase()))
+            }),
+        ),
         (Step::Grabber, &icons::FETCH, "Download", "with a program for that", has(Role::Grabber)),
         (Step::Folders, &icons::FOLDER, "File", "under the right name", folders),
-        (Step::Subtitles, &icons::WORDS, "Add subtitles", "in your languages", (at == Step::Done).then(|| words::listed(&m.setup_languages().iter().map(|c| words::language(c)).collect::<Vec<_>>())).filter(|s| !s.is_empty())),
+        (
+            Step::Subtitles,
+            &icons::WORDS,
+            "Add subtitles",
+            "in your languages",
+            (at == Step::Done)
+                .then(|| words::listed(&m.setup_languages().iter().map(|c| words::language(c)).collect::<Vec<_>>()))
+                .filter(|s| !s.is_empty()),
+        ),
         (Step::MediaServer, &icons::SCREEN, "Watch", "in the app you know", has(Role::MediaServer)),
     ];
     let mut list = col().role("list").label("How arrtery works").gap(0.0);
@@ -730,7 +908,12 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
             (l.c.raised, l.c.soft, l.c.line)
         };
         if i > 0 {
-            list = list.child(row().w(52.0).h(34.0).justify_center().a11y_hidden().child(el().key(format!("line{i}")).w(2.0).h_full().fill(if now { l.c.pulse } else { l.c.line }).motion(motion::MOVE)));
+            list =
+                list.child(
+                    row().w(52.0).h(34.0).justify_center().a11y_hidden().child(
+                        el().key(format!("line{i}")).w(2.0).h_full().fill(if now { l.c.pulse } else { l.c.line }).motion(motion::MOVE),
+                    ),
+                );
         }
         let second = with.unwrap_or_else(|| how.to_owned());
         list = list.child(
@@ -740,8 +923,23 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
                 .label(format!("{what}: {second}"))
                 .gap(18.0)
                 .items_center()
-                .child(el().key("dot").size(52.0, 52.0).radius(26.0).center().fill(fill).border(1.0, edge).motion(motion::MOVE).child(sign(glyph, 24.0, ink)))
-                .child(col().gap(1.0).w(230.0).child(text(what).font(type_::STRONG).color(if now || set { l.c.ink } else { l.c.soft })).child(text(second).font(type_::SMALL).color(l.c.soft).truncate_middle())),
+                .child(
+                    el().key("dot")
+                        .size(52.0, 52.0)
+                        .radius(26.0)
+                        .center()
+                        .fill(fill)
+                        .border(1.0, edge)
+                        .motion(motion::MOVE)
+                        .child(sign(glyph, 24.0, ink)),
+                )
+                .child(
+                    col()
+                        .gap(1.0)
+                        .w(230.0)
+                        .child(text(what).font(type_::STRONG).color(if now || set { l.c.ink } else { l.c.soft }))
+                        .child(text(second).font(type_::SMALL).color(l.c.soft).truncate_middle()),
+                ),
         );
     }
     col().key("picture").w_frac(0.42).h_full().fill(l.c.raised).center().child(list)

@@ -60,7 +60,19 @@ pub fn scroller(l: &Look, page: El) -> El {
 fn top(m: &Model, l: &Look) -> El {
     let mut bar = row().role("navigation").label("Main").w(l.width).h(TOP).px(l.margin()).gap(4.0).items_center();
     bar = bar.child(
-        row().key("mark").role("link").label("arrtery, home").gap(9.0).h(44.0).items_center().mr(22.0).radius(10.0).focusable(true).on_press(|m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx)).child(sign(&icons::MARK, 24.0, l.c.ink)).child(text("arrtery").font(type_::HEADING).color(l.c.ink)),
+        row()
+            .key("mark")
+            .role("link")
+            .label("arrtery, home")
+            .gap(9.0)
+            .h(44.0)
+            .items_center()
+            .mr(22.0)
+            .radius(10.0)
+            .focusable(true)
+            .on_press(|m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx))
+            .child(sign(&icons::MARK, 24.0, l.c.ink))
+            .child(text("arrtery").font(type_::HEADING).color(l.c.ink)),
     );
     for (route, words, _) in PLACES {
         let on = m.route.tab() == route;
@@ -84,7 +96,17 @@ fn top(m: &Model, l: &Look) -> El {
             link = link.child(tally(l, waiting(m, route)));
         }
         if on {
-            link = link.child(el().key("here").absolute(14.0, 36.0).w(18.0).h(3.0).radius(1.5).fill(l.c.ink).matched("here").motion(motion::MOVE).a11y_hidden());
+            link = link.child(
+                el().key("here")
+                    .absolute(14.0, 36.0)
+                    .w(18.0)
+                    .h(3.0)
+                    .radius(1.5)
+                    .fill(l.c.ink)
+                    .matched("here")
+                    .motion(motion::MOVE)
+                    .a11y_hidden(),
+            );
         }
         if route == Route::Settings {
             bar = bar.child(el().grow(1.0));
@@ -119,7 +141,17 @@ fn bottom(m: &Model, l: &Look) -> El {
             .child(face)
             .child(text(words).font(type_::SMALL_STRONG.size_of(11.5)).color(ink));
         if on {
-            link = link.child(el().key("here").absolute(((l.width - 12.0) / 5.0 - 18.0) / 2.0, 0.0).w(18.0).h(3.0).radius(1.5).fill(l.c.ink).matched("here").motion(motion::MOVE).a11y_hidden());
+            link = link.child(
+                el().key("here")
+                    .absolute(((l.width - 12.0) / 5.0 - 18.0) / 2.0, 0.0)
+                    .w(18.0)
+                    .h(3.0)
+                    .radius(1.5)
+                    .fill(l.c.ink)
+                    .matched("here")
+                    .motion(motion::MOVE)
+                    .a11y_hidden(),
+            );
         }
         bar = bar.child(link);
     }
@@ -131,13 +163,30 @@ fn named(words: &str, waiting: usize) -> String {
 }
 
 fn tally(l: &Look, n: usize) -> El {
-    row().h(18.0).min_w(18.0).px(5.0).radius(9.0).center().fill(l.c.amber).a11y_hidden().child(text(n.to_string()).font(type_::SMALL_STRONG.size_of(11.5)).color(if l.dark { l.c.bg } else { l.c.raised }))
+    row()
+        .h(18.0)
+        .min_w(18.0)
+        .px(5.0)
+        .radius(9.0)
+        .center()
+        .fill(l.c.amber)
+        .a11y_hidden()
+        .child(text(n.to_string()).font(type_::SMALL_STRONG.size_of(11.5)).color(if l.dark { l.c.bg } else { l.c.raised }))
 }
 
 fn toast(l: &Look, words: &str) -> El {
     let up = if l.wide { 28.0 } else { BOTTOM + l.safe[2] + 14.0 };
     row().key("toast").pin(Some(20.0), None, Some(20.0), Some(up)).justify_center().raise().child(
-        row().key("words").max_w_full().px(20.0).py(13.0).radius(24.0).fill(l.c.ink).shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28)).child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap().shrink()).transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
+        row()
+            .key("words")
+            .max_w_full()
+            .px(20.0)
+            .py(13.0)
+            .radius(24.0)
+            .fill(l.c.ink)
+            .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.28))
+            .child(text(words.to_owned()).font(type_::STRONG).color(l.c.bg).wrap().shrink())
+            .transition(Transition::offset(0.0, 18.0).combined(Transition::opacity())),
     )
 }
 

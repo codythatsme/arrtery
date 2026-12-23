@@ -108,7 +108,11 @@ fn every_question_is_asked_as_agreed() {
     };
     let kept = NewConnection { settings: settings(&[("address", "http://192.168.1.10:8080"), ("category", "arrtery")]), ..sab.clone() };
     let wrong = NewConnection { settings: settings(&[("address", "http://192.168.1.10:8080"), ("key", "wrong")]), ..sab.clone() };
-    let plex = NewConnection { part: "plex".into(), settings: settings(&[("address", "http://192.168.1.10:32400")]), ticket: Some("t-5d0c2f".into()) };
+    let plex = NewConnection {
+        part: "plex".into(),
+        settings: settings(&[("address", "http://192.168.1.10:32400")]),
+        ticket: Some("t-5d0c2f".into()),
+    };
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();

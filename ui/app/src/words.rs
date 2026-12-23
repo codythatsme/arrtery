@@ -120,6 +120,12 @@ pub fn part_of_day(clock: Clock, now: i64) -> String {
     format!("{} {part}", weekday(days_of(t)))
 }
 
+/// The first letter large, for words that stand alone.
+pub fn capital(words: &str) -> String {
+    let mut all = words.chars();
+    all.next().map(|c| c.to_uppercase().chain(all).collect()).unwrap_or_default()
+}
+
 pub fn count(n: i64, thing: &str) -> String {
     if n == 1 { format!("1 {thing}") } else { format!("{} {thing}s", thousands(n)) }
 }
@@ -295,10 +301,23 @@ mod tests {
 
     #[test]
     fn the_past_and_the_future_read_naturally() {
-        for (before, says) in [(5, "just now"), (60, "1 minute ago"), (3 * 3600, "3 hours ago"), (27 * 3600, "yesterday"), (3 * 86400, "on Monday"), (30 * 86400, "24 November")] {
+        for (before, says) in [
+            (5, "just now"),
+            (60, "1 minute ago"),
+            (3 * 3600, "3 hours ago"),
+            (27 * 3600, "yesterday"),
+            (3 * 86400, "on Monday"),
+            (30 * 86400, "24 November"),
+        ] {
             assert_eq!(ago(NOW - before, UTC, NOW), says);
         }
-        for (after, says) in [(5, "in a moment"), (720, "in 12 minutes"), (4 * 3600, "at 23:40"), (5 * 3600, "tomorrow at 00:40"), (50 * 3600, "on Saturday at 21:40")] {
+        for (after, says) in [
+            (5, "in a moment"),
+            (720, "in 12 minutes"),
+            (4 * 3600, "at 23:40"),
+            (5 * 3600, "tomorrow at 00:40"),
+            (50 * 3600, "on Saturday at 21:40"),
+        ] {
             assert_eq!(until(NOW + after, UTC, NOW), says);
         }
     }
@@ -312,7 +331,10 @@ mod tests {
 
     #[test]
     fn sizes_and_lengths() {
-        assert_eq!([space(3_104_000_000), space(2_140_000_000_000), space(640_000_000), space(24_800_000_000), space(999_900_000_000)], ["3.1 GB", "2.1 TB", "640 MB", "25 GB", "1 TB"]);
+        assert_eq!(
+            [space(3_104_000_000), space(2_140_000_000_000), space(640_000_000), space(24_800_000_000), space(999_900_000_000)],
+            ["3.1 GB", "2.1 TB", "640 MB", "25 GB", "1 TB"]
+        );
         assert_eq!([an_hour(0.7), an_hour(3.0), an_hour(28.0)], ["about 0.7 GB an hour", "about 3 GB an hour", "about 28 GB an hour"]);
         assert_eq!([left(20), left(240), left(5400)], ["less than a minute left", "4 minutes left", "1 h 30 min left"]);
         assert_eq!([length(48), length(112), length(120)], ["48 min", "1 h 52 min", "2 h"]);

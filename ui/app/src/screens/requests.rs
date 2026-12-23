@@ -19,7 +19,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
                     who.push(w.who.name.clone());
                 }
             }
-            if who.len() > 3 { format!("{} people asked for something.", who.len()) } else { format!("{} asked for something.", words::listed(&who)) }
+            if who.len() > 3 {
+                format!("{} people asked for something.", who.len())
+            } else {
+                format!("{} asked for something.", words::listed(&who))
+            }
         }
     };
     let mut page = col().w_full().max_w(720.0).gap(if l.wide { 40.0 } else { 28.0 }).child(l.voice(voice));
@@ -29,7 +33,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         page = page.child(notice(l, "failed", None, &why.said()));
     }
     if m.wants.value.is_some() && wants.is_empty() {
-        page = page.child(empty(l, "When somebody asks, it shows up here", "Friends can ask by adding things to their Plex watchlist."));
+        page = page.child(empty(
+            l,
+            "When somebody asks, it shows up here",
+            "Connect a watchlist in Settings, and friends can ask by adding things to theirs.",
+        ));
     }
     let mut list = col().w_full().gap(24.0);
     for (i, w) in wants.iter().enumerate() {
@@ -45,8 +53,18 @@ fn buttons(l: &Look, w: &Want) -> El {
     let id = w.id;
     row()
         .gap(8.0)
-        .child(Button::new("yes", "Yes", Loud::Main).small().label(format!("Yes to {}", w.title.title)).go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, true, tx)))
-        .child(Button::new("no", "No", Loud::Soft).small().label(format!("No to {}", w.title.title)).go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, false, tx)))
+        .child(
+            Button::new("yes", "Yes", Loud::Main)
+                .small()
+                .label(format!("Yes to {}", w.title.title))
+                .go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, true, tx)),
+        )
+        .child(
+            Button::new("no", "No", Loud::Soft)
+                .small()
+                .label(format!("No to {}", w.title.title))
+                .go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, false, tx)),
+        )
 }
 
 /// A want in passing, on the front page.
@@ -69,7 +87,15 @@ pub fn want(m: &Model, l: &Look, w: &Want) -> El {
 fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
     let id = w.title.id;
     let width = if l.wide { 132.0 } else { 104.0 };
-    let art = rune::el().key("open").role("link").label(format!("Open {}", w.title.title)).focusable(true).radius(10.0).press_scale(0.98).on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx)).child(poster(&m.posters, l, &w.title, width, width * 1.5, 10.0));
+    let art = rune::el()
+        .key("open")
+        .role("link")
+        .label(format!("Open {}", w.title.title))
+        .focusable(true)
+        .radius(10.0)
+        .press_scale(0.98)
+        .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
+        .child(poster(&m.posters, l, &w.title, width, width * 1.5, 10.0));
     let mut facts = vec![if w.title.kind == Kind::Film { "Film".to_owned() } else { "Show".to_owned() }];
     facts.extend(w.title.year.map(|y| y.to_string()));
     facts.extend(w.about_bytes.map(|b| format!("about {}", words::space(b))));

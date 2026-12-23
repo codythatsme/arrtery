@@ -112,7 +112,10 @@ mod tests {
                     got.extend_from_slice(&bit[..n]);
                     let text = String::from_utf8_lossy(&got).into_owned();
                     let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
-                    let long = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").and_then(|n| n.parse().ok())).unwrap_or(0);
+                    let long = head
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").and_then(|n| n.parse().ok()))
+                        .unwrap_or(0);
                     if body.len() >= long {
                         break;
                     }
@@ -130,7 +133,8 @@ mod tests {
 
     #[test]
     fn changes_carry_the_header_and_the_sign_in_is_kept() {
-        let (base, asked) = server(vec![ok("Set-Cookie: arrtery=abc; HttpOnly; SameSite=Strict\r\n", "{\"name\":\"Robin\"}"), ok("", "{}")]);
+        let (base, asked) =
+            server(vec![ok("Set-Cookie: arrtery=abc; HttpOnly; SameSite=Strict\r\n", "{\"name\":\"Robin\"}"), ok("", "{}")]);
         let client = Client::default();
         let reply = client.fetch(&base, &super::super::asks::sign_in("Robin", "secret words").raw).unwrap();
         assert_eq!(reply, (200, "{\"name\":\"Robin\"}".into()));
