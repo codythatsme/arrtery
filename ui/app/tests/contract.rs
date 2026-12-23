@@ -49,7 +49,7 @@ fn every_example_is_read_whole() {
         match (method, bits.as_slice()) {
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
-            ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match" | "want"] | ["recognition", _] | ["orders"])
+            ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match" | "want"] | ["recognition", ..] | ["orders"])
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
             | ("PUT", ["titles", _, "quality"])
@@ -147,6 +147,8 @@ fn every_question_is_asked_as_agreed() {
         asks::drop_key(2).raw,
         asks::order_connections(&[6, 2]).raw,
         asks::recognition().raw,
+        asks::go_through(true).raw,
+        asks::go_through(false).raw,
         asks::recognise(3, known.unclear[0].guesses.first()).raw,
         asks::recognise(3, None).raw,
         asks::find(" moth", None).raw,

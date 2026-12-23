@@ -36,11 +36,18 @@ pub fn replaced(m: &Model, l: &Look) -> Option<El> {
     Some(row().w_full().child(ask.go(l, move |m: &mut Model| m.desk.sure = Some(this.clone()))))
 }
 
-/// Doing without films or without shows. One of the two has to stay.
-pub fn give_up(m: &Model, l: &Look) -> Option<El> {
-    let (Some(_), Some(_)) = (m.folder(Kind::Show), m.folder(Kind::Film)) else { return None };
-    let mut ways = row().w_full().flex_wrap().gap(8.0);
+/// Looking through the folders right now, and doing without films or without shows. One of the two has to stay.
+pub fn folder_ways(m: &Model, l: &Look) -> Option<El> {
+    let (tv, films) = (m.folder(Kind::Show).is_some(), m.folder(Kind::Film).is_some());
+    if !tv && !films {
+        return None;
+    }
+    let again = Button::new("again", "Look through them now", Loud::Soft).small();
+    let mut ways = row().w_full().flex_wrap().gap(8.0).child(again.go(l, |m: &mut Model, tx: &mut Tx| m.go_through(true, tx)));
     for (kind, what) in [(Kind::Show, "shows"), (Kind::Film, "films")] {
+        if !tv || !films {
+            break;
+        }
         let folder = m.folder(kind)?;
         let this = format!("folder-{what}");
         if m.desk.sure.as_ref() == Some(&this) {
@@ -61,7 +68,7 @@ pub fn give_up(m: &Model, l: &Look) -> Option<El> {
             m.desk.sure = Some(this.clone());
         }));
     }
-    Some(ways.key("give-up"))
+    Some(ways.key("folder-ways"))
 }
 
 /// `Advanced` as somebody types it.

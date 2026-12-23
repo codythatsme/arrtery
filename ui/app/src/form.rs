@@ -60,7 +60,8 @@ impl Form {
             door: Doorway::Shut,
             by_hand: was.is_some(),
             shown: false,
-            more: false,
+            // Folding everything away would leave a page with nothing on it.
+            more: !part.settings.iter().any(|s| s.needed),
             busy: false,
             tried: None,
             failed: None,

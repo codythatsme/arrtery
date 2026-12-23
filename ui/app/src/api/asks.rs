@@ -183,6 +183,10 @@ pub fn health() -> Ask<Health> {
 pub fn recognition() -> Ask<Recognition> {
     get("/api/recognition")
 }
+/// Goes through the folders now, or rests until somebody says to go on.
+pub fn go_through(on: bool) -> Ask<Done> {
+    post("/api/recognition", json!({"do": if on { "go" } else { "stop" }}))
+}
 /// What an unclear folder is, or, without a title, that arrtery should leave it alone.
 pub fn recognise(id: u64, is: Option<&Found>) -> Ask<Done> {
     post(format!("/api/recognition/{id}"), is.map_or_else(|| json!({"never": true}), |f| json!({"kind": f.kind, "ids": f.ids})))
