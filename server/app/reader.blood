@@ -129,6 +129,9 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
     let settled = store.settled_names(title)?
     let placed: Vec<store.Placed> = []
     let unsure: Vec<store.Unsure> = []
+    let had: Vec<core.UnitId> = []
+    for x in f.around.files { had.append_cloned(x.units) }
+    let odd: Vec<(str, str)> = []
     for e in n.videos {
         if settled.find({ s => s.name == e.path }) is .Some(s) && !s.units.is_empty() {
             placed.push(store.Placed { path: e.path.clone(), units: s.units.clone() })
@@ -139,11 +142,14 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
         let m = core.place_in(k, v, e.path, alone)
         if m.sure is .Certain && !m.units.is_empty() {
             placed.push(store.Placed { path: e.path.clone(), units: m.units.clone() })
+            had.append_cloned(m.units)
             continue
         }
         let said = match m.sure { .Unsure { said } | .No { said } => said.clone(), _ => "" }
-        unsure.push(store.Unsure { name: e.path.clone(), said: if said == "" { "The name does not say which episode it is." } else { said }, could_be: likely_units(k, v, e.path, f.around.files) })
+        odd.push((e.path.clone(), if said == "" { "The name does not say which episode it is." } else { said }))
     }
+    // Only now is it known what is still missing.
+    for (path, said) in odd { unsure.push(store.Unsure { name: path.clone(), said: said.clone(), could_be: likely_units(k, v, path, had) }) }
     let now = Now.seconds()
     store.settle_newcomer(n.id, title, placed, unsure, now)?
     if unsure.len() > 0 && n.asked is .None && n.tries == 0 {
@@ -154,7 +160,7 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
 }
 
 /// What a video could be: what its name allows, or else what is still missing of its season.
-fn likely_units(k: parse.Known, v: core.Volume, path: str, files: Vec<core.File>) -> Vec<core.UnitId> {
+fn likely_units(k: parse.Known, v: core.Volume, path: str, had: Vec<core.UnitId>) -> Vec<core.UnitId> {
     let out: Vec<core.UnitId> = []
     for g in core.could_be(k, v.title.id, parse.read(core.name_of(path))) { if g.len() == 1 && !out.contains(g[0]) { out.push(g[0]) } }
     if !out.is_empty() { return out }
@@ -163,7 +169,7 @@ fn likely_units(k: parse.Known, v: core.Volume, path: str, files: Vec<core.File>
     let season = core.season_above(folders)
     for u in v.units {
         if season.is_some() && u.season() != season { continue }
-        if out.len() >= 30 || files.any({ f => f.units.contains(u.id) }) { continue }
+        if out.len() >= 30 || had.contains(u.id) { continue }
         out.push(u.id)
     }
     out
