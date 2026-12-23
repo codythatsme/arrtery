@@ -1,0 +1,110 @@
+/// `arrtery.Web` over libcurl. A call holds its thread until it ends, so it belongs in a task and never in an HTTP
+/// handler; `wait_ms` is the longest it can take, redirects included.
+///
+/// Certificates are always checked. At most five redirects are followed, never from https to http; one that leads to
+/// another address gets no headers that could hold a key, and never a body. Answers are unpacked before they are
+/// measured against `most`. No proxy is used, whatever the environment says.
+namespace native
+
+@derive(Copy, Eq, Show) pub enum Reach { Anywhere, OnlyThisMachine }
+
+/// A development build talks to nobody but this machine, unless ARRTERY_ALLOW_REAL, given as `allowed`, is 1.
+pub fn Reach.of(development: bool, allowed: str) -> Reach { if development && allowed != "1" { .OnlyThisMachine } else { .Anywhere } }
+
+/// `trust` is a file of certificates to believe instead of the system's; empty means the system's.
+pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C } {
+    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } { send_one(reach, trust, ask)? }
+}
+
+/// Ends every call within a second or so, and fails those that come after. For when arrtery is told to stop.
+pub fn hang_up() needs { C } { C.web_stop(1) }
+
+priv fn send_one(reach: Reach, trust: str, ask: arrtery.Ask) -> arrtery.Answer needs { C } fails { arrtery.Snag } {
+    if !plain_method(ask.method) { fail unusable("That is not a kind of request.") }
+    let lines = ""
+    for h in ask.headers {
+        // A line break in a value would let whoever wrote it add headers, or a second request.
+        if h.key.is_empty() || !one_line(h.key) || !one_line(h.value) || h.key.contains(":") { fail unusable("A name or key for that request has a character in it that cannot be sent.") }
+        std.text.push(mut lines, "${h.key}: ${h.value}\n")
+    }
+    let call = provide { std.mem.Arena } {
+        let method = std.ffi.CStr.from_str(ask.method) catch { _ => fail unusable("That is not a kind of request.") }
+        let url = std.ffi.CStr.from_str(ask.url) catch { _ => fail unusable(NO_ADDRESS) }
+        let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("That is not a file of certificates.") }
+        let wait = std.num.clamp(ask.wait_ms, 1, 3_600_000).to_i64()
+        C.web_send(method, url, lines, ask.body, wait, ask.most, if reach == .OnlyThisMachine { 1 } else { 0 }, file)
+    }
+    if call == 0 { fail arrtery.Snag { cause: .Unclear, said: "This machine is out of memory." } }
+    defer C.web_free(call)
+    let why = C.web_why(call)
+    if why != 0 { fail web_snag(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask) }
+    let headers = read_headers(std.text.from_utf8_lossy(part(call, 0)))
+    arrtery.Answer { status: C.web_status(call).to_u32(), headers, body: part(call, 1) }
+}
+
+priv const NO_ADDRESS: str = "That is not a web address. It should begin with http:// or https://."
+
+priv fn unusable(said: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: said.clone() } }
+priv fn plain_method(m: str) -> bool {
+    if m.is_empty() || m.len() > 16 { return false }
+    for b in std.bytes.of_str(m) { if b < 'A' || b > 'Z' { return false } }
+    true
+}
+priv fn one_line(s: str) -> bool { !s.contains("\n") && !s.contains("\r") && !s.contains("\0") }
+
+priv fn part(call: u64, which: i32) -> Vec<u8> needs { C } {
+    let none: Vec<u8> = []
+    let out: Vec<u8> = Vec.filled(C.web_part(call, which, mut none).to_u64(), 0)
+    let _ = C.web_part(call, which, mut out)
+    out
+}
+
+/// The status line has no colon before its first space and falls out by itself. What described the packed body is
+/// left out, because the body is not packed any more.
+priv fn read_headers(head: str) -> Vec<arrtery.Pair> {
+    let all: Vec<arrtery.Pair> = []
+    let packed = false
+    for line in head.split("\n") {
+        if line.starts_with("HTTP/") { continue }
+        let at = line.find(":") catch { std.NotFound { .. } => continue }
+        let key = line[..at].trim()
+        if std.text.eq_ignore_ascii_case(key, "content-encoding") { packed = true; continue }
+        all.push(arrtery.Pair { key, value: line[at + 1..].trim() })
+    }
+    if packed { all.retain { h => !std.text.eq_ignore_ascii_case(h.key, "content-length") } }
+    all
+}
+
+/// The numbers are the list at the top of web.c.
+priv fn web_snag(why: i32, code: i32, at: str, ask: arrtery.Ask) -> arrtery.Snag needs { C } {
+    let (cause, said): (arrtery.Cause, str) = match why {
+        1 => (.Setup, if at == "" { NO_ADDRESS } else { "$at wants to send arrtery on to something that is not a web address." })
+        2 => (.Setup, "This is a development build and talks to this machine only. $at is somewhere else. ARRTERY_ALLOW_REAL=1 lifts that.")
+        3 => (.Offline, "There is no $at, or this machine cannot look up names right now.")
+        4 => (.Offline, "$at does not answer.")
+        5 => (.Offline, "$at took longer than ${seconds(ask.wait_ms)}.")
+        6 => (.Unclear, "$at sent more than ${size(ask.most)}, which cannot be right.")
+        7 => (.Setup, "$at keeps sending arrtery somewhere else.")
+        8 => (.Setup, "A protected address wants to send arrtery on to $at without protection. arrtery did not go.")
+        9 => (.Setup, "The certificate of $at is out of date, or this machine's clock is wrong.")
+        10 => (.Setup, "The certificate of $at is not from anyone this machine trusts.")
+        11 => (.Setup, "The certificate of $at belongs to another name.")
+        12 => (.Setup, "$at does not speak https. Is the address right?")
+        13 => (.Offline, "$at hung up before it had answered.")
+        14 => (.Setup, "What answers at $at is not a website.")
+        15 => (.Offline, "arrtery is stopping.")
+        16 => (.Setup, "This machine has no list of certificates to trust. On Debian and Ubuntu the package is ca-certificates.")
+        _ => (.Unclear, "Talking to $at failed: ${curl_words(code)}.")
+    }
+    arrtery.Snag { cause, said }
+}
+priv fn curl_words(code: i32) -> str needs { C } {
+    let out: Vec<u8> = Vec.filled(256, 0)
+    let n = C.web_words(code, mut out)
+    text_in(out, n)
+}
+priv fn seconds(ms: u64) -> str {
+    let s = std.num.max(ms / 1_000, 1)
+    if s == 1 { "a second" } else { "$s seconds" }
+}
+priv fn size(bytes: u64) -> str { if bytes < 1_048_576 { "${bytes / 1024} kB" } else { "${bytes / 1_048_576} MB" } }

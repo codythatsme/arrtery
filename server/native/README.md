@@ -1,0 +1,75 @@
+# native
+
+SQLite, libcurl and a few disk calls, each behind a service. No other package of arrtery touches C.
+
+| | Service | Layers |
+|---|---|---|
+| [`db.blood`](db.blood) | `native.Db` | `Db.Open(path, …)`, and `Db.Memory` for tests |
+| [`web.blood`](web.blood) | `arrtery.Web` | `Curl(reach, trust)`. Extensions test against `arrtery.Web.Canned([…])` |
+| [`disk.blood`](disk.blood) | `native.Disk` | `Disk.Real`, and `Disk.Pretend(folder)` for tests |
+
+## Using it
+
+```blood
+// package.blood
+Dep { name: "native", caps: [.Clock], allow_ffi: true }
+Dep { name: "sql", source: .Blood, caps: [.Clock] }       // for sql"…" and @derive(sql.Row)
+```
+
+`main` and every test provide the C functions first, and the layers inside:
+
+```blood
+provide { std.tasks.PoolTasks, native.C } {
+    provide { native.Db.Open("/data/arrtery.db", .{}), native.Curl(reach, ""), native.Disk.Real } { … }
+}
+```
+
+Blood lets only `main` and tests do this. A package that wires in a helper function needs `ffi: Ffi {}` in its own `package.blood` as well.
+
+## The database
+
+A query is `sql"…"` with its values in it, and a row is a struct with `@derive(sql.Row)`. Both come from Blood's [`pkg/sql`](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/sql), which is plain Blood. Its `sql.Db` service is not used: its errors carry no words, and cannot tell a full disk from a typing mistake.
+
+```blood
+@derive(sql.Row) struct Film { id: i64, name: str, year: Option<u32> }
+
+let all = native.rows<Film>(sql"SELECT id, name, year FROM films WHERE year > $year")?
+let n = native.value<u64>(sql"SELECT count(*) FROM films")?
+let id = native.write { mut tx =>
+    let id = tx.run(sql"INSERT INTO films(name) VALUES ($name)")?.id
+    tx.run(sql"INSERT INTO news(said) VALUES (${"$name was added"})")?
+    id
+}?
+```
+
+- `rows`, `one`, `first`, `value` and `column` read on their own connections and never wait for a write. `run` is one change by itself. `write` is several or none. `read` is several questions with one answer behind them. `reshape` is a `write` for migrations that rebuild a table.
+- Inside a transaction, ask through its `tx`. Asking beside it does not see what it changed; a second `write` in there waits for itself and fails as `Busy` after ten seconds.
+- `write` returns what its last line gives, so a last line like `tx.run(…)?` makes it a `Done`. Write `let _ =` in front when nobody wants it.
+- A list goes in as `sql"… WHERE id IN ${sql.list(ids)}"`. An empty list is `Wrong`, so check first.
+- A power cut may take back the last moments before it, never corrupt the file. SIGKILL and a crash take back nothing.
+- `NaN` is stored as NULL. That is SQLite's doing.
+
+## Requests
+
+`Reach.OnlyThisMachine` is for development builds: `Reach.of(development, allowed)` with `ARRTERY_ALLOW_REAL` decides. It is checked against the address each connection is really made to. A call blocks its thread for up to `wait_ms`; `native.hang_up()` ends them all when arrtery stops. The caller may not set `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Accept-Encoding` or `Expect`; they are dropped. A body has no `Content-Type` unless one is given.
+
+## Building
+
+| | Needs |
+|---|---|
+| macOS, arm64 | The command line tools. libcurl is part of the system. |
+| Debian 12 and newer, Ubuntu 22.04 and newer; x86-64 and arm64 | To build: `clang libc6-dev libcurl4-openssl-dev`. To run: `ca-certificates` and `libcurl4`, called `libcurl4t64` from Debian 13 and Ubuntu 24.04 on. |
+
+Blood wants clang 16 or newer. On Debian 12 the package is `clang-16`; Ubuntu 22.04 has none that new, so take it from [apt.llvm.org](https://apt.llvm.org).
+
+`-lcurl` is the only thing linked, on every system. SQLite is compiled from [`vendor/`](vendor/README.md) with the settings in [`c/sqlite.c`](c/sqlite.c).
+
+## Tests
+
+```sh
+blood test native                     # needs python3 and openssl for the website in site/
+server/native/kill/kill.py            # kills a writing process 40 times
+python3 server/native/vendor/check.py # is the SQLite here the published one
+```
+
+On Linux `/dev/shm` serves as the second disk for the copying tests. On a Mac that test does nothing unless `ARRTERY_OTHER_DISK` names a folder on another disk; `disk_tests.blood` says how to make one.

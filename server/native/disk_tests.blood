@@ -1,0 +1,141 @@
+namespace native
+
+fn text_at(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+fn trouble_of(r: Result<(), DiskTrouble>) -> Option<DiskWhy> { if r is .Err(t) { .Some(t.why) } else { .None } }
+
+test "room, and whether two folders share a disk" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let r = Disk.room(dir)?
+        assert r.free > 0 && r.free <= r.total && r.total > 1_000_000_000
+        std.sys.Fs.create_dir("$dir/a")?
+        assert Disk.together(dir, "$dir/a")?
+        assert !Disk.together(dir, "/dev")?          // always a disk of its own
+        assert (try Disk.room("$dir/no")) is .Err(DiskTrouble { why: .Missing, .. })
+        assert (try Disk.together(dir, "$dir/no")) is .Err(DiskTrouble { why: .Missing, .. })
+    } }
+}
+
+test "a link is a second name, and takes nobody's place" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        std.sys.Fs.write("$dir/a", std.bytes.of_str("film"))?
+        Disk.link("$dir/a", "$dir/b")?
+        Disk.settle(dir)?
+        assert std.sys.Fs.stat("$dir/a")?.inode == std.sys.Fs.stat("$dir/b")?.inode
+        assert trouble_of(try Disk.link("$dir/a", "$dir/b")) == .Some(.Taken)
+        assert trouble_of(try Disk.link("$dir/no", "$dir/c")) == .Some(.Missing)
+        // What a download brings may point anywhere.
+        std.sys.Fs.symlink("/etc/hosts", "$dir/trap")?
+        assert trouble_of(try Disk.link("$dir/trap", "$dir/c")) == .Some(.Unfit)
+        assert trouble_of(try copy("$dir/trap", "$dir/c", { _, _ => true })) == .Some(.Unfit)
+        assert trouble_of(try copy(dir, "$dir/c", { _, _ => true })) == .Some(.Unfit)
+        assert !std.sys.Fs.exists("$dir/c")?
+        // A root may be reached through one, though.
+        std.sys.Fs.symlink(dir, "$dir/root")?
+        Disk.settle("$dir/root")?
+        assert Disk.together(dir, "$dir/root")?
+    } }
+}
+
+test "a rename replaces only when told to" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        std.sys.Fs.write("$dir/new", std.bytes.of_str("new"))?
+        std.sys.Fs.write("$dir/old", std.bytes.of_str("old"))?
+        assert trouble_of(try Disk.rename("$dir/new", "$dir/old", false)) == .Some(.Taken)
+        assert text_at("$dir/old")? == "old" && text_at("$dir/new")? == "new"
+        Disk.rename("$dir/new", "$dir/old", true)?
+        assert text_at("$dir/old")? == "new" && !std.sys.Fs.exists("$dir/new")?
+        Disk.rename("$dir/old", "$dir/other", false)?
+        Disk.settle("$dir/other")?
+        assert text_at("$dir/other")? == "new"
+        let gone = try Disk.rename("$dir/no", "$dir/x", false)
+        assert gone is .Err(DiskTrouble { why: .Missing, .. })
+    } }
+}
+
+test "a copy tells how far it is, and is whole or not there" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000u64]
+        std.sys.Fs.write("$dir/a", film)?
+        let last = (0u64, 0u64)
+        copy("$dir/a", "$dir/b", { done, all => last = (done, all); true })?
+        assert last == (3_000_000, 3_000_000) && std.sys.Fs.read("$dir/b")? == film
+        let (was, is) = (std.sys.Fs.stat("$dir/a")?, std.sys.Fs.stat("$dir/b")?)
+        assert was.modified == is.modified && was.mode == is.mode && was.inode != is.inode
+        assert trouble_of(try copy("$dir/a", "$dir/b", { _, _ => true })) == .Some(.Taken)
+        assert std.sys.Fs.read("$dir/b")? == film
+        assert trouble_of(try copy("$dir/a", "$dir/c", { _, _ => false })) == .Some(.Stopped)
+        assert !std.sys.Fs.exists("$dir/c")?
+        assert trouble_of(try copy("$dir/a", "$dir/no/c", { _, _ => true })) == .Some(.Missing)
+        std.sys.Fs.write("$dir/empty", [])?
+        copy("$dir/empty", "$dir/empty2", { _, _ => true })?
+        assert std.sys.Fs.stat("$dir/empty2")?.len == 0
+    } }
+}
+
+test "in the pretend disk every folder is a disk of its own, and can be full" {
+    provide { std.sys.Host, C } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let top = temp.path().clone()
+        provide { Disk.Pretend(top) } {
+            for d in ["down", "films"] { std.sys.Fs.create_dir("$top/$d")? }
+            std.sys.Fs.write("$top/down/a", Vec.filled(1_000, 1))?
+            assert Disk.together("$top/down", "$top/down/a")? && !Disk.together("$top/down", "$top/films")?
+            assert trouble_of(try Disk.link("$top/down/a", "$top/films/a")) == .Some(.Apart)
+            assert trouble_of(try Disk.rename("$top/down/a", "$top/films/a", false)) == .Some(.Apart)
+            Disk.link("$top/down/a", "$top/down/b")?
+            Drives.set_free("films", 1_500)
+            copy("$top/down/a", "$top/films/a", { _, _ => true })?
+            assert Disk.room("$top/films")?.free == 500
+            assert trouble_of(try copy("$top/down/a", "$top/films/b", { _, _ => true })) == .Some(.Full)
+            assert !std.sys.Fs.exists("$top/films/b")? && Disk.room("$top/films")?.free == 500
+        }
+    }
+}
+
+/// Linux always has one in memory. On a Mac, name a folder on another disk to run this:
+///     hdiutil create -size 20m -fs ExFAT -volname other other.dmg; hdiutil attach other.dmg -mountpoint other
+///     ARRTERY_OTHER_DISK=$PWD/other blood test native -k 'two real disks'
+test "between two real disks a file is copied piece by piece, and a full one leaves nothing behind" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let there = std.sys.Env.var_non_empty("ARRTERY_OTHER_DISK") ?? "/dev/shm"
+        if !std.sys.Fs.exists(there)? { return }
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let other = std.r#test.TempDir.new_in(there, "arrtery")?
+        defer std.r#test.TempDir.close(move other)?
+        let far = other.path().clone()
+        assert !Disk.together(dir, far)?
+        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000u64]
+        std.sys.Fs.write("$dir/a", film)?
+        assert trouble_of(try Disk.link("$dir/a", "$far/a")) == .Some(.Apart)
+        assert trouble_of(try Disk.rename("$dir/a", "$far/a", true)) == .Some(.Apart)
+        assert trouble_of(try Disk.rename("$dir/a", "$far/a", false)) == .Some(.Apart)
+        copy("$dir/a", "$far/a", { _, _ => true })?
+        assert std.sys.Fs.read("$far/a")? == film
+        Disk.settle(far)?
+        // The same promise where the disk cannot keep it in one step.
+        std.sys.Fs.write("$far/b", [1])?
+        assert trouble_of(try Disk.rename("$far/b", "$far/a", false)) == .Some(.Taken)
+        Disk.rename("$far/b", "$far/c", false)?
+        assert std.sys.Fs.read("$far/c")? == [1] && !std.sys.Fs.exists("$far/b")?
+        let room = Disk.room(far)?.free
+        if room > 200_000_000 { return }
+        std.sys.Fs.write("$dir/big", Vec.filled(room + 5_000_000, 1))?
+        assert trouble_of(try copy("$dir/big", "$far/big", { _, _ => true })) == .Some(.Full)
+        assert !std.sys.Fs.exists("$far/big")?
+    } }
+}

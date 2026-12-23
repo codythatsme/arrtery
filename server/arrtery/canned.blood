@@ -1,0 +1,75 @@
+/// A pretend `Web` for an extension's own tests: what it should ask, and what it then hears.
+///
+///     test "a wrong key is said to be one" {
+///         provide { arrtery.Web.Canned([
+///             arrtery.Exchange { url: "http://news.example/api?t=caps&apikey=k", status: 401 }
+///             arrtery.Exchange { method: "POST", url: "http://news.example/login", body: .Some(b"user=me"), answer: b"ok" }
+///         ]) } {
+///             …
+///             assert arrtery.Canned.unmet() == []
+///         }
+///     }
+namespace arrtery
+
+pub struct Exchange {
+    // What is expected
+    method: str = "GET"
+    url: str
+    sends: Vec<Pair> = []             // headers that must be there. Others do not matter.
+    body: Option<Vec<u8>> = .None     // `.None`: anything will do
+    // What it gets
+    status: u32 = 200
+    headers: Vec<Pair> = []
+    answer: Vec<u8> = []
+    snag: Option<Snag> = .None        // no answer at all, but this
+}
+
+/// What a test wants to know afterwards.
+pub shareable service Canned {
+    /// Everything that was asked, in order.
+    fn asks() -> Vec<Ask>
+    /// What was expected and never asked, and what was asked and not expected. Empty when all went as written.
+    fn unmet() -> Vec<str>
+}
+
+/// Each exchange happens once: the first one left that fits. The same request twice needs two.
+pub layer Web.Canned(exchanges: Vec<Exchange>): Web, Canned {
+    let book: std.sync.Mutex<Book> = open_book(exchanges)
+    defer close_book(move book)
+    fn send(ask: Ask) -> Answer fails { Snag } {
+        let heard = book.with { mut b => b.play(ask) }
+        match move heard { .Ok(a) => a, .Err(s) => fail s }
+    }
+    fn asks() -> Vec<Ask> { book.with { mut b => b.asks.clone() } }
+    fn unmet() -> Vec<str> {
+        book.with { mut b =>
+            let all = b.strange.clone()
+            for x in b.left { all.push("never asked: ${x.method} ${x.url}") }
+            all
+        }
+    }
+}
+
+priv struct Book { left: Vec<Exchange>, asks: Vec<Ask> = [], strange: Vec<str> = [] }
+
+priv fn open_book(exchanges: Vec<Exchange>) -> std.sync.Mutex<Book> { std.sync.Mutex.new(Book { left: exchanges.clone() }) }
+priv fn close_book(move book: std.sync.Mutex<Book>) { let _ = std.sync.Mutex.into_inner(move book) }
+
+priv fn Book.play(mut b: Book, ask: Ask) -> Result<Answer, Snag> {
+    b.asks.push(ask.clone())
+    let fit = b.left.find_index { x => x.fits(ask) }
+    let .Some(i) = fit else {
+        b.strange.push("not expected: ${ask.method} ${ask.url}")
+        return .Err(Snag { cause: .Unclear, said: "This test did not expect ${ask.method} ${ask.url}." })
+    }
+    let .Some(x) = b.left.try_remove(i) else { return .Err(Snag { cause: .Unclear, said: "" }) }
+    if x.snag is .Some(s) { return .Err(s.clone()) }
+    .Ok(Answer { status: x.status, headers: x.headers.clone(), body: x.answer.clone() })
+}
+
+priv fn Exchange.fits(x: Exchange, ask: Ask) -> bool {
+    if x.method != ask.method || x.url != ask.url { return false }
+    if x.body is .Some(b) && b != ask.body { return false }
+    let sent = x.sends.filter { h => ask.headers.find_index { s => std.text.eq_ignore_ascii_case(s.key, h.key) && s.value == h.value } is .Some(_) }
+    sent.len() == x.sends.len()
+}
