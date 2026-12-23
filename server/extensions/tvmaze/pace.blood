@@ -1,0 +1,43 @@
+/// At most twenty calls in any ten seconds, whoever in arrtery makes them.
+namespace tvmaze
+
+pub shareable service Pace {
+    /// Waits until this many calls may be made. A `Snag` when too many others are waiting already.
+    fn turn(calls: u64) -> () fails { arrtery.Snag }
+    /// Nobody asks anything for so many seconds.
+    fn rest(seconds: u64) -> ()
+}
+
+/// Five at once, for somebody who is typing, and then three every two seconds: that is never more than twenty in ten.
+const AT_ONCE: u64 = 5
+const STEP: u64 = 667_000_000
+const PATIENCE: u64 = 60_000_000_000
+
+/// Provide it once, where arrtery starts.
+pub layer Pace.Shared(): Pace needs { std.sys.Clock } {
+    // When the line will be empty, on the clock that never goes back.
+    let line: std.sync.Mutex<u64> = open_line()
+    defer close_line(move line)
+    fn turn(calls: u64) -> () fails { arrtery.Snag } {
+        let now = std.sys.Clock.now()
+        let wait = line.with { mut at => take_turn(mut at, now, calls) }
+        let .Some(ns) = wait else { fail arrtery.Snag { cause: .Turn, said: "There is a long line of questions for TVmaze. This one comes later." } }
+        std.sys.Clock.sleep(std.time.nanos(ns))
+    }
+    fn rest(seconds: u64) -> () {
+        let until = std.sys.Clock.now() + seconds * 1_000_000_000 + AT_ONCE * STEP
+        line.with { mut at => at = std.num.max(at, until) }
+    }
+}
+fn open_line() -> std.sync.Mutex<u64> { std.sync.Mutex.new(0) }
+fn close_line(move line: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move line) }
+
+/// How long to wait, in nanoseconds, with the turn already taken. `.None`: too long, and nothing was taken.
+fn take_turn(mut line: u64, now: u64, calls: u64) -> Option<u64> {
+    let end = std.num.max(line, now) + calls * STEP
+    let ready = end - std.num.min(end, AT_ONCE * STEP)
+    let wait = ready - std.num.min(ready, now)
+    if wait > PATIENCE { return .None }
+    line = end
+    .Some(wait)
+}

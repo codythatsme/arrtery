@@ -1,0 +1,142 @@
+/// A page of what a site has found.
+namespace newznab
+
+const KIND: str = "application/x-nzb"
+
+struct Item {
+    offer: arrtery.Offer
+    ids: Vec<arrtery.Pair> = []           // what the site says it is: "tvdb", "tvmaze", "imdb" or "tmdb"
+    password: str = ""
+}
+/// The site's own words for why not. 0 when it gives no number.
+@derive(Eq, Show) struct Refusal { code: u64, said: str }
+struct Feed {
+    items: Vec<Item> = []
+    listed: u64 = 0                       // how many it held, those that could not be used included
+    total: Option<u64> = .None            // how many there are in all
+    spent: Option<arrtery.Spent> = .None
+    refused: Option<Refusal> = .None
+    known: bool = false                   // it is a feed, or an error in the form they all use
+    whole: bool = false                   // it did not stop in the middle
+}
+
+fn read_feed(body: Vec<u8>) -> Feed {
+    let r = Reader.of(body)
+    let f = Feed {}
+    let (item, open) = (Raw {}, false)
+    let inside = ""
+    while r.next() is .Some(p) {
+        match p {
+            .Open { name, attrs, empty } => {
+                if r.root == "error" {
+                    f.known = true
+                    f.refused = .Some(Refusal { code: number(attr(attrs, "code")), said: attr(attrs, "description") })
+                    return f
+                }
+                f.known = r.root == "rss" || r.root == "feed"
+                inside = if empty { "" } else { name.clone() }
+                match name {
+                    "item" => {
+                        item = Raw {}
+                        open = true
+                    }
+                    "enclosure" => {
+                        item.link = attr(attrs, "url")
+                        item.length = number(attr(attrs, "length"))
+                        item.kind = attr(attrs, "type")
+                    }
+                    "attr" => if open { item.attrs.push(arrtery.Pair { key: std.text.ascii_lower_str(attr(attrs, "name")), value: attr(attrs, "value") }) }
+                    "response" => if !attr(attrs, "total").is_empty() { f.total = .Some(number(attr(attrs, "total"))) }
+                    // Not in the description of the API, and most sites have it.
+                    "apilimits" => if number(attr(attrs, "apimax")) > 0 { f.spent = .Some(arrtery.Spent { used: number(attr(attrs, "apicurrent")), per_day: number(attr(attrs, "apimax")) }) }
+                    _ => {}
+                }
+            }
+            .Text { text } => if open {
+                match inside {
+                    "title" => item.title.push(text)
+                    "guid" => item.guid.push(text)
+                    "link" => item.page.push(text)
+                    "pubdate" => item.date.push(text)
+                    _ => {}
+                }
+            }
+            .Close { name } => {
+                inside = ""
+                if name == "item" && open {
+                    f.listed += 1
+                    open = false
+                    if item.finish() is .Some(done) { f.items.push(done.clone()) }
+                }
+            }
+        }
+    }
+    f.whole = r.is_whole()
+    f
+}
+
+struct Raw { title: str = "", guid: str = "", page: str = "", date: str = "", link: str = "", length: u64 = 0, kind: str = "", attrs: Vec<arrtery.Pair> = [] }
+
+fn Raw.finish(r: Raw) -> Option<Item> {
+    let key = r.key()
+    let title = r.title.trim()
+    if key.is_empty() || title.is_empty() { return .None }
+    let bytes = number(attr(r.attrs, "size"))
+    let posted = moment(attr(r.attrs, "usenetdate"))
+    let notes: Vec<arrtery.Pair> = []
+    let grabs = attr(r.attrs, "grabs")
+    if number(grabs) > 0 { notes.push(arrtery.Pair { key: "Fetched", value: if number(grabs) == 1 { "once" } else { "${number(grabs)} times" } }) }
+    let password = attr(r.attrs, "password").trim()
+    let secret = ""
+    match std.text.ascii_lower_str(password) {
+        "" | "0" | "no" | "false" | "none" => {}
+        "1" | "yes" | "true" => notes.push(arrtery.Pair { key: "Password", value: "It needs one, and the site does not say which." })
+        "2" => notes.push(arrtery.Pair { key: "Password", value: "It may need one." })
+        // A few sites write the word itself.
+        _ => secret = password.clone()
+    }
+    let ids: Vec<arrtery.Pair> = []
+    for (theirs, ours) in [("tvdbid", "tvdb"), ("tvmazeid", "tvmaze"), ("imdb", "imdb"), ("imdbid", "imdb"), ("tmdbid", "tmdb")] {
+        let n = digits(attr(r.attrs, theirs))
+        if !n.is_empty() { ids.push(arrtery.Pair { key: ours.clone(), value: n }) }
+    }
+    let offer = arrtery.Offer {
+        key, title, kind: if r.kind.is_empty() { KIND.clone() } else { r.kind.clone() },
+        bytes: if bytes > 0 { bytes } else { r.length }, posted: if posted > 0 { posted } else { moment(r.date) }, notes,
+    }
+    .Some(Item { offer, ids, password: secret })
+}
+/// What the site calls it, for t=get. The link for downloading has it, together with the key to the account, and so
+/// only this part of it is ever kept.
+fn Raw.key(r: Raw) -> str {
+    for link in [r.link.clone(), r.page.clone()] {
+        let id = asked_in(link, "id")
+        if !id.is_empty() { return id }
+    }
+    let own = attr(r.attrs, "guid").trim()
+    if !own.is_empty() { return own }
+    let guid = r.guid.trim()
+    let id = asked_in(guid, "id")
+    if !id.is_empty() { return id }
+    // https://indexer.example/details/<guid>, or the guid and nothing else
+    let parts = guid.split("?")[0].split("/").filter({ x => !x.is_empty() })
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+}
+/// The value of `name` in an address.
+fn asked_in(url: str, name: str) -> str {
+    let at = url.find("?") catch { std.NotFound { .. } => return "" }
+    let asked: str = url[at + 1..].clone()
+    for pair in asked.split("&") {
+        if !pair.starts_with("$name=") { continue }
+        let out = ""
+        std.enc.push_percent_decode_form_lossy(mut out, pair[name.len() + 1..])
+        return out
+    }
+    ""
+}
+/// "tt0058935" and "58935" are the same film. Nothing when it is 0, which is how sites say that they do not know.
+fn digits(text: str) -> str {
+    let t = text.trim()
+    let n = number(if t.starts_with("tt") { t[2..].clone() } else { t })
+    if n == 0 { "" } else { "$n" }
+}

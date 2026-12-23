@@ -1,0 +1,83 @@
+/// Shows, their episodes and when they air, from TVmaze. What it says is documented at https://www.tvmaze.com/api.
+namespace tvmaze
+
+const SITE: str = "https://api.tvmaze.com"
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "tvmaze", name: "TVmaze", role: .Catalogue,
+        about: "Names, dates and episodes for shows.",
+        credit: .Some(arrtery.Credit { said: "Facts about shows come from TVmaze, under CC BY-SA 4.0.", link: "https://www.tvmaze.com" }),
+    }]
+}
+
+/// `Pace` is provided once for the whole of arrtery, because TVmaze counts by address and not by who asks.
+pub layer Tvmaze(kit: arrtery.Kit): arrtery.Catalogue needs { arrtery.Web, Pace } {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+        if kind == .Film || words.trim().is_empty() { return [] }
+        find(words)?.map({ s => s.found() })
+    }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+        if name.kind == .Film { return .None }
+        let .Some(show) = show_for(name)? else { return .None }
+        let akas = read<Vec<Aka>>("/shows/${show.id}/akas", 1)? ?? []
+        let episodes = read<Vec<Episode>>("/shows/${show.id}/episodes?specials=1", 1)? ?? []
+        .Some(facts_of(show, akas, episodes))
+    }
+}
+
+// ---- which show ----------------------------------------------------------------------------------
+
+fn find(words: str) -> Vec<Show> needs { arrtery.Web, Pace } fails { arrtery.Snag } {
+    let q = ""
+    std.enc.push_percent(mut q, words.trim(), .Component)
+    let hits = read<Vec<Hit>>("/search/shows?q=$q", 1)? ?? []
+    hits.map({ h => h.show.clone() })
+}
+
+/// By a number when there is one. By name only when one show and no other fits.
+fn show_for(name: arrtery.Name) -> Option<Show> needs { arrtery.Web, Pace } fails { arrtery.Snag } {
+    let known = false
+    // Its own number first. A show that was merged with another is no longer there, and the others still find it.
+    for (key, path, calls) in [("tvmaze", "/shows/", 1u64), ("tvdb", "/lookup/shows?thetvdb=", 2u64), ("imdb", "/lookup/shows?imdb=", 2u64)] {
+        for id in name.ids {
+            if id.key != key || id.value.is_empty() { continue }
+            known = true
+            let value = ""
+            std.enc.push_percent(mut value, id.value, .Component)
+            // A lookup answers with where to go, and going there is a second call.
+            if read<Show>("$path$value", calls)? is .Some(s) { return .Some(s.clone()) }
+        }
+    }
+    if known || name.title.trim().is_empty() { return .None }
+    let same = find(name.title)?.filter({ s => std.text.eq_fold(s.name, name.title) && (name.year is .None || s.year() == name.year) })
+    if same.len() == 1 { same.get_cloned(0) } else { .None }
+}
+
+// ---- asking --------------------------------------------------------------------------------------
+
+/// How often one question is asked while the answer is "not now".
+const TRIES: u64 = 4
+
+/// `.None`: there is no such thing. `calls`: how many TVmaze will count for this one.
+fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { arrtery.Web, Pace } fails { arrtery.Snag } {
+    for _ in 0..TRIES {
+        Pace.turn(calls)?
+        let a = arrtery.Web.send(arrtery.Ask { url: "$SITE$path" })?
+        match a.status {
+            200 => {
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TVmaze answered something that cannot be read." } }
+                return .Some(v)
+            }
+            404 => { return .None }
+            // They ask for a few seconds of quiet. Everybody else waits as well, or it would never end.
+            429 => Pace.rest(seconds_in(a))
+            _ => fail arrtery.Snag { cause: .Offline, said: "TVmaze has trouble of its own just now (error ${a.status})." }
+        }
+    }
+    fail arrtery.Snag { cause: .Offline, said: "TVmaze is getting more questions from this address than it takes. arrtery asks again later." }
+}
+fn seconds_in(a: arrtery.Answer) -> u64 {
+    let said = std.num.parse_u64(a.header("Retry-After") ?? "") ?? 5
+    std.num.clamp(said, 1, 30)
+}
