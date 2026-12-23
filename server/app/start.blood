@@ -140,13 +140,14 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     note("arrtery has stopped")
 }
 
-/// A disk that hangs holds whoever asked it something, for as long as it likes. When arrtery is told to stop it does,
-/// after a few seconds, and leaves them behind: they only look, and what was written down is safe.
+/// A disk that hangs holds whoever asked it something, for as long as it likes, and so does an extension that takes a
+/// long pause. When arrtery is told to stop it does, after a few seconds, and leaves them behind: whatever they are at,
+/// being killed there loses nothing (rule 2).
 const PATIENCE_NS: u64 = 3_000_000_000
 fn insist(stopping: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     let _ = stopping.recv() ?? true
     if stopped.recv_timeout(PATIENCE_NS) is .Err(.Timeout) {
-        problem("A disk does not answer, so arrtery stops without waiting for it.")
+        problem("A disk or somebody outside does not answer, so arrtery stops without waiting for it.")
         std.sys.Process.exit(0)
     }
 }
