@@ -62,7 +62,7 @@ pub fn place(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -
     loop {
         let picks = choose(left, needed)
         let .Some(v) = picks.get_view(0) else { break }
-        let (at, units, replaces) = (v.at, v.units.clone(), v.replaces)
+        let (at, units, replaces, holds) = (v.at, v.units.clone(), v.replaces, v.of)
         left.retain({ x => x.at != at })
         if replaces && !units.all({ u => needs_more(u, running, b.desks, b.now) }) { continue }
         let c = candidates[at].clone()
@@ -92,7 +92,7 @@ pub fn place(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -
             }
             continue
         }
-        let order = b.order_of(c, parcel, known, units, replaces, desk)
+        let order = Order { holds, replaces, ..b.order_of(c, parcel, known, units, desk) }
         let beside = running.filter({ o => o.units.any({ u => units.contains(u) }) }).map({ o => o.id })
         let opened = Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))?
         running = Ledger.running(.None)?
@@ -123,12 +123,12 @@ fn Board.season_of(b: Board, units: Vec<UnitId>) -> Option<u32> {
     let .Some(x) = b.unit(id) else { return .None }
     x.season()
 }
-fn Board.order_of(b: Board, c: Candidate, parcel: arrtery.Parcel, prints: Vec<str>, units: Vec<UnitId>, replaces: bool, desk: ConnectionId) -> Order {
+fn Board.order_of(b: Board, c: Candidate, parcel: arrtery.Parcel, prints: Vec<str>, units: Vec<UnitId>, desk: ConnectionId) -> Order {
     Order {
-        title: b.title.id, units: units.clone(), what: b.what(units), replaces, grabber: desk, source: c.source,
+        title: b.title.id, units: units.clone(), what: b.what(units), grabber: desk, source: c.source,
         post: c.offer.title.clone(), prints: prints.clone(), season: b.season_of(units), group: c.read.group.clone(),
         bytes: if parcel.bytes > 0 { parcel.bytes } else { c.offer.bytes },
-        urgency: b.urgency_of(units), made: b.now, looked: b.now, moved: b.now,
+        look: c.read.look, urgency: b.urgency_of(units), made: b.now, looked: b.now, moved: b.now,
     }
 }
 /// The units in words: "Harbour Lights S01E02", or "Harbour Lights, 8 episodes".
