@@ -95,6 +95,12 @@ pub fn ledger_laws() -> () needs { Ledger } fails { Unkept, arrtery.Snag } {
     law("an ended order stays ended", !Ledger.save(again, quiet)?, "true")?
     law("a post is ruled out where it failed", Ledger.open(Order { made: 51, ..law_order(1, 4, 1, "more") }, law_parcel("more"), [b], quiet)? is .None, "it was")?
 
+    // One that was beaten is not held against its post, but as long as its grabber has the job, a second would be the same job.
+    let beaten = kept_order(b, "an order can be read")?
+    beaten.stage = .Leaving { how: .Beaten }
+    law("a change is kept", Ledger.save(beaten, quiet)?, "false")?
+    law("a grabber that has still to let a post go is not asked for it again", Ledger.open(law_order(1, 4, 2, "a"), law_parcel("a"), none, quiet)? is .None, "it was")?
+
     let learnt = Tried {
         title: TitleId { n: 2 }, units: [UnitId { n: 5 }, UnitId { n: 4 }], filled: [UnitId { n: 4 }], prints: ["n1", "offer:9:z"], season: .Some(3), group: "crew",
         end: .Bad { flaw: .Unfit }, at: 60,

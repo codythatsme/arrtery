@@ -43,7 +43,7 @@ layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
         } }
     }
     fn useless(order: Order, files: Vec<str>) -> Vec<str> {
-        std.sync.Shared.with_mutex(l) { mut c => files.filter({ f => !units_in(order, f).any({ x => order.units.contains(x) && !c.units.contains(x) }) }) }
+        std.sync.Shared.with_mutex(l) { mut c => files.filter({ f => !units_in(order, f).any({ x => order.units.contains(x) && (order.replaces || !c.units.contains(x)) }) }) }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(l) { mut c => c.here(units) } }
     fn clear(at: arrtery.Place) -> () { std.sync.Shared.with_mutex(l) { mut c => c.cleared.push(at.path.clone()) } }
@@ -429,6 +429,97 @@ test "a client that puts everybody's files in one folder is copied from, never m
     let (copies, cleared) = std.sync.Shared.with_mutex(b.lib) { mut l => (l.copies, l.cleared.len()) }
     b.end()
     assert m.end(1) == .Some(.Filed) && copies == 1 && cleared == 0
+}
+test "a place outside of what is the client's to give is never used, moved from or cleaned" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    std.sync.Shared.with_mutex(b.client) { mut c => c.fault = .Climbs }
+    let _ = m.write("good-1", [u(1)], HANDS, 1)
+    for _ in 0..8 { b.turn(mut m) }
+    let (files, cleared) = std.sync.Shared.with_mutex(b.lib) { mut l => (l.files.len(), l.cleared.len()) }
+    b.end()
+    assert files == 0 && cleared == 0 && m.order(1).hitch is .Some(h) && h.cause == .Setup
+}
+test "a job with one of our numbers is let go only where its order was" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = m.write("swarm:ep", [u(1)], LENDS, 1)
+    for _ in 0..12 { b.turn(mut m) }
+    assert m.end(1) == .Some(.Filed)
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(pretend.Item { id: "a1-1", title: "something else", parcel: pretend.parcel("good-1") }) }
+    b.turn(mut m)
+    let left = std.sync.Shared.with_mutex(b.client) { mut c => c.items.len() }
+    b.end()
+    assert left == 1 && m.hands.strays.map({ j => j.id.clone() }) == ["a1-1"]
+}
+test "while the whole client is stuck no time counts against a post, whatever its jobs say" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = m.write("good-1", [u(1)], HANDS, 1)
+    b.turn(mut m)
+    std.sync.Shared.with_mutex(b.client) { mut c => { c.jammed = true; c.proud = true } }
+    for _ in 0..300 {
+        m.now += 10 * MINUTE
+        b.turn(mut m)
+    }
+    b.end()
+    assert m.order(1).still == 0 && m.end(1) is .None && m.order(1).is_live()
+}
+test "a client that refuses one order is not asked again in the same look" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    for n in 1..=3 { let _ = m.write("good-$n", [u(n)], HANDS, 1) }
+    std.sync.Shared.with_mutex(b.client) { mut c => c.full = true }
+    b.look(mut m)
+    let tries = std.sync.Shared.with_mutex(b.client) { mut c => c.tries }
+    assert tries == 1 && m.order(1).hitch is .Some(h) && h.said == "no room for more"
+    std.sync.Shared.with_mutex(b.client) { mut c => c.full = false }
+    for _ in 0..20 { b.turn(mut m) }
+    b.end()
+    for n in 1..=3 { assert m.end(n) == .Some(.Filed) }
+}
+test "finished and nothing to show, or something still to come: that is waited for, and not judged" {
+    for slow in [false, true] {
+        let b = Bench.new()
+        let m = a_mind("a1")
+        std.sync.Shared.with_mutex(b.client) { mut c => { c.mute = !slow; c.slow = slow } }
+        let _ = m.write("good-1", [u(1), u(2)], HANDS, 1)
+        std.sync.Shared.with_mutex(b.lib) { mut l => l.broken = ["good-1.[a1-1]"] }
+        for _ in 0..12 { b.turn(mut m) }
+        assert m.order(1).is_live()
+        std.sync.Shared.with_mutex(b.lib) { mut l => l.broken = [] }
+        std.sync.Shared.with_mutex(b.client) { mut c => { c.mute = false; c.slow = false } }
+        m.pages.orders[0].refused = []
+        for _ in 0..3 { b.turn(mut m) }
+        b.end()
+        assert m.end(1) == .Some(.Filed)
+    }
+}
+test "a better copy is fetched although there is one, and never twice at once" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    std.sync.Shared.with_mutex(b.lib) { mut l => { l.units = [u(1)]; l.by = [OrderId { n: 99 }] } }
+    let board = a_board(1)
+    board.units[0].id = u(1)
+    board.needed = []
+    board.advanced.replace_by_itself = true
+    board.have = [a_file(1, [u(1)], .P720)]
+    board.desks = m.desks.clone()
+    let offers: Vec<(str, arrtery.Parcel)> = [hands("good-1"), hands("good-2")]
+    let all = offers.map({ o => {
+        let c = a_post(o.0, [u(1)])
+        c.offer.kind = o.1.kind.clone()
+        c
+    } })
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
+    provide { Ledger.Memory(pages), Stall(offers) } { for _ in 0..2 { let _ = order_best(mut board, all, decide(board, all)) ?? Placed {} } }
+    m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+    std.sync.Shared.release_mutex(move pages)
+    assert m.pages.orders.len() == 1 && m.order(1).replaces
+    for _ in 0..8 { b.turn(mut m) }
+    let lib = b.library()
+    b.end()
+    assert m.end(1) == .Some(.Filed) && lib == ["good-1.[a1-1]"]
 }
 test "what is left in an order's own folder is thrown away, after everything was taken" {
     let b = Bench.new()
