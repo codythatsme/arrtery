@@ -133,7 +133,8 @@ fn facts(m: &Model, l: &Look) -> El {
     if o.films.count + o.shows.count == 0 {
         return l.soft("What is in your folders shows up here as soon as arrtery knows what it is.").max_w(560.0);
     }
-    let mut facts = vec![words::count(o.films.count as i64, "film"), words::count(o.shows.count as i64, "show")];
+    let kinds = [(o.films.count, "film"), (o.shows.count, "show")];
+    let mut facts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|(n, one)| words::count(*n as i64, one)).collect();
     facts.extend(o.free_bytes.map(|b| format!("{} free", words::space(b))));
     l.soft(facts.join(" · "))
 }

@@ -1,0 +1,59 @@
+"""What somebody does with the app once it is set up, in a real browser, against the real server and the pretend world."""
+import os
+import pathlib
+import shutil
+import unittest
+
+from harness import E2E, WEB
+
+
+@unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
+class InABrowser(E2E):
+    def test_films_need_a_key_as_long_as_arrtery_brings_none(self):
+        self.server.env["ARRTERY_KEYLESS"] = "1"
+        self.server.restart()
+        self.world("shelve", folder=self.films, titles=["copperwing", "whale-post-office"])
+        self.owner()
+        self.api("PUT", "/api/folders", {"tv": None, "films": self.films})
+        self.api("POST", "/api/setup/step", {"at": "done"})
+        self.play("keyless")
+        self.no_strangers()
+
+    def set_up(self):
+        """Everything setup leaves behind, without going through it."""
+        self.owner()
+        for part in ("newznab", "sabnzbd"):
+            given = self.world.key(part)
+            self.api("POST", "/api/connections", {"part": part, "settings": {"address": given["address"], "key": given["key"]}})
+        self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
+        self.api("POST", "/api/setup/step", {"at": "done"})
+
+    def test_everything_in_settings_can_be_changed(self):
+        self.set_up()
+        self.play("change-it-all")
+        self.assertEqual(self.api.ask("GET", "/api/connections").status, 401, "the other browser is signed out by the new password")
+        self.api("POST", "/api/session", {"name": "rowan", "password": "another sentence entirely"})
+        sources = [c["settings"]["address"] for c in self.api("GET", "/api/connections")["connections"] if c["role"] == "source"]
+        self.assertEqual(sources, [self.world.key("newznab2")["address"]])
+        self.assertEqual(self.api("GET", "/api/quality")["tv"]["look"], "4k")
+        self.assertIn("fr", self.api("GET", "/api/languages")["subtitles"])
+        self.assertIn("screener", self.api("GET", "/api/advanced")["avoid"])
+        self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Doorbell"])
+
+    def test_the_first_day(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "button-museum", "grandmother-moon"])
+        self.world("shelve", folder=self.tv, titles=["tidewater-office", "paper-comets", "sable-junction"])
+        # A name two films have, and no year.
+        there = os.path.join(self.films, "Harbour Nine")
+        os.makedirs(there)
+        shutil.copy(next(str(f) for f in pathlib.Path(self.films).rglob("*.mkv")), os.path.join(there, "Harbour Nine.mkv"))
+        for service in ("tmdb", "tvmaze"):
+            self.world("trouble", service=service, how="slow", seconds=1.5)
+        self.set_up()
+        self.play("first-day")
+        self.assertEqual(self.api("GET", "/api/recognition")["unclear"], [])
+        self.eventually(lambda: any(t["title"] == "Harbour Nine" and t["year"] == 2025 for t in self.api("GET", "/api/titles")["titles"]), what="the one they chose")
+
+
+if __name__ == "__main__":
+    unittest.main()
