@@ -32,6 +32,15 @@ pub struct Setup {
     pub wrong: Option<Failure>,
 }
 
+impl Setup {
+    fn deep(&self) -> String {
+        match &self.picking {
+            Some((kind, slot)) => format!("{kind:?} {}", slot.value.as_ref().map_or("", |b| &b.path)),
+            None => String::new(),
+        }
+    }
+}
+
 /// The kind of thing a step connects.
 fn role_of(step: Step) -> Option<Role> {
     match step {
@@ -46,7 +55,11 @@ fn role_of(step: Step) -> Option<Role> {
 impl Model {
     /// Setup carries on where it was. Everything the steps draw from is fetched once.
     pub fn setup_begin(&mut self, at: Step) {
-        self.load(asks::parts(), |m| &mut m.parts);
+        let turn = self.parts.begin();
+        self.api.send(asks::parts(), move |m, reply, _| {
+            m.parts.land(turn, reply);
+            m.setup_known(at);
+        });
         self.load(asks::quality(), |m| &mut m.quality);
         self.load(asks::languages(), |m| &mut m.languages);
         self.api.send(asks::folders(), |m, reply, _| {
@@ -58,10 +71,18 @@ impl Model {
         });
         self.api.send(asks::connections(), move |m, reply, _| {
             m.connections.value = reply.ok();
-            // Only now do we know whether the step's connection exists already.
-            m.setup_open(m.setup.at.unwrap_or(at));
+            m.setup_known(at);
         });
         self.setup_open(at);
+    }
+
+    /// Whether the step's connection exists already is known when both the parts and the connections are here, and
+    /// either may come last. Whatever somebody has begun meanwhile stays.
+    fn setup_known(&mut self, at: Step) {
+        let begun = self.form.is_some() || self.setup.picking.is_some() || self.setup.from_where || self.setup.busy;
+        if !begun && self.parts.value.is_some() && self.connections.value.is_some() {
+            self.setup_open(self.setup.at.unwrap_or(at));
+        }
     }
 
     /// Shows a step, with its form filled in when it was done before.
@@ -81,6 +102,12 @@ impl Model {
             form.done = Some(was);
             self.form = Some(form);
         }
+    }
+
+    /// Another one for every question that is asked.
+    pub fn setup_place(&self) -> String {
+        let form = self.form.as_ref().map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
+        format!("{:?} {} {} {form}", self.setup.at, self.setup.from_where, self.setup.deep())
     }
 
     fn connected(&self, role: Role) -> Option<&Connection> {
@@ -108,7 +135,7 @@ impl Model {
                 form.door = Doorway::Shut;
                 return;
             }
-            if form.done.is_none() && role_of(at).is_some_and(|role| self.parts_for(role).len() > 1) {
+            if form.done.is_none() && role_of(at).is_some_and(|role| !self.parts_for(role).is_empty()) {
                 self.form = None;
                 return;
             }
@@ -593,7 +620,7 @@ fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
         list = list.child(notice(l, "failed", None, &failed.said()));
     }
     Page {
-        key: format!("pick-{what}"),
+        key: format!("pick-{what}-{here}"),
         ask: format!("Which folder holds your {what}?"),
         why: if here.is_empty() { "These are folders on the computer arrtery runs on.".into() } else { format!("You are in {here}") },
         body: list,
@@ -651,11 +678,12 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
     let name = form.part.name.clone();
     let done = form.done.is_some();
     let (ask, why) = if done {
-        (format!("{name} is connected."), String::new())
+        (format!("Your {name} is connected."), String::new())
     } else if form.asks_door() {
         (format!("Sign in to {name}."), String::new())
     } else {
-        (format!("Connect {name}."), form.part.about.clone())
+        // "Your" fits before all of them: a program, an account, or "Newznab site".
+        (format!("Connect your {name}."), form.part.about.clone())
     };
     // Once it works, the form has nothing left to ask.
     let body = if done && form.tried.is_none() { col().w_full().child(l.soft("Carry on, or change it.")) } else { form::view(l, form) };
@@ -699,14 +727,25 @@ fn quality(m: &Model, l: &Look) -> Page {
     if let (Some((tv, films)), Some(q)) = (m.setup_quality(), m.quality.value.as_ref()) {
         let free = |f: Option<&Folder>| f.and_then(|f| f.free_bytes);
         let folders = m.folders.value.as_ref();
-        body = body.child(weigh(l, q, Kind::Show, "Shows", tv, free(folders.and_then(|f| f.tv.as_ref())))).child(hair(l)).child(weigh(
+        let (for_tv, for_films) = (free(folders.and_then(|f| f.tv.as_ref())), free(folders.and_then(|f| f.films.as_ref())));
+        // The same number twice is one disk, and it can be filled only once.
+        let shared = for_tv.filter(|_| for_tv == for_films);
+        let own = |free: Option<u64>| free.filter(|_| shared.is_none());
+        body = body.child(weigh(l, q, Kind::Show, "Shows", tv, own(for_tv))).child(hair(l)).child(weigh(
             l,
             q,
             Kind::Film,
             "Films",
             films,
-            free(folders.and_then(|f| f.films.as_ref())),
+            own(for_films),
         ));
+        if let (Some(free), Some(a), Some(b)) = (shared, gb_of(q, tv), gb_of(q, films)) {
+            body = body.child(hair(l)).child(l.soft(format!(
+                "Your disk has room for about {} of shows, or {} of films.",
+                hours_in(free, a),
+                hours_in(free, b)
+            )));
+        }
     } else if let Some(failed) = &m.quality.failed {
         body = body.child(notice(l, "failed", None, &failed.said()));
     }
@@ -727,6 +766,14 @@ fn quality(m: &Model, l: &Look) -> Page {
     }
 }
 
+fn gb_of(q: &Quality, c: Choice) -> Option<f64> {
+    q.choices.iter().find(|x| x.look == c.look && x.size == c.size).map(|x| x.gb_per_hour)
+}
+fn hours_in(free: u64, gb: f64) -> String {
+    let hours = (free as f64 / 1e9 / gb) as i64;
+    words::count(if hours > 100 { hours / 10 * 10 } else { hours }, "hour")
+}
+
 fn weigh(l: &Look, q: &Quality, kind: Kind, words: &str, now: Choice, free: Option<u64>) -> El {
     let set = move |m: &mut Model, change: &dyn Fn(&mut Choice)| {
         if let Some(mut both) = m.setup_quality() {
@@ -744,7 +791,7 @@ fn weigh(l: &Look, q: &Quality, kind: Kind, words: &str, now: Choice, free: Opti
             sizes.push(c.size);
         }
     }
-    let gb = q.choices.iter().find(|c| c.look == now.look && c.size == now.size).map(|c| c.gb_per_hour);
+    let gb = gb_of(q, now);
     let mut head = row().w_full().items_baseline().justify_between().gap(12.0).child(l.heading(words.to_owned()));
     if let Some(gb) = gb {
         head = head.child(text(words::an_hour(gb)).key("gb").font(type_::STRONG).color(l.c.ink).live_region(rune::LiveRegion::Polite));
@@ -754,6 +801,7 @@ fn weigh(l: &Look, q: &Quality, kind: Kind, words: &str, now: Choice, free: Opti
         .w_full()
         .gap(14.0)
         .child(head)
+        .child(l.small_strong("How sharp").a11y_hidden())
         .child(chips(
             &format!("How sharp, for {}", words.to_lowercase()),
             looks
@@ -763,6 +811,7 @@ fn weigh(l: &Look, q: &Quality, kind: Kind, words: &str, now: Choice, free: Opti
                 })
                 .collect::<Vec<_>>(),
         ))
+        .child(l.small_strong("How big").a11y_hidden())
         .child(chips(
             &format!("How big, for {}", words.to_lowercase()),
             sizes
@@ -773,9 +822,7 @@ fn weigh(l: &Look, q: &Quality, kind: Kind, words: &str, now: Choice, free: Opti
                 .collect::<Vec<_>>(),
         ));
     if let (Some(gb), Some(free)) = (gb, free) {
-        let hours = (free as f64 / 1e9 / gb) as i64;
-        let round = if hours > 100 { hours / 10 * 10 } else { hours };
-        out = out.child(l.small(format!("Your disk has room for about {}.", words::count(round, "hour"))));
+        out = out.child(l.small(format!("Its disk has room for about {}.", hours_in(free, gb))));
     }
     out
 }
@@ -824,7 +871,11 @@ fn languages(m: &Model, l: &Look) -> Page {
 
 fn done(m: &Model, l: &Look) -> Page {
     let videos: u64 = m.folders.value.iter().flat_map(|f| [&f.tv, &f.films]).flatten().map(|f| f.videos).sum();
-    let connected = |role| m.connected(role).map(|c| c.name.clone());
+    // One that nobody gave a name is called by its kind, which takes a "your": "Your Newznab site".
+    let connected = |role| {
+        m.connected(role)
+            .map(|c| if m.part(&c.part).is_some_and(|p| p.name == c.name) { format!("Your {}", c.name) } else { c.name.clone() })
+    };
     let mut list = col().w_full().gap(14.0);
     let mut line = |good: bool, words: String| {
         let (glyph, colour) = if good { (&icons::CHECK, l.c.ink) } else { (&icons::CLOCK, l.c.soft) };
@@ -847,7 +898,7 @@ fn done(m: &Model, l: &Look) -> Page {
     ] {
         match connected(role) {
             Some(name) => line(true, format!("{name} {yes}")),
-            None => line(false, format!("{no} Connect one in Settings.")),
+            None => line(false, format!("{no} Go back to connect one.")),
         }
     }
     Page {

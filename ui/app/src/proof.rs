@@ -2,6 +2,7 @@
 //! writes the pictures; the tests press the buttons.
 
 use crate::api::asks::RawAsk;
+use crate::api::events::Event;
 use crate::api::types::{Kind, Step};
 use crate::api::{Api, Canned, Line, RawReply};
 use crate::form;
@@ -116,14 +117,20 @@ pub struct Scene {
     acts: Vec<fn(&mut Model, &mut Tx)>,
     /// How tall to draw it, on a phone and on a desk, to see all of a long screen at once.
     tall: Option<(f32, f32)>,
+    /// How far down it is scrolled.
+    down: f32,
 }
 
 impl Scene {
     fn new(name: &'static str, route: Route) -> Scene {
-        Scene { name, route, instead: Vec::new(), acts: Vec::new(), tall: None }
+        Scene { name, route, instead: Vec::new(), acts: Vec::new(), tall: None, down: 0.0 }
     }
     fn tall(mut self, phone: f32, desk: f32) -> Scene {
         self.tall = Some((phone, desk));
+        self
+    }
+    fn down(mut self, by: f32) -> Scene {
+        self.down = by;
         self
     }
     fn with(mut self, ask: &'static str, says: Says) -> Scene {
@@ -144,6 +151,11 @@ impl Scene {
         settle(rt);
         for act in &self.acts {
             rt.update(act);
+            settle(rt);
+        }
+        if self.down > 0.0 {
+            let (w, h) = rt.viewport();
+            rt.wheel(w / 2.0, h / 2.0, -self.down);
             settle(rt);
         }
     }
@@ -195,6 +207,14 @@ fn setup(name: &'static str, step: Step) -> Scene {
     scene.with("GET /api/connections", Says::Body(200, serde_json::json!({"connections": so_far}).to_string()))
 }
 
+/// The orders of the examples, with the disk full under the first.
+pub fn full_disk() -> String {
+    let mut orders: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("orders.json")).unwrap()).unwrap();
+    orders["now"][0]["snag"] =
+        serde_json::json!({"cause": "storage", "said": "The disk for shows is full. Nothing is lost.", "until": null});
+    orders.to_string()
+}
+
 pub fn scenes() -> Vec<Scene> {
     let choose = |id: &'static str| -> fn(&mut Model, &mut Tx) {
         match id {
@@ -241,6 +261,8 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-8-done", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(|m, _| m.setup_onward()),
         Scene::new("home", Route::Home),
         Scene::new("home-whole", Route::Home).tall(2260.0, 1420.0),
+        Scene::new("home-scrolled", Route::Home).down(330.0),
+        Scene::new("home-gone", Route::Home).act(|m, _| m.heard(Some(Event::lost()))).act(|m, _| m.still_lost()),
         Scene::new("home-trouble", Route::Home).with("GET /api/health", Says::File("health.trouble.json")),
         Scene::new("home-first-day", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
@@ -248,17 +270,20 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
             .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
         Scene::new("library", Route::Library),
+        Scene::new("library-scrolled", Route::Library).down(170.0),
         Scene::new("library-nothing-found", Route::Library).with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"next":null}"#.into())).act(|m, _| {
             m.search = TextEdit::new("zebra");
             m.shelf.words = "zebra".into();
         }),
         Scene::new("title-show", Route::Title(12)),
+        Scene::new("title-show-scrolled", Route::Title(12)).down(260.0),
         Scene::new("title-show-whole", Route::Title(12)).tall(1560.0, 1200.0),
         Scene::new("title-film", Route::Title(14)),
         Scene::new("requests", Route::Requests),
         Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
         Scene::new("activity", Route::Activity),
+        Scene::new("activity-trouble", Route::Activity).with("GET /api/orders", Says::Body(200, full_disk())),
         Scene::new("activity-whole", Route::Activity).tall(1500.0, 800.0),
         Scene::new("settings", Route::Settings),
         Scene::new("settings-whole", Route::Settings).tall(1240.0, 800.0),
@@ -269,6 +294,10 @@ pub fn scenes() -> Vec<Scene> {
 pub fn faults(rt: &Runtime<Model>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for issue in rt.a11y_audit_with(&rune::A11yAuditOptions::all()) {
+        // The first words of a screen take the keyboard when it comes, though there is nothing to press.
+        if issue.rule.as_str() == "focus-role-mismatch" && issue.key.as_deref() == Some(crate::look::VOICE) {
+            continue;
+        }
         out.push(format!("{}: {} {:?}: {}", issue.rule.as_str(), issue.role, issue.key, issue.detail));
     }
     out.extend(rt.overflow_warnings().into_iter().map(|w| w.message));

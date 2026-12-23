@@ -36,7 +36,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         page = page.child(empty(
             l,
             "When somebody asks, it shows up here",
-            "Connect a watchlist in Settings, and friends can ask by adding things to theirs.",
+            "Friends ask by adding things to a watchlist that arrtery is connected to.",
         ));
     }
     let mut list = col().w_full().gap(24.0);

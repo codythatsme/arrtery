@@ -1,7 +1,7 @@
 use super::shell::{TOP, scroller};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{beat, chip, chips, glow, hair, notice, poster, progress, sign};
+use crate::look::parts::{Button, Loud, beat, chip, chips, glow, hair, notice, poster, progress, sign};
 use crate::look::{Look, icons, parts, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -40,12 +40,12 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
         facts.push(format!("asked for by {}", words::listed(&t.asked_by)));
     }
     let lead = col().w_full().gap(10.0).child(l.voice(t.title.title.clone())).child(l.soft(facts.join(" · ")));
-    let about = l.body(t.about.clone()).max_w(640.0);
+    let about = l.body(t.about.clone()).max_w(TEXT);
     let body = match &t.unit {
         Some(unit) => film(l, t, unit, m, now),
         None => show(m, l, t, now),
     };
-    let unsure = t.unsure.first().map(|u| notice(l, "unsure", Some("Which episode is this?"), &format!("{}\n{}", u.said, u.name)));
+    let unsure = t.unsure.first().map(|u| which(l, t.title.id, u));
 
     let page = if l.wide {
         row().w_full().px(l.margin()).pt(48.0).gap(56.0).items_start().child(col().w(300.0).gap(24.0).child(art(300.0))).child(
@@ -76,6 +76,33 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
             .child(body)
     };
     scroller(l, col().w_full().child(glow(l, &m.posters, Some(&t.title), if l.wide { 640.0 } else { 540.0 }).offset(0.0, -top)).child(page))
+}
+
+/// The text, the question and the episodes end at the same line.
+const TEXT: f32 = 720.0;
+
+/// A name that could mean several things, and the ways to say which. It is asked once, and the answer is kept.
+fn which(l: &Look, title: u64, u: &Unsure) -> El {
+    let answer = |key: String, words: String, units: Vec<u64>| {
+        let name = u.name.clone();
+        Button::new(key, words, Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| m.settle_match(title, &name, units.clone(), tx))
+    };
+    let mut answers = row().role("group").label("Which episode is this?").w_full().flex_wrap().gap(8.0);
+    for c in &u.could_be {
+        answers = answers.child(answer(format!("is-{}", c.unit), c.label.clone(), vec![c.unit]));
+    }
+    answers = answers.child(answer(
+        "is-none".into(),
+        if u.could_be.len() > 1 { "None of these".into() } else { "Something else".into() },
+        vec![],
+    ));
+    col()
+        .key("unsure")
+        .w_full()
+        .max_w(TEXT)
+        .gap(12.0)
+        .child(notice(l, "which", Some("Which episode is this?"), &format!("{}\n{}", u.said, u.name)))
+        .child(answers)
 }
 
 fn back(l: &Look) -> El {
@@ -119,7 +146,7 @@ fn inside(file: &VideoFile) -> String {
 }
 
 fn film(l: &Look, t: &TitleDetail, unit: &Unit, m: &Model, now: i64) -> El {
-    let mut list = col().w_full().max_w(640.0);
+    let mut list = col().w_full().max_w(TEXT);
     let mut line = |what: &str, value: String| {
         let made = row().w_full().gap(20.0).py(13.0).child(l.soft(what.to_owned()).w(110.0)).child(l.body(value).grow(1.0).shrink());
         list = std::mem::replace(&mut list, col()).child(hair(l)).child(made);
@@ -153,7 +180,7 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         let words = if number == 0 { "Specials".to_owned() } else { format!("Season {number}") };
         chip(l, format!("season-{number}"), words, number == season.number, move |m: &mut Model| m.season = Some(number))
     });
-    let mut list = col().key(format!("episodes-{}", season.number)).role("list").label("Episodes").w_full().max_w(720.0);
+    let mut list = col().key(format!("episodes-{}", season.number)).role("list").label("Episodes").w_full().max_w(TEXT);
     for unit in &season.units {
         list = list.child(hair(l)).child(episode(m, l, unit, now));
     }

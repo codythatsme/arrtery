@@ -2,10 +2,10 @@
 
 For a household, not for a server room. Somebody opens it on a sofa to see whether tonight's film is there. So:
 
-1. **It speaks in sentences.** Every screen opens with one: *Salt and Satellites is ready to watch.* *Sam and Noor asked for something.* *Everything works.* Not a title, not a row of numbers. If a screen has nothing to say, that is what it says.
+1. **It speaks in sentences.** Every screen opens with one: *Salt and Satellites is ready to watch.* *Sam and Noor asked for something.* *Everything works.* Not a title, not a row of numbers. If a screen has nothing to say, that is what it says. The library counts itself: *318 titles are in your library.*
 2. **Posters are the decoration.** They bring the colour; everything else keeps out of their way. The page takes its light from the poster it is about. No cards, no panels, no grey boxes: space and a hairline are enough.
 3. **Red means it is moving.** The accent is for what is alive right now: a download, somebody watching, the step you are on. Never a button, never an error. When nothing moves, nothing is red.
-4. **Trouble is amber and has words.** What went wrong, that nothing is lost, and what to do. Never a code, never colour alone.
+4. **Trouble is amber and has words.** What went wrong, that nothing is lost, and what to do. Never a code, never colour alone. It comes before how long something takes. Trouble that mends itself is no trouble: it has a clock and says when it goes on, in Settings only.
 5. **Ready goes without saying.** A library is a place where things are ready. Only the rest is labelled.
 
 The code is `app/src/look/`. Change it and this page together.
@@ -55,7 +55,9 @@ The names under the navigation on a phone and the count beside Requests are the 
 ## Space and shape
 
 - Steps of 4: 4 8 12 16 20 28 44 64. Generous between parts (44 on a phone, 52 to 64 on a desk), tight inside one.
-- Margins: 20 on a phone; 40 on a desk, and never wider than 1200 inside. From 860 points wide the navigation moves from the bottom to the top.
+- Margins: 20 on a phone; 40 on a desk, and never wider than 1200 inside. From 860 points wide the navigation moves from the bottom to the top. There it is clear while the page is at its very beginning, so a poster's light reaches the edge, and has the page's own colour as soon as anything is under it.
+- On a phone the poster on Home takes a third of the window at most, and what waits for an answer comes right after the sentence. Held sideways, the poster stands beside the words.
+- Text, questions and lists on one page end at the same line, 720 wide at most.
 - Posters are 2:3 with corners of 8 (small), 10 (grid) and 14 (the one the page is about), with a hairline of light so a dark one does not melt into the dark.
 - Buttons are pills: 52 tall, or 40 beside something. Fields are 52 tall with corners of 14. Nothing to press is smaller than 36.
 - One main button on a screen, in ink. The rest are outlined or plain. A list of things to answer is the exception: each has its own *Yes*.
@@ -72,6 +74,14 @@ Springs, from `look::motion`, and each explains something:
 | `FLOW` | 0.9 s | progress. Slow, so a jump in the numbers still reads as one thing flowing |
 
 A beating dot means something is alive; three dots in a button mean it is being worked on. Nothing moves on its own to look busy, and nothing moves on the first frame. Reduce Motion is Rune's to honour, and it does.
+
+## Without a mouse, without a server
+
+The navigation comes first for the keyboard and the screen reader. A new screen, and every question of setup, begins with its first words: they get the focus, and the browser's tab gets its name. Going back to the library leads to the card you came from. All of it is in `Model::settle_in`, in one place, so that no way of getting somewhere can forget it.
+
+What is on screen stays when the server does not answer, with one line above it: *arrtery is not answering. This is from 23:40. Trying again.* Only a search never shows what was found for other words.
+
+A slow start shows how far it is, says after five seconds what it is doing, and begins again when the line breaks in the middle.
 
 ## Setup
 
@@ -100,7 +110,8 @@ Icons are drawn for arrtery on a 24 grid with one round pen, 1.8 wide.
 ```sh
 ui/shots.py --build    # all of it: the drawings, the browser build, and Chromium using it. ./dev ui does this
 ui/shots.py --quick    # only the drawings: every screen, both themes, phone and desk
-ui/build.py && ui/serve.py --port 4748 --fresh     # to click through setup yourself
+./dev look             # the app with example data on http://localhost:4749, in a browser of your own
+./dev look --fresh     # the same, from the first step of setup
 ```
 
 `arrtery-proof home` (in `$CARGO_TARGET_DIR/debug`) draws only what has "home" in its name, and `ARRTERY_SIZE=320x568` draws it at that size.

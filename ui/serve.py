@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Serve the browser app with a pretend server behind it that answers from contract/.
 
-    ui/serve.py [--port N] [--web DIR] [--fresh]
+    ui/serve.py [--port N] [--web DIR] [--fresh] [--cut]        ./dev look builds the app and runs this
 
 For looking at the app without the real server. It remembers just enough to walk through setup: --fresh
-starts before there is an owner. A password or key that says "wrong" is refused. It only answers this
-machine. `POST /dev/changed` with a list of names sends that event; `POST /dev/drop` cuts every event line.
+starts before there is an owner. A password or key that says "wrong" is refused. --cut breaks the line in
+the middle of the app the first time, as a busy machine or a bad network does. It only answers this machine. `POST /dev/changed` with a list of names sends that event; `POST /dev/drop` cuts every event line.
 """
 import argparse
 import http.server
@@ -38,6 +38,7 @@ class World:
         self.quality = example("quality.json")
         self.languages = {"subtitles": ["en"], "sound": None} if fresh else example("languages.json")
         self.knocks = 0
+        self.sure = False
         self.asked = []
         self.ears = []
 
@@ -51,6 +52,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     world = None
     web = None
     scripts = []
+    cut = False
 
     def log_message(self, *args):
         pass
@@ -116,6 +118,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             )
         else:
             headers["Cache_Control"] = "public, max-age=31536000, immutable"
+        if self.cut and name.endswith(".wasm"):
+            type(self).cut = False
+            body = place.read_bytes()
+            self.send_response(200)
+            for key, value in {"Content-Type": kind, "Content-Length": str(len(body)), **{k.replace("_", "-"): v for k, v in headers.items()}}.items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body[:len(body) // 2])
+            self.close_connection = True
+            return None
         self.send(200, place.read_bytes(), kind, **headers)
 
     def events(self):
@@ -199,11 +211,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if words or "kind" in query or "after" in query:
                 page.update(total=len(page["titles"]), next=None)
             return self.json(page)
+        if bits[0] == "titles" and way == "POST":
+            w.sure = True
+            return self.json({})
         if bits[0] == "titles":
             page = example("title.film.json" if bits[1] == "14" else "title.json")
             for card in example("titles.json")["titles"]:
                 if str(card["id"]) == bits[1]:
                     page.update({k: card[k] for k in ("id", "title", "year", "poster")})
+            if w.sure:
+                page["unsure"] = []
             return self.json(page)
         if bits[0] == "posters":
             picture = CONTRACT / "posters" / f"{int(bits[1])}.webp"
@@ -260,11 +277,13 @@ def main():
     args.add_argument("--port", type=int, default=0, help="0 takes a free one")
     args.add_argument("--web", type=pathlib.Path, default=REPO / "out" / "web")
     args.add_argument("--fresh", action="store_true")
+    args.add_argument("--cut", action="store_true")
     want = args.parse_args()
     Handler.web = want.web.resolve()
     made = Handler.web / "files.json"  # without it only the API answers, which is all the Mac app needs
     Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
     Handler.world = World(want.fresh)
+    Handler.cut = want.cut
     server = Server(("127.0.0.1", want.port), Handler)
     print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
     try:

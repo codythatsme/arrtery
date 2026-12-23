@@ -65,6 +65,9 @@ impl Colours {
     }
 }
 
+/// The key of the sentence that opens a screen.
+pub const VOICE: &str = "voice";
+
 /// Four sizes. A screen has one `voice`, and it is a sentence.
 pub mod type_ {
     use super::TextStyle;
@@ -122,10 +125,11 @@ impl Look {
         self.width - 2.0 * self.margin()
     }
 
-    /// The sentence that opens a screen.
+    /// The sentence that opens a screen. A new screen begins here for whoever uses the keyboard or listens: it is
+    /// focused when it comes (`Model::settle_in`), and is no stop on the way of Tab.
     pub fn voice(&self, words: impl Into<String>) -> El {
         let font = if self.wide { type_::VOICE_WIDE } else { type_::VOICE };
-        text(words.into()).font(font).color(self.c.ink).wrap_anywhere().role("heading").level(1)
+        text(words.into()).font(font).color(self.c.ink).wrap_anywhere().role("heading").level(1).key(VOICE).focusable(true).tab_index(-1)
     }
     pub fn heading(&self, words: impl Into<String>) -> El {
         text(words.into()).font(type_::HEADING).color(self.c.ink).wrap_anywhere().role("heading").level(2)

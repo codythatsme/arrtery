@@ -14,14 +14,17 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [ ] Every connection can be tested before it is saved, and says what is wrong in plain words
 - [ ] Films and shows already in the folders are recognised
 - [ ] Restarting halfway through setup carries on where it was
+- [ ] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
+- [ ] The first day says how far it is: "412 of 1,596 recognised"
 
 ## 2. Ask, download, file
+- [ ] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself
 - [ ] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready
 - [ ] The same for a show, a season pack and a new episode on the day it airs
 - [ ] A dead post is set aside and the next one is tried
 - [ ] Killing arrtery at any point loses nothing and downloads nothing twice
 - [ ] A root that goes away stops work on that root only, and comes back by itself
-- [ ] An unsure match asks the owner once
+- [ ] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 
 ## 3. Media servers, requests, overview
 - [ ] Who is watching what, live, from Plex and Jellyfin
@@ -39,3 +42,13 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## Later
 Importing an existing Sonarr and Radarr setup; a Mac app; long-running anime with split seasons; music.
+
+## Known gaps
+Small, known, and nobody's milestone yet.
+
+- While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.
+- That a finished copy is flushed to the disk (`ndk_copy_end`) has no test: only a power cut would show it.
+- A Mac can still run out of network memory through other programs. arrtery then cuts an answer off and says so, and the app fetches itself again. Blood should tell ENOBUFS from a dead connection, though it must not simply send again (`server/app/modest.blood` says why).
+- An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
+- Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
+- Settings and the picture beside setup are plain next to the rest of the app.

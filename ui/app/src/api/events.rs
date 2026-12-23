@@ -7,6 +7,15 @@ pub struct Event {
     pub data: String,
 }
 
+impl Event {
+    /// Not from the server: the line to it broke. Opening it again goes on by itself.
+    pub fn lost() -> Event {
+        Event { name: LOST.into(), data: String::new() }
+    }
+}
+/// No event of the server has this name.
+pub const LOST: &str = "(lost)";
+
 /// Lines in, events out. A browser does this by itself; the Mac app reads the stream with it.
 #[derive(Default)]
 pub struct Reader {

@@ -6,7 +6,7 @@ use arrtery_app::api::events::Event;
 use arrtery_app::api::types::*;
 use arrtery_app::model::{Model, Route};
 use arrtery_app::proof::{self, DESK, PHONE, Says, Stage, settle};
-use rune::{Env, Runtime, TextEdit};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
 
 fn open(stage: &Stage, route: Route) -> Runtime<Model> {
     // As wide as a phone, and tall enough that nothing has to be scrolled to first.
@@ -166,9 +166,9 @@ fn setup_carries_on_where_it_stopped() {
 fn a_connection_done_before_is_shown_and_can_be_changed_without_its_secret() {
     let stage = Stage::new(&[("GET /api/state", state(Step::Grabber, true))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "SABnzbd is connected.");
+    see(&rt, "Your SABnzbd is connected.");
     press(&mut rt, "button", "Change it");
-    see(&rt, "Connect SABnzbd.");
+    see(&rt, "Connect your SABnzbd.");
     press(&mut rt, "button", "Connect");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["id"], 3, "a try can use the secret the server has");
     let put = &sent(&stage, Method::Put)[0];
@@ -249,7 +249,7 @@ fn signing_in_elsewhere_keeps_the_ticket_and_never_sees_the_secret() {
     stage.say("POST /api/connections/door/t-5d0c2f", Says::File("door.passed.json"));
     rt.update(|m, _| arrtery_app::form::look_through(m, "t-5d0c2f".into()));
     settle(&mut rt);
-    see(&rt, "Plex is connected.");
+    see(&rt, "Your Plex is connected.");
     let kept = sent(&stage, Method::Post).into_iter().find(|p| p.path == "/api/connections").unwrap().body.unwrap();
     assert_eq!(kept["ticket"], "t-5d0c2f");
     assert!(kept["settings"].get("token").is_none(), "{kept}");
@@ -263,7 +263,10 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
     rt.click_by_role_in("Shows", "radio", "4K");
     settle(&mut rt);
     see(&rt, "about 9 GB an hour");
-    see(&rt, "Your disk has room for about 230 hours.");
+    // Both are on one disk, which can be filled only once.
+    see(&rt, "Your disk has room for about 230 hours of shows, or 150 hours of films.");
+    see(&rt, "How sharp");
+    see(&rt, "How big");
     see(&rt, "about 14 GB an hour");
     press(&mut rt, "button", "Continue");
     let put = sent(&stage, Method::Put).remove(0).body.unwrap();
@@ -323,7 +326,7 @@ fn who_is_watching_comes_with_the_event_itself() {
 }
 
 #[test]
-fn a_failure_keeps_what_was_on_screen() {
+fn a_failure_keeps_what_was_on_screen_and_says_so() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Library);
     see(&rt, "Paper Harbour");
@@ -332,6 +335,176 @@ fn a_failure_keeps_what_was_on_screen() {
     settle(&mut rt);
     see(&rt, "Paper Harbour");
     assert_eq!(rt.state.titles.failed, Some(Failure::Away));
+    see(&rt, "Not everything here could be fetched just now. Trying again.");
+    // What was found for other words is not what they looked for.
+    rt.update(|m, _| {
+        m.shelf.words = "zebra".into();
+        m.fetch_titles();
+    });
+    settle(&mut rt);
+    assert!(!sees(&rt, "Paper Harbour"));
+    see(&rt, "arrtery is not answering.");
+    stage.say("GET /api/titles", Says::File("titles.json"));
+    rt.update(|m, _| {
+        m.shelf.words.clear();
+        m.fetch_titles();
+    });
+    settle(&mut rt);
+    see(&rt, "Paper Harbour");
+    assert!(!sees(&rt, "could be fetched"));
+}
+
+#[test]
+fn a_server_that_is_gone_is_said_on_every_screen_until_it_is_back() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Home);
+    rt.update(|m, _| m.heard(Some(Event::lost())));
+    settle(&mut rt);
+    assert!(!sees(&rt, "is not answering"), "a restart takes a moment, and nobody has to hear of it");
+    rt.update(|m, _| m.still_lost());
+    settle(&mut rt);
+    see(&rt, "arrtery is not answering. This is from 19:40. Trying again.");
+    see(&rt, "Salt and Satellites is ready to watch.");
+    press(&mut rt, "link", "Settings");
+    see(&rt, "arrtery is not answering. This is from 19:40. Trying again.");
+    rt.update(|m, _| m.heard(None));
+    settle(&mut rt);
+    assert!(!sees(&rt, "is not answering"));
+}
+
+#[test]
+fn a_sign_out_that_did_not_work_says_so() {
+    let stage = Stage::new(&[("DELETE /api/session", Says::Nothing)]);
+    let mut rt = open(&stage, Route::Settings);
+    press(&mut rt, "button", "Sign out");
+    see(&rt, "You are still signed in. arrtery is not answering.");
+}
+
+#[test]
+fn trouble_with_a_download_is_said_before_how_long_it_takes() {
+    let stage = Stage::new(&[("GET /api/orders", Says::Body(200, proof::full_disk()))]);
+    let rt = open(&stage, Route::Activity);
+    see(&rt, "The disk for shows is full. Nothing is lost.");
+    assert!(!sees(&rt, "4 minutes left"));
+}
+
+#[test]
+fn a_question_about_a_name_can_be_answered() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Title(12));
+    see(&rt, "Which episode is this?");
+    stage.say("POST /api/titles/12/match", no(422, "gone", "That upload is gone."));
+    press(&mut rt, "button", "Something else");
+    see(&rt, "That upload is gone.");
+    see(&rt, "Which episode is this?");
+    stage.say("POST /api/titles/12/match", Says::File("done.json"));
+    let mut settled: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(proof::contract().join("title.json")).unwrap()).unwrap();
+    settled["unsure"] = serde_json::json!([]);
+    stage.say("GET /api/titles/12", Says::Body(200, settled.to_string()));
+    press(&mut rt, "button", "Season 2, episode 1");
+    assert!(!sees(&rt, "Which episode is this?"));
+    let bodies: Vec<_> = sent(&stage, Method::Post).into_iter().map(|p| p.body.unwrap()).collect();
+    assert_eq!((&bodies[0]["never"], &bodies[1]["units"]), (&true.into(), &serde_json::json!([1210])));
+}
+
+fn key(rt: &mut Runtime<Model>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+}
+/// What has the keyboard, by its name.
+fn focus(rt: &Runtime<Model>) -> String {
+    rt.elements()
+        .iter()
+        .find(|e| e.focused)
+        .map_or_else(String::new, |e| e.accessible_name.clone().or_else(|| e.text.clone()).unwrap_or_default())
+}
+
+#[test]
+fn by_keyboard_the_way_out_comes_first_and_a_new_screen_begins_at_its_first_words() {
+    let stage = Stage::new(&[]);
+    let mut rt = stage.app(Route::Library).headless_runtime(DESK, Env::new(false, 1.0));
+    settle(&mut rt);
+    let mut names = Vec::new();
+    for _ in 0..7 {
+        key(&mut rt, Key::Tab);
+        settle(&mut rt);
+        names.push(focus(&rt));
+    }
+    assert_eq!(names[..6], ["arrtery, home", "Home", "Library", "Requests, 2 waiting", "Activity", "Settings"], "{names:?}");
+    // Into a title and back: the next Tab goes on from where they were.
+    while !focus(&rt).starts_with("The Lantern Keepers") {
+        key(&mut rt, Key::Tab);
+        settle(&mut rt);
+    }
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(focus(&rt), "The Lantern Keepers");
+    assert_eq!(rt.state.tab_name(), "The Lantern Keepers · arrtery");
+    rt.update(|m, _| m.turn_to(Route::Library));
+    settle(&mut rt);
+    assert!(focus(&rt).starts_with("The Lantern Keepers"), "{}", focus(&rt));
+    assert_eq!(rt.state.tab_name(), "Library · arrtery");
+}
+
+#[test]
+fn in_setup_each_question_has_the_keyboard_when_it_comes() {
+    let stage =
+        Stage::new(&[("GET /api/state", state(Step::Folders, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Change the folder for shows");
+    assert_eq!(focus(&rt), "Which folder holds your shows?");
+    key(&mut rt, Key::Tab);
+    settle(&mut rt);
+    stage.say("GET /api/browse", Says::Body(200, r#"{"path":"/media/tv","up":"/media","folders":[]}"#.into()));
+    rt.update(|m, _| m.setup_pick(Kind::Show, Some("/media/tv".into())));
+    settle(&mut rt);
+    assert_eq!(focus(&rt), "Which folder holds your shows?", "another folder is another question");
+    press(&mut rt, "button", "Use /media/tv");
+    press(&mut rt, "button", "Continue");
+    assert_eq!(focus(&rt), "What do you watch with?");
+    assert_eq!(rt.state.tab_name(), "Setting up, 3 of 7 · arrtery");
+}
+
+/// Whichever of the two answers comes last.
+#[test]
+fn after_a_reload_what_was_connected_is_known() {
+    let stage = Stage::new(&[("GET /api/state", state(Step::MediaServer, true)), ("GET /api/parts", Says::Nothing)]);
+    let mut rt = open(&stage, Route::Home);
+    see(&rt, "What do you watch with?");
+    stage.say("GET /api/parts", Says::File("parts.json"));
+    rt.update(|m, _| m.setup_begin(Step::MediaServer));
+    settle(&mut rt);
+    see(&rt, "Your Plex is connected.");
+}
+
+#[test]
+fn back_from_a_form_leads_to_the_list_it_was_chosen_from() {
+    let stage =
+        Stage::new(&[("GET /api/state", state(Step::Source, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
+    let mut rt = open(&stage, Route::Home);
+    see(&rt, "Where should arrtery look?");
+    rt.click("newznab");
+    settle(&mut rt);
+    see(&rt, "Connect your Newznab site.");
+    press(&mut rt, "button", "Back");
+    see(&rt, "Where should arrtery look?");
+}
+
+/// The bar of a desk has a ground of its own as soon as something is under it.
+#[test]
+fn the_navigation_can_be_read_over_whatever_is_under_it() {
+    for route in [Route::Library, Route::Home, Route::Title(12)] {
+        let stage = Stage::new(&[]);
+        let mut rt = stage.app(route).headless_runtime(DESK, Env::new(false, 1.0));
+        settle(&mut rt);
+        assert!(!rt.state.under_bar);
+        rt.wheel(640.0, 500.0, -170.0);
+        settle(&mut rt);
+        assert!(rt.state.under_bar, "{route:?}");
+        rt.wheel(640.0, 500.0, 400.0);
+        settle(&mut rt);
+        assert!(!rt.state.under_bar, "{route:?}");
+    }
 }
 
 #[test]

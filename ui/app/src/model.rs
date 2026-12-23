@@ -1,7 +1,7 @@
 //! Everything the app knows, and the ways it learns more. Screens read this and call these.
 
 use crate::api::asks::{self, Ask, Shelf};
-use crate::api::events::Event;
+use crate::api::events::{self, Event};
 use crate::api::types::*;
 use crate::api::{Api, Failure, Reply};
 use crate::posters::Posters;
@@ -27,12 +27,12 @@ impl<T> Default for Slot<T> {
 }
 
 impl<T> Slot<T> {
-    fn begin(&mut self) -> u32 {
+    pub(crate) fn begin(&mut self) -> u32 {
         self.asking = true;
         self.turn += 1;
         self.turn
     }
-    fn land(&mut self, turn: u32, reply: Reply<T>) {
+    pub(crate) fn land(&mut self, turn: u32, reply: Reply<T>) {
         if turn != self.turn {
             return;
         }
@@ -131,6 +131,20 @@ pub struct Model {
     /// A sentence about what just happened. It goes by itself.
     pub toast: Option<String>,
     toasts: u32,
+
+    /// Something of the page is under the bar at the top of a desk.
+    pub under_bar: bool,
+    /// Since when nothing is heard from the server any more.
+    lost: Option<i64>,
+    /// The same, once it has lasted long enough to be worth a word.
+    pub away: Option<i64>,
+    trying_again: bool,
+    /// What the titles on screen are an answer to.
+    found_for: (Option<Kind>, String),
+    /// The screen that has the keyboard, and what the browser's tab is called.
+    settled: (String, String),
+    /// The card in the library that somebody opened, for when they come back.
+    opened: Option<u64>,
 }
 
 impl Model {
@@ -162,7 +176,106 @@ impl Model {
             setup: Setup::default(),
             toast: None,
             toasts: 0,
+            under_bar: false,
+            lost: None,
+            away: None,
+            trying_again: false,
+            found_for: Default::default(),
+            settled: Default::default(),
+            opened: None,
         }
+    }
+
+    /// What is on screen, as a key that is another one on every screen, and as a name for the browser's tab.
+    fn place(&self) -> (String, String) {
+        let Some(server) = &self.server.value else { return Default::default() };
+        let named = |words: &str| format!("{words} · arrtery");
+        if server.setup == Step::Owner || server.signed_in && server.setup != Step::Done {
+            let at = self.setup.at.unwrap_or(Step::Owner);
+            let words = if at == Step::Done { "Set up".to_owned() } else { format!("Setting up, {} of 7", at.place() + 1) };
+            return (self.setup_place(), named(&words));
+        }
+        if !server.signed_in {
+            return ("sign-in".into(), named("Sign in"));
+        }
+        let words = match self.route {
+            Route::Home => return (self.route.url(), "arrtery".into()),
+            Route::Library => "Library".into(),
+            Route::Requests => "Requests".into(),
+            Route::Activity => "Activity".into(),
+            Route::Settings => "Settings".into(),
+            Route::Title(id) => {
+                self.title.get(&id).and_then(|t| t.value.as_ref()).map_or_else(|| "Library".into(), |t| t.title.title.clone())
+            }
+        };
+        (self.route.url(), named(&words))
+    }
+
+    /// After a change of screen the keyboard and the screen reader go to its first words, and the tab gets its name.
+    /// Asked before every picture, so no way of getting somewhere can be forgotten. True when there was something to do.
+    pub fn settle_in(&mut self, tx: &mut Tx) -> bool {
+        let (key, name) = self.place();
+        if (&key, &name) == (&self.settled.0, &self.settled.1) {
+            return false;
+        }
+        if name != self.settled.1 && !name.is_empty() {
+            tx.set_title(name.clone());
+        }
+        if key != self.settled.0 {
+            self.under_bar = false;
+            match self.opened.take_if(|_| self.route == Route::Library) {
+                // Back to the card they came from.
+                Some(id) => tx.focus_when_shown_in(id.to_string(), "open", tx.by_keys()),
+                // The first screen of all begins where every page does.
+                None if self.settled.0.is_empty() => {}
+                None => tx.focus_when_shown(crate::look::VOICE, false),
+            }
+        }
+        self.settled = (key, name);
+        true
+    }
+
+    /// What the browser's tab is called.
+    pub fn tab_name(&self) -> &str {
+        &self.settled.1
+    }
+
+    /// Whether what is on screen is older than it should be, and since when.
+    pub fn stale(&self) -> Option<(String, Option<i64>)> {
+        if self.away.is_some() {
+            return Some(("arrtery is not answering.".into(), self.away));
+        }
+        self.failing().then(|| ("Not everything here could be fetched just now.".into(), None))
+    }
+    /// Something on this screen is shown, and the newer answer to it did not come.
+    fn failing(&self) -> bool {
+        fn old<T>(s: &Slot<T>) -> bool {
+            s.value.is_some() && s.failed.is_some()
+        }
+        match self.route {
+            Route::Home => old(&self.overview) || old(&self.orders) || old(&self.now) || old(&self.wants),
+            Route::Library => old(&self.titles),
+            Route::Title(id) => self.title.get(&id).is_some_and(old),
+            Route::Requests => old(&self.wants),
+            Route::Activity => old(&self.orders) || old(&self.news),
+            Route::Settings => old(&self.health) || old(&self.quality) || old(&self.languages),
+        }
+    }
+    fn try_again(&mut self) {
+        if self.trying_again {
+            return;
+        }
+        self.trying_again = true;
+        self.api.later(8.0, |m, _| {
+            m.trying_again = false;
+            if m.ready() && m.failing() {
+                m.visit(m.route, true);
+            }
+        });
+    }
+    /// A restart of the server takes a second or two, and nobody needs to hear of it.
+    pub fn still_lost(&mut self) {
+        self.away = self.lost;
     }
 
     /// Asks, and puts the answer in the slot `pick` finds.
@@ -170,7 +283,11 @@ impl Model {
         let turn = pick(self).begin();
         self.api.send(ask, move |m, reply, _| {
             m.look_out(&reply);
+            let failed = reply.is_err();
             pick(m).land(turn, reply);
+            if failed {
+                m.try_again();
+            }
         });
     }
 
@@ -232,6 +349,9 @@ impl Model {
         if route != self.route && matches!(route, Route::Title(_)) {
             self.season = None;
         }
+        if let (Route::Title(id), Route::Library) = (self.route, route) {
+            self.opened = Some(id);
+        }
         self.route = route;
         if self.ready() {
             self.visit(route, false);
@@ -279,7 +399,24 @@ impl Model {
     }
     pub fn fetch_titles(&mut self) {
         self.shelf.after = None;
-        self.load(asks::titles(&self.shelf), |m| &mut m.titles);
+        let turn = self.titles.begin();
+        let asked = (self.shelf.kind, self.shelf.words.trim().to_owned());
+        self.api.send(asks::titles(&self.shelf), move |m, reply, _| {
+            m.look_out(&reply);
+            if turn != m.titles.turn {
+                return;
+            }
+            if reply.is_ok() {
+                m.found_for = asked;
+            } else {
+                // What is there answered other words. Under these it would be a lie.
+                if m.found_for != asked {
+                    m.titles.value = None;
+                }
+                m.try_again();
+            }
+            m.titles.land(turn, reply);
+        });
     }
 
     /// The next piece of the library, when somebody scrolls towards the end of this one.
@@ -318,11 +455,20 @@ impl Model {
     pub fn heard(&mut self, event: Option<Event>) {
         let Some(event) = event else {
             // The line opened, or opened again: anything may have happened meanwhile.
+            self.lost = None;
+            self.away = None;
             if self.ready() {
                 self.visit(self.route, true);
             }
             return;
         };
+        if event.name == events::LOST {
+            if self.lost.is_none() {
+                self.lost = Some(self.clock.read());
+                self.api.later(4.0, |m, _| m.still_lost());
+            }
+            return;
+        }
         if !self.ready() {
             return;
         }
@@ -402,6 +548,26 @@ impl Model {
         });
     }
 
+    /// The owner says what an uncertain name means. The question goes at once, and comes back if the server says no.
+    pub fn settle_match(&mut self, id: u64, name: &str, units: Vec<u64>, tx: &mut Tx) {
+        let Some(title) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()) else { return };
+        let Some(at) = title.unsure.iter().position(|u| u.name == name) else { return };
+        let was = title.unsure.remove(at);
+        self.say(if units.is_empty() { "Then arrtery leaves it alone." } else { "Good. arrtery remembers that." }, tx);
+        self.api.send(asks::settle_match(id, name, &units), move |m, reply, tx| {
+            m.look_out(&reply);
+            match reply {
+                Ok(_) => m.fetch_title(id),
+                Err(why) => {
+                    if let Some(title) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
+                        title.unsure.insert(at.min(title.unsure.len()), was);
+                    }
+                    m.say(why.said(), tx);
+                }
+            }
+        });
+    }
+
     pub fn sign_in(&mut self, tx: &mut Tx) {
         let form = &mut self.sign_in;
         if form.busy {
@@ -434,7 +600,16 @@ impl Model {
     }
 
     pub fn sign_out(&mut self) {
-        self.api.send(asks::sign_out(), |m, _, _| m.ask_server());
+        self.api.send(asks::sign_out(), |m, reply, tx| {
+            if let Err(why) = reply
+                && why != Failure::SignedOut
+            {
+                // Somebody at a shared computer must not walk away believing otherwise.
+                m.say(format!("You are still signed in. {}", why.said()), tx);
+                return;
+            }
+            m.ask_server();
+        });
     }
 }
 

@@ -45,8 +45,9 @@ const firstLine = (stream, match) => new Promise((done, fail) => {
 });
 
 /** One browser, one page, one pretend server. Everything it starts, it stops. */
-async function visit({ fresh = false, size, touch = false, dark = false, host = '127.0.0.1', at = '' }, play) {
-  const server = real ? undefined : spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
+async function visit({ fresh = false, cut = false, size, touch = false, dark = false, host = '127.0.0.1', at = '', first = () => {} }, play) {
+  const serve = (...more) => spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : []), ...(cut ? ['--cut'] : []), ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let server = real ? undefined : serve();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arrtery-browser-'));
   let browser;
   try {
@@ -80,7 +81,22 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
 
     const page = {
-      trouble, send, sleep, dev: (what, body = []) => fetch(`${base}dev/${what}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json()),
+      trouble, send, sleep,
+      /** The server goes away, and comes back at the same address. */
+      async leave() { server.kill(); await new Promise((done) => server.on('exit', done)); },
+      async back() { server = serve('--port', port); await firstLine(server.stdout, /http:\S+/); },
+      async key(key) {
+        const code = { Tab: 9, Enter: 13 }[key];
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code, ...(key === 'Enter' ? { text: '\r' } : {}) });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
+        await sleep(120);
+      },
+      /** What has the keyboard, by the name a screen reader says. */
+      focus: () => page.run(`(() => {
+        const e = document.activeElement, id = e?.getAttribute('aria-activedescendant'), it = id ? document.getElementById(id) : e;
+        return (it?.getAttribute('aria-label') || it?.innerText || it?.placeholder || '').replace(/\\s+/g, ' ').trim();
+      })()`),
+      dev: (what, body = []) => fetch(`${base}dev/${what}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json()),
       async run(code) {
         const { result, exceptionDetails } = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -150,12 +166,13 @@ async function visit({ fresh = false, size, touch = false, dark = false, host = 
         fs.writeFileSync(path.join(out, `browser-${name}.png`), Buffer.from(data, 'base64'));
       },
     };
+    await first(page);
     const began = Date.now();
     await send('Page.navigate', { url: `http://${host}:${port}/${at}` });
     await page.until('the app', () => page.run(`!!document.querySelector('[data-rune-a11y]')?.innerText.trim()`), 30000);
     console.log(`  on screen after ${Date.now() - began} ms, ${await page.run(`isSecureContext ? 'a secure page' : 'plain http'`)}, ${await page.run(`navigator.gpu ? 'WebGPU offered' : 'no WebGPU'`)}`);
     await play(page);
-    if (trouble.length) throw new Error(`the page complained: ${trouble.slice(0, 5).join('\n')}`);
+    if (trouble.length && !page.expects) throw new Error(`the page complained: ${trouble.slice(0, 5).join('\n')}`);
   } finally {
     browser?.kill();
     server?.kill();
@@ -196,7 +213,7 @@ const plays = {
     await p.see('What do you watch with?');
     await p.press('Plex Signs in through plex.tv and finds your server.', 'button');
     await p.press('Sign in with Plex', 'button');
-    await p.see('Plex is connected.');
+    await p.see('Your Plex is connected.');
     await p.press('Continue', 'button');
     await p.see('Where should arrtery look?');
     await p.press('Newznab site Any Usenet search site. Your account there shows an API address and key.', 'button');
@@ -210,7 +227,7 @@ const plays = {
     await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
     await p.send('Input.insertText', { text: 'a-good-key' });
     await p.press('Connect', 'button');
-    await p.see('Newznab site is connected.');
+    await p.see('Your Newznab site is connected.');
     await p.press('Continue', 'button');
     await p.see('What does the downloading?');
     await p.press('Do this later', 'button');
@@ -240,7 +257,7 @@ const plays = {
     equal(await p.run('location.hash'), '#/library', 'the address');
     await p.picture('library');
     await p.type('Search your library', 'lantern');
-    await p.see('1 title');
+    await p.see('1 title matches “lantern”.');
     await p.press('The Lantern Keepers On its way', 'link');
     await p.see('A Ship Without Lights');
     await p.picture('title');
@@ -260,10 +277,55 @@ const plays = {
     await p.until('the new line to work', async () => (await count()) > before);
     // Nothing moves in Settings, so nothing may be drawn there: this page stays open for days.
     await p.press('Settings', 'link');
-    await p.see('One thing needs a look.');
+    await p.see('Everything works. OpenSubtitles goes on');
     const busy = await p.busy();
     console.log(`  at rest it takes ${(busy * 100).toFixed(1)}% of a processor`);
     if (busy > 0.03) throw new Error('the page works while nothing happens');
+  }),
+
+  // Without a mouse: in at the top, to a title and back, and always on from where they were.
+  keys: () => visit({ size: [1280, 800] }, async (p) => {
+    await p.see('Salt and Satellites is ready to watch.');
+    equal(await p.run('document.title'), 'arrtery', 'the tab');
+    const walk = [];
+    for (let i = 0; i < 3; i++) { await p.key('Tab'); walk.push(await p.focus()); }
+    equal(walk, ['arrtery, home', 'Home', 'Library'], 'the first three stops');
+    await p.key('Enter');
+    await p.see('318 titles are in your library.');
+    await p.until('the library to have the keyboard', async () => (await p.focus()) === '318 titles are in your library.');
+    equal(await p.run('document.title'), 'Library · arrtery', 'the tab');
+    for (let i = 0; !(await p.focus()).startsWith('The Lantern Keepers'); i++) { if (i > 12) throw new Error('the first title is far away'); await p.key('Tab'); }
+    await p.key('Enter');
+    await p.until('the title to have the keyboard', async () => (await p.focus()) === 'The Lantern Keepers');
+    equal(await p.run('document.title'), 'The Lantern Keepers · arrtery', 'the tab');
+    await p.press('Something else', 'button');
+    await p.see('Then arrtery leaves it alone.');
+    await p.run('history.back()');
+    await p.until('the card to have the keyboard again', async () => (await p.focus()).startsWith('The Lantern Keepers On its way'));
+  }),
+
+  // The line breaks in the middle of the app, on a slow connection: it says what it does, tries again, and opens.
+  slow: () => visit({ size: [390, 844], cut: true, first: async (p) => {
+    p.expects = true;
+    await p.send('Network.enable');
+    await p.send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: 700_000, uploadThroughput: 700_000 });
+    p.told = '';
+    setTimeout(async () => { for (; !p.told; await sleep(200)) p.told = await p.run(`document.getElementById('why')?.textContent || ''`).catch(() => 'the page was gone'); }, 5200);
+  } }, async (p) => {
+    equal(/^Fetching the app, about [3-7] MB\. Only the first time\.$/.test(p.told), true, `what a slow start says: ${p.told}`);
+    await p.see('Salt and Satellites is ready to watch.');
+  }),
+
+  // The server is switched off while the app is open, and on again.
+  gone: () => visit({ size: [390, 844], touch: true }, async (p) => {
+    p.expects = true;
+    await p.see('Salt and Satellites is ready to watch.');
+    await p.leave();
+    await p.see('arrtery is not answering. This is from');
+    await p.see('Salt and Satellites is ready to watch.');
+    await p.picture('gone');
+    await p.back();
+    await p.until('the line about it to go', async () => !(await p.words()).includes('is not answering'), 40000);
   }),
 
   // A phone at home, before anybody set up https: no GPU, no getCoalescedEvents.

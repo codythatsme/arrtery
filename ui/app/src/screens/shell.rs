@@ -1,9 +1,11 @@
 //! The frame around every screen once setup is done: where you are, and the way to everywhere else.
 
 use super::{activity, home, library, requests, settings, title};
+use crate::form::Maybe;
 use crate::look::parts::{hair, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
+use crate::words;
 use rune::{El, Icon, ScrollSpec, Transition, Tx, col, el, row, text};
 
 const PLACES: [(Route, &str, &Icon); 5] = [
@@ -25,6 +27,10 @@ fn waiting(m: &Model, route: Route) -> usize {
 }
 
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
+    let old = old(m, l);
+    // On a phone that line stands above the page and keeps clear of the notch, so the page need not.
+    let below = Look { safe: [if old.is_some() { 0.0 } else { l.safe[0] }, l.safe[1], l.safe[2], l.safe[3]], ..l.clone() };
+    let l = if l.wide { l } else { &below };
     let page = match m.route {
         Route::Home => home::view(m, l, now),
         Route::Library => library::view(m, l),
@@ -40,10 +46,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let body = col().key(key).w_full().grow(1.0).min_h(0.0).role("main").child(page);
     let mut whole = col().w_full().h_full();
     whole = if l.wide {
-        // The page runs under the bar, so a poster's light reaches the top of the window.
-        whole.child(body).child(top(m, l).absolute(0.0, 0.0))
+        // The page runs under the bar, so a poster's light reaches the top of the window. The bar comes first all the
+        // same: whoever walks the page by keyboard or by ear should not have to pass three hundred films to leave it.
+        whole.child(top(m, l).absolute(0.0, 0.0).raise()).child_if(old.map(|o| o.absolute(0.0, TOP).raise())).child(body)
     } else {
-        whole.child(body).child(bottom(m, l))
+        whole.child_if(old.map(|o| o.pt(l.safe[0]))).child(body).child(bottom(m, l))
     };
     match &m.toast {
         Some(words) => whole.child(toast(l, words)),
@@ -51,14 +58,39 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     }
 }
 
+/// What is on screen is not the newest, and why. One quiet line above the page.
+fn old(m: &Model, l: &Look) -> Option<El> {
+    let (what, since) = m.stale()?;
+    let from = since.map_or_else(String::new, |at| format!(" This is from {}.", words::time(at, m.clock)));
+    let words = l.small_strong(format!("{what}{from} Trying again.")).grow(1.0).shrink();
+    let line = row().w_full().px(l.margin()).py(9.0).gap(10.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(words);
+    Some(col().key("old").role("status").live_region(rune::LiveRegion::Polite).w(l.width).fill(l.c.wash).child(line))
+}
+
 /// A screen that scrolls, with room for the bars.
 pub fn scroller(l: &Look, page: El) -> El {
     let top = if l.wide { TOP } else { l.safe[0] };
-    col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().pt(top).pb(48.0).child(page))
+    tell_the_bar(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
+        .child(col().w_full().pt(top).pb(48.0).child(page))
+}
+
+/// The bar is clear at the very top of a page and has a ground of its own as soon as something is under it.
+pub fn tell_the_bar(scroll: El) -> El {
+    scroll.on_scroll_offset_state(|m: &mut Model, at: rune::ScrollPos, tx: &mut Tx| {
+        let under = at.offset[1] > 1.0;
+        if m.under_bar == under {
+            tx.live_only();
+        }
+        m.under_bar = under;
+    })
 }
 
 fn top(m: &Model, l: &Look) -> El {
-    let mut bar = row().role("navigation").label("Main").w(l.width).h(TOP).px(l.margin()).gap(4.0).items_center();
+    let mut bar = row().key("bar").role("navigation").label("Main").w(l.width).h(TOP).px(l.margin()).gap(4.0).items_center();
+    bar = bar.fill(if m.under_bar { l.c.bg } else { l.c.bg.alpha(0.0) }).motion(motion::TOUCH);
+    if m.under_bar {
+        bar = bar.child(hair(l).absolute(0.0, TOP - 1.0).w(l.width));
+    }
     bar = bar.child(
         row()
             .key("mark")

@@ -49,7 +49,7 @@ fn every_example_is_read_whole() {
         match (method, bits.as_slice()) {
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
-            ("POST", ["setup", "step"] | ["wants", _]) | ("DELETE", _) => round::<Done>(file),
+            ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match"]) | ("DELETE", _) => round::<Done>(file),
             (_, ["folders"]) => round::<Folders>(file),
             ("GET", ["browse"]) => round::<Browse>(file),
             ("GET", ["parts"]) => round::<Parts>(file),
@@ -149,6 +149,8 @@ fn every_question_is_asked_as_agreed() {
         asks::orders().raw,
         asks::drop_order("o7f3a", true).raw,
         asks::wants().raw,
+        asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[1210]).raw,
+        asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[]).raw,
         asks::answer_want(71, true).raw,
         asks::now().raw,
         asks::overview().raw,

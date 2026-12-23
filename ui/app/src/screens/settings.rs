@@ -8,11 +8,20 @@ use rune::{El, col, row, text};
 
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let health = m.health.value.as_ref();
-    let troubled = health
-        .map_or(0, |h| h.connections.iter().filter(|c| c.snag.is_some()).count() + h.roots.iter().filter(|r| r.snag.is_some()).count());
-    let voice = match (health, troubled) {
+    let snags = |h: &Health| {
+        let of = |name: &str, snag: &Option<Snag>| snag.clone().map(|s| (name.to_owned(), s));
+        let connected = h.connections.iter().filter_map(|c| of(&c.name, &c.snag)).filter(|(_, s)| words::needs_you(s.cause));
+        // A folder that is away comes back by itself or not at all, so somebody has to look.
+        connected.chain(h.roots.iter().filter_map(|r| of(&words::root(&r.id, &r.path), &r.snag))).count()
+    };
+    let waits = health.and_then(|h| h.connections.iter().find(|c| c.snag.as_ref().is_some_and(|s| !words::needs_you(s.cause))));
+    let voice = match (health, health.map_or(0, snags)) {
         (None, _) => "Settings".to_owned(),
-        (_, 0) => "Everything works.".into(),
+        (_, 0) => match waits.map(|c| (&c.name, c.snag.as_ref().and_then(|s| s.until))) {
+            None => "Everything works.".into(),
+            Some((name, Some(at))) => format!("Everything works. {name} goes on {}.", words::until(at, m.clock, now)),
+            Some((name, None)) => format!("Everything works. {name} goes on by itself."),
+        },
         (_, 1) => "One thing needs a look.".into(),
         (_, n) => format!("{n} things need a look."),
     };
@@ -109,8 +118,9 @@ fn line(l: &Look, key: &str, name: &str, second: &str, snag: Option<&Snag>, m: &
         }
     };
     let mut row = row().key(key.to_owned()).w_full().gap(14.0).py(14.0).items_center().child(words_of);
-    if snag.is_some() {
-        row = row.child(sign(&icons::NOTICE, 22.0, l.c.amber));
+    if let Some(s) = snag {
+        row =
+            row.child(if words::needs_you(s.cause) { sign(&icons::NOTICE, 22.0, l.c.amber) } else { sign(&icons::CLOCK, 22.0, l.c.soft) });
     }
     row
 }

@@ -26,16 +26,15 @@ html,body{margin:0;height:100%;background:var(--bg);overscroll-behavior:none}
 #wait button{font:600 16px system-ui,sans-serif;color:var(--bg);background:var(--ink);border:0;border-radius:26px;height:52px;padding:0 26px}
 /* Only a slow start says anything. */
 #bar{width:120px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;opacity:0;animation:show .3s 1s forwards}
-#bar i{display:block;width:40%;height:100%;border-radius:2px;background:#d31340;animation:go 1.4s ease-in-out infinite alternate}
+#bar i{display:block;width:0;height:100%;border-radius:2px;background:#d31340;transition:width .3s}
 @keyframes show{to{opacity:1}}
-@keyframes go{from{transform:translateX(0)}to{transform:translateX(150%)}}
-@media (prefers-reduced-motion:reduce){#bar i{animation:none;width:100%}}
 </style>
 </head>
 <body>
 <div id="wait">
 <svg viewBox="10.4 11.6 41.6 41.6" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M44 21.6V18a4 4 0 0 1 8 0v29a4 4 0 0 1-8 0v-3.6A18.5 18.5 0 1 1 44 21.6ZM23.5 25.1v14.8a2.2 2.2 0 0 0 3.3 1.9l12.6-7.4a2.2 2.2 0 0 0 0-3.8l-12.6-7.4a2.2 2.2 0 0 0-3.3 1.9Z"/></svg>
-<div id="bar" role="progressbar" aria-label="arrtery is starting"><i></i></div>
+<div id="bar" role="progressbar" aria-label="arrtery is starting" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+<p id="why" role="status"></p>
 <noscript><p>arrtery needs JavaScript. Turn it on for this page.</p></noscript>
 </div>
 <script>
@@ -47,7 +46,7 @@ if (window.PointerEvent && !PointerEvent.prototype.getCoalescedEvents) {
 }
 </script>
 <script type="module">
-const wait = document.getElementById('wait');
+const wait = document.getElementById('wait'), bar = document.getElementById('bar'), why = document.getElementById('why');
 let over = false;
 function stop(words) {
   if (over) return;
@@ -58,22 +57,53 @@ function stop(words) {
   const again = document.createElement('button');
   again.textContent = 'Reload';
   again.onclick = () => location.reload();
-  document.getElementById('bar')?.remove();
+  bar.remove();
+  why.remove();
   wait.append(say, again);
   wait.style.background = 'var(--bg)';
   wait.style.zIndex = 9;
   document.body.append(wait);
 }
 addEventListener('runepanic', (e) => { console.error(e.detail); stop('Something went wrong on this page. Nothing on your server is affected.'); });
-try {
-  const app = await import('./{js}');
-  await app.default({ module_or_path: new URL('./{wasm}', import.meta.url) });
-  // The first picture of the app takes the place of this one.
-  requestAnimationFrame(() => requestAnimationFrame(() => { if (!over) wait.remove(); }));
-} catch (e) {
-  console.error(e);
-  stop(typeof WebAssembly === 'object' ? 'arrtery could not start. Check your connection and reload.' : 'This browser is too old for arrtery. Any browser from the last few years works.');
+
+// The wasm is nearly all there is to fetch, and how large it is unpacked is known.
+async function wasm(again) {
+  const answer = await fetch(new URL('./{wasm}', import.meta.url), again ? { cache: 'reload' } : {});
+  if (!answer.ok) throw new TypeError(`the app answered ${answer.status}`);
+  let got = 0;
+  const counted = answer.body.pipeThrough(new TransformStream({
+    transform(piece, on) {
+      got += piece.byteLength;
+      const part = Math.round(100 * Math.min(1, got / {bytes}));
+      bar.firstElementChild.style.width = `${part}%`;
+      bar.setAttribute('aria-valuenow', part);
+      on.enqueue(piece);
+    },
+  }));
+  return new Response(counted, { headers: { 'Content-Type': 'application/wasm' } });
 }
+const slow = setTimeout(() => { why.textContent = 'Fetching the app, about {mb} MB. Only the first time.'; }, 5000);
+for (let again = 0; ; again++) {
+  try {
+    const app = await import(again ? `./{js}?again=${again}` : './{js}');
+    await app.default({ module_or_path: wasm(again) });
+    // The first picture of the app takes the place of this one.
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!over) wait.remove(); }));
+    break;
+  } catch (e) {
+    const old = typeof WebAssembly !== 'object' || typeof TransformStream !== 'function';
+    // A line that broke in the middle is worth another try: half of the app is no app.
+    if (!old && again < 3 && (e instanceof TypeError || e instanceof WebAssembly.CompileError)) {
+      console.warn(e);
+      await new Promise((done) => setTimeout(done, 1000 + 2000 * again));
+      continue;
+    }
+    console.error(e);
+    stop(old ? 'This browser is too old for arrtery. Any browser from the last few years works.' : 'arrtery could not start. Check your connection and reload.');
+    break;
+  }
+}
+clearTimeout(slow);
 </script>
 </body>
 </html>

@@ -29,12 +29,13 @@ pub fn spec() -> AppSpec<Model> {
     spec.fonts = look::FONTS;
     spec.families = (look::FAMILY, "ui-monospace");
     spec.setup = Some(|m: &mut Model, waker| m.posters.start(waker));
-    spec.poll = Some(|m: &mut Model, _, _| {
+    spec.poll = Some(|m: &mut Model, _, tx| {
+        let moved = m.settle_in(tx);
         for path in m.posters.take_wanted() {
             let place = path.clone();
             m.api.bytes(&path, move |m, bytes, _| m.posters.arrived(&place, bytes));
         }
-        m.posters.landed()
+        m.posters.landed() || moved
     });
     spec
 }

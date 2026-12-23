@@ -1,6 +1,6 @@
 //! Numbers, dates and names as people say them.
 
-use crate::api::types::{Look, Size, Status, TitleRef};
+use crate::api::types::{Cause, Look, Size, Status, TitleRef};
 use rune::LocalTime;
 
 /// Now, and where on Earth. Tests and the headless proof hold it still.
@@ -17,6 +17,14 @@ impl Clock {
             Clock::Running => running_ms.div_euclid(1000),
             Clock::Held(at, _) => at,
         }
+    }
+    /// Now, for whoever has no frame to ask.
+    pub fn read(self) -> i64 {
+        #[cfg(target_arch = "wasm32")]
+        let running_ms = js_sys::Date::now() as i64;
+        #[cfg(not(target_arch = "wasm32"))]
+        let running_ms = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
+        self.now(running_ms)
     }
     pub fn local(self, at: i64) -> LocalTime {
         match self {
@@ -92,25 +100,36 @@ pub fn ago(at: i64, clock: Clock, now: i64) -> String {
     }
 }
 
-/// A moment still to come: "in a moment", "in 12 minutes", "at 23:50", "tomorrow at 09:00".
+/// "23:40".
+pub fn time(at: i64, clock: Clock) -> String {
+    let t = clock.local(at);
+    format!("{:02}:{:02}", t.hour, t.minute)
+}
+
+/// A moment still to come: "in a moment", "in 12 minutes", "at 23:50", "tomorrow at 09:00", "on 31 December".
 pub fn until(at: i64, clock: Clock, now: i64) -> String {
     let left = at - now;
     let (then, today) = (clock.local(at), clock.local(now));
-    let time = format!("{:02}:{:02}", then.hour, then.minute);
+    let time = time(at, clock);
     match left {
         i64::MIN..=59 => "in a moment".into(),
         60..=3599 => format!("in {}", count(left / 60, "minute")),
         _ => match days_of(then) - days_of(today) {
             0 => format!("at {time}"),
             1 => format!("tomorrow at {time}"),
-            _ => format!("on {} at {time}", weekday(days_of(then))),
+            2..=6 => format!("on {} at {time}", weekday(days_of(then))),
+            // The same weekday again would sound like this week, and so far ahead nobody counts hours.
+            nights => format!("on {}", plain_date(then.year, then.month, then.day, if nights < 200 { then.year } else { today.year })),
         },
     }
 }
 
-/// "Thursday evening".
+/// "Thursday evening". Before five it is still the day before for whoever is up.
 pub fn part_of_day(clock: Clock, now: i64) -> String {
     let t = clock.local(now);
+    if t.hour < 5 {
+        return format!("Late on {}", weekday(days_of(t) - 1));
+    }
     let part = match t.hour {
         5..=11 => "morning",
         12..=17 => "afternoon",
@@ -194,6 +213,11 @@ pub fn size(size: Size) -> &'static str {
         Size::Best => "Best",
         Size::Other => "Unknown",
     }
+}
+
+/// Whether trouble waits for the owner. The rest mends itself, and is worth a line in Settings at most.
+pub fn needs_you(cause: Cause) -> bool {
+    matches!(cause, Cause::Login | Cause::Setup | Cause::Storage | Cause::Paused)
 }
 
 /// A status in a word or two, for when the server says nothing more.
@@ -317,6 +341,10 @@ mod tests {
             (4 * 3600, "at 23:40"),
             (5 * 3600, "tomorrow at 00:40"),
             (50 * 3600, "on Saturday at 21:40"),
+            (6 * 86400, "on Wednesday at 19:40"),
+            (7 * 86400, "on 31 December"),
+            (9 * 86400, "on 2 January"),
+            (400 * 86400, "on 28 January 2028"),
         ] {
             assert_eq!(until(NOW + after, UTC, NOW), says);
         }
@@ -326,6 +354,9 @@ mod tests {
     fn the_clock_is_where_the_person_is() {
         assert_eq!(part_of_day(UTC, NOW), "Thursday evening");
         assert_eq!(part_of_day(Clock::Held(NOW, 11 * 3600), NOW), "Friday morning");
+        assert_eq!(part_of_day(Clock::Held(NOW, 4 * 3600), NOW), "Thursday night");
+        // 03:47 on Friday is no evening to come.
+        assert_eq!(part_of_day(UTC, NOW + 8 * 3600 + 420), "Late on Thursday");
         assert_eq!(day("2026-12-25", Clock::Held(NOW, 11 * 3600), NOW), "today");
     }
 

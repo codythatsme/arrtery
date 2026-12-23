@@ -181,6 +181,11 @@ pub fn titles(shelf: &Shelf) -> Ask<Titles> {
 pub fn title(id: u64) -> Ask<TitleDetail> {
     get(format!("/api/titles/{id}"))
 }
+/// What an uncertain name means: these units, or, when there are none, nothing of this title.
+pub fn settle_match(id: u64, name: &str, units: &[u64]) -> Ask<Done> {
+    let body = if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) };
+    post(format!("/api/titles/{id}/match"), body)
+}
 pub fn orders() -> Ask<Orders> {
     get("/api/orders")
 }
