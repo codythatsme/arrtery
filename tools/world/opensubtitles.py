@@ -5,6 +5,8 @@
   answered with a redirect to the tidy address. Send it tidy, or follow it.
 * `moviehash_match` is only there when a hash was sent. Matches come first.
 * Downloading counts when the link is made, not when the file is fetched. Over the quota it is 406.
+* Downloading needs a login. Some keys let people download a few without one; its own pages disagree about it, so
+  here that is a switch: `./dev world limits service=opensubtitles anonymous=1`.
 * A login gives a token and the host to use from then on.
 """
 import hashlib
@@ -17,6 +19,7 @@ from .serve import Reply, as_json
 KEY, USER, PASSWORD = "pretend-opensubtitles-key", "rowanhale", "pretend-password"
 TOKEN = "pretend.opensubtitles.token"
 QUOTA = 20
+UNNAMED = 5
 SPEAKS = ["en", "es", "de", "fr", "nl"]
 
 
@@ -25,6 +28,7 @@ class OpenSubtitles:
         self.world = world
         self.left, self.used, self.renews = QUOTA, 0, world.now() + 86400
         self.links = {}
+        self.anonymous, self.unnamed = False, 0     # whether the key allows it, and how many went that way today
 
     def answer(self, r, refuse):
         path = r.path.rstrip("/")
@@ -41,7 +45,7 @@ class OpenSubtitles:
         if refuse or r.header("Api-Key") != KEY:
             return as_json({"message": "You cannot consume this service"}, 403)
         if self.world.now() > self.renews:
-            self.left, self.used, self.renews = QUOTA, 0, self.world.now() + 86400
+            self.left, self.used, self.renews, self.unnamed = QUOTA, 0, self.world.now() + 86400, 0
         about = {"allowed_translations": 1, "allowed_downloads": QUOTA, "level": "Sub leecher", "user_id": 66, "ext_installed": False, "vip": False}
         if path == "/login" and r.method == "POST":
             ask = r.json() or {}
@@ -144,6 +148,8 @@ class OpenSubtitles:
         return {"id": str(number), "type": "subtitle", "attributes": attributes}
 
     def download(self, r, signed_in):
+        if not signed_in and not self.anonymous:
+            return as_json({"message": "invalid token", "status": 401}, 401)
         ask = r.json() or {}
         number = str(ask.get("file_id", ""))
         found = next(((u, s) for t in self.world.catalogue.titles for u in t.units if number.startswith(str(u.ident)) for s in self.subtitles(u) if str(s[0]) == number), None)
@@ -152,12 +158,17 @@ class OpenSubtitles:
         wait = int(self.renews - self.world.now())
         words = "{:02d} hours and {:02d} minutes".format(wait // 3600, wait // 60 % 60)
         when = {"reset_time": words, "reset_time_utc": iso(self.renews, "%Y-%m-%dT%H:%M:%S.000Z")}
-        if self.left <= 0:
-            return as_json(dict({"requests": self.used + 1, "remaining": 0, "message": "You have downloaded your allowed {} subtitles for 24h.Your quota will be renewed in {} ({} UTC) ".format(QUOTA, words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when), 406)
-        self.left, self.used = self.left - 1, self.used + 1
+        most, used, left = (QUOTA, self.used, self.left) if signed_in else (UNNAMED, self.unnamed, UNNAMED - self.unnamed)
+        if left <= 0:
+            return as_json(dict({"requests": used + 1, "remaining": 0, "message": "You have downloaded your allowed {} subtitles for 24h.Your quota will be renewed in {} ({} UTC) ".format(most, words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when), 406)
+        used, left = used + 1, left - 1
+        if signed_in:
+            self.left, self.used = left, used
+        else:
+            self.unnamed = used
         unit, (_, lang, post, traits) = found
         text = video.srt(unit.minutes, lang, bool(traits.get("hearing_impaired")))
-        token = hashlib.sha1((number + str(self.used)).encode()).hexdigest()
+        token = hashlib.sha1("{} {} {}".format(number, used, signed_in).encode()).hexdigest()
         name = (post.name if post else unit.title.key) + "." + lang + ".srt"
         self.links[token] = (text.encode(), self.world.now())
-        return as_json(dict({"link": "https://www.opensubtitles.com/download/{}/subfile/{}".format(token, urllib.parse.quote(name)), "file_name": name, "requests": self.used, "remaining": self.left, "message": "Your quota will be renewed in {} ({} UTC) ".format(words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when))
+        return as_json(dict({"link": "https://www.opensubtitles.com/download/{}/subfile/{}".format(token, urllib.parse.quote(name)), "file_name": name, "requests": used, "remaining": left, "message": "Your quota will be renewed in {} ({} UTC) ".format(words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when))

@@ -98,6 +98,7 @@ class Newznab(WorldCase):
         self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(ids[0].endswith("@world.example"))
         self.assertEqual(self.find(t="get", id="0" * 32).get("code"), "300")
+        self.assertEqual(self.find(t="get").get("code"), "200")
 
     def test_limits_run_out(self):
         self.control("limits", service="newznab", searches=1, grabs=0)
@@ -107,6 +108,16 @@ class Newznab(WorldCase):
             self.assertEqual(self.find(t="get", id="x").get("code"), "501")
         finally:
             self.control("limits", service="newznab", searches=None, grabs=None)
+
+    def test_limits_are_told_as_what_was_used_and_what_is_allowed(self):
+        for site, names in (("newznab", ("apicurrent", "apimax", "grabcurrent", "grabmax")), ("newznab2", ("apiCurrent", "apiMax", "grabCurrent", "grabMax"))):
+            self.assertIsNone(self.find(site=site, t="search", q="copperwing").find("channel/" + NS + "apilimits"))
+            self.control("limits", service=site, searches=5, grabs=3)
+            try:
+                told = [self.find(site=site, t="search", q="copperwing").find("channel/" + NS + "apilimits").attrib for _ in range(3)]
+                self.assertEqual([[t[n] for n in names] for t in told], [["1", "5", "0", "3"], ["2", "5", "0", "3"], ["3", "5", "0", "3"]])
+            finally:
+                self.control("limits", service=site, searches=None, grabs=None)
 
     def test_the_second_indexer_knows_no_ids(self):
         self.assertEqual(self.find(site="newznab2", t="movie", imdbid="tt99000001").get("code"), "201")

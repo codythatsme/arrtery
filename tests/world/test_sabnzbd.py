@@ -179,6 +179,28 @@ class Sabnzbd(WorldCase):
         self.assertTrue(os.path.isdir(where))
         self.assertEqual([h["nzo_id"] for h in self.history(archive=1)], [job])
 
+    def test_cleaning_up_by_words_touches_nothing_else(self):
+        mine, theirs = self.add("copperwing 720p", name="Mine"), self.add("copperwing 720p", name="Theirs")
+        queue = lambda: [s["nzo_id"] for s in self.api(mode="queue")["queue"]["slots"]]
+        self.assertEqual(self.api(mode="queue", name="purge", search="zzzz")["nzo_ids"], [])
+        self.assertEqual(queue(), [mine, theirs])
+        self.assertEqual(self.api(mode="queue", name="purge", search="mine")["nzo_ids"], [mine])
+        self.assertEqual(queue(), [theirs])
+        self.add("copperwing 720p", name="Mine")
+        self.later(120)
+        past = lambda: sorted(h["name"] for h in self.history())
+        self.assertEqual(past(), ["Mine", "Theirs"])
+        for value in ("all", "completed"):
+            self.api(mode="history", name="delete", value=value, search="zzzz")
+        self.api(mode="history", name="delete", value="failed")
+        self.assertEqual(past(), ["Mine", "Theirs"])
+        self.api(mode="history", name="delete", value="all", search="mine")
+        self.assertEqual(past(), ["Theirs"])
+
+    def test_what_this_world_does_not_know_is_said(self):
+        a = self.api(mode="queue", name="delete", value="all", search="mine")
+        self.assertEqual(a, {"status": False, "error": "not implemented in this world: search"})
+
     def test_settings_a_client_checks(self):
         config = self.api(mode="get_config")["config"]
         self.assertEqual([c["name"] for c in config["categories"]], ["*", "movies", "tv"])

@@ -26,6 +26,18 @@ PRIORITIES = {2: "Force", 1: "High", 0: "Normal", -1: "Low", -2: "Paused"}
 PHASES = [("Queued", 0.5), ("Verifying", 1.0), ("Extracting", 1.5), ("Moving", 0.5)]
 
 
+# What each question may say, as far as this world knows what it means. Everything else is a gap in the world.
+ALWAYS = {"mode", "name", "value", "apikey", "output"}
+LISTS = {"start", "limit", "search", "cat", "category", "nzo_ids"}
+ADDS = {"nzbname", "password", "cat", "priority", "pp", "script"}
+UNDERSTOOD = {
+    ("queue", ""): LISTS, ("queue", "delete"): {"del_files"}, ("queue", "purge"): {"search", "del_files"}, ("queue", "priority"): {"value2"}, ("queue", "rename"): {"value2", "value3"},
+    ("history", ""): LISTS | {"failed_only", "status", "archive", "last_history_update"}, ("history", "delete"): {"search", "archive", "del_files"},
+    "addfile": ADDS, "addurl": ADDS, "switch": {"value2"}, "change_cat": {"value2"}, "retry": {"password"}, "fullstatus": LISTS | {"skip_dashboard"}, "status": LISTS | {"skip_dashboard"},
+    "get_config": {"section", "keyword"},
+}
+
+
 class Job:
     def __init__(self, ident, name, nzb_name, post, cat, priority, password, pp, script, added):
         self.id, self.name, self.nzb_name, self.post, self.cat = ident, name, nzb_name, post, cat
@@ -204,6 +216,11 @@ class Sabnzbd:
         if refuse or (key != KEY and not (key == NZB_KEY and mode in ("addurl", "addfile", "addlocalfile"))):
             return Reply(403, "API Key Incorrect")
         name, value = r.arg("name", ""), r.arg("value", "")
+        # A real one passes over what it does not know. Here it would hide that this world lacks something.
+        strange = sorted({k for k, _ in r.query} - ALWAYS - UNDERSTOOD.get((mode, name), UNDERSTOOD.get(mode, set())))
+        if strange:
+            return {"status": False, "error": "not implemented in this world: {}".format(", ".join(strange))}
+        words = (r.arg("search") or "").lower()
         which = [v for v in value.split(",") if v]
         if mode == "queue":
             if name == "delete":
@@ -211,7 +228,8 @@ class Sabnzbd:
                 self.queue = [j for j in self.queue if j not in gone]
                 return {"status": bool(gone), "nzo_ids": [j.id for j in gone]}
             if name == "purge":
-                gone, self.queue = [j for j in self.queue if (r.arg("search") or "").lower() in j.name.lower()], []
+                gone = [j for j in self.queue if words in j.name.lower()]
+                self.queue = [j for j in self.queue if j not in gone]
                 return {"status": True, "nzo_ids": [j.id for j in gone]}
             if name in ("pause", "resume"):
                 hit = [j for j in self.queue if j.id in which]
@@ -236,7 +254,8 @@ class Sabnzbd:
         if mode == "history":
             if name == "delete":
                 def goes(j):
-                    return j.completed is not None and (value == "all" or j.id in which or (value == "failed" and j.failed) or (value == "completed" and not j.failed))
+                    kind = value == "all" or (value == "failed" and j.failed) or (value == "completed" and not j.failed)
+                    return j.completed is not None and (j.id in which or (kind and words in j.name.lower()))
                 gone = [j for j in self.history if goes(j)]
                 for j in gone:
                     if j.failed and r.arg("del_files") == "1":
