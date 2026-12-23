@@ -21,7 +21,7 @@ use api::{Api, Line};
 use model::{Model, Route};
 use posters::Posters;
 use rune::{App, AppSpec, Tx};
-use words::Clock;
+use words::{Clock, Habits};
 
 /// The app around a model. The headless proof uses the same one.
 pub fn spec() -> AppSpec<Model> {
@@ -30,7 +30,8 @@ pub fn spec() -> AppSpec<Model> {
     spec.families = (look::FAMILY, "ui-monospace");
     spec.setup = Some(|m: &mut Model, waker| m.posters.start(waker));
     spec.poll = Some(|m: &mut Model, _, tx| {
-        let moved = m.settle_in(tx);
+        let filled = m.fill_corner();
+        let moved = m.settle_in(tx) || filled;
         for path in m.posters.take_wanted() {
             let place = path.clone();
             m.api.bytes(&path, move |m, bytes, _| m.posters.arrived(&place, bytes));
@@ -46,6 +47,7 @@ pub fn start() {
     let (line, route) = (Line::Server(String::new()), rune::web::current_url().map_or(Route::Home, |url| Route::read(&url)));
     #[cfg(not(target_arch = "wasm32"))]
     let (line, route) = (Line::Server(std::env::var("ARRTERY").unwrap_or_else(|_| "http://localhost:4747".into())), Route::Home);
+    words::write_like(Habits::read());
     let app = App::new(spec());
     let (handle, ready) = (app.handle(), app.handle());
     // The dots that beat need no more than this, and a phone's battery is worth it.

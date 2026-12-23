@@ -4,8 +4,9 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 - Everything is under `/api`. Bodies are JSON. Times are seconds since 1970 (UTC); days are `"2026-12-24"`.
 - Sign in with a cookie (`POST /api/session`) or a key (`Authorization: Bearer …`).
-- Every request that changes something needs the header `X-Arrtery: 1`.
-- A failure is `{"error": {"code": "snake_case", "said": "words for a person", "field": "optional"}}` with a fitting status: 400 bad input, 401 not signed in (code `signed_out`, which is how the app tells it from a wrong password), 403 not allowed, 404, 409 in the way, 422 refused by a rule, 503 a connection is in trouble.
+- Every request that changes something needs the header `X-Arrtery: 1`. One that a page of another site made is refused.
+- Without signing in there are only `GET /api/state`, `POST /api/setup/owner` and `POST /api/session`. Everything else is a 401, whether it exists or not.
+- A failure is `{"error": {"code": "snake_case", "said": "words for a person", "field": "optional"}}` with a fitting status: 400 bad input, 401 not signed in (code `signed_out`, which is how the app tells it from a wrong password), 403 not allowed, 404, 409 in the way, 422 refused by a rule, 429 too often (`Retry-After` says for how many seconds), 503 a connection is in trouble.
 - `contract/` holds one example of every answer, and `contract/index.json` says which request gets it and what body goes with it. The server's tests prove it writes them; the app's tests prove it reads them. Change them together. The shapes are there and not repeated here.
 
 ## Starting out
@@ -13,23 +14,25 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | | | |
 |---|---|---|
 | `GET` | `/api/state` | `{version, setup, signed_in}`. Open to anyone. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
-| `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only from a private address. Signs in. |
-| `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it. |
-| `POST` | `/api/session` | `{name, password}`. Slows down after wrong tries. |
+| `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only in the first hour after a start: later it is a 403 `too_late` that says to restart arrtery. Signs in. |
+| `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it, and nothing begins it again. |
+| `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |
 | `DELETE` | `/api/session` | Signs out. |
-| `GET POST DELETE` | `/api/keys` | API keys. The key itself is shown once. |
+| `GET PUT` | `/api/owner` | Who the owner is: `{name}`. `PUT {password, new}` changes the password and signs out everywhere but here. |
+| `GET POST` | `/api/keys` | API keys. `POST {name}` makes one, and its answer is the only time the key itself is said. `DELETE …/{id}` ends one. |
 
 ## Settings
 
 | | | |
 |---|---|---|
-| `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null. Both answer with what was found in each: writable, free space, how many videos. |
-| `GET` | `/api/browse?path=` | Folders on the server, for picking one. |
+| `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null, and always both. Both answer with what was found in each: writable, free space, how many videos. While `counting`, that number still grows, and `changed` with `folders` says when. A folder that cannot be used is a 422 with its `field`, and nothing is changed. The same path again leaves a folder that is away alone; `anew: ["films"]` says that its disk was replaced and what is there now is right. |
+| `GET` | `/api/browse?path=` | Folders on the server, for picking one. Hidden ones, and what systems leave lying around, are left out. |
 | `GET` | `/api/parts` | Everything that can be connected, with its settings form. |
-| `GET POST` | `/api/connections` | What is connected. Secrets read back as `{"set": true}`. |
-| `PUT DELETE` | `/api/connections/{id}` | A secret left out stays as it was. |
+| `GET POST` | `/api/connections` | What is connected. `POST {part, settings, name?}`. Values are text, also numbers and `"true"`. Secrets read back as `{"set": true}`. Catalogues are there from the start. The same thing twice is the same connection. |
+| `PUT DELETE` | `/api/connections/{id}` | A secret left out stays as it was, unless the address now leads to another machine: then it is a 400 `say_again`. Anything else left out is taken away. A catalogue cannot be deleted; it forgets what was filled in. |
+| `POST` | `/api/connections/order` | `{ids}`: which of several of one kind goes first. The list above has them in that order. |
 | `POST` | `/api/connections/try` | The same body as `POST`, saved nowhere: `{ok, said, hints, field}`. `field` is the setting that is wrong, when it is one. With `id`, a secret left out is the one that connection has. |
-| `POST` | `/api/connections/door` | `{part}` → `{url, ticket}` to sign in elsewhere; `POST …/door/{ticket}` → `{passed, settings}`. What it earned stays here: secrets read `{"set": true}`, and a body with `ticket` in it (`try`, `POST` or `PUT`) uses them. |
+| `POST` | `/api/connections/door` | `{part}` → `{url, ticket}` to sign in elsewhere; `POST …/door/{ticket}` → `{passed, settings, choices}`. `choices`, `{name, settings}` each, when there is something to pick, such as which of their servers: send the `address` of one along with the ticket. `settings` is the first of them. What it earned stays here: secrets read `{"set": true}`, and a body with `ticket` in it (`try`, `POST` or `PUT`) uses them. |
 | `GET PUT` | `/api/quality` | `{tv: {look, size}, films: {look, size}, choices}`. `choices` gives GB an hour for each. |
 | `GET PUT` | `/api/languages` | `{subtitles: ["en"], sound: null}` |
 | `GET PUT` | `/api/advanced` | `{avoid, prefer, most_gb_per_hour, replace_by_itself}` |
@@ -38,13 +41,18 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 | | | |
 |---|---|---|
-| `GET` | `/api/find?words=&kind=` | Films and shows that exist, and whether we have them. |
+| `GET` | `/api/recognition` | What is in the folders and how much of it is known, counted in videos. `first` until everything was gone through once; then the front page is about something else. `fresh` is what was recognised last, newest first; `unclear` is what only the owner can say, with guesses, and `more` how many of those there are beyond these. `snag` says why it does not go on. |
+| `POST` | `/api/recognition/{id}` | What an unclear one is: `{kind, ids}`, or `{never: true}` to leave it alone. |
+| `GET` | `/api/find?words=&kind=` | Films and shows that exist. One we have carries our `id` and its `status`. `looking` while somebody outside is still being asked: `changed` with `find` says when there is more. |
+| `GET` | `/api/find/{kind}/{key}:{value}` | One of them, by an id from its `ids`, with its seasons. |
 | `GET` | `/api/titles?kind=&words=&status=&sort=&after=` | Cards for the grid. |
-| `POST` | `/api/titles` | `{kind, ids, want: "all" \| "new" \| "none"}`. Asks for it. |
-| `GET PATCH DELETE` | `/api/titles/{id}` | Everything about one, with seasons and units. `DELETE ?files=keep\|delete`. |
+| `POST` | `/api/titles` | `{kind, ids, want, season?, quality?}` → `{id}`. Asks for it. `want` as below, without `unit`; `quality` is `{look, size}` when it is to be other than usual. |
+| `GET DELETE` | `/api/titles/{id}` | Everything about one, with seasons and units. `DELETE ?files=keep\|delete`. |
+| `PUT` | `/api/titles/{id}/quality` | `{own: {look, size}}`, or `{own: null}` for the usual again. |
 | `POST` | `/api/titles/{id}/want` | `{want: "all" \| "new" \| "none" \| "season" \| "unit", season?, unit?}` |
-| `GET` | `/api/posters/{id}` | An image, about 480 by 720: any type a browser reads. |
-| `GET` | `/api/units/{id}/offers` | Look now, and show everything found with why each was or was not chosen. |
+| `GET` | `/api/posters/{id}` | An image, about 480 by 720: any type a browser reads. A title we do not have can have one too; its `poster` is an address of this server like any other. |
+| `GET` | `/api/units/{id}/offers` | Everything found for it, best first, with a `verdict` and why in words: `best`, `fine`, `no`, `here` (the copy we have) or `coming` (the one on its way). Asking looks again when the last look is old; `looking` and `changed` with `offers:<unit>` as for `find`. |
+| `POST` | `/api/units/{id}/another` | Not this copy. What it has or is being fetched is set aside and the next one is looked for. A file stays until the new one is there. |
 | `POST` | `/api/orders` | `{unit, offer}`: fetch this one. |
 | `POST` | `/api/titles/{id}/match` | Settles an unsure match: `{name, units}` or `{name, never: true}`. |
 
@@ -59,7 +67,7 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `GET` | `/api/strays` | Finished things nobody ordered. `POST /api/strays/{id}` `{do: "file" \| "forget"}` |
 | `GET` | `/api/wants?state=asked` | Waiting for a yes. |
 | `POST` | `/api/wants/{id}` | `{do: "approve" \| "decline", look?, size?}` |
-| `GET` | `/api/requesters` `PUT …/{id}` | People who ask: `{approve: "always" \| "ask"}` |
+| `GET` | `/api/requesters` | People who ask, through what, and how often they did. `PUT …/{id}` `{approve: "always" \| "ask"}`. |
 | `GET` | `/api/now` | Who is watching what. |
 | `GET` | `/api/plays?who=&title=&after=` | What was watched. |
 | `GET` | `/api/overview` | For the front page: totals, a daily series, what is new (`fresh`, newest first) and what comes out soon (`soon`). |
@@ -68,4 +76,4 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `GET` | `/api/suggestions` | Things to delete or replace. `POST …/{id}` `{do: "yes" \| "no"}` |
 | `GET` | `/api/news?after=` | What happened, newest first. |
 | `GET` | `/api/health` | Every connection and root, and its snag if it has one. |
-| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `health`, `connections`, `folders`, `quality` and `languages`. `playing` carries `/api/now`. A comment at least every half minute keeps the line open. |
+| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`. A comment at least every half minute keeps the line open. |

@@ -5,6 +5,9 @@ use crate::api::events::{self, Event};
 use crate::api::types::*;
 use crate::api::{Api, Failure, Reply};
 use crate::posters::Posters;
+use crate::screens::asking::Asking;
+use crate::screens::choices::Draft;
+use crate::screens::settings::Desk;
 use crate::screens::setup::Setup;
 use crate::words::Clock;
 use rune::{TextEdit, Tx};
@@ -45,49 +48,167 @@ impl<T> Slot<T> {
             Err(why) => self.failed = Some(why),
         }
     }
+    /// It is about something else now. What is still on its way is not for this any more.
+    pub(crate) fn forget(&mut self) {
+        *self = Slot { turn: self.turn + 1, ..Slot::default() };
+    }
     /// Has anybody asked for this yet?
-    fn untouched(&self) -> bool {
+    pub(crate) fn untouched(&self) -> bool {
         self.turn == 0
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Home,
+    /// Folders whose title only the owner can say, one at a time.
+    Unclear,
     Library,
     Title(u64),
+    /// How good this one should look.
+    TitleQuality(u64),
+    TitleRemove(u64),
+    /// The copies there are of one of its units, to choose from.
+    Copies(u64, u64),
+    /// One we do not have, by the key the server gave it.
+    Found(Kind, String),
     Requests,
     Activity,
     Settings,
+    Setting(Corner),
+}
+
+/// One thing in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    Connection(u64),
+    Connect(Role),
+    Folders,
+    Quality,
+    Languages,
+    Advanced,
+    People,
+    Password,
+    Keys,
+    About,
+}
+
+const ROLES: [(Role, &str); 7] = [
+    (Role::Source, "source"),
+    (Role::Grabber, "grabber"),
+    (Role::MediaServer, "media-server"),
+    (Role::Requests, "requests"),
+    (Role::Subtitles, "subtitles"),
+    (Role::Notifier, "notifier"),
+    (Role::Catalogue, "catalogue"),
+];
+const CORNERS: [(Corner, &str); 8] = [
+    (Corner::Folders, "folders"),
+    (Corner::Quality, "quality"),
+    (Corner::Languages, "languages"),
+    (Corner::Advanced, "advanced"),
+    (Corner::People, "people"),
+    (Corner::Password, "password"),
+    (Corner::Keys, "keys"),
+    (Corner::About, "about"),
+];
+
+impl Corner {
+    fn read(word: &str, more: Option<&str>) -> Option<Corner> {
+        match (word, more) {
+            ("connection", Some(id)) => id.parse().ok().map(Corner::Connection),
+            ("connect", Some(role)) => ROLES.iter().find(|(_, w)| *w == role).map(|(r, _)| Corner::Connect(*r)),
+            (word, None) => CORNERS.iter().find(|(_, w)| *w == word).map(|(c, _)| *c),
+            _ => None,
+        }
+    }
+    /// Its words in an address, and the key of the line in Settings that leads to it.
+    pub fn word(self) -> String {
+        match self {
+            Corner::Connection(id) => format!("connection/{id}"),
+            Corner::Connect(role) => format!("connect/{}", ROLES.iter().find(|(r, _)| *r == role).map_or("source", |(_, w)| w)),
+            other => CORNERS.iter().find(|(c, _)| *c == other).map_or("", |(_, w)| w).to_owned(),
+        }
+    }
 }
 
 impl Route {
     /// From the part of the address after `#`. Anything unknown is Home.
     pub fn read(url: &str) -> Route {
         let path = url.split_once('#').map_or("", |(_, p)| p).trim_matches('/');
-        let mut bits = path.split('/');
-        match (bits.next(), bits.next()) {
-            (Some("library"), None) => Route::Library,
-            (Some("title"), Some(id)) => id.parse().map_or(Route::Library, Route::Title),
-            (Some("requests"), None) => Route::Requests,
-            (Some("activity"), None) => Route::Activity,
-            (Some("settings"), None) => Route::Settings,
+        let bits: Vec<&str> = path.split('/').collect();
+        match bits.as_slice() {
+            ["unclear"] => Route::Unclear,
+            ["library"] => Route::Library,
+            ["title", id, more @ ..] => match (id.parse(), more) {
+                (Err(_), _) => Route::Library,
+                (Ok(id), ["quality"]) => Route::TitleQuality(id),
+                (Ok(id), ["remove"]) => Route::TitleRemove(id),
+                (Ok(id), ["copies", unit]) => unit.parse().map_or(Route::Title(id), |unit| Route::Copies(id, unit)),
+                (Ok(id), _) => Route::Title(id),
+            },
+            ["find", "film", key] => Route::Found(Kind::Film, (*key).to_owned()),
+            ["find", "show", key] => Route::Found(Kind::Show, (*key).to_owned()),
+            ["requests"] => Route::Requests,
+            ["activity"] => Route::Activity,
+            ["settings", word, more @ ..] => Corner::read(word, more.first().copied()).map_or(Route::Settings, Route::Setting),
+            ["settings"] => Route::Settings,
             _ => Route::Home,
         }
     }
-    pub fn url(self) -> String {
+    pub fn url(&self) -> String {
         match self {
             Route::Home => "#/".into(),
+            Route::Unclear => "#/unclear".into(),
             Route::Library => "#/library".into(),
             Route::Title(id) => format!("#/title/{id}"),
+            Route::TitleQuality(id) => format!("#/title/{id}/quality"),
+            Route::TitleRemove(id) => format!("#/title/{id}/remove"),
+            Route::Copies(id, unit) => format!("#/title/{id}/copies/{unit}"),
+            Route::Found(kind, key) => format!("#/find/{}/{key}", if *kind == Kind::Film { "film" } else { "show" }),
             Route::Requests => "#/requests".into(),
             Route::Activity => "#/activity".into(),
             Route::Settings => "#/settings".into(),
+            Route::Setting(corner) => format!("#/settings/{}", corner.word()),
+        }
+    }
+    /// Where Back leads: the page it was opened from, for whoever came by an address too.
+    pub fn up(&self) -> Route {
+        match self {
+            Route::Title(_) | Route::Found(..) => Route::Library,
+            Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Route::Title(*id),
+            Route::Setting(_) => Route::Settings,
+            _ => Route::Home,
         }
     }
     /// The entry in the navigation it belongs to.
-    pub fn tab(self) -> Route {
-        if let Route::Title(_) = self { Route::Library } else { self }
+    pub fn tab(&self) -> Route {
+        match self {
+            Route::Unclear => Route::Home,
+            Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) | Route::Found(..) => Route::Library,
+            Route::Setting(_) => Route::Settings,
+            other => other.clone(),
+        }
+    }
+    /// The key of what leads here on the page above it.
+    fn opened_by(&self) -> String {
+        match self {
+            Route::Title(id) => id.to_string(),
+            Route::Found(_, key) => format!("find-{key}"),
+            Route::TitleQuality(_) => "quality".into(),
+            Route::TitleRemove(_) => "remove".into(),
+            Route::Copies(_, unit) => format!("unit-{unit}"),
+            Route::Setting(corner) => corner.word(),
+            Route::Unclear => "unclear".into(),
+            _ => String::new(),
+        }
+    }
+    /// The title it is about.
+    pub fn title(&self) -> Option<u64> {
+        match self {
+            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Some(*id),
+            _ => None,
+        }
     }
 }
 
@@ -123,11 +244,30 @@ pub struct Model {
     pub folders: Slot<Folders>,
     pub quality: Slot<Quality>,
     pub languages: Slot<Languages>,
+    pub advanced: Slot<Advanced>,
+    pub requesters: Slot<Requesters>,
+    pub keys: Slot<Keys>,
+    pub owner: Slot<Session>,
+    pub recognition: Slot<Recognition>,
+    /// Everything there is by the words in the search, and one of those.
+    pub finds: Slot<Finds>,
+    pub found: Slot<FoundWhole>,
+    pub offers: Slot<Offers>,
 
     pub sign_in: SignIn,
     /// The connection somebody is setting up or changing.
     pub form: Option<crate::form::Form>,
     pub setup: Setup,
+    /// What somebody is choosing, in setup or in Settings, before it is kept.
+    pub draft: Draft,
+    /// The same for what only Settings has.
+    pub desk: Desk,
+    /// And for a title: how much of it, and how good.
+    pub asking: Asking,
+    /// Unclear folders they would rather not think about now.
+    pub put_off: Vec<u64>,
+    /// What they type to say what one of those is.
+    pub look_up: TextEdit,
     /// A sentence about what just happened. It goes by itself.
     pub toast: Option<String>,
     toasts: u32,
@@ -143,8 +283,10 @@ pub struct Model {
     found_for: (Option<Kind>, String),
     /// The screen that has the keyboard, and what the browser's tab is called.
     settled: (String, String),
-    /// The card in the library that somebody opened, for when they come back.
-    opened: Option<u64>,
+    /// Where somebody opened something, and what, for when they come back.
+    opened: Option<(Route, String)>,
+    /// Counts what is typed into a search, so that only the last of it is looked for outside.
+    typed: u32,
 }
 
 impl Model {
@@ -171,9 +313,22 @@ impl Model {
             folders: Slot::default(),
             quality: Slot::default(),
             languages: Slot::default(),
+            advanced: Slot::default(),
+            requesters: Slot::default(),
+            keys: Slot::default(),
+            owner: Slot::default(),
+            recognition: Slot::default(),
+            finds: Slot::default(),
+            found: Slot::default(),
+            offers: Slot::default(),
             sign_in: SignIn::default(),
             form: None,
             setup: Setup::default(),
+            draft: Draft::default(),
+            desk: Desk::default(),
+            asking: Asking::default(),
+            put_off: Vec::new(),
+            look_up: TextEdit::default(),
             toast: None,
             toasts: 0,
             under_bar: false,
@@ -183,6 +338,7 @@ impl Model {
             found_for: Default::default(),
             settled: Default::default(),
             opened: None,
+            typed: 0,
         }
     }
 
@@ -198,17 +354,32 @@ impl Model {
         if !server.signed_in {
             return ("sign-in".into(), named("Sign in"));
         }
-        let words = match self.route {
-            Route::Home => return (self.route.url(), "arrtery".into()),
+        let mut key = self.route.url();
+        let words = match &self.route {
+            Route::Home => return (key, "arrtery".into()),
+            Route::Unclear => {
+                // Another question is another screen.
+                key.push_str(&self.unclear_now().map_or_else(String::new, |u| u.id.to_string()));
+                "Which one is it?".into()
+            }
             Route::Library => "Library".into(),
             Route::Requests => "Requests".into(),
             Route::Activity => "Activity".into(),
             Route::Settings => "Settings".into(),
-            Route::Title(id) => {
-                self.title.get(&id).and_then(|t| t.value.as_ref()).map_or_else(|| "Library".into(), |t| t.title.title.clone())
+            Route::Setting(_) => {
+                key.push_str(&self.corner_place());
+                "Settings".into()
+            }
+            Route::Found(..) => self.found.value.as_ref().map_or_else(|| "Library".into(), |f| f.found.title.clone()),
+            Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) => {
+                self.titled(&self.route).map_or_else(|| "Library".into(), |t| t.title.title.clone())
             }
         };
-        (self.route.url(), named(&words))
+        (key, named(&words))
+    }
+    /// Everything we know about the title of a screen.
+    pub fn titled(&self, route: &Route) -> Option<&TitleDetail> {
+        self.title.get(&route.title()?)?.value.as_ref()
     }
 
     /// After a change of screen the keyboard and the screen reader go to its first words, and the tab gets its name.
@@ -223,9 +394,9 @@ impl Model {
         }
         if key != self.settled.0 {
             self.under_bar = false;
-            match self.opened.take_if(|_| self.route == Route::Library) {
-                // Back to the card they came from.
-                Some(id) => tx.focus_when_shown_in(id.to_string(), "open", tx.by_keys()),
+            match self.opened.take_if(|(at, _)| *at == self.route) {
+                // Back to what they opened.
+                Some((_, key)) => tx.focus_when_shown_in(key, "open", tx.by_keys()),
                 // The first screen of all begins where every page does.
                 None if self.settled.0.is_empty() => {}
                 None => tx.focus_when_shown(crate::look::VOICE, false),
@@ -252,13 +423,26 @@ impl Model {
         fn old<T>(s: &Slot<T>) -> bool {
             s.value.is_some() && s.failed.is_some()
         }
-        match self.route {
-            Route::Home => old(&self.overview) || old(&self.orders) || old(&self.now) || old(&self.wants),
+        match &self.route {
+            Route::Home => old(&self.overview) || old(&self.orders) || old(&self.now) || old(&self.wants) || old(&self.recognition),
+            Route::Unclear => old(&self.recognition),
             Route::Library => old(&self.titles),
-            Route::Title(id) => self.title.get(&id).is_some_and(old),
+            Route::Copies(id, _) => old(&self.offers) || self.title.get(id).is_some_and(old),
+            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) => self.title.get(id).is_some_and(old),
+            Route::Found(..) => old(&self.found),
             Route::Requests => old(&self.wants),
             Route::Activity => old(&self.orders) || old(&self.news),
-            Route::Settings => old(&self.health) || old(&self.quality) || old(&self.languages),
+            Route::Settings => old(&self.health) || old(&self.connections) || old(&self.quality) || old(&self.languages),
+            Route::Setting(corner) => match corner {
+                Corner::Connection(_) | Corner::Connect(_) => old(&self.connections) || old(&self.parts),
+                Corner::Folders => old(&self.folders),
+                Corner::Quality => old(&self.quality),
+                Corner::Languages => old(&self.languages),
+                Corner::Advanced => old(&self.advanced),
+                Corner::People => old(&self.requesters),
+                Corner::Keys => old(&self.keys),
+                Corner::Password | Corner::About => false,
+            },
         }
     }
     fn try_again(&mut self) {
@@ -269,7 +453,7 @@ impl Model {
         self.api.later(8.0, |m, _| {
             m.trying_again = false;
             if m.ready() && m.failing() {
-                m.visit(m.route, true);
+                m.visit(true);
             }
         });
     }
@@ -328,7 +512,7 @@ impl Model {
         let Some(server) = &self.server.value else { return };
         match (server.signed_in, server.setup) {
             (_, Step::Owner) | (false, _) => {}
-            (true, Step::Done) => self.visit(self.route, false),
+            (true, Step::Done) => self.visit(false),
             (true, step) => self.setup_begin(step),
         }
     }
@@ -344,57 +528,112 @@ impl Model {
         }
         self.turn_to(route);
     }
+    /// To the page this one was opened from.
+    pub fn go_up(&mut self, tx: &mut Tx) {
+        self.go(self.route.up(), tx);
+    }
 
     pub fn turn_to(&mut self, route: Route) {
-        if route != self.route && matches!(route, Route::Title(_)) {
-            self.season = None;
-        }
-        if let (Route::Title(id), Route::Library) = (self.route, route) {
-            self.opened = Some(id);
+        if route != self.route && self.ready() {
+            if route.title() != self.route.title() {
+                self.season = None;
+            }
+            if route == self.route.up() {
+                self.opened = Some((route.clone(), self.route.opened_by()));
+            }
+            // What was begun on the screen before is not for this one.
+            self.form = None;
+            self.draft = Draft::default();
+            self.desk = Desk::default();
+            self.asking = Asking::default();
+            if matches!(self.route, Route::Unclear) {
+                self.put_off.clear();
+                self.look_up = TextEdit::default();
+                self.finds.forget();
+            }
+            self.found.forget();
+            self.offers.forget();
         }
         self.route = route;
         if self.ready() {
-            self.visit(route, false);
+            self.visit(false);
         }
     }
 
-    /// Fetches what a screen needs. What is here already stays on screen while a newer answer comes.
-    fn visit(&mut self, route: Route, again: bool) {
+    /// Fetches what the screen needs. What is here already stays on screen while a newer answer comes.
+    fn visit(&mut self, again: bool) {
         self.fetch_wants(again);
         self.fetch_health(again);
-        match route {
+        match self.route.clone() {
             Route::Home => {
                 self.load(asks::overview(), |m| &mut m.overview);
                 self.load(asks::orders(), |m| &mut m.orders);
                 self.load(asks::now(), |m| &mut m.now);
+                self.load(asks::recognition(), |m| &mut m.recognition);
             }
-            Route::Library => self.fetch_titles(),
-            Route::Title(id) => self.fetch_title(id),
+            Route::Unclear => self.load(asks::recognition(), |m| &mut m.recognition),
+            Route::Library => {
+                self.fetch_titles();
+                if again || self.finds.value.is_none() {
+                    self.find();
+                }
+            }
+            Route::Title(id) => {
+                self.fetch_title(id);
+                // Which order brings which episode, for stopping it.
+                self.load(asks::orders(), |m| &mut m.orders);
+            }
+            Route::TitleQuality(id) => {
+                self.fetch_title(id);
+                self.load(asks::quality(), |m| &mut m.quality);
+            }
+            Route::TitleRemove(id) => self.fetch_title(id),
+            Route::Copies(id, unit) => {
+                self.fetch_title(id);
+                self.fetch_offers(unit);
+            }
+            Route::Found(kind, key) => {
+                self.load(asks::found(kind, &key), |m| &mut m.found);
+                self.load(asks::quality(), |m| &mut m.quality);
+            }
             Route::Requests => {}
             Route::Activity => {
                 self.load(asks::orders(), |m| &mut m.orders);
                 self.load(asks::news(), |m| &mut m.news);
             }
             Route::Settings => {
+                self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
                 self.load(asks::folders(), |m| &mut m.folders);
                 self.load(asks::quality(), |m| &mut m.quality);
                 self.load(asks::languages(), |m| &mut m.languages);
+                self.load(asks::advanced(), |m| &mut m.advanced);
+                self.load(asks::requesters(), |m| &mut m.requesters);
+                self.load(asks::keys(), |m| &mut m.keys);
+                self.load(asks::owner(), |m| &mut m.owner);
             }
+            Route::Setting(corner) => self.visit_corner(corner),
+        }
+    }
+
+    /// What can be connected changes only with another version of arrtery.
+    pub(crate) fn fetch_parts(&mut self) {
+        if self.parts.value.is_none() {
+            self.load(asks::parts(), |m| &mut m.parts);
         }
     }
 
     fn fetch_wants(&mut self, again: bool) {
-        if again || self.wants.untouched() || self.route == Route::Requests {
+        if again || self.wants.untouched() || matches!(self.route, Route::Requests) {
             self.load(asks::wants(), |m| &mut m.wants);
         }
     }
     fn fetch_health(&mut self, again: bool) {
-        if again || self.health.untouched() || self.route == Route::Settings {
+        if again || self.health.untouched() || matches!(self.route.tab(), Route::Settings) {
             self.load(asks::health(), |m| &mut m.health);
         }
     }
-    fn fetch_title(&mut self, id: u64) {
+    pub(crate) fn fetch_title(&mut self, id: u64) {
         self.load(asks::title(id), move |m| m.title.entry(id).or_default());
     }
     pub fn fetch_titles(&mut self) {
@@ -416,6 +655,71 @@ impl Model {
                 m.try_again();
             }
             m.titles.land(turn, reply);
+        });
+    }
+
+    /// Another letter in the search: the library answers at once, and everybody else when they stop typing.
+    pub fn look_for(&mut self) {
+        self.shelf.words.clone_from(&self.search.text);
+        self.fetch_titles();
+        self.typed_more();
+    }
+    pub fn typed_more(&mut self) {
+        self.finds.forget();
+        self.typed += 1;
+        let mine = self.typed;
+        self.api.later(0.4, move |m, _| {
+            if m.typed == mine {
+                m.find();
+            }
+        });
+    }
+    /// Everything there is by the words on this screen. Under two letters that is no question.
+    pub fn find(&mut self) {
+        let (words, kind) = match self.route {
+            Route::Unclear => (self.look_up.text.clone(), self.unclear_now().map(|u| u.kind)),
+            _ => (self.shelf.words.clone(), self.shelf.kind),
+        };
+        if words.trim().chars().count() > 1 {
+            self.load_growing(asks::find(&words, kind), |m| &mut m.finds, |f| f.looking, Model::find);
+        }
+    }
+    pub fn fetch_offers(&mut self, unit: u64) {
+        self.load_growing(
+            asks::offers(unit),
+            |m| &mut m.offers,
+            |o| o.looking,
+            |m| {
+                if let Route::Copies(_, unit) = m.route {
+                    m.fetch_offers(unit);
+                }
+            },
+        );
+    }
+    /// An answer that comes in pieces, because somebody outside is still being asked. The server says when there is
+    /// more; should its word get lost, this looks again by itself.
+    fn load_growing<T: DeserializeOwned + Send + 'static>(
+        &mut self, ask: Ask<T>, slot: fn(&mut Model) -> &mut Slot<T>, growing: fn(&T) -> bool, again: fn(&mut Model),
+    ) {
+        let turn = slot(self).begin();
+        self.api.send(ask, move |m, reply, _| {
+            m.look_out(&reply);
+            if turn != slot(m).turn {
+                return;
+            }
+            let failed = reply.is_err();
+            let more = reply.as_ref().is_ok_and(growing);
+            slot(m).land(turn, reply);
+            if failed {
+                m.try_again();
+            }
+            if more {
+                m.api.later(3.0, move |m, _| {
+                    if turn == slot(m).turn {
+                        again(m);
+                    }
+                });
+            }
         });
     }
 
@@ -448,6 +752,8 @@ impl Model {
     pub fn shelve(&mut self, kind: Option<Kind>) {
         self.shelf.kind = kind;
         self.fetch_titles();
+        self.finds.forget();
+        self.find();
     }
 
     /// The server says something changed. Only what is on screen is fetched at once; the rest is fetched
@@ -458,7 +764,7 @@ impl Model {
             self.lost = None;
             self.away = None;
             if self.ready() {
-                self.visit(self.route, true);
+                self.visit(true);
             }
             return;
         };
@@ -488,7 +794,7 @@ impl Model {
     }
 
     fn changed(&mut self, what: &[String]) {
-        let on = self.route;
+        let on = self.route.clone();
         let has = |word: &str| what.iter().any(|w| w == word);
         if has("wants") {
             self.fetch_wants(true);
@@ -496,11 +802,14 @@ impl Model {
         if has("health") || has("connections") || has("folders") {
             self.fetch_health(true);
         }
-        if has("orders") && matches!(on, Route::Home | Route::Activity) {
+        if has("orders") && matches!(on, Route::Home | Route::Activity | Route::Title(_)) {
             self.load(asks::orders(), |m| &mut m.orders);
         }
         if has("overview") && on == Route::Home {
             self.load(asks::overview(), |m| &mut m.overview);
+        }
+        if has("recognition") && matches!(on, Route::Home | Route::Unclear) {
+            self.load(asks::recognition(), |m| &mut m.recognition);
         }
         if has("news") && on == Route::Activity {
             self.load(asks::news(), |m| &mut m.news);
@@ -508,14 +817,40 @@ impl Model {
         if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
             self.fetch_titles();
         }
-        if let Route::Title(id) = on
+        if matches!(on, Route::Library | Route::Unclear) && has("find") {
+            self.find();
+        }
+        if let Some(id) = on.title()
             && has(&format!("title:{id}"))
         {
             self.fetch_title(id);
         }
-        if on == Route::Settings && (has("connections") || has("folders") || has("quality") || has("languages")) {
-            self.visit(on, false);
+        if let Route::Copies(_, unit) = on
+            && has(&format!("offers:{unit}"))
+        {
+            self.fetch_offers(unit);
         }
+        if on.tab() == Route::Settings
+            && ["connections", "folders", "quality", "languages", "requesters", "keys"].into_iter().any(has)
+        {
+            self.visit(false);
+        }
+    }
+
+    /// Tells the server something, and says so on screen: `done` when it is done, and why when it is not.
+    pub fn tell<T: DeserializeOwned + Send + 'static>(
+        &mut self, ask: Ask<T>, done: impl FnOnce(&mut Model, T, &mut Tx) + Send + 'static, not: impl FnOnce(&mut Model) + Send + 'static,
+    ) {
+        self.api.send(ask, move |m, reply, tx| {
+            m.look_out(&reply);
+            match reply {
+                Ok(answer) => done(m, answer, tx),
+                Err(why) => {
+                    not(m);
+                    m.say(why.said(), tx);
+                }
+            }
+        });
     }
 
     pub fn say(&mut self, words: impl Into<String>, tx: &mut Tx) {
@@ -577,7 +912,7 @@ impl Model {
             let field = if form.name.text.trim().is_empty() { "name" } else { "password" };
             form.wrong =
                 Some(Failure::No { code: "empty".into(), said: format!("Fill in your {field} first."), field: Some(field.into()) });
-            tx.focus(field_key(field), true);
+            to_field(field, tx);
             return;
         }
         form.busy = true;
@@ -591,7 +926,7 @@ impl Model {
                 }
                 Err(why) => {
                     if why.field().is_some() {
-                        tx.focus(field_key("password"), true);
+                        to_field("password", tx);
                     }
                     m.sign_in.wrong = Some(why);
                 }
@@ -613,9 +948,9 @@ impl Model {
     }
 }
 
-/// The key of the box you type in, inside the field `name`.
-pub fn field_key(name: &str) -> String {
-    format!("{name}/box")
+/// The keyboard goes to the box you type in, inside the field `name`.
+pub fn to_field(name: &str, tx: &mut Tx) {
+    tx.focus_when_shown_in(name, "box", true);
 }
 
 #[cfg(test)]
@@ -624,9 +959,26 @@ mod tests {
 
     #[test]
     fn addresses_lead_to_screens_and_back() {
-        for route in [Route::Home, Route::Library, Route::Title(12), Route::Requests, Route::Activity, Route::Settings] {
+        let mut all = vec![
+            Route::Home,
+            Route::Unclear,
+            Route::Library,
+            Route::Title(12),
+            Route::TitleQuality(12),
+            Route::TitleRemove(12),
+            Route::Copies(12, 1214),
+            Route::Found(Kind::Show, "tvmaze:900044".into()),
+            Route::Requests,
+            Route::Activity,
+            Route::Settings,
+            Route::Setting(Corner::Connection(3)),
+        ];
+        all.extend(ROLES.map(|(role, _)| Route::Setting(Corner::Connect(role))));
+        all.extend(CORNERS.map(|(corner, _)| Route::Setting(corner)));
+        for route in all {
             assert_eq!(Route::read(&format!("https://home.example/arrtery/{}", route.url())), route);
         }
+        assert_eq!(Route::read("https://home.example/#/settings/attic"), Route::Settings);
         assert_eq!(Route::read("https://home.example/"), Route::Home);
         assert_eq!(Route::read("https://home.example/#/title/x"), Route::Library);
         assert_eq!(Route::read("https://home.example/#/nowhere/12"), Route::Home);

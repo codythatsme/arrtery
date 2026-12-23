@@ -34,6 +34,79 @@ impl Clock {
     }
 }
 
+/// How the reader writes numbers, dates and the time of day. The words are English; these follow the language settings of
+/// the browser or the Mac, so nobody has to work out whether 1.284 is a lot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Habits {
+    /// Between thousands.
+    pub group: String,
+    /// How many digits stand between two of those, after the first three: two in India.
+    pub again: usize,
+    pub decimal: String,
+    /// "11:40 PM" and not "23:40".
+    pub twelve: bool,
+    /// "December 24" and not "24 December".
+    pub month_first: bool,
+}
+
+impl Habits {
+    pub const fn english() -> Habits {
+        Habits { group: String::new(), again: 3, decimal: String::new(), twelve: false, month_first: false }
+    }
+    /// From a language such as "nl-BE", and 1234567.5 as that language writes it with Latin digits.
+    pub fn of(language: &str, sample: &str, twelve: bool) -> Habits {
+        let mut marks: Vec<String> = Vec::new();
+        let mut runs = vec![0];
+        for c in sample.chars() {
+            if c.is_ascii_digit() {
+                *runs.last_mut().expect("never empty") += 1;
+            } else if runs.last() == Some(&0) {
+                if let Some(mark) = marks.last_mut() {
+                    mark.push(c);
+                }
+            } else {
+                marks.push(c.into());
+                runs.push(0);
+            }
+        }
+        let (Some(decimal), true) = (marks.pop(), runs.last() == Some(&1)) else { return Habits { twelve, ..Habits::english() } };
+        let group = marks.pop().unwrap_or_default();
+        // An American writes the month first, and so does whoever only says "English".
+        let month_first = matches!(language.split("-u-").next(), Some("en" | "en-US" | "en-CA" | "en-PH"));
+        Habits { group, again: if runs.len() > 3 { runs[runs.len() - 3] } else { 3 }, decimal, twelve, month_first }
+    }
+    /// Asks the browser or the system.
+    pub fn read() -> Habits {
+        let language = rune::system_languages().first().cloned().unwrap_or_else(|| "en-GB".into());
+        #[cfg(target_arch = "wasm32")]
+        let sample = {
+            let tag = if language.contains("-u-") { language.clone() } else { format!("{language}-u-nu-latn") };
+            String::from(js_sys::Number::from(1_234_567.5).to_locale_string(&tag))
+        };
+        // The Mac app comes later, and asks the system then.
+        #[cfg(not(target_arch = "wasm32"))]
+        let sample = "1,234,567.5".to_owned();
+        Habits::of(&language, &sample, !rune::system_hour_cycle().is_24_hour())
+    }
+    fn group(&self) -> &str {
+        if self.decimal.is_empty() { "," } else { &self.group }
+    }
+    fn decimal(&self) -> &str {
+        if self.decimal.is_empty() { "." } else { &self.decimal }
+    }
+}
+
+thread_local! {
+    static HABITS: std::cell::RefCell<Habits> = const { std::cell::RefCell::new(Habits::english()) };
+}
+/// From now on numbers and times are written like this. There is one reader to a page, so it is said once, at the start.
+pub fn write_like(habits: Habits) {
+    HABITS.set(habits);
+}
+fn habits<T>(ask: impl FnOnce(&Habits) -> T) -> T {
+    HABITS.with_borrow(ask)
+}
+
 const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEK: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -64,7 +137,12 @@ fn weekday(days: i64) -> &'static str {
 /// With the year only when it is not the one we are in, nor a few weeks away across New Year.
 fn plain_date(year: i32, month: u32, day: u32, this_year: i32) -> String {
     let month = MONTHS[(month as usize - 1).min(11)];
-    if year == this_year { format!("{day} {month}") } else { format!("{day} {month} {year}") }
+    match (habits(|h| h.month_first), year == this_year) {
+        (false, true) => format!("{day} {month}"),
+        (false, false) => format!("{day} {month} {year}"),
+        (true, true) => format!("{month} {day}"),
+        (true, false) => format!("{month} {day}, {year}"),
+    }
 }
 
 /// A day still to come, or just past: "today", "tomorrow", "Saturday", "8 January".
@@ -78,6 +156,12 @@ pub fn day(day: &str, clock: Clock, now: i64) -> String {
         2..=6 => weekday(days(y, m, d)).into(),
         far => plain_date(y, m, d, if far.abs() < 200 { y } else { today.year }),
     }
+}
+
+/// The same, as the end of a sentence: "tomorrow", "on Saturday", "on 8 January".
+pub fn on(the_day: &str, clock: Clock, now: i64) -> String {
+    let day = day(the_day, clock, now);
+    if matches!(day.as_str(), "today" | "tomorrow" | "yesterday") { day } else { format!("on {day}") }
 }
 
 /// A day by its date, whenever it is: "11 December".
@@ -100,9 +184,13 @@ pub fn ago(at: i64, clock: Clock, now: i64) -> String {
     }
 }
 
-/// "23:40".
+/// "23:40", or "11:40 PM" for who reads it so.
 pub fn time(at: i64, clock: Clock) -> String {
     let t = clock.local(at);
+    if habits(|h| h.twelve) {
+        // The space does not break, so the two stay on one line.
+        return format!("{}:{:02}\u{a0}{}", (t.hour + 11) % 12 + 1, t.minute, if t.hour < 12 { "AM" } else { "PM" });
+    }
     format!("{:02}:{:02}", t.hour, t.minute)
 }
 
@@ -149,21 +237,39 @@ pub fn count(n: i64, thing: &str) -> String {
     if n == 1 { format!("1 {thing}") } else { format!("{} {thing}s", thousands(n)) }
 }
 
+/// A small number that begins a sentence: "Three".
+pub fn number(n: usize) -> String {
+    let small = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+    small.get(n).map_or_else(|| thousands(n as i64), |w| (*w).to_owned())
+}
+
 pub fn thousands(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = if n < 0 { "-".to_owned() } else { String::new() };
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+    habits(|h| {
+        for (i, c) in digits.chars().enumerate() {
+            let left = digits.len() - i;
+            if i > 0 && (left == 3 || left > 3 && (left - 3).is_multiple_of(h.again)) {
+                out.push_str(h.group());
+            }
+            out.push(c);
         }
-        out.push(c);
-    }
+    });
     out
 }
 
 fn short(n: f64) -> String {
     let s = if n < 10.0 { format!("{n:.1}") } else { format!("{n:.0}") };
-    s.strip_suffix(".0").map(str::to_owned).unwrap_or(s)
+    s.strip_suffix(".0").map_or_else(|| s.replace('.', &habits(|h| h.decimal().to_owned())), str::to_owned)
+}
+
+/// A number with a fraction as somebody typed it, whichever sign they put in it.
+pub fn typed_number(words: &str) -> Option<f64> {
+    words.trim().replace(',', ".").parse().ok().filter(|n: &f64| n.is_finite() && *n > 0.0)
+}
+/// A number as `typed_number` reads it back.
+pub fn plain_number(n: f64) -> String {
+    short(n)
 }
 
 /// Disk space as disks are sold: thousands, not 1,024s.
@@ -370,6 +476,28 @@ mod tests {
         assert_eq!([left(20), left(240), left(5400)], ["less than a minute left", "4 minutes left", "1 h 30 min left"]);
         assert_eq!([length(48), length(112), length(120)], ["48 min", "1 h 52 min", "2 h"]);
         assert_eq!([thousands(7), thousands(1284), thousands(1_000_000)], ["7", "1,284", "1,000,000"]);
+    }
+
+    /// Numbers, dates and hours follow the reader's settings, though the words stay English.
+    #[test]
+    fn numbers_and_times_are_written_as_the_reader_writes_them() {
+        let said = |language: &str, sample: &str, twelve: bool| {
+            write_like(Habits::of(language, sample, twelve));
+            let out = [thousands(1_234_567), space(3_104_000_000), dated("2026-12-24"), time(NOW + 4 * 3600, UTC)];
+            write_like(Habits::english());
+            out
+        };
+        assert_eq!(said("en-GB", "1,234,567.5", false), ["1,234,567", "3.1 GB", "24 December", "23:40"]);
+        assert_eq!(said("en-US", "1,234,567.5", true), ["1,234,567", "3.1 GB", "December 24", "11:40\u{a0}PM"]);
+        assert_eq!(said("nl-NL", "1.234.567,5", false), ["1.234.567", "3,1 GB", "24 December", "23:40"]);
+        assert_eq!(said("fr-FR", "1\u{202f}234\u{202f}567,5", false)[..2], ["1\u{202f}234\u{202f}567", "3,1 GB"]);
+        assert_eq!(said("en-IN", "12,34,567.5", true)[0], "12,34,567");
+        assert_eq!(said("xx", "rubbish", false)[..2], ["1,234,567", "3.1 GB"]);
+        write_like(Habits::of("en-US", "1,234,567.5", true));
+        assert_eq!([time(NOW - 19 * 3600, UTC), time(NOW - 7 * 3600, UTC)], ["12:40\u{a0}AM", "12:40\u{a0}PM"]);
+        assert_eq!(day("2027-11-02", UTC, NOW), "November 2, 2027");
+        write_like(Habits::english());
+        assert_eq!([typed_number("3,5"), typed_number(" 14 "), typed_number("a lot"), typed_number("-2")], [Some(3.5), Some(14.0), None, None]);
     }
 
     #[test]

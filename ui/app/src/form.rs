@@ -5,7 +5,7 @@ use crate::api::asks::{self, NewConnection};
 use crate::api::types::*;
 use crate::look::parts::{Button, Field, Loud, chip, chips, notice, sign};
 use crate::look::{Look, icons, type_};
-use crate::model::{Model, field_key};
+use crate::model::{Model, to_field};
 use rune::{El, TextEdit, Tx, col, row, text};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,6 +41,8 @@ pub struct Form {
     pub failed: Option<Failure>,
     /// It works, and it is saved.
     pub done: Option<Connection>,
+    /// What it said when it was opened.
+    was: NewConnection,
 }
 
 impl Form {
@@ -60,6 +62,7 @@ impl Form {
             tried: None,
             failed: None,
             done: None,
+            was: NewConnection::default(),
             part,
         };
         for setting in &form.part.settings {
@@ -73,7 +76,12 @@ impl Form {
         if let Some(was) = was {
             form.fill(&was.settings);
         }
+        form.was = form.connection();
         form
+    }
+    /// Somebody put something else in it.
+    pub fn changed(&self) -> bool {
+        self.connection() != self.was
     }
 
     /// Puts in what the server knows. It never says a secret, only that it has one.
@@ -141,15 +149,24 @@ fn touched(m: &mut Model) {
 
 /// Tries it, and keeps it only when it works.
 pub fn connect(m: &mut Model, tx: &mut Tx) {
+    attempt(m, tx, true);
+}
+/// Tries it and changes nothing.
+pub fn only_try(m: &mut Model, tx: &mut Tx) {
+    attempt(m, tx, false);
+}
+
+fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
     let Some(form) = &mut m.form else { return };
     if form.busy {
         return;
     }
     form.tried = None;
+    form.done = None;
     if let Some(missing) = form.missing() {
         let (key, label) = (missing.key.clone(), missing.label.clone());
         form.failed = Some(Failure::No { code: "empty".into(), said: format!("{label} is still empty."), field: Some(key.clone()) });
-        tx.focus(field_key(&key), true);
+        to_field(&key, tx);
         return;
     }
     form.failed = None;
@@ -162,12 +179,16 @@ pub fn connect(m: &mut Model, tx: &mut Tx) {
         match reply {
             Ok(tried) if tried.ok => {
                 form.tried = Some(tried);
-                keep(m, new);
+                if and_keep {
+                    keep(m, new);
+                } else {
+                    form.busy = false;
+                }
             }
             Ok(tried) => {
                 form.busy = false;
                 if let Some(key) = &tried.field {
-                    tx.focus(field_key(key), true);
+                    to_field(key, tx);
                 }
                 form.tried = Some(tried);
             }
@@ -192,6 +213,16 @@ fn keep(m: &mut Model, new: NewConnection) {
             Ok(connection) => {
                 form.id = Some(connection.id);
                 form.done = Some(connection);
+                // Secrets are with the server now, and the next change starts from here.
+                for setting in form.part.settings.iter().filter(|s| s.input == Input::Secret) {
+                    if form.text.get(&setting.key).is_some_and(|e| !e.text.is_empty()) || form.ticket.is_some() {
+                        form.kept.insert(setting.key.clone());
+                        form.text.insert(setting.key.clone(), TextEdit::default());
+                    }
+                }
+                form.ticket = None;
+                form.by_hand = true;
+                form.was = form.connection();
                 m.load(asks::connections(), |m| &mut m.connections);
             }
             Err(why) => {
@@ -239,7 +270,7 @@ pub fn look_through(m: &mut Model, ticket: String) {
     m.api.send(asks::through_door(&ticket), move |m, reply, tx| {
         let Some(form) = m.form.as_mut().filter(|f| matches!(&f.door, Doorway::Open(door) if door.ticket == mine)) else { return };
         match reply {
-            Ok(Passed { passed: true, settings }) => {
+            Ok(Passed { passed: true, settings, .. }) => {
                 form.door = Doorway::Through;
                 form.ticket = Some(mine);
                 form.fill(&settings.unwrap_or_default());
@@ -262,10 +293,12 @@ fn host(url: &str) -> &str {
 
 /// The form itself. The buttons under it belong to the screen it is on.
 pub fn view(l: &Look, form: &Form) -> El {
+    if form.done.is_some() { col().w_full().child_if(outcome(l, form)) } else { fields(l, form) }
+}
+
+/// What it asks for, and what came of trying it.
+pub fn fields(l: &Look, form: &Form) -> El {
     let mut out = col().w_full().gap(22.0);
-    if form.done.is_some() {
-        return out.child_if(outcome(l, form));
-    }
     if form.asks_door() {
         return out.child(door(l, form));
     }
@@ -347,7 +380,7 @@ pub fn view(l: &Look, form: &Form) -> El {
 
 /// What came of trying it, when that is not about one field.
 fn outcome(l: &Look, form: &Form) -> Option<El> {
-    if form.done.is_some() {
+    if form.done.is_some() || form.tried.as_ref().is_some_and(|t| t.ok) {
         let tried = form.tried.as_ref();
         let said = tried.map_or("It works.", |t| t.said.as_str());
         let mut good = col().key("worked").role("status").w_full().gap(14.0).child(

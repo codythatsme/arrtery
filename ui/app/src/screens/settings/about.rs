@@ -1,0 +1,67 @@
+//! What this is, and whose work it stands on.
+
+use super::super::page::Page;
+use crate::look::parts::{hair, sign};
+use crate::look::{Look, icons};
+use crate::model::Model;
+use rune::{El, Tx, col, icon, row};
+
+/// Who, what for, on which terms, and where to read more. The first two are what their terms ask us to say.
+const THANKS: [(&str, &str, &str); 8] = [
+    ("TMDB", "This product uses the TMDB API but is not endorsed or certified by TMDB.", "https://www.themoviedb.org/"),
+    ("TVmaze", "What arrtery knows about shows comes from TVmaze, under CC BY-SA 4.0.", "https://www.tvmaze.com/"),
+    ("Bricolage Grotesque", "The letters, by Mathieu Triay. SIL Open Font License.", "https://github.com/ateliertriay/bricolage"),
+    ("Rune", "Draws everything you see here. MIT.", "https://github.com/anomalyco/rune"),
+    ("Blood", "The language the server is written in. MIT.", "https://github.com/anomalyco/blood"),
+    ("SQLite", "Remembers everything. In the public domain.", "https://www.sqlite.org/"),
+    ("curl", "Talks to the outside world. The curl licence.", "https://curl.se/"),
+    ("Serde and wasm-bindgen", "Hold the app together. MIT and Apache 2.0.", "https://serde.rs/"),
+];
+
+pub fn view(m: &Model, l: &Look) -> Page {
+    let version = m.server.value.as_ref().map_or_else(String::new, |s| s.version.clone());
+    let mut list = col().w_full().role("list").label("With thanks to");
+    for (name, what, url) in THANKS {
+        list = list.child(hair(l)).child(
+            col().key(name).w_full().role("listitem").child(
+                row()
+                    .key("open")
+                    .role("link")
+                    .label(format!("{name}. {what}"))
+                    .w_full()
+                    .gap(14.0)
+                    .py(14.0)
+                    .items_center()
+                    .radius(10.0)
+                    .hover_fill(l.c.line.alpha(0.6))
+                    .focusable(true)
+                    .on_press(move |_: &mut Model, tx: &mut Tx| {
+                        let _ = tx.open_url(url);
+                    })
+                    .child(
+                        col().grow(1.0).shrink().gap(if name == "TMDB" { 8.0 } else { 2.0 }).child(called(l, name)).child(l.small(what)),
+                    )
+                    .child(sign(&icons::AWAY, 18.0, l.c.soft)),
+            ),
+        );
+    }
+    Page {
+        key: "about".into(),
+        ask: format!("arrtery {version}"),
+        why: "It keeps a household’s films and shows present, playable and subtitled. It is free, and so is its source: MIT.".into(),
+        body: col().w_full().gap(16.0).child(l.heading("With thanks to")).child(list.child(hair(l))),
+        main: None,
+        skip: None,
+    }
+}
+
+/// TMDB asks for its logo, unchanged. Everybody else is happy with a name.
+fn called(l: &Look, name: &'static str) -> El {
+    if name != "TMDB" {
+        return l.strong(name);
+    }
+    const W: f32 = 124.0;
+    const H: f32 = 18.0;
+    // An icon is a square with the drawing across its middle.
+    rune::el().w(W).h(H).clip_rounded(0.0).a11y_hidden().child(icon(&icons::TMDB, W).absolute(0.0, (H - W) / 2.0))
+}
