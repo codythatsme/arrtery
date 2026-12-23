@@ -39,12 +39,13 @@ fn no(status: u16, code: &str, said: &str) -> Says {
 }
 const NOTHING_CONNECTED: &str = r#"{"connections":[]}"#;
 
-/// The same checks as `arrtery-proof`, without drawing.
+/// The same checks as `arrtery-proof`, without drawing, and at the sizes nobody looks at: a small phone, a
+/// tablet, a half window and a large screen.
 #[test]
 fn every_screen_is_in_order() {
     let mut wrong = Vec::new();
     for scene in proof::scenes() {
-        for size in [PHONE, DESK] {
+        for size in [PHONE, DESK, (320.0, 568.0), (768.0, 1024.0), (880.0, 700.0), (1920.0, 1080.0)] {
             let mut rt = scene.app().headless_runtime(size, Env::new(true, 1.0));
             scene.play(&mut rt);
             wrong.extend(proof::faults(&rt).into_iter().map(|f| format!("{} at {}: {f}", scene.name, size.0)));

@@ -256,7 +256,8 @@ def main():
     args.add_argument("--fresh", action="store_true")
     want = args.parse_args()
     Handler.web = want.web.resolve()
-    Handler.scripts = json.loads((Handler.web / "files.json").read_text())["scripts"]
+    made = Handler.web / "files.json"  # without it only the API answers, which is all the Mac app needs
+    Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
     Handler.world = World(want.fresh)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", want.port), Handler)
     server.daemon_threads = True

@@ -98,11 +98,11 @@ Icons are drawn for arrtery on a 24 grid with one round pen, 1.8 wide.
 ## Looking at it
 
 ```sh
-cd ui
-cargo run --bin arrtery-proof -- --out ../out/ui         # every screen, both themes, phone and desk
-cargo run --bin arrtery-proof -- --out ../out/ui home    # only those with "home" in the name
-./build.py && ./browser.mjs                              # the real thing in headless Chromium
-./serve.py --port 4748 --fresh                           # to click through it yourself
+ui/prove.py            # all of it: the drawings, the browser build, and Chromium using it
+ui/prove.py --quick    # only the drawings: every screen, both themes, phone and desk
+ui/build.py && ui/serve.py --port 4748 --fresh     # to click through setup yourself
 ```
+
+`arrtery-proof home` (in `$CARGO_TARGET_DIR/debug`) draws only what has "home" in its name, and `ARRTERY_SIZE=320x568` draws it at that size.
 
 `arrtery-proof` fails when something on a screen has no name or the wrong role, has too little contrast, is too small to press, is cut short with nothing else saying it, or runs past the window. It cannot see ugly. Look at the pictures.

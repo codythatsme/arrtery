@@ -356,6 +356,13 @@ pub fn tree(rt: &Runtime<Model>) -> String {
     out
 }
 
+/// `ARRTERY_SIZE=320x568` draws at that size instead.
+fn asked_size() -> Option<(f32, f32)> {
+    let size = std::env::var("ARRTERY_SIZE").ok()?;
+    let (w, h) = size.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
 /// Draws the scenes and says what is wrong with them.
 pub fn run(out: &Path, only: &[String]) -> Result<Vec<String>, String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -363,7 +370,11 @@ pub fn run(out: &Path, only: &[String]) -> Result<Vec<String>, String> {
     let gpu = Gpu::headless();
     for scene in scenes().iter().filter(|s| only.is_empty() || only.iter().any(|o| s.name.contains(o.as_str()))) {
         let (phone, desk) = scene.tall.unwrap_or((PHONE.1, DESK.1));
-        for (place, size, scale) in [("phone", (PHONE.0, phone), 2.0), ("desk", (DESK.0, desk), 1.0)] {
+        let mut places = vec![("phone", (PHONE.0, phone), 2.0), ("desk", (DESK.0, desk), 1.0)];
+        if let Some(size) = asked_size() {
+            places = vec![("asked", size, 1.0)];
+        }
+        for (place, size, scale) in places {
             for (theme, dark) in [("light", false), ("dark", true)] {
                 let name = format!("{}.{place}.{theme}", scene.name);
                 let mut rt = scene.app().headless_runtime(size, rune::Env::new(dark, scale));

@@ -108,6 +108,10 @@ impl Posters {
             && self.whole.borrow().values().flatten().all(done)
     }
 
+    pub fn count(&self) -> usize {
+        self.glows.borrow().len()
+    }
+
     pub fn arrived(&self, path: &str, bytes: Option<Vec<u8>>) {
         if let Some(cache) = &self.cache {
             self.land(cache, path, bytes);

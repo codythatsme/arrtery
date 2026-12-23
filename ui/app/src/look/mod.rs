@@ -125,25 +125,25 @@ impl Look {
     /// The sentence that opens a screen.
     pub fn voice(&self, words: impl Into<String>) -> El {
         let font = if self.wide { type_::VOICE_WIDE } else { type_::VOICE };
-        text(words.into()).font(font).color(self.c.ink).wrap().role("heading").level(1)
+        text(words.into()).font(font).color(self.c.ink).wrap_anywhere().role("heading").level(1)
     }
     pub fn heading(&self, words: impl Into<String>) -> El {
-        text(words.into()).font(type_::HEADING).color(self.c.ink).wrap().role("heading").level(2)
+        text(words.into()).font(type_::HEADING).color(self.c.ink).wrap_anywhere().role("heading").level(2)
     }
     pub fn body(&self, words: impl Into<String>) -> El {
-        text(words.into()).font(type_::BODY).color(self.c.ink).wrap()
+        text(words.into()).font(type_::BODY).color(self.c.ink).wrap_anywhere()
     }
     pub fn strong(&self, words: impl Into<String>) -> El {
-        text(words.into()).font(type_::STRONG).color(self.c.ink).wrap()
+        text(words.into()).font(type_::STRONG).color(self.c.ink).wrap_anywhere()
     }
     pub fn soft(&self, words: impl Into<String>) -> El {
-        text(words.into()).font(type_::BODY).color(self.c.soft).wrap()
+        text(words.into()).font(type_::BODY).color(self.c.soft).wrap_anywhere()
     }
     pub fn small(&self, words: impl Into<String>) -> El {
-        text(words.into()).font(type_::SMALL).color(self.c.soft).wrap()
+        text(words.into()).font(type_::SMALL).color(self.c.soft).wrap_anywhere()
     }
     pub fn small_strong(&self, words: impl Into<String>) -> El {
-        text(words.into()).font(type_::SMALL_STRONG).color(self.c.ink).wrap()
+        text(words.into()).font(type_::SMALL_STRONG).color(self.c.ink).wrap_anywhere()
     }
 }
 

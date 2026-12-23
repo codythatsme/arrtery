@@ -272,10 +272,9 @@ impl<'a> Field<'a> {
             .child(l.small_strong(self.label).a11y_hidden())
             .child(input.invalid(wrong).build(&l.kit).key("box"));
         if let Some(words) = self.wrong {
-            out =
-                out.child(row().key("wrong").w_full().gap(6.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(
-                    text(words).font(type_::SMALL_STRONG).color(l.c.amber).wrap().grow(1.0).shrink().live_region(LiveRegion::Polite),
-                ));
+            out = out.child(row().key("wrong").w_full().gap(6.0).child(sign(&icons::NOTICE, 18.0, l.c.amber)).child(
+                text(words).font(type_::SMALL_STRONG).color(l.c.amber).wrap_anywhere().grow(1.0).shrink().live_region(LiveRegion::Polite),
+            ));
         } else if !self.help.is_empty() {
             out = out.child(l.small(self.help).key("help"));
         }
@@ -287,9 +286,9 @@ impl<'a> Field<'a> {
 pub fn notice(l: &Look, key: &str, title: Option<&str>, said: &str) -> El {
     let mut words = col().grow(1.0).shrink().gap(2.0);
     if let Some(title) = title {
-        words = words.child(text(title.to_owned()).font(type_::STRONG).color(l.c.ink).wrap());
+        words = words.child(text(title.to_owned()).font(type_::STRONG).color(l.c.ink).wrap_anywhere());
     }
-    words = words.child(text(said.to_owned()).font(type_::BODY).color(if title.is_some() { l.c.soft } else { l.c.ink }).wrap());
+    words = words.child(text(said.to_owned()).font(type_::BODY).color(if title.is_some() { l.c.soft } else { l.c.ink }).wrap_anywhere());
     row()
         .key(key)
         .role("status")
@@ -362,7 +361,7 @@ fn own_poster(title: &TitleRef, w: f32, h: f32) -> El {
         text(title.title.clone())
             .font(rune::TextStyle::new(size, 660.0).lh(size * 1.02).tracking(-size * 0.02))
             .color(oklch(0.96, 0.02, (title.id * 47 % 360) as f32))
-            .wrap()
+            .wrap_anywhere()
             .max_w_full(),
     );
     if let Some(year) = title.year {

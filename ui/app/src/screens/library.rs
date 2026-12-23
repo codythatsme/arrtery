@@ -11,7 +11,13 @@ use std::borrow::Cow;
 pub fn view(m: &Model, l: &Look) -> El {
     let gap = if l.wide { 24.0 } else { 12.0 };
     let inside = l.inside();
-    let least = if l.wide { 168.0 } else { 104.0 };
+    let least = if l.wide {
+        168.0
+    } else if l.width > 600.0 {
+        140.0
+    } else {
+        104.0
+    };
     let columns = ((inside + gap) / (least + gap)).floor().max(2.0);
     let w = ((inside - gap * (columns - 1.0)) / columns).floor();
     let words_h = 68.0;
@@ -126,7 +132,8 @@ fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {
     let art = poster(&m.posters, l, &c.title, w, w * 1.5, if l.wide { 10.0 } else { 8.0 });
     // What is not here yet stands back a little.
     let art = if here || moving { art } else { art.layer_opacity(0.45) };
-    let mut words_of = col().w_full().child(text(c.title.title.clone()).font(type_::SMALL_STRONG).color(l.c.ink).wrap().max_lines(2));
+    let mut words_of =
+        col().w_full().child(text(c.title.title.clone()).font(type_::SMALL_STRONG).color(l.c.ink).wrap_anywhere().max_lines(2));
     // Ready is what a library is for, so it goes without saying. Everything else says so.
     if !here {
         let mut line = row().w_full().gap(6.0).items_center();
