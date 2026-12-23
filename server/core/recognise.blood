@@ -320,6 +320,9 @@ pub fn place_in(k: parse.Known, v: Volume, path: str, alone: bool) -> Match {
         // The folder says which film it is. A name that says it is another one is believed.
         return Match { sure: if m.sure is .No { .. } && r.title != "" && r.year.is_some() { m.sure } else { .Certain }, units: v.units.map({ u => u.id }), look, ..m }
     }
+    // By its day alone an episode is easily taken for the one of the night before: a list may have the day of another
+    // part of the world. Where the name is there as well, it settles it.
+    if r.says is .Days(_) && named_in(v, file) is .Some(u) { return Match { sure: .Certain, units: [u], look, ..m } }
     let whole = r.says is .Seasons { .. } | .Everything
     if m.sure == .Certain && !whole { return Match { look, ..m } }
     let best = m.clone()
@@ -346,6 +349,12 @@ pub fn place_in(k: parse.Known, v: Volume, path: str, alone: bool) -> Match {
     }
     if whole { best.units = [] }
     Match { look, sure: match best.sure { .No { .. } => .Unsure { said: "The name does not say which episode it is." }, _ => best.sure.clone() }, ..best }
+}
+/// The one unit whose name is somewhere in this one.
+fn named_in(v: Volume, file: str) -> Option<UnitId> {
+    let said = " ${plain_words(file)} "
+    let fits = v.units.filter({ u => plain_words(u.name).len() >= 6 && said.contains(" ${plain_words(u.name)} ") })
+    if fits.len() == 1 { .Some(fits[0].id) } else { .None }
 }
 /// The one unit with this very name, without a number to go by.
 fn by_name(v: Volume, file: str) -> Option<UnitId> {
