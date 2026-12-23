@@ -1,0 +1,157 @@
+//! What the server answers, as docs/api.md and contract/ describe it. `tests/contract.rs` reads every
+//! example into these and writes it back, so a field that is missing or misspelt here fails there.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+macro_rules! answers {
+    ($($(#[$note:meta])* $name:ident { $($(#[$on:meta])* $field:ident: $of:ty),* $(,)? })*) => {
+        $($(#[$note])* #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        pub struct $name { $($(#[$on])* pub $field: $of),* })*
+    };
+}
+/// A closed set of words. One this app does not know yet reads as `Other` instead of failing the answer.
+macro_rules! words {
+    ($($(#[$note:meta])* $name:ident { $($word:ident),* $(,)? })*) => {
+        $($(#[$note])* #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($word,)* #[serde(other)] Other })*
+    };
+}
+
+words! {
+    /// How far setup got.
+    Step { Owner, Folders, MediaServer, Source, Grabber, Quality, Subtitles, Done }
+    Kind { Film, Show }
+    Role { Source, Grabber, MediaServer, Requests, Subtitles, Notifier, Catalogue }
+    Input { Text, Secret, Number, Switch, Choice }
+    Status { Unwanted, NotOut, Wanted, Ordered, Fetching, Filing, Here, Suspect }
+    Cause { Turn, Supply, Paused, Storage, Login, Offline, Setup, Unclear }
+    Size { Small, Standard, Best }
+    Delivery { Direct, Remuxed, Converted }
+    TrackKind { Sound, Subtitles }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Look {
+    #[serde(rename = "720p")]
+    P720,
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "4k")]
+    K4,
+    #[serde(other)]
+    Other,
+}
+
+impl Step {
+    pub const ALL: [Step; 7] = [Step::Owner, Step::Folders, Step::MediaServer, Step::Source, Step::Grabber, Step::Quality, Step::Subtitles];
+    pub fn place(self) -> usize {
+        Step::ALL.iter().position(|s| *s == self).unwrap_or(Step::ALL.len())
+    }
+    pub fn next(self) -> Step {
+        Step::ALL.get(self.place() + 1).copied().unwrap_or(Step::Done)
+    }
+    pub fn before(self) -> Option<Step> {
+        self.place().checked_sub(1).and_then(|i| Step::ALL.get(i)).copied()
+    }
+}
+
+/// What a connection was given for one setting. A secret only says whether it is set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Given {
+    Text(String),
+    Secret { set: bool },
+}
+pub type Settings = BTreeMap<String, Given>;
+
+answers! {
+    ServerState { version: String, setup: Step, signed_in: bool }
+    Session { name: String }
+    Done {}
+
+    Snag { cause: Cause, said: String, until: Option<i64> }
+
+    Folders { tv: Option<Folder>, films: Option<Folder> }
+    Folder { path: String, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, said: Option<String> }
+    Browse { path: String, up: Option<String>, folders: Vec<Named> }
+    Named { name: String, path: String }
+
+    Parts { parts: Vec<Part> }
+    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting> }
+    Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String> }
+
+    Connections { connections: Vec<Connection> }
+    Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag> }
+    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String> }
+    Door { url: String, ticket: String }
+    Passed { passed: bool, settings: Option<Settings> }
+
+    Quality { tv: Choice, films: Choice, choices: Vec<Weighed> }
+    #[derive(Copy)]
+    Choice { look: Look, size: Size }
+    #[derive(Copy)]
+    Weighed { look: Look, size: Size, gb_per_hour: f64 }
+    Languages { subtitles: Vec<String>, sound: Option<String> }
+    Advanced { avoid: Vec<String>, prefer: Vec<String>, most_gb_per_hour: Option<f64>, replace_by_itself: bool }
+
+    Health { connections: Vec<HealthOf>, roots: Vec<RootHealth> }
+    HealthOf { id: u64, part: String, name: String, role: Role, snag: Option<Snag> }
+    RootHealth { id: String, path: String, there: bool, free_bytes: Option<u64>, snag: Option<Snag> }
+
+    /// A title as every list shows it.
+    TitleRef { id: u64, kind: Kind, title: String, year: Option<u32>, poster: Option<String> }
+    Titles { titles: Vec<Card>, total: u64, next: Option<String> }
+    Card { #[serde(flatten)] title: TitleRef, status: Status, said: Option<String>, here: u32, of: u32, added: i64 }
+    TitleDetail {
+        #[serde(flatten)] title: TitleRef,
+        about: String, minutes: u32, ended: bool, ids: Vec<Pair>, status: Status, said: Option<String>, here: u32, of: u32,
+        bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, unsure: Vec<Unsure>, unit: Option<Unit>, seasons: Vec<Season>,
+    }
+    Pair { key: String, value: String }
+    OwnQuality { look: Look, size: Size, own: bool }
+    Unsure { name: String, said: String, could_be: Vec<UnitName> }
+    UnitName { unit: u64, label: String }
+    Season { number: u32, here: u32, of: u32, units: Vec<Unit> }
+    Unit {
+        id: u64, episode: Option<u32>, title: String, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
+        next_try: Option<i64>, got: Option<u64>, bytes: Option<u64>, file: Option<VideoFile>, watched_by: Vec<String>,
+    }
+    VideoFile { look: Look, bytes: u64, tracks: Vec<Track> }
+    Track { kind: TrackKind, language: String, inside: bool }
+
+    Orders { now: Vec<Order>, next: Vec<NextUp> }
+    Order {
+        id: String, unit: u64, title: TitleRef, label: Option<String>, name: String, status: Status, said: String,
+        got: u64, bytes: u64, left_s: Option<u64>, grabber: String, snag: Option<Snag>, since: i64,
+    }
+    NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
+
+    Wants { wants: Vec<Want> }
+    Want { id: u64, who: Person, title: TitleRef, part: String, about: String, about_bytes: Option<u64>, at: i64, state: String }
+    Person { id: u64, name: String }
+
+    Now { sittings: Vec<Sitting> }
+    Sitting {
+        id: String, who: Person, title: TitleRef, label: Option<String>, unit_title: Option<String>, at_ms: u64, length_ms: u64, paused: bool,
+        video: Delivery, sound: Delivery, why: Option<String>, kbps: u64, player: String, address: String, away: bool,
+        captions: Option<String>, server: u64,
+    }
+
+    Overview { films: Films, shows: Shows, free_bytes: Option<u64>, days: Vec<Day>, fresh: Vec<Fresh>, soon: Vec<Soon> }
+    Films { count: u64, bytes: u64 }
+    Shows { count: u64, episodes: u64, bytes: u64 }
+    Day { day: String, minutes: u32, plays: u32 }
+    Fresh { title: TitleRef, label: Option<String>, at: i64 }
+    Soon { title: TitleRef, label: Option<String>, day: String }
+
+    News { news: Vec<Item>, next: Option<String> }
+    Item { id: u64, at: i64, kind: String, said: String, title: Option<u64> }
+
+    Wrong { error: Problem }
+    Problem { code: String, said: String, field: Option<String> }
+
+    /// One `changed` event: what to fetch again, such as "orders" or "title:12".
+    Changed { what: Vec<String> }
+}
