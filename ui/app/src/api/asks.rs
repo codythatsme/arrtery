@@ -1,0 +1,200 @@
+//! Every request the app makes. Each is a value, so a test can hold it against contract/index.json.
+
+use super::types::*;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Delete,
+}
+
+impl Method {
+    pub fn word(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Delete => "DELETE",
+        }
+    }
+}
+
+/// A request, and the type of its answer.
+pub struct Ask<T> {
+    pub raw: RawAsk,
+    answer: PhantomData<fn() -> T>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RawAsk {
+    pub method: Method,
+    pub path: String,
+    pub body: Option<Value>,
+}
+
+/// A connection as it is typed in. A secret left empty is left out, and stays as it was.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NewConnection {
+    pub part: String,
+    pub settings: BTreeMap<String, String>,
+    /// From signing in elsewhere: the server fills in what that earned.
+    pub ticket: Option<String>,
+}
+
+impl NewConnection {
+    fn body(&self) -> Value {
+        let mut body = json!({"part": self.part, "settings": self.settings});
+        if let Some(ticket) = &self.ticket {
+            body["ticket"] = json!(ticket);
+        }
+        body
+    }
+}
+
+fn ask<T>(method: Method, path: impl Into<String>, body: Option<Value>) -> Ask<T> {
+    Ask { raw: RawAsk { method, path: path.into(), body }, answer: PhantomData }
+}
+fn get<T>(path: impl Into<String>) -> Ask<T> {
+    ask(Method::Get, path, None)
+}
+fn post<T>(path: impl Into<String>, body: Value) -> Ask<T> {
+    ask(Method::Post, path, Some(body))
+}
+fn put<T>(path: impl Into<String>, body: Value) -> Ask<T> {
+    ask(Method::Put, path, Some(body))
+}
+
+/// Text as one value of a query.
+pub fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+pub fn state() -> Ask<ServerState> {
+    get("/api/state")
+}
+pub fn make_owner(name: &str, password: &str) -> Ask<Session> {
+    post("/api/setup/owner", json!({"name": name, "password": password}))
+}
+pub fn at_step(step: Step) -> Ask<Done> {
+    post("/api/setup/step", json!({"at": step}))
+}
+pub fn sign_in(name: &str, password: &str) -> Ask<Session> {
+    post("/api/session", json!({"name": name, "password": password}))
+}
+pub fn sign_out() -> Ask<Done> {
+    ask(Method::Delete, "/api/session", None)
+}
+pub fn folders() -> Ask<Folders> {
+    get("/api/folders")
+}
+pub fn set_folders(tv: Option<&str>, films: Option<&str>) -> Ask<Folders> {
+    put("/api/folders", json!({"tv": tv, "films": films}))
+}
+pub fn browse(path: &str) -> Ask<Browse> {
+    get(format!("/api/browse?path={}", escaped(path)))
+}
+pub fn parts() -> Ask<Parts> {
+    get("/api/parts")
+}
+pub fn connections() -> Ask<Connections> {
+    get("/api/connections")
+}
+pub fn connect(new: &NewConnection) -> Ask<Connection> {
+    post("/api/connections", new.body())
+}
+pub fn reconnect(id: u64, new: &NewConnection) -> Ask<Connection> {
+    put(format!("/api/connections/{id}"), new.body())
+}
+pub fn disconnect(id: u64) -> Ask<Done> {
+    ask(Method::Delete, format!("/api/connections/{id}"), None)
+}
+pub fn try_connection(new: &NewConnection) -> Ask<Tried> {
+    post("/api/connections/try", new.body())
+}
+pub fn open_door(part: &str) -> Ask<Door> {
+    post("/api/connections/door", json!({"part": part}))
+}
+pub fn through_door(ticket: &str) -> Ask<Passed> {
+    ask(Method::Post, format!("/api/connections/door/{}", escaped(ticket)), None)
+}
+pub fn quality() -> Ask<Quality> {
+    get("/api/quality")
+}
+pub fn set_quality(tv: Choice, films: Choice) -> Ask<Quality> {
+    put("/api/quality", json!({"tv": tv, "films": films}))
+}
+pub fn languages() -> Ask<Languages> {
+    get("/api/languages")
+}
+pub fn set_languages(languages: &Languages) -> Ask<Languages> {
+    put("/api/languages", json!(languages))
+}
+pub fn advanced() -> Ask<Advanced> {
+    get("/api/advanced")
+}
+pub fn set_advanced(advanced: &Advanced) -> Ask<Advanced> {
+    put("/api/advanced", json!(advanced))
+}
+pub fn health() -> Ask<Health> {
+    get("/api/health")
+}
+
+/// What the library grid shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shelf {
+    pub kind: Option<Kind>,
+    pub words: String,
+    pub after: Option<String>,
+}
+pub fn titles(shelf: &Shelf) -> Ask<Titles> {
+    let mut query = Vec::new();
+    match shelf.kind {
+        Some(Kind::Film) => query.push("kind=film".to_owned()),
+        Some(Kind::Show) => query.push("kind=show".to_owned()),
+        _ => {}
+    }
+    if !shelf.words.trim().is_empty() {
+        query.push(format!("words={}", escaped(shelf.words.trim())));
+    }
+    if let Some(after) = &shelf.after {
+        query.push(format!("after={}", escaped(after)));
+    }
+    get(if query.is_empty() { "/api/titles".to_owned() } else { format!("/api/titles?{}", query.join("&")) })
+}
+pub fn title(id: u64) -> Ask<TitleDetail> {
+    get(format!("/api/titles/{id}"))
+}
+pub fn orders() -> Ask<Orders> {
+    get("/api/orders")
+}
+/// Stop an order, and either try another copy or leave it.
+pub fn drop_order(id: &str, try_next: bool) -> Ask<Done> {
+    ask(Method::Delete, format!("/api/orders/{}?then={}", escaped(id), if try_next { "next" } else { "stop" }), None)
+}
+pub fn wants() -> Ask<Wants> {
+    get("/api/wants?state=asked")
+}
+pub fn answer_want(id: u64, yes: bool) -> Ask<Done> {
+    post(format!("/api/wants/{id}"), json!({"do": if yes { "approve" } else { "decline" }}))
+}
+pub fn now() -> Ask<Now> {
+    get("/api/now")
+}
+pub fn overview() -> Ask<Overview> {
+    get("/api/overview")
+}
+pub fn news() -> Ask<News> {
+    get("/api/news")
+}
