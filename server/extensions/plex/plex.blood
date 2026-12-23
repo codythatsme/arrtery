@@ -1,0 +1,75 @@
+/// What both parts and the sign-in share: the settings, how to ask, and what an answer that is none means.
+namespace plex
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [
+        arrtery.Part {
+            id: "plex", name: "Plex", role: .MediaServer, sign_in: true
+            about: "Signs in through plex.tv and finds your server."
+            settings: [
+                arrtery.Setting { key: "address", label: "Address", help: "Where Plex answers, such as http://192.0.2.10:32400. Signing in fills this in for you.", needed: true }
+                arrtery.Setting { key: "token", label: "Token", help: "Signing in fills this in for you.", input: .Secret, needed: true }
+            ]
+        }
+        arrtery.Part {
+            id: "plex.watchlist", name: "Plex watchlists", role: .Requests, sign_in: true
+            about: "What you and your friends put on a watchlist in Plex becomes a request here."
+            settings: [
+                arrtery.Setting { key: "token", label: "Token", help: "Signing in fills this in for you.", input: .Secret, needed: true }
+                arrtery.Setting { key: "alone", label: "Only my own watchlist", help: "Leave this off to hear what your friends would like as well. They have to let you see their watchlist: in Plex, under Account, Privacy.", input: .Switch }
+                arrtery.Setting { key: "feed", label: "Address of your friends' feed", help: "Leave this empty unless arrtery says that it cannot read your friends' watchlists. With Plex Pass, Plex shows this address in its settings, under Watchlist. It does not say who wants what.", input: .Secret }
+            ]
+        }
+    ]
+}
+
+const SIGN_IN_AGAIN: str = "Plex does not accept this sign-in any more. Sign in again."
+
+/// Every request says who asks, always in the same words, or Plex lists a new device each time. JSON has to be asked
+/// for: they send XML otherwise.
+fn headers(kit: arrtery.Kit, token: str) -> Vec<arrtery.Pair> {
+    let all = [
+        arrtery.Pair { key: "Accept", value: "application/json" }
+        arrtery.Pair { key: "X-Plex-Product", value: "arrtery" }
+        arrtery.Pair { key: "X-Plex-Device-Name", value: "arrtery" }
+        arrtery.Pair { key: "X-Plex-Client-Identifier", value: if kit.me.is_empty() { "arrtery" } else { kit.me.clone() } }
+    ]
+    // In a header, never in an address: those end up in logs.
+    if !token.is_empty() { all.push(arrtery.Pair { key: "X-Plex-Token", value: token.trim() }) }
+    all
+}
+
+fn page(start: u64, size: u64) -> Vec<arrtery.Pair> {
+    [arrtery.Pair { key: "X-Plex-Container-Start", value: "$start" }, arrtery.Pair { key: "X-Plex-Container-Size", value: "$size" }]
+}
+
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+
+/// What a status other than "here you are" means. `who` is "Plex" for somebody's server and "plex.tv" for theirs.
+fn refusal(status: u32, who: str) -> arrtery.Snag {
+    match status {
+        401 | 498 => snag(.Login, SIGN_IN_AGAIN)
+        403 => snag(.Login, "$who says that this account may not do that. Sign in with the account that owns the server.")
+        429 => snag(.Offline, "$who asks arrtery to be slower. It goes on by itself.")
+        // It says so to every question while it starts, and while it changes its database, which can take a while.
+        503 => snag(.Offline, "$who is starting, or is busy with its own database. It comes back by itself.")
+        _ => if status >= 500 { snag(.Offline, "$who had trouble of its own (error $status).") } else { snag(.Unclear, "$who gave an answer that arrtery does not understand ($status).") }
+    }
+}
+
+/// The document in an answer.
+fn document(a: arrtery.Answer, who: str) -> std.json.Doc fails { arrtery.Snag } {
+    std.json.Doc.parse_bytes(a.body) catch { _ => fail snag(.Setup, if who == "Plex" { "Something answers at that address, but it is not Plex." } else { "$who sent something that arrtery cannot read." }) }
+}
+
+/// Outside names of a film or show: `Guid: [{"id": "tmdb://9000001"}]`.
+fn ids(m: std.json.DocNode) -> Vec<arrtery.Pair> { arrtery.gather(m, "Guid", { g => outside_id(arrtery.text(g, "id")) }) }
+
+fn outside_id(guid: str) -> Option<arrtery.Pair> {
+    let at = guid.find("://") ?? return .None
+    let value = guid[at + 3..].clone()
+    if value.is_empty() || !(guid[..at] is "tmdb" | "tvdb" | "imdb") { return .None }
+    .Some(arrtery.Pair { key: guid[..at].clone(), value })
+}
+
+fn year(m: std.json.DocNode) -> Option<u32> { if arrtery.number(m, "year") == 0 { .None } else { arrtery.number_if_any(m, "year") } }

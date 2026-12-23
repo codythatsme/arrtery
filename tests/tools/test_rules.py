@@ -52,7 +52,7 @@ class Rules(unittest.TestCase):
         self.package("core", 'deps: [Dep { name: "arrtery" }, Dep { name: "parse" }]\n    test_deps: [Dep { name: "trial" }, Dep { name: "swarm" }, Dep { name: "verify", source: .Blood }]')
         self.package("store", 'ffi: Ffi {}\n    deps: [Dep { name: "native" }]')
         self.package("app", 'deps: [Dep { name: "core" } Dep { name: "sabnzbd" } Dep { name: "http", source: .Blood, caps: [.Net] }]')
-        self.package("extensions/sabnzbd", 'deps: [ // Dep { name: "core" }\n Dep { name: "arrtery" } Dep { name: "json", source: .Blood }]')
+        self.package("extensions/sabnzbd", 'deps: [ // Dep { name: "core" }\n Dep { name: "arrtery" } Dep { name: "json", source: .Blood }]\n    ffi: Ffi {}\n    test_deps: [Dep { name: "native", allow_ffi: true }, Dep { name: "swarm" }]')
         self.package("trial/swarm", 'deps: [Dep { name: "arrtery" }]\n    test_deps: [Dep { name: "trial" }]')
         self.package("native/kill", 'ffi: Ffi {}\n    deps: [Dep { name: "native" }, Dep { name: "sql", source: .Blood }]')
         self.package("native", 'ffi: Ffi { common: Link { c_sources: ["a.c"] } }\n deps: [Dep { name: "arrtery" }]')
@@ -60,14 +60,15 @@ class Rules(unittest.TestCase):
 
     def test_packages_that_reach_too_far(self):
         self.package("core", 'deps: [Dep { name: "native" }]')
-        self.package("parse", 'deps: [Dep { name: "regex", source: .Blood }]')
         self.package("extensions/plex", 'deps: [Dep { name: "arrtery" }, Dep { name: "sabnzbd", source: .Path { path: "../sabnzbd" } }]\n ffi: Ffi { symbols: ["x_*"] }')
         self.package("store", 'deps: [Dep { name: "x", source: .Git { url: "https://example.com/x", tag: "v1" } }]')
+        self.package("extensions/jellyfin", 'deps: [Dep { name: "native" }]')
+        self.package("parse", 'test_deps: [Dep { name: "native" }]\n deps: [Dep { name: "regex", source: .Blood }]')
         self.package("secret", "")
         self.package("trial/swarm", 'deps: [Dep { name: "core" }]')
         self.package("native/kill", 'deps: [Dep { name: "store" }]')
         said = "\n".join(self.wrong("packages"))
-        for part in ("core may not use native. It may use anything of Blood's, arrtery, parse", "parse may not use regex. It may use nothing", "extensions/plex may not use sabnzbd", "extensions/plex may not call C", "x comes from somewhere else", "does not say what secret may use", "trial/swarm may not use core", "native/kill may not use store"):
+        for part in ("core may not use native. It may use anything of Blood's, arrtery, parse", "parse may not use regex. It may use nothing", "parse may not use native", "extensions/plex may not use sabnzbd", "extensions/jellyfin may not use native", "extensions/plex may not call C", "x comes from somewhere else", "does not say what secret may use", "trial/swarm may not use core", "native/kill may not use store"):
             self.assertIn(part, said)
 
     def test_protocols_and_products_stay_out_of_the_core(self):

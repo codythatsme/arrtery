@@ -113,11 +113,12 @@ def element(tag, data):
 
 
 class Trouble:
-    """What is wrong with one service. `times` counts down; None means until told otherwise."""
+    """What is wrong with one service. `times` counts down; None means until told otherwise. `after` lets some go well
+    first, and `path` leaves everything alone that has not got this in its address."""
     HOWS = ("slow", "error", "refuse", "away", "busy")
 
-    def __init__(self, how, seconds=5.0, times=None):
-        self.how, self.seconds, self.times = how, seconds, times
+    def __init__(self, how, seconds=5.0, times=None, after=0, path=""):
+        self.how, self.seconds, self.times, self.after, self.path = how, seconds, times, after, path
 
 
 class Server(ThreadingTCPServer):
@@ -166,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                  "body": _text(body), "known": True}
         world.remember(entry)
         reply = None
-        trouble = world.take_trouble(name)
+        trouble = world.take_trouble(name, rest)
         if trouble:
             entry["trouble"] = trouble.how
             if trouble.how == "slow":

@@ -1,0 +1,128 @@
+namespace tvmaze
+
+fn kit() -> arrtery.Kit { arrtery.Kit { settings: Map.new(), roots: [], home: "" } }
+fn ids(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
+fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.tvmaze.com$path", answer: std.bytes.of_str(answer) } }
+
+const HARBOUR: str = r#"{"id": 7, "url": "https://www.tvmaze.com/shows/7/harbour-lights", "name": "Harbour Lights", "type": "Scripted", "language": "Norwegian", "genres": ["Drama"], "status": "Ended",
+    "runtime": 60, "averageRuntime": 58, "premiered": "2021-03-04", "rating": {"average": null}, "network": {"id": 1, "name": "Kanal Fjord", "country": {"name": "Norway", "code": "NO", "timezone": "Europe/Oslo"}},
+    "webChannel": null, "externals": {"tvrage": null, "thetvdb": 501, "imdb": "tt0000501"}, "image": {"medium": "https://static.tvmaze.com/m.jpg", "original": "https://static.tvmaze.com/o.jpg"},
+    "summary": "<p><b>Harbour Lights</b>, a story of boats &amp; fog.</p><p>It rains.</p>"}"#
+
+test "a show comes with its names, its country and its episodes" {
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([
+        told("/shows/7", HARBOUR)
+        told("/shows/7/akas", r#"[{"name": "Havnelys", "country": null}, {"name": "harbour lights", "country": {"code": "GB"}}, {"name": "Hafenlichter", "country": {"code": "DE"}}, {"name": "", "country": null}]"#)
+        told("/shows/7/episodes?specials=1", r#"[
+            {"id": 70, "name": "Making of", "season": 1, "number": null, "type": "significant_special", "airdate": "2021-02-01", "airtime": "", "airstamp": "2021-02-01T12:00:00+00:00", "runtime": 20},
+            {"id": 71, "name": "Low Water", "season": 1, "number": 1, "type": "regular", "airdate": "2021-03-04", "airtime": "21:00", "airstamp": "2021-03-04T20:00:00+00:00", "runtime": 58},
+            {"id": 72, "name": "TBA", "season": 1, "number": 2, "type": "regular", "airdate": "", "airtime": "", "airstamp": null, "runtime": null},
+            {"id": 60, "name": "Christmas", "season": 1, "number": null, "type": "insignificant_special", "airdate": "2021-12-24", "airtime": "", "airstamp": "2021-12-24T12:00:00+00:00", "runtime": 40}]"#)
+    ]) } { provide { Tvmaze(kit()) } {
+        let .Some(f) = arrtery.Catalogue.facts(ids("tvmaze", "7"))? else { fail std.NotFound {} }
+        assert f.name == arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [arrtery.Pair { key: "tvmaze", value: "7" }, arrtery.Pair { key: "tvdb", value: "501" }, arrtery.Pair { key: "imdb", value: "tt0000501" }] }
+        assert f.about == "Harbour Lights, a story of boats & fog. It rains."
+        assert f.language == "no" && f.country == "NO" && f.minutes == 58 && f.ended && f.poster == "https://static.tvmaze.com/o.jpg"
+        assert f.aliases == [arrtery.Alias { title: "Havnelys", country: "NO" }, arrtery.Alias { title: "Hafenlichter", country: "DE" }]
+        assert f.episodes.map({ e => (e.season, e.episode, e.airs.clone()) }) == [
+            (1, 1, "2021-03-04T20:00:00+00:00"), (1, 2, ""),
+            // Specials in the order TVmaze heard of them, and noon is not a time anybody meant.
+            (0, 1, "2021-12-24"), (0, 2, "2021-02-01"),
+        ]
+        assert f.episodes[1].title == "" && f.episodes[0].title == "Low Water" && f.episodes.all({ e => e.absolute is .None })
+        assert f.episodes[0].ids == [arrtery.Pair { key: "tvmaze", value: "71" }]
+        assert arrtery.Canned.unmet() == []
+    } } }
+}
+
+fn episode(id: u64, season: u32, number: u32) -> Episode { Episode { id, name: .None, season: .Some(season), number: .Some(number), airdate: .None, airtime: .None, airstamp: .None, runtime: .None } }
+fn counted(all: Vec<(u32, u32)>) -> Vec<u32> {
+    let list: Vec<Episode> = []
+    for (s, n) in all { list.push(episode(list.len(), s, n)) }
+    let by = through(list)
+    let out: Vec<u32> = []
+    for e in list { out.push(by.lookup(e.id) ?? 0) }
+    out
+}
+test "a running number goes on from season to season, and nothing moves up into a gap" {
+    assert counted([(1, 1), (1, 2), (2, 1), (2, 2)]) == [1, 2, 3, 4]
+    assert counted([(1, 1), (1, 3), (2, 1)]) == [1, 3, 4]
+    // A list that numbers through by itself.
+    assert counted([(1, 1), (1, 2), (2, 3), (2, 4), (3, 1)]) == [1, 2, 3, 4, 5]
+    // A prologue has none, and neither has anything in a show that is known by its days.
+    assert counted([(1, 0), (1, 1)]) == [0, 1]
+    assert counted([(2026, 20_260_102), (2026, 20_260_103)]) == [0, 0]
+}
+test "only anime is counted through" {
+    let s = std.json.decode<Show>(HARBOUR)?
+    assert !s.counts_through()
+    assert Show { kind: .Some("Animation"), language: .Some("Japanese"), ..s.clone() }.counts_through()
+    assert !Show { kind: .Some("Animation"), language: .Some("French"), ..s.clone() }.counts_through()
+    assert Show { genres: .Some(["Anime"]), ..s }.counts_through()
+}
+
+test "a show is looked up by any of its numbers, and by name only when no other fits" {
+    let list = r#"[{"score": 1, "show": {"id": 8, "name": "Harbour Lights", "premiered": "1999-01-01"}}, {"score": 1, "show": {"id": 7, "name": "Harbour Lights", "premiered": "2021-03-04"}}, {"score": 0.4, "show": {"id": 9, "name": "Harbour"}}]"#
+    let gone = arrtery.Exchange { url: "https://api.tvmaze.com/shows/6", status: 404, answer: b"null" }
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([
+        // It was merged with another one, and TheTVDB's number still finds it.
+        gone, told("/lookup/shows?thetvdb=501", HARBOUR), told("/shows/7/akas", "[]"), told("/shows/7/episodes?specials=1", "[]")
+        arrtery.Exchange { url: "https://api.tvmaze.com/lookup/shows?imdb=tt9", status: 404, answer: b"null" }
+        told("/search/shows?q=Harbour%20Lights", list), told("/search/shows?q=harbour%20lights", list), told("/shows/7/akas", "[]"), told("/shows/7/episodes?specials=1", "[]")
+        told("/search/shows?q=Harbour%20Lights", list)
+    ]) } { provide { Tvmaze(kit()) } {
+        let both = arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "tvdb", value: "501" }, arrtery.Pair { key: "tvmaze", value: "6" }] }
+        assert arrtery.Catalogue.facts(both)? is .Some(_)
+        // A number nobody knows is not a reason to guess by name.
+        assert arrtery.Catalogue.facts(arrtery.Name { title: "Harbour Lights", ..ids("imdb", "tt9") })? is .None
+        assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "Harbour Lights" })? is .None
+        assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "harbour lights", year: .Some(2021) })? is .Some(_)
+        let found = arrtery.Catalogue.search(" Harbour Lights ", .Show)?
+        assert found.map({ f => f.name.year }) == [.Some(1999u32), .Some(2021), .None]
+        // Films are somebody else's.
+        assert arrtery.Catalogue.search("Harbour", .Film)? == [] && arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "Harbour" })? is .None
+        assert arrtery.Canned.unmet() == []
+    } } }
+}
+
+test "told to slow down, it waits and asks again" {
+    let busy = arrtery.Exchange { url: "https://api.tvmaze.com/search/shows?q=x", status: 429, headers: [arrtery.Pair { key: "Retry-After", value: "7" }] }
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([busy.clone(), told("/search/shows?q=x", "[]"), busy.clone(), busy.clone(), busy.clone(), busy.clone()]) } { provide { Tvmaze(kit()) } {
+        assert arrtery.Catalogue.search("x", .Show)? == []
+        let waited = std.sys.Clock.now() / 1_000_000
+        assert waited >= 7_000 && waited < 9_000
+        assert (try arrtery.Catalogue.search("x", .Show)) is .Err(arrtery.Snag { cause: .Offline, .. })
+        assert arrtery.Canned.unmet() == []
+    } } }
+}
+test "what cannot be read, and trouble over there, is a snag and never an empty show" {
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([
+        told("/search/shows?q=a", "<html>"), arrtery.Exchange { url: "https://api.tvmaze.com/search/shows?q=b", status: 502 }
+        told("/shows/7", HARBOUR), arrtery.Exchange { url: "https://api.tvmaze.com/shows/7/akas", snag: .Some(arrtery.Snag { cause: .Offline, said: "gone" }) }
+    ]) } { provide { Tvmaze(kit()) } {
+        assert (try arrtery.Catalogue.search("a", .Show)) is .Err(arrtery.Snag { cause: .Unclear, .. })
+        assert (try arrtery.Catalogue.search("b", .Show)) is .Err(arrtery.Snag { cause: .Offline, .. })
+        assert (try arrtery.Catalogue.facts(ids("tvmaze", "7"))) is .Err(arrtery.Snag { cause: .Offline, .. })
+    } } }
+}
+
+test "never more than twenty calls in any ten seconds" {
+    let (line, now) = (0u64, 0u64)
+    let made: Vec<u64> = []
+    for i in 0..200u64 {
+        // Sometimes nobody asks for a while, and then many at once.
+        if i % 37 == 0 { now += 9_000_000_000 }
+        let calls: u64 = if i % 5 == 0 { 2 } else { 1 }
+        let .Some(wait) = take_turn(mut line, now, calls) else { continue }
+        now += wait
+        for _ in 0..calls { made.push(now) }
+    }
+    assert made.len() > 200
+    for i in 0..made.len() - 20 { assert made[i + 20] - made[i] > 10_000_000_000 }
+}
+test "who comes when the line is a minute long is told so" {
+    let line: u64 = 0
+    let taken: u64 = 0
+    for _ in 0..500 { if take_turn(mut line, 0, 1) is .Some(_) { taken += 1 } }
+    assert taken > 80 && taken < 100
+}
