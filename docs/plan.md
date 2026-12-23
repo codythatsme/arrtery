@@ -10,12 +10,12 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 1. Core, sign-in, onboarding
 - [x] The tests of `Owner`, now in `tests/e2e/test_signing_in.py`, pass
-- [ ] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
+- [x] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
 - [x] Every connection can be tested before it is saved, and says what is wrong in plain words
 - [x] Films and shows already in the folders are recognised
 - [x] Restarting halfway through setup carries on where it was
-- [ ] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
-- [ ] The first day says how far it is: "412 of 1,596 recognised"
+- [x] In Settings every connection, folder, quality and language can be changed, added and removed, with the forms of setup. Each amber notice leads to the thing it is about, and what setup lets people do later has a place there
+- [x] The first day says how far it is: "412 of 1,596 recognised"
 
 ## 2. Ask, download, file
 - [ ] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself
@@ -51,7 +51,9 @@ Small, known, and nobody's milestone yet.
 - Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
 - An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
-- Settings and the picture beside setup are plain next to the rest of the app.
+- The picture beside setup is plain next to the rest of the app.
+- arrtery brings no key for TMDB yet, and setup does not ask for one: films are not recognised until somebody follows the notice on the front page and fills it in.
+- While the library is searched, what else there is comes only after the last title that matches is on screen.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What another program calls our folders, when it runs in a container, has no setting yet: `Kit.roots` says our own paths.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.

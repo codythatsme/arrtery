@@ -521,6 +521,103 @@ if (real) {
     await p.press(`Use ${folder}`, 'button');
   };
 
+  /** Signs in as the owner the tests make. */
+  const signIn = async (p) => {
+    await p.see('Good to see you.');
+    await p.type('Name', 'rowan');
+    await p.type('Password', 'correct horse battery');
+    await p.press('Sign in', 'button');
+  };
+  const replace = async (p, name, words) => {
+    await p.press(name, 'textbox');
+    await p.sleep(150);
+    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+    await p.send('Input.insertText', { text: words });
+    await p.sleep(100);
+  };
+  /** The whole name of something that goes on with what is not known here. */
+  const named = async (p, start) => {
+    const find = () => p.run(`[...document.querySelectorAll('[data-rune-a11y] *')].map((e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim()).filter((n) => n.startsWith(${JSON.stringify(start)})).sort((a, b) => a.length - b.length)[0]`);
+    await p.until(`something that begins with ${JSON.stringify(start)}`, find);
+    return find();
+  };
+
+  // Settings on a desk, with a mouse: everything the owner can change, changed.
+  plays['change-it-all'] = () => visit({ size: [1280, 800], at: '#/settings' }, async (p) => {
+    const { services } = await told('');
+    await signIn(p);
+    // A second site, with a wrong address first.
+    await p.press('Add a site', 'link');
+    await p.see('Connect your Newznab site.');
+    await p.type('API address', services.newznab2.address);
+    await p.type('API key', 'not-the-key');
+    await p.press('Connect', 'button');
+    await p.see('does not accept the key.');
+    await replace(p, 'API key', services.newznab2.key);
+    await p.press('Connect', 'button');
+    await p.see('Your Newznab site is connected.');
+    await p.press('Done', 'button');
+    // The newer one goes first from now on.
+    const [first, second] = (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.filter((c) => c.role === 'source').map((c) => c.name);
+    await p.press(`${second}. arrtery looks here`, 'link');
+    await p.press(`Earlier: ${second}`, 'button');
+    await p.until('the server to have it so', async () => (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.find((c) => c.role === 'source').name === second);
+    await p.picture('real-order');
+    await p.press('Back', 'button');
+    // The older one goes.
+    await p.press(`${first}. arrtery looks here`, 'link');
+    await p.press(`Remove ${first}`, 'button');
+    await p.see('looks in the other places');
+    await p.sleep(500);
+    await p.press(`Remove ${first}`, 'button');
+    await p.see(`${first} is removed.`);
+    // How good, in which languages, and what else matters.
+    await p.press(await named(p, 'Shows. 1080p'), 'link');
+    await p.see('How good it should look.');
+    await p.press('4K', 'radio'); // the first of the two, which is for shows
+    await p.press('Save', 'button');
+    await p.see('Saved.');
+    await p.press(await named(p, 'Languages. '), 'link');
+    await p.press('French', 'checkbox');
+    await p.press('Save', 'button');
+    await p.see('Saved.');
+    await p.press(await named(p, 'Also. '), 'link');
+    await p.type('Never take a copy with these words in its name', 'screener');
+    await p.press('Save', 'button');
+    await p.see('Saved.');
+    // A key for a script, and another password.
+    await p.press(await named(p, 'API keys. '), 'link');
+    await p.type('What is it for?', 'Doorbell');
+    await p.press('Make a key', 'button');
+    await p.see('The key for Doorbell.');
+    await p.picture('real-key');
+    await p.press('I have it', 'button');
+    await p.press('Back', 'button');
+    await p.press(await named(p, 'Password. '), 'link');
+    await p.type('The password you have now', 'correct horse battery');
+    await p.type('The new one', 'another sentence entirely');
+    await p.press('Change it', 'button');
+    await p.see('Your password is changed.');
+    await p.press('Sign out', 'button');
+    await p.see('Good to see you.');
+  });
+
+  // The front page while the folders are gone through, and a folder only the owner can name.
+  plays['first-day'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    await signIn(p);
+    const known = async () => Number((await p.words()).match(/(\d+) of \d+ recognised/)?.[1] ?? -1);
+    await p.until('how far it is', async () => (await known()) >= 0);
+    const before = await known();
+    await p.until('the number to grow by itself', async () => (await known()) > before, 60000);
+    await p.picture('real-first-day');
+    await p.until('the day to pass', async () => (await known()) < 0, 90000);
+    await p.press(await named(p, 'One folder needs a word from you'), 'link');
+    await p.see('Which film is this?');
+    await p.press(await named(p, 'Harbour Nine 2025'), 'button');
+    await p.see('Harbour Nine it is.');
+    await p.see('arrtery knows them all.');
+  });
+
   // Up to the site that is searched. Then the test pulls the plug.
   plays['first-half'] = () => visit({ size: [390, 844], touch: true }, async (p) => {
     const { home, services } = await told('');
