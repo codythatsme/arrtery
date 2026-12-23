@@ -121,7 +121,7 @@ A unit has an internal id. Numberings map onto it: `aired`, `absolute`, `scene`,
 
 A title that shares its name with another real title is flagged when added. For those, a name alone is never enough: the release must carry the year, the country or the episode's name, or the air date must fit. An air date fits when it is in the name, or when the release was posted within three days of it.
 
-Every word between a title and its episode has to be explained: a year, a country, a season, another name of the same title. One word that is not makes it another title. Words such as "web" or "German" are no exception.
+Every word between a title and its episode has to be explained: a year, a country, a season, another name of the same title. One word that is not makes it another title. Words such as "web" or "German" are no exception. The same goes for what stands in front of a title, where only sites, groups, counters and the title's other names are expected, and for what stands behind a whole season: "Part 1", "First Half" or anything else that is not about the copy means that it may not be all of it.
 
 ## Processes, tasks and failure
 

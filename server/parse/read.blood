@@ -184,8 +184,17 @@ priv fn technical_end(words: [Word], from: u64, mut r: Read) {
     if group is .Some(g) {
         r.group = r.name[words[g.from].from..words[g.to - 1].to].clone()
     }
-    r.sample = word(words, 0) == "sample" || word(words, words.len() - 1) == "sample"
+    let last = words.len() - 1
+    r.sample = word(words, 0) == "sample" || word(words, last) == "sample" || last > 0 && file_end(word(words, last)) && word(words, last - 1) == "sample"
     let tail = tail_start(words, from, group)
+    // "S01E02.Trailer.1080p" is about the episode. "S01E02.Trailer.Park.1080p" is its name.
+    if !(r.says is .Nothing) && tail > from && !gap(words, from).contains("+") {
+        let all = true
+        for i in from..tail {
+            all = all && (about(word(words, i)) || word(words, i) is "the" | "of")
+        }
+        r.extras = r.extras || all
+    }
     for i in from..tail {
         r.extras = r.extras || (r.says is .Nothing && extra(word(words, i)) && !gap(words, i).contains("+"))
     }

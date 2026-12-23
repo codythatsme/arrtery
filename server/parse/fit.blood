@@ -45,7 +45,14 @@ pub fn Known.fit(k: Known, name: Read) -> Fit {
             .Show => show(k, name, hit),
         }
         match ruling {
-            .In { case } => cases.push(case.clone()),
+            .In { case } => {
+                let c = case.clone()
+                let odd = before_title(k, words, hit, c.backed)
+                if !odd.is_empty() {
+                    say(mut c, "“$odd” stands before the title")
+                }
+                cases.push(move c)
+            }
             .Out { why } => {
                 // Of two equally near misses, tell the one about the right kind of thing.
                 let likely = hit.key.film == (name.says is .Nothing)
@@ -108,6 +115,62 @@ priv fn rivals(other: Case, best: Case) -> bool {
 priv fn full_name(t: Title) -> str {
     let .Some(y) = t.year else { return t.name.clone() }
     if t.name.contains("$y") { t.name.clone() } else { "${t.name} ($y)" }
+}
+
+// ---- in front of the title
+
+/// The words there that belong to another title. Whatever is not known to stand there in every name is one of them:
+/// "Harbour Kids "Ember" S01E02" is no episode of Ember. `backed`: the name has the title's own year or country too.
+priv fn before_title(k: Known, words: [Word], hit: Hit, backed: bool) -> str {
+    let file = file_name(words)
+    let i = if hit.from >= file.from && hit.from < file.to { file.from } else { 0 }
+    let out = ""
+    let known_as = false
+    while i < hit.from {
+        let to = known_before(k, words, i, hit)
+        if to > i {
+            i = to
+            continue
+        }
+        let text = word(words, i)
+        if text == "aka" || text is "a" | "k" && hit.from - i <= 3 && word(words, hit.from - 1) == "a" && word(words, hit.from - 2) == "k" {
+            known_as = true
+        } else if out.len() < 60 {
+            if !out.is_empty() {
+                out.push(" ")
+            }
+            out.push(text)
+        }
+        i = i + 1
+    }
+    // "Titre AKA Title 2019" says itself that it is one film under two names, and the year agrees.
+    if backed && (known_as || gap(words, hit.from) == " / ") { "" } else { out }
+}
+
+/// Behind what may stand before any title, if that starts at `i`: a site, who made it, "[04/12]", or another of its names.
+priv fn known_before(k: Known, words: [Word], i: u64, hit: Hit) -> u64 {
+    if site(words, i) is .Some(to) && to <= hit.from {
+        return to
+    }
+    let same = same_title(k, words, i, hit.from, hit.key.title)
+    if same > i {
+        return same
+    }
+    let end = i
+    let plain = true
+    while end < hit.from && words[i].bracket != 0 && words[end].bracket == words[i].bracket {
+        plain = plain && !about(word(words, end))
+        end = end + 1
+    }
+    let numbers = true
+    for n in i..end {
+        numbers = numbers && (number(word(words, n)) is .Some(_) || technical(words, n))
+    }
+    // "[Grp]", "(Some Group)" and "[1080p]" are not about the title. A longer one may be.
+    if end > i && (numbers || plain && end - i < 3) {
+        return end
+    }
+    if number(word(words, i)) is .Some(_) && gap(words, hit.from).contains("\"") { i + 1 } else { i }
 }
 
 // ---- between the title and the episode
@@ -295,6 +358,9 @@ priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
     }
     let case = Case { title: hit.key.title, says: m.says.clone(), words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
 
+    if name.sample {
+        return .Out { why: "it is a sample, not the episode" }
+    }
     // Year and country: a wrong one means another show, and a right one tells it from its namesakes.
     if hit.key.said {
         case.backed = true
@@ -466,6 +532,10 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
         return
     }
     case.readings = readings.clone()
+    let odd = if case.pack { behind_season(name.words[..], m.to) } else { behind_episode(k, name, key, m.to, season, readings[0]) }
+    if !odd.is_empty() {
+        say(mut case, odd)
+    }
     if !doubt.is_empty() {
         say(mut case, doubt)
     }
@@ -476,6 +546,47 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
         say(mut case, "${numbers_text(readings[0].missing)} is not in the list of episodes")
     }
     case.why = if settled.is_empty() { "title and ${if case.pack { "season" } else { "episode" }} fit" } else { settled }
+}
+
+/// What is wrong with the words between a season and the technical part. A season comes in halves, discs and
+/// recaps, and nobody can list all the ways to say so: whatever is not about the copy is a reason to ask.
+priv fn behind_season(words: [Word], from: u64) -> str {
+    let file = file_name(words)
+    let to = std.num.min(tail_start(words, from, group(words)), file.to)
+    let odd = unexplained(words, from, to) { i =>
+        let text = word(words, i)
+        number(text) is .Some(_) || year(text) is .Some(_) || label(words, i) || edition(text) || country_at(words, i) is .Some(_) || season_word(text) || episode_word(text)
+            || text is "complete" | "completa" | "full" | "all" | "pack" | "batch" | "tv" | "the" | "and" | "e" || file_end(text) || words[i].bracket != 0 || gap(words, i).contains("+")
+            || text == "plus" || extra(text) && word(words, i - std.num.min(i, 1)) is "plus" | "and"
+            // "S02-GRP", with nothing technical in between
+            || to == file.to && i + 1 == to && gap(words, i) == "-"
+    }
+    if odd.is_empty() { "" } else { "“$odd” stands behind the season, so it may not be the whole of it" }
+}
+
+/// What is wrong with the words right behind the number: they are about the episode, or they are the year or the
+/// country of another show. Either is fine when the episode is called that.
+priv fn behind_episode(k: Known, name: Read, key: Key, from: u64, season: Option<u32>, reading: Reading) -> str {
+    let words = name.words[..]
+    let to = tail_start(words, from, group(words))
+    if to <= from || reading.units.any({ u => unit_name(k, key.title, u) == squash(words[from..to]) }) {
+        return ""
+    }
+    if name.extras {
+        return "it is about the episode, not the episode"
+    }
+    if to > from + 1 {
+        return ""
+    }
+    let t = k.titles[key.title]
+    let text = word(words, from)
+    if year(text) is .Some(y) && year_fits(t, key, y, season) == .No {
+        return "the year $y behind the number does not fit ${full_name(t)}"
+    }
+    if country_at(words, from) is .Some(c) && !t.country.is_empty() && c.code != t.country && c.code != key.country {
+        return "“$text” behind the number is not where ${t.name} is from"
+    }
+    ""
 }
 
 priv fn conflict(own: Option<u32>, said: Option<u32>) -> str { "the name means season ${own ?? 0}, and it says season ${said ?? 0}" }
