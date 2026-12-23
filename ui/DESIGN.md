@@ -98,8 +98,8 @@ Icons are drawn for arrtery on a 24 grid with one round pen, 1.8 wide.
 ## Looking at it
 
 ```sh
-ui/prove.py            # all of it: the drawings, the browser build, and Chromium using it
-ui/prove.py --quick    # only the drawings: every screen, both themes, phone and desk
+ui/shots.py --build    # all of it: the drawings, the browser build, and Chromium using it. ./dev ui does this
+ui/shots.py --quick    # only the drawings: every screen, both themes, phone and desk
 ui/build.py && ui/serve.py --port 4748 --fresh     # to click through setup yourself
 ```
 
