@@ -94,9 +94,12 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         for key, value in headers.items():
             self.send_header(key.replace("_", "-"), value)
-        self.send_header("Content-Length", str(len(body)))
+        # These two have no body. Sent anyway, it would be taken for the start of the next answer.
+        bare = status in (204, 304)
+        if not bare:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and not bare:
             self.wfile.write(body)
 
     def answer(self) -> None:

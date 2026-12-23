@@ -227,6 +227,14 @@ test "many tasks at once each get their own answer" {
     }
 }
 
+/// Until the website has seen a second connection beside this one. The pause lets a machine with one processor begin it.
+fn until_visited_twice(at: Ports) needs { arrtery.Web, std.tasks.Tasks } {
+    while true {
+        if (seen(arrtery.Web.send(get(at.plain, "echo")) ?? return) ?? return).visits > 1 { return }
+        std.tasks.sleep(std.time.millis(5)) ?? return
+    }
+}
+
 test "when arrtery is told to stop, nobody waits for a slow website" {
     provide { std.sys.Host, std.tasks.PoolTasks, C } {
         let (site, at) = open_site()?
@@ -235,10 +243,7 @@ test "when arrtery is told to stop, nobody waits for a slow website" {
             let began = std.sys.Clock.now()
             let s = scope {
                 let slow = fork { snag_of(get(at.plain, "slow?seconds=20")) }
-                // Until the website has seen it: a second connection beside this one.
-                while true {
-                    if (seen(arrtery.Web.send(get(at.plain, "echo")) ?? break) ?? break).visits > 1 { break }
-                }
+                until_visited_twice(at)
                 hang_up()
                 slow.join_ok()
             }
