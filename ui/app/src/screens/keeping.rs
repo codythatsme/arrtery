@@ -48,17 +48,17 @@ fn quality(m: &Model, l: &Look, t: &TitleDetail) -> Page {
         }
         _ => missing(l, m.quality.failed.as_ref()),
     };
-    let keep = move |m: &mut Model, tx: &mut Tx| {
+    let keep = move |m: &mut Model| {
         if m.asking.busy {
             return;
         }
         m.asking.busy = true;
+        let from = m.route.clone();
         let done = move |m: &mut Model, _, tx: &mut Tx| {
             m.asking.busy = false;
             m.say("Saved.", tx);
-            m.go(Route::Title(id), tx);
+            m.go_from(&from, Route::Title(id), tx);
         };
-        let _ = tx;
         m.tell(asks::set_own_quality(id, new), done, |m| m.asking.busy = false);
     };
     Page {
@@ -77,7 +77,7 @@ impl Model {
         if self.asking.busy {
             return;
         }
-        let (name, had_files) = (t.title.title.clone(), t.bytes > 0);
+        let (name, had_files, from) = (t.title.title.clone(), t.bytes > 0, self.route.clone());
         self.asking.busy = true;
         self.say(format!("Removing {name}."), tx);
         let done = move |m: &mut Model, _, tx: &mut Tx| {
@@ -89,7 +89,7 @@ impl Model {
             };
             m.say(format!("{name} is removed.{files}"), tx);
             m.finds.forget();
-            m.go(Route::Library, tx);
+            m.go_from(&from, Route::Library, tx);
             m.title.remove(&id);
         };
         self.tell(asks::remove_title(id, files_too), done, |m| m.asking.busy = false);
@@ -238,16 +238,16 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
             .small()
             .busy(m.asking.taking.as_ref() == Some(&o.id))
             .label(format!("{words}: {head} from {}", o.source))
-            .go(l, move |m: &mut Model, tx: &mut Tx| {
+            .go(l, move |m: &mut Model| {
                 if m.asking.taking.is_some() {
                     return;
                 }
                 m.asking.taking = Some(id.clone());
-                let _ = tx;
+                let from = m.route.clone();
                 let done = move |m: &mut Model, _, tx: &mut Tx| {
                     m.asking.taking = None;
                     m.say("Good. That one it is.", tx);
-                    m.go(Route::Title(title), tx);
+                    m.go_from(&from, Route::Title(title), tx);
                 };
                 m.tell(asks::take_offer(unit, &id), done, |m| m.asking.taking = None);
             })

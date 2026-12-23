@@ -57,13 +57,14 @@ impl Model {
             return;
         }
         self.draft.busy = true;
+        let from = self.route.clone();
         let done = move |m: &mut Model, _, tx: &mut Tx| {
             m.draft.busy = false;
             if let Some(all) = m.connections.value.as_mut().filter(|_| !stays) {
                 all.connections.retain(|c| c.id != id);
             }
             m.say(if stays { format!("{name} forgets it.") } else { format!("{name} is removed.") }, tx);
-            m.go(Route::Settings, tx);
+            m.go_from(&from, Route::Settings, tx);
         };
         self.tell(asks::disconnect(id), done, |m| m.draft.busy = false);
     }
