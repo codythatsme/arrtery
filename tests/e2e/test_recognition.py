@@ -3,6 +3,7 @@ import os
 import shutil
 import sqlite3
 import unittest
+from urllib.parse import quote
 
 from harness import E2E
 
@@ -39,7 +40,13 @@ class Library(E2E):
         return self.eventually(look, wait=wait, every=0.2, what="everything to be looked at")
 
     def titles(self, query=""):
-        return self.api("GET", "/api/titles" + query)["titles"]
+        """All of them, page after page."""
+        page = self.api("GET", "/api/titles" + query)
+        out = page["titles"]
+        while page["next"]:
+            page = self.api("GET", "/api/titles{}{}after={}".format(query, "&" if query else "?", quote(page["next"])))
+            out += page["titles"]
+        return out
 
     def title(self, name, year=None):
         t = next((t for t in self.titles() if t["title"] == name and (year is None or t["year"] == year)), None)
@@ -66,7 +73,7 @@ class Recognising(Library):
         self.assertEqual((len(self.here("The Glass Parish", 2008)), len(self.here("The Glass Parish", 2021))), (12, 16))
         self.assertEqual({t["title"] for t in self.titles("?status=here&kind=film")}, {t["title"] for t in self.titles("?kind=film")})
         o = self.api("GET", "/api/overview")
-        self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (23, 15, len(made)))
+        self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (sum(m.startswith(self.films) for m in made), 15, len(made)))
         self.assertIn("The Tidewater Office", [s["title"]["title"] for s in o["soon"]])
         self.assertIn("knows {} videos".format(len(made)), self.api("GET", "/api/news")["news"][0]["said"])
         # Nothing was touched, and nobody else was asked.
@@ -159,10 +166,10 @@ class Recognising(Library):
         self.assertGreater(self.recognition()["known"], 20)
 
     def test_it_rests_when_told_to_and_when_nobody_answers(self):
-        self.world("shelve", folder=self.films, titles="all", kind="film")
+        films = len(self.world("shelve", folder=self.films, titles="all", kind="film")["made"])
         self.api("POST", "/api/recognition", {"do": "stop"})
         self.choose()
-        r = self.eventually(lambda: self.recognition()["of"] == 23 and self.recognition())
+        r = self.eventually(lambda: self.recognition()["of"] == films and self.recognition())
         self.assertEqual((r["busy"], r["known"], r["snag"]["cause"]), (False, 0, "paused"))
         self.server.restart()
         self.never(lambda: self.recognition()["known"], wait=1.5)
@@ -175,7 +182,7 @@ class Recognising(Library):
         self.never(lambda: len(self.world.asked("tmdb")) > asked + 4, wait=2)
         self.world("trouble", method="DELETE")
         self.world("clock", advance="20m")
-        self.assertEqual(self.settled()["known"], 23)
+        self.assertEqual(self.settled()["known"], films)
 
 
 class Keeping(Library):

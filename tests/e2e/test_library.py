@@ -2,6 +2,7 @@
 import json
 import os
 import unittest
+from urllib.parse import quote
 
 import test_connections
 from harness import ROOT
@@ -42,8 +43,8 @@ class Asking(Library):
         self.assertFalse(self.api("GET", "/api/titles/{}".format(id))["quality"]["own"])
 
     def test_a_number_alone_will_do(self):
-        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000033"}], "want": "all"})["id"]
-        self.assertEqual(self.api("GET", "/api/titles/{}".format(id))["title"], "A film (tmdb 9000033)")
+        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000999"}], "want": "all"})["id"]
+        self.assertEqual(self.api("GET", "/api/titles/{}".format(id))["title"], "A film (tmdb 9000999)")
         nobody = self.eventually(lambda: [n for n in self.api("GET", "/api/news")["news"] if "Nobody knows" in n["said"]])
         self.assertEqual(nobody[0]["title"], id)
         id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000004"}], "want": "all"})["id"]
@@ -97,14 +98,19 @@ class Asking(Library):
 
 class Lists(Library):
     def test_pages_search_and_order(self):
-        self.world("shelve", folder=self.films, titles="all", kind="film")
-        self.world("shelve", folder=self.tv, titles=["ice-factory", "casa-del-reloj"], kind="show")
+        made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"]
+        self.world("shelve", folder=self.tv, titles=["casa-del-reloj"], kind="show")
         self.choose()
         self.settled()
         names = [t["title"] for t in self.titles()]
-        self.assertEqual(len(names), 24)
-        self.assertEqual(names[:4], ["1987 Kilometres", "The Cartographer's Apology", "Children of the Ice Factory", "Copperwing"])
-        self.assertEqual([t["title"] for t in self.titles("?words=clock%20ho")], ["La Casa del Reloj"])
+        self.assertEqual(names[:5], ["1987 Kilometres", "2041: The Long Weekend", "Antarctica, Continued", "The Ballad of Tram 5", "The Cartographer's Apology"])
+        # A page has sixty, and the next one goes on behind it.
+        first = self.api("GET", "/api/titles")
+        rest = self.api("GET", "/api/titles?after=" + quote(first["next"]))
+        self.assertEqual((len(first["titles"]), first["total"], rest["next"]), (60, len(made) + 1, None))
+        self.assertEqual([t["title"] for t in first["titles"] + rest["titles"]], names)
+        self.assertEqual(len(set(names)), len(made))        # two films are called Harbour Nine
+        self.assertEqual([t["title"] for t in self.titles("?words=clock%20hou")], ["La Casa del Reloj"])
         self.assertEqual({t["title"] for t in self.titles("?words=THUND")}, {"Slow Thunder", "Slow Thunder 2: Slightly Faster"})
         self.assertEqual([t["title"] for t in self.titles("?words=orch")], ["The Unlikely Orchard"])
         self.assertEqual(self.titles("?sort=year&kind=film")[0]["year"], 2025)
