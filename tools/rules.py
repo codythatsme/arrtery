@@ -94,6 +94,8 @@ def packages(root):
                     yield "{}: {} comes from somewhere else. Only our own packages and Blood's".format(here, dep)
                 elif allowed is None or (field == "test_deps" and (source == "Blood" or dep in fakes)):
                     continue
+                elif field == "test_deps" and dep == "native" and row == "extensions/*":
+                    continue        # its tests meet the pretend world the way it will meet the real one
                 elif source == "Blood" and allowed:
                     continue
                 elif dep not in allowed:
