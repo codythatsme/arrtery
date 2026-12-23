@@ -124,6 +124,12 @@ Every word between a title and its episode has to be explained: a year, a countr
 
 One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
+The web server has one thread for the network and four workers for whatever touches the disk or the database. Neither ever waits for somebody outside: that is a task's work, and when it is done it tells the open pages what to fetch again. An answer may take fifteen minutes to leave, because the app is five megabytes and a phone can be far away.
+
+On `SIGTERM` it takes no new requests, gives those under way five seconds, ends every request to the outside and stops. On anything worse it loses nothing that was said to be saved. Two servers never share a folder: the first holds a lock in it.
+
+What goes wrong is one line on standard error with the word `problem:` in it. Before it can start at all, the same line is the last one, and it ends with 1.
+
 ## Storage
 
 SQLite in WAL mode, one connection that writes and two that only read, all SQL in `store`. Of Blood's `sql` package we use the text, `sql"…"`, and the reading of rows, `@derive(sql.Row)`; asking, transactions and errors are `native.Db`'s. The file is private to its user (0600) because it holds keys. Migrations only go forward, run inside a transaction, and copy the database file aside first.
@@ -132,10 +138,10 @@ SQLite in WAL mode, one connection that writes and two that only read, all SQL i
 
 Sign-in is always on. First-run setup only answers private addresses. Passwords are Argon2id; session and API tokens are random and stored only as hashes. Cookies are HttpOnly and SameSite=Strict, and every changing request needs the `X-Arrtery` header. Outgoing requests go through one service, `arrtery.Web`, which checks certificates, limits size and time, and strips secrets from anything it reports.
 
-TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, nginx, HAProxy). Phones need it: without HTTPS a browser gives Rune no GPU.
+TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, nginx, HAProxy). It also makes the app lighter on a phone: without HTTPS a browser gives Rune no GPU.
 
 ## Development without the outside world
 
 The [pretend world](world.md) plays two indexers, a SABnzbd, a Plex, a Jellyfin, a TMDB, a TVmaze and a subtitle site in one process, with a control API to move time and make things go wrong. `./dev run` and every end-to-end test use it.
 
-A development build refuses to talk to anything but this machine unless `ARRTERY_ALLOW_REAL=1` is set. With `ARRTERY_WORLD` set it sends requests for public sites to the world instead, and with `ARRTERY_CLOCK_FILE` it takes the time from there. Both are described in [world.md](world.md), and neither exists in a release build.
+A development build is a program of its own, `app.dev.main`, so that no setting turns the real one into it. It listens to this machine only, and refuses to talk to anything but this machine unless `ARRTERY_ALLOW_REAL=1` is set. With `ARRTERY_WORLD` set it sends requests for public sites to the world instead, and with `ARRTERY_CLOCK_FILE` it takes the time from there. Both are described in [world.md](world.md), and the real build looks at neither.
