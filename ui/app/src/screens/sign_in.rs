@@ -1,7 +1,7 @@
 use crate::api::Failure;
 use crate::look::parts::{Button, Field, Loud, notice, sign};
 use crate::look::{Look, icons};
-use crate::model::{Model, field_key};
+use crate::model::{Model, to_field};
 use rune::{Autofill, El, ScrollSpec, Tx, col};
 
 pub fn view(m: &Model, l: &Look) -> El {
@@ -16,7 +16,7 @@ pub fn view(m: &Model, l: &Look) -> El {
         .child(Field::new("name", "Name", &s.name).autofill(Autofill::Username).wrong(wrong("name")).build(
             l,
             |m| Some(&mut m.sign_in.name),
-            |_, tx| tx.focus(field_key("password"), true),
+            |_, tx| to_field("password", tx),
             None,
         ))
         .child(

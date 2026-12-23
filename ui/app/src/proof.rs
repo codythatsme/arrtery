@@ -3,10 +3,10 @@
 
 use crate::api::asks::RawAsk;
 use crate::api::events::Event;
-use crate::api::types::{Kind, Step};
+use crate::api::types::{Choice, Kind, Role, Size, Step};
 use crate::api::{Api, Canned, Line, RawReply};
 use crate::form;
-use crate::model::{Model, Route};
+use crate::model::{Corner, Model, Route};
 use crate::posters::Posters;
 use crate::words::Clock;
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
@@ -54,6 +54,8 @@ impl Stage {
         }
         // The film among the examples has a page of its own; every other title borrows the show's.
         usual.insert("GET /api/titles/14".into(), "title.film.json".into());
+        usual.insert("GET /api/titles/31".into(), "title.wanted.json".into());
+        usual.insert("GET /api/find/film/tmdb%3A9000041".into(), "found.film.json".into());
         Stage {
             usual: Arc::new(usual),
             instead: Arc::new(Mutex::new(instead.iter().map(|(ask, says)| ((*ask).to_owned(), says.clone())).collect())),
@@ -79,12 +81,14 @@ impl Stage {
         if let Some(name) = self.usual.get(&ask) {
             return file(name);
         }
-        // Any other want or connection answers like the one in the examples.
-        let (method, path) = ask.split_once(' ').unwrap_or_default();
-        let like = path.rsplit_once('/').map(|(start, _)| format!("{method} {start}/")).unwrap_or_default();
+        // Any other want, title or connection answers like the one in the examples.
+        let like = |ask: &str| {
+            let number = |bit: &str| bit.bytes().any(|b| b.is_ascii_digit());
+            ask.split('/').map(|bit| if number(bit) { "*" } else { bit }).collect::<Vec<_>>().join("/")
+        };
         self.usual
             .iter()
-            .find(|(known, _)| known.starts_with(&like))
+            .find(|(known, _)| like(known) == like(&ask))
             .map(|(_, name)| file(name))
             .unwrap_or_else(|| panic!("nothing in contract/ answers {ask}"))
     }
@@ -145,7 +149,7 @@ impl Scene {
         Stage::new(&self.instead)
     }
     pub fn app(&self) -> App<Model> {
-        self.stage().app(self.route)
+        self.stage().app(self.route.clone())
     }
     pub fn play(&self, rt: &mut Runtime<Model>) {
         settle(rt);
@@ -215,13 +219,59 @@ pub fn full_disk() -> String {
     orders.to_string()
 }
 
+const NO_TITLES: &str = r#"{"titles":[],"total":0,"next":null}"#;
+
+fn example(name: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(contract().join(name)).unwrap()).unwrap()
+}
+/// The first day, with somebody outside not answering.
+fn stuck() -> String {
+    let mut known = example("recognition.first.json");
+    known["snag"] = serde_json::json!({"cause": "offline", "said": "TMDB is not answering.", "until": NOW + 900});
+    known["left_s"] = serde_json::Value::Null;
+    known.to_string()
+}
+/// Any other day, with something left that only the owner can say.
+fn later_day() -> String {
+    let mut known = example("recognition.first.json");
+    known["first"] = false.into();
+    known["busy"] = false.into();
+    known["known"] = 1589.into();
+    known.to_string()
+}
+fn one_title() -> String {
+    let mut page = example("titles.json");
+    let title = example("title.wanted.json");
+    let mut card = page["titles"][0].clone();
+    for key in ["id", "kind", "title", "year", "poster", "status", "said", "here", "of"] {
+        card[key] = title[key].clone();
+    }
+    page["titles"] = serde_json::json!([card]);
+    page["total"] = 1.into();
+    page["next"] = serde_json::Value::Null;
+    page.to_string()
+}
+fn two_sources() -> String {
+    let mut all = example("connections.json");
+    let mut more = all["connections"][1].clone();
+    more["id"] = 6.into();
+    more["name"] = "Lantern Index".into();
+    all["connections"].as_array_mut().unwrap().push(more);
+    all.to_string()
+}
+fn search_for(m: &mut Model, words: &str) {
+    m.search = TextEdit::new(words);
+    m.look_for();
+    m.find();
+}
+
 pub fn scenes() -> Vec<Scene> {
     let choose = |id: &'static str| -> fn(&mut Model, &mut Tx) {
         match id {
-            "plex" => |m, _| m.setup_choose("plex"),
-            "newznab" => |m, _| m.setup_choose("newznab"),
-            "sabnzbd" => |m, _| m.setup_choose("sabnzbd"),
-            _ => |m, _| m.setup_choose("opensubtitles"),
+            "plex" => |m, _| m.choose_part("plex"),
+            "newznab" => |m, _| m.choose_part("newznab"),
+            "sabnzbd" => |m, _| m.choose_part("sabnzbd"),
+            _ => |m, _| m.choose_part("opensubtitles"),
         }
     };
     let sab = |m: &mut Model, _: &mut Tx| {
@@ -241,7 +291,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-1-owner", Step::Owner),
         setup("setup-2-folders-none", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")),
         setup("setup-2-folders", Step::Folders),
-        setup("setup-2-folders-pick", Step::Folders).act(|m, _| m.setup_pick(Kind::Show, None)),
+        setup("setup-2-folders-pick", Step::Folders).act(|m, _| m.pick(Kind::Show, None)),
         setup("setup-3-media-server", Step::MediaServer),
         setup("setup-3-plex", Step::MediaServer).act(choose("plex")),
         setup("setup-3-plex-waiting", Step::MediaServer).act(choose("plex")).act(form::knock),
@@ -264,21 +314,43 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("home-scrolled", Route::Home).down(330.0),
         Scene::new("home-gone", Route::Home).act(|m, _| m.heard(Some(Event::lost()))).act(|m, _| m.still_lost()),
         Scene::new("home-trouble", Route::Home).with("GET /api/health", Says::File("health.trouble.json")),
-        Scene::new("home-first-day", Route::Home)
+        Scene::new("home-first-day", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::File("health.json")),
+        Scene::new("home-first-day-stuck", Route::Home).with("GET /api/recognition", Says::Body(200, stuck())),
+        Scene::new("home-unclear", Route::Home).with("GET /api/recognition", Says::Body(200, later_day())),
+        Scene::new("unclear", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")),
+        Scene::new("unclear-look-up", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
+            m.look_up = TextEdit::new("moth");
+            m.find();
+        }),
+        Scene::new("unclear-no-guess", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| m.put_off = vec![3, 4, 9]),
+        Scene::new("unclear-none", Route::Unclear),
+        Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
             .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
             .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
         Scene::new("library", Route::Library),
         Scene::new("library-scrolled", Route::Library).down(170.0),
-        Scene::new("library-nothing-found", Route::Library).with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"next":null}"#.into())).act(|m, _| {
-            m.search = TextEdit::new("zebra");
-            m.shelf.words = "zebra".into();
-        }),
+        Scene::new("library-empty", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())),
+        Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
+        Scene::new("library-looking", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":true,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "moth")),
+        Scene::new("library-nobody-knows", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":false,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "zebra")),
+        Scene::new("library-find-failed", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Nothing).act(|m, _| search_for(m, "zebra")),
+        Scene::new("found-show", Route::Found(Kind::Show, "tvmaze:900044".into())),
+        Scene::new("found-show-own-look", Route::Found(Kind::Show, "tvmaze:900044".into())).act(|m, _| m.asking.open = true).tall(1200.0, 900.0),
+        Scene::new("found-film", Route::Found(Kind::Film, "tmdb:9000041".into())),
+        Scene::new("found-away", Route::Found(Kind::Film, "tmdb:9000041".into())).with("GET /api/find/film/tmdb%3A9000041", Says::Nothing),
         Scene::new("title-show", Route::Title(12)),
         Scene::new("title-show-scrolled", Route::Title(12)).down(260.0),
         Scene::new("title-show-whole", Route::Title(12)).tall(1560.0, 1200.0),
         Scene::new("title-film", Route::Title(14)),
+        Scene::new("title-wanted", Route::Title(31)).tall(1000.0, 800.0),
+        Scene::new("title-episode-open", Route::Title(12)).act(|m, _| m.asking.unit = Some(1213)).tall(1760.0, 1300.0),
+        Scene::new("title-quality", Route::TitleQuality(31)),
+        Scene::new("title-remove", Route::TitleRemove(12)).act(|m, _| m.asking.sure = true),
+        Scene::new("copies", Route::Copies(31, 3100)).tall(1500.0, 1200.0),
+        Scene::new("copies-looking", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"snag":null}"#.into())),
+        Scene::new("copies-none", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":false,"at":1798141100,"offers":[],"snag":null}"#.into())),
         Scene::new("requests", Route::Requests),
         Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
@@ -286,7 +358,35 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("activity-trouble", Route::Activity).with("GET /api/orders", Says::Body(200, full_disk())),
         Scene::new("activity-whole", Route::Activity).tall(1500.0, 800.0),
         Scene::new("settings", Route::Settings),
-        Scene::new("settings-whole", Route::Settings).tall(1240.0, 800.0),
+        Scene::new("settings-whole", Route::Settings).tall(1900.0, 1000.0),
+        Scene::new("settings-trouble", Route::Settings).with("GET /api/health", Says::File("health.trouble.json")),
+        Scene::new("settings-bare", Route::Settings).with("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[]}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())).tall(1700.0, 900.0),
+        Scene::new("settings-away", Route::Settings).with("GET /api/connections", Says::Nothing).with("GET /api/health", Says::Nothing),
+        Scene::new("settings-connection", Route::Setting(Corner::Connection(3))),
+        Scene::new("settings-connection-trouble", Route::Setting(Corner::Connection(3))).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| typed(m, "key", "a-new-key")),
+        Scene::new("settings-connection-remove", Route::Setting(Corner::Connection(3))).act(|m, _| m.desk.sure = Some("connection-3".into())).tall(1000.0, 800.0),
+        Scene::new("settings-connection-tried", Route::Setting(Corner::Connection(3))).act(form::only_try).tall(1000.0, 800.0),
+        Scene::new("settings-connection-waits", Route::Setting(Corner::Connection(5))),
+        Scene::new("settings-connection-plex", Route::Setting(Corner::Connection(1))),
+        Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
+        Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
+        Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
+        Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
+        Scene::new("settings-folders", Route::Setting(Corner::Folders)),
+        Scene::new("settings-folders-pick", Route::Setting(Corner::Folders)).act(|m, _| m.pick(Kind::Film, None)),
+        Scene::new("settings-quality", Route::Setting(Corner::Quality)).act(|m, _| {
+            if let Some((tv, films)) = m.chosen_quality() {
+                m.draft.quality = Some((Choice { size: Size::Best, ..tv }, films));
+            }
+        }),
+        Scene::new("settings-languages", Route::Setting(Corner::Languages)).tall(1300.0, 1000.0),
+        Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
+        Scene::new("settings-people", Route::Setting(Corner::People)),
+        Scene::new("settings-people-none", Route::Setting(Corner::People)).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())),
+        Scene::new("settings-password", Route::Setting(Corner::Password)),
+        Scene::new("settings-keys", Route::Setting(Corner::Keys)).act(|m, _| m.desk.sure = Some("key-2".into())),
+        Scene::new("settings-key-made", Route::Setting(Corner::Keys)).act(|m, _| m.desk.made = Some(serde_json::from_str(&std::fs::read_to_string(contract().join("key.json")).unwrap()).unwrap())),
+        Scene::new("settings-about", Route::Setting(Corner::About)).tall(1100.0, 900.0),
     ]
 }
 

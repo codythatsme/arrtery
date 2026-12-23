@@ -1,0 +1,96 @@
+namespace trial
+
+/// A household around a media server.
+pub shareable service House {
+    fn sit(n: u32) -> ()                    // so many people are watching from now on, each something else
+    fn remember(n: u32) -> ()               // so many plays in its history, an hour apart. Asked with more than it hands out at once
+    fn arrive() -> arrtery.Place            // a new file on the disk. The server has not heard of it
+    fn elsewhere() -> arrtery.Place         // a place that no library of the server looks into
+    fn looked() -> Vec<str>                 // where it was sent to look since this was last asked. "*" = through all of it
+}
+
+const MANY: u32 = 230
+
+fn sittings(law: str) -> Vec<arrtery.Sitting> needs { arrtery.MediaServer, Stage } fails { Broken } {
+    try { arrtery.MediaServer.sittings()? } catch { s => { let s = hushed(s)?; fail broken(law, s.said) } }
+}
+fn past(law: str, since: u64) -> Vec<arrtery.Past> needs { arrtery.MediaServer, Stage } fails { Broken } {
+    try { arrtery.MediaServer.past(since)? } catch { s => { let s = hushed(s)?; fail broken(law, s.said) } }
+}
+fn shows(law: str, at: arrtery.Place) -> bool needs { arrtery.MediaServer, Stage } fails { Broken } {
+    try { arrtery.MediaServer.shows(at)? } catch { s => { let s = hushed(s)?; fail broken(law, s.said) } }
+}
+fn no_sittings() -> Option<arrtery.Snag> needs { arrtery.MediaServer } { try { let _ = arrtery.MediaServer.sittings()?; .None } catch { s => .Some(s) } }
+fn not_told(places: Vec<arrtery.Place>) -> Option<arrtery.Snag> needs { arrtery.MediaServer } { try { arrtery.MediaServer.changed(places)?; .None } catch { s => .Some(s) } }
+
+pub fn media_server() needs { arrtery.MediaServer, Stage, House } fails { Broken } {
+    House.sit(0)
+    if sittings("nobody watching is an empty list")?.len() != 0 { fail broken("nobody watching is an empty list", "somebody") }
+    House.sit(3)
+    let on = sittings("everybody who is watching is listed")?
+    if on.len() != 3 { fail broken("everybody who is watching is listed", "${on.len()} of 3") }
+    unique("every stream has an id of its own", [s.id.clone() for s in on])?
+    for s in on {
+        if s.who.id.is_empty() || s.who.name.is_empty() { fail broken("a sitting says who", "$s") }
+        if s.showing.name.title.is_empty() || s.length_ms == 0 { fail broken("a sitting says what", "$s") }
+        if s.showing.name.kind == .Show && (s.showing.episode is .None || s.showing.season is .None) { fail broken("a sitting says what", "$s") }
+        if s.showing.place is .Some(p) && !p.sound() { fail broken("a place is below a root we know", "$p") }
+    }
+    let again = sittings("a stream keeps its id")?
+    for s in on {
+        let .Some(t) = again.find({ x => x.id == s.id }) else { fail broken("a stream keeps its id", s.id) }
+        if t.who != s.who || t.showing.name != s.showing.name { fail broken("a stream keeps its id", "$t") }
+    }
+
+    Stage.stumble(true)
+    let half = try arrtery.MediaServer.sittings()
+    Stage.stumble(false)
+    match half {
+        .Ok(l) => if l.len() != 3 { fail broken("all who are watching, or a failure", "${l.len()} of 3") }
+        .Err(s) => { let _ = hushed(s)? }
+    }
+    Stage.hide(true)
+    let blind = no_sittings()
+    let deaf = not_told([House.elsewhere()])
+    Stage.hide(false)
+    refused("a server that cannot be reached says so", blind, .Offline)?
+    refused("a server that cannot be reached says so", deaf, .Offline)?
+    Stage.refuse(true)
+    let shut = no_sittings()
+    Stage.refuse(false)
+    refused("a key that is not taken is said to be one", shut, .Login)?
+
+    House.remember(MANY)
+    let all = past("the whole history, however long", 0)?
+    if all.len() != MANY.to_u64() { fail broken("the whole history, however long", "${all.len()} of $MANY") }
+    unique("every play in the history has a key of its own", [p.key.clone() for p in all])?
+    for i in 1..all.len() { if all[i].at < all[i - 1].at { fail broken("the oldest comes first", "${all[i - 1].at} before ${all[i].at}") } }
+    for p in all { if p.who.id.is_empty() || p.showing.name.title.is_empty() { fail broken("a play says who and what", "$p") } }
+    let middle = all[all.len() / 2].at
+    let late = past("only what came since", middle)?
+    let wanted = all.filter({ p => p.at >= middle })
+    if [p.key.clone() for p in late] != [p.key.clone() for p in wanted] { fail broken("only what came since", "${late.len()} of ${wanted.len()}") }
+    Stage.stumble(true)
+    let torn = try arrtery.MediaServer.past(0)
+    Stage.stumble(false)
+    match torn {
+        .Ok(l) => if l.len() != all.len() { fail broken("the whole history or a failure", "${l.len()} of ${all.len()}") }
+        .Err(s) => { let _ = hushed(s)? }
+    }
+
+    let _ = House.looked()
+    let at = House.arrive()
+    if shows("a file it never looked at is not there yet", at)? { fail broken("a file it never looked at is not there yet", "$at") }
+    if not_told([at.clone(), at.clone()]) is .Some(s) { fail broken("a new file can be told", hushed(s)?.said) }
+    let where_to = House.looked()
+    if where_to.is_empty() { fail broken("a new file can be told", "it was not told") }
+    if where_to.contains("*") { fail broken("nobody asks for everything to be gone through", "it did, for $at") }
+    let seen = false
+    for _ in 0..PATIENCE { if seen { break }; Stage.tick(); seen = shows("what it was told of can be watched soon", at)? }
+    if !seen { fail broken("what it was told of can be watched soon", "$at is not there") }
+
+    if not_told([]) is .Some(s) { fail broken("nothing changed is no question", hushed(s)?.said) }
+    if !House.looked().is_empty() { fail broken("nothing changed is no question", "it was sent to look") }
+    refused("a place it does not look into is said", not_told([House.elsewhere()]), .Setup)?
+    if House.looked().contains("*") { fail broken("nobody asks for everything to be gone through", "it did, for a place it does not know") }
+}

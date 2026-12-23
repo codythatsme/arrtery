@@ -1,8 +1,26 @@
 /// The addresses under "Settings" in docs/api.md, and who answers them.
 namespace app
 
+const HEALTH: u32 = 60
+// Slow: they wait for a disk.
+const FOLDERS: u32 = 70
+const CHOOSE_FOLDERS: u32 = 71
+const BROWSE: u32 = 72
+
 fn settings_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/folders", FOLDERS, SHORT)?
+    b.add_with_plan(.Put, "/api/folders", CHOOSE_FOLDERS, SHORT)?
+    b.add_with_plan(.Get, "/api/browse", BROWSE, SHORT)?
+    b.add_with_plan(.Get, "/api/health", HEALTH, SHORT)?
 }
 
-/// `.None`: that address is not one of ours.
-fn settings_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db } fails { native.DbTrouble, No } { .None }
+/// `.None`: that address is not one of ours. `home` is arrtery's own folder.
+fn settings_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, native.Disk, Roots, Bell, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    match route {
+        FOLDERS => .Some(folders()?)
+        CHOOSE_FOLDERS => .Some(choose_folders(req, home)?)
+        BROWSE => .Some(browse(req)?)
+        HEALTH => .Some(health()?)
+        _ => .None
+    }
+}

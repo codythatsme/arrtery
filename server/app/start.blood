@@ -24,7 +24,7 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hi
         Site.of(s.web, Listing { scripts: [], files: [] }, "")
     } }
     try {
-        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), http.SseHub.Memory(.{}), Tries.Remembered } {
+        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.Disk.Real, http.SseHub.Memory(.{}), Tries.Remembered } {
             store.migrate("${s.home}/arrtery.db.before")?
             provide { Modest } { serve(s, site, signals)? }
         }
@@ -75,7 +75,7 @@ fn workers(n: u64, waiting: u64) -> http.WorkerPool needs { std.tasks.Tasks } fa
     http.WorkerPool.new(config) catch { _ => fail Hitch { said: "This machine does not give arrtery enough threads." } }
 }
 
-fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, arrtery.Web, http.SseHub, Tries } fails { Hitch, native.DbTrouble } {
+fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, arrtery.Web, http.SseHub, Tries } fails { Hitch, native.DbTrouble } {
     let pool = workers(4, 64)?
     defer pool.release()
     // Somebody trying a connection waits up to twenty seconds, and a disk that went away can keep a worker for longer.
@@ -94,12 +94,19 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     defer handle.release()
     note("arrtery $VERSION${if s.development { ", for development," } else { "" }} is at ${whereabouts(s.address, handle.port(), native.my_address())} and keeps its things in ${s.home}")
     if ownerless { note("It has no owner yet. Open that address in a browser within the hour and make it yours. After that it has to be restarted first.") }
-    provide { IntoWorld(s.world), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Desk(site, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    provide { IntoWorld(s.world), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Desk(site, s.home, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+        let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move stopping)
+        let stopped: std.sync.Channel<bool> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move stopped)
         scope {
+            let insisting = fork { insist(stopping, stopped) }
             let working = fork { pool.run() }
             let slowly = fork { slow_pool.run() }
             let secretly = fork { secret_pool.run() }
             let asking = fork { bench.work(asks) }
+            let shows = fork { watch("tv") }
+            let films = fork { watch("films") }
             let trouble: str = try {
                 server.run_on_signals(signals)?
                 ""
@@ -107,9 +114,11 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
                 std.sys.IoError { kind, .. } => "$kind"
                 e => "$e"
             }
+            stopping.close()
             // Now nobody waits for an answer any more. Whatever still waits for somebody outside is told to stop.
             native.hang_up()
             asks.close()
+            Roots.close()
             pool.close()
             slow_pool.close()
             secret_pool.close()
@@ -117,8 +126,23 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             working.join_ok()
             slowly.join_ok()
             secretly.join_ok()
+            shows.join_ok()
+            films.join_ok()
+            stopped.close()
+            insisting.join_ok()
             if !trouble.is_empty() { fail Hitch { said: "The web server stopped: $trouble." } }
         }
     }
     note("arrtery has stopped")
+}
+
+/// A disk that hangs holds whoever asked it something, for as long as it likes. When arrtery is told to stop it does,
+/// after a few seconds, and leaves them behind: they only look, and what was written down is safe.
+const PATIENCE_NS: u64 = 3_000_000_000
+fn insist(stopping: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let _ = stopping.recv() ?? true
+    if stopped.recv_timeout(PATIENCE_NS) is .Err(.Timeout) {
+        problem("A disk does not answer, so arrtery stops without waiting for it.")
+        std.sys.Process.exit(0)
+    }
 }
