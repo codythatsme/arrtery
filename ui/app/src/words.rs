@@ -158,6 +158,12 @@ pub fn day(day: &str, clock: Clock, now: i64) -> String {
     }
 }
 
+/// The same, as the end of a sentence: "tomorrow", "on Saturday", "on 8 January".
+pub fn on(the_day: &str, clock: Clock, now: i64) -> String {
+    let day = day(the_day, clock, now);
+    if matches!(day.as_str(), "today" | "tomorrow" | "yesterday") { day } else { format!("on {day}") }
+}
+
 /// A day by its date, whenever it is: "11 December".
 pub fn dated(day: &str) -> String {
     date(day).map_or_else(|| day.to_owned(), |(y, m, d)| plain_date(y, m, d, y))
@@ -229,6 +235,12 @@ pub fn capital(words: &str) -> String {
 
 pub fn count(n: i64, thing: &str) -> String {
     if n == 1 { format!("1 {thing}") } else { format!("{} {thing}s", thousands(n)) }
+}
+
+/// A small number that begins a sentence: "Three".
+pub fn number(n: usize) -> String {
+    let small = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+    small.get(n).map_or_else(|| thousands(n as i64), |w| (*w).to_owned())
 }
 
 pub fn thousands(n: i64) -> String {

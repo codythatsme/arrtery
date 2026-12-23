@@ -1,8 +1,8 @@
 //! The handful of things every screen is made of.
 
 use super::{Look, icons, motion, type_};
-use crate::api::types::{Snag, TitleRef};
-use crate::model::Model;
+use crate::api::types::TitleRef;
+use crate::model::{Model, Route};
 use crate::posters::{Posters, Shown};
 use rune::{Autofill, Color, El, Icon, IntoPressHandler, LiveRegion, SurfaceFit, TextEdit, Tx, col, el, icon, oklch, row, text};
 use rune_kit::TextInput;
@@ -115,6 +115,12 @@ impl Dots {
             |i: u8| el().size(5.0, 5.0).radius(2.5).fill(colour).looping(rune::LoopSpec::opacity(1.1, f64::from(i) * 0.16, 0.25, 1.0));
         row().gap(4.0).items_center().a11y_hidden().child(dot(0)).child(dot(1)).child(dot(2))
     }
+}
+
+/// The same three dots by themselves, where something is still on its way. For a moment there is nothing, so that what
+/// is quick stays still.
+pub fn dots(colour: Color) -> El {
+    Dots.build(colour)
 }
 
 /// Back, with its arrow on the margin and room for a thumb around it.
@@ -302,8 +308,16 @@ pub fn notice(l: &Look, key: &str, title: Option<&str>, said: &str) -> El {
         .child(words)
 }
 
-pub fn snag(l: &Look, key: &str, title: Option<&str>, snag: &Snag) -> El {
-    notice(l, key, title, &snag.said)
+/// The same, and pressing it leads to the thing it is about.
+pub fn leads(l: &Look, key: &str, title: &str, said: &str, to: Route) -> El {
+    notice(l, key, Some(title), said)
+        .role("link")
+        .label(format!("{title}. {said}"))
+        .focusable(true)
+        .press_scale(0.99)
+        .motion(motion::TOUCH)
+        .on_press(move |m: &mut Model, tx: &mut Tx| m.go(to.clone(), tx))
+        .child(col().self_center().child(sign(&icons::ONWARD, 18.0, l.c.ink)))
 }
 
 /// How far something got. The one place the accent always means the same: it is moving.

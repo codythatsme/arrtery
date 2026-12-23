@@ -155,6 +155,7 @@ answers! {
     /// How far working out what is in the folders is. `first` until all of them were gone through once.
     Recognition {
         first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
+        snag: Option<Snag>,
     }
     /// A folder or file whose title only the owner can name.
     Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, said: String, guesses: Vec<Found> }

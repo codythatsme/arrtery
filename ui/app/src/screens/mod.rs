@@ -1,14 +1,20 @@
 //! What is on screen, from what the model knows.
 
 mod activity;
+pub mod asking;
+pub mod choices;
+mod connecting;
 mod home;
+mod keeping;
 mod library;
+mod page;
 mod requests;
-mod settings;
+pub mod settings;
 pub mod setup;
 mod shell;
 mod sign_in;
 mod title;
+mod unclear;
 
 use crate::api::types::Step;
 use crate::look::parts::{beat, notice, sign};
