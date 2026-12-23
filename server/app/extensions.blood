@@ -7,18 +7,19 @@ namespace app
 pub fn every_part() -> Vec<arrtery.Part> {
     let all: Vec<arrtery.Part> = []
     all.append_move(move plex.parts())
-    // all.append_move(move jellyfin.parts())
+    all.append_move(move jellyfin.parts())
     all.append_move(move newznab.parts())
     // all.append_move(move sabnzbd.parts())
-    // all.append_move(move opensubtitles.parts())
+    all.append_move(move opensubtitles.parts())
     all.append_move(move tmdb.parts())
     all.append_move(move tvmaze.parts())
-    // all.append_move(move webhook.parts())
+    all.append_move(move webhook.parts())
     all
 }
 
-/// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them.
-pub bundle Outside = { arrtery.Web, tvmaze.Pace, std.sys.Clock }
+/// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
+/// OpenSubtitles counts how often somebody signs in.
+pub bundle Outside = { arrtery.Web, tvmaze.Pace, opensubtitles.Desk, std.sys.Clock }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
@@ -27,10 +28,10 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
         "newznab" => provide { newznab.Newznab(kit) } { as_source(job)? }
         // "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { as_grabber(job)? }
         "plex" => provide { plex.Server(kit) } { as_media_server(job)? }
-        // "jellyfin" => provide { jellyfin.Server(kit) } { as_media_server(job)? }
+        "jellyfin" => provide { jellyfin.Server(kit) } { as_media_server(job)? }
         "plex.watchlist" => provide { plex.Watchlists(kit) } { as_requests(job)? }
-        // "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { as_subtitles(job)? }
-        // "webhook" => provide { webhook.Webhook(kit) } { as_notifier(job)? }
+        "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { as_subtitles(job)? }
+        "webhook" => provide { webhook.Webhook(kit) } { as_notifier(job)? }
         "tmdb" => provide { tmdb.Tmdb(kit) } { as_catalogue(job, .Film)? }
         "tvmaze" => provide { tvmaze.Tvmaze(kit) } { as_catalogue(job, .Show)? }
         _ => fail unknown(part)
@@ -42,7 +43,6 @@ fn knock(part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside 
     match part {
         "plex" => provide { plex.Door(kit, true) } { at_door(job)? }
         "plex.watchlist" => provide { plex.Door(kit, false) } { at_door(job)? }
-        // "jellyfin" => provide { jellyfin.Door(kit) } { at_door(job)? }
         _ => fail unknown(part)
     }
 }

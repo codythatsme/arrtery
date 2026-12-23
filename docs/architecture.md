@@ -147,6 +147,16 @@ A title that shares its name with another real title is flagged when added. For 
 
 Every word between a title and its episode has to be explained: a year, a country, a season, another name of the same title. One word that is not makes it another title. Words such as "web" or "German" are no exception. The same goes for what stands in front of a title, where only sites, groups, counters and the title's other names are expected, and for what stands behind a whole season: "Part 1", "First Half" or anything else that is not about the copy means that it may not be all of it.
 
+## Media servers, wishes, subtitles and messages
+
+- **Telling a media server.** Only the folder of the film or show that changed is looked into, never a library. A place that none of its libraries looks into is a `Setup` snag that names the folder. `shows` asks for the newest and then by name, so its "no" is quick and can be wrong for an old file under another title; nothing is deleted because of it.
+- **What a media server says of a play** comes without the names others know a title by. The extension asks for those once and keeps them for as long as its layer lives, so a layer belongs to a loop and not to one question.
+- **Before arrtery was watching.** Plex remembers every play. Jellyfin remembers the last time each person saw each thing, and that is all there is to take over.
+- **A wish that is gone is taken back**, except one that is `fleeting`: it came from a list of only the newest, such as Plex's feed of what friends want.
+- **Which file it is, to a subtitle site**, is worked out by the site's own extension (`Subtitles.print`) from the size and the first and last 64 kB, which the core reads once and hands to all of them.
+- **A key that belongs to arrtery** and not to a person, such as the one OpenSubtitles gives each application, is a constant in its extension. When a service forbids asking people for one, there is no setting for it.
+- **Credit.** `Part.credit` is what a service wants to see, word for word and linked, wherever its things are searched or picked.
+
 ## Processes, tasks and failure
 
 One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `refresh` (metadata), `sweep` (roots and strays), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.

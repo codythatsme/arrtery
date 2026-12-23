@@ -22,28 +22,24 @@ fn part(ours: str) -> arrtery.Part {
     }
 }
 
-/// `ours` is `OURS`, except where the pretend world has given arrtery another.
-pub layer OpenSubtitles(kit: arrtery.Kit, ours: str): arrtery.Subtitles needs { arrtery.Web } {
-    let desk: std.sync.Mutex<Pass> = open_desk()
-    defer close_desk(move desk)
-
+pub layer Opensubtitles(kit: arrtery.Kit): arrtery.Subtitles needs { arrtery.Web, Desk } {
     fn find(about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Snag } {
         if languages.is_empty() { return [] }
-        let pass = enter(kit, ours, desk)?
+        let pass = enter(kit)?
         for question in questions(about) {
-            let found = look(pass, ours, question, about, languages)?
+            let found = look(pass, question, about, languages)?
             if !found.is_empty() { return found }
         }
         []
     }
     fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Snag } {
         let number = std.num.parse_u64(key) ?? fail gone()
-        let pass = enter(kit, ours, desk)?
-        let a = order(pass, ours, number)?
+        let pass = enter(kit)?
+        let a = order(pass, number)?
         if is_stale(a) {
             // A pass is good for a day. One new one, and no more: signing in again and again gets arrtery locked out.
-            desk.with { mut d => if d.token == pass.token { d.token = "" } }
-            a = order(enter(kit, ours, desk)?, ours, number)?
+            Desk.forget(account(kit), pass.token)
+            a = order(enter(kit)?, number)?
         }
         collect(link_in(a)?)?
     }
@@ -55,46 +51,39 @@ fn gone() -> arrtery.Fault { arrtery.Fault { flaw: .Missing, said: "OpenSubtitle
 
 // ---- signing in ---------------------------------------------------------------------------------------------------
 
-/// What signing in gives: a token for a day, and the host to ask from then on. People who pay have one of their own.
-struct Pass { token: str = "", host: str = "", allowed: u64 = 0, refused: bool = false }
-priv fn open_desk() -> std.sync.Mutex<Pass> { std.sync.Mutex.new(Pass {}) }
-priv fn close_desk(move desk: std.sync.Mutex<Pass>) { let _ = std.sync.Mutex.into_inner(move desk) }
-
 @derive(std.Json) struct Person { username: str, password: str }
 
 fn wrong_password() -> arrtery.Snag { snag(.Login, "OpenSubtitles does not know this name and password. They are those of opensubtitles.com, not of the older opensubtitles.org.") }
 
-fn enter(kit: arrtery.Kit, ours: str, desk: std.sync.Mutex<Pass>) -> Pass needs { arrtery.Web } fails { arrtery.Snag } {
+/// Whose pass it is. Another password is another account: it has not been tried yet.
+fn account(kit: arrtery.Kit) -> str { "${kit.setting("name").trim()}\n${kit.setting("password")}" }
+
+fn enter(kit: arrtery.Kit) -> Pass needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+    let ours = Desk.ours()
     if ours.is_empty() { fail snag(.Setup, "arrtery cannot ask OpenSubtitles yet: this version was made without the key they give to each application. A newer one will have it.") }
-    let pass = desk.with { mut d => d.clone() }
-    if !pass.token.is_empty() { return pass }
-    // They ask not to try the same name and password twice. New ones begin a new layer.
-    if pass.refused { fail wrong_password() }
+    if Desk.pass(account(kit)) is .Some(p) { return p }
+    if Desk.is_refused(account(kit)) { fail wrong_password() }
     let body = std.json.encode(Person { username: kit.setting("name").trim(), password: kit.setting("password") })
-    let a = ask(HOME, ours, "", "POST", "/login", body)?
+    let a = ask(HOME, "", "POST", "/login", body)?
     if a.status is 401 | 400 {
-        desk.with { mut d => d.refused = true }
+        Desk.refuse(account(kit))
         fail wrong_password()
     }
     if a.status != 200 { fail refusal(a) }
     let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail unreadable() }
     let root = doc.root()
     let host = arrtery.text(root, "base_url")
-    let new = Pass {
-        token: arrtery.text(root, "token")
-        // It gets the token, so it has to be one of theirs.
-        host: if host.ends_with(".opensubtitles.com") && !host.contains("/") && !host.contains("@") { host } else { HOME }
-        allowed: if root.get("user") is .Some(u) { arrtery.number(u, "allowed_downloads") } else { 0 }
-    }
+    // It gets the token, so it has to be one of theirs.
+    let new = Pass { token: arrtery.text(root, "token"), host: if host.ends_with(".opensubtitles.com") && !host.contains("/") && !host.contains("@") { host } else { HOME } }
     if new.token.is_empty() { fail unreadable() }
-    desk.with { mut d => d = new.clone() }
+    Desk.keep(account(kit), new)
     new
 }
 
 // ---- asking -------------------------------------------------------------------------------------------------------
 
-fn ask(host: str, ours: str, token: str, method: str, path: str, body: str) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
-    let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Api-Key", value: ours.clone() }, arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }]
+fn ask(host: str, token: str, method: str, path: str, body: str) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+    let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Api-Key", value: Desk.ours() }, arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }]
     if !body.is_empty() { headers.push(arrtery.Pair { key: "Content-Type", value: "application/json" }) }
     if !token.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer $token" }) }
     arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "https://$host/api/v1$path", headers, body: std.bytes.of_str(body) })?
@@ -162,7 +151,7 @@ fn theirs(language: str) -> Vec<str> {
 fn asked_as(language: str, asked: Vec<str>) -> Option<str> { asked.find({ a => theirs(a).contains(std.text.lower(language)) }) }
 
 /// The whole answer to one question, page by page, or a failure.
-fn look(pass: Pass, ours: str, question: Vec<arrtery.Pair>, about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Web } fails { arrtery.Snag } {
+fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Web, Desk } fails { arrtery.Snag } {
     let codes: Vec<str> = []
     for l in languages { for t in theirs(l) { if !codes.contains(t) { codes.push(t.clone()) } } }
     codes.sort()
@@ -177,7 +166,7 @@ fn look(pass: Pass, ours: str, question: Vec<arrtery.Pair>, about: arrtery.Heard
         if page > 1 { this.push(arrtery.Pair { key: "page", value: "$page" }) }
         // Sorted and in small letters, or they send arrtery on to an address where it is.
         this.sort_by({ (a: arrtery.Pair, b: arrtery.Pair) -> std.Ordering => std.text.cmp(a.key, b.key) })
-        let a = ask(pass.host, ours, pass.token, "GET", "/subtitles${arrtery.query(this)}", "")?
+        let a = ask(pass.host, pass.token, "GET", "/subtitles${arrtery.query(this)}", "")?
         if a.status != 200 { fail refusal(a) }
         let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail unreadable() }
         if doc.root().get("data") is .None { fail unreadable() }
@@ -229,8 +218,8 @@ fn plain(title: str) -> str {
 // ---- fetching -----------------------------------------------------------------------------------------------------
 
 /// From this moment it counts, whether or not the file behind the address is ever read.
-fn order(pass: Pass, ours: str, number: u64) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
-    ask(pass.host, ours, pass.token, "POST", "/download", "{\"file_id\":$number}")?
+fn order(pass: Pass, number: u64) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+    ask(pass.host, pass.token, "POST", "/download", "{\"file_id\":$number}")?
 }
 fn message(a: arrtery.Answer) -> str {
     let doc = std.json.Doc.parse_bytes(a.body) ?? return ""
