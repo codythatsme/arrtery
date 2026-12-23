@@ -5,6 +5,78 @@ test "the ledger in memory keeps the laws" {
     defer std.sync.Shared.release_mutex(move p)
     provide { Ledger.Memory(p) } { ledger_laws()? }
 }
+
+/// A store with a hole in it: whatever is written, at first or later, loses one thing.
+fn lose(mut o: Order, n: u64) -> () {
+    match n {
+        0 => { let _ = o.units.pop() }
+        1 => o.what = ""
+        2 => o.replaces = false
+        3 => o.source = ConnectionId { n: 0 }
+        4 => o.post = "Law"
+        5 => o.prints.truncate(1)
+        6 => o.season = .None
+        7 => o.group = ""
+        8 => o.bytes = std.num.min(o.bytes, std.i64.MAX.to_u64())
+        9 => o.holds = 1
+        10 => o.look = .None
+        11 => o.urgency = .Soon
+        12 => o.made = 0
+        13 => o.untold = false
+        14 => o.skip = []
+        15 => o.passwords = []
+        16 => o.taken = []
+        17 => { let _ = o.refused.pop() }
+        18 => o.unsure = []
+        19 => o.filled = []
+        20 => o.absent = 0
+        21 => o.together = false
+        22 => o.looked = 0
+        23 => o.moved = 0
+        24 => o.still = 0
+        25 => o.job = .None
+        26 => o.hitch = .None
+        27 => o.ended = 0
+        28 => if o.stage is .Leaving { .. } { o.stage = .Held }
+        _ => {}
+    }
+}
+const LOSSES: u64 = 29
+layer Leaky(p: std.sync.Shared<std.sync.Mutex<Pages>>, n: u64, later: bool): Ledger {
+    fn open(order: Order, parcel: arrtery.Parcel, beside: Vec<OrderId>, news: Vec<News>) -> Option<OrderId> {
+        let o = order.clone()
+        if !later { lose(mut o, n) }
+        std.sync.Shared.with_mutex(p) { mut p => p.open(o, parcel, beside, news) }
+    }
+    fn running(grabber: Option<ConnectionId>) -> Vec<Order> {
+        std.sync.Shared.with_mutex(p) { mut p => p.orders.filter({ o => o.is_open() && (grabber is .None || grabber == .Some(o.grabber)) }) }
+    }
+    fn get(id: OrderId) -> Option<Order> { std.sync.Shared.with_mutex(p) { mut p => p.orders.find({ o => o.id == id }) } }
+    fn parcel(id: OrderId) -> arrtery.Parcel {
+        let found = std.sync.Shared.with_mutex(p) { mut p => p.parcels.find({ x => x.0 == id }) }
+        if found is .Some(x) { x.1.clone() } else { law_parcel("") }
+    }
+    fn save(order: Order, news: Vec<News>) -> bool {
+        let o = order.clone()
+        if later { lose(mut o, n) }
+        std.sync.Shared.with_mutex(p) { mut p => p.save(o, news) }
+    }
+    fn tried(title: TitleId) -> Vec<Tried> { std.sync.Shared.with_mutex(p) { mut p => p.tried(title) } }
+    fn note(tried: Tried) -> () { std.sync.Shared.with_mutex(p) { mut p => p.notes.push(tried.clone()) } }
+    fn skip_past(id: OrderId) -> () { std.sync.Shared.with_mutex(p) { mut p => p.last = std.num.max(p.last, id.n) } }
+}
+test "a store that forgets any one thing about an order breaks a law" {
+    let unnoticed: Vec<(u64, bool)> = []
+    for later in [false, true] { for n in 0..=LOSSES {
+        let p = std.sync.Shared.new_mutex(Pages {})
+        let whole = true
+        provide { Leaky(p, n, later) } { try { ledger_laws()? } catch { _ => whole = false } }
+        std.sync.Shared.release_mutex(move p)
+        if whole { unnoticed.push((n, later)) }
+    } }
+    // The last one forgets nothing, and a new order has never been on its way out.
+    assert unnoticed == [(LOSSES - 1, false), (LOSSES, false), (LOSSES, true)]
+}
 test "a post is ruled out where it failed, everywhere when it is broken, and never by its name" {
     let (one, two) = (ConnectionId { n: 1 }, ConnectionId { n: 2 })
     let t = Tried { title: TitleId { n: 1 }, units: [u(1), u(2)], prints: ["p", "offer:9:k"], grabber: .Some(one), end: .Beaten, at: 100 }
