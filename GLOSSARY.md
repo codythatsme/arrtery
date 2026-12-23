@@ -1,0 +1,142 @@
+# arrtery
+
+Keeps a household's films and shows present, playable and subtitled, and knows whether they were watched.
+
+## What people want
+
+**Title**:
+A film or a show that arrtery knows about.
+_Avoid_: series, item, media
+
+**Unit**:
+The smallest thing a person can watch: one film, or one episode.
+_Avoid_: episode file, item
+
+**Numbering**:
+One way of counting a show's episodes, such as as-aired, absolute or scene. A show can have several at once.
+_Avoid_: season map, order (an Order is something else)
+
+**Alias**:
+Another name a Title goes by, sometimes only for one season.
+
+**Want**:
+Somebody asking for a Title or part of one. It is asked, approved or declined.
+_Avoid_: request, monitored flag
+
+**Requester**:
+Whoever a Want came from. Not necessarily somebody who can sign in.
+_Avoid_: user
+
+**Owner**:
+The person who signs in.
+_Avoid_: admin, user
+
+**Look**:
+How sharp a copy should be: 720p, 1080p or 4K.
+_Avoid_: quality profile, resolution profile
+
+**Size**:
+How much space a copy may take: Small, Standard or Best.
+_Avoid_: cutoff, format score
+
+## Finding and fetching
+
+**Extension**:
+A package that adds something at the edge of arrtery through the public interface. Bundled Extensions have no private access.
+_Avoid_: plugin, addon
+
+**Part**:
+One thing an Extension adds, such as one Grabber. An Extension may have several.
+_Avoid_: provider, module
+
+**Connection**:
+A Part set up with an address, a key and whatever else it needs.
+_Avoid_: instance, client
+
+**Source**:
+A Part that knows which Posts exist.
+_Avoid_: indexer (fine on screen for a Newznab site)
+
+**Grabber**:
+A Part that fetches a Post and hands over the files.
+_Avoid_: download client, downloader
+
+**Offer**:
+What a Source says it has.
+_Avoid_: result, release
+
+**Post**:
+One exact upload. Two Posts can carry the same name.
+_Avoid_: release, title
+
+**Print**:
+A fingerprint of a Post. One Print in common means the same Post.
+_Avoid_: hash, guid
+
+**Parcel**:
+What a Source hands over for a Grabber, unopened.
+_Avoid_: payload, NZB, torrent file
+
+**Order**:
+arrtery asking one Grabber for one Post, written down before the Grabber hears of it.
+_Avoid_: download, grab
+
+**Job**:
+What a Grabber holds, whoever started it.
+_Avoid_: task, download
+
+**Fault**:
+Something wrong with the Post. arrtery tries another one.
+_Avoid_: error
+
+**Snag**:
+Something wrong on our side, such as a full disk or a paused Grabber. No Post is blamed.
+_Avoid_: error, warning
+
+**Stray**:
+A Job or finished file in a Grabber that no Order made.
+_Avoid_: orphan, unknown
+
+## Having and watching
+
+**Root**:
+A folder tree arrtery looks after. It can be away.
+_Avoid_: root folder, mount
+
+**Place**:
+Where a file is: a Root, and the path below it.
+_Avoid_: path
+
+**File**:
+A video at a Place that holds one or more Units.
+_Avoid_: episode file, movie file
+
+**Suspect**:
+A File that could not be seen last time. It is not treated as deleted.
+_Avoid_: missing
+
+**Lent** / **Yours**:
+Whether a Grabber still uses a finished file (link or copy it) or is done with it (move it).
+_Avoid_: seeding, completed
+
+**Track**:
+Subtitles or sound in one language, inside a File or beside it.
+
+**Media Server**:
+A Part that plays the library, such as Plex.
+_Avoid_: player
+
+**Play**:
+One sitting of somebody watching a Unit. Pausing and resuming is the same Play.
+_Avoid_: session, stream
+
+**Suggestion**:
+Something arrtery would like to delete or replace, waiting for the Owner.
+
+**News**:
+The running account of what happened, in plain words.
+_Avoid_: history, log
+
+**Catalogue**:
+A Part that knows facts about Titles: names, episodes, dates and posters.
+_Avoid_: metadata provider

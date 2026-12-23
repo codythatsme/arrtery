@@ -1,0 +1,30 @@
+namespace arrtery
+
+fn kit() -> Kit {
+    Kit { settings: Map.new(), home: "", roots: [
+        Root { id: "all", theirs: "/data" },
+        Root { id: "done", theirs: "/data/complete/" },
+    ] }
+}
+test "a container's path becomes a place by the longest root, and never by half a name" {
+    let k = kit()
+    assert k.place("/data/complete/Show.[a1-7]/e1.mkv") == .Some(Place { root: "done", path: "Show.[a1-7]/e1.mkv" })
+    assert k.place("/data/other/x") == .Some(Place { root: "all", path: "other/x" })
+    assert k.place("/database/x") is .None
+    assert k.place("/data/complete/") is .None
+    assert k.place("/data/complete/../../etc") is .None
+}
+test "a root itself is never a place" {
+    assert !Place { root: "done", path: "" }.sound()
+    assert !Place { root: "done", path: "a/../.." }.sound()
+    assert Place { root: "done", path: "a/b c" }.sound()
+}
+test "a path says whose it is, and a1-2 is not a1-21" {
+    let p = Place { root: "done", path: "Show.[a1-21]/e1.mkv" }
+    assert p.belongs("a1-21") && !p.belongs("a1-2")
+}
+test "a header is found whatever its case" {
+    let a = Answer { status: 200, headers: [Pair { key: "Content-Type", value: "text/xml" }], body: [] }
+    assert a.header("content-type") == .Some("text/xml")
+    assert a.header("etag") is .None
+}

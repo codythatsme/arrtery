@@ -1,0 +1,75 @@
+/// Media servers: what is being watched, and telling them about new files.
+namespace arrtery
+
+/// What is on. `place` is given when the server names a file under a root we know.
+@derive(Eq, Show) pub struct Showing {
+    name: Name
+    season: Option<u32> = .None
+    episode: Option<u32> = .None
+    episode_title: str = ""
+    place: Option<Place> = .None
+    key: str = ""                 // the server's own. It may change; never an identity.
+}
+
+@derive(Copy, Eq, Show) pub enum Delivery { Direct, Remuxed, Converted }
+
+/// One stream, now.
+@derive(Eq, Show) pub struct Sitting {
+    id: str                       // the same for as long as this stream runs
+    who: Person
+    showing: Showing
+    at_ms: u64
+    length_ms: u64
+    paused: bool = false
+    video: Delivery = .Direct
+    sound: Delivery = .Direct
+    why: str = ""                 // why it is converted, in words, when the server says
+    kbps: u64 = 0
+    player: str = ""              // "Living room (Apple TV)"
+    address: str = ""
+    away: bool = false            // outside the home network
+    captions: str = ""            // language of the subtitles in use, or empty
+}
+
+/// One finished play the server remembers from before arrtery was watching.
+@derive(Eq, Show) pub struct Past { key: str, who: Person, showing: Showing, at: u64 }
+
+pub shareable service MediaServer {
+    /// Every stream right now, or a failure.
+    fn sittings() -> Vec<Sitting> fails { Snag }
+    /// Oldest first, from `since`. Empty when the server keeps none.
+    fn past(since: u64) -> Vec<Past> fails { Snag }
+    /// These files appeared, changed or went. Look at them soon, and nowhere else.
+    fn changed(places: Vec<Place>) -> () fails { Snag }
+    /// Whether people can already play the file at this place.
+    fn shows(place: Place) -> bool fails { Snag }
+}
+
+@derive(Eq, Show) pub struct Heard { name: Name, season: Option<u32> = .None, episode: Option<u32> = .None, file: str, bytes: u64 = 0, print: str = "" }
+@derive(Eq, Show) pub struct Caption {
+    key: str
+    language: str
+    title: str                    // the release it was made for
+    exact: bool = false           // made for this very file
+    for_deaf: bool = false
+    foreign_only: bool = false    // only the parts in another language
+    kind: str = "srt"
+}
+
+/// Somewhere to find subtitles. Choosing, timing and naming them is the core's work.
+pub shareable service Subtitles {
+    fn find(about: Heard, languages: Vec<str>) -> Vec<Caption> fails { Snag }
+    fn fetch(key: str) -> Vec<u8> fails { Fault, Snag }
+}
+
+@derive(Copy, Eq, Show) pub enum Weight { Quiet, Normal, Urgent }
+@derive(Eq, Show) pub struct Note { subject: str, words: str, weight: Weight = .Normal, link: str = "" }
+pub shareable service Notifier { fn tell(note: Note) -> () fails { Snag } }
+
+/// For services people sign in to in their browser instead of pasting a key. A part that offers it sets `sign_in`.
+@derive(Eq, Show) pub struct Door { url: str, ticket: str }
+pub shareable service SignIn {
+    fn open() -> Door fails { Snag }
+    /// The settings it earned, once the person is through the door. `.None` until then.
+    fn passed(ticket: str) -> Option<Vec<Pair>> fails { Snag }
+}

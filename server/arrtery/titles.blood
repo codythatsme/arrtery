@@ -1,0 +1,50 @@
+/// Facts about films and shows, and who asked for them.
+namespace arrtery
+
+@derive(Copy, Eq, Show) pub enum Kind { Film, Show }
+
+/// `ids` are what others call it: key "tmdb", "tvmaze", "tvdb" or "imdb".
+@derive(Eq, Show) pub struct Name { kind: Kind, title: str, year: Option<u32> = .None, ids: Vec<Pair> = [] }
+
+@derive(Eq, Show) pub struct Found { name: Name, about: str = "", poster: str = "" }
+
+@derive(Eq, Show) pub struct Facts {
+    name: Name
+    about: str = ""
+    poster: str = ""              // a full address
+    language: str = ""            // the one it was made in, as "en"
+    country: str = ""             // as "US"
+    minutes: u32 = 0              // of a film, or a usual episode
+    out: str = ""                 // a film: the day it can be watched at home, as "2026-12-24"
+    ended: bool = false           // a show: no more episodes are expected
+    aliases: Vec<Alias> = []
+    episodes: Vec<Episode> = []
+}
+@derive(Eq, Show) pub struct Alias { title: str, season: Option<u32> = .None, country: str = "" }
+@derive(Eq, Show) pub struct Episode {
+    season: u32
+    episode: u32
+    absolute: Option<u32> = .None
+    title: str = ""
+    airs: str = ""                // a day, or a moment with its zone when known
+    minutes: u32 = 0
+    ids: Vec<Pair> = []
+}
+
+/// Something that knows what films and shows exist. NOT YET STABLE: only bundled extensions may rely on it.
+pub shareable service Catalogue {
+    fn search(words: str, kind: Kind) -> Vec<Found> fails { Snag }
+    /// `.None` when it does not know the title.
+    fn facts(name: Name) -> Option<Facts> fails { Snag }
+}
+
+@derive(Eq, Show) pub struct Person { id: str, name: str }
+
+/// One thing one person would like. `key` stays the same for as long as they want it.
+@derive(Eq, Show) pub struct Wish { key: str, who: Person, name: Name, at: u64 = 0 }
+
+/// Something people ask through, such as a watchlist.
+pub shareable service Requests {
+    /// Everything wanted now, or a failure. A short list would mean the rest is no longer wanted.
+    fn wishes() -> Vec<Wish> fails { Snag }
+}

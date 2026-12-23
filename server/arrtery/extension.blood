@@ -1,0 +1,59 @@
+/// A type is here only if the core decides something by it. What people merely read is text.
+namespace arrtery
+
+/// One thing an extension adds. An extension is a package with `parts() -> Vec<arrtery.Part>` and, for
+/// each part, one layer of the service its role names.
+pub struct Part {
+    id: str                       // the package's name, or its name and a dot: "torrents.qbittorrent"
+    name: str
+    role: Role
+    settings: Vec<Setting> = []
+    sign_in: bool = false         // it also has a `SignIn` layer
+    about: str = ""               // one line for the person choosing
+}
+
+/// `accepts` are media types, compared with `Parcel.kind` as plain text. That is all of the pairing.
+pub enum Role { Source, Grabber { accepts: Vec<str> }, MediaServer, Requests, Subtitles, Notifier, Catalogue }
+
+/// One field of the settings form. The core draws it, checks it and stores it, and never asks what it is for.
+pub struct Setting { key: str, label: str, help: str = "", input: Input = .Text, needed: bool = false }
+pub enum Input { Text, Secret, Number, Switch, Choice { of: Vec<str> } }
+
+/// What a part is handed when it starts. Changed settings mean a new start. It holds secrets, so it has no `Show`.
+pub struct Kit {
+    settings: Map<str, str>
+    roots: Vec<Root>
+    home: str                     // a folder of its own. Losing it may cost work, never files.
+}
+
+/// A folder tree arrtery knows, and what the other program calls it (another machine, a container).
+pub struct Root { id: str, theirs: str }
+
+/// The only way a file is named: a root, and the path below it.
+@derive(Eq, Show) pub struct Place { root: str, path: str }
+
+@derive(Eq, Show) pub struct Pair { key: str, value: str }
+
+/// Their path to ours, by the longest root that holds it. `.None` is a `Setup` snag: say which folder is unknown.
+pub fn Kit.place(k: Kit, theirs: str) -> Option<Place> {
+    let best: Option<Place> = .None
+    let longest: u64 = 0
+    for r in k.roots {
+        let top = if r.theirs.ends_with("/") { r.theirs.clone() } else { "${r.theirs}/" }
+        if theirs.starts_with(top) && top.len() > longest {
+            longest = top.len()
+            best = .Some(Place { root: r.id.clone(), path: theirs[top.len()..].clone() })
+        }
+    }
+    if best is .Some(p) && p.sound() { best } else { .None }
+}
+
+/// True when the path itself says whose it is: some part of it holds "[<order id>]".
+pub fn Place.belongs(p: Place, id: str) -> bool { p.path.contains("[$id]") }
+
+/// Below its root, and not the root itself.
+pub fn Place.sound(p: Place) -> bool {
+    if p.path.is_empty() { return false }
+    for part in p.path.split("/") { if part == "" || part == "." || part == ".." { return false } }
+    true
+}
