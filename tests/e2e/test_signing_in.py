@@ -376,6 +376,9 @@ class Keys(E2E):
                 a = self.api.ask("GET", "/api/owner", headers={"Authorization": "Bearer " + key})
                 self.assertEqual(a.status, 401)
         self.assertEqual(self.api.ask("GET", "/api/owner", headers={"Authorization": "bearer " + made["key"]}).status, 200)
+        # A proxy with a sign-in of its own passes it on. That is nothing to us, for better or worse.
+        self.assertEqual(self.api.ask("GET", "/api/owner", headers={"Authorization": "Basic cm93YW46eA=="}).status, 200)
+        self.assertEqual(Client(self.server).ask("GET", "/api/owner", headers={"Authorization": "Basic cm93YW46eA=="}).status, 401)
         for name in ("", "  ", "a\nb", "x" * 61):
             self.api("POST", "/api/keys", {"name": name}, status=400)
         for number in ("0", "-1", "x", "99999999999999999999999"):

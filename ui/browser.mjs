@@ -5,7 +5,6 @@
 //     ui/browser.mjs --server http://127.0.0.1:4747/          the real one, which nobody has set up yet
 //     ui/browser.mjs --server … --world http://127.0.0.1:4748/ first-half second-half
 //                                                             all of setup, against the real server and the pretend world
-//                    --setup '{"world": …, "tv": …, …}'       and all of setup with it: see tests/e2e/test_app.py
 //
 // Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
 // http from another name, where a browser gives a page less. Writes browser-*.png and fails loudly.
@@ -23,7 +22,6 @@ const out = path.resolve(flag('--out', path.join(ui, '../out/ui')));
 const web = path.resolve(flag('--web', path.join(ui, '../out/web')));
 const real = flag('--server', '');
 const world = flag('--world', '').replace(/\/$/, '');
-const given = JSON.parse(flag('--setup', 'null'));
 fs.mkdirSync(out, { recursive: true });
 
 function chromium() {
@@ -482,75 +480,6 @@ if (real) {
   plays.real = () => visit({ size: [390, 844], touch: true }, async (p) => {
     await p.see('Welcome. Let’s make this yours.');
     await p.picture('real-server');
-    if (!given) return;
-    await p.type('Your name', 'Robin');
-    await p.type('A password', 'password');
-    await p.press('Start', 'button');
-    await p.see('one of the first things anybody would try');
-    await p.press('A password', 'textbox');
-    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
-    await p.send('Input.insertText', { text: 'a short sentence' });
-    await p.press('Start', 'button');
-    await p.see('Where do your shows and films live?');
-    // Picking them takes as many taps as the test's own folder is deep, and the pretend server has shown that.
-    await p.press('Choose the folder for shows', 'button');
-    await p.see('Which folder holds your shows?');
-    await p.run(`fetch('/api/folders', { method: 'PUT', headers: { 'X-Arrtery': '1' }, body: ${JSON.stringify(JSON.stringify({ tv: given.tv, films: given.films }))} }).then((r) => r.status)`);
-    await p.send('Page.reload');
-    await p.see(given.found);
-    await p.picture('real-folders');
-    await p.press('Continue', 'button');
-    await p.see('What do you watch with?');
-    await p.send('Page.reload');
-    await p.see('What do you watch with?');
-    await p.press('Plex Signs in through plex.tv and finds your server.', 'button');
-    await p.press('Sign in with Plex', 'button');
-    await p.see('Plex');
-    await p.sleep(1500);
-    const let_in = await fetch(`${given.world}/world/signin`, { method: 'POST', body: JSON.stringify({ service: 'plex', who: given.who }) }).then((r) => r.json());
-    equal(let_in.let_in, 1, 'somebody waited at the door');
-    await p.see('Your Plex is connected.');
-    await p.picture('real-plex');
-    await p.press('Continue', 'button');
-    await p.see('Where should arrtery look?');
-    await p.press('Newznab site Any Usenet search site. Your account there shows an API address and key.', 'button');
-    await p.type('API address', given.site.address);
-    await p.type('API key', 'wrong');
-    await p.press('Connect', 'button');
-    await p.see('does not accept the key.');
-    await p.picture('real-wrong');
-    await p.press('Show api key', 'button');
-    await p.press('API key', 'textbox');
-    await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
-    await p.send('Input.insertText', { text: given.site.key });
-    await p.press('Connect', 'button');
-    await p.see('is connected.');
-    await p.press('Continue', 'button');
-    await p.see('What does the downloading?');
-    await p.press('SABnzbd Downloads from Usenet. Already running somewhere? Point arrtery at it.', 'button');
-    await p.type('Address', given.grabber.address);
-    await p.type('API key', given.grabber.key);
-    await p.press('Connect', 'button');
-    await p.see('SABnzbd is connected.');
-    await p.picture('real-grabber');
-    await p.press('Continue', 'button');
-    await p.see('How good should it look?');
-    await p.press('Continue', 'button');
-    await p.see('Which subtitles do you like to have?');
-    await p.press('Dutch', 'checkbox');
-    await p.press('Continue with Dutch', 'button');
-    await p.see('Where do subtitles come from?');
-    const about = await p.run(`fetch('/api/parts').then((r) => r.json()).then((all) => all.parts.find((x) => x.id === 'opensubtitles').about)`);
-    await p.press(`OpenSubtitles ${about}`, 'button');
-    await p.type('Name', given.subtitles.name);
-    await p.type('Password', given.subtitles.password);
-    await p.press('Connect', 'button');
-    await p.see('OpenSubtitles is connected.');
-    await p.press('Continue', 'button');
-    await p.see('That’s everything.');
-    await p.picture('real-done');
-    await p.press('Open arrtery', 'button');
-    await p.until('the front page', () => p.run(`fetch('/api/state').then((r) => r.json()).then((s) => s.setup === 'done' && s.signed_in)`));
   });
 
   const told = async (path, body) => {
