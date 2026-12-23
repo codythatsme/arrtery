@@ -98,7 +98,10 @@ fn what_nobody_guessed_can_be_looked_up() {
 
 #[test]
 fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
-    let stage = Stage::new(&[("GET /api/titles", Says::Body(200, NOTHING.into()))]);
+    // The picture of one can come later than what is known about it.
+    let mut bare = example("found.json");
+    bare["poster"] = serde_json::Value::Null;
+    let stage = Stage::new(&[("GET /api/titles", Says::Body(200, NOTHING.into())), ("GET /api/find/show/tvmaze%3A900044", Says::Body(200, bare.to_string()))]);
     let mut rt = open(&stage, Route::Library);
     search(&mut rt, "moth");
     see(&rt, "“moth” is not in your library.");
@@ -108,6 +111,7 @@ fn a_search_leads_on_to_everything_there_is_and_to_asking_for_it() {
     press_starting(&mut rt, "link", "The Moth Department, 2025, Show. Not in your library");
     assert_eq!(rt.state.route, Route::Found(Kind::Show, "tvmaze:900044".into()));
     see(&rt, "2 seasons, 16 episodes of 49 min");
+    assert_eq!(rt.elements().iter().filter(|e| e.text.as_deref() == Some("The Moth Department")).count(), 1, "no poster is drawn from its name");
     see(&rt, "In 1080p, standard, about 39 GB.");
     press(&mut rt, "radio", "Season 2");
     see(&rt, "In 1080p, standard, about 20 GB.");

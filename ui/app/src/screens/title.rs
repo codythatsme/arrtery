@@ -397,7 +397,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
         second.push(format!("Next look {}", words::until(at, m.clock, now)));
     }
     if !second.is_empty() {
-        words_of = words_of.child(l.small(second.join(". ")));
+        words_of = words_of.child(l.small(words::sentences(&second)));
     }
     if let (Status::Fetching, Some(got), Some(of)) = (u.status, u.got, u.bytes.filter(|b| *b > 0)) {
         words_of = words_of.child(el().h(5.0)).child(progress(l, "progress", got as f32 / of as f32, &format!("{} downloaded", u.title)));
@@ -407,7 +407,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
     let label = format!(
         "Episode {number}, {}. {}{}",
         u.title,
-        if second.is_empty() { String::new() } else { format!("{}. ", second.join(". ")) },
+        if second.is_empty() { String::new() } else { format!("{}. ", words::sentences(&second).trim_end_matches('.')) },
         day.filter(|_| u.status == Status::NotOut).unwrap_or_else(|| words::status(u.status).into())
     );
     // Everything about one episode is behind a press on it.

@@ -362,6 +362,14 @@ pub fn in_full(title: &TitleRef, label: Option<&str>) -> String {
     }
 }
 
+/// What the server says and what the app adds, one after the other. One alone stays as it is.
+pub fn sentences(all: &[String]) -> String {
+    match all {
+        [one] => one.clone(),
+        _ => all.iter().map(|s| format!("{}.", s.trim_end_matches('.'))).collect::<Vec<_>>().join(" "),
+    }
+}
+
 /// The languages the app offers by name. Another one shows as its code.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
@@ -498,6 +506,13 @@ mod tests {
         assert_eq!(day("2027-11-02", UTC, NOW), "November 2, 2027");
         write_like(Habits::english());
         assert_eq!([typed_number("3,5"), typed_number(" 14 "), typed_number("a lot"), typed_number("-2")], [Some(3.5), Some(14.0), None, None]);
+    }
+
+    #[test]
+    fn sentences_end_once() {
+        let s = |s: &[&str]| sentences(&s.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert_eq!(s(&["Looking for it now.", "Next look at 23:40"]), "Looking for it now. Next look at 23:40.");
+        assert_eq!([s(&[]), s(&["Watched by Sam"])], ["", "Watched by Sam"]);
     }
 
     #[test]

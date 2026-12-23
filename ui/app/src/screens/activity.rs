@@ -78,10 +78,9 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 
 fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
     let id = n.title.id;
-    let mut said = n.said.clone();
-    if let Some(at) = n.next_try {
-        said = format!("{said} Next look {}.", words::until(at, m.clock, now));
-    }
+    let mut said = vec![n.said.clone()];
+    said.extend(n.next_try.map(|at| format!("Next look {}", words::until(at, m.clock, now))));
+    let said = words::sentences(&said);
     let mut words = col().grow(1.0).shrink().gap(3.0).child(text(n.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
     if let Some(label) = &n.label {
         words = words.child(l.small(label.clone()));

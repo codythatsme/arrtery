@@ -163,7 +163,12 @@ pub fn found(m: &Model, l: &Look, now: i64) -> El {
         return scroller(l, col().w_full().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).gap(20.0).child(back(l)).child(missing(l, m.found.failed.as_ref())));
     };
     let f = &whole.found;
-    let title = f.as_title();
+    let mut title = f.as_title();
+    if title.poster.is_none() {
+        // The list they came from may have had a picture of it already.
+        let seen = m.finds.value.iter().flat_map(|all| &all.found).find(|it| it.kind == f.kind && it.key() == f.key());
+        title.poster = seen.and_then(|it| it.poster.clone());
+    }
     let episodes: u32 = whole.seasons.iter().filter(|s| s.number > 0).map(|s| s.units).sum();
     let mut facts: Vec<String> = f.year.iter().map(u32::to_string).collect();
     facts.push(if f.kind == Kind::Show { "Show".into() } else { "Film".into() });
