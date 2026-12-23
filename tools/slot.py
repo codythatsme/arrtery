@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a heavy command when one of a few machine-wide slots is free, at low priority.
 
-    dev/slot.py blood build app.main
+    ./dev slot blood build app.main
 
 Several checkouts may be building at once. Compilers here use one to two gigabytes each.
 ARRTERY_SLOTS sets how many run together (default 2).
