@@ -1,13 +1,16 @@
 """A pretend OpenSubtitles.com REST API (https://opensubtitles.stoplight.io/docs/opensubtitles-api).
 
 * Every request needs `Api-Key` and a `User-Agent`.
-* A search whose parameters are not in alphabetical order, in small letters and without leading zeros is
-  answered with a redirect to the tidy address. Send it tidy, or follow it.
+* A search whose parameters are not in alphabetical order, in small letters, without leading zeros and without
+  what is the default anyway is answered with a redirect to the tidy address. Send it tidy, or follow it.
+* Machine translations are left out unless asked for; those by "AI" are there unless asked not to be.
 * `moviehash_match` is only there when a hash was sent. Matches come first.
 * Downloading counts when the link is made, not when the file is fetched. Over the quota it is 406.
 * Downloading needs a login. Some keys let people download a few without one; its own pages disagree about it, so
   here that is a switch: `./dev world limits service=opensubtitles anonymous=1`.
-* A login gives a token and the host to use from then on.
+* A login gives a token, good for 24 hours, and the host to use from then on: another one for who pays, which is a
+  switch here (`vip=1`).
+* On /download almost everything is a 406: a used up quota, a wrong file_id, and a token that is no good any more.
 """
 import hashlib
 import urllib.parse
@@ -18,6 +21,7 @@ from .serve import Reply, as_json
 
 KEY, USER, PASSWORD = "pretend-opensubtitles-key", "rowanhale", "pretend-password"
 TOKEN = "pretend.opensubtitles.token"
+DEFAULTS = {"ai_translated": "include", "machine_translated": "exclude", "hearing_impaired": "include", "foreign_parts_only": "include", "trusted_sources": "include", "moviehash_match": "include", "type": "all", "page": "1"}
 QUOTA = 20
 UNNAMED = 5
 SPEAKS = ["en", "es", "de", "fr", "nl"]
@@ -28,6 +32,7 @@ class OpenSubtitles:
         self.world = world
         self.left, self.used, self.renews = QUOTA, 0, world.now() + 86400
         self.links = {}
+        self.tokens, self.vip = {}, False           # token -> when it was given
         self.anonymous, self.unnamed = False, 0     # whether the key allows it, and how many went that way today
 
     def answer(self, r, refuse):
@@ -51,8 +56,11 @@ class OpenSubtitles:
             ask = r.json() or {}
             if ask.get("username") != USER or ask.get("password") != PASSWORD:
                 return as_json({"message": "Error, invalid username/password", "status": 401}, 401)
-            return as_json({"user": about, "base_url": "api.opensubtitles.com", "token": TOKEN, "status": 200})
-        signed_in = r.header("Authorization") == "Bearer " + TOKEN
+            token = "{}.{}".format(TOKEN, len(self.tokens) + 1)
+            self.tokens[token] = self.world.now()
+            return as_json({"user": dict(about, vip=self.vip), "base_url": "vip-api.opensubtitles.com" if self.vip else "api.opensubtitles.com", "token": token, "status": 200})
+        shown = r.header("Authorization")
+        signed_in = self.tokens.get(shown[len("Bearer "):], 0) > self.world.now() - 86400 if shown.startswith("Bearer ") else False
         if path == "/logout":
             return as_json({"message": "token successfully destroyed", "status": 200})
         if path == "/infos/user":
@@ -62,7 +70,7 @@ class OpenSubtitles:
         if path == "/infos/formats":
             return as_json({"data": {"output_formats": ["srt", "sub", "mpl", "webvtt", "dfxp", "txt"]}})
         if path == "/subtitles":
-            tidy = sorted((k.lower(), self.tidy(k.lower(), v)) for k, v in r.query)
+            tidy = sorted((k.lower(), self.tidy(k.lower(), v)) for k, v in r.query if v.lower() != DEFAULTS.get(k.lower()))
             if tidy != r.query:
                 return Reply(301, "", headers=[("Location", "{}{}/api/v1/subtitles?{}".format(r.base, "/at/" + r.host if r.host else "/opensubtitles", urllib.parse.urlencode(tidy)))])
             return self.search(r)
@@ -74,6 +82,8 @@ class OpenSubtitles:
     def tidy(k, v):
         if k in ("imdb_id", "parent_imdb_id", "tmdb_id", "parent_tmdb_id"):
             v = v.lower().lstrip("t").lstrip("0")
+        if k == "languages":
+            v = ",".join(sorted(v.split(",")))
         return v.lower()
 
     def subtitles(self, unit):
@@ -88,6 +98,7 @@ class OpenSubtitles:
         if posts:
             out.append((self.number(unit, 8, 0), "en", posts[0], {"hearing_impaired": True}))
             out.append((self.number(unit, 8, 1), "en", None, {"ai_translated": True}))
+            out.append((self.number(unit, 8, 3), "en", None, {"machine_translated": True}))
             if unit.title.language == "en":
                 out.append((self.number(unit, 8, 2), "en", posts[-1], {"foreign_parts_only": True}))
                 out += [(self.number(unit, 9, m), "en", p, {}) for m, p in enumerate(posts[:1])]
@@ -115,8 +126,8 @@ class OpenSubtitles:
                     ours = any(all(w in words for w in plain(n).split()) for n in t.names()) and (t.kind == "film" or "s{:02d}e{:02d}".format(*u.tmdb) in words)
                 if ours or a("moviehash"):
                     found += [(u, s, ours) for s in self.subtitles(u) if not languages or s[1] in languages] if ours or self.hashes(u, a("moviehash")) else []
-        for flag in ("hearing_impaired", "foreign_parts_only", "ai_translated"):
-            how = a(flag)
+        for flag in ("hearing_impaired", "foreign_parts_only", "ai_translated", "machine_translated"):
+            how = a(flag) or DEFAULTS[flag]
             if how == "only":
                 found = [f for f in found if f[1][3].get(flag)]
             elif how == "exclude":
@@ -148,19 +159,21 @@ class OpenSubtitles:
         return {"id": str(number), "type": "subtitle", "attributes": attributes}
 
     def download(self, r, signed_in):
+        if r.header("Authorization") and not signed_in:
+            return as_json({"message": "invalid token"}, 406)
         if not signed_in and not self.anonymous:
             return as_json({"message": "invalid token", "status": 401}, 401)
         ask = r.json() or {}
         number = str(ask.get("file_id", ""))
         found = next(((u, s) for t in self.world.catalogue.titles for u in t.units if number.startswith(str(u.ident)) for s in self.subtitles(u) if str(s[0]) == number), None)
         if not found:
-            return as_json({"errors": ["file_id is invalid"], "status": 400}, 400)
+            return as_json({"message": "Invalid file_id", "status": 406}, 406)
         wait = int(self.renews - self.world.now())
         words = "{:02d} hours and {:02d} minutes".format(wait // 3600, wait // 60 % 60)
         when = {"reset_time": words, "reset_time_utc": iso(self.renews, "%Y-%m-%dT%H:%M:%S.000Z")}
         most, used, left = (QUOTA, self.used, self.left) if signed_in else (UNNAMED, self.unnamed, UNNAMED - self.unnamed)
         if left <= 0:
-            return as_json(dict({"requests": used + 1, "remaining": 0, "message": "You have downloaded your allowed {} subtitles for 24h.Your quota will be renewed in {} ({} UTC) ".format(most, words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when), 406)
+            return as_json(dict({"requests": used + 1, "remaining": -1, "message": "You have downloaded your allowed {} subtitles for 24h.Your quota will be renewed in {} ({} UTC) ".format(most, words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when), 406)
         used, left = used + 1, left - 1
         if signed_in:
             self.left, self.used = left, used

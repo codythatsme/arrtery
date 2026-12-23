@@ -57,11 +57,11 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 |---|---|
 | `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `stop`, `run`. |
 | `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
-| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`), `slow` (thirty times), `fake` (a 90-second clip), `fine`. |
+| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`), `slow` (thirty times), `fake` (a 90-second clip), `fine`. `posts/<id>` with `video=1` has the video itself, in base64, and what OpenSubtitles calls it. |
 | `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
 | `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, and SABnzbd's own switches such as `pause_on_pwrar`. |
 | `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself, `after=1` lets one question go well first, and `only=history` leaves everything alone that has no such thing in its address. |
-| `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, and `anonymous=1` for a key that lets people download without signing in. |
+| `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, `anonymous=1` for a key that lets people download without signing in, and `vip=1` for an account that is sent to another host. |
 | `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. `old_keys=1`: Jellyfin takes a key the old ways too, which since 12 it does only for owners who turned that on. |
 | `shelve` | `folder`, `titles`: put a finished collection there, neatly named. |
 | `watching` `watching/<id>` | Start with `who`, `unit`, and maybe `server`, `at`, `player`, `away`, `delivery` (`direct`, `remux`, `convert`), `paused`. Change with POST, stop with DELETE. |
