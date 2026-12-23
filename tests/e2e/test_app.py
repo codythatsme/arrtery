@@ -14,7 +14,7 @@ from harness import BIN, E2E, ROOT, WEB, call, free_port, play
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
 class App(E2E):
     def test_it_opens_on_the_first_step_of_setup(self):
-        play(self.server.address, "", wait=120)
+        play(self.server.address, "")
         self.assertNotIn("problem: ", self.server.tail())
 
     def test_everything_the_list_names_can_be_had_in_every_packing(self):

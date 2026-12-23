@@ -40,6 +40,8 @@ function chromium() {
   throw new Error('No Chromium found. Run ./dev setup, or set ARRTERY_CHROME to one.');
 }
 
+// A shared machine that draws without a GPU, beside five other parts of ./dev verify, needs longer for everything.
+const PATIENCE = process.env.CI ? 3 : 1;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const firstLine = (stream, match) => new Promise((done, fail) => {
   let said = '';
@@ -119,7 +121,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
       },
       words: () => page.run(`document.querySelector('[data-rune-a11y]')?.innerText ?? ''`),
       async until(what, test, ms = 15000) {
-        for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await test()) return;
+        for (const end = Date.now() + ms * PATIENCE; Date.now() < end; await sleep(50)) if (await test()) return;
         await page.picture('failed').catch(() => {});
         throw new Error(`waited too long for ${what}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
       },
