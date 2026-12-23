@@ -1,0 +1,23 @@
+"""What `./dev setup` downloads, by exact version and checksum. CI's cache key is a hash of this file.
+
+Rust and Rune are pinned where Cargo reads them: ui/rust-toolchain.toml and ui/Cargo.toml.
+"""
+
+BLOOD = "0.0.19"
+BLOOD_SHA256 = {
+    "macos-arm64": "7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128",
+    "linux-x86_64": "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8",
+    "linux-arm64": "248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90",
+}
+BLOOD_INSTALLER_SHA256 = "2e2c0e901fda87443130bc45e69678974c581a466e645b441b3dc0d0dfe44ab8"
+
+# Only the browser that takes the screenshots.
+CHROME = "159.0.8154.112"
+CHROME_SHA256 = {
+    "macos-arm64": "8f64b835cbc04ab0a6f6cf014fcf5b1acd97bc386045e96d5e3d8fddc9714a54",
+    "linux-x86_64": "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
+    "linux-arm64": "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00",
+}
+
+SQLITE = ("2026", "3550000")
+SQLITE_SHA3_256 = "d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214"
