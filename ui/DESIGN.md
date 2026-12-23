@@ -5,7 +5,7 @@ For a household, not for a server room. Somebody opens it on a sofa to see wheth
 1. **It speaks in sentences.** Every screen opens with one: *Salt and Satellites is ready to watch.* *Sam and Noor asked for something.* *Everything works.* Not a title, not a row of numbers. If a screen has nothing to say, that is what it says. The library counts itself: *318 titles are in your library.*
 2. **Posters are the decoration.** They bring the colour; everything else keeps out of their way. The page takes its light from the poster it is about. No cards, no panels, no grey boxes: space and a hairline are enough.
 3. **Red means it is moving.** The accent is for what is alive right now: a download, somebody watching, the step you are on. Never a button, never an error. When nothing moves, nothing is red.
-4. **Trouble is amber and has words.** What went wrong, that nothing is lost, and what to do. Never a code, never colour alone. It comes before how long something takes. Trouble that mends itself is no trouble: it has a clock and says when it goes on, in Settings only.
+4. **Trouble is amber and has words.** What went wrong, that nothing is lost, and what to do. Never a code, never colour alone. It comes before how long something takes. Pressing it leads to where it can be mended, and what it is about is open there, never folded away. Trouble that mends itself is no trouble: it has a clock and says when it goes on, in Settings only.
 5. **Ready goes without saying.** A library is a place where things are ready. Only the rest is labelled.
 
 The code is `app/src/look/`. Change it and this page together.
@@ -73,7 +73,7 @@ Springs, from `look::motion`, and each explains something:
 | `MOVE` | 0.38 s | the mark in the navigation slides to where you went; a step of setup comes from the side you are heading to |
 | `FLOW` | 0.9 s | progress. Slow, so a jump in the numbers still reads as one thing flowing |
 
-A beating dot means something is alive; three dots in a button mean it is being worked on. Nothing moves on its own to look busy, and nothing moves on the first frame. Reduce Motion is Rune's to honour, and it does.
+A beating dot means something is alive; three dots, in a button or where a list will be, mean it is being worked on. Nothing moves on its own to look busy, and nothing moves on the first frame. Reduce Motion is Rune's to honour, and it does.
 
 ## Without a mouse, without a server
 
@@ -88,6 +88,39 @@ A slow start shows how far it is, says after five seconds what it is doing, and 
 One decision to a screen: the question, why it matters in a sentence, the answer, and one way on. What a connection needs is drawn from the part's own settings. Only what is needed shows; the rest is behind *More choices*. Everything is tried before it is kept, and what is wrong is said under the field it is about. Where skipping is allowed the button says what you are choosing (*I don't have one yet*), not *Skip*. Look and Size are shown as what they cost: gigabytes an hour, and how many hours fit on the disk.
 
 On a desk the other half of the window shows how the pieces fit together, from finding to watching, with the one we are talking about lit and the finished ones filled in. It is the whole idea of arrtery on one line.
+
+## Settings
+
+The picture beside setup, grown up: the way from finding to watching, with who does what at each step. Six steps across a desk, down a phone. A step in ink works; one that waits for you is amber; one that is empty is an outline, says what is not possible without it, and has a way to add it. So whatever setup let people do later has its place here. What is not on that way (people, names, the owner) stands below it.
+
+Every line leads to one question on a page of its own, laid out the same everywhere (`screens::page::sheet`): on a desk the question left and the answer right, on a phone the answer below and the main button under the thumb. It is the question setup asks, from the same code: `choices.rs`, `connecting.rs`, `form.rs`.
+
+- Nothing is saved while somebody chooses, except what is one press by itself, such as trusting a person. *Save* is dead until something changed, and leads back with one word: *Saved.*
+- What cannot be taken back asks once more, in place, with what is lost and what is not. The harmless answer has the keyboard. The other one is in ink like any main button: red still means moving.
+- What the screen changes at once, it changes back when the server says no, and says why.
+- An order is two buttons beside each line, not something to drag.
+
+## The first day
+
+After setup the front page says how far it is, *412 of 1,596 recognised*, and fills with posters, newest first. It says that nothing is moved or changed, and that the page can be closed. When nobody outside answers, the bar loses its colour and the line under it says why and until when.
+
+A folder nobody can name is a question to itself: its name, what makes it unclear, and guesses as posters. One press answers and the next one comes. *Ask me later* and *Leave it alone* are always there, and so is a search for what nobody guessed.
+
+## Asking
+
+The search in the library goes on below it: *Everything there is*. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. There is one main button, and it says what it gets.
+
+On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it. A list of copies says of each, in a sentence, why it is or is not the one. Its raw name is there for those who read such names, last and quiet.
+
+## Before the app is there
+
+The app is five megabytes, and a phone far from home needs half a minute for them. What it will say first is known after two small answers, so `web/index.html` says it meanwhile, where it will stand: at 1.6 megabits after about a second and a half. `ui/browser.mjs far` fails when it takes longer than two.
+
+## Letters and numbers
+
+Our font has the Latin alphabets. Everything else is drawn with the fonts of the browser or the system, which costs nothing to download: Japanese, Korean, Chinese, Cyrillic, Greek, Arabic, Hebrew, Thai and Hindi are looked at in `library-letters` and in Chromium. Arabic and Hebrew begin at the right by themselves. A poster drawn from a title breaks those lines where that script may be broken.
+
+The words are English. Numbers, dates and the time of day are written as the reader's browser or system says (`words::Habits`): *1,284* or *1.284*, *24 December* or *December 24*, *23:40* or *11:40 PM*.
 
 ## Words
 
@@ -111,7 +144,7 @@ Icons are drawn for arrtery on a 24 grid with one round pen, 1.8 wide.
 ui/shots.py --build    # all of it: the drawings, the browser build, and Chromium using it. ./dev ui does this
 ui/shots.py --quick    # only the drawings: every screen, both themes, phone and desk
 ./dev look             # the app with example data on http://localhost:4749, in a browser of your own
-./dev look --fresh     # the same, from the first step of setup
+./dev look --fresh     # the same, from the first step of setup, and then a first day that takes half a minute
 ```
 
 `arrtery-proof home` (in `$CARGO_TARGET_DIR/debug`) draws only what has "home" in its name, and `ARRTERY_SIZE=320x568` draws it at that size.
