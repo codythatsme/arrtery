@@ -1,0 +1,109 @@
+/// What the laws do not ask: the many ways in which people set SABnzbd up. Against tools/world, over the real libcurl.
+namespace sabnzbd
+
+fn with(kit: arrtery.Kit, key: str, value: str) -> arrtery.Kit {
+    let settings = kit.settings.clone()
+    settings.insert(key.clone(), value.clone())
+    arrtery.Kit { settings, roots: kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" }
+}
+fn order_of(base: str, id: str, sort: trial.Sort) -> arrtery.Order needs { arrtery.Web } fails { arrtery.Snag } {
+    arrtery.Order { id: id.clone(), title: "Copperwing.2025.$id.1080p", parcel: parcel_of(base, sort, id) ?? fail snag(.Unclear, "no parcel") }
+}
+/// Time passes until the job has come to its end.
+fn end_of_job(base: str, id: str) -> arrtery.State needs { arrtery.Grabber, arrtery.Web } fails { arrtery.Snag } {
+    for _ in 0..40 {
+        pull(base, "clock", TICK)
+        if arrtery.Grabber.look()?.jobs.find({ j => j.id == id }) is .Some(j) && (j.state is .Done | .Failed { .. }) { return j.state.clone() }
+    }
+    waits(.Unclear, "it never ended")
+}
+/// Where its files are, or the words for why nobody can say.
+fn handed(id: str) -> str needs { arrtery.Grabber } {
+    try { std.text.show(arrtery.Grabber.files(id)?) } catch { arrtery.Snag { cause, said, .. } => "$cause: $said" }
+}
+fn world_with(sab: str) -> str { "{\"seconds\": 6, $sab}" }
+
+test "from the first download to the last: a category is made, a container's folder is understood, and nothing is left" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            // It runs in a container, and calls the folder something else.
+            world.tell(base, "sab", world_with("\"downloads_as\": \"/downloads\""))?
+            let home = home_of(base)?
+            let mine = kit_for(base, home)
+            let kit = arrtery.Kit { settings: mine.settings.clone(), home: "", roots: [arrtery.Root { id: "done", theirs: "/downloads/complete/" }] }
+            provide { Sabnzbd(kit) } {
+                let first = arrtery.Grabber.look()?
+                assert first.jobs == [] && first.room == 3 && first.hints.len() == 1 && first.hints[0].contains("no category called “arrtery”")
+                arrtery.Grabber.put(order_of(base, "k3-1", .Good)?)?
+                assert arrtery.Grabber.look()?.hints == []
+                assert end_of_job(base, "k3-1")? == .Done
+                let files = arrtery.Grabber.files("k3-1")?
+                assert files.len() == 1 && files[0].hold == .Yours { at: arrtery.Place { root: "done", path: "arrtery/Copperwing.2025.k3-1.1080p.[k3-1]" } }
+                assert std.sys.Fs.list("$home/downloads/complete/arrtery/Copperwing.2025.k3-1.1080p.[k3-1]")?.len() > 0
+                arrtery.Grabber.drop("k3-1", .AfterUse)?
+                assert arrtery.Grabber.look()?.jobs == []
+                // Letting go of it did not take the files, for they are not SABnzbd's any more.
+                assert std.sys.Fs.list("$home/downloads/complete/arrtery/Copperwing.2025.k3-1.1080p.[k3-1]")?.len() > 0
+            }
+            // Told of the wrong folder, it says which one it does not know: before anything is downloaded, and after.
+            provide { Sabnzbd(mine) } {
+                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("/downloads/complete") })
+                arrtery.Grabber.put(order_of(base, "k3-2", .Good)?)?
+                assert end_of_job(base, "k3-2")? == .Done
+                let said = handed("k3-2")
+                assert said.starts_with("Cause.Setup") && said.contains("/downloads/complete/arrtery/")
+            }
+            assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+        }
+    }
+}
+test "whatever a person has set up in SABnzbd is noticed, and nobody loses a file by it" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            let kit = kit_for(base, home_of(base)?)
+            // No folders of their own.
+            world.tell(base, "sab", world_with("\"categories\": {\"loose\": \"loose*\", \"arrtery\": \"arrtery\"}"))?
+            provide { Sabnzbd(with(kit, "category", "loose")) } {
+                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("ends in *") })
+                arrtery.Grabber.put(order_of(base, "k3-3", .Good)?)?
+                assert end_of_job(base, "k3-3")? == .Done && handed("k3-3").contains("not its own folder")
+            }
+            // A script that always fails, and settings that may not be changed.
+            world.tell(base, "sab", "{\"script_fails\": 1, \"locked\": 1}")?
+            provide { Sabnzbd(with(kit, "category", "elsewhere")) } {
+                arrtery.Grabber.put(order_of(base, "k3-4", .Good)?)?
+                assert end_of_job(base, "k3-4")? == .Done && handed("k3-4").contains("Hold.Yours")
+                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("script") })
+            }
+            // It throws away what looks like something it has had. The order says so, and the post is not blamed.
+            world.tell(base, "sab", "{\"script_fails\": 0, \"no_dupes\": 1}")?
+            provide { Sabnzbd(kit) } {
+                let again = order_of(base, "k3-3", .Good)?
+                let said = try {
+                    arrtery.Grabber.put(arrtery.Order { id: "k3-5", title: again.title.clone(), parcel: again.parcel.clone() })?
+                    "taken"
+                } catch { arrtery.Snag { cause, said, .. } => "$cause: $said", arrtery.Fault { said, .. } => "fault: $said" }
+                assert said.starts_with("Cause.Setup") && said.contains("duplicate")
+                // Held back instead of thrown away: it is told to go on.
+                world.tell(base, "sab", "{\"no_dupes\": 2}")?
+                arrtery.Grabber.put(arrtery.Order { id: "k3-6", title: again.title.clone(), parcel: again.parcel.clone() })?
+                assert end_of_job(base, "k3-6")? == .Done
+            }
+            // It speaks German, and says it in German.
+            world.tell(base, "sab", "{\"no_dupes\": 0, \"language\": \"de\", \"pause_on_pwrar\": 0, \"sentences\": {\"Unpacking failed, archive requires a password\": \"Entpacken fehlgeschlagen, das Archiv ist gesichert\"}}")?
+            provide { Sabnzbd(kit) } { let _ = arrtery.Grabber.look()? }
+            assert world.look(base, "requests?service=sabnzbd")?.contains("translate")
+
+            for (key, words) in [("pretend-sabnzbd-nzb-key", "NZB key"), ("wrong", "does not accept this API key")] {
+                provide { Sabnzbd(with(kit, "key", key)) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains(words) }
+            }
+            provide { Sabnzbd(with(kit, "address", "$base/newznab")) } { assert (try arrtery.Grabber.look()) is .Err(arrtery.Snag { cause: .Setup, .. }) }
+            provide { Sabnzbd(with(kit, "address", "http://127.0.0.1:9")) } { assert (try arrtery.Grabber.look()) is .Err(arrtery.Snag { cause: .Offline, .. }) }
+            assert world.look(base, "requests?unknown=1&service=sabnzbd")?.trim() == "[]"
+        }
+    }
+}

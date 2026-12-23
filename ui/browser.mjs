@@ -527,14 +527,30 @@ if (real) {
     await p.see('is connected.');
     await p.press('Continue', 'button');
     await p.see('What does the downloading?');
-    await p.press('Do this later', 'button');
+    await p.press('SABnzbd Downloads from Usenet. Already running somewhere? Point arrtery at it.', 'button');
+    await p.type('Address', given.grabber.address);
+    await p.type('API key', given.grabber.key);
+    await p.press('Connect', 'button');
+    await p.see('SABnzbd is connected.');
+    await p.picture('real-grabber');
+    await p.press('Continue', 'button');
     await p.see('How good should it look?');
     await p.press('Continue', 'button');
     await p.see('Which subtitles do you like to have?');
     await p.press('Dutch', 'checkbox');
     await p.press('Continue with Dutch', 'button');
+    await p.see('Where do subtitles come from?');
+    const about = await p.run(`fetch('/api/parts').then((r) => r.json()).then((all) => all.parts.find((x) => x.id === 'opensubtitles').about)`);
+    await p.press(`OpenSubtitles ${about}`, 'button');
+    await p.type('Name', given.subtitles.name);
+    await p.type('Password', given.subtitles.password);
+    await p.press('Connect', 'button');
+    await p.see('OpenSubtitles is connected.');
+    await p.press('Continue', 'button');
     await p.see('That’s everything.');
     await p.picture('real-done');
+    await p.press('Open arrtery', 'button');
+    await p.until('the front page', () => p.run(`fetch('/api/state').then((r) => r.json()).then((s) => s.setup === 'done' && s.signed_in)`));
   });
 
   const told = async (path, body) => {

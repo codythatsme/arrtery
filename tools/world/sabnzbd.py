@@ -10,8 +10,12 @@ It really does keep a queue, take its time by the world's clock and leave files 
 * A second job of the same name gets a folder with ".1" on the end.
 * Deleting a finished job from the history leaves its files. Deleting really means "to the archive".
 * A wrong key is 403 with a line of plain text, not JSON.
-* When the disk is full it pauses itself.
+* When the disk is full it pauses itself, and stays paused when there is room again unless "Auto resume" is on.
+* It tries every password it was given: beside the NZB, and in as many <meta type="password"> as its head has.
+* A category whose folder ends in * gives its jobs no folder of their own.
+* A script may call a finished job a failure. Its files are in their place all the same.
 """
+import html
 import os
 import random
 import re
@@ -34,7 +38,7 @@ UNDERSTOOD = {
     ("queue", ""): LISTS, ("queue", "delete"): {"del_files"}, ("queue", "purge"): {"search", "del_files"}, ("queue", "priority"): {"value2"}, ("queue", "rename"): {"value2", "value3"},
     ("history", ""): LISTS | {"failed_only", "status", "archive", "last_history_update"}, ("history", "delete"): {"search", "archive", "del_files"},
     "addfile": ADDS, "addurl": ADDS, "switch": {"value2"}, "change_cat": {"value2"}, "retry": {"password"}, "fullstatus": LISTS | {"skip_dashboard"}, "status": LISTS | {"skip_dashboard"},
-    "get_config": {"section", "keyword"},
+    "get_config": {"section", "keyword"}, "set_config": {"section", "keyword", "dir", "pp", "script", "priority", "newzbin", "order"}, "translate": set(), "cancel_pp": set(),
 }
 
 
@@ -49,6 +53,7 @@ class Job:
         self.left_queue = None
         self.phase, self.failed, self.storage, self.completed = None, "", "", None
         self.archived, self.took = False, 0
+        self.words = []         # passwords from the head of the NZB
 
 
 class Sabnzbd:
@@ -66,8 +71,11 @@ class Sabnzbd:
         self.incomplete = os.path.join(world.home, "downloads", "incomplete")
         self.complete_as = None                 # what it calls that folder, when it runs in a container
         self.categories = {"*": "", "movies": "movies", "tv": "tv"}
-        self.misc = {"pause_on_pwrar": 1, "no_dupes": 0, "no_smart_dupes": 0, "enable_tv_sorting": 0, "auto_sort": "", "pre_check": 0,
-                     "fail_hopeless_jobs": 1, "action_on_unwanted_extensions": 0, "history_retention": "0", "deobfuscate_final_filenames": 1,
+        self.sorters = []                       # [{name, is_active, sort_cats}]
+        self.script_fails = self.locked = False
+        self.sentences = {}                     # what `translate` answers, when it does not speak English
+        self.misc = {"language": "en", "fulldisk_autoresume": 0, "history_retention_option": "all", "history_retention_number": 1, "pause_on_pwrar": 1, "no_dupes": 0, "no_smart_dupes": 0, "enable_tv_sorting": 0, "auto_sort": "", "pre_check": 0,
+                     "fail_hopeless_jobs": 1, "action_on_unwanted_extensions": 0, "deobfuscate_final_filenames": 1,
                      "propagation_delay": 0, "top_only": 0, "direct_unpack": 0, "bandwidth_max": ""}
         for d in (self.complete, self.incomplete):
             os.makedirs(d, exist_ok=True)
@@ -123,7 +131,7 @@ class Sabnzbd:
         return 0, ""
 
     def opens(self, job):
-        return bool(job.post.password) and job.password == job.post.password
+        return bool(job.post.password) and job.post.password in [job.password] + job.words
 
     def leave(self, job, at, failed=""):
         self.queue.remove(job)
@@ -161,9 +169,11 @@ class Sabnzbd:
             return self.end(job, at, "_FAILED_")
         self.unpack(job)
         self.end(job, at, "")
+        if self.script_fails:
+            job.phase, job.failed = "Failed", "Script exit code is 1"
 
     def folder(self, job, prefix=""):
-        return os.path.join(self.complete, self.categories.get(job.cat, ""), prefix + job.name)
+        return os.path.join(self.complete, self.categories.get(job.cat, "").rstrip("*"), prefix + job.name)
 
     def unpack(self, job):
         there = self.folder(job, "_UNPACK_")
@@ -190,6 +200,12 @@ class Sabnzbd:
                 videos = [f for f in os.listdir(final) if re.fullmatch(r"[0-9a-f]{32}\.mkv", f)]
                 if len(videos) == 1:
                     os.replace(os.path.join(final, videos[0]), os.path.join(final, job.name + ".mkv"))
+            if self.categories.get(job.cat, "").endswith("*"):
+                shared = os.path.dirname(final)
+                for f in os.listdir(final):
+                    os.replace(os.path.join(final, f), os.path.join(shared, f))
+                os.rmdir(final)
+                final = shared
         job.storage, job.completed, job.phase = final, at, "Failed" if job.failed else "Completed"
         self.changed += 1
 
@@ -217,7 +233,7 @@ class Sabnzbd:
             return Reply(403, "API Key Incorrect")
         name, value = r.arg("name", ""), r.arg("value", "")
         # A real one passes over what it does not know. Here it would hide that this world lacks something.
-        strange = sorted({k for k, _ in r.query} - ALWAYS - UNDERSTOOD.get((mode, name), UNDERSTOOD.get(mode, set())))
+        strange = sorted({k for k, _ in r.query + r.form()[0]} - ALWAYS - UNDERSTOOD.get((mode, name), UNDERSTOOD.get(mode, set())))
         if strange:
             return {"status": False, "error": "not implemented in this world: {}".format(", ".join(strange))}
         words = (r.arg("search") or "").lower()
@@ -309,6 +325,24 @@ class Sabnzbd:
             return {"scripts": ["None"]}
         if mode == "get_config":
             return {"config": self.show_config(r)}
+        if mode == "set_config":
+            if self.locked:
+                return {"status": False, "error": "Configuration locked"}
+            if r.arg("section") == "categories" and name:
+                self.categories[name] = r.arg("dir", self.categories.get(name, ""))
+                return {"config": {"categories": [c for c in self.show_config(r)["categories"] if c["name"] == name]}}
+            if r.arg("section") == "misc" and r.arg("keyword") in self.misc:
+                self.misc[r.arg("keyword")] = value
+                return {"config": {"misc": {r.arg("keyword"): value}}}
+            return {"status": False, "error": "not implemented"}
+        if mode == "translate":
+            return {"value": self.sentences.get(value, value)}
+        if mode == "cancel_pp":
+            hit = [j for j in self.history if j.id in which and j.completed is None]
+            for j in hit:
+                j.failed, j.left_queue = "Post-processing was aborted", min(j.left_queue, self.world.now() - self.gap)
+                self.end(j, self.world.now(), "_FAILED_")
+            return {"status": True, "nzo_ids": which} if hit else {"status": False, "error": "item does not exist"}
         if mode == "warnings":
             if name == "clear":
                 self.warnings = []
@@ -364,10 +398,12 @@ class Sabnzbd:
         got = files.get("name") or files.get("nzbfile")
         if not got:
             return {"status": False, "error": "expects one parameter"}
-        post, password = self.read(got[1])
+        post, words = self.read(got[1])
         if not post:
             return {"status": False, "nzo_ids": []}
-        job = self.new(r, re.sub(r"\.nzb$", "", os.path.basename(got[0]), flags=re.I), post, password)
+        job = self.new(r, re.sub(r"\.nzb$", "", os.path.basename(got[0]), flags=re.I), post, words[0] if words else "")
+        if job:
+            job.words = words
         return {"status": bool(job), "nzo_ids": [job.id] if job else []}
 
     def add_url(self, r):
@@ -391,8 +427,8 @@ class Sabnzbd:
         """Which post an NZB describes: the message ids say so."""
         text = nzb.decode("utf-8", "replace")
         m = re.search(r">([0-9a-f]{20})\.01\.1@world\.example<", text)
-        secret = re.search(r'<meta type="password">([^<]*)</meta>', text)
-        return (self.world.post(m.group(1)) if m else None), (secret.group(1) if secret else "")
+        words = [html.unescape(w) for w in re.findall(r'<meta type="password">([^<]*)</meta>', text)]
+        return (self.world.post(m.group(1)) if m else None), words
 
     # Showing ----------------------------------------------------------------------------------------------------
 
@@ -478,10 +514,10 @@ class Sabnzbd:
         return out
 
     def show_config(self, r):
-        misc = dict(self.misc, download_dir=self.theirs(self.incomplete), complete_dir=self.theirs(self.complete), api_key="*" * 10, nzb_key="*" * 10, host="127.0.0.1", port="8080", language="en")
+        misc = dict(self.misc, download_dir=self.theirs(self.incomplete), complete_dir=self.theirs(self.complete), api_key="*" * 10, nzb_key="*" * 10, host="127.0.0.1", port="8080")
         cats = [{"name": n, "order": i, "pp": "3" if n == "*" else "", "script": "None" if n == "*" else "Default", "dir": d, "newzbin": "", "priority": 0 if n == "*" else -100}
                 for i, (n, d) in enumerate(self.categories.items())]
-        everything = {"misc": misc, "categories": cats, "servers": [{"name": "News One", "displayname": "News One", "host": "news.example", "port": 563, "connections": 20, "ssl": 1, "enable": 1,
+        everything = {"misc": misc, "categories": cats, "sorters": self.sorters, "servers": [{"name": "News One", "displayname": "News One", "host": "news.example", "port": 563, "connections": 20, "ssl": 1, "enable": 1,
                                                                     "username": "someone", "password": "*" * 10, "retention": 0, "priority": 0}]}
         section, keyword = r.arg("section"), r.arg("keyword")
         if not section:
@@ -501,6 +537,8 @@ class Sabnzbd:
     def set(self, change):
         if "full" in change:
             self.full = bool(change["full"])
+            if not self.full and self.misc["fulldisk_autoresume"]:
+                self.paused = False
             if self.full:
                 self.paused = True
                 self.warnings.append({"type": "ERROR", "text": "Disk full! Forcing Pause", "time": int(self.world.now()), "origin": "sabnzbd"})
@@ -509,6 +547,12 @@ class Sabnzbd:
         for k in ("seconds", "gap"):
             if k in change:
                 setattr(self, k, float(change[k]))
+        for k in ("script_fails", "locked"):
+            if k in change:
+                setattr(self, k, str(change[k]).lower() in ("1", "true"))
+        for k in ("sorters", "sentences"):
+            if k in change:
+                setattr(self, k, change[k])
         if "downloads_as" in change:
             self.complete_as = change["downloads_as"]
         for k in self.misc:
