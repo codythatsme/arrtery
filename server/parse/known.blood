@@ -98,23 +98,38 @@ priv fn add_name(mut k: Known, t: Title, name: str, base: Key) {
         key.must = key.must || !key.main
         end = end - 1
     }
+    // An alias such as "Hoshi no Umi S2" also teaches us "Hoshi no Umi", but not that it means season 2.
+    let short: Option<u64> = .None
+    if !key.main {
+        for from in 1..end {
+            if season_at(w, from) is .Some(s) && from + s.used == end {
+                short = .Some(from)
+                if key.season is .None {
+                    key.season = .Some(s.season)
+                }
+                break
+            }
+        }
+    }
     if end < w.len() {
         // Written out in full, the name says it all by itself.
         spell(mut k, name, w[..], Key { said: true, ..key.clone() })
-        spell(mut k, name, w[..end], key)
-    } else {
-        spell(mut k, name, w[..], key)
     }
-    // An alias such as "Hoshi no Umi S2" also teaches us "Hoshi no Umi", but not that it means season 2.
-    if key.main {
-        return
+    spell(mut k, name, w[..end], key)
+    if short is .Some(from) {
+        spell(mut k, name, w[..from], Key { season: .None, words: from, ..key.clone() })
     }
-    for from in 1..end {
-        if season_at(w, from) is .Some(s) && from + s.used == end {
-            spell(mut k, name, w[..from], Key { season: .None, words: from, ..key.clone() })
-            return
-        }
+}
+
+/// What is left of a title once everything that people write differently is gone. Two titles for which this is
+/// the same are namesakes: a release name cannot tell them apart.
+pub fn plain_name(name: str) -> str {
+    let w = words(name)
+    let end = w.len()
+    while end > 1 && w[end - 1].bracket != 0 && (year(word(w, end - 1)) is .Some(_) || country_at(w, end - 1) is .Some(_)) {
+        end = end - 1
     }
+    counted_squash(w[..end])
 }
 
 /// Files a name under every way groups write it.
