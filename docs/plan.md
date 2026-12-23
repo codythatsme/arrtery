@@ -10,7 +10,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 1. Core, sign-in, onboarding
 - [x] The tests of `Owner`, now in `tests/e2e/test_signing_in.py`, pass
-- [x] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
+- [ ] First run in a browser: sign-in, folders, media server, source, grabber, quality, subtitles
 - [x] Every connection can be tested before it is saved, and says what is wrong in plain words
 - [ ] Films and shows already in the folders are recognised
 - [x] Restarting halfway through setup carries on where it was

@@ -127,6 +127,24 @@ class Process:
 atexit.register(Process.sweep)
 
 
+def to_the_end(argv, wait):
+    """Runs a program that starts others, such as a browser. When it takes too long all of them are stopped: ending only
+    the first would leave the browser running for good."""
+    log = tempfile.NamedTemporaryFile(prefix="arrtery-log-", delete=False).name
+    p = Process(os.path.basename(argv[0]), argv, dict(os.environ), log)
+    try:
+        code = p.process.wait(wait)
+    except subprocess.TimeoutExpired:
+        code = "nothing within {} seconds".format(wait)
+    finally:
+        p.close()
+        with open(log, errors="replace") as f:
+            said = f.read()
+        os.remove(log)
+    if code != 0:
+        raise AssertionError("{} ended with {}:\n{}".format(" ".join(argv[:2]), code, said))
+
+
 class World:
     """The pretend world as its own process. Calling it talks to /world/…"""
     def __init__(self, folder, *flags):
