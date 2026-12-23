@@ -1,0 +1,41 @@
+namespace app
+
+fn given(args: Vec<str>, env: [(str, str)], development: bool) -> Settings fails { Hitch } {
+    let flags = cli.parse<Flags>(args) catch { u => fail Hitch { said: cli.show(move u) } }
+    settle(flags, development, "/opt/arrtery/bin/arrtery", std.sys.EnvMap.from(env) ?? std.sys.EnvMap.empty())?
+}
+
+test "told nothing, it lives in the home folder, listens everywhere, and finds its app beside it" {
+    let s = given([], [("HOME", "/home/me")], false)?
+    assert s.home == "/home/me/.arrtery"
+    assert s.port == 4747 && s.address == 0
+    assert s.web == "/opt/arrtery/bin/web"
+    assert s.reach == .Anywhere
+}
+
+test "flags say otherwise" {
+    let s = given(["--home", "/data", "--port", "8000", "--address", "192.0.2.10", "--web", "/app"], [], false)?
+    assert s.home == "/data" && s.port == 8000 && s.web == "/app"
+    assert s.address == 192 * 16_777_216 + 2 * 256 + 10
+}
+
+test "without a home folder it asks for one, and refuses an address that is none" {
+    assert (try given([], [], false)) is .Err(_)
+    for a in ["1.2.3", "1.2.3.256", "localhost", "1.2.3.4.5", "1..2.3"] {
+        assert (try given(["--home", "/data", "--address", a.clone()], [], false)) is .Err(_)
+    }
+}
+
+test "a development build keeps to this machine unless it is let out" {
+    let s = given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock")], true)?
+    assert s.address == http.LOOPBACK
+    assert s.reach == .OnlyThisMachine
+    assert s.world == "http://127.0.0.1:4748" && s.clock_file == "/w/clock"
+    assert given(["--home", "/data"], [("ARRTERY_ALLOW_REAL", "1")], true)?.reach == .Anywhere
+}
+
+test "nothing in the environment turns the real one into a development build" {
+    let s = given(["--home", "/data"], [("ARRTERY_WORLD", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock"), ("ARRTERY_ALLOW_REAL", "0")], false)?
+    assert s.world.is_empty() && s.clock_file.is_empty()
+    assert s.reach == .Anywhere && !s.development
+}

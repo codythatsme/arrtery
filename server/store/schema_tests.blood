@@ -1,0 +1,58 @@
+namespace store
+
+test "a new database is at today's version, waits for its owner, and may be opened again" {
+    provide { std.tasks.PoolTasks, native.C } {
+        provide { native.Db.Memory } {
+            migrate("/nowhere/aside")?
+            migrate("/nowhere/aside")?
+            assert native.version()?.to_u64() == STEPS.len
+            assert setup()? == "owner"
+            set("setup", "folders")?
+            set("setup", "grabber")?
+            assert setup()? == "grabber"
+        }
+    }
+}
+
+test "a database that is in use is copied before it is changed" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}) } {
+            migrate_by(["CREATE TABLE a(x INTEGER) STRICT;"], t.join("aside")?)?
+            native.run(sql"INSERT INTO a(x) VALUES (7)")?
+            assert !std.sys.Fs.exists(t.join("aside.1")?)?
+            migrate_by(["CREATE TABLE a(x INTEGER) STRICT;", "ALTER TABLE a ADD COLUMN y INTEGER;"], t.join("aside")?)?
+            assert native.version()? == 2
+        }
+        provide { native.Db.Open(t.join("aside.1")?, .{ read_only: true }) } {
+            assert native.version()? == 1
+            assert native.value<u64>(sql"SELECT x FROM a")? == 7
+        }
+    }
+}
+
+test "a step that fails leaves everything as it was" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}) } {
+            migrate_by(["CREATE TABLE a(x INTEGER) STRICT;"], t.join("aside")?)?
+            let steps = ["CREATE TABLE a(x INTEGER) STRICT;", "CREATE TABLE b(x INTEGER) STRICT;", "CREATE TABLE a(x INTEGER) STRICT;"]
+            assert (try migrate_by(steps, t.join("aside")?)) is .Err(_)
+            assert native.version()? == 1
+            assert native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE name = 'b'")? == 0
+        }
+    }
+}
+
+test "a database from a newer arrtery is left alone" {
+    provide { std.tasks.PoolTasks, native.C } {
+        provide { native.Db.Memory } {
+            native.write { mut tx => tx.set_version(99)? }?
+            let r = try migrate("/nowhere/aside")
+            assert r is .Err(native.DbTrouble { why: .Refused, .. })
+            assert native.version()? == 99
+        }
+    }
+}

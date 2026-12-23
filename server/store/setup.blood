@@ -1,0 +1,12 @@
+namespace store
+
+/// How far setup got: "owner" before there is one, "done" at the end. docs/api.md has the steps between.
+pub fn setup() -> str needs { native.Db } fails { native.DbTrouble } { setting("setup")? ?? "owner" }
+
+pub fn setting(name: str) -> Option<str> needs { native.Db } fails { native.DbTrouble } {
+    let found = native.column<str>(sql"SELECT value FROM setting WHERE name = $name")?
+    found.try_pop()
+}
+pub fn set(name: str, value: str) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO setting(name, value) VALUES ($name, $value) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
+}

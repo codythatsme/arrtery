@@ -1,0 +1,56 @@
+namespace app
+
+fn example() -> Site {
+    Site.of("/app", Listing {
+        scripts: ["sha256-abc="]
+        files: [
+            Listed { name: "index.html", forever: false, br: .Some(10), gz: .Some(12) }
+            Listed { name: "app.0123456789ab.wasm", forever: true, br: .Some(10), gz: .Some(12) }
+            Listed { name: "js/bit.0123456789ab.js", forever: true, br: .None, gz: .Some(12) }
+            Listed { name: "icon-180.0123456789ab.png", forever: true, br: .None, gz: .None }
+        ]
+    }, "f00d")
+}
+/// `?` on what is absent ends a function that gives an Option, and a test gives nothing.
+fn found(p: Option<Pick>) -> Pick fails { std.NotFound } { match p { .Some(x) => x.clone(), .None => fail std.NotFound {} } }
+fn header(p: Pick, name: str) -> str {
+    for (k, v) in p.headers { if k == name { return v.clone() } }
+    ""
+}
+
+test "a browser gets the smallest copy it takes, and is told what it is" {
+    let s = example()
+    let p = found(s.pick("/app.0123456789ab.wasm", "gzip, deflate, br, zstd", ""))?
+    assert p.file == "app.0123456789ab.wasm.br" && p.kind == "application/wasm"
+    assert header(p, "Content-Encoding") == "br" && header(p, "Vary") == "Accept-Encoding"
+    assert header(p, "Cache-Control").contains("immutable")
+    assert found(s.pick("/app.0123456789ab.wasm", "gzip", ""))?.file == "app.0123456789ab.wasm.gz"
+    assert found(s.pick("/js/bit.0123456789ab.js", "gzip, br", ""))?.file == "js/bit.0123456789ab.js.gz"
+    let plain = found(s.pick("/icon-180.0123456789ab.png", "gzip, br", ""))?
+    assert plain.file == "icon-180.0123456789ab.png" && header(plain, "Content-Encoding").is_empty()
+}
+
+test "a coding that is refused, or not offered, is not used" {
+    let s = example()
+    assert found(s.pick("/app.0123456789ab.wasm", "br;q=0, gzip;q=0.5", ""))?.file == "app.0123456789ab.wasm.gz"
+    assert found(s.pick("/app.0123456789ab.wasm", "BR ; Q=1.0", ""))?.file == "app.0123456789ab.wasm.br"
+    for takes in ["", "identity", "zebra", "br;q=0,gzip;q=0.000", "br;q=nonsense"] { assert found(s.pick("/app.0123456789ab.wasm", takes, ""))?.file == "app.0123456789ab.wasm" }
+}
+
+test "the page is asked for every time, says what may run in it, and is not sent twice" {
+    let s = example()
+    let p = found(s.pick("/", "br", ""))?
+    assert p.file == "index.html.br" && p.kind == "text/html; charset=utf-8"
+    assert header(p, "Cache-Control") == "no-cache"
+    assert header(p, "Content-Security-Policy").contains("script-src 'self' 'wasm-unsafe-eval' 'sha256-abc=';")
+    let tag = header(p, "ETag")
+    let again = found(s.pick("/", "br", "\"other\", W/$tag"))?
+    assert again.status == 304 && header(again, "ETag") == tag && again.file.is_empty()
+    // Another packing is other bytes, so the tag of one does not stand for the other.
+    assert found(s.pick("/", "gzip", tag))?.status == 200
+}
+
+test "only what the list names is there" {
+    let s = example()
+    for path in ["/files.json", "/../secret", "/app.0123456789ab.wasm.br", "//index.html", "index.html", "", "/js/", "/js"] { assert s.pick(path, "br", "") is .None }
+}

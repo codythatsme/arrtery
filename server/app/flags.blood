@@ -1,0 +1,68 @@
+namespace app
+
+@derive(cli.Command)
+@cli.Command(name: "arrtery", about: "Keeps films and shows present, playable and subtitled.")
+pub struct Flags {
+    @cli.Command(env: "ARRTERY_HOME", help: "The folder for its database and keys. ~/.arrtery if you say nothing")
+    home: Option<str>
+    @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Where to listen")
+    port: u16
+    @cli.Command(env: "ARRTERY_ADDRESS", help: "Which of this machine's addresses to listen on. All of them if you say nothing")
+    address: Option<str>
+    @cli.Command(env: "ARRTERY_WEB", help: "The folder with the app. `web` beside this program if you say nothing")
+    web: Option<str>
+}
+
+/// Everything decided before the start.
+pub struct Settings {
+    home: str
+    port: u16
+    address: u32
+    web: str
+    development: bool
+    world: str              // the pretend world's address, or empty
+    clock_file: str         // the pretend world's clock, or empty
+    reach: native.Reach
+}
+
+/// Something that keeps arrtery from running, in words for whoever starts it.
+@derive(Eq, Show) pub struct Hitch { said: str }
+
+pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap) -> Settings fails { Hitch } {
+    let home = match flags.home {
+        .Some(h) if !h.is_empty() => h.clone()
+        _ => {
+            let user = env.get("HOME") ?? ""
+            if user.is_empty() { fail Hitch { said: "Say where arrtery may keep its database: --home FOLDER, or ARRTERY_HOME." } }
+            "$user/.arrtery"
+        }
+    }
+    // A person's machine may ask about every new program that listens to the network. Development builds are new all day.
+    let address = match flags.address {
+        .Some(a) if !a.is_empty() => read_address(a) ?? fail Hitch { said: "$a is not an address to listen on. It should look like 0.0.0.0 or 192.0.2.10." }
+        _ => if development { http.LOOPBACK } else { 0 }
+    }
+    let web = match flags.web {
+        .Some(w) if !w.is_empty() => w.clone()
+        _ => std.path.join(std.path.parent(program) ?? ".", "web")
+    }
+    Settings {
+        home, port: flags.port, address, web, development
+        world: if development { env.get("ARRTERY_WORLD") ?? "" } else { "" }
+        clock_file: if development { env.get("ARRTERY_CLOCK_FILE") ?? "" } else { "" }
+        reach: native.Reach.of(development, env.get("ARRTERY_ALLOW_REAL") ?? "")
+    }
+}
+
+/// `a.b.c.d` as the number a socket wants.
+fn read_address(text: str) -> Option<u32> {
+    let parts = text.split(".")
+    if parts.len() != 4 { return .None }
+    let n: u32 = 0
+    for p in parts {
+        let part = std.num.parse_u64(p) ?? 256
+        if part > 255 { return .None }
+        n = n * 256 + part.to_u32()
+    }
+    .Some(n)
+}
