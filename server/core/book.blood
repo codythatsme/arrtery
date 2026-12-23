@@ -13,11 +13,13 @@ pub shareable service Shelf {
     fn take(order: Order, file: str, at: arrtery.Place, may_move: bool, now: u64) -> Vec<UnitId> fails { arrtery.Fault, arrtery.Snag }
     /// False when a file by this name can bring nothing the order is still needed for.
     fn needs(order: Order, file: str) -> bool fails { arrtery.Snag }
-    /// Those of the units that are here.
-    fn here(units: Vec<UnitId>) -> Vec<UnitId> fails { arrtery.Snag }
+    /// Those of the units that are here, and which order brought them.
+    fn here(units: Vec<UnitId>) -> Vec<Arrived> fails { arrtery.Snag }
     /// Throws away what is left at a place that was this order's alone.
     fn clear(at: arrtery.Place) -> () fails { arrtery.Snag }
 }
+
+@derive(Copy, Eq, Show) pub struct Arrived { unit: UnitId, by: Option<OrderId> }
 
 /// What one look at one grabber came to.
 pub struct Round {
@@ -152,7 +154,11 @@ fn step(mut o: Order, v: arrtery.View, together: bool, mut room: u64, me: str, n
     let told = o.id.told(me)
     if o.is_live() && !o.replaces {
         let here = Shelf.here(o.units)?
-        if o.units.all({ u => here.contains(u) }) {
+        if o.units.all({ u => here.any({ h => h.unit == u }) }) {
+            // It may have been this order that brought them, and arrtery was stopped before it could say so.
+            for h in here {
+                if h.by == .Some(o.id) && !o.filled.contains(h.unit) { o.filled.push(h.unit) }
+            }
             leave(mut o, if o.filled.is_empty() { .Beaten } else { .Filed }, now)?
         }
     }
@@ -359,7 +365,7 @@ fn leave(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrter
 fn news_of(o: Order, how: End, now: u64) -> Vec<News> {
     match how {
         .Bad { .. } | .Stalled | .Removed => told_people(o, .SetAside, "${how.said()} This upload is set aside.", now)
-        .Filed | .Beaten | .Cancelled => quiet()
+        .Filed | .Beaten | .Cancelled | .Unplaced => quiet()
     }
 }
 fn close(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
