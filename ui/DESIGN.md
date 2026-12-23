@@ -102,6 +102,8 @@ Every line leads to one question on a page of its own, laid out the same everywh
 
 ## The first day
 
+What was in the folders before arrtery came is not called new: until something arrives the front page says *Your library is here.* A show with an episode nobody can place is found from there too.
+
 After setup the front page says how far it is, *412 of 1,596 recognised*, and fills with posters, newest first. It says that nothing is moved or changed, and that the page can be closed. When nobody outside answers, the bar loses its colour and the line under it says why and until when.
 
 A folder nobody can name is a question to itself: its name, what makes it unclear, and guesses as posters. One press answers and the next one comes. *Ask me later* and *Leave it alone* are always there, and so is a search for what nobody guessed.

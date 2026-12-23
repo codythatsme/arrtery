@@ -126,6 +126,8 @@ class Fetching(E2E):
 
 Put it in `tests/e2e/test_<what>.py`; [`harness.py`](../tests/e2e/harness.py) has the rest. Each test gets its own world, server and folder. `./dev e2e -k dead_post` runs one. When a test fails, the logs and every request are in `out/e2e/<test>/`. `ARRTERY_BIN=path ./dev e2e` tests another build.
 
+`self.play("first-half")` has somebody with a browser do something: the plays are in [`ui/browser.mjs`](../ui/browser.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
+
 An extension's own tests, in Blood, start a world for themselves with [`server/trial/world`](../server/trial/world/world.blood), and it can play the stage for the laws in [`server/trial`](../server/trial/stage.blood).
 
 Changing the world? Its shapes are pinned in [`tests/world/`](../tests/world/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/world/posters/make.py`](../tools/world/posters/make.py).
