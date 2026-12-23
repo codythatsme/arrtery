@@ -12,9 +12,9 @@ import time
 
 
 class Clock:
-    def __init__(self, at=None, path=None):
+    def __init__(self, at=None, path=None, stopped=False):
         self.shift = 0.0 if at is None else at - time.time()
-        self.still = None
+        self.still = (time.time() if at is None else at) if stopped else None
         self.path = path
         self._publish()
 

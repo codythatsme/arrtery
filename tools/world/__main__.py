@@ -1,6 +1,6 @@
 """Run the pretend world, or talk to one that is running.
 
-    python3 tools/world [--port 4748] [--home DIR] [--at 2026-12-24T18:00:00Z] [--lively]
+    python3 tools/world [--port 4748] [--home DIR] [--at 2026-12-24T18:00:00Z] [--stopped] [--lively]
     python3 tools/world ask clock advance=6h
     python3 tools/world ask posts title=copperwing trouble=dead
     python3 tools/world ask watching/plex-1 -X DELETE
@@ -60,12 +60,13 @@ def main():
     p.add_argument("--home", help="where its files go. Without it: a temporary folder, removed at the end")
     p.add_argument("--at", help="the moment the world begins (default: now)")
     p.add_argument("--clock-file", help="where to write the clock for the server to read (default: <home>/clock)")
+    p.add_argument("--stopped", action="store_true", help="the clock stands still until it is told to move")
     p.add_argument("--lively", action="store_true", help="begin with a collection, people watching, wishes, and a few bad posts")
     a = p.parse_args()
     scratch = None if a.home else tempfile.TemporaryDirectory(prefix="arrtery-world-")
     home = os.path.realpath(a.home or scratch.name)
     os.makedirs(home, exist_ok=True)
-    world = World(home, moment(a.at) if a.at else None, a.clock_file or os.path.join(home, "clock"))
+    world = World(home, moment(a.at) if a.at else None, a.clock_file or os.path.join(home, "clock"), a.stopped)
     if a.lively:
         control.liven(world, os.path.join(home, "media", "films"), os.path.join(home, "media", "tv"))
     server = serve.start(world, a.port)

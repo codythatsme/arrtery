@@ -78,7 +78,7 @@ class Sabnzbd:
             speed = job.bytes / (self.seconds * (30 if job.post.trouble == "slow" else 1))
             need = max(0.0, (job.left - stop) / speed)
             if self.at + need > now:
-                job.left -= int((now - self.at) * speed)
+                job.left -= (now - self.at) * speed
                 job.took += now - self.at
                 self.at = now
                 break
@@ -405,7 +405,7 @@ class Sabnzbd:
                 "size": size(j.bytes), "sizeleft": size(j.left),
                 "filename": j.name if j.grabbing is None else "Trying to fetch NZB from {}".format(j.nzb_name), "labels": j.labels,
                 "priority": PRIORITIES[j.priority], "cat": j.cat, "timeleft": clock(before / speed) if speed and not j.paused else "0:00:00",
-                "percentage": str(int(100 * (j.bytes - j.left) / j.bytes)) if j.bytes else "0", "nzo_id": j.id, "unpackopts": "3"})
+                "percentage": str(int(100 * (j.bytes - j.left) / j.bytes + 1e-6)) if j.bytes else "0", "nzo_id": j.id, "unpackopts": "3"})
         total, left = sum(j.bytes for j in self.queue), sum(j.left for j in self.queue)
         free = 0.0 if self.full else 431.77
         return {"version": VERSION, "paused": self.paused, "pause_int": "0", "paused_all": False, "diskspace1": "{:.2f}".format(free), "diskspace2": "{:.2f}".format(free),
@@ -438,7 +438,7 @@ class Sabnzbd:
             "loaded": j.completed is None, "size": size(j.bytes), "category": j.cat, "pp": "D", "retry": bool(j.failed and j.completed), "script": "None",
             "nzb_name": j.nzb_name + ".nzb", "download_time": int(j.took), "storage": self.theirs(j.storage) if j.storage and not (j.failed and j.completed is None) else "",
             "status": j.phase or "Queued", "script_line": "", "completed": int(j.completed or now), "time_added": int(j.added), "nzo_id": j.id,
-            "downloaded": j.bytes - j.left, "report": "", "password": j.password, "path": self.theirs(os.path.join(self.incomplete, j.name)),
+            "downloaded": int(j.bytes - j.left), "report": "", "password": j.password, "path": self.theirs(os.path.join(self.incomplete, j.name)),
             "postproc_time": int(j.completed - j.left_queue) if j.completed else 0, "name": j.name, "url": j.nzb_name + ".nzb", "md5sum": j.post.id if j.post else "",
             "archive": j.archived, "bytes": j.bytes, "url_info": "",
             "stage_log": [{"name": "Source", "actions": [j.nzb_name + ".nzb"]}] + ([{"name": "Unpack", "actions": [j.failed or "Unpacked {} files/folders in 1 second".format(len(j.post.files()))]}] if j.completed and j.post else [])}
@@ -502,7 +502,7 @@ class Sabnzbd:
 
     def about(self):
         return {"paused": self.paused, "full": self.full, "seconds": self.seconds, "gap": self.gap, "folder": self.complete, "downloads_as": self.complete_as,
-                "queue": [{"id": j.id, "name": j.name, "left": j.left, "bytes": j.bytes, "paused": j.paused, "post": j.post.id if j.post else None} for j in self.queue],
+                "queue": [{"id": j.id, "name": j.name, "left": int(j.left), "bytes": j.bytes, "paused": j.paused, "post": j.post.id if j.post else None} for j in self.queue],
                 "history": [{"id": j.id, "name": j.name, "status": j.phase, "said": j.failed, "folder": j.storage, "post": j.post.id if j.post else None} for j in self.history],
                 "settings": self.misc}
 
