@@ -21,12 +21,12 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 2. Ask, download, file
 - [x] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself (`tests/e2e/test_evening.py`, in a real browser)
-- [ ] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready
-- [ ] The same for a show, a season pack and a new episode on the day it airs
-- [ ] A dead post is set aside and the next one is tried
-- [ ] Killing arrtery at any point loses nothing and downloads nothing twice
-- [ ] A root that goes away stops work on that root only, and comes back by itself
-- [ ] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
+- [x] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready (`tests/e2e/test_fetching.py`, as all of these)
+- [x] The same for a show, a season pack and a new episode on the day it airs
+- [x] A dead post is set aside and the next one is tried
+- [x] Killing arrtery at any point loses nothing and downloads nothing twice
+- [x] A root that goes away stops work on that root only, and comes back by itself
+- [x] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 
 ## 3. Media servers, requests, overview
 - [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
@@ -62,7 +62,10 @@ Small, known, and nobody's milestone yet.
 - A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
 - In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
-- `core.Sources` has no layer yet; `Ledger`, `Library`, `Names` and `Disk` have. No loop looks after a grabber yet.
+- What is fetched is opened by `server/app/plain_disk.blood`, which knows only Matroska: anything else counts as damaged. It stands in for the real layer of `core.Disk`.
+- Shows are counted one way, because only TVmaze is asked about them. Where TMDB counts otherwise (a pilot, seasons cut elsewhere), an upload that follows TMDB and is not from the days after the episode is taken for the one TVmaze gives that number, and nobody is asked. `core` can tell the two apart as soon as a second list is there: `Numbering.Other`.
+- Whether there is room in the library for what is ordered is not looked at before it is. When there is none the finished download waits and says so.
+- The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
 - Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
