@@ -25,6 +25,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `arrtery` | The public interface. The only package an extension imports. | nothing |
 | `parse` | Release names. Pure text in, facts out. | nothing |
 | `media` | What is in a video file: length, picture, languages. It asks for a few pieces of it. Bytes in, facts out. | nothing |
+| `captions` | What is in a file of subtitles: words and their times, whichever way they were written and saved. It cleans them, says which language they are in as far as words can, and writes them. Bytes in, text out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
 | `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |

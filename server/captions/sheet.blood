@@ -1,0 +1,287 @@
+/// The cues of subtitles, out of the three ways they are written in, and back into the one that everything can play.
+/// Whoever made them may have written anything: what is no cue is passed over, and nothing here traps on it.
+namespace captions
+
+/// `line`: where it stood, for what is written back as it was.
+@derive(Eq, Show) pub struct Cue { from: u64, to: u64, text: str, line: u64 = 0 }
+@derive(Copy, Eq, Show) pub enum Form { Srt, Vtt, Ass }
+
+pub struct Sheet {
+    form: Form
+    cues: Vec<Cue> = []                   // by when they begin
+    styled: bool = false                  // where the words stand matters, so it stays as it is
+    jumps: u64 = 0                        // how often it went back by more than a minute, as it was written
+    adverts: u64 = 0                      // cues that only advertised, and are gone
+    priv lines: Vec<str> = []
+}
+
+/// More than this no film has, and nobody shall fill our memory with one.
+const MOST_CUES: u64 = 60_000
+pub const LARGEST: u64 = 8_388_608
+
+/// From bytes to cues. It fails when there is not one cue in them.
+pub fn open(bytes: [u8], language: str) -> Sheet fails { Unreadable } {
+    if bytes.len > LARGEST { fail Unreadable { said: "It is far too large for subtitles." } }
+    read(decode(bytes, language)?)?
+}
+pub fn read(text: str) -> Sheet fails { Unreadable } {
+    let lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    let first = ""
+    for l in lines { if first == "" { first = bare(l) } }
+    if first.starts_with("<!") || std.text.ascii_lower_str(first).starts_with("<html") || first.starts_with("{\"") { fail Unreadable { said: "It is a page of a site, and not subtitles." } }
+    // Somebody in a film may say "Dialogue:" too.
+    let s = if lines.any({ l => bare(l).starts_with("Dialogue:") }) && !lines.any({ l => l.contains("-->") && times_in(l) is .Some(_) }) { read_ass(lines) } else { read_cues(lines, first.starts_with("WEBVTT")) }
+    if s.cues.is_empty() { fail Unreadable { said: "There are no subtitles in it." } }
+    s
+}
+/// Without what stands around it, a mark at its very beginning included.
+fn bare(line: str) -> str { line.replace("\u{FEFF}", "").trim() }
+
+// ---- times
+
+/// "01:02:03,456", "2:03.4" and "0:00:01.23", in thousandths of a second.
+fn time_of(said: str) -> Option<u64> {
+    let parts = said.trim().split(":")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    let total: u64 = 0
+    for i in 0..parts.len() - 1 { total = total * 60 + digits_of(parts[i], 3)? }
+    let last = parts[parts.len() - 1].replace(",", ".").split(".")
+    if last.len() > 2 { return .None }
+    let ms: u64 = 0
+    if last.len() == 2 {
+        let f = last[1].trim()
+        if f.len() > 6 { return .None }
+        for i in 0..3u64 { ms = ms * 10 + if i < f.len() { digit(f.byte(i))? } else { 0 } }
+    }
+    let t = (total * 60 + digits_of(last[0], 2)?) * 1_000 + ms
+    // Nothing runs for four days.
+    if t < 360_000_000 { .Some(t) } else { .None }
+}
+fn digit(b: u8) -> Option<u64> { if b >= '0' && b <= '9' { .Some(b.to_u64() - 48) } else { .None } }
+fn digits_of(said: str, most: u64) -> Option<u64> {
+    let s = said.trim()
+    if s.is_empty() || s.len() > most { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() { n = n * 10 + digit(s.byte(i))? }
+    .Some(n)
+}
+/// "00:00:01,000 --> 00:00:03,500", and whatever stands behind it.
+fn times_in(line: str) -> Option<(u64, u64)> {
+    let at = line.find("-->") ?? { return .None }
+    let to = line[at + 3..].trim()
+    let end = to.find(" ") ?? to.find("\t") ?? to.len()
+    .Some((time_of(bare(line[..at]))?, time_of(to[..end])?))
+}
+
+// ---- SRT and WebVTT
+
+fn read_cues(lines: Vec<str>, vtt: bool) -> Sheet {
+    let s = Sheet { form: if vtt { .Vtt } else { .Srt } }
+    let at: Vec<u64> = []
+    for i in 0..lines.len() { if at.len() < MOST_CUES && lines[i].contains("-->") && times_in(lines[i]) is .Some(_) { at.push(i) } }
+    let count: Option<u64> = if at.is_empty() { .None } else { number_before(lines, 0, at[0]) }
+    for k in 0..at.len() {
+        let .Some(t) = times_in(lines[at[k]]) else { continue }
+        let from = at[k] + 1
+        let end = if k + 1 < at.len() { at[k + 1] } else { lines.len() }
+        if vtt {
+            // Behind the first empty line there may be notes and styles.
+            let stop = from
+            while stop < end && lines[stop].trim() != "" { stop += 1 }
+            end = stop
+        } else if k + 1 < at.len() {
+            // The number of the next one stands right before its time, and in some files after an empty line.
+            let next = number_before(lines, from, end)
+            let near = end > from && digits_of(lines[end - 1], 9) is .Some(_)
+            let follows = next is .Some(n) && count is .Some(c) && n == c + 1
+            if near || follows {
+                end -= 1
+                while end > from && digits_of(lines[end], 9) is .None { end -= 1 }
+            }
+            count = next
+        }
+        let words: Vec<str> = []
+        for i in from..end { words.push(lines[i].clone()) }
+        let text = tidy(std.text.join(words, "\n"), vtt)
+        if text != "" { s.cues.push(Cue { from: t.0, to: t.1, text, line: at[k] }) }
+    }
+    s.settle()
+    s
+}
+/// The last line in here that says something, when it is a number.
+fn number_before(lines: Vec<str>, from: u64, end: u64) -> Option<u64> {
+    let i = end
+    while i > from {
+        i -= 1
+        let l = bare(lines[i])
+        if l != "" { return digits_of(l, 9) }
+    }
+    .None
+}
+
+/// In order, and none that ends before it begins.
+fn Sheet.settle(mut s: Sheet) {
+    let furthest: u64 = 0
+    for c in s.cues {
+        // Two halves in one file: the second begins at nothing again.
+        if c.from + 60_000 < furthest { s.jumps += 1; furthest = c.from }
+        furthest = std.num.max(furthest, c.from)
+    }
+    s.cues.sort_by({ (a: Cue, b: Cue) -> Ordering => {
+        let o = a.from.cmp(b.from)
+        if o != .Equal { return o }
+        a.line.cmp(b.line)
+    } })
+    for i in 0..s.cues.len() {
+        if s.cues[i].to > s.cues[i].from { continue }
+        let next = if i + 1 < s.cues.len() { s.cues[i + 1].from } else { std.u64.MAX }
+        s.cues[i].to = std.num.min(s.cues[i].from + 2_000, std.num.max(next, s.cues[i].from + 500))
+    }
+}
+
+// ---- ASS
+
+/// One place for each field that matters, from the line that says how the others are laid out.
+struct Plan { start: u64 = 1, end: u64 = 2, style: u64 = 3, text: u64 = 9 }
+/// What stands behind a word that a line begins with.
+fn behind(line: str, word: str) -> str { if line.starts_with(word) { line[word.len()..].clone() } else { "" } }
+fn plan_of(line: str) -> Plan {
+    let p = Plan {}
+    let names = line.split(",").map({ n => std.text.ascii_lower_str(n.trim()) })
+    if names.find_index({ n => n == "start" }) is .Some(i) { p.start = i }
+    if names.find_index({ n => n == "end" }) is .Some(i) { p.end = i }
+    if names.find_index({ n => n == "style" }) is .Some(i) { p.style = i }
+    if names.find_index({ n => n == "text" }) is .Some(i) { p.text = i }
+    p
+}
+fn read_ass(lines: Vec<str>) -> Sheet {
+    let s = Sheet { form: .Ass }
+    let plan = Plan {}
+    let section = ""
+    let slanted: Vec<str> = []
+    let italic: Option<u64> = .None
+    let placed: u64 = 0
+    for i in 0..lines.len() {
+        let l = bare(lines[i])
+        if l.starts_with("[") { section = std.text.ascii_lower_str(l); continue }
+        if section.contains("styles") {
+            if l.starts_with("Format:") { italic = behind(l, "Format:").split(",").map({ n => std.text.ascii_lower_str(n.trim()) }).find_index({ n => n == "italic" }) }
+            else if l.starts_with("Style:") && italic is .Some(at) {
+                let f = behind(l, "Style:").split(",")
+                if f.get_view(at) is .Some(v) && v.trim() is "-1" | "1" { slanted.push(f[0].trim()) }
+            }
+            continue
+        }
+        if section.contains("events") && l.starts_with("Format:") { plan = plan_of(behind(l, "Format:")); continue }
+        if !l.starts_with("Dialogue:") || s.cues.len() >= MOST_CUES { continue }
+        let f = behind(l, "Dialogue:").splitn(",", plan.text + 1)
+        if f.len() <= plan.text || plan.start >= f.len() || plan.end >= f.len() { continue }
+        let (.Some(from), .Some(to)) = (time_of(f[plan.start]), time_of(f[plan.end])) else { continue }
+        let (words, moves) = plain_words(f[plan.text], f.get_view(plan.style) is .Some(x) && slanted.contains(x.trim()))
+        if moves { placed += 1 }
+        let text = tidy(words, false)
+        // A sign that is drawn has no words. It is kept where everything is.
+        if text == "" && !moves { continue }
+        s.cues.push(Cue { from, to, text, line: i })
+    }
+    s.styled = placed > 0 && placed * 50 >= s.cues.len()
+    if s.styled { s.lines = lines.clone() } else { s.cues.retain({ c => c.text != "" }) }
+    s.settle()
+    // Several layers of one line are one line.
+    if !s.styled { s.cues.dedup_by({ (a: Cue, b: Cue) -> bool => a.from == b.from && a.to == b.to && a.text == b.text }) }
+    s
+}
+/// The words of one line without the orders to the player between them, and whether one of those puts, moves or draws it.
+fn plain_words(text: str, slanted: bool) -> (str, bool) {
+    let out = if slanted { "<i>" } else { "" }
+    let (moves, drawn) = (false, false)
+    let at: u64 = 0
+    while at < text.len() {
+        let open = text.find_from("{", at) ?? text.len()
+        if !drawn { out.push(text[at..open]) }
+        if open >= text.len() { break }
+        let close = text.find_from("}", open) ?? { 
+            if !drawn { out.push(text[open..]) }
+            break
+        }
+        let orders: str = text[open + 1..close].clone()
+        for order in orders.split("\\") {
+            let o = order.trim()
+            if o is "i1" { out.push("<i>") } else if o is "i0" { out.push("</i>") } else if o is "b1" { out.push("<b>") } else if o is "b0" { out.push("</b>") }
+            for front in ["pos(", "move(", "clip(", "iclip(", "org(", "t(", "fr", "k", "K", "fad"] { if o.starts_with(front) && front != "fad" { moves = true } }
+            if o.len() >= 2 && o.byte(0) == 'p' && o.byte(1) >= '0' && o.byte(1) <= '9' {
+                drawn = o.byte(1) != '0' || o.len() > 2
+                if drawn { moves = true }
+            }
+        }
+        at = close + 1
+    }
+    (out.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " "), moves)
+}
+
+// ---- writing
+
+fn said_time(ms: u64, mark: str) -> str {
+    let out = ""
+    push_wide(mut out, ms / 3_600_000, 2)
+    out.push(":")
+    push_wide(mut out, ms / 60_000 % 60, 2)
+    out.push(":")
+    push_wide(mut out, ms / 1_000 % 60, 2)
+    out.push(mark)
+    push_wide(mut out, ms % 1_000, 3)
+    out
+}
+fn push_wide(mut out: str, n: u64, width: u64) {
+    let digits = "$n"
+    out.push("0".repeat(width - std.num.min(width, digits.len())))
+    out.push(digits)
+}
+/// As ASS has it: hours without a nought, and hundredths.
+fn short_time(ms: u64) -> str {
+    let s = said_time(ms, ".")
+    let from = if ms < 36_000_000 { 1u64 } else { 0 }
+    s[from..s.len() - 1].clone()
+}
+
+/// What a file of it should end in.
+pub fn Sheet.ending(s: Sheet) -> str { if s.styled { "ass" } else { "srt" } }
+/// The whole file. What is styled keeps every line but those of cues that are gone, with the times they have now.
+pub fn Sheet.write(s: Sheet) -> str {
+    let out = ""
+    if !s.styled {
+        for i in 0..s.cues.len() {
+            let c = s.cues[i]
+            out.push("${i + 1}\n${said_time(c.from, ",")} --> ${said_time(c.to, ",")}\n${c.text}\n\n")
+        }
+        return out
+    }
+    let kept: Map<u64, u64> = Map.new()
+    for i in 0..s.cues.len() { kept.insert(s.cues[i].line, i) }
+    let plan = Plan {}
+    let events = false
+    for i in 0..s.lines.len() {
+        let l = s.lines[i].replace("\u{FEFF}", "").trim_end()
+        if l.trim().starts_with("[") { events = std.text.ascii_lower_str(l).contains("events") }
+        if events && l.trim().starts_with("Format:") { plan = plan_of(behind(l.trim(), "Format:")) }
+        if l.trim().starts_with("Dialogue:") {
+            let .Some(at) = kept.get_cloned(i) else { continue }
+            let f = behind(l.trim(), "Dialogue:").splitn(",", plan.text + 1)
+            f[plan.start] = short_time(s.cues[at].from)
+            f[plan.end] = short_time(s.cues[at].to)
+            l = "Dialogue:${std.text.join(f, ",")}"
+        }
+        out.push(l)
+        out.push("\n")
+    }
+    out
+}
+
+/// Every time by `by.0` / `by.1`: a film that is shown in 25 pictures a second is over sooner than one in 24.
+pub fn Sheet.stretch(mut s: Sheet, by: (u64, u64)) {
+    if by.1 == 0 { return }
+    for i in 0..s.cues.len() {
+        s.cues[i].from = s.cues[i].from * by.0 / by.1
+        s.cues[i].to = s.cues[i].to * by.0 / by.1
+    }
+}
