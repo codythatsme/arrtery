@@ -34,14 +34,15 @@ pub fn Shut.place(s: Shut) -> arrtery.Place { arrtery.Place { root: s.root.clone
 const CHANCES: u64 = 2
 const AGAIN_AFTER: u64 = 86_400
 
-/// The next one to open in one of these roots: first those whose name does not say how sharp they are, and the newest
-/// of them. `not`: these had their turn a moment ago, and something was in the way.
-pub fn next_shut(roots: Vec<str>, not: Vec<u64>, now: u64) -> Option<Shut> needs { native.Db } fails { native.DbTrouble } {
-    if roots.is_empty() { return .None }
+/// The next ones to open in one of these roots: first those whose name does not say how sharp they are, and the newest
+/// of them. `not`: these had their turn a moment ago, and something was in the way. All files are gone through for it, so
+/// ask for many at once.
+pub fn next_shut(roots: Vec<str>, not: Vec<u64>, now: u64, most: u64) -> Vec<Shut> needs { native.Db } fails { native.DbTrouble } {
+    if roots.is_empty() { return [] }
     let passed = if not.is_empty() { sql"1" } else { sql"f.id NOT IN ${sql.list(not)}" }
-    native.first<Shut>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes FROM file f LEFT JOIN inside i ON i.file = f.id AND i.bytes = f.bytes
+    native.rows<Shut>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes FROM file f LEFT JOIN inside i ON i.file = f.id AND i.bytes = f.bytes
         WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND (i.file IS NULL OR (i.tries < $CHANCES AND (i.at = 0 OR (i.trouble <> '' AND i.at + $AGAIN_AFTER <= $now)))) AND $passed
-        ORDER BY i.file IS NOT NULL, f.look IS NOT NULL, f.id DESC LIMIT 1")?
+        ORDER BY i.file IS NOT NULL, f.look IS NOT NULL, f.id DESC LIMIT $most")?
 }
 /// How many of all files were opened.
 @derive(Copy, Eq, Show, sql.Row) pub struct OpenedSoFar { opened: u64, files: u64 }
@@ -49,9 +50,10 @@ pub fn opened_so_far() -> OpenedSoFar needs { native.Db } fails { native.DbTroub
     native.one<OpenedSoFar>(sql"SELECT (SELECT count(*) FROM inside i JOIN file f ON f.id = i.file AND f.bytes = i.bytes WHERE i.at > 0) AS opened, (SELECT count(*) FROM file) AS files")?
 }
 
-/// Say so before.
-pub fn opening(s: Shut) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"INSERT INTO inside(file, bytes, tries) SELECT id, bytes, 1 FROM file WHERE id = ${s.id} AND bytes = ${s.bytes} ON CONFLICT(file) DO UPDATE SET tries = CASE WHEN bytes = excluded.bytes THEN tries + 1 ELSE 1 END, bytes = excluded.bytes, at = 0")?
+/// Say so before. False: there is no need to any more. It is another file now, or somebody was faster.
+pub fn opening(s: Shut) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.run(sql"INSERT INTO inside(file, bytes, tries) SELECT id, bytes, 1 FROM file WHERE id = ${s.id} AND bytes = ${s.bytes}
+        ON CONFLICT(file) DO UPDATE SET tries = CASE WHEN bytes = excluded.bytes THEN tries + 1 ELSE 1 END, bytes = excluded.bytes, at = 0 WHERE bytes <> excluded.bytes OR at = 0 OR trouble <> ''")?.changed > 0
 }
 /// Something was in the way that is not the file's fault, so this was no try.
 pub fn not_opened(s: Shut) needs { native.Db } fails { native.DbTrouble } {

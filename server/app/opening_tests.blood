@@ -33,7 +33,7 @@ test "everything in the library is opened once, and what is inside counts for mo
 /// Opens whatever is due, one after the other, and says how many that were.
 fn open_all() -> u64 needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let n: u64 = 0
-    while store.next_shut(["films", "tv"], [], Now.seconds())? is .Some(s) {
+    while store.next_shut(["films", "tv"], [], Now.seconds(), 1)?.get_cloned(0) is .Some(s) {
         assert_open(open_one(s, true)?)
         n += 1
     }
@@ -64,10 +64,10 @@ test "while a disk is away nothing is held against its videos" {
             std.sys.Fs.rename("$top/films", "$top/unplugged")?
             std.sys.Fs.create_dir_mode("$top/films", 0o755)?
             for _ in 0..5 {
-                let .Some(s) = store.next_shut(["films"], [], Now.seconds())? else { return }
+                let .Some(s) = store.next_shut(["films"], [], Now.seconds(), 9)?.get_cloned(0) else { return }
                 assert !open_one(s, true)?
             }
-            assert store.next_shut(["films"], [], Now.seconds())?.is_some()
+            assert store.next_shut(["films"], [], Now.seconds(), 9)?.len() == 1
         }
     }
 }

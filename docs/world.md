@@ -99,7 +99,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 
 ## Where it differs from the real thing
 
-- A file is about 200 KB, whatever the post says. It is valid Matroska with the right running time, picture size and languages, so judge a file by those and not by its size.
+- A file is about 200 KB, whatever the post says. It is valid Matroska with the right running time, picture size and languages, so judge a file by those and not by its size. A development build knows these videos by the program that wrote them, and does not hold their size against them.
 - Every poster size is the same picture. There are no backdrops.
 - Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.
 - `away` resets the connection. For a refused one, use a port where nobody listens.
