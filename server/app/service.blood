@@ -153,14 +153,20 @@ fn agent_text(w: Ward) -> str {
 
 fn minder() -> Minder needs { native.C } { if native.about().system == "Darwin" { .Launchd } else { .Systemd } }
 
+/// With the home folder their own programs go by, which is nearly always the one the system knows.
+fn whoever_asks(env: std.sys.EnvMap) -> native.Person needs { native.C } fails { Hitch } {
+    let me = native.person("") ?? { fail Hitch { said: "This machine does not know who you are." } }
+    let home = env.get("HOME") ?? ""
+    if me.id != 0 && home.starts_with("/") { native.Person { home, ..me } } else { me }
+}
 /// Who it is to run as, and which of the names of this program stays the same when a newer one is installed.
 fn ward(m: Minder, f: ServiceFlags, env: std.sys.EnvMap) -> Ward needs { native.C, std.sys.Fs, std.sys.Process } fails { Hitch } {
-    let me = native.person("") ?? { fail Hitch { said: "This machine does not know who you are." } }
+    let me = whoever_asks(env)?
     let who = me.clone()
     if m == .Systemd {
         let name = match f.user { .Some(u) if u != "" => u.clone(), _ => if me.id == 0 { env.get("SUDO_USER") ?? "" } else { me.name.clone() } }
         if name == "" { fail Hitch { said: "Say who it is to run as: --user NAME. Take somebody who may read and write your films and shows, and not root." } }
-        who = native.person(name) ?? { fail Hitch { said: "Nobody called $name has an account on this machine." } }
+        if name != me.name { who = native.person(name) ?? { fail Hitch { said: "Nobody called $name has an account on this machine." } } }
         if who.id == 0 { fail Hitch { said: "arrtery does not need to be root, and as root a mistake costs more. Say who it is to run as: --user NAME." } }
     } else if me.id == 0 { fail Hitch { said: "On a Mac arrtery runs as you. Do this without sudo." } }
     let home = match f.place.home { .Some(h) if h != "" => h.clone(), _ => "${who.home}/.arrtery" }
@@ -199,9 +205,9 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
     for a in p.after { say(a) }
     0
 }
-fn remove_service(f: ServiceFlags) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
+fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
     let m = minder()
-    let me = native.person("") ?? { fail Hitch { said: "This machine does not know who you are." } }
+    let me = whoever_asks(env)?
     let w = Ward { program: myself(), home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
     let p = plan_remove(m, w)
     let file = "${f.root ?? ""}${p.file}"
@@ -216,9 +222,9 @@ fn remove_service(f: ServiceFlags) -> u8 needs { std.sys.Host, native.C } fails 
     say("It does not start by itself any more. Its folder, with everything it knows, is still there, and so is your library.")
     0
 }
-fn service_status(f: ServiceFlags) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
+fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
     let m = minder()
-    let me = native.person("") ?? { fail Hitch { said: "This machine does not know who you are." } }
+    let me = whoever_asks(env)?
     let w = Ward { program: "", home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
     let file = "${f.root ?? ""}${file_of(m, w)}"
     if !(std.sys.Fs.exists(file) ?? false) {

@@ -1,6 +1,10 @@
-"""The build that people run. `./dev verify` makes it; ARRTERY_RELEASE=<program> tries another one."""
+"""The build that people run. `./dev verify` makes it; ARRTERY_RELEASE=<program> tries another one.
+
+It does not know the pretend world, on purpose, and would ask real sites as soon as it has an owner. So nothing here may
+start it before `stays_home`."""
 import os
 import sqlite3
+import subprocess
 import time
 import unittest
 
@@ -20,6 +24,7 @@ class Release(E2E):
         super().setUp()
         # Told nothing, it listens to the whole network. A test has no business there.
         self.server.env["ARRTERY_ADDRESS"] = "127.0.0.1"
+        self.server.stays_home()
         self.server.start()
 
     def test_it_runs_and_stops(self):
@@ -51,6 +56,60 @@ class Release(E2E):
     def test_nobody_is_let_in_before_signing_in(self):
         a = self.api.ask("GET", "/api/events")
         self.assertEqual((a.status, a.json["error"]["code"]), (401, "signed_out"))
+
+
+PACKED = os.environ.get("ARRTERY_PACKED", "")
+
+
+@unittest.skipUnless(PACKED, "only ./dev verify packs what people download")
+class Shipped(E2E):
+    """The archive as somebody gets it: installed by install.sh into a home of the test's own, and started from there."""
+    starts = False
+
+    def setUp(self):
+        self._dev = harness.BIN
+        self.addCleanup(setattr, harness, "BIN", self._dev)
+        super().setUp()
+        self.home = self.folder
+        env = {"HOME": self.home, "PATH": os.environ["PATH"]}
+        r = subprocess.run(["/bin/sh", str(harness.ROOT / "install.sh"), "--from", PACKED], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        harness.BIN = os.path.join(self.home, ".local", "bin", "arrtery")
+        self.server.env.update(env, ARRTERY_ADDRESS="127.0.0.1")
+        for name in ("ARRTERY_WEB", "ARRTERY_HOME"):
+            self.server.env.pop(name, None)
+        self.server.home = os.path.join(self.home, ".arrtery")
+        self.server.stays_home()
+
+    def told(self, *words, ends=0):
+        r = subprocess.run([harness.BIN] + list(words), env=self.server.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, ends, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_started_by_its_name_it_finds_everything_it_came_with(self):
+        self.server.start()
+        self.assertNotIn("problem:", self.server.tail())
+        page = call(self.server.port, "GET", "/")
+        self.assertEqual((page.status, page.headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+        self.assertIn(b"SIL OPEN FONT LICENSE", call(self.server.port, "GET", "/licences.txt").body)
+        self.owner()
+        build = self.api("GET", "/api/state")["build"]
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=harness.ROOT, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(build["commit"].rstrip("+"), head)
+        self.assertIn(head[:12], self.told("version"))
+        # Nobody has connected anything, so these two are all it ever wants to talk to by itself.
+        said = self.told("check", ends=1)
+        self.assertIn("is running, and answers", said)
+        self.assertIn("WRONG  TVmaze: There is no api.tvmaze.com, or this machine cannot look up names", said)
+        # 192.0.2.1 is nobody: it only finds out which way a packet to somewhere would leave, and sends none.
+        self.assertEqual(set(self.server.wanted()) - {"api.themoviedb.org", "192.0.2.1"}, {"api.tvmaze.com"})
+        self.told("backup")
+        self.server.stop()
+
+    def test_a_service_starts_it_by_the_name_that_stays(self):
+        said = self.told("service", "install", "--show", "--root", os.path.join(self.folder, "root"))
+        self.assertIn(harness.BIN, said)
+        self.assertNotIn("/arrtery-0", said)
 
 
 if __name__ == "__main__":
