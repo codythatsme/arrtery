@@ -490,6 +490,11 @@ pub fn scenes() -> Vec<Scene> {
             .act(choose("plex"))
             .act(form::knock)
             .act(|m, _| form::look_through(m, "t-5d0c2f".into())),
+        Scene::new("settings-list-of-years", Route::Setting(Corner::Connect(Role::Requests)))
+            .with("POST /api/connections/try", Says::File("try.list.json"))
+            .act(|m, _| m.form.as_mut().unwrap().by_hand = true)
+            .act(|m, _| typed(m, "token", "example-token"))
+            .act(form::connect),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
         setup("setup-5-grabber-wrong", Step::Grabber).with("POST /api/connections/try", Says::File("try.failed.json")).act(choose("sabnzbd")).act(sab).act(form::connect),
@@ -653,6 +658,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connection-tried", Route::Setting(Corner::Connection(3))).act(form::only_try).tall(1000.0, 800.0),
         Scene::new("settings-connection-waits", Route::Setting(Corner::Connection(5))),
         Scene::new("settings-connection-plex", Route::Setting(Corner::Connection(1))),
+        Scene::new("settings-connection-list", Route::Setting(Corner::Connection(4))),
         Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
         Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),

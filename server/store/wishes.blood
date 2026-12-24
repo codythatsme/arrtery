@@ -18,6 +18,7 @@ fn WishRow.label(r: WishRow) -> arrtery.Name fails { native.DbTrouble } { arrter
     asked: u64 = 0                        // new ones that wait for a yes
     granted: u64 = 0                      // new ones that needed none
     changed: bool = false                 // anything at all
+    passed: u64 = 0                       // new ones that are left alone, because they were there before
 }
 
 /// Who is in charge of the facts about films, and about shows.
@@ -42,22 +43,22 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
         }
         let others = elsewhere(mut tx, connection)?
         let h = core.hear(known, wishes, now)
-        for i in h.new {
-            let w = wishes[i]
-            if others.contains(w.key) { continue }
-            let who = person_in(mut tx, connection, w.who, true)?
-            tx.run(sql"INSERT INTO wish(key, connection, who, kind, name, year, ids, fleeting, standing, heard) VALUES (${w.key}, $connection, $who, ${kind_word(w.name.kind)}, ${w.name.title}, ${w.name.year}, ${std.json.encode(pair_docs(w.name.ids))}, ${w.fleeting}, 'nameless', $now)")?
-            if !w.name.ids.is_empty() { settle_wish(mut tx, w.key, w.name, leads, now, mut out, mut lines)? }
-        }
+        let state = list_state_in(mut tx, connection)?
+        add_new(mut tx, connection, wishes, h.new, others, state, leads, now, mut out, mut lines)?
+        if state.how == .All { take_up_passed(mut tx, connection, wishes, leads, now, mut out, mut lines)? }
         for i in h.again {
             let w = wishes[i]
+            if state.how == .NotMine && tx.value<bool>(sql"SELECT r.owner FROM wish x JOIN requester r ON r.id = x.who WHERE x.key = ${w.key}")? {
+                tx.run(sql"UPDATE wish SET standing = 'at_hand', passed = 1, heard = $now, missed = 0 WHERE key = ${w.key}")?
+                continue
+            }
             // What it became is still wanted, so it is the same wish, however long it was away: nothing is asked for anew.
             if rows.get_view(w.key) is .Some(r) && r.was is .Some(want) && tx.run(sql"UPDATE want SET key = ${w.key} WHERE id = $want AND key = ''")?.changed > 0 {
                 tx.run(sql"UPDATE wish SET standing = 'taken', want = $want, was = NULL, heard = $now, missed = 0, said = 0 WHERE key = ${w.key}")?
                 continue
             }
             let ids = std.json.encode(pair_docs(w.name.ids))
-            tx.run(sql"UPDATE wish SET standing = 'nameless', want = NULL, heard = $now, missed = 0, tries = 0, next = 0, said = 0, name = ${w.name.title}, year = ${w.name.year}, ids = CASE WHEN $ids = '[]' THEN ids ELSE $ids END WHERE key = ${w.key}")?
+            tx.run(sql"UPDATE wish SET standing = 'nameless', passed = 0, want = NULL, heard = $now, missed = 0, tries = 0, next = 0, said = 0, name = ${w.name.title}, year = ${w.name.year}, ids = CASE WHEN $ids = '[]' THEN ids ELSE $ids END WHERE key = ${w.key}")?
             let name = if w.name.ids.is_empty() && rows.get_view(w.key) is .Some(r) { r.label()? } else { w.name.clone() }
             if !name.ids.is_empty() { settle_wish(mut tx, w.key, name, leads, now, mut out, mut lines)? }
         }
@@ -72,12 +73,76 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
         for k in h.gone { take_back(mut tx, k, now, mut out)? }
         for r in tx.rows<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE connection = $connection AND standing = 'removed' AND said = 0 AND missed = 0")? { say_how_back(mut tx, r, now)? }
         tell_of(mut tx, lines, now)?
+        if out.passed > 0 {
+            let some = if out.passed == 1 { "One title was" } else { "${out.passed} titles were" }
+            add_news(mut tx, [core.News { at: now, what: .Asked, said: "$some on the list already, and arrtery leaves ${if out.passed == 1 { "it" } else { "them" }} alone. It goes by what is added from now on. You can change that in Settings, where the list is." }])?
+        }
         out
     }?
 }
 
+// ---- where a list begins
+
+struct ListState { how: core.Beginning, began: u64 }
+@derive(sql.Row) struct ListStateRow { how: str, began: u64 }
+fn list_state_in(mut tx: native.Tx, connection: u64) -> ListState needs { native.Db } fails { native.DbTrouble } {
+    let r = tx.first<ListStateRow>(sql"SELECT how, began FROM list_state WHERE connection = $connection")? ?? ListStateRow { how: "", began: 0 }
+    ListState { how: core.Beginning.from_text(r.how) ?? .Usual, began: r.began }
+}
+/// What the owner says about what was on a list before arrtery looked at it. Said later, it holds from the next look on.
+pub fn begin_list(connection: u64, how: core.Beginning) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO list_state(connection, how) SELECT id, ${how.text()} FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET how = excluded.how")?
+}
+/// How the owner wants a list to begin, and how many titles on it are left alone.
+@derive(Eq, Show) pub struct ListBegun { connection: u64, how: core.Beginning, passed: u64 }
+@derive(sql.Row) struct BegunRow { connection: u64, how: str, passed: u64 }
+pub fn lists_begun() -> Vec<ListBegun> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<BegunRow>(sql"SELECT s.connection, s.how, (SELECT count(*) FROM wish w WHERE w.connection = s.connection AND w.passed = 1 AND w.standing <> 'gone') AS passed FROM list_state s ORDER BY s.connection")?
+        .map({ r => ListBegun { connection: r.connection, how: core.Beginning.from_text(r.how) ?? .Usual, passed: r.passed } })
+}
+/// The owner wants them after all.
+fn take_up_passed(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
+    for r in tx.rows<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE connection = $connection AND passed = 1 AND standing <> 'gone' ORDER BY key")? {
+        let .Some(w) = wishes.find({ w => w.key == r.key }) else { continue }
+        // By now others may have a number for it.
+        let name = if w.name.ids.is_empty() { r.label()? } else { w.name.clone() }
+        tx.run(sql"UPDATE wish SET passed = 0, standing = 'nameless', heard = $now, tries = 0, next = 0, ids = ${std.json.encode(pair_docs(name.ids))} WHERE key = ${r.key}")?
+        if !name.ids.is_empty() { settle_wish(mut tx, r.key, name, leads, now, mut out, mut lines)? }
+    }
+}
+
+/// Those nobody has heard of before: they are settled, or left alone when they were there before arrtery. `new`: their places
+/// in `wishes`.
+fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>, heard: Vec<u64>, others: Set<str>, state: ListState, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
+    let new = heard.filter({ i => !others.contains(wishes[i].key) })
+    let first = state.began == 0
+    if first { tx.run(sql"INSERT INTO list_state(connection, began) SELECT id, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET began = excluded.began")? }
+    let theirs: Map<str, u64> = Map.new()
+    let strangers: Vec<str> = []
+    for i in new {
+        let id = wishes[i].who.id
+        theirs.insert(id.clone(), (theirs.lookup(id) ?? 0) + 1)
+        if !strangers.contains(id) && tx.value<u64>(sql"SELECT count(*) FROM requester_key WHERE connection = $connection AND key = $id")? == 0 { strangers.push(id.clone()) }
+    }
+    for i in new {
+        let w = wishes[i]
+        let who = person_in(mut tx, connection, w.who, true)?
+        let own = tx.value<bool>(sql"SELECT owner FROM requester WHERE id = $who")?
+        let passed = state.how.passes(own, first, new.len(), strangers.contains(w.who.id), theirs.lookup(w.who.id) ?? 0)
+        let standing = if passed { "at_hand" } else { "nameless" }
+        tx.run(sql"INSERT INTO wish(key, connection, who, kind, name, year, ids, fleeting, standing, heard, passed) VALUES (${w.key}, $connection, $who, ${kind_word(w.name.kind)}, ${w.name.title}, ${w.name.year}, ${std.json.encode(pair_docs(w.name.ids))}, ${w.fleeting}, $standing, $now, $passed)")?
+        if passed { out.passed += 1 } else if !w.name.ids.is_empty() { settle_wish(mut tx, w.key, w.name, leads, now, mut out, mut lines)? }
+    }
+}
+
 /// Whether there is anything to write down: the same questions as in `heed`, without a pen.
 fn brings_news(connection: u64, wishes: Vec<arrtery.Wish>, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let state = native.read { mut tx => list_state_in(mut tx, connection)? }?
+    if state.began == 0 { return true }
+    if state.how == .All {
+        let passed = native.column<str>(sql"SELECT key FROM wish WHERE connection = $connection AND passed = 1 AND standing <> 'gone'")?
+        if wishes.any({ w => passed.contains(w.key) }) { return true }
+    }
     let known: Vec<core.Wished> = []
     for r in native.rows<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE connection = $connection")? {
         if r.standing == "removed" && !r.said { return true }

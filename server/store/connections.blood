@@ -33,6 +33,15 @@ pub fn connect(part: str, name: str, settings: Map<str, str>, now: u64) -> u64 n
     let text = std.json.encode(settings)
     native.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT $part, $name, $text, coalesce(max(place), 0) + 1, $now FROM connection")?.id.to_u64()
 }
+/// The same for a list of wishes. Its first look must not come before the owner's word about what is on it.
+pub fn connect_list(part: str, name: str, settings: Map<str, str>, how: core.Beginning, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let text = std.json.encode(settings)
+    native.write { mut tx =>
+        let id = tx.value<u64>(sql"INSERT INTO connection(part, name, settings, place, since) SELECT $part, $name, $text, coalesce(max(place), 0) + 1, $now FROM connection RETURNING id")?
+        tx.run(sql"INSERT INTO list_state(connection, how) VALUES ($id, ${how.text()}) ON CONFLICT(connection) DO UPDATE SET how = excluded.how, began = 0")?
+        id
+    }?
+}
 /// What was wrong with it before says nothing about how it is now.
 pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let text = std.json.encode(settings)

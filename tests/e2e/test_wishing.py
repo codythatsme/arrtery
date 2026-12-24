@@ -64,6 +64,30 @@ class Wishing(Wishes):
             self.assertIn(line, said)
         self.no_strangers()
 
+    def test_a_list_of_years_does_not_come_all_at_once(self):
+        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] not in ("copperwing", "paper-astronaut", "tomorrows-bread")][:15]
+        for k in films:
+            self.world("watchlist", who="rowan", title=k)
+        for k in films[:3]:
+            self.world("watchlist", who="imke", title=k)
+        list = {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}}
+        # Whoever connects it hears how much that is before anything is kept.
+        t = self.api("POST", "/api/connections/try", list)
+        self.assertEqual((t["ok"], t["list"]), (True, {"count": 18, "yours": 15}))
+        id = self.lists()
+        def mine():
+            return next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]
+        self.eventually(lambda: mine() == {"begin": "usual", "passed": 18})
+        self.assertIn("18 titles were on the list already, and arrtery leaves them alone. It goes by what is added from now on. You can change that in Settings, where the list is.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
+        self.world("watchlist", who="rowan", title="copperwing")
+        self.eventually(lambda: self.title("Copperwing"))
+        self.assertEqual((len(self.titles()), self.wants()), (1, []))
+        # And then all of it, without saying the secret again.
+        self.assertEqual(self.api("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="all"))["list"]["begin"], "all")
+        self.eventually(lambda: len(self.titles()) == 16 and mine()["passed"] == 0, wait=40)
+        self.assertEqual(self.api.ask("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="soon")).status, 400)
+        self.no_strangers()
+
     def test_no_is_not_asked_again_and_always_is_not_asked_at_all(self):
         self.world("watchlist", who="imke", title="moth-department")
         self.world("watchlist", who="imke", title="grandmother-moon")

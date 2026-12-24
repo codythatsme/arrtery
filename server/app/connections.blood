@@ -9,8 +9,10 @@ namespace app
 @derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
 @derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str> }
 @derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
-@derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid> }
-@derive(std.Json, Eq, Show) struct Tried { ok: bool, said: str, hints: Vec<str>, field: Option<str> }
+@derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid>, list: Option<ListSaid> }
+/// Of a list of wishes: where it begins, and how many titles on it are left alone because of that.
+@derive(std.Json, Eq, Show) struct ListSaid { begin: str, passed: u64 }
+@derive(std.Json, Eq, Show) struct Tried { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<OnIt> }
 
 fn role_word(r: arrtery.Role) -> str {
     match r {
@@ -50,25 +52,30 @@ fn shown(part: arrtery.Part, settings: Map<str, str>) -> Map<str, std.json.Value
 @derive(std.Json, Copy) struct IsSet { set: bool }
 fn is_set() -> std.json.Value { std.json.decode<std.json.Value>(std.json.encode(IsSet { set: true })) ?? .Null }
 
-fn said(c: store.Linked) -> ConnectionSaid {
+fn said(c: store.Linked, begun: Vec<store.ListBegun>) -> ConnectionSaid {
     let c0 = c.connection
     let (role, settings): (str, Map<str, std.json.Value>) = match part_of(c0.part) {
         .Some(p) => (role_word(p.role), shown(p, c.settings))
         // It was made by an arrtery that knew more. Which of its settings are secret nobody can say.
         .None => ("unknown", Map.new())
     }
-    ConnectionSaid { id: c0.id.n, part: c0.part.clone(), name: c0.name.clone(), role, settings, snag: snag_of(c) }
+    ConnectionSaid { id: c0.id.n, part: c0.part.clone(), name: c0.name.clone(), role: role.clone(), settings, snag: snag_of(c)
+        list: if role != "requests" { .None } else if begun.find({ b => b.connection == c0.id.n }) is .Some(b) { .Some(ListSaid { begin: b.how.text(), passed: b.passed }) } else { .Some(ListSaid { begin: "usual", passed: 0 }) }
+    }
 }
 fn snag_of(c: store.Linked) -> Option<SnagSaid> {
     if part_of(c.connection.part) is .None { return .Some(snag_said(unknown(c.connection.name))) }
     match c.connection.snag { .Some(s) => .Some(snag_said(s)), .None => .None }
 }
 
-pub fn connections() -> http.Response needs { native.Db } fails { native.DbTrouble } { answer(Connections { connections: store.connections()?.map({ c => said(c) }) }) }
+pub fn connections() -> http.Response needs { native.Db } fails { native.DbTrouble } { 
+    let begun = store.lists_begun()?
+    answer(Connections { connections: store.connections()?.map({ c => said(c, begun) }) })
+}
 
 fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { native.DbTrouble } {
     store.connections()?.map({ c => {
-        let s = said(c)
+        let s = said(c, [])
         ConnectionHealth { id: s.id, part: s.part.clone(), name: s.name.clone(), role: s.role.clone(), snag: s.snag.clone() }
     } })
 }
@@ -76,7 +83,8 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 // ---- what somebody sends
 
 /// A connection as it is typed in, checked against the form of its part.
-struct Typed { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str }
+/// `begin`: what to do with what is on a list of wishes already.
+struct Typed { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str, begin: Option<core.Beginning> = .None }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
 fn read_typed(req: http.Request, of: Option<u64>) -> Typed needs { native.Db, Doors, Now, Brought } fails { native.DbTrouble, No } {
@@ -98,8 +106,13 @@ fn read_typed(req: http.Request, of: Option<u64>) -> Typed needs { native.Db, Do
     if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(Doors.earned(t.as_str() ?? "", part.id, given, Now.running()) ?? { fail door_gone() }) }
     let name = if v.get_view("name") is .Some(n) { (n.as_str() ?? "").trim() } else { "" }
     if !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "That name is too long.") }
+    let begin: Option<core.Beginning> = .None
+    if v.get_view("begin") is .Some(x) && !x.is_null() {
+        if !(part.role is .Requests) { fail bad("begin", "Only a list of wishes begins somewhere.") }
+        begin = .Some(core.Beginning.from_text(x.as_str() ?? "") ?? { fail bad("begin", "It is all, new, none or usual.") })
+    }
     let earned_name = if earned is .Some(e) { e.name.clone() } else { "" }
-    Typed { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name, id, earned_name }
+    Typed { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name, id, earned_name, begin }
 }
 
 const LONGEST_SETTING: u64 = 4_000
@@ -226,7 +239,7 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     if word.puts is .Some(p) && nowhere(t.part, p)? is .Some(said) { hints.push(said.clone()) }
     // Paused or full is worth knowing, and it is connected all the same.
     if word.snag is .Some(s) { hints.push(s.said.clone()) }
-    answer(Tried { ok: true, said: it_works(t.part), hints, field: .None })
+    answer(Tried { ok: true, said: it_works(t.part), hints, field: .None, list: word.list })
 }
 
 /// In words that fit what it is: nobody talks to a "Newznab site", or to messages.
@@ -277,7 +290,7 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) ->
         }
         _ => .None
     }
-    Tried { ok: false, said: s.said.clone(), hints, field }
+    Tried { ok: false, said: s.said.clone(), hints, field, list: .None }
 }
 
 // ---- keeping
@@ -288,9 +301,9 @@ pub fn connect(req: http.Request) -> http.Response needs { native.Db, Doors, Now
     let all = store.connections()?
     let same = all.filter({ c => c.connection.part == t.part.id })
     // An answer that got lost is asked for again, and that must not connect it twice.
-    if same.find({ c => c.settings == t.settings }) is .Some(c) { return answer(said(c)) }
+    if same.find({ c => c.settings == t.settings }) is .Some(c) { return answer(said(c, store.lists_begun()?)) }
     if t.part.role is .Catalogue && !same.is_empty() { fail No { status: 409, code: "connected", said: "${t.part.name} is connected already. Change that one instead." } }
-    let id = store.connect(t.part.id, call_it(t, all), t.settings, Now.seconds())?
+    let id = if t.part.role is .Requests { store.connect_list(t.part.id, call_it(t, all), t.settings, t.begin ?? .Usual, Now.seconds())? } else { store.connect(t.part.id, call_it(t, all), t.settings, Now.seconds())? }
     // From this moment on it is told of every file, however long it takes until it answers for the first time.
     if t.part.role is .MediaServer { let _ = store.server_state(id)? }
     kept_now(id)?
@@ -304,6 +317,7 @@ pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, Doors, N
     others.retain({ c => c.connection.id.n != id })
     // A site's name goes with its address. A name somebody chose stays.
     let name = if !t.name.is_empty() || (t.part.role is .Source && was.contains(".")) || was.is_empty() { call_it(t, others) } else { was }
+    if t.begin is .Some(b) { store.begin_list(id, b)? }
     store.reconnect(id, name, t.settings, Now.seconds())?
     kept_now(id)?
 }
@@ -314,7 +328,7 @@ fn kept_now(id: u64) -> http.Response needs { native.Db, Bell, Minding } fails {
     Minding.look(id)
     Bell.changed(["connections", "health"])
     let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
-    answer(said(c))
+    answer(said(c, store.lists_begun()?))
 }
 
 /// A catalogue stays, because without one nothing has a name. It forgets what was filled in.
@@ -340,11 +354,11 @@ pub fn put_in_order(req: http.Request) -> http.Response needs { native.Db, Bell 
         let id = ids[i]
         let c = all.find({ x => x.connection.id.n == id }) ?? { fail bad("ids", "$id is not connected any more.") }
         for j in 0..i { if ids[j] == id { fail bad("ids", "$id is in there twice.") } }
-        let r = said(c).role
+        let r = said(c, []).role
         if i > 0 && r != role { fail bad("ids", "Only things of one kind can be put in order.") }
         role = r
     }
-    if all.count({ x => said(x).role == role }) != ids.len() { fail bad("ids", "Name all of that kind, so that it is clear where each goes.") }
+    if all.count({ x => said(x, []).role == role }) != ids.len() { fail bad("ids", "Name all of that kind, so that it is clear where each goes.") }
     store.order_connections(ids)?
     Bell.changed(["connections"])
     answer(Nothing {})
