@@ -75,6 +75,19 @@ fn write_new(to: Spot, bytes: Vec<u8>) -> bool needs { native.Db, native.Disk, R
     }
 }
 
+/// Fails with the reason when no file can be made beside this video. One is made, under a hidden name, and goes again: a
+/// folder that may only be read, and a disk that somebody else decides about, say so to nobody who only asks.
+fn try_beside(video: arrtery.Place) needs { native.Db, native.Disk, Puts, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
+    let s = spot(video)?
+    let half = joined(s.folder(), half_name(my_name(), "a try", s.path()))
+    let no = arrtery.Snag { cause: .Setup, said: "arrtery may not put anything beside this video. Give the user it runs as permission to write into the folder with your ${s.whose}." }
+    std.sys.Fs.write(half, std.bytes.of_str("arrtery")) catch { std.sys.IoError { .. } => {
+        let _ = native.Disk.remove(half) ?? false
+        fail no
+    } }
+    let _ = native.Disk.remove(half) catch { _ => fail no }
+}
+
 /// Takes ours away. When somebody has changed the file since, it is theirs and stays. True: it is not there any more.
 fn take_text(p: store.OwnText, now: u64) -> bool needs { Shelving } fails { native.DbTrouble, arrtery.Snag } {
     if core.Disk.stat(p.at)? is .Some(_) {

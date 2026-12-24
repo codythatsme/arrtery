@@ -18,6 +18,7 @@ struct Round {
     count_at: u64 = 0
     fails: u64 = 0
     host: str = ""                        // what the site is called where it names itself
+    kept: Option<(str, Vec<u8>)> = .None  // what was fetched last and could not be put in its place: its key, and all of it
 }
 /// Whatever was next has to be found out anew.
 fn Round.start_over(mut r: Round) { r.queue = []; r.stamp = ""; r.asked_at = 0 }
@@ -25,6 +26,8 @@ fn Round.start_over(mut r: Round) { r.queue = []; r.stamp = ""; r.asked_at = 0 }
 const QUEUE: u64 = 200
 /// So many are fetched for one file in one go. When none of them is right, there is something odd about it.
 const TRIES_AT_ONCE: u64 = 3
+/// Where nothing can be written, somebody has to change something first.
+const TRY_THERE_AGAIN: u64 = 6 * 3_600
 
 fn keep_subtitles(v: Visit) needs { arrtery.Subtitles, Captioning } fails { native.DbTrouble } {
     let r = Round { host: if part_of(v.part) is .Some(p) && p.credit is .Some(c) { host_in(c.link) } else { "" } }
@@ -281,6 +284,7 @@ fn look_for(v: Visit, mut r: Round, s: core.Short, ms: u64) needs { arrtery.Subt
     let have = store.tracks_beside(s.file)?
     let needs = s.needs.filter({ n => !have.any({ t => n.met_by(t) }) })
     if needs.is_empty() { return }
+    if !(has_a_place(v, mut r, j, needs, ms)? is .Yes) { return }
     let .Some(found) = ask_site(v, mut r, j.about, needs, ms)? else { return }
     for n in needs {
         Texts.heard(v.id, s.file, n, found, .None, now)
@@ -309,7 +313,7 @@ fn settle_need(v: Visit, mut r: Round, j: Shoot, n: core.Need, turn: core.Haste,
                 last = said
                 tries += 1
             }
-            .Later => return false
+            .Nowhere { .. } | .Later => return false
         }
     }
     let was = store.quests_of(j.file.id)?.find({ q => q.connection == v.id && q.language == n.language && q.foreign_only == n.foreign_only })
@@ -331,38 +335,65 @@ fn goes_last(id: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
     last == id || last == 0
 }
 
-@derive(Eq, Show) enum Delivery { Here, Wrong { said: str }, Later }
-/// Fetches one, looks at what came, mends what can be mended, and puts it beside the video. `chosen`: the owner wants this
-/// one, whatever arrtery thinks of it.
-fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption, near: core.Near, chosen: bool, ms: u64) -> Delivery needs { arrtery.Subtitles, Captioning } fails { native.DbTrouble } {
-    // Every one that is fetched counts, so first whether there is somewhere to put it.
+/// Whether subtitles can be put beside a video. `No`: not before somebody changes something, and the page says what.
+@derive(Eq, Show) enum Spare { Yes, NotNow, No { said: str } }
+/// Every one that is fetched counts, and there may be twenty in a day. So first whether there is somewhere to put it.
+fn has_a_place(v: Visit, mut r: Round, j: Shoot, needs: Vec<core.Need>, ms: u64) -> Spare needs { Captioning } fails { native.DbTrouble } {
     try { spot(j.file.place)?.stands()? } catch { arrtery.Snag { said, .. } => {
         note("Subtitles have to wait: $said")
         r.start_over()
         r.look_at = ms + v.pace(60_000, 500)
-        return .Later
+        return .NotNow
     } }
+    try { try_beside(j.file.place)? } catch { arrtery.Snag { said, .. } => {
+        stays_without(v, mut r, j, needs, said)?
+        return .No { said }
+    } }
+    .Yes
+}
+/// Nothing can be put beside this video for now. Its page says why, and the others go on.
+fn stays_without(v: Visit, mut r: Round, j: Shoot, needs: Vec<core.Need>, said: str) needs { Captioning } fails { native.DbTrouble } {
+    let now = Now.seconds()
+    note("No subtitles for ${core.name_of(j.file.place.path)}: $said")
+    for n in needs { store.keep_quest(store.Quest { file: j.file.id.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: 1, next: now + TRY_THERE_AGAIN, said: said.clone() })?; store.unsay_of_text(j.file.id, n)? }
+    r.start_over()
+    ring_texts(j.file.id)?
+}
+
+@derive(Eq, Show) enum Delivery { Here, Wrong { said: str }, Later, Nowhere { said: str } }
+/// Fetches one, looks at what came, mends what can be mended, and puts it beside the video. `chosen`: the owner wants this
+/// one, whatever arrtery thinks of it.
+fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption, near: core.Near, chosen: bool, ms: u64) -> Delivery needs { arrtery.Subtitles, Captioning } fails { native.DbTrouble } {
+    match has_a_place(v, mut r, j, [n.clone()], ms)? {
+        .Yes => {}
+        .NotNow => return .Later
+        .No { said } => return .Nowhere { said }
+    }
     if !v.may_ask()? { return .Later }
     let now = Now.seconds()
-    store.asking(v.id, VERSION, now)?
-    Deadline.have(60)
     let bytes: Vec<u8> = []
-    let stopped: Option<arrtery.Snag> = .None
-    let fault = ""
-    try { bytes = arrtery.Subtitles.fetch(c.key)? } catch {
-        arrtery.Fault { said, .. } => fault = said
-        arrtery.Snag { cause, said, until } => stopped = .Some(arrtery.Snag { cause, said, until })
+    // What came the last time and found no place is still good.
+    if r.kept is .Some(k) && k.0 == c.key { bytes = k.1.clone() } else {
+        store.asking(v.id, VERSION, now)?
+        Deadline.have(60)
+        let stopped: Option<arrtery.Snag> = .None
+        let fault = ""
+        try { bytes = arrtery.Subtitles.fetch(c.key)? } catch {
+            arrtery.Fault { said, .. } => fault = said
+            arrtery.Snag { cause, said, until } => stopped = .Some(arrtery.Snag { cause, said, until })
+        }
+        store.asked(v.id)?
+        let known = store.allowance(v.id, now)?
+        if stopped is .Some(s) {
+            // Used up, whoever used it.
+            if s.until > now && known is .Some(k) { store.keep_allowance(v.id, arrtery.Allowance { left: 0, renews: s.until, ..k }, now)? }
+            trouble(v, mut r, s, ms)?
+            return .Later
+        }
+        if fault != "" { return .Wrong { said: fault } }
+        if known is .Some(k) { store.keep_allowance(v.id, arrtery.Allowance { left: k.left - std.num.min(k.left, 1), ..k }, now)? }
+        r.kept = .Some((c.key.clone(), bytes.clone()))
     }
-    store.asked(v.id)?
-    let known = store.allowance(v.id, now)?
-    if stopped is .Some(s) {
-        // Used up, whoever used it.
-        if s.until > now && known is .Some(k) { store.keep_allowance(v.id, arrtery.Allowance { left: 0, renews: s.until, ..k }, now)? }
-        trouble(v, mut r, s, ms)?
-        return .Later
-    }
-    if fault != "" { return .Wrong { said: fault } }
-    if known is .Some(k) { store.keep_allowance(v.id, arrtery.Allowance { left: k.left - std.num.min(k.left, 1), ..k }, now)? }
 
     let sheet = captions.open(bytes.view_of(), n.language) catch { captions.Unreadable { said } => return .Wrong { said } }
     sheet.clean(r.host)
@@ -383,12 +414,12 @@ fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption
     } catch {
         arrtery.Snag { said, .. } => {
             problem("Subtitles for ${core.name_of(j.file.place.path)}: $said")
-            r.start_over()
-            r.look_at = ms + v.pace(300_000, 1_000)
-            return .Later
+            stays_without(v, mut r, j, [n.clone()], said)?
+            return .Nowhere { said }
         }
         _ => ?
     }
+    r.kept = .None
     .Here
 }
 
@@ -407,6 +438,11 @@ fn fetch_picked(v: Visit, mut r: Round, s: store.Said, ms: u64) needs { arrtery.
     let .Some(j) = j else { return store.unsay_of_text(s.file, s.need)? }
     match bring_text(v, mut r, j, s.need, c, if c.exact { .Exact } else { .Unsaid }, true, ms)? {
         .Here | .Later => {}
+        .Nowhere { said } => {
+            store.unsay_of_text(s.file, s.need)?
+            store.tell([core.News { at: now, what: .Trouble, said: "The subtitles you chose for “${core.name_of(j.file.place.path)}” could not be put beside it. $said", title: .Some(j.file.title), units: j.file.units.clone() }])?
+            Bell.changed(["news"])
+        }
         .Wrong { said } => {
             store.spurn(s.file, core.Spurned { source: core.ConnectionId { n: v.id }, key: c.key.clone(), said: said.clone() })?
             store.unsay_of_text(s.file, s.need)?
