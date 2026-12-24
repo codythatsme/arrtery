@@ -94,3 +94,4 @@ Small, known, and nobody's milestone yet.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
 - What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
 - That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
+- In `e2e-first_run` a press on "Sign out" landed once on "About" just above it, and the test failed. The same stretch, done 333 times under load, never did it again, so the cause is not known. Should it come back, look at what `press` in `ui/browser.mjs` measures against what is on the screen.
