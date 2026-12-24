@@ -1,10 +1,12 @@
 """From asking for something to a file in its place: found, ordered, fetched, checked and filed, against the pretend world."""
+import json
 import os
 import time
 import unittest
 import urllib.parse
 
-from harness import call
+import test_connections
+from harness import ROOT, call
 from test_recognition import Library
 
 
@@ -534,6 +536,68 @@ class Theirs(Fetching):
         self.world("sab", seconds=1)
         self.connect("sabnzbd", "sabnzbd")
         self.ready(id)
+
+
+
+class Contract(Theirs):
+    """Everything about looking and fetching answers with the names and kinds of its example in contract/."""
+    fits = test_connections.Contract.fits
+    test_what_nobody_ordered_can_be_filed_or_forgotten = test_everything_gone_at_once_is_a_question = None
+    test_videos_gone_at_once_are_one_too = test_a_client_that_is_disconnected_leaves_nothing_hanging = None
+
+    def test_every_answer_fits_its_example(self):
+        example = lambda name: json.loads((ROOT / "contract" / name).read_text())
+        # Something to say for every address: a locked upload, one that is on its way, one that nobody has, a season with a
+        # riddle, a stray and a better copy.
+        for t in ("slow-thunder", "gravelmouth", "halvorsens-hage"):
+            self.world("posts", title=t, trouble="dead")
+        for p in self.world("posts?title=slow-thunder&group=HARBR"):
+            self.world("posts/" + p["id"], trouble="locked", password="sesame")
+        units = ["halvorsens-hage/s01e{:02d}".format(i) for i in range(1, 7)]
+        self.world("posts/new", title="halvorsens-hage", name="Halvorsens.Hage.S01.NORWEGIAN.1080p.WEB.H264-RIDDLE", group="MOSSY", units=units, bytes=14000000000, posted="2024-01-01")
+        self.by_hand("Copperwing.2025.2160p.WEB-DL.H.265-THEIRS")
+        film = self.ask_for("copperwing")
+        have = self.ready(film)
+        name = [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "here"][0]
+        self.world("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
+        self.world("clock", advance="20m")
+        lost, show = self.ask_for("gravelmouth"), self.ask_for("halvorsens-hage")
+        self.ask_for("slow-thunder")
+        questions = self.eventually(lambda: len({q["kind"] for q in self.api("GET", "/api/questions")["questions"]}) == 2 and self.api("GET", "/api/questions")["questions"], wait=60)
+        strays = self.eventually(lambda: self.api("GET", "/api/strays")["strays"])
+        suggested = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"])
+        self.world("sab", seconds=600)
+        coming = self.ask_for("button-museum")
+        orders = self.eventually(lambda: any(o["title"]["id"] == coming and o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)
+        self.assertTrue([n for n in orders["next"] if n["title"]["id"] == lost])
+        kinds = {q["kind"]: q for q in questions}
+        real = {"/units/3100/": "/units/{}/".format(have["id"]), "/units/1213/": "/units/{}/".format(have["id"]), "3-SABnzbd_nzo_d4e5f6": strays[0]["id"], "3-SABnzbd_nzo_g7h8i9": strays[0]["id"], "/suggestions/4": "/suggestions/{}".format(suggested[0]["id"]),
+                "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["title"]["id"] == coming)}
+        seen = []
+        rows = [r for r in example("index.json") if r["ask"].split(" ")[1].startswith(("/api/orders", "/api/units", "/api/questions", "/api/strays", "/api/suggestions")) or "early" in (r.get("body") or {})]
+        # What only asks goes first: the others change what there is to say.
+        for row in sorted(rows, key=lambda r: not r["ask"].startswith("GET")):
+            method, path = row["ask"].split(" ")
+            if path in ("/api/questions/d3", "/api/questions/n7"):
+                continue        # test_everything_gone_at_once_is_a_question and test_a_namesake_is_asked_about_once
+            body = json.dumps(row.get("body"))
+            for a, b in real.items():
+                path, body = path.replace(a, b), body.replace(a, b)
+            body = json.loads(body)
+            if row["ask"] == "POST /api/orders":
+                o = self.eventually(lambda: [x for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "no"])
+                body = {"unit": have["id"], "offer": o[0]["id"]}
+            with self.subTest(row["ask"], when=row.get("when")):
+                a = self.api.ask(method, path, body)
+                if "strays" in path and method == "POST":
+                    self.assertIn(a.status, (200, 404, 409), a)     # there is one, and it is here already
+                    continue
+                self.assertEqual(a.status, 200, a)
+                self.fits(a.json, example(row["answer"]), row["ask"])
+                if method == "GET":
+                    self.assertTrue(any(v for v in a.json.values() if isinstance(v, list)), "nothing to compare: {}".format(a))
+                seen.append(path)
+        self.assertGreater(len(seen), 10)
 
 
 if __name__ == "__main__":

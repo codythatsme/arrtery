@@ -33,6 +33,9 @@ words! {
     /// What arrtery makes of an offer. `Here` is the copy there is, `Coming` the one on its way.
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
+    /// Downloads or files that vanished all at once, a locked download, a finished video that does not say which episode it
+    /// is, and an upload whose name could mean two things.
+    QuestionKind { Downloads, Files, Password, Episode, Name }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -137,6 +140,19 @@ answers! {
         id: String, unit: u64, title: TitleRef, label: Option<String>, name: String, status: Status, said: String,
         got: u64, bytes: u64, left_s: Option<u64>, grabber: String, snag: Option<Snag>, since: i64,
     }
+    /// What only the owner can say. `kind` says how it is answered: see `asks::Say`.
+    Questions { questions: Vec<Question> }
+    Question {
+        id: String, kind: QuestionKind, said: String, title: Option<TitleRef>, label: Option<String>, name: Option<String>,
+        files: Vec<String>, count: u64, could_be: Vec<UnitName>,
+    }
+    /// Finished downloads that nobody ordered here.
+    Strays { strays: Vec<Stray> }
+    Stray { id: String, name: String, bytes: u64, grabber: String, title: Option<TitleRef>, label: Option<String>, said: String }
+    /// Better copies of what there is. Nothing is replaced before the owner says yes.
+    Suggestions { suggestions: Vec<Suggestion> }
+    Suggestion { id: u64, title: TitleRef, label: Option<String>, said: String, now: Copied, then: Copied, at: i64 }
+    Copied { name: Option<String>, look: Look, bytes: u64 }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 
     Wants { wants: Vec<Want> }
