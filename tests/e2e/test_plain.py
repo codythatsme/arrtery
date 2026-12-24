@@ -65,6 +65,11 @@ class Plain(E2E):
                 self.assertEqual((a.status, a.json["error"]["code"]), (403, "from_elsewhere"))
                 self.assertFalse(self.api.cookies)
         self.assertEqual(self.ask("POST", GOOD, Sec_Fetch_Site="same-origin").status, 303)
+        # A proxy with https that asks us by another name, and says nothing about it.
+        self.assertEqual(self.ask("POST", GOOD, Sec_Fetch_Site="same-origin", Origin="https://arrtery.example.com").status, 303)
+        # The same without https, where the browser says less: then the proxy has to say what it was asked for.
+        self.assertEqual(self.ask("POST", GOOD, Origin="http://arrtery.example.com").status, 403)
+        self.assertEqual(self.ask("POST", GOOD, Origin="http://arrtery.example.com", X_Forwarded_Host="arrtery.example.com").status, 303)
 
     def test_what_is_wrong_is_said_in_words(self):
         self.owner(**GOOD)

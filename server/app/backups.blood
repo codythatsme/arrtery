@@ -227,10 +227,13 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
                 aside = "$front-$n.db"
                 n += 1
             }
-            // All three belong together, and find each other by their names.
-            for end in ["", "-wal", "-shm"] { if std.sys.Fs.exists("$db$end") ?? false { native.Disk.rename("$db$end", "$aside$end", false)? } }
+            // One file gets a second name, so that at any moment there is a database in its place: first the old one, and then
+            // the new one.
+            let whole = is_one_file(db) && (try native.Disk.link(db, aside)).is_ok()
+            // A damaged one, or a disk without second names: all three belong together, and find each other by their names.
+            if !whole { for end in ["", "-wal", "-shm"] { if std.sys.Fs.exists("$db$end") ?? false { native.Disk.rename("$db$end", "$aside$end", false)? } } }
         }
-        native.Disk.rename(fresh, db, false)?
+        native.Disk.rename(fresh, db, true)?
         native.Disk.settle(home)?
         if held.last is .Some(at) { say("The last thing it remembers is of ${day_text(at / 86_400)}. Whatever changed in your folders since then, arrtery finds by itself.") }
         aside
@@ -242,6 +245,18 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     if aside != "" { say("What was there before is in $aside. It has your keys too: delete it when you do not need it any more.") }
     say("Now start arrtery.")
     0
+}
+/// Whether there is no log beside a database. After arrtery was killed there is one, and a sound database takes it in when
+/// it is opened and closed. A damaged one is not touched: what is in its log may be all that somebody can still save.
+fn is_one_file(db: str) -> bool needs { native.C, std.sys.Fs } {
+    let log = "$db-wal"
+    if !(std.sys.Fs.exists(log) ?? true) { return true }
+    try {
+        let wrong = provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { store.wrong_with_it()? }
+        if wrong != "" { return false }
+        provide { native.Db.Open(db, .{ readers: 1 }) } { let _ = store.is_arrterys()? }
+    } catch { native.DbTrouble { .. } => return false }
+    !(std.sys.Fs.exists(log) ?? true)
 }
 /// "arrtery 0.3.0", or as much as anybody knows.
 fn named_version(by: str) -> str { if by == "" { "a newer arrtery" } else { "arrtery $by" } }

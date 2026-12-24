@@ -10,10 +10,10 @@ const PLAIN_AT: str = "/plain"
 /// A form of plain HTML cannot send our header. So whatever is sent here has to come with the browser's own word that it was
 /// this page that sent it, and a browser that says nothing is not believed.
 fn is_from_our_page(req: http.Request) -> bool {
-    let (site, origin) = (req.header("Sec-Fetch-Site"), req.header("Origin"))
-    if site is .None && origin is .None { return false }
-    if site is .Some(s) && s != "same-origin" { return false }
-    !from_elsewhere(.None, origin, req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "")
+    // Over https it says so itself. Then nobody has to compare names, which a proxy may have changed.
+    if req.header("Sec-Fetch-Site") is .Some(s) { return s == "same-origin" }
+    let origin = req.header("Origin")
+    origin is .Some(_) && !from_elsewhere(.None, origin, req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "")
 }
 
 /// Its colours are those of ui/DESIGN.md.
