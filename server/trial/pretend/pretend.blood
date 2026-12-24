@@ -26,6 +26,7 @@ pub struct Client {
     proud: bool = false           // paused or jammed, its jobs still say that they work
     mute: bool = false            // it lists no files
     slow: bool = false            // it lists one more file that is still coming, even when it is done
+    unlisted: Vec<Item> = []      // what was there a moment ago, as the adapter still knows it
     fault: Bug = .None
     clock: u64 = 0
 }
@@ -71,6 +72,7 @@ fn view(c: Client) -> arrtery.View {
         if (i.failed is .None && i.got < 3) || (c.fault == .Crowds && i.failed is .Some(_)) { busy += 1 }
         jobs.push(arrtery.Job { id: i.id.clone(), title: i.title.clone(), state: state(c, n), got: i.got, bytes: 3 })
     }
+    for i in c.unlisted { jobs.push(arrtery.Job { id: i.id.clone(), title: i.title.clone(), state: .Working { doing: "Fetching" }, got: i.got, bytes: 3, listed: false }) }
     let stuck: Option<arrtery.Snag> = if c.jammed { .Some(snag(.Storage, "the disk is not there")) } else if c.paused { .Some(snag(.Paused, "the queue is paused")) } else { .None }
     arrtery.View { jobs, room: if busy < 3 { 3 - busy } else { 0 }, snag: stuck }
 }

@@ -243,6 +243,14 @@ test "a film is called by what it is, not by what the upload said" {
     assert h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) is .Took { units, .. } && units == [u(1)]
     assert h.at_root("films") == ["Paper Lanterns (2024)/Paper Lanterns (2024) - 4K.mkv"]
 }
+test "a file with a scrambled name and no folder of its own is what its post says" {
+    let h = House { title: a_film(1), units: [a_unit(a_film(1), 1, .Unknown)] }
+    h.probe = Probe { length_ms: 119 * MIN, width: 1920, height: 1080 }
+    h.answers = [("4abea061.mkv", Match { sure: .No { said: "No title we know starts like this." } }), ("Paper.Lanterns.2024.1080p-MOSSY/4abea061.mkv", sure([u(1)]))]
+    h.put("done", "4abea061.mkv", 9 * GIG)
+    let o = Order { post: "Paper.Lanterns.2024.1080p-MOSSY", ..an_order([u(1)]) }
+    assert h.take(o, "4abea061.mkv", place("done", "4abea061.mkv"), false, .None) is .Took { units, .. } && units == [u(1)]
+}
 test "a lent file is copied and stays; one that is ours moves" {
     for mine in [true, false] {
         let h = a_house()

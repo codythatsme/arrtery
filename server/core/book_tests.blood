@@ -488,6 +488,38 @@ test "one single job that is gone was removed by somebody, unless the client was
         assert (m.hands.lost.len() == 1) == asks && (m.end(1) == .Some(.Removed)) == !asks
     }
 }
+test "what its client does not list for a while and then has lost was lost while nobody was looking, however many it is" {
+    for n in 1u64..=2 {
+        let b = Bench.new()
+        let m = a_mind("a1")
+        let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+        b.look(mut m)
+        // The second was handed over a moment ago, and its adapter knows nothing of it yet.
+        if n == 2 {
+            let _ = b.chase(mut m, [u(2)], [hands("good-2")])
+            b.look(mut m)
+        }
+        std.sync.Shared.with_mutex(b.client) { mut c => {
+            c.unlisted = c.items.filter({ i => i.id == "a1-1" })
+            c.items.clear()
+        } }
+        let came_back = m.now
+        for i in 0..12 {
+            // For more than a minute, so that a look at a job that is there would have been written down.
+            if i == 6 {
+                assert m.order(1).absent == 0 && m.order(n).absent == 0 && m.order(1).is_live()
+                std.sync.Shared.with_mutex(b.client) { mut c => c.unlisted.clear() }
+            }
+            m.now += 15
+            let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
+            provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { m.hands = tend(HANDS, m.me, m.now, .Some(came_back)) }
+            m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+            std.sync.Shared.release_mutex(move pages)
+        }
+        b.end()
+        assert m.hands.lost.len() == n && m.end(1) is .None
+    }
+}
 test "of two that vanish a moment apart, and nothing is left, neither is taken for removed" {
     let b = Bench.new()
     let m = a_mind("a1")

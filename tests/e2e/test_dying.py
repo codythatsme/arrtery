@@ -1,6 +1,7 @@
 """arrtery is killed at every place in its code that has a name, and at any moment, all the way from a wish to a file in its
-place. After each death it is looked at at once: whatever it says then has to be true. In the end everything is here,
-nothing was fetched twice, and no file of anybody else was touched.
+place with its subtitles beside it, whether it came from Usenet or as a torrent. After each death it is looked at at once:
+whatever it says then has to be true. In the end everything is here, nothing was fetched twice, and no file of anybody else
+was touched.
 
     ARRTERY_SEED=42 ./dev e2e -k at_any_moment       the same moments again
     ARRTERY_LONG=1 ./dev e2e -k at_any_moment        ten times as many of them
@@ -30,9 +31,17 @@ def folded(path):
 class Dying(Fetching):
     """A client that needs half a second, and a clock that runs ten times as fast, so that a life is short."""
     seconds = 4
+    texts = ()                          # the languages somebody wants subtitles in
 
     def setUp(self):
         super().setUp()
+        if "qbittorrent" in self.grabbers:
+            self.world("qbittorrent", seconds=self.seconds, days=10)
+        if self.texts:
+            s = self.world.key("opensubtitles")
+            self.world("limits", service="opensubtitles", downloads=1000)
+            self.api("PUT", "/api/languages", {"subtitles": list(self.texts), "sound": None})
+            self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})
         self.world("clock", pace=10)
         self.asked = []                 # (our id, how many of its units should come)
         self.deaths, self.proven, self.dead = [], set(), set()
@@ -49,9 +58,19 @@ class Dying(Fetching):
 
     # What must hold ----------------------------------------------------------------------------------------------
 
-    def ours(self, folder):
-        """Every file in a library folder that is not somebody else's."""
-        return [f for f in self.on_disk(folder) if os.path.join(folder, f) not in self.strangers]
+    def ours(self, folder, texts=False):
+        """Every video in a library folder that is not somebody else's, or every file of subtitles."""
+        return [f for f in self.on_disk(folder) if os.path.join(folder, f) not in self.strangers and f.endswith(".srt") == texts]
+
+    def torrents(self):
+        return self.world("qbittorrent")["torrents"] if "qbittorrent" in self.grabbers else []
+
+    def with_subtitles(self):
+        """Every video has the subtitles that are wanted, once, and none lie where there is no video."""
+        self.let_an_hour_pass()
+        there = sorted(os.path.join(d, f) for d in (self.films, self.tv) for f in self.ours(d, texts=True))
+        wanted = [os.path.splitext(os.path.join(d, f))[0] + ".{}.srt".format(l) for d in (self.films, self.tv) for f in self.ours(d) for l in self.texts]
+        return there == sorted(wanted)
 
     def all_units(self):
         return [(id, k, u) for id, _ in self.asked for k, u in self.units(id).items()]
@@ -93,6 +112,9 @@ class Dying(Fetching):
             if "addfile" in body and 'name="nzbname"' in body:
                 name = body.split('name="nzbname"')[1][:300].strip().split("\r\n")[0].strip()
                 out[name] = out.get(name, 0) + 1
+        if "qbittorrent" in self.grabbers:
+            for name, n in self.world("qbittorrent")["given"].items():
+                out[name] = out.get(name, 0) + n
         return out
 
     def every_film(self):
@@ -133,6 +155,10 @@ class Dying(Fetching):
         self.truthful(everything=True)
         self.assertEqual({k: n for k, n in self.parcels().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
         self.eventually(lambda: not self.world("sab")["queue"] and not self.world("sab")["history"], what="the client to be let go")
+        # A torrent goes on being shared, once, and arrtery is done with it.
+        self.eventually(lambda: not any(t["tags"] for t in self.torrents()), what="the torrents to be let go")
+        if self.texts:
+            self.eventually(self.with_subtitles, wait=wait, every=0.5, what="subtitles beside every video, after dying at {}".format(self.deaths))
         # One file for each unit, and no half ones, once the folders were gone through again.
         self.api("POST", "/api/recognition", {"do": "go"})
         self.settled()
@@ -141,7 +167,9 @@ class Dying(Fetching):
         self.assertEqual(sorted({u["file"]["path"] for u in units}), sorted(files))
         half = lambda: [os.path.join(d, f) for top in (self.films, self.tv, self.complete) for d, _, fs in os.walk(top) for f in fs if f.endswith(".part")]
         self.eventually(lambda: not half(), what="half copies to be swept up: {}".format(half()))
-        self.assertEqual([f for f in self.on_disk(self.complete) if os.path.join(self.complete, f) not in self.strangers], [])
+        # What is still shared stays where its client has it.
+        shared = {os.path.join(t["folder"], f["name"]) for t in self.torrents() for f in t["files"]}
+        self.assertEqual([f for f in self.on_disk(self.complete) if os.path.join(self.complete, f) not in shared | set(self.strangers)], [])
         for f, was in self.strangers.items():
             self.assertTrue(os.path.exists(f), "{} is gone, after dying at {}".format(f, self.deaths))
             self.assertEqual(folded(f), was, f)
@@ -187,19 +215,32 @@ class Dying(Fetching):
         return {p for p in self.server.passed() if not p.startswith("died ")}
 
 
-class OnOneDisk(Dying):
-    """Films that only have to be renamed."""
+class Everything(Dying):
+    """Usenet, torrents and subtitles."""
+    sites = ("newznab", "torznab")
+    grabbers = ("sabnzbd", "qbittorrent")
+    texts = ("en",)
+
+    def from_both(self, films):
+        """Every other film is to be had as a torrent only."""
+        for i, t in enumerate(films):
+            self.world("posts", title=t, sites=["tide"] if i % 2 else ["newznab"])
+
+
+class OnOneDisk(Everything):
+    """Films that only have to be renamed, or are given a second name because they are still shared."""
     def next_film(self):
         self.ask_for_one(0)
 
     def test_at_every_place_that_has_a_name(self):
         # Where a start takes a second, which is ten here, a film is done in each life, and there are more lives than FILMS.
         self.films_left = FILMS + [f for f in self.every_film() if f not in FILMS]
+        self.from_both(self.films_left)
         for _ in range(2):
             self.next_film()
         self.arrive()
         known = self.places()
-        for p in ("order.open", "order.asked", "order.held", "order.leaving", "order.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish", "disk.folder", "disk.rename", "disk.remove"):
+        for p in ("order.open", "order.asked", "order.held", "order.leaving", "order.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish", "disk.folder", "disk.rename", "disk.link", "disk.remove"):
             self.assertIn("before " + p, known)
             self.assertIn("after " + p, known)
         # In the order in which one film meets them, so that each lives through many of them.
@@ -243,9 +284,9 @@ class OnTwoDisks(Dying):
         self.well()
 
 
-class AtAnyMoment(Dying):
+class AtAnyMoment(Everything):
     """Wherever it is: at the fortieth place from now, or after so many milliseconds. Some uploads are gone for good as well,
-    and a media server wants to hear of everything."""
+    some films are only to be had as torrents, and a media server wants to hear of everything."""
     def test_at_any_moment(self):
         seed = int(os.environ.get("ARRTERY_SEED") or random.randrange(1_000_000))
         print("\nARRTERY_SEED={}".format(seed), file=sys.__stdout__, flush=True)
@@ -256,7 +297,9 @@ class AtAnyMoment(Dying):
         self.world("library", films=self.films, tv=self.tv)
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": key["address"], "token": key["token"]}})
         films = self.every_film()
-        for t in luck.sample(films, len(films) // 3):
+        luck.shuffle(films)
+        self.from_both(films)
+        for t in films[0::4]:
             self.world("posts", title=t, group="HARBR", trouble="dead")
             self.dead.add(self.world("titles/" + t)["title"])
         self.films_left = luck.sample(films, len(films)) if LONG else luck.sample(films, 16)

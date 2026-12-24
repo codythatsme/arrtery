@@ -80,3 +80,14 @@ test "trouble is worth a message when somebody can do something about it, or whe
     ]
     for c in cases { assert "${c.0}: ${c.1}" == "${c.0}: ${c.2}" }
 }
+test "nobody was looking until everything is listed that will be, and for two minutes after that" {
+    let w = Watch { t: Tended { id: 1 } }
+    assert w.back_since(1_000, 10) == .Some(1_000)
+    w.heard(true, false, 1_000, 10)
+    assert w.back_since(1_100, 110) == .Some(1_000) && w.back_since(1_200, 210) is .None
+    // It is started anew, and for ten minutes something is not listed.
+    w.heard(false, false, 2_000, 1_010)
+    for i in 0u64..=10 { w.heard(true, true, 2_010 + i * 60, 1_020 + i * 60) }
+    w.heard(true, false, 2_620, 1_630)
+    assert w.back_since(2_630, 1_640) == .Some(2_010) && w.back_since(2_800, 1_810) is .None
+}
