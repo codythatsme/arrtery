@@ -42,6 +42,28 @@ test "a good post is taken, and says why" {
     let v = decide(b, [a_post("one", [u(101)])])
     assert v[0].good() && v[0].units == [u(101)] && v[0].why == [Why.RightLook { look: .P1080 }]
 }
+const OTHER_KIND: str = "text/x-other"
+fn of_kind(c: Candidate, kind: str) -> Candidate { Candidate { offer: arrtery.Offer { kind: kind.clone(), ..c.offer.clone() }, ..c.clone() } }
+/// Two grabbers for two kinds, the first for the usual one.
+fn two_kinds() -> Board { Board { desks: [a_desk(1), Desk { accepts: [OTHER_KIND], ..a_desk(2) }], ..a_board(1) } }
+test "of two kinds the one goes first whose grabber does, and not when that cannot work" {
+    // The other kind is nearer to the size that is wanted, and that comes after whose turn it is.
+    let near = of_kind(a_post("near", [u(101)]), OTHER_KIND)
+    let far = with_bytes(a_post("far", [u(101)]), 2_800_000_000)
+    let cs = [near, far].to_vec()
+    let b = two_kinds()
+    assert names(cs, decide(b, cs)) == ["far", "near"]
+    b.desks[0].snag = .Some(arrtery.Snag { cause: .Paused, said: "It is paused." })
+    assert names(cs, decide(b, cs)) == ["near", "far"]
+    let turned = two_kinds()
+    turned.desks.reverse()
+    assert names(cs, decide(turned, cs)) == ["near", "far"]
+    // What somebody chose of a copy matters more, and so does whether it is likely to come.
+    let soft = [with_look(cs[1], .Some(.P720)), cs[0].clone()].to_vec()
+    assert names(soft, decide(two_kinds(), soft))[0] == "near"
+    let old = [with_posted(cs[1], JAN - 4_000 * DAY), cs[0].clone()].to_vec()
+    assert names(old, decide(two_kinds(), old))[0] == "near"
+}
 test "each thing that is wrong with a post is said" {
     let b = a_board(2)
     let good = a_post("one", [u(101)])

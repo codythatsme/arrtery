@@ -70,7 +70,9 @@ Want ──approved──▶ wanted Units ──seek──▶ Offers ──decid
 
 ## What decides between offers
 
-In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (age, source's own hint, how its neighbours did), closeness to the wanted size, repack over original, source preference. No scores for people to tune. What will not do is listed after them, nearest first: what was tried before, then what misses the size by least. The status of a unit says how far off that one is, and whether another size would do.
+In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (age, how many have it, how its neighbours did), whose turn it is, closeness to the wanted size, repack over original, source preference. No scores for people to tune.
+
+Whose turn it is says the order of the downloaders in Settings. Where one is for Usenet and another for torrents, that order says which of the two goes first, and the second takes over when nothing at the first is any good, when what it had came to nothing, and when the first one cannot work. In the first seconds after a start nobody gets what is the turn of a downloader that was not looked at yet. What will not do is listed after them, nearest first: what was tried before, then what misses the size by least. The status of a unit says how far off that one is, and whether another size would do.
 
 A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything.
 
