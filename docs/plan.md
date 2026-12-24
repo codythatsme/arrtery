@@ -60,7 +60,11 @@ Small, known, and nobody's milestone yet.
 - A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
 - In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
-- No video is opened yet. How long it runs, how sharp it really is and which languages are in it wait for `core.Disk.probe`, and a file whose name does not say has the look `unknown` until then. `core.Disk` and `core.Sources` have no layer yet; `Ledger`, `Library` and `Names` have.
+- `core.Sources` has no layer yet; `Ledger`, `Library`, `Names` and `Disk` have. No loop looks after a grabber yet.
+- Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
+- A video in the library whose own headers say that its voices are in a language they are not is believed.
+- While a large file is copied to another disk its grabber is not looked at. Everything else goes on.
+- A film in a language that nobody asked for is not refused when only the inside says so, though it is known then.
 - Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.
 - A film copied as a disc with `.vob` files is not seen at all.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.

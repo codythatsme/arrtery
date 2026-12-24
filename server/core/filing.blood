@@ -279,6 +279,11 @@ priv fn tail_for(language: str, foreign_only: bool, for_deaf: bool, e: str) -> s
     height: u32
     credits_ms: u64 = 0
     tracks: Vec<Inside> = []
+    codec: str = ""                       // of the picture, as "hevc"
+    light: str = ""                       // "hdr10", "hlg" or "dolby vision". Empty: as every picture used to be
+    missing: u64 = 0                      // bytes that should come behind its end, going by what it says of itself
+    silent: bool = false                  // it has a picture, and nothing to hear
+    stands_in: bool = false               // it is small whatever it plays, and only stands for a real one
 }
 /// Subtitles or sound inside a file.
 @derive(Eq, Show) pub struct Inside { kind: TrackKind, language: str, for_deaf: bool = false, foreign_only: bool = false }
@@ -287,9 +292,23 @@ priv fn tail_for(language: str, foreign_only: bool, for_deaf: bool, e: str) -> s
 const LEAST_BYTES_PER_SECOND: u64 = 18_750
 
 /// Whether a file that opens is what it was ordered as. `.None`: it is.
+///
+/// What is on the screen is the truth, and a name is only a promise. A file is `Damaged` when it is broken: it has no
+/// picture, or its end is missing. It is `Unfit` when it is whole and something else than it said.
 pub fn doubt(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
+    if broken(bytes, p) is .Some(f) { return .Some(f.clone()) }
+    if wrong_length(t, units, p) is .Some(f) { return .Some(f.clone()) }
+    not_as_promised(t, units, o, bytes, p)
+}
+fn broken(bytes: u64, p: Probe) -> Option<arrtery.Fault> {
     if p.width == 0 || p.height == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "It has no picture." }) }
     if p.length_ms == 0 { return .Some(arrtery.Fault { flaw: .Damaged, said: "It does not say how long it is, so it is cut short." }) }
+    // Some programs count a little wrong. A hundredth of a film is a minute.
+    if p.missing > bytes / 100 { return .Some(arrtery.Fault { flaw: .Damaged, said: "The end of it is missing: ${said_bytes(p.missing)}." }) }
+    .None
+}
+/// Whether it runs for another time than the lists say, by so much that it can hardly be the same thing.
+fn wrong_length(t: Title, units: Vec<Unit>, p: Probe) -> Option<arrtery.Fault> {
     let minutes = p.length_ms / 60_000
     let known = !units.is_empty() && units.all({ x => x.minutes > 0 || (t.minutes > 0 && x.season() != .Some(0)) })
     let long = Minutes.exactly(0)
@@ -301,13 +320,45 @@ pub fn doubt(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Opti
         if short { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.least}.") }
         if minutes > long.most * 5 / 2 + 10 { return unfit("It runs for ${said_minutes(minutes)} and should run for about ${long.most}.") }
     }
-    if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("At ${said_bytes(bytes)} for ${said_minutes(minutes)} it cannot be a real picture.") }
-    // A post of forty billion bytes with a tiny video in it is a trick.
-    let share = std.u64.saturating_mul(o.bytes / std.num.max(o.holds, 1), std.num.max(units.len(), 1))
-    if bytes < share / 3 { return unfit("It is ${said_bytes(bytes)}, much smaller than the upload said.") }
+    .None
+}
+/// Whether it is not what its name or its upload promised.
+fn not_as_promised(t: Title, units: Vec<Unit>, o: Order, bytes: u64, p: Probe) -> Option<arrtery.Fault> {
+    if !p.stands_in {
+        let minutes = p.length_ms / 60_000
+        if bytes / std.num.max(p.length_ms / 1000, 1) < LEAST_BYTES_PER_SECOND { return unfit("At ${said_bytes(bytes)} for ${said_minutes(minutes)} it cannot be a real picture.") }
+        // A post of forty billion bytes with a tiny video in it is a trick.
+        let share = std.u64.saturating_mul(o.bytes / std.num.max(o.holds, 1), std.num.max(units.len(), 1))
+        if bytes < share / 3 { return unfit("It is ${said_bytes(bytes)}, much smaller than the upload said.") }
+    }
     if o.look is .Some(says) && Look.from_picture(p.width, p.height) is .Some(is_really) && step_of(is_really) < step_of(says) {
         return unfit("It says ${says.text()} and is only ${is_really.text()}.")
     }
+    // Films from before there was sound may really have none.
+    if p.silent && !(t.name.year is .Some(y) && y < 1930) { return unfit("There is nothing to hear in it.") }
     .None
 }
 fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } }
+
+/// How long a file ran that was not believed for that reason alone.
+@derive(Eq, Show) pub struct Measured { units: Vec<UnitId>, length_ms: u64, post: str }
+
+/// When the lists are wrong, every copy is as wrong as the next, and the unit would never come. So a second opinion
+/// counts: another upload of the same thing that ran equally long, or another episode of the same season that is here
+/// and does. Two that are wrong in the same way are right.
+///
+/// Something of a few minutes is never believed. Fakes are often all the same clip.
+fn agrees(length_ms: u64, units: Vec<Unit>, post: str, measured: Vec<Measured>, files: Vec<File>) -> bool {
+    if length_ms < LEAST_WITNESSED { return false }
+    let slack = std.num.max(120_000, length_ms / 20)
+    let near = 0u64
+    for m in measured {
+        if m.post != post && m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack { near += 1 }
+    }
+    if near == 0 && units.len() == 1 && units[0].season() is .Some(season) && season > 0 {
+        for f in files { if f.units.len() == 1 && f.length_ms > 0 && !f.units.contains(units[0].id) && far_from(f.length_ms, length_ms) <= slack { near += 1 } }
+    }
+    near > 0
+}
+const LEAST_WITNESSED: u64 = 600_000
+fn far_from(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }

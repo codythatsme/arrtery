@@ -45,6 +45,8 @@ static int32_t bad(int e) {
     case EIO: case ENODEV: case ENXIO: case ESTALE: case ETIMEDOUT: case EHOSTDOWN: case EHOSTUNREACH: case ENOTCONN:
         why = 7; break;
     case CHANGED: why = 8; break;
+    case EBUSY: case ETXTBSY: why = 10; break; /* some shares do not let go of a file that somebody has open */
+    case EFBIG: why = 11; break;
     default: why = 9;
     }
     return -(why * 1000 + e);
@@ -140,6 +142,82 @@ int32_t ndk_settle(const char *path) {
     return e ? bad(e) : 0;
 }
 
+/* ---- reading a piece of a file */
+
+/* Answers the file's number and one, or why not. `follow`: whoever put a link there may mean it. `here_and_there`: only
+   a few pieces are wanted, so the disk need not fetch what comes behind each. */
+int64_t ndk_read_begin(const char *path, int32_t follow, int32_t here_and_there, uint64_t *all) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+    if (fd < 0) return bad(errno);
+    struct stat s;
+    int e = fstat(fd, &s) ? errno : S_ISREG(s.st_mode) ? 0 : EINVAL;
+    if (e) { close(fd); return bad(e); }
+    if (here_and_there) {
+#ifdef __APPLE__
+        (void)fcntl(fd, F_RDAHEAD, 0);
+#else
+        (void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
+#endif
+    }
+    *all = (uint64_t)s.st_size;
+    return fd + 1;
+}
+
+/* How many bytes were there: fewer than asked for only where the file ends. */
+int64_t ndk_read_some(int64_t h, uint64_t at, uint8_t *into, uint64_t n) {
+    uint64_t done = 0;
+    while (done < n) {
+        ssize_t got = pread((int)h - 1, into + done, n - done, (off_t)(at + done));
+        if (got < 0 && errno == EINTR) continue;
+        if (got < 0) return bad(errno);
+        if (got == 0) break;
+        done += (uint64_t)got;
+    }
+    return (int64_t)done;
+}
+
+void ndk_read_end(int64_t h) { close((int)h - 1); }
+
+/* ---- folders, rights, and taking away */
+
+/* Whoever looks after the folder above can look after this too: the media server, and somebody at another machine.
+   Shares that know no rights refuse, and nothing is lost by it. `more`: a file keeps what it has. */
+static void as_above(const char *path, mode_t mask, int more) {
+    char *above = strdup(path);
+    if (!above) return;
+    char *cut = strrchr(above, '/');
+    if (cut) {
+        cut[cut == above] = 0;
+        struct stat up, own;
+        if (!stat(above, &up) && !lstat(path, &own) && !S_ISLNK(own.st_mode)) {
+            if (own.st_gid != up.st_gid) (void)!chown(path, (uid_t)-1, up.st_gid);
+            mode_t want = (up.st_mode & mask) | (more ? own.st_mode & 07777 : up.st_mode & S_ISGID);
+            if (want != (own.st_mode & 07777)) (void)chmod(path, want);
+        }
+    }
+    free(above);
+}
+
+/* One folder. The one it goes in must be there. Answers 1 when it was made now, and 0 when it was there. */
+int32_t ndk_folder(const char *path) {
+    if (!mkdir(path, 0777)) { as_above(path, 0777, 0); return 1; }
+    if (errno != EEXIST) return bad(errno);
+    struct stat s;
+    if (stat(path, &s)) return bad(errno);
+    return S_ISDIR(s.st_mode) ? 0 : bad(EEXIST);
+}
+
+/* A file may be read, and written, by all who may do that with the folder it is in. */
+int32_t ndk_fit(const char *path) { as_above(path, 0666, 1); return 0; }
+
+/* A file, a link (and not what it leads to), or a folder with nothing in it. 1: it was there. */
+int32_t ndk_remove(const char *path) {
+    struct stat s;
+    if (lstat(path, &s)) return errno == ENOENT || errno == ENOTDIR ? 0 : bad(errno);
+    if (S_ISDIR(s.st_mode) ? rmdir(path) : unlink(path)) return errno == ENOENT ? 0 : bad(errno);
+    return 1;
+}
+
 /* ---- copying, a piece at a time */
 
 enum { PIECE = 1 << 20 };
@@ -231,7 +309,8 @@ int64_t ndk_copy_some(uint64_t h, uint64_t most) {
     return (int64_t)k->done;
 }
 
-/* Keeps the copy, once it is whole and on the disk, or removes it. */
+/* Keeps the copy, once it is whole and on the disk, or removes it. With 2 it is kept without waiting for the disk, for
+   tests: nobody pulls the plug on them, and a flush holds up everybody else on the machine. */
 int32_t ndk_copy_end(uint64_t h, int32_t keep) {
     copying *k = K(h);
     int e = 0;
@@ -251,7 +330,7 @@ int32_t ndk_copy_end(uint64_t h, int32_t keep) {
             /* Shares that know no permissions or times refuse these, and nothing is lost by it. */
             (void)fchmod(k->out, k->was.st_mode & 0777);
             (void)futimens(k->out, times);
-            e = flush(k->out);
+            if (keep == 1) e = flush(k->out);
         }
     }
     if (!keep || e) unlink(k->to);

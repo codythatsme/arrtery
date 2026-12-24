@@ -1,0 +1,42 @@
+namespace reel
+
+/// What a video says of itself. `sound` and `captions` are as files write them: "eng", "dut".
+pub struct Reel {
+    minutes: u64 = 43
+    width: u64 = 1_920
+    height: u64 = 1_080
+    sound: Vec<str> = ["eng"]
+    captions: Vec<str> = []
+    credits_at: u64 = 0                   // a chapter of that name, in minutes. 0: there is none
+    made_by: str = "arrtery pretend world"
+    seed: u8 = 1                          // two reels with the same are the same file
+    bytes: u64 = 20_000                   // how large it is to be at least
+}
+
+/// There is a header, and then noise where the pictures would be.
+pub fn Reel.file(r: Reel) -> Vec<u8> {
+    let tracks: Vec<u8> = el([0xAE], all([num([0xD7], 1), num([0x83], 1), word([0x86], "V_MPEG4/ISO/AVC"), el([0xE0], all([num([0xB0], r.width), num([0xBA], r.height)]))]))
+    for l in r.sound { tracks.append_cloned(el([0xAE], all([num([0x83], 2), word([0x86], "A_AC3"), word([0x22, 0xB5, 0x9C], l), el([0xE1], num([0x9F], 6))]))) }
+    for l in r.captions { tracks.append_cloned(el([0xAE], all([num([0x83], 17), word([0x86], "S_TEXT/UTF8"), word([0x22, 0xB5, 0x9C], l)]))) }
+    let length = (r.minutes * 60_000).to_f64().to_bits()
+    let info = el([0x15, 0x49, 0xA9, 0x66], all([num([0x2A, 0xD7, 0xB1], 1_000_000), el([0x44, 0x89], digits(length, 8)), word([0x57, 0x41], r.made_by)]))
+    let body = all([info, el([0x16, 0x54, 0xAE, 0x6B], move tracks)])
+    if r.credits_at > 0 {
+        let atom = el([0xB6], all([num([0x91], r.credits_at * 60_000_000_000), el([0x80], word([0x85], "Credits"))]))
+        body.append_cloned(el([0x10, 0x43, 0xA7, 0x70], el([0x45, 0xB9], move atom)))
+    }
+    let noise: Vec<u8> = Vec.filled(r.bytes - std.num.min(r.bytes, body.len()), r.seed)
+    body.append_cloned(el([0x1F, 0x43, 0xB6, 0x75], all([num([0xE7], 0), el([0xA3], move noise)])))
+    all([el([0x1A, 0x45, 0xDF, 0xA3], word([0x42, 0x82], "matroska")), el([0x18, 0x53, 0x80, 0x67], move body)])
+}
+
+priv fn all(parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { out.append_cloned(p) }
+    out
+}
+priv fn digits(n: u64, wide: u64) -> Vec<u8> { [(n >> ((wide - 1 - i) * 8) & 255).to_u8() for i in 0..wide] }
+/// A length is always written in eight bytes, which is allowed.
+priv fn el(id: Vec<u8>, move body: Vec<u8>) -> Vec<u8> { all([id.clone(), digits(1u64 << 56 | body.len(), 8), body]) }
+priv fn num(id: Vec<u8>, n: u64) -> Vec<u8> { el(id, digits(n, 8)) }
+priv fn word(id: Vec<u8>, s: str) -> Vec<u8> { el(id, std.bytes.of_str(s)) }

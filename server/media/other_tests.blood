@@ -1,0 +1,71 @@
+/// Files that somebody else's program wrote. Our own writers could have the same mistake as our own readers.
+/// Only where that program, ffmpeg, is there already.
+namespace media
+
+layer Bytes.In(path: str): Bytes needs { std.sys.Fs } {
+    fn size() -> u64 fails { Unread } { std.sys.Fs.stat(path)?.len catch { std.sys.IoError { kind, .. } => fail Unread { said: "$kind" } } }
+    fn piece(at: u64, n: u64) -> Vec<u8> fails { Unread } {
+        let b = std.bytes.Bytes.new()
+        try {
+            let f = std.sys.Fs.open(path, .Read)?
+            defer std.sys.Fs.close_quiet(move f)
+            let _ = std.sys.Fs.read_at(f, at, n, mut b)?
+        } catch { std.sys.IoError { kind, .. } => fail Unread { said: "$kind" } }
+        b.into_vec()
+    }
+}
+
+const CHAPTERS_OF_IT: str = ";FFMETADATA1\ntitle=Salt and Satellites\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=The boat\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Credits\n"
+/// Two seconds of a test picture, two voices and two lots of words.
+const INPUTS: str = "-hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=24000/1001:duration=2 -f lavfi -i sine=duration=2 -i w.srt -i m.txt -map 0:v -map 1:a -map 1:a -metadata:s:a:0 language=eng -metadata:s:a:1 language=dut -map_metadata 3 -ac 2 -preset ultrafast -pix_fmt yuv420p"
+const WORDS: str = "-map 2 -map 2 -metadata:s:s:0 language=eng -metadata:s:s:1 language=nld -disposition:s:0 forced -disposition:s:1 hearing_impaired"
+
+test "files that another program wrote are read as it meant them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-media-")?
+        defer t.close()?
+        std.sys.write_text("${t.path()}/w.srt", "1\n00:00:00,500 --> 00:00:01,500\nHallo\n")?
+        std.sys.write_text("${t.path()}/m.txt", CHAPTERS_OF_IT)?
+        let wanted: [(str, str); 9] = [
+            ("a.mkv", "$WORDS -c:v libx264 -c:a ac3 -c:s srt")
+            ("b.mp4", "$WORDS -c:v libx264 -c:a aac -c:s mov_text")
+            ("c.mp4", "$WORDS -c:v libx264 -c:a aac -c:s mov_text -movflags +faststart")
+            ("d.mov", "-c:v libx265 -tag:v hvc1 -x265-params log-level=error:transfer=arib-std-b67 -c:a aac")
+            ("e.avi", "-c:v mpeg4 -vtag XVID -c:a mp3")
+            ("f.ts", "-c:v libx265 -x265-params log-level=error:transfer=smpte2084 -c:a eac3")
+            ("g.m2ts", "-c:v libx264 -c:a ac3 -mpegts_m2ts_mode 1")
+            ("h.mpg", "-r 25 -c:v mpeg2video -c:a mp2")
+            ("i.webm", "-c:v libvpx-vp9 -deadline realtime -cpu-used 8 -c:a libopus")
+        ]
+        let all: Vec<std.sys.Command> = []
+        for (name, how) in wanted {
+            let c = std.sys.command("ffmpeg")
+            c.cwd = t.path().clone()
+            c.args = "$INPUTS $how $name".split(" ")
+            c.timeout_ns = 60_000_000_000
+            all.push(move c)
+        }
+        let done = std.sys.run_batch(all, 3) catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("there is no ffmpeg here")
+            return
+        } }
+        for i in 0..wanted.len {
+            let name = wanted[i].0
+            // One that was built without some of them is no reason to fail.
+            if done[i].stderr.contains("Unknown encoder") { continue }
+            assert done[i].stderr == ""
+            let v = Video { wrap: .Avi }
+            provide { Bytes.In("${t.path()}/$name") } { v = look()? }
+            std.sys.Stdio.eprintln("$name: $v")
+            assert v.width == 640 && v.height == 360 && v.asked <= 4 && v.missing == 0
+            assert v.length_ms > 1_800 && v.length_ms < 2_600 && v.rate == if name == "h.mpg" { 25_000 } else { 23_976 }
+            assert v.sounds.len() == 2 && v.codec == match name { "d.mov" | "f.ts" => "hevc", "e.avi" => "mpeg4", "h.mpg" => "mpeg2", "i.webm" => "vp9", _ => "h264" }
+            assert v.light == match name { "d.mov" => Light.Hlg, "f.ts" => .Hdr10, _ => .Plain }
+            if name != "e.avi" && name != "h.mpg" { assert v.sounds.map({ s => s.language.clone() }) == ["en", "nl"] }
+            if name is "a.mkv" | "b.mp4" | "c.mp4" {
+                assert v.captions.map({ c => c.language.clone() }) == ["en", "nl"] && v.captions[0].forced && !v.captions[1].forced && v.title == "Salt and Satellites"
+                assert v.chapters.map({ c => "${c.at_ms} ${c.name}" }) == ["0 The boat", "1000 Credits"]
+            }
+        }
+    }
+}

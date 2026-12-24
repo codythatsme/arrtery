@@ -1,0 +1,119 @@
+/// AVI: chunks with a length each, some of which hold others. Everything worth knowing stands before the first picture.
+namespace media
+
+fn look_avi(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+    let v = Video { wrap: .Avi }
+    let head = w.take(0, 12)?
+    let end = plus(8, le(head, 4, 4))
+    // One that was written until the disk was full has a nought there.
+    if end > w.size && le(head, 4, 4) != 0xFFFFFFFF { v.missing = end - w.size }
+    let a = Avi {}
+    each_chunk<Unread>(mut w, 12, w.size) { mut w, c =>
+        if c.list == "movi" { return false }
+        if c.list == "INFO" {
+            each_chunk<Unread>(mut w, c.body, c.end) { mut w, x =>
+                if x.kind == "INAM" { v.title = words_in(w.take(x.body, std.num.min(x.end - x.body, LONGEST_NAME))?) }
+                if x.kind == "ISFT" { v.made_by = words_in(w.take(x.body, std.num.min(x.end - x.body, LONGEST_NAME))?) }
+                true
+            }?
+        }
+        if c.list == "hdrl" { read_header(mut w, mut v, mut a, c)? }
+        true
+    }?
+    if !a.begun { fail NoVideo { said: "It does not say what is in it, so it is not whole." } }
+    // A film of more than two gigabytes says the whole of it in a second place only.
+    let pictures = std.num.max(a.pictures, a.grand)
+    v.length_ms = if a.pace > 0 { share(times(pictures, 1_000), a.scale, a.pace) } else { share(pictures, a.each_us, 1_000) }
+    v.rate = if a.scale > 0 { small(share(a.pace, 1_000, a.scale)) } else if a.each_us > 0 { small(1_000_000_000 / a.each_us) } else { 0 }
+    v
+}
+
+@derive(Eq, Show) struct Chunk { kind: str, list: str, body: u64, end: u64 }
+/// `f` answers false to stop.
+fn each_chunk<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Chunk| -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
+    let at = from
+    while plus(at, 8) <= to {
+        let b = w.take(at, 12)?
+        if b.len() < 8 { return }
+        let kind = four(b, 0)
+        let list = if kind == "LIST" || kind == "RIFF" { four(b, 8) } else { "" }
+        let size = le(b, 4, 4)
+        let end = std.num.min(plus(at + 8, size), to)
+        let front: u64 = if b.len() == 12 && kind == "LIST" { 12 } else { 8 }
+        if !f(mut w, Chunk { kind, list, body: std.num.min(at + front, end), end })? { return }
+        // They begin at even places.
+        at = plus(at + 8, size + size % 2)
+    }
+}
+
+@derive(Copy) struct Avi {
+    begun: bool = false
+    each_us: u64 = 0                      // how long a picture stands
+    scale: u64 = 0                        // and the same as a fraction
+    pace: u64 = 0
+    pictures: u64 = 0
+    grand: u64 = 0
+}
+fn read_header(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Bytes } fails { Unread } {
+    each_chunk<Unread>(mut w, all.body, all.end) { mut w, c =>
+        if c.kind == "avih" {
+            let b = w.take(c.body, 40)?
+            a.begun = true
+            a.each_us = le(b, 0, 4)
+            a.pictures = le(b, 16, 4)
+        }
+        if c.list == "strl" && v.sounds.len() + v.captions.len() < MOST_TRACKS { read_avi_track(mut w, mut v, mut a, c)? }
+        if c.list == "odml" {
+            each_chunk<Unread>(mut w, c.body, c.end) { mut w, x =>
+                if x.kind == "dmlh" { a.grand = le(w.take(x.body, 4)?, 0, 4) }
+                true
+            }?
+        }
+        true
+    }?
+}
+fn read_avi_track(mut w: Window, mut v: Video, mut a: Avi, all: Chunk) needs { Bytes } fails { Unread } {
+    let (head, form, name) = (Vec.new<u8>(), Vec.new<u8>(), "")
+    each_chunk<Unread>(mut w, all.body, all.end) { mut w, c =>
+        let n = c.end - c.body
+        match c.kind {
+            "strh" => head = w.take(c.body, std.num.min(n, 56))?
+            "strf" => form = w.take(c.body, std.num.min(n, 64))?
+            "strn" => name = words_in(w.take(c.body, std.num.min(n, LONGEST_NAME))?)
+            _ => {}
+        }
+        true
+    }?
+    match four(head, 0) {
+        // DivX put its subtitles into tracks that call themselves pictures.
+        "vids" => if four(head, 4) == "DXSB" { v.captions.push(Captions { codec: "xsub", name }) } else if v.width == 0 {
+            v.width = small(le(form, 4, 4))
+            // Upside down is below nought.
+            let high = le(form, 8, 4)
+            v.height = small(if high > 0x7FFFFFFF { 0x100000000 - high } else { high })
+            v.codec = picture_codec(four(form, 16))
+            if v.codec == "" { v.codec = picture_codec(four(head, 4)) }
+            a.scale = le(head, 20, 4)
+            a.pace = le(head, 24, 4)
+            a.pictures = std.num.max(a.pictures, le(head, 32, 4))
+        }
+        "auds" => v.sounds.push(Sound { codec: wave_codec(le(form, 0, 2)), channels: small(le(form, 2, 2)), name })
+        "txts" => v.captions.push(Captions { codec: "srt", name })
+        _ => {}
+    }
+}
+/// The numbers that sound had on Windows.
+fn wave_codec(n: u64) -> str {
+    match n {
+        1 | 3 | 0xFFFE => "pcm"
+        0x50 => "mp2"
+        0x55 => "mp3"
+        0xFF | 0x1600 | 0x1601 | 0x1610 | 0x706D => "aac"
+        0x160 | 0x161 | 0x162 | 0x163 => "wma"
+        0x2000 => "ac3"
+        0x2001 => "dts"
+        0x674F | 0x6750 | 0x6751 | 0x566F => "vorbis"
+        0xF1AC => "flac"
+        _ => ""
+    }
+}

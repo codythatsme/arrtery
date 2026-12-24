@@ -86,6 +86,25 @@ test "somebody asks for a show: the dead upload is set aside, the next one arriv
     assert t.pages.orders.len() == 2
 }
 
+test "stopped after a file was put in its place and before anybody was told, it is told all the same, once" {
+    let h = a_house()
+    h.units.truncate(1)
+    let t = Tale { house: move h, pages: Pages {}, client: pretend.Client {}, wants: [], now: JAN, hunts: [] }
+    t.wants = [a_want(t.house.title, .All, JAN)]
+    let offers: Vec<Candidate> = [an_offer("good-H.S01E01", [u(101)])]
+    for _ in 0..9 {
+        let written = t.pages.clone()
+        t.turn(offers)
+        if t.house.films.len() == 1 {
+            t.pages = move written
+            break
+        }
+    }
+    assert t.house.films.len() == 1 && t.pages.orders[0].is_live() && !t.pages.news.any({ n => n.what == .Here })
+    for _ in 0..3 { t.turn(offers) }
+    assert t.pages.orders[0].stage == .Closed { how: .Filed } && t.pages.news.count({ n => n.said == "Harbour Lights S01E01: it is here." }) == 1
+}
+
 /// A season of three of which one file does not say what it is, fetched and looked at.
 fn a_pack_with_a_riddle() -> (Tale, Vec<Candidate>) {
     let h = a_house()

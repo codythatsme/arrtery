@@ -1,0 +1,55 @@
+/// Languages, as files write them. Everywhere else in arrtery one is "en": ISO 639-1, two small letters.
+namespace media
+
+/// "en" for "eng", "EN", "en-US" and "en_GB". Three letters where nobody gave it two, such as "yue". Empty for what is no
+/// language, such as "und".
+pub fn tongue(said: str) -> str {
+    let low = std.text.lower(said.trim())
+    let end: u64 = 0
+    while end < low.len() && low.byte(end) >= 'a' && low.byte(end) <= 'z' { end += 1 }
+    if end < 2 || end > 3 || (end < low.len() && low.byte(end) != '-' && low.byte(end) != '_') { return "" }
+    let code = low[..end].clone()
+    for x in NONE { if x == code { return "" } }
+    for line in TONGUES {
+        for w in line.split(" ") { if w == code { return line[..2].clone() } }
+    }
+    if end == 3 { code } else { "" }
+}
+/// The three letters of an MP4 in fifteen bits. A small number is QuickTime's own list, which ends at 138.
+fn packed_tongue(n: u64) -> str {
+    if n < 0x400 {
+        let i = OLD_ONES.find_index({ o => o.0 == n })
+        return if i is .Some(k) { OLD_ONES[k].1.clone() } else { "" }
+    }
+    let s = ""
+    for by in [10u64, 5, 0] { std.text.push_scalar(mut s, (0x60 + (n >> by & 31)).to_u32()) }
+    tongue(s)
+}
+/// Not said, several, none at all, and whatever somebody made up.
+const NONE: [str; 6] = ["und", "mul", "zxx", "mis", "qaa", "unk"]
+
+/// Two letters, then every three-letter code for the same, then the two letters it had before (ISO 639-1 and 639-2).
+const TONGUES: [str; 183] = [
+    "aa aar", "ab abk", "ae ave", "af afr", "ak aka", "am amh", "an arg", "ar ara", "as asm", "av ava", "ay aym", "az aze"
+    "ba bak", "be bel", "bg bul", "bh bih", "bi bis", "bm bam", "bn ben", "bo bod tib", "br bre", "bs bos"
+    "ca cat", "ce che", "ch cha", "co cos", "cr cre", "cs ces cze", "cu chu", "cv chv", "cy cym wel"
+    "da dan", "de deu ger", "dv div", "dz dzo", "ee ewe", "el ell gre", "en eng", "eo epo", "es spa", "et est", "eu eus baq"
+    "fa fas per", "ff ful", "fi fin", "fj fij", "fo fao", "fr fra fre", "fy fry"
+    "ga gle", "gd gla", "gl glg", "gn grn", "gu guj", "gv glv"
+    "ha hau", "he heb iw", "hi hin", "ho hmo", "hr hrv scr", "ht hat", "hu hun", "hy hye arm", "hz her"
+    "ia ina", "id ind in", "ie ile", "ig ibo", "ii iii", "ik ipk", "io ido", "is isl ice", "it ita", "iu iku"
+    "ja jpn", "jv jav jw", "ka kat geo", "kg kon", "ki kik", "kj kua", "kk kaz", "kl kal", "km khm", "kn kan", "ko kor", "kr kau", "ks kas", "ku kur", "kv kom", "kw cor", "ky kir"
+    "la lat", "lb ltz", "lg lug", "li lim", "ln lin", "lo lao", "lt lit", "lu lub", "lv lav"
+    "mg mlg", "mh mah", "mi mri mao", "mk mkd mac", "ml mal", "mn mon", "mr mar", "ms msa may", "mt mlt", "my mya bur"
+    "na nau", "nd nde", "ne nep", "ng ndo", "nl nld dut", "no nor nob nb nno nn", "nr nbl", "nv nav", "ny nya"
+    "oc oci", "oj oji", "om orm", "or ori", "os oss", "pa pan", "pi pli", "pl pol", "ps pus", "pt por", "qu que"
+    "rm roh", "rn run", "ro ron rum mol mo", "ru rus", "rw kin"
+    "sa san", "sc srd", "sd snd", "se sme", "sg sag", "si sin", "sk slk slo", "sl slv", "sm smo", "sn sna", "so som", "sq sqi alb", "sr srp scc", "ss ssw", "st sot", "su sun", "sv swe", "sw swa"
+    "ta tam", "te tel", "tg tgk", "th tha", "ti tir", "tk tuk", "tl tgl fil", "tn tsn", "to ton", "tr tur", "ts tso", "tt tat", "tw twi", "ty tah"
+    "ug uig", "uk ukr", "ur urd", "uz uzb", "ve ven", "vi vie", "vo vol", "wa wln", "wo wol", "xh xho", "yi yid ji", "yo yor", "za zha", "zh zho chi cmn", "zu zul", "sh hbs"
+]
+/// QuickTime's own numbers for the languages that films are in.
+const OLD_ONES: [(u64, str); 33] = [
+    (0, "en"), (1, "fr"), (2, "de"), (3, "it"), (4, "nl"), (5, "sv"), (6, "es"), (7, "da"), (8, "pt"), (9, "no"), (10, "he"), (11, "ja"), (12, "ar"), (13, "fi"), (14, "el"), (15, "is"), (17, "tr")
+    (18, "hr"), (19, "zh"), (20, "ur"), (21, "hi"), (22, "th"), (23, "ko"), (24, "lt"), (25, "pl"), (26, "hu"), (27, "et"), (28, "lv"), (31, "fa"), (32, "ru"), (33, "zh"), (37, "ro"), (38, "cs")
+]

@@ -1,7 +1,7 @@
 /// How requests hand work to the tasks of the library, and how those tasks are told to stop.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Hand { Shows, Films, Reader, Painter, Finder }
+@derive(Copy, Eq, Show) pub enum Hand { Shows, Films, Reader, Painter, Finder, Opener }
 
 pub shareable service Errands {
     /// There is something to do for this one now.
@@ -25,6 +25,8 @@ pub layer Errands.Handed: Errands {
     defer throw_away(move painter)
     let finder: std.sync.Channel<bool> = wake_up()
     defer throw_away(move finder)
+    let opener: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move opener)
     let woken: std.sync.Mutex<Vec<Hand>> = nobody_woken()
     defer drop_woken(move woken)
     fn was_woken(who: Hand) -> bool {
@@ -42,6 +44,7 @@ pub layer Errands.Handed: Errands {
             .Reader => nudge(reader)
             .Painter => nudge(painter)
             .Finder => nudge(finder)
+            .Opener => nudge(opener)
         }
     }
     fn rest(who: Hand, ms: u64) -> bool {
@@ -51,6 +54,7 @@ pub layer Errands.Handed: Errands {
             .Reader => wait_ms(reader, ms)
             .Painter => wait_ms(painter, ms)
             .Finder => wait_ms(finder, ms)
+            .Opener => wait_ms(opener, ms)
         }
     }
     fn open() -> bool { !(reader.try_recv() is .Err(.Closed)) }
@@ -60,6 +64,7 @@ pub layer Errands.Handed: Errands {
         reader.close()
         painter.close()
         finder.close()
+        opener.close()
     }
 }
 fn nobody_woken() -> std.sync.Mutex<Vec<Hand>> { std.sync.Mutex.new([]) }

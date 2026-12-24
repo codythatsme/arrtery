@@ -177,6 +177,8 @@ test "why it is not believed is said" {
         (good, a_probe(0), "It does not say how long it is, so it is cut short."),
         (good, Probe { width: 0, ..a_probe(43) }, "It has no picture."),
         (good, Probe { width: 640, height: 360, ..a_probe(43) }, "It says 1080p and is only SD."),
+        (good, Probe { missing: 700_000_000, ..a_probe(43) }, "The end of it is missing: 700 MB."),
+        (good, Probe { silent: true, ..a_probe(43) }, "There is nothing to hear in it."),
         (300_000_000, a_probe(43), "It is 300 MB, much smaller than the upload said."),
         (20_000_000, a_probe(43), "At 20 MB for 43 minutes it cannot be a real picture."),
     ]
@@ -209,6 +211,24 @@ test "when nobody knows how long it should be, only nonsense is turned down" {
     let s = a_show(1)
     s.minutes = 0
     assert doubt(s, [an_episode(s, 1, 1)], an_order_of([u(101)], 0), 100_000_000, a_probe(4)) is .None
+}
+
+test "what is broken is damaged, and what is whole and something else is unfit" {
+    let s = a_show(1)
+    let one: Vec<Unit> = [an_episode(s, 1, 1)]
+    let o = an_order_of([u(101)], 2_300_000_000)
+    for p in [a_probe(0), Probe { height: 0, ..a_probe(43) }, Probe { missing: 30_000_000, ..a_probe(43) }] { assert doubt(s, one, o, 2_100_000_000, p) is .Some(f) && f.flaw == .Damaged }
+    // A 720p that calls itself 1080p is whole, and somebody will have a real one.
+    for p in [a_probe(3), Probe { width: 1280, height: 720, ..a_probe(43) }, Probe { silent: true, ..a_probe(43) }] { assert doubt(s, one, o, 2_100_000_000, p) is .Some(f) && f.flaw == .Unfit }
+    // A little that is missing at the end is nobody's loss, and a film from before there was sound has none.
+    assert doubt(s, one, o, 2_100_000_000, Probe { missing: 9_000_000, ..a_probe(43) }) is .None
+    let old = a_film(1)
+    old.name.year = .Some(1927)
+    assert doubt(old, [a_unit(old, 1, .Unknown)], an_order_of([u(1)], 0), 3_000_000_000, Probe { silent: true, ..a_probe(119) }) is .None
+    // One that only stands for a film is as small as it likes, and everything else counts all the same.
+    let little = Probe { stands_in: true, ..a_probe(43) }
+    assert doubt(s, one, o, 200_000, little) is .None && doubt(s, one, o, 200_000, a_probe(43)) is .Some(_)
+    assert doubt(s, one, o, 200_000, Probe { width: 640, height: 360, ..little.clone() }) is .Some(_) && doubt(s, one, o, 200_000, Probe { length_ms: 90_000, ..little.clone() }) is .Some(_)
 }
 
 test "what is about subtitles and nothing else" {

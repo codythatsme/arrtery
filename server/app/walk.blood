@@ -6,6 +6,7 @@ pub struct Walked {
     videos: Vec<core.Entry> = []
     captions: Vec<str> = []
     blind: Vec<str> = []                  // folders that could not be read, and links that lead nowhere. "" is the root itself
+    halves: Vec<str> = []                 // copies that somebody began to write: see disk.blood
     unnamed: u64 = 0                      // names that are not text, which nobody can write down
     stopped: bool = false                 // somebody wanted something else before the end
 }
@@ -52,9 +53,12 @@ fn read_hall(h: Hall, real_top: str, mut led: Vec<str>, mut w: Walked) -> Vec<Ha
     } }
     w.unnamed += listing.invalid.len()
     for e in listing.entries {
-        if is_noise(e.name) { continue }
-        let path = if h.path == "/" { "/${e.name}" } else { "${h.path}/${e.name}" }
         let below = if h.below == "" { e.name.clone() } else { "${h.below}/${e.name}" }
+        if is_noise(e.name) {
+            if is_half(e.name) { w.halves.push(below) }
+            continue
+        }
+        let path = if h.path == "/" { "/${e.name}" } else { "${h.path}/${e.name}" }
         let kind = e.kind
         if kind != .File && kind != .Dir {
             kind = match (try follow(path)) {

@@ -7,7 +7,7 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 ```sh
 ./dev setup                # pinned toolchains and tools
 ./dev check                # format, types, lints, and the rules in tools/rules.py
-./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world; and a database killed 40 times
+./dev test [name]          # unit tests: blood, rust, our own tools, the pretend world; and arrtery killed while it writes
 ./dev e2e [-k name]        # the real server against the pretend world
 ./dev ui                   # the app, headless: screenshots and element trees in out/ui/
 ./dev run                  # everything on http://localhost:4747, with an untidy collection to set it up with

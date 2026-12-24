@@ -1,0 +1,263 @@
+namespace media
+
+test "languages, however they are written" {
+    for (said, is) in [("eng", "en"), ("en", "en"), ("en-US", "en"), ("EN_gb", "en"), ("dut", "nl"), ("nld", "nl"), ("pt-BR", "pt"), ("chi", "zh"), ("cmn", "zh"), ("nob", "no"), ("yue", "yue"), ("fil", "tl"), ("ger", "de"), (" fre ", "fr")] {
+        assert tongue(said) == is
+    }
+    for said in ["", "und", "mul", "zxx", "x", "xx", "english", "e1", "12", "é", "日本"] { assert tongue(said) == "" }
+    assert packed_tongue(packed("nld")) == "nl" && packed_tongue(packed("und")) == "" && packed_tongue(11) == "ja" && packed_tongue(0) == "en" && packed_tongue(0x7FFF) == "" && packed_tongue(200) == ""
+    // Each code is there once, or the first would hide the second.
+    let all: Set<str> = Set.new()
+    for line in TONGUES { for w in line.split(" ") { assert all.insert(w.clone()) } }
+}
+
+fn atom(at: u64, name: str) -> Vec<u8> { el(0xB6, cat([un(0x91, at * 1_000_000), el(0x80, word(0x85, name))])) }
+fn full_matroska() -> Vec<u8> {
+    let tracks = el(TRACKS, cat([
+        film_track(3_840, 1_600, [el(0x41E4, un(0x41E7, 0x64767643))])
+        sound_track("A_EAC3", 6, [word(0x22B59C, "eng"), word(0x22B59D, "en-US")])
+        sound_track("A_AAC", 2, [word(0x22B59C, "eng"), word(0x536E, "Commentary with the tide-chart maker")])
+        sound_track("A_AC3", 2, [word(0x22B59C, "dut")])
+        word_track("S_TEXT/UTF8", [word(0x22B59C, "eng"), un(0x55AA, 1)])
+        word_track("S_TEXT/ASS", [word(0x22B59C, "eng"), un(0x55AB, 1)])
+        word_track("S_HDMV/PGS", [word(0x22B59C, "und"), word(0x536E, "Nederlands (SDH)")])
+        // Who leaves the language out means English.
+        word_track("S_VOBSUB", [])
+    ]))
+    let chapters = el(CHAPTERS, el(0x45B9, cat([atom(0, "The boat"), atom(6_300_000, "Credits")])))
+    segment(cat([info(6_720_000.0), tracks, chapters, cluster(0), cluster(5_000)]))
+}
+
+test "a Matroska file says everything at once" {
+    let v = read(full_matroska())?
+    assert v.wrap == .Matroska && v.length_ms == 6_720_000 && v.width == 3_840 && v.height == 1_600 && v.rate == 23_976 && v.codec == "hevc" && v.light == .DolbyVision
+    assert v.title == "Salt and Satellites" && v.made_by == "a test" && v.missing == 0 && !v.locked && v.asked == 1
+    assert v.sounds == [
+        Sound { language: "en", codec: "eac3", channels: 6 }
+        Sound { language: "en", codec: "aac", channels: 2, name: "Commentary with the tide-chart maker", commentary: true }
+        Sound { language: "nl", codec: "ac3", channels: 2 }
+    ]
+    assert v.captions == [
+        Captions { language: "en", codec: "srt", forced: true }
+        Captions { language: "en", codec: "ass", for_deaf: true }
+        Captions { language: "", codec: "pgs", name: "Nederlands (SDH)", for_deaf: true }
+        Captions { language: "en", codec: "vobsub" }
+    ]
+    assert v.chapters == [Chapter { at_ms: 0, name: "The boat" }, Chapter { at_ms: 6_300_000, name: "Credits" }]
+}
+/// Where the parts are, always as many bytes long whatever the number.
+fn seek_to(id: u64, at: u64) -> Vec<u8> { el(SEEK_HEAD, el(0x4DBB, cat([el(0x53AB, idb(id)), el(0x53AC, big(at, 8))]))) }
+fn long_film() -> Vec<u8> {
+    let one = cluster(1)
+    let out: Vec<u8> = []
+    for _ in 0..330u64 { out.append_cloned(one) }
+    out
+}
+
+test "a Matroska file whose parts stand elsewhere is asked for them where it says they are" {
+    let (front, film, tracks) = (info(60_000.0), long_film(), el(TRACKS, film_track(1_280, 720, [])))
+    let at = seek_to(TRACKS, 0).len() + front.len() + film.len()
+    let v = read(segment(cat([seek_to(TRACKS, at), front.clone(), film.clone(), tracks.clone()])))?
+    assert v.width == 1_280 && v.length_ms == 60_000 && v.asked == 2
+    // It says so and is wrong.
+    assert no(segment(cat([seek_to(TRACKS, at - 9), front.clone(), film.clone(), tracks]))).contains("does not say what is in it")
+    assert no(segment(cat([front.clone(), film]))).contains("does not say what is in it")
+}
+test "a Matroska file that does not say how long it is, is looked at from its end" {
+    let tracks = el(TRACKS, film_track(1_280, 720, []))
+    // Written by somebody who could not go back: neither the film nor the last group of pictures say their length.
+    let open = cat([idb(SEGMENT), [0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]])
+    let last = cat([idb(CLUSTER), [0xFF], un(0xE7, 2_580_000), el(0xA3, Vec.filled(3_000, 0x1F))])
+    // The four bytes that begin a group are in the picture by chance.
+    let trap = el(0xA3, cat([idb(CLUSTER), Vec.filled(20, 0x81)]))
+    let v = read(cat([ebml(), open, tracks.clone(), long_film(), last, trap]))?
+    assert v.length_ms == 2_580_000 && v.missing == 0 && v.asked == 2
+    // A minus, no number, and longer than anybody lives: it does not say.
+    for x in [-5.0f64, 0.0, 1e300, std.f64.NAN, std.f64.INFINITY] { assert read(segment(cat([info(x), tracks.clone(), cluster(7_000)])))?.length_ms == 7_000 }
+}
+test "a file that was cut off says how much is missing" {
+    let whole = full_matroska()
+    assert read(whole.slice(0, whole.len() - 1_000))?.missing == 1_000
+    let film = cat([part("ftyp", txt("isom0000")), a_moov(), part("mdat", nothing(100_000))])
+    assert read(film)?.missing == 0 && read(film.slice(0, film.len() - 40_000))?.missing == 40_000
+    // With the facts at the end, they are what is missing.
+    let late = cat([part("ftyp", txt("isom0000")), part("mdat", nothing(100_000)), a_moov()])
+    assert read(late)?.width == 1_920 && no(late.slice(0, 50_000)).contains("ends too early") && no(late.slice(0, late.len() - 2_000)).contains("ends too early")
+    let avi = an_avi(0)
+    assert read(avi)?.missing == 0 && read(avi.slice(0, avi.len() - 300))?.missing == 300
+}
+
+fn a_moov() -> Vec<u8> {
+    part("moov", cat([
+        mvhd(1_000, 60_000)
+        // The first track's chapters are in the last one, and nobody reads those as subtitles.
+        trak(1, "vide", "und", film_entry("hvc1", 1_920, 800, [part("colr", cat([txt("nclx"), big(9, 2), big(18, 2), big(9, 2), [0]]))]), pace(), [part("tref", part("chap", big(5, 4)))])
+        trak(2, "soun", "nld", sound_entry("ec-3", 2, [part("dec3", [0x06, 0xC0, 0x20, 0x0F, 0x00])]), pace(), [])
+        trak(3, "sbtl", "eng", part("tx3g", cat([nothing(8), big(0x80000000, 4), nothing(30)])), pace(), [])
+        trak(4, "subt", "eng", part("wvtt", nothing(8)), pace(), [part("udta", part("name", txt("English SDH")))])
+        trak(5, "text", "eng", part("text", nothing(50)), pace(), [])
+        trak(6, "vide", "und", film_entry("jpeg", 3_000, 3_000, []), pace(), [])
+        part("udta", cat([
+            part("meta", cat([nothing(4), part("hdlr", nothing(25)), part("ilst", cat([a_name(0x6E616D, "Paper Lanterns"), a_name(0x746F6F, "a test")]))]))
+            part("chpl", cat([[1, 0, 0, 0], nothing(4), [2], big(0, 8), [3], txt("One"), big(590_000_000, 8), [7], txt("Credits")]))
+        ]))
+    ]))
+}
+/// The sign for copyright and three letters.
+fn a_name(letters: u64, said: str) -> Vec<u8> {
+    let data = part("data", cat([big(1, 4), nothing(4), txt(said)]))
+    cat([big(data.len() + 8, 4), [0xA9], big(letters, 3), data])
+}
+test "an MP4 says the same, with its facts at either end" {
+    let front = cat([part("ftyp", txt("isom0000")), a_moov(), part("mdat", nothing(500_000))])
+    let back = cat([part("ftyp", txt("isom0000")), part("free", nothing(40)), cat([big(1, 4), txt("mdat"), big(500_016, 8), nothing(500_000)]), a_moov()])
+    for film in [front, back] {
+        let v = read(film)?
+        assert v.wrap == .Mp4 && v.length_ms == 60_000 && v.width == 1_920 && v.height == 800 && v.codec == "hevc" && v.light == .Hlg && v.rate == 23_976
+        assert v.title == "Paper Lanterns" && v.made_by == "a test" && v.asked <= 3
+        assert v.sounds == [Sound { language: "nl", codec: "eac3", channels: 6 }]
+        assert v.captions == [Captions { language: "en", codec: "text", forced: true }, Captions { language: "en", codec: "vtt", name: "English SDH", for_deaf: true }]
+        assert v.chapters == [Chapter { at_ms: 0, name: "One" }, Chapter { at_ms: 59_000, name: "Credits" }]
+    }
+    // Sold with a lock on it.
+    let shut = part("moov", cat([mvhd(1_000, 60_000), trak(1, "vide", "eng", film_entry("encv", 1_920, 1_080, []), pace(), [])]))
+    assert read(cat([part("ftyp", txt("M4V 0000")), shut]))?.locked
+}
+test "an MP4 in pieces says how long it is in one of three places" {
+    // Neither the film nor its track says it, as such files have it.
+    let quiet = trak(1, "vide", "und", film_entry("avc1", 1_280, 720, []), pace(), [])
+    for i in 0..quiet.len() - 8 { if be(quiet, i, 4) == 24_000 && be(quiet, i + 4, 4) == 1_440_000 { for k in 4..8u64 { quiet[i + k] = 0 } } }
+    let facts = cat([mvhd(1_000, 0), quiet])
+    let piece = cat([part("moof", nothing(200)), part("mdat", nothing(3_000))])
+    let front = part("ftyp", txt("iso50000"))
+    let said = part("mvex", part("mehd", cat([nothing(4), big(90_000, 4)])))
+    assert read(cat([front.clone(), part("moov", cat([facts.clone(), said])), piece.clone(), piece.clone()]))?.length_ms == 90_000
+    let index = part("sidx", cat([nothing(4), big(1, 4), big(24_000, 4), nothing(8), nothing(2), big(2, 2), nothing(4), big(480_000, 4), nothing(4), nothing(4), big(240_000, 4), nothing(4)]))
+    assert read(cat([front.clone(), part("moov", facts.clone()), index, piece.clone(), piece.clone()]))?.length_ms == 30_000
+    let places = part("tfra", cat([nothing(4), big(1, 4), nothing(4), big(2, 4), big(0, 4), big(100, 4), [1, 1, 1], big(960_000, 4), big(9_000, 4), [1, 1, 1]]))
+    let end = part("mfra", cat([places, part("mfro", cat([nothing(4), big(places.len() + 24, 4)]))]))
+    assert read(cat([front.clone(), part("moov", facts.clone()), piece.clone(), piece.clone(), end]))?.length_ms == 40_000
+    assert read(cat([front.clone(), part("moov", facts.clone()), piece.clone(), piece.clone()]))?.length_ms == 0
+}
+
+fn an_avi(grand: u64) -> Vec<u8> {
+    let head = cat([little(41_708, 4), nothing(12), little(2_000, 4), nothing(12), little(640, 4), little(352, 4), nothing(16)])
+    let film = list("strl", cat([
+        chunk("strh", cat([txt("vidsXVID"), nothing(12), little(1_001, 4), little(24_000, 4), nothing(4), little(2_000, 4), nothing(20)]))
+        // Upside down.
+        chunk("strf", cat([little(40, 4), little(640, 4), little(0x100000000 - 352, 4), little(1, 2), little(24, 2), txt("XVID"), nothing(20)]))
+    ]))
+    let sound = list("strl", cat([chunk("strh", cat([txt("auds"), nothing(52)])), chunk("strf", cat([little(0x2000, 2), little(6, 2), nothing(12)])), chunk("strn", txt("Commentary"))]))
+    let odd: Vec<u8> = if grand > 0 { list("odml", chunk("dmlh", little(grand, 4))) } else { [] }
+    let all = cat([list("hdrl", cat([chunk("avih", head), film, sound, odd])), list("INFO", chunk("INAM", txt("Two Moons"))), list("movi", nothing(5_000)), chunk("idx1", nothing(64))])
+    cat([txt("RIFF"), little(all.len() + 4, 4), txt("AVI "), all])
+}
+test "an AVI says it too, and a long one in a second place" {
+    let v = read(an_avi(0))?
+    assert v == Video {
+        wrap: .Avi, length_ms: 83_416, width: 640, height: 352, rate: 23_976, codec: "mpeg4", title: "Two Moons", asked: 1
+        sounds: [Sound { codec: "ac3", channels: 6, name: "Commentary", commentary: true }]
+    }
+    assert read(an_avi(144_000))?.length_ms == 6_006_000
+}
+
+test "the headers of a picture say how large it is, how fast and how bright" {
+    for (w, h) in [(1_920u64, 1_080u64), (1_280, 720), (720, 404), (3_840, 1_600), (4_096, 2_160)] {
+        assert shape_h264(h264_header(w, h, 1)) == Shape { width: w.to_u32(), height: h.to_u32(), rate: 23_976, light: 1 }
+        assert shape_hevc(hevc_header(w, h, 16)) == Shape { width: w.to_u32(), height: h.to_u32(), rate: 23_976, light: 16 }
+    }
+    let one = hevc_header(3_840, 2_160, 18)
+    let kept = cat([[1], nothing(21), [1], [33, 0, 1], big(one.len(), 2), one.clone()])
+    assert shape_in("hevc", kept).light == 18
+    // It stops wherever it is cut.
+    for n in 0..60u64 {
+        let _ = shape_h264(some_of(h264_header(1_920, 1_080, 1), n))
+        let _ = shape_hevc(some_of(one, n))
+        let _ = shape_in("hevc", some_of(kept, n))
+    }
+}
+fn some_of(b: Vec<u8>, n: u64) -> Vec<u8> { b.slice(0, std.num.min(n, b.len())) }
+test "a recording is as long as its clock went on, and says what is in it in the picture" {
+    let v = read(recording(hevc_header(3_840, 2_160, 16), 0x24, 900_000, 900_000 + 90 * 3_600_000))?
+    assert v.wrap == .Stream && v.length_ms == 3_600_000 && v.width == 3_840 && v.height == 2_160 && v.codec == "hevc" && v.light == .Hdr10 && v.rate == 23_976
+    assert v.sounds == [Sound { language: "nl", codec: "aac" }, Sound { language: "en", codec: "ac3", described: true }]
+    assert v.captions == [Captions { language: "nl", codec: "dvb" }, Captions { language: "en", codec: "dvb", for_deaf: true }]
+    // The clock goes round after a day, and began in the middle.
+    assert read(recording(h264_header(1_920, 1_080, 1), 0x1B, ROUND - 900_000, 900_000))?.length_ms == 20_000
+    // From a disc, with the time in front of each packet; and with something before the first.
+    let plain = recording(h264_header(1_920, 1_080, 1), 0x1B, 0, 5_400_000)
+    let disc: Vec<u8> = []
+    for i in 0..plain.len() / 188 { disc.append_cloned(cat([[0, 0, 0, 1], plain.slice(i * 188, i * 188 + 188)])) }
+    assert read(disc)?.height == 1_080 && read(disc)?.length_ms == 60_000
+    assert read(cat([Vec.filled(100, 9), plain]))?.length_ms == 60_000
+}
+fn pack(t: u64) -> Vec<u8> { cat([big(0x1BA, 4), big(0x40 | (t >> 30 & 7) << 3 | 4 | (t >> 28 & 3), 1), big(t >> 20 & 255, 1), big((t >> 15 & 31) << 3 | 4 | (t >> 13 & 3), 1), big(t >> 5 & 255, 1), big((t & 31) << 3 | 4, 1), [1, 0, 0, 3, 0xF8]]) }
+fn piece_of(kind: u64, move body: Vec<u8>) -> Vec<u8> { cat([big(0x100 | kind, 4), big(body.len() + 3, 2), [0x80, 0, 0], body]) }
+test "a film from a DVD tells its size and its length, and in no language" {
+    let film = cat([
+        pack(45_000), piece_of(0xE0, cat([[0, 0, 1, 0xB3], big(720 << 12 | 576, 3), [0x33], nothing(4), [0, 0, 1, 0xB5], nothing(10)]))
+        piece_of(0xBD, cat([[0x80], nothing(40)])), piece_of(0xBD, cat([[0x88], nothing(40)])), piece_of(0xBD, cat([[0x20], nothing(40)])), piece_of(0xBD, cat([[0x80], nothing(40)]))
+        pack(45_000 + 90 * 1_200_000), piece_of(0xE0, nothing(30))
+    ])
+    let v = read(film)?
+    assert v.wrap == .Disc && v.width == 720 && v.height == 576 && v.rate == 25_000 && v.codec == "mpeg2" && v.length_ms == 1_200_000
+    assert v.sounds == [Sound { codec: "ac3" }, Sound { codec: "dts" }] && v.captions == [Captions { codec: "vobsub" }]
+}
+test "what is no video says what it is" {
+    assert no([]) == "It is empty."
+    assert no(nothing(5_000)).contains("did not arrive whole") && no(txt("Rar!....")).contains("packed") && no(txt("MZ......")).contains("program") && no(txt("hello there")).contains("does not begin")
+    assert (try read(cat([big(0x3026B275, 4), nothing(50)]))) is .Err(x) && x.strange
+    let fronts: Vec<Vec<u8>> = [ebml(), cat([ebml(), idb(SEGMENT)]), [0x1A, 0x45, 0xDF, 0xA3], part("ftyp", txt("isom")), txt("RIFF....AVI "), big(0x1BA, 4)]
+    for front in fronts { assert !no(front).starts_with("a video") }
+}
+test "a disk that does not answer is not the file's fault" {
+    let said = ""
+    provide { Bytes.Broken } { try { let _ = look()? } catch {
+        Unread { said: x } => said = x.clone()
+        NoVideo { .. } => said = "no video"
+    } }
+    assert said == "gone"
+}
+layer Bytes.Broken: Bytes {
+    fn size() -> u64 { 1_000_000 }
+    fn piece(at: u64, n: u64) -> Vec<u8> fails { Unread } { fail Unread { said: "gone" } }
+}
+
+/// Every kind there is.
+fn one_of_each() -> Vec<Vec<u8>> {
+    [
+        full_matroska()
+        cat([ebml(), idb(SEGMENT), [0xFF], el(TRACKS, film_track(1_280, 720, [])), cluster(3), cluster(9)])
+        cat([part("ftyp", txt("isom0000")), a_moov(), part("mdat", nothing(500))])
+        an_avi(9)
+        recording(h264_header(1_920, 1_080, 1), 0x1B, 0, 5_400_000)
+        recording(hevc_header(1_920, 1_080, 1), 0x24, 0, 5_400_000)
+        cat([pack(9), piece_of(0xE0, cat([[0, 0, 1, 0xB3], nothing(12)])), piece_of(0xBD, cat([[0x80], nothing(40)])), pack(9_000), nothing(30)])
+    ]
+}
+test "whatever is wrong with a file, looking at it ends, and soon" (seed: u64) {
+    let r = std.rand.seeded(seed * 7_919 + 13)
+    let looked: u64 = 0
+    for whole in one_of_each() {
+        for _ in 0..60u64 {
+            let b = whole.clone()
+            // Some bytes, most of them near the front, where all that counts is.
+            for _ in 0..1 + r.below(12) {
+                let at = r.below(if r.below(4) == 0 { b.len() } else { std.num.min(b.len(), 1_200) })
+                b[at] = match r.below(4) { 0 => 0u8, 1 => 0xFF, 2 => b[at] ^ (1u8 << r.below(8).to_u8()), _ => r.below(256).to_u8() }
+            }
+            match r.below(5) {
+                0 => b = b.slice(0, r.below(b.len()))
+                1 => {
+                    let (from, to) = (r.below(b.len()), r.below(b.len()))
+                    b = cat([b.slice(0, from), b.slice(std.num.min(from, to), b.len())])
+                }
+                _ => {}
+            }
+            looked += 1
+            let v = read(b) catch { NoVideo { .. } => continue }
+            assert v.asked <= MOST_ASKED && v.sounds.len() + v.captions.len() <= MOST_TRACKS * 2 && v.chapters.len() <= MOST_CHAPTERS
+        }
+    }
+    assert looked == 420
+}
