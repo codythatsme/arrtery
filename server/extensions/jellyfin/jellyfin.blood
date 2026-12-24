@@ -76,8 +76,10 @@ fn send(kit: arrtery.Kit, method: str, path: str, body: str) -> Option<arrtery.A
     }
     match a.status {
         404 => .None
-        401 => fail snag(.Login, "Jellyfin does not accept this key. Make a new one in its dashboard, under API Keys, and copy it here.")
-        403 => fail snag(.Login, "Jellyfin does not let this key do that. It takes one from its dashboard, under API Keys.")
+        401 | 403 => {
+            if !is_jellyfin(kit) { fail not_jellyfin() }
+            fail snag(.Login, if a.status == 401 { "Jellyfin does not accept this key. Make a new one in its dashboard, under API Keys, and copy it here." } else { "Jellyfin does not let this key do that. It takes one from its dashboard, under API Keys." })
+        }
         429 => fail snag(.Offline, "Something in front of Jellyfin asks arrtery to be slower. It goes on by itself.")
         503 => fail snag(.Offline, "Jellyfin is starting. That can take some minutes after an update.")
         _ => {
@@ -86,6 +88,13 @@ fn send(kit: arrtery.Kit, method: str, path: str, body: str) -> Option<arrtery.A
             .Some(a)
         }
     }
+}
+/// It says who it is to anybody, without a key. Before an owner is told to make a new one they should know that they are
+/// at the wrong door. When it does not say, it gets the benefit of the doubt.
+fn is_jellyfin(kit: arrtery.Kit) -> bool needs { arrtery.Web } {
+    let a = arrtery.Web.send(arrtery.Ask { url: "${arrtery.address(kit.setting("address"), "/web")}/System/Info/Public", wait_ms: 10_000, trust: trust(kit) }) catch { _ => return true }
+    let doc = std.json.Doc.parse_bytes(a.body) catch { _ => return false }
+    a.status == 200 && arrtery.text(doc.root(), "Id") != "" && arrtery.text(doc.root(), "Version") != ""
 }
 fn read<T>(kit: arrtery.Kit, path: str, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Snag } {
     let .Some(a) = send(kit, "GET", path, "")? else { return .None }

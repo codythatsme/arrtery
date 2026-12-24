@@ -257,10 +257,13 @@ pub fn owner() -> http.Response needs { native.Db } fails { native.DbTrouble } {
     answer(SignedIn { name: match store.owner()? { .Some(o) => o.name.clone(), .None => "" } })
 }
 
-@derive(std.Json) struct OtherPassword { password: str, new: str }
+@derive(std.Json) struct OtherPassword { password: str, new: str, end_keys: Option<bool> }
+/// `keys`: how many keys for scripts there are. They go on opening everything unless they were to end as well.
+@derive(std.Json, Eq, Show) struct PasswordChanged { name: str, keys: u64 }
 
-/// Another password. Everybody who came in with the old one has to come in again, except whoever changed it.
-pub fn change_password(req: http.Request, caller: Caller, cost: Cost) -> http.Response needs { native.Db, Now, Tries, Pages, std.sys.Random } fails { native.DbTrouble, No } {
+/// Another password. Everybody who came in with the old one has to come in again, except whoever changed it. A key was
+/// not made with a password, so it stays unless they say otherwise, and they are told how many there are.
+pub fn change_password(req: http.Request, caller: Caller, cost: Cost) -> http.Response needs { native.Db, Now, Tries, Pages, Bell, std.sys.Random } fails { native.DbTrouble, No } {
     let b = body_of<OtherPassword>(req)?
     let .Some(session) = caller.session else { fail No { status: 403, code: "not_with_a_key", said: "A key cannot change the password. Sign in with the old one to do that." } }
     let .Some(owner) = store.owner()? else { fail bad("", "There is no owner.") }
@@ -276,7 +279,13 @@ pub fn change_password(req: http.Request, caller: Caller, cost: Cost) -> http.Re
     if !why.is_empty() { fail No { status: 422, code: "weak_password", said: why, field: "new" } }
     store.set_password(hash_password(b.new, random_bytes(16)?, cost))?
     for id in store.end_other_sessions(session)? { Pages.leave("session $id") }
-    answer(SignedIn { name: owner.name.clone() })
+    let keys = store.keys()?
+    if b.end_keys == .Some(true) {
+        for k in keys { if store.drop_key(k.id)? { Pages.leave("key ${k.id}") } }
+        keys = []
+        Bell.changed(["keys"])
+    }
+    answer(PasswordChanged { name: owner.name.clone(), keys: keys.len() })
 }
 
 fn slow_down(who: Trier) -> Option<http.Response> needs { Tries, Now } {

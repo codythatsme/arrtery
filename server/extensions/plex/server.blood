@@ -9,7 +9,7 @@ pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
     defer close_book(move book)
 
     fn sittings() -> Vec<arrtery.Sitting> fails { arrtery.Snag } {
-        let on = read(kit, "/status/sessions", [], { c => arrtery.gather(c, "Metadata", { m => read_session(kit, m) }) })? ?? fail refusal(404, "Plex")
+        let on = read(kit, "/status/sessions", [], { c => arrtery.gather(c, "Metadata", { m => read_session(kit, m) }) })? ?? fail or_stranger(kit, refusal(404, "Plex"))
         // They are asked for once, and kept: this is called every few seconds.
         let missing: Vec<str> = []
         for s in on { for n in s.things() {
@@ -62,16 +62,26 @@ fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Op
         s => fail s
     }
     if a.status == 404 { return .None }
-    if a.status < 200 || a.status > 299 { fail refusal(a.status, "Plex") }
+    if a.status < 200 || a.status > 299 { fail or_stranger(kit, refusal(a.status, "Plex")) }
     .Some(a)
 }
+
+/// Trouble at an address where Plex may not be at all. It says who it is to anybody, without a token, and before an
+/// owner is told to sign in again they should know that they are at the wrong door.
+fn or_stranger(kit: arrtery.Kit, s: arrtery.Snag) -> arrtery.Snag needs { arrtery.Web } {
+    if s.cause != .Login && s.cause != .Unclear { return s.clone() }
+    let a = arrtery.Web.send(arrtery.Ask { url: "${at(kit)}/identity", headers: headers(kit, ""), wait_ms: 10_000, trust: trust(kit) }) catch { _ => return s.clone() }
+    let doc = std.json.Doc.parse_bytes(a.body) catch { _ => return not_plex() }
+    if a.status == 200 && doc.root().get("MediaContainer") is .Some(c) && arrtery.text(c, "machineIdentifier") != "" { s.clone() } else { not_plex() }
+}
+fn not_plex() -> arrtery.Snag { snag(.Setup, "Something answers at that address, but it is not Plex. Plex usually has 32400 behind the colon.") }
 
 /// Reads something. `f` gets the container that everything of theirs comes in.
 fn read<T>(kit: arrtery.Kit, path: str, more: Vec<arrtery.Pair>, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Snag } {
     let .Some(a) = send(kit, "GET", path, more)? else { return .None }
     let doc = document(a, "Plex")?
     let root = doc.root()
-    let .Some(c) = root.get("MediaContainer") else { fail snag(.Setup, "Something answers at that address, but it is not Plex.") }
+    let .Some(c) = root.get("MediaContainer") else { fail not_plex() }
     .Some(f(c))
 }
 
@@ -84,7 +94,7 @@ fn pages<T>(kit: arrtery.Kit, path: str, f: |std.json.DocNode| -> Option<T> from
         let total = read(kit, path, page(start, 200), { c => {
             arrtery.each(c, "Metadata", { m => { got += 1; if f(m) is .Some(t) { out.push(t) } } })
             arrtery.number(c, "totalSize")
-        } })? ?? fail refusal(404, "Plex")
+        } })? ?? fail or_stranger(kit, refusal(404, "Plex"))
         start += got
         if start >= total { return out }
         if got == 0 { fail snag(.Unclear, "Plex says there are $total, and stopped after $start.") }

@@ -131,7 +131,8 @@ pub fn played_days(since: u64) -> Vec<PlayedDay> needs { native.Db } fails { nat
 /// What came last, one line for each title. `found`: it was in the folder already when arrtery first went through it,
 /// and is no news.
 pub fn arrived_last(most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<Moment>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at, '' AS day,
+    native.rows<Moment>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at,
+            coalesce((SELECT substr(a.airs, 1, 10) FROM unit_facts a WHERE a.unit = x.unit AND a.catalogue = (SELECT lead FROM title WHERE id = l.title)), '') AS day,
             coalesce((SELECT r.known <> r.path OR l.added <= r.came FROM root r WHERE r.id = l.root), 1) AS found
         FROM (SELECT f.title, f.id, f.root, f.added, row_number() OVER (PARTITION BY f.title ORDER BY f.added DESC, f.id DESC) AS nth FROM file f JOIN title t ON t.id = f.title WHERE t.removed IS NULL AND f.id IN (SELECT id FROM file ORDER BY added DESC, id DESC LIMIT 400)) l
         JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = (SELECT lead FROM title WHERE id = l.title)

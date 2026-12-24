@@ -251,12 +251,23 @@ class Sessions(E2E):
         self.assertEqual(phone("PUT", "/api/owner", {"password": "wrong", "new": new}, status=422)["error"]["field"], "password")
         self.assertEqual(phone("PUT", "/api/owner", {"password": OWNER["password"], "new": "short"}, status=422)["error"]["field"], "new")
         self.assertTrue(laptop("GET", "/api/state")["signed_in"])
-        self.assertEqual(phone("PUT", "/api/owner", {"password": OWNER["password"], "new": new}), {"name": "rowan"})
+        self.assertEqual(phone("PUT", "/api/owner", {"password": OWNER["password"], "new": new}), {"name": "rowan", "keys": 0})
         self.assertTrue(phone("GET", "/api/state")["signed_in"])
         self.assertFalse(laptop("GET", "/api/state")["signed_in"])
         self.assertFalse(self.api("GET", "/api/state")["signed_in"])
         laptop("POST", "/api/session", OWNER, status=401)
         laptop("POST", "/api/session", dict(OWNER, password=new))
+
+    def test_keys_outlive_a_password_unless_they_are_to_end_with_it(self):
+        self.owner()
+        script = Client(self.server)
+        script.key = self.api("POST", "/api/keys", {"name": "doorbell"})["key"]
+        self.api("POST", "/api/keys", {"name": "tablet"})
+        self.assertEqual(self.api("PUT", "/api/owner", {"password": OWNER["password"], "new": "staple battery horse"})["keys"], 2)
+        script("GET", "/api/connections")
+        self.assertEqual(self.api("PUT", "/api/owner", {"password": "staple battery horse", "new": OWNER["password"], "end_keys": True})["keys"], 0)
+        script("GET", "/api/connections", status=401)
+        self.assertEqual(self.api("GET", "/api/keys")["keys"], [])
 
     def test_a_password_from_a_dearer_or_cheaper_day_still_fits(self):
         """The cost of a password goes up over the years. Whoever signs in brings theirs along."""

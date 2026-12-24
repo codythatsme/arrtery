@@ -84,7 +84,7 @@ test "what is done to picture and sound is said in words" {
 
 test "what goes wrong is said so that somebody can do something about it, without the token" {
     let cases: Vec<(arrtery.Exchange, arrtery.Cause, str)> = [
-        (arrtery.Exchange { url: "$HOST/status/sessions", status: 401 }, .Login, "Sign in again")
+        (arrtery.Exchange { url: "$HOST/status/sessions", status: 401 }, .Login, "gives you a new one")
         (arrtery.Exchange { url: "$HOST/status/sessions", status: 403 }, .Login, "owns the server")
         (arrtery.Exchange { url: "$HOST/status/sessions", status: 503 }, .Offline, "by itself")
         (arrtery.Exchange { url: "$HOST/status/sessions", status: 500 }, .Offline, "trouble of its own")
@@ -97,6 +97,19 @@ test "what goes wrong is said so that somebody can do something about it, withou
         provide { arrtery.Web.Canned([c.0.clone()]), Server(set()) } {
             let r = try arrtery.MediaServer.sittings()
             assert r is .Err(s) && s.cause == c.1 && s.said.contains(c.2) && !s.said.contains("t0ken")
+        }
+    }
+}
+
+test "another program at that address is said to be one, before anybody is told to sign in again" {
+    for (status, body, plex) in [(200u32, "{\"MediaContainer\": {\"machineIdentifier\": \"m1\"}}", true), (200, "<html>", false), (200, "{}", false), (404, "", false), (401, "{\"MediaContainer\": {}}", false)] {
+        for asked in [401u32, 403, 404, 418] {
+            provide { arrtery.Web.Canned([arrtery.Exchange { url: "$HOST/status/sessions", status: asked }, arrtery.Exchange { url: "$HOST/identity", status, answer: json(body) }]), Server(set()) } {
+                let r = try arrtery.MediaServer.sittings()
+                assert r is .Err(s) && (s.cause == .Setup) == !plex && s.said.contains("not Plex") == !plex
+                // The one who is asked who they are is told nothing.
+                assert !arrtery.Canned.asks()[1].headers.any({ h => h.key == "X-Plex-Token" }) && arrtery.Canned.unmet() == []
+            }
         }
     }
 }

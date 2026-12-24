@@ -71,7 +71,8 @@ class OpenSubtitles:
             return as_json({"data": {"output_formats": ["srt", "sub", "mpl", "webvtt", "dfxp", "txt"]}})
         if path == "/subtitles":
             tidy = sorted((k.lower(), self.tidy(k.lower(), v)) for k, v in r.query if v.lower() != DEFAULTS.get(k.lower()))
-            if tidy != r.query:
+            # Their page of advice: a "+" for a space, in small letters and in order, or one is sent on to where that is.
+            if tidy != r.query or "%20" in r.raw_query:
                 return Reply(301, "", headers=[("Location", "{}{}/api/v1/subtitles?{}".format(r.base, "/at/" + r.host if r.host else "/opensubtitles", urllib.parse.urlencode(tidy)))])
             return self.search(r)
         if path == "/download" and r.method == "POST":

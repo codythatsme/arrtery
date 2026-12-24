@@ -42,7 +42,7 @@ test "a film is asked for by its number and the file's own print, on the host th
     } }
 }
 test "a show without a number they know is asked for by name, and others with that name in them are left out" {
-    let by_name = "$API/subtitles?ai_translated=exclude&episode_number=2&languages=en&query=harbour%20lights&season_number=1&type=episode"
+    let by_name = "$API/subtitles?ai_translated=exclude&episode_number=2&languages=en&query=harbour+lights&season_number=1&type=episode"
     provide { std.sys.Clock.Fixed, arrtery.Web.Canned([
         let_in("api.opensubtitles.com", "t1")
         asked(by_name, "t1", page(1, [
@@ -59,7 +59,7 @@ test "a show without a number they know is asked for by name, and others with th
 test "nothing under its number is looked for once more by name, and a page that fails is no short list" {
     let film = arrtery.Heard { print: "", ..film() }
     let first = "$API/subtitles?ai_translated=exclude&imdb_id=990001&languages=en"
-    let second = "$API/subtitles?ai_translated=exclude&languages=en&query=paper%20lanterns&type=movie"
+    let second = "$API/subtitles?ai_translated=exclude&languages=en&query=paper+lanterns&type=movie"
     provide { std.sys.Clock.Fixed, arrtery.Web.Canned([
         let_in("api.opensubtitles.com", "t1"), asked(first, "t1", page(0, [])), asked(second, "t1", page(1, [row(9, ", \"feature_details\": {\"title\": \"Paper Lanterns\", \"year\": 2019}"), row(8, ", \"feature_details\": {\"title\": \"Paper Lanterns\", \"year\": 2023}")]))
         asked(first, "t1", page(2, [row(1, "")])), arrtery.Exchange { url: "$first&page=2", status: 502 }
@@ -117,7 +117,7 @@ test "a wrong password is tried once and never again" {
     } }
 }
 test "what one of us learned the others need not find out again" {
-    let search = "$API/subtitles?ai_translated=exclude&episode_number=2&languages=en&query=harbour%20lights&season_number=1&type=episode"
+    let search = "$API/subtitles?ai_translated=exclude&episode_number=2&languages=en&query=harbour+lights&season_number=1&type=episode"
     provide { std.sys.Clock.Test, arrtery.Web.Canned([let_in("api.opensubtitles.com", "t1"), asked(search, "t1", page(0, [])), asked(search, "t1", page(0, []))]), Desk.Shared("k3y") } {
         for _ in 0..2 { provide { Opensubtitles(kit()) } { assert arrtery.Subtitles.find(show(), ["en"])? == [] } }
         assert arrtery.Canned.unmet() == []
@@ -137,7 +137,7 @@ test "what one of us learned the others need not find out again" {
     }
 }
 test "the token goes to nobody but them, and without a key of its own arrtery asks nothing" {
-    provide { std.sys.Clock.Fixed, arrtery.Web.Canned([let_in("evil.example/api.opensubtitles.com", "t1"), asked("$API/subtitles?ai_translated=exclude&episode_number=2&languages=en&query=harbour%20lights&season_number=1&type=episode", "t1", page(0, []))]), Desk.Shared("k3y") } { provide { Opensubtitles(kit()) } {
+    provide { std.sys.Clock.Fixed, arrtery.Web.Canned([let_in("evil.example/api.opensubtitles.com", "t1"), asked("$API/subtitles?ai_translated=exclude&episode_number=2&languages=en&query=harbour+lights&season_number=1&type=episode", "t1", page(0, []))]), Desk.Shared("k3y") } { provide { Opensubtitles(kit()) } {
         assert arrtery.Subtitles.find(show(), ["en"])? == []
         assert arrtery.Canned.unmet() == []
     } }
@@ -150,7 +150,7 @@ test "their rules: nobody is asked for a key, and the credit is there" {
     let p = part("k3y")
     assert [s.key.clone() for s in p.settings] == ["name", "password"]
     assert p.credit == .Some(arrtery.Credit { said: "Subtitles provided by OpenSubtitles.com", link: "https://opensubtitles.com" })
-    assert part("").about.contains("Not yet") && !p.about.contains("Not yet")
+    assert part("").not_yet.starts_with("Not yet") && p.not_yet == ""
 }
 test "how they know a file" {
     let ones: Vec<u8> = Vec.filled(65_536, 1)

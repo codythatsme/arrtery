@@ -148,6 +148,13 @@ class OpenSubtitles(WorldCase):
         a = self.ask("/at/api.opensubtitles.com/api/v1/subtitles?languages=EN&imdb_id=tt099000001", **self.HEAD)
         self.assertEqual((a.status, a.headers["Location"]), (301, self.world.base + "/at/api.opensubtitles.com/api/v1/subtitles?imdb_id=99000001&languages=en"))
 
+    def test_a_space_is_a_plus(self):
+        """Their page of advice, "Best Practices": use "+" instead of "%20", to avoid being sent on."""
+        get = lambda q: self.ask("/at/api.opensubtitles.com/api/v1/subtitles?" + q, **self.HEAD)
+        self.assertEqual(get("languages=en&query=slow+thunder").status, 200)
+        a = get("languages=en&query=slow%20thunder")
+        self.assertEqual((a.status, a.headers["Location"].rpartition("?")[2]), (301, "languages=en&query=slow+thunder"))
+
     def test_what_is_the_default_anyway_is_untidy_too(self):
         where = lambda q: self.ask("/at/api.opensubtitles.com/api/v1/subtitles?" + q, **self.HEAD).headers["Location"]
         self.assertTrue(where("imdb_id=99000001&languages=en&machine_translated=exclude").endswith("?imdb_id=99000001&languages=en"))
