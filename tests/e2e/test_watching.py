@@ -236,7 +236,7 @@ class Watching(Sofa):
         """With as few threads as a small board has."""
         self.known()
         self.server.stop()
-        self.server.env["BLOOD_THREADS"] = "2"
+        self.server.env["BLOOD_THREADS"] = "1"
         self.server.start()
         self.plex(), self.jellyfin()
         self.world("trouble", service="plex", how="slow", seconds=8)

@@ -28,6 +28,7 @@ class PlexTv:
         self.world = world
         self.pins, self.tokens = {}, {TOKEN: PEOPLE[0]}
         self.wishes = []                # (who, title, when), newest last
+        self.nameless = set()           # titles that nobody has put outside ids to yet
         self.pin_count = 700_000_000
 
     def ident(self, who):
@@ -140,6 +141,8 @@ class PlexTv:
                "Image": [{"alt": t.title, "type": "coverPoster", "url": "https://image.tmdb.org/t/p/original/{}.jpg".format(t.key)}]}
         if full:
             out.update({"summary": t.about, "Guid": guids(t), "source": "provider://tv.plex.provider.metadata"})
+            if t in self.nameless:
+                del out["Guid"]
         return out
 
     def discover(self, r, path, who):

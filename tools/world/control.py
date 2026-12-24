@@ -241,7 +241,10 @@ def watched(world, method, rest, ask):
 
 def watchlist(world, method, rest, ask):
     if method == "POST":
-        world.plextv.wish(who(world, ask), title(world, ask.get("title")))
+        wanted = title(world, ask.get("title"))
+        world.plextv.wish(who(world, ask), wanted)
+        if "nameless" in ask:
+            (world.plextv.nameless.add if yes(ask["nameless"]) else world.plextv.nameless.discard)(wanted)
     if method == "DELETE":
         world.plextv.unwish(who(world, ask), title(world, ask.get("title")))
     return [{"who": w["key"], "title": t.key, "at": iso(at)} for w, t, at in world.plextv.wishes]
