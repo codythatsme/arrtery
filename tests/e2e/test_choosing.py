@@ -175,6 +175,15 @@ class Better(Fetching):
         self.eventually(lambda: self.units(id)[""]["file"]["look"] == "1080p", wait=60)
         self.eventually(lambda: len(self.on_disk(self.films)) == 1)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])
+        # A repair of the very same thing is one as well, and once it is here it is no better than itself.
+        self.world("posts/new", name="Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
+        self.world("clock", advance="4h")
+        found = lambda: len([n for n in self.news() if "Slow Thunder was found" in n])
+        self.eventually(lambda: found() == 3, wait=60)
+        self.eventually(lambda: self.orders()["now"] == [], wait=30)
+        for _ in range(2):
+            self.world("clock", advance="4h")
+            self.never(lambda: found() > 3, wait=3)
 
 
 if __name__ == "__main__":
