@@ -60,22 +60,36 @@ fn keep_told(v: Visit) needs { arrtery.Notifier, Deadline, Company, Minding, Bel
 const SOON: u64 = 300
 const LATER: u64 = 3_600
 
+/// Paused is what somebody did on purpose, and may have forgotten since.
+const FORGOTTEN: u64 = 4 * 3_600
+
+/// Whether trouble that has gone on for so many seconds is worth telling somebody who is not looking, and as what.
+/// `source`: it is a site, which nobody at home can mend. `elsewhere`: another one answers. `waits`: something waits for it.
+fn worth_a_word(s: arrtery.Snag, lasted: u64, now: u64, source: bool, elsewhere: bool, waits: bool) -> Option<core.Topic> {
+    if s.cause == .Paused { return if waits && lasted >= FORGOTTEN { .Some(.Needs) } else { .None } }
+    if s.cause is .Login | .Setup { return if s.until <= now && lasted >= SOON { .Some(.Needs) } else { .None } }
+    // What mends itself at a known time is no trouble, unless that time comes again and again.
+    if s.cause is .Turn | .Supply || (s.until > now && lasted < 86_400) { return .None }
+    if source { return if lasted >= (if elsewhere { 86_400 } else { LATER }) { .Some(.Word) } else { .None } }
+    if lasted >= LATER { .Some(.Needs) } else { .None }
+}
+
 fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbTrouble } {
     if !store.has_listener()? { return }
     let now = Now.seconds()
     while store.note_ready(now)? {}
     store.note_questions(store.setting(FIRST_DONE)? is .None, now)?
-    for c in store.connections()? {
+    let all = store.connections()?
+    for c in all {
         let .Some(s) = c.connection.snag else { continue }
-        let id = c.connection.id.n
-        let since = c.connection.since
-        // What the owner did on purpose, and what mends itself at a known time, is no trouble.
-        if s.cause is .Turn | .Supply | .Paused || s.until > now || now < since + (if s.cause is .Login | .Setup { SOON } else { LATER }) { continue }
         // Once a day at most, however often it comes and goes.
-        store.note_need("connection $id ${store.cause_word(s.cause)} ${since / 86_400}", "${c.connection.name}: ${s.said}", now)?
+        let key = "connection ${c.connection.id.n} ${store.cause_word(s.cause)} ${c.connection.since / 86_400}"
+        let elsewhere = is_source(c) && all.any({ x => is_source(x) && x.connection.snag is .None })
+        let waits = s.cause == .Paused && store.waits_for(c.connection.id.n)? > 0
+        if worth_a_word(s, now - std.num.min(now, c.connection.since), now, is_source(c), elsewhere, waits) is .Some(worth) { store.note_need(key, worth, core.told_by(c.connection.name, s.said), now)? }
     }
     for l in store.looks()? {
         if l.away == "" || now < l.since + SOON { continue }
-        store.note_need("folder ${l.id} ${l.since / 86_400}", l.away, now)?
+        store.note_need("folder ${l.id} ${l.since / 86_400}", .Needs, l.away, now)?
     }
 }

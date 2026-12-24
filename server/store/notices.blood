@@ -4,11 +4,13 @@ namespace store
 
 fn topic_word(t: core.Topic) -> str {
     match t {
-        .Needs => "needs"
+        // A `Word` is told to the same people, and `extent` says that it is one.
+        .Needs | .Word => "needs"
         .Asked => "asked"
         .Ready => "ready"
     }
 }
+fn extent_word(n: core.Notice) -> str { if n.worth == .Word { "word" } else { match n.extent { .One => "", .First => "first", .All => "all" } } }
 fn topic_of(s: str) -> core.Topic {
     match s {
         "asked" => .Asked
@@ -17,10 +19,13 @@ fn topic_of(s: str) -> core.Topic {
     }
 }
 fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: str, who: str, at: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = tx.run(sql"INSERT OR IGNORE INTO notice(key, topic, what, part, who, at) VALUES ($key, ${topic_word(topic)}, $what, $part, $who, $at)")?
+    put_notice(mut tx, key, core.Notice { worth: topic, what: what.clone(), part: part.clone(), who: who.clone(), at })?
+}
+fn put_notice(mut tx: native.Tx, key: str, n: core.Notice) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"INSERT OR IGNORE INTO notice(key, topic, what, part, who, at, extent) VALUES ($key, ${topic_word(n.worth)}, ${n.what}, ${n.part}, ${n.who}, ${n.at}, ${extent_word(n)})")?
 }
 
-@derive(sql.Row) struct NoticeRow { id: u64, topic: str, what: str, part: str, who: str, at: u64, key: str }
+@derive(sql.Row) struct NoticeRow { id: u64, topic: str, what: str, part: str, who: str, at: u64, key: str, extent: str }
 /// What a messenger has not told yet. One that is new begins with what comes from now on. What has settled itself
 /// meanwhile is not worth a message any more: somebody said yes, or no.
 pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbTrouble } {
@@ -35,7 +40,7 @@ pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { n
         }?
         return []
     }
-    native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM want w WHERE 'want ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: topic_of(r.topic), what: r.what.clone(), part: r.part.clone(), who: r.who.clone(), at: r.at } })
+    native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key, extent FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM want w WHERE 'want ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: if r.extent == "word" { .Word } else { topic_of(r.topic) }, what: r.what.clone(), part: r.part.clone(), extent: match r.extent { "first" => .First, "all" => .All, _ => .One }, who: r.who.clone(), at: r.at } })
 }
 /// Said before a message is sent: should arrtery end in between, it is lost and not doubled.
 pub fn notified(connection: u64, upto: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE notified SET upto = $upto WHERE connection = $connection")? }
@@ -45,11 +50,14 @@ pub fn notified_upto(connection: u64) -> u64 needs { native.Db } fails { native.
 /// Whether anybody would be told. If not, nothing is written down for them.
 pub fn has_listener() -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM notified")? > 0 }
 
-/// arrtery needs the owner, about `key`.
-pub fn note_need(key: str, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+/// arrtery needs the owner, about `key`, or `.Word`: there is something to know, and nothing to do.
+pub fn note_need(key: str, worth: core.Topic, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
     if native.value<u64>(sql"SELECT count(*) FROM notice WHERE key = $key")? > 0 { return }
-    native.write { mut tx => add_notice(mut tx, key, .Needs, said, "", "", now)? }?
+    native.write { mut tx => add_notice(mut tx, key, worth, said, "", "", now)? }?
 }
+
+/// What came out so long ago is new, and not part of a back catalogue.
+const RECENTLY: u64 = 14 * 86_400
 
 @derive(sql.Row) struct NewFileRow { file: u64, title: u64, added: u64 }
 const FILES_TOLD: str = "notices.file"
@@ -77,10 +85,23 @@ fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { n
                 if mine.is_empty() { continue }
                 let who: Vec<str> = []
                 for w in mine { for n in tx.column<str>(sql"SELECT name FROM requester WHERE id = ${w.who.n} AND owner = 0")? { if !who.contains(n) { who.push(n.clone()) } } }
-                let n = u.number(.Aired)
-                let part = if n is .Some(k) { if k.season == 0 { "special ${k.episode}" } else { "season ${k.season}, episode ${k.episode}" } } else { "" }
+                let part = if u.number(.Aired) is .Some(k) { core.called_part(k, u.day) } else { "" }
+                let n = core.Notice { worth: .Ready, what: f.title.name.title.clone(), part, who: std.text.join(who, " and "), at: now }
                 // A better copy later is no news. Only what was given up and asked for again is.
-                add_notice(mut tx, "ready ${u.id.n} ${u.let_go ?? 0}", .Ready, f.title.name.title, part, std.text.join(who, " and "), now)?
+                let key = "ready ${u.id.n} ${u.let_go ?? 0}"
+                // What came out just now is worth a word each time. Of a back catalogue the first is, and the last.
+                let newest = mine[0].clone()
+                for w in mine { if w.at > newest.at { newest = w.clone() } }
+                let recent = core.out_at(f.title, u) is .Some(at) && at + RECENTLY > now
+                if f.title.name.kind == .Film || recent || newest.of is .One { .. } {
+                    put_notice(mut tx, key, n)?
+                    continue
+                }
+                let left = f.units.any({ x => newest.covers(f.title, x) && core.is_out(f.title, x, now) && !f.around.files.any({ y => y.units.contains(x.id) }) })
+                let about = "${f.title.id.n} ${newest.at}"
+                if left { put_notice(mut tx, "first $about", core.Notice { extent: .First, ..n })? } else {
+                    put_notice(mut tx, "all $about", core.Notice { extent: .All, part: if newest.of is .Season { season } { "all of season $season" } else { "all of it" }, ..n })?
+                }
             }
         }
     }

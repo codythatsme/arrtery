@@ -84,6 +84,8 @@ fn take_order_up(id: core.OrderId, grabber: core.ConnectionId, now: u64) -> bool
         true
     }?
 }
+/// How many orders have something to hope for from this grabber.
+pub fn waits_for(grabber: u64) -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND stage IN ('asked', 'held') AND grabber = $grabber")? }
 /// How many orders wait in arrtery for their grabber.
 pub fn orders_waiting() -> u64 needs { native.Db } fails { native.DbTrouble } { 
     // The first half is what the index is about.
@@ -118,8 +120,27 @@ fn note_tried(t: core.Tried) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"INSERT INTO noted(title, grabber, season, crew, how, at, prints, units, filled) VALUES (${t.title.n}, $grabber, ${t.season}, ${t.group}, ${end_word(t.end)}, ${signed(t.at)}, ${std.json.encode(t.prints)}, ${ids_text(t.units)}, ${ids_text(t.filled)})")?
 }
 
+/// What was found and what is ready of one show is one line for each day, however many episodes it is. A line that names a
+/// file that was deleted stays as it is.
+fn folded(mut tx: native.Tx, n: core.News) -> core.News needs { native.Db } fails { native.DbTrouble } {
+    let .Some(t) = n.title else { return n.clone() }
+    if !(n.what is .Ordered | .Here) || n.units.is_empty() || n.said.contains("deleted") { return n.clone() }
+    let .Some(last) = tx.first<FoldRow>(sql"SELECT n.id, n.said, n.units FROM news n JOIN title t ON t.id = n.title WHERE n.title = ${t.n} AND n.what = ${what_word(n.what)} AND t.kind = 'show' AND date(n.at, 'unixepoch', 'localtime') = date(${n.at}, 'unixepoch', 'localtime') ORDER BY n.id DESC LIMIT 1")? else { return n.clone() }
+    if last.said.contains("deleted") { return n.clone() }
+    let units = unit_ids_in(last.units)?
+    let had = units.len()
+    for u in n.units { if !units.contains(u) { units.push(u) } }
+    // The same ones again: another copy was found, and that is news of its own.
+    if had == 0 || units.len() == had { return n.clone() }
+    let .Some(c) = card_in(mut tx, t.n)? else { return n.clone() }
+    tx.run(sql"DELETE FROM news WHERE id = ${last.id}")?
+    core.News { said: "${units.len()} episodes of ${c.name} ${if n.what == .Here { "are ready to watch." } else { "were found and are on their way." }}", units, ..n.clone() }
+}
+@derive(sql.Row) struct FoldRow { id: u64, said: str, units: str }
+
 fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fails { native.DbTrouble } {
-    for n in news {
+    for one in news {
+        let n = folded(mut tx, one)?
         let title: Option<u64> = if n.title is .Some(t) { .Some(t.n) } else { .None }
         tx.run(sql"INSERT INTO news(at, what, said, title, units) VALUES (${n.at}, ${what_word(n.what)}, ${n.said}, $title, ${ids_text(n.units)})")?
     }

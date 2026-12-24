@@ -61,3 +61,22 @@ test "what keeps everything from being looked for is said, the first reason firs
     // One that answers is enough, and a client that is away takes orders all the same.
     assert kept_from(.Film, [a_linked("newznab", trouble), site, client], ["films"], ["tv"], ["tv"]) == ""
 }
+
+fn a_snag(cause: arrtery.Cause, until: u64) -> arrtery.Snag { arrtery.Snag { cause, said: "x", until } }
+test "trouble is worth a message when somebody can do something about it, or when it lasts" {
+    let hour = 3_600u64
+    let cases: Vec<(str, Option<core.Topic>, Option<core.Topic>)> = [
+        // A site that is down: nobody at home can mend it, so nobody is called.
+        ("a site, and another one works, for 5 hours", worth_a_word(a_snag(.Offline, 0), 5 * hour, 9, true, true, false), .None)
+        ("a site, and another one works, for a day", worth_a_word(a_snag(.Offline, 0), 24 * hour, 9, true, true, false), .Some(.Word))
+        ("the only site, for an hour", worth_a_word(a_snag(.Offline, 0), hour, 9, true, false, false), .Some(.Word))
+        ("a wrong key", worth_a_word(a_snag(.Login, 0), 300, 9, true, true, false), .Some(.Needs))
+        ("a downloader that is off, for an hour", worth_a_word(a_snag(.Offline, 0), hour, 9, false, false, true), .Some(.Needs))
+        ("paused for an evening, and nothing waits", worth_a_word(a_snag(.Paused, 0), 9 * hour, 9, false, false, false), .None)
+        ("paused for an hour", worth_a_word(a_snag(.Paused, 0), hour, 9, false, false, true), .None)
+        ("paused for an evening, and something waits", worth_a_word(a_snag(.Paused, 0), 4 * hour, 9, false, false, true), .Some(.Needs))
+        ("it says when it goes on", worth_a_word(a_snag(.Offline, 99), 5 * hour, 9, false, false, true), .None)
+        ("and has said so for a day", worth_a_word(a_snag(.Offline, 99), 24 * hour, 9, false, false, true), .Some(.Needs))
+    ]
+    for c in cases { assert "${c.0}: ${c.1}" == "${c.0}: ${c.2}" }
+}
