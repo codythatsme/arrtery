@@ -2,8 +2,8 @@
 /// sentence does without. It is a guess that knows when it is one. Languages that are nearly the same are not told apart.
 namespace captions
 
-/// `sure`: it can hardly be anything else, but for its near kin.
-@derive(Eq, Show) pub struct Guess { language: str = "", sure: bool = false }
+/// `sure`: it can hardly be anything else, but for its near kin. `alone`: and not those either.
+@derive(Eq, Show) pub struct Guess { language: str = "", sure: bool = false, alone: bool = false }
 
 /// So few words say nothing.
 const FEWEST: u64 = 60
@@ -63,9 +63,13 @@ fn tongue_of(text: str) -> Guess {
     for i in 0..hits.len() { if hits[i] > hits[best] { best = i } }
     if total == 0 || hits[best] * 12 < total { return Guess {} }
     let language = SMALL_WORDS[best].0.clone()
-    let next: u64 = 0
-    for i in 0..hits.len() { if i != best && !are_kin(language, SMALL_WORDS[i].0) { next = std.num.max(next, hits[i]) } }
-    Guess { language, sure: total >= FEWEST && hits[best] * 7 >= total && hits[best] * 2 >= next * 3 }
+    let (next, kin) = (0u64, 0u64)
+    for i in 0..hits.len() {
+        if i == best { continue }
+        if are_kin(language, SMALL_WORDS[i].0) { kin = std.num.max(kin, hits[i]) } else { next = std.num.max(next, hits[i]) }
+    }
+    let sure = total >= FEWEST && hits[best] * 7 >= total && hits[best] * 2 >= next * 3
+    Guess { language, sure, alone: sure && hits[best] * 4 >= kin * 5 }
 }
 
 /// So near to each other that a small list of words cannot say which it is.
@@ -122,10 +126,10 @@ fn script_of(text: str) -> Option<Guess> {
         let (own_uk, own_be, own_sr, own_mk, own_ru) = (of_these(marks, "їєґ"), of_these(marks, "ў"), of_these(marks, "љњћђ"), of_these(marks, "ќѓѕ"), of_these(marks, "ыэё"))
         name = if own_be * 100 > most { "be" } else if own_uk * 200 > most { "uk" } else if own_mk * 400 > most { "mk" } else if own_sr * 200 > most { "sr" } else if own_ru * 100 > most { "ru" } else { "bg" }
         // Without a letter of their own it may be any of the last three.
-        return .Some(Guess { sure: sure && !(name == "bg" && most < 400), language: name })
+        return .Some(Guess { sure: sure && !(name == "bg" && most < 400), alone: sure && name != "bg", language: name })
     }
     if name == "arabic" { name = if of_these(marks, "ٹڈڑےں") * 100 > most { "ur" } else if of_these(marks, "پچژگک") * 60 > most { "fa" } else { "ar" } }
-    .Some(Guess { language: name, sure })
+    .Some(Guess { language: name, sure, alone: sure })
 }
 fn of_these(marks: Map<u32, u64>, letters: str) -> u64 {
     let sum: u64 = 0
