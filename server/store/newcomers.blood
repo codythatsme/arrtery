@@ -45,6 +45,7 @@ fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db 
 pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>) -> Stock needs { native.Db } fails { native.DbTrouble } {
     let others = native.value<u64>(sql"SELECT (SELECT count(*) FROM newcomer_file WHERE root = ${look.root}) + (SELECT count(*) FROM newcomer_gone WHERE root = ${look.root}) + (SELECT count(*) FROM aside WHERE root = ${look.root})")?
     let first = native.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${look.root} AND known <> '' AND known <> path")? > 0
+    let replaced = native.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${look.root} AND known = '!'")? > 0
     let s = core.Sweep { others, first, ..look.clone() }
     let f = core.compare_root(s, believed)
     let out = Stock { away: f.away.clone() }
@@ -96,7 +97,8 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         }
         for id in f.left_behind {
             if !unchanged(was, now, id) { continue }
-            forget_file(mut tx, id, s.at)?
+            if !replaced { let_go(mut tx, id, s.at)? }
+            tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
             out.left_behind += 1
             touch(mut out.titles, now, id)
         }
@@ -141,10 +143,9 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” was removed from its folder. It is not fetched again unless somebody asks.", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
 }
 
-/// The owner chose another folder. What was in the old one is forgotten without a word, and not fetched again.
-fn forget_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    tx.run(sql"UPDATE unit SET let_go = $now WHERE id IN (SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file))")?
-    let _ = tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
+/// What was in a folder that the owner gave up for another is not fetched again.
+fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"UPDATE unit SET let_go = $now WHERE id IN (SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file))")?
 }
 /// Of these titles, those that were here only because of a video, and have none any more.
 fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {

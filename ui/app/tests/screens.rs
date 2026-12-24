@@ -382,7 +382,9 @@ fn a_question_about_a_name_can_be_answered() {
     let mut rt = open(&stage, Route::Title(12));
     see(&rt, "Which episode is this?");
     stage.say("POST /api/titles/12/match", no(422, "gone", "That upload is gone."));
-    press(&mut rt, "button", "Something else");
+    // Whoever remembers the story and not the number finds it by its name.
+    see(&rt, "Return Passage");
+    press_starting(&mut rt, "button", "None of these");
     see(&rt, "That upload is gone.");
     see(&rt, "Which episode is this?");
     stage.say("POST /api/titles/12/match", Says::File("done.json"));
@@ -390,7 +392,7 @@ fn a_question_about_a_name_can_be_answered() {
         serde_json::from_str(&std::fs::read_to_string(proof::contract().join("title.json")).unwrap()).unwrap();
     settled["unsure"] = serde_json::json!([]);
     stage.say("GET /api/titles/12", Says::Body(200, settled.to_string()));
-    press(&mut rt, "button", "Season 2, episode 1");
+    press(&mut rt, "button", "Return Passage. Season 2, episode 1. You have this one already, and keep both");
     assert!(!sees(&rt, "Which episode is this?"));
     let bodies: Vec<_> = sent(&stage, Method::Post).into_iter().map(|p| p.body.unwrap()).collect();
     assert_eq!((&bodies[0]["never"], &bodies[1]["units"]), (&true.into(), &serde_json::json!([1210])));
@@ -523,7 +525,7 @@ fn the_library_goes_on_until_there_is_no_more() {
         Says::Body(
             200,
             format!(
-                r#"{{"titles":[{{"id":{id},"kind":"film","title":"Another","year":2020,"poster":null,"status":"here","said":null,"here":1,"of":1,"added":0}}],"total":318,"next":{next}}}"#
+                r#"{{"titles":[{{"id":{id},"kind":"film","title":"Another","year":2020,"poster":null,"status":"here","said":null,"here":1,"of":1,"added":0}}],"total":318,"next":{next},"unknown":0,"unnamed":[]}}"#
             ),
         )
     };

@@ -85,7 +85,7 @@ A slow start shows how far it is, says after five seconds what it is doing, and 
 
 ## Setup
 
-One decision to a screen: the question, why it matters in a sentence, the answer, and one way on. What a connection needs is drawn from the part's own settings. Only what is needed shows; the rest is behind *More choices*. Everything is tried before it is kept, and what is wrong is said under the field it is about. Where skipping is allowed the button says what you are choosing (*I don't have one yet*), not *Skip*. Look and Size are shown as what they cost: gigabytes an hour, and how many hours fit on the disk.
+One decision to a screen: the question, why it matters in a sentence, the answer, and one way on. What a connection needs is drawn from the part's own settings. Only what is needed shows; the rest is behind *More choices*. Everything is tried before it is kept, and what is wrong is said under the field it is about. What is wrong and belongs to no field is said right above the button that was pressed, never at the end of the form. Where skipping is allowed the button says what you are choosing (*I don't have one yet*), not *Skip*. The browser's Back goes back one question, as the arrow does: every question somebody goes on to is an entry in its history. As long as arrtery brings no key for TMDB, films get a question of their own (*What are your films called?*), and what was left out is said on the last page. Look and Size are shown as what they cost: gigabytes an hour, and how many hours fit on the disk.
 
 On a desk the other half of the window shows how the pieces fit together, from finding to watching, with the one we are talking about lit and the finished ones filled in. It is the whole idea of arrtery on one line.
 
@@ -106,11 +106,15 @@ What was in the folders before arrtery came is not called new: until something a
 
 After setup the front page says how far it is, *412 of 1,596 recognised*, and fills with posters, newest first. It says that nothing is moved or changed, and that the page can be closed. When nobody outside answers, the bar loses its colour and the line under it says why and until when.
 
-A folder nobody can name is a question to itself: its name, what makes it unclear, and guesses as posters. One press answers and the next one comes. *Ask me later* and *Leave it alone* are always there, and so is a search for what nobody guessed.
+A folder nobody can name is a question to itself: its name, what makes it unclear, and guesses as posters. So are the names of its first videos, because *final_v3_really.mp4* says at once what a folder does not. One press answers and the next one comes. *Ask me later* and *Leave it alone* are always there, and so is a search for what nobody guessed.
+
+When a folder is full of the other kind, there is one question in place of all of those: *Did you swap the folders?*, with one button that swaps them.
 
 ## Asking
 
-The search in the library goes on below it: *Everything there is*. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. There is one main button, and it says what it gets.
+Something may lie in the folders that has no name yet. A search that would find it says so, and never that it is not there.
+
+The search in the library goes on below it: *Everything there is*. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. What does not fit on the disk is said above the button. There is one main button, and it says what it gets.
 
 On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it. A list of copies says of each, in a sentence, why it is or is not the one. Its raw name is there for those who read such names, last and quiet.
 
@@ -130,7 +134,9 @@ The words are English. Numbers, dates and the time of day are written as the rea
 - Write to one person, in the present, without exclamation marks. *arrtery is not answering. Check that it is running.*
 - Say what happens next, and when: *Trying another one. Next look at 23:50.*
 - Say what is safe: *Nothing is deleted.*
-- Buttons say what they do: *Connect*, *Use /media/tv*, *Continue with English and Dutch*.
+- A sentence is made for what it is about, not put together from its name: nobody connects *your Messages*.
+- Amber needs somebody. A part that is not built yet, or an empty page, is said calmly (`parts::calm`).
+- Buttons say what they do, and the harmless one as well: *Keep looking after films*, not *Carry on*. For example: *Connect*, *Use /media/tv*, *Continue with English and Dutch*. A path in one is cut in the middle, because its end matters most.
 - Numbers as people say them: *about 3 GB an hour*, *4 minutes left*, *tomorrow*, *on Monday*. Disks count in thousands, as they are sold.
 - `said` from the server is shown as it is.
 

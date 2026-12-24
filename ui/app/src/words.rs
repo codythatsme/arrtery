@@ -169,6 +169,11 @@ pub fn dated(day: &str) -> String {
     date(day).map_or_else(|| day.to_owned(), |(y, m, d)| plain_date(y, m, d, y))
 }
 
+/// "Season 2, episode 5" as it is. A show that goes by days sends a day, "2026-12-24", which is said as people say it.
+pub fn label(label: &str) -> String {
+    if label.len() == 10 && date(label).is_some() { dated(label) } else { label.to_owned() }
+}
+
 /// How long ago: "just now", "3 hours ago", "yesterday", "on Monday", "12 December".
 pub fn ago(at: i64, clock: Clock, now: i64) -> String {
     let past = (now - at).max(0);
@@ -374,10 +379,15 @@ pub fn sentences(all: &[String]) -> String {
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
     ("ar", "Arabic"),
+    ("bn", "Bengali"),
+    ("bg", "Bulgarian"),
+    ("ca", "Catalan"),
     ("zh", "Chinese"),
+    ("hr", "Croatian"),
     ("cs", "Czech"),
     ("da", "Danish"),
     ("nl", "Dutch"),
+    ("et", "Estonian"),
     ("fi", "Finnish"),
     ("fr", "French"),
     ("de", "German"),
@@ -385,16 +395,28 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("he", "Hebrew"),
     ("hi", "Hindi"),
     ("hu", "Hungarian"),
+    ("is", "Icelandic"),
     ("id", "Indonesian"),
     ("it", "Italian"),
     ("ja", "Japanese"),
     ("ko", "Korean"),
+    ("lv", "Latvian"),
+    ("lt", "Lithuanian"),
+    ("ms", "Malay"),
     ("no", "Norwegian"),
+    ("fa", "Persian"),
     ("pl", "Polish"),
     ("pt", "Portuguese"),
     ("ro", "Romanian"),
+    ("ru", "Russian"),
+    ("sr", "Serbian"),
+    ("sk", "Slovak"),
+    ("sl", "Slovenian"),
     ("es", "Spanish"),
     ("sv", "Swedish"),
+    ("ta", "Tamil"),
+    ("te", "Telugu"),
+    ("th", "Thai"),
     ("tr", "Turkish"),
     ("uk", "Ukrainian"),
     ("vi", "Vietnamese"),

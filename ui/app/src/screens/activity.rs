@@ -1,7 +1,8 @@
 use super::shell::scroller;
+use crate::api::Failure;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{empty, hair, notice, poster};
+use crate::look::parts::{calm, empty, hair, notice, poster};
 use crate::look::{Look, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -9,14 +10,23 @@ use rune::{El, Tx, col, row, text};
 
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let orders = m.orders.value.as_ref();
+    let unbuilt = m.orders.failed.as_ref().is_some_and(Failure::unbuilt);
     let voice = match orders.map(|o| o.now.len()) {
+        None if unbuilt => "Nothing is on its way.".into(),
         None => String::new(),
         Some(0) => "Nothing is on its way right now.".into(),
         Some(1) => "One thing is on its way.".into(),
         Some(n) => format!("{} things are on their way.", words::number(n)),
     };
     let mut left = col().grow(1.0).flex_basis(0.0).shrink().gap(44.0).child_if(super::settings::trouble(m, l));
-    if orders.is_none()
+    if orders.is_none() && unbuilt {
+        left = left.child(calm(
+            l,
+            "unbuilt",
+            "Downloading is not built yet",
+            "arrtery looks after what you have. What it fetches will show up here.",
+        ));
+    } else if orders.is_none()
         && let Some(why) = &m.orders.failed
     {
         left = left.child(notice(l, "failed", None, &why.said()));
@@ -83,7 +93,7 @@ fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
     let said = words::sentences(&said);
     let mut words = col().grow(1.0).shrink().gap(3.0).child(text(n.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
     if let Some(label) = &n.label {
-        words = words.child(l.small(label.clone()));
+        words = words.child(l.small(words::label(label)));
     }
     row()
         .key(format!("next-{}", n.unit))

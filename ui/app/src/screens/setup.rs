@@ -24,7 +24,34 @@ pub struct Setup {
     pub shown: bool,
     /// Subtitles is one step with two screens: which languages, then where from.
     pub from_where: bool,
+    /// And so are the folders for as long as arrtery brings no key of its own: where the films are, then what they are
+    /// called.
+    pub naming: bool,
+    pub past: Past,
 }
+
+/// What the browser's Back has to go back through. Each question somebody goes on to is an entry of its own in its
+/// history, `#/setup/3`, so that Back does what the arrow at the top does, and does not leave with a form half filled.
+#[derive(Debug, Default, PartialEq)]
+pub struct Past {
+    /// The number in the address.
+    pub entry: u32,
+    /// How many entries there are of questions that the arrow went back from. The next ones take their place.
+    spare: u32,
+    /// It was the browser that went back, so there is one entry less already.
+    popped: bool,
+    /// The question changed because an answer came, and not because anybody went anywhere.
+    quiet: bool,
+}
+
+/// The number of an entry, from its address. 0: it is none.
+pub fn entry(url: &str) -> u32 {
+    url.rsplit_once("#/setup/").and_then(|(_, n)| n.parse().ok()).unwrap_or(0)
+}
+
+/// Who knows what films are called.
+const FILMS: &str = "tmdb";
+const THEIR_KEYS: &str = "https://www.themoviedb.org/settings/api";
 
 /// The kind of thing a step connects.
 fn role_of(step: Step) -> Option<Role> {
@@ -60,7 +87,9 @@ impl Model {
     fn setup_known(&mut self, at: Step) {
         let begun = self.form.is_some() || self.draft.picking.is_some() || self.setup.from_where || self.draft.busy;
         if !begun && self.parts.value.is_some() && self.connections.value.is_some() {
+            let here = self.setup_place();
             self.setup_open(self.setup.at.unwrap_or(at));
+            self.setup.past.quiet |= self.setup_place() != here;
         }
     }
 
@@ -73,7 +102,12 @@ impl Model {
         if self.setup.from_where && step != Step::Subtitles {
             self.setup.from_where = false;
         }
+        self.setup.naming = false;
         self.form = None;
+        if step == Step::Done {
+            // Whether the folders are the right way round can be told by now, more often than not.
+            self.load(asks::recognition(), |m| &mut m.recognition);
+        }
         if let Some(was) = role_of(step).and_then(|role| self.connected(role)).cloned()
             && let Some(part) = self.part(&was.part).cloned()
         {
@@ -86,7 +120,45 @@ impl Model {
     /// Another one for every question that is asked.
     pub fn setup_place(&self) -> String {
         let form = self.form.as_ref().map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
-        format!("{:?} {} {} {form}", self.setup.at, self.setup.from_where, self.draft.deep())
+        format!("{:?} {} {} {} {form}", self.setup.at, self.setup.from_where, self.setup.naming, self.draft.deep())
+    }
+
+    /// Another question is on screen: the browser hears of it.
+    pub(crate) fn setup_turned(&mut self, tx: &mut Tx) {
+        let past = &mut self.setup.past;
+        if std::mem::take(&mut past.quiet) {
+            return;
+        }
+        if self.draft.back {
+            if !std::mem::take(&mut past.popped) {
+                past.spare += 1;
+            }
+        } else if past.spare > 0 {
+            past.spare -= 1;
+        } else {
+            past.entry += 1;
+            let _ = tx.push_url(&format!("#/setup/{}", past.entry));
+        }
+    }
+    /// Somebody went back or forward in the browser.
+    pub fn setup_travelled(&mut self, url: &str) {
+        let to = entry(url);
+        let back = to < self.setup.past.entry;
+        self.setup.past.entry = to;
+        if !back {
+            // What they went back from is not kept, so there is nothing to go forward to.
+            self.setup.past.spare += 1;
+            return;
+        }
+        let here = self.setup_place();
+        self.setup_back();
+        self.setup.past.popped = self.setup_place() != here;
+    }
+
+    /// The connection films are looked up with, when it still waits for a key of the owner's.
+    pub(crate) fn films_need_a_key(&self) -> Option<&Connection> {
+        let part = self.parts.value.as_ref()?.parts.iter().find(|p| p.id == FILMS && p.settings.iter().any(|s| s.needed))?;
+        self.connections.value.as_ref()?.connections.iter().find(|c| c.part == part.id && c.settings.is_empty())
     }
 
     pub(crate) fn connected(&self, role: Role) -> Option<&Connection> {
@@ -97,7 +169,7 @@ impl Model {
     }
     pub(crate) fn parts_for(&self, role: Role) -> Vec<&Part> {
         // One without anything to fill in works by itself.
-        let asks = |p: &&Part| p.role == role && (p.sign_in || !p.settings.is_empty());
+        let asks = |p: &&Part| p.role == role && p.not_yet.is_none() && (p.sign_in || !p.settings.is_empty());
         self.parts.value.iter().flat_map(|p| &p.parts).filter(asks).collect()
     }
 
@@ -112,13 +184,14 @@ impl Model {
                 form.door = Doorway::Shut;
                 return;
             }
-            if form.done.is_none() && role_of(at).is_some_and(|role| !self.parts_for(role).is_empty()) {
+            if form.done.is_none() && !self.setup.naming && role_of(at).is_some_and(|role| !self.parts_for(role).is_empty()) {
                 self.form = None;
                 return;
             }
         }
-        if self.setup.from_where {
+        if self.setup.from_where || self.setup.naming {
             self.setup.from_where = false;
+            self.setup.naming = false;
             self.form = None;
             return;
         }
@@ -132,6 +205,16 @@ impl Model {
     pub fn setup_onward(&mut self) {
         let Some(at) = self.setup.at else { return };
         self.draft.back = false;
+        if at == Step::Folders
+            && !self.setup.naming
+            && self.folder(Kind::Film).is_some()
+            && let Some(was) = self.films_need_a_key().cloned()
+            && let Some(part) = self.part(FILMS).cloned()
+        {
+            self.setup.naming = true;
+            self.form = Some(Form::new(part, Some(&was)));
+            return;
+        }
         let next = at.next();
         let furthest = self.server.value.as_ref().map_or(next, |s| if s.setup.place() > next.place() { s.setup } else { next });
         if let Some(server) = &mut self.server.value
@@ -167,7 +250,7 @@ impl Model {
         }
         self.draft.busy = true;
         self.draft.wrong = None;
-        self.api.send(asks::make_owner(&name, &self.setup.password.text), |m, reply, _| {
+        self.api.send(asks::make_owner(&name, &self.setup.password.text), |m, reply, tx| {
             m.draft.busy = false;
             match reply {
                 Ok(_) => {
@@ -179,7 +262,19 @@ impl Model {
                     }
                     m.setup_begin(Step::Folders);
                 }
-                Err(why) => m.draft.wrong = Some(why),
+                // Somebody else was quicker, or this page was open for long. Then this is where one signs in.
+                Err(Failure::No { code, said, .. }) if code == "taken" => {
+                    m.sign_in.name = std::mem::take(&mut m.setup.name);
+                    m.setup.password = TextEdit::default();
+                    m.sign_in.wrong = Some(Failure::No { code, said, field: None });
+                    m.ask_server();
+                }
+                Err(why) => {
+                    if let Some(field) = why.field() {
+                        to_field(field, tx);
+                    }
+                    m.draft.wrong = Some(why);
+                }
             }
         });
     }
@@ -209,6 +304,7 @@ impl Model {
                     m.setup = Setup::default();
                     m.draft = Draft::default();
                     m.form = None;
+                    let _ = tx.replace_url(&crate::model::Route::Home.url());
                     m.go(crate::model::Route::Home, tx);
                 }
                 Err(why) => m.draft.wrong = Some(why),
@@ -274,7 +370,7 @@ pub fn view(m: &Model, l: &Look) -> El {
 
 /// Back, and how far along we are.
 fn head(m: &Model, l: &Look, at: Step, width: f32) -> El {
-    let deep = m.draft.picking.is_some() || m.setup.from_where || m.form.as_ref().is_some_and(|f| f.done.is_none());
+    let deep = m.draft.picking.is_some() || m.setup.from_where || m.setup.naming || m.form.as_ref().is_some_and(|f| f.done.is_none());
     let can_go_back = at != Step::Owner && (deep || at != Step::Folders);
     let place = at.place().min(Step::ALL.len());
     let mut bar = row()
@@ -322,6 +418,7 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
         Step::Owner | Step::Other => owner(m, l),
         Step::Folders => match &m.draft.picking {
             Some((kind, slot)) => choices::pick(l, *kind, slot),
+            None if m.setup.naming => naming(m, l),
             None => folders(m, l),
         },
         Step::MediaServer => connection(
@@ -415,6 +512,28 @@ fn folders(m: &Model, l: &Look) -> Page {
     }
 }
 
+/// What films are called. Nobody would guess that this needs a key, or miss it before the library stays without names.
+fn naming(m: &Model, l: &Look) -> Page {
+    let Some(form) = &m.form else { return folders(m, l) };
+    let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l, "Do this later")));
+    if form.done.is_some() {
+        return page;
+    }
+    let get = Button::new("get-key", "Get a key at themoviedb.org", Loud::Soft).small().glyph(&icons::AWAY).go(
+        l,
+        |_: &mut Model, tx: &mut Tx| {
+            let _ = tx.open_url(THEIR_KEYS);
+        },
+    );
+    Page {
+        key: "naming".into(),
+        ask: "What are your films called?".into(),
+        why: "arrtery looks up names, dates and posters at TMDB, and needs a key of yours for that. Shows work without one.".into(),
+        body: col().w_full().gap(20.0).child(row().child(get)).child(page.body),
+        ..page
+    }
+}
+
 fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str) -> Page {
     match &m.form {
         Some(form) => connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l, later))),
@@ -486,6 +605,9 @@ fn done(m: &Model, l: &Look) -> Page {
             "Your folders are ready, and empty.".into()
         },
     );
+    if m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some() {
+        line(false, "Your films stay without names until you give arrtery a key for TMDB. Go back to the folders to do that.".into());
+    }
     for (role, yes, no) in [
         (Role::MediaServer, "hears about new files at once.", "Nothing tells your media server about new files yet."),
         (Role::Source, "is where arrtery looks.", "arrtery cannot find anything new yet."),
@@ -496,11 +618,27 @@ fn done(m: &Model, l: &Look) -> Page {
             None => line(false, format!("{no} Go back to connect one.")),
         }
     }
+    if !m.chosen_languages().is_empty() && m.connected(Role::Subtitles).is_none() {
+        // One that nobody can use yet is not a thing to go back for.
+        let not_yet = m.parts.value.iter().flat_map(|p| &p.parts).filter(|p| p.role == Role::Subtitles).find_map(|p| p.not_yet.clone());
+        let usable = !m.parts_for(Role::Subtitles).is_empty();
+        line(
+            false,
+            match not_yet.filter(|_| !usable) {
+                Some(why) => format!("Subtitles are not looked for yet. {}", why.trim_start_matches("Not yet: ")),
+                None => "Nothing looks for subtitles yet. Go back to connect something.".into(),
+            },
+        );
+    }
     Page {
         key: "done".into(),
-        ask: "That’s everything.".into(),
+        ask: if m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some() {
+            "Almost everything.".into()
+        } else {
+            "That’s everything.".into()
+        },
         why: String::new(),
-        body: list,
+        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list),
         main: Some(
             Button::new("main", "Open arrtery", Loud::Main)
                 .full(true)

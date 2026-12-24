@@ -29,6 +29,8 @@ pub struct Desk {
     pub now: TextEdit,
     pub new: TextEdit,
     pub shown: bool,
+    /// With the old password the keys for other programs end too.
+    pub end_keys: bool,
     pub key: TextEdit,
     pub made: Option<NewKey>,
 }
@@ -52,7 +54,10 @@ impl Model {
                 self.load(asks::connections(), |m| &mut m.connections);
                 self.load(asks::requesters(), |m| &mut m.requesters);
             }
-            Corner::Password => self.load(asks::owner(), |m| &mut m.owner),
+            Corner::Password => {
+                self.load(asks::owner(), |m| &mut m.owner);
+                self.load(asks::keys(), |m| &mut m.keys);
+            }
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
             Corner::About => self.fetch_parts(),
         }
@@ -258,7 +263,7 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
             choose.push(Line { to: Corner::Quality, name: kind.into(), second: format!("{}{gb}", look_and_size(c)), snag: None });
         }
         let second = m.advanced.value.as_ref().map_or_else(String::new, taste::in_short);
-        choose.push(Line { to: Corner::Advanced, name: "Also".into(), second, snag: None });
+        choose.push(Line { to: Corner::Advanced, name: "More rules".into(), second, snag: None });
     }
     let roots = m.health.value.iter().flat_map(|h| &h.roots).map(|r| Line {
         to: Corner::Folders,
@@ -349,10 +354,49 @@ pub fn trouble(m: &Model, l: &Look) -> Option<El> {
     // What mends itself is not worth more than a clock, and that is in Settings.
     let connections = health.connections.iter().filter_map(|c| {
         let snag = c.snag.as_ref().filter(|s| words::needs_you(s.cause))?;
-        Some(leads(l, &format!("trouble-{}", c.id), &c.name, &snag.said, Route::Setting(Corner::Connection(c.id))))
+        Some(leads(l, &format!("trouble-{}", c.id), &headed(c, snag), &snag.said, Route::Setting(Corner::Connection(c.id))))
     });
     let all: Vec<El> = roots.chain(connections).collect();
     (!all.is_empty()).then(|| col().key("trouble").w_full().max_w(720.0).gap(10.0).children(all))
+}
+
+/// What a notice about a connection is headed with. The name of a catalogue says nothing to somebody who never chose it.
+fn headed(c: &HealthOf, snag: &Snag) -> String {
+    match (c.role, snag.cause, c.part.as_str()) {
+        (Role::Catalogue, Cause::Setup, "tmdb") => "Films need a key".into(),
+        _ => c.name.clone(),
+    }
+}
+/// Why films or shows have no names, when the owner can do something about it, and where.
+pub fn why_unnamed(m: &Model, kind: Option<Kind>) -> Option<(Route, String)> {
+    let about = |c: &&HealthOf| match kind {
+        Some(Kind::Film) => c.part != "tvmaze",
+        Some(Kind::Show) => c.part != "tmdb",
+        _ => true,
+    };
+    let all = m.health.value.as_ref()?.connections.iter().filter(|c| c.role == Role::Catalogue).filter(about);
+    all.filter_map(|c| Some((c, c.snag.as_ref().filter(|s| words::needs_you(s.cause))?)))
+        .map(|(c, s)| {
+            // The whole of it stands where this leads.
+            let why = if c.part == "tmdb" && s.cause == Cause::Setup {
+                "Films need a key before arrtery can tell which is which.".into()
+            } else {
+                s.said.clone()
+            };
+            (Route::Setting(Corner::Connection(c.id)), why)
+        })
+        .next()
+}
+/// The connection that somebody else's trouble comes from, by what is said of it: what to call it, and where it is mended.
+pub fn whose_snag(m: &Model, snag: &Snag) -> Option<(String, Route)> {
+    let c = m
+        .health
+        .value
+        .as_ref()?
+        .connections
+        .iter()
+        .find(|c| c.snag.as_ref().is_some_and(|s| s.said == snag.said && words::needs_you(s.cause)))?;
+    Some((headed(c, snag), Route::Setting(Corner::Connection(c.id))))
 }
 
 fn dot(l: &Look, step: &Step, size: f32) -> El {
@@ -417,8 +461,12 @@ fn lines(m: &Model, l: &Look, step: &Step, now: i64) -> El {
     {
         out = out.child(l.small(without).py(4.0));
     }
-    if let Some((words, role)) = step.add.filter(|(_, role)| !m.parts_for(*role).is_empty()) {
-        out = out.child(add(l, words, role));
+    if let Some((words, role)) = step.add {
+        if !m.parts_for(role).is_empty() {
+            out = out.child(add(l, words, role));
+        } else if let Some(why) = m.parts.value.iter().flat_map(|p| &p.parts).filter(|p| p.role == role).find_map(|p| p.not_yet.as_ref()) {
+            out = out.child(l.small(why.clone()).py(4.0));
+        }
     }
     out
 }
@@ -524,7 +572,7 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         second: p.about.clone(),
         snag: None,
     }));
-    let telling = some(&[Role::Notifier, Role::Other], "Tells you things");
+    let telling = some(&[Role::Notifier, Role::Other], "arrtery writes to you here");
 
     let named = m.owner.value.as_ref().map_or_else(|| "Your password".to_owned(), |o| format!("You sign in as {}", o.name));
     let keys = m.keys.value.as_ref().map_or_else(String::new, |k| match k.keys.len() {
@@ -537,10 +585,10 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         Line { to: Corner::Keys, name: "API keys".into(), second: keys, snag: None },
         Line { to: Corner::About, name: "About".into(), second: version, snag: None },
     ];
-    let people: &[(&str, Role)] = if missing_requests { &[("Let people ask", Role::Requests)] } else { &[] };
+    let people: &[(&str, Role)] = if missing_requests { &[("Connect their watchlists", Role::Requests)] } else { &[] };
     let mut parts = vec![part("People", asking, people), part("Names and posters", names, &[])];
     if !telling.is_empty() || !m.parts_for(Role::Notifier).is_empty() {
-        parts.push(part("Being told", telling, &[("Add a way", Role::Notifier)]));
+        parts.push(part("Messages to you", telling, &[("Send me messages", Role::Notifier)]));
     }
     parts.push(
         part("You", you, &[])

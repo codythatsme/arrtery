@@ -45,8 +45,9 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         return super::unclear::first_day(m, l, known, trouble, now);
     }
     let unclear = super::unclear::some(m, l);
-    let any = failed.is_some() || trouble.is_some() || unclear.is_some();
-    let trouble = col().w_full().gap(10.0).child_if(failed).child_if(trouble).child_if(unclear);
+    let odd = super::choices::odd(m, l);
+    let any = failed.is_some() || trouble.is_some() || unclear.is_some() || odd.is_some();
+    let trouble = col().w_full().gap(10.0).child_if(odd).child_if(failed).child_if(trouble).child_if(unclear);
 
     let press = |t: &TitleRef| {
         let id = t.id;
@@ -110,7 +111,10 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let watching = watching(m, l);
     let soon = soon(m, l, now);
     let weeks = weeks(m, l);
-    let lower = if l.wide {
+    // With nothing on one side the other would hang in half the page.
+    let sides = l.wide && (moving.is_some() || weeks.is_some()) && (watching.is_some() || soon.is_some());
+    let narrow = |section: El| if l.wide { section.max_w(720.0) } else { section };
+    let lower = if sides {
         row()
             .key("lower")
             .w_full()
@@ -120,7 +124,15 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             .child(col().key("left").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(moving).child_if(weeks))
             .child(col().key("right").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(watching).child_if(soon))
     } else {
-        col().key("lower").w_full().px(l.margin()).gap(44.0).child_if(moving).child_if(watching).child_if(soon).child_if(weeks)
+        col()
+            .key("lower")
+            .w_full()
+            .px(l.margin())
+            .gap(if l.wide { 52.0 } else { 44.0 })
+            .child_if(moving.map(narrow))
+            .child_if(watching.map(narrow))
+            .child_if(soon.map(narrow))
+            .child_if(weeks.map(narrow))
     };
     let page = col().w_full().gap(if l.wide { 64.0 } else { 44.0 }).child(hero).child_if(fresh(m, l, now)).child(lower);
     let top = if l.wide { super::shell::TOP } else { l.safe[0] };
@@ -182,7 +194,7 @@ pub fn order(m: &Model, l: &Look, o: &Order) -> El {
     let trouble = o.snag.as_ref().is_some_and(|s| s.cause != Cause::Turn);
     let mut words = col().grow(1.0).shrink().gap(3.0).child(text(o.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
     if let Some(label) = &o.label {
-        words = words.child(l.small(label.clone()));
+        words = words.child(l.small(words::label(label)));
     }
     let mut line = row().w_full().gap(8.0).items_center();
     if trouble {
@@ -236,7 +248,7 @@ fn watching(m: &Model, l: &Look) -> Option<El> {
                     .shrink()
                     .gap(3.0)
                     .child(text(format!("{} · {}", s.who.name, s.title.title)).font(type_::STRONG).color(l.c.ink).wrap_anywhere())
-                    .child(l.small(s.label.clone().unwrap_or_else(|| s.player.clone())))
+                    .child(l.small(s.label.as_deref().map_or_else(|| s.player.clone(), words::label)))
                     .child(l.small(state))
                     .child(el().h(5.0))
                     .child(bar),
@@ -320,9 +332,13 @@ fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {
                         .shrink()
                         .gap(1.0)
                         .child(text(s.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate())
-                        .child(l.small(
-                            s.label.clone().unwrap_or_else(|| if s.title.kind == Kind::Film { "Film".into() } else { "Show".into() }),
-                        )),
+                        .child(l.small(match &s.label {
+                            // Its day is beside it already.
+                            Some(label) if *label == s.day => "New episode".into(),
+                            Some(label) => words::label(label),
+                            None if s.title.kind == Kind::Film => "Film".into(),
+                            None => "Show".into(),
+                        })),
                 )
                 .child(l.body(when).nowrap().w_fit()),
         );

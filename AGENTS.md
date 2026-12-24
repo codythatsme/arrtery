@@ -37,7 +37,7 @@ Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show
 - `blood check` does not reach code nothing calls. Build the server before believing wiring.
 - The server has two entries: `app.main` is what people run, `app.dev.main` is for `./dev` and the tests. Only the second knows of the pretend world.
 - A blocking C call ignores cancellation and holds a worker. Always pass a timeout. Never call `Web` or anything slow from an HTTP handler; hand it to a task.
-- A trap in a handler ends the process. No `v[i]`, unchecked arithmetic or `unwrap` on anything that came from outside: use `get_view`, `?`, `??`.
+- A trap in a handler ends the process. No `v[i]`, unchecked arithmetic or `unwrap` on anything that came from outside: use `get_view`, `?`, `??`. Text is cut with `arrtery.cut`: `text[1..3]` traps when a letter lies across the cut, and `./dev check` refuses it.
 - `std.Map` has a predictable hash. Use `std.SecureMap` for keys that strangers choose.
 - HTTP defaults cut off slow downloads (30 s) and big answers (16 MiB). `server/app/start.blood` raises both, and `tests/e2e/test_serving.py` downloads slowly to prove it.
 - One statement a line. Say *why* in comments, in plain words, and only where the code cannot.

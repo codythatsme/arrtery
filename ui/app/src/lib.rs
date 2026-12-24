@@ -47,13 +47,22 @@ pub fn start() {
     let (line, route) = (Line::Server(String::new()), rune::web::current_url().map_or(Route::Home, |url| Route::read(&url)));
     #[cfg(not(target_arch = "wasm32"))]
     let (line, route) = (Line::Server(std::env::var("ARRTERY").unwrap_or_else(|_| "http://localhost:4747".into())), Route::Home);
+    // A page that is loaded again in the middle of setup has its entries in the browser's history still.
+    #[cfg(target_arch = "wasm32")]
+    let entry = rune::web::current_url().map_or(0, |url| screens::setup::entry(&url));
+    #[cfg(not(target_arch = "wasm32"))]
+    let entry = 0;
     words::write_like(Habits::read());
     let app = App::new(spec());
     let (handle, ready) = (app.handle(), app.handle());
     // The dots that beat need no more than this, and a phone's battery is worth it.
     let app = app.ambient_fps(30.0);
-    app.init(move || Model::new(Api::new(handle, line), Clock::Running, Posters::default(), route))
-        .on_url_change(|m: &mut Model, url: &str, _: &mut Tx| m.turn_to(Route::read(url)))
-        .on_ready(move |_| ready.update(|m, _| m.start()))
-        .run();
+    app.init(move || {
+        let mut m = Model::new(Api::new(handle, line), Clock::Running, Posters::default(), route);
+        m.setup.past.entry = entry;
+        m
+    })
+    .on_url_change(|m: &mut Model, url: &str, _: &mut Tx| m.travelled(url))
+    .on_ready(move |_| ready.update(|m, _| m.start()))
+    .run();
 }

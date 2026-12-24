@@ -19,6 +19,19 @@ class InABrowser(E2E):
         self.play("keyless")
         self.no_strangers()
 
+    def test_setup_without_keys_and_with_the_folders_swapped(self):
+        self.server.env["ARRTERY_KEYLESS"] = "1"
+        self.server.restart()
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "marrow-and-tin", "two-moons"])
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"])
+        self.owner()
+        self.api("PUT", "/api/folders", {"tv": self.films, "films": self.tv})
+        self.play("keyless-setup")
+        self.assertEqual({k: v["path"] for k, v in self.api("GET", "/api/folders").items()}, {"tv": self.tv, "films": self.films})
+        o = self.api("GET", "/api/overview")
+        self.assertEqual((o["films"]["count"], o["shows"]["count"]), (6, 2))
+        self.no_strangers()
+
     def set_up(self):
         """Everything setup leaves behind, without going through it."""
         self.owner()

@@ -219,7 +219,7 @@ pub fn full_disk() -> String {
     orders.to_string()
 }
 
-const NO_TITLES: &str = r#"{"titles":[],"total":0,"next":null}"#;
+const NO_TITLES: &str = r#"{"titles":[],"total":0,"next":null,"unknown":0,"unnamed":[]}"#;
 
 fn example(name: &str) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(contract().join(name)).unwrap()).unwrap()
@@ -238,6 +238,63 @@ fn later_day() -> String {
     known["busy"] = false.into();
     known["known"] = 1589.into();
     known.to_string()
+}
+/// Shows where films belong.
+fn odd_folders() -> String {
+    let mut known = example("recognition.first.json");
+    known["odd"] = serde_json::json!(["films"]);
+    known["unclear"] = serde_json::json!([]);
+    known["more"] = 0.into();
+    known["busy"] = false.into();
+    known["left_s"] = serde_json::Value::Null;
+    known.to_string()
+}
+/// Nothing moves and nobody watches: only what comes out soon is left to say.
+fn quiet() -> String {
+    let mut all = example("overview.json");
+    all["days"] = serde_json::json!([]);
+    all.to_string()
+}
+/// A show that is on every day.
+fn daily() -> String {
+    let mut show = example("title.json");
+    show["seasons"][0]["number"] = 2026.into();
+    for (i, unit) in show["seasons"][0]["units"].as_array_mut().unwrap().iter_mut().enumerate() {
+        if i % 2 == 0 {
+            unit["title"] = format!("Episode {}", 230 + i).into();
+        }
+        unit["airs"] = format!("2026-12-{:02}", 21 + i).into();
+    }
+    show["unsure"] = serde_json::json!([]);
+    show.to_string()
+}
+fn small_disk() -> String {
+    let mut folders = example("folders.json");
+    folders["tv"]["free_bytes"] = 17_000_000_000_u64.into();
+    folders.to_string()
+}
+/// arrtery without keys of its own.
+fn keyless_parts() -> String {
+    let mut all = example("parts.json");
+    for part in all["parts"].as_array_mut().unwrap() {
+        if part["id"] == "tmdb" {
+            part["settings"][0]["needed"] = true.into();
+            part["settings"][0]["label"] = "Your key".into();
+            part["settings"][0]["help"] = "arrtery does not bring one yet, so films need yours. It is free: make an account at themoviedb.org, then Settings, API. Either of the two keys it shows will do.".into();
+        }
+        if part["id"] == "opensubtitles" {
+            part["not_yet"] =
+                "Not yet: OpenSubtitles gives every program a key, and arrtery does not have its own so far. A newer version will.".into();
+        }
+    }
+    all.to_string()
+}
+const NO_KEY: &str = r#"{"cause":"setup","said":"arrtery cannot look up films without a key for TMDB, and does not bring one yet. themoviedb.org gives you one for free, under Settings, API. Put it into the settings of TMDB here.","until":null}"#;
+fn only_tmdb() -> String {
+    format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{{}},"snag":{NO_KEY}}}]}}"#)
+}
+fn health_without_key() -> String {
+    format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{NO_KEY}}}],"roots":[]}}"#)
 }
 fn one_title() -> String {
     let mut page = example("titles.json");
@@ -321,6 +378,13 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-2-folders-none", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")),
         setup("setup-2-folders", Step::Folders),
         setup("setup-2-folders-pick", Step::Folders).act(|m, _| m.pick(Kind::Show, None)),
+        setup("setup-2-folders-taken", Step::Folders)
+            .with("PUT /api/folders", Says::Body(422, r#"{"error":{"code":"same_folder","said":"Shows and films need a folder each. That is how arrtery knows which is which.","field":"films"}}"#.into()))
+            .act(|m, _| m.set_folder(Kind::Film, m.folder(Kind::Show).map(|f| f.path.clone()))),
+        setup("setup-2-naming", Step::Folders)
+            .with("GET /api/parts", Says::Body(200, keyless_parts()))
+            .with("GET /api/connections", Says::Body(200, only_tmdb()))
+            .act(|m, _| m.setup_onward()),
         setup("setup-3-media-server", Step::MediaServer),
         setup("setup-3-plex", Step::MediaServer).act(choose("plex")),
         setup("setup-3-plex-waiting", Step::MediaServer).act(choose("plex")).act(form::knock),
@@ -338,17 +402,34 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
         setup("setup-5-grabber-wrong", Step::Grabber).with("POST /api/connections/try", Says::File("try.failed.json")).act(choose("sabnzbd")).act(sab).act(form::connect),
+        setup("setup-5-grabber-away", Step::Grabber)
+            .with("POST /api/connections/try", Says::Nothing)
+            .act(choose("sabnzbd"))
+            .act(sab)
+            .act(|m, _| m.form.as_mut().unwrap().more = true)
+            .act(form::connect),
         setup("setup-5-grabber-done", Step::Grabber).act(choose("sabnzbd")).act(sab).act(form::connect),
         setup("setup-6-quality", Step::Quality),
         setup("setup-7-languages", Step::Subtitles),
         setup("setup-7-subtitles", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(choose("opensubtitles")),
         setup("setup-8-done", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(|m, _| m.setup_onward()),
+        setup("setup-8-done-keyless", Step::Subtitles)
+            .with("GET /api/parts", Says::Body(200, keyless_parts()))
+            .with("GET /api/connections", Says::Body(200, only_tmdb()))
+            .act(|m, _| m.setup_keep_languages()),
         Scene::new("home", Route::Home),
         Scene::new("home-whole", Route::Home).tall(2260.0, 1420.0),
         Scene::new("home-scrolled", Route::Home).down(330.0),
         Scene::new("home-gone", Route::Home).act(|m, _| m.heard(Some(Event::lost()))).act(|m, _| m.still_lost()),
         Scene::new("home-trouble", Route::Home).with("GET /api/health", Says::File("health.trouble.json")),
         Scene::new("home-first-day", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::File("health.json")),
+        Scene::new("home-quiet", Route::Home)
+            .with("GET /api/overview", Says::Body(200, quiet()))
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
+            .tall(1900.0, 1400.0),
+        Scene::new("home-odd", Route::Home).with("GET /api/recognition", Says::Body(200, odd_folders())),
+        Scene::new("home-first-day-keyless", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::Body(200, health_without_key())),
         Scene::new("home-first-day-stuck", Route::Home).with("GET /api/recognition", Says::Body(200, stuck())),
         Scene::new("home-unclear", Route::Home).with("GET /api/recognition", Says::Body(200, later_day())),
         Scene::new("unclear", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")),
@@ -357,6 +438,9 @@ pub fn scenes() -> Vec<Scene> {
             m.find();
         }),
         Scene::new("unclear-no-guess", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| m.put_off = vec![3, 4, 9]),
+        Scene::new("unclear-files", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
+            m.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.name != "holiday 2019").map(|u| u.id).collect();
+        }),
         Scene::new("unclear-none", Route::Unclear),
         Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
@@ -367,6 +451,11 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-scrolled", Route::Library).down(170.0),
         Scene::new("library-empty", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())),
         Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
+        Scene::new("library-unnamed", Route::Library)
+            .with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"next":null,"unknown":62,"unnamed":["Slow Thunder (2013)","Slow.Thunder.2.2016.1080p.WEB-GRP"]}"#.into()))
+            .with("GET /api/health", Says::Body(200, health_without_key()))
+            .with("GET /api/find", Says::Body(200, format!(r#"{{"looking":false,"found":[],"snag":{NO_KEY}}}"#)))
+            .act(|m, _| search_for(m, "thunder")),
         Scene::new("library-letters", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, letters())).act(|m, _| search_for(m, "letters")).tall(1500.0, 1100.0),
         Scene::new("found-letters", Route::Found(Kind::Film, "tmdb:9000041".into())).with("GET /api/find/film/tmdb%3A9000041", Says::Body(200, one_in_letters())),
         Scene::new("library-looking", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Body(200, r#"{"looking":true,"found":[],"snag":null}"#.into())).act(|m, _| search_for(m, "moth")),
@@ -374,11 +463,13 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-find-failed", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())).with("GET /api/find", Says::Nothing).act(|m, _| search_for(m, "zebra")),
         Scene::new("found-show", Route::Found(Kind::Show, "tvmaze:900044".into())),
         Scene::new("found-show-own-look", Route::Found(Kind::Show, "tvmaze:900044".into())).act(|m, _| m.asking.open = true).tall(1200.0, 900.0),
+        Scene::new("found-show-full", Route::Found(Kind::Show, "tvmaze:900044".into())).with("GET /api/folders", Says::Body(200, small_disk())),
         Scene::new("found-film", Route::Found(Kind::Film, "tmdb:9000041".into())),
         Scene::new("found-away", Route::Found(Kind::Film, "tmdb:9000041".into())).with("GET /api/find/film/tmdb%3A9000041", Says::Nothing),
         Scene::new("title-show", Route::Title(12)),
         Scene::new("title-show-scrolled", Route::Title(12)).down(260.0),
         Scene::new("title-show-whole", Route::Title(12)).tall(1560.0, 1200.0),
+        Scene::new("title-daily", Route::Title(12)).with("GET /api/titles/12", Says::Body(200, daily())).tall(1500.0, 1200.0),
         Scene::new("title-film", Route::Title(14)),
         Scene::new("title-wanted", Route::Title(31)).tall(1000.0, 800.0),
         Scene::new("title-episode-open", Route::Title(12)).act(|m, _| m.asking.unit = Some(1213)).tall(1760.0, 1300.0),
@@ -389,6 +480,8 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("copies-none", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":false,"at":1798141100,"offers":[],"snag":null}"#.into())),
         Scene::new("requests", Route::Requests),
         Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
+        Scene::new("requests-later", Route::Requests).with("GET /api/wants", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
+        Scene::new("activity-later", Route::Activity).with("GET /api/orders", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
         Scene::new("activity", Route::Activity),
         Scene::new("activity-trouble", Route::Activity).with("GET /api/orders", Says::Body(200, full_disk())),

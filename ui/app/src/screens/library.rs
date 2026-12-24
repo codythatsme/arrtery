@@ -1,7 +1,7 @@
 use super::shell::{TOP, tell_the_bar};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{chip, chips, empty, notice, poster, sign};
+use crate::look::parts::{chip, chips, empty, leads, notice, poster, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -39,8 +39,18 @@ pub fn view(m: &Model, l: &Look) -> El {
     });
     let nothing = m.titles.value.as_ref().is_some_and(|t| t.total == 0);
     let named = m.shelf.words.trim();
+    let unknown = m.titles.value.as_ref().map_or(0, |t| t.unknown);
     let voice = count.unwrap_or_else(|| match (nothing, named.is_empty()) {
         (true, true) => "Your library is empty.".into(),
+        // Something may well lie there and not have a name yet. Nobody should fetch it twice for that.
+        (true, false) if unknown > 0 => format!(
+            "arrtery does not know all your {} yet.",
+            match m.shelf.kind {
+                Some(Kind::Film) => "films",
+                Some(Kind::Show) => "shows",
+                _ => "films and shows",
+            }
+        ),
         (true, false) => format!("\u{201c}{named}\u{201d} is not in your library."),
         _ => "Your library".into(),
     });
@@ -128,6 +138,9 @@ pub fn view(m: &Model, l: &Look) -> El {
             }
         }
     }
+    if unknown > 0 && !named.is_empty() {
+        page = page.child_if(unnamed(m, l));
+    }
     // Only when all of the library that matches is on screen: else nobody would ever see the end of it.
     if m.titles.value.as_ref().is_some_and(|t| t.next.is_none()) {
         page = page.child_if(super::asking::beyond(m, l, columns as usize, w, gap));
@@ -139,6 +152,27 @@ pub fn view(m: &Model, l: &Look) -> El {
             }
         })
         .child(page)
+}
+
+/// What lies in the folders under these words, and has no name yet: where that can be mended, or how far it is.
+fn unnamed(m: &Model, l: &Look) -> Option<El> {
+    let titles = m.titles.value.as_ref()?;
+    let to = super::settings::why_unnamed(m, m.shelf.kind);
+    let there: Vec<String> = titles.unnamed.iter().map(|n| format!("\u{201c}{n}\u{201d}")).collect();
+    let title = match there.as_slice() {
+        [] if titles.total > 0 => return None,
+        [] => format!(
+            "{} in your folders {} no name yet",
+            words::count(titles.unknown as i64, "video"),
+            if titles.unknown == 1 { "has" } else { "have" }
+        ),
+        some => format!("{} {} in your folders", words::listed(some), if some.len() == 1 { "is" } else { "are" }),
+    };
+    let said = match &to {
+        Some((_, why)) => why.clone(),
+        None => "arrtery has not found out yet what that is. The front page says how far it is.".into(),
+    };
+    Some(leads(l, "unnamed", &title, &said, to.map_or(Route::Home, |(route, _)| route)))
 }
 
 fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {

@@ -108,6 +108,7 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
             format!("{}{until}", s.said)
         }
         (None, Some(left)) => format!("{}. You can close this page.", words::capital(&words::left(left))),
+        (None, None) if !known.odd.is_empty() && !known.busy => "It waits for your answer about the folders.".into(),
         (None, None) if known.busy => "This can take a while. You can close this page.".into(),
         (None, None) => "It goes on by itself.".into(),
     };
@@ -163,6 +164,7 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
         .px(l.margin())
         .pt(if l.wide { 56.0 } else { 28.0 })
         .gap(if l.wide { 40.0 } else { 28.0 })
+        .child_if(super::choices::odd(m, l))
         .child_if(trouble)
         .child(head)
         .child_if(some(m, l))
@@ -195,6 +197,11 @@ pub fn view(m: &Model, l: &Look) -> El {
         let words = format!("{} to go", words::thousands(left as i64));
         l.small(words).w_fit().nowrap()
     }));
+    // What the videos are called often says it at once.
+    let mut files: Vec<String> = it.files.iter().filter(|f| **f != it.name).cloned().collect();
+    if !files.is_empty() && it.videos > it.files.len() as u64 {
+        files.push(format!("and {} more", words::thousands((it.videos - it.files.len() as u64) as i64)));
+    }
     let what = row()
         .key("what")
         .w_full()
@@ -211,6 +218,14 @@ pub fn view(m: &Model, l: &Look) -> El {
                 .gap(2.0)
                 .child(l.strong(it.name.clone()))
                 .child(l.small(format!("{}, {}", it.path, words::count(it.videos as i64, "video"))))
+                .children((!files.is_empty()).then(|| {
+                    col()
+                        .key("files")
+                        .w_full()
+                        .pt(6.0)
+                        .gap(1.0)
+                        .children(files.into_iter().map(|f| l.body(f).wrap_anywhere()).collect::<Vec<_>>())
+                }))
                 .child(l.body(it.said.clone()).pt(4.0)),
         );
 
@@ -244,8 +259,16 @@ pub fn view(m: &Model, l: &Look) -> El {
                 page.child(l.soft(format!("Nothing is called “{}”. Check the spelling, or try fewer words.", m.look_up.text.trim())))
             }
             (Some(finds), _) => {
-                let list: Vec<&Found> = finds.found.iter().take(12).collect();
-                let page = page.child(tiles(&list, 3));
+                let (list, others): (Vec<&Found>, Vec<&Found>) = finds.found.iter().partition(|f| f.kind == it.kind);
+                let list: Vec<&Found> = list.into_iter().take(12).collect();
+                let page = if list.is_empty() { page } else { page.child(tiles(&list, 3)) };
+                // A show among the films is known all right. It is in the wrong folder, or somebody mistyped.
+                let page = page.child_if((list.is_empty() && !others.is_empty()).then(|| {
+                    let (a, live) = if film { ("a show", "Shows live") } else { ("a film", "Films live") };
+                    let named: Vec<String> = others.iter().take(3).map(|f| format!("\u{201c}{}\u{201d}", f.title)).collect();
+                    let is = if named.len() == 1 { format!("is {a}") } else { format!("are {}s", a.trim_start_matches("a ")) };
+                    l.body(format!("{} {is}. {live} in the other folder: move it there, and arrtery finds it.", words::listed(&named)))
+                }));
                 if finds.looking { page.child(dots(l.c.soft)) } else { page }
             }
             (None, Some(why)) => page.child(notice(l, "failed", None, &why.said())),

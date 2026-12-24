@@ -281,6 +281,15 @@ const plays = {
     await p.see('What does the downloading?');
     await p.press('Do this later', 'button');
     await p.see('How good should it look?');
+    // The browser's own Back goes one question back, and does not leave.
+    await p.run('history.back()');
+    await p.see('What does the downloading?');
+    await p.press('SABnzbd Downloads from Usenet. Already running somewhere? Point arrtery at it.', 'button');
+    await p.see('Connect your SABnzbd.');
+    await p.run('history.back()');
+    await p.see('What does the downloading?');
+    await p.press('Do this later', 'button');
+    await p.see('How good should it look?');
     await p.press('Continue', 'button');
     await p.see('Which subtitles do you like to have?');
     await p.press('Dutch', 'checkbox');
@@ -309,7 +318,7 @@ const plays = {
     await p.press('Home', 'link');
     await p.until('the day to pass', async () => (await p.words()).includes('Salt and Satellites is ready to watch.'), 45000);
     const asked = await p.dev('asked');
-    equal(asked.filter((a) => a.startsWith('POST /api/setup')), ['POST /api/setup/owner', ...Array(6).fill('POST /api/setup/step')], 'setup told the server');
+    equal(asked.filter((a) => a.startsWith('POST /api/setup')), ['POST /api/setup/owner', ...Array(7).fill('POST /api/setup/step')], 'setup told the server');
   }),
 
   // Everyday use on a desk, with a mouse, the Back button and news from the server.
@@ -448,7 +457,7 @@ const plays = {
     await p.key('Enter');
     await p.until('the title to have the keyboard', async () => (await p.focus()) === 'The Lantern Keepers');
     equal(await p.run('document.title'), 'The Lantern Keepers · arrtery', 'the tab');
-    await p.press('Something else', 'button');
+    await p.press('None of these. arrtery leaves it alone', 'button');
     await p.see('Then arrtery leaves it alone.');
     await p.run('history.back()');
     await p.until('the card to have the keyboard again', async () => (await p.focus()).startsWith('The Lantern Keepers On its way'));
@@ -532,7 +541,7 @@ if (real) {
       await p.type(s.label, given[s.key]);
     }
     await p.press('Connect', 'button');
-    await p.see(`Your ${it.name} is connected.`);
+    await p.see(it.role === 'subtitles' ? `Your account at ${it.name} is connected.` : `Your ${it.name} is connected.`);
   };
   /** Signs in as the owner the tests make. */
   const signIn = async (p) => {
@@ -594,7 +603,7 @@ if (real) {
     await p.press('French', 'checkbox');
     await p.press('Save', 'button');
     await p.see('Saved.');
-    await p.press(await named(p, 'Also. '), 'link');
+    await p.press(await named(p, 'More rules. '), 'link');
     await p.type('Never take a copy with these words in its name', 'screener');
     await p.press('Save', 'button');
     await p.see('Saved.');
@@ -610,7 +619,9 @@ if (real) {
     await p.type('The password you have now', 'correct horse battery');
     await p.type('The new one', 'another sentence entirely');
     await p.press('Change it', 'button');
-    await p.see('Your password is changed.');
+    await p.see('Your password is changed. Every other browser is signed out. One key for another program still works.');
+    // It lies over the button for a few seconds.
+    await p.until('the word about it to go', async () => !(await p.words()).includes('Your password is changed'));
     await p.press('Sign out', 'button');
     await p.see('Good to see you.');
   });
@@ -772,7 +783,7 @@ if (real) {
     await p.press(await named(p, 'Kettle & Co.'), 'link');
     await p.see('Which episode is this?');
     await album(p, 'which-episode');
-    await p.press('None of these', 'button');
+    await p.press('None of these. arrtery leaves it alone', 'button');
     await p.see('Then arrtery leaves it alone.');
     await p.press('Back to the library', 'button');
     // Something changed in Settings.
@@ -800,18 +811,62 @@ if (real) {
     await album(p, 'in-again');
   });
 
+  // Setup as people have it today: folders chosen the wrong way round, a key for the films, and subtitles that nobody can
+  // look for yet. The browser's Back and a reload in the middle of it.
+  plays['keyless-setup'] = () => visit({ size: [390, 844], touch: true }, async (p) => {
+    const { services } = await told('');
+    await signIn(p);
+    await p.see('Where do your shows and films live?');
+    await p.press('Continue', 'button');
+    await p.see('What are your films called?');
+    await p.picture('keyless-setup-key');
+    await p.run('history.back()');
+    await p.see('Where do your shows and films live?');
+    await p.press('Continue', 'button');
+    const { settings } = await part(p, 'tmdb');
+    await p.type(settings.find((s) => s.key === 'key').label, services.tmdb.key);
+    await p.press('Connect', 'button');
+    await p.see('TMDB knows your key.');
+    await p.press('Continue', 'button');
+    await p.see('What do you watch with?');
+    await p.send('Page.reload');
+    await p.see('What do you watch with?');
+    for (const next of ['Where should arrtery look?', 'What does the downloading?', 'How good should it look?']) {
+      await p.press(next.startsWith('Where') ? 'I don’t have one yet' : 'Do this later', 'button');
+      await p.see(next);
+    }
+    await p.run('history.back()');
+    await p.see('What does the downloading?');
+    await p.press('Do this later', 'button');
+    await p.see('How good should it look?');
+    await p.press('Continue', 'button');
+    await p.press('English', 'checkbox');
+    await p.press('Continue with English', 'button');
+    await p.see('That’s everything.');
+    await p.see('Subtitles are not looked for yet.');
+    // Both folders hold the other kind, and nobody is asked about each thing in them.
+    await p.see('Did you swap the folders?');
+    await p.picture('keyless-setup-swapped');
+    await p.press('Swap the two folders', 'button');
+    await p.until('the question to go', async () => !(await p.words()).includes('Did you swap'));
+    await p.press('Open arrtery', 'button');
+    await p.until('everything to be known', async () => /[1-9]\d* films? · [1-9]\d* shows?/.test(await p.words()), 60000);
+    equal(await p.run('location.hash'), '#/', 'the address');
+    await p.picture('keyless-setup-done');
+  });
+
   // As long as arrtery brings no key for TMDB, films need one of their own. The notice about it leads to where it goes.
   plays.keyless = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     const { services } = await told('');
     await signIn(p);
-    await p.see('TMDB arrtery cannot look up films');
+    await p.see('Films need a key arrtery cannot look up films');
     await p.picture('keyless-home');
-    await p.press(await named(p, 'TMDB. '), 'link');
+    await p.press(await named(p, 'Films need a key. '), 'link');
     await p.see('TMDB knows names, dates and posters.');
     const { settings } = await part(p, 'tmdb');
     await p.type(settings.find((s) => s.key === 'key').label, services.tmdb.key);
     await p.press('Save', 'button');
-    await p.see('arrtery can talk to TMDB.');
+    await p.see('arrtery can look things up at TMDB.');
     await p.press('Home', 'link');
     await p.until('the films to be known', async () => /[1-9]\d* films?/.test(await p.words()), 60000);
     await p.picture('keyless-films');

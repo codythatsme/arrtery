@@ -38,14 +38,17 @@ fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db
         tx.run(sql"UPDATE root SET known = path, away = '', blind = '' WHERE id = ${r.id} AND known <> ''")?
         return
     }
-    // "?" is no path: whatever is there now is looked at for the first time.
-    tx.run(sql"UPDATE root SET known = '?', swept = 0, away = '', since = $now, blind = '', odd = 0 WHERE id = ${r.id}")?
+    // Neither is a path: whatever is there now is looked at for the first time. "!" is for a disk that was replaced:
+    // what was on the old one is lost, and what somebody asked for is wanted again.
+    let first = if w.path == r.path { "!" } else { "?" }
+    tx.run(sql"UPDATE root SET known = $first, swept = 0, away = '', since = $now, blind = '', odd = 0 WHERE id = ${r.id}")?
     if clean { forget_root(mut tx, r.id, now)? } else { forget_questions(mut tx, r.id)? }
 }
 /// All that was found in a root. What the owner said to leave alone stays so, should it ever come back.
 fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let titles = tx.column<u64>(sql"SELECT DISTINCT title FROM file WHERE root = $id")?
-    for f in root_files(mut tx, id)? { forget_file(mut tx, f.id, now)? }
+    for f in root_files(mut tx, id)? { let_go(mut tx, f.id, now)? }
+    tx.run(sql"DELETE FROM file WHERE root = $id")?
     drop_empty(mut tx, titles)?
     forget_questions(mut tx, id)?
     let _ = tx.run(sql"DELETE FROM caption WHERE root = $id")?

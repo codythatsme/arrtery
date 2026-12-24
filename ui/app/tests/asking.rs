@@ -20,7 +20,7 @@ fn search(rt: &mut Runtime<Model>, words: &str) {
     });
     settle(rt);
 }
-const NOTHING: &str = r#"{"titles":[],"total":0,"next":null}"#;
+const NOTHING: &str = r#"{"titles":[],"total":0,"next":null,"unknown":0,"unnamed":[]}"#;
 
 #[test]
 fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
@@ -115,7 +115,7 @@ fn what_nobody_guessed_can_be_looked_up() {
         m.find();
     });
     settle(&mut rt);
-    assert_eq!(asked(&stage, "/api/find?words=moon&kind=film"), 1, "only what it can be");
+    assert_eq!(asked(&stage, "/api/find?words=moon"), 1);
     press_starting(&mut rt, "button", "Grandmother Versus the Moon");
     assert_eq!(sent(&stage, Method::Post)[0].body.as_ref().unwrap()["ids"][0]["value"], "9000041");
     assert!(rt.state.look_up.text.is_empty(), "the next question starts anew");

@@ -2,7 +2,7 @@
 
 use super::page::{Page, missing};
 use crate::api::Failure;
-use crate::api::asks;
+use crate::api::asks::{self, Word};
 use crate::api::types::*;
 use crate::look::parts::{Button, Loud, chip, chips, hair, notice, sign};
 use crate::look::{Look, icons, type_};
@@ -19,6 +19,8 @@ pub struct Draft {
     pub picking: Option<(Kind, Slot<Browse>)>,
     pub quality: Option<(Choice, Choice)>,
     pub languages: Option<Vec<String>>,
+    /// They chose the folder that the other kind has already.
+    pub taken: bool,
     pub busy: bool,
     pub wrong: Option<Failure>,
 }
@@ -34,6 +36,43 @@ impl Draft {
 }
 
 type Then = fn(&mut Model, &mut Tx);
+
+/// What the server calls the folder for a kind.
+fn root(kind: Kind) -> &'static str {
+    if kind == Kind::Show { "tv" } else { "films" }
+}
+
+/// Somebody chose the two folders the wrong way round, as far as anybody can tell from what is in them. It is asked in
+/// place of what each of the things in them is.
+pub fn odd(m: &Model, l: &Look) -> Option<El> {
+    let odd = &m.recognition.value.as_ref()?.odd;
+    let kind = if odd.iter().any(|o| o == "films") { Kind::Film } else { Kind::Show };
+    if odd.is_empty() {
+        return None;
+    }
+    let (what, looks) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
+    let name = m.folder(kind).and_then(|f| f.path.rsplit('/').next().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")));
+    let both = m.folder(Kind::Show).is_some() && m.folder(Kind::Film).is_some();
+    let said = format!(
+        "{} is the one for your {what}, and what is in it looks like {looks}. arrtery leaves it alone until you say which it is.",
+        name.unwrap_or_else(|| "This folder".into())
+    );
+    let swap = if both { "Swap the two folders".to_owned() } else { format!("They are {looks}") };
+    Some(
+        col().key("odd").w_full().max_w(720.0).gap(12.0).child(notice(l, "said", Some("Did you swap the folders?"), &said)).child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .child(Button::new("swap", swap, Loud::Main).small().busy(m.draft.busy).go(l, |m: &mut Model| m.swap_folders()))
+                .child(
+                    Button::new("right", format!("No, they are {what}"), Loud::Soft)
+                        .small()
+                        .go(l, move |m: &mut Model| m.folder_is_right(kind)),
+                ),
+        ),
+    )
+}
 
 impl Model {
     pub(crate) fn folder(&self, kind: Kind) -> Option<&Folder> {
@@ -77,24 +116,50 @@ impl Model {
 
     /// Tells the server the two folders, which answers with what it found in them.
     pub fn set_folder(&mut self, kind: Kind, path: Option<String>) {
-        self.tell_folders(kind, path, false);
+        self.tell_folders(kind, path, Word::Nothing);
     }
     /// The disk under a folder was replaced, and what is there now is right.
     pub fn folder_anew(&mut self, kind: Kind) {
         let path = self.folder(kind).map(|f| f.path.clone());
-        self.tell_folders(kind, path, true);
+        self.tell_folders(kind, path, Word::Anew(root(kind)));
     }
-    fn tell_folders(&mut self, kind: Kind, path: Option<String>, anew: bool) {
-        let other = |k| self.folder(k).map(|f| f.path.clone());
-        let (tv, films) = if kind == Kind::Show { (path, other(Kind::Film)) } else { (other(Kind::Show), path) };
+    /// It looked as if it held the other kind, and does not.
+    pub fn folder_is_right(&mut self, kind: Kind) {
+        let path = self.folder(kind).map(|f| f.path.clone());
+        self.tell_folders(kind, path, Word::Sure(root(kind)));
+    }
+    fn tell_folders(&mut self, kind: Kind, path: Option<String>, word: Word) {
+        let other = self.folder(if kind == Kind::Show { Kind::Film } else { Kind::Show }).map(|f| f.path.clone());
+        self.draft.taken = path.is_some() && path == other;
+        let (tv, films) = if kind == Kind::Show { (path, other) } else { (other, path) };
+        self.send_folders(tv, films, word);
+    }
+    /// Shows where the films were, and the other way round.
+    pub fn swap_folders(&mut self) {
+        let of = |kind| self.folder(kind).map(|f| f.path.clone());
+        let (tv, films) = (of(Kind::Film), of(Kind::Show));
+        self.draft.taken = false;
+        self.send_folders(tv, films, Word::Nothing);
+    }
+    fn send_folders(&mut self, tv: Option<String>, films: Option<String>, word: Word) {
         self.draft.busy = true;
         self.draft.wrong = None;
-        let anew = anew.then_some(if kind == Kind::Show { "tv" } else { "films" });
-        self.api.send(asks::set_folders(tv.as_deref(), films.as_deref(), anew), |m, reply, _| {
+        self.api.send(asks::set_folders(tv.as_deref(), films.as_deref(), word), |m, reply, tx| {
             m.draft.busy = false;
             match reply {
-                Ok(folders) => m.folders.value = Some(folders),
-                Err(why) => m.draft.wrong = Some(why),
+                Ok(folders) => {
+                    m.folders.value = Some(folders);
+                    if let Some(known) = &mut m.recognition.value {
+                        // What it asked about one of them was about the folder it was.
+                        known.odd.clear();
+                        m.load(asks::recognition(), |m| &mut m.recognition);
+                    }
+                }
+                Err(why) => {
+                    // The path may be long, and the button below in the way of it.
+                    tx.scroll_into_view(if why.field() == Some("tv") { "Shows/said" } else { "Films/said" });
+                    m.draft.wrong = Some(why);
+                }
             }
         });
     }
@@ -186,6 +251,10 @@ pub fn folders(m: &Model, l: &Look) -> El {
         let field = if kind == Kind::Show { "tv" } else { "films" };
         if let Some(why) = m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)) {
             whole = whole.child(notice(l, "said", None, &why.said()));
+            if m.draft.taken && folder.is_some() {
+                whole = whole
+                    .child(row().child(Button::new("swap", "Swap the two", Loud::Soft).small().go(l, |m: &mut Model| m.swap_folders())));
+            }
         } else if let Some(said) = folder.and_then(|f| f.said.as_deref()) {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.there) {
@@ -264,6 +333,7 @@ pub fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
         main: Some(
             Button::new("main", if here.is_empty() { "Use this folder".into() } else { format!("Use {here}") }, Loud::Main)
                 .full(true)
+                .middle()
                 .off(slot.value.is_none() || here == "/")
                 .go(l, |m: &mut Model| m.picked()),
         ),
