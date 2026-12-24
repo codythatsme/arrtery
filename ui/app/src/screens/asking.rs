@@ -63,6 +63,35 @@ impl Model {
 /// How tall what stands below a poster is, so that rows line up.
 const UNDER: f32 = 68.0;
 
+/// What else goes by those words and is not in the library, for whoever has more of their own on screen than fits: it would
+/// only come after the last of them.
+pub fn also(m: &Model, l: &Look) -> Option<El> {
+    let shown = &m.titles.value.as_ref()?.titles;
+    let others: Vec<&Found> = m.finds.value.iter().flat_map(|f| &f.found).filter(|f| f.id.is_none()).collect();
+    if m.shelf.words.trim().is_empty() || shown.is_empty() || others.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = others.iter().take(3).map(|f| f.title.clone()).collect();
+    if others.len() > names.len() {
+        names.push(format!("{} more", words::thousands((others.len() - names.len()) as i64)));
+    }
+    let (are, show, words) = if others.len() == 1 { ("is", "it", "Hide it") } else { ("are", "them", "Hide them") };
+    let first = m.hand.is_open(FIRST);
+    let words = if first { words.to_owned() } else { format!("Show {show}") };
+    Some(
+        row()
+            .key("also")
+            .w_full()
+            .max_w(720.0)
+            .gap(16.0)
+            .items_center()
+            .child(l.soft(format!("{} {are} not in your library.", words::listed(&names))).grow(1.0).shrink())
+            .child(Button::new("show", words, Loud::Soft).small().go(l, |m: &mut Model| m.hand.turn(FIRST))),
+    )
+}
+/// Those stand before the library, because somebody wants to see them.
+pub const FIRST: &str = "beyond-first";
+
 /// Below the library: everything else there is by those words.
 pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<El> {
     let words = m.shelf.words.trim();

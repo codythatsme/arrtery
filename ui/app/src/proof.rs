@@ -565,6 +565,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-twins", Route::Library).with("GET /api/titles", Says::Body(200, twins())),
         Scene::new("library-empty", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())),
         Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
+        Scene::new("library-search-many", Route::Library).act(|m, _| search_for(m, "moth")),
         Scene::new("library-unnamed", Route::Library)
             .with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"next":null,"unknown":62,"unnamed":["Slow Thunder (2013)","Slow.Thunder.2.2016.1080p.WEB-GRP"]}"#.into()))
             .with("GET /api/health", Says::Body(200, health_without_key()))
