@@ -24,7 +24,7 @@ You need macOS 15+ on Apple silicon, or Linux with glibc 2.27+, Python 3.11 or l
 ./dev verify    # everything CI runs
 ```
 
-`./dev run` begins with setup and says what to type into it. It has an old and untidy collection of films and shows that do not exist, and arrtery finds out what they are. The indexer, the downloader and the media server around it are pretend ones that it brings along; it never contacts a real service. Asking for something is [being built](docs/plan.md).
+`./dev run` begins with setup and says what to type into it. It has an old and untidy collection of films and shows that do not exist, and arrtery finds out what they are. The indexer, the downloader and the media server around it are pretend ones that it brings along; it never contacts a real service. Ask for something, and it is found, downloaded, filed and shown to the media server. Subtitles are [next](docs/plan.md).
 
 `./dev look` shows every screen without a server, also those that are still to come.
 

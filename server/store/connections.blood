@@ -53,15 +53,15 @@ pub fn order_connections(ids: Vec<u64>) needs { native.Db } fails { native.DbTro
     }?
 }
 
-/// How it answered just now. True when that is news to somebody looking. `with` are the settings it was asked with:
+/// How it answered just now. `.None`: that is no news to anybody. Otherwise what was wrong before, or "". `with` are the settings it was asked with:
 /// when they have changed since, the answer is about something that is no more. Written down only when it says
 /// something new, or once an hour, because every write wakes the disk.
-pub fn heard(id: u64, with: Map<str, str>, snag: Option<arrtery.Snag>, hints: Vec<str>, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
-    let .Some(was) = connection(id)? else { return false }
-    if was.settings != with { return false }
+pub fn heard(id: u64, with: Map<str, str>, snag: Option<arrtery.Snag>, hints: Vec<str>, now: u64) -> Option<str> needs { native.Db } fails { native.DbTrouble } {
+    let .Some(was) = connection(id)? else { return .None }
+    if was.settings != with { return .None }
     let is = was.connection.heard(snag, now)
     let same = was.connection.snag == is.snag && was.connection.hints == hints
-    if same && is.seen < was.connection.seen + 3_600 { return false }
+    if same && is.seen < was.connection.seen + 3_600 { return .None }
     let (cause, said, until): (str, str, u64) = match is.snag {
         .Some(s) => (cause_word(s.cause), s.said.clone(), s.until)
         .None => ("", "", 0u64)
@@ -69,7 +69,7 @@ pub fn heard(id: u64, with: Map<str, str>, snag: Option<arrtery.Snag>, hints: Ve
     let (since, seen, told) = (is.since, is.seen, std.json.encode(hints))
     let text = std.json.encode(with)
     let _ = native.run(sql"UPDATE connection SET cause = $cause, said = $said, until = $until, since = $since, seen = $seen, hints = $told WHERE id = $id AND settings = $text")?
-    !same
+    if same { .None } else if was.connection.snag is .Some(s) { .Some(s.said.clone()) } else { .Some("") }
 }
 
 const CAUSES: [(str, arrtery.Cause); 8] = [

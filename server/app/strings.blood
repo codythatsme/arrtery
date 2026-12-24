@@ -48,9 +48,9 @@ fn stop_counting(move c: std.sync.Mutex<Countdown>) { let _ = std.sync.Mutex.int
 fn Countdown.is_up(mut c: Countdown, order: str, place: str) -> bool {
     if c.order != order { c = Countdown { order: order.clone() } }
     let words = order.split(" ").filter({ w => w != "" })
-    let last = words.get_cloned(words.len() - 1) ?? ""
-    let n = std.num.parse_u64(last) ?? 0
-    let which = std.text.join(if n > 0 { words.slice(0, words.len() - 1) } else { words.clone() }, " ")
+    let n = std.num.parse_u64(words.get_cloned(std.u64.saturating_sub(words.len(), 1)) ?? "") ?? 0
+    if n > 0 { let _ = words.try_pop() }
+    let which = std.text.join(words, " ")
     if which != "any" && which != place { return false }
     c.seen += 1
     c.seen >= std.num.max(n, 1)
