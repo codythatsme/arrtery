@@ -1,0 +1,75 @@
+# Backups
+
+Everything arrtery knows is in one database: what you asked for, who watched what, your settings, and the keys of everything you connected. A backup is a copy of that, in one file.
+
+**It has your keys and passwords in it.** Keep it where only you can read it. It does not have your films, and it does not have posters, which come back by themselves.
+
+## By itself
+
+arrtery makes one a day and keeps the last seven, in `backups` in its own folder (`~/.arrtery/backups`, or `/config/backups` in Docker). Each is read through once it is made, so it is known to be whole.
+
+That helps when something went wrong, and not when the disk breaks, because it is the same disk. So better: under **Settings, Backups** name a folder on another disk or machine. In Docker that folder has to be mounted into the container:
+
+```yaml
+    volumes:
+      - ./arrtery:/config
+      - /srv/media:/media
+      - /mnt/nas/backups:/backups       # then say /backups in Settings
+```
+
+When a backup cannot be made, Settings and Home say why, and it is tried again every hour.
+
+## By hand
+
+```sh
+arrtery backup                          # into the usual folder
+arrtery backup /mnt/usb/arrtery.db      # or a file or folder of your own
+docker exec arrtery arrtery backup      # the same in Docker
+```
+
+It can run meanwhile. What you make by hand, here or with *Make one now* in Settings, stays until you delete it.
+
+Do not copy `arrtery.db` itself while arrtery runs: the newest of it is in a second file beside it.
+
+## Putting one back
+
+Stop arrtery, put it back, start it:
+
+```sh
+sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
+arrtery restore ~/.arrtery/backups/arrtery-2026-12-25.db
+sudo systemctl start arrtery            # a Mac: arrtery service install
+```
+
+```sh
+docker compose stop arrtery
+docker compose run --rm arrtery restore /config/backups/arrtery-2026-12-25.db
+docker compose start arrtery
+```
+
+On another machine it is the same, into an empty folder: `arrtery restore FILE` makes one. If your films are in another place there, choose the folders anew in Settings. arrtery finds out by itself that they are the same films.
+
+- A file that is damaged, or no backup of arrtery, or from a newer version, is refused, and nothing is changed.
+- What was there before is not deleted. It stays beside the new one as `arrtery-replaced-….db`, and can be put back the same way.
+- You sign in with the password you had when the backup was made.
+- What came into your folders since then, arrtery finds and recognises. What you asked for since then you have to ask for again.
+
+## Trying it
+
+A backup that nobody ever put back is a hope. Put it into a folder beside yours and look:
+
+```sh
+arrtery restore ~/.arrtery/backups/arrtery-2026-12-25.db --home /tmp/try
+arrtery check --home /tmp/try
+rm -r /tmp/try
+```
+
+(Do not start it there while your own arrtery runs: both would look after the same downloads.)
+
+## Forgotten passwords
+
+```sh
+arrtery owner reset                     # docker exec arrtery arrtery owner reset
+```
+
+It makes up a new password and says it once. Everybody is signed out. The keys of other programs go on working unless you add `--end-keys`.

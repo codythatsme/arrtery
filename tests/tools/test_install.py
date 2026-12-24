@@ -4,6 +4,7 @@ import http.server
 import io
 import os
 import pathlib
+import re
 import shutil
 import socketserver
 import subprocess
@@ -168,6 +169,10 @@ class Install(unittest.TestCase):
     def test_it_names_what_the_packer_makes_and_where_arrtery_is_made(self):
         text = (ROOT / "install.sh").read_text()
         self.assertIn("\nrepo={}\n".format(pack.repo()), text)
+        # Wherever people are sent, it is there.
+        for name in subprocess.run(["git", "grep", "-lE", r"(github(usercontent)?\.com|ghcr\.io)/[a-z]+/arrtery\b"], cwd=ROOT, capture_output=True, text=True).stdout.split():
+            if not name.startswith(("tests/", "tools/world/")):
+                self.assertEqual(set(re.findall(r"(?:github(?:usercontent)?\.com|ghcr\.io)/([\w-]+/arrtery)\b", (ROOT / name).read_text())), {pack.repo()}, name)
         for kind in pack.PROCESSORS:
             self.assertIn("echo " + kind, text)
 

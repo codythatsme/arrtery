@@ -46,6 +46,16 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [ ] A Usenet engine passes the grabber laws and replaces SABnzbd without a change to `core`
 - [ ] A torrent extension does the same
 
+## 6. Something a stranger can install
+- [x] One folder and one archive with everything in it, everybody's licences, and what it was made from (`test_release.py`, `tests/tools/test_licences.py`)
+- [x] A script that installs it, a newer one beside it, and nothing when anything is wrong (`tests/tools/test_install.py`)
+- [x] At the machine: check, backup, restore, a new password, a service (`test_commands.py`)
+- [x] A backup every day, in a folder of the owner's choice, and back into an empty one
+- [x] The database of an old version comes along, with a way back (`test_updating.py`)
+- [x] A plain page when the app cannot load (`test_plain.py`)
+- [ ] The image, the unit, old processors and the examples for proxies, on Linux (`./dev machine`). Written, and not run yet: it needs CI
+- [ ] A release from a tag: archives for three systems that run on other distributions, and a draft (`release.yml`). Written, and not run yet
+
 ## Later
 Importing an existing Sonarr and Radarr setup; a Mac app; long-running anime with split seasons; music.
 
@@ -73,7 +83,6 @@ Small, known, and nobody's milestone yet.
 - While a large file is copied to another disk its grabber is not looked at. Everything else goes on.
 - A film in a language that nobody asked for is not refused when only the inside says so, though it is known then.
 - A film copied as a disc with `.vob` files is not seen at all.
-- A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What a media server in a container calls our folders has no setting yet: `Kit.roots` says our own paths. A grabber's folder has one.
 - Whether arrtery may read and write in the folder of a grabber is not tried when that is connected, only whether it is there.
 - A folder whose name a catalogue always answers with an error is tried again and again, further and further apart, and the first day does not end before it is settled.
@@ -94,4 +103,8 @@ Small, known, and nobody's milestone yet.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
 - What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
 - That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
+- On a Mac arrtery runs only while its owner is signed in, because it is an agent and not a daemon: only then may it ask for access to disks. Its log, `~/Library/Logs/arrtery.log`, is never cut short.
+- Nothing makes sure yet that an archive is the one that GitHub built: the checksum beside it comes from the same place. macOS does not know who made it either, which only matters to whoever downloads it with a browser.
+- A program built against Debian's libcurl says one line about "no version information" on systems that build theirs without it. It works all the same.
+- Two arrterys that put their backups into one folder write over each other's of the same day.
 - In `e2e-first_run` a press on "Sign out" landed once on "About" just above it, and the test failed. The same stretch, done 333 times under load, never did it again, so the cause is not known. Should it come back, look at what `press` in `ui/browser.mjs` measures against what is on the screen.

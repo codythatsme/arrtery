@@ -10,10 +10,23 @@ import sys
 import time
 import unittest
 
-from harness import BIN, E2E, Client, call
+from harness import BIN, E2E, Client
+from test_serving import make_site
 
 
 class Commands(E2E):
+    starts = False
+    runs = True
+
+    def setUp(self):
+        super().setUp()
+        # An app of its own, so that nobody has to build the real one first.
+        web = os.path.join(self.folder, "web")
+        make_site(web)
+        self.server.env["ARRTERY_WEB"] = web
+        if self.runs:
+            self.server.start()
+
     def told(self, *words, ends=0, typed=None, **env):
         """Runs `arrtery …` beside the server, on the same folder. Answers what it said on both outputs."""
         r = subprocess.run([BIN] + list(words), env=dict(self.server.env, **env), capture_output=True, text=True, input=typed, timeout=60)
@@ -65,7 +78,8 @@ class Checking(Commands):
         self.assertIn("SABnzbd answers", said)
         self.assertIn("Your films are in " + self.films, said)
         self.assertIn("There is a backup from", said)
-        self.assertNotIn("WRONG", said.replace("The app is not in", "").replace("  WRONG  ", "", 1) if "app is not in" in said else said)
+        self.assertNotIn("WRONG", said)
+        self.assertIn("Everything is as it should be.", said)
 
     def test_what_is_wrong_is_said_and_it_ends_with_1(self):
         self.owner()
@@ -87,12 +101,9 @@ class Checking(Commands):
         db = os.path.join(self.server.home, "arrtery.db")
         with open(db, "rb") as f:
             before = f.read()
-        self.assertIn("It is not running.", self.told("check", ends=1 if self.no_app() else 0))
+        self.assertIn("It is not running.", self.told("check"))
         with open(db, "rb") as f:
             self.assertEqual(f.read(), before)
-
-    def no_app(self):
-        return not os.path.exists(os.path.join(os.path.dirname(BIN), "web", "files.json"))
 
     def test_a_damaged_database(self):
         self.owner()
@@ -230,6 +241,46 @@ class Backups(Commands):
         self.server.start()
         self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Later"])
 
+    def test_one_can_be_put_in_place_of_a_damaged_one(self):
+        self.owner()
+        good = os.path.join(self.folder, "good.db")
+        self.told("backup", good)
+        self.server.kill()
+        db = os.path.join(self.server.home, "arrtery.db")
+        for f in (db, db + "-wal"):
+            with open(f, "wb") as d:
+                d.write(b"nothing of this makes any sense" * 400)
+        self.told("restore", good)
+        self.server.start()
+        self.assertTrue(self.api("GET", "/api/state")["signed_in"])
+        aside = next(f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db"))
+        self.assertTrue(os.path.exists(os.path.join(self.server.home, aside + "-wal")))
+        with open(os.path.join(self.server.home, aside), "rb") as f:
+            self.assertTrue(f.read().startswith(b"nothing of this"))
+
+    def test_killed_at_any_moment_there_is_one_or_the_other(self):
+        self.owner()
+        early = os.path.join(self.folder, "early.db")
+        self.told("backup", early)
+        self.api("POST", "/api/keys", {"name": "Later"})
+        self.server.stop()
+        seen = set()
+        for i in range(30):
+            p = subprocess.Popen([BIN, "restore", early], env=self.server.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.004 * i)
+            p.kill()
+            p.wait()
+            # Looked at in a copy, because looking at one changes the files around it.
+            there = os.path.join(self.folder, "look-{}.db".format(i))
+            for end in ("", "-wal"):
+                if os.path.exists(os.path.join(self.server.home, "arrtery.db" + end)):
+                    shutil.copy(os.path.join(self.server.home, "arrtery.db" + end), there + end)
+            c = sqlite3.connect(there)
+            self.assertEqual(c.execute("PRAGMA quick_check").fetchone(), ("ok",))
+            seen.add(c.execute("SELECT count(*) FROM api_key").fetchone()[0])
+            c.close()
+        self.assertEqual(seen, {0, 1})
+
     def test_what_is_no_backup_changes_nothing(self):
         self.owner()
         self.server.stop()
@@ -311,7 +362,7 @@ class Backups(Commands):
 
 class Service(Commands):
     """Everything goes into a folder of the test's own. Nothing is started, and nobody asks launchd or systemd."""
-    starts = False
+    runs = False
 
     def setUp(self):
         super().setUp()
