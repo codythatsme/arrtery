@@ -303,6 +303,12 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
 /// until another has come.
 fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
     let (unit, f) = unit_in(req)?
+    if !not_this_copy(f, unit)? { fail No { status: 409, code: "nothing_yet", said: "There is no copy of this yet." } }
+    Bell.changed(["titles", "orders", "title:${f.title.id.n}", "offers:${unit.n}"])
+    done()
+}
+/// False: there is none, and none on its way.
+fn not_this_copy(f: store.Folio, unit: core.UnitId) -> bool needs { native.Db, Calls, Now, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
     let now = Now.seconds()
     let stopped = false
     for o in f.around.orders {
@@ -320,10 +326,9 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fai
         core.Ledger.note(core.Tried { title: f.title.id, units: x.units.clone(), prints: o.prints.clone(), season: o.season, group: o.group.clone(), end: .Cancelled, at: now })?
     }
     store.unpick(f.title.id, if units.is_empty() { [unit] } else { units })?
-    if units.is_empty() && !stopped { fail No { status: 409, code: "nothing_yet", said: "There is no copy of this yet." } }
-    if !units.is_empty() { store.want_again(units, now)? }
-    Bell.changed(["titles", "orders", "title:${f.title.id.n}", "offers:${unit.n}"])
-    done()
+    if units.is_empty() { return stopped }
+    store.want_again(units, now)?
+    true
 }
 
 // ---- finished jobs nobody ordered
@@ -567,7 +572,7 @@ fn suggestions() -> http.Response needs { Asking } fails { native.DbTrouble } {
         let .Some(f) = store.folio(s.title)? else { continue }
         // What it would take the place of, and nothing else that is here. It may be gone, or was replaced since.
         let files = f.around.files.filter({ x => s.instead.any({ o => o.is(x) }) })
-        if files.is_empty() { continue }
+        if files.is_empty() || !s.holds(files) { continue }
         let bytes: u64 = 0
         for x in files { bytes += x.bytes }
         out.push(SuggestionSaid {

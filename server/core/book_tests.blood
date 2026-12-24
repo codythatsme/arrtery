@@ -3,7 +3,7 @@ namespace core
 
 // ---- a library that remembers what it took -------------------------------------------------------
 
-struct Crate { files: Vec<str> = [], units: Vec<UnitId> = [], by: Vec<OrderId> = [], copies: u64 = 0, cleared: Vec<str> = [], away: bool = false, broken: Vec<str> = [], beaten: bool = false, empty: bool = false }
+struct Crate { files: Vec<str> = [], units: Vec<UnitId> = [], by: Vec<OrderId> = [], copies: u64 = 0, cleared: Vec<str> = [], away: bool = false, broken: Vec<str> = [], beaten: bool = false, empty: bool = false, carrying: Option<OrderId> = .None }
 
 /// "pack.E3.mkv" holds unit 3 and so does "e3.mkv". Anything else holds all that its order was for.
 fn units_in(o: Order, file: str) -> Vec<UnitId> {
@@ -34,6 +34,8 @@ layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
     fn take(order: Order, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> Haul fails { arrtery.Fault, arrtery.Snag } {
         let (away, broken, empty) = std.sync.Shared.with_mutex(l) { mut c => (c.away, c.broken.contains(file), c.empty) }
         if empty { fail arrtery.Snag { cause: .Supply, said: "Nothing is there." } }
+        let busy = std.sync.Shared.with_mutex(l) { mut c => c.carrying.is_some() }
+        if busy { return Haul { units: [], busy: true } }
         if away { fail arrtery.Snag { cause: .Storage, said: "The library is not there." } }
         if broken { fail arrtery.Fault { flaw: .Damaged, said: "It does not play." } }
         std.sync.Shared.with_mutex(l) { mut c => {
@@ -44,11 +46,11 @@ layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
         } }
     }
     fn useless(order: Order, files: Vec<str>) -> Vec<str> {
-        std.sync.Shared.with_mutex(l) { mut c => files.filter({ f => !units_in(order, f).any({ x => order.units.contains(x) && (order.replaces || !c.units.contains(x)) }) }) }
+        std.sync.Shared.with_mutex(l) { mut c => files.filter({ f => !units_in(order, f).any({ x => order.units.contains(x) && (order.replaces || order.chosen || !c.units.contains(x)) }) }) }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(l) { mut c => c.here(units) } }
     fn clear(at: arrtery.Place) -> () { std.sync.Shared.with_mutex(l) { mut c => c.cleared.push(at.path.clone()) } }
-    fn carries(order: OrderId) -> bool { false }
+    fn carries(order: OrderId) -> bool { std.sync.Shared.with_mutex(l) { mut c => c.carrying == .Some(order) } }
 }
 
 /// Sources that hand over what is on their one shelf.
@@ -532,6 +534,22 @@ test "of two that vanish a moment apart, and nothing is left, neither is taken f
     for _ in 0..5 { b.look(mut m) }
     b.end()
     assert !first && m.hands.lost.len() == 2 && m.end(1) is .None && m.end(2) is .None
+}
+test "what is being brought here is not missed when somebody tidies its client meanwhile, and arrives" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let ids = [m.write("good-1", [u(1)], HANDS, 1), m.write("good-2", [u(2)], HANDS, 1)]
+    for _ in 0..3 { b.turn(mut m) }
+    std.sync.Shared.with_mutex(b.lib) { mut l => l.carrying = .Some(OrderId { n: ids[0] }) }
+    b.look(mut m)
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.retain({ i => i.id != "a1-1" }) }
+    // An hour of it, which is many looks.
+    for _ in 0..20 { b.look(mut m) }
+    assert m.order(ids[0]).absent == 0 && m.order(ids[0]).stage == .Held && m.end(ids[0]) is .None
+    std.sync.Shared.with_mutex(b.lib) { mut l => { l.carrying = .None; l.units = [u(1)]; l.by = [OrderId { n: ids[0] }] } }
+    for _ in 0..4 { b.look(mut m) }
+    b.end()
+    assert m.end(ids[0]) == .Some(.Filed)
 }
 test "a list that comes back by itself needs no answer" {
     let b = Bench.new()

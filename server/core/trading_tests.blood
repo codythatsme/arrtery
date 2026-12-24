@@ -1,0 +1,58 @@
+namespace core
+
+fn going(n: u64, units: Vec<UnitId>, p: Probe) -> Going { Going { file: a_file(n, units, .P720), probe: .Some(p.clone()) } }
+fn loss(p: Probe, ours: Vec<Going>, again: Vec<UnitId>) -> str {
+    let t = a_film(1)
+    if loses(t, [a_unit(t, 1, .Unknown)], an_order([u(1)]), p, ours, "", again) is .Some(f) { f.said.clone() } else { "" }
+}
+
+test "shorter is another cut or half of it, and a little shorter is another speed" {
+    let ours: Vec<Going> = [going(1, [u(1)], a_film_of(126, .P720, "en"))]
+    for minutes in [120u64, 126, 150, 300] { assert "$minutes ${loss(a_film_of(minutes, .P1080, "en"), ours, [])}" == "$minutes " }
+    for minutes in [1u64, 63, 65, 112, 119] { assert loss(a_film_of(minutes, .P1080, "en"), ours, []) == "It runs for ${said_minutes(minutes)}, and the copy you have for 126." }
+    // Of something short two minutes may be missing.
+    let brief: Vec<Going> = [going(1, [u(1)], a_film_of(22, .P720, "en"))]
+    assert loss(a_film_of(20, .P1080, "en"), brief, []) == "" && loss(a_film_of(19, .P1080, "en"), brief, []) != ""
+    // Nobody knows how long ours is, or whoever made the file says anything at all.
+    assert loss(a_film_of(65, .P1080, "en"), [Going { file: a_file(1, [u(1)], .P720) }], []) == ""
+    assert loss(Probe { length_ms: std.u64.MAX, ..a_film_of(1, .P1080, "en") }, [going(1, [u(1)], Probe { length_ms: std.u64.MAX, ..a_film_of(1, .P720, "en") })], []) == ""
+}
+test "whoever does not want what is here may have something else that is longer, and then the lists are asked" {
+    // A list says 120 minutes. What is here is two films in one file.
+    let ours: Vec<Going> = [going(1, [u(1)], a_film_of(240, .P720, "en"))]
+    assert loss(a_film_of(119, .P1080, "en"), ours, []) != "" && loss(a_film_of(119, .P1080, "en"), ours, [u(1)]) == ""
+    // Half a film is no better for that.
+    assert loss(a_film_of(65, .P1080, "en"), [going(1, [u(1)], a_film_of(126, .P720, "en"))], [u(1)]) != ""
+}
+test "a file with two episodes is as long as the two files it takes the place of" {
+    let s = a_show(1)
+    let two: Vec<Unit> = [an_episode(s, 1, 1), an_episode(s, 1, 2)]
+    let ours: Vec<Going> = [going(1, [u(101)], a_film_of(44, .P720, "en")), going(2, [u(102)], a_film_of(43, .P720, "en"))]
+    let o = an_order([u(101), u(102)])
+    assert loses(s, two, o, a_film_of(86, .P1080, "en"), ours, "", []) is .None && loses(s, two, o, a_film_of(44, .P1080, "en"), ours, "", []) is .Some(_)
+    // Two copies of one episode are not twice as long.
+    assert loses(s, [two[0].clone()], an_order([u(101)]), a_film_of(43, .P1080, "en"), [ours[0].clone(), going(3, [u(101)], a_film_of(43, .P720, "en"))], "", []) is .None
+}
+test "what is spoken in it counts only against a copy that people understand better" {
+    let t = a_film(1)                                          // made in English
+    let one: Vec<Unit> = [a_unit(t, 1, .Unknown)]
+    // What is wanted, what is spoken in the new one, and in ours. "": it does not say.
+    let cases: Vec<(str, str, str, bool)> = [
+        ("", "en", "en", true), ("", "it", "en", false), ("", "", "en", true), ("", "it", "it", true), ("", "it", "fr", true)
+        ("", "it", "", false), ("fr", "en", "fr", false), ("fr", "fr", "en", true), ("fr", "en", "it", true)
+    ]
+    for c in cases {
+        let r = loses(t, one, an_order([u(1)]), a_film_of(119, .P1080, c.1), [going(1, [u(1)], a_film_of(119, .P720, c.2))], c.0, [])
+        assert "${c.0} ${c.1} ${c.2} ${r is .None}" == "${c.0} ${c.1} ${c.2} ${c.3}"
+    }
+    // Several voices: one of them is enough.
+    let dual = a_film_of(119, .P1080, "it")
+    dual.tracks.push(Inside { kind: .Sound, language: "en" })
+    assert loses(t, one, an_order([u(1)]), dual, [going(1, [u(1)], a_film_of(119, .P720, "en"))], "", []) is .None
+    // Whoever picks one that says it in its name wants it so.
+    for (post, fine) in [("Paper.Lanterns.2024.ITALIAN.1080p.WEB-GRP", true), ("Paper.Lanterns.2024.1080p.WEB-GRP", false)] {
+        let o = Order { chosen: true, post: post.clone(), ..an_order([u(1)]) }
+        assert loses(t, one, o, a_film_of(119, .P1080, "it"), [going(1, [u(1)], a_film_of(119, .P720, "en"))], "", []) is .None == fine
+        assert loses(t, one, Order { chosen: false, ..o }, a_film_of(119, .P1080, "it"), [going(1, [u(1)], a_film_of(119, .P720, "en"))], "", []) is .Some(_)
+    }
+}

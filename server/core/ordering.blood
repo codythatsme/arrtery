@@ -8,6 +8,8 @@ pub shareable service Sources {
 }
 
 const MOST_AT_ONCE: u64 = 3
+/// What is locked, or does not say what is in it, waits for a person and is in nobody's way.
+pub fn Order.waits_for_a_word(o: Order) -> bool { o.is_locked() || o.is_asking() }
 
 /// True when nothing we can hope for is coming of this order for now, so that another may start beside it.
 pub fn stuck(o: Order, desks: Vec<Desk>, now: u64) -> bool {
@@ -35,13 +37,19 @@ pub fn stuck_at(o: Order) -> u64 { (if o.stage == .Asked { o.made } else { o.mov
 /// True when nothing that was started for the unit is getting anywhere.
 pub fn needs_more(unit: UnitId, running: Vec<Order>, desks: Vec<Desk>, now: u64) -> bool {
     let mine = running.filter({ o => o.is_live() && o.units.contains(unit) })
-    mine.len() < MOST_AT_ONCE && mine.all({ o => stuck(o, desks, now) })
+    let idle = mine.filter({ o => o.waits_for_a_word() })
+    // Those came whole and cost all of their size, so the next one has to wait as after any that was no good.
+    let last: u64 = 0
+    for o in idle { last = std.num.max(last, o.moved) }
+    if now < std.u64.saturating_add(last, pause_after(idle.len())) { return false }
+    mine.len() - idle.len() < MOST_AT_ONCE && mine.all({ o => stuck(o, desks, now) })
 }
 
 /// The first grabber, in the owner's order, that takes this kind and has not failed with this very post.
 /// One that was not looked at yet is passed over. If our book was put back to an older day, the grabber may still have
 /// a job under the very number that the next order gets, and would hand us that one's files.
 /// It never learns what a kind means. `any`: one that cannot work right now will do, so that the order keeps its place.
+/// Whether there is room in the line of the one it answers is for whoever asks.
 pub fn desk_for(b: Board, running: Vec<Order>, prints: Vec<str>, kind: str, units: Vec<UnitId>, any: bool) -> Option<ConnectionId> {
     let waiting: Option<ConnectionId> = .None
     for d in b.desks {
@@ -75,10 +83,6 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         let picks = choose(left, needed)
         let .Some(v) = picks.get_view(0) else { break }
         let (at, units, replaces, holds) = (v.at, v.units.clone(), v.replaces, v.of)
-        if done.orders.len() >= b.most {
-            for p in picks { for u in p.units { if !done.left.contains(u) { done.left.push(u) } } }
-            break
-        }
         left.retain({ x => x.at != at })
         if replaces && !units.all({ u => needs_more(u, running, b.desks, b.now) }) { continue }
         let c = candidates[at].clone()
@@ -89,7 +93,13 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         }
         let alone = !running.any({ o => o.is_live() && shares_unit(o, units) })
         let known: Vec<str> = [offer_print(c.source, c.offer.key)]
-        if desk_for(b, running, known, c.offer.kind, units, alone) is .None { continue }
+        let .Some(there) = desk_for(b, running, known, c.offer.kind, units, alone) else { continue }
+        if b.line_is_full(there) {
+            for u in units { if !done.left.contains(u) { done.left.push(u) } }
+            // Its turn comes. Where nothing moves, whoever else can fetch it goes first.
+            if b.works(there) { needed.retain({ u => !units.contains(u) }) }
+            continue
+        }
         // Before a source is asked for it, because most count how often they are.
         if b.no_room_for(c) is .Some(full) {
             if !done.snags.contains(full) { done.snags.push(full.clone()) }
@@ -141,11 +151,18 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
             }
             continue
         }
+        if b.line_is_full(desk) {
+            for u in units { if !done.left.contains(u) { done.left.push(u) } }
+            if b.works(desk) { needed.retain({ u => !units.contains(u) }) }
+            continue
+        }
         let order = Order { holds, replaces, instead: if replaces { b.instead_of(units) } else { [] }, ..b.order_of(c, parcel, known, units, desk) }
         let beside = running.filter({ o => shares_unit(o, units) }).map({ o => o.id })
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
         if Ledger.open(order, parcel, beside, told_people(order, .Ordered, said_found(order), b.now))? is .Some(id) {
             done.orders.push(id)
+            for d in mut b.desks { if d.id == desk { d.room -= std.num.min(d.room, 1) } }
+            done.left.retain({ u => !units.contains(u) })
             if b.space is .Some(s) { b.space = .Some(s.with(order.bytes)) }
             needed.retain({ u => !units.contains(u) })
         }
@@ -154,6 +171,8 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
     }
     done
 }
+fn Board.line_is_full(b: Board, desk: ConnectionId) -> bool { b.desks.any({ d => d.id == desk && d.room == 0 }) }
+fn Board.works(b: Board, desk: ConnectionId) -> bool { b.desks.any({ d => d.id == desk && d.snag is .None }) }
 fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.clone() } else { Candidate { offer: arrtery.Offer { bytes, ..c.offer.clone() }, ..c.clone() } } }
 /// Whether what was opened is not the size that was offered, and that size will not do. A tenth more or less is only
 /// another way of counting.
@@ -255,9 +274,9 @@ pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>, instead: Vec<Old>)
         return done
     }
     let here = units.any({ u => b.copy_of(u).is_some() })
-    let order = Order { chosen: true, replaces: here, instead: instead.clone(), holds: std.num.max(c.read.units.len(), units.len()), ..b.order_of(c, parcel, known, units, desk.id) }
-    order.urgency = .Now
     let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
+    let order = Order { chosen: true, replaces: here, instead: instead.clone(), rivals: beside.clone(), holds: std.num.max(c.read.units.len(), units.len()), ..b.order_of(c, parcel, known, units, desk.id) }
+    order.urgency = .Now
     let .Some(id) = Ledger.open(order, parcel, beside, told_people(order, .Ordered, said_found(order), b.now))? else { return done }
     done.orders.push(id)
     for old in beside {

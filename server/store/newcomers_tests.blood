@@ -130,6 +130,44 @@ test "one that is gone for days is gone, and is not wanted back" {
         assert core.wanted_since(f.title, f.units[0], f.around.wants) == .Some(4 * D)
     } }
 }
+test "another file in the same place is not the one we knew, and nothing that was said of that one is true of it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        let t = library()?
+        let .Some(o) = core.Ledger.open(core.Order { title: t, ..an_order(1, "p") }, a_parcel("p"), [], [])? else { return assert false }
+        let f = a_filing(o.n, 1, "Harbour Lights/S01E01.mkv")
+        core.Library.begin([f.clone()], [])?
+        assert core.Library.finish(f, false)?
+        let before = files_in_root("tv")?
+        assert before.len() == 1 && before[0].look == .Some(.K4) && before[0].post == "The.Post" && before[0].order == .Some(o)
+        let s = Suggested { id: 0, title: t, units: [core.UnitId { n: 1 }], source: core.ConnectionId { n: 4 }, offer: an_offer("Better"), look: .Some(.P1080), why: "Yours is 720p.", made: NOW, instead: [before[0].as_old()] }
+        assert suggest(s)? && suggestions()?[0].holds(before)
+        assert look_at("tv", 50, seen(["Harbour Lights/S01E01.mkv|9000"]))?.titles == [t.n]
+        let after = files_in_root("tv")?
+        assert after.len() == 1 && after[0].id == before[0].id && after[0].bytes == 9_000
+        assert after[0].look is .None && after[0].length_ms == 0 && after[0].post == "" && after[0].group == "" && after[0].repack == 0 && after[0].order is .None
+        // What was suggested was about the old one, and does not keep anything new from being suggested.
+        assert !suggestions()?[0].holds(after) && suggest(Suggested { instead: [after[0].as_old()], ..s })? && suggestions()?.len() == 1 && suggestions()?[0].holds(after)
+        // Nor does it hold when somebody has looked into the file and it is sharper than it was said to be.
+        assert !suggestions()?[0].holds([core.File { look: .Some(.K4), ..after[0].clone() }])
+    } }
+}
+test "whoever deletes a file does not want another copy of it either, whatever they said before" {
+    for asked in [false, true] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+            let t = library()?
+            let two = seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv", "Harbour Lights/S01E03.mkv"])
+            let _ = look_at("tv", 10, two)?
+            recognise_all(t, 20)?
+            for e in 1u64..=3 { want_again([core.UnitId { n: e }], 30)?; pick(t, [core.UnitId { n: e }], core.ConnectionId { n: 4 }, an_offer("Another$e"), [], 30)? }
+            let rest = seen(["Harbour Lights/S01E03.mkv"])
+            if !asked { rest.append_move(seen(["Harbour Lights/S01E02.mkv"])) }
+            for day in 1u64..=3 { let _ = look_at("tv", day * D, rest)? }
+            if asked { assert answer_vanished("tv", true, 4 * D)? == 2 }
+            let left: Vec<u64> = if asked { [3] } else { [2, 3] }
+            assert native.column<u64>(sql"SELECT unit FROM again ORDER BY unit")? == left && picks()?.map({ p => p.units[0].n }) == left
+        } }
+    }
+}
 test "many that are gone at once are asked about, once, and both answers are kept" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
@@ -164,7 +202,7 @@ test "a video that arrtery is just putting there is no newcomer" {
         f.file = .Some(core.File { title: t, ..f.file.clone().unwrap_or(core.File { id: core.FileId { n: 0 }, title: t, units: [], place: f.to.clone(), bytes: 0 }) })
         core.Library.begin([f.clone()], [])?
         assert look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv|700"]))?.fresh == 0
-        core.Library.finish(f)?
+        core.Library.finish(f, false)?
         assert look_at("tv", 20, seen(["Harbour Lights/S01E01.mkv|700"]))? == Stock {}
     } }
 }

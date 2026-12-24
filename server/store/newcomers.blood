@@ -74,8 +74,9 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         }
         for r in f.resized {
             if !unchanged(was, now, r.file) { continue }
-            // Another copy in the same place. What was measured on the old one says nothing about it.
-            tx.run(sql"UPDATE file SET bytes = ${r.bytes}, length_ms = 0, credits_ms = 0 WHERE id = ${r.file.n}")?
+            // Another copy in the same place. Nothing that was known of the old one is true of it: neither how sharp it is, nor
+            // which upload it was. Until somebody has looked into it, nobody knows whether another one would be better.
+            tx.run(sql"UPDATE file SET bytes = ${r.bytes}, look = NULL, length_ms = 0, credits_ms = 0, post = '', crew = '', repack = 0, brought_by = NULL WHERE id = ${r.file.n}")?
             touch(mut out.titles, now, r.file)
         }
         for id in f.back {
@@ -140,12 +141,15 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file) ORDER BY at")?
     tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
+    no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))?
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” was removed from its folder. It is not fetched again unless somebody asks.", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
 }
 
 /// What was in a folder that the owner gave up for another is not fetched again.
 fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = tx.run(sql"UPDATE unit SET let_go = $now WHERE id IN (SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file))")?
+    let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file)")?
+    for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
+    if tx.first<EndingRow>(sql"SELECT title, path FROM file WHERE id = ${id.n}")? is .Some(f) { no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))? }
 }
 /// Of these titles, those that were here only because of a video, and have none any more.
 fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {
@@ -232,7 +236,7 @@ fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>) -> u64 n
 fn add_fresh(mut tx: native.Tx, root: str, seen: Vec<core.Entry>, fresh: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
     // Ours already, on its way to where it was seen, or a sample that was looked at before.
     let dealt: Map<str, u64> = Map.new()
-    for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root UNION ALL SELECT to_path FROM filing WHERE to_root = $root AND done = 0")? { dealt.insert(p.clone(), std.u64.MAX) }
+    for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root UNION ALL SELECT f.to_path FROM filing f JOIN orders o ON o.id = f.orders WHERE f.to_root = $root AND f.done = 0 AND o.stage <> 'closed'")? { dealt.insert(p.clone(), std.u64.MAX) }
     for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM aside WHERE root = $root")? { dealt.insert(r.path.clone(), r.bytes) }
     let waiting: Map<str, u64> = Map.new()
     let tops: Set<str> = Set.new()

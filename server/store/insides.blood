@@ -108,9 +108,10 @@ pub fn promised(kind: arrtery.Kind) -> u64 needs { native.Db } fails { native.Db
     for n in native.column<i64>(sql"SELECT o.bytes FROM orders o JOIN title t ON t.id = o.title WHERE o.stage IN ('asked', 'held') AND t.kind = ${kind_word(kind)}")? { total = std.u64.saturating_add(total, unsigned(n)) }
     total
 }
-/// Where files are on their way to and were not done yet. A half-written copy belongs to one of these, or to nobody.
+/// Where files are on their way to and were not done yet. A half-written copy belongs to one of these, or to nobody. Of an
+/// order that is over nothing comes any more, whatever it had begun when arrtery was stopped.
 pub fn unfinished() -> Vec<core.Filing> needs { native.Db } fails { native.DbTrouble } {
     let out: Vec<core.Filing> = []
-    for r in native.rows<FilingRow>(sql"SELECT id, orders, parcel, to_root, to_path, done, rest FROM filing WHERE done = 0 ORDER BY id")? { out.push(r.filing()?) }
+    for r in native.rows<FilingRow>(sql"SELECT id, orders, parcel, to_root, to_path, done, rest FROM filing WHERE done = 0 AND orders IN (SELECT id FROM orders WHERE stage <> 'closed') ORDER BY id")? { out.push(r.filing()?) }
     out
 }

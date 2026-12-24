@@ -98,3 +98,62 @@ test "a refused order leaves no trace" {
 test "a number with all its bits comes back" {
     for n in [0u64, 1, 9_223_372_036_854_775_807, 9_223_372_036_854_775_808, std.u64.MAX] { assert unsigned(signed(n)) == n }
 }
+
+test "an order goes on where its grabber is again only when somebody still wants what it brings" {
+    // What happened while the grabber was away, and whether the order goes on.
+    for (what, on) in [("nothing", true), ("title", false), ("episode", false), ("asked again", true), ("other", true)] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+            let t = library()?
+            assert want_title(t, .All, 4)?
+            let .Some(id) = core.Ledger.open(core.Order { title: t, ..an_order(1, "p") }, a_parcel("p"), [], [])? else { return assert false }
+            core.forget_grabber(core.ConnectionId { n: 1 }, 6)?
+            match what {
+                "title" => { let _ = remove_title(t, false, 7)? }
+                "episode" => give_up_units([core.UnitId { n: 1 }], 7)?
+                "asked again" => { give_up_units([core.UnitId { n: 1 }], 7)?; assert want_title(t, .One { unit: core.UnitId { n: 1 } }, 8)? }
+                "other" => give_up_units([core.UnitId { n: 2 }], 7)?
+                _ => {}
+            }
+            assert "$what ${core.Ledger.take_up(id, core.ConnectionId { n: 2 }, 9)?}" == "$what $on"
+        } }
+    }
+}
+test "whoever took a title out by mistake and asks for it again may have the same upload" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        let t = library()?
+        let o = core.Order { title: t, ..an_order(1, "p") }
+        let .Some(id) = core.Ledger.open(o, a_parcel("p"), [], [])? else { return assert false }
+        let _ = remove_title(t, false, 7)?
+        assert ask_for(new_show(), .All, .None, 8)? == t
+        // Its grabber has still to let it go. What it was fetching does not come after all.
+        let .Some(x) = core.Ledger.get(id)? else { return assert false }
+        let .Leaving { how } = x.stage else { return assert false }
+        assert !native.value<bool>(welcome(id, false))?
+        x.stage = .Closed { how }
+        assert core.Ledger.save(x, [])?
+        assert core.Ledger.open(core.Order { made: 9, ..o }, a_parcel("p"), [], [])?.is_some()
+    } }
+}
+test "the line in front of one grabber is not that of another" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        furnish()?
+        for i in 1u64..=3 { assert core.Ledger.open(core.Order { grabber: core.ConnectionId { n: if i < 3 { 1 } else { 2 } }, ..an_order(i, "p$i") }, a_parcel("p$i"), [], [])?.is_some() }
+        assert (orders_waiting(1)?, orders_waiting(2)?, orders_waiting(3)?) == (2, 1, 0)
+    } }
+}
+test "what is locked or has no name has cost its size, and counts for the day like what was thrown away" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        furnish()?
+        let job = arrtery.Job { id: "j", title: "", state: .Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } }, got: 5, bytes: 5 }
+        let done = arrtery.Job { state: .Done, ..job.clone() }
+        for (i, j, unsure) in [(1u64, job.clone(), false), (2, done.clone(), true), (3, done.clone(), false)] {
+            let .Some(id) = core.Ledger.open(core.Order { bytes: 40_000_000_000, ..an_order(i, "p$i") }, a_parcel("p$i"), [], [])? else { return assert false }
+            let .Some(o) = core.Ledger.get(id)? else { return assert false }
+            assert core.Ledger.save(core.Order { stage: .Held, job: .Some(j.clone()), moved: NOW + i, unsure: if unsure { ["x.mkv"] } else { [] }, ..o }, [])?
+        }
+        assert thrown(NOW + 60)? == core.Thrown { copies: 2, bytes: 80_000_000_000, last: NOW + 2 }
+        assert thrown(NOW + 90_000)? == core.Thrown {}
+        go_on_with_all(NOW + 1)?
+        assert thrown(NOW + 60)?.copies == 1
+    } }
+}

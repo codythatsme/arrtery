@@ -6,8 +6,11 @@ pub layer Shelves: core.Library needs { native.Db } {
     fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Snag } { here_of(units) catch { t => fail t.snag() } }
     fn filings(order: core.OrderId, parcel: str) -> Vec<core.Filing> fails { arrtery.Snag } { filings_of(order, parcel) catch { t => fail t.snag() } }
     fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Snag } { begin_filings(all, instead) catch { t => fail t.snag() } }
-    fn finish(filing: core.Filing) -> bool fails { arrtery.Snag } { finish_filing(filing) catch { t => fail t.snag() } }
-    fn is_welcome(order: core.OrderId) -> bool fails { arrtery.Snag } { native.value<bool>(welcome(order)) catch { t => fail t.snag() } }
+    fn finish(filing: core.Filing, stays: bool) -> bool fails { arrtery.Snag } { finish_filing(filing, stays) catch { t => fail t.snag() } }
+    fn is_welcome(order: core.OrderId) -> bool fails { arrtery.Snag } { native.value<bool>(welcome(order, false)) catch { t => fail t.snag() } }
+    fn knows(at: arrtery.Place) -> bool fails { arrtery.Snag } {
+        native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) OR EXISTS (SELECT 1 FROM newcomer_file WHERE root = ${at.root} AND path = ${at.path})") catch { t => fail t.snag() }
+    }
     fn give_up(filing: core.Filing) -> () fails { arrtery.Snag } {
         let _ = native.run(sql"DELETE FROM filing WHERE orders = ${filing.order.n} AND to_root = ${filing.to.root} AND to_path = ${filing.to.path} AND done = 0") catch { t => fail t.snag() }
     }
@@ -42,7 +45,7 @@ fn room_of(title: core.TitleId) -> core.Room needs { native.Db } fails { native.
         if f.around.files.any({ x => x.units.contains(u.id) }) || f.around.orders.any({ o => o.is_live() && o.units.contains(u.id) }) { continue }
         needed.push(u.id)
     }
-    core.Room { title: f.title.clone(), units: f.units.clone(), files: f.around.files.clone(), needed, home, measured: measured_of(title)? }
+    core.Room { title: f.title.clone(), units: f.units.clone(), files: f.around.files.clone(), needed, home, measured: measured_of(title)?, again: f.around.again.clone(), sound: advanced()?.sound }
 }
 pub fn root_of(kind: arrtery.Kind) -> str { if kind == .Film { "films" } else { "tv" } }
 
@@ -80,11 +83,12 @@ fn begin_filings(all: Vec<core.Filing>, instead: Vec<core.Filing>) needs { nativ
         for f in all { tx.run(sql"INSERT INTO filing(orders, parcel, to_root, to_path, done, rest) VALUES (${f.order.n}, ${f.parcel}, ${f.to.root}, ${f.to.path}, ${f.done}, ${std.json.encode(filing_doc(f))})")? }
     }?
 }
-fn welcome(order: core.OrderId) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM orders o JOIN title t ON t.id = o.title WHERE o.id = ${order.n} AND t.removed IS NULL AND NOT (o.stage IN ('leaving', 'closed') AND o.how = 'cancelled'))" }
-fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbTrouble } {
+/// `anyway`: also what nobody wants any more, as long as its title is there.
+fn welcome(order: core.OrderId, anyway: bool) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM orders o JOIN title t ON t.id = o.title WHERE o.id = ${order.n} AND t.removed IS NULL AND ($anyway OR NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
+fn finish_filing(f: core.Filing, stays: bool) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         // Asked in the same step: between a look and this somebody may have taken the title out.
-        if !tx.value<bool>(welcome(f.order))? { return false }
+        if !tx.value<bool>(welcome(f.order, stays))? { return false }
         let done = tx.run(sql"UPDATE filing SET done = 1 WHERE orders = ${f.order.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")?
         // Told twice, after we were stopped at a bad moment, it is still one file.
         if done.changed == 0 { return true }

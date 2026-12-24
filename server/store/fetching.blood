@@ -173,9 +173,17 @@ pub fn give_up_units(units: Vec<core.UnitId>, now: u64) needs { native.Db } fail
     let ids = units.map({ u => u.n })
     native.write { mut tx =>
         tx.run(sql"UPDATE unit SET let_go = max($now, coalesce((SELECT max(w.at) FROM want w WHERE w.title = unit.title), 0)) WHERE id IN ${sql.list(ids)}")?
-        let _ = tx.run(sql"DELETE FROM again WHERE unit IN ${sql.list(ids)}")?
-        for t in tx.column<u64>(sql"SELECT DISTINCT title FROM unit WHERE id IN ${sql.list(ids)}")? { unpick_in(mut tx, core.TitleId { n: t }, units)? }
+        for t in tx.column<u64>(sql"SELECT DISTINCT title FROM unit WHERE id IN ${sql.list(ids)}")? { no_other_in(mut tx, core.TitleId { n: t }, units)? }
     }?
+}
+/// No other copy of these is wanted any more, whatever was said before. What is here stays.
+pub fn no_other(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+    if !units.is_empty() { native.write { mut tx => no_other_in(mut tx, title, units)? }? }
+}
+fn no_other_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+    if units.is_empty() { return }
+    tx.run(sql"DELETE FROM again WHERE unit IN ${sql.list(units.map({ u => u.n }))}")?
+    unpick_in(mut tx, title, units)?
 }
 /// These are here, and somebody wants another copy of them.
 pub fn want_again(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
@@ -274,6 +282,8 @@ pub struct Suggested { id: u64, title: core.TitleId, units: Vec<core.UnitId>, so
 fn SuggestedRow.read(r: SuggestedRow) -> Suggested fails { native.DbTrouble } {
     Suggested { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, look: look_of(r.look), why: r.why.clone(), made: r.made, instead: olds_in(r.instead)? }
 }
+/// Whether any of the files it would take the place of is still what it was when it was suggested.
+pub fn Suggested.holds(s: Suggested, files: Vec<core.File>) -> bool { s.instead.is_empty() || files.any({ f => s.instead.any({ o => o.is(f) && o.look == f.look }) }) }
 @derive(sql.Row) struct SaidRow { units: str, look: Option<str>, answer: Option<u64> }
 /// Whether the owner was asked about these before, and about something no less sharp.
 fn SaidRow.settles(r: SaidRow, s: Suggested) -> bool fails { native.DbTrouble } {
@@ -284,6 +294,11 @@ fn SaidRow.settles(r: SaidRow, s: Suggested) -> bool fails { native.DbTrouble } 
 /// False: the owner was asked about these already, and it is no better than what they were asked about.
 pub fn suggest(s: Suggested) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
+        // What was suggested in the place of a file that is another one now is about nothing any more.
+        let files = files_where(mut tx, sql"f.title = ${s.title.n}")?
+        for r in tx.rows<SuggestedRow>(sql"SELECT id, title, units, source, offer, look, why, made, instead FROM suggestion WHERE title = ${s.title.n} AND answer IS NULL")? {
+            if !r.read()?.holds(files) { tx.run(sql"DELETE FROM suggestion WHERE id = ${r.id}")? }
+        }
         for r in tx.rows<SaidRow>(sql"SELECT units, look, answer FROM suggestion WHERE title = ${s.title.n} AND (answer IS NULL OR answer = 0)")? {
             if r.settles(s)? { return false }
         }

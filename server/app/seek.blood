@@ -16,9 +16,9 @@ struct Seeker {
     held: Vec<(u64, store.Stranger)> = [] // titles that may be in a folder already, and what may be them
 }
 
-/// So many orders may wait in arrtery for a grabber. More would only be parcels that grow old, and every one of them was
+/// So many orders may wait in arrtery for each grabber. More would only be parcels that grow old, and every one of them was
 /// counted by the site it came from. No title has more than `LINE_EACH` of them, so that a show of three hundred episodes
-/// leaves room for a film.
+/// leaves room for a film. One line for all of them would let a grabber that is paused keep the others from working.
 const LINE: u64 = 4
 const LINE_TONIGHT: u64 = 40
 const LINE_EACH: u64 = 4
@@ -190,10 +190,9 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
     let held = Finds.of(f.title.id.n, now)
     let ready = mine.units().filter({ u => fresh || known_good(f, u, now) })
     if !ready.is_empty() && !held.is_empty() {
-        let room = room_in_line(f.title.id, s.tonight)?
-        if room == 0 { return Considered { next: now + 60 } }
         let b = board_of(f, a, all, mine.among(ready), now)?
-        b.most = room
+        b.desks = lines_for(b.desks, f.title.id, s.tonight)?
+        if b.desks.all({ d => d.room == 0 }) { return Considered { next: now + 60 } }
         let o = order_from(b, held, f)?
         if fresh { improve(f, ab, all, now)? }
         store.keep_hunts(turns_after(f, mine.units(), o.placed.left))?
@@ -323,10 +322,12 @@ fn purpose(f: store.Folio, a: core.Around, now: u64) -> Purpose {
     let p = Purpose { all: [] }
     for u in f.units {
         if needed.contains(u.id) { p.all.push(Wanted { unit: u.id, urgency: core.urgency(f.title, u, f.around.wants, u.season() == first, now), again: false }) }
-        else if a.again.contains(u.id) && core.needs_more(u.id, a.orders, a.desks, now) && core.resting(f.title, u, a, now) is .None && !a.picks.any({ k => k.units.contains(u.id) }) { p.all.push(Wanted { unit: u.id, urgency: .Now, again: true }) }
+        else if a.again.contains(u.id) && is_in_sight(a, u.id) && core.needs_more(u.id, a.orders, a.desks, now) && core.resting(f.title, u, a, now) is .None && !a.picks.any({ k => k.units.contains(u.id) }) { p.all.push(Wanted { unit: u.id, urgency: .Now, again: true }) }
     }
     p
 }
+/// Whether a copy of it can be seen. While the only one cannot, nothing is fetched in its place: rule 3.
+fn is_in_sight(a: core.Around, u: core.UnitId) -> bool { a.files.any({ f => f.units.contains(u) && !f.suspect() && !a.away.contains(f.place.root) }) }
 /// When something about this title changes though nobody writes anything.
 fn next_moment(f: store.Folio, a: core.Around, now: u64) -> u64 {
     let next = now + 6 * 3_600
@@ -337,11 +338,15 @@ fn next_moment(f: store.Folio, a: core.Around, now: u64) -> u64 {
     for o in a.orders { if o.is_live() && core.stuck_at(o) > now { next = std.num.min(next, core.stuck_at(o)) } }
     next
 }
-fn room_in_line(t: core.TitleId, tonight: bool) -> u64 needs { core.Ledger } fails { arrtery.Snag } {
+/// The grabbers, each with the room there is in its line for this title.
+fn lines_for(desks: Vec<core.Desk>, t: core.TitleId, tonight: bool) -> Vec<core.Desk> needs { core.Ledger } fails { arrtery.Snag } {
     let waiting = core.Ledger.running(.None)?.filter({ o => o.stage == .Asked && (!tonight || o.urgency == .Now) })
     let line = if tonight { LINE_TONIGHT } else { LINE }
-    let mine = waiting.count({ o => o.title == t })
-    std.num.min(line - std.num.min(line, waiting.len()), LINE_EACH - std.num.min(LINE_EACH, mine))
+    desks.map({ d => {
+        let there = waiting.filter({ o => o.grabber == d.id })
+        let mine = there.count({ o => o.title == t })
+        core.Desk { room: std.num.min(line - std.num.min(line, there.len()), LINE_EACH - std.num.min(LINE_EACH, mine)), ..d.clone() }
+    } })
 }
 
 /// All that deciding needs to know about one title.
@@ -440,7 +445,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
     let a = ab.around(f.title.name.kind, f.around)
     let p = purpose(f, a, now).among(q.units)
     let b = board_of(f, a, all, p, now)?
-    b.most = room_in_line(q.title, q.urgency == .Now)?
+    b.desks = lines_for(b.desks, q.title, q.urgency == .Now)?
     let o = order_from(b, Finds.of(id, now), f)?
     let hunts: Vec<core.Hunt> = []
     let open: Vec<core.UnitId> = []
@@ -547,7 +552,7 @@ fn improve(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) n
     let good = core.decide(b, candidates).filter({ v => v.good() && v.replaces && v.units.all({ u => core.needs_more(u, a.orders, a.desks, now) && !a.picks.any({ k => k.units.contains(u) }) }) })
     if good.is_empty() { return }
     if by_itself {
-        b.most = room_in_line(f.title.id, false)?
+        b.desks = lines_for(b.desks, f.title.id, false)?
         let placed = core.order_best(mut b, candidates, good)?
         for d in a.desks { if !placed.orders.is_empty() { Calls.wake("grabber ${d.id.n}") } }
         if !placed.orders.is_empty() { Bell.changed(["orders", "title:${f.title.id.n}", "news"]) }

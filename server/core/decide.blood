@@ -29,7 +29,10 @@ pub struct Candidate { source: ConnectionId, offer: arrtery.Offer, read: Match }
 
 /// One grabber as deciding sees it. A list of them is in the owner's order of liking.
 /// `met`: `Round.met` was true of it once since arrtery started. Nothing is ordered there before that.
-pub struct Desk { id: ConnectionId, accepts: Vec<str>, met: bool, snag: Option<arrtery.Snag> = .None }
+/// `room`: so many more orders may wait for it. Each has a line of its own, so that one that cannot work holds up nobody else.
+pub struct Desk { id: ConnectionId, accepts: Vec<str>, met: bool, snag: Option<arrtery.Snag> = .None, room: u64 = std.u64.MAX }
+/// The one that is given what is next: the first that can work, or the first of all when none can.
+pub fn whose_turn(desks: Vec<Desk>) -> Option<Desk> { .Some(desks.find({ d => d.snag is .None }) ?? desks.get_cloned(0)?) }
 
 @derive(Copy, Eq, Show) pub struct Urgent { unit: UnitId, urgency: arrtery.Urgency }
 
@@ -47,7 +50,6 @@ pub struct Board {
     tried: Vec<Tried> = []
     desks: Vec<Desk>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
-    most: u64 = std.u64.MAX               // so many orders are enough for now. The rest waits until there is room
     rests: Vec<UnitId> = []               // enough copies of these were no good for now, so no better one is tried either
     space: Option<Space> = .None          // on the disk it will go to. `.None`: nobody could look, and then it is not asked about
     now: u64

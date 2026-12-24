@@ -14,6 +14,7 @@ struct House {
     probe: Probe = Probe { length_ms: 2_580_000, width: 1920, height: 1080 }
     broken: Vec<str> = []                 // files that do not open
     brief: Vec<str> = []                  // files that run for two minutes
+    known: Vec<(str, Probe)> = []         // files in which there is something else than in the others
     answers: Vec<(str, Match)> = []       // what the owner said a name means
     measured: Vec<Measured> = []
     cuts: bool = false                    // the disk loses the end of what it moves
@@ -22,6 +23,9 @@ struct House {
     guest: Option<Thing> = .None          // somebody else puts this down at the very moment when we move something
     next: u64 = 1
     stopped: u64 = std.u64.MAX            // the owner stops it after so many times that somebody asked
+    leaves: Option<bool> = .None          // what they do then: they take the title out. True: its files stay
+    removed: Option<bool> = .None
+    again: Vec<UnitId> = []
 }
 fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 
@@ -71,9 +75,20 @@ fn House.finish(mut h: House, f: Filing) -> () {
 }
 
 fn House.is_welcome(mut h: House) -> bool {
-    if h.stopped == 0 { return false }
+    if h.stopped == 0 {
+        if h.leaves is .Some(keep) && h.removed is .None {
+            h.removed = .Some(keep)
+            if !keep { for f in h.films { h.things.retain({ t => t.at != f.place }) } }
+            h.films = []
+        }
+        return false
+    }
     h.stopped -= 1
     true
+}
+fn House.open(h: House, name: str) -> Probe {
+    if h.known.find({ k => k.0 == name }) is .Some(k) { return k.1.clone() }
+    if h.brief.contains(name) { Probe { length_ms: 2 * MIN, ..h.probe.clone() } } else { h.probe.clone() }
 }
 fn off() -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "It is not there." } }
 layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
@@ -110,7 +125,7 @@ layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
     fn probe(at: arrtery.Place) -> Probe fails { arrtery.Fault, arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, false) }
         if stop { fail off() }
-        let (broken, p) = std.sync.Shared.with_mutex(s) { mut h => (h.broken.contains(name_of(at.path)), if h.brief.contains(name_of(at.path)) { Probe { length_ms: 2 * MIN, ..h.probe.clone() } } else { h.probe.clone() }) }
+        let (broken, p) = std.sync.Shared.with_mutex(s) { mut h => (h.broken.contains(name_of(at.path)), h.open(name_of(at.path))) }
         if broken { fail arrtery.Fault { flaw: .Damaged, said: "It does not open." } }
         p
     }
@@ -119,7 +134,7 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
     fn room(title: TitleId) -> Room {
         std.sync.Shared.with_mutex(s) { mut h => {
             let root = if h.title.name.kind == .Film { "films" } else { "tv" }
-            Room { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), home: home_for(h.title, root, []), measured: h.measured.clone() }
+            Room { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), home: home_for(h.title, root, []), measured: h.measured.clone(), again: h.again.clone() }
         } }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(s) { mut h => {
@@ -136,15 +151,17 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
             h.filings.append_cloned(all)
         } }
     }
-    fn finish(filing: Filing) -> bool fails { arrtery.Snag } {
+    fn finish(filing: Filing, stays: bool) -> bool fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
         if stop { fail off() }
         std.sync.Shared.with_mutex(s) { mut h => {
-            if !h.is_welcome() { return false }
+            let fine = h.is_welcome()
+            if h.removed.is_some() || (!fine && !stays) { return false }
             h.finish(filing)
             true
         } }
     }
+    fn knows(at: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut h => if h.removed is .Some(kept) { kept } else { h.films.any({ f => f.place == at }) } } }
     fn is_welcome(order: OrderId) -> bool { std.sync.Shared.with_mutex(s) { mut h => h.is_welcome() } }
     fn give_up(filing: Filing) -> () fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
@@ -334,6 +351,27 @@ test "when the lists are wrong about how long it is, the second copy that says s
     h.probe.length_ms = 2 * MIN
     h.put("done", "job/H.S01E03.mkv", 2 * GIG)
     for post in ["four", "five", "six"] { assert h.take(Order { id: OrderId { n: 9 }, post: post.clone(), ..an_order([u(103)]) }, "job", place("done", "job"), true, .None) is .Bad { .. } }
+}
+test "only an episode of the same season is a witness for how long another one is" {
+    for (season, fine) in [(1u32, false), (5, true)] {
+        let h = a_house()
+        h.units.push(an_episode(h.title, 5, 1))
+        h.units.push(an_episode(h.title, 5, 2))
+        h.films = [File { units: [u(if season == 5 { 502 } else { 101 })], length_ms: 16 * MIN, ..a_known(1, "x.mkv", 5) }]
+        h.probe.length_ms = 15 * MIN
+        h.put("done", "job/H.mkv", 2 * GIG)
+        assert h.take(an_order([u(501)]), "job", place("done", "job"), true, .None) is .Took { .. } == fine
+    }
+}
+test "clips of a few minutes are no witnesses for each other, however short the show" {
+    for (minutes, fine) in [(9u64, false), (11, true)] {
+        let h = a_house()
+        h.title.minutes = 26
+        h.probe.length_ms = minutes * MIN
+        h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        assert h.take(Order { post: "one", ..an_order([u(101)]) }, "job", place("done", "job"), true, .None) is .Bad { .. }
+        assert h.take(Order { post: "two", ..an_order([u(101)]) }, "job", place("done", "job"), true, .None) is .Took { .. } == fine
+    }
 }
 test "a second opinion is about the length and nothing else" {
     let h = a_house()
@@ -566,10 +604,16 @@ fn a_house_of_films(looks: Vec<Look>, instead: Vec<u64>) -> (House, Order) {
         h.films.push(File { units: [u(1)], look: .Some(looks[i]), ..a_known(i + 1, path, 700 + i) })
         h.films[i].place.root = "films"
         h.put("films", path, 700 + i)
+        h.known.push((name_of(path), a_film_of(119, looks[i], "en")))
     }
     h.put("done", "job.mkv", 6 * GIG)
     let named = h.films.filter({ f => instead.contains(f.id.n) }).map({ f => f.as_old() })
     (h, Order { replaces: true, instead: named, ..an_order([u(1)]) })
+}
+/// What opening a film of so many minutes shows, in which one language is spoken. "": it does not say which.
+fn a_film_of(minutes: u64, look: Look, speaks: str) -> Probe {
+    let (width, height): (u32, u32) = match look { .Sd => (640, 360), .P720 => (1280, 720), .P1080 => (1920, 1080), .K4 => (3840, 2160) }
+    Probe { length_ms: minutes * MIN, width, height, tracks: [Inside { kind: .Sound, language: speaks.clone() }] }
 }
 fn House.takes_film(mut h: House, o: Order) -> Outcome { h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) }
 const NEW_FILM: str = "Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv"
@@ -650,11 +694,81 @@ test "what the owner stops while it is being brought here does not stay, wheneve
         h.stopped = asked
         let _ = h.take(an_order([u(101)]), "job", place("done", "job"), may_move, .None)
         assert "$asked ${h.at_root("tv")} ${h.films.len()} ${h.filings.len()}" == "$asked [] 0 0"
-        // One that was to take the place of another: the old one stays, or the new one does.
-        let k = a_house_with("old name.avi", [u(101)])
+        // One that was to take the place of another: the old one stays and the new one goes. Once the old one is gone the
+        // new one stays, and the books say so. The same when it had to be written over the old one.
+        for old in ["old name.avi", NAME] {
+            let k = a_house_with(old, [u(101)])
+            k.put("done", "job/H.S01E01.mkv", 2 * GIG)
+            k.stopped = asked
+            let _ = k.take(k.better([u(101)]), "job", place("done", "job"), may_move, .None)
+            let new = asked == 2 || (asked == 1 && old == NAME)
+            let there: Vec<str> = [if new { NAME.clone() } else { old.clone() }]
+            assert "$asked $old ${k.at_root("tv")}" == "$asked $old $there"
+            assert k.films.len() == 1 && k.films[0].bytes == (if new { 2 * GIG } else { 700_000_000 }) && k.films[0].place.path == (if new { NAME } else { old })
+        }
+    } }
+}
+test "what comes for a title that was taken out meanwhile goes with its files, and stays when they were to stay" {
+    for keep in [false, true] { for asked in [0u64, 1, 2] { for old in ["old name.avi", NAME] {
+        let k = a_house_with(old, [u(101)])
         k.put("done", "job/H.S01E01.mkv", 2 * GIG)
         k.stopped = asked
-        let _ = k.take(k.better([u(101)]), "job", place("done", "job"), may_move, .None)
-        assert k.at_root("tv").contains("old name.avi") != (asked == 2) && !k.at_root("tv").is_empty()
-    } }
+        k.leaves = .Some(keep)
+        let _ = k.take(k.better([u(101)]), "job", place("done", "job"), false, .None)
+        // Nobody who kept their film is left without one, and nobody who deleted it finds it again.
+        assert "$keep $asked $old ${k.at_root("tv").is_empty()}" == "$keep $asked $old ${!keep}" && k.at_root("tv").len() < 2 && k.films.is_empty()
+    } } }
+}
+
+// ---- what came against what is here ---------------------------------------------------------------
+
+test "half a film never takes the place of a whole one, also when the books do not say how long that is" {
+    for known in [true, false] {
+        let (h, o) = a_house_of_films([.P720], [1])
+        h.films[0].length_ms = if known { 126 * MIN } else { 0 }
+        h.known = [("720p 0.mkv", a_film_of(126, .P720, "en"))]
+        h.probe = a_film_of(65, .P1080, "en")
+        for post in ["one", "two"] {
+            assert h.takes_film(Order { post: post.clone(), ..o.clone() }) is .Bad { fault } && fault.flaw == .Unfit && fault.said == "It runs for 65 minutes, and the copy you have for 126."
+        }
+        assert h.at_root("films") == ["Paper Lanterns (2024)/720p 0.mkv"] && h.films.len() == 1
+        // The owner picked it. They hear what is the matter with it, and get it when they pick the very same one again.
+        let picked = Order { post: "three", chosen: true, ..o.clone() }
+        assert h.takes_film(picked) is .Bad { .. } && h.films[0].id.n == 1
+        assert h.takes_film(picked) is .Took { gone, .. } && gone == ["720p 0.mkv"] && h.at_root("films") == [NEW_FILM]
+    }
+}
+test "a copy that nobody here understands does not take the place of one that they do" {
+    let (h, o) = a_house_of_films([.P720], [1])
+    h.probe = a_film_of(119, .P1080, "it")
+    assert h.takes_film(o) is .Bad { fault } && fault.said == "It is spoken in Italian, and the copy you have in English."
+    assert h.at_root("films") == ["Paper Lanterns (2024)/720p 0.mkv"]
+    // The other way round it is welcome.
+    h.known = [("720p 0.mkv", a_film_of(119, .P720, "it"))]
+    h.probe = a_film_of(119, .P1080, "en")
+    assert h.takes_film(o) is .Took { gone, .. } && gone == ["720p 0.mkv"]
+}
+test "how sharp the old one is, is asked of the file and not of the books" {
+    // The owner put their own 4K file in the place of a 720p one, and nobody has looked into it yet.
+    for (chosen, seen) in [(false, Option.Some(Look.P720)), (true, .Some(.P720)), (true, .None)] {
+        let (h, o) = a_house_of_films([.P720], [1])
+        h.known = [("720p 0.mkv", a_film_of(119, .K4, "en"))]
+        h.films[0].look = seen
+        let order = Order { chosen, instead: [h.films[0].as_old()], ..o }
+        assert h.takes_film(order) is .Took { gone, .. } && gone.is_empty() && h.at_root("films").len() == 2 && h.films.len() == 2
+    }
+    // One that does not open is no loss.
+    let (k, p) = a_house_of_films([.P720], [1])
+    k.broken = ["720p 0.mkv"]
+    assert k.takes_film(p) is .Took { gone, .. } && gone == ["720p 0.mkv"]
+}
+test "the copy that the owner picked last is the one that stays, whatever was still on its way when they did" {
+    // The one before it was being brought here, and is there now.
+    let (h, o) = a_house_of_films([.P1080], [])
+    h.films[0].order = .Some(OrderId { n: 3 })
+    let last = Order { chosen: true, replaces: false, instead: [], ..o }
+    let k = h.clone()
+    assert k.takes_film(Order { rivals: [OrderId { n: 3 }], ..last.clone() }) is .Took { units, gone, .. } && units == [u(1)] && gone == ["1080p 0.mkv"] && k.at_root("films") == [NEW_FILM]
+    // One that was there when they picked and was not named stays beside it.
+    assert h.takes_film(last) is .Took { units, gone, .. } && units == [u(1)] && gone.is_empty() && h.at_root("films").len() == 2
 }

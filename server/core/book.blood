@@ -255,7 +255,8 @@ fn hitch(mut o: Order, s: arrtery.Snag, now: u64) -> () needs { Ledger } fails {
 fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
     let told = o.called(me)
     if o.is_live() && !o.replaces {
-        let here = Shelf.here(o.units)?
+        // Whatever else came first, one that somebody picked is wanted. Only what it brought itself counts.
+        let here = Shelf.here(o.units)?.filter({ h => !o.chosen || h.by == .Some(o.id) })
         if o.units.all({ u => here.any({ h => h.unit == u }) }) {
             // It may have been this order that brought them, and arrtery was stopped before it could say so.
             let said = o.filled.len()
@@ -504,7 +505,7 @@ fn settle(mut o: Order, job: arrtery.Job, listed: u64, coming: bool, now: u64) -
             }
             // Between the start of this look and now everything it was for may have come from elsewhere.
             let here = Shelf.here(o.units)?
-            if !o.replaces && o.units.all({ u => here.any({ h => h.unit == u }) }) {
+            if !o.replaces && !o.chosen && o.units.all({ u => here.any({ h => h.unit == u }) }) {
                 leave(mut o, .Beaten, now)?
                 return
             }

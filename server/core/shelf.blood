@@ -58,7 +58,9 @@ pub struct Room {
     files: Vec<File>
     needed: Vec<UnitId>                   // units that would be welcome, besides those of the order
     home: arrtery.Place
-    measured: Vec<Measured> = []          // copies of it that ran longer or shorter than the lists say
+    measured: Vec<Measured> = []          // copies of it that were refused for how long they run, or for less than what is here
+    again: Vec<UnitId> = []               // these are here, and the owner wants another copy of them
+    sound: str = ""                       // the language people here want to hear. Empty: the one it was made in
 }
 
 /// What we have, kept by the store.
@@ -71,10 +73,14 @@ pub shareable service Library {
     /// Writes them all down, or none, and in the same step forgets those they are written `instead` of.
     fn begin(all: Vec<Filing>, instead: Vec<Filing>) -> () fails { arrtery.Snag }
     /// It is in its place. In one step: marks it done, adds its file or its track, and ends the records it replaces.
-    /// False, and nothing is written: nobody wants it any more, see `is_welcome`.
-    fn finish(filing: Filing) -> bool fails { arrtery.Snag }
-    /// Whether what this order brings is to be filed. It is not once the owner has stopped it or taken its title out.
+    /// False, and nothing is written: nobody wants it any more, see `is_welcome`. `stays`: what it replaces is gone already,
+    /// so it is written down all the same, unless its title is gone too.
+    fn finish(filing: Filing, stays: bool) -> bool fails { arrtery.Snag }
+    /// Whether what this order brings is to be filed. It is not once the owner has stopped it, picked another copy in its
+    /// place or taken its title out, nor when all it was for came from elsewhere.
     fn is_welcome(order: OrderId) -> bool fails { arrtery.Snag }
+    /// Whether a video at this place is on the books: ours, or left to its owner when its title was taken out.
+    fn knows(at: arrtery.Place) -> bool fails { arrtery.Snag }
     /// It never got there and never will.
     fn give_up(filing: Filing) -> () fails { arrtery.Snag }
     /// A copy was not believed because of its length alone. It is remembered for the next one: `Room.measured`.
@@ -126,7 +132,8 @@ fn Room.welcome(r: Room, o: Order) -> Vec<UnitId> {
     let all = o.units.clone()
     for u in r.needed { if !all.contains(u) { all.push(u) } }
     all.retain({ u => !o.filled.contains(u) })
-    if o.replaces { return all }
+    // Whoever picked it wants it, also when something else came first.
+    if o.replaces || o.chosen { return all }
     all.filter({ u => !r.files.any({ f => f.units.contains(u) }) })
 }
 
@@ -194,13 +201,22 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
             _ => ?
         }
         let units = room.units.filter({ x => t.units.contains(x.id) })
+        let going: Vec<Going> = []
         if bad is .None {
             bad = doubt(room.title, units, o, t.bytes, p)
-            // Nothing but its length speaks against it.
+            // Nothing but its length speaks against it, and the lists may be wrong about that.
             if bad.is_some() && broken(t.bytes, p) is .None && not_as_promised(room.title, units, o, t.bytes, p) is .None {
-                if agrees(p.length_ms, room.title, units, o, room.measured, room.files) { bad = .None } else {
+                if agrees(p.length_ms, room.title, units, o, room.measured, room.files, room.units) { bad = .None } else {
                     Library.measured(o.title, Measured { units: units.map({ x => x.id }), length_ms: p.length_ms, post: o.post.clone() })?
                 }
+            }
+        }
+        if bad is .None {
+            going = makes_way(room, o, t.units, Look.from_picture(p.width, p.height))?
+            if !going.is_empty() && !insisted_on(p.length_ms, units, o, room.measured) {
+                bad = loses(room.title, units, o, p, going, room.sound, room.again)
+                // Whoever picks it once more knows that, and gets it.
+                if bad.is_some() { Library.measured(o.title, Measured { units: units.map({ x => x.id }), length_ms: p.length_ms, post: o.post.clone() })? }
             }
         }
         if bad is .Some(f) {
@@ -208,9 +224,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
             continue
         }
         let look = Look.from_picture(p.width, p.height)
-        // Only a file that the order was made to replace ever goes, and none that turns out to be sharper than the new one,
-        // unless the owner named it. Anything else is the owner's to decide.
-        let replaces = room.files.filter({ f => o.instead.any({ x => x.is(f) }) && f.units.all({ u => t.units.contains(u) }) && (o.chosen || step_of(f.look ?? Look.Sd) <= step_of(look ?? Look.Sd)) })
+        let replaces = going.map({ g => g.file.clone() })
         let (to, over) = free_place(room, all, units, look, ending(t.path), replaces)?
         let file = File {
             id: FileId { n: 0 }, title: o.title, units: t.units.clone(), place: to.clone(), bytes: t.bytes, look, length_ms: p.length_ms,
@@ -230,6 +244,34 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
     }
     if all.len() > 0 { Library.begin(all, [])? }
     all
+}
+/// Which files go for one that brings these units: those the order was made to take the place of, and what came from an order
+/// that gave way to it. None that turns out to be sharper than the new one goes, unless the owner saw how sharp it is and
+/// picked another all the same. Anything else is the owner's to decide.
+fn makes_way(room: Room, o: Order, units: Vec<UnitId>, look: Option<Look>) -> Vec<Going> needs { Disk } fails { arrtery.Snag } {
+    let out: Vec<Going> = []
+    for f in room.files {
+        let seen = o.instead.find({ x => x.is(f) })
+        let rival = o.chosen && f.order is .Some(by) && o.rivals.contains(by)
+        if (seen is .None && !rival) || !f.units.all({ u => units.contains(u) }) { continue }
+        let g = Going { file: f.clone(), probe: open_again(f)? }
+        let sharp = g.look()
+        let known = rival || (o.chosen && seen is .Some(x) && x.look == sharp)
+        if !known && step_of(sharp ?? Look.Sd) > step_of(look ?? Look.Sd) { continue }
+        out.push(g)
+    }
+    out
+}
+/// What the books say of it may be from its name, or from a file that lay there before. `.None`: it does not open, or it is
+/// not there, or it is another one now, which stays where it is.
+fn open_again(f: File) -> Option<Probe> needs { Disk } fails { arrtery.Snag } {
+    if !(Disk.stat(f.place)? is .Some(there) && is_that(f, f.place, there)) { return .None }
+    let p: Option<Probe> = .None
+    try { p = .Some(Disk.probe(f.place)?) } catch {
+        arrtery.Fault { .. } => {}
+        _ => ?
+    }
+    p
 }
 /// What a file is called for `Names` and in the order: with the folder it came in, if it came in one.
 fn called(name: str, path: str) -> str { if name_of(name) == path { name.clone() } else { "$name/$path" } }
@@ -332,6 +374,8 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
     let waiting = Disk.stat(f.from)?
     let there = Disk.stat(f.to)?
     let fits = there is .Some(e) && e.bytes == f.bytes
+    // Whether what lay there before is gone for good. After a kill the plan is all that says so.
+    let over = f.over
     if waiting is .None {
         if !fits { return .Gone }
     } else if there is .Some(e) && !(f.over && f.replaces.any({ r => is_that(r, f.to, e) })) {
@@ -339,27 +383,39 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
         if !fits || !Disk.same(f.from, f.to)? { return .Taken }
         if f.may_move { Disk.remove(f.from)? }
     } else {
-        let over = there.is_some()
+        over = there.is_some()
         let moved = if f.may_move { Disk.relocate(f.from, f.to, over)? } else { Disk.duplicate(f.from, f.to, over)? }
         if !moved { return .Taken }
         let after = Disk.stat(f.to)?
         if !(after is .Some(e) && e.bytes == f.bytes) { fail arrtery.Snag { cause: .Storage, said: "The copy in the library is not the size it should be." } }
     }
-    if !Library.is_welcome(f.order)? { return take_back(f)? }
-    for old in f.replaces {
-        if !same_place(old.place, f.to) && Disk.stat(old.place)? is .Some(e) {
-            // The owner put another in its place.
-            if !is_that(old, old.place, e) { continue }
-            Disk.remove(old.place)?
+    let done = f.clone()
+    if Library.is_welcome(f.order)? {
+        for old in f.replaces {
+            if !same_place(old.place, f.to) && Disk.stat(old.place)? is .Some(e) {
+                // The owner put another in its place.
+                if !is_that(old, old.place, e) { continue }
+                Disk.remove(old.place)?
+                over = true
+            }
+            gone.push(name_of(old.place.path))
         }
-        gone.push(name_of(old.place.path))
+    } else {
+        if !over { return take_back(f, false)? }
+        // The others that were to go for it stay.
+        done.replaces = f.replaces.filter({ r => same_place(r.place, f.to) })
     }
-    if !Library.finish(f)? { return take_back(f)? }
+    if !Library.finish(done, over)? { return take_back(f, over)? }
     .Here
 }
-/// The owner stopped it, or took the title out, while it was being brought here. Then it does not stay, unless what it was
-/// to replace is gone already: that is no moment to leave them with nothing.
-fn take_back(f: Filing) -> Carried needs { Disk } fails { arrtery.Snag } {
-    if f.replaces.is_empty() { Disk.remove(f.to)? }
+/// Nobody wants it any more: the owner stopped it, picked another or took the title out while it was being brought here. So it
+/// does not stay. `over`: something went for it already. Then the owner is only left with nothing when the title went with
+/// its files.
+fn take_back(f: Filing, over: bool) -> Carried needs { Disk, Library } fails { arrtery.Snag } {
+    if over {
+        if Library.knows(f.to)? { return .Gone }
+        for r in f.replaces { if Library.knows(r.place)? { return .Gone } }
+    }
+    Disk.remove(f.to)?
     .Gone
 }
