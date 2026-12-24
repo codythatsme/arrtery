@@ -45,15 +45,39 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
 
 /// The same for a loop that stays with one connection. The layer lives as long as the loop does, because extensions
 /// remember things between two looks. It returns when the loop does.
-fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, Errands, Minding, Bell, Now, native.Db, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, Errands, Minding, Bell, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
     let hidden = secrets_in(v.part, kit)
+    if v.part is "plex" | "jellyfin" { return watch_and_recall(v, kit, hidden)? }
     provide { Deadline.Given } { match v.part {
-        "plex" => provide { plex.Server(kit) } { provide { DiscreetServer(hidden) } { watch_server(v)? } }
-        "jellyfin" => provide { jellyfin.Server(kit) } { provide { DiscreetServer(hidden) } { watch_server(v)? } }
         "plex.watchlist" => provide { plex.Watchlists(kit) } { provide { DiscreetList(hidden) } { hear_wishes(v)? } }
         "webhook" => provide { webhook.Webhook(kit) } { provide { DiscreetMessenger(hidden) } { keep_told(v)? } }
         _ => fail unknown(v.part)
     } }
+}
+
+/// Two stay with a media server: one asks who is watching, and one reads what was watched before, which may take minutes.
+/// Each has a layer and a time of its own.
+fn watch_and_recall(v: Visit, kit: arrtery.Kit, hidden: Vec<str>) needs { Outside, Company, Minding, Bell, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+    provide { Recall.Kept } { scope {
+        let reader = fork { provide { Deadline.Given } { with_server(v, kit, hidden, false) ?? () } }
+        let r: Result<(), native.DbTrouble> = .Ok(())
+        let s: Option<arrtery.Snag> = .None
+        try { provide { Deadline.Given } { with_server(v, kit, hidden, true)? } } catch {
+            native.DbTrouble { why, said } => r = .Err(native.DbTrouble { why, said })
+            arrtery.Snag { cause, said, until } => s = .Some(arrtery.Snag { cause, said, until })
+        }
+        Recall.stop()
+        reader.join_ok()
+        if s is .Some(x) { fail x }
+        r?
+    } }
+}
+fn with_server(v: Visit, kit: arrtery.Kit, hidden: Vec<str>, watches: bool) needs { Outside, Deadline, Recall, Company, Minding, Bell, Now, native.Db, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+    match v.part {
+        "plex" => provide { plex.Server(kit) } { provide { DiscreetServer(hidden) } { if watches { watch_server(v)? } else { recall(v) } } }
+        "jellyfin" => provide { jellyfin.Server(kit) } { provide { DiscreetServer(hidden) } { if watches { watch_server(v)? } else { recall(v) } } }
+        _ => fail unknown(v.part)
+    }
 }
 
 /// The same for signing in elsewhere.
@@ -78,7 +102,7 @@ fn hold_source(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs
     }
 }
 /// The same for a grabber. `me`: what it knows this arrtery by.
-fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs { Outside, Holding, Puts, Strings, core.Shelf, core.Ledger } fails { arrtery.Snag } {
+fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs { Outside, Holding, Puts, Strings, std.tasks.Tasks, core.Shelf, core.Ledger } fails { arrtery.Snag } {
     let hidden = secrets_in(c.connection.part, kit)
     match c.connection.part {
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }

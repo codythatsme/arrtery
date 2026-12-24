@@ -255,7 +255,17 @@ fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
     by
 }
 
-fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
+fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, std.tasks.Tasks, arrtery.Grabber, core.Shelf, core.Ledger } {
+    provide { Carried("grabber ${c.connection.id.n}", PORTER_WAITS_MS) } {
+        scope {
+            let porter = fork { Porter.work() }
+            tend_on(c, hidden, me, development)
+            Porter.stop()
+            porter.join_ok()
+        }
+    }
+}
+fn tend_on(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
     let id = c.connection.id.n
     // Another address may be another client, with other jobs under the same numbers.
     let w = Watch { t: Tended { id } }

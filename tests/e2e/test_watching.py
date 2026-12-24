@@ -213,6 +213,24 @@ class Watching(Sofa):
         self.assertEqual(sorted(p["plays"] for p in people), [1200] * 4)
         self.assertEqual(len(self.plays("from=1735689600&kind=film")), sum(1 for p in self.world("watched") if p["unit"] == "copperwing" and p["at"] >= "2025-01-01"))
 
+    def test_years_of_the_past_do_not_hide_who_is_watching_now(self):
+        self.known()
+        for who in ("imke", "teodor"):
+            self.world("watched", who=who, unit="copperwing", at="2024-01-01T20:00:00Z", times=600, every="37h")
+        self.world("trouble", service="plex", how="slow", seconds=12, only="history")
+        plex = self.plex()
+        self.eventually(lambda: self.world.asked("plex", "history"), what="its history to be asked for")
+        began = time.monotonic()
+        stream = self.world("watching", who="rowan", unit="slow-thunder", at=60)["id"]
+        self.shown(1, wait=6)
+        self.world("watching/" + stream, method="DELETE")
+        self.shown(0, wait=6)
+        self.assertLess(time.monotonic() - began, 11, "too slow to tell")
+        self.assertEqual({p["who"]["name"] for p in self.plays()}, {"rowan"}, "the past is here already, so this proves nothing")
+        self.world("trouble", service="plex", how="fine")
+        self.ready(plex)
+        self.assertEqual(len(self.plays()), 1201)
+
     def test_the_days_of_the_front_page_count_what_was_watched(self):
         self.known()
         self.ready(self.plex())
