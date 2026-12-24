@@ -84,7 +84,7 @@ fn Bench.end(move b: Bench) -> () {
     std.sync.Shared.release_mutex(move lib)
 }
 /// One arrtery: its book, the time it thinks it is, and what it was last told.
-struct Mind { me: str, now: u64 = JAN, pages: Pages, desks: Vec<Desk>, hands: Round, lends: Round }
+struct Mind { me: str, now: u64 = JAN, pages: Pages, desks: Vec<Desk>, hands: Round, lends: Round, space: Option<Space> = .None }
 fn a_mind(me: str) -> Mind {
     Mind {
         me: me.clone(), pages: Pages {}, hands: Round {}, lends: Round {},
@@ -156,6 +156,7 @@ fn Bench.chase(b: Bench, mut m: Mind, units: Vec<UnitId>, offers: Vec<(str, arrt
     board.now = m.now
     board.desks = m.desks.clone()
     board.tried = m.pages.tried(TitleId { n: 1 })
+    board.space = m.space
     let all: Vec<Candidate> = []
     for o in offers {
         let c = a_post(o.0, units)
@@ -199,6 +200,24 @@ test "one grabber fails and the other takes over, and the same post under anothe
     // It was opened once to find out, and remembered so that it is not opened again.
     assert m.pages.notes.len() == 1
     assert m.said(.SetAside) == ["Harbour Lights S01E01: Parts of it are gone for good. This upload is set aside."]
+}
+test "nothing is ordered that the disk has no room for, and what is on its way there counts" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let offers: Vec<(str, arrtery.Parcel)> = [hands("good-1"), hands("good-2")]
+    for o in mut offers { o.1.bytes = 3 * GIGA }
+    m.space = .Some(Space { free: 7 * GIGA, total: 100 * GIGA })
+    let no = b.chase(mut m, [u(1)], offers)
+    assert no.orders.is_empty() && no.snags.len() == 1 && no.snags[0].cause == .Storage && no.snags[0].said.starts_with("The disk with your shows has 7 GB free. arrtery leaves 5 GB of it alone.")
+    // Nobody is to blame, so nothing is remembered of it.
+    assert m.pages.notes.is_empty() && m.pages.orders.is_empty()
+    // Somebody made room for one of them.
+    m.space = .Some(Space { free: 10 * GIGA, total: 100 * GIGA })
+    assert b.chase(mut m, [u(1)], offers).orders.len() == 1
+    m.space = .Some((m.space ?? Space { free: 0, total: 0 }).with(3 * GIGA))
+    let second = b.chase(mut m, [u(2)], offers)
+    b.end()
+    assert second.orders.is_empty() && second.snags.len() == 1 && second.snags[0].said.contains("alone and has 3 GB on their way there. This one takes 2.2 GB.")
 }
 test "being killed after anything the outside world saw never doubles, loses or strands a job" {
     for lent in [false, true] { for lost in 0..8 { for lost2 in 0..8 {

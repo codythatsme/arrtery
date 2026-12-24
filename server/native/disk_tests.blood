@@ -168,3 +168,86 @@ test "between two real disks a file is copied piece by piece, and a full one lea
         assert !std.sys.Fs.exists("$far/big")?
     } }
 }
+
+test "a piece of a file is read from where it is asked, and never through a link that nobody meant" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        std.sys.Fs.write("$dir/a", std.bytes.of_str("0123456789"))?
+        std.sys.Fs.symlink("$dir/a", "$dir/link")?
+        let r = Disk.read_begin("$dir/a", false, true)?
+        assert r.bytes == 10 && Disk.read_some(r, 3, 4)? == b"3456" && Disk.read_some(r, 8, 100)? == b"89" && Disk.read_some(r, 10, 1)?.is_empty() && Disk.read_some(r, std.u64.MAX, 1)?.is_empty()
+        Disk.read_end(r)
+        assert (try Disk.read_begin("$dir/link", false, true)) is .Err(DiskTrouble { why: .Unfit, .. })
+        let l = Disk.read_begin("$dir/link", true, true)?
+        assert l.bytes == 10
+        Disk.read_end(l)
+        assert (try Disk.read_begin(dir, true, true)) is .Err(DiskTrouble { why: .Unfit, .. })
+        assert (try Disk.read_begin("$dir/no", true, true)) is .Err(DiskTrouble { why: .Missing, .. })
+    } }
+}
+test "two files are the same when all of their bytes are" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..5_000_000u64]
+        std.sys.Fs.write("$dir/a", film)?
+        std.sys.Fs.write("$dir/b", film)?
+        film[4_999_999] ^= 1
+        std.sys.Fs.write("$dir/c", film)?
+        let far = 0u64
+        assert same_bytes("$dir/a", "$dir/b", { at => far = at; true })? && far == 5_000_000
+        assert !same_bytes("$dir/a", "$dir/c", { _ => true })?
+        std.sys.Fs.write("$dir/c", [1])?
+        assert !same_bytes("$dir/a", "$dir/c", { _ => true })?
+        assert (try same_bytes("$dir/a", "$dir/b", { _ => false })) is .Err(DiskTrouble { why: .Stopped, .. })
+    } }
+}
+test "a new folder and a new file may be used by whoever may use the folder around them" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        for (above, folder, file) in [(0o755u32, 0o755u16, 0o644u16), (0o775, 0o775, 0o664), (0o700, 0o700, 0o600), (0o777, 0o777, 0o666)] {
+            std.sys.Fs.create_dir_mode("$dir/$above", 0o700)?
+            // Whatever the process itself would take away from it.
+            chmod("$dir/$above", above)?
+            assert Disk.folder("$dir/$above/a")? && !Disk.folder("$dir/$above/a")?
+            assert std.sys.Fs.stat("$dir/$above/a")?.mode & 0o777 == folder
+            std.sys.Fs.write("$dir/$above/a/f", [1])?
+            chmod("$dir/$above/a/f", 0o600)?
+            Disk.fit("$dir/$above/a/f")?
+            assert std.sys.Fs.stat("$dir/$above/a/f")?.mode & 0o777 == file
+        }
+        assert (try Disk.folder("$dir/no/a")) is .Err(DiskTrouble { why: .Missing, .. })
+        std.sys.Fs.write("$dir/f", [1])?
+        assert (try Disk.folder("$dir/f")) is .Err(DiskTrouble { why: .Taken, .. })
+        // It is a program of somebody's, and stays one.
+        chmod("$dir/f", 0o750)?
+        chmod(dir, 0o755)?
+        Disk.fit("$dir/f")?
+        assert std.sys.Fs.stat("$dir/f")?.mode & 0o777 == 0o754
+    } }
+}
+fn chmod(path: str, mode: u32) needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("chmod")
+    c.args = ["0${mode / 64 % 8}${mode / 8 % 8}${mode % 8}", path.clone()]
+    let _ = std.sys.run_batch([move c], 1)?
+}
+test "what is taken away is that and nothing else" {
+    provide { std.sys.Host, C } { provide { Disk.Real } {
+        let temp = folder()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().clone()
+        std.sys.Fs.make_dir_all("$dir/full/deep")?
+        std.sys.Fs.write("$dir/full/a", [1])?
+        std.sys.Fs.symlink("$dir/full", "$dir/link")?
+        assert Disk.remove("$dir/link")? && std.sys.Fs.exists("$dir/full/a")?
+        assert !Disk.remove("$dir/link")?
+        assert (try Disk.remove("$dir/full")) is .Err(DiskTrouble { why: .Taken, .. })
+        assert Disk.remove("$dir/full/a")? && Disk.remove("$dir/full/deep")? && Disk.remove("$dir/full")?
+        assert !std.sys.Fs.exists("$dir/full")?
+    } }
+}

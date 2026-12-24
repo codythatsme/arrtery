@@ -1,0 +1,149 @@
+/// What is on the disks before anything happens, and what is on them afterwards.
+namespace app.kill
+
+/// One file: where it is, and what is in it. `minutes` 0: no video, but these words.
+struct Lies { path: str, minutes: u64 = 43, words: str = "" }
+struct Tale {
+    film: bool = false
+    units: Vec<u64> = [1]                 // what was ordered: numbers of episodes
+    job: Vec<Lies>
+    library: Vec<Lies> = []               // strangers' files in the library
+    ours: Vec<(Lies, Vec<u64>)> = []      // and files we know, with their episodes
+    lends: bool = false
+    one_disk: bool = false                // the grabber leaves its things on the disk of the library
+    replaces: bool = false
+}
+
+const STEM: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E0"
+fn tale(name: str) -> Tale {
+    match name {
+        // A film with everything that comes along.
+        "film" => Tale {
+            film: true
+            job: [
+                Lies { path: "Paper.Lanterns.2024.1080p.WEB.x264-NONE.mkv", minutes: 101 }, Lies { path: "Paper.Lanterns.2024.1080p.WEB.x264-NONE.nl.srt", minutes: 0, words: "Hallo" }
+                Lies { path: "Subs/2_English.srt", minutes: 0, words: "Hello" }, Lies { path: "Sample/paper.lanterns.sample.mkv", minutes: 1 }, Lies { path: "read me.txt", minutes: 0, words: "We did this" }, Lies { path: "setup.exe", minutes: 0, words: "MZ" }
+            ]
+        }
+        // Six episodes in five files, one of which is no good, and one that nobody ordered.
+        "pack" | "pack-from-afar" => Tale {
+            units: [1, 2, 3, 4, 5], one_disk: name == "pack"
+            job: [
+                Lies { path: "Harbour.Lights.S01E01.1080p.WEB.x264-NONE.mkv" }, Lies { path: "Harbour.Lights.S01E02E03.1080p.WEB.x264-NONE.mkv", minutes: 86 }, Lies { path: "Harbour.Lights.S01E04.1080p.WEB.x264-NONE.mkv", minutes: 3 }
+                Lies { path: "Harbour.Lights.S01E05.1080p.WEB.x264-NONE.mkv" }, Lies { path: "Harbour.Lights.S01E05.1080p.WEB.x264-NONE.en.forced.srt", minutes: 0, words: "Hm" }, Lies { path: "Featurettes/Making of.mkv", minutes: 9 }
+            ]
+        }
+        // The same from a program that goes on using them, from another disk and from the same one.
+        "lent" | "linked" => Tale {
+            units: [1, 2], lends: true, one_disk: name == "linked"
+            job: [Lies { path: "Harbour.Lights.S01E01.1080p.WEB.x264-NONE.mkv" }, Lies { path: "Harbour.Lights.S01E02.1080p.WEB.x264-NONE.mkv" }]
+        }
+        // Better copies of two that are here, one of them under a name of its own.
+        "better" | "better-linked" => Tale {
+            units: [1, 2], replaces: true, lends: name == "better-linked", one_disk: name == "better-linked"
+            job: [Lies { path: "Harbour.Lights.S01E01.1080p.WEB.x264-NONE.mkv" }, Lies { path: "Harbour.Lights.S01E02.1080p.WEB.x264-NONE.mkv" }]
+            ours: [(Lies { path: "${STEM}1 - Low Water.mkv", minutes: 42 }, [1]), (Lies { path: "Harbour Lights (2021)/old/two.avi", minutes: 41 }, [2])]
+        }
+        // Somebody has the very names, once of the very size.
+        "taken" | "taken-here" => Tale {
+            units: [1, 2], one_disk: name == "taken-here"
+            job: [Lies { path: "Harbour.Lights.S01E01.1080p.WEB.x264-NONE.mkv" }, Lies { path: "Harbour.Lights.S01E01.1080p.WEB.x264-NONE.en.srt", minutes: 0, words: "Hello" }, Lies { path: "Harbour.Lights.S01E02.1080p.WEB.x264-NONE.mkv" }]
+            library: [Lies { path: "${STEM}1 - Low Water.mkv", minutes: 44 }, Lies { path: "${STEM}2 - High Water.mkv", minutes: 0, words: "mine" }]
+        }
+        _ => Tale { job: [] }
+    }
+}
+
+fn put_down(at: str, l: Lies, seed: u8) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(at) ?? "/")?
+    let b = if l.minutes == 0 { std.bytes.of_str(l.words) } else { reel.Reel { minutes: l.minutes, seed, bytes: l.minutes * 500, captions: ["dut"], width: if l.minutes == 42 { 1280 } else { 1920 }, height: if l.minutes == 42 { 720 } else { 1080 } }.file() }
+    std.sys.Fs.write(at, b)?
+}
+
+fn down(top: str, t: Tale) -> arrtery.Place { if t.one_disk { arrtery.Place { root: root_for(t), path: "down" } } else { arrtery.Place { root: arrtery.MACHINE, path: arrtery.cut("$top/down", 1, "$top/down".len()) } } }
+fn root_for(t: Tale) -> str { if t.film { "films" } else { "tv" } }
+
+fn lay_out(top: str, t: Tale) needs { native.Db, core.Ledger, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError } {
+    store.migrate("$top/before")?
+    for id in app.ROOTS {
+        std.sys.Fs.make_dir_all("$top/$id")?
+        std.sys.Fs.write("$top/$id/.arrtery-folder", std.bytes.of_str("folder mark-of-$id\n"))?
+    }
+    store.set_roots(app.ROOTS[..].to_vec().map({ id => store.Root { id: id.clone(), path: "$top/$id", mark: "mark-of-$id" } }), false, 1)?
+    store.set("me", "k1")?
+    let folder = if t.one_disk { "$top/${root_for(t)}/down" } else { "$top/down" }
+    let seed: u8 = 1
+    for l in t.job {
+        put_down("$folder/$POST.[$JOB]/${l.path}", l, seed)?
+        seed += 1
+    }
+    // Somebody's own videos are in the folder of the title, or it would get another one.
+    let home: Option<arrtery.Place> = if t.library.is_empty() { .None } else { .Some(arrtery.Place { root: "tv", path: "Harbour Lights (2021)" }) }
+    let title = store.add_title(store.NewTitle { kind: if t.film { .Film } else { .Show }, lead: "list", name: if t.film { "Paper Lanterns" } else { "Harbour Lights" }, home }, 1)?
+    let facts = if t.film { arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Paper Lanterns", year: .Some(2024) }, minutes: 100, out: "2024-03-01" } } else {
+        let list: Vec<arrtery.Episode> = []
+        for (i, name) in [(1u32, "Low Water"), (2, "High Water"), (3, "Salt"), (4, "Glass"), (5, "Rope")] { list.push(arrtery.Episode { season: 1, episode: i, title: name.clone(), airs: "2021-02-0$i", minutes: 45 }) }
+        arrtery.Facts { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021) }, minutes: 45, episodes: list }
+    }
+    let _ = store.keep_facts(title, "list", facts, false, 2)?
+    let _ = store.want_title(title, .All, 3)?
+    let .Some(f) = store.folio(title)? else { return }
+    let units = f.units.map({ u => u.id })
+    for (l, episodes) in t.ours {
+        seed += 1
+        let path = "$top/${root_for(t)}/${l.path}"
+        put_down(path, l, seed)?
+        let file = core.File { id: core.FileId { n: 0 }, title, units: some_of(units, episodes), place: arrtery.Place { root: root_for(t), path: l.path.clone() }, bytes: std.sys.Fs.stat(path)?.len, look: .Some(.P720), added: 1 }
+        native.write { mut tx => store.put_file(mut tx, file)? }?
+    }
+    for l in t.library {
+        seed += 1
+        put_down("$top/${root_for(t)}/${l.path}", l, seed)?
+    }
+    let order = core.Order { title, units: some_of(units, t.units), what: "It", grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "$POST", prints: ["p"], look: .Some(.P1080), made: 5, replaces: t.replaces }
+    let _ = core.Ledger.open(order, arrtery.Parcel { kind: "text/x-kill", body: [1], prints: ["p"] }, [], [])?
+}
+fn some_of(units: Vec<core.UnitId>, numbers: Vec<u64>) -> Vec<core.UnitId> { numbers.map({ n => units[n - 1] }) }
+
+/// What a server does that was started just now: it goes through its folders, and looks at its grabber again and again.
+fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core.Ledger, core.Names, app.Roots, app.Puts, app.Errands, app.Doings, app.Bell, app.Now, Steps } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError, std.Malformed } {
+    let t = tale(std.sys.Fs.read_text("$top/tale")?)
+    for r in store.roots()? { let _ = app.go_through(r)? }
+    provide { Finished(top, t.lends, down(top, t)) } { provide { app.Overheard(1), MortalDisk, MortalLibrary, MortalLedger } { provide { app.Disk.Rooted(true) } { provide { core.Shelf.Filing } {
+        for _ in 0u64..12 {
+            let r = core.tend(core.ConnectionId { n: 1 }, "k1", app.Now.seconds())
+            if r.ours is .Some(s) { fail s.clone() }
+            if core.Ledger.running(.None)?.is_empty() { break }
+        }
+    } } } }
+    for r in store.roots()? { let _ = app.go_through(r)? }
+    for o in core.Ledger.running(.None)? { say("it is not over: ${if o.hitch is .Some(h) { h.said.clone() } else { "nobody says why" }}")? }
+    say("steps ${Steps.taken()}")?
+}
+
+fn check(top: str) needs { native.Db, std.sys.Fs, std.sys.Stdio } fails { native.DbTrouble, std.sys.IoError } { for l in things(top)? { say(l)? } }
+
+/// One line for each thing there is, in an order of its own.
+fn things(top: str) -> Vec<str> needs { native.Db, std.sys.Fs } fails { native.DbTrouble, std.sys.IoError } {
+    let out: Vec<str> = []
+    let todo: Vec<str> = ["films", "tv", "down"]
+    while todo.try_pop() is .Some(d) {
+        for e in std.sys.Fs.list("$top/$d") ?? [] {
+            let p = "$d/${e.name}"
+            if e.kind == .Dir { todo.push(p); continue }
+            let h = std.hash.Xxh64.new(0)
+            h.update(std.sys.Fs.read("$top/$p")?)
+            out.push("disk ${h.finish()} $p")
+        }
+    }
+    out.append_cloned(native.column<str>(sql"SELECT 'file ' || f.root || '/' || f.path || ' ' || f.bytes || ' ' || coalesce(f.look, '-') || ' ' || f.length_ms || ' units ' || (SELECT group_concat(unit) FROM (SELECT unit FROM file_unit x WHERE x.file = f.id ORDER BY at)) || ' of ' || coalesce(f.brought_by, 'nobody') FROM file f")?)
+    out.append_cloned(native.column<str>(sql"SELECT 'track ' || f.path || ' ' || t.kind || ' ' || t.language || t.for_deaf || t.foreign_only || ' ' || coalesce(t.path, 'inside') FROM track t JOIN file f ON f.id = t.file")?)
+    out.append_cloned(native.column<str>(sql"SELECT 'inside ' || f.path || ' ' || i.width || ' ' || i.bytes || i.trouble FROM inside i JOIN file f ON f.id = i.file")?)
+    out.append_cloned(native.column<str>(sql"SELECT 'newcomer ' || path FROM newcomer_file")?)
+    out.append_cloned(native.column<str>(sql"SELECT 'filing ' || to_path || ' ' || done FROM filing")?)
+    out.append_cloned(native.column<str>(sql"SELECT 'order ' || stage || ' ' || how FROM orders")?)
+    out.append_cloned(native.column<str>(sql"SELECT 'news ' || said FROM news")?)
+    if native.column<str>(sql"PRAGMA integrity_check")? != ["ok"] { out.push("the database is broken") }
+    out.sort()
+    out
+}

@@ -7,7 +7,7 @@ namespace app
 const GONE_THROUGH_EVERY: u64 = 6 * 3_600
 
 /// One of these for each root, so that a disk that hangs keeps nobody from the other.
-pub fn keep_stock(id: str) needs { native.Db, Roots, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn keep_stock(id: str) needs { native.Db, native.Disk, Roots, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let hand: Hand = if id == "tv" { .Shows } else { .Films }
     let last: Option<(str, u64)> = .None              // which path, and when by the clock that only runs
     let wait: u64 = 200
@@ -45,7 +45,7 @@ fn look_twice(r: store.Root, seen: Vec<core.Entry>) needs { native.Db, Bell } fa
 }
 
 /// False: it was stopped before the end, or the disk is not the one we know after all.
-fn go_through(r: store.Root) -> bool needs { native.Db, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn go_through(r: store.Root) -> bool needs { native.Db, native.Disk, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let id = r.id.clone()
     // What is on the books now is what this look can judge. Whatever is added while it goes on is not.
     let believed = store.files_in_root(id)?
@@ -80,6 +80,8 @@ fn go_through(r: store.Root) -> bool needs { native.Db, Errands, Doings, Bell, N
     if !w.videos.is_empty() { look_twice(r, w.videos)? }
     let s = store.take_stock(core.Sweep { root: id, at: now, seen: w.videos.clone(), blind: w.blind.clone(), mark, snag }, w.captions, believed)?
     if s.away != "" { return false }
+    let cleared = clear_halves(r, w.halves)?
+    if cleared > 0 { note("$cleared half-written copies in ${r.path} were left from when arrtery was stopped, and are gone.") }
     let words: Vec<str> = []
     if never || s != (store.Stock {}) {
         words = ["recognition", "titles", "overview", "news"]

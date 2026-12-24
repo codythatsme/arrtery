@@ -1,0 +1,290 @@
+/// Streams made to be sent and not to be kept: MPEG-TS as it comes from an aerial, a disc or a television's recorder,
+/// and the older kind that DVDs have (ISO/IEC 13818-1). Nothing in them says how long they are, so the clock at the
+/// beginning is held against the one at the end. What the picture is stands in the picture.
+namespace media
+
+/// How packets lie in it: where the first begins, and how far apart they are.
+@derive(Copy, Eq, Show) struct Packets { from: u64, apart: u64 }
+
+fn packets_in(b: [u8]) -> Option<Packets> {
+    // Discs put four bytes with the time in front of each, and some receivers sixteen behind it.
+    for apart in [188u64, 192, 204] {
+        for from in 0..std.num.min(apart, b.len) {
+            let (at, n) = (from, 0u64)
+            while at < b.len && n < 8 && b[at] == 0x47 {
+                at += apart
+                n += 1
+            }
+            if n >= 8 || (n >= 3 && at >= b.len) { return .Some(Packets { from, apart }) }
+        }
+    }
+    .None
+}
+
+/// Clocks in these go round after 26 and a half hours.
+const ROUND: u64 = 8_589_934_592
+fn between(first: u64, last: u64) -> u64 { ((if last < first { last + ROUND } else { last }) - first) / 90 }
+
+/// How much of the beginning is looked at before giving up on the picture, and how much of the end for a clock.
+const STEP: u64 = 524_288
+const STEPS: u64 = 6
+
+struct Voice { pid: u64, codec: str, picture: bool = false }
+struct Stream {
+    programs: Vec<u64> = []               // where each program says what is in it
+    table: Vec<u8> = []                   // what one of them says, as far as it has come
+    voices: Vec<Voice> = []
+    first: Option<u64> = .None
+    last: Option<u64> = .None
+    shape: Shape = Shape {}
+    codec: str = ""
+}
+
+fn look_stream(mut w: Window, p: Packets) -> Video needs { Bytes } fails { NoVideo, Unread } {
+    let v = Video { wrap: .Stream }
+    let s = Stream {}
+    let picture = std.bytes.Bytes.new()   // the first of it, put together again
+    let at = p.from
+    for _ in 0..STEPS {
+        let b = w.take(at, STEP / p.apart * p.apart)?
+        if b.len() < 188 { break }
+        read_packets(mut s, mut v, b, p.apart, mut picture)
+        at += b.len() / p.apart * p.apart
+        let film = s.voices.find({ x => x.picture })
+        if film is .Some(f) {
+            s.codec = f.codec.clone()
+            if shape_in_stream(f.codec, picture.view_of()) is .Some(found) { s.shape = found }
+            if s.shape.width > 0 || !(f.codec is "h264" | "hevc" | "mpeg2" | "mpeg1") { break }
+        }
+    }
+    if s.voices.is_empty() { fail NoVideo { said: "It is a recording, and does not say what is in it." } }
+    v.codec = s.codec.clone()
+    v.width = s.shape.width
+    v.height = s.shape.height
+    v.rate = s.shape.rate
+    v.light = light_of(s.shape.light)
+    if s.first is .Some(first) {
+        let tail = std.num.max(p.from, w.size - std.num.min(w.size, STEP))
+        // In step with the packets from the beginning, and if some bytes went missing on the way, wherever they are now.
+        let from = p.from + (tail - p.from) / p.apart * p.apart
+        let b = w.take(from, w.size - from)?
+        let again = if byte_at(b, 0) == 0x47 { Packets { from: 0, apart: p.apart } } else { packets_in(b) ?? Packets { from: b.len(), apart: p.apart } }
+        s.last = .None
+        read_clocks(mut s, b, again)
+        if s.last is .Some(last) { v.length_ms = between(first, last) }
+    }
+    v
+}
+
+fn read_packets(mut s: Stream, mut v: Video, b: [u8], apart: u64, mut picture: std.bytes.Bytes) -> () {
+    let at: u64 = 0
+    while at + 188 <= b.len {
+        let one = b[at..at + 188]
+        at += apart
+        let .Some((pid, begins, body)) = opened(one) else { continue }
+        if pid == 0 && begins && s.programs.is_empty() { s.programs = programs_in(one[body..]) }
+        // A disc with thirty languages says more than fits into one packet.
+        if s.voices.is_empty() && s.programs.contains(pid) && (begins || !s.table.is_empty()) {
+            if begins { s.table.clear() }
+            s.table.append_copy(one[body..].to_vec())
+            let from = 1 + byte_at(s.table, 0)
+            if be(s.table, from + 1, 2) & 0xFFF <= s.table.len() - std.num.min(s.table.len(), from + 3) || s.table.len() > 4_200 { s.voices = voices_in(mut v, s.table) }
+        }
+        let film = s.voices.find_index({ x => x.picture && x.pid == pid })
+        if film is .Some(_) {
+            let from = body
+            if begins {
+                note_time(mut s, one[body..])
+                from = std.num.min(188, body + 9 + byte_at(one, body + 8))
+            }
+            // Nothing is of use before the beginning of something.
+            if (begins || picture.len() > 0) && picture.len() < 4_194_304 { picture.push_bytes(one[from..]) }
+        }
+    }
+}
+fn read_clocks(mut s: Stream, b: [u8], p: Packets) -> () {
+    let at = p.from
+    while at + 188 <= b.len {
+        let one = b[at..at + 188]
+        at += p.apart
+        if opened(one) is .Some((pid, begins, body)) && begins && s.voices.any({ x => x.picture && x.pid == pid }) { note_time(mut s, one[body..]) }
+    }
+}
+/// Whose a packet is, whether something begins in it, and where its own bytes do.
+fn opened(b: [u8]) -> Option<(u64, bool, u64)> {
+    if b[0] != 0x47 || b[1] & 0x80 != 0 { return .None }
+    let how = b[3] >> 4 & 3
+    if how & 1 == 0 { return .None }
+    let body: u64 = if how == 3 { 5 + b[4].to_u64() } else { 4 }
+    if body >= 188 { return .None }
+    .Some((be(b, 1, 2) & 0x1FFF, b[1] & 0x40 != 0, body))
+}
+fn note_time(mut s: Stream, b: [u8]) -> () {
+    if be(b, 0, 3) != 1 || byte_at(b, 7) & 0x80 == 0 { return }
+    let t = clock_at(b, 9)
+    if s.first is .None { s.first = .Some(t) }
+    // Pictures are sent in another order than they are shown in, by a few at most.
+    if s.last is .Some(l) && t < l && l - t < ROUND / 2 { return }
+    s.last = .Some(t)
+}
+/// 33 bits, with a one between them here and there.
+fn clock_at(b: [u8], at: u64) -> u64 { (be(b, at, 1) >> 1 & 7) << 30 | (be(b, at + 1, 2) >> 1) << 15 | be(b, at + 3, 2) >> 1 }
+
+/// A table that begins in this packet: from behind its length, to where its checksum begins.
+fn table_in(b: [u8], id: u64) -> Option<[u8]> {
+    let at = 1 + byte_at(b, 0)
+    if byte_at(b, at) != id { return .None }
+    let n = be(b, at + 1, 2) & 0xFFF
+    let end = std.num.min(at + 3 + n - std.num.min(n, 4), b.len)
+    if at + 3 > end { return .None }
+    .Some(b[at + 3..end])
+}
+fn programs_in(b: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let .Some(t) = table_in(b, 0) else { return out }
+    let at: u64 = 5
+    while at + 4 <= t.len {
+        if be(t, at, 2) != 0 { out.push(be(t, at + 2, 2) & 0x1FFF) }
+        at += 4
+    }
+    out
+}
+fn voices_in(mut v: Video, b: [u8]) -> Vec<Voice> {
+    let out: Vec<Voice> = []
+    let .Some(t) = table_in(b, 2) else { return out }
+    let at = 9 + (be(t, 7, 2) & 0xFFF)
+    // Discs number their voices in a way of their own, and say so.
+    let disc = false
+    for i in 9..std.num.min(at, t.len) { if is_at(t, i, "HDMV") { disc = true } }
+    while at + 5 <= t.len {
+        let kind = byte_at(t, at)
+        let pid = be(t, at + 1, 2) & 0x1FFF
+        let end = std.num.min(at + 5 + (be(t, at + 3, 2) & 0xFFF), t.len)
+        let voice = voice_of(mut v, kind, pid, t[at + 5..end], disc)
+        if voice is .Some(x) { out.push(x.clone()) }
+        at = end
+    }
+    out
+}
+/// Notes one voice, and answers it when it is the picture or something else worth following.
+fn voice_of(mut v: Video, kind: u64, pid: u64, about: [u8], disc: bool) -> Option<Voice> {
+    let picture = match kind {
+        1 => "mpeg1"
+        2 => "mpeg2"
+        0x10 => "mpeg4"
+        0x1B => "h264"
+        0x24 => "hevc"
+        0x33 => "vvc"
+        0xEA => "vc1"
+        _ => ""
+    }
+    if picture != "" { return .Some(Voice { pid, codec: picture, picture: true }) }
+    let sound = match kind {
+        3 | 4 => "mp2"
+        0x0F | 0x11 => "aac"
+        0x81 => "ac3"
+        0x82 | 0x85 | 0x86 => if disc { "dts" } else { "" }
+        0x83 => if disc { "truehd" } else { "" }
+        0x84 | 0x87 | 0xA1 => "eac3"
+        0x80 => if disc { "pcm" } else { "" }
+        _ => ""
+    }
+    let (said, narrated, deaf) = ("", false, false)
+    let words: Vec<Captions> = []
+    let at: u64 = 0
+    // What a voice is and speaks stands in short notes behind it.
+    while at + 2 <= about.len {
+        let note = byte_at(about, at)
+        let end = std.num.min(at + 2 + byte_at(about, at + 1), about.len)
+        let b = about[at + 2..end]
+        at = end
+        match note {
+            0x0A => {
+                said = tongue(letters(b, 0))
+                narrated = byte_at(b, 3) == 3
+                deaf = byte_at(b, 3) == 2
+            }
+            0x6A => sound = "ac3"
+            0x7A => sound = "eac3"
+            0x7B => sound = "dts"
+            0x05 => sound = match four(b, 0) { "AC-3" => "ac3", "EAC3" => "eac3", "DTS1" | "DTS2" | "DTS3" => "dts", "Opus" => "opus", _ => sound }
+            // Pictures of words, and pages of a teletext.
+            0x59 => for i in 0..b.len / 8 { words.push(Captions { language: tongue(letters(b, i * 8)), codec: "dvb", for_deaf: byte_at(b, i * 8 + 3) >> 4 == 2 }) }
+            0x56 => for i in 0..b.len / 5 {
+                let sort = byte_at(b, i * 5 + 3) >> 3
+                if sort is 2 | 5 { words.push(Captions { language: tongue(letters(b, i * 5)), codec: "teletext", for_deaf: sort == 5 }) }
+            }
+            _ => {}
+        }
+    }
+    if v.sounds.len() + v.captions.len() >= MOST_TRACKS { return .None }
+    v.captions.append_cloned(words)
+    if kind == 0x90 || kind == 0x92 { v.captions.push(Captions { language: said, codec: if kind == 0x90 { "pgs" } else { "textst" }, for_deaf: deaf }) }
+    else if sound != "" { v.sounds.push(Sound { language: said, codec: sound.clone(), described: narrated }) }
+    else { return .None }
+    .Some(Voice { pid, codec: sound })
+}
+fn letters(b: [u8], at: u64) -> str { if at + 3 <= b.len { std.text.from_utf8_lossy(b[at..at + 3]) } else { "" } }
+
+// ---- as on a DVD
+
+fn look_disc(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+    let v = Video { wrap: .Disc }
+    let (first, last, met): (Option<u64>, Option<u64>, Vec<u64>) = (.None, .None, [])
+    for step in 0..STEPS {
+        let b = w.take(step * STEP, STEP)?
+        read_packs(mut v, mut met, b, mut first, mut last)
+        if b.len() < STEP || (v.width > 0 && step > 0) { break }
+    }
+    if v.width == 0 && met.is_empty() { fail NoVideo { said: "It is a copy of a disc, and there is no picture in it." } }
+    let from = w.size - std.num.min(w.size, STEP)
+    last = .None
+    let nothing: Option<u64> = .None
+    let after: Vec<u64> = met.clone()
+    let end = Video { wrap: .Disc, width: 1 }
+    read_packs(mut end, mut after, w.take(from, STEP)?, mut nothing, mut last)
+    // Where several films are on one disc the clock begins anew with each, and nobody can tell from here.
+    if first is .Some(a) && last is .Some(z) && z > a { v.length_ms = between(a, z) }
+    v
+}
+/// Each part begins with 00 00 01 and a number that says what it is.
+fn read_packs(mut v: Video, mut met: Vec<u64>, b: [u8], mut first: Option<u64>, mut last: Option<u64>) -> () {
+    let at: u64 = 0
+    while at + 14 < b.len {
+        at = b.find_byte(at, b.len, 1)
+        if at + 14 >= b.len { return }
+        if at < 2 || b[at - 1] != 0 || b[at - 2] != 0 {
+            at += 1
+            continue
+        }
+        let kind = byte_at(b, at + 1)
+        at += 2
+        if kind == 0xBA {
+            // The newer of the two ways to write the time has a 01 in front, the older a 0010.
+            let t = if byte_at(b, at) >> 6 == 1 { (be(b, at, 1) >> 3 & 7) << 30 | (be(b, at, 1) & 3) << 28 | be(b, at + 1, 1) << 20 | (be(b, at + 2, 1) >> 3) << 15 | (be(b, at + 2, 1) & 3) << 13 | be(b, at + 3, 1) << 5 | be(b, at + 4, 1) >> 3 } else { clock_at(b, at) }
+            if first is .None { first = .Some(t) }
+            last = .Some(t)
+            continue
+        }
+        if kind == 0xB3 && v.width == 0 {
+            let s = shape_mpeg(b[at..])
+            v.width = s.width
+            v.height = s.height
+            v.rate = s.rate
+            v.codec = "mpeg1"
+        }
+        // Only the newer of the two has this one.
+        if kind == 0xB5 && v.codec == "mpeg1" { v.codec = "mpeg2" }
+        if kind < 0xBD || kind > 0xEF { continue }
+        let n = be(b, at, 2)
+        // Sounds and words that are not MPEG's own share one number, and their first byte tells them apart.
+        let voice = if kind == 0xBD { 0x100 + byte_at(b, at + 5 + byte_at(b, at + 4)) } else { kind }
+        if kind != 0xBE && kind != 0xBF && kind < 0xE0 && !met.contains(voice) && met.len() < MOST_TRACKS {
+            met.push(voice)
+            let codec = if voice < 0x100 { "mp2" } else if voice >> 3 == 0x30 { "ac3" } else if voice >> 3 == 0x31 { "dts" } else if voice >> 3 == 0x34 { "pcm" } else { "" }
+            if codec != "" { v.sounds.push(Sound { codec }) } else if voice >> 5 == 0x9 { v.captions.push(Captions { codec: "vobsub" }) }
+        }
+        // What is inside a picture is looked at, because the size of it is there. The rest is stepped over.
+        if kind < 0xE0 { at += 2 + n }
+    }
+}
