@@ -7,9 +7,10 @@
             self.eventually(lambda: ...)                    # waits, then fails with what it last saw
             self.world("clock", advance="6h")               # docs/world.md has the rest
             self.server.die_when("sabnzbd", "addfile", "after")
+            self.server.pull("die after order.held 2")      # server/app/strings.blood has the rest
 
 Every test has its own world, server and folder, on free ports. They are always stopped and removed. When a test
-fails, the server's log, the world's log and every request between them are kept in out/e2e/<test>/.
+fails, the server's log and database, the world's log and every request between them are kept in out/e2e/<test>/.
 """
 import atexit
 import http.client
@@ -200,6 +201,8 @@ class Server:
         self.port, self.running = free_port(), None
         self.env = dict(os.environ, ARRTERY_HOME=self.home, ARRTERY_PORT=str(self.port), **env)
         self.env.pop("ARRTERY_ALLOW_REAL", None)
+        self.strings = os.path.join(folder, "strings")
+        self.env["ARRTERY_STRINGS"] = self.strings
         if world:
             self.env.update(ARRTERY_WORLD=world.address, ARRTERY_CLOCK_FILE=world.clock_file)
         self.address = "http://127.0.0.1:{}".format(self.port)
@@ -258,6 +261,20 @@ class Server:
         """Kill it at the very moment it asks `service` for something with `contains` in it: before the service has
         heard, after it has acted but before the answer, or once the answer is sent. Then `wait_dead`."""
         self.world("snare", pid=self.running.pid, service=service, contains=contains, when=when, skip=skip)
+
+    def pull(self, *lines):
+        """Strings inside arrtery: "die after order.held 2", "apart", "slow 3000". What was pulled before is let go."""
+        with open(self.strings + ".new", "w") as f:
+            f.write("\n".join(lines))
+        os.replace(self.strings + ".new", self.strings)
+
+    def passed(self):
+        """Every place with a name that it came by, in order, since the beginning."""
+        try:
+            with open(self.strings + ".passed") as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
 
     def wait_dead(self, wait=30):
         try:
@@ -369,7 +386,9 @@ class E2E(unittest.TestCase):
             (there / "requests.json").write_text(json.dumps(self.world("requests"), indent=1, ensure_ascii=False))
         except (OSError, AssertionError):
             pass
-        for f in (self.server.log, self.world.log):
+        # The server may still be writing: what is in its database now is in both files.
+        db = os.path.join(self.server.home, "arrtery.db")
+        for f in (self.server.log, self.server.strings + ".passed", self.world.log, db, db + "-wal"):
             if os.path.exists(f):
                 shutil.copy(f, there)
         # Past unittest's own buffering, which differs between versions of Python.

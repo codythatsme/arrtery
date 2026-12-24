@@ -1,0 +1,259 @@
+"""arrtery is killed at every place in its code that has a name, and at any moment, all the way from a wish to a file in its
+place. After each death it is looked at at once: whatever it says then has to be true. In the end everything is here,
+nothing was fetched twice, and no file of anybody else was touched.
+
+    ARRTERY_SEED=42 ./dev e2e -k at_any_moment       the same moments again
+    ARRTERY_LONG=1 ./dev e2e -k at_any_moment        ten times as many of them
+"""
+import hashlib
+import http.client
+import os
+import random
+import sqlite3
+import sys
+import time
+import unittest
+
+import harness
+from test_fetching import Fetching
+
+LONG = os.environ.get("ARRTERY_LONG") == "1"
+FILMS = ["copperwing", "slow-thunder", "marrow-and-tin", "two-moons", "button-museum", "seven-umbrellas", "gravelmouth", "red-ferryman", "tram-5", "thirteen-chairs", "small-hours", "madame-vire",
+         "paper-lighthouse", "brennau", "underwater-piano", "cloud-inspector", "ferry-sleeps", "pemberly-sky", "small-regrets", "salt-winter-king", "night-bus-vermilion", "dust-never-lands", "parallel-parking", "arlo-penn"]
+
+
+def folded(path):
+    with open(path, "rb") as f:
+        return hashlib.sha1(f.read(1 << 20)).hexdigest(), os.path.getsize(path)
+
+
+class Dying(Fetching):
+    """A client that needs half a second, and a clock that runs ten times as fast, so that a life is short."""
+    seconds = 4
+
+    def setUp(self):
+        super().setUp()
+        self.world("clock", pace=10)
+        self.asked = []                 # (our id, how many of its units should come)
+        self.deaths, self.proven, self.dead = [], set(), set()
+        # What is not ours: beside our folders, in them, at the client and in the folder where it leaves its things.
+        self.complete = os.path.join(self.world.home, "downloads", "complete")
+        self.strangers = {}
+        for folder, path in ((self.films, "Holiday 2019/beach.mkv"), (self.films, "Copperwing (2025)/my notes.txt"), (self.films, "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.txt"),
+                             (self.tv, "The Kettle/not a show.txt"), (self.complete, "Somebody.Elses.Download/theirs.mkv"), (self.complete, "movies/loose.mkv")):
+            self.strangers[self.put(folder, path, 5000)] = None
+        for f in self.strangers:
+            self.strangers[f] = folded(f)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.settled()
+
+    # What must hold ----------------------------------------------------------------------------------------------
+
+    def ours(self, folder):
+        """Every file in a library folder that is not somebody else's."""
+        return [f for f in self.on_disk(folder) if os.path.join(folder, f) not in self.strangers]
+
+    def all_units(self):
+        return [(id, k, u) for id, _ in self.asked for k, u in self.units(id).items()]
+
+    def truthful(self, everything=False):
+        """What it says of each thing just now is so. What was here and well is asked about again at the end only."""
+        said = {t["id"]: t["status"] for t in self.titles()}
+        for id, which, u in [(id, k, u) for id, _ in self.asked if everything or id not in self.proven for k, u in self.units(id).items()]:
+            where = "{} {}".format(id, which)
+            if u["status"] == "here":
+                path = u["file"]["path"]
+                self.assertTrue(os.path.isfile(path), "{} is said to be at {}".format(where, path))
+                self.assertGreater(os.path.getsize(path), 50_000, path)
+                if said.get(id) == "here":
+                    self.proven.add(id)
+            elif u["status"] in ("wanted", "suspect"):
+                self.assertTrue(u["said"], "{} is {} and nobody says why".format(where, u["status"]))
+        for o in self.orders()["now"] + self.orders()["next"]:
+            self.assertTrue(o["said"], o)
+
+    def coming(self):
+        """How many of the titles are not here yet. One question."""
+        there = {t["id"] for t in self.titles() if t["status"] == "here"}
+        return len([id for id, _ in self.asked if id not in there])
+
+    def missing(self):
+        out = []
+        for id, n in self.asked:
+            here = [u for u in self.units(id).values() if u["status"] == "here"]
+            if len(here) < n:
+                out.append("{}: {} of {}. {}".format(id, len(here), n, {(u["status"], u["said"]) for u in self.units(id).values() if u["status"] not in ("here", "unwanted")}))
+        return out
+
+    def parcels(self):
+        """The posts the client was given, each as often as it began one."""
+        out = {}
+        for r in self.world.asked("sabnzbd"):
+            body = r.get("body") or ""
+            if "addfile" in body and 'name="nzbname"' in body:
+                name = body.split('name="nzbname"')[1][:300].strip().split("\r\n")[0].strip()
+                out[name] = out.get(name, 0) + 1
+        return out
+
+    def arrive(self, wait=20):
+        """Until everything that was asked for is here."""
+        try:
+            self.eventually(lambda: not self.coming() and not self.missing(), wait=wait, every=0.5)
+        except AssertionError:
+            self.fail("not here after {} seconds, after dying at {}:\n{}\n{}\n{}".format(wait, self.deaths, "\n".join(self.missing()), self.orders(), "\n".join(self.news()[:30])))
+
+    def well(self, wait=90):
+        """Everything came, once, and nothing is left behind anywhere."""
+        self.server.pull()
+        self.arrive(wait)
+        self.eventually(lambda: self.orders()["now"] == [], what="every order to end")
+        self.truthful(everything=True)
+        self.assertEqual({k: n for k, n in self.parcels().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
+        self.eventually(lambda: not self.world("sab")["queue"] and not self.world("sab")["history"], what="the client to be let go")
+        # One file for each unit, and no half ones, once the folders were gone through again.
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.settled()
+        units = [u for _, _, u in self.all_units() if u["status"] == "here"]
+        files = [os.path.join(d, f) for d in (self.films, self.tv) for f in self.ours(d)]
+        self.assertEqual(sorted({u["file"]["path"] for u in units}), sorted(files))
+        half = lambda: [os.path.join(d, f) for top in (self.films, self.tv, self.complete) for d, _, fs in os.walk(top) for f in fs if f.endswith(".part")]
+        self.eventually(lambda: not half(), what="half copies to be swept up: {}".format(half()))
+        self.assertEqual([f for f in self.on_disk(self.complete) if os.path.join(self.complete, f) not in self.strangers], [])
+        for f, was in self.strangers.items():
+            self.assertTrue(os.path.exists(f), "{} is gone, after dying at {}".format(f, self.deaths))
+            self.assertEqual(folded(f), was, f)
+        news = self.news()
+        blamed = [n for n in news if "came to nothing" in n or "vanished" in n]
+        self.assertEqual([n for n in blamed if "gone for good" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
+        ready = [n for n in news if "ready to watch" in n]
+        self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
+        with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+            self.assertEqual(db.execute("SELECT count(*) FROM orders WHERE stage <> 'closed'").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM filing WHERE NOT done").fetchone(), (0,))
+        db.close()
+        self.no_strangers()
+
+    # Ways to die -------------------------------------------------------------------------------------------------
+
+    def die(self, order, keep_busy, wait=40):
+        """Until it has died as it was told to. `keep_busy` gives it something to do when it has nothing left."""
+        self.server.pull(*(self.always + ["die " + order]))
+        end = time.monotonic() + wait
+        while self.server.alive():
+            if time.monotonic() > end:
+                self.fail("{} was not reached within {} seconds. Before: {}\n{}\n{}".format(order, wait, self.deaths, self.orders(), self.missing()))
+            try:
+                if self.coming() < 2:
+                    keep_busy()
+            except (OSError, AssertionError, http.client.HTTPException):
+                pass            # it died in the middle of the question
+            time.sleep(0.25)
+        self.deaths.append(self.server.passed()[-1].replace("died ", ""))
+        self.server.pull(*self.always)
+        self.server.restart()
+        self.truthful()
+
+    always = []
+
+    def places(self):
+        return {p for p in self.server.passed() if not p.startswith("died ")}
+
+
+class OnOneDisk(Dying):
+    """Films that only have to be renamed."""
+    def next_film(self):
+        self.asked.append((self.ask_for(self.films_left.pop(0)), 1))
+
+    def test_at_every_place_that_has_a_name(self):
+        self.films_left = list(FILMS)
+        for _ in range(2):
+            self.next_film()
+        self.arrive()
+        known = self.places()
+        for p in ("order.open", "order.asked", "order.held", "order.leaving", "order.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish", "disk.folder", "disk.rename", "disk.remove"):
+            self.assertIn("before " + p, known)
+            self.assertIn("after " + p, known)
+        # In the order in which one film meets them, so that each lives through many of them.
+        for place in sorted(known, key=self.server.passed().index):
+            self.die(place, self.next_film)
+        self.assertEqual(set(self.deaths), known)
+        self.well()
+
+
+class OnTwoDisks(Dying):
+    """Episodes that have to be copied, so that there is something half done. They are small, because not every machine can copy
+    without writing all of it."""
+    always = ["apart", "slow 200"]
+
+    def coming(self):
+        id, n = self.asked[0]
+        return n - len([u for u in self.units(id).values() if u["status"] == "here"])
+
+    def next_episode(self):
+        id, n = self.asked[0]
+        which = "{}x{:02d}".format(1 + n // 8, 1 + n % 8)
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)[which]["id"]})
+        self.asked[0] = (id, n + 1)
+
+    def test_at_every_place_of_a_copy(self):
+        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        for p in self.world("posts?title=kettle-and-co"):
+            self.world("posts/" + p["id"], trouble="dead")
+        for i in range(24):
+            season, episode = 1 + i // 8, 1 + i % 8
+            self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-SMALL".format(season, episode), group="SMALL", units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
+        self.server.pull(*self.always)
+        self.asked.append((self.ask_for("kettle-and-co", want="none"), 0))
+        self.eventually(lambda: self.units(self.asked[0][0]))
+        for _ in range(2):
+            self.next_episode()
+        self.arrive()
+        for place in ("before disk.copy", "during disk.copy", "after disk.copy", "before disk.rename", "after disk.rename", "before filing.finish", "after filing.finish", "before disk.remove", "after disk.remove", "during disk.copy 2"):
+            self.assertIn(place.replace(" 2", ""), self.places())
+            self.die(place, self.next_episode)
+        self.well()
+
+
+class AtAnyMoment(Dying):
+    """Wherever it is: at the fortieth place from now, or after so many milliseconds. Some uploads are gone for good as well,
+    and a media server wants to hear of everything."""
+    def test_at_any_moment(self):
+        seed = int(os.environ.get("ARRTERY_SEED") or random.randrange(1_000_000))
+        print("\nARRTERY_SEED={}".format(seed), file=sys.__stdout__, flush=True)
+        luck = random.Random(seed)
+        if LONG:
+            harness.MOST_CALLS = 20_000
+        key = self.world.key("plex")
+        self.world("library", films=self.films, tv=self.tv)
+        self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": key["address"], "token": key["token"]}})
+        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] not in ("tomorrows-bread", "paper-astronaut", "o", "harbour-nine-2017")]
+        for t in luck.sample(films, len(films) // 3):
+            self.world("posts", title=t, group="HARBR", trouble="dead")
+            self.dead.add(self.world("titles/" + t)["title"])
+        self.films_left = luck.sample(films, len(films)) if LONG else luck.sample(films, 16)
+        self.asked.append((self.ask_for("moth-department", want="season", season=2), 8))
+
+        def more():
+            if self.films_left:
+                self.asked.append((self.ask_for(self.films_left.pop()), 1))
+        with self.subTest("ARRTERY_SEED={}".format(seed)):
+            for i in range(150 if LONG else 15):
+                if self.coming() < 3:
+                    more()
+                if self.films_left and luck.random() < 0.7:
+                    self.die("any {}".format(luck.randrange(1, 40)), more)
+                else:
+                    time.sleep(luck.random() * 1.5)
+                    self.deaths.append("a moment")
+                    self.server.restart(gently=luck.random() < 0.3)
+                    self.truthful()
+            self.well(wait=120)
+            there = lambda: {os.path.relpath(f["path"], self.world.home) for f in self.world("library")["plex"]["files"]}
+            ours = {os.path.relpath(os.path.join(d, f), self.world.home) for d in (self.films, self.tv) for f in self.ours(d)}
+            self.eventually(lambda: ours <= there(), wait=60, every=1, what="the media server to have all of it, after dying at {}. It lacks {}".format(self.deaths, ours - there()))
+
+
+del Fetching
+if __name__ == "__main__":
+    unittest.main()

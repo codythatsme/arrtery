@@ -206,7 +206,7 @@ class Films(Fetching):
         other = self.ask_for("slow-thunder")
         show = self.ask_for("eleven-doors-down", want="season", season=1)
         self.eventually(lambda: len([u for u in self.units(show).values() if u["status"] == "here"]) == 6, wait=60)
-        self.assertIn("not there", self.eventually(lambda: self.units(film)[""]["status"] == "filing" and self.units(film)[""]["said"]))
+        self.assertIn("not the disk with your films", self.eventually(lambda: self.units(film)[""]["status"] == "filing" and self.units(film)[""]["said"]))
         self.assertIn("not there", self.units(other)[""]["said"])
         self.assertFalse([o for o in self.orders()["now"] if o["title"]["id"] == other])
         self.assertEqual(self.on_disk(self.films), [])
@@ -252,7 +252,7 @@ class Shows(Fetching):
         self.assertLess(len(parcels), 10)
         self.assertGreater(len([u for u in self.units(show).values() if u["status"] == "wanted"]), 10)
         next = self.orders()["next"]
-        self.assertTrue(next and "Found" in next[0]["said"], next)
+        self.assertTrue([n for n in next if "Found" in n["said"]], next)
         # Nobody is asked about the rest of it before there is room.
         asked = len(self.world.asked("newznab"))
         self.never(lambda: len(self.world.asked("newznab")) > asked + 1, wait=4)
@@ -262,7 +262,8 @@ class Shows(Fetching):
         self.assertLess(at, 8)
         self.world("sab", seconds=0.2)
         self.ready(film)
-        self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("wanted", "ordered", "fetching", "filing")], wait=120, every=0.5)
+        # Of last night's there may be only a small copy so far, depending on the time of day at which this runs.
+        self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("ordered", "fetching", "filing") or (u["status"] == "wanted" and "Something better may still come" not in u["said"])], wait=120, every=0.5)
 
 
 
