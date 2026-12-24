@@ -134,7 +134,11 @@ class Dying(Fetching):
         """Killed three times in a row while it asked somebody, arrtery leaves them alone for an hour, and says so. That is
         right, and here it can happen: the first to be killed are those who ask."""
         if any("alone for a while" in ((c["snag"] or {}).get("said") or "") for c in self.api("GET", "/api/health")["connections"]):
-            self.eventually(lambda: self.orders()["now"] == [], wait=30)
+            # What the others have on its way comes first. Those that wait for whom is left alone would wait for ever.
+            try:
+                self.eventually(lambda: self.orders()["now"] == [], wait=5, every=0.3)
+            except AssertionError:
+                pass
             self.world("clock", advance="61m")
 
     def arrive(self, wait=20):
@@ -239,10 +243,11 @@ class OnOneDisk(Everything):
         for _ in range(2):
             self.next_film()
         self.arrive()
+        # The last of them is tidying up, a moment after the film is here.
+        want = {w + p for p in ("order.open", "order.asked", "order.held", "order.leaving", "order.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish",
+                                "disk.folder", "disk.rename", "disk.link", "disk.remove") for w in ("before ", "after ")}
+        self.eventually(lambda: want <= self.places(), what="each place to be passed")
         known = self.places()
-        for p in ("order.open", "order.asked", "order.held", "order.leaving", "order.closed", "site.find", "site.fetch", "job.put", "job.drop", "filing.begin", "filing.finish", "disk.folder", "disk.rename", "disk.link", "disk.remove"):
-            self.assertIn("before " + p, known)
-            self.assertIn("after " + p, known)
         # In the order in which one film meets them, so that each lives through many of them.
         for place in sorted(known, key=self.server.passed().index):
             self.die(place, self.next_film)

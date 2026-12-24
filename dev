@@ -271,14 +271,19 @@ case $command in
     rm -rf out/arrtery out/arrtery-release out/web
     export ARRTERY_RELEASE=$PWD/out/arrtery-release ARRTERY_PACKED=$PWD/out
     # Everything begins as soon as what it needs is built, and goes on after a failure: one run should say all that is wrong.
+    # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
     if [ "$failed" = 0 ]; then
-      part build-server build_server; part build-ui build_ui; part build-release build_release
-      check_parts; test_parts
+      part build-server build_server; part build-ui build_ui
+      check_parts; test_parts tools; test_parts world
       wait_for build-server build-ui
+      part build-release build_release
     fi
     begun=release      # it wants what is packed
+    if [ -x out/arrtery ]; then for name in fetching recognition careful; do e2e_part "$name"; done; fi
+    test_parts blood
     part ui-played play_pictures
     if [ -x out/arrtery ]; then e2e_parts; else skip e2e "the server did not build"; fi
+    test_parts rust
     part ui-drawn draw_pictures
     wait_for build-release
     if [ -x out/arrtery-release ]; then

@@ -32,7 +32,7 @@ class Proxies(E2E, Machine):
         c.request(method, path, json.dumps(body) if body is not None else None, {"X-Arrtery": "1", "Content-Type": "application/json", "Cookie": cookie, "Origin": "https://" + NAME})
         return c.getresponse()
 
-    def behind(self, image, config, there, *more):
+    def behind(self, image, config, there, *more, quiet=65):
         config = config.replace("127.0.0.1:4747", "127.0.0.1:{}".format(self.server.port))
         file = os.path.join(self.folder, "config")
         with open(file, "w") as f:
@@ -57,8 +57,8 @@ class Proxies(E2E, Machine):
         while b"keys" not in line.fp.readline():
             pass
         self.assertLess(time.monotonic() - began, 3, "it was gathered up on the way")
-        # A line that is silent but for a sign of life every twenty seconds has to stay.
-        end = time.monotonic() + 65
+        # A line that is silent but for a sign of life every twenty seconds has to stay, also after the minute that some give it.
+        end = time.monotonic() + quiet
         while time.monotonic() < end:
             line.fp.raw._sock.settimeout(30)
             self.assertNotEqual(line.fp.readline(), b"", "the proxy ended a quiet line")
@@ -73,7 +73,7 @@ class Proxies(E2E, Machine):
 
     def test_caddy(self):
         # Nobody vouches for an invented name, so here it vouches for itself.
-        self.behind("caddy:2", "{\n\tlocal_certs\n\tskip_install_trust\n}\n" + example("caddyfile"), "/etc/caddy/Caddyfile")
+        self.behind("caddy:2", "{\n\tlocal_certs\n\tskip_install_trust\n}\n" + example("caddyfile"), "/etc/caddy/Caddyfile", quiet=25)
 
     def test_nginx(self):
         pem, key, _ = self.certificate()

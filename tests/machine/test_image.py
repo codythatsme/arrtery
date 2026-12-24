@@ -59,7 +59,7 @@ class Image(Machine):
     def runs_as(self):
         """The user and groups of the server, which is the first process in there."""
         said = run("docker", "exec", self.name, "cat", "/proc/1/status")
-        return [re.search(r"(?m)^{}:\s*(.*)$".format(k), said).group(1).split() for k in ("Uid", "Gid", "Groups")]
+        return [re.search(r"(?m)^{}:[ \t]*(.*)$".format(k), said).group(1).split() for k in ("Uid", "Gid", "Groups")]
 
     def stops_well(self):
         run("docker", "stop", "-t", "15", self.name)

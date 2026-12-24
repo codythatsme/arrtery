@@ -396,8 +396,10 @@ class E2E(unittest.TestCase):
         return bool(result) and any(t is self for t, _ in result.failures + result.errors)
 
     def _keep(self):
+        global calls
         if not self._failed():
             return
+        calls = 0           # one that asked too often wants its evidence kept as well
         there = KEPT / self.id().split(".", 1)[-1]
         shutil.rmtree(there, ignore_errors=True)
         there.mkdir(parents=True)

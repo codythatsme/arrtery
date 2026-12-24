@@ -19,7 +19,8 @@ class Outside(E2E):
     def test_an_answer_is_written_down_and_open_pages_hear_of_it(self):
         self.owner()
         events, heard = self.api.events(wait=15), []
-        threading.Thread(target=lambda: heard.append(next(events)), daemon=True).start()
+        # The first backup is made around now, and pages hear of that too.
+        threading.Thread(target=lambda: heard.append(next(e for e in events if "backups" not in e[1].get("what", []))), daemon=True).start()
         # Nothing says when the line is open, so ask until something comes through it.
         self.eventually(lambda: self.ask(SHOW) and heard, what="an event")
         self.assertEqual(heard, [("changed", {"what": ["dev"]})])
