@@ -67,6 +67,24 @@ class InABrowser(E2E):
         self.assertEqual(self.api("GET", "/api/recognition")["unclear"], [])
         self.eventually(lambda: any(t["title"] == "Harbour Nine" and t["year"] == 2025 for t in self.api("GET", "/api/titles")["titles"]), what="the one they chose")
 
+    def test_who_is_watching_and_what_friends_would_like(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"])
+        self.world("library", films=self.films, tv=self.tv)
+        self.set_up()
+        plex = self.world.key("plex")
+        self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": plex["address"], "token": plex["token"]}})
+        self.world("watchlist", who="imke", title="moth-department")
+        self.world("watchlist", who="teodor", title="grandmother-moon")
+        self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": plex["token"]}})
+        self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
+        self.world("watching", who="imke", unit="copperwing", at=600)
+        self.eventually(lambda: self.api("GET", "/api/now")["sittings"] and len(self.api("GET", "/api/wants?state=asked")["wants"]) == 2)
+        self.play("company")
+        states = {w["title"]["title"]: w["state"] for w in self.api("GET", "/api/wants")["wants"]}
+        self.assertEqual(states, {"Grandmother Versus the Moon": "approved", "The Moth Department": "declined"})
+        self.assertEqual([t["title"] for t in self.api("GET", "/api/titles?status=wanted")["titles"]], ["Grandmother Versus the Moon"])
+        self.no_strangers()
+
 
 if __name__ == "__main__":
     unittest.main()
