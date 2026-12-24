@@ -1,7 +1,7 @@
 //! Holds the app's types against contract/: every example is read and written back unchanged, and every
 //! body in contract/index.json is what the app would send.
 
-use arrtery_app::api::asks::{self, HowMuch, NewConnection, RawAsk, Word};
+use arrtery_app::api::asks::{self, HowMuch, NewConnection, RawAsk, Say, Word};
 use arrtery_app::api::types::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -50,6 +50,7 @@ fn every_example_is_read_whole() {
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
             ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match" | "want"] | ["recognition", ..] | ["orders"])
+            | ("POST", ["questions" | "strays" | "suggestions", _])
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
             | ("PUT", ["titles", _, "quality"])
@@ -78,6 +79,9 @@ fn every_example_is_read_whole() {
             ("GET", ["titles"]) => round::<Titles>(file),
             ("GET", ["titles", _]) => round::<TitleDetail>(file),
             ("GET", ["orders"]) => round::<Orders>(file),
+            ("GET", ["questions"]) => round::<Questions>(file),
+            ("GET", ["strays"]) => round::<Strays>(file),
+            ("GET", ["suggestions"]) => round::<Suggestions>(file),
             ("GET", ["wants"]) => round::<Wants>(file),
             ("GET", ["now"]) => round::<Now>(file),
             ("GET", ["overview"]) => round::<Overview>(file),
@@ -197,6 +201,17 @@ fn every_question_is_asked_as_agreed() {
         asks::title(14).raw,
         asks::orders().raw,
         asks::drop_order("o7f3a", true).raw,
+        asks::questions().raw,
+        asks::answer_question("d3", Say::Removed(false)).raw,
+        asks::answer_question("p41", Say::Password("open sesame")).raw,
+        asks::answer_question("e38-f5120", Say::Units(&[2705])).raw,
+        asks::answer_question("n7", Say::Units(&[])).raw,
+        asks::strays().raw,
+        asks::answer_stray("3-SABnzbd_nzo_d4e5f6", true).raw,
+        asks::answer_stray("3-SABnzbd_nzo_g7h8i9", false).raw,
+        asks::suggestions().raw,
+        asks::answer_suggestion(4, true).raw,
+        asks::want_early(31).raw,
         asks::wants().raw,
         asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[1210]).raw,
         asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[]).raw,

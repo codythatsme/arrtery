@@ -284,6 +284,10 @@ pub fn ask_for(what: &Found, part: HowMuch, quality: Option<Choice>) -> Ask<Aske
 pub fn want(id: u64, part: HowMuch) -> Ask<Done> {
     post(format!("/api/titles/{id}/want"), part.into(json!({})))
 }
+/// All of it, looked for at once although it is not out yet.
+pub fn want_early(id: u64) -> Ask<Done> {
+    post(format!("/api/titles/{id}/want"), json!({"want": "all", "early": true}))
+}
 /// A look and size of its own, or the usual one again.
 pub fn set_own_quality(id: u64, quality: Option<Choice>) -> Ask<Done> {
     put(format!("/api/titles/{id}/quality"), json!({"own": quality}))
@@ -314,6 +318,40 @@ pub fn orders() -> Ask<Orders> {
 /// Stop an order, and either try another copy or leave it.
 pub fn drop_order(id: &str, try_next: bool) -> Ask<Done> {
     ask(Method::Delete, format!("/api/orders/{}?then={}", escaped(id), if try_next { "next" } else { "stop" }), None)
+}
+pub fn questions() -> Ask<Questions> {
+    get("/api/questions")
+}
+/// What the owner says to a question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Say<'a> {
+    /// Whether they removed what vanished themselves.
+    Removed(bool),
+    Password(&'a str),
+    /// Which episodes it is. None: it is nothing of this title.
+    Units(&'a [u64]),
+}
+pub fn answer_question(id: &str, say: Say) -> Ask<Done> {
+    let body = match say {
+        Say::Removed(yes) => json!({"removed": yes}),
+        Say::Password(word) => json!({"password": word}),
+        Say::Units([]) => json!({"never": true}),
+        Say::Units(units) => json!({"units": units}),
+    };
+    post(format!("/api/questions/{}", escaped(id)), body)
+}
+pub fn strays() -> Ask<Strays> {
+    get("/api/strays")
+}
+/// Puts it in its place, or never shows it again.
+pub fn answer_stray(id: &str, file: bool) -> Ask<Done> {
+    post(format!("/api/strays/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
+}
+pub fn suggestions() -> Ask<Suggestions> {
+    get("/api/suggestions")
+}
+pub fn answer_suggestion(id: u64, yes: bool) -> Ask<Done> {
+    post(format!("/api/suggestions/{id}"), json!({"do": if yes { "yes" } else { "no" }}))
 }
 pub fn wants() -> Ask<Wants> {
     get("/api/wants?state=asked")
