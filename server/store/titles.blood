@@ -248,7 +248,8 @@ pub fn titles_like(kind: arrtery.Kind, name: str) -> Vec<core.TitleId> needs { n
 // ---- taking one out
 
 /// Takes a title out. It goes for good as soon as no order for it runs. `keep`: its videos stay in their folder, and
-/// are left alone from now on. Answers the videos and subtitles that were its own.
+/// are left alone from now on. Answers the videos and subtitles that were its own. No upload is blamed for it: whoever took it
+/// out by mistake and asks for it again gets the best one there is.
 pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         let out: Vec<arrtery.Place> = []
@@ -260,8 +261,9 @@ pub fn remove_title(title: core.TitleId, keep: bool, now: u64) -> Vec<arrtery.Pl
         tx.run(sql"DELETE FROM file WHERE title = ${title.n}")?
         for id in tx.column<u64>(sql"SELECT id FROM newcomer WHERE title = ${title.n}")? { tx.run(sql"UPDATE newcomer SET title = NULL, asked = NULL, left = $now WHERE id = $id")? }
         for r in tx.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE title = ${title.n} AND stage IN ('asked', 'held')")? {
-            tx.run(sql"UPDATE orders SET rev = rev + 1, stage = 'leaving', how = 'cancelled', ended = $now WHERE id = ${r.id}")?
+            tx.run(sql"UPDATE orders SET rev = rev + 1, stage = 'leaving', how = 'beaten', ended = $now WHERE id = ${r.id}")?
         }
+        note_taken_out(mut tx, title, now)?
         tx.run(sql"UPDATE title SET removed = $now, home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
         tx.run(sql"DELETE FROM want WHERE title = ${title.n}")?
         out
@@ -305,6 +307,8 @@ fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool n
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${title.n}")? + 1)
     match ask {
         .All | .New | .Nothing => {
+            // Their own list has it as well. From now on it goes by what they say here, and nobody took anything out.
+            if ask != .Nothing { tx.run(sql"UPDATE wish SET standing = 'at_hand', want = NULL WHERE want IN (SELECT id FROM want WHERE title = ${title.n} AND who = $owner)")? }
             tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner")?
             // Whoever else asked is told no as well: the owner has the last word.
             if ask != .All { tx.run(sql"UPDATE want SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
@@ -312,6 +316,7 @@ fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool n
             if ask == .All { tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE title = ${title.n} AND answer = 'asked'")? }
             if ask == .Nothing {
                 tx.run(sql"DELETE FROM pick WHERE title = ${title.n}")?
+                tx.run(sql"DELETE FROM again WHERE unit IN (SELECT id FROM unit WHERE title = ${title.n})")?
                 return true
             }
             let part = if ask == .All { "all" } else { "new" }

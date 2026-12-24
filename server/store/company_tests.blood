@@ -167,6 +167,50 @@ test "somebody else's wish brings back what the owner deleted only after a yes" 
         assert approve(asked_for("asked")?[0].id, .None, .None, NOW + 300)? is .Some(_) && wanted_now(show)? == "11"
     } }
 }
+test "what the owner took out is asked about, whoever wishes for it next and whatever is left of it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let list = linked_first()?
+        let first: Vec<arrtery.Wish> = [a_film_wish("1", somebody("n", "Noor"), "Moth Season", "31")]
+        assert heed(list, "plex.watchlist", first, TV, NOW)?.asked == 1
+        let _ = trust(2, true, NOW)?
+        let film = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "31" }])? ?? return assert false
+        let _ = remove_title(film, false, NOW + 100)?
+        let _ = purge_removed()?
+        // Sam may have anything. Not this.
+        let both = first.clone()
+        both.push(a_film_wish("2", somebody("s", "Sam"), "Moth Season", "31"))
+        let sam = whoever(list, somebody("s", "Sam"), true)?
+        let _ = trust(sam, true, NOW)?
+        let h = heed(list, "plex.watchlist", both, TV, NOW + 200)?
+        assert h.asked == 1 && h.granted == 0
+        assert approve(asked_for("asked")?[0].id, .None, .None, NOW + 300)? is .Some(_)
+        // The owner said yes, so it is not out any more, and the next one who may have anything has it.
+        both.push(a_film_wish("3", somebody("m", "Mina"), "Moth Season", "31"))
+        let mina = whoever(list, somebody("m", "Mina"), true)?
+        let _ = trust(mina, true, NOW)?
+        assert heed(list, "plex.watchlist", both, TV, NOW + 400)?.granted == 1
+        // And one that the owner asks for themselves is theirs.
+        let film = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "31" }])? ?? return assert false
+        let _ = remove_title(film, false, NOW + 500)?
+        let _ = ask_for(NewTitle { kind: .Film, lead: "tmdb", name: "Moth Season", ids: [arrtery.Pair { key: "tmdb", value: "31" }] }, .All, .None, NOW + 600)?
+        assert native.value<u64>(sql"SELECT count(*) FROM taken_out")? == 0
+    } }
+}
+test "whoever says in arrtery how much of a show they want has not taken it out" {
+    for ask in [Ask.New, Ask.Nothing] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+            let list = linked_first()?
+            let mine: Vec<arrtery.Wish> = [a_show_wish(arrtery.Person { own: true, ..somebody("o", "robin_h") })]
+            let show = a_half_kept_show()?
+            let _ = heed(list, "plex.watchlist", mine, TV, NOW)?
+            assert want_title(show, ask, NOW + 100)?
+            let before = said()?.len()
+            let _ = heed(list, "plex.watchlist", mine, TV, NOW + 200)?
+            let new = said()?.slice(before, said()?.len())
+            if ask == .New { assert new.is_empty() } else { assert new == ["Harbour Lights is still on your own list. You want nothing more of it, so nothing is fetched because of that. To have more of it, ask for it in arrtery, or take it off the list and put it on again some hours later."] }
+        } }
+    }
+}
 test "the owner's own list brings back a film that is gone, but not because the list was away for a day" {
     for slip in [true, false] {
         provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
@@ -305,7 +349,7 @@ test "what is filed, replaced and put there by hand is told" {
         let .Some(o) = core.Ledger.open(core.Order { title: t, ..an_order(1, "p") }, a_parcel("p"), [], [])? else { return }
         let a = core.Filing { replaces: files_in_root("tv")?.filter({ f => f.place.path.ends_with("E01.mkv") }), ..a_filing(o.n, 1, "Harbour Lights/S01E01 - 1080p.mkv") }
         core.Library.begin([a.clone()], [])?
-        core.Library.finish(a)?
+        core.Library.finish(a, false)?
         assert to_tell(server)?.map({ x => (x.path.clone(), x.gone) }) == [("Harbour Lights/S01E02.mkv", false), ("Harbour Lights/S01E01.mkv", true), ("Harbour Lights/S01E01 - 1080p.mkv", false)]
     } }
 }

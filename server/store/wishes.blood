@@ -178,7 +178,9 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
     let had = titled_by(mut tx, name.kind, name.ids)?
     // One that is only waiting to be thrown away was not there.
     let new = if had is .Some(t) { tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${t.n} AND removed IS NULL")? == 0 } else { true }
-    let id = add_title_in(mut tx, NewTitle { kind: name.kind, lead: leads.of(name.kind), name: name.title.clone(), year: name.year, ids: name.ids.clone() }, now)?
+    // Whoever asked for it before, and whether or not anything is left of it.
+    let out_of_here = was_taken_out(mut tx, name)?
+    let id = add_title_in(mut tx, NewTitle { kind: name.kind, lead: leads.of(name.kind), name: name.title.clone(), year: name.year, ids: name.ids.clone(), wished: true }, now)?
     let all = folios_in(mut tx, .These { ids: [id.n] })?
     let .Some(f) = all.get_view(0) else { return }
     let person = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
@@ -186,7 +188,7 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
     let let_go = f.units.any({ u => u.let_go.is_some() && !f.around.files.any({ x => x.units.contains(u.id) }) })
     let ruling = (core.Asking {
         let_go
-        owner: person.owner, trusted: person.trusted, declined: r.verdict == "declined", removed: r.verdict == "removed"
+        owner: person.owner, trusted: person.trusted, declined: r.verdict == "declined", removed: r.verdict == "removed" || out_of_here
         wanted: f.around.wants.any({ w => w.answer == .Approved && w.of is .All })
         here: core.is_all_here(f.title, f.units, f.around.files, now), over: name.kind == .Film || f.title.ended
     }).ruling()
@@ -197,6 +199,7 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
         lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want: 0 })
         return
     }
+    if ruling == .Yes { forget_taken_out(mut tx, id)? }
     let answer: core.Answer = match ruling { .Yes => .Approved, .No => .Declined, _ => .Asked }
     // Given up and wished for again in the same second is wished for. But a list that had a slip of a day is no wish, and
     // whoever still has some of it has it on the list for the rest. Then only a word in arrtery brings back what was let go.
@@ -248,7 +251,11 @@ fn say_how_back(mut tx: native.Tx, r: WishRow, now: u64) needs { native.Db } fai
     let who = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
     let list = if who.owner { "your own list" } else { "the list of ${tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")?}" }
     let how = if who.owner { "take it off the list and put it on again some hours later" } else { "wait until they put it on the list anew" }
-    add_news(mut tx, [core.News { at: now, what: .LetGo, said: "${r.name} is still on $list. You took it out, so it does not come back by itself. To have it again, ask for it in arrtery, or $how." }])?
+    let name = r.label()?
+    let there = if titled_by(mut tx, name.kind, name.ids)? is .Some(t) { tx.value<bool>(sql"SELECT removed IS NULL FROM title WHERE id = ${t.n}")? } else { false }
+    // It is still in the library, and nothing more of it is wanted.
+    let said = if there { "You want nothing more of it, so nothing is fetched because of that." } else { "You took it out, so it does not come back by itself." }
+    add_news(mut tx, [core.News { at: now, what: .LetGo, said: "${r.name} is still on $list. $said To have ${if there { "more of it" } else { "it again" }}, ask for it in arrtery, or $how." }])?
 }
 
 /// More than so many at once are said in one line for each person.
@@ -270,6 +277,29 @@ fn tell_of(mut tx: native.Tx, lines: Vec<Outcome>, now: u64) needs { native.Db }
         }
         for l in mine { add_news(mut tx, [core.News { at: now, what: .Asked, said: if l.ruling == .AtHand { "${core.ended("$person asked for ${l.name}")} It is here already." } else if l.kept_away { "${core.ended("$person asked for ${l.name}")} What you let go of it stays away, unless you ask for it in arrtery." } else { core.ended("$person asked for ${l.name}") }, title: .Some(core.TitleId { n: l.title }) }])? }
     }
+}
+
+// ---- what the owner took out
+
+/// It outlives the title and everybody's wish for it: whoever asks next, the owner is asked. Until they want it themselves.
+priv const TAKEN_OUT: str = "
+    CREATE TABLE taken_out(
+        kind TEXT NOT NULL CHECK (kind IN ('film', 'show')),
+        key TEXT NOT NULL,                      -- the number of a catalogue
+        value TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (kind, key, value)
+    ) STRICT, WITHOUT ROWID;
+"
+fn note_taken_out(mut tx: native.Tx, title: core.TitleId, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"INSERT OR REPLACE INTO taken_out(kind, key, value, at) SELECT DISTINCT t.kind, i.key, i.value, $now FROM ident i JOIN title t ON t.id = i.title WHERE t.id = ${title.n}")?
+}
+fn forget_taken_out(mut tx: native.Tx, title: core.TitleId) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"DELETE FROM taken_out WHERE (kind, key, value) IN (SELECT t.kind, i.key, i.value FROM ident i JOIN title t ON t.id = i.title WHERE t.id = ${title.n})")?
+}
+fn was_taken_out(mut tx: native.Tx, name: arrtery.Name) -> bool needs { native.Db } fails { native.DbTrouble } {
+    for p in name.ids { if tx.value<u64>(sql"SELECT count(*) FROM taken_out WHERE kind = ${kind_word(name.kind)} AND key = ${p.key} AND value = ${p.value}")? > 0 { return true } }
+    false
 }
 
 // ---- wishes without a number
@@ -341,6 +371,7 @@ fn approve_in(mut tx: native.Tx, want: u64, now: u64) -> Option<u64> needs { nat
     // It counts from now on: what was given up meanwhile is asked for again.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${w.title}")? + 1)
     tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE id = $want OR (title = ${w.title} AND answer = 'asked' AND part = ${w.part} AND (${w.part} IN ('all', 'new') OR season IS ${w.season}))")?
+    forget_taken_out(mut tx, core.TitleId { n: w.title })?
     tx.run(sql"UPDATE wish SET verdict = '' WHERE want IN (SELECT id FROM want WHERE title = ${w.title} AND answer = 'approved')")?
     .Some(w.title)
 }
