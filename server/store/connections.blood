@@ -42,10 +42,14 @@ pub fn connect_list(part: str, name: str, settings: Map<str, str>, how: core.Beg
         id
     }?
 }
-/// What was wrong with it before says nothing about how it is now.
+/// What was wrong with it before says nothing about how it is now. Files that a media server had not noticed are told anew:
+/// perhaps it was told of them by names it does not know.
 pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let text = std.json.encode(settings)
-    let _ = native.run(sql"UPDATE connection SET name = $name, settings = $text, cause = '', said = '', until = 0, since = $now, hints = '[]' WHERE id = $id")?
+    let _ = native.write { mut tx =>
+        tx.run(sql"UPDATE connection SET name = $name, settings = $text, cause = '', said = '', until = 0, since = $now, hints = '[]' WHERE id = $id")?
+        tx.run(sql"DELETE FROM told WHERE server = $id AND done = 0")?
+    }?
 }
 pub fn disconnect(id: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM connection WHERE id = $id")? }
 

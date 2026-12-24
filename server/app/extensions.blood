@@ -18,7 +18,14 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
     all.append_move(move tvmaze.parts())
     all.append_move(move webhook.parts())
     // What somebody wants to hear is arrtery's to know, and no messenger's.
-    for p in mut all { if p.role is .Notifier { p.settings.push(what_to_tell()) } }
+    // Nor is what somebody calls our folders.
+    for p in mut all {
+        match p.role {
+            .Notifier => p.settings.push(what_to_tell())
+            .MediaServer => p.settings.append_move(move folders_there(p.name))
+            _ => {}
+        }
+    }
     all
 }
 
@@ -278,13 +285,31 @@ pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> 
     provide { Hurried(until) } { knock(part, kit, job)? }
 }
 
+/// In a container, or on another machine, the same folder has another name. Nobody else is asked anything here.
+fn folders_there(name: str) -> Vec<arrtery.Setting> {
+    [
+        arrtery.Setting { key: "films$THERE", label: "What $name calls the folder with your films", help: "Only when $name runs in a container or on another machine and has another name for it, such as /data/films." }
+        arrtery.Setting { key: "tv$THERE", label: "What $name calls the folder with your shows", help: "The same for your shows, such as /data/tv." }
+    ]
+}
+const THERE: str = "_there"
+/// Our folders by the names that this part has for them.
+fn roots_for(role: arrtery.Role, settings: Map<str, str>, all: Vec<store.Root>) -> Vec<arrtery.Root> {
+    let out: Vec<arrtery.Root> = []
+    for r in all {
+        let said = if role is .MediaServer { (settings.lookup("${r.id}$THERE") ?? "").trim() } else { "" }
+        out.push(arrtery.Root { id: r.id.clone(), theirs: if said == "" { r.path.clone() } else { said } })
+    }
+    if role is .Grabber { .. } { out.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }
+    out
+}
 /// What a part is handed. Everything of one extension shares a folder.
 pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     let own = "$home/parts/${part.split(".")[0]}"
     // It can live without one, and says so itself when it cannot.
     std.sys.Fs.make_dir_all(own) ?? ()
-    let roots = store.roots()?.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.path.clone() } })
-    if part_of(part) is .Some(p) && p.role is .Grabber { .. } { roots.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }
+    let all = store.roots()?
+    let roots = if part_of(part) is .Some(p) { roots_for(p.role, settings, all) } else { [] }
     arrtery.Kit { settings: settings.clone(), roots, home: own, me: me()? }
 }
 
