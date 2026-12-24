@@ -167,6 +167,14 @@ pub fn due_titles(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { n
     }
     out
 }
+/// Titles somebody has just asked for, of which only a number is known, or a name and a picture. `of`: one of them.
+pub fn beginnings(of: Option<core.TitleId>, now: u64) -> Vec<Due> needs { native.Db } fails { native.DbTrouble } {
+    let which = if of is .Some(t) { sql"t.id = ${t.n}" } else { sql"NOT EXISTS (SELECT 1 FROM later l WHERE l.title = t.id AND l.at > $now)" }
+    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE t.removed IS NULL AND t.lead <> '' AND $which AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.due > 0) ORDER BY t.id LIMIT 20")?
+    let out: Vec<Due> = []
+    for r in rows { if folio(core.TitleId { n: r.title })? is .Some(f) { out.push(Due { title: f.title.id, name: f.title.name.clone(), catalogue: r.catalogue.clone(), fetched: 0 }) } }
+    out
+}
 /// The catalogue did not answer. Try this title again at `at`, and others meanwhile.
 pub fn ask_later(title: core.TitleId, at: u64) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"INSERT INTO later(title, at) VALUES (${title.n}, $at) ON CONFLICT(title) DO UPDATE SET at = excluded.at")?

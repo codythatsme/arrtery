@@ -60,6 +60,19 @@ test "whose turn is still to come is remembered, and what is not good any more i
     assert out == [core.Hunt { unit: core.UnitId { n: 1 } }, core.Hunt { unit: core.UnitId { n: 2 }, looked: 5, tries: 2, turn: true }]
     assert turns_after(f, all, [core.UnitId { n: 1 }]).is_empty()
 }
+fn may_be(f: store.Folio, called: str) -> bool { maybe_here(f, [store.Stranger { id: 1, called: called.clone(), asked: false }]).is_some() }
+test "what lies in the folders without a name may be what somebody asks for" {
+    let f = a_folio(60)
+    f.title.aliases = [arrtery.Alias { title: "Havenlichten" }]
+    for called in ["Harbour Lights", "Harbour Lights (2021)", "harbour.lights.s01e02.1080p.mkv", "Havenlichten S01"] { assert may_be(f, called) }
+    for called in ["Harbour Lights (2008)", "Harbour Lights Junior", "Harbour", "holiday 2019"] { assert !may_be(f, called) }
+    let x = store.Stranger { id: 1, called: "Harbour Lights", asked: true }
+    let held = held_back(f, [core.UnitId { n: 1 }], x)
+    assert held.len() == 1 && held[0].turn && held[0].said.contains("Only you can say so")
+    // Said once, it is not written down again and again.
+    f.around.hunts = held
+    assert held_back(f, [core.UnitId { n: 1 }], x).is_empty()
+}
 test "names are compared loosely first, so that none is missed for how it is written" {
     for (title, post) in [("The Glass Parish", "Glass.Parish.S01E02.1080p"), ("Marrow & Tin", "Marrow.and.Tin.2023.1080p"), ("Kettle & Co.", "[site] Kettle Co S01")] {
         assert squashed(core.plain_words(post)).contains(squashed(core.plain_words(title)))

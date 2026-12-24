@@ -28,8 +28,10 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
     while Errands.rest(.Reader, wait) {
         wait = pace(development)
         try {
+            // What somebody has just asked for goes before what has been lying in a folder for years.
+            if refresh_one(mut r, store.beginnings(.None, Now.seconds())?)? { continue }
             if read_one(mut r)? { continue }
-            if refresh_one(mut r)? { continue }
+            if refresh_one(mut r, store.due_titles(Now.seconds(), 20)?)? { continue }
             for p in store.purge_removed()? { std.sys.Fs.remove("${posters_in(home)}/$p") ?? () }
             finish_first(mut r)?
             ring(mut r, true)
@@ -124,6 +126,13 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
     let title = if n.title is .Some(t) { t } else {
         let .Some(t) = whose(n, kind)? else { return .None }
         t
+    }
+    // Asked for by its number a moment ago, it has no name and no episodes yet, and nothing would be sure about it.
+    for d in store.beginnings(.Some(title), 0)? {
+        if Catalogues.facts(d.catalogue, d.name)? is .Some(x) {
+            let others = Catalogues.search(kind, x.name.title)?
+            let _ = store.keep_facts(title, d.catalogue, x, core.has_namesake(x.name, others.map({ o => o.name.clone() })), Now.seconds())?
+        }
     }
     let .Some(f) = store.folio(title)? else { fail arrtery.Snag { cause: .Unclear, said: "A title was taken out while its videos were being looked at." } }
     let v = core.Volume { title: f.title.clone(), units: f.units.clone() }
@@ -278,10 +287,10 @@ fn bring_in(name: arrtery.Name, g: core.Guess, home: Option<arrtery.Place>, foun
 
 // ---- keeping facts fresh
 
-/// The title that has waited longest for news of itself. False: none has to.
-fn refresh_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+/// The first of these titles about which somebody can be asked. False: there is none.
+fn refresh_one(mut r: Reading, all: Vec<store.Due>) -> bool needs { native.Db, Catalogues, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let now = Now.seconds()
-    for d in store.due_titles(now, 20)? {
+    for d in all {
         let kind = d.name.kind
         if now < r.rest(kind).until { continue }
         try {
