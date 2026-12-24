@@ -62,6 +62,7 @@ class World:
         self.keys = example("keys.json")["keys"]
         self.orders = example("orders.json")
         self.strays = example("strays.json")["strays"]
+        self.suggestions = example("suggestions.json")["suggestions"]
         self.questions = [] if fresh else example("questions.json")["questions"]
         self.cards = example("titles.json")
         self.unclear = [] if not fresh else example("recognition.first.json")["unclear"]
@@ -370,11 +371,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(w.orders)
         if bits[0] == "orders" and way == "DELETE":
             w.orders["now"] = [o for o in w.orders["now"] if o["id"] != bits[1]]
+            w.questions = [q for q in w.questions if q["order"] != bits[1]]
             return self.json({})
-        if bits[0] in ("strays", "questions"):
+        if bits[0] in ("strays", "questions", "suggestions"):
             all = getattr(w, bits[0])
             if way == "POST":
-                all[:] = [x for x in all if x["id"] != urllib.parse.unquote(bits[1])]
+                all[:] = [x for x in all if str(x["id"]) != urllib.parse.unquote(bits[1])]
                 return self.json({})
             return self.json({bits[0]: all})
         if bits == ["plays"] and "after" in query:

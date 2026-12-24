@@ -104,7 +104,7 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
         (
             "GET /api/orders",
             with("orders.json", |o| {
-                o["now"][0]["id"] = "o7f36".into();
+                o["now"][0]["id"] = "o118".into();
                 o["now"][0]["status"] = "ordered".into();
             }),
         ),
@@ -112,7 +112,7 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Waiting for you");
     // The other three are one line, and the one that stands here is not told twice.
-    press(&mut rt, "link", "Three things need a word from you. Everything Maud Buried needs a password.");
+    press(&mut rt, "link", "Four things need a word from you. Everything Maud Buried needs a password.");
     see(&rt, "What is the password?");
     press(&mut rt, "link", "Activity");
     press_starting(&mut rt, "button", "Say which episode it is");
@@ -146,19 +146,19 @@ fn a_server_without_questions_or_strays_is_no_trouble() {
 
 #[test]
 fn what_nobody_ordered_goes_into_the_library_or_is_forgotten() {
-    let stage = Stage::new(&[("POST /api/strays/3-nzo_77fmq1", no(409, "away", "The disk with your films is not there."))]);
+    let stage = Stage::new(&[("POST /api/strays/3-nzo_77fmq1", no(503, "away", "SABnzbd is not answering."))]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Found in SABnzbd");
     press(&mut rt, "button", "Put it in the library: Low Tide Radio, season 3, episode 1");
     assert_eq!(body(&stage, Method::Post), ("/api/strays/3-nzo_k2x9ab".into(), json!({"do": "file"})));
     see(&rt, "Low Tide Radio, season 3, episode 1 goes into your library.");
-    assert!(!sees(&rt, "You do not have this episode yet."));
-    press(&mut rt, "button", "Put it in the library: Nine Quiet Miles");
-    see(&rt, "The disk with your films is not there.");
-    see(&rt, "You have it already, and sharper.");
-    // What is no film has no place in the library.
+    assert!(!sees(&rt, "Nobody ordered this here."));
+    // What we have, and what is no film, has no place in the library.
     let names: Vec<String> = rt.elements().iter().filter_map(|e| e.accessible_name.clone()).collect();
-    assert!(!names.iter().any(|n| n == "Put it in the library: backup-photos-2019"));
+    assert!(!names.iter().any(|n| n.starts_with("Put it in the library")));
+    press(&mut rt, "button", "Forget it: Nine Quiet Miles");
+    see(&rt, "SABnzbd is not answering.");
+    see(&rt, "You have this already.");
     press(&mut rt, "button", "Forget it: backup-photos-2019");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "forget"}));
     see(&rt, "Its files stay where they are.");
@@ -184,6 +184,19 @@ fn years_of_other_downloads_are_no_wall() {
     assert_eq!(shown(&rt), 3);
     press(&mut rt, "button", "All 212");
     assert_eq!(shown(&rt), 212);
+}
+
+#[test]
+fn a_better_copy_is_a_yes_or_no_and_no_alarm() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Home);
+    assert!(!sees(&rt, "need a word from you") && !sees(&rt, "needs a word from you"));
+    press(&mut rt, "link", "Activity");
+    see(&rt, "720p, 2.1 GB now. 1080p, 4.7 GB instead.");
+    press(&mut rt, "button", "Replace it: Nine Quiet Miles");
+    assert_eq!(body(&stage, Method::Post), ("/api/suggestions/4".into(), json!({"do": "yes"})));
+    see(&rt, "The one you have stays until it is here.");
+    assert!(!sees(&rt, "Could be better"));
 }
 
 // ---- the news
@@ -216,18 +229,22 @@ fn the_news_goes_back_as_far_as_there_is_any() {
 
 #[test]
 fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
-    let stage = Stage::new(&[("GET /api/questions", question(0)), ("POST /api/questions/password-o7f3c", Says::Nothing)]);
+    let stage = Stage::new(&[("GET /api/questions", question(0)), ("POST /api/questions/p112", Says::Nothing)]);
     let mut rt = open(&stage, Route::Home);
-    press(&mut rt, "link", "Everything Maud Buried needs a password. It is all here, and locked. Whoever posted it did not say with what.");
+    press(
+        &mut rt,
+        "link",
+        "Everything Maud Buried needs a password. It is here and locked, and nobody says how to open it. Sometimes the site it came from does. Meanwhile arrtery tries another copy.",
+    );
     press(&mut rt, "button", "Try it");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is no password");
     assert_eq!(focus(&rt), "Password");
     type_into(&mut rt, "password", "tide 42");
     press(&mut rt, "button", "Try it");
-    assert_eq!(body(&stage, Method::Post), ("/api/questions/password-o7f3c".into(), json!({"password": "tide 42"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/p112".into(), json!({"password": "tide 42"})));
     see(&rt, "arrtery is not answering.");
     assert_eq!(rt.state.hand.word.text, "tide 42", "nobody types it twice");
-    stage.say("POST /api/questions/password-o7f3c", Says::File("done.json"));
+    stage.say("POST /api/questions/p112", Says::File("done.json"));
     press(&mut rt, "button", "Try it");
     see(&rt, "Nothing left to ask.");
 }
@@ -237,35 +254,33 @@ fn whoever_does_not_know_the_password_gets_another_copy() {
     let stage = Stage::new(&[("GET /api/questions", question(0))]);
     let mut rt = open(&stage, Route::Questions);
     press(&mut rt, "button", "Take another copy");
-    assert_eq!(body(&stage, Method::Post).1, json!({"never": true}));
+    assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o112?then=next");
     see(&rt, "Trying another copy.");
 }
 
 #[test]
 fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
-    let stage = Stage::new(&[("GET /api/questions", Says::File("questions.json"))]);
+    let stage =
+        Stage::new(&[("GET /api/questions", Says::File("questions.json")), ("POST /api/questions/ffilms", Says::File("done.json"))]);
     let mut rt = open(&stage, Route::Questions);
-    see(&rt, "4 to go");
+    see(&rt, "5 to go");
     press(&mut rt, "button", "Ask me later");
     see(&rt, "Which episode is this?");
     press(&mut rt, "button", "The Long Table. Season 1, episode 7. Not here yet");
-    assert_eq!(
-        body(&stage, Method::Post),
-        (
-            "/api/questions/episode-o7f36-1".into(),
-            json!({"name": "Kitchen.for.Strangers.The.Long.Table.1080p.WEB-EXAMPLE.mkv", "units": [2407]})
-        )
-    );
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/e118-1f3c".into(), json!({"units": [2407]})));
     see(&rt, "Did you remove these?");
     assert_eq!(focus(&rt), "Did you remove these?", "the next question has the keyboard");
-    see(&rt, "Glasshouse Nine, season 1, episode 6");
+    see(&rt, "Glasshouse.Nine.S01E06.1080p.WEB.H264-EXAMPLE");
     see(&rt, "and 2 more");
     press_starting(&mut rt, "button", "Yes, I removed them");
-    assert_eq!(body(&stage, Method::Post), ("/api/questions/jobs-3".into(), json!({"removed": true})));
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/d3".into(), json!({"removed": true})));
     see(&rt, "Did you remove these files?");
     see(&rt, "Nothing is deleted, and nothing is fetched again. arrtery waits until it sees them.");
     press_starting(&mut rt, "button", "No, they should be there");
-    assert_eq!(body(&stage, Method::Post), ("/api/questions/files-films".into(), json!({"removed": false})));
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/ffilms".into(), json!({"removed": false})));
+    see(&rt, "Is this Moth Season?");
+    press_starting(&mut rt, "button", "No, it is something else");
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/n7".into(), json!({"never": true})));
     // The one that was put off is still there for another time.
     see(&rt, "The rest can wait.");
     stage.say("GET /api/questions", question(0));

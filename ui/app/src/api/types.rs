@@ -34,7 +34,7 @@ words! {
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
     /// What the owner is asked about.
-    Doubt { JobsGone, FilesGone, Password, Episode }
+    Doubt { Downloads, Files, Password, Episode, Name }
     /// How much of a title somebody asked for.
     Extent { All, New, Season, Unit }
 }
@@ -146,15 +146,20 @@ answers! {
     /// Finished things that nobody ordered.
     Strays { strays: Vec<Stray> }
     Stray {
-        id: String, name: String, bytes: u64, at: i64, r#where: String, title: Option<TitleRef>, label: Option<String>, said: String,
+        id: String, name: String, bytes: u64, grabber: String, title: Option<TitleRef>, label: Option<String>, said: String,
         can_file: bool,
     }
+    /// Copies that would be better than the ones that are here.
+    Suggestions { suggestions: Vec<Suggestion> }
+    Suggestion { id: u64, title: TitleRef, label: Option<String>, said: String, now: Copied, then: Copied, at: i64 }
+    Copied { name: Option<String>, look: Look, bytes: u64 }
 
-    /// What only the owner can say. `names` are the first things it is about, and `more` how many there are beyond them.
+    /// What only the owner can say. `name` is what it is about: a video, an upload, a grabber or a folder. `files` are the
+    /// first few that vanished, and `count` how many did.
     Questions { questions: Vec<Question> }
     Question {
-        id: String, kind: Doubt, at: i64, said: String, r#where: String, title: Option<TitleRef>, label: Option<String>,
-        names: Vec<String>, more: u64, order: Option<String>, could_be: Vec<UnitName>,
+        id: String, kind: Doubt, said: String, title: Option<TitleRef>, label: Option<String>, name: Option<String>,
+        files: Vec<String>, count: u64, could_be: Vec<UnitName>, order: Option<String>,
     }
 
     Wants { wants: Vec<Want> }

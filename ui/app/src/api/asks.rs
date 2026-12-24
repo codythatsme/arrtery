@@ -244,10 +244,8 @@ pub fn title(id: u64) -> Ask<TitleDetail> {
 }
 /// What an uncertain name means: these units, or, when there are none, nothing of this title.
 pub fn settle_match(id: u64, name: &str, units: &[u64]) -> Ask<Done> {
-    post(format!("/api/titles/{id}/match"), which(name, units))
-}
-fn which(name: &str, units: &[u64]) -> Value {
-    if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) }
+    let body = if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) };
+    post(format!("/api/titles/{id}/match"), body)
 }
 /// How much of a title somebody would like.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -336,6 +334,12 @@ pub fn strays() -> Ask<Strays> {
 pub fn settle_stray(id: &str, file: bool) -> Ask<Done> {
     post(format!("/api/strays/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
 }
+pub fn suggestions() -> Ask<Suggestions> {
+    get("/api/suggestions")
+}
+pub fn settle_suggestion(id: u64, yes: bool) -> Ask<Done> {
+    post(format!("/api/suggestions/{id}"), json!({"do": if yes { "yes" } else { "no" }}))
+}
 pub fn questions() -> Ask<Questions> {
     get("/api/questions")
 }
@@ -345,17 +349,15 @@ pub enum Answer {
     /// It vanished because somebody removed it, or it did not and will be back.
     Removed(bool),
     Password(String),
-    /// Nobody knows the password.
-    NoPassword,
     /// What a video is: these units, or none of this title.
-    Is(String, Vec<u64>),
+    Is(Vec<u64>),
 }
 pub fn settle_question(id: &str, answer: &Answer) -> Ask<Done> {
     let body = match answer {
         Answer::Removed(removed) => json!({"removed": removed}),
         Answer::Password(word) => json!({"password": word}),
-        Answer::NoPassword => json!({"never": true}),
-        Answer::Is(name, units) => which(name, units),
+        Answer::Is(units) if units.is_empty() => json!({"never": true}),
+        Answer::Is(units) => json!({"units": units}),
     };
     post(format!("/api/questions/{}", escaped(id)), body)
 }

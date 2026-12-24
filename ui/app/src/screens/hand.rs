@@ -70,6 +70,7 @@ macro_rules! listed {
 listed! {
     Strays, strays, asks::strays(), strays, Stray::key;
     Questions, questions, asks::questions(), questions, Question::key;
+    Suggestions, suggestions, asks::suggestions(), suggestions, Suggestion::key;
     Wants, wants, asks::wants(), wants, Want::key;
 }
 
@@ -101,7 +102,7 @@ macro_rules! keyed {
         })*
     };
 }
-keyed! { Order "order" Stray "stray" Question "question" Want "want" }
+keyed! { Order "order" Stray "stray" Question "question" Want "want" Suggestion "suggestion" }
 
 impl Model {
     /// Tells the server what somebody decided about one thing in a list. It leaves the list at once, and comes back if the

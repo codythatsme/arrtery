@@ -28,6 +28,11 @@ pub enum Asked<'a> {
     Videos(&'a Episodes),
 }
 
+impl Question {
+    fn is_film(&self) -> bool {
+        self.title.as_ref().is_some_and(|t| t.kind == Kind::Film)
+    }
+}
 impl Asked<'_> {
     pub fn key(&self) -> String {
         match self {
@@ -45,12 +50,16 @@ impl Asked<'_> {
     fn in_short(&self) -> (String, String) {
         match self {
             Asked::Waiting(q) => {
-                let what = q.title.as_ref().map(|t| words::in_full(t, q.label.as_deref())).unwrap_or_default();
+                // Which episode it is for is what the question is about, except where it needs a password.
+                let label = q.label.as_deref().filter(|_| q.kind == Doubt::Password);
+                let what = q.title.as_ref().map(|t| words::in_full(t, label)).unwrap_or_default();
                 let title = match q.kind {
                     Doubt::Password => format!("{what} needs a password"),
                     Doubt::Episode => format!("Which episode of {what} is this?"),
-                    Doubt::JobsGone => format!("Did you remove everything from {}?", q.r#where),
-                    Doubt::FilesGone => "Did you remove these files?".into(),
+                    Doubt::Name if q.is_film() => format!("Is this {what}?"),
+                    Doubt::Name => format!("Which episode of {what} is this?"),
+                    Doubt::Downloads => format!("Did you remove everything from {}?", q.name.as_deref().unwrap_or("your downloader")),
+                    Doubt::Files => "Did you remove these files?".into(),
                     Doubt::Other => "Something needs a word from you".into(),
                 };
                 (title, q.said.clone())
@@ -122,16 +131,20 @@ impl Model {
         let Some(q) = self.questions_open().find(|q| q.id == id) else { return };
         let said = match &answer {
             Answer::Removed(true) => "Good. They are not fetched again.",
-            Answer::Removed(false) if q.kind == Doubt::FilesGone => "Then arrtery waits for them.",
+            Answer::Removed(false) if q.kind == Doubt::Files => "Then arrtery waits for them.",
             Answer::Removed(false) => "Getting them again.",
             Answer::Password(_) => "Trying it.",
-            Answer::NoPassword => "Trying another copy.",
-            Answer::Is(_, units) if units.is_empty() => "Then arrtery leaves it alone.",
-            Answer::Is(..) => "Good. arrtery remembers that.",
+            Answer::Is(units) if units.is_empty() => "Then arrtery leaves it alone.",
+            Answer::Is(_) => "Good. arrtery remembers that.",
         };
         let key = q.key();
         let typed = std::mem::take(&mut self.hand.word);
         self.settle::<Questions>(key, said.into(), asks::settle_question(id, &answer), move |m| m.hand.word = typed, tx);
+    }
+    /// Nobody knows the password, so this copy is given up for another.
+    fn no_password(&mut self, id: &str, order: &str, tx: &mut Tx) {
+        let Some(q) = self.questions_open().find(|q| q.id == id) else { return };
+        self.settle::<Questions>(q.key(), "Trying another copy.".into(), asks::drop_order(order, true), |_| {}, tx);
     }
     fn try_password(&mut self, id: &str, tx: &mut Tx) {
         let word = self.hand.word.text.trim().to_owned();
@@ -207,7 +220,7 @@ pub fn view(m: &Model, l: &Look) -> El {
             let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.settle_match(id, name, units, tx);
             Sheet {
                 ask: "Which episode is this?".into(),
-                what: about(l, Some((m, t)), &icons::FOLDER, &t.title, &u.said, std::slice::from_ref(&u.name), 0),
+                what: about(l, Some((m, t)), &icons::FOLDER, &t.title, &u.said, std::slice::from_ref(&u.name), 1),
                 body: vec![which_episode(l, &u.could_be, tell, &u.name)],
                 never: None,
             }
@@ -243,8 +256,8 @@ pub fn view(m: &Model, l: &Look) -> El {
     sheet(page.transition(coming).motion(motion::MOVE))
 }
 
-/// What a question is about: its picture or a sign, what it is called, what is unclear, and the names there are.
-pub fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], more: u64) -> El {
+/// What a question is about: its picture or a sign, what it is called, what is unclear, and the first few names of `count`.
+fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], count: u64) -> El {
     let art = match art {
         Some((m, title)) => poster(&m.posters, l, title, 64.0, 96.0, 8.0),
         None => sign(glyph, 28.0, l.c.soft),
@@ -258,6 +271,7 @@ pub fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, h
         for name in names {
             list = list.child(l.small(name.clone()));
         }
+        let more = count.saturating_sub(names.len() as u64);
         if more > 0 {
             list = list.child(l.small(format!("and {} more", words::thousands(more as i64))));
         }
@@ -274,8 +288,19 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
         move |m: &mut Model, tx: &mut Tx| m.answer_question(&id, answer.clone(), tx)
     };
     let art = q.title.as_ref().map(|t| (m, t));
-    let named = q.title.as_ref().map_or_else(|| q.r#where.clone(), |t| words::in_full(t, q.label.as_deref()));
-    let what = |glyph| about(l, art, glyph, &named, &q.said, &q.names, q.more);
+    let named = match (&q.title, q.kind) {
+        (Some(t), Doubt::Password) => words::in_full(t, q.label.as_deref()),
+        (Some(t), _) => t.title.clone(),
+        (None, _) => q.name.clone().unwrap_or_default(),
+    };
+    // With a title the name is something somebody else gave it. Without one it is the name of the place.
+    let names = if q.title.is_some() { q.name.as_slice() } else { &q.files };
+    let what = |glyph| about(l, art, glyph, &named, &q.said, names, q.count);
+    let which = || {
+        let id = id.clone();
+        let tell = move |_: &str, units, m: &mut Model, tx: &mut Tx| m.answer_question(&id, Answer::Is(units), tx);
+        which_episode(l, &q.could_be, tell, "")
+    };
     match q.kind {
         Doubt::Password => {
             let (enter, press) = (id.clone(), id.clone());
@@ -289,10 +314,14 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 ask: "What is the password?".into(),
                 what: what(&icons::FETCH),
                 body: vec![field, row().w_full().child(go)],
-                never: Some(Button::new("never", "Take another copy", Loud::Plain).small().go(l, tell(Answer::NoPassword))),
+                never: q.order.clone().map(|order| {
+                    let id = id.clone();
+                    let give_up = move |m: &mut Model, tx: &mut Tx| m.no_password(&id, &order, tx);
+                    Button::new("never", "Take another copy", Loud::Plain).small().go(l, give_up)
+                }),
             }
         }
-        Doubt::JobsGone => Sheet {
+        Doubt::Downloads => Sheet {
             ask: "Did you remove these?".into(),
             what: what(&icons::FETCH),
             body: vec![answers(
@@ -311,7 +340,7 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
             )],
             never: None,
         },
-        Doubt::FilesGone => Sheet {
+        Doubt::Files => Sheet {
             ask: "Did you remove these files?".into(),
             what: what(&icons::FOLDER),
             body: vec![answers(
@@ -336,14 +365,37 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
             )],
             never: None,
         },
-        Doubt::Episode => {
-            let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.answer_question(&id, Answer::Is(name.to_owned(), units), tx);
+        // Whether an upload is this film has no more than two answers.
+        Doubt::Name if q.is_film() => {
+            let units: Vec<u64> = q.could_be.iter().map(|c| c.unit).collect();
             Sheet {
-                ask: "Which episode is this?".into(),
+                ask: format!("Is this {named}?"),
                 what: what(&icons::FETCH),
-                body: vec![which_episode(l, &q.could_be, tell, q.names.first().map_or("", String::as_str))],
+                body: vec![answers(
+                    l,
+                    "Is this it?",
+                    [
+                        answer(
+                            l,
+                            "yes",
+                            "Yes, that is it",
+                            Some("arrtery takes it, and others that are named like it."),
+                            tell(Answer::Is(units)),
+                        ),
+                        answer(
+                            l,
+                            "no",
+                            "No, it is something else",
+                            Some("arrtery leaves it alone, and looks for others."),
+                            tell(Answer::Is(vec![])),
+                        ),
+                    ],
+                )],
                 never: None,
             }
+        }
+        Doubt::Episode | Doubt::Name => {
+            Sheet { ask: "Which episode is this?".into(), what: what(&icons::FETCH), body: vec![which()], never: None }
         }
         // A newer arrtery asks something this page does not know how to answer.
         Doubt::Other => Sheet {

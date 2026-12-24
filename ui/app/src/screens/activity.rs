@@ -120,7 +120,8 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         .child_if(list("Next in line", waiting.into_iter().map(|o| whole(m, l, o)).collect()))
         .child_if(list("Still looking", looking.into_iter().map(|n| next(m, l, n, now)).collect()))
         .child_if(nothing.then(|| empty(l, "All caught up", "When you ask for something, you can follow it here.")))
-        .child_if(strays(m, l, now));
+        .child_if(better(m, l))
+        .child_if(strays(m, l));
     let news = news(m, l, now);
     let page = if l.wide {
         row().w_full().gap(72.0).items_start().child(left).child(col().grow(1.0).flex_basis(0.0).shrink().child_if(news))
@@ -312,14 +313,84 @@ fn next(m: &Model, l: &Look, n: &NextUp, now: i64) -> El {
     out
 }
 
+// ---- what could be better
+
+impl Model {
+    fn settle_suggestion(&mut self, id: u64, yes: bool, tx: &mut Tx) {
+        let Some(it) = self.suggestions.value.iter().flat_map(|s| &s.suggestions).find(|s| s.id == id) else { return };
+        let said = if yes { "Getting it. The one you have stays until it is here." } else { "Good. It stays as it is." };
+        self.settle::<Suggestions>(it.key(), said.into(), asks::settle_suggestion(id, yes), |_| {}, tx);
+    }
+}
+
+/// How sharp and how large a copy is.
+fn copied(c: &Copied) -> String {
+    match c.look {
+        crate::api::types::Look::Other => words::space(c.bytes),
+        look => format!("{}, {}", words::look(look), words::space(c.bytes)),
+    }
+}
+
+/// Copies that would be better than what is here. Nothing waits for these, so they are no question on the front page.
+fn better(m: &Model, l: &Look) -> Option<El> {
+    let all: Vec<&Suggestion> = m.suggestions.value.iter().flat_map(|s| &s.suggestions).filter(|s| !m.gone.contains(&s.key())).collect();
+    if all.is_empty() {
+        return None;
+    }
+    let open = m.hand.is_open("better");
+    let shown = if open { all.len() } else { FEW };
+    let mut list = col().role("list").label("Could be better").w_full();
+    for s in all.iter().take(shown) {
+        let (id, key, what) = (s.id, s.key(), words::in_full(&s.title, s.label.as_deref()));
+        let button = |key: &'static str, words: &'static str, loud: Loud, yes: bool| {
+            Button::new(key, words, loud)
+                .small()
+                .label(format!("{words}: {what}"))
+                .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_suggestion(id, yes, tx))
+        };
+        let mut about = col().grow(1.0).shrink().gap(3.0).child(l.strong(s.title.title.clone()));
+        if let Some(label) = &s.label {
+            about = about.child(l.small(words::label(label)));
+        }
+        about = about.child(l.body(s.said.clone())).child(l.small(format!("{} now. {} instead.", copied(&s.now), copied(&s.then))));
+        list = list.child(hair(l)).child(
+            col()
+                .key(key.clone())
+                .role("listitem")
+                .w_full()
+                .py(16.0)
+                .gap(12.0)
+                .motion(motion::MOVE)
+                .transition(Transition::opacity())
+                .child(row().w_full().gap(16.0).items_start().child(poster(&m.posters, l, &s.title, 52.0, 78.0, 7.0)).child(about))
+                .child_if(refused(m, l, &key))
+                .child(
+                    row()
+                        .w_full()
+                        .pl(if l.wide { 68.0 } else { 0.0 })
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(button("yes", "Replace it", Loud::Main, true))
+                        .child(button("no", "Keep what I have", Loud::Soft, false)),
+                ),
+        );
+    }
+    let mut out = col().key("better").w_full().gap(18.0).child(l.heading("Could be better")).child(list.child(hair(l)));
+    if all.len() > shown {
+        let more = Button::new("more", format!("All {}", all.len()), Loud::Soft).small();
+        out = out.child(row().child(more.go(l, |m: &mut Model| m.hand.turn("better"))));
+    }
+    Some(out)
+}
+
 // ---- what nobody ordered
 
 /// Finished things somebody else put into a grabber. A few of them: there may be years of these.
-fn strays(m: &Model, l: &Look, now: i64) -> Option<El> {
+fn strays(m: &Model, l: &Look) -> Option<El> {
     let all: Vec<&Stray> = m.strays.value.iter().flat_map(|s| &s.strays).filter(|s| !m.gone.contains(&s.key())).collect();
     let first = all.first()?;
-    let one = all.iter().all(|s| s.r#where == first.r#where);
-    let head = if one { format!("Found in {}", first.r#where) } else { "Found in your downloaders".into() };
+    let one = all.iter().all(|s| s.grabber == first.grabber);
+    let head = if one { format!("Found in {}", first.grabber) } else { "Found in your downloaders".into() };
     let open = m.hand.is_open("strays");
     let shown = if open { all.len() } else { FEW };
     let words = "They are finished, and arrtery did not ask for them.";
@@ -327,7 +398,7 @@ fn strays(m: &Model, l: &Look, now: i64) -> Option<El> {
         col().key("strays").w_full().gap(18.0).child(col().w_full().gap(4.0).child(l.heading(head.clone())).child(l.small(words)));
     let mut list = col().role("list").label(head).w_full();
     for it in all.iter().take(shown) {
-        list = list.child(hair(l)).child(stray(m, l, it, now));
+        list = list.child(hair(l)).child(stray(m, l, it));
     }
     out = out.child(list.child(hair(l)));
     if all.len() > shown {
@@ -337,7 +408,7 @@ fn strays(m: &Model, l: &Look, now: i64) -> Option<El> {
     Some(out)
 }
 
-fn stray(m: &Model, l: &Look, s: &Stray, now: i64) -> El {
+fn stray(m: &Model, l: &Look, s: &Stray) -> El {
     let key = s.key();
     let what = s.title.as_ref().map_or_else(|| s.name.clone(), |t| words::in_full(t, s.label.as_deref()));
     let button = |key: &'static str, words: &'static str, file: bool| {
@@ -358,11 +429,7 @@ fn stray(m: &Model, l: &Look, s: &Stray, now: i64) -> El {
         }
         None => about.child(l.strong(s.name.clone())),
     };
-    about = about.child(l.body(s.said.clone())).child(l.small(format!(
-        "{}, finished {}",
-        words::space(s.bytes),
-        words::ago(s.at, m.clock, now)
-    )));
+    about = about.child(l.body(s.said.clone())).child(l.small(words::space(s.bytes)));
     if s.title.is_some() {
         about = about.child(l.small(s.name.clone()));
     }
