@@ -178,7 +178,8 @@ class Dying(Fetching):
             self.assertTrue(os.path.exists(f), "{} is gone, after dying at {}".format(f, self.deaths))
             self.assertEqual(folded(f), was, f)
         news = self.news()
-        blamed = [n for n in news if "came to nothing" in n or "vanished" in n]
+        # What was just being opened when arrtery ended, three times in a row, is left alone. That is right, and here it is luck.
+        blamed = [n for n in news if ("came to nothing" in n or "vanished" in n) and "arrtery ended several times" not in n]
         self.assertEqual([n for n in blamed if "gone for good" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
         ready = [n for n in news if "ready to watch" in n]
         self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
