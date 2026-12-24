@@ -32,18 +32,19 @@ test "how it answers is news only when it changed, and not when it is about olde
         let first = given([("key", "wrong")])
         let id = connect("sabnzbd", "client", first, 10)?
         let snag = arrtery.Snag { cause: .Login, said: "It does not accept this key.", until: 99 }
-        assert heard(id, first, .Some(snag.clone()), [], 100)?
-        assert !heard(id, first, .Some(snag.clone()), [], 160)?
+        assert heard(id, first, .Some(snag.clone()), [], 100)? == .Some("")
+        assert heard(id, first, .Some(snag.clone()), [], 160)? is .None
         assert connection(id)? is .Some(k) && k.connection.snag == .Some(snag.clone()) && k.connection.since == 100
-        assert heard(id, first, .Some(snag.clone()), ["Turn that off."], 170)?
+        // Whoever writes the log looks at what was wrong before, and says nothing twice.
+        assert heard(id, first, .Some(snag.clone()), ["Turn that off."], 170)? == .Some(snag.said.clone())
         assert connection(id)? is .Some(k) && k.connection.hints == ["Turn that off."] && k.connection.since == 100
         let second = given([("key", "right")])
         reconnect(id, "client", second, 200)?
         assert connection(id)? is .Some(k) && k.connection.snag is .None && k.connection.hints.is_empty()
         // The answer to a question that was on its way while the settings changed.
-        assert !heard(id, first, .Some(snag.clone()), [], 201)?
+        assert heard(id, first, .Some(snag.clone()), [], 201)? is .None
         assert connection(id)? is .Some(k) && k.connection.snag is .None
-        assert !heard(id + 1, first, .Some(snag.clone()), [], 201)?
+        assert heard(id + 1, first, .Some(snag.clone()), [], 201)? is .None
     } }
 }
 

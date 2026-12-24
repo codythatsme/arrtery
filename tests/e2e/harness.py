@@ -416,7 +416,7 @@ class E2E(unittest.TestCase):
                 last = look()
                 if last:
                     return last
-            except (AssertionError, OSError, http.client.HTTPException, LookupError, TypeError) as e:
+            except (AssertionError, OSError, http.client.HTTPException, LookupError, TypeError, StopIteration) as e:
                 last = e
             if time.monotonic() > end:
                 self.fail("not within {} seconds{}. Last seen: {!r}".format(wait, ": " + what if what else "", last))

@@ -36,6 +36,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] Plays are recorded once per sitting, with history that survives the media server renumbering things
 - [x] A key that may only look, for a screen on the wall or a home that dims the lights
 - [x] Messengers hear of the few things worth it, gathered, and never twice
+- [x] A household lives with it for a simulated week, with services that go away and arrtery killed every day, and nothing grows that should not, and nothing gets stuck (`./dev week`, by hand)
 
 ## 4. Subtitles
 - [ ] Wanted languages are found, checked against the file and placed beside it

@@ -83,6 +83,8 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: touch ? 2 : 1, mobile: touch });
     if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    // As on a phone of some years ago, or on a machine where nine others draw as well.
+    if (process.env.ARRTERY_SLOW_PAGE) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.ARRTERY_SLOW_PAGE) });
     if (language) {
       const { userAgent } = await call('Browser.getVersion');
       await send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: language });
@@ -160,6 +162,9 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         // A field that was found wrong has the keyboard already, and is no longer where the others are.
         if (role === 'textbox' && (await page.focus()) === name) return;
         let { x, y } = await page.resting(name, role);
+        // For a moment after somebody goes from a page they had scrolled to another one, a screen reader is told of the new page
+        // as if it were scrolled too. Nobody presses what is above the window.
+        for (const end = Date.now() + 5000 * PATIENCE; y < 0 && Date.now() < end;) ({ x, y } = await page.resting(name, role));
         // A person scrolls to what is further down. The bars cover a little at both ends.
         for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
           const before = y;
@@ -177,17 +182,6 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         } else {
           for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
         }
-      },
-      /** Presses a link and waits for what is behind it. On a machine that is busy a press can get lost while a page is still
-          being built, and a person presses again. Then it says so. */
-      async follow(name, words) {
-        await page.press(name, 'link');
-        const there = async () => (await page.words()).replace(/\s+/g, ' ').includes(words);
-        for (const end = Date.now() + 5000 * PATIENCE; Date.now() < end && !(await there());) await sleep(50);
-        if (await there()) return;
-        console.log(`  pressed twice: ${name}`);
-        await page.press(name, 'link');
-        await page.see(words);
       },
       async type(name, words) {
         await page.press(name, 'textbox');
@@ -415,7 +409,8 @@ const plays = {
     await p.press('Home', 'link');
     // The same line stands on both pages.
     await p.see('Salt and Satellites is ready to watch.');
-    await p.follow('Five things need a word from you. Everything Maud Buried needs a password.', 'What is the password?');
+    await p.press('Five things need a word from you. Everything Maud Buried needs a password.', 'link');
+    await p.see('What is the password?');
     await p.type('Password', 'tide 42');
     await p.press('Try it', 'button');
     await p.see('Which episode is this?');

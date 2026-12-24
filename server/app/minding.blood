@@ -104,6 +104,11 @@ fn too_dangerous(id: u64, name: str) -> Option<arrtery.Snag> needs { native.Db, 
     if until == 0 { return .None }
     .Some(arrtery.Snag { cause: .Setup, until, said: "arrtery ended several times in a row while it was asking $name, so it leaves $name alone for a while. Everything else goes on. It tries again by itself, or when you open $name in Settings and save it again." })
 }
+/// One line when something goes wrong, and one when it is over. A site that says "later" twenty times in an afternoon, and
+/// each time another hour, is one line all the same.
+fn log_how(name: str, snag: Option<arrtery.Snag>, before: str) needs { std.sys.Stdio, std.sys.Clock } {
+    if snag is .Some(s) { if s.said != before { problem("$name: ${s.said}") } } else if before != "" { note("$name is well again.") }
+}
 /// An extension may have put words of its own around it.
 fn is_stopping(said: str) -> bool { said.contains("arrtery is stopping.") }
 
@@ -119,7 +124,7 @@ fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
         if has_a_loop(part.role) || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
         if too_dangerous(id, c.connection.name)? is .Some(s) {
             Minding.asked(id, false, Now.running())
-            if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? {
+            if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? is .Some(_) {
                 problem(s.said)
                 Bell.changed(["connections", "health"])
             }
@@ -135,8 +140,8 @@ fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
         // Told to stop in the middle of it, every question fails, and that is nobody's fault.
         if snag is .Some(s) && is_stopping(s.said) { return }
         Minding.asked(id, snag is .None, Now.running())
-        if store.heard(id, c.settings, snag, hints, Now.seconds())? {
-            if snag is .Some(s) { problem("${c.connection.name}: ${s.said}") } else { note("${c.connection.name} is well again.") }
+        if store.heard(id, c.settings, snag, hints, Now.seconds())? is .Some(before) {
+            log_how(c.connection.name, snag, before)
             Bell.changed(["connections", "health"])
         }
     }
