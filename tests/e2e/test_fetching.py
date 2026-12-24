@@ -200,6 +200,32 @@ class Films(Fetching):
         self.assertEqual(len(self.orders()["now"]), 0)
 
 
+    def test_a_disk_that_goes_away_stops_only_what_belongs_on_it(self):
+        self.world("sab", seconds=4)
+        for f, name in ((self.films, "x.txt"), (self.tv, "x.txt")):
+            self.put(f, name, 5)
+        film = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(film)[""]["status"] == "fetching")
+        away = self.films + ".away"
+        os.rename(self.films, away)
+        os.makedirs(self.films)
+        self.world("clock", advance="2m")
+        self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False)
+        # What was on its way is finished and waits. Nothing new is fetched for that disk, and all goes on for the other.
+        other = self.ask_for("slow-thunder")
+        show = self.ask_for("eleven-doors-down", want="season", season=1)
+        self.eventually(lambda: len([u for u in self.units(show).values() if u["status"] == "here"]) == 6, wait=60)
+        self.assertIn("not there", self.eventually(lambda: self.units(film)[""]["status"] == "filing" and self.units(film)[""]["said"]))
+        self.assertIn("not there", self.units(other)[""]["said"])
+        self.assertFalse([o for o in self.orders()["now"] if o["title"]["id"] == other])
+        self.assertEqual(self.on_disk(self.films), [])
+        os.rmdir(self.films)
+        os.rename(away, self.films)
+        self.world("clock", advance="2m")
+        self.ready(film)
+        self.ready(other)
+
+
 class Shows(Fetching):
     def test_a_season_comes_as_one(self):
         id = self.ask_for("moth-department", want="season", season=2)
@@ -208,7 +234,7 @@ class Shows(Fetching):
         files = self.on_disk(self.tv)
         self.assertEqual(len(files), 8)
         self.assertTrue(files[0].startswith("The Moth Department (2025)/Season 02/The Moth Department (2025) - S02E01"), files[0])
-        self.assertEqual(len([n for n in self.news() if "found it" in n]), 1, self.news())
+        self.assertEqual(len([n for n in self.news() if "were found" in n]), 1, self.news())
 
     def test_an_episode_on_the_day_it_airs(self):
         id = self.ask_for("tidewater-office", want="new")

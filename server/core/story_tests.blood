@@ -76,10 +76,10 @@ test "somebody asks for a show: the dead upload is set aside, the next one arriv
     assert seen.contains(.Ordered) && seen.contains(.Fetching) && t.how(one) == Status { is: .Here, said: "Here in 1080p." }
     assert t.house.at_root("tv") == [NAME] && t.house.at_root("done").is_empty() && t.client.items.is_empty()
     assert t.pages.news.map({ n => n.said.clone() }) == [
-        "Harbour Lights S01E01: found it.",
-        "Harbour Lights S01E01: Parts of it are gone for good. This upload is set aside.",
-        "Harbour Lights S01E01: found it.",
-        "Harbour Lights S01E01: it is here.",
+        "Harbour Lights, season 1, episode 1 was found and is on its way.",
+        "A copy of Harbour Lights, season 1, episode 1 came to nothing. Parts of it are gone for good. It is set aside, and arrtery looks for another.",
+        "Harbour Lights, season 1, episode 1 was found and is on its way.",
+        "Harbour Lights, season 1, episode 1 is ready to watch.",
     ]
     // And it stays that way.
     for _ in 0..5 { t.turn(offers) }
@@ -121,7 +121,7 @@ test "a whole episode that nobody can number is kept, asked about once, and file
     let file = "good-H.S01.[a1-1]/the last one.mkv"
     assert t.pages.orders.len() == 1 && t.pages.orders[0].is_live() && t.house.films.len() == 2 && t.house.at_root("done") == [file.clone()]
     assert questions(t.pages.orders) == [Question.Which { order: OrderId { n: 1 }, file: file.clone() }]
-    assert t.pages.news.filter({ n => n.what == .Question }).map({ n => n.said.clone() }) == ["Harbour Lights, 3 episodes: which episode is “the last one.mkv”?"]
+    assert t.pages.news.filter({ n => n.what == .Question }).map({ n => n.said.clone() }) == ["“the last one.mkv” came with 3 episodes of Harbour Lights and does not say which episode it is."]
     assert t.how(t.house.units[2]).said == "It is finished. Only you can say which episode “the last one.mkv” is."
     t.house.answers = [(file, sure([u(103)]))]
     for _ in 0..3 { t.turn(offers) }
@@ -135,7 +135,7 @@ test "while the owner thinks about it another copy is tried, and what goes unuse
         for _ in 0..8 { t.turn(offers) }
         assert t.pages.orders[0].stage == .Closed { how: .Filed } && t.pages.orders.len() == if other { 2 } else { 1 }
         assert t.house.films.len() == if other { 3 } else { 2 }
-        assert t.pages.news.any({ n => n.what == .LetGo && n.said == "Harbour Lights, 3 episodes: “the last one.mkv” went unused. Nobody said which episode it is." })
+        assert t.pages.news.any({ n => n.what == .LetGo && n.said == "“the last one.mkv” came with 3 episodes of Harbour Lights and went unused. Nobody said which episode it is." })
         assert t.house.at_root("done").is_empty()
     }
 }
@@ -149,5 +149,5 @@ test "an episode of a pack that is no good is said by name before it is thrown a
     let offers: Vec<Candidate> = [an_offer("good-H.S01", [u(101), u(102)])]
     for _ in 0..8 { t.turn(offers) }
     assert t.pages.orders[0].stage == .Closed { how: .Filed } && t.pages.orders[0].filled == [u(101)]
-    assert t.pages.news.any({ n => n.what == .Trouble && n.said == "Harbour Lights, 2 episodes: “H.S01E02.mkv” is no good and stays out. It runs for 2 minutes and should run for about 45." })
+    assert t.pages.news.any({ n => n.what == .Trouble && n.said == "“H.S01E02.mkv” came with 2 episodes of Harbour Lights and is no good, so it stays out. It runs for 2 minutes and should run for about 45." })
 }
