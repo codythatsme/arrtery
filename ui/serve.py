@@ -56,7 +56,7 @@ class World:
         self.folders = example("folders.empty.json" if fresh else "folders.json")
         self.wants = example("wants.json")["wants"]
         self.quality = example("quality.json")
-        self.languages = {"subtitles": ["en"], "sound": None} if fresh else example("languages.json")
+        self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
         self.advanced = example("advanced.json")
         self.people = example("requesters.json")["requesters"]
         self.keys = example("keys.json")["keys"]
@@ -353,6 +353,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if w.sure or new:
                 page["unsure"] = []
             return self.json(page)
+        if bits[0] == "units" and bits[2] == "subtitles":
+            if way == "POST":
+                return self.json({})
+            page = example("subtitles.json" if bits[1] == "1400" else "subtitles.looking.json")
+            return self.json(dict(page, unit=int(bits[1]), language=query.get("language", page["language"])))
+        if bits == ["languages", "outlook"]:
+            known = query.get("subtitles", "").split(",")
+            return self.json(example("outlook.json") if set(known) - {"en", ""} else {"files": 0, "unseen": 0, "per_day": 20, "said": ""})
+        if bits[0] == "tracks":
+            return self.json({})
         if bits[0] == "units":
             return self.json(dict(example("offers.json"), unit=int(bits[1])) if way == "GET" else {})
         if bits == ["orders"] and way == "POST":

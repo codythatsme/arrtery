@@ -164,7 +164,10 @@ fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
     rt.click("sound-fr");
     settle(&mut rt);
     press(&mut rt, "button", "Save");
-    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"subtitles": ["en"], "sound": "fr"}));
+    assert_eq!(
+        sent(&stage, Method::Put).pop().unwrap().body.unwrap(),
+        serde_json::json!({"subtitles": ["en"], "sound": "fr", "deaf": "either", "foreign": false, "only_new": false})
+    );
 }
 
 #[test]

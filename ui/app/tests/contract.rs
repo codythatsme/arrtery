@@ -52,6 +52,8 @@ fn every_example_is_read_whole() {
             (
                 "POST",
                 ["setup", "step"]
+                | ["units", _, "subtitles"]
+                | ["tracks", _]
                 | ["wants" | "strays" | "questions" | "suggestions", _]
                 | ["titles", _, "match" | "want"]
                 | ["recognition", ..]
@@ -59,7 +61,7 @@ fn every_example_is_read_whole() {
             )
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
-            | ("PUT", ["titles", _, "quality"])
+            | ("PUT", ["titles", _, "quality" | "languages"])
             | ("DELETE", _) => round::<Done>(file),
             ("PUT", ["owner"]) => round::<PasswordChanged>(file),
             (_, ["owner"]) => round::<Session>(file),
@@ -70,6 +72,8 @@ fn every_example_is_read_whole() {
             ("GET", ["find", _, _]) => round::<FoundWhole>(file),
             ("POST", ["titles"]) => round::<Asked>(file),
             ("GET", ["units", _, "offers"]) => round::<Offers>(file),
+            ("GET", ["units", _, "subtitles"]) => round::<Subtitles>(file),
+            ("GET", ["languages", "outlook"]) => round::<Outlook>(file),
             ("GET", ["requesters"]) => round::<Requesters>(file),
             (_, ["folders"]) => round::<Folders>(file),
             ("GET", ["browse"]) => round::<Browse>(file),
@@ -204,6 +208,14 @@ fn every_question_is_asked_as_agreed() {
         asks::set_quality(tv, films).raw,
         asks::languages().raw,
         asks::set_languages(&languages).raw,
+        asks::outlook(&languages.subtitles, languages.foreign).raw,
+        asks::set_own_languages(12, Some(&["en".to_owned()])).raw,
+        asks::set_own_languages(12, None).raw,
+        asks::subtitles(1400, Some("nl")).raw,
+        asks::subtitles(1213, None).raw,
+        asks::look_for_subtitles(1213).raw,
+        asks::take_subtitles(1400, "f3b", "nl").raw,
+        asks::wrong_subtitles(238).raw,
         asks::advanced().raw,
         asks::set_advanced(&advanced).raw,
         asks::titles(&Default::default()).raw,
