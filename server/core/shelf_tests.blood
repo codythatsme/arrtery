@@ -15,6 +15,7 @@ struct House {
     broken: Vec<str> = []                 // files that do not open
     brief: Vec<str> = []                  // files that run for two minutes
     answers: Vec<(str, Match)> = []       // what the owner said a name means
+    measured: Vec<Measured> = []
     cuts: bool = false                    // the disk loses the end of what it moves
     away: str = ""                        // a root that is not there
     fuse: Option<u64> = .None             // effects until the process is dead
@@ -112,7 +113,7 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
     fn room(title: TitleId) -> Room {
         std.sync.Shared.with_mutex(s) { mut h => {
             let root = if h.title.name.kind == .Film { "films" } else { "tv" }
-            Room { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), home: home_for(h.title, root, []) }
+            Room { title: h.title.clone(), units: h.units.clone(), files: h.films.clone(), needed: h.needed.clone(), home: home_for(h.title, root, []), measured: h.measured.clone() }
         } }
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(s) { mut h => {
@@ -138,6 +139,11 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
         if stop { fail off() }
         std.sync.Shared.with_mutex(s) { mut h => h.filings.retain({ f => f.to != filing.to }) }
+    }
+    fn measured(title: TitleId, m: Measured) -> () fails { arrtery.Snag } {
+        let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
+        if stop { fail off() }
+        std.sync.Shared.with_mutex(s) { mut h => h.measured.push(m.clone()) }
     }
 }
 /// Understands "S01E02" and "S01E02E03", as far as these tests write it, and what the owner said.
@@ -288,6 +294,34 @@ test "what does not open, or is not what it says, is turned down and moves nothi
     h.probe.length_ms = 2 * MIN
     assert h.take(an_order([u(101)]), "job", place("done", "job"), true, .None) is .Bad { fault } && fault.flaw == .Unfit
     assert h.at_root("tv").is_empty() && h.at_root("done").len() == 1 && h.filings.is_empty()
+}
+test "when the lists are wrong about how long it is, the second copy that says so is believed" {
+    let h = a_house()
+    h.probe.length_ms = 15 * MIN
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    let first = Order { post: "one", ..an_order([u(101)]) }
+    // Asked again it is still the same upload, and no second opinion.
+    for _ in 0..2 { assert h.take(first, "job", place("done", "job"), true, .None) is .Bad { fault } && fault.flaw == .Unfit && fault.said.contains("15 minutes") }
+    assert h.at_root("tv").is_empty()
+    let second = Order { post: "two", ..an_order([u(101)]) }
+    assert h.take(second, "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(101)]
+    // Now that one is here, the others of its season are believed at once.
+    h.put("done", "job/H.S01E02.mkv", 2 * GIG)
+    h.probe.length_ms = 15 * MIN + 30_000
+    assert h.take(Order { id: OrderId { n: 8 }, post: "three", ..an_order([u(102)]) }, "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(102)]
+    // Everybody uploads the same clip of two minutes.
+    h.probe.length_ms = 2 * MIN
+    h.put("done", "job/H.S01E03.mkv", 2 * GIG)
+    for post in ["four", "five", "six"] { assert h.take(Order { id: OrderId { n: 9 }, post: post.clone(), ..an_order([u(103)]) }, "job", place("done", "job"), true, .None) is .Bad { .. } }
+}
+test "a second opinion is about the length and nothing else" {
+    let h = a_house()
+    h.probe = Probe { length_ms: 15 * MIN, width: 1280, height: 720 }
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    for post in ["one", "two", "three"] {
+        assert h.take(Order { post: post.clone(), look: .Some(.P1080), ..an_order([u(101)]) }, "job", place("done", "job"), true, .None) is .Bad { fault } && fault.flaw == .Unfit
+    }
+    assert h.measured.is_empty()
 }
 test "one bad episode does not spoil a pack" {
     let h = a_house()

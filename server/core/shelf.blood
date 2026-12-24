@@ -40,6 +40,7 @@ pub struct Filing {
     may_move: bool
     file: Option<File> = .None            // the record it will have. `.None`: these are subtitles
     captions: Option<Track> = .None       // `beside` is `to`; `file` is filled in when their video has its number
+    probe: Option<Probe> = .None          // what opening it showed, so that nobody has to again
     of: str = ""                          // for subtitles: the path of the video they go with
     over: bool = false                    // the file it replaces is there already, and may be written over
     replaces: Vec<File> = []              // records that end when this one begins
@@ -53,6 +54,7 @@ pub struct Room {
     files: Vec<File>
     needed: Vec<UnitId>                   // units that would be welcome, besides those of the order
     home: arrtery.Place
+    measured: Vec<Measured> = []          // copies of it that ran longer or shorter than the lists say
 }
 
 /// What we have, kept by the store.
@@ -68,6 +70,8 @@ pub shareable service Library {
     fn finish(filing: Filing) -> () fails { arrtery.Snag }
     /// It never got there and never will.
     fn give_up(filing: Filing) -> () fails { arrtery.Snag }
+    /// A copy was not believed because of its length alone. It is remembered for the next one: `Room.measured`.
+    fn measured(title: TitleId, m: Measured) -> () fails { arrtery.Snag }
 }
 
 pub layer Shelf.Filing(): Shelf needs { Disk, Library, Names } {
@@ -170,7 +174,15 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
             _ => ?
         }
         let units = room.units.filter({ x => t.units.contains(x.id) })
-        if bad is .None { bad = doubt(room.title, units, o, t.bytes, p) }
+        if bad is .None {
+            bad = doubt(room.title, units, o, t.bytes, p)
+            // Nothing but its length speaks against it.
+            if bad.is_some() && broken(t.bytes, p) is .None && not_as_promised(room.title, units, o, t.bytes, p) is .None {
+                if agrees(p.length_ms, units, o.post, room.measured, room.files) { bad = .None } else {
+                    Library.measured(o.title, Measured { units: units.map({ x => x.id }), length_ms: p.length_ms, post: o.post.clone() })?
+                }
+            }
+        }
         if bad is .Some(f) {
             h.refused.push(Refused { name: called(name, t.path), fault: f.clone() })
             continue
@@ -183,7 +195,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
             id: FileId { n: 0 }, title: o.title, units: t.units.clone(), place: to.clone(), bytes: t.bytes, look, length_ms: p.length_ms,
             credits_ms: p.credits_ms, post: o.post.clone(), group: o.group.clone(), order: .Some(o.id), added: now,
         }
-        all.push(Filing { order: o.id, parcel: name.clone(), from, to, bytes: t.bytes, may_move, file: .Some(file), over, replaces })
+        all.push(Filing { order: o.id, parcel: name.clone(), from, to, bytes: t.bytes, may_move, file: .Some(file), probe: .Some(p.clone()), over, replaces })
     }
     for x in sorted.unsure { h.unsure.push(called(name, x)) }
     if all.is_empty() && begun.is_empty() && h.unsure.is_empty() && h.refused.get_view(0) is .Some(first) { fail first.fault.clone() }

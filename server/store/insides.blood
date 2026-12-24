@@ -1,0 +1,107 @@
+namespace store
+
+/// What opening a video showed, beyond what `file` and `track` have of it. A file with a row in `inside` was opened, and
+/// is not again for as long as it is the same size.
+priv const INSIDES: str = "
+    CREATE TABLE inside(
+        file INTEGER PRIMARY KEY REFERENCES file(id) ON DELETE CASCADE,
+        bytes INTEGER NOT NULL,                 -- how large it was. Of another size it is another file
+        tries INTEGER NOT NULL,                 -- how often somebody began to open it
+        at INTEGER NOT NULL DEFAULT 0,          -- when that was done. 0: it never was
+        trouble TEXT NOT NULL DEFAULT '',       -- why it does not open
+        width INTEGER NOT NULL DEFAULT 0,
+        height INTEGER NOT NULL DEFAULT 0,
+        codec TEXT NOT NULL DEFAULT '',
+        light TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+
+    -- Copies that were not believed because of how long they run, and only because of that: see core.agrees.
+    CREATE TABLE measured(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        units TEXT NOT NULL,
+        post TEXT NOT NULL,
+        length_ms INTEGER NOT NULL,
+        PRIMARY KEY (title, units, post)
+    ) STRICT, WITHOUT ROWID;
+"
+
+/// A video that nobody has looked into yet.
+@derive(Eq, Show, sql.Row) pub struct Shut { id: u64, title: u64, root: str, path: str, bytes: u64 }
+pub fn Shut.place(s: Shut) -> arrtery.Place { arrtery.Place { root: s.root.clone(), path: s.path.clone() } }
+
+/// It is said before a file is opened that it will be. One that ends arrtery does not get a third chance.
+const CHANCES: u64 = 2
+
+/// The next one to open in one of these roots: first those whose name does not say how sharp they are, and the newest
+/// of them. `not`: these had their turn a moment ago, and something was in the way.
+pub fn next_shut(roots: Vec<str>, not: Vec<u64>) -> Option<Shut> needs { native.Db } fails { native.DbTrouble } {
+    if roots.is_empty() { return .None }
+    let passed = if not.is_empty() { sql"1" } else { sql"f.id NOT IN ${sql.list(not)}" }
+    native.first<Shut>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes FROM file f LEFT JOIN inside i ON i.file = f.id AND i.bytes = f.bytes
+        WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND (i.file IS NULL OR (i.at = 0 AND i.tries < $CHANCES)) AND $passed
+        ORDER BY f.look IS NOT NULL, f.id DESC LIMIT 1")?
+}
+/// How many of all files were opened.
+@derive(Copy, Eq, Show, sql.Row) pub struct OpenedSoFar { opened: u64, files: u64 }
+pub fn opened_so_far() -> OpenedSoFar needs { native.Db } fails { native.DbTrouble } {
+    native.one<OpenedSoFar>(sql"SELECT (SELECT count(*) FROM inside i JOIN file f ON f.id = i.file AND f.bytes = i.bytes WHERE i.at > 0) AS opened, (SELECT count(*) FROM file) AS files")?
+}
+
+/// Say so before.
+pub fn opening(s: Shut) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO inside(file, bytes, tries) SELECT id, bytes, 1 FROM file WHERE id = ${s.id} AND bytes = ${s.bytes} ON CONFLICT(file) DO UPDATE SET tries = CASE WHEN bytes = excluded.bytes THEN tries + 1 ELSE 1 END, bytes = excluded.bytes, at = 0")?
+}
+/// Something was in the way that is not the file's fault, so this was no try.
+pub fn not_opened(s: Shut) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"DELETE FROM inside WHERE file = ${s.id} AND at = 0")?
+}
+/// It is no video that opens, and why. Everything that was known of it stays.
+pub fn does_not_open(s: Shut, why: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE inside SET at = $now, trouble = $why WHERE file = ${s.id} AND bytes = ${s.bytes}")?
+}
+/// What is in it. What is on the screen counts for more than what its name said. False: it is not that file any more.
+pub fn was_opened(s: Shut, p: core.Probe, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let look = look_word(core.Look.from_picture(p.width, p.height))
+        if tx.run(sql"UPDATE file SET look = coalesce($look, look), length_ms = ${p.length_ms}, credits_ms = ${p.credits_ms} WHERE id = ${s.id} AND bytes = ${s.bytes}")?.changed == 0 { return false }
+        put_inside(mut tx, s.id, s.bytes, p, now)?
+        true
+    }?
+}
+fn put_inside(mut tx: native.Tx, file: u64, bytes: u64, p: core.Probe, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    tx.run(sql"INSERT OR REPLACE INTO inside(file, bytes, tries, at, width, height, codec, light) VALUES ($file, $bytes, 1, ${std.num.max(now, 1)}, ${p.width}, ${p.height}, ${p.codec}, ${p.light})")?
+    tx.run(sql"DELETE FROM track WHERE file = $file AND path IS NULL")?
+    for t in p.tracks { put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: file }, kind: t.kind, language: t.language.clone(), for_deaf: t.for_deaf, foreign_only: t.foreign_only })? }
+}
+
+@derive(sql.Row) struct MeasuredRow { units: str, post: str, length_ms: u64 }
+fn measured_of(title: core.TitleId) -> Vec<core.Measured> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Measured> = []
+    for r in native.rows<MeasuredRow>(sql"SELECT units, post, length_ms FROM measured WHERE title = ${title.n}")? { out.push(core.Measured { units: unit_ids_in(r.units)?, length_ms: r.length_ms, post: r.post.clone() }) }
+    out
+}
+fn note_measured(title: core.TitleId, m: core.Measured) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT OR REPLACE INTO measured(title, units, post, length_ms) SELECT id, ${ids_text(m.units)}, ${m.post}, ${m.length_ms} FROM title WHERE id = ${title.n}")?
+}
+
+// ---- when to keep still
+
+/// Whether somebody is watching something, on any media server, going by what was heard of it in the last minutes.
+pub fn somebody_watches(now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.value<u64>(sql"SELECT count(*) FROM play WHERE is_on = 1 AND paused = 0 AND seen + 300 > $now")? > 0
+}
+
+// ---- what is on its way
+
+/// How much of what was ordered for one kind of title is still to come: `core.Board.space` is less by it.
+pub fn promised(kind: arrtery.Kind) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let total: u64 = 0
+    for n in native.column<i64>(sql"SELECT o.bytes FROM orders o JOIN title t ON t.id = o.title WHERE o.stage IN ('asked', 'held') AND t.kind = ${kind_word(kind)}")? { total = std.u64.saturating_add(total, unsigned(n)) }
+    total
+}
+/// Where files are on their way to and were not done yet. A half-written copy belongs to one of these, or to nobody.
+pub fn unfinished() -> Vec<core.Filing> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Filing> = []
+    for r in native.rows<FilingRow>(sql"SELECT id, orders, parcel, to_root, to_path, done, rest FROM filing WHERE done = 0 ORDER BY id")? { out.push(r.filing()?) }
+    out
+}

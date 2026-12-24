@@ -1,0 +1,94 @@
+namespace store
+
+const FILM: core.Probe = core.Probe {
+    length_ms: 2_580_000, width: 1280, height: 720, credits_ms: 2_500_000, codec: "hevc", light: "hdr10"
+    tracks: [core.Inside { kind: .Sound, language: "en" }, core.Inside { kind: .Subtitles, language: "nl", for_deaf: true }, core.Inside { kind: .Subtitles, language: "en", foreign_only: true }]
+}
+fn what_is_in(file: u64) -> str needs { native.Db } fails { native.DbTrouble } {
+    let f = native.column<str>(sql"SELECT coalesce(look, '-') || ' ' || length_ms || ' ' || credits_ms FROM file WHERE id = $file")?
+    let t = native.column<str>(sql"SELECT kind || ' ' || language || for_deaf || foreign_only || coalesce(path, '') FROM track WHERE file = $file ORDER BY id")?
+    std.text.join([std.text.join(f, ","), std.text.join(t, ",")], " | ")
+}
+
+test "each video is opened once, and again only when it is another one" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.1080p.mkv|700", "Harbour Lights/S01E02.mkv|800", "Harbour Lights/S01E03.mkv|900"]))?
+        recognise_all(t, 20)?
+        // First those that do not say how sharp they are, and of a root that is there.
+        assert next_shut(["films"], [])? is .None && next_shut([], [])? is .None
+        let .Some(a) = next_shut(["films", "tv"], [])? else { return }
+        assert a.path == "Harbour Lights/S01E03.mkv" && next_shut(["tv"], [a.id])? is .Some(x) && x.path == "Harbour Lights/S01E02.mkv"
+        opening(a)?
+        assert was_opened(a, FILM, 30)?
+        assert what_is_in(a.id)? == "720p 2580000 2500000 | sound en00,subtitles nl10,subtitles en01"
+        let .Some(b) = next_shut(["tv"], [])? else { return }
+        opening(b)?
+        does_not_open(b, "It is empty.", 31)?
+        let .Some(c) = next_shut(["tv"], [])? else { return }
+        // What is on the screen is the truth.
+        assert c.path == "Harbour Lights/S01E01.1080p.mkv" && what_is_in(c.id)? == "1080p 0 0 | "
+        opening(c)?
+        assert was_opened(c, FILM, 32)? && what_is_in(c.id)?.starts_with("720p 2580000")
+        assert next_shut(["tv"], [])? is .None && opened_so_far()? == OpenedSoFar { opened: 3, files: 3 }
+        // Somebody puts another copy in its place, and moves one.
+        let _ = look_at("tv", 40, seen(["Harbour Lights/S01E01.1080p.mkv|701", "Harbour Lights/S01E02.mkv|800", "Harbour Lights/Season 1/S01E03.mkv|900"]))?
+        let .Some(d) = next_shut(["tv"], [])? else { return }
+        assert d.id == c.id && d.bytes == 701 && opened_so_far()?.opened == 2
+        // It changed once more while it was being looked at.
+        opening(c)?
+        assert !was_opened(c, FILM, 50)? && next_shut(["tv"], [])? is .Some(e) && e == d
+    } }
+}
+test "a video that ends arrtery is opened twice and then never again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv|700"]))?
+        recognise_all(t, 20)?
+        let .Some(a) = next_shut(["tv"], [])? else { return }
+        // A disk that does not answer is no try.
+        for _ in 0..5 {
+            opening(a)?
+            not_opened(a)?
+        }
+        for _ in 0u64..CHANCES {
+            assert next_shut(["tv"], [])? is .Some(_)
+            opening(a)?
+        }
+        assert next_shut(["tv"], [])? is .None && opened_so_far()?.opened == 0
+    } }
+}
+test "what was seen in a file on its way here is known when it arrives, and it is not opened again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        furnish()?
+        let .Some(o) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
+        assert promised(.Show)? == an_order(1, "p").bytes && promised(.Film)? == 0
+        let f = core.Filing { probe: .Some(FILM), ..a_filing(o.n, 1, "a.mkv") }
+        core.Library.begin([f.clone(), subtitles(o.n, "a.mkv", "a.nl.srt")], [])?
+        let back = core.Library.filings(o, "pack")?
+        assert back[0].probe == .Some(FILM) && back[1].probe is .None && unfinished()?.len() == 2
+        for x in back { core.Library.finish(x)? }
+        let id = native.value<u64>(sql"SELECT id FROM file WHERE path = 'a.mkv'")?
+        assert what_is_in(id)?.ends_with(" | sound en00,subtitles nl10,subtitles en01,subtitles nl11a.nl.srt") && next_shut(["tv"], [])? is .None && unfinished()?.is_empty()
+    } }
+}
+test "how long the copies ran that were not believed is remembered for each unit" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        furnish()?
+        let t = core.TitleId { n: 1 }
+        let m = core.Measured { units: [core.UnitId { n: 1 }], length_ms: 900_000, post: "one" }
+        for _ in 0..2 { core.Library.measured(t, m)? }
+        core.Library.measured(core.TitleId { n: 77 }, m)?
+        assert core.Library.room(t)?.measured == [m] && core.Library.room(core.TitleId { n: 2 })?.measured.is_empty()
+    } }
+}
+test "somebody is watching for as long as somebody says so" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        furnish()?
+        assert !somebody_watches(1_000)?
+        native.run(sql"INSERT INTO play(server, stream, person, person_name, showing, began, seen, is_on, watched_ms, at_ms, reached_ms, length_ms, credits_ms, paused, video, sound, why, most_kbps, player, address, away, captions) VALUES (1, 's', 'p', 'Imke', '{}', 1, 900, 1, 0, 0, 0, 0, 0, 0, 'direct', 'direct', '', 0, '', '', 0, '')")?
+        assert somebody_watches(1_000)? && !somebody_watches(1_300)?
+        native.run(sql"UPDATE play SET is_on = 0")?
+        assert !somebody_watches(1_000)?
+    } }
+}

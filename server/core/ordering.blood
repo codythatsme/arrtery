@@ -75,6 +75,13 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         let alone = !running.any({ o => o.is_live() && shares_unit(o, units) })
         let known: Vec<str> = [offer_print(c.source, c.offer.key)]
         if desk_for(b, running, known, c.offer.kind, units, alone) is .None { continue }
+        // Before a source is asked for it, because most count how often they are.
+        if b.space is .Some(s) && s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) is .Some(full) {
+            if !done.snags.contains(full) { done.snags.push(full.clone()) }
+            // A smaller one of what they chose would fit, and they did not choose that.
+            needed.retain({ u => !units.contains(u) })
+            continue
+        }
 
         let got: Option<arrtery.Parcel> = .None
         try { got = .Some(Sources.fetch(c.source, c.offer.key)?) } catch {
@@ -107,6 +114,7 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
         if Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))? is .Some(id) {
             done.orders.push(id)
+            if b.space is .Some(s) { b.space = .Some(s.less(order.bytes)) }
             needed.retain({ u => !units.contains(u) })
         }
         running = Ledger.running(.None)?
