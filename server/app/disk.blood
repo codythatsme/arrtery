@@ -58,15 +58,33 @@ fn Spot.folder(s: Spot) -> str { above_of(s.path()) }
 fn joined(top: str, below: str) -> str { if below == "" { top.clone() } else if top.ends_with("/") { "$top$below" } else { "$top/$below" } }
 fn above_of(path: str) -> str { std.path.parent(path) ?? "/" }
 
-fn spot(at: arrtery.Place) -> Spot needs { native.Db, Puts } fails { arrtery.Snag } {
+fn spot(at: arrtery.Place) -> Spot needs { native.Db, Puts, std.sys.Random } fails { arrtery.Snag } {
     if !at.sound() { fail arrtery.Snag { cause: .Setup, said: "“${at.path}” is no place for a file." } }
     // What a grabber may put into one of our folders is still a grabber's.
     if Puts.folder() is .Some(p) && p.root == at.root && at.path.starts_with("${p.path}/") {
         return Spot { root: .None, top: joined(top_of_root(at.root)?, p.path), below: at.path[p.path.len() + 1..].clone(), whose: "downloads" }
     }
-    if at.root == arrtery.MACHINE { fail arrtery.Snag { cause: .Setup, said: "“/${at.path}” is not in the folder where the downloader says it puts things, so arrtery does not touch it. Check in the downloader where finished downloads go." } }
+    if at.root == arrtery.MACHINE {
+        // Some let nobody read where they put things. Then a folder with the number of one of our orders is ours.
+        if Puts.folder() is .None && own_folder_in(at.path) is .Some(n) { return Spot { root: .None, top: "/${arrtery.cut(at.path, 0, n)}", below: arrtery.cut(at.path, n, at.path.len()), whose: "downloads" } }
+        fail arrtery.Snag { cause: .Setup, said: "“/${at.path}” is not in the folder where the downloader says it puts things, so arrtery does not touch it. Check in the downloader where finished downloads go." }
+    }
     let .Some(r) = root_called(at.root)? else { fail no_root(at.root) }
     Spot { top: r.path.clone(), root: .Some(r), below: at.path.clone(), whose: what_is_in(at.root) }
+}
+/// Where the part of a path begins that has "[<this arrtery>-<a number>]" in it: `arrtery.Place.belongs`.
+fn own_folder_in(path: str) -> Option<u64> needs { native.Db, std.sys.Random } {
+    let mark = "[${my_name()}-"
+    let from: u64 = 0
+    for name in path.split("/") {
+        if name.contains(mark) {
+            let rest = name[(name.find(mark) ?? 0) + mark.len()..].clone()
+            let end = std.text.skip_bytes(rest, 0, { b => b >= '0' && b <= '9' })
+            if end > 0 && rest[end..].starts_with("]") { return .Some(from) }
+        }
+        from += name.len() + 1
+    }
+    .None
 }
 fn root_called(id: str) -> Option<store.Root> needs { native.Db } fails { arrtery.Snag } { store.root(id) catch { t => fail t.snag() } }
 fn no_root(id: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "There is no folder for your ${what_is_in(id)} yet. Choose one in Settings." } }
@@ -109,7 +127,7 @@ fn Spot.straight(s: Spot) needs { std.sys.Fs } fails { arrtery.Snag } {
 /// A download with more in it than this is no video.
 const MOST_IN_A_JOB: u64 = 20_000
 
-/// Links in it are passed over, and so is what has no name anybody can write.
+/// Links in it are passed over, and so is what is hidden or has no name that anybody can write.
 fn list_at(s: Spot) -> Option<Vec<core.Entry>> needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
     s.straight()?
     let path = s.path()
@@ -125,9 +143,10 @@ fn list_at(s: Spot) -> Option<Vec<core.Entry>> needs { native.Disk, Roots, std.s
     while todo.try_pop() is .Some(h) {
         let listing = std.sys.Fs.list_lossless(h.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, h.path, s.whose) }
         for e in listing.entries {
-            let below = joined(h.below, e.name)
+            // A Mac leaves a "._film.mkv" beside each file on somebody else's disk.
+            if is_noise(e.name) { continue }
+            let below = if h.below == "" { e.name.clone() } else { joined(h.below, e.name) }
             let full = joined(h.path, e.name)
-            if h.below == "" { below = e.name.clone() }
             let kind = e.kind
             // Some shares do not say in a list what each thing is.
             let st = std.sys.Fs.stat(full) catch { std.sys.IoError { .. } => continue }
@@ -208,7 +227,7 @@ fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hands } f
     if one_disk {
         let done = try { one_step(there, here, folder, over, keep)? } catch { native.DiskTrouble { why, said } => {
             // They are on one disk and it will not do it all the same: two folders of one disk in a container, or no links.
-            if why != .Apart { fail in_words(native.DiskTrouble { why, said }, to.whose) }
+            if why != .Apart { fail in_words(busy_or(native.DiskTrouble { why, said }, folder, over), to.whose) }
             Done.Apart
         } }
         match done {
@@ -259,7 +278,7 @@ fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: b
             }
             native.DiskTrouble { why, said } => {
                 let _ = native.Disk.remove(half) ?? false
-                fail native.DiskTrouble { why, said }
+                fail busy_or(native.DiskTrouble { why, said }, folder, over)
             }
         }
         native.Disk.settle(folder)?
@@ -272,6 +291,10 @@ fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: b
         native.DiskTrouble { why, said } => fail in_words(native.DiskTrouble { why, said }, whose)
         _ => ?
     }
+}
+/// Some shares say "not allowed" of a file that somebody has open, where others say what it is.
+fn busy_or(t: native.DiskTrouble, folder: str, over: bool) -> native.DiskTrouble needs { native.Disk } {
+    if t.why == .Refused && over && (native.Disk.may_write(folder) ?? false) { native.DiskTrouble { why: .Busy, said: t.said.clone() } } else { t.clone() }
 }
 /// What this arrtery is called. Without an answer the name is still one of a half-written copy.
 fn my_name() -> str needs { native.Db, std.sys.Random } { me() ?? "0" }
@@ -299,6 +322,7 @@ fn in_words(t: native.DiskTrouble, whose: str) -> arrtery.Snag {
         .Full => "The disk with your $whose became full on the way. Nothing is lost. Make some room, and it goes on by itself."
         .Refused => "arrtery may not write into the folder with your $whose. Give the user it runs as permission to read and write there. (${t.said})"
         .Away => "The disk with your $whose does not answer. $WAITS"
+        .TooLarge => "The disk with your $whose takes no file larger than 4 GB, because it is formatted as FAT32. Any newer format takes them."
         .Busy => "Somebody is using a file in the folder with your $whose just now, and the disk does not let go of it. arrtery tries again."
         .Stopped => "arrtery was stopping."
         .Changed => "The file was still changing while arrtery copied it. It tries again."

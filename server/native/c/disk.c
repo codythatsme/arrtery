@@ -46,6 +46,7 @@ static int32_t bad(int e) {
         why = 7; break;
     case CHANGED: why = 8; break;
     case EBUSY: case ETXTBSY: why = 10; break; /* some shares do not let go of a file that somebody has open */
+    case EFBIG: why = 11; break;
     default: why = 9;
     }
     return -(why * 1000 + e);

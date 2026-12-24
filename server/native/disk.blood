@@ -11,6 +11,7 @@ namespace native
     Unfit       // not a plain file
     Away        // the disk failed, or a network share is gone
     Changed     // somebody wrote to the file while it was copied
+    TooLarge    // this kind of disk has no room for a file of that size, however empty it is
     Busy        // somebody has it open, and the share does not let go of it meanwhile
     Stopped     // whoever asked for the copy stopped it
     Unclear
@@ -18,7 +19,7 @@ namespace native
 
 pub fn DiskTrouble.snag(t: DiskTrouble) -> arrtery.Snag {
     let cause: arrtery.Cause = match t.why {
-        .Refused => .Setup
+        .Refused | .TooLarge => .Setup
         .Unclear | .Unfit | .Stopped => .Unclear
         .Missing | .Taken | .Full | .Apart | .Away | .Changed | .Busy => .Storage
     }
@@ -293,6 +294,7 @@ priv fn disk_trouble(code: i32, path: str) -> DiskTrouble {
         7 => (.Away, "The disk that holds $path does not answer.")
         8 => (.Changed, "Something else changed the file while arrtery copied it to $path.")
         10 => (.Busy, "Somebody is using $path just now.")
+        11 => (.TooLarge, "The disk takes no file as large as $path.")
         _ => (.Unclear, "The disk refused $path (error ${code % 1_000}).")
     }
     DiskTrouble { why, said }
