@@ -335,8 +335,9 @@ fn keep_ways(mut all: Vec<Heard>, crew: str, season: u32, ways: Vec<str>) -> () 
     all.push(Heard { crew: crew.clone(), season, ways: ways.clone() })
 }
 
-/// Whoever posts an episode does so within hours of its being shown. One name proves nothing, but when three of the same
-/// people were each posted right after one of the two episodes it could be, and days after the other, that is how they count.
+/// Whoever posts an episode does so within hours of its being shown. One episode proves nothing, however many copies of it
+/// they made that evening. But when three of the same people were each posted right after one of the two episodes it could be,
+/// and days after the other, that is how they count.
 const SO_MANY: u64 = 3
 fn Lexicon.listen_to_days(l: Lexicon, late: Vec<Dated>, ways: Vec<str>, mut out: Vec<Heard>) -> () {
     let done: Vec<(str, u32)> = []
@@ -348,14 +349,14 @@ fn Lexicon.listen_to_days(l: Lexicon, late: Vec<Dated>, ways: Vec<str>, mut out:
         let fits: Vec<str> = []
         let far = true                                  // for each of the others they were all days late
         for w in ways {
-            let (near, days): (u64, u64) = (0, 0)
+            let (near, days): (Vec<parse.Says>, u64) = ([], 0)
             for x in mine {
                 match l.counted(x.says, w) {
-                    .Some(units) => if units.all({ u => l.just_shown(u, x.posted) }) { near += 1 } else { days += 1 }
+                    .Some(units) => if units.all({ u => l.just_shown(u, x.posted) }) { if !near.contains(x.says) { near.push(x.says.clone()) } } else { days += 1 }
                     .None => {}
                 }
             }
-            if near >= SO_MANY && days == 0 { fits.push(w.clone()) } else if near > 0 { far = false }
+            if near.len() >= SO_MANY && days == 0 { fits.push(w.clone()) } else if !near.is_empty() { far = false }
         }
         if far && !fits.is_empty() { out.push(Heard { crew: d.crew.clone(), season: d.season, ways: fits }) }
     }
