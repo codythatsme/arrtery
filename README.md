@@ -4,11 +4,11 @@
 
 **Ask for a film or a show, and it is there when you sit down to watch.**
 
-arrtery runs on a computer at home, next to the folder with your films. You open it in a browser, on a phone or a desk. Ask for something, and arrtery finds it, downloads it, looks whether it is any good, gives it its proper name, finds subtitles in your languages and tells your media server. When the next episode comes out, that arrives too. Friends can ask as well, and you say yes or no.
+arrtery runs on a computer at home, next to the folder with your films. You open it in a browser, on a phone or a desk. Ask for something, and arrtery finds it, downloads it, looks whether it is any good, gives it its proper name, finds subtitles in your languages and tells your media server. When the next episode comes out, that arrives too. Friends can ask as well, from their Plex watchlists, and you say yes or no.
 
 ![The front page: a new film is ready, two friends would like something, and somebody is watching in the living room](assets/screens/home.webp)
 
-> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. Subtitles from the real OpenSubtitles wait for [a key of arrtery's own](docs/plan.md#known-gaps) there. Do not let it look after the only copy of anything yet.
+> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. Subtitles from the real OpenSubtitles wait for [a key of arrtery's own](docs/plan.md#known-gaps) there. Do not let it look after the only copy of anything yet.
 
 ## What it is good at
 
@@ -31,6 +31,8 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 - A computer that stays on: Linux on nearly anything, a Raspberry Pi 3 included, a Mac with Apple silicon, or whatever runs Docker.
 - A media server, **Plex** or **Jellyfin**. It works without one, but then nobody knows what was watched.
 - Something that downloads, and a site to search: **SABnzbd** with any **Newznab** site for Usenet, **qBittorrent** or **Transmission** with any **Torznab** site for torrents, or both, in the order you like. Each of them is an [extension](docs/extensions.md), and more can be written.
+- For the names and posters of films, a key from [TMDB](https://www.themoviedb.org/settings/api). It is free, takes an account there, and arrtery asks for it at the start. Shows need none.
+- For friends to ask, Plex: what they put on their watchlist there arrives here as a wish. Jellyfin has no such list, so with it only you ask.
 
 arrtery brings nothing to watch, and does not know where you get it. What you may download is between you and the law where you live.
 

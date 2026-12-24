@@ -2,7 +2,9 @@
 import http.client
 import json
 import os
+import pathlib
 import re
+import subprocess
 import tempfile
 import unittest
 
@@ -134,6 +136,55 @@ class Image(Machine):
         self.assertEqual(set(out["services"]), {"arrtery", "jellyfin", "sabnzbd"})
         media = {n: [v["target"] for v in s["volumes"] if v["source"] == "/srv/media"] for n, s in out["services"].items()}
         self.assertEqual(media, {n: ["/media"] for n in media})
+
+    def test_the_example_starts_when_it_is_followed_to_the_letter(self):
+        """What its first lines say, on a machine that has none of the folders and whose own user is another one."""
+        here, media = os.path.join(self.top, "example"), os.path.join(self.top, "srv")
+        os.makedirs(here)
+        text = (ROOT / "docker" / "compose.yaml").read_text()
+        first = re.findall(r"(?m)^#   (sudo .+)$", text)
+        self.assertEqual([line.split()[1] for line in first], ["mkdir", "chown"])
+        # Ours is the one that was just built. Nothing gets out, and so no port has to be free here either.
+        text = text.replace("ghcr.io/codythatsme/arrtery:latest", IMAGE).replace("/srv/media", media)
+        text = re.sub(r'    ports:\n(      - .*\n)+', "", text) + "\nnetworks:\n  default:\n    internal: true\n"
+        pathlib.Path(here, "compose.yaml").write_text(text)
+        for line in first:
+            run("sh", "-c", line.replace("/srv/media", media), cwd=here)
+        compose = ["docker", "compose", "-p", "arrtery-example", "-f", os.path.join(here, "compose.yaml")]
+        self.addCleanup(run, *compose, "down", "-v", ends=None)
+        for left in (2, 1, 0):      # they come from two registries, and either has a bad minute now and then
+            try:
+                run(*compose, "pull", "jellyfin", "sabnzbd", wait=900)
+                break
+            except (AssertionError, subprocess.TimeoutExpired):
+                if not left:
+                    raise
+        run(*compose, "up", "-d")
+
+        def answers(name, port, path):
+            address = run("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name).strip()
+            self.assertTrue(address, name + " is not running")
+            c = http.client.HTTPConnection(address, port, timeout=20)
+            try:
+                c.request("GET", path)
+                r = c.getresponse()
+                return r.status < 400 and (r.read().decode(errors="replace") or "nothing, politely")
+            except http.client.HTTPException as e:
+                raise OSError(repr(e))
+            finally:
+                c.close()
+        for name, port, path in (("arrtery", 4747, "/api/state"), ("jellyfin", 8096, "/health"), ("sabnzbd", 8080, "/")):
+            try:
+                said = soon(lambda: answers(name, port, path), wait=180, what="an answer from " + name)
+            except AssertionError as e:
+                raise AssertionError("{}\n{}".format(e, run("docker", "logs", "--tail", "60", name, ends=None)))
+            if name == "arrtery":
+                self.assertEqual(as_json(said)["setup"], "owner")
+        # Whoever fetches, whoever files and whoever plays look at the same folder, and the first two may write there.
+        run("docker", "exec", "-u", "1000:1000", "sabnzbd", "touch", "/media/downloads/copperwing.mkv")
+        run("docker", "exec", "-u", "1000:1000", "arrtery", "mv", "/media/downloads/copperwing.mkv", "/media/films/copperwing.mkv")
+        self.assertEqual(run("docker", "exec", "jellyfin", "ls", "/media/films").split(), ["copperwing.mkv"])
+        self.assertTrue(run("sudo", "ls", os.path.join(here, "jellyfin", "config")).split(), "Jellyfin wrote nothing down")
 
 
 del Machine
