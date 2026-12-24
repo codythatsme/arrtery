@@ -104,3 +104,16 @@ test "one that is no good is remembered until it is gone" {
     n.keep(["bb"])
     assert n.judge("aa", WORKS) == WORKS && n.stuck.is_empty()
 }
+test "what is not listed for a moment is not gone, and after a minute it is" {
+    let n = Notes {}
+    let second: u64 = 1_000_000_000
+    let two = [ours(), Held { hash: "cc", orders: ["k3-2"], ..ours() }, theirs()].to_vec()
+    let look = [ours()].to_vec()
+    assert n.missed(two, jobs_of(two, "k3"), second) == []
+    // The program was started anew, and has read half of its list. A person's own is not ours to miss.
+    assert n.missed(look, jobs_of(look, "k3"), 5 * second).map({ j => j.id.clone() }) == ["k3-2"] && n.misses("k3-2") && !n.misses("k3-1")
+    assert n.missed(look, jobs_of(look, "k3"), 60 * second).len() == 1 && n.missed(look, jobs_of(look, "k3"), 66 * second) == [] && !n.misses("k3-2")
+    // One that arrtery let go is not missed for a moment.
+    n.let_go("k3-1")
+    assert n.missed([], [], 70 * second) == []
+}

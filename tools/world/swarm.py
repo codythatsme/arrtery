@@ -177,6 +177,7 @@ class Client:
         self.seconds = 20.0                     # how long a torrent takes to download, whatever its size
         self.days = 5.0                         # and how long until as much was given back
         self.full = False
+        self.starting = False                   # it was started anew, and has not read its list to the end
         self.at = world.now()
         self.folder = os.path.join(world.home, "torrents", name)
         self.folder_as = None                   # what it calls that folder, when it runs in a container
@@ -185,6 +186,10 @@ class Client:
 
     def find(self, v1):
         return next((s for s in self.shares if s.v1 == v1.lower()), None)
+
+    def listed(self):
+        """What it says it has."""
+        return self.shares[1:] if self.starting else self.shares
 
     # The simulation ---------------------------------------------------------------------------------------
 
@@ -356,6 +361,8 @@ class Client:
                 setattr(self, k, float(change[k]))
         if "full" in change:
             self.full = str(change["full"]).lower() in ("1", "true")
+        if "starting" in change:
+            self.starting = str(change["starting"]).lower() in ("1", "true")
         if "folder_as" in change:
             self.folder_as = change["folder_as"] or None
         if str(change.get("forget", "")).lower() in ("1", "true"):

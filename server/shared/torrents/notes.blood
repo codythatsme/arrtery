@@ -11,7 +11,28 @@ pub struct Notes {
     tried_at: Map<str, u64> = Map.new()   // when those that could not be written were last started again
     promised: Map<str, u64> = Map.new()   // how large a magnet link was said to be
     unfit: Map<str, str> = Map.new()      // what is no good, and why
+    last: Vec<Seen> = []                  // the jobs of orders as they last were
 }
+/// `gone_at`: since when it is not listed. 0: it is.
+struct Seen { job: arrtery.Job, gone_at: u64 = 0 }
+
+/// Jobs that were there a moment ago and are not listed now, as they last were, for a minute and no longer. A program that
+/// was started anew answers while it is still reading its list, and what is not in it yet is not gone.
+pub fn Notes.missed(mut n: Notes, all: Vec<Held>, jobs: Vec<arrtery.Job>, now: u64) -> Vec<arrtery.Job> {
+    let was = std.mem.take(mut n.last)
+    for j in jobs { if all.any({ h => h.orders.contains(j.id) }) { n.last.push(Seen { job: j.clone() }) } }
+    let out: Vec<arrtery.Job> = []
+    for x in was {
+        if jobs.any({ j => j.id == x.job.id }) { continue }
+        let since = if x.gone_at == 0 { now } else { x.gone_at }
+        if now > since + TURNS_UP_WITHIN { continue }
+        out.push(x.job.clone())
+        n.last.push(Seen { job: x.job.clone(), gone_at: since })
+    }
+    out
+}
+/// Whether this one is such a job.
+pub fn Notes.misses(n: Notes, order: str) -> bool { n.last.any({ x => x.job.id == order && x.gone_at > 0 }) }
 
 /// It is gone, and whatever was remembered of it.
 pub fn Notes.forget(mut n: Notes, hash: str) {
@@ -37,6 +58,11 @@ pub fn Notes.handed_over(mut n: Notes, o: arrtery.Order, hash: str, link: bool, 
     if link { n.promised.insert(hash.clone(), o.parcel.bytes) }
 }
 pub fn Notes.is_settled(mut n: Notes, order: str) { n.coming.retain({ x => x.order != order }) }
+/// Nobody here wants it any more, so nobody misses it.
+pub fn Notes.let_go(mut n: Notes, order: str) {
+    n.is_settled(order)
+    n.last.retain({ x => x.job.id != order })
+}
 
 /// Whether one that is said to be downloading gets anywhere. `silent`: nobody sends anything just now. Somebody who
 /// promises and sends nothing makes it look alive every few minutes, and it would never be given up.

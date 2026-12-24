@@ -154,7 +154,7 @@ class Qbittorrent(Client):
         return [s for s in self.shares if wanted == "all" or s.v1 in wanted.split("|")]
 
     def torrents_info(self, r, who):
-        found = self.chosen(r) if r.arg("hashes") else self.shares
+        found = self.chosen(r) if r.arg("hashes") else self.listed()
         for k in ("category", "tag"):
             if r.arg(k) is not None:
                 found = [s for s in found if (s.category == r.arg(k) if k == "category" else r.arg(k) in s.tags)]
@@ -278,7 +278,7 @@ class Qbittorrent(Client):
             s.ratio_limit, s.time_limit, s.action, s.both = float(r.arg("ratioLimit")), int(r.arg("seedingTimeLimit")), r.arg("shareLimitAction", "Default"), r.arg("shareLimitsMode") == "MatchAll"
 
     def sync_maindata(self, r, who):
-        torrents = {s.v1: self.show(s) for s in self.shares}
+        torrents = {s.v1: self.show(s) for s in self.listed()}
         categories = {n: {"name": n, "savePath": p} for n, p in self.categories.items()}
         rid, last = self.told.get(who, (0, None))
         state = {"connection_status": "connected", "dht_nodes": 321, "dl_info_speed": 0, "up_info_speed": 0, "free_space_on_disk": 3 * 1048576 if self.full else 431 * 10 ** 9, "queueing": self.prefs["queueing_enabled"],
@@ -351,7 +351,7 @@ class Qbittorrent(Client):
             self.sessions, self.told = set(), {}
         if "open" in change:
             self.open = str(change["open"]).lower() in ("1", "true")
-        if str(change.get("signed_out", "")).lower() in ("1", "true"):
+        if str(change.get("signed_out", "")).lower() in ("1", "true") or self.starting:
             self.sessions = set()
         for k in self.prefs:
             if k in change:

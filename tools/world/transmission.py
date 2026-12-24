@@ -116,7 +116,7 @@ class Transmission(Client):
     def chosen(self, given):
         ids = given.get("ids")
         if ids is None:
-            return list(self.shares)
+            return list(self.listed())
         ids = [str(i).lower() for i in (ids if isinstance(ids, list) else [ids])]
         return [s for s in self.shares if s.v1 in ids or str(s.number) in ids]
 
