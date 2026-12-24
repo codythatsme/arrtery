@@ -250,7 +250,7 @@ class Transmission(Fetching):
     def rpc(self, method, old=False, status=200, **q):
         body = {"method": method, "arguments": q, "tag": 7} if old else {"jsonrpc": "2.0", "method": method, "params": q, "id": 7}
         sign_in = "Basic " + base64.b64encode(b"transmission:pretend-transmission-password").decode()
-        a = self.ask("/transmission/transmission/rpc", body, Authorization=sign_in, X_Transmission_Session_Id=self.session)
+        a = self.ask("/transmission/rpc", body, Authorization=sign_in, X_Transmission_Session_Id=self.session)
         if a.status == 409 and status != 409:
             self.session = a.headers["X-Transmission-Session-Id"]
             return self.rpc(method, old, status, **q)
@@ -268,7 +268,7 @@ class Transmission(Fetching):
         a = self.rpc("session_get", status=409)
         self.assertTrue(a.headers["X-Transmission-Session-Id"])
         self.assertEqual(a.headers["X-Transmission-Rpc-Version"], "6.0.0")
-        self.assertEqual(self.ask("/transmission/transmission/rpc", {}).status, 401)
+        self.assertEqual(self.ask("/transmission/rpc", {}).status, 401)
         self.assertEqual(self.rpc("session_get", fields=["rpc_version_semver", "download_dir"]), {"jsonrpc": "2.0", "id": 7, "result": {"rpc_version_semver": "6.0.0", "download_dir": os.path.join(self.home, "torrents", "transmission")}})
         self.assertEqual(self.rpc("no_such_thing")["error"]["code"], -32602)
 

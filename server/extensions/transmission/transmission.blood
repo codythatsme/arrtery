@@ -1,0 +1,96 @@
+/// Transmission as a grabber. It downloads what it is given, shares it for as long as is fair, and tells nobody anything
+/// unless asked. What to do with an order is `torrents`' to say; this says it to Transmission.
+namespace transmission
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "transmission", name: "Transmission", role: .Grabber { accepts: [torrents.FILE.clone(), torrents.MAGNET.clone()] },
+        about: "Downloads torrents, and shares them for as long as is fair. Small and quiet.",
+        settings: [
+            arrtery.Setting { key: "address", leads: true, label: "Address", help: "Where its web page answers, such as http://192.0.2.10:9091. In the app it is switched on in the settings under Remote.", needed: true },
+            arrtery.Setting { key: "name", label: "Name", help: "Only when Transmission asks for one." },
+            arrtery.Setting { key: "password", label: "Password", help: "Only when Transmission asks for one. They are those of its web page.", input: .Secret },
+            torrents.setting("Transmission"),
+            torrents.folder_setting("Transmission"),
+            arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only for a server of your own at an https address, when testing says that nobody vouches for it. The test names what to put here." },
+        ],
+    }]
+}
+
+pub layer Transmission(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Web, std.sys.Clock } {
+    let client: Client = Client.of(kit)
+    let memory: std.sync.Mutex<Memory> = open_memory()
+    defer close_memory(move memory)
+    fn look() -> arrtery.View fails { arrtery.Snag } { look(client, kit, memory)? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { files(client, kit, memory, id)? }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { put(client, kit, memory, order)? }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { drop(client, kit, memory, id, when)? }
+}
+
+/// Hears what there is, and sees to whatever only needs a push.
+fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let s = setup_of(c, memory)?
+    listen(c, memory)?
+    let all = memory.with { mut m => m.held() }
+    let now = std.sys.Clock.now()
+    let steps = torrents.to_tidy(all, kit.me)
+    steps.append_cloned(memory.with { mut m => m.notes.to_start(all, kit.me, now) })
+    settle(c, kit, memory, all, now)?
+    if !steps.is_empty() {
+        for x in steps { carry_out(c, memory, x)? }
+        listen(c, memory)?
+        all = memory.with { mut m => m.held() }
+    }
+    (move all, move s)
+}
+/// What was still to be said of those that were handed over a moment ago and are listed now.
+fn settle(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    for x in memory.with({ mut m => m.notes.coming.clone() }) {
+        let there = all.find({ h => h.hash == x.hash })
+        let done = if there is .Some(h) {
+            if !h.orders.contains(x.order) { label(c, memory, h.hash, x.order, true)? }
+            see_to_files(c, memory, h, x.order, x.skip, kit.me)?
+        } else { x.is_late(now) }
+        if done { memory.with { mut m => m.notes.is_settled(x.order) } }
+    }
+}
+
+fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let (all, s) = survey(c, kit, memory)?
+    let (jobs, is_full) = memory.with { mut m => (m.notes.jobs(all, kit.me, "Transmission"), m.full) }
+    arrtery.View { jobs, room: torrents.room_left(all), snag: if is_full { .Some(full()) } else { .None }, hints: s.hints.clone(), puts: places_of(kit, s).folder(s.folder) }
+}
+
+/// A look asks for the files of each job right after it saw all of them, so nobody has to ask for the list again.
+const FRESH: u64 = 2_000_000_000
+fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let s = setup_of(c, memory)?
+    let now = std.sys.Clock.now()
+    if memory.with({ mut m => now >= m.seen_at + FRESH }) { listen(c, memory)? }
+    let .Some(h) = torrents.held_for(memory.with({ mut m => m.held() }), id) else { return [] }
+    let .Some(t) = memory.with { mut m => m.all.find({ t => t.hash == h.hash }) } else { return [] }
+    let parts = parts_of(c, memory, h.hash)?
+    if parts.is_empty() { return [] }
+    memory.with { mut m => m.notes.look_into(h, parts, kit.me) }
+    let at = if t.status == 1 || t.status == 2 || t.error == 3 { "" } else if h.whole || s.until_whole == "" { t.folder.clone() } else { s.until_whole.clone() }
+    torrents.files_of(h, parts, at, places_of(kit, s), kit.me)?
+}
+fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let newer = memory.with { mut m => m.newer }
+    let body = ask_facts(c, memory, "torrent_get", [texts("ids", [hash.clone()]), fields_of(newer, ["files", "file_stats"])])?
+    let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
+    let out: Vec<torrents.Part> = []
+    let list = facts_in(doc.root()).get("torrents") ?? { return out }
+    // It went in this very moment.
+    let t = list.at(0) ?? { return out }
+    arrtery.each(t, "files", { f => {
+        let bytes = number(f, "length")
+        out.push(torrents.Part { name: arrtery.text(f, "name"), bytes, whole: number(f, "bytes_completed") >= bytes })
+    } })
+    let i: u64 = 0
+    arrtery.each(t, way(t, "file_stats"), { f => {
+        if i < out.len() { out[i].wanted = yes(f, "wanted") }
+        i += 1
+    } })
+    out
+}
