@@ -624,7 +624,7 @@ impl Model {
             Route::Requests => {}
             Route::Activity => {
                 self.load(asks::orders(), |m| &mut m.orders);
-                self.load(asks::news(), |m| &mut m.news);
+                self.load(asks::news(None), |m| &mut m.news);
             }
             Route::Settings => {
                 self.fetch_parts();
@@ -850,7 +850,7 @@ impl Model {
             self.load(asks::recognition(), |m| &mut m.recognition);
         }
         if has("news") && on == Route::Activity {
-            self.load(asks::news(), |m| &mut m.news);
+            self.load(asks::news(None), |m| &mut m.news);
         }
         if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
             self.fetch_titles();
@@ -918,7 +918,7 @@ impl Model {
         let Some(at) = wants.wants.iter().position(|w| w.id == id) else { return };
         let want = wants.wants.remove(at);
         self.say(if yes { format!("{} is on the list.", want.title.title) } else { format!("Said no to {}.", want.title.title) }, tx);
-        self.api.send(asks::answer_want(id, yes), move |m, reply, tx| {
+        self.api.send(asks::answer_want(id, yes, None), move |m, reply, tx| {
             m.look_out(&reply);
             if let Err(why) = reply {
                 if let Some(wants) = &mut m.wants.value {

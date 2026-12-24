@@ -103,6 +103,7 @@ class Recognising(Library):
             self.assertEqual(self.here(name), want, name)
         film = self.title("Copperwing")["unit"]["file"]
         self.assertEqual((film["look"], film["tracks"]), ("1080p", [{"kind": "subtitles", "language": "nl", "inside": False}]))
+        self.assertEqual(film["path"], os.path.join(self.films, "Copperwing.2025.1080p.WEB-GRP/Copperwing.2025.1080p.WEB-GRP.mkv"))
         self.assertEqual(self.title("Marrow & Tin")["unit"]["file"]["look"], "unknown")
 
     def test_what_is_not_clear_is_asked_once(self):

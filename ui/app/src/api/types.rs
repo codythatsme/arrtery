@@ -33,6 +33,10 @@ words! {
     /// What arrtery makes of an offer. `Here` is the copy there is, `Coming` the one on its way.
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
+    /// What the owner is asked about.
+    Doubt { JobsGone, FilesGone, Password, Episode }
+    /// How much of a title somebody asked for.
+    Extent { All, New, Season, One }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -129,7 +133,7 @@ answers! {
         id: u64, episode: Option<u32>, title: String, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
         next_try: Option<i64>, got: Option<u64>, bytes: Option<u64>, file: Option<VideoFile>, watched_by: Vec<String>,
     }
-    VideoFile { look: Look, bytes: u64, tracks: Vec<Track> }
+    VideoFile { look: Look, bytes: u64, path: String, tracks: Vec<Track> }
     Track { kind: TrackKind, language: String, inside: bool }
 
     Orders { now: Vec<Order>, next: Vec<NextUp> }
@@ -139,8 +143,26 @@ answers! {
     }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 
+    /// Finished things that nobody ordered.
+    Strays { strays: Vec<Stray> }
+    Stray {
+        id: String, name: String, bytes: u64, at: i64, r#where: String, title: Option<TitleRef>, label: Option<String>, said: String,
+        can_file: bool,
+    }
+
+    /// What only the owner can say. `names` are the first things it is about, and `more` how many there are beyond them.
+    Questions { questions: Vec<Question> }
+    Question {
+        id: String, kind: Doubt, at: i64, said: String, r#where: String, title: Option<TitleRef>, label: Option<String>,
+        names: Vec<String>, more: u64, order: Option<String>, could_be: Vec<UnitName>,
+    }
+
     Wants { wants: Vec<Want> }
-    Want { id: u64, who: Person, title: TitleRef, part: String, about: String, about_bytes: Option<u64>, at: i64, state: String }
+    /// `label` names the season or the episode, when it is not about all of it.
+    Want {
+        id: u64, who: Person, title: TitleRef, part: Extent, label: Option<String>, about: String, about_bytes: Option<u64>, at: i64,
+        state: String,
+    }
     Person { id: u64, name: String }
 
     Now { sittings: Vec<Sitting> }
@@ -149,6 +171,17 @@ answers! {
         video: Delivery, sound: Delivery, why: Option<String>, kbps: u64, player: String, address: String, away: bool,
         captions: Option<String>, server: u64,
     }
+
+    /// One sitting each. `part` is how far they got, and `watched` whether that counts as seen. What was never in the
+    /// library has a name and no title.
+    Plays { plays: Vec<Play>, next: Option<String> }
+    Play {
+        id: u64, who: Person, title: Option<TitleRef>, name: String, label: Option<String>, unit_title: Option<String>, at: i64,
+        minutes: u32, part: f64, watched: bool, player: String, away: bool, why: Option<String>,
+    }
+    PlayTotals { days: Vec<Day>, minutes: u32, plays: u32, people: Vec<PersonTotal>, titles: Vec<TitleTotal> }
+    PersonTotal { who: Person, minutes: u32, plays: u32 }
+    TitleTotal { title: Option<TitleRef>, name: String, minutes: u32, plays: u32 }
 
     Overview { films: Films, shows: Shows, free_bytes: Option<u64>, days: Vec<Day>, fresh: Vec<Fresh>, soon: Vec<Soon> }
     Films { count: u64, bytes: u64 }

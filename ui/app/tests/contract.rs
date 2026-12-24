@@ -1,7 +1,7 @@
 //! Holds the app's types against contract/: every example is read and written back unchanged, and every
 //! body in contract/index.json is what the app would send.
 
-use arrtery_app::api::asks::{self, HowMuch, NewConnection, RawAsk, Word};
+use arrtery_app::api::asks::{self, Answer, HowMuch, NewConnection, RawAsk, Word};
 use arrtery_app::api::types::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -49,7 +49,7 @@ fn every_example_is_read_whole() {
         match (method, bits.as_slice()) {
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
-            ("POST", ["setup", "step"] | ["wants", _] | ["titles", _, "match" | "want"] | ["recognition", ..] | ["orders"])
+            ("POST", ["setup", "step"] | ["wants" | "strays" | "questions", _] | ["titles", _, "match" | "want"] | ["recognition", ..] | ["orders"])
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
             | ("PUT", ["titles", _, "quality"])
@@ -79,6 +79,10 @@ fn every_example_is_read_whole() {
             ("GET", ["titles", _]) => round::<TitleDetail>(file),
             ("GET", ["orders"]) => round::<Orders>(file),
             ("GET", ["wants"]) => round::<Wants>(file),
+            ("GET", ["strays"]) => round::<Strays>(file),
+            ("GET", ["questions"]) => round::<Questions>(file),
+            ("GET", ["plays"]) => round::<Plays>(file),
+            ("GET", ["plays", "totals"]) => round::<PlayTotals>(file),
             ("GET", ["now"]) => round::<Now>(file),
             ("GET", ["overview"]) => round::<Overview>(file),
             ("GET", ["news"]) => round::<News>(file),
@@ -134,6 +138,7 @@ fn every_question_is_asked_as_agreed() {
     let show: FoundWhole = serde_json::from_str(&text("found.json")).unwrap();
     let film: FoundWhole = serde_json::from_str(&text("found.film.json")).unwrap();
     let small = Choice { look: Look::K4, size: Size::Small };
+    let finished = "Kitchen.for.Strangers.The.Long.Table.1080p.WEB-EXAMPLE.mkv";
     let asked: Vec<RawAsk> = vec![
         asks::state().raw,
         asks::make_owner("Robin", "correct horse").raw,
@@ -200,10 +205,27 @@ fn every_question_is_asked_as_agreed() {
         asks::wants().raw,
         asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[1210]).raw,
         asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[]).raw,
-        asks::answer_want(71, true).raw,
+        asks::drop_order("o7f3a", false).raw,
+        asks::strays().raw,
+        asks::settle_stray("3-nzo_k2x9ab", true).raw,
+        asks::settle_stray("3-nzo_w0c3td", false).raw,
+        asks::questions().raw,
+        asks::settle_question("jobs-3", &Answer::Removed(true)).raw,
+        asks::settle_question("password-o7f3c", &Answer::Password("an example".into())).raw,
+        asks::settle_question("password-o7f3c", &Answer::NoPassword).raw,
+        asks::settle_question("episode-o7f36-1", &Answer::Is(finished.into(), vec![2407])).raw,
+        asks::settle_question("episode-o7f36-1", &Answer::Is(finished.into(), vec![])).raw,
+        asks::answer_want(71, true, None).raw,
+        asks::answer_want(71, true, Some(Choice { look: Look::P1080, size: Size::Small })).raw,
+        asks::answer_want(71, false, None).raw,
         asks::now().raw,
         asks::overview().raw,
-        asks::news().raw,
+        asks::plays(None, None, None).raw,
+        asks::plays(Some(2), Some(13), Some("5507")).raw,
+        asks::play_totals(28, None).raw,
+        asks::play_totals(28, Some(2)).raw,
+        asks::news(None).raw,
+        asks::news(Some("894")).raw,
         asks::health().raw,
     ];
     let agreed: Vec<(String, Option<Value>)> = index()

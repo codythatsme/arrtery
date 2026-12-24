@@ -244,8 +244,10 @@ pub fn title(id: u64) -> Ask<TitleDetail> {
 }
 /// What an uncertain name means: these units, or, when there are none, nothing of this title.
 pub fn settle_match(id: u64, name: &str, units: &[u64]) -> Ask<Done> {
-    let body = if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) };
-    post(format!("/api/titles/{id}/match"), body)
+    post(format!("/api/titles/{id}/match"), which(name, units))
+}
+fn which(name: &str, units: &[u64]) -> Value {
+    if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) }
 }
 /// How much of a title somebody would like.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -318,8 +320,44 @@ pub fn drop_order(id: &str, try_next: bool) -> Ask<Done> {
 pub fn wants() -> Ask<Wants> {
     get("/api/wants?state=asked")
 }
-pub fn answer_want(id: u64, yes: bool) -> Ask<Done> {
-    post(format!("/api/wants/{id}"), json!({"do": if yes { "approve" } else { "decline" }}))
+/// `quality` only when it is not the usual one.
+pub fn answer_want(id: u64, yes: bool, quality: Option<Choice>) -> Ask<Done> {
+    let mut body = json!({"do": if yes { "approve" } else { "decline" }});
+    if let Some(quality) = quality.filter(|_| yes) {
+        body["look"] = json!(quality.look);
+        body["size"] = json!(quality.size);
+    }
+    post(format!("/api/wants/{id}"), body)
+}
+pub fn strays() -> Ask<Strays> {
+    get("/api/strays")
+}
+/// Into the library with it, or never show it again.
+pub fn settle_stray(id: &str, file: bool) -> Ask<Done> {
+    post(format!("/api/strays/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
+}
+pub fn questions() -> Ask<Questions> {
+    get("/api/questions")
+}
+/// What the owner says to one of them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// It vanished because somebody removed it, or it did not and will be back.
+    Removed(bool),
+    Password(String),
+    /// Nobody knows the password.
+    NoPassword,
+    /// What a video is: these units, or none of this title.
+    Is(String, Vec<u64>),
+}
+pub fn settle_question(id: &str, answer: &Answer) -> Ask<Done> {
+    let body = match answer {
+        Answer::Removed(removed) => json!({"removed": removed}),
+        Answer::Password(word) => json!({"password": word}),
+        Answer::NoPassword => json!({"never": true}),
+        Answer::Is(name, units) => which(name, units),
+    };
+    post(format!("/api/questions/{}", escaped(id)), body)
 }
 pub fn now() -> Ask<Now> {
     get("/api/now")
@@ -327,6 +365,21 @@ pub fn now() -> Ask<Now> {
 pub fn overview() -> Ask<Overview> {
     get("/api/overview")
 }
-pub fn news() -> Ask<News> {
-    get("/api/news")
+pub fn news(after: Option<&str>) -> Ask<News> {
+    get(after.map_or_else(|| "/api/news".to_owned(), |after| format!("/api/news?after={}", escaped(after))))
+}
+/// What was watched, by one person or of one title when they say so.
+pub fn plays(who: Option<u64>, title: Option<u64>, after: Option<&str>) -> Ask<Plays> {
+    let query: Vec<String> = [
+        who.map(|id| format!("who={id}")),
+        title.map(|id| format!("title={id}")),
+        after.map(|after| format!("after={}", escaped(after))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    get(if query.is_empty() { "/api/plays".to_owned() } else { format!("/api/plays?{}", query.join("&")) })
+}
+pub fn play_totals(days: u32, who: Option<u64>) -> Ask<PlayTotals> {
+    get(format!("/api/plays/totals?days={days}{}", who.map_or_else(String::new, |id| format!("&who={id}"))))
 }
