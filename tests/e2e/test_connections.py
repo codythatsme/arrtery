@@ -94,6 +94,18 @@ class Trying(Connecting):
         for t in (self.tried(self.site(key="wrong")), self.tried(self.site(address="http://127.0.0.1:9/?apikey=" + self.world.key("newznab")["key"]))):
             self.assertNotIn(self.world.key("newznab")["key"], json.dumps(t))
 
+    def test_another_program_at_the_address_is_not_the_keys_fault(self):
+        """Whoever mixes up two addresses should not be sent to make a new key."""
+        sab, plex = self.world.key("sabnzbd")["address"], self.world.key("plex")["address"]
+        for body in (self.plex(address=sab), self.client(address=plex), {"part": "jellyfin", "settings": {"address": plex, "key": "k"}}, {"part": "jellyfin", "settings": {"address": sab, "key": "k"}}):
+            with self.subTest(body["part"], address=body["settings"]["address"]):
+                t = self.tried(body)
+                self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
+        # A wrong key at the right door is still said to be one, and what to do is said once.
+        t = self.tried({"part": "jellyfin", "settings": {"address": self.world.key("jellyfin")["address"], "key": "wrong"}})
+        self.assertEqual((t["field"], t["hints"]), ("key", []), t)
+        self.assertEqual(self.tried(self.plex(token="wrong"))["field"], "token")
+
     def test_what_is_not_filled_in_is_a_400_with_its_field(self):
         for body, field in (
             ({"part": "newznab", "settings": {"address": "http://x"}}, "key"),

@@ -86,6 +86,15 @@ test "what goes wrong is said so that somebody can do something about it, withou
 }
 
 fn seen(user: str, start: u64) -> str { "/Items?userId=$user&recursive=true&includeItemTypes=Movie%2CEpisode&filters=IsPlayed&sortBy=DatePlayed&sortOrder=Descending&fields=ProviderIds%2CPath&startIndex=$start&limit=200" }
+test "another program at that address is said to be one, before anybody is told to make a key" {
+    for (body, jellyfin) in [("{\"Id\": \"a1\", \"Version\": \"12.4.0\"}", true), ("<html>", false), ("{\"Id\": \"a1\"}", false)] {
+        provide { arrtery.Web.Canned([arrtery.Exchange { url: "$HOST/Sessions", status: 401 }, arrtery.Exchange { url: "$HOST/System/Info/Public", answer: std.bytes.of_str(body) }]), Server(kit()) } {
+            let r = try arrtery.MediaServer.sittings()
+            assert r is .Err(s) && (s.cause == .Login) == jellyfin && s.said.contains("not Jellyfin") == !jellyfin
+            assert !arrtery.Canned.asks()[1].headers.any({ h => h.key == "Authorization" }) && arrtery.Canned.unmet() == []
+        }
+    }
+}
 test "the last time each of them saw each thing, oldest first, and no further back than asked" {
     let first = "{\"TotalRecordCount\": 3, \"Items\": [{\"Id\": \"e1\", \"Type\": \"Episode\", \"Name\": \"Low Water\", \"SeriesName\": \"Harbour Lights\", \"SeriesId\": \"show1\", \"ParentIndexNumber\": 1, \"IndexNumber\": 2, \"UserData\": {\"LastPlayedDate\": \"2026-12-20T20:00:00.0000000Z\"}}, {\"Id\": \"f8\", \"Type\": \"Movie\", \"Name\": \"Ticked off\", \"UserData\": {\"Played\": true}}]}"
     let second = "{\"TotalRecordCount\": 3, \"Items\": [{\"Id\": \"f9\", \"Type\": \"Movie\", \"Name\": \"Two Moons\", \"UserData\": {\"LastPlayedDate\": \"2026-12-19T20:00:00.0000000Z\"}}]}"

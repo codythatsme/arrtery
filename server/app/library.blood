@@ -139,7 +139,13 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
         })
     }
     let next: Option<str> = if to < all.len() && to > from { .Some("${all[to - 1].id}-$to") } else { .None }
-    answer(TitlesSaid { titles: cards, total: all.len(), next })
+    let unknown: u64 = 0
+    for r in store.roots()? {
+        if kind is .Some(k) && store.root_of(k) != r.id { continue }
+        let p = store.progress(r.id)?
+        unknown += p.waiting + p.asked
+    }
+    answer(TitlesSaid { titles: cards, total: all.len(), next, unknown, unnamed: if unknown > 0 && from == 0 { store.unnamed(kind, q.lookup("words") ?? "", 5)? } else { [] } })
 }
 
 // ---- one title
@@ -157,7 +163,7 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Now } fail
     let unsure: Vec<UnsureSaid> = []
     for x in store.unsure_names(id)? {
         let could: Vec<UnitNamed> = []
-        for i in x.could_be { if f.units.find({ u => u.id == i }) is .Some(u) { could.push(UnitNamed { unit: i.n, label: if f.title.name.kind == .Film { "The film" } else { unit_label(u) } }) } }
+        for i in x.could_be { if f.units.find({ u => u.id == i }) is .Some(u) { could.push(UnitNamed { unit: i.n, label: if f.title.name.kind == .Film { "The film" } else { unit_label(u) }, title: if u.name == unit_label(u) { .None } else { some_text(u.name) }, here: around.files.any({ x => x.units.contains(i) }) }) } }
         unsure.push(UnsureSaid { name: x.name.clone(), said: x.said.clone(), could_be: could })
     }
     let bytes: u64 = 0
@@ -442,13 +448,20 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
         known += p.files
         waiting += p.waiting
         asked += p.asked
-        folders += p.folders
-        if odd.contains(r.id) { continue }
-        if p.waiting > 0 && snag is .None { snag = d.snag(if r.id == "films" { .Film } else { .Show }) }
+        if odd.contains(r.id) || p.waiting == 0 { continue }
+        if d.snag(if r.id == "films" { .Film } else { .Show }) is .Some(s) {
+            if snag is .None { snag = .Some(s) }
+            continue
+        }
         if store.next_look(r.id)? is .Some(at) {
-            if at <= Now.seconds() { ready = true } else if later == 0 || at < later { later = at }
+            if at <= Now.seconds() {
+                ready = true
+                folders += p.folders
+            } else if later == 0 || at < later { later = at }
         }
     }
+    // Films may have to wait for a key while the shows go on. It is said when nothing goes on any more.
+    if ready { snag = .None }
     if snag is .None && !ready && later > 0 { snag = .Some(arrtery.Snag { cause: .Offline, said: "Nobody could say anything about the last of them. arrtery asks again.", until: later }) }
     if paused && waiting > 0 { snag = .Some(arrtery.Snag { cause: .Paused, said: "You stopped it. What is recognised stays, and it goes on when you say so." }) }
     let busy = d.walking > 0 || new || (ready && snag is .None)
@@ -461,7 +474,7 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
         let own = n.folder == "" || n.name != ""
         let path = if own && n.videos.get_view(0) is .Some(v) { v.path.clone() } else { n.folder.clone() }
         let top = if roots.find({ r => r.id == n.root }) is .Some(r) { "${r.path}/" } else { "" }
-        unclear.push(UnclearSaid { id: n.id, kind: kind_said(kind), name: core.name_of(path), path: "$top$path", videos: n.videos.len(), said: n.said.clone(), guesses })
+        unclear.push(UnclearSaid { id: n.id, kind: kind_said(kind), name: core.name_of(path), path: "$top$path", videos: n.videos.len(), files: n.videos.slice(0, std.num.min(n.videos.len(), 4)).map({ v => core.name_of(v.path) }), said: n.said.clone(), guesses })
     }
     let lost = store.asked_titles()?
     let cards = store.cards_of(lost.map({ l => l.title }))?
@@ -545,9 +558,9 @@ fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.Db
     for m in soon { if !ids.contains(m.title) { ids.push(m.title) } }
     let cards = store.cards_of(ids)?
     let fresh: Vec<FreshSaid> = []
-    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode), at: m.at, found: m.found }) } }
+    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), at: m.at, found: m.found }) } }
     let coming: Vec<SoonSaid> = []
-    for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode), day: m.day.clone() }) } }
+    for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), day: m.day.clone() }) } }
     answer(OverviewSaid { films: FilmsSaid { count: t.films, bytes: t.film_bytes }, shows: ShowsSaid { count: t.shows, episodes: t.episodes, bytes: t.show_bytes }, free_bytes: free_room()?, days, fresh, soon: coming })
 }
 /// Two roots are on one disk more often than not, and then its room is there once.

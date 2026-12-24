@@ -5,7 +5,7 @@
 namespace app
 
 @derive(std.Json, Eq, Show) struct Parts { parts: Vec<PartSaid> }
-@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid> }
+@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid>, not_yet: Option<str> }
 @derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
 @derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str> }
 @derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
@@ -25,7 +25,7 @@ fn role_word(r: arrtery.Role) -> str {
 }
 
 fn PartSaid.of(p: arrtery.Part) -> PartSaid {
-    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None } }
+    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None }, not_yet: some_text(p.not_yet) }
 }
 fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
     let (input, of): (str, Vec<str>) = match s.input {
@@ -79,11 +79,11 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 struct Typed { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
-fn read_typed(req: http.Request, of: Option<u64>) -> Typed needs { native.Db, Doors, Now } fails { native.DbTrouble, No } {
+fn read_typed(req: http.Request, of: Option<u64>) -> Typed needs { native.Db, Doors, Now, Brought } fails { native.DbTrouble, No } {
     let v = body_of<std.json.Value>(req)?
     if !v.is_object() { fail bad("", "arrtery does not understand that request.") }
     let part_id = (v.get_view("part") ?? { fail bad("part", "Say which part it is.") }).as_str() ?? ""
-    let part = part_of(part_id) ?? { fail bad("part", "arrtery knows nothing called \"$part_id\".") }
+    let part = parts_with(OwnKeys { tmdb: Brought.tmdb(), opensubtitles: Brought.opensubtitles() }).find({ p => p.id == part_id }) ?? { fail bad("part", "arrtery knows nothing called \"$part_id\".") }
     let id = of
     if id is .None && v.get_view("id") is .Some(x) && !x.is_null() { id = .Some(x.as_u64() ?? { fail bad("id", "That is not a number.") }) }
     let kept: Option<Map<str, str>> = .None
@@ -246,7 +246,8 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) ->
     let field: Option<str> = match s.cause {
         .Login => match secret {
             .Some(x) => {
-                if !x.help.is_empty() { hints.push(x.help.clone()) }
+                // More than one sentence of ours has said already what to do. What others say is behind a “.
+                if !x.help.is_empty() && !s.said.split("“")[0].replace(" It says: ", "").contains(". ") { hints.push(x.help.clone()) }
                 .Some(x.key.clone())
             }
             .None => .None
@@ -269,7 +270,7 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) ->
 
 // ---- keeping
 
-pub fn connect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding } fails { native.DbTrouble, No } {
+pub fn connect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding, Brought } fails { native.DbTrouble, No } {
     let t = read_typed(req, .None)?
     if t.id is .Some(_) { fail bad("id", "To change a connection, send this with PUT to its own address.") }
     let all = store.connections()?
@@ -281,7 +282,7 @@ pub fn connect(req: http.Request) -> http.Response needs { native.Db, Doors, Now
     kept_now(id)?
 }
 
-pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding } fails { native.DbTrouble, No } {
+pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, Doors, Now, Bell, Minding, Brought } fails { native.DbTrouble, No } {
     let id = number_in(req)?
     let t = read_typed(req, .Some(id))?
     let others = store.connections()?
@@ -339,6 +340,6 @@ pub fn put_in_order(req: http.Request) -> http.Response needs { native.Db, Bell 
 pub fn connect_catalogues(now: u64) needs { native.Db } fails { native.DbTrouble } {
     let there = store.connections()?
     for p in every_part() {
-        if p.role is .Catalogue && !there.any({ c => c.connection.part == p.id }) && !p.settings.any({ s => s.needed }) { let _ = store.connect(p.id, p.name, Map.new(), now)? }
+        if p.role is .Catalogue && !there.any({ c => c.connection.part == p.id }) { let _ = store.connect(p.id, p.name, Map.new(), now)? }
     }
 }

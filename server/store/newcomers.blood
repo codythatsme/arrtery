@@ -331,6 +331,22 @@ fn newcomers_where(mut tx: native.Tx, cond: sql.Query) -> Vec<Newcomer> needs { 
 /// Some of it could be seen last time. About the others nobody is asked anything until they are back, and about none of
 /// a root in which everything seems to be of the other kind.
 fn is_here() -> sql.Query { sql"EXISTS (SELECT 1 FROM newcomer_file h WHERE h.newcomer = newcomer.id) AND NOT EXISTS (SELECT 1 FROM root o WHERE o.id = newcomer.root AND o.odd = 1)" }
+fn in_root_of(kind: Option<arrtery.Kind>) -> sql.Query { if kind is .Some(k) { sql"n.root = ${root_of(k)}" } else { sql"1" } }
+@derive(sql.Row) struct CalledRow { folder: str, name: str, path: str }
+/// What the folders and videos are called that nobody knows yet, and that these words fit: somebody who looks for one of
+/// them should not be told that they do not have it.
+pub fn unnamed(kind: Option<arrtery.Kind>, words: str, most: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let asked = core.plain_words(words).split(" ").filter({ w => w != "" })
+    let out: Vec<str> = []
+    if asked.is_empty() { return out }
+    for r in native.rows<CalledRow>(sql"SELECT n.folder, n.name, min(f.path) AS path FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.left IS NULL AND n.title IS NULL AND ${in_root_of(kind)} GROUP BY n.id ORDER BY n.id")? {
+        let called = core.name_of(if r.folder == "" || r.name != "" { r.path } else { r.folder })
+        let there = " ${core.plain_words(called)}"
+        if asked.all({ w => there.contains(" $w") }) && !out.contains(called) { out.push(called) }
+        if out.len() >= most { break }
+    }
+    out
+}
 /// When the next one is to be looked at. `.None`: there is none that waits.
 pub fn next_look(root: str) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
     native.value<Option<u64>>(sql"SELECT min(next) FROM newcomer WHERE asked IS NULL AND left IS NULL AND root = $root AND ${is_here()}")?

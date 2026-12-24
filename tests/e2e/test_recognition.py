@@ -345,6 +345,49 @@ class Folders(Library):
         self.assertEqual(self.recognition()["odd"], [])
 
 
+class Unnamed(Library):
+    def films_known(self):
+        """Not yet."""
+
+    def test_what_is_there_and_has_no_name_yet_is_found_all_the_same(self):
+        self.server.env["ARRTERY_KEYLESS"] = "1"
+        self.server.restart()
+        self.world("shelve", folder=self.films, titles=["slow-thunder", "slow-thunder-2"], kind="film")
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.choose()
+        # The shows go on although the films have to wait, and only when they are done it is said what for.
+        self.eventually(lambda: self.recognition()["known"] == 24, wait=40, what="the shows to be known")
+        r = self.eventually(lambda: self.recognition()["snag"] and self.recognition(), what="it to say what it waits for")
+        self.assertEqual((r["snag"]["cause"], r["busy"], r["of"]), ("setup", False, 26))
+        t = self.api("GET", "/api/titles?words=THUND")
+        self.assertEqual((t["titles"], t["unknown"], len(t["unnamed"])), ([], 2, 2))
+        self.assertIn("Slow Thunder (2013)", t["unnamed"])
+        self.assertEqual(self.api("GET", "/api/titles?words=thunder&kind=show")["unnamed"], [])
+        self.assertEqual((self.api("GET", "/api/titles?words=kettle")["total"], self.api("GET", "/api/titles")["unnamed"]), (1, []))
+        # It is asked for in setup, so the form says that it is needed.
+        parts = {p["id"]: p for p in self.api("GET", "/api/parts")["parts"]}
+        self.assertTrue(parts["tmdb"]["settings"][0]["needed"])
+        self.assertIn("Not yet", parts["opensubtitles"]["not_yet"])
+        self.films_known_now()
+        self.settled()
+        t = self.api("GET", "/api/titles?words=thunder")
+        self.assertEqual((t["total"], t["unknown"], t["unnamed"]), (2, 0, []))
+
+    def films_known_now(self):
+        super().films_known()
+
+    def test_a_question_shows_what_the_videos_are_called(self):
+        self.put(self.films, "untitled folder/final_v3_really.mp4")
+        for f in "abcdef":
+            self.put(self.films, "Holiday 2019/{}.mp4".format(f))
+        self.choose()
+        self.eventually(lambda: self.api("GET", "/api/recognition")["of"] == 7)
+        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
+            db.execute("UPDATE newcomer SET asked = 1")
+        asked = {u["name"]: u["files"] for u in self.recognition()["unclear"]}
+        self.assertEqual(asked, {"untitled folder": ["final_v3_really.mp4"], "Holiday 2019": ["a.mp4", "b.mp4", "c.mp4", "d.mp4"]})
+
+
 class Stopping(Library):
     def test_being_stopped_holds_nobody_back(self):
         """Every question fails while arrtery stops, and that says nothing about the title it was about."""

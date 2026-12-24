@@ -15,6 +15,7 @@ class Request:
     def __init__(self, method, path, query, headers, body, host="", base=""):
         self.method, self.path, self.headers, self.body = method, path, headers, body
         self.query = query              # [(name, value)], in order
+        self.raw_query = ""             # as it was sent, for whom the spelling matters
         self.host = host                # the real host this was meant for, when it came by /at/<host>/
         self.base = base                # the world's own address, "http://127.0.0.1:4748"
         self._form = None
@@ -163,6 +164,7 @@ class Handler(BaseHTTPRequestHandler):
         pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
         name, rest, host = world.route(urllib.parse.unquote(raw))
         request = Request(self.command, rest, pairs, headers, body, host, world.base)
+        request.raw_query = query
         entry = {"service": name, "host": host, "method": self.command, "path": rest, "query": dict(pairs), "headers": dict(headers),
                  "body": _text(body), "known": True}
         world.remember(entry)
