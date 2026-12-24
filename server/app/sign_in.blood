@@ -60,7 +60,8 @@ const FIRST_HOUR: u64 = 3_600
 @derive(std.Json) struct NameAndPassword { name: str, password: str }
 @derive(std.Json, Eq, Show) struct SignedIn { name: str }
 @derive(std.Json, Copy, Eq, Show) struct Nothing {}
-@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool }
+/// `build` is for the owner alone: which arrtery exactly, and on what.
+@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool, build: Option<BuildSaid> }
 
 /// Whoever sent a request, once they showed who they are.
 @derive(Eq, Show) pub struct Caller {
@@ -170,8 +171,9 @@ pub fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied
 
 // ---- setting up
 
-pub fn state(caller: Option<Caller>) -> http.Response needs { native.Db } fails { native.DbTrouble } {
-    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_) })
+pub fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db } fails { native.DbTrouble } {
+    let owner = caller is .Some(c) && !c.read_only
+    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), build: if owner { .Some(build.clone()) } else { .None } })
 }
 
 pub fn make_owner(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbTrouble, No } {
@@ -215,8 +217,8 @@ pub fn setup_step(req: http.Request) -> http.Response needs { native.Db } fails 
 
 // ---- coming and going
 
-pub fn sign_in(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, Tries, std.sys.Random } fails { native.DbTrouble, No } {
-    let b = body_of<NameAndPassword>(req)?
+pub fn sign_in(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, Tries, std.sys.Random } fails { native.DbTrouble, No } { sign_in_with(req, body_of<NameAndPassword>(req)?, cost)? }
+fn sign_in_with(req: http.Request, b: NameAndPassword, cost: Cost) -> http.Response needs { native.Db, Now, Tries, std.sys.Random } fails { native.DbTrouble, No } {
     if b.name.len() > 400 || b.password.len() > 4_000 { fail bad("name", "That is too long.") }
     let .Some(owner) = store.owner()? else { fail No { status: 409, code: "no_owner", said: "This arrtery has no owner yet. Reload the page to set it up." } }
     let who = Trier { name: b.name.trim(), browser: known_browser(req)? }

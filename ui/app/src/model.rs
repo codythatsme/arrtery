@@ -101,6 +101,7 @@ pub enum Corner {
     People,
     Password,
     Keys,
+    Backups,
     About,
 }
 
@@ -113,7 +114,7 @@ const ROLES: [(Role, &str); 7] = [
     (Role::Notifier, "notifier"),
     (Role::Catalogue, "catalogue"),
 ];
-const CORNERS: [(Corner, &str); 8] = [
+const CORNERS: [(Corner, &str); 9] = [
     (Corner::Folders, "folders"),
     (Corner::Quality, "quality"),
     (Corner::Languages, "languages"),
@@ -121,6 +122,7 @@ const CORNERS: [(Corner, &str); 8] = [
     (Corner::People, "people"),
     (Corner::Password, "password"),
     (Corner::Keys, "keys"),
+    (Corner::Backups, "backups"),
     (Corner::About, "about"),
 ];
 
@@ -270,6 +272,8 @@ pub struct Model {
     pub requesters: Slot<Requesters>,
     pub keys: Slot<Keys>,
     pub owner: Slot<Session>,
+    pub backups: Slot<Backups>,
+    pub updates: Slot<Updates>,
     pub recognition: Slot<Recognition>,
     /// Everything there is by the words in the search, and one of those.
     pub finds: Slot<Finds>,
@@ -353,6 +357,8 @@ impl Model {
             quality: Slot::default(),
             languages: Slot::default(),
             advanced: Slot::default(),
+            backups: Slot::default(),
+            updates: Slot::default(),
             requesters: Slot::default(),
             keys: Slot::default(),
             owner: Slot::default(),
@@ -500,6 +506,7 @@ impl Model {
                 Corner::Advanced => old(&self.advanced),
                 Corner::People => old(&self.requesters),
                 Corner::Keys => old(&self.keys),
+                Corner::Backups => old(&self.backups),
                 Corner::Password | Corner::About => false,
             },
         }
@@ -721,6 +728,7 @@ impl Model {
                 self.load(asks::requesters(), |m| &mut m.requesters);
                 self.load(asks::keys(), |m| &mut m.keys);
                 self.load(asks::owner(), |m| &mut m.owner);
+                self.load(asks::updates(), |m| &mut m.updates);
             }
             Route::Setting(corner) => self.visit_corner(corner),
         }
@@ -1008,7 +1016,9 @@ impl Model {
         {
             self.fetch_offers(unit);
         }
-        if on.tab() == Route::Settings && ["connections", "folders", "quality", "languages", "requesters", "keys"].into_iter().any(has) {
+        if on.tab() == Route::Settings
+            && ["connections", "folders", "quality", "languages", "requesters", "keys", "backups", "updates"].into_iter().any(has)
+        {
             self.visit(false);
         }
     }

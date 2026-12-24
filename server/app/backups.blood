@@ -1,0 +1,247 @@
+/// Copies of everything arrtery knows: once a day by itself, when the owner presses for one, and when somebody at the
+/// machine asks. Each is one file, a copy of the database, which anything that reads SQLite can open. It is read through
+/// once it is made, because a backup that nobody ever tried is none.
+///
+/// It has the keys and passwords of everything that is connected. It does not have posters, which come back by themselves,
+/// nor anybody's films.
+namespace app
+
+/// Where they go unless the owner says otherwise. It is on the same disk, so it helps against mistakes and not against a
+/// broken disk, and Settings says so.
+fn own_backups(home: str) -> str { "$home/backups" }
+
+/// "2026-12-25-041233", by the clocks on the walls here.
+fn stamp(now: u64, zone: i64) -> str {
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: (now.to_i64() + zone) * 1_000_000_000 })
+    "${arrtery.cut(text, 0, 10)}-${arrtery.cut(text, 11, 19).replace(":", "")}"
+}
+/// The one of a day has the day in its name and nothing else. Only those are thrown away when there are too many: what
+/// somebody asked for stays until they delete it.
+fn name_of_day(now: u64, zone: i64) -> str { "arrtery-${arrtery.cut(stamp(now, zone), 0, 10)}.db" }
+fn name_of_moment(now: u64, zone: i64) -> str { "arrtery-${stamp(now, zone)}.db" }
+fn is_of_a_day(name: str) -> bool { name.len() == "arrtery-2026-12-25.db".len() && name.starts_with("arrtery-") && name.ends_with(".db") && arrtery.day_of(arrtery.cut(name, 8, 18)) != "" }
+fn is_backup(name: str) -> bool { is_of_a_day(name) || (name.len() == "arrtery-2026-12-25-041233.db".len() && name.starts_with("arrtery-") && name.ends_with(".db") && arrtery.day_of(arrtery.cut(name, 8, 18)) != "") }
+
+/// Writes one, and reads it through. A copy that is no good does not stay, and one that was there under the same name is
+/// only replaced by a whole one.
+fn copy_checked(to: str) needs { native.Db, native.C, native.Disk, std.sys.Fs } fails { Hitch } {
+    let fresh = "$to.new"
+    try {
+        native.backup(fresh)?
+        let wrong = provide { native.Db.Open(fresh, .{ read_only: true, readers: 1 }) } { store.wrong_with_it()? }
+        if wrong != "" { fail Hitch { said: "The copy was no good, so there is no backup: $wrong. The disk may be failing." } }
+        native.Disk.rename(fresh, to, true)?
+        native.Disk.settle(std.path.parent(to) ?? "/")?
+    } catch {
+        native.DbTrouble { said, .. } => {
+            std.sys.Fs.remove(fresh) ?? ()
+            fail Hitch { said }
+        }
+        native.DiskTrouble { said, .. } => {
+            std.sys.Fs.remove(fresh) ?? ()
+            fail Hitch { said }
+        }
+        Hitch { said } => {
+            std.sys.Fs.remove(fresh) ?? ()
+            fail Hitch { said }
+        }
+    }
+}
+/// Makes the folder for them if it is arrtery's own. One that the owner named has to be there: an empty place where a disk
+/// belongs is no backup.
+fn ready_folder(home: str, named: str) -> str needs { std.sys.Fs, native.Disk } fails { Hitch } {
+    let folder = if named == "" { own_backups(home) } else { named.clone() }
+    if named == "" && !(std.sys.Fs.exists(folder) ?? false) { std.sys.Fs.create_dir_mode(folder, 0o700) catch { std.sys.IoError { kind, .. } => fail Hitch { said: "arrtery cannot make the folder $folder: $kind." } } }
+    let g = look_at(folder, "backups")
+    if !g.there { fail Hitch { said: "The folder for backups, $folder, is not there. If it is on another disk or machine, that may be off." } }
+    if !g.writable { fail Hitch { said: "arrtery may not write in $folder, where its backups go." } }
+    if g.doubt != "" && named != "" { fail Hitch { said: g.doubt } }
+    folder
+}
+
+// ---- by itself
+
+/// After one that came to nothing the next is tried this much later.
+const AGAIN_S: u64 = 3_600
+
+/// Whether it is time. The clock may have been set back.
+fn backup_due(p: store.BackupPlan, now: u64) -> bool {
+    if p.snag != "" && p.tried <= now && now < p.tried + AGAIN_S { return false }
+    p.last == 0 || p.last > now || now >= p.last + DAY_S
+}
+
+/// Makes the one of the day, and throws the oldest of those away. What goes wrong is said in Settings, and in the log once.
+fn back_up(home: str, p: store.BackupPlan) needs { native.Db, native.C, native.Disk, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let now = Now.seconds()
+    let snag = try {
+        let folder = ready_folder(home, p.folder)?
+        copy_checked("$folder/${name_of_day(now, Now.zone())}")?
+        throw_old_away(folder, p.keep)
+        ""
+    } catch { Hitch { said } => said }
+    if snag != "" && snag != p.snag { problem("Making a backup: $snag") }
+    if snag == "" && p.snag != "" { note("There are backups again.") }
+    store.backed_up(now, snag)?
+    Bell.changed(["backups", "health"])
+}
+fn throw_old_away(folder: str, keep: u64) needs { std.sys.Fs } {
+    let days: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && is_of_a_day(e.name) { days.push(e.name.clone()) } }
+    // The day is written so that the alphabet sorts it.
+    days.sort()
+    for i in 0..(days.len() - std.num.min(days.len(), keep)) { std.sys.Fs.remove("$folder/${days[i]}") ?? () }
+}
+
+// ---- in Settings
+
+const BACKUPS: u32 = 86
+const PLAN_BACKUPS: u32 = 87
+const BACK_UP_NOW: u32 = 88
+
+/// `last` is when one was made that is whole, and `next` when the next is due. `backups` are those that lie there, newest first.
+@derive(std.Json) struct BackupsSaid { folder: str, named: bool, keep: u64, last: Option<u64>, next: Option<u64>, snag: Option<SnagSaid>, backups: Vec<BackupFile> }
+@derive(std.Json) struct BackupFile { name: str, at: u64, bytes: u64 }
+@derive(std.Json) struct BackupsTyped { folder: Option<str>, keep: Option<u64> }
+
+fn backup_snag(p: store.BackupPlan) -> Option<SnagSaid> { if p.snag == "" { .None } else { .Some(SnagSaid { cause: "storage", said: p.snag.clone(), until: .None }) } }
+
+fn backups(home: str) -> http.Response needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+    let p = store.backup_plan()?
+    let folder = if p.folder == "" { own_backups(home) } else { p.folder.clone() }
+    let all: Vec<BackupFile> = []
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if e.kind != .File || !is_backup(e.name) { continue }
+        let s = std.sys.Fs.stat("$folder/${e.name}") ?? continue
+        all.push(BackupFile { name: e.name.clone(), at: (std.num.max(s.modified.ns, 0) / 1_000_000_000).to_u64(), bytes: s.len })
+    }
+    all.sort_by { (a: BackupFile, b: BackupFile) -> std.Ordering => b.name.cmp(a.name) }
+    all.truncate(100)
+    let next = if p.snag != "" { p.tried + AGAIN_S } else { p.last + DAY_S }
+    answer(BackupsSaid { folder, named: p.folder != "", keep: p.keep, last: if p.last == 0 { .None } else { .Some(p.last) }, next: if p.last == 0 && p.snag == "" { .None } else { .Some(next) }, snag: backup_snag(p), backups: all })
+}
+fn set_backups(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Calls, Bell, std.sys.Fs } fails { native.DbTrouble, No } {
+    let b = body_of<BackupsTyped>(req)?
+    let was = store.backup_plan()?
+    let keep = b.keep ?? was.keep
+    if keep < 1 || keep > 365 { fail bad("keep", "Keep at least one, and no more than 365.") }
+    let folder = (b.folder ?? "").trim()
+    while folder.len() > 1 && folder.ends_with("/") { folder = arrtery.cut(folder, 0, folder.len() - 1) }
+    if folder != "" {
+        if !folder.starts_with("/") || !one_line(folder) { fail bad("folder", "A folder is written from the top, such as /mnt/backups.") }
+        for r in store.roots()? { if is_within(folder, r.path) { fail No { status: 422, code: "in_the_library", said: "That is inside your ${what_is_in(r.id)}, where others may look. Take a folder of its own.", field: "folder" } } }
+        let _ = ready_folder(home, folder) catch { Hitch { said } => fail No { status: 422, code: "no_folder", said, field: "folder" } }
+        if folder == own_backups(home) { folder = "" }
+    }
+    store.plan_backups(folder, keep)?
+    // The first one in a new folder shows whether it works, while somebody is still looking.
+    Calls.wake(UPKEEP)
+    Bell.changed(["backups", "health"])
+    backups(home)?
+}
+/// One that stays until somebody deletes it.
+fn back_up_now(home: str) -> http.Response needs { native.Db, native.C, native.Disk, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+    let p = store.backup_plan()?
+    try {
+        let folder = ready_folder(home, p.folder)?
+        copy_checked("$folder/${name_of_moment(Now.seconds(), Now.zone())}")?
+    } catch { Hitch { said } => fail No { status: 422, code: "no_backup", said } }
+    store.backed_up(Now.seconds(), "")?
+    Bell.changed(["backups", "health"])
+    backups(home)?
+}
+
+// ---- by hand
+
+const HOLDS_KEYS: str = "It has the keys and passwords of everything you connected, so keep it where only you can read it."
+
+fn backup_by_hand(home: str, to: Option<str>) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
+    its_folder(home)?
+    let file = provide { native.Db.Open("$home/arrtery.db", .{ read_only: true, readers: 1 }), native.Disk.Real, Now.Of("") } {
+        if !store.is_arrterys()? { fail Hitch { said: "$home/arrtery.db is not arrtery's." } }
+        let name = name_of_moment(Now.seconds(), Now.zone())
+        let there = match to {
+            .Some(t) if t != "" => if follows_to_folder(t) { "${without_slash(t)}/$name" } else { t.clone() }
+            _ => "${ready_folder(home, store.backup_plan()?.folder)?}/$name"
+        }
+        if std.sys.Fs.exists(there) ?? false { fail Hitch { said: "There is a $there already. Nothing was written over." } }
+        copy_checked(there)?
+        there
+    } catch {
+        native.DbTrouble { said, .. } => fail Hitch { said }
+        Hitch { said } => fail Hitch { said }
+    }
+    say("Everything arrtery knows is in $file (${size_said(file)}).")
+    say(HOLDS_KEYS)
+    say("Your films and shows are not in it. To put it back: arrtery restore ${quoted(file)}")
+    0
+}
+fn follows_to_folder(path: str) -> bool needs { std.sys.Fs } { (try follow(path)) is .Ok(s) && s.kind == .Dir }
+fn without_slash(path: str) -> str { if path.len() > 1 && path.ends_with("/") { arrtery.cut(path, 0, path.len() - 1) } else { path.clone() } }
+fn size_said(path: str) -> str needs { std.sys.Fs } {
+    let bytes = if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len } else { 0 }
+    if bytes < 1_000_000 { "${std.num.max(bytes / 1_000, 1)} kB" } else { "${bytes / 1_000_000} MB" }
+}
+/// As somebody would have to type it.
+fn quoted(path: str) -> str {
+    for b in std.bytes.of_str(path) {
+        if !(std.text.is_ascii_alnum(b)) && b != '/' && b != '.' && b != '-' && b != '_' && b != '+' && b != ',' && b != ':' && b != '@' && b < 128 { return "'${path.replace("'", "'\\''")}'" }
+    }
+    path.clone()
+}
+
+/// Puts one back. Everything is made ready and proven beside the old database before anything of that is touched, and what
+/// was there stays under another name.
+fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
+    if !(std.sys.Fs.exists(file) ?? false) { fail Hitch { said: "There is no $file." } }
+    if std.sys.Fs.exists(home) ?? false { not_somebody_elses(home)? }
+    let lock = take_home(home)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let (db, fresh) = ("$home/arrtery.db", "$home/arrtery.db.restoring")
+    if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail Hitch { said: "That is the database arrtery uses already." } }
+    let aside = provide { native.Disk.Real, Now.Of("") } {
+        // What an earlier attempt left behind would be taken for a part of this one.
+        for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
+        provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
+            if !store.is_arrterys()? { fail Hitch { said: "$file is no backup of arrtery. Nothing was changed." } }
+            if store.from_newer()? is .Some(by) { fail Hitch { said: "$file was made by ${named_version(by)}, and this is $VERSION. Update arrtery first. Nothing was changed." } }
+            let wrong = store.wrong_with_it()?
+            if wrong != "" { fail Hitch { said: "$file is damaged: $wrong. Nothing was changed. Try an older one." } }
+            native.backup(fresh)?
+        }
+        let pictures: Vec<str> = []
+        for e in std.sys.Fs.list(posters_in(home)) ?? [] { pictures.push(e.name.clone()) }
+        let held = provide { native.Db.Open(fresh, .{}) } {
+            store.settle_restored(pictures)?
+            let h = store.holds()?
+            say("In $file are ${h.titles} titles, ${h.files} videos that were in your folders, and ${h.connections} connections.")
+            if store.owner()? is .Some(o) { say("You sign in as ${o.name}, with the password you had then.") }
+            h
+        }
+        if std.sys.Fs.exists("$fresh-wal") ?? true { fail Hitch { said: "The copy could not be finished. Nothing was changed. Is the disk full?" } }
+        let aside = ""
+        if std.sys.Fs.exists(db) ?? true {
+            let front = "$home/arrtery-replaced-${stamp(Now.seconds(), Now.zone())}"
+            aside = "$front.db"
+            let n = 2u64
+            while std.sys.Fs.exists(aside) ?? false {
+                aside = "$front-$n.db"
+                n += 1
+            }
+            // All three belong together, and find each other by their names.
+            for end in ["", "-wal", "-shm"] { if std.sys.Fs.exists("$db$end") ?? false { native.Disk.rename("$db$end", "$aside$end", false)? } }
+        }
+        native.Disk.rename(fresh, db, false)?
+        native.Disk.settle(home)?
+        if held.last is .Some(at) { say("The last thing it remembers is of ${day_text(at / 86_400)}. Whatever changed in your folders since then, arrtery finds by itself.") }
+        aside
+    } catch {
+        native.DbTrouble { said, .. } => fail Hitch { said: "$said Nothing was changed." }
+        native.DiskTrouble { said, .. } => fail Hitch { said }
+        Hitch { said } => fail Hitch { said }
+    }
+    if aside != "" { say("What was there before is in $aside. It has your keys too: delete it when you do not need it any more.") }
+    say("Now start arrtery.")
+    0
+}
+/// "arrtery 0.3.0", or as much as anybody knows.
+fn named_version(by: str) -> str { if by == "" { "a newer arrtery" } else { "arrtery $by" } }

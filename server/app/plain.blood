@@ -1,0 +1,125 @@
+/// A page of plain HTML at /plain, for when the app cannot load: an old browser, a line too thin for five megabytes, or an
+/// arrtery whose app is not installed. It lets the owner sign in and says how everything is, and that is all it does. It is
+/// part of the program and needs no script, no picture and no other file (docs/adr/0006).
+namespace app
+
+const PLAIN: u32 = 19
+const PLAIN_IN: u32 = 96        // it takes a password: see `lanes`
+const PLAIN_AT: str = "/plain"
+
+/// A form of plain HTML cannot send our header. So whatever is sent here has to come with the browser's own word that it was
+/// this page that sent it, and a browser that says nothing is not believed.
+fn is_from_our_page(req: http.Request) -> bool {
+    let (site, origin) = (req.header("Sec-Fetch-Site"), req.header("Origin"))
+    if site is .None && origin is .None { return false }
+    if site is .Some(s) && s != "same-origin" { return false }
+    !from_elsewhere(.None, origin, req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "")
+}
+
+/// Its colours are those of ui/DESIGN.md.
+const PLAIN_STYLE: str = ":root{--bg:#f9f4f7;--raised:#fffdfe;--ink:#27151f;--soft:#695660;--line:#dfd6db;--edge:#8a7b83;--amber:#8a560c;--wash:#f8ebd7}
+@media (prefers-color-scheme:dark){:root{--bg:#140b10;--raised:#21151c;--ink:#f5eef2;--soft:#b9abb2;--line:#362930;--edge:#796a72;--amber:#f2be62;--wash:#2a1e0c}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:600px;padding:44px 20px 64px;background:var(--bg);color:var(--ink);font:16px/24px system-ui,sans-serif;overflow-wrap:anywhere}
+h1{font-size:30px;line-height:34px;letter-spacing:-.5px;margin:0 0 12px}
+h2{font-size:20px;line-height:26px;margin:44px 0 8px}
+p{margin:0 0 12px}
+.soft,small{color:var(--soft)}
+small{display:block;font-size:13.5px;line-height:19px}
+label{display:block;font-weight:600;margin:20px 0 6px}
+input{width:100%;height:52px;padding:0 16px;border:1px solid var(--edge);border-radius:14px;background:var(--raised);color:var(--ink);font:inherit}
+button{height:52px;padding:0 26px;margin-top:28px;border:0;border-radius:26px;background:var(--ink);color:var(--bg);font:inherit;font-weight:600}
+button.quiet{height:40px;padding:0 18px;border:1px solid var(--edge);background:none;color:var(--ink)}
+.wrong{padding:12px 16px;border-radius:14px;background:var(--wash);color:var(--amber)}
+ul{list-style:none;margin:0;padding:0}
+li{padding:12px 0;border-top:1px solid var(--line)}
+li b{display:block}
+li .wrong{margin-top:6px}
+a{color:inherit}
+"
+
+fn page(status: u16, move inside: http.SafeHtml) -> http.Response {
+    let b = http.HtmlBuf.new()
+    b.raw("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>arrtery</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>")
+    b.raw(PLAIN_STYLE)
+    b.raw("</style></head><body><main>")
+    b.safe(inside)
+    b.raw("</main></body></html>\n")
+    http.Response.html(status, (move b).finish()).with_header("Cache-Control", "no-store").with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}
+
+/// `wrong` is what did not work about signing in, and `name` what they typed.
+fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
+    let b = http.HtmlBuf.new()
+    if setup == "owner" {
+        b.elem("h1", [], "Nobody lives here yet.")
+        b.raw("<p>arrtery is running, and has no owner. Setting it up needs <a href=\"/\">the app</a>, in a browser of the last few years.</p>")
+        return page(status, (move b).finish())
+    }
+    b.elem("h1", [], "arrtery is running.")
+    b.raw("<p class=\"soft\">This page works without <a href=\"/\">the app</a>. Sign in to see how everything is.</p>")
+    b.raw("<form method=\"post\" action=\"/plain\">")
+    if wrong != "" {
+        b.open("p", [("class", "wrong"), ("role", "alert")])
+        b.text(wrong)
+        b.close("p")
+    }
+    b.raw("<label for=\"name\">Name</label>")
+    b.void_elem("input", [("id", "name"), ("name", "name"), ("value", name.clone()), ("autocomplete", "username"), ("autocapitalize", "none"), ("required", "")])
+    b.raw("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>")
+    b.raw("<button>Sign in</button></form>")
+    b.raw("<p class=\"soft\" style=\"margin-top:28px\"><small>Forgotten? On the machine that arrtery runs on: arrtery owner reset</small></p>")
+    page(status, (move b).finish())
+}
+
+fn line_of(mut b: http.HtmlBuf, name: str, second: str, snag: Option<SnagSaid>) {
+    b.raw("<li>")
+    b.elem("b", [], name)
+    if second != "" { b.elem("small", [], second) }
+    if snag is .Some(s) { b.elem("div", [("class", "wrong")], s.said) }
+    b.raw("</li>")
+}
+fn health_page(h: Health, build: BuildSaid) -> http.Response {
+    let b = http.HtmlBuf.new()
+    let broken = h.connections.filter({ c => c.snag is .Some(_) }).len() + h.roots.filter({ r => r.snag is .Some(_) }).len() + (if h.backups.snag is .Some(_) { 1 } else { 0 })
+    b.elem("h1", [], match broken {
+        0 => "Everything works."
+        1 => "One thing needs a look."
+        n => "$n things need a look."
+    })
+    b.raw("<p class=\"soft\">This page works without <a href=\"/\">the app</a>, and changes nothing.</p>")
+    b.raw("<h2>Folders</h2><ul>")
+    for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.snag) }
+    if h.roots.is_empty() { b.raw("<li>None chosen yet.</li>") }
+    line_of(mut b, "Backups", if h.backups.last is .Some(at) { "The last one is of ${day_text(at / 86_400)}" } else { "None yet" }, h.backups.snag)
+    b.raw("</ul><h2>Connected</h2><ul>")
+    for c in h.connections { line_of(mut b, c.name, "", c.snag) }
+    b.raw("</ul><h2>This arrtery</h2>")
+    b.elem("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
+    b.raw("<form method=\"post\" action=\"/plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
+    page(200, (move b).finish())
+}
+
+fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, Roots } fails { native.DbTrouble } {
+    if caller is .Some(_) { health_page(health_now()?, build) } else { door_page(200, store.setup()?, "", "") }
+}
+
+/// Signing in and out by a form. The answer leads back to the page, so that loading it again sends nothing twice.
+fn plain_sent(req: http.Request, caller: Option<Caller>, cost: Cost) -> http.Response needs { native.Db, Now, Tries, Pages, std.sys.Random } fails { native.DbTrouble } {
+    let sent = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+    if http.Form.get_cloned(sent, "leave") is .Some(_) {
+        return back_to_it(if caller is .Some(c) { sign_out(c)? } else { answer(Nothing {}) })
+    }
+    let name = http.Form.get_cloned(sent, "name") ?? ""
+    let r = sign_in_with(req, NameAndPassword { name: name.clone(), password: http.Form.get_cloned(sent, "password") ?? "" }, cost) catch {
+        No { status, said, .. } => return door_page(status, store.setup()?, said, name)
+        native.DbTrouble { why, said } => fail native.DbTrouble { why, said }
+    }
+    if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "That was wrong too often. Wait a minute, and try again.", name) }
+}
+/// Keeps the cookies.
+fn back_to_it(move r: http.Response) -> http.Response {
+    r.status = 303
+    r.body = .Empty
+    (move r).with_header("Location", PLAIN_AT)
+}

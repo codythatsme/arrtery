@@ -252,13 +252,14 @@ pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> 
 }
 
 /// What a part is handed. Everything of one extension shares a folder.
-pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } { kit_as(part, settings, home, me()?)? }
+fn kit_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.Kit needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
     let own = "$home/parts/${part.split(".")[0]}"
     // It can live without one, and says so itself when it cannot.
     std.sys.Fs.make_dir_all(own) ?? ()
     let roots = store.roots()?.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.path.clone() } })
     if part_of(part) is .Some(p) && p.role is .Grabber { .. } { roots.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }
-    arrtery.Kit { settings: settings.clone(), roots, home: own, me: me()? }
+    arrtery.Kit { settings: settings.clone(), roots, home: own, me: me.clone() }
 }
 
 /// What others know this arrtery by. It is short because it travels in the name of every download.

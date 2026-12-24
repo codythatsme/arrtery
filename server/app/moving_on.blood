@@ -1,0 +1,46 @@
+/// When arrtery is another version than the last time. The database moves forward by itself, with a copy of how it was put
+/// aside, and it never moves back: whoever goes back to an older arrtery puts that copy in its place.
+namespace app
+
+/// So many of those copies stay. Each is as large as the database.
+const KEEP_ASIDE: u64 = 3
+
+fn aside_in(home: str) -> str { "$home/arrtery.db.before" }
+
+/// To be done before anything else is read or written.
+fn move_on(home: str) needs { native.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Hitch, native.DbTrouble } {
+    if store.from_newer()? is .Some(by) { fail Hitch { said: too_new(by, home) } }
+    let was = native.version()?.to_u64()
+    store.migrate(aside_in(home))?
+    let before = store.used_by(VERSION)?
+    let now = native.version()?.to_u64()
+    if was > 0 && now > was {
+        let from = match before { .Some(v) => "arrtery $v", .None => "an earlier arrtery" }
+        note("The database was moved on from $from. How it was is in ${aside_in(home)}.$was, in case you want to go back.")
+        forget_old_ones(home)
+    } else if before is .Some(v) { note("This is arrtery $VERSION. The last one here was $v.") }
+}
+
+/// The numbers of the copies there are, the newest first.
+fn asides(home: str) -> Vec<u64> needs { std.sys.Fs } {
+    let front = "arrtery.db.before."
+    let out: Vec<u64> = []
+    for e in std.sys.Fs.list(home) ?? [] {
+        if !e.name.starts_with(front) { continue }
+        if number_from(arrtery.cut(e.name, front.len(), e.name.len())) is .Some(n) { out.push(n) }
+    }
+    out.sort()
+    out.reverse()
+    out
+}
+fn forget_old_ones(home: str) needs { std.sys.Fs } {
+    let all = asides(home)
+    for i in KEEP_ASIDE..std.num.max(all.len(), KEEP_ASIDE) { std.sys.Fs.remove("${aside_in(home)}.${all[i]}") ?? () }
+}
+
+/// Both ways out, and the second one so that it can be typed as it stands.
+fn too_new(by: str, home: str) -> str needs { std.sys.Fs } {
+    let front = "This database was last used by ${named_version(by)}, and this is arrtery $VERSION, which does not understand it. Nothing was changed. Install the newer one again."
+    let mine = asides(home).find({ n => n <= store.todays_version() }) ?? { return "$front Or put back a backup from before with: arrtery restore FILE" }
+    "$front Or go back to how it was before that: arrtery restore ${quoted("${aside_in(home)}.$mine")} --home ${quoted(home)}"
+}
