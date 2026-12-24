@@ -118,9 +118,13 @@ test "a wish taken back is not looked for any more, unless somebody else waits o
         assert answers()? == ["Moth Season approved", "Salt Water approved"]
         // Nobody asked for Tin Orchard but Sam, so it is gone with the wish. The film that is here stays wanted.
         assert title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "33" }])? is .None && said()?.any({ s => s == "Sam took Tin Orchard off the list, so arrtery does not look for it any more." })
+        // And when Sam does not want the last one either, nobody has asked for it any more, whoever was first.
+        let moth = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "31" }])? ?? return
+        for i in 8u64..15 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 300)? }
+        assert folio(moth)? is .None && answers()? == ["Salt Water approved"]
         // Back on the list, it is simply theirs.
         let _ = heed(list, "plex.watchlist", both, TV, NOW + 9_000)?
-        assert answers()?.len() == 5
+        assert answers()? == ["Salt Water approved", "Moth Season asked", "Moth Season asked", "Salt Water approved", "Tin Orchard asked"]
     } }
 }
 test "what is here already needs no yes, and a show that goes on gets no new episodes from a wish" {

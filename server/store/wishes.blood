@@ -116,7 +116,8 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
         wanted: f.around.wants.any({ w => w.answer == .Approved && w.of is .All })
         here: core.is_all_here(f.title, f.units, f.around.files, now), over: name.kind == .Film || f.title.ended
     }).ruling()
-    let made = new || (r.made && r.want is .None)
+    // It is here only because of wishes: this one, or others that came before it.
+    let made = new || r.made || tx.value<u64>(sql"SELECT count(*) FROM wish x JOIN want w ON w.id = x.want WHERE w.title = ${id.n} AND x.made = 1")? > 0
     if ruling == .AtHand {
         tx.run(sql"UPDATE wish SET standing = 'at_hand', want = NULL, made = $made WHERE key = $key")?
         lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want: 0 })
