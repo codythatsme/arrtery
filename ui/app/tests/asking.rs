@@ -239,6 +239,37 @@ fn an_episode_unfolds_to_what_can_be_done_with_it() {
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/orders/o7f3a?then=stop");
 }
 
+/// Somebody with three hundred films that match sees at once that there is one more, and need not scroll past all of theirs.
+#[test]
+fn what_else_there_is_is_named_before_the_library_ends() {
+    let mut page = example("titles.json");
+    let one = page["titles"][0].clone();
+    page["titles"] = (0..60)
+        .map(|i| {
+            let mut card = one.clone();
+            (card["id"], card["title"]) = ((2000 + i).into(), format!("Moth number {i}").into());
+            card
+        })
+        .collect();
+    (page["total"], page["next"]) = (300.into(), "2059-60".into());
+    let stage = Stage::new(&[("GET /api/titles", Says::Body(200, page.to_string()))]);
+    let mut rt = open(&stage, Route::Library);
+    rt.update(|m, _| {
+        m.search = TextEdit::new("moth");
+        m.look_for();
+        m.find();
+    });
+    settle(&mut rt);
+    see(&rt, "300 titles match");
+    see(&rt, "The Moth Department, Grandmother Versus the Moon,");
+    see(&rt, "are not in your library.");
+    assert!(!sees(&rt, "Everything there is"));
+    press(&mut rt, "button", "Show them");
+    see(&rt, "Everything there is");
+    press_starting(&mut rt, "link", "The Moth Department, 2025");
+    assert_eq!(rt.state.route, Route::Found(Kind::Show, "tvmaze:900044".into()));
+}
+
 /// One episode that nobody has can be left out without giving up the show.
 #[test]
 fn looking_for_one_episode_can_be_stopped() {
