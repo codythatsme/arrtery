@@ -64,11 +64,42 @@ class Fetching(Library):
 class Films(Fetching):
     def test_a_film_is_found_fetched_and_filed(self):
         id = self.ask_for("copperwing")
-        u = self.ready(id)
-        self.assertEqual(u["file"]["look"], "1080p")
+        seen = {}
+
+        def look():
+            o = self.orders()
+            for x in o["now"]:
+                seen.setdefault(x["status"], x)
+            return self.units(id).get("", {}).get("status") == "here"
+        self.eventually(look, wait=60, every=0.1)
+        u = self.units(id)[""]
+        self.assertEqual((u["file"]["look"], u["said"]), ("1080p", None))
         self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv"])
         self.assertEqual(self.one(id)["status"], "here")
+        self.assertIn("fetching", seen)
+        o = seen["fetching"]
+        self.assertEqual((o["title"]["title"], o["label"], o["grabber"], o["said"], o["snag"]), ("Copperwing", None, "SABnzbd", "Downloading", None))
+        self.assertEqual(self.orders(), {"now": [], "next": []})
+        # Nothing is left behind, neither at the client nor in its folder.
+        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+        self.eventually(lambda: not self.world("sab")["history"] and not self.world("sab")["queue"])
         self.no_strangers()
+
+    def test_it_is_looked_for_within_a_second_or_two(self):
+        self.eventually(lambda: self.api("GET", "/api/health") and self.world.asked("newznab", "t=search") or self.world.asked("newznab"))
+        since = self.world.asked()[-1]["n"]
+        began = self.world.asked()[-1]["at"]
+        self.ask_for("copperwing")
+        first = self.eventually(lambda: [r for r in self.world.asked("newznab", since=since)], every=0.05)[0]
+        self.assertLess(first["at"] - began, 3)
+
+    def test_an_upload_that_is_gone_is_followed_by_the_next(self):
+        for trouble in ("dead", "damaged", "fake"):
+            self.world("posts", title="copperwing", group="HARBR", trouble=trouble)
+            break
+        id = self.ask_for("copperwing")
+        self.ready(id)
+        self.assertTrue([n for n in self.news() if "gone for good" in n], self.news())
 
 
 if __name__ == "__main__":

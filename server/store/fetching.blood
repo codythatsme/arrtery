@@ -116,6 +116,12 @@ pub fn keep_hunts(all: Vec<core.Hunt>) needs { native.Db } fails { native.DbTrou
 pub fn look_again_since(at: u64) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"UPDATE hunt SET looked = 0, until = 0 WHERE looked > 0 AND looked >= $at AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = hunt.unit)")?
 }
+/// Something was said about these, so what is known of them is looked at again now.
+pub fn look_soon(units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+    if units.is_empty() { return }
+    let ids = units.map({ u => u.n })
+    let _ = native.run(sql"UPDATE hunt SET looked = 0, until = 0, asks = 0 WHERE unit IN ${sql.list(ids)}")?
+}
 /// What the owner just asked for is looked for at once, whether or not it is out.
 pub fn want_early(title: core.TitleId) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"UPDATE want SET early = 1 WHERE title = ${title.n} AND answer = 'approved' AND who = (SELECT id FROM requester WHERE owner = 1)")?
