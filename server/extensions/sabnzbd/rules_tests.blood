@@ -108,3 +108,20 @@ test "the settings form is one that a person can fill in" {
     assert p.settings.map({ s => (s.key.clone(), s.needed) }) == [("address", true), ("key", true), ("category", false), ("priority", false), ("folder", false), ("trust", false)]
     assert p.settings[1].input is .Secret && p.settings.all({ s => s.input is .Choice { .. } || !s.help.is_empty() })
 }
+test "a job that SABnzbd keeps between its two lists for long is known again when it turns up, with the passwords it has left" {
+    let m = Memory { category: "arrtery" }
+    let e = queued(slot("n1", "Harbour.Lights.S01E02.[k3-1]"), .None)
+    let _ = m.missed([e.clone()])
+    m.know("k3-1") { mut k => k.left = ["two"] }
+    let seen: Vec<u64> = []
+    for _ in 0..5 { seen.push(m.missed([]).len()) }
+    assert seen == [1, 1, 0, 0, 0] && m.find("k3-1") is .None
+    let _ = m.missed([e])
+    assert m.find("k3-1") is .Some(k) && k.left == ["two"] && k.absent == 0
+    // Let go, nothing is known of it.
+    for _ in 0..5 { let _ = m.missed([]) }
+    m.forget("k3-1")
+    m.know("k3-1") { mut k => k.nzo = "n2" }
+    assert m.find("k3-1") is .Some(x) && x.left.is_empty()
+}
+fn slot(nzo: str, name: str) -> std.json.Value { std.json.Value.parse("{\"nzo_id\": \"$nzo\", \"filename\": \"$name\", \"status\": \"Downloading\", \"mb\": \"10\", \"mbleft\": \"5\"}") ?? .Null }

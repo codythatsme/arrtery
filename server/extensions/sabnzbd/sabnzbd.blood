@@ -44,7 +44,11 @@ fn all_of(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Surve
 
 fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let (v, s) = all_of(c, kit, memory)?
-    let missed = memory.with { mut m => m.missed(v.entries) }
+    let now = std.sys.Clock.now()
+    let missed = memory.with { mut m => {
+        m.seen_at = now
+        m.missed(v.entries)
+    } }
     let jobs: Vec<arrtery.Job> = []
     let busy: u64 = missed.len()
     let (script, news) = (false, false)
