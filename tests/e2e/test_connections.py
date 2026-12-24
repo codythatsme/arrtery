@@ -365,11 +365,18 @@ class Hostile(Secrets):
             time.sleep(1)           # everybody is asked once after a start
             self.assertTrue(self.server.alive(), self.server.tail())
 
+    def quiet(self, service):
+        """It was asked, and for a second nobody has asked it anything."""
+        asked = len(self.world.asked(service))
+        time.sleep(1)
+        return asked and len(self.world.asked(service)) == asked
+
     def test_somebody_whose_answers_end_arrtery_is_left_alone(self):
         """Nobody knows of such an answer any more. Should there be one, arrtery must not end at every start for ever."""
         bad = self.connect(self.site())["id"]
         good = self.connect(self.client())["id"]
-        self.eventually(lambda: self.world.asked("newznab"))
+        # Whoever is connected is asked for what is new at once. Killed in the middle of that, arrtery counts one more.
+        self.eventually(lambda: self.quiet("newznab"))
         self.server.kill()
         self.world("trouble", service="newznab", how="slow", seconds=15)
         for _ in range(3):
