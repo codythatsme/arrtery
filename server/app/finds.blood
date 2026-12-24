@@ -1,0 +1,128 @@
+/// What sources have offered lately, by the title it could be of: so that an upload that fails is followed by the next
+/// one at once, and a page that shows what there is need not wait for everybody again. Only offers are kept. What their
+/// names mean, and which is best, is worked out each time.
+namespace app
+
+@derive(Eq, Show) pub struct Offered { source: core.ConnectionId, offer: arrtery.Offer, at: u64 }
+/// How far a look for one unit is.
+@derive(Eq, Show) pub struct Look { unit: u64, at: u64 = 0, looking: bool = false, waits: bool = false, snag: Option<arrtery.Snag> = .None }
+
+struct Heap { title: u64, all: Vec<Offered>, fresh: bool = false }
+struct Pool {
+    heaps: Vec<Heap> = []                 // the one that was used last is the last
+    looks: Vec<Look> = []
+    raw: Vec<Offered> = []                // came in as new, and nobody has seen yet whose they are
+}
+pub shareable service Finds {
+    fn add(title: u64, some: Vec<Offered>)
+    /// Everything that was offered in the last hours.
+    fn of(title: u64, now: u64) -> Vec<Offered>
+    /// New ones came for these titles by themselves, or something was said about their names. Asked once, and then not again.
+    fn fresh() -> Vec<u64>
+    fn freshen(title: u64)
+    /// For whoever asks a source what is new.
+    fn came(some: Vec<Offered>)
+    fn take_new() -> Vec<Offered>
+    // Looks that a page asks for.
+    fn look(unit: u64) -> Option<Look>
+    /// True when nobody is looking already.
+    fn look_for(unit: u64) -> bool
+    fn next_look() -> Option<u64>
+    fn looked(unit: u64, now: u64, snag: Option<arrtery.Snag>)
+}
+/// Offers are good for so long. After that sites may not have them any more.
+const KEPT_FOR: u64 = 6 * 3_600
+const MOST_TITLES: u64 = 80
+const MOST_OFFERS: u64 = 400
+const MOST_LOOKS: u64 = 200
+
+pub layer Finds.Kept: Finds {
+    let pool: std.sync.Mutex<Pool> = an_empty_pool()
+    defer drain_pool(move pool)
+    fn add(title: u64, some: Vec<Offered>) { pool.with { mut p => p.put(title, some) } }
+    fn of(title: u64, now: u64) -> Vec<Offered> { pool.with { mut p => p.held(title, now) } }
+    fn fresh() -> Vec<u64> { pool.with { mut p => p.take_fresh() } }
+    fn freshen(title: u64) { pool.with { mut p => p.freshen(title) } }
+    fn came(some: Vec<Offered>) { pool.with { mut p => p.raw.append_cloned(some) } }
+    fn take_new() -> Vec<Offered> { pool.with { mut p => std.mem.take(mut p.raw) } }
+    fn look(unit: u64) -> Option<Look> { pool.with { mut p => p.looks.find({ l => l.unit == unit }) } }
+    fn look_for(unit: u64) -> bool { pool.with { mut p => p.ask(unit) } }
+    fn next_look() -> Option<u64> { pool.with { mut p => p.begin_look() } }
+    fn looked(unit: u64, now: u64, snag: Option<arrtery.Snag>) { pool.with { mut p => p.end_look(unit, now, snag) } }
+}
+fn an_empty_pool() -> std.sync.Mutex<Pool> { std.sync.Mutex.new(Pool {}) }
+fn drain_pool(move p: std.sync.Mutex<Pool>) { let _ = std.sync.Mutex.into_inner(move p) }
+
+fn Pool.heap(mut p: Pool, title: u64) -> u64 {
+    let h = Heap { title, all: [] }
+    if p.heaps.find_index({ x => x.title == title }) is .Some(i) { h = p.heaps.try_remove(i) ?? h }
+    while p.heaps.len() >= MOST_TITLES { let _ = p.heaps.try_remove(0) }
+    p.heaps.push(move h)
+    p.heaps.len() - 1
+}
+fn Pool.put(mut p: Pool, title: u64, some: Vec<Offered>) {
+    if some.is_empty() { return }
+    let _ = p.heap(title)
+    for h in mut p.heaps { if h.title == title { h.put(some) } }
+}
+fn Heap.put(mut h: Heap, some: Vec<Offered>) {
+    for o in some {
+        // Seen again it counts from now, and what the source says of it now is what is true.
+        h.all.retain({ x => x.source != o.source || x.offer.key != o.offer.key })
+        h.all.push(o.clone())
+    }
+    let over = h.all.len() - std.num.min(h.all.len(), MOST_OFFERS)
+    if over > 0 { h.all = h.all.slice(over, h.all.len()) }
+}
+fn Pool.held(mut p: Pool, title: u64, now: u64) -> Vec<Offered> {
+    for h in mut p.heaps { if h.title == title { return h.held(now) } }
+    []
+}
+fn Heap.held(mut h: Heap, now: u64) -> Vec<Offered> {
+    h.all.retain({ o => now < o.at + KEPT_FOR })
+    h.all.clone()
+}
+fn Pool.freshen(mut p: Pool, title: u64) {
+    if p.heaps.find_index({ x => x.title == title }) is .Some(i) { p.heaps[i].fresh = true }
+}
+fn Pool.take_fresh(mut p: Pool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for h in mut p.heaps {
+        if h.fresh { out.push(h.title) }
+        h.fresh = false
+    }
+    out
+}
+fn Pool.ask(mut p: Pool, unit: u64) -> bool {
+    let l = Look { unit }
+    if p.looks.find_index({ x => x.unit == unit }) is .Some(i) {
+        if p.looks[i].looking { return false }
+        l = p.looks.try_remove(i) ?? l
+    }
+    while p.looks.len() >= MOST_LOOKS { let _ = p.looks.try_remove(0) }
+    l.looking = true
+    l.waits = true
+    p.looks.push(move l)
+    true
+}
+fn Pool.begin_look(mut p: Pool) -> Option<u64> {
+    // Whoever asked last is looking at the page.
+    let best: Option<u64> = .None
+    for i in 0..p.looks.len() { if p.looks[i].waits { best = .Some(i) } }
+    let .Some(i) = best else { return .None }
+    p.looks[i].waits = false
+    .Some(p.looks[i].unit)
+}
+fn Pool.end_look(mut p: Pool, unit: u64, now: u64, snag: Option<arrtery.Snag>) {
+    if p.looks.find_index({ x => x.unit == unit }) is .Some(i) { p.looks[i] = Look { unit, at: now, snag: snag.clone() } }
+}
+
+/// What the app calls an offer: the same at every look, and after a restart too, so that nobody ever gets another one than
+/// the one they pressed.
+fn offer_id(source: core.ConnectionId, key: str) -> str {
+    let hash: u64 = 14_695_981_039_346_656_037
+    for b in std.bytes.of_str("${source.n} $key") { hash = stir(hash, b) }
+    "f$hash"
+}
+@overflow(wrap)
+fn stir(hash: u64, b: u8) -> u64 { (hash ^ b.to_u64()) * 1_099_511_628_211 }
