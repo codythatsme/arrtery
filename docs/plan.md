@@ -20,7 +20,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] `./dev run` gives a newcomer the same, and says what to type
 
 ## 2. Ask, download, file
-- [ ] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself
+- [x] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself (`tests/e2e/test_evening.py`, in a real browser)
 - [ ] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready
 - [ ] The same for a show, a season pack and a new episode on the day it airs
 - [ ] A dead post is set aside and the next one is tried
