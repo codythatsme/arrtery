@@ -39,6 +39,7 @@ pub struct Around {
     names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
     again: Vec<UnitId> = []               // here, and the owner wants another copy
     nowhere: str = ""                     // why nothing can be looked for or fetched at all, if that is so
+    busy: bool = false                    // the line is full, so only what is for tonight is looked for
 }
 
 pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
@@ -77,7 +78,10 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     // Whatever was found before, now nothing can come of it.
     if a.nowhere != "" { return Status { is: .Wanted, said: a.nowhere.clone() } }
     if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Found. It is fetched when what is ahead of it is done." } else { h.said.clone() } } }
-    if h.looked == 0 || h.looked < since || due <= now { return Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(now) } }
+    if h.looked == 0 || h.looked < since || due <= now {
+        if a.busy && urgency(t, u, a.wants, false, now) != .Now { return Status { is: .Wanted, said: "Others go first. It is looked for when they are done." } }
+        return Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(now) }
+    }
     Status { is: .Wanted, said: h.in_words(), next_try: .Some(due) }
 }
 /// What came of the last look.

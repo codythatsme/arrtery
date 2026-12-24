@@ -69,6 +69,16 @@ fn weigh() needs { native.Db, store.Glances, std.sys.Stdio } fails { native.DbTr
     let _ = store.out_soon("2026-12-24", "2027-01-24", 12)?
     took("what comes soon", at)
     at = std.perf.now_ns()
+    let sought = store.sought()?
+    took("finding the ${sought.len()} titles of which something is wanted and not here", at)
+    at = std.perf.now_ns()
+    let units = 0u64
+    for s in sought { if store.folio(core.TitleId { n: s.id })? is .Some(f) { units += core.needed(f.title, f.units, f.around, NOW).len() } }
+    took("working out what is due in each of them, $units units", at)
+    at = std.perf.now_ns()
+    let names = store.all_names()?
+    took("the ${names.len()} names that new uploads are compared with", at)
+    at = std.perf.now_ns()
     let believed = store.files_in_root("tv")?
     took("every file of the shows", at)
     let seen = believed.map({ f => core.Entry { path: f.place.path.clone(), bytes: f.bytes } })

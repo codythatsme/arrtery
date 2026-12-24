@@ -53,6 +53,9 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
     let all = store.connections()?
     s.note_recoveries(all, now)?
     let ab = abroad()?
+    // Whether there is room for more says when something is asked about, and not whether.
+    let full = ab.busy
+    ab.busy = false
     let sign = sign_of(ab)
     if sign != s.sign {
         s.dues = Map.new()
@@ -90,13 +93,20 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
     }
     for id in fresh { if !sought.any({ t => t.id == id }) && store.folio(core.TitleId { n: id })? is .Some(f) { improve(f, ab, all, now)? } }
     if quarries.is_empty() { return next - std.num.min(next, now) }
+    if full && !s.tonight {
+        // What was found now would only wait, and be forgotten before its turn came. Whoever hands an order over wakes us.
+        for q in quarries { if s.dues.get_cloned(q.title.id.n) is .Some(d) { s.dues.insert(q.title.id.n, Due { next: now + 60, ..d }) } }
+        return 60
+    }
 
     let plan = core.plan_seek(quarries, budgets_of(all, now)?, SEARCHES_AT_ONCE, now)
+    let heard = false
     for q in plan.searches {
         if !Calls.open() { return 0 }
-        search(q, ab, all)?
+        if search(q, ab, all)? { heard = true }
     }
-    if !plan.searches.is_empty() { return 0 }
+    // When nobody said anything it is no use to ask again in the same breath.
+    if !plan.searches.is_empty() { return if heard { 0 } else { 5 } }
     // Nobody may be asked any more today, or everybody has trouble. Whoever gets well again wakes us.
     let later = std.num.max(plan.next ?? now + 900, now + 60)
     for q in quarries { if s.dues.get_cloned(q.title.id.n) is .Some(d) { s.dues.insert(q.title.id.n, Due { next: later, ..d }) } }
@@ -295,8 +305,8 @@ fn ask_one(a: Ask) -> Heard needs { core.Sources } {
     }
 }
 
-/// Puts one search to its sources, all of them at once, and orders what is best.
-fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) needs { Seeking } fails { native.DbTrouble, arrtery.Snag } {
+/// Puts one search to its sources, all of them at once, and orders what is best. False: none of them answered.
+fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool needs { Seeking } fails { native.DbTrouble, arrtery.Snag } {
     let id = q.title.n
     let asks: Vec<Ask> = []
     for s in q.sources { for x in q.queries { asks.push(Ask { source: s, query: x.clone(), after: "" }) } }
@@ -312,13 +322,13 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) needs { Seek
         }
         // Later pages and other ways of asking are only for those who have not found enough.
         if asks.is_empty() || !Calls.open() || round + 1 == PAGES { break }
-        let .Some(f) = store.folio(q.title)? else { return }
+        let .Some(f) = store.folio(q.title)? else { return true }
         if has_enough(f, ab, all, q)? { break }
     }
     // Silence says nothing about what there is. The source has a snag now, and when that is over it is asked again.
-    if !answered { return }
+    if !answered { return false }
     let now = Now.seconds()
-    let .Some(f) = store.folio(q.title)? else { return }
+    let .Some(f) = store.folio(q.title)? else { return true }
     let a = ab.around(f.title.name.kind, f.around)
     let p = purpose(f, a, now).among(q.units)
     let b = board_of(f, a, all, p, now)?
@@ -344,6 +354,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) needs { Seek
     ask_about(f, o, open, now)?
     improve(f, ab, all, now)?
     if o.placed.orders.is_empty() { Bell.changed(["orders", "title:$id", "offers"]) }
+    true
 }
 fn has_enough(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, q: core.Search) -> bool needs { Seeking } fails { native.DbTrouble } {
     let now = Now.seconds()

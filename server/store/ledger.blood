@@ -57,6 +57,11 @@ fn running_in(mut tx: native.Tx, grabber: Option<core.ConnectionId>) -> Vec<core
     }
     out
 }
+/// How many orders wait in arrtery for their grabber.
+pub fn orders_waiting() -> u64 needs { native.Db } fails { native.DbTrouble } { 
+    // The first half is what the index is about.
+    native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND stage = 'asked'")?
+}
 fn get_order(id: core.OrderId) -> Option<core.Order> needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = native.first<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE id = ${id.n}")? else { return .None }
     .Some(r.order()?)
