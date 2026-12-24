@@ -62,7 +62,8 @@ class Week(Sofa):
 
     def health(self):
         h = self.api("GET", "/api/health")
-        return [(c["name"], c["snag"]["said"]) for c in h["connections"] + h["roots"] if c.get("snag")]
+        # A library of years wants more subtitles than a week allows. That goes on by itself every day.
+        return [(c["name"], c["snag"]["said"]) for c in h["connections"] + h["roots"] if c.get("snag") and "no more today" not in c["snag"]["said"]]
 
     def test_a_week(self):
         harness.MOST_CALLS = 60_000

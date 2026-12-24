@@ -31,7 +31,9 @@ class Service(Machine):
         """Without an owner it asks nobody anything, so the real one can run here."""
         self.assertIn("sudo", run(self.program, "service", "install", "--yes", "--home", self.home + "/home", ends=1))
         self.assertIn("Done. Open http://localhost:4747", self.install())
-        self.assertNotIn("Unknown", run("systemd-analyze", "verify", UNIT))
+        # What it says of other units is their makers' to mend.
+        said = run("systemd-analyze", "verify", "--man=no", "--recursive-errors=no", UNIT)
+        self.assertEqual([line for line in said.splitlines() if "arrtery" in line], [])
         self.assertEqual(soon(answers, what="arrtery to answer")["setup"], "owner")
         pid = int(run("systemctl", "show", "-p", "MainPID", "--value", "arrtery"))
         with open("/proc/{}/status".format(pid)) as f:

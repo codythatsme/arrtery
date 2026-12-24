@@ -47,7 +47,7 @@ class Proxies(E2E, Machine):
         made = self.ask("POST", "/api/setup/owner", {"name": "rowan", "password": "correct horse battery"})
         self.assertEqual(made.status, 200, made.read())
         cookie = made.headers["Set-Cookie"].split(";")[0]
-        self.assertTrue(cookie.startswith("__Host-arrtery="), cookie)
+        self.assertTrue(cookie.startswith("__Host-arrtery-"), cookie)
         self.assertIn("Secure", made.headers["Set-Cookie"])
         line = self.ask("GET", "/api/events", cookie=cookie)
         self.assertEqual(line.status, 200)

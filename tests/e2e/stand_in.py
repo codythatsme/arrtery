@@ -18,10 +18,14 @@ FILE = os.path.join(HOME, "state.json")
 state = json.load(open(FILE)) if os.path.exists(FILE) else {"owner": None, "sessions": [], "count": 0}
 
 
+one_at_a_time = threading.Lock()
+
+
 def save():
-    with open(FILE + ".new", "w") as f:
-        json.dump(state, f)
-    os.replace(FILE + ".new", FILE)
+    with one_at_a_time:
+        with open(FILE + ".new", "w") as f:
+            json.dump(state, f)
+        os.replace(FILE + ".new", FILE)
 
 
 def now():

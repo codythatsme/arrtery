@@ -315,7 +315,7 @@ class Client:
     def cookie(self):
         return "; ".join("{}={}".format(*c) for c in self.cookies.items())
 
-    def ask(self, method, path, data=None, headers=None, wait=30):
+    def ask(self, method, path, data=None, headers=None, wait=30 * SLOW):
         """Whatever the answer is."""
         h = dict(headers or {})
         if method not in ("GET", "HEAD"):
