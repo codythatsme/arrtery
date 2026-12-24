@@ -99,6 +99,13 @@ Where Orders are written down before anybody hears of them.
 What happens to a Post that failed. It is not tried again there, or anywhere, and its name is not held against others.
 _Avoid_: blacklist, blocklist, ban
 
+**Pardon**:
+The Owner's word to go on although copies came that were no good. It holds for one Title, or for everything.
+
+**Bad day**:
+When downloads fail one after the other for want of their parts, whatever they are of. The Grabber waits, and no Post is blamed.
+_Avoid_: outage
+
 **Hunt**:
 What is remembered of looking for one Unit: when, how often, and what turned up.
 _Avoid_: search history

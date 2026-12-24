@@ -19,6 +19,9 @@ pub layer Books: core.Ledger needs { native.Db } {
     fn skip_past(id: core.OrderId) -> () fails { arrtery.Snag } {
         let _ = native.run(sql"INSERT INTO counter(name, last) VALUES ('orders', ${id.n}) ON CONFLICT(name) DO UPDATE SET last = max(last, excluded.last)") catch { t => fail t.snag() }
     }
+    fn ends(grabber: core.ConnectionId, most: u64) -> Vec<core.Ended> fails { arrtery.Snag } { ends_at(grabber, most) catch { t => fail t.snag() } }
+    fn excuse(ids: Vec<core.OrderId>, now: u64, news: Vec<core.News>) -> () fails { arrtery.Snag } { excuse_orders(ids, now, news) catch { t => fail t.snag() } }
+    fn take_up(id: core.OrderId, grabber: core.ConnectionId, now: u64) -> bool fails { arrtery.Snag } { take_order_up(id, grabber, now) catch { t => fail t.snag() } }
 }
 
 fn order_columns() -> sql.Query { sql"id, rev, title, grabber, source, stage, how, post, season, crew, look, urgency, bytes, made, ended, rest" }
@@ -42,7 +45,8 @@ fn save_order(o: core.Order, news: Vec<core.News>) -> bool needs { native.Db } f
         let done = tx.run(sql"UPDATE orders SET rev = rev + 1, title = ${o.title.n}, grabber = ${o.grabber.n}, source = ${o.source.n}, stage = $stage, how = $how, post = ${o.post}, season = ${o.season}, crew = ${o.group}, look = ${look_word(o.look)}, urgency = ${urgency_word(o.urgency)}, bytes = ${signed(o.bytes)}, made = ${signed(o.made)}, ended = ${signed(o.ended)}, rest = ${std.json.encode(order_doc(o))} WHERE id = ${o.id.n} AND rev = ${o.rev} AND stage <> 'closed'")?
         if done.changed == 0 { return false }
         // What was in the parcel is not needed any more, and it can be large.
-        if !o.is_open() { tx.run(sql"DELETE FROM parcel WHERE orders = ${o.id.n}")? }
+        // When only its grabber is gone, that may be here again tomorrow.
+        if !o.is_open() && (o.stage != .Closed { how: .Unplaced }) { tx.run(sql"DELETE FROM parcel WHERE orders = ${o.id.n}")? }
         add_news(mut tx, news)?
         true
     }?
@@ -56,6 +60,29 @@ fn running_in(mut tx: native.Tx, grabber: Option<core.ConnectionId>) -> Vec<core
         out.push(r.order()?)
     }
     out
+}
+@derive(sql.Row) struct EndedRow { id: u64, title: u64, how: str, ended: i64 }
+fn ends_at(grabber: core.ConnectionId, most: u64) -> Vec<core.Ended> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Ended> = []
+    for r in native.rows<EndedRow>(sql"SELECT id, title, how, ended FROM orders WHERE grabber = ${grabber.n} AND stage IN ('leaving', 'closed') ORDER BY ended DESC, id DESC LIMIT $most")? { out.push(core.Ended { id: core.OrderId { n: r.id }, title: core.TitleId { n: r.title }, end: end_of(r.how)?, at: unsigned(r.ended) }) }
+    out
+}
+fn excuse_orders(ids: Vec<core.OrderId>, now: u64, news: Vec<core.News>) needs { native.Db } fails { native.DbTrouble } {
+    if ids.is_empty() { return }
+    native.write { mut tx =>
+        tx.run(sql"UPDATE orders SET rev = rev + 1, how = 'excused', ended = ${signed(now)} WHERE id IN ${sql.list(ids.map({ x => x.n }))} AND stage IN ('leaving', 'closed')")?
+        add_news(mut tx, news)?
+    }?
+}
+fn take_order_up(id: core.OrderId, grabber: core.ConnectionId, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let .Some(r) = tx.first<OrderRow>(sql"SELECT ${order_columns()} FROM orders o WHERE id = ${id.n} AND EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL)")? else { return false }
+        let o = r.order()?
+        if !core.may_go_on(running_in(mut tx, .None)?, o, grabber) { return false }
+        let x = o.going_on(grabber, now)
+        tx.run(sql"UPDATE orders SET rev = rev + 1, grabber = ${grabber.n}, stage = 'held', how = '', ended = 0, rest = ${std.json.encode(order_doc(x))} WHERE id = ${id.n}")?
+        true
+    }?
 }
 /// How many orders wait in arrtery for their grabber.
 pub fn orders_waiting() -> u64 needs { native.Db } fails { native.DbTrouble } { 

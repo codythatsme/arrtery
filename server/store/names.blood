@@ -2,16 +2,16 @@
 namespace store
 
 /// A name nobody could settle. `could_be`: the likeliest first.
-@derive(Eq, Show) pub struct Unsure { name: str, said: str, could_be: Vec<core.UnitId> }
+@derive(Eq, Show) pub struct Unsure { name: str, said: str, could_be: Vec<core.UnitId>, at: u64 = 0 }
 /// What the owner said. No units: it is nothing of this title.
 @derive(Eq, Show) pub struct Settled { name: str, units: Vec<core.UnitId> }
 
-@derive(sql.Row) struct UnsureRow { name: str, said: str, units: str }
+@derive(sql.Row) struct UnsureRow { name: str, said: str, units: str, at: u64 }
 @derive(sql.Row) struct SettledRow { name: str, units: str }
 
 pub fn unsure_names(title: core.TitleId) -> Vec<Unsure> needs { native.Db } fails { native.DbTrouble } {
     let out: Vec<Unsure> = []
-    for r in native.rows<UnsureRow>(sql"SELECT name, said, units FROM unsure WHERE title = ${title.n} ORDER BY id")? { out.push(Unsure { name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)? }) }
+    for r in native.rows<UnsureRow>(sql"SELECT name, said, units, at FROM unsure WHERE title = ${title.n} ORDER BY id")? { out.push(Unsure { name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)?, at: r.at }) }
     out
 }
 pub fn settled_names(title: core.TitleId) -> Vec<Settled> needs { native.Db } fails { native.DbTrouble } {

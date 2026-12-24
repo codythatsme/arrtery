@@ -347,14 +347,19 @@ fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } 
 /// counts: another upload of the same thing that ran equally long, or another episode of the same season that is here
 /// and does. Two that are wrong in the same way are right.
 ///
-/// Something of a few minutes is never believed. Fakes are often all the same clip.
-fn agrees(length_ms: u64, units: Vec<Unit>, post: str, measured: Vec<Measured>, files: Vec<File>) -> bool {
-    if length_ms < LEAST_WITNESSED { return false }
+/// Fakes are often all the same clip, padded to the size of a film. So something of a few minutes is never believed, nor a
+/// film that is far shorter than it should be, nor anything that would take the place of a copy that is here: that one is
+/// the better witness.
+fn agrees(length_ms: u64, t: Title, units: Vec<Unit>, o: Order, measured: Vec<Measured>, files: Vec<File>) -> bool {
+    if o.replaces { return false }
     let slack = std.num.max(120_000, length_ms / 20)
-    let near = 0u64
-    for m in measured {
-        if m.post != post && m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack { near += 1 }
-    }
+    let alike = measured.filter({ m => m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack })
+    // The owner knows how long this very one runs, and picked it again.
+    if o.chosen && alike.any({ m => m.post == o.post }) { return true }
+    let least: u64 = 0
+    for x in units { least += x.long(t).least * 60_000 }
+    if length_ms < LEAST_WITNESSED || length_ms < (if t.name.kind == .Film { least / 3 * 2 } else { least / 3 }) { return false }
+    let near = alike.count({ m => m.post != o.post })
     if near == 0 && units.len() == 1 && units[0].season() is .Some(season) && season > 0 {
         for f in files { if f.units.len() == 1 && f.length_ms > 0 && !f.units.contains(units[0].id) && far_from(f.length_ms, length_ms) <= slack { near += 1 } }
     }

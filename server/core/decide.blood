@@ -45,6 +45,7 @@ pub struct Board {
     desks: Vec<Desk>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
     most: u64 = std.u64.MAX               // so many orders are enough for now. The rest waits until there is room
+    rests: Vec<UnitId> = []               // enough copies of these were no good for now, so no better one is tried either
     space: Option<Space> = .None          // on the disk it will go to. `.None`: nobody could look, and then it is not asked about
     now: u64
 }
@@ -57,6 +58,7 @@ pub struct Board {
     Here                                  // everything in it is here already
     MostlyHere { wanted: u64, of: u64 }
     NotBetter
+    Softer { look: Option<Look>, than: Look }    // another copy is wanted, and not a lesser one
     TooEarly                              // posted before the thing itself was out
     WrongLook { look: Look }
     Waiting { look: Option<Look>, until: u64 }  // it would do, if nothing better comes first
@@ -105,7 +107,7 @@ const WAIT_MORE: u64 = 14 * DAY
 const OLD: u64 = 3_000 * DAY
 const FRESH: u64 = 15 * MINUTE
 
-/// Every candidate with its verdict: the good ones best first, then the others in the order they came.
+/// Every candidate with its verdict: the good ones best first, then the others, those that come nearest to it first.
 pub fn decide(b: Board, candidates: Vec<Candidate>) -> Vec<Verdict> {
     let all: Vec<Verdict> = []
     for i in 0..candidates.len() { all.push(b.judge(i, candidates[i])) }
@@ -119,36 +121,98 @@ fn compare(a: Verdict, b: Verdict) -> Ordering {
             let o = a.rank[i].cmp(b.rank[i])
             if o != .Equal { return o }
         }
+    } else {
+        let (x, y) = (a.far(), b.far())
+        for i in 0..std.num.min(x.len(), y.len()) {
+            let o = x[i].cmp(y[i])
+            if o != .Equal { return o }
+        }
     }
     a.at.cmp(b.at)
 }
+/// How far one that will not do is from doing, first number first. One that only has to wait is nearest. One that was
+/// tried before was right in every other way, so it says more than one of the wrong size, and of those the least so.
+fn Verdict.far(v: Verdict) -> Vec<u64> {
+    if v.no.all({ n => n is .Waiting { .. } }) { return [0, 0, 0] }
+    let (worst, over): (u64, u64) = (0, 0)
+    for n in v.no {
+        let kind: u64 = match n {
+            .Waiting { .. } => 0
+            .Unsure { .. } | .Namesake => 1
+            .SetAside { .. } => 2
+            .TooBig { bytes, most } => { over = std.num.max(over, parts_of(bytes, most)); 3 }
+            .TooSmall { bytes, least } => { over = std.num.max(over, parts_of(least, bytes)); 3 }
+            .NobodyHasIt | .MostlyHere { .. } => 4
+            .WrongLook { .. } | .Softer { .. } | .Here | .NotBetter => 5
+            .WrongSound { .. } | .Avoided { .. } | .NoGrabber => 6
+            .Rough => 7
+            .TooEarly => 8
+            .Other { .. } => 9
+        }
+        worst = std.num.max(worst, kind)
+    }
+    [v.no.len(), worst, over]
+}
+/// `a` in thousandths of `b`.
+fn parts_of(a: u64, b: u64) -> u64 { std.u64.saturating_mul(a, 1_000) / std.num.max(b, 1) }
 
 /// What a look came to for one unit: what `Hunt` remembers of it.
 @derive(Eq, Show) pub struct Finding {
-    found: u32 = 0                        // posts that claim to be it
+    found: u32 = 0                        // posts that claim to be it. One that several sources have counts once
     asks: u32 = 0
     good: bool = false
     said: str = ""                        // what is wrong with the one that is nearest to being good
     until: u64 = 0                        // when that will do, if nothing better comes. 0: never
 }
-pub fn finding(candidates: Vec<Candidate>, verdicts: Vec<Verdict>, unit: UnitId) -> Finding {
+/// `verdicts` as `decide` has them.
+pub fn finding(b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdict>, unit: UnitId) -> Finding {
     let f = Finding {}
-    let fewest = std.u64.MAX
+    let (all, tried): (Vec<str>, Vec<str>) = ([], [])
+    let nearest: Option<Verdict> = .None
     for v in verdicts {
         let .Some(c) = candidates.get_view(v.at) else { continue }
         if !c.read.units.contains(unit) || v.no.any({ n => n is .Other { .. } | .TooEarly }) { continue }
-        f.found += 1
+        all.push(std.text.lower(c.offer.title))
         if v.good() { f.good = true }
         if v.ask() { f.asks += 1 }
         let waits = !v.no.is_empty() && v.no.all({ n => n is .Waiting { .. } })
         for n in v.no { if waits && n is .Waiting { until, .. } { f.until = if f.until == 0 { until } else { std.num.min(f.until, until) } } }
-        // One that only has to wait is nearer than one with something wrong.
-        let wrong = if waits { 0 } else { v.no.len() }
-        if wrong >= fewest || v.no.is_empty() { continue }
-        fewest = wrong
-        f.said = v.no[0].said()
+        if v.no.any({ n => n is .SetAside { .. } }) { tried.push(std.text.lower(c.offer.title)) } else if nearest is .None && !v.no.is_empty() { nearest = .Some(v.clone()) }
     }
+    f.found = kinds_of(mut all).to_u32()
+    let failed = kinds_of(mut tried)
+    if nearest is .Some(v) && v.no.all({ n => n is .Waiting { .. } }) { f.said = v.no[0].said() } else if failed > 0 {
+        f.said = if failed.to_u32() == f.found && failed == 1 { "It was tried, and came to nothing." } else if failed.to_u32() >= f.found { "Each was tried, and came to nothing." } else { if failed == 1 { "One of them was tried and came to nothing." } else { "$failed of them were tried and came to nothing." } }
+        if nearest is .Some(v) { f.said.push(" ${b.said_of(v, candidates[v.at], "Of the others ")}") }
+    } else if nearest is .Some(v) { f.said = b.said_of(v, candidates[v.at], if f.found == 1 { "one" } else { "" }) }
     f
+}
+/// How many different ones there are. They are only sorted for it.
+fn kinds_of(mut names: Vec<str>) -> u64 {
+    names.sort()
+    let n: u64 = 0
+    for i in 0..names.len() { if i == 0 || names[i] != names[i - 1] { n += 1 } }
+    n
+}
+/// What is wrong with the one that is nearest, so that somebody can decide something: how much too large the smallest is,
+/// and whether another size would do. `of`: "one" when there is no other.
+fn Board.said_of(b: Board, v: Verdict, c: Candidate, of: str) -> str {
+    let (big, limit): (bool, u64) = match v.no[0] {
+        .TooBig { most, .. } => (true, most)
+        .TooSmall { least, .. } => (false, least)
+        _ => { return if of == "one" || of == "" { v.no[0].said() } else { "The nearest of the others: ${v.no[0].said()}" } }
+    }
+    let n = std.num.max(v.of, 1)
+    let each = if n > 1 { " an episode" } else { "" }
+    let which = if of == "one" { "It is" } else { "${of}${if of == "" { "The" } else { "the" }} ${if big { "smallest" } else { "largest" }} is" }
+    let out = "$which ${said_bytes(c.offer.bytes / n)}$each, and you want at ${if big { "most" } else { "least" }} ${said_bytes(limit / n)}."
+    if v.no.len() > 1 { return out }
+    let next: Option<Size> = match b.choice.size { .Small => if big { .Some(.Standard) } else { .None }, .Standard => .Some(if big { .Best } else { .Small }), .Best => if big { .None } else { .Some(.Standard) } }
+    if next is .Some(size) {
+        let other = Board { choice: Choice { size, ..b.choice }, ..b.clone() }
+        if other.judge(v.at, c).no.is_empty() { out.push(" With the size “${size.named()}” it would do.") }
+    }
+    out
 }
 
 /// What to order, given the verdicts: each needed unit once, from the best post that has it.
@@ -176,7 +240,33 @@ fn worth(wanted: u64, of: u64) -> Worth {
 }
 
 fn Board.unit(b: Board, id: UnitId) -> Option<Unit> { b.units.find({ x => x.id == id }) }
-fn Board.copy_of(b: Board, id: UnitId) -> Option<File> { b.have.find({ f => f.units.contains(id) }) }
+/// Of several copies the sharpest, which is the one people are shown.
+fn Board.copy_of(b: Board, id: UnitId) -> Option<File> {
+    let best: Option<File> = .None
+    for f in b.have {
+        if !f.units.contains(id) || (best is .Some(x) && sharpness(x) >= sharpness(f)) { continue }
+        best = .Some(f.clone())
+    }
+    best
+}
+fn sharpness(f: File) -> u64 { (if f.look is .Some(l) { step_of(l) * 2 + 2 } else { 0 }) + (if f.suspect() { 0 } else { 1 }) }
+/// Which files a new copy of these takes the place of: the one that people see of each, when nothing else is in it.
+/// Somebody who keeps the same film in two versions has a reason, so the others stay.
+pub fn Board.instead_of(b: Board, units: Vec<UnitId>) -> Vec<Old> {
+    let out: Vec<Old> = []
+    for u in units {
+        let .Some(f) = b.copy_of(u) else { continue }
+        if f.suspect() || !f.units.all({ x => units.contains(x) }) || out.any({ o => o.file == f.id }) { continue }
+        out.push(f.as_old())
+    }
+    out
+}
+/// The same for a copy that the owner picks by hand. Where there is one copy, they know that it goes. Where there are
+/// several, nothing goes that is sharper than what they picked.
+pub fn Board.instead_of_picked(b: Board, units: Vec<UnitId>, look: Option<Look>) -> Vec<Old> {
+    let lesser = Board { have: b.have.filter({ f => step_of(f.look ?? Look.Sd) <= step_of(look ?? Look.Sd) || !b.have.any({ x => x.id != f.id && x.units.any({ u => f.units.contains(u) }) }) }), ..b.clone() }
+    lesser.instead_of(units)
+}
 
 fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
     let v = Verdict { at, units: [] }
@@ -273,8 +363,15 @@ fn Board.weigh_look(b: Board, c: Candidate, held: Vec<UnitId>, mut v: Verdict) -
 fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> () {
     v.units = held.filter({ u => b.needed.contains(u) })
     if v.units.is_empty() {
-        let better = held.filter({ u => if b.again.contains(u) { !b.is_our_copy(c, u) } else { b.improves(c, u, look) } })
-        if better.is_empty() {
+        let better = held.filter({ u => if b.again.contains(u) { !b.is_our_copy(c, u) && b.is_softer(c, u) is .None } else { b.improves(c, u, look) } })
+        // Where another episode is in the old file, that file would stay, and nothing would be better for it.
+        if better.is_empty() || (!better.any({ u => b.again.contains(u) }) && b.instead_of(better).is_empty()) {
+            for u in held {
+                if b.again.contains(u) && !b.is_our_copy(c, u) && b.is_softer(c, u) is .Some(than) {
+                    v.no.push(.Softer { look: c.read.look, than })
+                    return
+                }
+            }
             let had = held.any({ u => b.copy_of(u).is_some() })
             v.no.push(if had && b.advanced.replace_by_itself { No.NotBetter } else { No.Here })
             return
@@ -287,16 +384,25 @@ fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v
         if worth(n, v.of) == .Not { v.no.push(.MostlyHere { wanted: n, of: v.of }) } else { v.why.push(.Pack { wanted: n, of: v.of }) }
     }
 }
-/// The very one we have, as far as its name says.
-pub fn Board.is_our_copy(b: Board, c: Candidate, id: UnitId) -> bool { b.copy_of(id) is .Some(f) && f.post != "" && same_text(f.post, c.offer.title) }
-/// Only a copy nearer to what was chosen, or a repair of the very one we have, is worth replacing a file for.
+/// The very one we have, or one of them, as far as its name says.
+pub fn Board.is_our_copy(b: Board, c: Candidate, id: UnitId) -> bool { b.have.any({ f => f.units.contains(id) && f.post != "" && same_text(f.post, c.offer.title) }) }
+/// How sharp our copy is, when this one is less so. Whoever wants another copy does not want a lesser one.
+fn Board.is_softer(b: Board, c: Candidate, id: UnitId) -> Option<Look> {
+    let .Some(f) = b.copy_of(id) else { return .None }
+    let than = f.look?
+    if step_of(c.read.look ?? Look.Sd) < step_of(than) { .Some(than) } else { .None }
+}
+/// Only a sharper copy, up to what was chosen, or a repair of the very one we have is worth replacing a file for. What is
+/// sharper than was chosen stays: whoever wants smaller files has to say so of each.
 fn Board.improves(b: Board, c: Candidate, id: UnitId, look: u64) -> bool {
-    if !b.advanced.replace_by_itself { return false }
+    if !b.advanced.replace_by_itself || b.rests.contains(id) || b.is_our_copy(c, id) { return false }
+    let mine = b.have.filter({ f => f.units.contains(id) })
+    // Of one that does not say how sharp it is, or that cannot be seen, nobody knows whether another is better.
+    if mine.any({ f => f.suspect() || f.look is .None }) { return false }
     let .Some(f) = b.copy_of(id) else { return false }
-    // Of one that does not say how sharp it is nobody knows whether another is sharper.
-    if f.suspect() || f.look is .None || b.is_our_copy(c, id) { return false }
-    let now = distance(b.choice.look, f.look)
-    look < now || (look == now && c.read.repack > f.repack && f.group != "" && f.group == c.read.group)
+    let (new, old) = (step_of(c.read.look ?? { return false }), step_of(f.look ?? Look.Sd))
+    if new == old { return c.read.repack > f.repack && f.group != "" && f.group == c.read.group }
+    new > old && look < distance(b.choice.look, f.look)
 }
 
 fn Board.weigh_size(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> u64 {
@@ -406,7 +512,7 @@ pub fn failing(tried: Vec<Tried>, group: str, season: Option<u32>) -> bool {
         match t.end {
             .Filed => run = 0
             .Bad { .. } | .Stalled => run += 1
-            .Beaten | .Removed | .Cancelled | .Unplaced => {}
+            .Beaten | .Removed | .Cancelled | .Unplaced | .Excused => {}
         }
     }
     run >= 2
@@ -422,6 +528,10 @@ pub fn No.said(n: No) -> str {
         .Here => "You have this already."
         .MostlyHere { wanted, of } => "Only $wanted of its $of episodes are missing."
         .NotBetter => "It is no better than what you have."
+        .Softer { look, than } => match look {
+            .Some(l) => "It is only ${l.text()}, and yours is ${than.text()}."
+            .None => "It does not say how sharp it is, and yours is ${than.text()}."
+        }
         .TooEarly => "It was posted before this came out, so it is something else."
         .WrongLook { look } => "It is ${look.text()}, which you did not choose."
         .Waiting { look, .. } => match look {

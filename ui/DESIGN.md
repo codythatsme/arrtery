@@ -112,7 +112,7 @@ Activity has its things in the order somebody asks about them: what waits for a 
 
 ## Questions
 
-There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. Each answer says under it what it will do. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
+There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once, or whether to go on after three copies that were no good. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. Each answer says under it what it will do. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
 
 ## Requests
 

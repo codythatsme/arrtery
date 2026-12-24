@@ -38,8 +38,25 @@ pub struct Around {
     desks: Vec<Desk> = []
     names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
     again: Vec<UnitId> = []               // here, and the owner wants another copy
+    pardons: Vec<Pardon> = []             // what was no good before then does not count
+    picks: Vec<Picked> = []               // copies the owner chose that nobody has ordered yet
     nowhere: str = ""                     // why nothing can be looked for or fetched at all, if that is so
     busy: bool = false                    // the line is full, so only what is for tonight is looked for
+}
+
+/// The owner said to go on with a unit, though so many copies of it were no good.
+@derive(Copy, Eq, Show) pub struct Pardon { unit: UnitId, at: u64 }
+/// A copy that the owner chose, until there is an order for it. `said`: why not yet, when it could not be had.
+@derive(Eq, Show) pub struct Picked { units: Vec<UnitId>, said: str, next: u64 }
+fn Around.picked(a: Around, u: UnitId) -> Option<Picked> { a.picks.find({ p => p.units.contains(u) }) }
+fn Picked.in_words(p: Picked) -> str { if p.said == "" { "The copy you chose is asked for now." } else { "The copy you chose cannot be had just now: ${p.said}" } }
+/// Until when nothing is fetched for a unit, because the last copies of it were no good. `.None`: it is not so.
+pub fn resting(t: Title, u: Unit, a: Around, now: u64) -> Option<Rest> {
+    if a.tried.is_empty() { return .None }
+    let from = wanted_since(t, u, a.wants) ?? 0
+    for p in a.pardons { if p.unit == u.id { from = std.num.max(from, p.at) } }
+    let r = rest_of(a.tried, u.id, from)?
+    if now < r.until { .Some(r) } else { .None }
 }
 
 pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
@@ -47,7 +64,8 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     let in_sight = copies.filter({ f => !f.suspect() && !a.away.contains(f.place.root) })
     if in_sight.len() > 0 {
         let better = a.orders.any({ o => o.replaces && o.is_live() && o.units.contains(u.id) })
-        return Status { is: .Here, said: if better { "Here. A better copy is on its way." } else if a.again.contains(u.id) { "Here. Another copy is being looked for." } else { said_copy(in_sight) } }
+        let said = if better { "Here. Another copy is on its way." } else if a.picked(u.id) is .Some(p) { "Here. ${p.in_words()}" } else if a.again.contains(u.id) { said_again(t, u, a, now) } else { said_copy(in_sight) }
+        return Status { is: .Here, said }
     }
     if copies.len() > 0 {
         let away = copies.any({ f => a.away.contains(f.place.root) })
@@ -80,12 +98,20 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     let due = h.due(since, failed_at(a.tried, u.id))
     // Whatever was found before, now nothing can come of it.
     if a.nowhere != "" { return Status { is: .Wanted, said: a.nowhere.clone() } }
+    if a.picked(u.id) is .Some(p) { return Status { is: .Wanted, said: p.in_words(), next_try: if p.next > now { .Some(p.next) } else { .None } } }
+    if resting(t, u, a, now) is .Some(r) { return Status { is: .Wanted, said: r.said(), next_try: .Some(r.until) } }
     if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Found. It is fetched when what is ahead of it is done." } else { h.said.clone() } } }
     if h.looked == 0 || h.looked < since || due <= now {
         if a.busy && urgency(t, u, a.wants, false, now) != .Now { return Status { is: .Wanted, said: "Others go first. It is looked for when they are done." } }
         return Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(now) }
     }
     Status { is: .Wanted, said: h.in_words(), next_try: .Some(due) }
+}
+/// What becomes of looking for another copy of something that is here.
+fn said_again(t: Title, u: Unit, a: Around, now: u64) -> str {
+    if resting(t, u, a, now) is .Some(r) { return "Here. ${r.said()}" }
+    let .Some(h) = a.hunts.find({ h => h.unit == u.id }) else { return "Here. Another copy is being looked for." }
+    if h.looked == 0 || h.said == "" { "Here. Another copy is being looked for." } else { "Here. No other copy will do so far. ${h.said} You can choose one yourself." }
 }
 /// What came of the last look.
 fn Hunt.in_words(h: Hunt) -> str {
@@ -161,8 +187,9 @@ pub fn needed(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Vec<UnitId> {
     let out: Vec<UnitId> = []
     for u in units {
         match status(t, u, a, now).is {
-            .Wanted => out.push(u.id)
-            .Ordered | .Fetching => if wanted_since(t, u, a.wants).is_some() && needs_more(u.id, a.orders, a.desks, now) { out.push(u.id) }
+            // Whoever chose one waits for that one.
+            .Wanted => if a.picked(u.id) is .None && resting(t, u, a, now) is .None { out.push(u.id) }
+            .Ordered | .Fetching => if wanted_since(t, u, a.wants).is_some() && needs_more(u.id, a.orders, a.desks, now) && resting(t, u, a, now) is .None { out.push(u.id) }
             _ => {}
         }
     }

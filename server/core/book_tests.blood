@@ -119,7 +119,7 @@ fn Mind.owner(mut m: Mind, d: Deed) -> () {
     provide { Ledger.Memory(pages) } {
         match d {
             .Lost { removed } => { let _ = answer_lost(HANDS, removed, m.now) ?? 0 }
-            .Password { word } => { let _ = add_password(OrderId { n: 1 }, word, m.now) ?? false }
+            .Password { word } => { let _ = try_password(OrderId { n: 1 }, word, m.now) ?? false }
             .Stop => { let _ = cancel(OrderId { n: 1 }, m.now) ?? false }
             .Disconnect => forget_grabber(HANDS, m.now) ?? ()
             .Hurry { unit } => { let _ = hurry(Board { urgent: [Urgent { unit, urgency: .Now }], ..a_board(1) }) ?? 0 }
@@ -789,9 +789,11 @@ test "sources: rubbish is remembered, silence is not held against a post" {
     let m = a_mind("a1")
     let offers: Vec<(str, arrtery.Parcel)> = [("rubbish", pretend.parcel("x")), ("offline", pretend.parcel("y")), hands("good-1")]
     let p = b.chase(mut m, [u(1)], offers)
+    // It is not asked for the next one in the same breath. That is silent for the same reason, and every question counts.
+    assert p.orders.is_empty() && p.snags.len() == 1 && m.pages.notes.map({ n => n.prints[0].clone() }) == ["offer:9:rubbish"]
+    let q = b.chase(mut m, [u(1)], [offers[0].clone(), offers[2].clone()])
     b.end()
-    assert p.orders.len() == 1 && p.snags.len() == 1 && m.order(1).post == "good-1"
-    assert m.pages.notes.len() == 1 && m.pages.notes[0].prints == ["offer:9:rubbish"]
+    assert q.orders.len() == 1 && q.snags.is_empty() && m.order(1).post == "good-1" && m.pages.notes.len() == 1
 }
 test "when no grabber can work, one order keeps its place; a second waits for one that can" {
     let b = Bench.new()
@@ -850,4 +852,20 @@ test "a job given up and finished all the same counts as the success it was" {
     let lib = b.library()
     b.end()
     assert lib == ["good-1.[a1-1]"] && m.end(1) == .Some(.Filed)
+}
+
+test "of several locked copies the owner is asked about one, and the word is tried on all of them" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let ids: Vec<u64> = []
+    for post in ["locked-1", "locked-2"] { ids.push(m.write(post, [u(1)], HANDS, 1)) }
+    let other = m.write("locked-3", [u(2)], HANDS, 1)
+    for _ in 0..12 { b.turn(mut m) }
+    let running = m.pages.orders.clone()
+    assert running.all({ o => o.is_locked() }) && questions(running) == [Question.Password { order: OrderId { n: ids[0] }, post: "locked-1" }, .Password { order: OrderId { n: other }, post: "locked-3" }]
+    assert asks_for_password(m.order(ids[1]), running) == .Some(OrderId { n: ids[0] }) && m.said(.Question).len() == 2
+    m.owner(.Password { word: "sesame" })
+    for _ in 0..8 { b.turn(mut m) }
+    b.end()
+    assert m.pages.orders.count({ o => o.stage == .Closed { how: .Filed } }) == 1 && m.order(ids[1]).stage is .Closed { .. } && m.order(other).is_locked()
 }

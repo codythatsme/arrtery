@@ -61,6 +61,31 @@ priv const FETCHING: str = "
     CREATE INDEX suggestion_title ON suggestion(title);
 "
 
+priv const SECOND_LOOKS: str = "
+    -- The files that a copy would take the place of, as they were when it was suggested or picked: see OldDoc.
+    ALTER TABLE pick ADD COLUMN instead TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE suggestion ADD COLUMN instead TEXT NOT NULL DEFAULT '[]';
+    -- One that cannot be had just now waits, and says for what.
+    ALTER TABLE pick ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE pick ADD COLUMN next INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE pick ADD COLUMN said TEXT NOT NULL DEFAULT '';
+    CREATE TRIGGER pick_in AFTER INSERT ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER pick_new AFTER UPDATE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER pick_out AFTER DELETE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+    -- Some of these were no better. Those that are, are suggested again.
+    DELETE FROM suggestion WHERE answer IS NULL;
+
+    -- How the last orders at a grabber ended, and what of all of them was no good.
+    CREATE INDEX orders_ended ON orders(grabber, ended) WHERE stage IN ('leaving', 'closed');
+    CREATE INDEX orders_wasted ON orders(ended) WHERE how IN ('bad damaged', 'bad unfit');
+    -- Until when a title rests because so many copies of it were no good, so that it is said once.
+    CREATE TABLE rested(title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE, until INTEGER NOT NULL) STRICT;
+    -- When the owner said to go on with a unit, though so many copies of it were no good.
+    CREATE TABLE pardon(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+    CREATE TRIGGER pardon_in AFTER INSERT ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER pardon_new AFTER UPDATE ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+"
+
 @derive(std.Json) struct OfferDoc { key: str, title: str, kind: str, bytes: u64, posted: u64 }
 fn offer_text(o: arrtery.Offer) -> str { std.json.encode(OfferDoc { key: o.key.clone(), title: o.title.clone(), kind: o.kind.clone(), bytes: o.bytes, posted: o.posted }) }
 fn offer_in(text: str) -> arrtery.Offer fails { native.DbTrouble } {
@@ -133,6 +158,7 @@ pub fn give_up_units(units: Vec<core.UnitId>, now: u64) needs { native.Db } fail
     native.write { mut tx =>
         tx.run(sql"UPDATE unit SET let_go = max($now, coalesce((SELECT max(w.at) FROM want w WHERE w.title = unit.title), 0)) WHERE id IN ${sql.list(ids)}")?
         let _ = tx.run(sql"DELETE FROM again WHERE unit IN ${sql.list(ids)}")?
+        for t in tx.column<u64>(sql"SELECT DISTINCT title FROM unit WHERE id IN ${sql.list(ids)}")? { unpick_in(mut tx, core.TitleId { n: t }, units)? }
     }?
 }
 /// These are here, and somebody wants another copy of them.
@@ -196,24 +222,41 @@ pub fn asked_names() -> Vec<AskedName> needs { native.Db } fails { native.DbTrou
 
 // ---- what the owner picked, and what arrtery would like
 
-pub struct Pick { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer }
-@derive(sql.Row) struct PickRow { id: u64, title: u64, units: str, source: u64, offer: str }
-pub fn pick(title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"INSERT INTO pick(title, units, source, offer, at) VALUES (${title.n}, ${ids_text(units)}, ${source.n}, ${offer_text(offer)}, $now)")?
+/// `instead`: the files it takes the place of, as the owner saw them when they chose.
+pub struct Pick { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.Old>, at: u64, tries: u64, next: u64 }
+@derive(sql.Row) struct PickRow { id: u64, title: u64, units: str, source: u64, offer: str, instead: str, at: u64, tries: u64, next: u64 }
+/// Whatever was picked for these before gives way: the last word counts.
+pub fn pick(title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.Old>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        unpick_in(mut tx, title, units)?
+        let _ = tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${title.n}, ${ids_text(units)}, ${source.n}, ${offer_text(offer)}, ${std.json.encode(old_docs(instead))}, $now)")?
+    }?
+}
+@derive(sql.Row) struct UnitsRow { id: u64, units: str }
+fn unpick_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+    for r in tx.rows<UnitsRow>(sql"SELECT id, units FROM pick WHERE title = ${title.n}")? { if unit_ids_in(r.units)?.any({ u => units.contains(u) }) { tx.run(sql"DELETE FROM pick WHERE id = ${r.id}")? } }
+}
+/// The owner does not want what they picked for these any more.
+pub fn unpick(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+    if native.value<u64>(sql"SELECT count(*) FROM pick WHERE title = ${title.n}")? > 0 { native.write { mut tx => unpick_in(mut tx, title, units)? }? }
+}
+/// It could not be had, and nobody is to blame for that. `said`: why, for the page of its title.
+pub fn pick_waits(id: u64, said: str, next: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE pick SET tries = tries + 1, said = $said, next = $next WHERE id = $id")?
 }
 pub fn picks() -> Vec<Pick> needs { native.Db } fails { native.DbTrouble } {
     let out: Vec<Pick> = []
-    for r in native.rows<PickRow>(sql"SELECT id, title, units, source, offer FROM pick ORDER BY id")? {
-        out.push(Pick { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)? })
+    for r in native.rows<PickRow>(sql"SELECT id, title, units, source, offer, instead, at, tries, next FROM pick ORDER BY id")? {
+        out.push(Pick { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, instead: olds_in(r.instead)?, at: r.at, tries: r.tries, next: r.next })
     }
     out
 }
 pub fn drop_pick(id: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM pick WHERE id = $id")? }
 
-pub struct Suggested { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, look: Option<core.Look>, why: str, made: u64 }
-@derive(sql.Row) struct SuggestedRow { id: u64, title: u64, units: str, source: u64, offer: str, look: Option<str>, why: str, made: u64 }
+pub struct Suggested { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, look: Option<core.Look>, why: str, made: u64, instead: Vec<core.Old> = [] }
+@derive(sql.Row) struct SuggestedRow { id: u64, title: u64, units: str, source: u64, offer: str, look: Option<str>, why: str, made: u64, instead: str }
 fn SuggestedRow.read(r: SuggestedRow) -> Suggested fails { native.DbTrouble } {
-    Suggested { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, look: look_of(r.look), why: r.why.clone(), made: r.made }
+    Suggested { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, look: look_of(r.look), why: r.why.clone(), made: r.made, instead: olds_in(r.instead)? }
 }
 @derive(sql.Row) struct SaidRow { units: str, look: Option<str>, answer: Option<u64> }
 /// Whether the owner was asked about these before, and about something no less sharp.
@@ -228,22 +271,22 @@ pub fn suggest(s: Suggested) -> bool needs { native.Db } fails { native.DbTroubl
         for r in tx.rows<SaidRow>(sql"SELECT units, look, answer FROM suggestion WHERE title = ${s.title.n} AND (answer IS NULL OR answer = 0)")? {
             if r.settles(s)? { return false }
         }
-        tx.run(sql"INSERT INTO suggestion(title, units, source, offer, look, why, made) VALUES (${s.title.n}, ${ids_text(s.units)}, ${s.source.n}, ${offer_text(s.offer)}, ${look_word(s.look)}, ${s.why}, ${s.made})")?
+        tx.run(sql"INSERT INTO suggestion(title, units, source, offer, look, why, made, instead) VALUES (${s.title.n}, ${ids_text(s.units)}, ${s.source.n}, ${offer_text(s.offer)}, ${look_word(s.look)}, ${s.why}, ${s.made}, ${std.json.encode(old_docs(s.instead))})")?
         true
     }?
 }
 /// Those that wait for an answer, the newest first.
 pub fn suggestions() -> Vec<Suggested> needs { native.Db } fails { native.DbTrouble } {
     let out: Vec<Suggested> = []
-    for r in native.rows<SuggestedRow>(sql"SELECT s.id, s.title, s.units, s.source, s.offer, s.look, s.why, s.made FROM suggestion s JOIN title t ON t.id = s.title WHERE s.answer IS NULL AND t.removed IS NULL ORDER BY s.id DESC")? { out.push(r.read()?) }
+    for r in native.rows<SuggestedRow>(sql"SELECT s.id, s.title, s.units, s.source, s.offer, s.look, s.why, s.made, s.instead FROM suggestion s JOIN title t ON t.id = s.title WHERE s.answer IS NULL AND t.removed IS NULL ORDER BY s.id DESC")? { out.push(r.read()?) }
     out
 }
 /// `.None`: it is not waiting for an answer. A yes is a pick from then on, in the same step.
 pub fn answer_suggestion(id: u64, yes: bool, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
-        let .Some(r) = tx.first<SuggestedRow>(sql"SELECT id, title, units, source, offer, look, why, made FROM suggestion WHERE id = $id AND answer IS NULL")? else { return .None }
+        let .Some(r) = tx.first<SuggestedRow>(sql"SELECT id, title, units, source, offer, look, why, made, instead FROM suggestion WHERE id = $id AND answer IS NULL")? else { return .None }
         tx.run(sql"UPDATE suggestion SET answer = $yes, answered = $now WHERE id = $id")?
-        if yes { tx.run(sql"INSERT INTO pick(title, units, source, offer, at) VALUES (${r.title}, ${r.units}, ${r.source}, ${r.offer}, $now)")? }
+        if yes { tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${r.title}, ${r.units}, ${r.source}, ${r.offer}, ${r.instead}, $now)")? }
         Option.Some(core.TitleId { n: r.title })
     }?
 }
