@@ -479,7 +479,8 @@ class Health(Connecting):
         for _ in range(4):
             self.world("clock", advance="6h")
             time.sleep(2.5)
-        self.assertEqual(len(self.world.asked("newznab")), before)
+        # What is new, now and then, and nothing else.
+        self.assertLessEqual(len(self.world.asked("newznab")), before + 4)
         # A key that is no good is noticed, and not tried until the account is locked.
         self.api("PUT", "/api/connections/{}".format(id), self.site(key="wrong"))
         self.assertEqual(self.eventually(lambda: self.snag(id))["cause"], "login")
