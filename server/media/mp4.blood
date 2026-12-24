@@ -1,0 +1,397 @@
+/// MP4 and QuickTime (ISO/IEC 14496-12). All facts are in one box, `moov`, which stands at the beginning of a file made
+/// for the web and at the end of others. Its long lists of where each picture lies are stepped over.
+namespace media
+
+@derive(Eq, Show) struct Part { kind: str, body: u64, end: u64, open: bool }
+
+fn part_at(mut w: Window, at: u64, to: u64) -> Option<Part> needs { Bytes } fails { Unread } {
+    let b = w.take(at, 16)?
+    if b.len() < 8 || to - std.num.min(to, at) < 8 { return .None }
+    let size = be(b, 0, 4)
+    let kind = four(b, 4)
+    if size == 0 { return .Some(Part { kind, body: at + 8, end: to, open: true }) }
+    let front: u64 = 8
+    if size == 1 {
+        if b.len() < 16 { return .None }
+        size = be(b, 8, 8)
+        front = 16
+    }
+    if size < front { return .None }
+    .Some(Part { kind, body: at + front, end: plus(at, size), open: false })
+}
+/// Goes through the boxes from `from` on. `f` answers false to stop.
+fn each_part<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Part| -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
+    let at = from
+    while at < to {
+        let .Some(p) = part_at(mut w, at, to)? else { return }
+        let end = std.num.min(p.end, to)
+        if end <= at { return }
+        if !f(mut w, Part { end, ..p })? { return }
+        at = end
+    }
+}
+/// The bytes of a small one.
+fn Part.bytes(p: Part, mut w: Window) -> Vec<u8> needs { Bytes } fails { Unread } { w.take(p.body, std.num.min(p.end - p.body, 65_536))? }
+
+fn is_mp4(head: [u8]) -> bool {
+    let k = four(head, 4)
+    k == "ftyp" || k == "moov" || ((k == "mdat" || k == "wide" || k == "free" || k == "skip" || k == "pnot") && be(head, 0, 4) != 0)
+}
+
+/// The box with the facts is fetched whole up to this size, and beyond it piece by piece.
+const WHOLE: u64 = 1_048_576
+
+fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+    let v = Video { wrap: .Mp4 }
+    let (facts, pieces) = (false, false)
+    let clocks: Vec<(u64, u64)> = []      // each track's number, and its ticks in a second
+    let at: u64 = 0
+    while at < w.size {
+        let .Some(p) = part_at(mut w, at, w.size)? else { break }
+        if p.end > w.size { v.missing = p.end - w.size }
+        match p.kind {
+            "moov" => if !facts && p.end <= w.size {
+                facts = true
+                if p.end - at <= WHOLE { let _ = w.take(at, p.end - at)? }
+                clocks = read_moov(mut w, mut v, p)?
+            }
+            // One in pieces has a small list before each of them, and there can be thousands.
+            "moof" => {
+                pieces = true
+                if v.length_ms > 0 { break }
+            }
+            "sidx" => if v.length_ms == 0 { v.length_ms = length_in_index(p.bytes(mut w)?) }
+            _ => {}
+        }
+        // What follows a film that began with its facts is only the film.
+        if facts && (p.kind == "mdat" || pieces) && v.length_ms > 0 { break }
+        at = p.end
+    }
+    if !facts {
+        fail NoVideo { said: if v.missing > 0 { "It ends too early, before it says what is in it." } else { "It does not say what is in it, so it is not whole." } }
+    }
+    if v.length_ms == 0 && pieces { v.length_ms = last_piece(mut w, clocks)? }
+    v
+}
+
+/// The clock of a box and what it shows: `mvhd`, `mdhd` and `mehd` have it in the same way.
+fn clock_in(b: [u8]) -> (u64, u64) {
+    if byte_at(b, 0) == 1 { (be(b, 20, 4), be(b, 24, 8)) } else { (be(b, 12, 4), be(b, 16, 4)) }
+}
+/// "Nobody knows" is written as the largest number there is.
+fn known(n: u64) -> u64 { if n == std.u64.MAX || n == 0xFFFFFFFF { 0 } else { n } }
+
+fn read_moov(mut w: Window, mut v: Video, moov: Part) -> Vec<(u64, u64)> needs { Bytes } fails { Unread } {
+    let (scale, most, area) = (0u64, 0u64, 0u64)
+    let not_words: Vec<u64> = []          // tracks that only hold the names of chapters
+    let tracks: Vec<Track> = []
+    each_part<Unread>(mut w, moov.body, moov.end) { mut w, p =>
+        match p.kind {
+            "mvhd" => {
+                let (s, n) = clock_in(p.bytes(mut w)?)
+                scale = s
+                v.length_ms = share(known(n), 1_000, s)
+            }
+            "trak" => if tracks.len() < MOST_TRACKS {
+                let t = read_trak(mut w, p)?
+                not_words.append_cloned(t.chapters)
+                tracks.push(move t)
+            }
+            "mvex" => each_part<Unread>(mut w, p.body, p.end) { mut w, x =>
+                if x.kind == "mehd" {
+                    let b = x.bytes(mut w)?
+                    let n = if byte_at(b, 0) == 1 { be(b, 4, 8) } else { be(b, 4, 4) }
+                    if v.length_ms == 0 { v.length_ms = share(known(n), 1_000, scale) }
+                }
+                true
+            }?
+            "udta" => read_words(mut w, mut v, p)?
+            // The same, where QuickTime puts it.
+            "meta" => read_list(mut w, mut v, p)?
+            _ => {}
+        }
+        true
+    }?
+    for t in tracks {
+        most = std.num.max(most, t.length_ms)
+        if not_words.contains(t.number) { continue }
+        match t.kind {
+            "vide" => {
+                v.locked = v.locked || t.locked
+                // A cover is a picture too, and it does not move.
+                if t.codec == "" && t.tag is "jpeg" | "mjpa" | "png " | "tiff" { continue }
+                if t.codec == "mjpeg" && area > 0 { continue }
+                if times(t.width, t.height) <= area { continue }
+                area = times(t.width, t.height)
+                v.width = small(t.width)
+                v.height = small(t.height)
+                v.rate = t.rate
+                v.codec = t.codec.clone()
+                v.light = t.light
+            }
+            "soun" => v.sounds.push(Sound { language: t.language.clone(), codec: mp4_sound(t.tag), channels: small(t.channels), name: t.name.clone(), described: t.described })
+            "sbtl" | "subt" | "text" | "clcp" | "subp" => v.captions.push(Captions { language: t.language.clone(), codec: mp4_words(t.tag), name: t.name.clone(), forced: t.forced, for_deaf: t.for_deaf })
+            _ => {}
+        }
+    }
+    if v.length_ms == 0 { v.length_ms = most }
+    tracks.map({ t => (t.number, t.scale) })
+}
+
+struct Track {
+    number: u64 = 0
+    kind: str = ""
+    tag: str = ""                         // the four letters that say what is in it
+    codec: str = ""
+    language: str = ""
+    name: str = ""
+    width: u64 = 0
+    height: u64 = 0
+    rate: u32 = 0
+    light: Light = .Plain
+    channels: u64 = 0
+    length_ms: u64 = 0
+    scale: u64 = 0                        // ticks in a second
+    forced: bool = false
+    for_deaf: bool = false
+    described: bool = false
+    locked: bool = false
+    chapters: Vec<u64> = []               // tracks that hold the names of this one's chapters
+}
+
+fn read_trak(mut w: Window, trak: Part) -> Track needs { Bytes } fails { Unread } {
+    let t = Track {}
+    each_part<Unread>(mut w, trak.body, trak.end) { mut w, p =>
+        match p.kind {
+            "tkhd" => {
+                let b = p.bytes(mut w)?
+                t.number = be(b, if byte_at(b, 0) == 1 { 20 } else { 12 }, 4)
+            }
+            "tref" => each_part<Unread>(mut w, p.body, p.end) { mut w, x =>
+                if x.kind == "chap" {
+                    let b = x.bytes(mut w)?
+                    for i in 0..std.num.min(b.len() / 4, 20) { t.chapters.push(be(b, i * 4, 4)) }
+                }
+                true
+            }?
+            "udta" => each_part<Unread>(mut w, p.body, p.end) { mut w, x =>
+                if x.kind == "name" { t.name = words_in(x.bytes(mut w)?) }
+                if x.kind == "kind" || x.kind == "tagc" {
+                    let said = std.text.from_utf8_lossy(x.bytes(mut w)?)
+                    if said.contains("forced") { t.forced = true }
+                    if said.contains("describes-music-and-sound") || said.contains("transcribes-spoken-dialog") { t.for_deaf = true }
+                    if said.contains("describes-video") || said.contains("description") { t.described = true }
+                }
+                true
+            }?
+            "mdia" => each_part<Unread>(mut w, p.body, p.end) { mut w, x =>
+                match x.kind {
+                    "mdhd" => {
+                        let b = x.bytes(mut w)?
+                        let (s, n) = clock_in(b)
+                        t.scale = s
+                        t.length_ms = share(known(n), 1_000, s)
+                        if t.language == "" { t.language = packed_tongue(be(b, if byte_at(b, 0) == 1 { 32 } else { 20 }, 2)) }
+                    }
+                    // Newer files say more there than three letters can.
+                    "elng" => {
+                        let b = x.bytes(mut w)?
+                        if b.len() > 4 && tongue(words_in(b.view_of()[4..])) != "" { t.language = tongue(words_in(b.view_of()[4..])) }
+                    }
+                    "hdlr" => t.kind = four(x.bytes(mut w)?, 8)
+                    "minf" => each_part<Unread>(mut w, x.body, x.end) { mut w, y =>
+                        if y.kind == "stbl" { read_table(mut w, mut t, y)? }
+                        true
+                    }?
+                    _ => {}
+                }
+                true
+            }?
+            _ => {}
+        }
+        true
+    }?
+    t
+}
+
+/// What is in a track and at what pace. The lists behind that are long, and nobody needs them here.
+fn read_table(mut w: Window, mut t: Track, table: Part) needs { Bytes } fails { Unread } {
+    let done: u64 = 0
+    each_part<Unread>(mut w, table.body, table.end) { mut w, p =>
+        if p.kind == "stsd" {
+            if part_at(mut w, p.body + 8, p.end)? is .Some(entry) { read_entry(mut w, mut t, entry)? }
+            done += 1
+        }
+        if p.kind == "stts" {
+            let b = p.bytes(mut w)?
+            let (pictures, ticks) = (0u64, 0u64)
+            for i in 0..std.num.min(be(b, 4, 4), (b.len() - std.num.min(b.len(), 8)) / 8) {
+                pictures = plus(pictures, be(b, 8 + i * 8, 4))
+                ticks = plus(ticks, times(be(b, 8 + i * 8, 4), be(b, 12 + i * 8, 4)))
+            }
+            if t.kind == "vide" { t.rate = small(share(times(pictures, 1_000), t.scale, ticks)) }
+            done += 1
+        }
+        done < 2
+    }?
+}
+
+fn read_entry(mut w: Window, mut t: Track, entry: Part) needs { Bytes } fails { Unread } {
+    let b = entry.bytes(mut w)?
+    t.tag = entry.kind.clone()
+    t.locked = t.tag is "encv" | "enca" | "drmi" | "drms"
+    let inside: u64 = 8
+    if t.kind == "vide" {
+        t.codec = picture_codec(t.tag)
+        t.width = be(b, 24, 2)
+        t.height = be(b, 26, 2)
+        if t.tag is "dvh1" | "dvhe" | "dva1" | "dvav" | "dav1" { t.light = .DolbyVision }
+        inside = 78
+    }
+    if t.kind == "soun" {
+        t.channels = be(b, 16, 2)
+        // QuickTime has two longer ways of saying it.
+        inside = match be(b, 8, 2) {
+            1 => 44
+            2 => {
+                t.channels = be(b, 40, 4)
+                64
+            }
+            _ => 28
+        }
+    }
+    if t.tag == "tx3g" { t.forced = t.forced || be(b, 8, 4) & 0x80000000 != 0 }
+    if t.kind != "vide" && t.kind != "soun" { return }
+    let own = Shape {}
+    each_part<Unread>(mut w, plus(entry.body, inside), entry.end) { mut w, p =>
+        match p.kind {
+            "avcC" | "hvcC" => own = shape_in(t.codec, p.bytes(mut w)?)
+            "colr" => {
+                let c = p.bytes(mut w)?
+                if t.light == .Plain && four(c, 0) is "nclx" | "nclc" { t.light = light_of(be(c, 6, 2)) }
+            }
+            "dvcC" | "dvvC" | "dvwC" => t.light = .DolbyVision
+            "dac3" => t.channels = speakers(be(p.bytes(mut w)?, 0, 3) >> 11 & 7, be(p.bytes(mut w)?, 0, 3) >> 10 & 1)
+            "dec3" => {
+                // Behind thirteen bits of pace and three of how many: the first of them is the main one.
+                let e = p.bytes(mut w)?
+                t.channels = speakers(be(e, 3, 1) >> 1 & 7, be(e, 3, 1) & 1)
+                // Two more sit behind the main one's when a second one belongs to it: that is how 7.1 is made.
+                if be(e, 4, 1) >> 1 & 15 > 0 { t.channels += 2 }
+            }
+            _ => {}
+        }
+        true
+    }?
+    if t.light == .Plain { t.light = light_of(own.light) }
+}
+/// Dolby counts its speakers in eight ways, and one for the deep sounds.
+fn speakers(way: u64, deep: u64) -> u64 {
+    let of: [u64; 8] = [2, 1, 2, 3, 3, 4, 4, 5]
+    of[way & 7] + deep
+}
+
+fn mp4_sound(tag: str) -> str {
+    match tag {
+        "mp4a" => "aac"
+        "ac-3" | "sac3" => "ac3"
+        "ec-3" => "eac3"
+        "dtsc" | "dtsh" | "dtsl" | "dtse" | "dtsx" => "dts"
+        "mlpa" => "truehd"
+        "Opus" => "opus"
+        "fLaC" => "flac"
+        "alac" => "alac"
+        ".mp3" | "mp3 " => "mp3"
+        "lpcm" | "sowt" | "twos" | "in24" | "ipcm" | "raw " => "pcm"
+        _ => ""
+    }
+}
+fn mp4_words(tag: str) -> str {
+    match tag {
+        "tx3g" | "text" => "text"
+        "wvtt" => "vtt"
+        "stpp" | "sbtt" => "ttml"
+        "c608" | "c708" => "cea"
+        "mp4s" => "vobsub"
+        _ => ""
+    }
+}
+
+/// What people wrote into it: `meta` in a box called `udta`, a list of names, or QuickTime's own way without one.
+fn read_words(mut w: Window, mut v: Video, udta: Part) needs { Bytes } fails { Unread } {
+    each_part<Unread>(mut w, udta.body, udta.end) { mut w, p =>
+        match p.kind {
+            "meta" => read_list(mut w, mut v, p)?
+            // Their first letter is the sign for copyright, which is no letter of ours.
+            ".nam" => if v.title == "" {
+                let b = p.bytes(mut w)?
+                if b.len() > 4 { v.title = words_in(b.view_of()[4..]) }
+            }
+            "chpl" => {
+                let b = p.bytes(mut w)?
+                // One byte of version, three of nothing, and four more in all but the oldest.
+                let at: u64 = if byte_at(b, 0) == 0 { 5 } else { 9 }
+                for _ in 0..byte_at(b, at - 1) {
+                    let n = byte_at(b, at + 8)
+                    if at + 9 + n > b.len() || v.chapters.len() >= MOST_CHAPTERS { return false }
+                    v.chapters.push(Chapter { at_ms: be(b, at, 8) / 10_000, name: words_in(b.view_of()[at + 9..at + 9 + n]) })
+                    at += 9 + n
+                }
+            }
+            _ => {}
+        }
+        true
+    }?
+}
+fn read_list(mut w: Window, mut v: Video, meta: Part) needs { Bytes } fails { Unread } {
+    // Most have four bytes in front of what is in them, and QuickTime does not.
+    let front: u64 = if part_at(mut w, meta.body, meta.end)? is .Some(p) && p.kind == "hdlr" { 0 } else { 4 }
+    each_part<Unread>(mut w, meta.body + front, meta.end) { mut w, p =>
+        if p.kind != "ilst" { return true }
+        each_part<Unread>(mut w, p.body, p.end) { mut w, x =>
+            if x.kind is ".nam" | ".too" && part_at(mut w, x.body, x.end)? is .Some(d) && d.kind == "data" {
+                let b = d.bytes(mut w)?
+                let said = if b.len() > 8 { words_in(b.view_of()[8..]) } else { "" }
+                if x.kind == ".nam" { v.title = said } else { v.made_by = said }
+            }
+            true
+        }?
+        true
+    }?
+}
+
+/// How long everything together is that the index at the front lists.
+fn length_in_index(b: [u8]) -> u64 {
+    let scale = be(b, 8, 4)
+    let at: u64 = if byte_at(b, 0) == 0 { 20 } else { 28 }
+    let ticks: u64 = 0
+    for i in 0..be(b, at + 2, 2) { ticks = plus(ticks, be(b, at + 4 + i * 12 + 4, 4)) }
+    share(ticks, 1_000, scale)
+}
+/// A file in pieces ends with a list of them, and its last bytes say how long that is. The last piece begins a few
+/// seconds before the end.
+fn last_piece(mut w: Window, clocks: Vec<(u64, u64)>) -> u64 needs { Bytes } fails { Unread } {
+    if w.size < 16 { return 0 }
+    let b = w.take(w.size - 16, 16)?
+    let long = be(b, 12, 4)
+    if four(b, 4) != "mfro" || long > w.size || long < 24 { return 0 }
+    let most: u64 = 0
+    let from = w.size - long
+    each_part<Unread>(mut w, from + 8, w.size) { mut w, p =>
+        if p.kind == "tfra" {
+            let head = w.take(p.body, 16)?
+            let wide: u64 = if byte_at(head, 0) == 1 { 8 } else { 4 }
+            let sizes = be(head, 8, 4)
+            let each = wide * 2 + (sizes >> 4 & 3) + (sizes >> 2 & 3) + (sizes & 3) + 3
+            let n = be(head, 12, 4)
+            let mine = be(head, 4, 4)
+            for c in clocks {
+                if n == 0 || c.0 != mine { continue }
+                let last = w.take(plus(p.body, 16 + times(n - 1, each)), wide)?
+                most = std.num.max(most, share(be(last, 0, wide), 1_000, c.1))
+            }
+        }
+        true
+    }?
+    most
+}

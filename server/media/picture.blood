@@ -1,0 +1,297 @@
+/// The headers that pictures carry themselves: their size, their pace and how bright they are. Only where nothing
+/// around them says so, as in a recording from an aerial.
+namespace media
+
+/// `light` is the number for a transfer curve that all of these formats share: 16 is HDR10's, 18 is HLG's.
+@derive(Copy, Eq, Show) struct Shape { width: u32 = 0, height: u32 = 0, rate: u32 = 0, light: u64 = 0 }
+fn light_of(curve: u64) -> Light {
+    match curve {
+        16 => .Hdr10
+        18 => .Hlg
+        _ => .Plain
+    }
+}
+
+/// One bit after the other. Past the end there are only noughts, and `past` says so.
+struct Bits { bytes: Vec<u8>, at: u64 = 0, past: bool = false }
+fn Bits.one(mut b: Bits) -> u64 {
+    let i = b.at / 8
+    if i >= b.bytes.len() {
+        b.past = true
+        return 0
+    }
+    let bit = b.bytes[i].to_u64() >> (7 - b.at % 8) & 1
+    b.at += 1
+    bit
+}
+fn Bits.take(mut b: Bits, n: u64) -> u64 {
+    let x: u64 = 0
+    for _ in 0..std.num.min(n, 64) { x = x << 1 | b.one() }
+    x
+}
+fn Bits.skip(mut b: Bits, n: u64) -> () { b.at = plus(b.at, n) }
+fn Bits.yes(mut b: Bits) -> bool { b.one() == 1 }
+/// Numbers of any length: as many noughts as there are digits behind the first one.
+fn Bits.any(mut b: Bits) -> u64 {
+    let n: u64 = 0
+    while n < 32 && !b.past && b.one() == 0 { n += 1 }
+    if b.past { return 0 }
+    (1u64 << n) - 1 + b.take(n)
+}
+
+/// A header as it lies in a stream has a 3 slipped in wherever it would look like the start of something.
+fn unslipped(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(b.len)
+    let noughts: u64 = 0
+    for x in b {
+        if noughts >= 2 && x == 3 {
+            noughts = 0
+            continue
+        }
+        noughts = if x == 0 { noughts + 1 } else { 0 }
+        out.push(x)
+    }
+    out
+}
+
+/// What a container keeps of a picture's headers: the boxes `avcC` and `hvcC`.
+fn shape_in(codec: str, secret: [u8]) -> Shape {
+    if byte_at(secret, 0) != 1 { return Shape {} }
+    if codec == "h264" && byte_at(secret, 5) & 31 > 0 {
+        let n = be(secret, 6, 2)
+        if n > 0 && 8 + n <= secret.len { return shape_h264(secret[8..8 + n]) }
+    }
+    if codec == "hevc" {
+        let at: u64 = 23
+        for _ in 0..byte_at(secret, 22) {
+            let kind = byte_at(secret, at) & 63
+            let many = be(secret, at + 1, 2)
+            at += 3
+            for _ in 0..many {
+                let n = be(secret, at, 2)
+                if n == 0 || at + 2 + n > secret.len { return Shape {} }
+                if kind == 33 { return shape_hevc(secret[at + 2..at + 2 + n]) }
+                at += 2 + n
+            }
+        }
+    }
+    Shape {}
+}
+
+/// A sequence header of H.264 (ITU-T H.264, 7.3.2), with its first byte.
+fn shape_h264(nal: [u8]) -> Shape {
+    let b = Bits { bytes: unslipped(nal) }
+    b.skip(8)
+    let profile = b.take(8)
+    b.skip(16)
+    b.any()
+    let (colours, apart) = (1u64, false)
+    if profile is 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135 {
+        colours = b.any()
+        if colours == 3 { apart = b.yes() }
+        b.any()
+        b.any()
+        b.skip(1)
+        if b.yes() {
+            for i in 0..(if colours == 3 { 12u64 } else { 8 }) { if b.yes() { skip_scales(mut b, if i < 6 { 16 } else { 64 }) } }
+        }
+    }
+    b.any()
+    match b.any() {
+        0 => { b.any() }
+        1 => {
+            b.skip(1)
+            b.any()
+            b.any()
+            for _ in 0..std.num.min(b.any(), 255) { b.any() }
+        }
+        _ => {}
+    }
+    b.any()
+    b.skip(1)
+    let wide = plus(b.any(), 1)
+    let high = plus(b.any(), 1)
+    let frames = b.yes()
+    if !frames { b.skip(1) }
+    b.skip(1)
+    let (left, right, top, bottom) = (0u64, 0u64, 0u64, 0u64)
+    if b.yes() {
+        left = b.any()
+        right = b.any()
+        top = b.any()
+        bottom = b.any()
+    }
+    if b.past { return Shape {} }
+    let fields: u64 = if frames { 1 } else { 2 }
+    // Cut off in steps of a colour's own grid.
+    let across: u64 = if !apart && colours is 1 | 2 { 2 } else { 1 }
+    let down: u64 = if !apart && colours == 1 { 2 } else { 1 }
+    let s = Shape { width: cropped(times(wide, 16), times(left + right, across)), height: cropped(times(times(high, 16), fields), times(times(top + bottom, down), fields)) }
+    if b.yes() { read_hints(mut b, mut s, false) }
+    s
+}
+fn cropped(n: u64, by: u64) -> u32 { small(n - std.num.min(n, by)) }
+fn skip_scales(mut b: Bits, n: u64) -> () {
+    let (last, next) = (8i64, 8i64)
+    for _ in 0..n {
+        if next != 0 {
+            let k = b.any()
+            let step = if k % 2 == 1 { (k / 2 + 1).to_i64() } else { 0 - (k / 2).to_i64() }
+            next = (last + step % 256 + 512) % 256
+        }
+        if next != 0 { last = next }
+    }
+}
+
+/// What both formats say about how to show them. Pace and curve are all that is wanted.
+fn read_hints(mut b: Bits, mut s: Shape, hevc: bool) -> () {
+    if b.yes() && b.take(8) == 255 { b.skip(32) }
+    if b.yes() { b.skip(1) }
+    if b.yes() {
+        b.skip(4)
+        if b.yes() {
+            b.skip(8)
+            s.light = b.take(8)
+            b.skip(8)
+        }
+    }
+    if b.yes() {
+        b.any()
+        b.any()
+    }
+    if hevc {
+        b.skip(3)
+        if b.yes() { for _ in 0..4u64 { b.any() } }
+    }
+    if b.yes() {
+        let tick = b.take(32)
+        let scale = b.take(32)
+        // In H.264 every picture has two ticks, one for each half of it.
+        let rate = share(scale, 1_000, times(tick, if hevc { 1 } else { 2 }))
+        if !b.past && rate >= 1_000 && rate <= 500_000 { s.rate = small(rate) }
+    }
+}
+
+/// A sequence header of HEVC (ITU-T H.265, 7.3.2), with its first two bytes.
+fn shape_hevc(nal: [u8]) -> Shape {
+    let b = Bits { bytes: unslipped(nal) }
+    b.skip(16 + 4)
+    let layers = b.take(3)
+    b.skip(1)
+    // Profile and level, and the same again for each layer that has its own.
+    b.skip(88 + 8)
+    let own: Vec<(bool, bool)> = []
+    for _ in 0..layers { own.push((b.yes(), b.yes())) }
+    if layers > 0 { b.skip((8 - layers) * 2) }
+    for (profile, level) in own { b.skip((if profile { 88u64 } else { 0 }) + (if level { 8u64 } else { 0 })) }
+    b.any()
+    let colours = b.any()
+    let apart = colours == 3 && b.yes()
+    let (wide, high) = (b.any(), b.any())
+    let (left, right, top, bottom) = (0u64, 0u64, 0u64, 0u64)
+    if b.yes() {
+        left = b.any()
+        right = b.any()
+        top = b.any()
+        bottom = b.any()
+    }
+    if b.past { return Shape {} }
+    let across: u64 = if !apart && colours is 1 | 2 { 2 } else { 1 }
+    let down: u64 = if !apart && colours == 1 { 2 } else { 1 }
+    let s = Shape { width: cropped(wide, times(left + right, across)), height: cropped(high, times(top + bottom, down)) }
+    // All that stands between here and the curve.
+    b.any()
+    b.any()
+    let order = b.any()
+    for _ in (if b.yes() { 0 } else { layers })..=layers { for _ in 0..3u64 { b.any() } }
+    for _ in 0..6u64 { b.any() }
+    if b.yes() && b.yes() { skip_hevc_scales(mut b) }
+    b.skip(2)
+    if b.yes() {
+        b.skip(8)
+        b.any()
+        b.any()
+        b.skip(1)
+    }
+    let sets = b.any()
+    if sets > 64 || order > 12 { return s }
+    let before: u64 = 0
+    for i in 0..sets {
+        before = skip_references(mut b, i, before)
+        if b.past || before > 64 { return s }
+    }
+    if b.yes() { for _ in 0..std.num.min(b.any(), 33) { b.skip(order + 5) } }
+    b.skip(2)
+    if b.yes() { read_hints(mut b, mut s, true) }
+    s
+}
+fn skip_hevc_scales(mut b: Bits) -> () {
+    for size in 0..4u64 {
+        for _ in 0..(if size == 3 { 2u64 } else { 6 }) {
+            if !b.yes() {
+                b.any()
+                continue
+            }
+            if size > 1 { b.any() }
+            for _ in 0..std.num.min(64u64, 1u64 << (4 + size * 2)) { b.any() }
+        }
+    }
+}
+/// Which pictures a picture is made from. Answers how many, because the next list may be told by its difference.
+fn skip_references(mut b: Bits, i: u64, before: u64) -> u64 {
+    if i > 0 && b.yes() {
+        b.skip(1)
+        b.any()
+        let n: u64 = 0
+        for _ in 0..=before { if b.yes() || b.yes() { n += 1 } }
+        return n
+    }
+    let n = plus(b.any(), b.any())
+    if n > 64 { return n }
+    for _ in 0..n {
+        b.any()
+        b.skip(1)
+    }
+    n
+}
+
+/// MPEG-1 and MPEG-2 say it in the first bytes behind the mark 00 00 01 B3.
+fn shape_mpeg(b: [u8]) -> Shape {
+    let both = be(b, 0, 3)
+    let rates: [u32; 9] = [0, 23_976, 24_000, 25_000, 29_970, 30_000, 50_000, 59_940, 60_000]
+    let pace = byte_at(b, 3) & 15
+    Shape { width: small(both >> 12), height: small(both & 4_095), rate: if pace < 9 { rates[pace] } else { 0 } }
+}
+
+/// The first header in a piece of a stream that says how large the picture is.
+fn shape_in_stream(codec: str, b: [u8]) -> Option<Shape> {
+    let at: u64 = 0
+    while at + 4 < b.len {
+        at = b.find_byte(at, b.len, 1)
+        if at + 4 >= b.len { return .None }
+        if at < 2 || b[at - 1] != 0 || b[at - 2] != 0 {
+            at += 1
+            continue
+        }
+        let from = at + 1
+        at = from
+        let kind = b[from].to_u64()
+        let mine = match codec {
+            "h264" => kind & 31 == 7
+            "hevc" => kind >> 1 & 63 == 33
+            "mpeg2" | "mpeg1" => kind == 0xB3
+            _ => { return .None }
+        }
+        if !mine { continue }
+        // To the next mark, or as far as there is something.
+        let end = from
+        while end < b.len && !(end + 3 <= b.len && b[end] == 0 && b[end + 1] == 0 && b[end + 2] <= 1) { end += 1 }
+        let s = match codec {
+            "h264" => shape_h264(b[from..end])
+            "hevc" => shape_hevc(b[from..end])
+            _ => shape_mpeg(b[from + 1..end])
+        }
+        if s.width > 0 && s.height > 0 { return .Some(s) }
+    }
+    .None
+}

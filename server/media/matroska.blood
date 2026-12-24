@@ -1,0 +1,296 @@
+/// Matroska and WebM (RFC 9559). Everything worth knowing stands before the first picture, except in files that were
+/// cut off or written by somebody who could not go back; those are asked a second time, at their end.
+namespace media
+
+/// One element: a number that says what it is, a length, and that many bytes.
+@derive(Copy, Eq, Show) struct Element { id: u64, body: u64, size: u64, open: bool }  // open: nobody knew the length
+fn Element.end(e: Element) -> u64 { plus(e.body, e.size) }
+
+fn element_at(mut w: Window, at: u64) -> Option<Element> needs { Bytes } fails { Unread } {
+    let b = w.take(at, 12)?
+    let first = byte_at(b, 0)
+    if first < 0x10 { return .None }
+    let wide: u64 = if first >= 0x80 { 1 } else if first >= 0x40 { 2 } else if first >= 0x20 { 3 } else { 4 }
+    let id = be(b, 0, wide)
+    let lead = byte_at(b, wide)
+    if lead == 0 { return .None }
+    let n: u64 = lead.to_u8().leading_zeros().to_u64() + 1
+    if wide + n > b.len() { return .None }
+    let most = (1u64 << (n * 7)) - 1
+    let size = be(b, wide, n) & most
+    .Some(Element { id, body: plus(at, wide + n), size, open: size == most })
+}
+
+/// Goes through what is in an element. `f` answers false to stop.
+fn each_in<E>(mut w: Window, from: u64, to: u64, f: |mut Window, Element| -> bool from {} fails E) needs { Bytes } fails { Unread, E } {
+    let at = from
+    while at < to {
+        let .Some(e) = element_at(mut w, at)? else { return }
+        if !f(mut w, e)? { return }
+        if e.open || e.end() <= at { return }
+        at = e.end()
+    }
+}
+/// The bytes of a small one.
+fn Element.bytes(e: Element, mut w: Window) -> Vec<u8> needs { Bytes } fails { Unread } { w.take(e.body, std.num.min(e.size, 65_536))? }
+fn Element.number(e: Element, mut w: Window) -> u64 needs { Bytes } fails { Unread } {
+    if e.size == 0 || e.size > 8 { return 0 }
+    be(w.take(e.body, e.size)?, 0, e.size)
+}
+fn Element.real(e: Element, mut w: Window) -> f64 needs { Bytes } fails { Unread } {
+    let b = w.take(e.body, std.num.min(e.size, 8))?
+    match b.len() {
+        4 => std.f32.from_bits(be(b, 0, 4).to_u32()).to_f64()
+        8 => std.f64.from_bits(be(b, 0, 8))
+        _ => 0.0
+    }
+}
+fn Element.text(e: Element, mut w: Window) -> str needs { Bytes } fails { Unread } { words_in(w.take(e.body, std.num.min(e.size, LONGEST_NAME))?) }
+
+const SEGMENT: u64 = 0x18538067
+const SEEK_HEAD: u64 = 0x114D9B74
+const INFO: u64 = 0x1549A966
+const TRACKS: u64 = 0x1654AE6B
+const CHAPTERS: u64 = 0x1043A770
+const CLUSTER: u64 = 0x1F43B675
+
+struct Matroska {
+    v: Video
+    unit_ns: u64 = 1_000_000              // what its clock counts in
+    seen: Vec<u64> = []                   // which of the parts at the top were read
+    where_else: Vec<(u64, u64)> = []      // and where it says the others are
+    area: u64 = 0                         // of the largest picture so far
+}
+
+fn look_matroska(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+    let m = Matroska { v: Video { wrap: .Matroska } }
+    let .Some(head) = element_at(mut w, 0)? else { fail NoVideo { said: "Its beginning cannot be read." } }
+    let .Some(s) = element_at(mut w, head.end())? else { fail NoVideo { said: "It ends before the film begins." } }
+    if s.id != SEGMENT { fail NoVideo { said: "What should be in it is not there." } }
+    let end = if s.open { w.size } else { std.num.min(s.end(), w.size) }
+    if !s.open && s.end() > w.size { m.v.missing = s.end() - w.size }
+    each_in<Unread>(mut w, s.body, end) { mut w, e =>
+        if e.id == CLUSTER { false } else {
+            m.read_part(mut w, e, s.body)?
+            true
+        }
+    }?
+    // What does not stand in front is where the file says it is.
+    for (id, at) in m.where_else.clone() {
+        if m.seen.contains(id) || !(id == INFO || id == TRACKS || id == CHAPTERS) || at >= end { continue }
+        if element_at(mut w, at)? is .Some(e) && e.id == id { m.read_part(mut w, e, s.body)? }
+    }
+    if !m.seen.contains(TRACKS) { fail NoVideo { said: "It does not say what is in it, so it is not whole." } }
+    if m.v.length_ms == 0 { m.v.length_ms = last_cluster(mut w, s.body, end, m.unit_ns)? }
+    m.v
+}
+fn Matroska.read_part(mut m: Matroska, mut w: Window, e: Element, from: u64) needs { Bytes } fails { Unread } {
+    if m.seen.contains(e.id) && e.id != SEEK_HEAD { return }
+    match e.id {
+        SEEK_HEAD => each_in<Unread>(mut w, e.body, e.end()) { mut w, seek =>
+            let (id, at) = (0u64, 0u64)
+            each_in<Unread>(mut w, seek.body, seek.end()) { mut w, x =>
+                if x.id == 0x53AB { id = x.number(mut w)? }
+                if x.id == 0x53AC { at = plus(from, x.number(mut w)?) }
+                true
+            }?
+            if id != 0 && m.where_else.len() < 50 { m.where_else.push((id, at)) }
+            true
+        }?
+        INFO => m.read_info(mut w, e)?
+        TRACKS => each_in<Unread>(mut w, e.body, e.end()) { mut w, t =>
+            if t.id == 0xAE && m.v.sounds.len() + m.v.captions.len() < MOST_TRACKS { m.read_track(mut w, t)? }
+            true
+        }?
+        CHAPTERS => m.read_chapters(mut w, e)?
+        _ => { return }
+    }
+    m.seen.push(e.id)
+}
+/// Nobody has more, and a mangled file could.
+const MOST_TRACKS: u64 = 200
+
+fn Matroska.read_info(mut m: Matroska, mut w: Window, info: Element) needs { Bytes } fails { Unread } {
+    let length: f64 = 0.0
+    each_in<Unread>(mut w, info.body, info.end()) { mut w, e =>
+        match e.id {
+            0x2AD7B1 => m.unit_ns = std.num.max(e.number(mut w)?, 1)
+            0x4489 => length = e.real(mut w)?
+            0x7BA9 => m.v.title = e.text(mut w)?
+            0x5741 => m.v.made_by = e.text(mut w)?
+            _ => {}
+        }
+        true
+    }?
+    let ms = length * m.unit_ns.to_f64() / 1_000_000.0
+    // Neither a minus, nor what is no number, nor longer than a century.
+    if ms > 0.0 && ms < 3_155_760_000_000.0 { m.v.length_ms = ms.to_u64() }
+}
+
+fn Matroska.read_track(mut m: Matroska, mut w: Window, track: Element) needs { Bytes } fails { Unread } {
+    let (kind, codec, language, tag, name) = (0u64, "", "", "", "")
+    let (forced, deaf, blind, commentary, locked) = (false, false, false, false, false)
+    let (width, height, rate, moves, vision, channels) = (0u64, 0u64, 0u64, 0u64, false, 1u64)
+    let secret: Vec<u8> = []              // what the codec keeps for itself
+    each_in<Unread>(mut w, track.body, track.end()) { mut w, e =>
+        match e.id {
+            0x83 => kind = e.number(mut w)?
+            0x86 => codec = e.text(mut w)?
+            0x22B59C => language = e.text(mut w)?
+            0x22B59D => tag = e.text(mut w)?
+            0x536E => name = e.text(mut w)?
+            0x55AA => forced = e.number(mut w)? == 1
+            0x55AB => deaf = e.number(mut w)? == 1
+            0x55AC => blind = e.number(mut w)? == 1
+            0x55AF => commentary = e.number(mut w)? == 1
+            0x23E383 => {
+                let ns = e.number(mut w)?
+                if ns > 0 { rate = (1_000_000_000_000 + ns / 2) / ns }
+            }
+            0x63A2 => secret = e.bytes(mut w)?
+            0x6D80 => locked = is_encrypted(mut w, e)?
+            0xE0 => each_in<Unread>(mut w, e.body, e.end()) { mut w, p =>
+                match p.id {
+                    0xB0 => width = p.number(mut w)?
+                    0xBA => height = p.number(mut w)?
+                    0x55B0 => each_in<Unread>(mut w, p.body, p.end()) { mut w, c =>
+                        if c.id == 0x55BA { moves = c.number(mut w)? }
+                        true
+                    }?
+                    _ => {}
+                }
+                true
+            }?
+            0xE1 => each_in<Unread>(mut w, e.body, e.end()) { mut w, p =>
+                if p.id == 0x9F { channels = p.number(mut w)? }
+                true
+            }?
+            // What Dolby adds to a picture is announced by the name of its box in an MP4.
+            0x41E4 => each_in<Unread>(mut w, e.body, e.end()) { mut w, p =>
+                if p.id == 0x41E7 && p.number(mut w)? is 0x64766343 | 0x64767643 | 0x64767743 { vision = true }
+                true
+            }?
+            _ => {}
+        }
+        true
+    }?
+    // Who leaves the language out means English: that is what the format says, and what programs do.
+    let speaks = tongue(if tag != "" { tag } else if language != "" { language } else { "eng" })
+    match kind {
+        1 => {
+            m.v.locked = m.v.locked || locked
+            let area = times(width, height)
+            if area <= m.area { return }
+            m.area = area
+            m.v.width = small(width)
+            m.v.height = small(height)
+            m.v.codec = matroska_picture(codec, secret)
+            m.v.rate = small(rate)
+            let own = shape_in(m.v.codec, secret)
+            if moves == 0 { moves = own.light }
+            if rate == 0 { m.v.rate = own.rate }
+            m.v.light = if vision { .DolbyVision } else { light_of(moves) }
+        }
+        2 => m.v.sounds.push(Sound { language: speaks, codec: matroska_sound(codec), channels: small(channels), name, commentary, described: blind })
+        17 => m.v.captions.push(Captions { language: speaks, codec: matroska_words(codec), name, forced, for_deaf: deaf, commentary })
+        _ => {}
+    }
+}
+fn is_encrypted(mut w: Window, all: Element) -> bool needs { Bytes } fails { Unread } {
+    let found = false
+    each_in<Unread>(mut w, all.body, all.end()) { mut w, one =>
+        each_in<Unread>(mut w, one.body, one.end()) { mut w, e =>
+            if e.id == 0x5035 || (e.id == 0x5033 && e.number(mut w)? == 1) { found = true }
+            true
+        }?
+        true
+    }?
+    found
+}
+
+fn matroska_picture(codec: str, secret: [u8]) -> str {
+    if codec.starts_with("V_MPEG4/ISO/AVC") { return "h264" }
+    if codec.starts_with("V_MPEGH/ISO/HEVC") { return "hevc" }
+    if codec.starts_with("V_MPEGI/ISO/VVC") { return "vvc" }
+    if codec.starts_with("V_MPEG4") { return "mpeg4" }
+    // As it stands in an AVI, with its four letters.
+    if codec == "V_MS/VFW/FOURCC" { return picture_codec(four(secret, 16)) }
+    match codec {
+        "V_AV1" => "av1"
+        "V_VP8" => "vp8"
+        "V_VP9" => "vp9"
+        "V_MPEG1" => "mpeg1"
+        "V_MPEG2" => "mpeg2"
+        "V_THEORA" => "theora"
+        "V_PRORES" => "prores"
+        "V_MJPEG" => "mjpeg"
+        _ => ""
+    }
+}
+fn matroska_sound(codec: str) -> str {
+    for (front, name) in [("A_EAC3", "eac3"), ("A_AC3", "ac3"), ("A_DTS", "dts"), ("A_TRUEHD", "truehd"), ("A_MLP", "truehd"), ("A_AAC", "aac"), ("A_MPEG/L3", "mp3"), ("A_MPEG", "mp2"), ("A_OPUS", "opus"), ("A_VORBIS", "vorbis"), ("A_FLAC", "flac"), ("A_PCM", "pcm"), ("A_ALAC", "alac")] {
+        if codec.starts_with(front) { return name.clone() }
+    }
+    ""
+}
+fn matroska_words(codec: str) -> str {
+    match codec {
+        "S_TEXT/UTF8" | "S_TEXT/ASCII" => "srt"
+        "S_TEXT/ASS" | "S_ASS" | "S_TEXT/SSA" | "S_SSA" => "ass"
+        "S_TEXT/WEBVTT" | "D_WEBVTT/SUBTITLES" => "vtt"
+        "S_HDMV/PGS" => "pgs"
+        "S_HDMV/TEXTST" => "textst"
+        "S_VOBSUB" => "vobsub"
+        "S_DVBSUB" => "dvb"
+        _ => ""
+    }
+}
+
+fn Matroska.read_chapters(mut m: Matroska, mut w: Window, all: Element) needs { Bytes } fails { Unread } {
+    each_in<Unread>(mut w, all.body, all.end()) { mut w, edition =>
+        if edition.id != 0x45B9 || m.v.chapters.len() > 0 { return true }
+        each_in<Unread>(mut w, edition.body, edition.end()) { mut w, atom =>
+            if atom.id != 0xB6 || m.v.chapters.len() >= MOST_CHAPTERS { return true }
+            let (at, name, hidden) = (0u64, "", false)
+            each_in<Unread>(mut w, atom.body, atom.end()) { mut w, e =>
+                match e.id {
+                    0x91 => at = e.number(mut w)? / 1_000_000
+                    0x98 => hidden = e.number(mut w)? == 1
+                    0x80 => each_in<Unread>(mut w, e.body, e.end()) { mut w, d =>
+                        if d.id == 0x85 && name == "" { name = d.text(mut w)? }
+                        true
+                    }?
+                    _ => {}
+                }
+                true
+            }?
+            if !hidden { m.v.chapters.push(Chapter { at_ms: at, name }) }
+            true
+        }?
+        true
+    }?
+}
+const MOST_CHAPTERS: u64 = 500
+
+/// A file that does not say how long it is ends where its last group of pictures begins, give or take some seconds.
+fn last_cluster(mut w: Window, from: u64, end: u64, unit_ns: u64) -> u64 needs { Bytes } fails { Unread } {
+    let to = end
+    // A group is five seconds or five megabytes, so eight are enough for all but the very sharpest.
+    for step in [1_048_576u64, 7_340_032] {
+        let at = std.num.max(from, to - std.num.min(to, step))
+        if at >= to { return 0 }
+        // Some more than that, for one that lies across the border.
+        let b = w.take(at, std.num.min(to + 64, w.size) - at)?
+        let i = b.len()
+        while i >= 4 {
+            i -= 1
+            if b[i] != 0x75 || be(b, i - 3, 4) != CLUSTER { continue }
+            let .Some(c) = element_at(mut w, at + i - 3)? else { continue }
+            let .Some(t) = element_at(mut w, c.body)? else { continue }
+            // By chance those four bytes are in many a picture. The time stands right behind them only here.
+            if t.id == 0xE7 && t.size <= 8 { return share(t.number(mut w)?, unit_ns, 1_000_000) }
+        }
+        to = at
+    }
+    0
+}
