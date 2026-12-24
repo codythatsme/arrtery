@@ -392,10 +392,13 @@ class Stopping(Library):
     def test_being_stopped_holds_nobody_back(self):
         """Every question fails while arrtery stops, and that says nothing about the title it was about."""
         made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"]
-        self.world("trouble", service="tmdb", how="slow", seconds=1.5)
+        self.world("trouble", service="tmdb", how="slow", seconds=8)
         self.choose()
-        self.eventually(lambda: self.world.asked("tmdb", "/3/search"))
+        self.eventually(lambda: [q for q in self.world.asked("tmdb", "/3/") if q["query"].get("query") != "metropolis"], what="a film to be looked up")
         self.server.stop()
+        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM newcomer WHERE tries > 0 OR next > 0").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM connection WHERE said LIKE '%stopping%'").fetchone()[0], 0)
         self.world("trouble", method="DELETE")
         self.server.start()
         self.assertEqual(self.settled()["known"], len(made))
