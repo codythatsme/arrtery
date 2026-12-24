@@ -159,14 +159,16 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
 }
 /// Understands "S01E02" and "S01E02E03", as far as these tests write it, and what the owner said.
 layer House.Names(s: std.sync.Shared<std.sync.Mutex<House>>): Names {
-    fn read(title: TitleId, path: str) -> Match {
-        let told = std.sync.Shared.with_mutex(s) { mut h => h.answers.find({ a => a.0 == path }) }
-        if told is .Some(a) { return a.1.clone() }
-        let units: Vec<UnitId> = []
-        let name = name_of(path)
-        for e in 1u64..=9 { if name.contains("E0$e") { units.push(u(100 + e)) } }
-        if units.is_empty() { mute() } else { sure(units) }
-    }
+    fn read(title: TitleId, path: str) -> Match { answer_of(s, path) }
+    fn read_all(title: TitleId, paths: Vec<str>, _whole: bool) -> Vec<Match> { paths.map({ p => answer_of(s, p) }) }
+}
+fn answer_of(s: std.sync.Shared<std.sync.Mutex<House>>, path: str) -> Match {
+    let told = std.sync.Shared.with_mutex(s) { mut h => h.answers.find({ a => a.0 == path }) }
+    if told is .Some(a) { return a.1.clone() }
+    let units: Vec<UnitId> = []
+    let name = name_of(path)
+    for e in 1u64..=9 { if name.contains("E0$e") { units.push(u(100 + e)) } }
+    if units.is_empty() { mute() } else { sure(units) }
 }
 
 /// One go at taking a file. What it answered, or what was in the way.

@@ -1,0 +1,142 @@
+/// How others count the episodes of a show, and how those who post them do.
+namespace store
+
+priv const COUNTS: str = "
+    ALTER TABLE facts ADD COLUMN drawn INTEGER NOT NULL DEFAULT 0;      -- it is animated
+
+    -- Whether another list was asked how it counts a show, and until when nobody asks it again. 'believed': most of what
+    -- it has is what we have, so it is about the same show.
+    CREATE TABLE second(
+        title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        asked INTEGER NOT NULL,
+        due INTEGER NOT NULL,
+        believed INTEGER NOT NULL
+    ) STRICT;
+    -- Its numbers, apart from those of the list in charge, which name the files. There are none when all are the same.
+    CREATE TABLE counted(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        by TEXT NOT NULL CHECK (by IN ('aired', 'absolute')),
+        season INTEGER NOT NULL,
+        episode INTEGER NOT NULL,
+        unit INTEGER REFERENCES unit(id) ON DELETE CASCADE,     -- NULL: nobody can say which of ours it is, and it is not the one that has this number in ours
+        PRIMARY KEY (title, catalogue, by, season, episode)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX counted_unit ON counted(unit) WHERE unit IS NOT NULL;
+    CREATE TRIGGER second_in AFTER INSERT ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER second_new AFTER UPDATE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
+    CREATE TRIGGER second_out AFTER DELETE ON second BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
+
+    -- How the makers of posts have counted a season so far: core.Heard.
+    CREATE TABLE heard(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        crew TEXT NOT NULL,
+        season INTEGER NOT NULL,
+        ways TEXT NOT NULL,
+        PRIMARY KEY (title, crew, season)
+    ) STRICT, WITHOUT ROWID;
+"
+
+/// What another list said of a show. No facts: it does not know it.
+pub struct Second { catalogue: str, facts: Option<arrtery.Facts> }
+
+/// It is asked again whenever the one in charge is. This is for those that it does not know, or not well enough.
+const UNKNOWN_FOR: u64 = 30 * 86_400
+/// Nothing that TMDB says may be kept for longer than half a year without being asked for again.
+const KNOWN_FOR: u64 = 150 * 86_400
+const FAILED_FOR: u64 = 3_600
+
+fn keep_second_in(mut tx: native.Tx, title: core.TitleId, s: Second, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let id = title.n
+    if tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = $id")? == 0 { return }
+    let counting = core.Counting {}
+    if s.facts is .Some(f) { counting = core.count_by(s.catalogue, units_to_join(mut tx, id)?, f.episodes, (now / 86_400).to_i64()) }
+    let rows: Vec<CountedSpot> = []
+    for x in counting.spots {
+        let by = if x.number.by is .Running { .. } { "absolute" } else { "aired" }
+        rows.push(CountedSpot { by, season: x.number.season, episode: x.number.episode, unit: if x.unit is .Some(u) { .Some(u.n) } else { .None } })
+    }
+    // A list that says the same is worth knowing, and not worth twenty thousand rows.
+    let ours = tx.rows<CountedSpot>(sql"SELECT n.by, n.season, n.episode, n.unit FROM number n JOIN title t ON t.id = n.title AND t.lead = n.catalogue WHERE n.title = $id")?
+    if rows.all({ r => ours.contains(r) }) { rows.clear() }
+    let had = tx.rows<CountedSpot>(sql"SELECT by, season, episode, unit FROM counted WHERE title = $id AND catalogue = ${s.catalogue} ORDER BY by, season, episode")?
+    rows.sort_by({ (a: CountedSpot, b: CountedSpot) -> Ordering => a.place().cmp(b.place()) })
+    had.sort_by({ (a: CountedSpot, b: CountedSpot) -> Ordering => a.place().cmp(b.place()) })
+    let was = tx.column<bool>(sql"SELECT believed FROM second WHERE title = $id")?.contains(true)
+    if rows != had || was != counting.believed {
+        tx.run(sql"DELETE FROM counted WHERE title = $id AND catalogue = ${s.catalogue}")?
+        for r in rows { tx.run(sql"INSERT OR IGNORE INTO counted(title, catalogue, by, season, episode, unit) VALUES ($id, ${s.catalogue}, ${r.by}, ${r.season}, ${r.episode}, ${r.unit})")? }
+        // What was heard so far was heard by ways of counting that are not all there are any more.
+        tx.run(sql"DELETE FROM heard WHERE title = $id")?
+        tx.run(sql"DELETE FROM ident WHERE title = $id AND catalogue = ${s.catalogue}")?
+        // Others go by its number: somebody's list of wishes, for one.
+        if counting.believed && s.facts is .Some(f) { for p in f.name.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, ${s.catalogue}, ${p.key}, ${p.value})")? } }
+    }
+    let due = now + if counting.believed { KNOWN_FOR } else { UNKNOWN_FOR }
+    let _ = tx.run(sql"INSERT INTO second(title, catalogue, asked, due, believed) VALUES ($id, ${s.catalogue}, $now, $due, ${counting.believed}) ON CONFLICT(title) DO UPDATE SET catalogue = excluded.catalogue, asked = excluded.asked, due = excluded.due, believed = excluded.believed")?
+}
+@derive(Eq, Show, sql.Row) struct CountedSpot { by: str, season: u32, episode: u32, unit: Option<u64> }
+fn CountedSpot.place(c: CountedSpot) -> u64 { (if c.by == "aired" { 0u64 } else { 1 << 62 }) + (c.season.to_u64() << 28) + std.num.min(c.episode.to_u64(), (1 << 28) - 1) }
+
+/// The units with the numbers people see, and with every number that anybody outside has for them.
+fn units_to_join(mut tx: native.Tx, id: u64) -> Vec<core.Counted> needs { native.Db } fails { native.DbTrouble } {
+    let out = counted_units(mut tx, id, "\u{1}")?
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..out.len() { at.insert(out[i].unit.n, i) }
+    for r in tx.rows<UnitIdentRow>(sql"SELECT unit, key, value FROM unit_ident WHERE title = $id")? {
+        let i = at.get_cloned(r.unit) ?? continue
+        out[i].ids.push(arrtery.Pair { key: r.key.clone(), value: r.value.clone() })
+    }
+    out
+}
+
+pub fn keep_second(title: core.TitleId, s: Second, now: u64) needs { native.Db } fails { native.DbTrouble } { native.write { mut tx => keep_second_in(mut tx, title, s, now)? }? }
+/// It did not answer. The show goes on with the list in charge, and it is asked again in an hour.
+pub fn second_failed(title: core.TitleId, catalogue: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"INSERT INTO second(title, catalogue, asked, due, believed) SELECT id, $catalogue, 0, ${now + FAILED_FOR}, 0 FROM title WHERE id = ${title.n} ON CONFLICT(title) DO UPDATE SET due = excluded.due")?
+}
+/// Whether another list is to be asked along with the one in charge: it knows the show, or was not asked for long.
+pub fn asks_second(title: core.TitleId, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.value<u64>(sql"SELECT count(*) FROM second WHERE title = ${title.n} AND believed = 0 AND due > $now")? == 0
+}
+/// Shows of which nobody has asked another list, or not for long, those that lack it altogether first.
+pub fn due_seconds(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { native.DbTrouble } {
+    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, coalesce(s.asked, 0) AS fetched FROM title t JOIN facts f ON f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0 LEFT JOIN second s ON s.title = t.id WHERE t.kind = 'show' AND t.removed IS NULL AND (s.title IS NULL OR s.due <= $now) ORDER BY s.title IS NOT NULL, s.due, t.id LIMIT $most")?
+    if rows.is_empty() { return [] }
+    let all = folios(.These { ids: rows.map({ r => r.title }) })?
+    let out: Vec<Due> = []
+    for r in rows { if all.find({ f => f.title.id.n == r.title }) is .Some(f) { out.push(Due { title: f.title.id, name: f.title.name.clone(), catalogue: r.catalogue.clone(), fetched: r.fetched }) } }
+    out
+}
+
+@derive(sql.Row) struct SecondRow { title: u64 }
+@derive(sql.Row) struct CountedRowOf { title: u64, catalogue: str, by: str, season: u32, episode: u32, unit: Option<u64> }
+/// `place`: where each unit is in `out`.
+fn read_counts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, place: Map<u64, (u64, u64)>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
+    for r in tx.rows<SecondRow>(sql"SELECT title FROM second WHERE believed = 1 AND ${among(sql"title", which)}")? { if at.get_cloned(r.title) is .Some(i) { out[i].title.lists = 2 } }
+    for r in tx.rows<CountedRowOf>(sql"SELECT title, catalogue, by, season, episode, unit FROM counted WHERE ${among(sql"title", which)}")? {
+        let i = at.get_cloned(r.title) ?? continue
+        let by: core.Numbering = if r.by == "absolute" { .Running { name: r.catalogue.clone() } } else { .Other { name: r.catalogue.clone() } }
+        let n = core.Number { by, season: r.season, episode: r.episode }
+        match r.unit {
+            .Some(u) => { if place.get_cloned(u) is .Some(p) { out[p.0].units[p.1].numbers.push(n) } }
+            .None => out[i].title.strange.push(n)
+        }
+    }
+}
+
+// ---- how the makers of posts count
+
+@derive(sql.Row) struct HeardRow { crew: str, season: u32, ways: str }
+pub fn ways_heard(title: core.TitleId) -> Vec<core.Heard> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<HeardRow>(sql"SELECT crew, season, ways FROM heard WHERE title = ${title.n} ORDER BY crew, season")?.map({ r => core.Heard { crew: r.crew.clone(), season: r.season, ways: if r.ways == "" { [] } else { r.ways.split(",") } } })
+}
+/// `all`: everything that is known now. What was known already is not written again.
+pub fn keep_ways_heard(title: core.TitleId, before: Vec<core.Heard>, all: Vec<core.Heard>) needs { native.Db } fails { native.DbTrouble } {
+    let new = all.filter({ h => !before.contains(h) })
+    if new.is_empty() { return }
+    native.write { mut tx => for h in new {
+        tx.run(sql"INSERT INTO heard(title, crew, season, ways) SELECT id, ${h.crew}, ${h.season}, ${std.text.join(h.ways, ",")} FROM title WHERE id = ${title.n} ON CONFLICT(title, crew, season) DO UPDATE SET ways = excluded.ways")?
+    } }?
+}

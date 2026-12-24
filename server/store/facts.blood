@@ -32,7 +32,7 @@ fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64) -> core.TitleId needs 
 }
 
 fn put_facts_row(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, namesake: bool, now: u64, due: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = tx.run(sql"INSERT INTO facts(title, catalogue, name, year, words, sorted, about, poster, language, country, minutes, out, ended, namesake, fetched, due) VALUES ($id, $catalogue, ${f.name.title}, ${f.name.year}, ${core.plain_words(f.name.title)}, ${core.sort_words(f.name.title)}, ${f.about}, ${f.poster}, ${f.language}, ${f.country}, ${f.minutes}, ${f.out}, ${f.ended}, $namesake, $now, $due) ON CONFLICT(title, catalogue) DO UPDATE SET name = excluded.name, year = excluded.year, words = excluded.words, sorted = excluded.sorted, about = excluded.about, poster = excluded.poster, language = excluded.language, country = excluded.country, minutes = excluded.minutes, out = excluded.out, ended = excluded.ended, namesake = excluded.namesake, fetched = excluded.fetched, due = excluded.due")?
+    let _ = tx.run(sql"INSERT INTO facts(title, catalogue, name, year, words, sorted, about, poster, language, country, minutes, out, ended, drawn, namesake, fetched, due) VALUES ($id, $catalogue, ${f.name.title}, ${f.name.year}, ${core.plain_words(f.name.title)}, ${core.sort_words(f.name.title)}, ${f.about}, ${f.poster}, ${f.language}, ${f.country}, ${f.minutes}, ${f.out}, ${f.ended}, ${f.drawn}, $namesake, $now, $due) ON CONFLICT(title, catalogue) DO UPDATE SET name = excluded.name, year = excluded.year, words = excluded.words, sorted = excluded.sorted, about = excluded.about, poster = excluded.poster, language = excluded.language, country = excluded.country, minutes = excluded.minutes, out = excluded.out, ended = excluded.ended, drawn = excluded.drawn, namesake = excluded.namesake, fetched = excluded.fetched, due = excluded.due")?
 }
 
 @derive(sql.Row) struct NumberedRow { kind: str, key: str, value: str }
@@ -40,6 +40,11 @@ fn put_facts_row(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, n
 /// now, and one that has a file, a want, an order or a play stays even when the catalogue has dropped it.
 /// `.None`: the title is gone meanwhile.
 pub fn keep_facts(title: core.TitleId, catalogue: str, f: arrtery.Facts, namesake: bool, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    keep_facts_with(title, catalogue, f, namesake, .None, now)?
+}
+/// `second`: what another list says of a show, kept in the same step. Nobody fetches anything by a count that is only half
+/// known.
+pub fn keep_facts_with(title: core.TitleId, catalogue: str, f: arrtery.Facts, namesake: bool, second: Option<Second>, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         let id = title.n
         let lead = tx.column<str>(sql"SELECT lead FROM title WHERE id = $id")?
@@ -57,6 +62,7 @@ pub fn keep_facts(title: core.TitleId, catalogue: str, f: arrtery.Facts, namesak
         tx.run(sql"DELETE FROM alias WHERE title = $id AND catalogue = $catalogue")?
         for a in f.aliases { tx.run(sql"INSERT INTO alias(title, catalogue, name, season, country, words) VALUES ($id, $catalogue, ${a.title}, ${a.season}, ${a.country}, ${core.plain_words(a.title)})")? }
         if f.name.kind == .Film { keep_film(mut tx, id, catalogue, f)? } else { keep_episodes(mut tx, id, catalogue, f, lead[0] == catalogue, now)? }
+        if second is .Some(s) { keep_second_in(mut tx, title, s, now)? }
         // Read back, because when to ask again depends on what is on.
         let now_known = folios_in(mut tx, .These { ids: [id] })?
         if now_known.get_view(0) is .Some(k) {
@@ -176,7 +182,7 @@ pub fn forget_catalogue(catalogue: str) -> Vec<str> needs { native.Db } fails { 
     if catalogue == "" { return [] }
     native.write { mut tx =>
         let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE catalogue = $catalogue AND file <> ''")?
-        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
+        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number", "second", "counted"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
         // What a catalogue said about a folder it was asked about, too.
         tx.run(sql"UPDATE newcomer SET guesses = '[]', asked = NULL, next = 0 WHERE left IS NULL AND asked IS NOT NULL AND title IS NULL")?
         pictures

@@ -32,6 +32,7 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
             if refresh_one(mut r, store.beginnings(.None, Now.seconds())?)? { continue }
             if read_one(mut r)? { continue }
             if refresh_one(mut r, store.due_titles(Now.seconds(), 20)?)? { continue }
+            if count_one(mut r)? { continue }
             for p in store.purge_removed()? { std.sys.Fs.remove("${posters_in(home)}/$p") ?? () }
             finish_first(mut r)?
             ring(mut r, true)
@@ -131,33 +132,39 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
     for d in store.beginnings(.Some(title), 0)? {
         if Catalogues.facts(d.catalogue, d.name)? is .Some(x) {
             let others = Catalogues.search(kind, x.name.title)?
-            let _ = store.keep_facts(title, d.catalogue, x, core.has_namesake(x.name, others.map({ o => o.name.clone() })), Now.seconds())?
+            let _ = store.keep_facts_with(title, d.catalogue, x, core.has_namesake(x.name, others.map({ o => o.name.clone() })), second_opinion(title, d.name, x.name)?, Now.seconds())?
         }
     }
     let .Some(f) = store.folio(title)? else { fail arrtery.Snag { cause: .Unclear, said: "A title was taken out while its videos were being looked at." } }
     let v = core.Volume { title: f.title.clone(), units: f.units.clone() }
     let k = core.known_here(v)
+    let l = lexicon_of(f)?
     let settled = store.settled_names(title)?
     let placed: Vec<store.Placed> = []
     let unsure: Vec<store.Unsure> = []
     let had: Vec<core.UnitId> = []
     for x in f.around.files { had.append_cloned(x.units) }
     let odd: Vec<(str, str)> = []
+    let open: Vec<(str, bool)> = []
     for e in n.videos {
         if settled.find({ s => s.name == e.path }) is .Some(s) && !s.units.is_empty() {
             placed.push(store.Placed { path: e.path.clone(), units: s.units.clone() })
             continue
         }
         let folder = core.folder_of(e.path)
-        let alone = n.videos.count({ x => core.folder_of(x.path) == folder }) == 1 && store.title_in_folder(n.root, folder)? is .None
-        let m = core.place_in(k, v, e.path, alone)
+        open.push((e.path.clone(), n.videos.count({ x => core.folder_of(x.path) == folder }) == 1 && store.title_in_folder(n.root, folder)? is .None))
+    }
+    let read = l.place_files(open)
+    for i in 0..open.len() {
+        let (path, _) = open[i]
+        let m = read[i].clone()
         if m.sure is .Certain && !m.units.is_empty() {
-            placed.push(store.Placed { path: e.path.clone(), units: m.units.clone() })
+            placed.push(store.Placed { path: path.clone(), units: m.units.clone() })
             had.append_cloned(m.units)
             continue
         }
         let said = match m.sure { .Unsure { said } | .No { said } => said.clone(), _ => "" }
-        odd.push((e.path.clone(), if said == "" { "The name does not say which episode it is." } else { said }))
+        odd.push((path.clone(), if said == "" { "The name does not say which episode it is." } else { said }))
     }
     // Only now is it known what is still missing.
     for (path, said) in odd { unsure.push(store.Unsure { name: path.clone(), said: said.clone(), could_be: likely_units(k, v, path, had) }) }
@@ -282,7 +289,35 @@ fn bring_in(name: arrtery.Name, g: core.Guess, home: Option<arrtery.Place>, foun
     let now = Now.seconds()
     let ids = if g.ids.is_empty() { name.ids.clone() } else { g.ids.clone() }
     let id = store.add_title(store.NewTitle { kind: name.kind, lead: lead.clone(), name: g.title.clone(), year: g.year, ids, home: home.clone() }, now)?
-    store.keep_facts(id, lead, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), now)?
+    store.keep_facts_with(id, lead, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), second_opinion(id, name, f.name)?, now)?
+}
+
+// ---- how others count
+
+/// What another list says of a show, when there is one that arrtery can ask. It is asked before anything that the first one
+/// said is kept, because from then on names are read by it. When it does not answer the show goes on without, and it is
+/// asked again.
+fn second_opinion(id: core.TitleId, ours: arrtery.Name, theirs: arrtery.Name) -> Option<store.Second> needs { native.Db, Catalogues, Now } fails { native.DbTrouble } {
+    let list = Catalogues.second()
+    if theirs.kind == .Film || list == "" || !store.asks_second(id, Now.seconds())? { return .None }
+    let name = arrtery.Name { ids: ours.ids.clone(), ..theirs.clone() }
+    for p in theirs.ids { if !name.ids.contains(p) { name.ids.push(p.clone()) } }
+    match (try Catalogues.facts(list, name)) {
+        .Ok(facts) => .Some(store.Second { catalogue: list, facts })
+        .Err(_) => {
+            store.second_failed(id, list, Now.seconds())?
+            .None
+        }
+    }
+}
+/// A show that has been here for longer than the second list, or of which nobody has asked it for a while.
+fn count_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Bell, Now, std.sys.Clock } fails { native.DbTrouble } {
+    if Catalogues.second() == "" { return false }
+    let .Some(d) = store.due_seconds(Now.seconds(), 1)?.get_cloned(0) else { return false }
+    if second_opinion(d.title, d.name, d.name)? is .Some(s) { store.keep_second(d.title, s, Now.seconds())? }
+    r.tell(["title:${d.title.n}"])
+    ring(mut r, false)
+    true
 }
 
 // ---- keeping facts fresh
@@ -297,7 +332,7 @@ fn refresh_one(mut r: Reading, all: Vec<store.Due>) -> bool needs { native.Db, C
             match Catalogues.facts(d.catalogue, d.name)? {
                 .Some(f) => {
                     let others = Catalogues.search(kind, f.name.title)?
-                    let _ = store.keep_facts(d.title, d.catalogue, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), now)?
+                    let _ = store.keep_facts_with(d.title, d.catalogue, f, core.has_namesake(f.name, others.map({ o => o.name.clone() })), second_opinion(d.title, d.name, f.name)?, now)?
                     r.tell(["title:${d.title.n}", "titles"])
                     Errands.wake(.Painter)
                 }
