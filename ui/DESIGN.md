@@ -85,7 +85,7 @@ A slow start shows how far it is, says after five seconds what it is doing, and 
 
 ## Setup
 
-One decision to a screen: the question, why it matters in a sentence, the answer, and one way on. What a connection needs is drawn from the part's own settings. Only what is needed shows; the rest is behind *More choices*. Everything is tried before it is kept, and what is wrong is said under the field it is about. What is wrong and belongs to no field is said right above the button that was pressed, never at the end of the form. Where skipping is allowed the button says what you are choosing (*I don't have one yet*), not *Skip*. The browser's Back goes back one question, as the arrow does: every question somebody goes on to is an entry in its history. As long as arrtery brings no key for TMDB, films get a question of their own (*What are your films called?*), and what was left out is said on the last page. Look and Size are shown as what they cost: gigabytes an hour, and how many hours fit on the disk.
+One decision to a screen: the question, why it matters in a sentence, the answer, and one way on. What a connection needs is drawn from the part's own settings. Only what is needed shows; the rest is behind *More choices*. Everything is tried before it is kept, and what is wrong is said under the field it is about. What is wrong and belongs to no field is said right above the button that was pressed, never at the end of the form. Where skipping is allowed the button says what you are choosing (*I don't have one yet*), not *Skip*. The browser's Back goes back one question, as the arrow does: every question somebody goes on to is an entry in its history. A list of wishes with more than ten titles of the owner's on it asks one thing more, in the same form: how many there are, and whether to begin with *Only what is added from now on*, which is chosen already, with all of them or with none. As long as arrtery brings no key for TMDB, films get a question of their own (*What are your films called?*), and what was left out is said on the last page. Look and Size are shown as what they cost: gigabytes an hour, and how many hours fit on the disk.
 
 On a desk the other half of the window shows how the pieces fit together, from finding to watching, with the one we are talking about lit and the finished ones filled in. It is the whole idea of arrtery on one line.
 
@@ -95,6 +95,7 @@ The picture beside setup, grown up: the way from finding to watching, with who d
 
 Every line leads to one question on a page of its own, laid out the same everywhere (`screens::page::sheet`): on a desk the question left and the answer right, on a phone the answer below and the main button under the thumb. It is the question setup asks, from the same code: `choices.rs`, `connecting.rs`, `form.rs`.
 
+- The browser's Back leaves what was opened last, as in setup: a folder that was looked into, then the page of the folders, then Settings (`Model::step_out`).
 - Nothing is saved while somebody chooses, except what is one press by itself, such as trusting a person. *Save* is dead until something changed, and leads back with one word: *Saved.*
 - What cannot be taken back asks once more, in place, with what is lost and what is not. The harmless answer has the keyboard. The other one is in ink like any main button: red still means moving.
 - What the screen changes at once, it changes back when the server says no, and says why.
@@ -108,11 +109,11 @@ What can be done with one thing in a list is behind a press on it, as with an ep
 
 ## What is going on
 
-Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. What is still looked for has three lines for a show at most, and says how many titles are not shown. What would be deleted for a better copy is named before anybody says yes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. The news stands under its days, each line with its time.
+Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. What is still looked for has three lines for a show at most, and says how many titles are not shown. What would be deleted for a better copy is named before anybody says yes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. One that arrtery cannot name has *Say what it is* as its button. That leads to a page that begins with a search for what its name seems to say, and for a show goes on to its seasons and episodes (`naming.rs`). The news stands under its days, each line with its time.
 
 ## Questions
 
-There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once, or whether to go on after three copies that were no good. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. Each answer says under it what it will do. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
+There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once, or whether to go on after three copies that were no good. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. Each answer says under it what it will do. Where the guesses may all be wrong, as with an episode, the last of them is *Another episode* and leads to all there are. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
 
 ## Requests
 
@@ -138,9 +139,13 @@ When a folder is full of the other kind, there is one question in place of all o
 
 Something may lie in the folders that has no name yet. A search that would find it says so, and never that it is not there. On the first day that may be anything; later only what the words fit. Two titles of one name have their years.
 
-The search in the library goes on below it: *Everything there is*. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. What does not fit on the disk is said above the button. There is one main button, and it says what it gets.
+The search in the library goes on below it: *Everything there is*. When more of the library fits than the window shows, one line above it says so at once: *Night Ferry, Nightjar and 2 more are not in your library*, with a button that leads there. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. What does not fit on the disk is said above the button. There is one main button, and it says what it gets.
 
-On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it, with what is really in its file: how sharp and large, which languages, where it is. A list of copies says of each how sharp, how large, how old and from where it is, and in a sentence why it is or is not the one. The best has a check and the main button. Its raw name is there for those who read such names, last and quiet. Of a hundred that will not do, six are shown.
+On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it, with what is really in its file: how sharp and large, which languages, where it is. One that is looked for can be left alone by itself: *Stop looking*. A list of copies says of each how sharp, how large, how old and from where it is, and in a sentence why it is or is not the one. The best has a check and the main button. Its raw name is there for those who read such names, last and quiet. Of a hundred that will not do, six are shown.
+
+## Signing in
+
+After a wrong password one quiet line says how to make another: *On the machine arrtery runs on, "arrtery --new-password" makes another.* There is no link to press, because arrtery has nobody to send it to.
 
 ## Before the app is there
 

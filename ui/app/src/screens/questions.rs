@@ -2,9 +2,9 @@
 //! put it off. One at a time, whatever it is and wherever it comes from.
 
 use super::hand::refused;
+use super::naming;
 use super::page::{missing, soon};
 use super::shell::scroller;
-use super::naming;
 use super::unclear;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
@@ -58,7 +58,9 @@ impl Asked<'_> {
                     Doubt::Episode => format!("Which episode of {what} is this?"),
                     Doubt::Name if q.is_film() => format!("Is this {}?", q.title.as_ref().map(words::with_year).unwrap_or_default()),
                     Doubt::Name => format!("Which episode of {what} is this?"),
-                    Doubt::Downloads if q.count == 1 => format!("Did you remove a download from {}?", q.name.as_deref().unwrap_or("your downloader")),
+                    Doubt::Downloads if q.count == 1 => {
+                        format!("Did you remove a download from {}?", q.name.as_deref().unwrap_or("your downloader"))
+                    }
                     Doubt::Downloads => format!("Did you remove everything from {}?", q.name.as_deref().unwrap_or("your downloader")),
                     Doubt::Files => "Did you remove these files?".into(),
                     Doubt::Spoilt if q.title.is_some() => format!("No copy of {what} was any good"),
@@ -339,7 +341,17 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 l,
                 "Did you remove these?",
                 [
-                    answer(l, "no", "No, get them again", Some(if q.count == 1 { "arrtery asks for the same one once more." } else { "arrtery asks for the same ones once more." }), tell(Answer::Removed(false))),
+                    answer(
+                        l,
+                        "no",
+                        "No, get them again",
+                        Some(if q.count == 1 {
+                            "arrtery asks for the same one once more."
+                        } else {
+                            "arrtery asks for the same ones once more."
+                        }),
+                        tell(Answer::Removed(false)),
+                    ),
                     answer(
                         l,
                         "yes",
