@@ -25,7 +25,7 @@ TROUBLES = ("dead", "damaged", "locked", "slow", "fake")
 
 class Post:
     def __init__(self, name, title, units, height, source, group, posted, *, bytes=None, seed="", files=None, password="", pack=None,
-                 sites=("newznab", "newznab2")):
+                 sites=("newznab", "newznab2", "tide", "quay")):
         self.name, self.title, self.units, self.height, self.source, self.group = name, title, units, height, source, group
         self.posted, self.password, self.pack, self.sites = posted, password, pack, sites
         self.id = hashlib.sha1("|".join((name, title.key, seed)).encode()).hexdigest()[:20]
@@ -34,6 +34,7 @@ class Post:
         self.bytes = bytes or int(RATE[height, source] * GB * minutes / 60 * luck.uniform(0.88, 1.12))
         self.grabs = luck.randint(3, 900)
         self.parts = luck.randint(30, 90)
+        self.seeds = random.Random("seeds" + self.id).randint(4, 300)       # who shares it, where it is a torrent
         self.trouble = None         # one of TROUBLES, set by whoever runs the world
         self._files = files
 
@@ -94,7 +95,7 @@ class Post:
     def about(self, now):
         return {"id": self.id, "name": self.name, "title": self.title.key, "units": [u.key for u in self.units], "look": self.height,
                 "source": self.source, "group": self.group, "bytes": self.bytes, "posted": int(self.posted), "out": self.posted <= now,
-                "trouble": self.trouble, "password": self.password, "sites": list(self.sites)}
+                "trouble": self.trouble, "password": self.password, "seeds": self.seeds, "sites": list(self.sites)}
 
 
 SCENE = str.maketrans({"ø": "oe", "ö": "o", "å": "aa", "ä": "ae", "ü": "ue", "é": "e", "è": "e", "ñ": "n", "æ": "ae", "ß": "ss",
@@ -132,12 +133,12 @@ def _film(f):
     if f.year >= 2016:
         out.append(P(base + word + ".2160p.WEB-DL.DV.HDR.DDP5.1.Atmos.H.265-HARBR", 2160, "WEB-DL", "HARBR", 0.3))
     if f.year >= 2019:
-        out.append(P(base + word + ".2160p.UHD.BluRay.TrueHD.7.1.HEVC-LANTRN", 2160, "BluRay", "LANTRN", 42, sites=("newznab2",)))
+        out.append(P(base + word + ".2160p.UHD.BluRay.TrueHD.7.1.HEVC-LANTRN", 2160, "BluRay", "LANTRN", 42, sites=("newznab2", "tide", "quay")))
     luck = random.Random(f.key + "posts")
     if luck.random() < 0.4:
         out.append(P(base + word + ".REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR", 1080, "WEB-DL", "HARBR", 2))
     if luck.random() < 0.5:     # the same name again: another upload, another post
-        out.append(P(base + word + ".1080p.WEB-DL.DDP5.1.H.264-HARBR", 1080, "WEB-DL", "HARBR", 9, seed="again", sites=("newznab2",)))
+        out.append(P(base + word + ".1080p.WEB-DL.DDP5.1.H.264-HARBR", 1080, "WEB-DL", "HARBR", 9, seed="again", sites=("newznab2", "tide", "quay")))
     if luck.random() < 0.4:
         out.append(P(base + word + ".1080p.WEB.H264-MOSSY", 1080, "WEB-DL", "MOSSY", 0.6))
     if f.cinema < f.home and hasattr(f, "about") and f.key in ("tomorrows-bread",):

@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 
-from . import library, messy, newznab, opensubtitles, plextv
+from . import library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab
 from .catalogue import PEOPLE
 from .clock import iso, moment
 from .jellyfin import KEY as JELLYFIN_KEY, PASSWORD as JELLYFIN_PASSWORD
@@ -74,6 +74,9 @@ def overview(world, method, rest, ask):
         "newznab": {"address": b + "/newznab", "key": newznab.KEYS["newznab"]},
         "newznab2": {"address": b + "/newznab2", "key": newznab.KEYS["newznab2"]},
         "sabnzbd": {"address": b + "/sabnzbd", "key": SAB_KEY},
+        "torznab": {"address": b + "/torznab/1", "key": torznab.KEY},
+        "torznab2": {"address": b + "/torznab/2", "key": torznab.KEY},
+        "qbittorrent": {"address": b + "/qbittorrent", "name": qbittorrent.USER, "password": qbittorrent.PASSWORD, "key": qbittorrent.KEY},
         "plex": {"address": b + "/plex", "token": TOKEN},
         "jellyfin": {"address": b + "/jellyfin", "key": JELLYFIN_KEY, "name": "rowanhale", "password": JELLYFIN_PASSWORD},
         "tmdb": {"address": b + "/at/api.themoviedb.org", "key": TMDB_KEY},
@@ -95,7 +98,8 @@ def clock(world, method, rest, ask):
             # Downloads go on where they were.
             world.tick()
             world.clock.jump(seconds(ask["jump"]))
-            world.sabnzbd.clock_set(seconds(ask["jump"]))
+            for s in [world.sabnzbd] + list(world.sharers.values()):
+                s.clock_set(seconds(ask["jump"]))
         if yes(ask.get("stop", False)):
             world.clock.stop()
         if yes(ask.get("run", False)):
@@ -132,7 +136,8 @@ def posts(world, method, rest, ask):
         units = [need(world.catalogue.unit(k), "no unit " + k) for k in ask.get("units", [])] or list(t.units[:1])
         files = None if "files" not in ask else [(f["name"], f.get("text", "")) for f in ask["files"]]
         p = Post(ask["name"], t, units, int(ask.get("look", 1080)), ask.get("source", "WEB-DL"), ask.get("group", "HARBR"), moment(ask.get("posted", world.now())), bytes=ask.get("bytes"),
-                 seed=ask.get("seed", ""), password=ask.get("password", ""), files=files, sites=tuple(ask.get("sites", ("newznab", "newznab2"))))
+                 seed=ask.get("seed", ""), password=ask.get("password", ""), files=files, sites=tuple(ask.get("sites", ("newznab", "newznab2", "tide", "quay"))))
+        p.seeds = int(ask.get("seeds", p.seeds))
         if world.post(p.id):
             raise Wrong("there is that very post already. Give another `seed`")
         p.trouble = wanted_trouble(ask)
@@ -153,6 +158,8 @@ def posts(world, method, rest, ask):
                 p.password = ask["password"]
             if "bytes" in ask:
                 p.bytes = int(ask["bytes"])
+            if "seeds" in ask:
+                p.seeds = int(ask["seeds"])
             if "sites" in ask:
                 p.sites = tuple(s for s in (ask["sites"] or "").split(",") if s) if isinstance(ask["sites"], (str, type(None))) else tuple(ask["sites"])
     if rest and yes(ask.get("video", False)):
@@ -180,6 +187,15 @@ def sab(world, method, rest, ask):
     return world.sabnzbd.about()
 
 
+def sharer(name):
+    def look(world, method, rest, ask):
+        if method == "POST":
+            world.sharers[name].set(ask)
+            world.tick()
+        return world.sharers[name].about()
+    return look
+
+
 def trouble(world, method, rest, ask):
     name = rest or ask.get("service")
     if method == "POST":
@@ -205,7 +221,8 @@ def limits(world, method, rest, ask):
         if "vip" in ask:
             world.opensubtitles.vip = yes(ask["vip"])
     elif method == "POST":
-        site = world.services[ask.get("service", "newznab")]
+        name = ask.get("service", "newznab")
+        site = world.services["torznab"].trackers["1"] if name == "torznab" else world.services[name]
         for k, most, used in (("searches", "most_asks", "asks"), ("grabs", "most_grabs", "grabs")):
             if k in ask:
                 setattr(site, most, None if ask[k] in (None, "none") else int(ask[k]))
@@ -348,7 +365,7 @@ def snare(world, method, rest, ask):
     return world.snares
 
 
-PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
+PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "qbittorrent": sharer("qbittorrent"), "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
          "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard}
 
 
