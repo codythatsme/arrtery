@@ -21,6 +21,7 @@ import random
 import re
 import shutil
 
+from . import video
 from .serve import Reply, as_json, as_xml, element
 
 KEY, NZB_KEY = "pretend-sabnzbd-key", "pretend-sabnzbd-nzb-key"
@@ -179,11 +180,13 @@ class Sabnzbd:
         there = self.folder(job, "_UNPACK_")
         if os.path.isdir(there):
             return
+        sizes = job.post.sizes()
         for name, data in job.post.files():
             at = os.path.join(there, name)
             os.makedirs(os.path.dirname(at), exist_ok=True)
             with open(at, "wb") as f:
                 f.write(data)
+            video.grow(at, sizes.get(name, 0))
 
     def end(self, job, at, prefix):
         there, final = self.folder(job, "_UNPACK_"), self.folder(job, prefix)

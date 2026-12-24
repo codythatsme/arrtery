@@ -148,8 +148,13 @@ class World:
         return self.services[site].find(ident) if site in ("newznab", "newznab2") else None
 
     def hash(self, post):
+        return self.hashes(post)[0]
+
+    def hashes(self, post):
+        """Of its video as `posts/<id>` hands it over, and as it is on the disk of whoever downloaded it."""
         if post.id not in self._hashes:
-            self._hashes[post.id] = next(video.moviehash(data) for name, data in post.files() if name.endswith(".mkv"))
+            name, data = next((n, d) for n, d in post.files() if n.endswith(".mkv"))
+            self._hashes[post.id] = (video.moviehash(data), video.moviehash(data, post.sizes().get(name, 0)))
         return self._hashes[post.id]
 
     def person(self, key):

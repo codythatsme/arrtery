@@ -2,9 +2,14 @@
 /// many as somebody connects, and each waits under a name: "seek", "grabber 3".
 namespace app
 
+/// What the tasks that look for things and fetch them share with each other and with the requests that ask about them.
+pub bundle Fetching = { Calls, Desks, Lines, Finds }
+
 pub shareable service Calls {
     /// There is something to do for this one now. When nobody waits under that name, the next who does goes on at once.
     fn wake(who: str)
+    /// Something changed that may be about anybody.
+    fn wake_all()
     /// Waits for `wake`, or for so long. False: arrtery is stopping.
     fn rest(who: str, ms: u64) -> bool
     /// Nobody will wait under this name again.
@@ -23,6 +28,7 @@ pub layer Calls.Kept: Calls {
     let names: std.sync.Mutex<Vec<str>> = nobody_waits()
     defer forget_names(move names)
     fn wake(who: str) { nudge(bells[seat_of(names, who)]) }
+    fn wake_all() { for b in bells { nudge(b) } }
     fn rest(who: str, ms: u64) -> bool { wait_ms(bells[seat_of(names, who)], ms) }
     fn leave(who: str) { names.with { mut n => { if n.find_index({ x => x == who }) is .Some(i) { n[i] = "" } } } }
     fn open() -> bool { !bells[0].is_closed() }

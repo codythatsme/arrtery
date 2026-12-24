@@ -9,22 +9,43 @@ namespace store
     here: u64
     of: u64
     bytes: u64
+    wanted: u64 = 0                       // how many of its units are being looked for
 }
-struct Remembered { changed: u64, until: u64, glance: Glance }
+/// `sign`: what the world was like, for a title about which that says something. Empty for all others.
+struct Remembered { changed: u64, until: u64, sign: str, glance: Glance }
 struct Memo { away: str = "", all: Map<u64, Remembered> = Map.new() }
+
+/// What is not in the database and bears on what is true of a title.
+pub struct Abroad {
+    away: Vec<str> = []                   // roots that cannot be seen
+    desks: Vec<core.Desk> = []
+    names: Vec<arrtery.Pair> = []         // what each connection is called
+    films: str = ""                       // why no film can be looked for or fetched, if that is so
+    shows: str = ""
+}
+pub fn Abroad.around(a: Abroad, kind: arrtery.Kind, x: core.Around) -> core.Around {
+    core.Around { away: a.away.clone(), desks: a.desks.clone(), names: a.names.clone(), nowhere: if kind == .Film { a.films.clone() } else { a.shows.clone() }, ..x.clone() }
+}
+/// All of it that can be read on a title, but for the roots.
+fn Abroad.sign(a: Abroad) -> str {
+    let out = "${a.films}|${a.shows}"
+    for d in a.desks { out.push("|${d.id.n}${if d.snag is .Some(s) { " ${s.said}" } else { "" }}") }
+    for n in a.names { out.push("|${n.value}") }
+    out
+}
 
 /// What was worked out about titles, kept in memory.
 pub shareable service Glances {
     /// One for each of `titles`, which are ids with their `changed`. Those that are not remembered are worked out now.
-    /// `away`: roots that cannot be seen.
-    fn of(titles: Vec<(u64, u64)>, away: Vec<str>, now: u64) -> Map<u64, Glance> fails { native.DbTrouble }
+    fn of(titles: Vec<(u64, u64)>, abroad: Abroad, now: u64) -> Map<u64, Glance> fails { native.DbTrouble }
 }
 
 pub layer Glances.Kept: Glances needs { native.Db } {
     let memo: std.sync.Mutex<Memo> = empty_memo()
     defer drop_memo(move memo)
-    fn of(titles: Vec<(u64, u64)>, away: Vec<str>, now: u64) -> Map<u64, Glance> fails { native.DbTrouble } {
-        let gone = std.text.join(away, " ")
+    fn of(titles: Vec<(u64, u64)>, abroad: Abroad, now: u64) -> Map<u64, Glance> fails { native.DbTrouble } {
+        let gone = std.text.join(abroad.away, " ")
+        let sign = abroad.sign()
         let out: Map<u64, Glance> = Map.new()
         let stale: Vec<u64> = memo.with { mut m => {
             // A root that comes or goes changes what is true of everything in it.
@@ -32,7 +53,7 @@ pub layer Glances.Kept: Glances needs { native.Db } {
             let stale: Vec<u64> = []
             for t in titles {
                 match m.all.get_view(t.0) {
-                    .Some(r) if r.changed == t.1 && now < r.until => out.insert(t.0, r.glance.clone())
+                    .Some(r) if r.changed == t.1 && now < r.until && (r.sign == "" || r.sign == sign) => out.insert(t.0, r.glance.clone())
                     _ => stale.push(t.0)
                 }
             }
@@ -43,7 +64,7 @@ pub layer Glances.Kept: Glances needs { native.Db } {
             let some = stale.slice(from, std.num.min(from + AT_ONCE, stale.len()))
             from += AT_ONCE
             let done: Vec<(u64, Remembered)> = []
-            for f in folios(.These { ids: some })? { done.push((f.title.id.n, work_out(f, away, now))) }
+            for f in folios(.These { ids: some })? { done.push((f.title.id.n, work_out(f, abroad, sign, now))) }
             for d in done { out.insert(d.0, d.1.glance.clone()) }
             memo.with { mut m => { if m.away == gone { for d in done { m.all.insert(d.0, d.1.clone()) } } } }
         }
@@ -55,15 +76,16 @@ const AT_ONCE: u64 = 250
 fn empty_memo() -> std.sync.Mutex<Memo> { std.sync.Mutex.new(Memo {}) }
 fn drop_memo(move m: std.sync.Mutex<Memo>) { let _ = std.sync.Mutex.into_inner(move m) }
 
-fn work_out(f: Folio, away: Vec<str>, now: u64) -> Remembered {
-    let s = core.summary(f.title, f.units, core.Around { away: away.clone(), ..f.around.clone() }, now)
+fn work_out(f: Folio, abroad: Abroad, sign: str, now: u64) -> Remembered {
+    let s = core.summary(f.title, f.units, abroad.around(f.title.name.kind, f.around), now)
     let bytes: u64 = 0
     for x in f.around.files { bytes += x.bytes }
     // Without anybody writing anything, only the time changes it: when something comes out, or is looked for again.
     let until = now + 6 * 3_600
     for u in f.units { if core.out_at(f.title, u) is .Some(at) && at > now { until = std.num.min(until, at) } }
     if s.next_try is .Some(at) { until = std.num.min(until, std.num.max(at, now + 1)) }
-    Remembered { changed: f.changed, until, glance: Glance { is: s.is, said: s.said.clone(), here: s.here + s.suspect, of: s.units, bytes } }
+    let depends = s.wanted > 0 || !f.around.orders.is_empty()
+    Remembered { changed: f.changed, until, sign: if depends { sign.clone() } else { "" }, glance: Glance { is: s.is, said: s.said.clone(), here: s.here + s.suspect, of: s.units, bytes, wanted: s.wanted } }
 }
 
 // ---- lists

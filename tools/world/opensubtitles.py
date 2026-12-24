@@ -140,7 +140,7 @@ class OpenSubtitles:
         return as_json({"total_pages": (len(rows) + 49) // 50, "total_count": len(rows), "per_page": 50, "page": page, "data": rows[(page - 1) * 50:page * 50]})
 
     def hashes(self, unit, wanted):
-        return any(self.world.hash(p) == wanted for p in self.world.posts if p.units == [unit] and p.posted <= self.world.now())
+        return any(wanted in self.world.hashes(p) for p in self.world.posts if p.units == [unit] and p.posted <= self.world.now())
 
     def row(self, u, s, wanted):
         number, lang, post, traits = s
@@ -156,7 +156,7 @@ class OpenSubtitles:
                       "files": [{"file_id": number, "cd_number": 1, "file_name": release + ".srt"}]}
         attributes.update(traits)
         if wanted:
-            attributes["moviehash_match"] = bool(post and len(post.units) == 1 and self.world.hash(post) == wanted)
+            attributes["moviehash_match"] = bool(post and len(post.units) == 1 and wanted in self.world.hashes(post))
         return {"id": str(number), "type": "subtitle", "attributes": attributes}
 
     def download(self, r, signed_in):

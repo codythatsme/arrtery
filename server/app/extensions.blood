@@ -52,6 +52,24 @@ fn knock(part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside 
 fn unknown(part: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "This version of arrtery does not know $part." } }
 pub fn part_of(id: str) -> Option<arrtery.Part> { every_part().find({ p => p.id == id }) }
 
+/// Keeps a source for as long as its settings stay as they are: a layer remembers things between two questions, such as
+/// what a site can do and which password it named beside an offer.
+fn hold_source(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs { Outside, Holding } fails { arrtery.Snag } {
+    let hidden = secrets_in(c.connection.part, kit)
+    match c.connection.part {
+        "newznab" => provide { newznab.Newznab(kit) } { serve_source(c, hidden, development) }
+        _ => fail unknown(c.connection.name)
+    }
+}
+/// The same for a grabber. `me`: what it knows this arrtery by.
+fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs { Outside, Holding, core.Shelf, core.Ledger } fails { arrtery.Snag } {
+    let hidden = secrets_in(c.connection.part, kit)
+    match c.connection.part {
+        "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { tend_grabber(c, hidden, kit.me, development) }
+        _ => fail unknown(c.connection.name)
+    }
+}
+
 // ---- what can be done with a part of each kind
 
 /// `Try`: is it what we think it is, and does it let us in? The smallest question that shows both.

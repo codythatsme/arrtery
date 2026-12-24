@@ -1,0 +1,121 @@
+namespace store
+
+fn an_offer(name: str) -> arrtery.Offer { arrtery.Offer { key: "k/$name", title: name.clone(), kind: "text/x-test", bytes: 7, posted: 9 } }
+fn sought_ids() -> Vec<u64> needs { native.Db } fails { native.DbTrouble } { sought()?.map({ s => s.id }) }
+
+test "what is wanted and not here is sought, and so is another copy of what is here, until one comes" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        assert sought_ids()?.is_empty() && want_title(t, .Season { season: 1 }, NOW)? && sought_ids()? == [t.n]
+        for e in 1u64..=9 { let _ = put(t, e, "$e.mkv")? }
+        assert sought_ids()?.is_empty()
+        let before = folio(t)?
+        want_again([core.UnitId { n: 3 }], NOW + 5)?
+        let .Some(f) = folio(t)? else { return assert false }
+        assert sought_ids()? == [t.n] && f.around.again == [core.UnitId { n: 3 }] && before is .Some(b) && f.changed > b.changed
+        let _ = put(t, 3, "3 again.mkv")?
+        assert sought_ids()?.is_empty() && folio(t)? is .Some(g) && g.around.again.is_empty()
+        // Taken out, nothing of it is sought.
+        want_again([core.UnitId { n: 3 }], NOW + 9)?
+        let _ = remove_title(t, true, NOW + 10)?
+        assert sought_ids()?.is_empty() && title_of(core.UnitId { n: 3 })? is .None
+    } }
+}
+test "a hunt is kept whole, and forgotten when somebody new can be asked" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let h = core.Hunt { unit: core.UnitId { n: 2 }, looked: NOW, tries: 3, found: 4, asks: 1, said: "It is only 720p.", until: NOW + 99, turn: true }
+        // The second unit is gone meanwhile.
+        keep_hunts([h.clone(), core.Hunt { unit: core.UnitId { n: 999 }, ..h.clone() }])?
+        assert folio(t)? is .Some(f) && f.around.hunts == [h]
+        look_again_since(NOW + 1)?
+        assert folio(t)? is .Some(g) && g.around.hunts[0].looked == NOW
+        look_again_since(NOW - 10)?
+        assert folio(t)? is .Some(k) && k.around.hunts[0].looked == 0 && k.around.hunts[0].tries == 3
+    } }
+}
+test "who asks may say that it need not be out, and what is given up stays so until somebody asks again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        assert want_title(t, .All, NOW)?
+        want_early(t)?
+        assert folio(t)? is .Some(f) && f.around.wants[0].early
+        assert want_title(t, .All, NOW + 1)? && folio(t)? is .Some(g) && !g.around.wants[0].early
+        give_up_units([core.UnitId { n: 2 }], NOW - 100)?
+        assert wanted_units(t)? == "101111111" && want_title(t, .All, NOW + 2)? && wanted_units(t)? == "111111111"
+    } }
+}
+test "a source's day is counted by the source where it counts, and ends" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let c = connect("somewhere", "Somewhere", Map.new(), 1)?
+        spent(c, 2, .None, NOW)?
+        assert source_state(c)? is .None
+        spent(c, 1, .Some(arrtery.Spent { used: 40, per_day: 100 }), NOW)?
+        spent(c, 3, .None, NOW + 10)?
+        assert source_state(c)? == .Some(SourceState { connection: c, mark: "", looked: 0, per_day: 100, used: 43, renews: NOW + 86_400 })
+        keep_mark(c, "9 a", NOW + 11)?
+        spent(c, 1, .None, NOW + 90_000)?
+        assert source_state(c)? == .Some(SourceState { connection: c, mark: "9 a", looked: NOW + 11, per_day: 100, used: 1, renews: NOW + 176_400 })
+        spent(c, 1, .Some(arrtery.Spent { used: std.u64.MAX, per_day: std.u64.MAX }), NOW + 90_001)?
+        disconnect(c)?
+        assert source_state(c)? is .None
+        keep_mark(c, "too late", NOW)?
+        assert source_state(c)? is .None
+    } }
+}
+test "a habit answers the other questions about the same people" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        for n in ["Harbour.Lights.S01E01.1080p.WEB-EXAMPLE", "Harbour.Lights.S01E02.1080p.WEB-EXAMPLE", "Harbour.Lights.S01E02.1080p.WEB-SOMEBODY"] { ask_name(t, Unsure { name: n.clone(), said: "?", could_be: [core.UnitId { n: 1 }] }, NOW)? }
+        let h = core.Habit { crew: core.crew_of("Harbour.Lights.S01E01.1080p.WEB-EXAMPLE"), how: "yes" }
+        keep_habit(t, h, NOW)?
+        assert habits(t)? == [h] && asked_names()?.map({ a => a.name.clone() }) == ["Harbour.Lights.S01E02.1080p.WEB-SOMEBODY"]
+        drop_names(t, ["Harbour.Lights.S01E02.1080p.WEB-SOMEBODY"])?
+        assert asked_names()?.is_empty()
+    } }
+}
+test "a suggestion is made once, is a pick when the owner says yes, and is not made again after a no" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let s = Suggested { id: 0, title: t, units: [core.UnitId { n: 1 }, core.UnitId { n: 2 }], source: core.ConnectionId { n: 4 }, offer: an_offer("Better"), look: .Some(.P720), why: "It is sharper.", made: NOW }
+        assert suggest(s)? && !suggest(Suggested { units: [core.UnitId { n: 2 }], ..s.clone() })?
+        let .Some(one) = suggestions()?.get_cloned(0) else { return assert false }
+        assert one.offer == s.offer && one.units == s.units && one.why == s.why && one.look == s.look
+        assert answer_suggestion(one.id, false, NOW)? == .Some(t) && answer_suggestion(one.id, true, NOW)? is .None && picks()?.is_empty()
+        assert !suggest(s)? && suggest(Suggested { look: .Some(.P1080), ..s.clone() })?
+        let .Some(two) = suggestions()?.get_cloned(0) else { return assert false }
+        assert answer_suggestion(two.id, true, NOW)? == .Some(t) && suggestions()?.is_empty()
+        let p = picks()?
+        assert p.len() == 1 && p[0].offer == s.offer && p[0].units == s.units && p[0].source == s.source && p[0].title == t
+        drop_pick(p[0].id)?
+        assert picks()?.is_empty()
+        // What was said yes to is over, and may be suggested again one day.
+        assert suggest(Suggested { units: [core.UnitId { n: 5 }], ..s.clone() })?
+        drop_suggestions([core.UnitId { n: 5 }])?
+        assert suggestions()?.is_empty()
+    } }
+}
+test "what the owner said about somebody else's job is kept for as long as the job is there" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        for j in ["a", "b", "b"] { settle_stray(1, j, NOW)? }
+        settle_stray(2, "a", NOW)?
+        tidy_strays(1, ["b", "c"])?
+        assert strays_settled(1)? == ["b"] && strays_settled(2)? == ["a"]
+    } }
+}
+test "what is known outside is said of the titles it is about, and only those are worked out again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } { provide { Glances.Kept } {
+        let t = library()?
+        assert want_title(t, .All, NOW)?
+        let c = folio(t)?
+        let at: Vec<(u64, u64)> = [(t.n, if c is .Some(f) { f.changed } else { 0 })]
+        let said = Glances.of(at, Abroad {}, NOW)?
+        assert said.get_view(t.n) is .Some(g) && g.wanted == 9 && g.is == .Wanted
+        let none = Glances.of(at, Abroad { shows: "There is nowhere to look." }, NOW)?
+        assert none.get_view(t.n) is .Some(x) && x.is == .Wanted && x.said == "9 still to be found. There is nowhere to look."
+        let a = Abroad { shows: "There is nowhere to look.", films: "No." }.around(.Show, core.Around {})
+        assert a.nowhere == "There is nowhere to look."
+    } } }
+}
