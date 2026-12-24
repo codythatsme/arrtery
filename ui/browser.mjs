@@ -975,9 +975,18 @@ if (real) {
     await p.see('Good. That one it is.');
     await p.until('the page of the film', () => p.run(`/title\\/\\d+$/.test(location.hash)`));
     await p.press('Activity', 'link');
-    await p.press(await named(p, 'Copperwing', 'button'), 'button');
+    await p.press('Copperwing');
     await p.see('Copperwing.2025.720p');
     await p.picture('evening-choosing-2-chosen');
+    // Not that one after all. The next one comes by itself, and is not the same.
+    await p.press('Try another copy: Copperwing', 'button');
+    await p.see('Trying another one.');
+    await p.until('the first to go', async () => !(await p.words()).includes('Copperwing.2025.720p'));
+    await p.see('One thing is on its way.');
+    const { now } = await p.run(`fetch('api/orders').then((r) => r.json())`);
+    if (now.length !== 1 || now[0].name.includes('720p')) throw new Error(`the same copy was fetched again: ${JSON.stringify(now)}`);
+    // How far it is changes its name every few seconds, and what it is called does not.
+    await p.press('Copperwing');
     await p.press('Stop: Copperwing', 'button');
     await p.see('Nothing is on its way right now.');
     await p.press('Library', 'link');
