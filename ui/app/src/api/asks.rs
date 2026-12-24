@@ -288,6 +288,10 @@ pub fn ask_for(what: &Found, part: HowMuch, quality: Option<Choice>) -> Ask<Aske
 pub fn want(id: u64, part: HowMuch) -> Ask<Done> {
     post(format!("/api/titles/{id}/want"), part.into(json!({})))
 }
+/// All of it, looked for at once although it is not out yet.
+pub fn want_early(id: u64) -> Ask<Done> {
+    post(format!("/api/titles/{id}/want"), json!({"want": "all", "early": true}))
+}
 /// A look and size of its own, or the usual one again.
 pub fn set_own_quality(id: u64, quality: Option<Choice>) -> Ask<Done> {
     put(format!("/api/titles/{id}/quality"), json!({"own": quality}))

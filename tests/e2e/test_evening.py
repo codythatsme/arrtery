@@ -43,6 +43,13 @@ class Evening(Fetching):
         self.assertEqual(self.titles()["Slow Thunder"]["status"], "here")
         self.no_strangers()
 
+    def test_a_copy_is_chosen_by_hand_and_stopped(self):
+        self.world("sab", seconds=600)
+        self.play("evening-choosing")
+        self.assertEqual(self.orders()["now"], [])
+        self.eventually(lambda: not self.world("sab")["queue"], what="the client to let it go")
+        self.no_strangers()
+
     def test_what_somebody_did_at_the_client_is_seen_and_asked_about(self):
         # A title we know and nobody asked for, downloaded by hand.
         self.ask_for("marrow-and-tin", want="none")

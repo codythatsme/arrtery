@@ -65,16 +65,16 @@ Small, known, and nobody's milestone yet.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
 - While a large file is copied to another disk its grabber is not looked at. Everything else goes on.
 - A film in a language that nobody asked for is not refused when only the inside says so, though it is known then.
-- Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.
 - A film copied as a disc with `.vob` files is not seen at all.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What a media server in a container calls our folders has no setting yet: `Kit.roots` says our own paths. A grabber's folder has one.
 - Whether arrtery may read and write in the folder of a grabber is not tried when that is connected, only whether it is there.
 - A folder whose name a catalogue always answers with an error is tried again and again, further and further apart, and the first day does not end before it is settled.
-- The page of a title offers to choose a copy, to try another one and to get what is missing. Until milestone 2 has their addresses, pressing those says that this part is not built yet, and Activity and Requests say so as well.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
 - OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
 - Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
 - Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
 - SABnzbd takes a job out of its queue a moment before it shows it in its history. Should arrtery be killed after it handed an order over and before it wrote that down, and start again in that very moment, the order is added twice.
+- A download that arrtery cannot name can only be forgotten in the app. `POST /api/strays/{id}` takes `units` already, and what is missing is a way to choose them.
+- Looking for one episode cannot be stopped by itself in the app, only for the whole show or by stopping its download.

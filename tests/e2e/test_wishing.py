@@ -229,7 +229,7 @@ class Shapes(Wishes):
                 self.assertEqual(a.status, 200, a)
                 self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
                 seen += 1
-        self.assertEqual(seen, 9)
+        self.assertGreater(seen, 12)
 
 
 class Messages(Wishes):

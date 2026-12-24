@@ -104,7 +104,7 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
         (
             "GET /api/orders",
             with("orders.json", |o| {
-                o["now"][0]["question"] = "e118-1f3c".into();
+                o["now"][0]["question"] = "e38-f5120".into();
                 o["now"][0]["status"] = "ordered".into();
             }),
         ),
@@ -166,7 +166,7 @@ fn what_vanished_is_said_once() {
 #[test]
 fn the_page_of_a_title_asks_for_its_password_as_well() {
     let orders = with("orders.json", |o| {
-        o["now"][0]["question"] = "p112".into();
+        o["now"][0]["question"] = "p41".into();
         o["now"][0]["status"] = "ordered".into();
     });
     let title = with("title.json", |t| t["seasons"][0]["units"][4]["status"] = "ordered".into());
@@ -181,11 +181,11 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
 
 #[test]
 fn what_nobody_ordered_goes_into_the_library_or_is_forgotten() {
-    let stage = Stage::new(&[("POST /api/strays/3-nzo_77fmq1", no(503, "away", "SABnzbd is not answering."))]);
+    let stage = Stage::new(&[("POST /api/strays/3-SABnzbd_nzo_j1k2l3", no(503, "away", "SABnzbd is not answering."))]);
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Found in SABnzbd");
     press(&mut rt, "button", "Put it in the library: Low Tide Radio, season 3, episode 1");
-    assert_eq!(body(&stage, Method::Post), ("/api/strays/3-nzo_k2x9ab".into(), json!({"do": "file"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/strays/3-SABnzbd_nzo_d4e5f6".into(), json!({"do": "file"})));
     see(&rt, "Low Tide Radio, season 3, episode 1 goes into your library.");
     assert!(!sees(&rt, "Nobody ordered this here."));
     // What we have, and what is no film, has no place in the library.
@@ -264,7 +264,7 @@ fn the_news_goes_back_as_far_as_there_is_any() {
 
 #[test]
 fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
-    let stage = Stage::new(&[("GET /api/questions", question(0)), ("POST /api/questions/p112", Says::Nothing)]);
+    let stage = Stage::new(&[("GET /api/questions", question(0)), ("POST /api/questions/p41", Says::Nothing)]);
     let mut rt = open(&stage, Route::Home);
     press(
         &mut rt,
@@ -276,10 +276,10 @@ fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
     assert_eq!(focus(&rt), "Password");
     type_into(&mut rt, "password", "tide 42");
     press(&mut rt, "button", "Try it");
-    assert_eq!(body(&stage, Method::Post), ("/api/questions/p112".into(), json!({"password": "tide 42"})));
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/p41".into(), json!({"password": "tide 42"})));
     see(&rt, "arrtery is not answering.");
     assert_eq!(rt.state.hand.word.text, "tide 42", "nobody types it twice");
-    stage.say("POST /api/questions/p112", Says::File("done.json"));
+    stage.say("POST /api/questions/p41", Says::File("done.json"));
     press(&mut rt, "button", "Try it");
     see(&rt, "Nothing left to ask.");
 }
@@ -289,7 +289,7 @@ fn whoever_does_not_know_the_password_gets_another_copy() {
     let stage = Stage::new(&[("GET /api/questions", question(0))]);
     let mut rt = open(&stage, Route::Questions);
     press(&mut rt, "button", "Take another copy");
-    assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o112?then=next");
+    assert_eq!(body(&stage, Method::Delete).0, "/api/orders/o41?then=next");
     see(&rt, "Trying another copy.");
 }
 
@@ -302,7 +302,7 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     press(&mut rt, "button", "Ask me later");
     see(&rt, "Which episode is this?");
     press(&mut rt, "button", "The Long Table. Season 1, episode 7. Not here yet");
-    assert_eq!(body(&stage, Method::Post), ("/api/questions/e118-1f3c".into(), json!({"units": [2407]})));
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/e38-f5120".into(), json!({"units": [2705]})));
     see(&rt, "Did you remove these?");
     assert_eq!(focus(&rt), "Did you remove these?", "the next question has the keyboard");
     see(&rt, "Glasshouse.Nine.S01E06.1080p.WEB.H264-EXAMPLE");
@@ -560,6 +560,21 @@ fn a_hundred_copies_that_will_not_do_are_folded() {
     assert_eq!(anyway(&rt), 103);
 }
 
+#[test]
+fn a_film_that_is_not_out_can_be_looked_for_already() {
+    let later = with("title.wanted.json", |t| {
+        t["status"] = "not_out".into();
+        t["unit"]["status"] = "not_out".into();
+        t["unit"]["airs"] = "2027-01-08".into();
+        t["said"] = Value::Null;
+    });
+    let stage = Stage::new(&[("GET /api/titles/31", later)]);
+    let mut rt = open(&stage, Route::Title(31));
+    see(&rt, "Comes out on 8 January.");
+    press(&mut rt, "button", "Look for it already: Moth Season");
+    assert_eq!(body(&stage, Method::Post), ("/api/titles/31/want".into(), json!({"want": "all", "early": true})));
+}
+
 // ---- news from the server
 
 #[test]
@@ -591,4 +606,17 @@ fn what_was_answered_does_not_come_back_with_an_older_answer() {
     assert!(rt.state.wanted().all(|w| w.id != 71));
     assert_eq!(proof::faults(&rt), Vec::<String>::new());
     rt.update(|m, _| m.search = TextEdit::default());
+}
+
+#[test]
+fn by_keyboard_the_next_one_is_at_hand_when_one_is_answered() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Requests);
+    while focus(&rt) != "Yes to Moth Season" {
+        key(&mut rt, Key::Tab);
+        settle(&mut rt);
+    }
+    key(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(focus(&rt), "Open The Night Gardeners");
 }
