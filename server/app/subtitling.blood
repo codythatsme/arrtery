@@ -16,6 +16,8 @@ struct Round {
     fails: u64 = 0
     host: str = ""                        // what the site is called where it names itself
 }
+/// Whatever was next has to be found out anew.
+fn Round.start_over(mut r: Round) { r.queue = []; r.stamp = "" }
 /// How long the queue is good for, and how many are in it.
 const QUEUE: u64 = 200
 /// So many are fetched for one file in one go. When none of them is right, there is something odd about it.
@@ -70,6 +72,8 @@ fn count(v: Visit, mut r: Round, ms: u64) needs { arrtery.Subtitles, Captioning 
             r.fails = 0
             r.count_at = ms + v.pace(3 * 3_600_000, 3_000)
             let known = store.allowance(v.id, now)?
+            // Somebody may be next now who could not be before.
+            if known != x { r.stamp = "" }
             if x is .Some(y) {
                 // When their day is over they say only to whoever asked for one too many.
                 let renews = if y.renews > 0 { y.renews } else if known is .Some(k) && y.left == 0 { k.renews } else { 0 }
@@ -91,7 +95,7 @@ fn trouble(v: Visit, mut r: Round, s: arrtery.Snag, ms: u64) needs { Captioning 
     let now = Now.seconds()
     let known = s.until > now
     r.look_at = ms + if known { v.pace(std.num.min((s.until - now) * 1_000, 3_600_000), 1_000) } else { v.after_trouble(r.fails, 3_600_000) }
-    r.queue = []
+    r.start_over()
     v.heard(.Some(s.clone()))?
 }
 
@@ -101,7 +105,8 @@ fn trouble(v: Visit, mut r: Round, s: arrtery.Snag, ms: u64) needs { Captioning 
 fn line_up(v: Visit, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fails { native.DbTrouble } {
     let now = Now.seconds()
     let stamp = store.lack_stamp()?
-    let due = r.next > 0 && now >= r.next
+    // Once an hour in any case: only the time may have changed something.
+    let due = (r.next > 0 && now >= r.next) || ms >= r.made_at + v.pace(3_600_000, 5_000)
     // Going through all files takes a moment, and on a first day something changes every second.
     if !hurry && (stamp == r.stamp && !due || ms < r.made_at + v.pace(30_000, 300)) { return }
     r.stamp = stamp
@@ -165,19 +170,21 @@ fn goes_first(id: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble 
 // ---- one file
 
 /// Everything about a file that subtitles are looked for.
-struct Shoot { reel: core.Reel, file: core.File, about: arrtery.Heard }
+struct Shoot { reel: core.Reel, file: core.File, about: arrtery.Heard, new: bool }
 fn shoot_of(id: core.FileId, now: u64) -> Option<Shoot> needs { arrtery.Subtitles, Captioning } fails { native.DbTrouble, arrtery.Snag } {
     let title = store.title_with(id)? ?? { return .None }
     let f = store.folio(title)? ?? { return .None }
     let file = f.around.files.find({ x => x.id == id }) ?? { return .None }
-    let reel = core.Reel.of(f.title, f.units, file, store.rate_of(id)?, now < file.added + core.BETTER_COME)
+    // What was in the folder before arrtery came is not new, whenever arrtery saw it first.
+    let new = !store.was_there(id)?
+    let reel = core.Reel.of(f.title, f.units, file, store.rate_of(id)?, new && now < file.added + core.BETTER_COME)
     let n: Option<core.Number> = if reel.units.get_cloned(0) is .Some(u) { u.number(.Aired) } else { .None }
     let (bytes, first, last) = ends_of(file.place)?
     let about = arrtery.Heard {
         name: f.title.name.clone(), season: if n is .Some(x) { .Some(x.season) } else { .None }, episode: if n is .Some(x) { .Some(x.episode) } else { .None }
         file: if file.post != "" { file.post.clone() } else { core.name_of(file.place.path) }, bytes, print: arrtery.Subtitles.print(bytes, first, last)
     }
-    .Some(Shoot { reel, file, about })
+    .Some(Shoot { reel, file, about, new })
 }
 /// By its size, its beginning and its end the sites know a file, whatever it is called.
 fn ends_of(at: arrtery.Place) -> (u64, Vec<u8>, Vec<u8>) needs { native.Db, native.Disk, Puts, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
@@ -246,7 +253,7 @@ fn look_for(v: Visit, mut r: Round, s: core.Short, ms: u64) needs { arrtery.Subt
         // The disk is in the way, and none of these can be blamed for it.
         arrtery.Snag { said, .. } => {
             note("Subtitles have to wait: $said")
-            r.queue = []
+            r.start_over()
             r.look_at = ms + v.pace(60_000, 500)
             return
         }
@@ -270,8 +277,8 @@ fn settle_need(v: Visit, mut r: Round, j: Shoot, n: core.Need, turn: core.Haste,
     for f in fits {
         if !f.good() || tries >= TRIES_AT_ONCE { break }
         if !core.may_fetch(store.allowance(v.id, now)?, turn, now) {
-            // It is there and will be fetched. Nobody needs to look for it again before that.
-            r.next = 0
+            // It is there, and is fetched when the day allows it.
+            r.start_over()
             return false
         }
         match bring_text(v, mut r, j, n, found[f.at], f.near, false, ms)? {
@@ -286,11 +293,13 @@ fn settle_need(v: Visit, mut r: Round, j: Shoot, n: core.Need, turn: core.Haste,
     }
     let was = store.quests_of(j.file.id)?.find({ q => q.connection == v.id && q.language == n.language && q.foreign_only == n.foreign_only })
     let count = (if was is .Some(q) { q.tries } else { 0u32 }) + 1
-    let next = if tries >= TRIES_AT_ONCE { now + 86_400 } else { core.look_again_at(now, count, j.file.added, j.file.id) }
+    let next = if tries >= TRIES_AT_ONCE { now + 86_400 } else { core.look_again_at(now, count, j.new && now < j.file.added + core.NEW_FOR, j.file.id) }
     let waits = fits.any({ f => !f.no.is_empty() && f.no.all({ x => x == .Waits }) })
     if waits { next = std.num.min(next, j.file.added + core.BETTER_COME) }
+    next = std.num.max(next, now + 60)
+    r.next = sooner(r.next, next)
     let said = if waits { core.Unlike.Waits.said() } else if last != "" { "What ${v.name} had was no good: ${last}" } else if fits.is_empty() { "${v.name} has none yet." } else { "${v.name} has none that are for this copy." }
-    store.keep_quest(store.Quest { file: j.file.id.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: count, next: std.num.max(next, now + 60), said })?
+    store.keep_quest(store.Quest { file: j.file.id.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: count, next, said })?
     // Whoever pressed has had their look.
     if turn == .Asked && goes_last(v.id)? { store.unsay_of_text(j.file.id, n)? }
     true
@@ -308,7 +317,7 @@ fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption
     // Every one that is fetched counts, so first whether there is somewhere to put it.
     try { spot(j.file.place)?.stands()? } catch { arrtery.Snag { said, .. } => {
         note("Subtitles have to wait: $said")
-        r.queue = []
+        r.start_over()
         r.look_at = ms + v.pace(60_000, 500)
         return .Later
     } }
@@ -337,7 +346,7 @@ fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption
     let sheet = captions.open(bytes.view_of(), n.language) catch { captions.Unreadable { said } => return .Wrong { said } }
     sheet.clean(r.host)
     let f = sheet.facts()
-    let script = core.Script { cues: f.cues, last_ms: f.last_ms, halves: f.jumps > 0 && sheet.form != .Ass, stranger: if f.sure && !captions.are_kin(f.language, n.language) { f.language.clone() } else { "" } }
+    let script = core.Script { cues: f.cues, last_ms: f.last_ms, halves: f.halves, stranger: if f.sure && !captions.are_kin(f.language, n.language) { f.language.clone() } else { "" } }
     match core.judge_script(j.reel, n, script, c.rate, near) {
         .Good { by } => if by.0 != by.1 { sheet.stretch(by) }
         .Bad { said } => if !chosen || f.cues == 0 { return .Wrong { said } }
@@ -353,7 +362,7 @@ fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption
     } catch {
         arrtery.Snag { said, .. } => {
             problem("Subtitles for ${core.name_of(j.file.place.path)}: $said")
-            r.queue = []
+            r.start_over()
             r.look_at = ms + v.pace(300_000, 1_000)
             return .Later
         }

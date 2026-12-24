@@ -66,10 +66,15 @@ test "advertisements go, and what is said in the film stays" {
 }
 test "times out of order are put in order, and two halves are noticed" {
     let s = read("1\n00:00:05,000 --> 00:00:04,000\nb\n\n2\n00:00:01,000 --> 00:00:02,000\na\n")?
-    assert texts(s) == ["a", "b"] && s.jumps == 0 && times(s) == "1000-2000 5000-7000"
+    assert texts(s) == ["a", "b"] && s.back == 0 && times(s) == "1000-2000 5000-7000"
     let halves = ""
     for half in 0..2u64 { for i in 0..40u64 { halves.push("${half * 40 + i + 1}\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") } }
-    assert read(halves)?.facts().jumps == 1
+    assert read(halves)?.facts().halves
+}
+test "one line out of its order is no second half" {
+    let text = ""
+    for i in 0..40u64 { text.push("$i\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") }
+    assert !read("${text}41\n00:00:00,100 --> 00:00:00,900\nx\n")?.facts().halves
 }
 test "a film in 25 pictures a second is over sooner" {
     let s = read("1\n01:00:00,000 --> 01:00:02,000\na\n")?
