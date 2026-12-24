@@ -7,7 +7,7 @@ use super::title::which_episode;
 use super::unclear::{guess, search};
 use crate::api::asks::{self, HowMuch};
 use crate::api::types::*;
-use crate::look::parts::{answer, answers, back, chip, chips, dots, notice, sign};
+use crate::look::parts::{answer, answers, back, chip, chips, dots, notice, sign, subject};
 use crate::look::{Look, icons};
 use crate::model::{Model, Route};
 use crate::words;
@@ -112,21 +112,11 @@ pub fn view(m: &Model, l: &Look) -> El {
             page.child(missing(l, m.strays.failed.as_ref()))
         });
     };
-    let what = row()
-        .key("what")
-        .w_full()
-        .gap(16.0)
-        .py(16.0)
-        .px(16.0)
-        .radius(16.0)
-        .fill(l.c.raised)
-        .items_start()
-        .child(sign(&icons::FETCH, 28.0, l.c.soft))
-        .child(col().grow(1.0).shrink().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!(
-            "{}, in {}",
-            words::space(it.bytes),
-            it.grabber
-        ))));
+    let what = subject(
+        l,
+        sign(&icons::FETCH, 28.0, l.c.soft),
+        col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{}, in {}", words::space(it.bytes), it.grabber))),
+    );
     let (ask, body) = match m.naming.title {
         Some(id) => {
             ("Which episode is it?", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), ""))

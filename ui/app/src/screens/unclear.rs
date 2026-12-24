@@ -5,7 +5,7 @@ use super::shell::scroller;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, dots, notice, poster, progress, sign};
+use crate::look::parts::{Button, Loud, dots, notice, poster, progress, sign, subject};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -133,32 +133,23 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
     if !files.is_empty() && it.videos > it.files.len() as u64 {
         files.push(format!("and {} more", words::thousands((it.videos - it.files.len() as u64) as i64)));
     }
-    let what = row()
-        .key("what")
-        .w_full()
-        .gap(14.0)
-        .py(14.0)
-        .px(16.0)
-        .radius(16.0)
-        .fill(l.c.raised)
-        .child(sign(&icons::FOLDER, 28.0, l.c.soft))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .gap(2.0)
-                .child(l.strong(it.name.clone()))
-                .child(l.small(format!("{}, {}", it.path, words::count(it.videos as i64, "video"))))
-                .children((!files.is_empty()).then(|| {
-                    col()
-                        .key("files")
-                        .w_full()
-                        .pt(6.0)
-                        .gap(1.0)
-                        .children(files.into_iter().map(|f| l.body(f).wrap_anywhere()).collect::<Vec<_>>())
-                }))
-                .child(l.body(it.said.clone()).pt(4.0)),
-        );
+    let what = subject(
+        l,
+        sign(&icons::FOLDER, 28.0, l.c.soft),
+        col()
+            .gap(2.0)
+            .child(l.strong(it.name.clone()))
+            .child(l.small(format!("{}, {}", it.path, words::count(it.videos as i64, "video"))))
+            .children((!files.is_empty()).then(|| {
+                col()
+                    .key("files")
+                    .w_full()
+                    .pt(6.0)
+                    .gap(1.0)
+                    .children(files.into_iter().map(|f| l.body(f).wrap_anywhere()).collect::<Vec<_>>())
+            }))
+            .child(l.body(it.said.clone()).pt(4.0)),
+    );
 
     let gap = if l.wide { 24.0 } else { 14.0 };
     let inside = if l.wide { 720.0 } else { l.inside() };

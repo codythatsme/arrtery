@@ -529,6 +529,7 @@ fn keep_captions(mut tx: native.Tx, s: core.Sweep, seen: Vec<str>, again: bool) 
     asked: u64                            // only the owner can say
     left: u64                             // left alone, and not counted
     questions: u64                        // how many folders that is
+    things: u64                           // and how many questions: a folder without a name is one, and then each video of a title
     folders: u64                          // and in how many the ones are that are still to be looked at
 }
 pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbTrouble } {
@@ -537,5 +538,6 @@ pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbTrou
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NOT NULL) AS asked,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NOT NULL) AS left,
         (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL AND ${is_here()}) AS questions,
+        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL AND title IS NULL AND ${is_here()}) + (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NOT NULL AND n.title IS NOT NULL) AS things,
         (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NULL AND ${is_here()}) AS folders")?
 }
