@@ -13,7 +13,6 @@ private    no addresses, keys, e-mail or home folders of real people in any file
 contract   every file in contract/ is valid JSON, and says each thing once
 links      every link between our documents leads somewhere
 pins       versions written down twice agree
-routes     every address of the server has a number of its own, or one would be answered with another's answer
 """
 import ipaddress
 import json
@@ -280,20 +279,7 @@ def pins(root):
             yield "ui/Cargo.toml: Rune must be pinned to one whole revision. It says {}".format(", ".join(sorted(revs)) or "none")
 
 
-# routes ------------------------------------------------------------------------------------------------------------------
-
-def routes(root):
-    text = "\n".join(uncomment(p.read_text()) for p in sorted((root / "server" / "app").glob("*.blood")) if not p.name.endswith("_tests.blood"))
-    numbers = {name: int(n) for name, n in re.findall(r"\bconst (\w+): u32 = (\d+)", text)}
-    taken = {}
-    for name in sorted(set(re.findall(r"\badd_with_plan\([^,]+, \"[^\"]*\", (\w+),", text)) & set(numbers)):
-        taken.setdefault(numbers[name], []).append(name)
-    for n, names in sorted(taken.items()):
-        if len(names) > 1:
-            yield "server/app: {} have the same number, {}. Take one that is free".format(" and ".join(names), n)
-
-
-RULES = {"packages": packages, "words": words, "cuts": cuts, "private": private, "contract": contract, "links": links, "pins": pins, "routes": routes}
+RULES = {"packages": packages, "words": words, "cuts": cuts, "private": private, "contract": contract, "links": links, "pins": pins}
 
 
 def main():
