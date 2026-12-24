@@ -391,6 +391,19 @@ test "a job between two lists of its client is not gone, however often somebody 
     b.end()
     assert missed == 1 && m.order(1).absent == 0 && m.order(1).is_live()
 }
+test "of two that vanish a moment apart, and nothing is left, neither is taken for removed" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    for i in 1u64..=2 { let _ = b.chase(mut m, [u(i)], [hands("good-$i")]) }
+    b.look(mut m)
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.retain({ i => i.id != "a1-2" }) }
+    b.look(mut m)
+    let first = m.order(2).together
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items.clear() }
+    for _ in 0..5 { b.look(mut m) }
+    b.end()
+    assert !first && m.hands.lost.len() == 2 && m.end(1) is .None && m.end(2) is .None
+}
 test "a list that comes back by itself needs no answer" {
     let b = Bench.new()
     let m = a_mind("a1")

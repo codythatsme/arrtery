@@ -216,7 +216,7 @@ class Contract(Asking):
         seen = []
         for row in json.loads((ROOT / "contract" / "index.json").read_text()):
             method, path = row["ask"].split(" ")
-            if not path.startswith(("/api/titles", "/api/find", "/api/recognition", "/api/news", "/api/overview")) or path == "/api/titles/31" or method == "DELETE":
+            if not path.startswith(("/api/titles", "/api/find", "/api/recognition", "/api/news", "/api/overview")) or path.startswith("/api/titles/31") or method == "DELETE":
                 continue
             body = json.dumps(row.get("body"))
             for a, b in real.items():

@@ -36,6 +36,7 @@ pub struct Round {
     met: bool = false                     // every job it has was seen, and no new order will get the number of one of them
     hints: Vec<str> = []
     strays: Vec<arrtery.Job> = []         // jobs no order made
+    seen: Vec<str> = []                   // every job there is, by the grabber's own number for it
     lost: Vec<OrderId> = []               // these vanished all at once. Only the owner knows whether that was meant
 }
 
@@ -66,6 +67,7 @@ pub fn tend(desk: ConnectionId, me: str, now: u64) -> Round needs { arrtery.Grab
     }
     r.snag = v.snag.clone()
     r.hints = v.hints.clone()
+    r.seen = v.jobs.map({ j => j.id.clone() })
     try { tend_all(mut r, v, desk, me, now)? } catch {
         arrtery.Snag { cause, said, until } => r.ours = .Some(arrtery.Snag { cause, said, until })
     }
@@ -142,7 +144,8 @@ fn vanished_together(mine: Vec<Order>, v: arrtery.View, me: str) -> bool {
         if o.is_adopted() { continue }
         let told = o.id.told(me)
         if v.jobs.any({ j => j.id == told }) { return false }
-        if o.absent == 0 { fresh += 1 }
+        // One that was missed a moment ago went with the others: some clients show for a while what they last had.
+        if o.absent < GONE_AFTER { fresh += 1 }
         // Some of them may have been written down before arrtery was stopped in the middle of this very look.
         if o.absent > 0 && o.together { known = true }
     }
@@ -258,7 +261,7 @@ fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () 
     let told = o.called(me)
     if o.stage != .Held || o.absent >= GONE_AFTER || v.jobs.any({ j => j.id == told }) { return }
     if o.absent > 0 && now < o.looked + APART && now >= o.looked { return }
-    if o.absent == 0 { o.together = together && !o.is_adopted() }
+    if together && !o.is_adopted() { o.together = true }
     o.absent += 1
     o.looked = now
     let ask = o.together && o.absent == GONE_AFTER

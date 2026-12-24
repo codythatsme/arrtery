@@ -1,0 +1,62 @@
+namespace app
+
+test "what is new is asked for often while somebody waits, and never with more than a third of what a site allows" {
+    assert new_every(0, true) == 900 && new_every(0, false) == 10_800
+    assert new_every(100, true) == 2_592 && new_every(10_000, true) == 900 && new_every(10, false) == 25_920
+    for n in [1u64, 5, 24, 100, 1_000, 1_000_000_000] { assert 86_400 / new_every(n, true) <= std.num.max(n / 3, 1) }
+}
+
+fn an_order(id: u64, state: arrtery.State) -> core.Order {
+    core.Order {
+        id: core.OrderId { n: id }, rev: 1, title: core.TitleId { n: 7 }, units: [core.UnitId { n: 1 }], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: [], stage: .Held
+        job: .Some(arrtery.Job { id: "a", title: "p", state: state.clone() })
+    }
+}
+test "that an order got further is told to its own line only, and anything more to everybody" {
+    let w = Watch { t: Tended { id: 1 } }
+    let o = an_order(1, .Working { doing: "Downloading" })
+    let first = w.note([o.clone()])
+    assert first.over && first.titles == ["title:7"]
+    let same = w.note([o.clone()])
+    assert !same.over && same.titles.is_empty()
+    o.rev = 2
+    let further = w.note([o.clone()])
+    assert !further.over && further.titles == ["title:7"]
+    o.rev = 3
+    o.job = .Some(arrtery.Job { id: "a", title: "p", state: .Done })
+    assert w.note([o]).over && w.note([]).over && !w.note([]).over
+}
+test "what waits for a person is not looked at every few seconds" {
+    let paused = an_order(1, .Waiting { on: arrtery.Snag { cause: .Paused, said: "" } })
+    let locked = an_order(1, .Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } })
+    assert waits_for_somebody(paused) && waits_for_somebody(locked)
+    assert !waits_for_somebody(an_order(1, .Working { doing: "" })) && !waits_for_somebody(an_order(1, .Waiting { on: arrtery.Snag { cause: .Turn, said: "" } }))
+}
+test "how fast something comes in is said once there is something to go by" {
+    let all: Vec<Pace> = []
+    note_pace(mut all, 1, 0, 1_000)
+    note_pace(mut all, 1, 100, 1_100)
+    assert all[0].rate == 0
+    note_pace(mut all, 1, 30_000_000, 4_000)
+    let r = all[0].rate
+    assert r > 9_000_000 && r < 11_000_000
+    // One slow moment is not the end of the world.
+    note_pace(mut all, 1, 30_100_000, 7_000)
+    assert all[0].rate > r / 2 && all[0].rate < r
+    note_pace(mut all, 1, 5, 9_000)
+    assert all[0].rate == 0
+}
+fn a_linked(part: str, snag: Option<arrtery.Snag>) -> store.Linked {
+    store.Linked { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: part.clone(), name: "It", snag: snag.clone() }, settings: Map.new() }
+}
+test "what keeps everything from being looked for is said, the first reason first" {
+    let trouble: Option<arrtery.Snag> = .Some(arrtery.Snag { cause: .Offline, said: "It does not answer." })
+    let (site, client) = (a_linked("newznab", .None), a_linked("sabnzbd", trouble))
+    assert kept_from(.Film, [], [], []).contains("nowhere to look")
+    assert kept_from(.Film, [site.clone()], ["films"], []).contains("Connect a downloader")
+    assert kept_from(.Film, [site.clone(), client.clone()], ["tv"], []) == "There is no folder for films yet. Choose one in Settings."
+    assert kept_from(.Film, [site.clone(), client.clone()], ["films"], ["films"]).contains("The disk with your films is not there")
+    assert kept_from(.Film, [a_linked("newznab", trouble), client.clone()], ["films"], []) == "Nobody can be asked right now. It: It does not answer."
+    // One that answers is enough, and a client that is away takes orders all the same.
+    assert kept_from(.Film, [a_linked("newznab", trouble), site, client], ["films"], ["tv"]) == ""
+}
