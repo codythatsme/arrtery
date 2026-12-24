@@ -92,8 +92,8 @@ fn send(kit: arrtery.Kit, method: str, path: str, body: str) -> Option<arrtery.A
 /// It says who it is to anybody, without a key. Before an owner is told to make a new one they should know that they are
 /// at the wrong door. When it does not say, it gets the benefit of the doubt.
 fn is_jellyfin(kit: arrtery.Kit) -> bool needs { arrtery.Web } {
-    let a = arrtery.Web.send(arrtery.Ask { url: "${arrtery.address(kit.setting("address"), "/web")}/System/Info/Public", wait_ms: 10_000, trust: trust(kit) }) catch { _ => return true }
-    let doc = std.json.Doc.parse_bytes(a.body) catch { _ => return false }
+    let a = arrtery.Web.send(arrtery.Ask { url: "${arrtery.address(kit.setting("address"), "/web")}/System/Info/Public", wait_ms: 10_000, trust: trust(kit) }) catch { arrtery.Snag { .. } => return true }
+    let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => return false }
     a.status == 200 && arrtery.text(doc.root(), "Id") != "" && arrtery.text(doc.root(), "Version") != ""
 }
 fn read<T>(kit: arrtery.Kit, path: str, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Snag } {
