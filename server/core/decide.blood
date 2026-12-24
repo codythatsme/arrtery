@@ -14,6 +14,9 @@ namespace core
     languages: Vec<str> = []              // of its sound. Empty: nothing said, so the one it was made in
     rough: bool = false                   // filmed off a screen, or otherwise not a real copy
     proven: bool = false                  // the year, country, air date or episode name fits too, not only the title
+    told: bool = false                    // the episode's name or a day says the same as its number
+    two_ways: bool = false                // all that is unclear is how its people count the episodes
+    bare: bool = false                    // only its number says which episode it is, of a show that is often counted otherwise
 }
 @derive(Eq, Show) pub enum Sure {
     Certain
@@ -84,6 +87,7 @@ pub struct Board {
     Preferred { word: str }
     Settled
     SizeUnknown
+    OnlyNumber                            // of a show that is often counted otherwise, and nothing but the number to go by
 }
 
 pub struct Verdict {
@@ -293,10 +297,11 @@ fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
     b.weigh_memory(c, mut v)
     let odds = b.odds(c, mut v)
     if r.repack > 0 { v.why.push(.Repaired) }
+    if r.bare { v.why.push(.OnlyNumber) }
     let resort = if worth(v.units.len(), v.of) == .LastResort { 1 } else { 0 }
     let liked = v.why.count({ w => w is .Preferred { .. } })
     v.rank = [
-        look, resort, odds,
+        look, if r.bare { 1 } else { 0 }, resort, odds,
         // One post with six wanted episodes before six posts with one.
         1_000_000 - std.num.min(v.units.len(), 1_000_000),
         1_000 - std.num.min(liked, 1_000),
@@ -564,5 +569,6 @@ pub fn Why.said(w: Why) -> str {
         .Preferred { word } => "It has \"$word\" in its name, which you like."
         .Settled => "You said what this is."
         .SizeUnknown => "Nobody says how big it is."
+        .OnlyNumber => "Only its number says which episode it is, and shows like this are often counted in more than one way."
     }
 }

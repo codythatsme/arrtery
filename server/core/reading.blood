@@ -24,9 +24,12 @@ fn as_parsed(t: Title, units: Vec<Unit>) -> parse.Title {
     for a in t.aliases { out.aliases.push(parse.Alias { name: a.title.clone(), season: a.season }) }
     for u in units { out.units.push(parse.Unit { id: u.id.n, name: u.name.clone(), airs: parse.Day.read(u.day) }) }
     if t.name.kind == .Film { return out }
+    // The one people see goes first: `parse` counts through by it, and names its answer before others.
+    for u in units { if u.number(.Aired) is .Some(n) { put_spot(mut out.numberings, n, u.id.n) } }
     for u in units {
-        for n in u.numbers { put_spot(mut out.numberings, n, u.id.n) }
+        for n in u.numbers { if n.by != .Aired { put_spot(mut out.numberings, n, u.id.n) } }
     }
+    for n in t.strange { put_spot(mut out.numberings, n, parse.STRANGE) }
     // Fansubs count from the first episode on, and lists seldom say so. `parse` counts for itself when it finds none.
     let counts = out.numberings.any({ n => !n.seasons })
     if !counts && (t.country == "JP" || t.language == "ja") { out.numberings.push(parse.Numbering { name: "absolute", seasons: false }) }
@@ -38,6 +41,7 @@ fn put_spot(mut all: Vec<parse.Numbering>, n: Number, unit: u64) -> () {
         .Absolute => ("absolute", false)
         .Scene => ("scene", true)
         .Other { name } => ("other ${name}", true)
+        .Running { name } => ("running ${name}", false)
     }
     let spot = parse.Spot { season: if seasons { n.season } else { 0 }, episode: n.episode, unit }
     if all.find_index({ x => x.name == name }) is .Some(i) {
@@ -58,14 +62,14 @@ pub fn match_of(k: parse.Known, title: TitleId, r: parse.Read) -> Match {
         rough: r.origin is .Some(o) && o is .Cinema | .Screener
     }
     match k.fit(r) {
-        .Sure { title: t, units, .. } => {
+        .Sure { title: t, units, told, .. } => {
             if t != title.n { return Match { sure: .No { said: "It is something else." }, ..m } }
             // A title with a namesake is only ever sure when more than its name fits. See `parse.Known.fit`.
-            Match { sure: .Certain, units: units.map({ n => UnitId { n } }), proven: true, ..m }
+            Match { sure: .Certain, units: units.map({ n => UnitId { n } }), proven: true, told, ..m }
         }
         .Unsure { maybe, why } => {
             let likely = maybe.find({ g => g.title == title.n && !g.units.is_empty() })
-            Match { sure: .Unsure { said: sentence(why) }, units: if likely is .Some(g) { g.units.map({ n => UnitId { n } }) } else { [] }, ..m }
+            Match { sure: .Unsure { said: sentence(why) }, two_ways: why == parse.TWO_WAYS, units: if likely is .Some(g) { g.units.map({ n => UnitId { n } }) } else { [] }, ..m }
         }
         .No { why } => Match { sure: .No { said: sentence(why) }, ..m }
     }
