@@ -191,7 +191,11 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
     say("")
     show_plan(p, "write", f)
     if f.show { return 0 }
-    if f.root is .None { may_do(m, w, "install")? }
+    if f.root is .None {
+        may_do(m, w, "install")?
+        // Otherwise the new one ends at once, again and again, until somebody finds the old one in a forgotten window.
+        if !(std.sys.Fs.exists(p.file) ?? false) && is_held(w.home) { fail Hitch { said: "arrtery is running already, with its things in ${w.home}. Stop that one first, with Ctrl-C where you started it, and do this again." } }
+    }
     if !f.yes && !asked_and_yes("Do this?") { say("Nothing was changed."); return 1 }
     let top = f.root ?? ""
     try {
@@ -253,8 +257,10 @@ fn show_plan(p: ServicePlan, verb: str, f: ServiceFlags) needs { std.sys.Stdio }
     say("")
 }
 /// Whoever may not do it is told how, before they are asked whether they want to.
-fn may_do(m: Minder, w: Ward, verb: str) needs { native.C } fails { Hitch } {
+fn may_do(m: Minder, w: Ward, verb: str) needs { native.C, std.sys.Fs } fails { Hitch } {
     let me = native.person("") ?? { return }
+    // On a Linux without systemd, and in a container, somebody else starts programs.
+    if m == .Systemd && !(std.sys.Fs.exists("/run/systemd/system") ?? false) { fail Hitch { said: "This Linux is not run by systemd, so arrtery does not know how to have itself started here. In Docker it is `restart: unless-stopped`." } }
     if m == .Systemd && me.id != 0 { fail Hitch { said: "Only an administrator may do that. Do it again with sudo in front: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} --home ${quoted(w.home)}" } else { "" }}" } }
 }
 fn asked_and_yes(question: str) -> bool needs { std.sys.Stdio } {
