@@ -118,6 +118,15 @@ test "what a grabber says is believed in its own folder and nowhere else, and no
             assert core.Disk.list(on_machine("$top/down/way"))? == .Some([])
             assert why(try core.Disk.relocate(on_machine("$top/down/way/key.mkv"), at("films", "k.mkv"), false)).contains("leads somewhere else")
             for keep in [true, false] { assert why(if keep { try core.Disk.duplicate(on_machine("$top/down/job/link.mkv"), at("films", "k.mkv"), false) } else { try core.Disk.relocate(on_machine("$top/down/job/link.mkv"), at("films", "k.mkv"), false) }) != "it went well" }
+            // One that stays in the folder does no harm, and a Mac may spell it in capitals.
+            std.sys.Fs.symlink("job", "$top/down/same")?
+            assert core.Disk.stat(on_machine("$top/down/same/a.mkv"))? is .Some(_)
+            std.sys.Fs.remove("$top/down/same")?
+            // A name that is no text, which only some disks take.
+            let odd = std.bytes.Bytes.new()
+            odd.push_str("$top/down/job/deep/caf")
+            odd.push_byte(0xE9)
+            if (try std.sys.Fs.write_os(std.path.OsPath.from_owned_bytes(move odd), [1])) is .Err(_) { std.sys.Stdio.eprintln("this disk takes no such names") }
             // Whatever is taken away there, what a link leads to stays.
             core.Disk.remove(on_machine("$top/down/job"))?
             core.Disk.remove(on_machine("$top/down/way"))?
