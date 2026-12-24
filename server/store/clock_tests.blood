@@ -1,0 +1,24 @@
+namespace store
+
+test "after the clock was set back nothing counts from a day that has not come" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        migrate("/nowhere/aside")?
+        let (now, then) = (1_798_000_000u64, 1_800_000_000u64)
+        let t = add_title(NewTitle { kind: .Film, lead: "list", name: "A" }, then)?
+        let _ = keep_facts(t, "list", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "A" }, out: "2020-01-01" }, false, then)?
+        let _ = want_title(t, .All, then)?
+        let .Some(f) = folio(t)? else { return }
+        keep_hunts([core.Hunt { unit: f.units[0].id, looked: then, tries: 3, until: then + 5 }])?
+        let o = core.Order { title: t, units: [f.units[0].id], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], made: then, moved: then, looked: now }
+        let id = core.Ledger.open(o, arrtery.Parcel { kind: "x", body: [], prints: [] }, [], [])? ?? core.OrderId { n: 0 }
+        let rev = if core.Ledger.get(id)? is .Some(x) { x.rev } else { 0 }
+        nothing_from_tomorrow(now)?
+        let .Some(g) = folio(t)? else { return }
+        assert g.around.wants[0].at == now && g.around.hunts[0].looked == 0 && g.around.hunts[0].tries == 3
+        // Whoever read the order before must not write over this.
+        assert core.Ledger.get(id)? is .Some(x) && x.made == now && x.moved == now && x.looked == now && x.rev == rev + 1
+        // On a day like any other nothing changes.
+        nothing_from_tomorrow(now + 5)?
+        assert core.Ledger.get(id)? is .Some(x) && x.moved == now && x.rev == rev + 1
+    } }
+}

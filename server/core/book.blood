@@ -110,6 +110,19 @@ pub fn rank_of(u: arrtery.Urgency) -> u64 {
     }
 }
 
+/// The clock was set forward by so much, or the machine was asleep. Nobody watched meanwhile, so no order has stood still
+/// for that long, and none is given a rival for it.
+pub fn clock_moved(desk: ConnectionId, by: u64, now: u64) -> () needs { Ledger } fails { arrtery.Snag } {
+    for o in Ledger.running(.Some(desk))? {
+        let _ = change(o.id, .None, now) { mut o =>
+            o.moved = std.num.min(std.u64.saturating_add(o.moved, by), now)
+            o.looked = std.num.min(std.u64.saturating_add(o.looked, by), now)
+            if o.stage == .Asked { o.made = std.num.min(std.u64.saturating_add(o.made, by), now) }
+            true
+        }?
+    }
+}
+
 /// Sorts out the jobs that no running order explains.
 fn claim(mut r: Round, v: arrtery.View, mine: Vec<Order>, desk: ConnectionId, me: str) -> () needs { arrtery.Grabber, Ledger } fails { arrtery.Snag } {
     for j in v.jobs {
@@ -207,6 +220,15 @@ fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () n
         .Asked => {
             if seen is .None {
                 if v.snag.is_some() || room == 0 { return }
+                // arrtery may have been stopped after the grabber heard of it, and then this could be the very moment in
+                // which a finished job is in neither of its lists. Only two looks tell that from one that never got there.
+                if o.begun && (o.absent == 0 || (now < o.looked + APART && now >= o.looked)) {
+                    if o.absent > 0 { return }
+                    o.absent = 1
+                    o.looked = now
+                    keep(mut o, quiet())?
+                    return
+                }
                 hand_over(mut o, told, mut room, now)?
                 return
             }
@@ -226,6 +248,7 @@ fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () n
 
 fn held(mut o: Order, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
     o.stage = .Held
+    o.begun = false
     o.untold = false
     o.hitch = .None
     o.absent = 0
@@ -245,7 +268,15 @@ fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arr
     }
     let ask = arrtery.Order { id: told.clone(), title: o.post.clone(), parcel: move p, urgency: o.urgency, skip: o.skip.clone() }
     let first = o.stage == .Asked
-    if first { room -= std.num.min(room, 1) }
+    if first {
+        room -= std.num.min(room, 1)
+        // The next look counts anew, also when this one is told that nobody could be reached.
+        o.absent = 0
+        if !o.begun {
+            o.begun = true
+            keep(mut o, quiet())?
+        }
+    }
     let bad: Option<arrtery.Flaw> = .None
     try { arrtery.Grabber.put(ask)? } catch {
         arrtery.Fault { flaw, .. } => bad = .Some(flaw)

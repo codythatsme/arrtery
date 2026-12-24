@@ -391,6 +391,50 @@ test "a job between two lists of its client is not gone, however often somebody 
     b.end()
     assert missed == 1 && m.order(1).absent == 0 && m.order(1).is_live()
 }
+test "killed while it handed an order over, it asks again only when two looks have not found the job" {
+    for there in [true, false] {
+        let b = Bench.new()
+        let m = a_mind("a1")
+        let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+        std.sync.Shared.with_mutex(b.client) { mut c => c.full = !there }
+        b.look(mut m)
+        let begun = m.order(1).begun
+        // What was written down before the grabber heard of it, and nothing that came after.
+        if there {
+            m.pages.orders[0].stage = .Asked
+            m.pages.orders[0].begun = true
+        }
+        std.sync.Shared.with_mutex(b.client) { mut c => c.full = false }
+        // The job is finished, and in neither of its client's lists just now.
+        let kept = std.sync.Shared.with_mutex(b.client) { mut c => std.mem.take(mut c.items) }
+        for _ in 0..3 {
+            m.now -= 29
+            b.look(mut m)
+        }
+        let waits = m.order(1).stage == .Asked && b.adds() == if there { 1 } else { 0 }
+        std.sync.Shared.with_mutex(b.client) { mut c => c.items = kept.clone() }
+        b.look(mut m)
+        let (held, adds) = (m.order(1).stage == .Held && !m.order(1).begun, b.adds())
+        b.end()
+        assert begun == !there && waits && held && adds == 1
+    }
+}
+test "a clock that is set forward gives no order a rival" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+    b.look(mut m)
+    b.look(mut m)
+    m.now += 21 * DAY
+    let before = needs_more(u(1), m.pages.orders, m.desks, m.now)
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
+    provide { Ledger.Memory(pages) } { clock_moved(HANDS, 21 * DAY, m.now) ?? () }
+    m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+    std.sync.Shared.release_mutex(move pages)
+    let after = needs_more(u(1), m.pages.orders, m.desks, m.now)
+    b.end()
+    assert before && !after && m.order(1).is_live()
+}
 test "of two that vanish a moment apart, and nothing is left, neither is taken for removed" {
     let b = Bench.new()
     let m = a_mind("a1")

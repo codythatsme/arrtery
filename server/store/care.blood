@@ -35,9 +35,14 @@ priv const CARE: str = "
     ) STRICT;
 "
 
+/// When somebody was asked who then ended arrtery.
+priv const PAUSES: str = "ALTER TABLE asking ADD COLUMN at INTEGER NOT NULL DEFAULT 0;"
+
 // ---- somebody whose answers end arrtery
 
-/// So often in a row, and nobody asks it any more. A power cut or two in the wrong moment are nobody's fault.
+/// So often in a row, and nobody asks it for an hour, and then for a day each time. A power cut or two in the wrong moment
+/// are nobody's fault. And it is not for ever: where arrtery ends again and again for a reason of its own, whoever was being
+/// asked at those moments has done nothing.
 const ENDINGS: u64 = 3
 /// After arrtery ended without being asked to, it writes down for so long whom it asks, before it does. Otherwise it
 /// does not, because every write wakes the disk.
@@ -52,17 +57,32 @@ pub fn begin_run(now: u64) needs { native.Db } fails { native.DbTrouble } {
 pub fn end_run() needs { native.Db } fails { native.DbTrouble } {
     set("running", "")?
     let _ = native.run(sql"DELETE FROM asking")?
+    let _ = native.run(sql"DELETE FROM setting WHERE name LIKE 'opening %'")?
 }
 
-/// Whether this one may be asked something. False: arrtery ended too often while it was. `version`: another arrtery
-/// may be able to read what this one could not.
-pub fn may_ask(connection: u64, version: str) -> bool needs { native.Db } fails { native.DbTrouble } {
-    native.value<u64>(sql"SELECT count(*) FROM asking WHERE connection = $connection AND times >= $ENDINGS AND version = $version")? == 0
+/// Say so before a download is looked into, and `opened` afterwards. Answers whether it may be: false when arrtery ended
+/// so often while it had this very file open. There may be a video that nobody here thought of.
+pub fn may_open(path: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    if (std.num.parse_u64(setting("wary")? ?? "") ?? 0) <= now { return true }
+    let times = std.num.parse_u64(setting("opening $path")? ?? "") ?? 0
+    if times + 1 >= ENDINGS { return false }
+    set("opening $path", "${times + 1}")?
+    true
+}
+pub fn opened(path: str) needs { native.Db } fails { native.DbTrouble } { if setting("opening $path")? is .Some(_) { unset("opening $path")? } }
+
+/// Until when this one is left alone, because arrtery ended too often while it asked it something. 0: it may be asked.
+/// `version`: another arrtery may be able to read what this one could not.
+pub fn alone_until(connection: u64, version: str, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let until = native.column<u64>(sql"SELECT at + CASE WHEN times > $ENDINGS THEN 86400 ELSE 3600 END FROM asking WHERE connection = $connection AND times >= $ENDINGS AND version = $version")?
+    let end = until.get_cloned(0) ?? 0
+    // Somebody may have set the clock back.
+    if now < end && end <= now + 86_400 { end } else { 0 }
 }
 /// Say so before, and `asked` afterwards.
 pub fn asking(connection: u64, version: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
     if (std.num.parse_u64(setting("wary")? ?? "") ?? 0) <= now { return }
-    let _ = native.run(sql"INSERT INTO asking(connection, times, version) SELECT id, 1, $version FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET times = CASE WHEN version = excluded.version THEN times + 1 ELSE 1 END, version = excluded.version")?
+    let _ = native.run(sql"INSERT INTO asking(connection, times, version, at) SELECT id, 1, $version, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET times = CASE WHEN version = excluded.version THEN times + 1 ELSE 1 END, version = excluded.version, at = excluded.at")?
 }
 pub fn asked(connection: u64) needs { native.Db } fails { native.DbTrouble } {
     if native.value<u64>(sql"SELECT count(*) FROM asking WHERE connection = $connection")? > 0 { let _ = native.run(sql"DELETE FROM asking WHERE connection = $connection")? }

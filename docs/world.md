@@ -49,6 +49,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `ARRTERY_WORLD` | The world's address. Development builds only. |
 | `ARRTERY_KEYLESS` | `1`: as long as nobody has registered arrtery at TMDB and OpenSubtitles, people have to do without its keys there. In the pretend world it has them, unless this is set. Development builds only. |
 | `ARRTERY_ROOM` | How many GB every disk has free, as far as arrtery is told: 2000 unless said otherwise, of 4000. What this machine really has says nothing about films that only pretend to be large. `0` is what it really has. Development builds in a world only. |
+| `ARRTERY_STRINGS` | A file with what is to happen to arrtery itself: `die after order.held 2`, `apart`, `slow 3000`. [`strings.blood`](../server/app/strings.blood) says what each does, and which places in the code have a name. Development builds only. |
 | `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then), perhaps with a fraction behind it. Development builds read it whenever they need the time. The world rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
 | `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. The harness always removes it. |
 
@@ -60,11 +61,11 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 
 | `/world/…` | |
 |---|---|
-| `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `stop`, `run`. |
+| `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `pace` (`60`: a minute passes in each second), `jump` (somebody sets the clock, forward or back: nobody has waited for it), `stop`, `run`. |
 | `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
 | `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`, and its NZB does not say which), `slow` (thirty times), `fake` (a 90-second clip), `fine`. `posts/<id>` with `video=1` has the video itself, in base64, and what OpenSubtitles calls it. |
 | `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
-| `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, `script_fails` (a script calls everything a failure), `locked` (its settings cannot be changed), `sorters`, `sentences` (what it answers to `translate`), and SABnzbd's own switches such as `pause_on_pwrar`. |
+| `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, `script_fails` (a script calls everything a failure), `forget=1` (it is started anew and knows of no download), `locked` (its settings cannot be changed), `sorters`, `sentences` (what it answers to `translate`), and SABnzbd's own switches such as `pause_on_pwrar`. |
 | `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself, `after=1` lets one question go well first, and `only=history` leaves everything alone that has no such thing in its address. |
 | `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, `anonymous=1` for a key that lets people download without signing in, and `vip=1` for an account that is sent to another host. |
 | `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. `old_keys=1`: Jellyfin takes a key the old ways too, which since 12 it does only for owners who turned that on. |

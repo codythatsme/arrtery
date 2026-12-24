@@ -296,14 +296,14 @@ fn room_in_line(t: core.TitleId, tonight: bool) -> u64 needs { core.Ledger } fai
 }
 
 /// All that deciding needs to know about one title.
-fn board_of(f: store.Folio, a: core.Around, all: Vec<store.Linked>, p: Purpose, now: u64) -> core.Board needs { native.Db } fails { native.DbTrouble } {
+fn board_of(f: store.Folio, a: core.Around, all: Vec<store.Linked>, p: Purpose, now: u64) -> core.Board needs { native.Db, Roots } fails { native.DbTrouble } {
     let kind = f.title.name.kind
     let early: Vec<core.UnitId> = []
     for u in f.units { if core.sought_from(f.title, u, f.around.wants) == .Some(0) { early.push(u.id) } }
     core.Board {
         title: f.title.clone(), units: f.units.clone(), needed: p.all.filter({ w => !w.again }).map({ w => w.unit }), again: p.all.filter({ w => w.again }).map({ w => w.unit }), early
         urgent: p.all.map({ w => core.Urgent { unit: w.unit, urgency: w.urgency } }), have: f.around.files.clone(), choice: store.quality()?.of(kind, f.title.choice), advanced: store.advanced()?
-        tried: f.around.tried.clone(), desks: a.desks.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), now
+        tried: f.around.tried.clone(), desks: a.desks.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
     }
 }
 /// What the names of posts mean for a title.

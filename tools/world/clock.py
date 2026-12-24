@@ -5,9 +5,11 @@ one line, which a development build of the server reads instead of trusting the 
 
     +3600          the system clock plus this many seconds (may be negative)
     =1798000000    exactly this moment, until told otherwise
+    +3600 3000     the same hour, and for most of it nobody waited: somebody set the clock
 """
 import datetime
 import os
+import threading
 import time
 
 
@@ -15,7 +17,8 @@ class Clock:
     def __init__(self, at=None, path=None, stopped=False):
         self.shift = 0.0 if at is None else at - time.time()
         self.still = (time.time() if at is None else at) if stopped else None
-        self.path = path
+        self.path, self.jumped = path, 0.0
+        self.pace, self._lock, self._runner = 1.0, threading.RLock(), None
         self._publish()
 
     def now(self):
@@ -29,11 +32,34 @@ class Clock:
         self._publish()
 
     def advance(self, seconds):
-        if self.still is not None:
-            self.still += seconds
-        else:
-            self.shift += seconds
-        self._publish()
+        with self._lock:
+            if self.still is not None:
+                self.still += seconds
+            else:
+                self.shift += seconds
+            self._publish()
+
+    def jump(self, seconds):
+        """Somebody sets the clock. No time passes by it."""
+        with self._lock:
+            self.jumped += seconds
+            self.advance(seconds)
+
+    def hurry(self, pace):
+        """Time passes so many times as fast, in small steps, until somebody says 1."""
+        self.pace = max(1.0, float(pace))
+        if self.pace > 1 and not (self._runner and self._runner.is_alive()):
+            self._runner = threading.Thread(target=self._push, daemon=True)
+            self._runner.start()
+
+    def _push(self):
+        then = time.monotonic()
+        while self.pace > 1:
+            time.sleep(0.05)
+            now = time.monotonic()
+            if self.still is None:
+                self.advance((now - then) * (self.pace - 1))
+            then = now
 
     def stop(self):
         self.still = self.now()
@@ -45,7 +71,8 @@ class Clock:
         self._publish()
 
     def line(self):
-        return "={:.3f}\n".format(self.still) if self.still is not None else "{:+.3f}\n".format(self.shift)
+        line = "={:.3f}".format(self.still) if self.still is not None else "{:+.3f}".format(self.shift)
+        return line + (" {:.3f}\n".format(self.jumped) if self.jumped else "\n")
 
     def _publish(self):
         if self.path:
@@ -58,9 +85,9 @@ def left_at(path):
     """What a clock says now that was written to a file earlier. None when there is no such file."""
     try:
         with open(path) as f:
-            line = f.read().strip()
+            line = f.read().split()[0]
         return float(line[1:]) if line.startswith("=") else time.time() + float(line)
-    except (OSError, ValueError):
+    except (OSError, ValueError, IndexError):
         return None
 
 

@@ -79,8 +79,8 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
     let due = if s is .Some(x) && x.looked > 0 { x.looked + every } else { 0 }
     // Somebody may have set the clock back.
     if now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
-    if !store.may_ask(id, VERSION)? {
-        hear(c, .Some(too_dangerous(c.connection.name)), [])?
+    if too_dangerous(id, c.connection.name)? is .Some(x) {
+        hear(c, .Some(x), [])?
         return .Some(60)
     }
     let first = !(s is .Some(x) && x.looked > 0)
@@ -106,7 +106,7 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
 /// Puts one question to it, for whoever stands in the line.
 fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbTrouble } {
     let id = c.connection.id.n
-    if !store.may_ask(id, VERSION)? { return .Snag { snag: too_dangerous(c.connection.name) } }
+    if too_dangerous(id, c.connection.name)? is .Some(s) { return .Snag { snag: s } }
     Stopwatch.start(QUESTION_S)
     store.asking(id, VERSION, Now.seconds())?
     let spent: Option<arrtery.Spent> = .None
@@ -134,6 +134,48 @@ fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { 
 /// What a grabber is asked for may take so long. A download's list can be many megabytes, and has to be handed over.
 const LOOK_S: u64 = 120
 const PUT_S: u64 = 240
+
+/// Writes down that a grabber is being asked, for as long as it is and no longer: what arrtery does with the answers, such
+/// as copying a film for half an hour, is nobody's fault but its own. docs/architecture.md, "ends arrtery".
+layer Wary(id: u64): arrtery.Grabber needs { arrtery.Grabber, native.Db, Now } {
+    fn look() -> arrtery.View fails { arrtery.Snag } {
+        beware(id)
+        defer relax(id)
+        arrtery.Grabber.look()?
+    }
+    fn files(job: str) -> Vec<arrtery.File> fails { arrtery.Snag } {
+        beware(id)
+        defer relax(id)
+        arrtery.Grabber.files(job)?
+    }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+        beware(id)
+        defer relax(id)
+        arrtery.Grabber.put(order)?
+    }
+    fn drop(job: str, when: arrtery.When) -> () fails { arrtery.Snag } {
+        beware(id)
+        defer relax(id)
+        arrtery.Grabber.drop(job, when)?
+    }
+}
+/// The same for a download that is opened. One that ended arrtery three times is no good, whatever is in it.
+layer WaryDisk: core.Disk needs { core.Disk, native.Db, Now } {
+    fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Snag } {
+        let path = "${at.root}/${at.path}"
+        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { flaw: .Unfit, said: "arrtery ended several times while it looked into it, so it leaves it alone." } }
+        defer store.opened(path) ?? ()
+        core.Disk.probe(at)?
+    }
+    fn list(at: arrtery.Place) -> Option<Vec<core.Entry>> fails { arrtery.Snag } { core.Disk.list(at)? }
+    fn stat(at: arrtery.Place) -> Option<core.Entry> fails { arrtery.Snag } { core.Disk.stat(at)? }
+    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { core.Disk.relocate(from, to, over)? }
+    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { core.Disk.duplicate(from, to, over)? }
+    fn same(a: arrtery.Place, b: arrtery.Place) -> bool fails { arrtery.Snag } { core.Disk.same(a, b)? }
+    fn remove(at: arrtery.Place) -> () fails { arrtery.Snag } { core.Disk.remove(at)? }
+}
+fn beware(id: u64) needs { native.Db, Now } { store.asking(id, VERSION, Now.seconds()) ?? () }
+fn relax(id: u64) needs { native.Db } { store.asked(id) ?? () }
 
 /// All that a grabber says goes through here, so that no secret of its owner ends up in the book, the news or the app.
 /// Each thing it is asked for has its own time: bringing a file to another disk takes as long as it takes in between.
@@ -178,7 +220,15 @@ const STUCK_MS: u64 = 20_000
 const IDLE_MS: u64 = 50_000
 
 /// What the task remembers between two looks: which orders there were, and how often each had been changed.
-struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "" }
+struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0 }
+/// How far the clock on the wall got ahead of the one that only runs since the last look. Less than ten minutes is nothing.
+fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
+    let passed = w.looked + (ran - std.num.min(ran, w.ran))
+    let by = if w.looked == 0 || now < passed + 600 { 0 } else { now - passed }
+    w.looked = now
+    w.ran = ran
+    by
+}
 
 fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
     let id = c.connection.id.n
@@ -186,7 +236,7 @@ fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) n
     let w = Watch { t: Tended { id } }
     Desks.put(w.t)
     while Calls.open() {
-        let wait: Option<u64> = try { provide { Discreet(hidden) } { tend_once(c, me, mut w)? } } catch {
+        let wait: Option<u64> = try { provide { Wary(id), Discreet(hidden) } { tend_once(c, me, mut w)? } } catch {
             native.DbTrouble { said, .. } => {
                 problem("Looking after ${c.connection.name}: $said")
                 .Some(30_000)
@@ -203,17 +253,17 @@ fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) n
 fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
     let id = c.connection.id.n
     if still_there(c)? is .None { return .None }
-    if !store.may_ask(id, VERSION)? {
-        hear(c, .Some(too_dangerous(c.connection.name)), [])?
+    if too_dangerous(id, c.connection.name)? is .Some(s) {
+        hear(c, .Some(s.clone()), [])?
         w.t.looked = true
-        w.t.snag = .Some(too_dangerous(c.connection.name))
+        w.t.snag = .Some(s)
         Desks.put(w.t)
         return .Some(IDLE_MS)
     }
     let now = Now.seconds()
-    store.asking(id, VERSION, now)?
+    let by = w.jumped(now, Now.running())
+    if by > 0 { core.clock_moved(c.connection.id, by, now)? }
     let r = core.tend(c.connection.id, me, now)
-    store.asked(id)?
     if r.snag is .Some(s) && is_stopping(s.said) { return .None }
     hear(c, r.snag, r.hints)?
     if r.ours is .Some(s) && s.said != w.ours { problem("Looking after ${c.connection.name}: ${s.said}") }
@@ -245,6 +295,8 @@ fn said_of(s: Option<arrtery.Snag>) -> str { if s is .Some(x) { x.said.clone() }
 /// Nothing will happen to it before a person does something.
 fn waits_for_somebody(o: core.Order) -> bool {
     if !o.is_live() { return false }
+    // Nobody copies a film to a full disk every three seconds to see whether it still is.
+    if o.hitch is .Some(h) && h.cause == .Storage { return true }
     o.is_lost() || o.is_locked() || o.is_asking() || (o.job is .Some(j) && j.state is .Waiting { on } && on.cause is .Paused | .Setup | .Login)
 }
 /// `over`: something was settled, taken or handed over, and not only got further.
