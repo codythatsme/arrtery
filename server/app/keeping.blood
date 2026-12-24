@@ -36,8 +36,15 @@ fn still_there(c: store.Linked) -> Option<store.Linked> needs { native.Db } fail
 
 // ---- a source
 
-/// What is new is asked for this often, once for everybody.
+/// What is new is asked for this often, once for everybody, while somebody waits for something. When nobody does, a better
+/// copy of what is here can wait for some hours.
 const NEW_EVERY: u64 = 900
+const NEW_AT_LEISURE: u64 = 3 * 3_600
+/// A site that allows a hundred questions a day must have some left for looking, so what is new gets a third of them.
+fn new_every(per_day: u64, awaited: bool) -> u64 {
+    let least = if awaited { NEW_EVERY } else { NEW_AT_LEISURE }
+    if per_day == 0 { least } else { std.num.max(least, 86_400 * 3 / per_day) }
+}
 /// A question may take this long, and reading what is new, which can be ten pages, so long.
 const QUESTION_S: u64 = 60
 const NEW_S: u64 = 150
@@ -68,8 +75,10 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
     if now_is.connection.snag is .Some(_) { return .Some(60) }
     let now = Now.seconds()
     let s = store.source_state(id)?
-    let due = if s is .Some(x) && x.looked > 0 { x.looked + NEW_EVERY } else { 0 }
-    if now < due && due < now + 2 * NEW_EVERY { return .Some(std.num.min(due - now, 60)) }
+    let every = if s is .Some(x) { new_every(x.per_day, !store.sought()?.is_empty()) } else { 0 }
+    let due = if s is .Some(x) && x.looked > 0 { x.looked + every } else { 0 }
+    // Somebody may have set the clock back.
+    if now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
     if !store.may_ask(id, VERSION)? {
         hear(c, .Some(too_dangerous(c.connection.name)), [])?
         return .Some(60)
