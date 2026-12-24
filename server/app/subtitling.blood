@@ -13,6 +13,7 @@ struct Round {
     made_at: u64 = 0                      // the same, of when it was made
     picks: bool = true                    // the owner may have picked something
     next: u64 = 0                         // when something is due that is not in it. 0: nothing is
+    more: bool = false                    // there are more than fit in it
     look_at: u64 = 0
     count_at: u64 = 0
     fails: u64 = 0
@@ -44,7 +45,8 @@ fn keep_subtitles(v: Visit) needs { arrtery.Subtitles, Captioning } fails { nati
             r.picks = one.is_some()
             if one is .Some(s) { fetch_picked(v, mut r, s, ms)?; wait = 50; continue }
         }
-        if hurry || (r.queue.is_empty() && ms >= r.asked_at + v.pace(30_000, 300)) { line_up(v, mut r, ms, hurry)? }
+        // Also while there is a line: what came a moment ago goes before all that has waited for years.
+        if hurry || ms >= r.asked_at + v.pace(30_000, 300) { line_up(v, mut r, ms, hurry)? }
         let .Some(s) = r.queue.try_pop() else { continue }
         r.look_at = ms + if s.turn == .Asked { 0 } else if s.turn == .New { v.pace(1_000, 20) } else { v.pace(8_000, 50) }
         look_for(v, mut r, s, ms)?
@@ -112,12 +114,13 @@ fn line_up(v: Visit, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fa
     let now = Now.seconds()
     let stamp = store.lack_stamp()?
     // Once an hour in any case: only the time may have changed something.
-    let due = (r.next > 0 && now >= r.next) || ms >= r.made_at + v.pace(3_600_000, 5_000)
+    let due = (r.next > 0 && now >= r.next) || ms >= r.made_at + v.pace(3_600_000, 5_000) || (r.more && r.queue.is_empty())
     r.asked_at = ms
     if !hurry && stamp == r.stamp && !due { return }
     r.stamp = stamp
     r.made_at = ms
     r.next = 0
+    r.more = false
     r.queue = []
     let wants = store.reading()?
     let all = store.lacking(wants.reads, roots_there()?, now)?
@@ -159,7 +162,7 @@ fn line_up(v: Visit, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fa
         line.push(core.Short { file: l.file, title: l.title, needs, turn })
     }
     r.queue = core.in_turn(line)
-    if r.queue.len() > QUEUE { r.queue.truncate(QUEUE); r.next = now }
+    if r.queue.len() > QUEUE { r.queue.truncate(QUEUE); r.more = true }
     r.queue.reverse()
 }
 fn sooner(a: u64, b: u64) -> u64 { if a == 0 { b } else { std.num.min(a, b) } }
@@ -272,8 +275,12 @@ fn look_for(v: Visit, mut r: Round, s: core.Short, ms: u64) needs { arrtery.Subt
         _ => ?
     }
     let .Some(j) = j else { return }
-    let .Some(found) = ask_site(v, mut r, j.about, s.needs, ms)? else { return }
-    for n in s.needs {
+    // Somebody may have put some there while this one waited.
+    let have = store.tracks_beside(s.file)?
+    let needs = s.needs.filter({ n => !have.any({ t => n.met_by(t) }) })
+    if needs.is_empty() { return }
+    let .Some(found) = ask_site(v, mut r, j.about, needs, ms)? else { return }
+    for n in needs {
         Texts.heard(v.id, s.file, n, found, .None, now)
         if !settle_need(v, mut r, j, n, s.turn, found, ms)? { break }
     }

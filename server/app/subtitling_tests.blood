@@ -48,6 +48,16 @@ test "whose turn it is: one site after the other, what is due, what the day allo
             store.keep_quest(a_quest(2, a, THE_DAY - 5, THE_DAY + 900))?
             store.say_of_text(store.Said { file: core.FileId { n: 2 }, need: nl.clone(), word: .Look, at: THE_DAY })?
             assert lined_up(a)? == [2, 3]
+            // Something that comes while there is a line goes to its front, and nothing is done again while nothing changes.
+            let r = Round {}
+            line_up(a_visit(a), mut r, 1_000, true)?
+            r.queue = [r.queue[0].clone()]
+            line_up(a_visit(a), mut r, 2_000, false)?
+            assert r.queue.len() == 1
+            native.write { mut tx => tx.script("UPDATE file SET added = 1 WHERE id = 3")? }?
+            line_up(a_visit(a), mut r, 3_000, false)?
+            assert r.queue.len() == 2 && store.tracks_beside(core.FileId { n: 3 })?.is_empty()
+            native.write { mut tx => tx.script("UPDATE file SET added = ${THE_DAY - 86_400} WHERE id = 3")? }?
             // Only for what is new from some moment on, but for what somebody asks for all the same.
             store.unsay_of_text(core.FileId { n: 1 }, nl)?
             store.set_reading(store.Reading { reads: core.Reads { languages: ["nl"] }, only_from: THE_DAY - 10 }, "")?
