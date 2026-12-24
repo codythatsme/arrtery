@@ -167,11 +167,10 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
         let w = ((inside - gap * (columns as f32 - 1.0)) / columns as f32).floor();
         let mut grid = col().role("list").label("Guesses").w_full().gap(20.0);
         for line in list.chunks(columns) {
-            grid =
-                grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| {
-                    let is = (*f).clone();
-                    guess(m, l, f, w, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, Some(&is), tx))
-                })));
+            grid = grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| {
+                let is = (*f).clone();
+                guess(m, l, f, w, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, Some(&is), tx))
+            })));
         }
         grid
     };

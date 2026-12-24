@@ -142,7 +142,8 @@ fn every_question_is_asked_as_agreed() {
         ticket: Some("t-5d0c2f".into()),
         ..NewConnection::default()
     };
-    let list = NewConnection { part: "plex.watchlist".into(), settings: settings(&[("token", "example-token")]), ..NewConnection::default() };
+    let list =
+        NewConnection { part: "plex.watchlist".into(), settings: settings(&[("token", "example-token")]), ..NewConnection::default() };
     let begun = NewConnection { begin: Some("new".into()), ..list.clone() };
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();

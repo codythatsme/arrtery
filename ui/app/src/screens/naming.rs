@@ -122,16 +122,15 @@ pub fn view(m: &Model, l: &Look) -> El {
         .fill(l.c.raised)
         .items_start()
         .child(sign(&icons::FETCH, 28.0, l.c.soft))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .gap(4.0)
-                .child(l.strong(it.name.clone()))
-                .child(l.small(format!("{}, in {}", words::space(it.bytes), it.grabber))),
-        );
+        .child(col().grow(1.0).shrink().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!(
+            "{}, in {}",
+            words::space(it.bytes),
+            it.grabber
+        ))));
     let (ask, body) = match m.naming.title {
-        Some(id) => ("Which episode is it?", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), "")),
+        Some(id) => {
+            ("Which episode is it?", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), ""))
+        }
         None => ("What is this?", look_up(m, l)),
     };
     sheet(
@@ -225,7 +224,8 @@ fn episodes(
     let mut all = Vec::new();
     if whole && season.units.len() > 1 {
         let out: Vec<u64> = season.units.iter().filter(|u| u.status != Status::NotOut).map(|u| u.id).collect();
-        let words = if season.number == 0 { "All of the specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
+        let words =
+            if season.number == 0 { "All of the specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
         all.push(answer(l, "whole", &words, Some(&words::count(out.len() as i64, "episode")), press(out)));
     }
     for u in season.units.iter().filter(|u| u.status != Status::NotOut) {
@@ -238,5 +238,9 @@ fn episodes(
         let (first, second) = if u.title == place { (place, here.to_owned()) } else { (u.title.clone(), format!("{place}. {here}")) };
         all.push(answer(l, format!("is-{}", u.id), &first, Some(&second), press(vec![u.id])));
     }
-    col().key("episodes").w_full().gap(16.0).child(chips("Season", picks.collect::<Vec<_>>())).child(answers(l, "Which episode is it?", all))
+    col().key("episodes").w_full().gap(16.0).child(chips("Season", picks.collect::<Vec<_>>())).child(answers(
+        l,
+        "Which episode is it?",
+        all,
+    ))
 }
