@@ -74,7 +74,8 @@ test "the nearer to this very file, the better" {
 test "never for another episode, another season or another cut" {
     let (show, film) = (a_reel(.Show), a_reel(.Film))
     let year = film.title.name.year ?? 0
-    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-HARBR")) == "They are for S01E03."
+    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-OTHER")) == "They are for S01E03."
+    assert verdict(show, a_caption("Harbour.Lights.S01E03.1080p.WEB.H264-HARBR")) == "They are for S01E03, and the same people called yours S01E02."
     assert verdict(show, a_caption("Harbour.Lights.S02.1080p.WEB.H264-HARBR")) == "They are for another season."
     assert verdict(show, a_caption("Harbour.Lights.S01.1080p.WEB.H264-HARBR")) == "Upload"
     // By its number it fits. By its name it is another one, and two lists count differently.
@@ -90,8 +91,31 @@ test "never for another episode, another season or another cut" {
     // Whoever knows the very file need not be asked what its name says.
     assert verdict(film, arrtery.Caption { exact: true, ..a_caption("Paper.Lanterns.$year.EXTENDED") }) == "Exact"
 }
+test "the same people made it, and it is for something else" {
+    let film = a_reel(.Film)
+    assert verdict(film, a_caption("Another.Film.1080p.BluRay.x264-HARBR")) == "They are for “Another Film”." && verdict(a_reel(.Show), a_caption("Copper.Kettle.S01E02.1080p.WEB.H264-HARBR")) == "They are for “Copper Kettle”."
+    // Near in every way but its name, and so not the same upload.
+    assert verdict(film, a_caption("Paper.Lanterns.and.Glass.1080p.BluRay.x264-HARBR")) == "Crew" && verdict(film, a_caption("Paper.Lanterns.1080p.BluRay.x264-HARBR")) == "Upload"
+    // It goes by another name elsewhere, or nobody can compare the letters, or it is no name at all.
+    let known = Reel { title: Title { aliases: [arrtery.Alias { title: "Lampions" }], ..film.title.clone() }, ..film.clone() }
+    assert verdict(known, a_caption("Lampions.1080p.BluRay.x264-OTHER")) == "Origin" && verdict(film, a_caption("dutch subs")) == "Unsaid"
+    let far = Reel { title: Title { name: arrtery.Name { title: "紙の灯籠", ..film.title.name.clone() }, ..film.title.clone() }, ..film.clone() }
+    assert verdict(far, a_caption("Kami.no.Toro.1080p.BluRay.x264-OTHER")) == "Origin"
+}
+test "people who do not count the pilot call the second episode the first, in their subtitles as well" {
+    // Our S01E02 was posted as S01E01. One list calls it so, and the one in charge does not.
+    for other in [true, false] {
+        let r = Reel { post: "Harbour.Lights.S01E01.1080p.WEB.H264-HARBR", ..a_reel(.Show) }
+        if other { r.units[0].numbers.push(Number { by: .Other { name: "elsewhere" }, season: 1, episode: 1 }) }
+        let (right, next) = (a_caption("Harbour.Lights.S01E01.720p.WEB.H264-HARBR"), a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR"))
+        assert verdict(r, right) == "Crew" && verdict(r, a_caption("Harbour.Lights.S01E01.1080p.WEB.H264-HARBR.en")) == "Upload"
+        assert verdict(r, next) == "They are for S01E02, and the same people called yours S01E01." && best_key(r, .Either, [next, right.clone()]) == right.key
+        // Of others nobody knows how they count, and the number is all there is.
+        assert verdict(r, a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-OTHER")) == "Origin"
+    }
+}
 test "a file with two episodes wants subtitles for both" {
-    let r = a_reel(.Show)
+    let r = Reel { post: "Harbour.Lights.S01E02E03.1080p.WEB.H264-HARBR", ..a_reel(.Show) }
     r.units.push(an_episode(r.title, 1, 3))
     assert verdict(r, a_caption("Harbour.Lights.S01E02E03.1080p.WEB.H264-HARBR")) == "Upload"
     assert verdict(r, a_caption("Harbour.Lights.S01E02.1080p.WEB.H264-HARBR")) == "They are for one episode, and your file holds 2." && verdict(r, a_caption("Harbour Lights")).starts_with("They do not say")

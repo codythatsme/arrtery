@@ -163,7 +163,7 @@ pub fn choose_captions(r: Reel, n: Need, deaf: Deaf, source: ConnectionId, all: 
         // Their site has seen the file itself, and that outweighs any name.
         if near != .Exact {
             if other_title(r, says) is .Some(said) { no.push(.OtherTitle { said }) }
-            if other_episode(r, c, says) is .Some(said) { no.push(.OtherEpisode { said }) }
+            if other_episode(r, own, c, says) is .Some(said) { no.push(.OtherEpisode { said }) }
             if other_cut(r, c.title) is .Some(said) { no.push(.OtherCut { said }) }
         }
         if c.foreign_only && !n.foreign_only { no.push(.Partly) }
@@ -200,10 +200,18 @@ fn near_to(r: Reel, own: parse.Read, c: arrtery.Caption, says: parse.Read) -> Ne
         if own.origin.is_some() && ours.len() > 12 && theirs.starts_with(ours) && is_about_subtitles(" ${theirs[ours.len()..]}", true) { return .Upload }
     }
     let (.Some(a), .Some(b)) = (own.origin, says.origin) else { return .Unsaid }
-    let crew = own.group != "" && std.text.eq_fold(own.group, says.group)
     if !same_origin(a, b) { return .Elsewhere }
-    if !crew { return .Origin }
-    if own.look == says.look && own.repack == says.repack { .Upload } else { .Crew }
+    if !same_crew(own, says) { return .Origin }
+    if own.look == says.look && own.repack == says.repack && same_thing(own, says) { .Upload } else { .Crew }
+}
+fn same_crew(own: parse.Read, says: parse.Read) -> bool { own.group != "" && std.text.eq_fold(own.group, says.group) }
+/// Whether both names say the same title, year and number. A crew makes thousands of copies that are alike in all the rest.
+fn same_thing(own: parse.Read, says: parse.Read) -> bool {
+    if squeezed(own.title) != squeezed(says.title) || (own.year.is_some() && says.year.is_some() && own.year != says.year) { return false }
+    match says.says {
+        .Seasons { first, last } => own.says is .Episodes { season, .. } && season >= first && season <= last
+        _ => own.says == says.says
+    }
 }
 /// Only its letters and numbers.
 fn squeezed(name: str) -> str {
@@ -214,6 +222,7 @@ fn squeezed(name: str) -> str {
 fn same_origin(a: parse.Origin, b: parse.Origin) -> bool { a == b || (a is .Web | .WebRip && b is .Web | .WebRip) }
 
 fn other_title(r: Reel, says: parse.Read) -> Option<str> {
+    if is_strange(r.title, says) { return .Some("They are for “${says.title}”.") }
     if r.title.name.kind == .Film {
         // "Cartwheel Season 2008" is a film from that year, and no season of anything.
         let year = says.says is .Seasons { first, .. } && r.title.name.year == .Some(first)
@@ -222,12 +231,29 @@ fn other_title(r: Reel, says: parse.Read) -> Option<str> {
     }
     .None
 }
+/// Whether the title it says has not one word in common with any name of this one. Only of a name that is one: "dutch subs"
+/// says nothing. Where none of our names is in the letters that uploads are named in, nobody can tell.
+fn is_strange(t: Title, says: parse.Read) -> bool {
+    if says.title == "" || (says.origin.is_none() && says.year.is_none()) { return false }
+    let ours: Vec<str> = [t.name.title.clone()]
+    for a in t.aliases { ours.push(a.title.clone()) }
+    if !ours.any({ n => std.text.is_ascii(n) }) { return false }
+    let theirs = plain_words(says.title).split(" ").filter({ w => !is_small(w) })
+    !theirs.is_empty() && !ours.any({ n => plain_words(n).split(" ").any({ w => theirs.contains(w) }) || squeezed(n) == squeezed(says.title) })
+}
+fn is_small(word: str) -> bool { word is "" | "the" | "a" | "an" | "and" | "of" | "in" | "on" | "to" }
 /// Whether it says that it is for another episode, by its number or by its name.
-fn other_episode(r: Reel, c: arrtery.Caption, says: parse.Read) -> Option<str> {
+fn other_episode(r: Reel, own: parse.Read, c: arrtery.Caption, says: parse.Read) -> Option<str> {
     if r.title.name.kind == .Film { return .None }
     let name = plain_words(c.episode)
     // Lists do not all count alike, and a name that is clearly another episode's outweighs a number that fits.
     if name != "" && r.others.contains(name) && !r.units.any({ u => plain_words(u.name) == name }) { return .Some("They are for the episode “${c.episode}”.") }
+    // The same people count one way, whatever the lists say. What they call by the number of this file is for it, and what
+    // they call by another one is not.
+    if same_crew(own, says) && own.says is .Episodes { season, episodes } && says.says is .Episodes { season: other, episodes: those } && episodes.len() == 1 && r.units.len() == 1 {
+        if season == other && episodes == those { return .None }
+        return .Some("They are for S${two(other)}E${two(those.get_cloned(0) ?? 0)}, and the same people called yours S${two(season)}E${two(episodes.get_cloned(0) ?? 0)}.")
+    }
     match says.says {
         .Episodes { season, episodes } => {
             let holds = episodes.all({ e => r.units.any({ u => u.numbers.any({ n => n.season == season && n.episode == e }) }) })

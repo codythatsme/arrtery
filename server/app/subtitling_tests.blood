@@ -68,3 +68,135 @@ test "whose turn it is: one site after the other, what is due, what the day allo
 test "where a site names itself" {
     assert host_in("https://opensubtitles.com") == "opensubtitles.com" && host_in("https://www.example.org/a/b") == "example.org" && host_in("nothing") == ""
 }
+
+// ---- one site that has everything ------------------------------------------------------------------
+
+/// What it was asked: "find", and "fetch" with the key.
+struct LenderBook { all: Vec<str> = [] }
+layer Lender(a: std.sync.Shared<std.sync.Mutex<LenderBook>>): arrtery.Subtitles {
+    fn find(about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> {
+        std.sync.Shared.with_mutex(a) { mut x => x.all.push("find") }
+        languages.map({ l => arrtery.Caption { key: "right", language: l.clone(), title: "Film.1.2020", exact: true } })
+    }
+    fn fetch(key: str) -> Vec<u8> {
+        std.sync.Shared.with_mutex(a) { mut x => x.all.push("fetch $key") }
+        std.bytes.of_str(a_script(key))
+    }
+}
+/// Words all through a film of a hundred minutes.
+fn a_script(word: str) -> str {
+    let out = ""
+    for i in 0u64..200 {
+        let s = i * 29
+        out.push("${i + 1}\n${clock_of(s)},000 --> ${clock_of(s + 2)},000\nDe kat zit op de mat, en niet in het huis. $word\n\n")
+    }
+    out
+}
+fn clock_of(s: u64) -> str { "${two_digits(s / 3_600)}:${two_digits(s / 60 % 60)}:${two_digits(s % 60)}" }
+fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// A film of 100 minutes in the folder with films, that somebody has looked into.
+fn a_film_there(top: str) -> u64 needs { native.Db, Roots, std.sys.Fs } fails { native.DbTrouble, std.sys.IoError } {
+    lay_out(top)?
+    store.set_reading(store.Reading { reads: core.Reads { languages: ["nl"] } }, "")?
+    for id in ["films", "tv"] { if store.root(id)? is .Some(r) { let _ = Roots.put(id, .Some(Seen { path: r.path.clone(), there: true })) } }
+    native.write { mut tx => tx.script("UPDATE root SET known = path, came = 5")? }?
+    lay("$top/films/Film/Film.mkv", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])?
+    let title = store.add_title(store.NewTitle { kind: .Film, lead: "list", name: "Film", year: .Some(2020) }, 1)?
+    let .Some(f) = store.folio(title)? else { return 0 }
+    let id = native.write { mut tx => store.put_file(mut tx, core.File { id: core.FileId { n: 0 }, title, units: f.units.map({ u => u.id }), place: at("films", "Film/Film.mkv"), bytes: 10, added: THE_DAY - 86_400 })? }?
+    let s = store.Shut { id, title: title.n, root: "films", path: "Film/Film.mkv", bytes: 10 }
+    assert store.opening(s)? && store.was_opened(s, core.Probe { length_ms: 6_000_000, width: 1920, height: 1080 }, 9)?
+    id
+}
+fn chmod(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("chmod")
+    c.args = [mode.clone(), path.clone()]
+    let _ = std.sys.run_batch([move c], 1)?
+}
+fn asked_of(a: std.sync.Shared<std.sync.Mutex<LenderBook>>) -> Vec<str> { std.sync.Shared.with_mutex(a) { mut x => std.mem.take(mut x.all) } }
+
+test "where nothing can be written nothing is fetched, the page says why, and somebody looks again hours later" {
+    let a = std.sync.Shared.new_mutex(LenderBook {})
+    defer std.sync.Shared.release_mutex(move a)
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.At(THE_DAY), Texts.Kept, Minding.Kept, Company.Kept, Puts.Remembered, arrtery.Web.Canned([]) } { provide { Disk.Rooted(true), Deadline.Given, Lender(a) } {
+            let file = a_film_there(top)?
+            let site = store.connect("opensubtitles", "Site", Map.new(), 1)?
+            store.keep_allowance(site, arrtery.Allowance { left: 20, per_day: 20 }, THE_DAY)?
+            chmod("$top/films/Film", "555")?
+            let r = Round {}
+            for _ in 0..3 {
+                line_up(a_visit(site), mut r, 1, true)?
+                while r.queue.try_pop() is .Some(s) { look_for(a_visit(site), mut r, s, 1)? }
+            }
+            // One that the owner picked is not fetched either, and they hear why.
+            store.say_of_text(store.Said { file: core.FileId { n: file }, need: core.Need { language: "nl" }, word: .Take, connection: site, caption: .Some(arrtery.Caption { key: "mine", language: "nl", title: "Mine" }), at: THE_DAY })?
+            if picked_for(site)? is .Some(s) { fetch_picked(a_visit(site), mut r, s, 1)? }
+            chmod("$top/films/Film", "755")?
+            assert asked_of(a).is_empty() && store.allowance(site, THE_DAY)? is .Some(x) && x.left == 20 && below("$top/films") == ["Film/Film.mkv"]
+            let q = store.quests_of(core.FileId { n: file })?
+            assert q.len() == 1 && q[0].next == THE_DAY + TRY_THERE_AGAIN && q[0].said == "arrtery may not put anything beside this video. Give the user it runs as permission to write into the folder with your films."
+            assert picked_for(site)? is .None && store.news(0, 9)?.map({ n => n.said.clone() }) == ["The subtitles you chose for “Film.mkv” could not be put beside it. ${q[0].said}"]
+            // Somebody has mended it, and presses.
+            store.say_of_text(store.Said { file: core.FileId { n: file }, need: core.Need { language: "nl" }, word: .Look, at: THE_DAY + 1 })?
+            line_up(a_visit(site), mut r, 1, true)?
+            while r.queue.try_pop() is .Some(s) { look_for(a_visit(site), mut r, s, 1)? }
+            assert asked_of(a) == ["find", "fetch right"] && below("$top/films") == ["Film/Film.mkv", "Film/Film.nl.srt"]
+        } }
+    }
+}
+test "the ones that the owner picks take the place of those before, and nothing is fetched while others may still come along" {
+    let a = std.sync.Shared.new_mutex(LenderBook {})
+    defer std.sync.Shared.release_mutex(move a)
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.At(THE_DAY), Texts.Kept, Minding.Kept, Company.Kept, Puts.Remembered, arrtery.Web.Canned([]) } { provide { Disk.Rooted(true), Deadline.Given, Lender(a) } {
+            let file = core.FileId { n: a_film_there(top)? }
+            let site = store.connect("opensubtitles", "Site", Map.new(), 1)?
+            let nl = core.Need { language: "nl" }
+            let r = Round {}
+            line_up(a_visit(site), mut r, 1, true)?
+            while r.queue.try_pop() is .Some(s) { look_for(a_visit(site), mut r, s, 1)? }
+            assert asked_of(a) == ["find", "fetch right"] && std.sys.Fs.read_text("$top/films/Film/Film.nl.srt")?.contains("right")
+            store.say_of_text(store.Said { file, need: nl.clone(), word: .Take, connection: site, caption: .Some(arrtery.Caption { key: "mine", language: "nl", title: "Mine" }), at: THE_DAY })?
+            if picked_for(site)? is .Some(s) { fetch_picked(a_visit(site), mut r, s, 1)? }
+            // One of them, in the same place, and one on the books.
+            assert asked_of(a) == ["fetch mine"] && below("$top/films") == ["Film/Film.mkv", "Film/Film.nl.srt"] && std.sys.Fs.read_text("$top/films/Film/Film.nl.srt")?.contains("mine")
+            assert store.placed_of(file)?.map({ p => p.key.clone() }) == ["mine"] && store.tracks_beside(file)?.len() == 1
+
+            // Another copy takes the place of the film. It runs equally long, so these belong to it, and nobody has moved them yet.
+            let .Some(f) = store.files_in_root("films")?.get_cloned(0) else { return assert false }
+            lay("$top/films/Film/Film - 1080p.mkv", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])?
+            let new = native.write { mut tx =>
+                tx.run(sql"DELETE FROM file WHERE id = ${file.n}")?
+                store.put_file(mut tx, core.File { place: at("films", "Film/Film - 1080p.mkv"), bytes: 11, ..f.clone() })?
+            }?
+            let s = store.Shut { id: new, title: f.title.n, root: "films", path: "Film/Film - 1080p.mkv", bytes: 11 }
+            assert store.opening(s)? && store.was_opened(s, core.Probe { length_ms: 6_000_000, width: 1920, height: 1080 }, 9)?
+            look_for(a_visit(site), mut r, core.Short { file: core.FileId { n: new }, title: f.title, needs: [nl.clone()], turn: .New }, 1)?
+            assert asked_of(a).is_empty()
+            for p in store.adrift()? { assert follow_video(p, THE_DAY)? }
+            assert below("$top/films") == ["Film/Film - 1080p.mkv", "Film/Film - 1080p.nl.srt", "Film/Film.mkv"]
+        } }
+    }
+}
+test "subtitles are never written over what somebody else put there a moment before" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.Remembered } { provide { Disk.Rooted(true) } {
+            let _ = a_film_there(top)?
+            lay("$top/films/Film/Film.nl.srt", std.bytes.of_str("theirs"))?
+            assert !write_new(spot(at("films", "Film/Film.nl.srt"))?, std.bytes.of_str("ours"))?
+            assert std.sys.Fs.read_text("$top/films/Film/Film.nl.srt")? == "theirs" && below("$top/films").len() == 2
+            assert write_new(spot(at("films", "Film/Film.2.nl.srt"))?, std.bytes.of_str("ours"))? && std.sys.Fs.read_text("$top/films/Film/Film.2.nl.srt")? == "ours"
+        } }
+    }
+}
