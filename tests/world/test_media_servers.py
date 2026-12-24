@@ -210,6 +210,14 @@ class PlexTv(MediaServer):
         whole = self.tv_("discover.provider.plex.tv", "/library/metadata/" + a["Metadata"][1]["ratingKey"]).json["MediaContainer"]["Metadata"][0]
         self.assertIn({"id": "tvdb://8900004"}, whole["Guid"])
 
+    def test_a_title_nobody_has_put_numbers_to_yet(self):
+        first = lambda path: self.tv_("discover.provider.plex.tv", path).json["MediaContainer"]["Metadata"][0]
+        self.control("watchlist", who="rowan", title="copperwing", nameless=True)
+        key = first("/library/sections/watchlist/all")["ratingKey"]
+        self.assertNotIn("Guid", first("/library/metadata/" + key))
+        self.control("watchlist", who="rowan", title="copperwing", nameless=False)
+        self.assertIn("Guid", first("/library/metadata/" + key))
+
     def test_friends_watchlists(self):
         for who, t in (("imke", "harbour-nine-2025"), ("imke", "moth-department"), ("teodor", "o")):
             self.control("watchlist", who=who, title=t)
