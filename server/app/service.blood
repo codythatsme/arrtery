@@ -10,6 +10,10 @@ pub struct ServiceFlags {
     place: Place
     @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Where arrtery listens")
     port: u16
+    @cli.Command(env: "ARRTERY_ADDRESS", help: "On which of this machine's addresses it listens. All of them if you say nothing. 127.0.0.1 is only this machine, for a proxy in front")
+    address: Option<str>
+    @cli.Command(env: "ARRTERY_MEDIA", help: "Where choosing the folders for films and shows begins. / if you say nothing")
+    media: Option<str>
     @cli.Command(help: "Linux: the user it runs as. It has to be able to read and write your films and shows. Whoever used sudo if you say nothing")
     user: Option<str>
     @cli.Command(help: "Only say what would happen")
@@ -27,7 +31,15 @@ pub struct ServiceFlags {
 @derive(Eq, Show) struct ServicePlan { file: str, text: str, folders: Vec<str>, commands: Vec<Deed>, after: Vec<str> }
 
 /// Whom and what it is for.
-@derive(Eq, Show) struct Ward { program: str, home: str, port: u16, name: str, id: u64, own_home: str }
+/// `address` and `media` are empty when nobody said anything about them.
+@derive(Eq, Show) struct Ward { program: str, home: str, port: u16, name: str, id: u64, own_home: str, address: str = "", media: str = "" }
+/// What it is started with.
+fn Ward.words(w: Ward) -> Vec<str> {
+    let out: Vec<str> = ["--home", w.home.clone(), "--port", "${w.port}"]
+    if w.address != "" { out.append_move(["--address", w.address.clone()]) }
+    if w.media != "" { out.append_move(["--media", w.media.clone()]) }
+    out
+}
 
 const UNIT: str = "/etc/systemd/system/arrtery.service"
 fn agent_file(w: Ward) -> str { "${w.own_home}/Library/LaunchAgents/arrtery.plist" }
@@ -69,6 +81,10 @@ fn unit_word(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "
 fn unit_text(w: Ward) -> str {
     let low = w.port < 1_024
     let caps = if low { "CAP_NET_BIND_SERVICE" } else { "" }
+    let command: Vec<str> = [unit_word(w.program)]
+    // The names of the options as they are, and what somebody said in quotes.
+    let said = w.words()
+    for i in 0..said.len() { command.push(if i % 2 == 0 || said[i] == "${w.port}" { said[i].clone() } else { unit_word(said[i]) }) }
     "# Written by `arrtery service install`, which writes it anew. `arrtery service remove` takes it away.
 # To change something, use: systemctl edit arrtery
 [Unit]
@@ -82,7 +98,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 User=${w.name.replace("%", "%%")}
-ExecStart=${unit_word(w.program)} --home ${unit_word(w.home)} --port ${w.port}
+ExecStart=${std.text.join(command, " ")}
 Restart=always
 RestartSec=5
 # It finishes what it is at within a few seconds. What is lost by killing it: nothing.
@@ -119,7 +135,9 @@ WantedBy=multi-user.target
 fn xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 fn agent_text(w: Ward) -> str {
     let words = ""
-    for a in [w.program.clone(), "--home", w.home.clone(), "--port", "${w.port}"] { words.push("\n        <string>${xml(a)}</string>") }
+    let all: Vec<str> = [w.program.clone()]
+    all.append_move(w.words())
+    for a in all { words.push("\n        <string>${xml(a)}</string>") }
     let log = xml(agent_log(w))
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
@@ -172,7 +190,11 @@ fn ward(m: Minder, f: ServiceFlags, env: std.sys.EnvMap) -> Ward needs { native.
     let home = match f.place.home { .Some(h) if h != "" => h.clone(), _ => "${who.home}/.arrtery" }
     if !home.starts_with("/") { fail Hitch { said: "Write the whole path of its folder, from the top: --home /…" } }
     for text in [home.clone(), who.home.clone()] { if !one_line(text) { fail Hitch { said: "There is something in the name of a folder that cannot be written down here." } } }
-    Ward { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone() }
+    let address = f.address.clone() ?? ""
+    if address != "" && read_address(address) is .None { fail Hitch { said: "$address is not an address to listen on. It should look like 127.0.0.1 or 192.0.2.10." } }
+    let media = f.media.clone() ?? ""
+    if !one_line(media) { fail Hitch { said: "There is something in the name of a folder that cannot be written down here." } }
+    Ward { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone(), address, media }
 }
 /// install.sh puts each version in a folder of its own, and leads one name to the newest.
 fn lasting_name(own_home: str) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -187,7 +209,7 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
     let m = minder()
     let w = ward(m, f, env)?
     let p = plan_install(m, w)
-    say("This has your machine start arrtery by itself, and again whenever it ends. It runs as ${w.name}, keeps its things in ${w.home}, and listens on port ${w.port}.")
+    say("This has your machine start arrtery by itself, and again whenever it ends. It runs as ${w.name}, keeps its things in ${w.home}, and listens on port ${w.port}${if w.address == "" || w.address == "0.0.0.0" { ", for everybody on your network. If only a proxy on this machine should reach it, add --address 127.0.0.1." } else if w.address == "127.0.0.1" { " of 127.0.0.1, so only this machine can reach it." } else { " of ${w.address}." }}")
     say("")
     show_plan(p, "write", f)
     if f.show { return 0 }
@@ -261,7 +283,7 @@ fn may_do(m: Minder, w: Ward, verb: str) needs { native.C, std.sys.Fs } fails { 
     let me = native.person("") ?? { return }
     // On a Linux without systemd, and in a container, somebody else starts programs.
     if m == .Systemd && !(std.sys.Fs.exists("/run/systemd/system") ?? false) { fail Hitch { said: "This Linux is not run by systemd, so arrtery does not know how to have itself started here. In Docker it is `restart: unless-stopped`." } }
-    if m == .Systemd && me.id != 0 { fail Hitch { said: "Only an administrator may do that. Do it again with sudo in front: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} --home ${quoted(w.home)}" } else { "" }}" } }
+    if m == .Systemd && me.id != 0 { fail Hitch { said: "Only an administrator may do that. Do it again with sudo in front: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} ${std.text.join(w.words().map({ x => quoted(x) }), " ")}" } else { "" }}" } }
 }
 fn asked_and_yes(question: str) -> bool needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(std.bytes.of_str("$question [y/N] ")) ?? ()

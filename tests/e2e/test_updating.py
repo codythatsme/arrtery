@@ -1,13 +1,21 @@
 """Another version of arrtery: whether there is a newer one, and what becomes of the database."""
+import hashlib
 import os
 import pathlib
 import shlex
+import shutil
 import sqlite3
 import subprocess
+import sys
+import tarfile
 import time
 import unittest
 
-from harness import BIN, E2E, Client
+from harness import BIN, E2E, ROOT, Client
+
+sys.path.insert(0, str(ROOT / "tools"))
+import fetch    # noqa: E402
+import pack     # noqa: E402
 
 GITHUB = "/repos/codythatsme/arrtery/releases/latest"
 
@@ -134,6 +142,74 @@ class FromLongAgo(E2E):
         self.assertEqual(self.versions()[0], self.was)
         self.server.start()
         self.assertEqual(self.versions()[0], now)
+
+    @unittest.skipIf(os.geteuid() == 0, "as root it installs into /opt, and this is somebody's machine")
+    def test_back_to_the_version_from_before_and_not_straight_on_again(self):
+        """A bad release: install.sh put a newer one in the place of this one, and somebody wants the old one back. They do
+        what is said and nothing else, and what answers in the end is the old one."""
+        here, out = os.path.join(self.folder, "own home"), os.path.join(self.folder, "out")
+        link = os.path.join(here, ".local", "bin", "arrtery")
+        kind = fetch.MACHINE
+        env = dict(self.server.env, HOME=here, PATH=os.path.dirname(link) + os.pathsep + "/usr/bin:/bin")
+
+        def install(version, program, *args):
+            shutil.rmtree(out, ignore_errors=True)
+            top = os.path.join(out, "arrtery-{}-{}".format(version, kind))
+            os.makedirs(top)
+            program(os.path.join(top, "arrtery"))
+            archive = os.path.join(out, "arrtery-{}.tar.gz".format(kind))
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(top, os.path.basename(top))
+            with open(archive, "rb") as f, open(archive + ".sha256", "w") as s:
+                s.write(hashlib.sha256(f.read()).hexdigest())
+            run("sh", str(ROOT / "install.sh"), "--from", out)
+
+        def run(*argv, ends=0):
+            r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, ends, r.stdout + r.stderr)
+            return r.stdout + r.stderr
+
+        def newer(path):
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\necho arrtery 99.0.0\n")
+            os.chmod(path, 0o755)
+        os.makedirs(here)
+        install(pack.version(), lambda path: shutil.copy2(BIN, path))
+        old = os.path.realpath(link)
+        self.server.start()
+        self.server.stop()
+        now, _ = self.versions()
+        install("99.0.0", newer)
+        # What the newer one does at its first start.
+        aside = os.path.join(self.server.home, "arrtery.db.before.{}".format(now))
+        shutil.copy2(self.db, aside)
+        c = sqlite3.connect(self.db)
+        c.execute("PRAGMA user_version = {}".format(now + 1))
+        c.execute("UPDATE setting SET value = '99.0.0' WHERE name = 'version'")
+        c.commit()
+        c.close()
+        said = run(old, ends=1)
+        self.assertIn("last used by arrtery 99.0.0", said)
+        # Whoever puts the database back and leaves the name as it is hears that it would all happen again.
+        early = run(old, "restore", aside)
+        self.assertIn("still starts another version", early)
+        shutil.copy2(aside, self.db)
+        c = sqlite3.connect(self.db)
+        c.execute("PRAGMA user_version = {}".format(now + 1))
+        c.commit()
+        c.close()
+        self.assertRegex(said, r"First make this version the one that .* starts: curl .*install\.sh \| sh -s -- --back Then: ")
+        self.assertIn("leads to arrtery-{}-{} again".format(pack.version(), kind), run("sh", str(ROOT / "install.sh"), "--back"))
+        self.assertEqual(os.path.realpath(link), old)
+        restore = shlex.split(said.split(" Then: ")[1].splitlines()[0])
+        self.assertEqual((os.path.basename(restore[0]), restore[2]), ("arrtery", aside))
+        self.assertNotIn("--back", run(*restore))
+        p = subprocess.Popen([link], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            self.eventually(lambda: self.api("GET", "/api/state")["version"] == pack.version(), what="the old one to answer")
+        finally:
+            p.terminate()
+            p.wait(20)
 
     def test_killed_in_the_middle_it_begins_again(self):
         """A step is all or nothing, and the copy is whole before the first of them."""

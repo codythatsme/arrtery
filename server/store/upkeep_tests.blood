@@ -41,7 +41,11 @@ test "after a backup was put back only the posters that are gone are fetched aga
             }
             set("running", "yes")?
             assert due_posters(1_000_100, 9)?.is_empty()
-            settle_restored(["2.jpg"])?
+            // A phone that was lost was signed in when the backup was made.
+            make_owner("Rowan", "x", 1)?
+            native.run(sql"INSERT INTO api_key(name, mark, made) VALUES ('Doorbell', x'00', 5)")?
+            native.run(sql"INSERT INTO session(mark, made, seen) VALUES (x'01', 5, 5)")?
+            assert settle_restored(["2.jpg"])? == ["Doorbell"] && native.value<u64>(sql"SELECT count(*) FROM session")? == 0
             assert due_posters(1_000_100, 9)?.map({ d => d.title }) == [1]
             assert setting("running")? == .Some("")
         }

@@ -43,13 +43,17 @@ pub fn holds() -> Holds needs { native.Db } fails { native.DbTrouble } {
 }
 
 /// Makes a copy ready to be used in place of what was there. `pictures` are the posters that are still in the folder; all
-/// others are fetched again. The copy was made while arrtery ran, and that is no crash.
-pub fn settle_restored(pictures: Vec<str>) needs { native.Db } fails { native.DbTrouble } {
+/// others are fetched again. The copy was made while arrtery ran, and that is no crash. Nobody stays signed in: somebody may
+/// have been shut out since it was made, with another password after a phone was lost. Answers what the keys of other
+/// programs are called that work again.
+pub fn settle_restored(pictures: Vec<str>) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
+        tx.run(sql"DELETE FROM session")?
         for file in tx.column<str>(sql"SELECT file FROM poster WHERE file <> ''")? {
             if !pictures.contains(file) { tx.run(sql"UPDATE poster SET file = '', kind = '', at = 0 WHERE file = $file")? }
         }
         set_within(mut tx, "running", "")?
+        tx.column<str>(sql"SELECT name FROM api_key ORDER BY id")?
     }?
 }
 

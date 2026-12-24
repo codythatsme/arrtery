@@ -2,6 +2,7 @@
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import sqlite3
 import stat
@@ -35,6 +36,11 @@ class Commands(E2E):
 
     def connect(self, part, **settings):
         return self.api("POST", "/api/connections", {"part": part, "settings": settings})
+
+    def sign_in(self):
+        """After a backup was put back nobody is signed in any more."""
+        self.assertFalse(self.api("GET", "/api/state")["signed_in"])
+        self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
 
     def downloader(self):
         k = self.world.key("sabnzbd")
@@ -113,6 +119,31 @@ class Checking(Commands):
             f.seek(4096 * 3)
             f.write(b"\xaa" * 4096 * 6)
         self.assertRegex(self.told("check", ends=1), r"WRONG  .*(damaged|cannot)")
+
+    def test_a_database_that_is_rubbish_names_the_backup_that_is_there(self):
+        self.owner()
+        self.eventually(lambda: self.api("GET", "/api/backups")["backups"], what="the backup of the day")
+        self.told("backup")
+        newest = sorted(f for f in os.listdir(os.path.join(self.server.home, "backups")) if f.endswith(".db"))[-1]
+        self.server.kill()
+        for f in ("arrtery.db", "arrtery.db-wal"):
+            with open(os.path.join(self.server.home, f), "wb") as d:
+                d.write(b"nothing of this makes any sense" * 400)
+        with self.assertRaises(AssertionError) as no:
+            self.server.start()
+        for said in (self.told("check", ends=1), str(no.exception)):
+            self.assertIn("damaged", said)
+            command = re.search(r"arrtery (restore .*? --home \S+)", said).group(1)
+            self.assertEqual(os.path.basename(shlex.split(command)[1]), newest)
+        self.told(*shlex.split(command))
+        self.server.start()
+        self.sign_in()
+        self.server.stop()
+        # Without one it says so.
+        shutil.rmtree(os.path.join(self.server.home, "backups"))
+        with open(os.path.join(self.server.home, "arrtery.db"), "wb") as d:
+            d.write(b"nothing of this makes any sense" * 400)
+        self.assertIn("There is no backup in", self.told("check", ends=1))
 
     def test_only_whether_it_answers(self):
         self.assertIn("answers at", self.told("check", "--alive"))
@@ -219,8 +250,11 @@ class Backups(Commands):
         self.assertIn("You sign in as rowan", said)
         self.assertEqual(stat.S_IMODE(os.stat(self.server.home).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.server.home, "arrtery.db")).st_mode), 0o600)
+        self.assertIn("Every browser is signed out", said)
+        self.assertRegex(said, "keys of other programs work again.*Doorbell")
         self.server.start()
-        # The browser is still signed in, and its poster is fetched again.
+        # The browser that was signed in when the backup was made is not any more, and the poster is fetched again.
+        self.sign_in()
         poster = before["titles"]["titles"][0]["poster"]
         self.eventually(lambda: self.api("GET", "/api/titles")["titles"][0]["poster"] == poster, what="the poster to be fetched again")
         self.eventually(lambda: self.api.ask("GET", poster).status == 200)
@@ -234,12 +268,14 @@ class Backups(Commands):
         self.server.kill()              # so that some of it is still in the log beside the database
         self.told("restore", os.path.join(self.folder, "early.db"))
         self.server.start()
+        self.sign_in()
         self.assertEqual(self.api("GET", "/api/keys")["keys"], [])
         self.server.stop()
         old = [f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db")]
         self.assertEqual(len(old), 1)
         self.told("restore", os.path.join(self.server.home, old[0]))
         self.server.start()
+        self.sign_in()
         self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Later"])
 
     def test_one_can_be_put_in_place_of_a_damaged_one(self):
@@ -253,7 +289,7 @@ class Backups(Commands):
                 d.write(b"nothing of this makes any sense" * 400)
         self.told("restore", good)
         self.server.start()
-        self.assertTrue(self.api("GET", "/api/state")["signed_in"])
+        self.sign_in()
         aside = next(f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db"))
         self.assertTrue(os.path.exists(os.path.join(self.server.home, aside + "-wal")))
         with open(os.path.join(self.server.home, aside), "rb") as f:
@@ -392,6 +428,19 @@ class Service(Commands):
         self.assertIn("It is installed", self.told("service", "status", "--root", self.root))
         self.told("service", "remove", "--root", self.root, "--yes")
         self.assertFalse(os.path.exists(file))
+        # Where it listens is said first, and goes along, whether it was typed or is in the environment.
+        self.assertIn("for everybody on your network", self.told("service", "install", "--show", "--root", self.root))
+        for typed, env in ((["--address", "127.0.0.1"], {}), ([], {"ARRTERY_ADDRESS": "127.0.0.1"})):
+            said = self.told("service", "install", "--root", self.root, "--yes", *typed, **env)
+            self.assertIn("only this machine can reach it", said.splitlines()[0])
+            with open(self.written(), "rb") as f:
+                self.assertRegex(f.read().decode(), r"--address(</string>\s*<string>| \")127\.0\.0\.1")
+        self.assertIn("is not an address", self.told("service", "install", "--root", self.root, "--yes", "--address", "home", ends=1))
+        # What it names it takes.
+        page = self.told("service", "install", "--help")
+        self.assertIn("--address", page)
+        self.assertNotIn("--web", page)
+        self.told("service", "remove", "--root", self.root, "--yes")
         self.assertIn("It is not installed", self.told("service", "remove", "--root", self.root))
 
     def written(self):
