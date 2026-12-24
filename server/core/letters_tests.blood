@@ -1,0 +1,40 @@
+namespace core
+
+fn asks(who: str, what: str) -> Notice { Notice { worth: .Asked, who: who.clone(), what: what.clone(), at: JAN } }
+fn is_ready(what: str, part: str, who: str) -> Notice { Notice { worth: .Ready, who: who.clone(), what: what.clone(), part: part.clone(), at: JAN } }
+
+test "one thing is said in one sentence" {
+    let n = one_note([asks("Noor", "Moth Season")])
+    assert n.subject == "Noor would like Moth Season." && n.words == "Say yes or no in arrtery, under Requests." && n.weight == .Quiet
+    let r = one_note([is_ready("Moth Season", "", "Sam")])
+    assert r.subject == "Moth Season is ready to watch." && r.words == "Sam asked for it."
+    assert one_note([is_ready("Tin Orchard", "season 1, episode 4", "")]).subject == "Tin Orchard, season 1, episode 4, is ready to watch."
+}
+test "ten episodes are one thing, and so is a whole watchlist" {
+    let all: Vec<Notice> = []
+    for i in 1u64..=10 { all.push(is_ready("Tin Orchard", "season 1, episode $i", "Sam")) }
+    let n = one_note(all)
+    assert n.subject == "10 episodes of Tin Orchard are ready to watch." && n.words == "Sam asked for it."
+    let list: Vec<Notice> = []
+    for i in 1u64..=40 { list.push(asks("Noor", "Film $i")) }
+    assert one_note(list).subject == "Noor would like Film 1, Film 2 and 38 more."
+}
+test "of several things, what cannot wait gives the message its name" {
+    let n = one_note([asks("Noor", "Moth Season"), is_ready("Kettle & Co.", "", "Sam"), Notice { worth: .Needs, what: "The disk is full.", at: JAN }])
+    assert n.subject == "arrtery needs you" && n.weight == .Normal && n.words == "The disk is full.\nNoor would like Moth Season.\nKettle & Co. is ready to watch."
+    let two = one_note([asks("Noor", "A"), asks("Sam", "B")])
+    assert two.subject == "2 things wait for your yes" && two.words == "Noor would like A.\nSam would like B."
+    let many: Vec<Notice> = []
+    for i in 0u64..20 { many.push(is_ready("Film $i", "", "")) }
+    let m = one_note(many)
+    assert m.subject == "20 things are ready to watch" && m.words.ends_with("And 8 more.")
+}
+test "a message waits until it is quiet, and not for ever" {
+    assert !is_time([], JAN)
+    let one: Vec<Notice> = [asks("Noor", "A")]
+    assert !is_time(one, JAN + 60) && is_time(one, JAN + 90)
+    one.push(Notice { at: JAN + 80, ..asks("Noor", "B") })
+    assert !is_time(one, JAN + 100) && is_time(one, JAN + 170)
+    for i in 1u64..20 { one.push(Notice { at: JAN + 60 * i, ..asks("Noor", "C$i") }) }
+    assert is_time(one, JAN + 600)
+}

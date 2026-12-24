@@ -445,6 +445,8 @@ fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<c
     let l = core.label_of(v.path)
     let file = core.File { id: core.FileId { n: 0 }, title, units: units.clone(), place: arrtery.Place { root: v.root.clone(), path: v.path.clone() }, bytes: v.bytes, look: l.look, post: l.post.clone(), group: l.group.clone(), repack: l.repack, added: since }
     let _ = put_file(mut tx, file)?
+    // Somebody put it there by hand. What was there before arrtery came is no news to a media server.
+    if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${v.root} AND known = path AND came > 0 AND came < $since")? > 0 { places_changed(mut tx, [file.place.clone()], false, now)? }
     // What the name on disk says is ours to keep, whichever catalogue comes and goes.
     if l.counted.len() == units.len() {
         for i in 0..units.len() { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES (${title.n}, '', 'aired', ${l.counted[i].0}, ${l.counted[i].1}, ${units[i].n})")? }
