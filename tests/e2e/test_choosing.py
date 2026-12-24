@@ -61,6 +61,29 @@ class Unsure(Fetching):
         self.eventually(lambda: self.orders()["now"] == [] and self.questions("episode") == [])
 
 
+class There(Fetching):
+    """What somebody asks for may be in the folders already, and nobody knows yet."""
+    def test_nothing_is_fetched_that_is_there(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "gravelmouth"], kind="film")
+        self.put(self.films, "Harbour Nine/Harbour Nine.mkv", 100000)
+        self.world("trouble", service="tmdb", how="slow", seconds=2)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.recognition()["of"] >= 4)
+        id = self.ask_for("gravelmouth")
+        other = self.ask_for("harbour-nine-2025")
+        self.world("trouble", method="DELETE")
+        self.ready(id)
+        self.eventually(lambda: self.recognition()["unclear"])
+        self.eventually(lambda: "Only you can say so" in (self.units(other)[""]["said"] or ""))
+        self.never(lambda: self.orders()["now"], wait=3)
+        self.assertFalse([r for r in self.world.asked("sabnzbd") if "addfile" in (r.get("body") or "")])
+        # It is the older one of that name. So this one is not here.
+        old = self.named("harbour-nine-2017")
+        self.api("POST", "/api/recognition/{}".format(self.recognition()["unclear"][0]["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(old["tmdb"])}]})
+        self.ready(other)
+        self.assertEqual(len(self.on_disk(self.films)), 5)
+
+
 class Two(Fetching):
     """Two sites that have mostly the same."""
     sites = ("newznab", "newznab2")
