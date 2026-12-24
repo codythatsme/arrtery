@@ -110,12 +110,13 @@ class TheLibrary(Disasters):
         id = self.small_episodes(2)
         self.eventually(lambda: "during disk.copy" in self.server.passed() or os.path.exists(self.tv) and any(f.endswith(".part") for _, _, fs in os.walk(self.tv) for f in fs), wait=40, every=0.05, what="a copy to begin")
         self.away(self.tv)
+        # The next copy takes no time, and begins before anybody has had a look at the folder.
+        self.server.pull("apart")
         self.assertIn("not the disk with your shows", self.eventually(lambda: "not the disk" in " ".join(u["said"] or "" for u in self.units(id).values()) and " ".join(u["said"] or "" for u in self.units(id).values()), wait=40))
         self.assertEqual(self.on_disk(self.tv), [])
         self.world("clock", advance="1d")
         time.sleep(1.5)
         self.assertFalse([n for n in self.news() if "came to nothing" in n])
-        self.server.pull("apart")
         self.back(self.tv)
         self.well()
 
@@ -170,20 +171,24 @@ class TheLibrary(Disasters):
 
 class TheRest(Disasters):
     def test_the_clock_jumps(self):
-        self.world("sab", seconds=2_000)
+        # A download so slow that nobody sees it move.
+        self.world("sab", seconds=10**12)
         a = self.ask("copperwing")
         self.at_the_client(1)
         time.sleep(1.5)
-        # Somebody sets it three weeks ahead. The download did not stand still for three weeks, and gets no rival.
+        # Somebody sets it three weeks ahead. It did not stand still for three weeks, and gets no rival.
         self.world("clock", jump="21d")
         time.sleep(3)
-        self.assertEqual(len(self.orders()["now"]), 1)
-        # What is asked for now is asked for three weeks from now, once it is set right again.
+        self.assertEqual([o["title"]["id"] for o in self.orders()["now"]], [a])
+        # What is asked for now, and could not be looked for yet, is asked for "in three weeks" once it is set right again.
+        self.world("trouble", service="newznab", how="away")
         self.ask("slow-thunder")
-        self.eventually(lambda: len([r for r in self.world.asked("newznab") if r["query"].get("t") == "movie"]) >= 2)
+        time.sleep(1.5)
         self.server.restart()
         self.world("clock", jump="-21d")
         time.sleep(1.5)
+        self.world("trouble", method="DELETE")
+        self.world("clock", advance="5m")
         # And a small board that begins its day in 1970 hears after a while what time it is.
         now = self.world("clock")["now"]
         self.server.kill()
