@@ -70,8 +70,8 @@ fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Op
 /// owner is told to sign in again they should know that they are at the wrong door.
 fn or_stranger(kit: arrtery.Kit, s: arrtery.Snag) -> arrtery.Snag needs { arrtery.Web } {
     if s.cause != .Login && s.cause != .Unclear { return s.clone() }
-    let a = arrtery.Web.send(arrtery.Ask { url: "${at(kit)}/identity", headers: headers(kit, ""), wait_ms: 10_000, trust: trust(kit) }) catch { _ => return s.clone() }
-    let doc = std.json.Doc.parse_bytes(a.body) catch { _ => return not_plex() }
+    let a = arrtery.Web.send(arrtery.Ask { url: "${at(kit)}/identity", headers: headers(kit, ""), wait_ms: 10_000, trust: trust(kit) }) catch { arrtery.Snag { .. } => return s.clone() }
+    let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => return not_plex() }
     if a.status == 200 && doc.root().get("MediaContainer") is .Some(c) && arrtery.text(c, "machineIdentifier") != "" { s.clone() } else { not_plex() }
 }
 fn not_plex() -> arrtery.Snag { snag(.Setup, "Something answers at that address, but it is not Plex. Plex usually has 32400 behind the colon.") }

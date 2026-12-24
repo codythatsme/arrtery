@@ -109,6 +109,34 @@ fn what_went_wrong_is_said_above_the_button_that_was_pressed() {
     assert!(said[1] > 0.0 && said[1] + said[3] <= button[1] && button[1] < PHONE.1, "{said:?} above {button:?}, both on screen");
 }
 
+/// The path may be long, and the button lies over the end of the page.
+#[test]
+fn what_is_wrong_with_a_folder_is_not_hidden_behind_the_button() {
+    let long = "/srv/".to_owned() + &"a very long name of a folder/".repeat(9);
+    let mut folders = example("folders.json");
+    for which in ["tv", "films"] {
+        folders[which]["path"] = format!("{long}{which}").into();
+    }
+    let said = format!("{long}films is inside {long}tv, so every film would be taken for a show. Choose two folders side by side.");
+    let wrong = json!({"error": {"code": "inside", "said": said, "field": "films"}}).to_string();
+    for (route, setup) in [(Route::Home, Step::Folders), (Route::Setting(Corner::Folders), Step::Done)] {
+        let stage = Stage::new(&[
+            ("GET /api/state", state(setup, true)),
+            ("GET /api/folders", Says::Body(200, folders.to_string())),
+            ("PUT /api/folders", Says::Body(422, wrong.clone())),
+        ]);
+        let mut rt = stage.app(route).headless_runtime(PHONE, Env::new(false, 1.0));
+        settle(&mut rt);
+        rt.update(|m, _| m.set_folder(Kind::Film, Some("/srv/films".into())));
+        settle(&mut rt);
+        let all = rt.elements();
+        let e = all.iter().find(|e| e.text.as_deref().is_some_and(|t| t.contains("Choose two folders side by side"))).unwrap();
+        // All of it, or as much as there is room for: its end is what says what to do.
+        let (end, seen) = (e.rect[1] + e.rect[3], e.visible[1] + e.visible[3]);
+        assert!(seen >= end - 1.0, "{setup:?}: ends at {end} and is seen up to {seen}");
+    }
+}
+
 #[test]
 fn two_folders_can_change_places_in_one_go() {
     let same = r#"{"error":{"code":"same_folder","said":"Shows and films need a folder each.","field":"films"}}"#;
