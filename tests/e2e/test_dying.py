@@ -95,8 +95,25 @@ class Dying(Fetching):
                 out[name] = out.get(name, 0) + 1
         return out
 
+    unanswered = None       # the place in `films_left` of one that was asked for, and nobody knows whether arrtery heard it
+
+    def ask_for_one(self, at):
+        """The next film. Killed before it could answer, arrtery is asked for the same one again."""
+        self.unanswered = at
+        self.asked.append((self.ask_for(self.films_left[at]), 1))
+        self.unanswered = None
+        del self.films_left[at]
+
+    def let_an_hour_pass(self):
+        """Killed three times in a row while it asked somebody, arrtery leaves them alone for an hour, and says so. That is
+        right, and here it can happen: the first to be killed are those who ask."""
+        if any("alone for a while" in ((c["snag"] or {}).get("said") or "") for c in self.api("GET", "/api/health")["connections"]):
+            self.eventually(lambda: self.orders()["now"] == [], wait=30)
+            self.world("clock", advance="61m")
+
     def arrive(self, wait=20):
         """Until everything that was asked for is here."""
+        self.let_an_hour_pass()
         try:
             self.eventually(lambda: not self.coming() and not self.missing(), wait=wait, every=0.5)
         except AssertionError:
@@ -105,6 +122,8 @@ class Dying(Fetching):
     def well(self, wait=90):
         """Everything came, once, and nothing is left behind anywhere."""
         self.server.pull()
+        if self.unanswered is not None:
+            self.ask_for_one(self.unanswered)
         self.arrive(wait)
         self.eventually(lambda: self.orders()["now"] == [], what="every order to end")
         self.truthful(everything=True)
@@ -139,17 +158,21 @@ class Dying(Fetching):
     def die(self, order, keep_busy, wait=40):
         """Until it has died as it was told to. `keep_busy` gives it something to do when it has nothing left."""
         self.server.pull(*(self.always + ["die " + order]))
-        end = time.monotonic() + wait * harness.SLOW
+        end, look = time.monotonic() + wait * harness.SLOW, time.monotonic() + 5
         while self.server.alive():
             if time.monotonic() > end:
                 self.fail("{} was not reached within {} seconds. Before: {}\n{}\n{}".format(order, wait, self.deaths, self.orders(), self.missing()))
             try:
                 if self.coming() < 2:
                     keep_busy()
+                if time.monotonic() > look:
+                    look = time.monotonic() + 5
+                    self.let_an_hour_pass()
             except (OSError, AssertionError, http.client.HTTPException):
                 pass            # it died in the middle of the question
             time.sleep(0.25)
-        self.deaths.append(self.server.passed()[-1].replace("died ", ""))
+        # Somebody else in it may have come by a place of theirs in its last moment.
+        self.deaths.append([p for p in self.server.passed() if p.startswith("died ")][-1].replace("died ", ""))
         self.server.pull(*self.always)
         self.server.restart()
         self.truthful()
@@ -163,9 +186,7 @@ class Dying(Fetching):
 class OnOneDisk(Dying):
     """Films that only have to be renamed."""
     def next_film(self):
-        self.asked.append((self.ask_for(self.films_left[0]), 1))
-        # Killed before it could answer, it is asked for the same one again.
-        del self.films_left[0]
+        self.ask_for_one(0)
 
     def test_at_every_place_that_has_a_name(self):
         self.films_left = list(FILMS)
@@ -238,8 +259,7 @@ class AtAnyMoment(Dying):
 
         def more():
             if self.films_left:
-                self.asked.append((self.ask_for(self.films_left[-1]), 1))
-                self.films_left.pop()
+                self.ask_for_one(-1)
         with self.subTest("ARRTERY_SEED={}".format(seed)):
             for i in range(150 if LONG else 15):
                 if self.coming() < 3:

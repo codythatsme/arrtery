@@ -126,7 +126,7 @@ def about_title(t):
 
 
 def posts(world, method, rest, ask):
-    """Find posts by title, unit, look, group or words; POST the same with `trouble`, `password` or `sites` to change them all."""
+    """Find posts by title, unit, look, group or words; POST the same with `trouble`, `password`, `bytes` or `sites` to change them all."""
     if rest == "new" and method == "POST":
         t = title(world, ask.get("title", "").split("/")[0])
         units = [need(world.catalogue.unit(k), "no unit " + k) for k in ask.get("units", [])] or list(t.units[:1])
@@ -151,6 +151,8 @@ def posts(world, method, rest, ask):
                 world._hashes.pop(p.id, None)
             if "password" in ask:
                 p.password = ask["password"]
+            if "bytes" in ask:
+                p.bytes = int(ask["bytes"])
             if "sites" in ask:
                 p.sites = tuple(s for s in (ask["sites"] or "").split(",") if s) if isinstance(ask["sites"], (str, type(None))) else tuple(ask["sites"])
     if rest and yes(ask.get("video", False)):

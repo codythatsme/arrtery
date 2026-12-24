@@ -419,6 +419,35 @@ test "killed while it handed an order over, it asks again only when two looks ha
         assert begun == !there && waits && held && adds == 1
     }
 }
+/// What the book says of the first order at the very moment in which its grabber hears of it: what is left after a kill.
+layer Witness(pages: std.sync.Shared<std.sync.Mutex<Pages>>, seen: std.sync.Shared<std.sync.Mutex<Vec<(bool, u32)>>>): arrtery.Grabber needs { arrtery.Grabber } {
+    fn look() -> arrtery.View fails { arrtery.Snag } { arrtery.Grabber.look()? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { arrtery.Grabber.files(id)? }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+        let now = std.sync.Shared.with_mutex(pages) { mut p => (p.orders[0].begun, p.orders[0].absent) }
+        std.sync.Shared.with_mutex(seen) { mut s => s.push(now) }
+        arrtery.Grabber.put(order)?
+    }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { arrtery.Grabber.drop(id, when)? }
+}
+test "each time an order is handed over the book says so before, and that nobody has looked for it since" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
+    let none: Vec<(bool, u32)> = []
+    let seen = std.sync.Shared.new_mutex(none)
+    provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { provide { Witness(pages, seen) } {
+        std.sync.Shared.with_mutex(b.client) { mut c => c.full = true }
+        // It takes nothing the first time, the second time, and the third. Between two tries there are two looks.
+        for i in 0u64..6 { let _ = tend(HANDS, m.me, m.now + 30 * i) }
+    } }
+    let all = std.sync.Shared.with_mutex(seen) { mut s => s.clone() }
+    std.sync.Shared.release_mutex(move seen)
+    std.sync.Shared.release_mutex(move pages)
+    b.end()
+    assert all == [(true, 0u32), (true, 0), (true, 0)]
+}
 test "a clock that is set forward gives no order a rival" {
     let b = Bench.new()
     let m = a_mind("a1")
