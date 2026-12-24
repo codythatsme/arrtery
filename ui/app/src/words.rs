@@ -169,6 +169,18 @@ pub fn dated(day: &str) -> String {
     date(day).map_or_else(|| day.to_owned(), |(y, m, d)| plain_date(y, m, d, y))
 }
 
+/// The same in as few letters as will do, for a line of them under a chart: "11 Dec". And whether it is a Monday.
+pub fn dated_shortly(day: &str) -> (String, bool) {
+    let Some((y, m, d)) = date(day) else { return (day.to_owned(), false) };
+    let month = MONTHS[(m as usize - 1).min(11)].get(..3).unwrap_or_default();
+    let words = if habits(|h| h.month_first) { format!("{month} {d}") } else { format!("{d} {month}") };
+    (words, weekday(days(y, m, d)) == WEEK[0])
+}
+/// "Tuesday 22 December".
+pub fn dated_with_weekday(day: &str) -> String {
+    date(day).map_or_else(|| day.to_owned(), |(y, m, d)| format!("{} {}", weekday(days(y, m, d)), plain_date(y, m, d, y)))
+}
+
 /// "Season 2, episode 5" as it is. A show that goes by days sends a day, "2026-12-24", which is said as people say it.
 pub fn label(label: &str) -> String {
     if label.len() == 10 && date(label).is_some() { dated(label) } else { label.to_owned() }
@@ -186,6 +198,17 @@ pub fn ago(at: i64, clock: Clock, now: i64) -> String {
         _ if nights == 1 => "yesterday".into(),
         _ if nights < 7 => format!("on {}", weekday(days_of(then))),
         _ => plain_date(then.year, then.month, then.day, if nights < 200 { then.year } else { today.year }),
+    }
+}
+
+/// The day something happened, as the head of what happened that day: "Today", "Monday", "12 December".
+pub fn day_of(at: i64, clock: Clock, now: i64) -> String {
+    let (then, today) = (clock.local(at), clock.local(now));
+    match days_of(today) - days_of(then) {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        nights @ 2..=6 => weekday(days_of(today) - nights).into(),
+        nights => plain_date(then.year, then.month, then.day, if nights < 200 { then.year } else { today.year }),
     }
 }
 
@@ -487,6 +510,15 @@ mod tests {
     }
 
     #[test]
+    fn what_happened_stands_under_its_day() {
+        for (before, says) in
+            [(60, "Today"), (20 * 3600, "Yesterday"), (6 * 86400, "Friday"), (7 * 86400, "17 December"), (400 * 86400, "19 November 2025")]
+        {
+            assert_eq!(day_of(NOW - before, UTC, NOW), says);
+        }
+    }
+
+    #[test]
     fn the_clock_is_where_the_person_is() {
         assert_eq!(part_of_day(UTC, NOW), "Thursday evening");
         assert_eq!(part_of_day(Clock::Held(NOW, 11 * 3600), NOW), "Friday morning");
@@ -494,6 +526,13 @@ mod tests {
         // 03:47 on Friday is no evening to come.
         assert_eq!(part_of_day(UTC, NOW + 8 * 3600 + 420), "Late on Thursday");
         assert_eq!(day("2026-12-25", Clock::Held(NOW, 11 * 3600), NOW), "today");
+    }
+
+    #[test]
+    fn a_chart_names_its_days_shortly_and_the_one_pointed_at_in_full() {
+        assert_eq!(dated_shortly("2026-12-21"), ("21 Dec".into(), true));
+        assert_eq!(dated_shortly("2026-12-22"), ("22 Dec".into(), false));
+        assert_eq!(dated_with_weekday("2026-12-22"), "Tuesday 22 December");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::look::parts::{Button, Loud, chip, chips, empty, hair};
 use crate::look::{Look, icons};
 use crate::model::{Corner, Model, Route};
 use crate::words;
-use rune::{Tx, col, row};
+use rune::{El, Tx, col, row};
 
 /// The line in Settings about them.
 pub fn in_short(all: &[Requester]) -> String {
@@ -67,47 +67,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
                 );
             }
         }
-        Some(all) => {
-            for person in &all.requesters {
-                let id = person.id;
-                let often = match person.asked {
-                    0 => "has not asked yet".to_owned(),
-                    1 => "asked once".into(),
-                    n => format!("asked {} times", words::thousands(n as i64)),
-                };
-                let answer = |approve: Approve, words: &str| {
-                    chip(l, format!("{approve:?}"), words, person.approve == approve, move |m: &mut Model, tx: &mut Tx| {
-                        m.approve(id, approve, tx)
-                    })
-                };
-                body = body.child(hair(l)).child(
-                    row()
-                        .key(format!("person-{id}"))
-                        .w_full()
-                        .flex_wrap()
-                        .gap(12.0)
-                        .py(16.0)
-                        .items_center()
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .shrink()
-                                .min_w(150.0)
-                                .gap(2.0)
-                                .child(l.strong(person.name.clone()))
-                                .child(l.small(format!("{}, {often}", person.through))),
-                        )
-                        .child(
-                            chips(
-                                &format!("What {} asks for", person.name),
-                                [answer(Approve::Always, "Always yes"), answer(Approve::Ask, "Ask me")],
-                            )
-                            .w_fit(),
-                        ),
-                );
-            }
-            body = body.child(hair(l));
-        }
+        Some(all) => body = body.child(rows(l, all)),
     }
     Page {
         key: "people".into(),
@@ -117,4 +77,47 @@ pub fn view(m: &Model, l: &Look) -> Page {
         main: None,
         skip,
     }
+}
+
+/// Everybody who asks, how often they did, and whether they get it without a yes.
+pub fn rows(l: &Look, all: &Requesters) -> El {
+    let mut body = col().role("list").label("People who ask").w_full();
+    for person in &all.requesters {
+        let id = person.id;
+        let often = match person.asked {
+            0 => "has not asked yet".to_owned(),
+            1 => "asked once".into(),
+            n => format!("asked {} times", words::thousands(n as i64)),
+        };
+        let answer = |approve: Approve, words: &str| {
+            chip(l, format!("{approve:?}"), words, person.approve == approve, move |m: &mut Model, tx: &mut Tx| m.approve(id, approve, tx))
+        };
+        body = body.child(hair(l)).child(
+            row()
+                .key(format!("person-{id}"))
+                .role("listitem")
+                .w_full()
+                .flex_wrap()
+                .gap(12.0)
+                .py(16.0)
+                .items_center()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(150.0)
+                        .gap(2.0)
+                        .child(l.strong(person.name.clone()))
+                        .child(l.small(format!("{}, {often}", person.through))),
+                )
+                .child(
+                    chips(
+                        &format!("What {} asks for", person.name),
+                        [answer(Approve::Always, "Always yes"), answer(Approve::Ask, "Ask me")],
+                    )
+                    .w_fit(),
+                ),
+        );
+    }
+    body.child(hair(l))
 }

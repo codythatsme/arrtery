@@ -119,7 +119,7 @@ fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
     assert_eq!((post.path.as_str(), &post.body.as_ref().unwrap()["do"]), ("/api/wants/71", &"approve".into()));
 
     stage.say("POST /api/wants/70", no(422, "full", "There is no room for this one."));
-    press(&mut rt, "button", "No to The Night Gardeners");
+    press(&mut rt, "button", "No to The Night Gardeners, season 1");
     see(&rt, "There is no room for this one.");
     see(&rt, "Noor asked for something.");
 }

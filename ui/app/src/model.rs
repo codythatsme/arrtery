@@ -7,12 +7,13 @@ use crate::api::{Api, Failure, Reply};
 use crate::posters::Posters;
 use crate::screens::asking::Asking;
 use crate::screens::choices::Draft;
+use crate::screens::hand::Hand;
 use crate::screens::settings::Desk;
 use crate::screens::setup::Setup;
 use crate::words::Clock;
 use rune::{TextEdit, Tx};
 use serde::de::DeserializeOwned;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One answer: here, on its way, or why not. A newer answer replaces an older one, never the reverse.
 #[derive(Debug)]
@@ -61,8 +62,10 @@ impl<T> Slot<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Home,
-    /// Folders whose title only the owner can say, one at a time.
-    Unclear,
+    /// Everything only the owner can say, one at a time.
+    Questions,
+    /// What was watched, and by whom.
+    Watching(Whose),
     Library,
     Title(u64),
     /// How good this one should look.
@@ -76,6 +79,14 @@ pub enum Route {
     Activity,
     Settings,
     Setting(Corner),
+}
+
+/// Whose watching a page is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    All,
+    Person(u64),
+    Title(u64),
 }
 
 /// One thing in Settings.
@@ -138,7 +149,11 @@ impl Route {
         let path = url.split_once('#').map_or("", |(_, p)| p).trim_matches('/');
         let bits: Vec<&str> = path.split('/').collect();
         match bits.as_slice() {
-            ["unclear"] => Route::Unclear,
+            // It was called that before it asked about more than folders.
+            ["questions" | "unclear"] => Route::Questions,
+            ["watching", "who", id] => Route::Watching(id.parse().map_or(Whose::All, Whose::Person)),
+            ["watching", "title", id] => Route::Watching(id.parse().map_or(Whose::All, Whose::Title)),
+            ["watching", ..] => Route::Watching(Whose::All),
             ["library"] => Route::Library,
             ["title", id, more @ ..] => match (id.parse(), more) {
                 (Err(_), _) => Route::Library,
@@ -159,7 +174,10 @@ impl Route {
     pub fn url(&self) -> String {
         match self {
             Route::Home => "#/".into(),
-            Route::Unclear => "#/unclear".into(),
+            Route::Questions => "#/questions".into(),
+            Route::Watching(Whose::All) => "#/watching".into(),
+            Route::Watching(Whose::Person(id)) => format!("#/watching/who/{id}"),
+            Route::Watching(Whose::Title(id)) => format!("#/watching/title/{id}"),
             Route::Library => "#/library".into(),
             Route::Title(id) => format!("#/title/{id}"),
             Route::TitleQuality(id) => format!("#/title/{id}/quality"),
@@ -177,6 +195,7 @@ impl Route {
         match self {
             Route::Title(_) | Route::Found(..) => Route::Library,
             Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Route::Title(*id),
+            Route::Watching(Whose::Title(id)) => Route::Title(*id),
             Route::Setting(_) => Route::Settings,
             _ => Route::Home,
         }
@@ -184,7 +203,7 @@ impl Route {
     /// The entry in the navigation it belongs to.
     pub fn tab(&self) -> Route {
         match self {
-            Route::Unclear => Route::Home,
+            Route::Questions | Route::Watching(_) => Route::Home,
             Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) | Route::Found(..) => Route::Library,
             Route::Setting(_) => Route::Settings,
             other => other.clone(),
@@ -199,7 +218,8 @@ impl Route {
             Route::TitleRemove(_) => "remove".into(),
             Route::Copies(_, unit) => format!("unit-{unit}"),
             Route::Setting(corner) => corner.word(),
-            Route::Unclear => "unclear".into(),
+            Route::Questions => "questions".into(),
+            Route::Watching(_) => "watched".into(),
             _ => String::new(),
         }
     }
@@ -232,6 +252,8 @@ pub struct Model {
     pub orders: Slot<Orders>,
     pub wants: Slot<Wants>,
     pub now: Slot<Now>,
+    /// When that came: whoever watches gets further by themselves.
+    pub now_at: i64,
     pub news: Slot<News>,
     pub health: Slot<Health>,
     pub shelf: Shelf,
@@ -253,6 +275,13 @@ pub struct Model {
     pub finds: Slot<Finds>,
     pub found: Slot<FoundWhole>,
     pub offers: Slot<Offers>,
+    /// Finished things that nobody ordered.
+    pub strays: Slot<Strays>,
+    pub questions: Slot<Questions>,
+    pub plays: Slot<Plays>,
+    pub totals: Slot<PlayTotals>,
+    /// Everybody who watched something, for whoever looks at one of them and wants another.
+    pub viewers: Vec<Person>,
 
     pub sign_in: SignIn,
     /// The connection somebody is setting up or changing.
@@ -264,8 +293,12 @@ pub struct Model {
     pub desk: Desk,
     /// And for a title: how much of it, and how good.
     pub asking: Asking,
-    /// Unclear folders they would rather not think about now.
-    pub put_off: Vec<u64>,
+    /// What they unfolded, typed or put off on the screen they are on.
+    pub hand: Hand,
+    /// What is gone from a list because somebody pressed something, while the server hears of it.
+    pub gone: BTreeSet<String>,
+    /// What the server would not have, and why. It stands beside what it is about until they go somewhere else.
+    pub refused: BTreeMap<String, String>,
     /// What they type to say what one of those is.
     pub look_up: TextEdit,
     /// A sentence about what just happened. It goes by itself.
@@ -287,6 +320,7 @@ pub struct Model {
     opened: Option<(Route, String)>,
     /// Counts what is typed into a search, so that only the last of it is looked for outside.
     typed: u32,
+    ticking: bool,
 }
 
 /// How the key of every question of setup begins.
@@ -304,6 +338,7 @@ impl Model {
             orders: Slot::default(),
             wants: Slot::default(),
             now: Slot::default(),
+            now_at: 0,
             news: Slot::default(),
             health: Slot::default(),
             shelf: Shelf::default(),
@@ -324,13 +359,20 @@ impl Model {
             finds: Slot::default(),
             found: Slot::default(),
             offers: Slot::default(),
+            strays: Slot::default(),
+            questions: Slot::default(),
+            plays: Slot::default(),
+            totals: Slot::default(),
+            viewers: Vec::new(),
             sign_in: SignIn::default(),
             form: None,
             setup: Setup::default(),
             draft: Draft::default(),
             desk: Desk::default(),
             asking: Asking::default(),
-            put_off: Vec::new(),
+            hand: Hand::default(),
+            gone: BTreeSet::new(),
+            refused: BTreeMap::new(),
             look_up: TextEdit::default(),
             toast: None,
             toasts: 0,
@@ -342,6 +384,7 @@ impl Model {
             settled: Default::default(),
             opened: None,
             typed: 0,
+            ticking: false,
         }
     }
 
@@ -360,10 +403,15 @@ impl Model {
         let mut key = self.route.url();
         let words = match &self.route {
             Route::Home => return (key, "arrtery".into()),
-            Route::Unclear => {
+            Route::Questions => {
                 // Another question is another screen.
-                key.push_str(&self.unclear_now().map_or_else(String::new, |u| u.id.to_string()));
-                "Which one is it?".into()
+                key.push_str(&self.question_now().map_or_else(String::new, |q| q.key()));
+                "Questions".into()
+            }
+            // Another person is another answer on the same screen.
+            Route::Watching(_) => {
+                key.truncate("#/watching".len());
+                "Watched".into()
             }
             Route::Library => "Library".into(),
             Route::Requests => "Requests".into(),
@@ -388,6 +436,7 @@ impl Model {
     /// After a change of screen the keyboard and the screen reader go to its first words, and the tab gets its name.
     /// Asked before every picture, so no way of getting somewhere can be forgotten. True when there was something to do.
     pub fn settle_in(&mut self, tx: &mut Tx) -> bool {
+        self.look_ahead();
         let (key, name) = self.place();
         if (&key, &name) == (&self.settled.0, &self.settled.1) {
             return false;
@@ -432,7 +481,8 @@ impl Model {
         }
         match &self.route {
             Route::Home => old(&self.overview) || old(&self.orders) || old(&self.now) || old(&self.wants) || old(&self.recognition),
-            Route::Unclear => old(&self.recognition),
+            Route::Questions => old(&self.recognition) || old(&self.questions),
+            Route::Watching(_) => old(&self.plays) || old(&self.totals) || old(&self.now),
             Route::Library => old(&self.titles),
             Route::Copies(id, _) => old(&self.offers) || self.title.get(id).is_some_and(old),
             Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) => self.title.get(id).is_some_and(old),
@@ -483,7 +533,7 @@ impl Model {
     }
 
     /// Signed out is not about one answer: it is about everything on the screen.
-    fn look_out<T>(&mut self, reply: &Reply<T>) {
+    pub(crate) fn look_out<T>(&mut self, reply: &Reply<T>) {
         if matches!(reply, Err(Failure::SignedOut))
             && let Some(server) = &mut self.server.value
         {
@@ -568,10 +618,21 @@ impl Model {
             self.draft = Draft::default();
             self.desk = Desk::default();
             self.asking = Asking::default();
-            if matches!(self.route, Route::Unclear) {
-                self.put_off.clear();
+            if !matches!((&self.route, &route), (Route::Watching(_), Route::Watching(_))) {
+                self.hand = Hand { first: self.hand.first.take().filter(|_| route == Route::Questions), ..Hand::default() };
+            }
+            self.refused.clear();
+            if matches!(self.route, Route::Questions) {
                 self.look_up = TextEdit::default();
                 self.finds.forget();
+            }
+            if let (Route::Watching(Whose::All), Some(all)) = (&self.route, &self.totals.value) {
+                self.viewers = all.people.iter().map(|p| p.who.clone()).collect();
+            }
+            if matches!(route, Route::Watching(_)) {
+                // Somebody else's are no answer to this.
+                self.plays.forget();
+                self.totals.forget();
             }
             self.found.forget();
             self.offers.forget();
@@ -590,11 +651,21 @@ impl Model {
             Route::Home => {
                 self.load(asks::overview(), |m| &mut m.overview);
                 self.load(asks::orders(), |m| &mut m.orders);
-                self.load(asks::now(), |m| &mut m.now);
+                self.fetch_now();
                 self.load(asks::recognition(), |m| &mut m.recognition);
+                self.load(asks::questions(), |m| &mut m.questions);
                 self.load(asks::folders(), |m| &mut m.folders);
             }
-            Route::Unclear => self.load(asks::recognition(), |m| &mut m.recognition),
+            Route::Questions => {
+                self.load(asks::questions(), |m| &mut m.questions);
+                self.load(asks::recognition(), |m| &mut m.recognition);
+            }
+            Route::Watching(whose) => {
+                if whose == Whose::All {
+                    self.fetch_now();
+                }
+                self.fetch_plays(whose);
+            }
             Route::Library => {
                 self.fetch_titles();
                 if again || self.finds.value.is_none() {
@@ -621,9 +692,16 @@ impl Model {
                 // How much room there is for it.
                 self.load(asks::folders(), |m| &mut m.folders);
             }
-            Route::Requests => {}
+            Route::Requests => {
+                self.load(asks::requesters(), |m| &mut m.requesters);
+                self.load(asks::quality(), |m| &mut m.quality);
+                // How much room there is for it.
+                self.load(asks::folders(), |m| &mut m.folders);
+            }
             Route::Activity => {
                 self.load(asks::orders(), |m| &mut m.orders);
+                self.load(asks::questions(), |m| &mut m.questions);
+                self.load(asks::strays(), |m| &mut m.strays);
                 self.load(asks::news(None), |m| &mut m.news);
             }
             Route::Settings => {
@@ -646,6 +724,28 @@ impl Model {
         if self.parts.value.is_none() {
             self.load(asks::parts(), |m| &mut m.parts);
         }
+    }
+
+    pub(crate) fn fetch_now(&mut self) {
+        let turn = self.now.begin();
+        self.api.send(asks::now(), move |m, reply, _| {
+            m.look_out(&reply);
+            m.now.land(turn, reply);
+            m.now_at = m.clock.read();
+            m.tick();
+        });
+    }
+    /// Whoever watches gets further between two words from the server, and the page shows it.
+    fn tick(&mut self) {
+        let moving = self.now.value.as_ref().is_some_and(|n| n.sittings.iter().any(|s| !s.paused));
+        if self.ticking || !moving || !matches!(self.route, Route::Home | Route::Watching(_)) {
+            return;
+        }
+        self.ticking = true;
+        self.api.later(20.0, |m, _| {
+            m.ticking = false;
+            m.tick();
+        });
     }
 
     fn fetch_wants(&mut self, again: bool) {
@@ -703,7 +803,7 @@ impl Model {
     pub fn find(&mut self) {
         let (words, kind) = match self.route {
             // Of both kinds: a show in the folder with films is better said to be one than to be unknown.
-            Route::Unclear => (self.look_up.text.clone(), None),
+            Route::Questions => (self.look_up.text.clone(), None),
             _ => (self.shelf.words.clone(), self.shelf.kind),
         };
         if words.trim().chars().count() > 1 {
@@ -821,6 +921,8 @@ impl Model {
                 if let Ok(now) = serde_json::from_str(&event.data) {
                     let turn = self.now.begin();
                     self.now.land(turn, Ok(now));
+                    self.now_at = self.clock.read();
+                    self.tick();
                 }
             }
             "changed" => {
@@ -846,7 +948,21 @@ impl Model {
         if has("overview") && on == Route::Home {
             self.load(asks::overview(), |m| &mut m.overview);
         }
-        if has("recognition") && matches!(on, Route::Home | Route::Unclear) {
+        if has("questions") && matches!(on, Route::Home | Route::Activity | Route::Questions) {
+            self.load(asks::questions(), |m| &mut m.questions);
+        }
+        if has("strays") && on == Route::Activity {
+            self.load(asks::strays(), |m| &mut m.strays);
+        }
+        if let Route::Watching(whose) = on
+            && has("plays")
+        {
+            self.fetch_plays(whose);
+        }
+        if has("requesters") && on == Route::Requests {
+            self.load(asks::requesters(), |m| &mut m.requesters);
+        }
+        if has("recognition") && matches!(on, Route::Home | Route::Questions) {
             self.load(asks::recognition(), |m| &mut m.recognition);
         }
         if has("news") && on == Route::Activity {
@@ -855,7 +971,7 @@ impl Model {
         if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
             self.fetch_titles();
         }
-        if matches!(on, Route::Library | Route::Unclear) && has("find") {
+        if matches!(on, Route::Library | Route::Questions) && has("find") {
             self.find();
         }
         // Its picture came after it.
@@ -869,6 +985,13 @@ impl Model {
             && has(&format!("title:{id}"))
         {
             self.fetch_title(id);
+        }
+        if on == Route::Questions {
+            for id in what.iter().filter_map(|w| w.strip_prefix("title:")?.parse().ok()) {
+                if self.title.contains_key(&id) {
+                    self.fetch_title(id);
+                }
+            }
         }
         if let Route::Copies(_, unit) = on
             && has(&format!("offers:{unit}"))
@@ -908,23 +1031,6 @@ impl Model {
         self.api.later(4.0, move |m, _| {
             if m.toasts == mine {
                 m.toast = None;
-            }
-        });
-    }
-
-    /// Yes or no to somebody's want. The screen moves at once, and puts it back if the server says no.
-    pub fn answer(&mut self, id: u64, yes: bool, tx: &mut Tx) {
-        let Some(wants) = &mut self.wants.value else { return };
-        let Some(at) = wants.wants.iter().position(|w| w.id == id) else { return };
-        let want = wants.wants.remove(at);
-        self.say(if yes { format!("{} is on the list.", want.title.title) } else { format!("Said no to {}.", want.title.title) }, tx);
-        self.api.send(asks::answer_want(id, yes, None), move |m, reply, tx| {
-            m.look_out(&reply);
-            if let Err(why) = reply {
-                if let Some(wants) = &mut m.wants.value {
-                    wants.wants.insert(at.min(wants.wants.len()), want);
-                }
-                m.say(why.said(), tx);
             }
         });
     }
@@ -1008,7 +1114,10 @@ mod tests {
     fn addresses_lead_to_screens_and_back() {
         let mut all = vec![
             Route::Home,
-            Route::Unclear,
+            Route::Questions,
+            Route::Watching(Whose::All),
+            Route::Watching(Whose::Person(2)),
+            Route::Watching(Whose::Title(13)),
             Route::Library,
             Route::Title(12),
             Route::TitleQuality(12),
@@ -1029,6 +1138,7 @@ mod tests {
         assert_eq!(Route::read("https://home.example/"), Route::Home);
         assert_eq!(Route::read("https://home.example/#/title/x"), Route::Library);
         assert_eq!(Route::read("https://home.example/#/nowhere/12"), Route::Home);
+        assert_eq!(Route::read("https://home.example/#/unclear"), Route::Questions, "what somebody kept from an older arrtery");
     }
 
     #[test]

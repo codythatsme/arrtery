@@ -49,7 +49,14 @@ fn every_example_is_read_whole() {
         match (method, bits.as_slice()) {
             ("GET", ["state"]) => round::<ServerState>(file),
             ("POST", ["setup", "owner"] | ["session"]) => round::<Session>(file),
-            ("POST", ["setup", "step"] | ["wants" | "strays" | "questions", _] | ["titles", _, "match" | "want"] | ["recognition", ..] | ["orders"])
+            (
+                "POST",
+                ["setup", "step"]
+                | ["wants" | "strays" | "questions", _]
+                | ["titles", _, "match" | "want"]
+                | ["recognition", ..]
+                | ["orders"],
+            )
             | ("POST", ["units", _, "another"] | ["connections", "order"])
             | ("PUT", ["requesters", _])
             | ("PUT", ["titles", _, "quality"])

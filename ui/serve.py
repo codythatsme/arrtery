@@ -60,6 +60,9 @@ class World:
         self.advanced = example("advanced.json")
         self.people = example("requesters.json")["requesters"]
         self.keys = example("keys.json")["keys"]
+        self.orders = example("orders.json")
+        self.strays = example("strays.json")["strays"]
+        self.questions = example("questions.json")["questions"]
         self.cards = example("titles.json")
         self.unclear = [] if not fresh else example("recognition.first.json")["unclear"]
         self.day_one = None
@@ -363,6 +366,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits[0] == "wants":
             w.wants = [x for x in w.wants if str(x["id"]) != bits[1]]
             return self.json({})
+        if bits == ["orders"]:
+            return self.json(w.orders)
+        if bits[0] == "orders" and way == "DELETE":
+            w.orders["now"] = [o for o in w.orders["now"] if o["id"] != bits[1]]
+            return self.json({})
+        if bits[0] in ("strays", "questions"):
+            all = getattr(w, bits[0])
+            if way == "POST":
+                all[:] = [x for x in all if x["id"] != urllib.parse.unquote(bits[1])]
+                return self.json({})
+            return self.json({bits[0]: all})
+        if bits == ["plays"] and "after" in query:
+            # There is a second page, and then no more.
+            old = example("plays.json")["plays"]
+            return self.json({"plays": [dict(p, id=p["id"] - 100, at=p["at"] - 21 * 86400) for p in old] if query["after"] == "5507" else [], "next": None})
+        if bits == ["plays"]:
+            page = example("plays.json")
+            page["plays"] = [p for p in page["plays"] if query.get("who") in (None, str(p["who"]["id"])) and query.get("title") in (None, str((p["title"] or {}).get("id")))]
+            return self.json(page if "title" not in query else dict(page, next=None))
+        if bits == ["plays", "totals"]:
+            all = example("plays.totals.json")
+            mine = [p for p in all["people"] if query.get("who") in (None, str(p["who"]["id"]))]
+            part = sum(p["minutes"] for p in mine) / all["minutes"]
+            for few in [all["days"], all["titles"]] if part < 1 else []:
+                for x in few:
+                    x["minutes"] = round(x["minutes"] * part)
+            return self.json(dict(all, people=mine, minutes=sum(p["minutes"] for p in mine), plays=sum(p["plays"] for p in mine)))
+        if bits == ["news"] and "after" in query:
+            return self.json({"news": [], "next": None})
         for row in example("index.json"):
             if "when" not in row and row["ask"].split("?")[0] == f"{way} /api/{'/'.join(bits)}":
                 return self.json(example(row["answer"]))

@@ -1,15 +1,16 @@
 //! What can be decided about one title: how good it should look, which copy to take, and letting it go.
 
 use super::choices::{look_and_size, weigh};
+use super::hand::refused;
 use super::page::{Page, missing, sheet, soon};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, chip, chips, dots, empty, hair, notice};
-use crate::look::{Look, type_};
+use crate::look::parts::{Button, Loud, beat, chip, chips, dots, empty, hair, notice, sign};
+use crate::look::{Look, icons};
 use crate::model::{Model, Route};
 use crate::words;
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, row};
 
 /// The page behind a title, or what stands in its place until the title is here.
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
@@ -209,9 +210,15 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
                 if some.is_empty() {
                     continue;
                 }
+                // Of what will not do there can be a hundred, and the first few say why.
+                let shown = if m.hand.is_open(title) { some.len() } else { MOST };
                 let mut list = col().key(title).role("list").label(title).w_full().child(l.heading(title).pb(6.0));
-                for offer in some {
+                for offer in some.iter().take(shown) {
                     list = list.child(hair(l)).child(one(m, l, t.title.id, unit, offer, now));
+                }
+                if some.len() > shown {
+                    let more = Button::new("more", format!("All {}", some.len()), Loud::Soft).small();
+                    list = list.child(hair(l)).child(row().pt(16.0).child(more.go(l, move |m: &mut Model| m.hand.turn(title))));
                 }
                 body = body.child(list);
             }
@@ -220,6 +227,42 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
     Page { key: format!("copies-{unit}"), ask: format!("Copies of {what}."), why, body, main: None, skip: None }
 }
 
+/// How many of a kind are shown before somebody asks for the rest.
+const MOST: usize = 6;
+
+impl Model {
+    /// This very copy. It counts as on its way at once, and is what it was if the server says no.
+    fn take(&mut self, title: u64, unit: u64, id: &str, tx: &mut Tx) {
+        if self.asking.taking.is_some() {
+            return;
+        }
+        let Some(offers) = &mut self.offers.value else { return };
+        let was = offers.offers.clone();
+        let Some(it) = offers.offers.iter_mut().find(|o| o.id == id) else { return };
+        (it.verdict, it.said) = (Verdict::Coming, "You chose this one. arrtery asks for it now.".into());
+        self.asking.taking = Some(id.to_owned());
+        let key = format!("offer-{id}");
+        self.refused.remove(&key);
+        self.say("Good. That one it is.", tx);
+        let from = self.route.clone();
+        self.api.send(asks::take_offer(unit, id), move |m, reply, tx| {
+            m.look_out(&reply);
+            m.asking.taking = None;
+            match reply {
+                Ok(_) => m.go_from(&from, Route::Title(title), tx),
+                Err(why) => {
+                    if let Some(offers) = m.offers.value.as_mut().filter(|o| o.unit == unit) {
+                        offers.offers = was;
+                    }
+                    m.refused.insert(key, why.said());
+                    m.say(why.said(), tx);
+                }
+            }
+        });
+    }
+}
+
+/// How sharp, how big, from where and how old it is, and why it is or is not the one. What it was posted as comes last.
 fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
     let look = o.look.map(|look| format!("{}, ", words::look(look))).unwrap_or_default();
     let head = format!("{look}{}", words::space(o.bytes));
@@ -227,39 +270,36 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
         Some(at) => format!("{}, {}", o.source, words::ago(at, m.clock, now)),
         None => o.source.clone(),
     };
-    let id = o.id.clone();
+    let best = o.verdict == Verdict::Best;
     let (words, loud) = match o.verdict {
         Verdict::Best => ("Take this one", Loud::Main),
         Verdict::No => ("Take it anyway", Loud::Soft),
         _ => ("Take this one", Loud::Soft),
     };
+    let id = o.id.clone();
     let take = matches!(o.verdict, Verdict::Best | Verdict::Fine | Verdict::No).then(|| {
         Button::new("take", words, loud)
             .small()
-            .busy(m.asking.taking.as_ref() == Some(&o.id))
+            .off(m.asking.taking.is_some())
             .label(format!("{words}: {head} from {}", o.source))
-            .go(l, move |m: &mut Model| {
-                if m.asking.taking.is_some() {
-                    return;
-                }
-                m.asking.taking = Some(id.clone());
-                let from = m.route.clone();
-                let done = move |m: &mut Model, _, tx: &mut Tx| {
-                    m.asking.taking = None;
-                    m.say("Good. That one it is.", tx);
-                    m.go_from(&from, Route::Title(title), tx);
-                };
-                m.tell(asks::take_offer(unit, &id), done, |m| m.asking.taking = None);
-            })
+            .go(l, move |m: &mut Model, tx: &mut Tx| m.take(title, unit, &id, tx))
     });
+    let mark = match o.verdict {
+        Verdict::Best | Verdict::Here => Some(sign(&icons::CHECK, 22.0, l.c.ink)),
+        Verdict::Coming => Some(beat(l)),
+        _ => None,
+    };
+    let head = if best { l.heading(head) } else { l.strong(head) };
     let words = col()
         .grow(1.0)
         .shrink()
-        .min_w(200.0)
+        // Under this there is no room beside the button, and it goes below.
+        .min_w(260.0)
         .gap(3.0)
-        .child(l.strong(head))
+        .child(row().w_full().gap(8.0).items_center().child_if(mark).child(head.role("text").shrink()))
         .child(l.body(o.said.clone()))
         .child(l.small(from))
-        .child(text(o.name.clone()).font(type_::SMALL).color(l.c.soft).wrap_anywhere());
+        .child(l.small(o.name.clone()))
+        .child_if(refused(m, l, &format!("offer-{}", o.id)).map(|r| r.pt(6.0)));
     row().key(o.id.clone()).role("listitem").w_full().flex_wrap().gap(14.0).py(14.0).items_center().child(words).child_if(take)
 }

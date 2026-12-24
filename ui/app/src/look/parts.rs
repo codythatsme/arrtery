@@ -457,6 +457,39 @@ pub fn glow(l: &Look, posters: &Posters, title: Option<&TitleRef>, h: f32) -> El
     out
 }
 
+/// One of several answers in words, each with what it means under it. `answers` lays them out.
+pub fn answer<M>(l: &Look, key: impl Into<String>, words: &str, second: Option<&str>, press: impl IntoPressHandler<M>) -> El {
+    let mut lines = col().grow(1.0).shrink().gap(1.0).child(l.body(words.to_owned()));
+    let mut said = words.to_owned();
+    if let Some(second) = second {
+        said = format!("{said}. {second}");
+        lines = lines.child(l.small(second.to_owned()));
+    }
+    col().key(key.into()).role("listitem").w_full().child(hair(l)).child(
+        row()
+            .key("open")
+            .role("button")
+            .label(said)
+            .w_full()
+            .min_h(56.0)
+            .gap(12.0)
+            .py(12.0)
+            .items_center()
+            .radius(10.0)
+            .hover_fill(l.c.line.alpha(0.6))
+            .focusable(true)
+            .press_on_return()
+            .press_scale(0.99)
+            .motion(motion::TOUCH)
+            .on_press(press)
+            .child(lines)
+            .child(sign(&icons::ONWARD, 18.0, l.c.soft)),
+    )
+}
+pub fn answers(l: &Look, label: &str, all: impl IntoIterator<Item = El>) -> El {
+    col().key("answers").role("list").label(label).w_full().children(all).child(hair(l))
+}
+
 /// A place where a list would be.
 pub fn empty(l: &Look, words: &str, more: &str) -> El {
     col().w_full().max_w(460.0).gap(6.0).py(24.0).child(l.strong(words)).child(l.soft(more))

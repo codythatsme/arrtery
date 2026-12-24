@@ -3,7 +3,7 @@
 
 mod about;
 mod connection;
-mod people;
+pub mod people;
 mod taste;
 mod you;
 

@@ -9,7 +9,7 @@ use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 pub fn open(stage: &Stage, route: Route) -> Runtime<Model> {
     // As wide as a phone, and tall enough that nothing has to be scrolled to first.
-    let mut rt = stage.app(route).headless_runtime((PHONE.0, 2200.0), Env::new(false, 1.0));
+    let mut rt = stage.app(route).headless_runtime((PHONE.0, 3000.0), Env::new(false, 1.0));
     settle(&mut rt);
     rt
 }

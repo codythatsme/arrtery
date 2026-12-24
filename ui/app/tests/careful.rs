@@ -268,8 +268,10 @@ fn a_question_says_what_the_videos_are_called_and_knows_a_show_from_a_film() {
         ("GET /api/recognition", Says::File("recognition.first.json")),
         ("GET /api/find", Says::Body(200, shows.to_string())),
     ]);
-    let mut rt = open(&stage, Route::Unclear);
-    rt.update(|m, _| m.put_off = m.recognition.value.as_ref().unwrap().unclear[..3].iter().map(|u| u.id).collect());
+    let mut rt = open(&stage, Route::Questions);
+    rt.update(|m, _| {
+        m.hand.put_off = m.recognition.value.as_ref().unwrap().unclear[..3].iter().map(|u| format!("folder-{}", u.id)).collect();
+    });
     settle(&mut rt);
     see(&rt, "holiday 2019");
     see(&rt, "uncle falls in.mp4");

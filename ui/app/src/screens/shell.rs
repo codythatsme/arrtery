@@ -1,6 +1,6 @@
 //! The frame around every screen once setup is done: where you are, and the way to everywhere else.
 
-use super::{activity, asking, home, keeping, library, requests, settings, title, unclear};
+use super::{activity, asking, home, keeping, library, questions, requests, settings, title, watching};
 use crate::form::Maybe;
 use crate::look::parts::{hair, sign};
 use crate::look::{Look, icons, motion, type_};
@@ -21,7 +21,7 @@ pub const BOTTOM: f32 = 62.0;
 /// How many things wait behind a place.
 fn waiting(m: &Model, route: &Route) -> usize {
     match route {
-        Route::Requests => m.wants.value.as_ref().map_or(0, |w| w.wants.len()),
+        Route::Requests => m.wanted().count(),
         _ => 0,
     }
 }
@@ -33,7 +33,8 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let l = if l.wide { l } else { &below };
     let page = match m.route {
         Route::Home => home::view(m, l, now),
-        Route::Unclear => unclear::view(m, l),
+        Route::Questions => questions::view(m, l),
+        Route::Watching(whose) => watching::view(m, l, now, whose),
         Route::Library => library::view(m, l),
         Route::Title(id) => title::view(m, l, now, id),
         Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) => keeping::view(m, l, now),
