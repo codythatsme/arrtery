@@ -69,8 +69,11 @@ fn read_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, Doin
             }
         } catch {
             arrtery.Snag { cause, said, until } => {
-                // Whoever asked for a key has to be answered first, and it is not this folder's fault.
-                if !(cause is .Setup | .Login) { store.delay_newcomer(n.id, now + 600 * (n.tries.to_u64() + 1))? }
+                if is_stopping(said) { return true }
+                // Whoever asked for a key has to be answered first, and it is not this folder's fault. Nor is it when
+                // nobody answers: the catalogue is left in peace, and the others go first. Only one that fails again
+                // and again waits by itself.
+                if !(cause is .Setup | .Login) { store.delay_newcomer(n.id, if n.tries < 2 { now } else { now + 600 * (n.tries.to_u64() - 1) })? }
                 no_answer(mut r, kind, arrtery.Snag { cause, said, until }, now)
             }
             _ => ?
@@ -298,6 +301,7 @@ fn refresh_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, D
             heard_from(mut r, kind)
         } catch {
             arrtery.Snag { cause, said, until } => {
+                if is_stopping(said) { return true }
                 if !(cause is .Setup | .Login) { store.ask_later(d.title, now + 3_600)? }
                 no_answer(mut r, kind, arrtery.Snag { cause, said, until }, now)
             }

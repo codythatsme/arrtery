@@ -127,17 +127,19 @@ pub fn played_days(since: u64) -> Vec<PlayedDay> needs { native.Db } fails { nat
     native.rows<PlayedDay>(sql"SELECT began / 86400 AS day, sum(watched_ms) / 60000 AS minutes, count(*) AS plays FROM play WHERE began >= $since GROUP BY 1 ORDER BY 1")?
 }
 /// A unit that arrived, or is about to.
-@derive(Eq, Show, sql.Row) pub struct Moment { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, at: u64, day: str }
-/// What came last, one line for each title.
+@derive(Eq, Show, sql.Row) pub struct Moment { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, at: u64, day: str, found: bool }
+/// What came last, one line for each title. `found`: it was in the folder already when arrtery first went through it,
+/// and is no news.
 pub fn arrived_last(most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<Moment>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at, '' AS day
-        FROM (SELECT f.title, f.id, f.added, row_number() OVER (PARTITION BY f.title ORDER BY f.added DESC, f.id DESC) AS nth FROM file f JOIN title t ON t.id = f.title WHERE t.removed IS NULL AND f.id IN (SELECT id FROM file ORDER BY added DESC, id DESC LIMIT 400)) l
+    native.rows<Moment>(sql"SELECT l.title, x.unit, n.season, n.episode, l.added AS at, '' AS day,
+            coalesce((SELECT r.known <> r.path OR l.added <= r.came FROM root r WHERE r.id = l.root), 1) AS found
+        FROM (SELECT f.title, f.id, f.root, f.added, row_number() OVER (PARTITION BY f.title ORDER BY f.added DESC, f.id DESC) AS nth FROM file f JOIN title t ON t.id = f.title WHERE t.removed IS NULL AND f.id IN (SELECT id FROM file ORDER BY added DESC, id DESC LIMIT 400)) l
         JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = (SELECT lead FROM title WHERE id = l.title)
         WHERE l.nth = 1 ORDER BY l.added DESC, l.id DESC LIMIT $most")?
 }
 /// What comes out from `today` until before `end`, of titles somebody wants or has. The next one of each title.
 pub fn out_soon(today: str, end: str, most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<Moment>(sql"SELECT title, unit, season, episode, at, day FROM (
+    native.rows<Moment>(sql"SELECT title, unit, season, episode, at, day, 0 AS found FROM (
         SELECT u.title, u.id AS unit, n.season, n.episode, 0 AS at, substr(f.airs, 1, 10) AS day, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, n.season, n.episode) AS nth
         FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND t.lead = f.catalogue LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = f.catalogue
         WHERE f.airs >= $today AND f.airs < $end AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)

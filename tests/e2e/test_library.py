@@ -63,6 +63,84 @@ class Asking(Library):
                 self.assertEqual(self.api.ask("GET", "/api/" + path).status, 404)
         self.assertEqual(self.titles(), [])
 
+    def test_a_number_too_large_is_nonsense_everywhere(self):
+        """The largest there are, one above what the database holds, and one that no longer is a number to anybody."""
+        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.choose()
+        self.settled()
+        id, site = self.title("Copperwing")["id"], self.world.key("newznab")
+        for n in (18446744073709551615, 9223372036854775808, 9000000000000001, 10 ** 30):
+            for method, path, body, fine in (
+                ("GET", "news?after={}", None, {400}), ("GET", "titles?after={}-60", None, {400}), ("GET", "titles?after=1-{}", None, {400}), ("GET", "titles/{}", None, {404}), ("DELETE", "titles/{}", None, {404}),
+                ("GET", "posters/{}", None, {404}), ("POST", "titles/{}/want", {"want": "all"}, {404}), ("PUT", "titles/{}/quality", {"own": None}, {404}), ("POST", "titles/{}/match", {"name": "x", "never": True}, {404}),
+                ("POST", "recognition/{}", {"never": True}, {404}), ("PUT", "connections/{}", {"part": "newznab", "settings": {"address": site["address"], "key": "k"}}, {404}), ("DELETE", "connections/{}", None, {404}),
+                ("DELETE", "keys/{}", None, {404}), ("GET", "find/film/tmdb:{}", None, {404, 503}),
+                ("POST", "titles/" + str(id) + "/want", {"want": "unit", "unit": n}, {400, 404}), ("POST", "titles/" + str(id) + "/want", {"want": "season", "season": n}, {400, 404}), ("POST", "titles/" + str(id) + "/match", {"name": "x", "units": [n]}, {400}),
+                ("POST", "connections/try", {"part": "newznab", "id": n, "settings": {"address": site["address"]}}, {400, 404}), ("POST", "connections/order", {"ids": [n]}, {400}),
+                ("PUT", "advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": n, "replace_by_itself": False}, {400}),
+            ):
+                with self.subTest(method + " " + path, n=n):
+                    a = self.api.ask(method, "/api/" + path.format(n), body)
+                    self.assertIn(a.status, fine, a)
+        self.assertTrue(self.server.alive())
+
+    def test_a_page_of_somebody_else_cannot_even_ask(self):
+        """Another program on the same machine is the same site to a cookie."""
+        for site in ("same-site", "cross-site"):
+            self.assertEqual(self.api.ask("GET", "/api/news", headers={"Sec-Fetch-Site": site}).status, 403)
+        for site in ("same-origin", "none"):
+            self.assertEqual(self.api.ask("GET", "/api/news", headers={"Sec-Fetch-Site": site}).status, 200)
+        # A link to arrtery from elsewhere opens it, and a script with a key asks as it likes.
+        self.assertEqual(self.api.ask("GET", "/", headers={"Sec-Fetch-Site": "cross-site"}).status, 200)
+        key = self.api("POST", "/api/keys", {"name": "x"})["key"]
+        self.assertEqual(self.api.ask("GET", "/api/news", headers={"Sec-Fetch-Site": "cross-site", "Cookie": None, "Authorization": "Bearer " + key}).status, 200)
+
+    def on_disk(self, folder):
+        return sorted(os.path.relpath(os.path.join(d, f), folder) for d, _, files in os.walk(folder) for f in files if not f.startswith("."))
+
+    def test_what_is_not_the_titles_stays_when_it_is_deleted(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.put(self.films, "Copperwing (2025)/family letters.txt", 5)
+        self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.nl.srt", 5)
+        for f in ("Two Moons over Kessel (2022).mkv", "Two Moons over Kessel (2022).en.srt", "Two Moons over Kessel (2022) and other stories.en.srt", "Two Moonshots.en.srt", "loose.txt"):
+            self.put(self.films, f, 50000 + len(f))
+        self.choose()
+        self.settled()
+        before = self.on_disk(self.films)
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Copperwing")["id"]))
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Two Moons over Kessel")["id"]))
+        gone = {"Copperwing (2025)/Copperwing (2025) 1080p.mkv", "Copperwing (2025)/Copperwing (2025) 1080p.nl.srt", "Two Moons over Kessel (2022).mkv", "Two Moons over Kessel (2022).en.srt"}
+        self.assertEqual(self.on_disk(self.films), [f for f in before if f not in gone])
+        self.assertTrue(os.path.isdir(self.films))
+
+    def test_a_video_that_somebody_replaced_is_not_deleted(self):
+        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.choose()
+        self.settled()
+        self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 777)
+        before = self.on_disk(self.films)
+        a = self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Copperwing")["id"]), status=409)
+        self.assertEqual(a["error"]["code"], "changed")
+        self.assertEqual(self.on_disk(self.films), before)
+        self.assertTrue(self.title("Copperwing"), "it is still there, and can be taken out again")
+
+    def test_nothing_is_deleted_while_the_disk_is_away(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin"], kind="film")
+        self.choose()
+        self.settled()
+        id = self.title("Copperwing")["id"]
+        away = self.films + ".away"
+        os.rename(self.films, away)
+        os.makedirs(self.films)
+        # Something of the same name where the disk was, which nobody has looked at.
+        self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", os.path.getsize(os.path.join(away, "Copperwing (2025)", "Copperwing (2025) 1080p.mkv")))
+        self.world("clock", advance="2m")
+        self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False)
+        before = self.on_disk(self.films) + self.on_disk(away)
+        self.assertEqual(self.api("DELETE", "/api/titles/{}?files=delete".format(id), status=409)["error"]["code"], "away")
+        self.assertEqual(self.on_disk(self.films) + self.on_disk(away), before)
+        self.assertTrue(self.title("Copperwing"))
+
     def test_taking_out(self):
         self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
         self.put(self.films, "Copperwing (2025)/notes.txt", 5)
@@ -121,6 +199,8 @@ class Contract(Asking):
     """Every address of the library answers with the names and kinds of its example in contract/."""
     fits = test_connections.Contract.fits
     test_a_film_that_is_found_can_be_asked_for = test_a_number_alone_will_do = test_nonsense_is_a_400 = test_taking_out = test_a_poster_is_sent_once = None
+    test_a_number_too_large_is_nonsense_everywhere = test_a_page_of_somebody_else_cannot_even_ask = test_what_is_not_the_titles_stays_when_it_is_deleted = None
+    test_a_video_that_somebody_replaced_is_not_deleted = test_nothing_is_deleted_while_the_disk_is_away = None
 
     def test_every_answer_fits_its_example(self):
         self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")

@@ -391,7 +391,7 @@ class Listening(E2E):
         heard, began = [], threading.Event()
         c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=30)
         self.addCleanup(c.close)
-        c.request("GET", "/api/events", headers={"Cookie": who.cookie()})
+        c.request("GET", "/api/events", headers={"Authorization": "Bearer " + who.key} if who.key else {"Cookie": who.cookie()})
         r = c.getresponse()
         self.assertEqual(r.status, 200)
 
@@ -420,6 +420,23 @@ class Listening(E2E):
             self.api("POST", "/api/keys", {"name": "bell"})
         self.eventually(lambda: ring() or (mine and theirs), what="both to hear something")
         other("DELETE", "/api/session")
+        time.sleep(0.3)
+        before, had = len(mine), len(theirs)
+        ring()
+        self.eventually(lambda: len(mine) > before)
+        self.never(lambda: len(theirs) > had, wait=0.5)
+
+    def test_a_key_that_is_dropped_hears_nothing_more(self):
+        self.owner()
+        script = Client(self.server)
+        made = self.api("POST", "/api/keys", {"name": "doorbell"})
+        script.key = made["key"]
+        mine, theirs = self.listen(self.api), self.listen(script)
+
+        def ring():
+            self.api("POST", "/api/keys", {"name": "bell"})
+        self.eventually(lambda: ring() or (mine and theirs), what="both to hear something")
+        self.api("DELETE", "/api/keys/{}".format(made["id"]))
         time.sleep(0.3)
         before, had = len(mine), len(theirs)
         ring()

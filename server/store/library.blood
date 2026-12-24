@@ -86,8 +86,8 @@ fn finish_filing(f: core.Filing) needs { native.Db } fails { native.DbTrouble } 
         for old in f.replaces { tx.run(sql"DELETE FROM file WHERE id = ${old.id.n}")? }
         if f.file is .Some(file) {
             // Whoever swept the root between the move and now may have met it already.
-            tx.run(sql"DELETE FROM newcomer_file WHERE root = ${f.to.root} AND path = ${f.to.path}")?
-            tx.run(sql"DELETE FROM newcomer WHERE id NOT IN (SELECT newcomer FROM newcomer_file) AND root = ${f.to.root}")?
+            forget_video(mut tx, f.to.root, f.to.path)?
+            tidy_newcomers(mut tx)?
             tx.run(sql"DELETE FROM file WHERE root = ${f.to.root} AND path = ${f.to.path}")?
             let _ = put_file(mut tx, core.File { place: f.to.clone(), ..file.clone() })?
         }

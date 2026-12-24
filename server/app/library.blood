@@ -77,8 +77,8 @@ fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Resp
 fn done() -> http.Response { answer(Nothing {}) }
 fn no_title() -> No { No { status: 404, code: "nothing", said: "arrtery does not have this title." } }
 fn id_in(req: http.Request) -> core.TitleId fails { No } {
-    let n = std.num.parse_u64(req.param(0) ?? "") ?? 0
-    if n == 0 || n > 9_000_000_000_000_000_000 { fail no_title() }
+    let n = number_from(req.param(0) ?? "") ?? 0
+    if n == 0 { fail no_title() }
     core.TitleId { n }
 }
 fn asked_in(req: http.Request) -> Map<str, str> fails { No } {
@@ -87,11 +87,9 @@ fn asked_in(req: http.Request) -> Map<str, str> fails { No } {
     for (k, v) in pairs { out.insert(k.clone(), v.clone()) }
     out
 }
-/// Roots whose disk cannot be seen just now.
+/// Roots whose disk cannot be seen just now, or was not the right one when it was last gone through.
 fn roots_away() -> Vec<str> needs { native.Db, Roots } fails { native.DbTrouble } {
-    let out: Vec<str> = []
-    for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && !s.there { out.push(r.id.clone()) } }
-    out
+    store.looks()?.filter({ l => l.away != "" || (Roots.seen(l.id, l.path) is .Some(s) && !s.there) }).map({ l => l.id.clone() })
 }
 fn glances_of(all: Vec<store.Card>) -> Map<u64, store.Glance> needs { native.Db, store.Glances, Roots, Now } fails { native.DbTrouble } {
     store.Glances.of(all.map({ c => (c.id, c.changed) }), roots_away()?, Now.seconds())?
@@ -125,8 +123,8 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
         let bits = text.split("-")
         let ended = No { status: 400, code: "bad_input", said: "That is not where a page ended.", field: "after" }
         if bits.len() != 2 { fail ended }
-        let last = std.num.parse_u64(bits[0]) ?? { fail ended }
-        let place = std.num.parse_u64(bits[1]) ?? { fail ended }
+        let last = number_from(bits[0]) ?? { fail ended }
+        let place = number_from(bits[1]) ?? { fail ended }
         from = if all.find_index({ c => c.id == last }) is .Some(i) { i + 1 } else { std.num.min(place, all.len()) }
     }
     let to = std.num.min(from + ON_A_PAGE, all.len())
@@ -401,7 +399,7 @@ fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, st
     let value: str = id[at + 1..].clone()
     let ids: Vec<arrtery.Pair> = [arrtery.Pair { key, value }]
     if ids[0].key == "" || ids[0].value == "" || ids[0].value.len() > 40 { fail nobody }
-    let f = Catalogues.facts(Catalogues.lead(kind), arrtery.Name { kind, title: "", ids }) catch { s => fail No { status: 503, code: "away", said: s.said } }
+    let f = Catalogues.facts_now(Catalogues.lead(kind), arrtery.Name { kind, title: "", ids }) catch { s => fail No { status: 503, code: "away", said: s.said } }
     let .Some(x) = f else { fail nobody }
     let first = ""
     let seasons: Vec<FoundSeason> = []
@@ -433,16 +431,27 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
     let (known, waiting, asked, folders) = (0u64, 0u64, 0u64, 0u64)
     let roots = store.roots()?
     let snag: Option<arrtery.Snag> = .None
+    let looks = store.looks()?
+    let odd = looks.filter({ l => l.odd }).map({ l => l.id.clone() })
+    // Chosen a moment ago, and nobody has begun with it yet.
+    let new = looks.any({ l => l.swept == 0 && l.away == "" })
+    // What could be looked up now, and when the first of the others can.
+    let (ready, later) = (false, 0u64)
     for r in roots {
         let p = store.progress(r.id)?
         known += p.files
         waiting += p.waiting
         asked += p.asked
         folders += p.folders
+        if odd.contains(r.id) { continue }
         if p.waiting > 0 && snag is .None { snag = d.snag(if r.id == "films" { .Film } else { .Show }) }
+        if store.next_look(r.id)? is .Some(at) {
+            if at <= Now.seconds() { ready = true } else if later == 0 || at < later { later = at }
+        }
     }
+    if snag is .None && !ready && later > 0 { snag = .Some(arrtery.Snag { cause: .Offline, said: "Nobody could say anything about the last of them. arrtery asks again.", until: later }) }
     if paused && waiting > 0 { snag = .Some(arrtery.Snag { cause: .Paused, said: "You stopped it. What is recognised stays, and it goes on when you say so." }) }
-    let busy = d.walking > 0 || (waiting > 0 && snag is .None)
+    let busy = d.walking > 0 || new || (ready && snag is .None)
     let unclear: Vec<UnclearSaid> = []
     for n in store.asked_newcomers(0, UNCLEAR_AT_ONCE)? {
         let kind: arrtery.Kind = if n.root == "films" { .Film } else { .Show }
@@ -461,15 +470,15 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
     let fresh = if first || busy { store.newest_known(FRESH_AT_ONCE)?.map({ c => ref_of(c) }) } else { [] }
     let of = known + waiting + asked
     answer(RecognitionSaid {
-        first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), left_s: if busy && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
-        fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, episodes, snag: snag_out(snag)
+        first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), left_s: if busy && !new && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
+        fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, episodes, odd, snag: snag_out(snag)
     })
 }
 
 @derive(std.Json) struct WhatAsked { kind: Option<str>, ids: Option<Vec<PairSaid>>, never: Option<bool>, folder: Option<bool> }
 fn say_what_it_is(req: http.Request) -> http.Response needs { native.Db, Searches, Errands, Bell, Now } fails { native.DbTrouble, No } {
     let nobody = No { status: 404, code: "nothing", said: "That folder is not in question any more." }
-    let id = std.num.parse_u64(req.param(0) ?? "") ?? 0
+    let id = number_from(req.param(0) ?? "") ?? 0
     let n = store.get_newcomer(id)? ?? { fail nobody }
     let a = body_of<WhatAsked>(req)?
     if a.never == .Some(true) {
@@ -510,7 +519,7 @@ fn rest_or_go(req: http.Request) -> http.Response needs { native.Db, Errands, Be
 fn news(req: http.Request) -> http.Response needs { native.Db } fails { native.DbTrouble, No } {
     let after = asked_in(req)?.lookup("after") ?? ""
     let from: u64 = 0
-    if after != "" { from = (std.num.parse_u64(after) ?? { fail bad("after", "That is not where a page ended.") }) + 1 }
+    if after != "" { from = (number_from(after) ?? { fail bad("after", "That is not where a page ended.") }) + 1 }
     let lines = store.news(from, 31)?
     let more = lines.len() > 30
     if more { lines.truncate(30) }
@@ -535,10 +544,8 @@ fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.Db
     for m in last { if !ids.contains(m.title) { ids.push(m.title) } }
     for m in soon { if !ids.contains(m.title) { ids.push(m.title) } }
     let cards = store.cards_of(ids)?
-    // What was in the folders when arrtery came is no news.
-    let came = std.num.parse_u64(store.setting(FIRST_DONE)? ?? "") ?? now
     let fresh: Vec<FreshSaid> = []
-    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode), at: m.at, found: m.at <= came }) } }
+    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode), at: m.at, found: m.found }) } }
     let coming: Vec<SoonSaid> = []
     for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode), day: m.day.clone() }) } }
     answer(OverviewSaid { films: FilmsSaid { count: t.films, bytes: t.film_bytes }, shows: ShowsSaid { count: t.shows, episodes: t.episodes, bytes: t.show_bytes }, free_bytes: free_room()?, days, fresh, soon: coming })

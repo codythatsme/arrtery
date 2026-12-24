@@ -179,7 +179,11 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, nativ
             if verdict == .Ours && leave_mark(r.path, r.mark) { note("The file by which arrtery knows ${r.path} was gone. Everything else is there, so it was put back.") }
         }
     }
-    if verdict == .Unmarked { settle_mark(id, r.path, g)? }
+    // One that arrtery may not write to has no file of ours. If it is empty and was not, a disk is gone all the same.
+    if verdict == .Unmarked && g.empty && r.videos > 0 {
+        g = Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said: "The folder with your $what is empty, and it was not before. $WAITS" }) }
+    }
+    if verdict == .Unmarked && g.there { settle_mark(id, r.path, g)? }
     if verdict == .Other {
         let said = "The folder is there, but it is not the disk with your $what. Nothing is deleted. arrtery waits for the right one."
         g = Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said }) }
@@ -191,6 +195,8 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, nativ
         path: r.path.clone(), there: g.there, writable: g.writable, free: g.free, videos: r.videos, counting: due, snag: g.snag.clone()
         said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { "" }
     }
+    // What the last look through it said of a disk that was away is over. The next one begins in a moment.
+    if g.there && (m.away || m.counted == "") { let _ = store.note_away(id, "", Now.seconds())? }
     if Roots.put(id, .Some(s.clone())) { Bell.changed(["folders", "health"]) }
     if g.snag is .Some(x) { if !m.away { problem(x.said) } } else if m.away { note("The disk with your $what is back.") }
     m.away = !g.there

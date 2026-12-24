@@ -29,6 +29,13 @@ test "a poster that is too large is made smaller, and what is no picture is none
     assert as_poster(std.bytes.of_str("<html>Sorry</html>")) is .None && as_poster([]) is .None
 }
 
+test "a picture that is small to send and huge to unpack is no poster" {
+    // Nothing but the beginning of a PNG: 500 wide, and 700 or 60,000 high.
+    let fine = std.enc.hex_decode_vec("89504e470d0a1a0a0000000d49484452000001f4000002bc08000000003c5e12ca0000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082")?
+    let huge = std.enc.hex_decode_vec("89504e470d0a1a0a0000000d49484452000001f40000ea60080000000069ed26ee0000000b49444154789c6360800100000a00017f80745e0000000049454e44ae426082")?
+    assert as_poster(fine) is .Some(_) && as_poster(huge) is .None
+}
+
 test "somebody who types on is only told about the last words" {
     provide { std.sys.Host } { provide { Errands.Handed, Searches.Remembered } {
         assert Searches.ask("mo", .None, 100).looking && Searches.ask("moth", .None, 100).looking
