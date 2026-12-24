@@ -1,0 +1,356 @@
+//! Everything arrtery asks, in one place and in one manner: what it is about, what is unclear, the answers, and a way to
+//! put it off. One at a time, whatever it is and wherever it comes from.
+
+use super::hand::refused;
+use super::page::{missing, soon};
+use super::shell::scroller;
+use super::title::which_episode;
+use super::unclear;
+use crate::api::asks::{self, Answer};
+use crate::api::types::*;
+use crate::form::Maybe;
+use crate::look::parts::{Button, Field, Loud, answer, answers, back, leads, poster, sign};
+use crate::look::{Look, icons, motion};
+use crate::model::{Model, Route, to_field};
+use crate::words;
+use rune::{El, Icon, TextEdit, Transition, Tx, col, row};
+
+/// One thing only the owner can say.
+#[derive(Clone, Copy)]
+pub enum Asked<'a> {
+    /// Something that is being fetched, or vanished, waits for a word.
+    Waiting(&'a Question),
+    /// A folder nobody can name.
+    Folder(&'a Unclear),
+    /// A video in the folders that does not say which episode it is.
+    Video(&'a TitleRef, &'a Unsure),
+    /// There are such videos, and what they are called is not here yet.
+    Videos(&'a Episodes),
+}
+
+impl Asked<'_> {
+    pub fn key(&self) -> String {
+        match self {
+            Asked::Waiting(q) => q.key(),
+            Asked::Folder(u) => format!("folder-{}", u.id),
+            Asked::Video(t, u) => format!("video-{}-{}", t.id, u.name),
+            Asked::Videos(e) => format!("videos-{}", e.title.id),
+        }
+    }
+    /// How many questions this stands for.
+    fn many(&self) -> u64 {
+        if let Asked::Videos(e) = self { e.videos } else { 1 }
+    }
+    /// The question in a line, for the way that leads to it, and what is behind it.
+    fn in_short(&self) -> (String, String) {
+        match self {
+            Asked::Waiting(q) => {
+                let what = q.title.as_ref().map(|t| words::in_full(t, q.label.as_deref())).unwrap_or_default();
+                let title = match q.kind {
+                    Doubt::Password => format!("{what} needs a password"),
+                    Doubt::Episode => format!("Which episode of {what} is this?"),
+                    Doubt::JobsGone => format!("Did you remove everything from {}?", q.r#where),
+                    Doubt::FilesGone => "Did you remove these files?".into(),
+                    Doubt::Other => "Something needs a word from you".into(),
+                };
+                (title, q.said.clone())
+            }
+            Asked::Folder(u) => ("One folder needs a word from you".into(), format!("“{}”: {}", u.name, u.said)),
+            Asked::Video(t, _) => {
+                (format!("One video of {} needs a word from you", t.title), "Its name does not say which episode it is.".into())
+            }
+            Asked::Videos(e) if e.videos == 1 => {
+                (format!("One video of {} needs a word from you", e.title.title), "Its name does not say which episode it is.".into())
+            }
+            Asked::Videos(e) => {
+                (format!("Some videos of {} need a word from you", e.title.title), "Their names do not say which episode they are.".into())
+            }
+        }
+    }
+}
+
+impl Model {
+    /// Those the server keeps, without what was answered a moment ago.
+    pub fn questions_open(&self) -> impl Iterator<Item = &Question> {
+        self.questions.value.iter().flat_map(|q| &q.questions).filter(|q| !self.gone.contains(&q.key()))
+    }
+    /// All of them, the ones something waits for first.
+    pub fn asked(&self) -> Vec<Asked<'_>> {
+        let mut all: Vec<Asked> = self.questions_open().map(Asked::Waiting).collect();
+        let Some(known) = &self.recognition.value else { return all };
+        // Folders that look swapped are one question in place of all in them, and it is asked on the front page.
+        all.extend(known.unclear.iter().map(Asked::Folder));
+        for e in &known.episodes {
+            match self.title.get(&e.title.id).and_then(|t| t.value.as_ref()) {
+                // What came with a download has no folder in its name, and is asked about above.
+                Some(t) => all.extend(t.unsure.iter().filter(|u| u.name.contains('/')).map(|u| Asked::Video(&t.title, u))),
+                None => all.push(Asked::Videos(e)),
+            }
+        }
+        all
+    }
+    /// The one that is asked now: the one they came for, or the first that was not put off.
+    pub fn question_now(&self) -> Option<Asked<'_>> {
+        let all: Vec<Asked> = self.asked().into_iter().filter(|q| !self.hand.put_off.contains(&q.key())).collect();
+        let first = self.hand.first.as_ref().and_then(|key| all.iter().find(|q| q.key() == *key).copied());
+        first.or_else(|| all.first().copied())
+    }
+    /// To the questions, with this one first.
+    pub fn go_ask(&mut self, key: String, tx: &mut Tx) {
+        self.hand.first = Some(key);
+        self.go(Route::Questions, tx);
+    }
+    /// What the videos of a title are called is known by its page alone. It is fetched when they are next.
+    pub(crate) fn look_ahead(&mut self) {
+        if self.route != Route::Questions {
+            return;
+        }
+        if let Some(Asked::Videos(e)) = self.question_now()
+            && let id = e.title.id
+            && self.title.get(&id).is_none_or(|t| t.untouched())
+        {
+            self.fetch_title(id);
+        }
+    }
+    fn put_off_question(&mut self, key: String) {
+        self.hand.put_off.push(key);
+        self.hand.word = TextEdit::default();
+        self.look_up = TextEdit::default();
+        self.finds.forget();
+    }
+    pub fn answer_question(&mut self, id: &str, answer: Answer, tx: &mut Tx) {
+        let Some(q) = self.questions_open().find(|q| q.id == id) else { return };
+        let said = match &answer {
+            Answer::Removed(true) => "Good. They are not fetched again.",
+            Answer::Removed(false) if q.kind == Doubt::FilesGone => "Then arrtery waits for them.",
+            Answer::Removed(false) => "Getting them again.",
+            Answer::Password(_) => "Trying it.",
+            Answer::NoPassword => "Trying another copy.",
+            Answer::Is(_, units) if units.is_empty() => "Then arrtery leaves it alone.",
+            Answer::Is(..) => "Good. arrtery remembers that.",
+        };
+        let key = q.key();
+        let typed = std::mem::take(&mut self.hand.word);
+        self.settle::<Questions>(key, said.into(), asks::settle_question(id, &answer), move |m| m.hand.word = typed, tx);
+    }
+    fn try_password(&mut self, id: &str, tx: &mut Tx) {
+        let word = self.hand.word.text.trim().to_owned();
+        if word.is_empty() {
+            to_field("password", tx);
+        } else {
+            self.answer_question(id, Answer::Password(word), tx);
+        }
+    }
+}
+
+/// The one line that leads to all of them, from wherever somebody is. `but`: those that are on the page already.
+pub fn way_in(m: &Model, l: &Look, but: &[String]) -> Option<El> {
+    let all: Vec<Asked> = m.asked().into_iter().filter(|q| !but.contains(&q.key())).collect();
+    let first = all.first()?;
+    let more = m.recognition.value.as_ref().map_or(0, |r| r.more);
+    let n: u64 = all.iter().map(Asked::many).sum::<u64>() + more;
+    let (mut title, mut said) = first.in_short();
+    if n > first.many() {
+        let folders = all.iter().all(|q| matches!(q, Asked::Folder(_)));
+        if !matches!(first, Asked::Folder(_)) {
+            said = if title.ends_with('?') { title } else { format!("{title}.") };
+        }
+        title = format!("{} {} need a word from you", words::number(n as usize), if folders { "folders" } else { "things" });
+    }
+    Some(leads(l, "questions", &title, &said, Route::Questions).max_w(720.0))
+}
+
+/// One question, laid out like every other.
+pub struct Sheet {
+    pub ask: String,
+    /// What it is about.
+    pub what: El,
+    pub body: Vec<El>,
+    /// The way to say that it is none of arrtery's business, or that nobody knows.
+    pub never: Option<El>,
+}
+
+pub fn view(m: &Model, l: &Look) -> El {
+    let way = back(l, "Back to the front page", |m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx));
+    let sheet = |page: El| {
+        let wide = if l.wide { 720.0 } else { l.inside() };
+        scroller(l, col().w_full().items_center().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).child(page.w(wide)))
+    };
+    let Some(q) = m.question_now() else {
+        // Either of the two may have something to ask still.
+        let coming = |none: bool, failed: Option<&crate::api::Failure>| none && failed.is_none_or(|f| !f.unbuilt());
+        if coming(m.recognition.value.is_none(), m.recognition.failed.as_ref()) {
+            return sheet(col().gap(20.0).child(way).child(missing(l, m.recognition.failed.as_ref())));
+        }
+        if coming(m.questions.value.is_none(), m.questions.failed.as_ref()) {
+            return sheet(col().gap(20.0).child(way).child(missing(l, m.questions.failed.as_ref())));
+        }
+        let (voice, more) = if m.hand.put_off.is_empty() || m.asked().is_empty() {
+            ("Nothing left to ask.", "arrtery goes on by itself.")
+        } else {
+            ("The rest can wait.", "They stay as they are, and arrtery asks again when you come back here.")
+        };
+        let home = Button::new("main", "To the front page", Loud::Main).go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx));
+        return sheet(col().gap(18.0).child(way).child(l.voice(voice)).child(l.soft(more)).child(row().pt(8.0).child(home)));
+    };
+    let key = q.key();
+    let left = m.asked().iter().map(Asked::many).sum::<u64>() + m.recognition.value.as_ref().map_or(0, |r| r.more);
+    let head = row().w_full().items_center().justify_between().child(way).child_if((left > 1).then(|| {
+        let words = format!("{} to go", words::thousands(left as i64));
+        l.small(words).w_fit().nowrap()
+    }));
+    let it = match q {
+        Asked::Folder(u) => unclear::folder(m, l, u),
+        Asked::Waiting(q) => waiting(m, l, q),
+        Asked::Video(t, u) => {
+            let id = t.id;
+            let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.settle_match(id, name, units, tx);
+            Sheet {
+                ask: "Which episode is this?".into(),
+                what: about(l, Some((m, t)), &icons::FOLDER, &t.title, &u.said, std::slice::from_ref(&u.name), 0),
+                body: vec![which_episode(l, &u.could_be, tell, &u.name)],
+                never: None,
+            }
+        }
+        Asked::Videos(e) => Sheet {
+            ask: "Which episode is this?".into(),
+            what: about(l, Some((m, &e.title)), &icons::FOLDER, &e.title.title, "", &[], 0),
+            body: vec![match m.title.get(&e.title.id).and_then(|t| t.failed.as_ref()) {
+                None => soon(l),
+                why => missing(l, why),
+            }],
+            never: None,
+        },
+    };
+    let mine = key.clone();
+    let ways = row()
+        .w_full()
+        .flex_wrap()
+        .gap(8.0)
+        .pt(4.0)
+        .child(Button::new("later", "Ask me later", Loud::Soft).small().go(l, move |m: &mut Model| m.put_off_question(mine.clone())))
+        .child_if(it.never);
+    let page = col()
+        .key(key.clone())
+        .gap(22.0)
+        .child(head)
+        .child(l.voice(it.ask))
+        .child_if(refused(m, l, &key))
+        .child(it.what)
+        .children(it.body)
+        .child(ways);
+    let coming = Transition::asymmetric(Transition::offset(24.0, 0.0).combined(Transition::opacity()), Transition::opacity());
+    sheet(page.transition(coming).motion(motion::MOVE))
+}
+
+/// What a question is about: its picture or a sign, what it is called, what is unclear, and the names there are.
+pub fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], more: u64) -> El {
+    let art = match art {
+        Some((m, title)) => poster(&m.posters, l, title, 64.0, 96.0, 8.0),
+        None => sign(glyph, 28.0, l.c.soft),
+    };
+    let mut lines = col().grow(1.0).shrink().gap(4.0).child(l.strong(head.to_owned()));
+    if !said.is_empty() {
+        lines = lines.child(l.body(said.to_owned()));
+    }
+    if !names.is_empty() {
+        let mut list = col().key("names").w_full().pt(4.0).gap(2.0);
+        for name in names {
+            list = list.child(l.small(name.clone()));
+        }
+        if more > 0 {
+            list = list.child(l.small(format!("and {} more", words::thousands(more as i64))));
+        }
+        lines = lines.child(list);
+    }
+    row().key("what").w_full().gap(16.0).py(16.0).px(16.0).radius(16.0).fill(l.c.raised).items_start().child(art).child(lines)
+}
+
+/// What the server keeps until somebody says.
+fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
+    let id = q.id.clone();
+    let tell = |answer: Answer| {
+        let id = id.clone();
+        move |m: &mut Model, tx: &mut Tx| m.answer_question(&id, answer.clone(), tx)
+    };
+    let art = q.title.as_ref().map(|t| (m, t));
+    let named = q.title.as_ref().map_or_else(|| q.r#where.clone(), |t| words::in_full(t, q.label.as_deref()));
+    let what = |glyph| about(l, art, glyph, &named, &q.said, &q.names, q.more);
+    match q.kind {
+        Doubt::Password => {
+            let (enter, press) = (id.clone(), id.clone());
+            let field = Field::new("password", "Password", &m.hand.word)
+                .address()
+                .help("It often stands where the post was found, or in its name.")
+                .build(l, |m| Some(&mut m.hand.word), move |m, tx| m.try_password(&enter, tx), None);
+            let go =
+                Button::new("main", "Try it", Loud::Main).full(!l.wide).go(l, move |m: &mut Model, tx: &mut Tx| m.try_password(&press, tx));
+            Sheet {
+                ask: "What is the password?".into(),
+                what: what(&icons::FETCH),
+                body: vec![field, row().w_full().child(go)],
+                never: Some(Button::new("never", "Take another copy", Loud::Plain).small().go(l, tell(Answer::NoPassword))),
+            }
+        }
+        Doubt::JobsGone => Sheet {
+            ask: "Did you remove these?".into(),
+            what: what(&icons::FETCH),
+            body: vec![answers(
+                l,
+                "Did you remove these?",
+                [
+                    answer(l, "no", "No, get them again", Some("arrtery asks for the same ones once more."), tell(Answer::Removed(false))),
+                    answer(
+                        l,
+                        "yes",
+                        "Yes, I removed them",
+                        Some("They are not fetched again. What is still wanted comes as another copy."),
+                        tell(Answer::Removed(true)),
+                    ),
+                ],
+            )],
+            never: None,
+        },
+        Doubt::FilesGone => Sheet {
+            ask: "Did you remove these files?".into(),
+            what: what(&icons::FOLDER),
+            body: vec![answers(
+                l,
+                "Did you remove these files?",
+                [
+                    answer(
+                        l,
+                        "no",
+                        "No, they should be there",
+                        Some("Nothing is deleted, and nothing is fetched again. arrtery waits until it sees them."),
+                        tell(Answer::Removed(false)),
+                    ),
+                    answer(
+                        l,
+                        "yes",
+                        "Yes, they are gone",
+                        Some("arrtery forgets them, and gets them again only when somebody asks."),
+                        tell(Answer::Removed(true)),
+                    ),
+                ],
+            )],
+            never: None,
+        },
+        Doubt::Episode => {
+            let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.answer_question(&id, Answer::Is(name.to_owned(), units), tx);
+            Sheet {
+                ask: "Which episode is this?".into(),
+                what: what(&icons::FETCH),
+                body: vec![which_episode(l, &q.could_be, tell, q.names.first().map_or("", String::as_str))],
+                never: None,
+            }
+        }
+        // A newer arrtery asks something this page does not know how to answer.
+        Doubt::Other => Sheet {
+            ask: "Something needs a word from you.".into(),
+            what: what(&icons::NOTICE),
+            body: vec![l.soft("Reload the page to answer this one.")],
+            never: None,
+        },
+    }
+}

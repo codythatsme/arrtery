@@ -71,14 +71,14 @@ fn what_was_there_before_arrtery_came_is_not_called_new() {
     assert!(!sees(&rt, "ready to watch") && !sees(&rt, "New here"));
     // A video that does not say which episode it is would otherwise never be heard of.
     press(&mut rt, "link", "One video of Kitchen for Strangers needs a word from you. Its name does not say which episode it is.");
-    assert_eq!(rt.state.route, Route::Title(24));
+    assert_eq!(rt.state.route, Route::Questions);
 }
 
 #[test]
 fn unclear_folders_are_asked_about_one_at_a_time() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "link", "Seven folders need a word from you");
+    press_starting(&mut rt, "link", "Nine things need a word from you");
     see(&rt, "Which film is this?");
     see(&rt, "/media/films/Harbour Nine, 1 video");
     // What the server says next has one question fewer.
@@ -109,7 +109,7 @@ fn unclear_folders_are_asked_about_one_at_a_time() {
 #[test]
 fn what_nobody_guessed_can_be_looked_up() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
-    let mut rt = open(&stage, Route::Unclear);
+    let mut rt = open(&stage, Route::Questions);
     rt.update(|m, _| {
         m.look_up = TextEdit::new("moon");
         m.find();
@@ -227,13 +227,14 @@ fn an_episode_unfolds_to_what_can_be_done_with_it() {
     let mut rt = open(&stage, Route::Title(12));
     assert!(!sees(&rt, "Try another copy"));
     press_starting(&mut rt, "button", "Episode 4, Undertow");
-    see(&rt, "1080p, 2.5 GB. English sound, English subtitles");
+    see(&rt, "1080p, 2.5 GB");
+    see(&rt, "S02E04 - Undertow.mkv");
     press(&mut rt, "button", "Try another copy: episode 4");
     see(&rt, "The one you have stays until it is here.");
     assert_eq!(sent(&stage, Method::Post)[0].path, "/api/units/1213/another");
     // The one that is being fetched can be stopped as well.
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
-    assert!(!sees(&rt, "English subtitles"), "one at a time");
+    assert!(!sees(&rt, "Undertow.mkv"), "one at a time");
     press(&mut rt, "button", "Stop: episode 5");
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/orders/o7f3a?then=stop");
 }

@@ -3,9 +3,9 @@
 use super::shell::scroller;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, beat, glow, hair, halted, notice, poster, progress, sign};
-use crate::look::{Look, icons, type_};
-use crate::model::{Model, Route};
+use crate::look::parts::{Button, Loud, glow, hair, notice, poster};
+use crate::look::{Look, type_};
+use crate::model::{Model, Route, Whose};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 
@@ -25,7 +25,7 @@ fn opening(m: &Model, now: i64) -> (String, Option<TitleRef>) {
     if let Some(s) = m.now.value.as_ref().and_then(|n| n.sittings.first()) {
         return (format!("{} is watching {}.", s.who.name, s.title.title), Some(s.title.clone()));
     }
-    if let Some(o) = m.orders.value.as_ref().and_then(|o| o.now.first()) {
+    if let Some(o) = m.moving().find(|o| m.question_about(o).is_none()) {
         return (format!("{} is on its way.", o.title.title), Some(o.title.clone()));
     }
     match &m.overview.value {
@@ -44,10 +44,10 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     if let Some(known) = m.recognition.value.as_ref().filter(|r| r.first && r.of > 0) {
         return super::unclear::first_day(m, l, known, trouble, now);
     }
-    let unclear = super::unclear::some(m, l);
+    let asks = super::questions::way_in(m, l, &[]);
     let odd = super::choices::odd(m, l);
-    let any = failed.is_some() || trouble.is_some() || unclear.is_some() || odd.is_some();
-    let trouble = col().w_full().gap(10.0).child_if(odd).child_if(failed).child_if(trouble).child_if(unclear);
+    let any = failed.is_some() || trouble.is_some() || asks.is_some() || odd.is_some();
+    let trouble = col().w_full().gap(10.0).child_if(odd).child_if(failed).child_if(trouble).child_if(asks);
 
     let press = |t: &TitleRef| {
         let id = t.id;
@@ -72,6 +72,11 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let wants = asked(m, l);
     // On a desk there is room beside the poster for the one thing that waits for an answer.
     let (beside, mut wants) = if l.wide { (wants, None) } else { (None, wants) };
+    // Or else for whoever is watching.
+    let there = l.inside() - 272.0 - 64.0;
+    let beside_now = if l.wide && beside.is_none() && about.is_some() { super::watching::now(m, l, now, there) } else { None };
+    let watching = if beside_now.is_none() { super::watching::now(m, l, now, l.inside()).map(|w| w.px(l.margin())) } else { None };
+    let beside = beside.or(beside_now);
     // The sentence comes before the picture: a poster takes a third of the window, and stands beside the words when a
     // phone is held sideways.
     let art_w = 188.0_f32.min(l.height / 3.0 / 1.5).max(72.0);
@@ -108,11 +113,10 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
     };
 
     let moving = moving(m, l);
-    let watching = watching(m, l);
     let soon = soon(m, l, now);
-    let weeks = weeks(m, l);
+    let weeks = weeks(m, l).or_else(|| watched(m, l));
     // With nothing on one side the other would hang in half the page.
-    let sides = l.wide && (moving.is_some() || weeks.is_some()) && (watching.is_some() || soon.is_some());
+    let sides = l.wide && (moving.is_some() || weeks.is_some()) && soon.is_some();
     let narrow = |section: El| if l.wide { section.max_w(720.0) } else { section };
     let lower = if sides {
         row()
@@ -122,7 +126,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             .gap(72.0)
             .items_start()
             .child(col().key("left").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(moving).child_if(weeks))
-            .child(col().key("right").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(watching).child_if(soon))
+            .child(col().key("right").grow(1.0).flex_basis(0.0).shrink().gap(52.0).child_if(soon))
     } else {
         col()
             .key("lower")
@@ -130,11 +134,12 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
             .px(l.margin())
             .gap(if l.wide { 52.0 } else { 44.0 })
             .child_if(moving.map(narrow))
-            .child_if(watching.map(narrow))
             .child_if(soon.map(narrow))
             .child_if(weeks.map(narrow))
     };
-    let page = col().w_full().gap(if l.wide { 64.0 } else { 44.0 }).child(hero).child_if(fresh(m, l, now)).child(lower);
+    let page = col().w_full().gap(if l.wide { 64.0 } else { 44.0 });
+    // Who is watching right now comes before what there is to watch.
+    let page = page.child(hero).child_if(watching).child_if(fresh(m, l, now)).child(lower);
     let top = if l.wide { super::shell::TOP } else { l.safe[0] };
     scroller(l, col().w_full().child(glow(l, &m.posters, about.as_ref(), if l.wide { 640.0 } else { 520.0 }).offset(0.0, -top)).child(page))
 }
@@ -146,33 +151,42 @@ fn facts(m: &Model, l: &Look) -> El {
         return l.soft("What is in your folders shows up here as soon as arrtery knows what it is.").max_w(560.0);
     }
     let kinds = [(o.films.count, "film"), (o.shows.count, "show")];
+    // Nothing going on is how it should be, and worth a sentence.
+    let still = m.now.value.as_ref().is_some_and(|n| n.sittings.is_empty())
+        && m.orders.value.is_some()
+        && m.moving().next().is_none()
+        && m.wants.value.is_some()
+        && m.wanted().next().is_none();
     let mut facts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|(n, one)| words::count(*n as i64, one)).collect();
     facts.extend(o.free_bytes.map(|b| format!("{} free", words::space(b))));
-    l.soft(facts.join(" · "))
+    let facts = l.soft(facts.join(" · "));
+    if !still {
+        return facts;
+    }
+    col().w_full().gap(4.0).child(l.body("Nobody is watching, nothing is on its way, and nobody waits for an answer.")).child(facts)
 }
 
 fn section(l: &Look, words: &str) -> El {
     col().key(words.to_owned()).w_full().gap(16.0).child(l.heading(words.to_owned()))
 }
 
-fn thumb(m: &Model, l: &Look, title: &TitleRef) -> El {
-    poster(&m.posters, l, title, 52.0, 78.0, 7.0)
-}
-
 fn asked(m: &Model, l: &Look) -> Option<El> {
-    let wants = m.wants.value.as_ref().filter(|w| !w.wants.is_empty())?;
+    let wants: Vec<&Want> = m.wanted().collect();
+    if wants.is_empty() {
+        return None;
+    }
     let most = if l.wide { 2 } else { 3 };
-    let shown = wants.wants.iter().take(most).map(|w| super::requests::want(m, l, w));
+    let shown = wants.iter().take(most).map(|w| super::requests::want(m, l, w));
     let mut out = section(l, "Waiting for your yes");
     out = if l.wide {
         out.child(row().key("wants").w_full().gap(40.0).children(shown.map(|w| w.grow(1.0).flex_basis(0.0).shrink()).collect::<Vec<_>>()))
     } else {
         out.children(shown.collect::<Vec<_>>())
     };
-    if wants.wants.len() > most {
+    if wants.len() > most {
         out = out.child(
             row().child(
-                Button::new("all-wants", format!("All {}", wants.wants.len()), Loud::Soft)
+                Button::new("all-wants", format!("All {}", wants.len()), Loud::Soft)
                     .small()
                     .go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Requests, tx)),
             ),
@@ -181,79 +195,19 @@ fn asked(m: &Model, l: &Look) -> Option<El> {
     Some(out)
 }
 
-/// An order, wherever it is shown: what, what is happening, how far.
-pub fn order(m: &Model, l: &Look, o: &Order) -> El {
-    let moving = matches!(o.status, Status::Fetching | Status::Filing);
-    let id = o.title.id;
-    // What is in the way matters more than how long it would take without it.
-    let said = match (&o.snag, o.left_s) {
-        (Some(s), _) => s.said.clone(),
-        (None, Some(left)) => words::left(left),
-        (None, None) => o.said.clone(),
-    };
-    let trouble = o.snag.as_ref().is_some_and(|s| s.cause != Cause::Turn);
-    let mut words = col().grow(1.0).shrink().gap(3.0).child(text(o.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
-    if let Some(label) = &o.label {
-        words = words.child(l.small(words::label(label)));
-    }
-    let mut line = row().w_full().gap(8.0).items_center();
-    if trouble {
-        line = line.child(sign(&icons::NOTICE, 18.0, l.c.amber));
-    } else if moving {
-        line = line.child(beat(l));
-    }
-    words = words.child(line.child(l.small(said).grow(1.0).shrink()));
-    if o.status == Status::Fetching && o.bytes > 0 {
-        let bar = if trouble { halted } else { progress };
-        words = words.child(el().h(5.0)).child(bar(l, "progress", o.got as f32 / o.bytes as f32, &format!("{} downloaded", o.title.title)));
-    }
-    row()
-        .key(o.id.clone())
-        .role("link")
-        .w_full()
-        .gap(16.0)
-        .items_center()
-        .radius(10.0)
-        .focusable(true)
-        .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
-        .child(thumb(m, l, &o.title))
-        .child(words)
-}
-
 fn moving(m: &Model, l: &Look) -> Option<El> {
-    let orders = m.orders.value.as_ref().filter(|o| !o.now.is_empty())?;
-    let mut out = section(l, "On its way");
-    for o in orders.now.iter().take(3) {
-        out = out.child(order(m, l, o));
+    let all: Vec<&Order> = m.moving().collect();
+    if all.is_empty() {
+        return None;
     }
-    Some(out)
-}
-
-fn watching(m: &Model, l: &Look) -> Option<El> {
-    let now = m.now.value.as_ref().filter(|n| !n.sittings.is_empty())?;
-    let mut out = section(l, "Watching now");
-    for s in &now.sittings {
-        let left = s.length_ms.saturating_sub(s.at_ms) / 60_000;
-        let state = if s.paused { "Paused".to_owned() } else { format!("{} left", words::length(left as u32)) };
-        let part = s.at_ms as f32 / s.length_ms.max(1) as f32;
-        let bar = if s.paused {
-            halted(l, "progress", part, &format!("{}, paused", s.title.title))
-        } else {
-            progress(l, "progress", part, &format!("{} watched", s.title.title))
-        };
-        out = out.child(
-            row().key(s.id.clone()).w_full().gap(16.0).items_center().child(thumb(m, l, &s.title)).child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .gap(3.0)
-                    .child(text(format!("{} · {}", s.who.name, s.title.title)).font(type_::STRONG).color(l.c.ink).wrap_anywhere())
-                    .child(l.small(s.label.as_deref().map_or_else(|| s.player.clone(), words::label)))
-                    .child(l.small(state))
-                    .child(el().h(5.0))
-                    .child(bar),
-            ),
-        );
+    let most = 3;
+    let mut out = section(l, "On its way");
+    for o in all.iter().take(most) {
+        out = out.child(super::activity::passing(m, l, o));
+    }
+    if all.len() > most {
+        let more = Button::new("all-moving", format!("All {}", all.len()), Loud::Soft).small();
+        out = out.child(row().child(more.go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Activity, tx))));
     }
     Some(out)
 }
@@ -394,6 +348,19 @@ fn weeks(m: &Model, l: &Look) -> Option<El> {
                     .gap(6.0)
                     .child(bars)
                     .child(row().w_full().justify_between().child(l.small(first).nowrap()).child(l.small("Today").nowrap())),
-            ),
+            )
+            .child(row().child(more_watched(l))),
     )
+}
+
+fn more_watched(l: &Look) -> El {
+    let open = |m: &mut Model, tx: &mut Tx| m.go(Route::Watching(Whose::All), tx);
+    Button::new("watched", "Who watched what", Loud::Soft).small().go(l, open)
+}
+/// Two weeks without a play have no chart. What was watched before them is still worth finding.
+fn watched(m: &Model, l: &Look) -> Option<El> {
+    let server = m.health.value.as_ref()?.connections.iter().any(|c| c.role == Role::MediaServer);
+    let known = m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count > 0);
+    (server && known)
+        .then(|| col().key("weeks").w_full().gap(14.0).child(l.heading("Nothing watched in two weeks")).child(row().child(more_watched(l))))
 }

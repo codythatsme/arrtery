@@ -370,14 +370,11 @@ pub fn news(after: Option<&str>) -> Ask<News> {
 }
 /// What was watched, by one person or of one title when they say so.
 pub fn plays(who: Option<u64>, title: Option<u64>, after: Option<&str>) -> Ask<Plays> {
-    let query: Vec<String> = [
-        who.map(|id| format!("who={id}")),
-        title.map(|id| format!("title={id}")),
-        after.map(|after| format!("after={}", escaped(after))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let query: Vec<String> =
+        [who.map(|id| format!("who={id}")), title.map(|id| format!("title={id}")), after.map(|after| format!("after={}", escaped(after)))]
+            .into_iter()
+            .flatten()
+            .collect();
     get(if query.is_empty() { "/api/plays".to_owned() } else { format!("/api/plays?{}", query.join("&")) })
 }
 pub fn play_totals(days: u32, who: Option<u64>) -> Ask<PlayTotals> {

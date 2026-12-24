@@ -1,5 +1,6 @@
 //! The design language, as code. ui/DESIGN.md says why; change them together.
 
+pub mod charts;
 pub mod icons;
 pub mod parts;
 

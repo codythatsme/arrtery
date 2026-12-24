@@ -1,11 +1,11 @@
 //! The first day: how much of the folders is recognised, and the ones only the owner can name.
 
-use super::page::missing;
+use super::questions::Sheet;
 use super::shell::scroller;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, back, dots, leads, notice, poster, progress, sign};
+use crate::look::parts::{Button, Loud, dots, notice, poster, progress, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -13,11 +13,6 @@ use rune::{El, TextEdit, Transition, Tx, col, row, text};
 use rune_kit::TextInput;
 
 impl Model {
-    /// The one that is asked about: the first that was not put off.
-    pub fn unclear_now(&self) -> Option<&Unclear> {
-        self.recognition.value.as_ref()?.unclear.iter().find(|u| !self.put_off.contains(&u.id))
-    }
-
     /// The owner says what it is, or that it is none of arrtery's business. The next question comes at once, and this
     /// one comes back if the server says no.
     pub fn settle_unclear(&mut self, id: u64, is: Option<&Found>, tx: &mut Tx) {
@@ -50,48 +45,6 @@ impl Model {
         self.say(if on { "arrtery goes through your folders." } else { "It rests until you say go on." }, tx);
         self.tell(asks::go_through(on), |m, _, _| m.load(asks::recognition(), |m| &mut m.recognition), |_| {});
     }
-
-    fn put_off(&mut self, id: u64) {
-        self.put_off.push(id);
-        self.look_up = TextEdit::default();
-        self.finds.forget();
-    }
-}
-
-/// How many only the owner can name.
-pub fn how_many(r: &Recognition) -> u64 {
-    r.unclear.len() as u64 + r.more
-}
-
-/// The way to them, for the front page, and to the shows with an episode that nobody can place.
-pub fn some(m: &Model, l: &Look) -> Option<El> {
-    let known = m.recognition.value.as_ref()?;
-    let n = how_many(known);
-    if n == 0 && known.episodes.is_empty() {
-        return None;
-    }
-    let mut out = col().key("unclear").w_full().max_w(720.0).gap(10.0);
-    if n > 0 {
-        out = out.child(folders(l, known, n));
-    }
-    // More than a few of these at once would be all there is to see.
-    for lost in known.episodes.iter().take(3) {
-        let (what, whose) = if lost.videos == 1 { ("One video", "Its name does") } else { ("Some videos", "Their names do") };
-        let title = format!("{what} of {} {} a word from you", lost.title.title, if lost.videos == 1 { "needs" } else { "need" });
-        let said = format!("{whose} not say which episode {}.", if lost.videos == 1 { "it is" } else { "they are" });
-        out = out.child(leads(l, &format!("lost-{}", lost.title.id), &title, &said, Route::Title(lost.title.id)));
-    }
-    Some(out)
-}
-
-fn folders(l: &Look, known: &Recognition, n: u64) -> El {
-    let title = if n == 1 {
-        "One folder needs a word from you".to_owned()
-    } else {
-        format!("{} folders need a word from you", words::number(n as usize))
-    };
-    let said = known.unclear.first().map_or_else(String::new, |u| format!("“{}”: {}", u.name, u.said));
-    leads(l, "open", &title, &said, Route::Unclear)
 }
 
 /// The front page while everything is gone through for the first time. It fills with posters as they are recognised.
@@ -167,36 +120,14 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
         .child_if(super::choices::odd(m, l))
         .child_if(trouble)
         .child(head)
-        .child_if(some(m, l))
+        .child_if(super::questions::way_in(m, l, &[]))
         .child(wall);
     scroller(l, page)
 }
 
-pub fn view(m: &Model, l: &Look) -> El {
-    let way = back(l, "Back to the front page", |m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx));
-    let sheet = |page: El| {
-        let wide = if l.wide { 720.0 } else { l.inside() };
-        scroller(l, col().w_full().items_center().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).child(page.w(wide)))
-    };
-    let Some(known) = &m.recognition.value else {
-        return sheet(col().gap(20.0).child(way).child(missing(l, m.recognition.failed.as_ref())));
-    };
-    let Some(it) = m.unclear_now() else {
-        let off = !m.put_off.is_empty() && !known.unclear.is_empty();
-        let (voice, more) = if off {
-            ("The rest can wait.", "They stay as they are, and arrtery asks again when you come back here.")
-        } else {
-            ("arrtery knows them all.", "There is nothing left to ask.")
-        };
-        let home = Button::new("main", "To the front page", Loud::Main).go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Home, tx));
-        return sheet(col().gap(18.0).child(way).child(l.voice(voice)).child(l.soft(more)).child(row().pt(8.0).child(home)));
-    };
+/// A folder nobody can name, as a question.
+pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
     let (id, film) = (it.id, it.kind == Kind::Film);
-    let left = how_many(known);
-    let head = row().w_full().items_center().justify_between().child(way).child_if((left > 1).then(|| {
-        let words = format!("{} to go", words::thousands(left as i64));
-        l.small(words).w_fit().nowrap()
-    }));
     // What the videos are called often says it at once.
     let mut files: Vec<String> = it.files.iter().filter(|f| **f != it.name).cloned().collect();
     if !files.is_empty() && it.videos > it.files.len() as u64 {
@@ -242,12 +173,7 @@ pub fn view(m: &Model, l: &Look) -> El {
         grid
     };
     let guesses: Vec<&Found> = it.guesses.iter().collect();
-    let mut page = col()
-        .key(format!("unclear-{id}"))
-        .gap(22.0)
-        .child(head)
-        .child(l.voice(if film { "Which film is this?" } else { "Which show is this?" }))
-        .child(what);
+    let mut page = col().w_full().gap(22.0);
     let typed = m.look_up.text.trim().chars().count() > 1;
     if !guesses.is_empty() && !typed {
         page = page.child(tiles(&guesses, if guesses.len() == 2 { 2 } else { 3 }));
@@ -275,20 +201,11 @@ pub fn view(m: &Model, l: &Look) -> El {
             (None, None) => page.child(row().role("status").label("Looking it up").h(40.0).items_center().child(dots(l.c.soft))),
         };
     }
-    let ways = row()
-        .w_full()
-        .flex_wrap()
-        .gap(8.0)
-        .pt(4.0)
-        .child(Button::new("later", "Ask me later", Loud::Soft).small().go(l, move |m: &mut Model| m.put_off(id)))
-        .child(
-            Button::new("never", "Leave it alone", Loud::Plain)
-                .small()
-                .label(format!("Leave {} alone, it is none of arrtery's business", it.name))
-                .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, None, tx)),
-        );
-    let coming = Transition::asymmetric(Transition::offset(24.0, 0.0).combined(Transition::opacity()), Transition::opacity());
-    sheet(page.child(ways).transition(coming).motion(motion::MOVE))
+    let never = Button::new("never", "Leave it alone", Loud::Plain)
+        .small()
+        .label(format!("Leave {} alone, it is none of arrtery's business", it.name))
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, None, tx));
+    Sheet { ask: if film { "Which film is this?" } else { "Which show is this?" }.into(), what, body: vec![page], never: Some(never) }
 }
 
 /// One answer, as the poster of it.

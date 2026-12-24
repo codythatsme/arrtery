@@ -6,7 +6,7 @@ use crate::api::events::Event;
 use crate::api::types::{Choice, Kind, Role, Size, Step};
 use crate::api::{Api, Canned, Line, RawReply};
 use crate::form;
-use crate::model::{Corner, Model, Route};
+use crate::model::{Corner, Model, Route, Whose};
 use crate::posters::Posters;
 use crate::words::Clock;
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
@@ -55,6 +55,8 @@ impl Stage {
         // The film among the examples has a page of its own; every other title borrows the show's.
         usual.insert("GET /api/titles/14".into(), "title.film.json".into());
         usual.insert("GET /api/titles/31".into(), "title.wanted.json".into());
+        // On most days there is nothing to ask. What there can be has scenes of its own.
+        usual.insert("GET /api/questions".into(), "questions.none.json".into());
         usual.insert("GET /api/find/film/tmdb%3A9000041".into(), "found.film.json".into());
         Stage {
             usual: Arc::new(usual),
@@ -83,7 +85,7 @@ impl Stage {
         }
         // Any other want, title or connection answers like the one in the examples.
         let like = |ask: &str| {
-            let number = |bit: &str| bit.bytes().any(|b| b.is_ascii_digit());
+            let number = |bit: &str| bit.bytes().any(|b| b.is_ascii_digit() || b == b'-');
             ask.split('/').map(|bit| if number(bit) { "*" } else { bit }).collect::<Vec<_>>().join("/")
         };
         self.usual
@@ -255,6 +257,17 @@ fn quiet() -> String {
     all["days"] = serde_json::json!([]);
     all.to_string()
 }
+/// And nothing new either, for a week.
+fn still() -> String {
+    let mut all = example("overview.json");
+    for f in all["fresh"].as_array_mut().unwrap() {
+        f["at"] = (f["at"].as_i64().unwrap() - 8 * 86_400).into();
+    }
+    for d in all["days"].as_array_mut().unwrap() {
+        d["minutes"] = 0.into();
+    }
+    all.to_string()
+}
 /// A show that is on every day.
 fn daily() -> String {
     let mut show = example("title.json");
@@ -308,6 +321,51 @@ fn one_title() -> String {
     page["next"] = serde_json::Value::Null;
     page.to_string()
 }
+/// Only this one of the questions there can be.
+fn one_question(n: usize) -> Says {
+    let all = example("questions.json");
+    Says::Body(200, serde_json::json!({"questions": [all["questions"][n]]}).to_string())
+}
+/// An order that waits for a word: the one the first question is about.
+fn locked_order() -> String {
+    let mut orders = example("orders.json");
+    let mut order = orders["now"][2].clone();
+    let q = &example("questions.json")["questions"][0];
+    order["id"] = q["order"].clone();
+    order["title"] = q["title"].clone();
+    order["unit"] = 1800.into();
+    order["label"] = serde_json::Value::Null;
+    order["name"] = q["names"][0].clone();
+    order["snag"] = serde_json::Value::Null;
+    order["said"] = "It needs a password.".into();
+    orders["now"].as_array_mut().unwrap().push(order);
+    orders["next"].as_array_mut().unwrap().pop();
+    orders.to_string()
+}
+/// Somebody whose grabber was busy for years before arrtery came.
+fn many_strays() -> String {
+    let mut all = example("strays.json");
+    let one = all["strays"][0].clone();
+    for i in 0..40 {
+        let mut more = one.clone();
+        more["id"] = format!("3-nzo_{i}").into();
+        all["strays"].as_array_mut().unwrap().push(more);
+    }
+    all.to_string()
+}
+fn one_watching() -> String {
+    let mut now = example("now.json");
+    now["sittings"].as_array_mut().unwrap().truncate(1);
+    now.to_string()
+}
+/// A disk with less room than the second one asks for.
+fn tight_disk() -> String {
+    let mut folders = example("folders.json");
+    folders["tv"]["free_bytes"] = 17_000_000_000_u64.into();
+    folders.to_string()
+}
+const NOTHING_WATCHED: &str = r#"{"days":[],"minutes":0,"plays":0,"people":[],"titles":[]}"#;
+
 /// Titles in the letters of the world.
 fn letters() -> String {
     let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../letters.json")).unwrap();
@@ -428,20 +486,32 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
             .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
             .tall(1900.0, 1400.0),
+        Scene::new("home-still", Route::Home)
+            .with("GET /api/overview", Says::Body(200, still()))
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
+            .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
+            .tall(1600.0, 1300.0),
+        Scene::new("home-asks", Route::Home).with("GET /api/questions", Says::File("questions.json")),
+        Scene::new("home-watching", Route::Home)
+            .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
+            .act(|m, _| m.hand.turn("sitting-s-92"))
+            .tall(1300.0, 1000.0),
+        Scene::new("home-one-watching", Route::Home).with("GET /api/now", Says::Body(200, one_watching())).tall(1300.0, 1000.0),
         Scene::new("home-odd", Route::Home).with("GET /api/recognition", Says::Body(200, odd_folders())),
         Scene::new("home-first-day-keyless", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::Body(200, health_without_key())),
         Scene::new("home-first-day-stuck", Route::Home).with("GET /api/recognition", Says::Body(200, stuck())),
         Scene::new("home-unclear", Route::Home).with("GET /api/recognition", Says::Body(200, later_day())),
-        Scene::new("unclear", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")),
-        Scene::new("unclear-look-up", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
+        Scene::new("unclear", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")),
+        Scene::new("unclear-look-up", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
             m.look_up = TextEdit::new("moth");
             m.find();
         }),
-        Scene::new("unclear-no-guess", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| m.put_off = vec![3, 4, 9]),
-        Scene::new("unclear-files", Route::Unclear).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
-            m.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.name != "holiday 2019").map(|u| u.id).collect();
+        Scene::new("unclear-no-guess", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| m.hand.put_off = [3, 4, 9].map(|id| format!("folder-{id}")).to_vec()),
+        Scene::new("unclear-files", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
+            m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.name != "holiday 2019").map(|u| format!("folder-{}", u.id)).collect();
         }),
-        Scene::new("unclear-none", Route::Unclear),
+        Scene::new("questions-none", Route::Questions),
         Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
@@ -479,13 +549,54 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("copies-looking", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"snag":null}"#.into())),
         Scene::new("copies-none", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":false,"at":1798141100,"offers":[],"snag":null}"#.into())),
         Scene::new("requests", Route::Requests),
+        Scene::new("requests-whole", Route::Requests).tall(1300.0, 900.0),
+        Scene::new("requests-other", Route::Requests)
+            .act(|m, _| m.hand.turn("want-71-quality"))
+            .act(|m, _| {
+                m.hand.quality.insert(71, Choice { look: crate::api::types::Look::K4, size: Size::Small });
+            })
+            .tall(1500.0, 1000.0),
+        Scene::new("requests-full", Route::Requests).with("GET /api/folders", Says::Body(200, tight_disk())).tall(1100.0, 800.0),
+        Scene::new("requests-refused", Route::Requests)
+            .with("POST /api/wants/70", Says::Body(422, r#"{"error":{"code":"full","said":"There is no room for this one.","field":null}}"#.into()))
+            .act(|m, tx| m.answer(70, true, tx))
+            .tall(1100.0, 800.0),
+        Scene::new("requests-away", Route::Requests).with("GET /api/wants", Says::Nothing),
         Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
         Scene::new("requests-later", Route::Requests).with("GET /api/wants", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("activity-later", Route::Activity).with("GET /api/orders", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
         Scene::new("requests-answered", Route::Requests).act(|m, tx| m.answer(71, true, tx)),
         Scene::new("activity", Route::Activity),
         Scene::new("activity-trouble", Route::Activity).with("GET /api/orders", Says::Body(200, full_disk())),
-        Scene::new("activity-whole", Route::Activity).tall(1500.0, 800.0),
+        Scene::new("activity-whole", Route::Activity).tall(2400.0, 1500.0),
+        Scene::new("activity-open", Route::Activity).act(|m, _| m.hand.turn("order-o7f3a")).act(|m, _| m.hand.turn("next-1800")).tall(1300.0, 900.0),
+        Scene::new("activity-asks", Route::Activity).with("GET /api/questions", Says::File("questions.json")).with("GET /api/orders", Says::Body(200, locked_order())).tall(1200.0, 900.0),
+        Scene::new("activity-strays", Route::Activity).with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into())).with("GET /api/strays", Says::Body(200, many_strays())).tall(1500.0, 1100.0),
+        Scene::new("activity-refused", Route::Activity)
+            .with("DELETE /api/orders/o7f39", Says::Body(409, r#"{"error":{"code":"filing","said":"It is being put in its place already.","field":null}}"#.into()))
+            .act(|m, tx| m.drop_order("o7f39", false, tx)),
+        Scene::new("activity-nothing", Route::Activity)
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/strays", Says::Body(200, r#"{"strays":[]}"#.into()))
+            .with("GET /api/news", Says::Body(200, r#"{"news":[],"next":null}"#.into())),
+        Scene::new("activity-away", Route::Activity).with("GET /api/orders", Says::Nothing).with("GET /api/news", Says::Nothing),
+        Scene::new("questions-password", Route::Questions).with("GET /api/questions", Says::File("questions.json")).act(|m, _| m.hand.word = TextEdit::new("lantern")),
+        Scene::new("questions-episode", Route::Questions).with("GET /api/questions", one_question(1)),
+        Scene::new("questions-jobs", Route::Questions).with("GET /api/questions", one_question(2)),
+        Scene::new("questions-files", Route::Questions).with("GET /api/questions", one_question(3)),
+        Scene::new("questions-refused", Route::Questions)
+            .with("GET /api/questions", one_question(2))
+            .with("POST /api/questions/jobs-3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))
+            .act(|m, tx| m.answer_question("jobs-3", crate::api::asks::Answer::Removed(false), tx)),
+        Scene::new("questions-later", Route::Questions).with("GET /api/questions", one_question(2)).act(|m, _| m.hand.put_off.push("question-jobs-3".into())),
+        Scene::new("questions-away", Route::Questions).with("GET /api/recognition", Says::Nothing).with("GET /api/questions", Says::Nothing),
+        Scene::new("watching", Route::Watching(Whose::All)),
+        Scene::new("watching-whole", Route::Watching(Whose::All)).tall(2000.0, 1900.0),
+        Scene::new("watching-day", Route::Watching(Whose::All)).act(|m, _| m.hand.day = Some(9)),
+        Scene::new("watching-person", Route::Watching(Whose::Person(2))).tall(1500.0, 1300.0),
+        Scene::new("watching-title", Route::Watching(Whose::Title(12))),
+        Scene::new("watching-nothing", Route::Watching(Whose::All)).with("GET /api/plays", Says::Body(200, r#"{"plays":[],"next":null}"#.into())).with("GET /api/plays/totals", Says::Body(200, NOTHING_WATCHED.into())),
+        Scene::new("watching-away", Route::Watching(Whose::All)).with("GET /api/plays", Says::Nothing).with("GET /api/plays/totals", Says::Nothing),
         Scene::new("settings", Route::Settings),
         Scene::new("settings-whole", Route::Settings).tall(1900.0, 1000.0),
         Scene::new("settings-trouble", Route::Settings).with("GET /api/health", Says::File("health.trouble.json")),

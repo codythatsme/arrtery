@@ -6,7 +6,7 @@ use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::parts::{Button, Loud, beat, chip, chips, glow, hair, notice, poster, progress, sign};
 use crate::look::{Look, icons, motion, parts, type_};
-use crate::model::{Corner, Model, Route};
+use crate::model::{Corner, Model, Route, Whose};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 
@@ -37,7 +37,30 @@ impl Model {
 
     /// The order that brings a unit right now.
     fn order_of(&self, unit: u64) -> Option<&Order> {
-        self.orders.value.as_ref()?.now.iter().find(|o| o.unit == unit)
+        self.moving().find(|o| o.unit == unit)
+    }
+    fn unit_mut(&mut self, id: u64, unit: u64) -> Option<&mut Unit> {
+        let t = self.title.get_mut(&id)?.value.as_mut()?;
+        t.unit.iter_mut().chain(t.seasons.iter_mut().flat_map(|s| &mut s.units)).find(|u| u.id == unit)
+    }
+    /// What the page says of a unit from now on, until the server says how it is. The answer is how it was.
+    fn unit_says(&mut self, id: u64, unit: u64, status: Status, said: &str) -> Option<Unit> {
+        let u = self.unit_mut(id, unit)?;
+        let was = u.clone();
+        (u.status, u.said, u.next_try, u.got, u.bytes) = (status, Some(said.to_owned()), None, None, None);
+        if let Some(t) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()).filter(|t| t.unit.is_some()) {
+            (t.status, t.said) = (status, Some(said.to_owned()));
+        }
+        Some(was)
+    }
+    fn unit_was(&mut self, id: u64, unit: u64, was: Option<Unit>) {
+        let Some(was) = was else { return };
+        if let Some(t) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()).filter(|t| t.unit.is_some()) {
+            (t.status, t.said) = (was.status, was.said.clone());
+        }
+        if let Some(u) = self.unit_mut(id, unit) {
+            *u = was;
+        }
     }
 
     /// Ends the order for a unit, and leaves it at that.
@@ -48,13 +71,30 @@ impl Model {
             return;
         };
         self.say("Stopped. Nothing you have is touched.", tx);
-        self.tell(asks::drop_order(&order, false), move |m, _, _| m.fetch_title(id), |_| {});
+        let was = self.unit_says(id, unit, Status::Unwanted, "Stopped");
+        let key = format!("order-{order}");
+        self.gone.insert(key.clone());
+        let back = key.clone();
+        self.tell(
+            asks::drop_order(&order, false),
+            move |m, _, _| {
+                m.gone.remove(&key);
+                m.fetch_title(id);
+                m.load(asks::orders(), |m| &mut m.orders);
+            },
+            move |m| {
+                m.gone.remove(&back);
+                m.unit_was(id, unit, was);
+            },
+        );
     }
 
     fn another(&mut self, id: u64, unit: u64, here: bool, tx: &mut Tx) {
         let words = if here { "Looking for another. The one you have stays until it is here." } else { "Trying another one." };
         self.say(words, tx);
-        self.tell(asks::another(unit), move |m, _, _| m.fetch_title(id), |_| {});
+        // One that is here stays as it is until the other one has come.
+        let was = if here { None } else { self.unit_says(id, unit, Status::Wanted, "Looking for another copy") };
+        self.tell(asks::another(unit), move |m, _, _| m.fetch_title(id), move |m| m.unit_was(id, unit, was));
     }
 }
 
@@ -150,6 +190,7 @@ fn more(l: &Look, t: &TitleDetail) -> El {
     let quality = if t.quality.own { format!("{choice}, only for this one") } else { format!("{choice}, like all {all}") };
     let files =
         if t.bytes > 0 { format!("With or without its files, {}", words::space(t.bytes)) } else { "It has no files yet".to_owned() };
+    let seen = t.here > 0 || t.unit.iter().chain(t.seasons.iter().flat_map(|s| &s.units)).any(|u| !u.watched_by.is_empty());
     let line = |key: &'static str, name: &str, second: String, to: Route| {
         col().key(key).w_full().child(hair(l)).child(
             row()
@@ -175,6 +216,9 @@ fn more(l: &Look, t: &TitleDetail) -> El {
         .w_full()
         .max_w(TEXT)
         .child(line("quality", "How good it should look", quality, Route::TitleQuality(id)))
+        .child_if(
+            seen.then(|| line("watched", "Who watched it", "And when, and how far they got".into(), Route::Watching(Whose::Title(id)))),
+        )
         .child(line("remove", "Remove it from the library", files, Route::TitleRemove(id)))
         .child(hair(l))
 }
@@ -230,47 +274,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
 ///
 /// Whoever remembers the story and not the number finds it by its name, so every answer has both.
 fn which(l: &Look, title: u64, u: &Unsure) -> El {
-    let answer = |key: String, words: String, second: Option<String>, units: Vec<u64>| {
-        let name = u.name.clone();
-        let mut lines = col().grow(1.0).shrink().gap(1.0).child(l.body(words.clone()));
-        let mut said = words;
-        if let Some(second) = second {
-            said = format!("{said}. {second}");
-            lines = lines.child(l.small(second));
-        }
-        col().key(key).role("listitem").w_full().child(hair(l)).child(
-            row()
-                .key("open")
-                .role("button")
-                .label(said)
-                .w_full()
-                .min_h(48.0)
-                .gap(12.0)
-                .py(10.0)
-                .items_center()
-                .radius(10.0)
-                .hover_fill(l.c.line.alpha(0.6))
-                .focusable(true)
-                .press_on_return()
-                .press_scale(0.99)
-                .motion(motion::TOUCH)
-                .on_press(move |m: &mut Model, tx: &mut Tx| m.settle_match(title, &name, units.clone(), tx))
-                .child(lines)
-                .child(sign(&icons::ONWARD, 18.0, l.c.soft)),
-        )
-    };
-    let mut answers = col().role("list").label("Which episode is this?").w_full();
-    for c in &u.could_be {
-        let label = words::label(&c.label);
-        let here = if c.here { "You have this one already, and keep both" } else { "Not here yet" };
-        let (first, second) = match &c.title {
-            Some(name) => (name.clone(), format!("{label}. {here}")),
-            None => (label, here.to_owned()),
-        };
-        answers = answers.child(answer(format!("is-{}", c.unit), first, Some(second), vec![c.unit]));
-    }
-    let none = if u.could_be.len() > 1 { "None of these" } else { "Something else" };
-    answers = answers.child(answer("is-none".into(), none.into(), Some("arrtery leaves it alone".into()), vec![])).child(hair(l));
+    let answers = which_episode(l, &u.could_be, move |name, units, m, tx| m.settle_match(title, name, units, tx), &u.name);
     col()
         .key("unsure")
         .w_full()
@@ -283,6 +287,32 @@ fn which(l: &Look, title: u64, u: &Unsure) -> El {
             &format!("{}\n{}\nThe file stays where it is and keeps its name.", u.said, u.name),
         ))
         .child(answers)
+}
+
+/// The episodes a video could be, and that it is none of them. What is chosen goes to `tell`, with the name it is about.
+pub fn which_episode(
+    l: &Look,
+    could_be: &[UnitName],
+    tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static,
+    name: &str,
+) -> El {
+    let press = |units: Vec<u64>| {
+        let (name, tell) = (name.to_owned(), tell.clone());
+        move |m: &mut Model, tx: &mut Tx| tell(&name, units.clone(), m, tx)
+    };
+    let mut all = Vec::new();
+    for c in could_be {
+        let label = words::label(&c.label);
+        let here = if c.here { "You have this one already, and keep both" } else { "Not here yet" };
+        let (first, second) = match &c.title {
+            Some(name) => (name.clone(), format!("{label}. {here}")),
+            None => (label, here.to_owned()),
+        };
+        all.push(parts::answer(l, format!("is-{}", c.unit), &first, Some(&second), press(vec![c.unit])));
+    }
+    let none = if could_be.len() > 1 { "None of these" } else { "Something else" };
+    all.push(parts::answer(l, "is-none", none, Some("arrtery leaves it alone"), press(vec![])));
+    parts::answers(l, "Which episode is this?", all)
 }
 
 pub fn back(l: &Look) -> El {
@@ -319,48 +349,69 @@ fn copy(file: &VideoFile) -> String {
     }
 }
 
-fn inside(file: &VideoFile) -> String {
-    let named = |kind: TrackKind| {
-        let mut names: Vec<String> = Vec::new();
-        for t in file.tracks.iter().filter(|t| t.kind == kind) {
-            let name = words::language(&t.language);
-            if !names.contains(&name) {
-                names.push(name);
-            }
+/// The languages of one kind that are in a file or beside it.
+fn spoken(file: &VideoFile, kind: TrackKind, inside: Option<bool>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for t in file.tracks.iter().filter(|t| t.kind == kind && inside.is_none_or(|is| t.inside == is)) {
+        let name = words::language(&t.language);
+        if !names.contains(&name) {
+            names.push(name);
         }
-        words::listed(&names)
-    };
-    let mut out = Vec::new();
-    let (sound, subtitles) = (named(TrackKind::Sound), named(TrackKind::Subtitles));
-    if !sound.is_empty() {
-        out.push(format!("{sound} sound"));
     }
-    out.push(if subtitles.is_empty() { "no subtitles".into() } else { format!("{subtitles} subtitles") });
-    out.join(", ")
+    names
+}
+/// "English", "English in the file, Dutch beside it", "None".
+fn subtitles(file: &VideoFile) -> String {
+    let (inside, beside) = (spoken(file, TrackKind::Subtitles, Some(true)), spoken(file, TrackKind::Subtitles, Some(false)));
+    match (inside.is_empty(), beside.is_empty()) {
+        (true, true) => "None".into(),
+        (false, true) => words::listed(&inside),
+        (true, false) => format!("{}, beside the file", words::listed(&beside)),
+        (false, false) => format!("{} in the file, {} beside it", words::listed(&inside), words::listed(&beside)),
+    }
+}
+
+/// What is really there of one unit, line by line, and who saw it.
+fn facts(m: &Model, l: &Look, unit: &Unit, now: i64) -> Option<El> {
+    let mut lines: Vec<(&str, String)> = Vec::new();
+    if let Some(file) = &unit.file {
+        lines.push(("Copy", copy(file)));
+        let sound = spoken(file, TrackKind::Sound, None);
+        let looked_into = !sound.is_empty();
+        if looked_into {
+            lines.push(("Sound", words::listed(&sound)));
+        }
+        // Of a file nobody has looked into yet it is not known that there are none.
+        if looked_into || file.tracks.iter().any(|t| t.kind == TrackKind::Subtitles) {
+            lines.push(("Subtitles", subtitles(file)));
+        }
+        lines.push(("Where", file.path.clone()));
+    } else if let Some(at) = unit.next_try {
+        lines.push(("Next look", words::until(at, m.clock, now)));
+    }
+    if !unit.watched_by.is_empty() {
+        lines.push(("Watched by", words::listed(&unit.watched_by)));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let mut list = col().key("facts").w_full().max_w(TEXT);
+    for (what, value) in lines {
+        list = list.child(hair(l)).child(
+            row()
+                .key(what)
+                .w_full()
+                .gap(20.0)
+                .py(11.0)
+                .child(l.soft(what).w(if l.wide { 110.0 } else { 96.0 }))
+                .child(l.body(value).grow(1.0).shrink()),
+        );
+    }
+    Some(list.child(hair(l)))
 }
 
 fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
-    let mut list = col().w_full().max_w(TEXT);
-    let mut line = |what: &str, value: String| {
-        let made = row().w_full().gap(20.0).py(13.0).child(l.soft(what.to_owned()).w(110.0)).child(l.body(value).grow(1.0).shrink());
-        list = std::mem::replace(&mut list, col()).child(hair(l)).child(made);
-    };
-    if let Some(file) = &unit.file {
-        line("Copy", copy(file));
-        line("Inside", inside(file));
-    } else {
-        if let Some(at) = unit.next_try {
-            line("Next look", words::until(at, m.clock, now));
-        }
-    }
-    if !unit.watched_by.is_empty() {
-        line("Watched by", words::listed(&unit.watched_by));
-    }
-    let mut out = col().w_full().gap(20.0).child(ways(m, l, t, unit));
-    if unit.file.is_some() || unit.next_try.is_some() || !unit.watched_by.is_empty() {
-        out = out.child(list);
-    }
-    out
+    col().w_full().gap(20.0).child(ways(m, l, t, unit)).child_if(facts(m, l, unit, now))
 }
 
 fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
@@ -527,11 +578,9 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool
     }
     let mut out = col().key(format!("unit-{id}")).role("listitem").w_full().child(face);
     if open && can {
-        let mut inside_of = col().key("inside").w_full().pl(40.0).pb(16.0).gap(12.0).transition(rune::Transition::opacity());
-        if let Some(file) = &u.file {
-            inside_of = inside_of.child(l.small(format!("{}. {}", copy(file), words::capital(&inside(file)))));
-        }
-        out = out.child(inside_of.child(ways(m, l, t, u)));
+        let left = if l.wide { 40.0 } else { 0.0 };
+        let inside = col().key("inside").w_full().pl(left).pb(20.0).gap(14.0).transition(rune::Transition::opacity());
+        out = out.child(inside.child_if(facts(m, l, u, now)).child(ways(m, l, t, u)));
     }
     out
 }
