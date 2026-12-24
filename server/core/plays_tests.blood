@@ -153,6 +153,31 @@ test "what the server remembers is added once" {
     let .Some(p) = from_past(SERVER, last, d.plays) else { assert false; return }
     assert from_past(SERVER, last, [p.clone()]) is .None && from_past(SERVER, past, [p.clone()]) is .Some(_)
 }
+test "a play that we saw only the beginning of was finished while one of us was away" {
+    let d = Diary {}
+    let _ = d.watch("s", 0, 10)
+    let past = arrtery.Past { key: "h1", who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at: d.now + 25 * MINUTE }
+    // It is still on, as far as anybody knows.
+    assert from_past(SERVER, past, d.plays) is .None
+    d.hear([])
+    assert !d.plays[0].watched()
+    assert from_past(SERVER, past, d.plays) is .Some(p) && p.id == d.plays[0].id && p.watched() && p.watched_ms == 10 * MIN && from_past(SERVER, past, [p.clone()]) is .None
+    // Somebody else, and the same person a day later.
+    assert from_past(SERVER, arrtery.Past { who: arrtery.Person { id: "p2", name: "Bo" }, ..past.clone() }, d.plays) is .Some(p) && p.id.n == 0
+    assert from_past(SERVER, arrtery.Past { at: d.now + DAY, ..past.clone() }, d.plays) is .Some(q) && q.id.n == 0 && q.watched() && q.watched_ms == 0
+}
+test "a child watches the same thing twice in a row, and the server remembers both" {
+    let once = arrtery.Past { key: "h1", who: arrtery.Person { id: "p1", name: "Ada" }, showing: a_showing(1), at: JAN }
+    let .Some(p) = from_past(SERVER, once, []) else { assert false; return }
+    // The same line under another key, and the next one eleven minutes later.
+    assert from_past(SERVER, arrtery.Past { key: "h77", ..once.clone() }, [p.clone()]) is .None
+    assert from_past(SERVER, arrtery.Past { key: "h2", at: JAN + 11 * MINUTE, ..once.clone() }, [p.clone()]) is .Some(_)
+    // And when they go on where the server saw them stop, it is not a new sitting. From the start it is.
+    let on = follow([p.clone()], SERVER, [a_sitting("s", 39 * MIN)], JAN + MINUTE)
+    assert on.len() == 1 && on[0].began == JAN && on[0].on
+    let again = follow([p.clone()], SERVER, [a_sitting("s", 0)], JAN + MINUTE)
+    assert again.any({ x => x.began == JAN + MINUTE && !x.watched() })
+}
 test "what is on screen is recognised by its file, then by its ids, then by its name" {
     let t = a_show(1)
     t.name.ids = [arrtery.Pair { key: "tvmaze", value: "77" }]
