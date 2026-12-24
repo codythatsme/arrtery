@@ -13,6 +13,13 @@ arrtery, your downloader and your media server work on the same files. They have
     └── complete
 ```
 
+Make them before the first start, for the user who will write there. Docker makes what is missing as root:
+
+```sh
+sudo mkdir -p /srv/media/films /srv/media/tv /srv/media/downloads
+sudo chown 1000:1000 /srv/media /srv/media/*        # PUID and PGID: `id` says your numbers
+```
+
 ```yaml
 services:
   arrtery:
