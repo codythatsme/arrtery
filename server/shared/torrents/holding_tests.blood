@@ -27,7 +27,7 @@ test "one torrent is there once, whoever wants it" {
     // A person's own gets a tag and nothing else, however it stands there.
     assert to_put(.Some(Held { orders: [], ..theirs() }), "k3-2", "k3") == [Step.Tag { hash: "bb" }] && theirs().rights("k3-2", "k3") == .Nothing
     assert to_put(.Some(Held { state: waits(.Paused), ..ours() }), "k3-1", "k3") == [Step.Want { hash: "aa" }]
-    assert to_put(.Some(Held { state: waits(.Storage), ..ours() }), "k3-1", "k3") == [Step.Want { hash: "aa" }, Step.Start { hash: "aa" }]
+    assert to_put(.Some(Held { state: waits(.Storage), may_go_on: true, ..ours() }), "k3-1", "k3") == [Step.Want { hash: "aa" }, Step.Start { hash: "aa" }]
 }
 test "what is let go is shared until it is enough, and only what arrtery began ever goes" {
     let both = Held { orders: ["k3-1", "k3-2"], ..done(ours()) }
@@ -68,4 +68,33 @@ test "a file is lent while it is shared, and handed over when that is over" {
     assert files_of(ours(), parts, ours().folder, elsewhere, "k3")?[0].hold == .Coming
     assert (try files_of(over(), parts, over().folder, elsewhere, "k3")) is .Err(s) && s.cause == .Setup && s.said.contains("/downloads/arrtery/Harbour Lights.[k3-1]")
     assert places.folder("/downloads/arrtery/") == .Some(arrtery.Place { root: "machine", path: "srv/downloads/arrtery" }) && elsewhere.folder("/films") == .Some(arrtery.Place { root: "films", path: "" }) && places.folder("") is .None
+}
+test "somebody who promises and sends nothing does not make it look alive" {
+    let n = Notes {}
+    assert !n.gets_nowhere("aa", 40, false) && n.gets_nowhere("aa", 40, true) && n.gets_nowhere("aa", 40, false)
+    // One byte is something.
+    assert !n.gets_nowhere("aa", 41, false) && !n.gets_nowhere("aa", 41, false)
+}
+test "what stopped over a full disk is started again, at once and then every five minutes" {
+    let n = Notes {}
+    let minute: u64 = 60_000_000_000
+    let stopped = [Held { may_go_on: true, ..ours() }, Held { may_go_on: true, orders: ["k3-2"], ..theirs() }, Held { may_go_on: true, hash: "cc", orders: [], ..ours() }].to_vec()
+    assert n.to_start(stopped, "k3", minute) == [Step.Start { hash: "aa" }] && n.to_start(stopped, "k3", 5 * minute) == [] && n.to_start(stopped, "k3", 6 * minute) == [Step.Start { hash: "aa" }]
+}
+test "what is switched on and off depends on who else wants it" {
+    let parts: Vec<Part> = [Part { name: "a.mkv", bytes: 1, whole: false }, Part { name: "b.mkv", bytes: 1, whole: false, wanted: false }, Part { name: "c.mkv", bytes: 1, whole: false }]
+    assert to_switch(parts, ["c.mkv"], .All) == ([1], [2]) && to_switch(parts, ["c.mkv"], .More) == ([1], []) && to_switch(parts, ["c.mkv"], .Nothing) == ([], [])
+    assert is_cut_down(parts, ["c.mkv"]) && !is_cut_down(parts, ["b.mkv"])
+}
+test "one that is no good is remembered until it is gone" {
+    let n = Notes {}
+    let o = arrtery.Order { id: "k3-1", title: "X", parcel: arrtery.Parcel { kind: MAGNET, body: [], prints: [], bytes: 4_000_000_000 } }
+    n.handed_over(o, "aa", true, 0)
+    assert n.jobs([], "k3", "Example").map({ j => j.id.clone() }) == ["k3-1"] && n.jobs([ours()], "k3", "Example").len() == 1 && n.coming[0].is_late(61_000_000_000)
+    n.look_into(theirs(), [Part { name: "a.rar", bytes: 5, whole: false }], "k3")
+    assert n.judge("bb", WORKS) == WORKS
+    n.look_into(ours(), [Part { name: "a.mkv", bytes: 90_000_000, whole: false }], "k3")
+    assert n.judge("aa", WORKS) is .Failed { fault } && fault.said.contains("offered with 4 GB")
+    n.forget("aa")
+    assert n.judge("aa", WORKS) == WORKS && n.coming.is_empty()
 }

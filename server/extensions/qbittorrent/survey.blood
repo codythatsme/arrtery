@@ -132,16 +132,21 @@ fn Torrent.has_enough(t: Torrent) -> bool {
     u.is_over(t.ratio + 5, if t.shared is .Some(s) { s + 60 } else if t.is_resting() { std.u64.MAX } else { 0 })
 }
 
-fn held_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Snag>, unfit: Option<str>) -> torrents.Held {
+fn held_of(t: Torrent, state: arrtery.State, stands: bool) -> torrents.Held {
     // While it only knows a name and a hash there is nothing left to fetch either.
     let whole = t.left == 0 && t.bytes > 0 && !(t.word.ends_with("DL") || t.word is "downloading" | "allocating" | "checkingResumeData" | "unknown")
     torrents.Held {
         hash: t.hash.clone(), name: t.name.clone(), folder: t.folder.clone(), orders: torrents.orders_in(t.tags), got: t.got, bytes: t.bytes
-        state: if unfit is .Some(said) { .Failed { fault: arrtery.Fault { flaw: .Unfit, said: said.clone() } } } else { state_of(t, nowhere, stands) }
-        whole, enough: whole && t.has_enough(), stopped: t.is_resting()
+        state: state.clone(), whole, enough: whole && t.has_enough(), stopped: t.is_resting(), may_go_on: t.word == "error" && !stands
     }
 }
 fn Memory.held(mut m: Memory, s: Setup) -> Vec<torrents.Held> {
     let stands = m.stands_still(s)
-    m.all.values().map({ t => held_of(t, m.gets_nowhere(t), stands, m.unfit.get_cloned(t.hash)) })
+    let out: Vec<torrents.Held> = []
+    for t in m.all.values() {
+        let silent = t.word is "stalledDL" | "metaDL" | "forcedMetaDL"
+        let nowhere = (silent || t.word is "downloading" | "forcedDL") && m.notes.gets_nowhere(t.hash, t.got, silent)
+        out.push(held_of(t, m.notes.judge(t.hash, state_of(t, nowhere, stands)), stands is .Some(_)))
+    }
+    out
 }

@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 
-from . import library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab
+from . import library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission
 from .catalogue import PEOPLE
 from .clock import iso, moment
 from .jellyfin import KEY as JELLYFIN_KEY, PASSWORD as JELLYFIN_PASSWORD
@@ -77,6 +77,7 @@ def overview(world, method, rest, ask):
         "torznab": {"address": b + "/torznab/1", "key": torznab.KEY},
         "torznab2": {"address": b + "/torznab/2", "key": torznab.KEY},
         "qbittorrent": {"address": b + "/qbittorrent", "name": qbittorrent.USER, "password": qbittorrent.PASSWORD, "key": qbittorrent.KEY},
+        "transmission": {"address": b + "/transmission", "name": transmission.USER, "password": transmission.PASSWORD},
         "plex": {"address": b + "/plex", "token": TOKEN},
         "jellyfin": {"address": b + "/jellyfin", "key": JELLYFIN_KEY, "name": "rowanhale", "password": JELLYFIN_PASSWORD},
         "tmdb": {"address": b + "/at/api.themoviedb.org", "key": TMDB_KEY},
@@ -369,7 +370,7 @@ def snare(world, method, rest, ask):
     return world.snares
 
 
-PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "qbittorrent": sharer("qbittorrent"), "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
+PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "qbittorrent": sharer("qbittorrent"), "transmission": sharer("transmission"), "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
          "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard}
 
 

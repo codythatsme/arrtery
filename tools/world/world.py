@@ -19,6 +19,7 @@ from .serve import Reply, Trouble
 from .swarm import Swarm
 from .tmdb import Tmdb
 from .torznab import Torznab
+from .transmission import Transmission
 from .tvmaze import Tvmaze
 
 # Real hosts, and who plays them. A development build of arrtery sends https://<host>/<path> to <world>/at/<host>/<path>.
@@ -49,7 +50,7 @@ class World:
         self.plex, self.jellyfin, self.sabnzbd = Plex(self), Jellyfin(self), Sabnzbd(self)
         self.opensubtitles = OpenSubtitles(self)
         self.swarm = Swarm(self)
-        self.sharers = {"qbittorrent": Qbittorrent(self)}
+        self.sharers = {"qbittorrent": Qbittorrent(self), "transmission": Transmission(self)}
         self.services = {"newznab": Indexer(self, "newznab"), "newznab2": Indexer(self, "newznab2"), "sabnzbd": self.sabnzbd, "plex": self.plex, "plextv": self.plextv,
                          "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook(), "torznab": Torznab(self), **self.sharers}
         self.closed = threading.Event()

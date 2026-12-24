@@ -1,4 +1,5 @@
 """The torrent sites and the programs that fetch from them. Shapes as in the Torznab specification, qBittorrent's wiki and Transmission's rpc-spec.md."""
+import base64
 import hashlib
 import os
 import shutil
@@ -237,6 +238,89 @@ class Qbittorrent(Fetching):
         self.later(5)
         self.assertEqual((self.one(a)["state"] in ("uploading", "stalledUP"), self.one(a)["download_path"], self.one(b)["state"]), (True, "", "downloading"))
         self.assertTrue(os.path.exists(os.path.join(self.home, "torrents", "qbittorrent", "one", a.files[0])))
+
+
+class Transmission(Fetching):
+    def setUp(self):
+        self.control("transmission", version="4.1.0", seconds=20, days=5, full=False, open=False, forget=1, download_queue_size=5, seed_ratio_limited=False, incomplete_dir_enabled=False)
+        shutil.rmtree(os.path.join(self.home, "torrents", "transmission"), ignore_errors=True)
+        self.control("posts", all=1, trouble="fine")
+        self.session = ""
+
+    def rpc(self, method, old=False, status=200, **q):
+        body = {"method": method, "arguments": q, "tag": 7} if old else {"jsonrpc": "2.0", "method": method, "params": q, "id": 7}
+        sign_in = "Basic " + base64.b64encode(b"transmission:pretend-transmission-password").decode()
+        a = self.ask("/transmission/transmission/rpc", body, Authorization=sign_in, X_Transmission_Session_Id=self.session)
+        if a.status == 409 and status != 409:
+            self.session = a.headers["X-Transmission-Session-Id"]
+            return self.rpc(method, old, status, **q)
+        self.assertEqual(a.status, status, a.text)
+        return a.json if status == 200 else a
+
+    def add(self, t, folder="one", **more):
+        return self.rpc("torrent_add", metainfo=base64.b64encode(t.body).decode(), download_dir=os.path.join(self.home, "torrents", "transmission", folder), **more)
+
+    def one(self, t, *fields):
+        found = self.rpc("torrent_get", ids=[t.v1], fields=["status", "error", "left_until_done", "labels", "is_finished", "upload_ratio", "seconds_seeding"] + list(fields))["result"]["torrents"]
+        return found[0] if found else None
+
+    def test_the_first_question_is_sent_back_with_a_number(self):
+        a = self.rpc("session_get", status=409)
+        self.assertTrue(a.headers["X-Transmission-Session-Id"])
+        self.assertEqual(a.headers["X-Transmission-Rpc-Version"], "6.0.0")
+        self.assertEqual(self.ask("/transmission/transmission/rpc", {}).status, 401)
+        self.assertEqual(self.rpc("session_get", fields=["rpc_version_semver", "download_dir"]), {"jsonrpc": "2.0", "id": 7, "result": {"rpc_version_semver": "6.0.0", "download_dir": os.path.join(self.home, "torrents", "transmission")}})
+        self.assertEqual(self.rpc("no_such_thing")["error"]["code"], -32602)
+
+    def test_the_older_way_has_other_names_for_the_same(self):
+        for version in ("4.1.0", "3.00"):
+            self.control("transmission", version=version, forget=1)
+            t = self.torrent("copperwing 720p")
+            a = self.rpc("torrent-add", old=True, metainfo=base64.b64encode(t.body).decode(), labels=["a"], **{"download-dir": os.path.join(self.home, "torrents", "transmission", "one")})
+            self.assertEqual((a["result"], a["tag"], a["arguments"]["torrent-added"]["hashString"]), ("success", 7, t.v1))
+            x = self.rpc("torrent-get", old=True, ids=[t.v1], fields=["hashString", "leftUntilDone", "labels", "files"])["arguments"]["torrents"][0]
+            self.assertEqual((x["leftUntilDone"], x["labels"], x["files"][0]["bytesCompleted"]), (t.size, ["a"] if version == "4.1.0" else [], 0))
+            self.assertIn("rpc-version", self.rpc("session-get", old=True)["arguments"])
+        self.assertEqual(self.rpc("torrent_get", fields=["id"])["result"], "method name not recognized")
+
+    def test_a_torrent_is_fetched_and_shared_until_somebody_says_stop(self):
+        t = self.torrent("copperwing 720p")
+        self.add(t, labels=["[a-1]"])
+        self.assertIn("torrent_duplicate", self.add(t)["result"])
+        self.later(10)
+        x = self.one(t)
+        self.assertEqual((x["status"], x["labels"]), (4, ["[a-1]"]))
+        self.assertAlmostEqual(x["left_until_done"] / t.size, 0.5, 1)
+        self.later(10 + 6 * 86400)
+        x = self.one(t, "files")
+        self.assertEqual((x["status"], x["seconds_seeding"], x["is_finished"], x["files"][0]["bytes_completed"]), (6, 6 * 86400, False, t.size))
+        self.rpc("torrent_set", ids=[t.v1], seed_ratio_limit=1.0, seed_ratio_mode=1)
+        self.later(1)
+        self.assertEqual((self.one(t)["status"], self.one(t)["is_finished"]), (0, True))
+        self.rpc("torrent_remove", ids=[t.v1], delete_local_data=True)
+        self.assertEqual((self.one(t), os.listdir(os.path.join(self.home, "torrents", "transmission", "one"))), (None, []))
+
+    def test_an_empty_list_of_files_is_all_of_them(self):
+        t = self.torrent("kettle s02.720p")
+        self.add(t, paused=True)
+        self.rpc("torrent_set", ids=[t.v1], files_unwanted=[0, 1])
+        self.assertEqual([f["wanted"] for f in self.one(t, "file_stats")["file_stats"]][:3], [False, False, True])
+        self.rpc("torrent_set", ids=[t.v1], files_wanted=[])
+        self.assertTrue(all(f["wanted"] for f in self.one(t, "file_stats")["file_stats"]))
+
+    def test_trouble_with_the_disk_and_a_line(self):
+        a, b, dead = self.torrent("copperwing 720p"), self.torrent("nine quiet engines 720p"), self.torrent("slow thunder 720p", trouble="dead")
+        self.control("transmission", download_queue_size=1, full=1)
+        self.add(a)
+        self.add(b, "two")
+        self.assertEqual((self.one(a)["status"], self.one(b)["status"]), (4, 3))
+        self.later(3)
+        self.assertEqual((self.one(a, "error_string")["error_string"], self.one(a)["error"], self.one(a)["status"]), ("No space left on device (28)", 3, 0))
+        self.assertLess(self.rpc("free_space", path=os.path.join(self.home, "torrents", "transmission"))["result"]["size_bytes"], 10 ** 8)
+        self.control("transmission", download_queue_size=5, full=0)
+        self.rpc("torrent_start", ids=[a.v1])
+        self.add(dead, "three")
+        self.assertEqual([self.one(t, "peers_sending_to_us")["peers_sending_to_us"] for t in (a, b, dead)], [3, 3, 0])
 
 
 del Fetching        # it has no tests of its own

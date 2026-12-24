@@ -134,7 +134,7 @@ class Swarm:
 class Share:
     """One torrent in a client. `torrent` is None while a magnet link has found nobody who knows what is in it."""
     def __init__(self, v1, torrent, folder, now):
-        self.v1, self.torrent, self.folder, self.added = v1, torrent, folder, now
+        self.v1, self.torrent, self.folder, self.added, self.number = v1, torrent, folder, now, 0
         self.name = torrent.post.name if torrent else v1
         self.tags, self.category, self.stopped = [], "", False
         self.wanted, self.have = [], []

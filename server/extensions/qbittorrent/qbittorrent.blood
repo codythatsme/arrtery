@@ -35,7 +35,7 @@ fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<t
     let all = memory.with { mut m => m.held(s) }
     let steps = torrents.to_tidy(all, kit.me)
     let now = std.sys.Clock.now()
-    steps.append_cloned(memory.with { mut m => m.to_start(all, kit.me, s, now) })
+    steps.append_cloned(memory.with { mut m => m.notes.to_start(all, kit.me, now) })
     settle(c, kit, memory, all, now)?
     if !steps.is_empty() {
         for x in steps { carry_out(c, memory, s, x)? }
@@ -44,40 +44,21 @@ fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<t
     }
     (move all, move s)
 }
-/// How long to leave one alone that could not be written, before it is started again.
-const BREATHER: u64 = 300_000_000_000
-/// Those of ours that stopped over something on our side. There is room again, or it may have been something else.
-fn Memory.to_start(mut m: Memory, all: Vec<torrents.Held>, me: str, s: Setup, now: u64) -> Vec<torrents.Step> {
-    let out: Vec<torrents.Step> = []
-    if m.stands_still(s) is .Some(_) { return out }
-    for h in all {
-        let .Some(t) = m.all.get_view(h.hash) else { continue }
-        if t.word != "error" || h.whole || h.orders.is_empty() || !torrents.is_own(h.folder, me) { continue }
-        if m.tried_at.get_cloned(h.hash) is .Some(at) && now < at + BREATHER { continue }
-        m.tried_at.insert(h.hash.clone(), now)
-        out.push(.Start { hash: h.hash.clone() })
-    }
-    out
-}
-/// So long something may take to be listed that qBittorrent said it took. After that it is not there.
-const TURNS_UP_WITHIN: u64 = 60_000_000_000
 /// What was still to be said of those that were handed over a moment ago and are listed now.
 fn settle(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    for x in memory.with({ mut m => m.coming.clone() }) {
+    for x in memory.with({ mut m => m.notes.coming.clone() }) {
         let there = all.find({ h => h.hash == x.hash })
         let done = if there is .Some(h) {
             if !h.orders.contains(x.order) { tag(c, memory, h.hash, x.order)? }
             see_to_files(c, memory, h, x.order, x.skip, kit.me)?
-        } else { now > x.at + TURNS_UP_WITHIN }
-        if done { memory.with { mut m => m.coming.retain({ y => y.order != x.order }) } }
+        } else { x.is_late(now) }
+        if done { memory.with { mut m => m.notes.is_settled(x.order) } }
     }
 }
 
 fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let (all, s) = survey(c, kit, memory)?
-    let jobs = torrents.jobs_of(all, kit.me)
-    let (coming, ours, stands) = memory.with { mut m => (m.coming.clone(), folder_of(m.category, m.categories.lookup(m.category) ?? "", s), m.stands_still(s)) }
-    for x in coming { if !jobs.any({ j => j.id == x.order }) { jobs.push(arrtery.Job { id: x.order.clone(), title: x.title.clone(), state: works("Handing it to qBittorrent"), bytes: x.bytes }) } }
+    let (jobs, ours, stands) = memory.with { mut m => (m.notes.jobs(all, kit.me, "qBittorrent"), folder_of(m.category, m.categories.lookup(m.category) ?? "", s), m.stands_still(s)) }
     arrtery.View { jobs, room: torrents.room_left(all), snag: stands, hints: s.hints.clone(), puts: puts(kit, s, ours) }
 }
 
@@ -91,11 +72,7 @@ fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -
     let .Some(t) = memory.with { mut m => m.all.get_cloned(h.hash) } else { return [] }
     let parts = parts_of(c, memory, h.hash)?
     if parts.is_empty() { return [] }
-    // Only now is it known what a magnet link leads to.
-    if !h.whole && torrents.is_own(h.folder, kit.me) {
-        let promised = memory.with { mut m => m.promised.get_cloned(h.hash) } ?? 0
-        if torrents.doubt(parts.map({ p => torrents.Piece { path: p.name.clone(), bytes: p.bytes } }), promised) is .Some(f) { memory.with { mut m => m.unfit.insert(h.hash.clone(), f.said.clone()) } }
-    }
+    memory.with { mut m => m.notes.look_into(h, parts, kit.me) }
     let at = if t.word.starts_with("checking") || t.word is "moving" | "missingFiles" { "" } else if h.whole || t.until_whole == "" { t.folder.clone() } else { t.until_whole.clone() }
     torrents.files_of(h, parts, at, places_of(kit, s), kit.me)?
 }

@@ -16,14 +16,8 @@ struct Memory {
     seen_at: u64 = 0
     setup: Option<Setup> = .None
     setup_at: u64 = 0
-    coming: Vec<Coming> = []
-    stuck: Map<str, u64> = Map.new()      // how much there was of those that nobody had last time
-    tried_at: Map<str, u64> = Map.new()   // when those that could not be written were last started again
-    promised: Map<str, u64> = Map.new()   // how large a magnet link was said to be
-    unfit: Map<str, str> = Map.new()      // what is no good, and why
+    notes: torrents.Notes = torrents.Notes {}
 }
-/// One that was handed over, and what is still to be said about it once it is listed.
-struct Coming { order: str, hash: str, title: str, bytes: u64, skip: Vec<str>, at: u64 }
 
 fn open_memory(kit: arrtery.Kit) -> std.sync.Mutex<Memory> {
     let own = kit.setting("category").trim()
@@ -46,22 +40,5 @@ fn Memory.signed_in(mut m: Memory, cookie: str) {
 /// It is gone, and whatever was remembered of it.
 fn Memory.forget(mut m: Memory, hash: str) {
     let _ = m.all.remove(hash)
-    let _ = m.stuck.remove(hash)
-    let _ = m.tried_at.remove(hash)
-    let _ = m.promised.remove(hash)
-    let _ = m.unfit.remove(hash)
-    m.coming.retain({ x => x.hash != hash })
-}
-/// Whether one that is said to be downloading gets anywhere. Somebody who promises and sends nothing makes it look alive
-/// every few minutes, and it would never be given up.
-fn Memory.gets_nowhere(mut m: Memory, t: Torrent) -> bool {
-    if t.word is "stalledDL" | "metaDL" | "forcedMetaDL" {
-        if m.stuck.get_cloned(t.hash) is .None { m.stuck.insert(t.hash.clone(), t.got) }
-        return true
-    }
-    if !(t.word is "downloading" | "forcedDL") { return false }
-    let .Some(was) = m.stuck.get_cloned(t.hash) else { return false }
-    if t.got <= was { return true }
-    let _ = m.stuck.remove(t.hash)
-    false
+    m.notes.forget(hash)
 }
