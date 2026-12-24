@@ -275,3 +275,25 @@ test "signing in: once, again when that is forgotten, and never five times with 
     }
 }
 fn count(text: str, piece: str) -> u64 { text.split(piece).len() - 1 }
+test "while it is starting it does not list everything, and nobody takes that for gone" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            world.tell(base, "qbittorrent", "{\"seconds\": 6}")?
+            provide { Qbittorrent(kit_for(base)) } {
+                let o = order(base, "k3-1", "1", "film")?
+                arrtery.Grabber.put(o)?
+                later(base, "20s")
+                let was = arrtery.Grabber.look()?.jobs
+                world.tell(base, "qbittorrent", "{\"starting\": 1}")?
+                assert was.len() == 1 && arrtery.Grabber.look()?.jobs == was
+                // Nor is it handed over a second time.
+                let said = try { arrtery.Grabber.put(o)?; "taken" } catch { arrtery.Fault { said, .. } => said, arrtery.Snag { cause, .. } => "$cause" }
+                assert said == "Cause.Turn"
+                world.tell(base, "qbittorrent", "{\"starting\": 0}")?
+                assert arrtery.Grabber.look()?.jobs == was && there(base)? == "film tagged"
+            }
+        }
+    }
+}

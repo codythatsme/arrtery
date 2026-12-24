@@ -6,6 +6,7 @@ fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.O
     // It knows torrents by the older of the two hashes, and nothing about those that have only the newer.
     if t.v1 == "" { fail arrtery.Fault { flaw: .Unclear, said: "This is a torrent of the newer kind only, and Transmission does not know those." } }
     let (all, s) = survey(c, kit, memory)?
+    if memory.with({ mut m => m.notes.misses(o.id) }) { fail snag(.Turn, "Transmission does not list this one just now. It may still be starting.") }
     let there = all.find({ h => h.hash == t.v1 })
     for x in torrents.to_put(there, o.id, kit.me) {
         match x {
@@ -79,7 +80,7 @@ fn add(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, s: Setup, o:
 fn drop(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str, when: arrtery.When) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let _ = setup_of(c, memory)?
     listen(c, memory)?
-    memory.with { mut m => m.notes.is_settled(id) }
+    memory.with { mut m => m.notes.let_go(id) }
     for x in torrents.to_drop(memory.with({ mut m => m.held() }), id, when, kit.me) { carry_out(c, memory, x)? }
 }
 fn carry_out(c: Client, memory: std.sync.Mutex<Memory>, x: torrents.Step) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {

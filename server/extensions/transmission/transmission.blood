@@ -57,7 +57,9 @@ fn settle(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, all: Vec<
 
 fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let (all, s) = survey(c, kit, memory)?
+    let now = std.sys.Clock.now()
     let (jobs, is_full) = memory.with { mut m => (m.notes.jobs(all, kit.me, "Transmission"), m.full) }
+    jobs.append_cloned(memory.with { mut m => m.notes.missed(all, jobs, now) })
     arrtery.View { jobs, room: torrents.room_left(all), snag: if is_full { .Some(full()) } else { .None }, hints: s.hints.clone(), puts: places_of(kit, s).folder(s.folder) }
 }
 

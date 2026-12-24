@@ -4,6 +4,7 @@ namespace qbittorrent
 fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.Order) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
     let .Some(t) = torrents.in_parcel(o.parcel) else { fail arrtery.Fault { flaw: .Damaged, said: "This is no torrent, so qBittorrent can make nothing of it." } }
     let (all, s) = survey(c, kit, memory)?
+    if memory.with({ mut m => m.notes.misses(o.id) }) { fail snag(.Turn, "qBittorrent does not list this one just now. It may still be starting.") }
     let hash = t.id()
     let there = all.find({ h => h.hash == hash })
     for x in torrents.to_put(there, o.id, kit.me) {
@@ -87,11 +88,10 @@ fn drop(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str, wh
     let s = setup_of(c, memory)?
     listen(c, memory)?
     for x in memory.with({ mut m => m.notes.coming.clone() }) {
-        if x.order != id { continue }
         // It was let go before it ever turned up. Should it do so now, it goes.
-        if !memory.with({ mut m => m.all.contains(x.hash) }) { carry_out(c, memory, s, .Remove { hash: x.hash.clone() })? }
-        memory.with { mut m => m.notes.is_settled(id) }
+        if x.order == id && !memory.with({ mut m => m.all.contains(x.hash) }) { carry_out(c, memory, s, .Remove { hash: x.hash.clone() })? }
     }
+    memory.with { mut m => m.notes.let_go(id) }
     for x in torrents.to_drop(memory.with({ mut m => m.held(s) }), id, when, kit.me) { carry_out(c, memory, s, x)? }
 }
 fn carry_out(c: Client, memory: std.sync.Mutex<Memory>, s: Setup, x: torrents.Step) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
