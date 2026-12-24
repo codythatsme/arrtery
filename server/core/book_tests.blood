@@ -48,6 +48,7 @@ layer Crate.Shelf(l: std.sync.Shared<std.sync.Mutex<Crate>>): Shelf {
     }
     fn here(units: Vec<UnitId>) -> Vec<Arrived> { std.sync.Shared.with_mutex(l) { mut c => c.here(units) } }
     fn clear(at: arrtery.Place) -> () { std.sync.Shared.with_mutex(l) { mut c => c.cleared.push(at.path.clone()) } }
+    fn carries(order: OrderId) -> bool { false }
 }
 
 /// Sources that hand over what is on their one shelf.
@@ -464,6 +465,28 @@ test "a clock that is set forward gives no order a rival" {
     let after = needs_more(u(1), m.pages.orders, m.desks, m.now)
     b.end()
     assert before && !after && m.order(1).is_live()
+}
+test "one single job that is gone was removed by somebody, unless the client was away and has nothing at all now" {
+    // Who looks sees it go. Nobody was looking, and somebody else's job is there as before. Nobody was looking, and nothing is.
+    for (away, others, asks) in [(false, false, false), (true, true, false), (true, false, true)] {
+        let b = Bench.new()
+        let m = a_mind("a1")
+        let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+        b.look(mut m)
+        std.sync.Shared.with_mutex(b.client) { mut c => {
+            c.items.clear()
+            if others { c.items.push(pretend.Item { id: "theirs", title: "Theirs", parcel: pretend.parcel("good-9"), got: 1 }) }
+        } }
+        for _ in 0..5 {
+            m.now += 30
+            let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
+            provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { m.hands = tend(HANDS, m.me, m.now, if away { .Some(m.now) } else { .None }) }
+            m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+            std.sync.Shared.release_mutex(move pages)
+        }
+        b.end()
+        assert (m.hands.lost.len() == 1) == asks && (m.end(1) == .Some(.Removed)) == !asks
+    }
 }
 test "of two that vanish a moment apart, and nothing is left, neither is taken for removed" {
     let b = Bench.new()

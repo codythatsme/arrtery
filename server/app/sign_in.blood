@@ -79,7 +79,7 @@ pub fn let_in(req: http.Request) -> Option<Caller> needs { native.Db, Now } fail
     if req.header("Authorization") is .Some(text) && std.text.lower(text.trim()).starts_with("bearer") { return by_key(text)? }
     let header = req.header("Cookie") ?? ""
     for secure in [true, false] {
-        for token in cookies(header, cookie_name(SESSION, secure)) {
+        for token in cookies(header, cookie_name(SESSION, secure)?) {
             if by_session(token, secure)? is .Some(c) { return .Some(c) }
         }
     }
@@ -95,7 +95,7 @@ fn by_session(token: str, secure: bool) -> Option<Caller> needs { native.Db, Now
     if now >= s.seen + DAY {
         // Once a day is enough, and no reason to turn anybody away when it cannot be written down.
         store.session_seen(id, now) ?? ()
-        cookie = set_cookie(SESSION, token, LASTS, secure)
+        cookie = set_cookie(SESSION, token, LASTS, secure)?
     }
     .Some(Caller { who: "session $id", session: .Some(id), cookie })
 }
@@ -136,9 +136,15 @@ const KNOWN_LASTS: u64 = 400 * DAY      // as long as browsers allow
 
 /// The protected one has a name of its own. A browser never lets an unprotected page replace a protected cookie, so
 /// with one name for both nobody could sign in at http://nas:4747 after having been at https://nas.
-fn cookie_name(name: str, secure: bool) -> str { if secure { "__Host-$name" } else { name.clone() } }
-fn set_cookie(name: str, value: str, lasts: u64, secure: bool) -> str {
-    "${cookie_name(name, secure)}=$value; Path=/; Max-Age=$lasts; HttpOnly; SameSite=Strict${if secure { "; Secure" } else { "" }}"
+///
+/// And each arrtery has names of its own. A browser sends the cookies of a machine to every port of it, so two of them with
+/// one name would sign each other out.
+fn cookie_name(name: str, secure: bool) -> str needs { native.Db } fails { native.DbTrouble } {
+    let own = "$name-${store.setting("me")? ?? ""}"
+    if secure { "__Host-$own" } else { own }
+}
+fn set_cookie(name: str, value: str, lasts: u64, secure: bool) -> str needs { native.Db } fails { native.DbTrouble } {
+    "${cookie_name(name, secure)?}=$value; Path=/; Max-Age=$lasts; HttpOnly; SameSite=Strict${if secure { "; Secure" } else { "" }}"
 }
 /// Every value a Cookie header has for this name. More than one is odd, but whoever sent them decides.
 fn cookies(header: str, name: str) -> Vec<str> {
@@ -235,11 +241,13 @@ pub fn sign_in(req: http.Request, cost: Cost) -> http.Response needs { native.Db
 fn signed_in(req: http.Request, name: str) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbTrouble, No } {
     let secret = random_text(32)?
     let now = Now.seconds()
+    // The names of its cookies hang on it.
+    let _ = me()?
     let id = store.begin_session(mark_of(secret), now, now - std.num.min(now, LASTS))?
     let secure = came_by_https(req)
-    let r = answer(SignedIn { name: name.clone() }).with_added_header("Set-Cookie", set_cookie(SESSION, "$id.$secret", LASTS, secure))
+    let r = answer(SignedIn { name: name.clone() }).with_added_header("Set-Cookie", set_cookie(SESSION, "$id.$secret", LASTS, secure)?)
     if known_browser(req)?.is_empty() {
-        r = (move r).with_added_header("Set-Cookie", set_cookie(KNOWN, know_browser()?, KNOWN_LASTS, secure))
+        r = (move r).with_added_header("Set-Cookie", set_cookie(KNOWN, know_browser()?, KNOWN_LASTS, secure)?)
     }
     r
 }
@@ -250,7 +258,7 @@ pub fn sign_out(caller: Caller) -> http.Response needs { native.Db, Pages } fail
         Pages.leave(caller.who)
     }
     let r = answer(Nothing {})
-    for secure in [true, false] { r = (move r).with_added_header("Set-Cookie", set_cookie(SESSION, "", 0, secure)) }
+    for secure in [true, false] { r = (move r).with_added_header("Set-Cookie", set_cookie(SESSION, "", 0, secure)?) }
     r
 }
 
@@ -304,7 +312,7 @@ fn know_browser() -> str needs { native.Db, std.sys.Random } fails { native.DbTr
 fn known_browser(req: http.Request) -> str needs { native.Db, std.sys.Random } fails { native.DbTrouble, No } {
     let header = req.header("Cookie") ?? ""
     for secure in [true, false] {
-        for value in cookies(header, cookie_name(KNOWN, secure)) {
+        for value in cookies(header, cookie_name(KNOWN, secure)?) {
             let bits = value.split(".")
             if bits.len() == 2 && std.crypto.ct_eq(std.bytes.of_str(bits[1]), std.bytes.of_str(known_seal(bits[0])?)) { return bits[0].clone() }
         }

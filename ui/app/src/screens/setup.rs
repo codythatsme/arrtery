@@ -180,6 +180,9 @@ impl Model {
             return;
         }
         if let Some(form) = &mut self.form {
+            if form.asks.take().is_some() {
+                return;
+            }
             if form.done.is_none() && form.asks_door() && form.door != Doorway::Shut {
                 form.door = Doorway::Shut;
                 return;

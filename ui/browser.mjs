@@ -128,11 +128,14 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         throw new Error(`waited too long for ${what}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
       },
       see: (words) => page.until(JSON.stringify(words), async () => (await page.words()).replace(/\s+/g, ' ').includes(words)),
-      /** The middle of the thing with this name, as a screen reader would find it. */
+      /** The middle of the thing with this name, as a screen reader would find it. What a screen reader is told follows the
+          picture by a quarter of a second, and by up to a whole one while something moves. So when a line comes in above, a
+          button is said to be where it was, and a press there hits what is there now. Asked to print, the page tells at once. */
       async where(name, role = '') {
         let found;
         await page.until(`something called ${JSON.stringify(name)}`, async () => {
           found = await page.run(`(() => {
+            window.dispatchEvent(new Event('beforeprint'));
             for (const e of document.querySelectorAll('[data-rune-a11y] *')) {
               const called = (e.getAttribute('aria-label') || e.innerText || e.placeholder || '').replace(/\\s+/g, ' ').trim();
               if (called !== ${JSON.stringify(name)}) continue;
@@ -1164,6 +1167,26 @@ if (real) {
     await p.picture('keyless-films');
   });
 }
+
+/** What is measured is what is on the screen, also just after a line came in above it. Drawn in the very moment between the
+    two looks, one of the three may differ. */
+if (!real) plays.measured = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+  await p.press('Settings', 'link');
+  await p.see('Sign out');
+  const wrong = [];
+  for (const ms of [80, 130, 180]) {
+    const before = await p.resting('Sign out', 'button');
+    await p.run(`fetch('/api/connections', { method: 'POST', headers: { 'X-Arrtery': '1' }, body: JSON.stringify({ part: 'webhook', settings: { address: 'http://192.0.2.7/${ms}' } }) })
+      .then(() => fetch('/dev/changed', { method: 'POST', body: '["connections"]' })).then(() => 1)`);
+    await p.sleep(ms);
+    const told = await p.where('Sign out', 'button');
+    await p.run(`window.dispatchEvent(new Event('beforeprint'))`);
+    const is = await p.where('Sign out', 'button');
+    if (told.y !== is.y) wrong.push(`${ms} ms after a line came in above it, it is said to be at ${told.y} and is at ${is.y}`);
+    if ((await p.resting('Sign out', 'button')).y < before.y + 20) throw new Error('no line came in above it, so this proves nothing');
+  }
+  if (wrong.length > 1) throw new Error(wrong.join('. '));
+});
 
 const only = args.length ? args : real ? ['real'] : Object.keys(plays);
 for (const name of only) {

@@ -5,6 +5,8 @@ namespace app
 pub shareable service Catalogues {
     /// Whose word counts for films, or for shows.
     fn lead(kind: arrtery.Kind) -> str
+    /// Who else is asked how the episodes of a show are counted. "": nobody, because arrtery has no key for them.
+    fn second() -> str
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag }
     /// `.None`: `catalogue` has no such title.
     fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
@@ -18,6 +20,7 @@ const FOR_A_TASK_S: u64 = 300
 /// The connected ones. `home`: arrtery's own folder.
 pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } {
     fn lead(kind: arrtery.Kind) -> str { catalogue_of(kind) }
+    fn second() -> str { if Brought.tmdb() != "" || (key_of_ours("tmdb") ?? "") != "" { "tmdb" } else { "" } }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
         match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
@@ -32,6 +35,21 @@ pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside
     }
 }
 
+/// The key that the owner gave for this one.
+fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbTrouble } {
+    let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
+    c.settings.lookup("key") ?? ""
+}
+const LEFT_ALONE: str = ", so it leaves it alone for a while."
+/// Nobody outside was asked, and this one was not looked up on purpose.
+fn is_left_alone(s: arrtery.Snag) -> bool { s.said.ends_with(LEFT_ALONE) }
+/// What a question is about, in few words.
+fn topic_of(q: Question) -> str {
+    match q {
+        .Search { kind, words } => "$kind $words"
+        .Facts { name } => "${name.kind} ${if name.ids.is_empty() { name.title } else { std.text.join(name.ids.map({ p => "${p.key} ${p.value}" }), ", ") }}"
+    }
+}
 fn only_facts(r: Reply) -> Option<arrtery.Facts> {
     match r {
         .Facts { of } => of.clone()
@@ -44,18 +62,23 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
     let all = store.connections() catch { t => fail t.snag() }
     let id: u64 = 0
     let settings: Map<str, str> = Map.new()
+    let called = part.clone()
     if all.find({ c => c.connection.part == part }) is .Some(c) {
         id = c.connection.id.n
         settings = c.settings.clone()
+        called = c.connection.name.clone()
         if (too_dangerous(id, c.connection.name) ?? .None) is .Some(s) { fail s }
     }
     let kit = kit_for(part, settings, home) catch {
         native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
         No { said, .. } => fail arrtery.Snag { cause: .Unclear, said }
     }
-    store.asking(id, VERSION, Now.seconds()) ?? ()
+    // What it says of one title may be more than arrtery can read. Then that title is left alone, and not all of them.
+    let what = "$part ${topic_of(q)}"
+    let until = store.asking_about(id, what, VERSION, Now.seconds()) ?? 0
+    if until > 0 { fail arrtery.Snag { cause: .Unclear, until, said: "arrtery ended several times while it read what $called says of this one$LEFT_ALONE" } }
     let r = try consult_within(within_s, part, kit, q)
-    store.asked(id) ?? ()
+    store.asked_about(id, what) ?? ()
     let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
     let news = id > 0 && !(snag is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, snag, [], Now.seconds()) ?? .None) is .Some(_)
     if news { Bell.changed(["health", "connections"]) }
@@ -68,6 +91,7 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
 /// One catalogue for everything, for tests.
 pub layer Catalogues.Only(name: str): Catalogues needs { arrtery.Catalogue } {
     fn lead(_kind: arrtery.Kind) -> str { name.clone() }
+    fn second() -> str { "" }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } { arrtery.Catalogue.search(words, kind)? }
     fn facts(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
     fn facts_now(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }

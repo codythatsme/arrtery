@@ -175,13 +175,15 @@ def _show(s):
             ]
             if s.web or s.key == "tidewater-office":
                 out.append(Post("{}.{}{}{}.2160p.WEB-DL.DDP5.1.HDR.H.265-HARBR".format(name, main, called, word), s, units, 2160, "WEB-DL", "HARBR", up + 1500))
-        up = max(u.airs for u in all_units if u.airs) + DAY
-        complete = all(u.airs for u in s.units if u.season == season)
-        if complete and len(all_units) > 1:
-            for height, src, grp, tail, after in ((1080, "WEB-DL", "HARBR", "1080p.WEB-DL.DDP5.1.H.264-HARBR", 0), (720, "HDTV", "KITE", "720p.HDTV.x264-KITE", 1),
-                                                  (1080, "BluRay", "LANTRN", "1080p.BluRay.x264-LANTRN", 60)):
-                each = lambda units, tail=tail: "{}.{}{}.{}".format(name, _code(units, (lambda u: u.tmdb) if s.tmdb_style else (lambda u: (u.season, u.episode))), word, tail)
-                out.append(Post("{}.S{:02d}{}.{}".format(name, season, word, tail), s, all_units, height, src, grp, up + after * DAY, pack=each))
+        # The two who follow TMDB pack up its seasons, where it cuts them elsewhere. Discs have a season as it was shown.
+        cut = s.tmdb_style in ("halves", "by-year")
+        for height, src, grp, tail, after in ((1080, "WEB-DL", "HARBR", "1080p.WEB-DL.DDP5.1.H.264-HARBR", 0), (720, "HDTV", "KITE", "720p.HDTV.x264-KITE", 1), (1080, "BluRay", "LANTRN", "1080p.BluRay.x264-LANTRN", 60)):
+            theirs = s.tmdb_style and not (cut and grp == "LANTRN")
+            each = lambda units, tail=tail, theirs=theirs: "{}.{}{}.{}".format(name, _code(units, (lambda u: u.tmdb) if theirs else (lambda u: (u.season, u.episode))), word, tail)
+            for number in sorted({u.tmdb[0] for u in all_units}) if cut and theirs else [season]:
+                units = [u for u in all_units if u.tmdb[0] == number] if cut and theirs else all_units
+                if len(units) > 1 and all(u.airs for u in s.units if u.season == season):
+                    out.append(Post("{}.S{:02d}{}.{}".format(name, number, word, tail), s, units, height, src, grp, max(u.airs for u in units) + DAY + after * DAY, pack=each))
     return out
 
 
@@ -206,9 +208,9 @@ def _anime(s):
         up = u.airs + s.minutes * 60
         crc = hashlib.md5(u.key.encode()).hexdigest()[:8].upper()
         out += [Post("[Tansu] {} - {:02d} (1080p) [{}]".format(s.romaji, u.absolute, crc), s, [u], 1080, "WEBRip", "[Tansu]", up + 5400),
-                Post("{}.S{:02d}E{:02d}.1080p.WEB-DL.AAC2.0.H.264-HARBR".format(dotted(s.title), u.season, u.episode), s, [u], 1080, "WEB-DL", "HARBR", up + 2400),
+                Post("{}.S{:02d}E{:02d}.1080p.WEB-DL.AAC2.0.H.264-HARBR".format(dotted(s.title), *(u.tmdb if s.tmdb_style == "arcs" else (u.season, u.episode))), s, [u], 1080, "WEB-DL", "HARBR", up + 2400),
                 Post("[Tansu] {} - {:02d} (720p) [{}]".format(s.romaji, u.absolute, crc[::-1]), s, [u], 720, "WEBRip", "[Tansu]", up + 5000)]
-    for season in (1, 2):
+    for season in sorted({u.season for u in s.units}):
         units = [u for u in s.units if u.season == season]
         each = lambda units: "[Tansu] {} - {:02d} (BD 1080p)".format(s.romaji, units[0].absolute)
         out.append(Post("[Tansu] {} S{} ({:02d}-{:02d}) (BD 1080p) [Batch]".format(s.romaji, season, units[0].absolute, units[-1].absolute),

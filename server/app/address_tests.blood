@@ -1,0 +1,17 @@
+namespace app
+
+test "an address is kept without what does not belong in front of a link, and nonsense is none" {
+    for (text, is) in [("https://arrtery.example", "https://arrtery.example"), ("HTTP://192.0.2.10:4747/", "http://192.0.2.10:4747"), ("https://home.example/arrtery/#/settings", "https://home.example/arrtery"), ("http://[2001:db8::1]:4747/?x=1", "http://[2001:db8::1]:4747")] {
+        assert tidy_address(text) == .Some(is.clone())
+    }
+    for bad in ["", "arrtery.example", "ftp://x", "https://", "https:///", "https://a b", "https://name:word@x", "javascript:alert(1)", "https://x/\"><b", "https://é.example"] { assert tidy_address(bad) is .None }
+}
+test "what is found out is what the browser asked for, whoever stands in between" {
+    assert came_by("192.0.2.10:4747", "", false) == "http://192.0.2.10:4747"
+    assert came_by("127.0.0.1:4747", "arrtery.example, other", true) == "https://arrtery.example"
+    assert came_by("", "", false) == "" && came_by("a\"b", "", false) == ""
+}
+test "an address that only this machine knows is of no use, and one with https is better than one without" {
+    for here in ["http://localhost:4747", "http://127.0.0.1", "http://[::1]:4747", "", "x"] { assert how_good(here) == 0 }
+    assert how_good("http://nas:4747") == 1 && how_good("https://arrtery.example") == 2
+}

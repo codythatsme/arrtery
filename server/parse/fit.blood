@@ -1,9 +1,10 @@
 /// Deciding which title and which units a name means. Sure, or ask: see "Numbering" in docs/architecture.md.
 namespace parse
 
-/// Every answer says why, in words for a person.
+/// Every answer says why, in words for a person. `told`: the episode's name, its day or the day it was posted says the
+/// same as its number.
 @derive(Eq, Show) pub enum Fit {
-    Sure { title: u64, units: Vec<u64>, pack: bool, why: str }
+    Sure { title: u64, units: Vec<u64>, pack: bool, told: bool, why: str }
     Unsure { maybe: Vec<Guess>, why: str }      // the likeliest first
     No { why: str }
 }
@@ -11,6 +12,8 @@ namespace parse
 @derive(Eq, Show) pub struct Guess { title: u64, units: Vec<u64>, says: Says }
 
 pub const NO_EPISODES: str = "the title fits, but its episodes are not known yet"
+/// Nothing else is unclear about it: whoever knows how its people count knows which episode it is.
+pub const TWO_WAYS: str = "the ways this show is counted disagree about which episode it is"
 
 /// What one title could make of a name.
 @derive(Eq, Show) priv enum Ruling { Out { why: str }, In { case: Case } }
@@ -24,6 +27,7 @@ pub const NO_EPISODES: str = "the title fits, but its episodes are not known yet
     words: u64 = 0                // of the name that the title explains
     main: bool = false
     backed: bool = false          // by a year or a country
+    told: bool = false            // by the episode's name or a day
 }
 
 /// Which title and units `name` means.
@@ -93,7 +97,7 @@ pub fn Known.fit(k: Known, name: Read) -> Fit {
         return .Unsure { maybe, why: best.doubt }
     }
     let units: Vec<u64> = if best.readings.is_empty() { [] } else { best.readings[0].units.clone() }
-    .Sure { title: k.titles[best.title].id, units, pack: best.pack, why: best.why }
+    .Sure { title: k.titles[best.title].id, units, pack: best.pack, told: best.told, why: best.why }
 }
 
 priv const MOST_GUESSES: u64 = 6
@@ -449,6 +453,7 @@ priv fn airs(t: Title, unit: u64) -> Option<Day> {
 @derive(Eq, Show) priv struct Reading {
     units: Vec<u64>
     missing: Vec<u32>             // said, but not in the list
+    strange: bool = false         // some list has it, and it is none of the units: see STRANGE
 }
 
 /// Tries every way the show is counted, and lets days and names decide between them.
@@ -516,6 +521,7 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
                 say(mut case, "no episode was shown that day")
             }
             case.backed = case.backed || readings.len() == 1
+            case.told = readings.len() == 1
         }
         .Everything => {
             readings.push(Reading { units: t.units.map { u => u.id }, missing: [] })
@@ -526,7 +532,10 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
         .Nothing => {}
     }
     drop_poorer(mut readings)
+    if case.pack { common_ground(mut readings) }
     let settled = weigh(k, name, key.title, m, b, mut readings, mut case)
+    let ways = readings.len()
+    readings.retain { r => !r.units.is_empty() }
     if readings.is_empty() {
         say(mut case, "that is not in the list of episodes")
         return
@@ -539,8 +548,8 @@ priv fn settle(k: Known, name: Read, key: Key, m: Marker, b: Between, season: Op
     if !doubt.is_empty() {
         say(mut case, doubt)
     }
-    if readings.len() > 1 {
-        say(mut case, if m.says is .Days(_) { "more than one episode fits that day" } else { "the ways this show is counted disagree about which episode it is" })
+    if ways > 1 {
+        say(mut case, if m.says is .Days(_) { "more than one episode fits that day" } else { TWO_WAYS })
     }
     if !readings[0].missing.is_empty() {
         say(mut case, "${numbers_text(readings[0].missing)} is not in the list of episodes")
@@ -650,14 +659,14 @@ priv fn look_up(n: Numbering, season: u32, episodes: Vec<u32>, mut out: Vec<Read
         let before = r.units.len()
         for s in n.spots {
             if s.season == season && s.episode == e && !r.units.contains(s.unit) {
-                r.units.push(s.unit)
+                if s.unit == STRANGE { r.strange = true } else { r.units.push(s.unit) }
             }
         }
         if r.units.len() == before {
             r.missing.push(e)
         }
     }
-    if !r.units.is_empty() {
+    if !r.units.is_empty() || r.strange {
         add_reading(mut out, r)
     }
 }
@@ -669,18 +678,18 @@ priv fn whole(t: Title, first: u32, last: u32, mut out: Vec<Reading>) {
         }
         let r = Reading { units: [], missing: [] }
         for season in first..=last {
-            let before = r.units.len()
+            let here = false
             for s in n.spots {
-                if s.season == season && !r.units.contains(s.unit) {
-                    r.units.push(s.unit)
-                }
+                if s.season != season || r.units.contains(s.unit) { continue }
+                here = true
+                if s.unit == STRANGE { r.strange = true } else { r.units.push(s.unit) }
             }
-            if r.units.len() == before {
-                r.units.clear()
+            if !here {
+                r = Reading { units: [], missing: [] }
                 break
             }
         }
-        if !r.units.is_empty() {
+        if !r.units.is_empty() || r.strange {
             add_reading(mut out, r)
         }
     }
@@ -702,7 +711,14 @@ priv fn add_reading(mut out: Vec<Reading>, r: Reading) {
 /// A reading that lacks an episode gives way to one that has the same ones and more.
 priv fn drop_poorer(mut readings: Vec<Reading>) {
     let full: Vec<Reading> = [r.clone() for r in readings if r.missing.is_empty()]
-    readings.retain { r => r.missing.is_empty() || !full.any { f => r.units.all { u => f.units.contains(u) } } }
+    readings.retain { r => r.missing.is_empty() || r.strange || !full.any { f => r.units.all { u => f.units.contains(u) } } }
+}
+
+/// Where one list has twelve episodes in a season and another has these and twelve more, the twelve are surely in it.
+/// What else there is shows when it is here.
+priv fn common_ground(mut readings: Vec<Reading>) {
+    let least = readings.find { r => !r.units.is_empty() && readings.all { o => r.units.all { u => o.units.contains(u) } } }
+    if least is .Some(r) { readings = [r.clone()] }
 }
 
 /// Uses what else the name says: the episode's own name, a day beside the number, and when it was posted.
@@ -713,20 +729,27 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
     if case.pack || readings.is_empty() {
         return settled
     }
-    let single = readings.all { r => r.units.len() == 1 }
+    let single = readings.all { r => r.units.len() == 1 || r.units.is_empty() && r.strange }
     let called = if single { units_called(k, title, name.words[..], m.to) } else { [] }
+    // "S01E01 - Pilot": too short to look for anywhere, and all that stands there. It settles which of the readings it is.
+    if single && called.is_empty() && readings.len() > 1 {
+        let said = squash(name.words[m.to..std.num.max(m.to, tail_start(name.words[..], m.to, group(name.words[..])))])
+        if said.len() > 2 && !nameless(said) { called = [r.units[0] for r in readings if !r.units.is_empty() && unit_name(k, title, r.units[0]) == said] }
+    }
     if !called.is_empty() {
-        let fits: Vec<Reading> = [r.clone() for r in readings if called.contains(r.units[0])]
+        let fits: Vec<Reading> = [r.clone() for r in readings if r.units.any { u => called.contains(u) }]
         if fits.len() == 1 {
             if readings.len() > 1 {
                 settled = "the episode's name settles which one it is"
             }
             case.backed = true
+            case.told = true
             readings = fits
         } else if fits.is_empty() && called.len() == 1 && case.doubt.is_empty() && unlike(k, title, called[0], readings) {
             // Shows get renumbered, and then the number is from before or after. Names stay.
             settled = "the number belongs to another episode in our list, but the episode's name is this one's"
             case.backed = true
+            case.told = true
             readings = [Reading { units: called.clone(), missing: [] }]
         } else if fits.is_empty() {
             say(mut case, "number and episode name do not belong together")
@@ -740,6 +763,7 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
                 settled = "the day it was shown settles which one it is"
             }
             case.backed = true
+            case.told = case.told || fits.len() == 1
             readings = fits
         } else if t.units.any({ u => u.airs == .Some(day) }) {
             say(mut case, "number and day belong to different episodes")
@@ -758,7 +782,9 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
                 say(mut case, "a newer episode with that number was shown just then")
             }
             // A new episode is posted within days. That is as good as a year.
-            case.backed = case.backed || readings.len() == 1 && readings[0].units.all { u => days_after(airs(t, u), posted) <= 3 }
+            let new = readings.len() == 1 && !readings[0].units.is_empty() && readings[0].units.all { u => days_after(airs(t, u), posted) <= 3 }
+            case.backed = case.backed || new
+            case.told = case.told || new
         }
     }
     settled
@@ -769,7 +795,7 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
 priv fn unlike(k: Known, title: u64, unit: u64, readings: Vec<Reading>) -> bool {
     let name = unit_name(k, title, unit)
     name.len() >= 10 && readings.all { r =>
-        let other = unit_name(k, title, r.units[0])
+        let other = if r.units.is_empty() { "" } else { unit_name(k, title, r.units[0]) }
         other.is_empty() || !other.contains(name) && !name.contains(other)
     }
 }

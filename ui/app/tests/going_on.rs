@@ -199,6 +199,59 @@ fn what_nobody_ordered_goes_into_the_library_or_is_forgotten() {
     see(&rt, "Its files stay where they are.");
 }
 
+/// Its name says nothing, so somebody says which show it is and which episode.
+#[test]
+fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Activity);
+    press(&mut rt, "button", "Say what it is: backup-photos-2019");
+    see(&rt, "What is this?");
+    assert!(asked(&stage, "/api/find?words=backup%20photos%202019") > 0, "what the name looks like is looked for at once");
+    rt.update(|m, _| {
+        m.look_up = TextEdit::new("tide");
+        m.find();
+    });
+    settle(&mut rt);
+    // One that is in the library already, and has a page.
+    rt.click("guess-tvmaze:900012");
+    settle(&mut rt);
+    see(&rt, "Which episode is it?");
+    press(&mut rt, "radio", "Season 2");
+    press_starting(&mut rt, "button", "Undertow. Episode 4");
+    assert_eq!(body(&stage, Method::Post), ("/api/strays/3-SABnzbd_nzo_g7h8i9".into(), json!({"do": "file", "units": [1213]})));
+    assert_eq!(rt.state.route, Route::Activity);
+    assert!(!sees(&rt, "backup-photos-2019"));
+}
+
+/// One that arrtery does not have is taken in for it, and nothing else is fetched because of that.
+#[test]
+fn a_download_can_be_a_film_that_nobody_asked_for() {
+    let stage = Stage::new(&[
+        ("GET /api/titles/31", Says::File("title.film.json")),
+        ("POST /api/strays/3-SABnzbd_nzo_g7h8i9", no(409, "here", "You have this already.")),
+    ]);
+    let mut rt = open(&stage, Route::Stray("3-SABnzbd_nzo_g7h8i9".into()));
+    rt.click("guess-tmdb:9000041");
+    settle(&mut rt);
+    let posts = sent(&stage, Method::Post);
+    assert_eq!((posts[0].path.as_str(), &posts[0].body.as_ref().unwrap()["want"]), ("/api/titles", &json!("none")));
+    assert_eq!(posts[1].path, "/api/strays/3-SABnzbd_nzo_g7h8i9");
+    // It comes back with the reason.
+    see(&rt, "You have this already.");
+    see(&rt, "backup-photos-2019");
+}
+
+#[test]
+fn a_question_about_an_episode_leads_to_all_of_them() {
+    let stage = Stage::new(&[("GET /api/questions", question(1)), ("GET /api/titles/24", Says::File("title.json"))]);
+    let mut rt = open(&stage, Route::Questions);
+    see(&rt, "Which episode is this?");
+    press_starting(&mut rt, "button", "Another episode");
+    press(&mut rt, "radio", "Season 2");
+    press_starting(&mut rt, "button", "Undertow. Episode 4");
+    assert_eq!(body(&stage, Method::Post).1, json!({"units": [1213]}));
+}
+
 #[test]
 fn years_of_other_downloads_are_no_wall() {
     let many = with("strays.json", |s| {

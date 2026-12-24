@@ -2,6 +2,7 @@
 //! beside setup, grown up: every piece leads to where it can be changed, and a broken one is where the line stops.
 
 mod about;
+mod address;
 mod connection;
 pub mod people;
 mod taste;
@@ -25,6 +26,7 @@ pub struct Desk {
     /// They pressed something that cannot be taken back, and were asked whether they mean it. Which one.
     pub sure: Option<String>,
     pub advanced: Option<taste::Words>,
+    pub links: Option<address::Links>,
     pub sound: Option<Option<String>>,
     pub now: TextEdit,
     pub new: TextEdit,
@@ -62,6 +64,7 @@ impl Model {
                 self.load(asks::keys(), |m| &mut m.keys);
             }
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
+            Corner::Address => self.load(asks::address(), |m| &mut m.address),
             Corner::About => self.fetch_parts(),
         }
     }
@@ -83,6 +86,10 @@ impl Model {
                 self.desk.advanced = self.advanced.value.as_ref().map(taste::Words::of);
                 self.desk.advanced.is_some()
             }
+            Route::Setting(Corner::Address) if self.desk.links.is_none() => {
+                self.desk.links = self.address.value.as_ref().map(address::Links::of);
+                self.desk.links.is_some()
+            }
             // Where there is one way to do it, that is no question.
             Route::Setting(Corner::Connect(role)) if self.form.is_none() => match self.parts_for(role).as_slice() {
                 [one] => {
@@ -101,7 +108,7 @@ impl Model {
             .form
             .as_ref()
             .filter(|f| f.id.is_none() || f.done.is_some() && !matches!(self.route, Route::Setting(Corner::Connection(_))));
-        let form = form.map_or(String::new(), |f| format!(" {} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
+        let form = form.map_or(String::new(), |f| format!(" {} {} {} {}", f.part.id, f.done.is_some(), f.asks_door(), f.asks.is_some()));
         format!("{}{form}{}", self.draft.deep(), if self.desk.made.is_some() { " made" } else { "" })
     }
 
@@ -109,22 +116,36 @@ impl Model {
     fn corner_back(&mut self, tx: &mut Tx) {
         self.draft.back = true;
         self.draft.wrong = None;
+        if !self.corner_step_out() {
+            self.go_up(tx);
+        }
+    }
+    /// How many questions deep somebody is in a corner. Each of them can be left by itself.
+    pub(crate) fn corner_depth(&self) -> usize {
+        let Route::Setting(Corner::Connect(role)) = self.route else { return usize::from(self.draft.picking.is_some()) };
+        let Some(form) = self.form.as_ref().filter(|f| f.done.is_none()) else { return 0 };
+        let door = form.asks_door() && form.door != Doorway::Shut;
+        usize::from(self.parts_for(role).len() > 1) + usize::from(door) + usize::from(form.asks.is_some())
+    }
+    pub(crate) fn corner_step_out(&mut self) -> bool {
+        self.draft.back = true;
         if self.draft.picking.take().is_some() {
-            return;
+            return true;
         }
-        if let (Route::Setting(Corner::Connect(role)), Some(form)) = (&self.route, &mut self.form)
-            && form.done.is_none()
-        {
-            if form.asks_door() && form.door != Doorway::Shut {
-                form.door = Doorway::Shut;
-                return;
-            }
-            if self.parts_for(*role).len() > 1 {
-                self.form = None;
-                return;
-            }
+        let Route::Setting(Corner::Connect(role)) = self.route else { return false };
+        let several = self.parts_for(role).len() > 1;
+        let Some(form) = self.form.as_mut().filter(|f| f.done.is_none()) else { return false };
+        if form.asks.take().is_some() {
+            return true;
         }
-        self.go_up(tx);
+        if form.asks_door() && form.door != Doorway::Shut {
+            form.door = Doorway::Shut;
+            return true;
+        }
+        if several {
+            self.form = None;
+        }
+        several
     }
 }
 
@@ -182,6 +203,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
         Corner::People => people::view(m, l),
         Corner::Password => you::password(m, l),
         Corner::Keys => you::keys(m, l, now),
+        Corner::Address => address::view(m, l),
         Corner::About => about::view(m, l),
     };
     sheet(m, l, page, "Back", |m: &mut Model, tx: &mut Tx| m.corner_back(tx))
@@ -575,7 +597,10 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         second: p.about.clone(),
         snag: None,
     }));
-    let telling = some(&[Role::Notifier, Role::Other], "arrtery writes to you here");
+    let mut telling = some(&[Role::Notifier, Role::Other], "arrtery writes to you here");
+    if let Some(a) = m.address.value.as_ref().filter(|_| !telling.is_empty()) {
+        telling.push(Line { to: Corner::Address, name: "Where links lead".into(), second: address::in_short(a), snag: None });
+    }
 
     let named = m.owner.value.as_ref().map_or_else(|| "Your password".to_owned(), |o| format!("You sign in as {}", o.name));
     let keys = m.keys.value.as_ref().map_or_else(String::new, |k| match k.keys.len() {

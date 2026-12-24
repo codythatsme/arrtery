@@ -8,6 +8,7 @@ use crate::posters::Posters;
 use crate::screens::asking::Asking;
 use crate::screens::choices::Draft;
 use crate::screens::hand::Hand;
+use crate::screens::naming::Naming;
 use crate::screens::settings::Desk;
 use crate::screens::setup::Setup;
 use crate::words::Clock;
@@ -77,6 +78,8 @@ pub enum Route {
     Found(Kind, String),
     Requests,
     Activity,
+    /// A finished download that nobody can name, to say what it is.
+    Stray(String),
     Settings,
     Setting(Corner),
 }
@@ -101,6 +104,7 @@ pub enum Corner {
     People,
     Password,
     Keys,
+    Address,
     About,
 }
 
@@ -113,7 +117,7 @@ const ROLES: [(Role, &str); 7] = [
     (Role::Notifier, "notifier"),
     (Role::Catalogue, "catalogue"),
 ];
-const CORNERS: [(Corner, &str); 8] = [
+const CORNERS: [(Corner, &str); 9] = [
     (Corner::Folders, "folders"),
     (Corner::Quality, "quality"),
     (Corner::Languages, "languages"),
@@ -121,6 +125,7 @@ const CORNERS: [(Corner, &str); 8] = [
     (Corner::People, "people"),
     (Corner::Password, "password"),
     (Corner::Keys, "keys"),
+    (Corner::Address, "address"),
     (Corner::About, "about"),
 ];
 
@@ -143,11 +148,16 @@ impl Corner {
     }
 }
 
+/// "#/settings/folders/+1" is a question deep.
+fn depth_in(url: &str) -> usize {
+    url.rsplit_once("/+").and_then(|(_, n)| n.parse().ok()).unwrap_or(0)
+}
+
 impl Route {
     /// From the part of the address after `#`. Anything unknown is Home.
     pub fn read(url: &str) -> Route {
         let path = url.split_once('#').map_or("", |(_, p)| p).trim_matches('/');
-        let bits: Vec<&str> = path.split('/').collect();
+        let bits: Vec<&str> = path.split('/').filter(|bit| !bit.starts_with('+')).collect();
         match bits.as_slice() {
             // It was called that before it asked about more than folders.
             ["questions" | "unclear"] => Route::Questions,
@@ -166,6 +176,7 @@ impl Route {
             ["find", "show", key] => Route::Found(Kind::Show, (*key).to_owned()),
             ["requests"] => Route::Requests,
             ["activity"] => Route::Activity,
+            ["activity", "download", id] => Route::Stray(asks::plain(id)),
             ["settings", word, more @ ..] => Corner::read(word, more.first().copied()).map_or(Route::Settings, Route::Setting),
             ["settings"] => Route::Settings,
             _ => Route::Home,
@@ -186,6 +197,7 @@ impl Route {
             Route::Found(kind, key) => format!("#/find/{}/{key}", if *kind == Kind::Film { "film" } else { "show" }),
             Route::Requests => "#/requests".into(),
             Route::Activity => "#/activity".into(),
+            Route::Stray(id) => format!("#/activity/download/{}", asks::escaped(id)),
             Route::Settings => "#/settings".into(),
             Route::Setting(corner) => format!("#/settings/{}", corner.word()),
         }
@@ -197,6 +209,7 @@ impl Route {
             Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Route::Title(*id),
             Route::Watching(Whose::Title(id)) => Route::Title(*id),
             Route::Setting(_) => Route::Settings,
+            Route::Stray(_) => Route::Activity,
             _ => Route::Home,
         }
     }
@@ -206,6 +219,7 @@ impl Route {
             Route::Questions | Route::Watching(_) => Route::Home,
             Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) | Route::Found(..) => Route::Library,
             Route::Setting(_) => Route::Settings,
+            Route::Stray(_) => Route::Activity,
             other => other.clone(),
         }
     }
@@ -220,6 +234,7 @@ impl Route {
             Route::Setting(corner) => corner.word(),
             Route::Questions => "questions".into(),
             Route::Watching(_) => "watched".into(),
+            Route::Stray(id) => format!("stray-{id}"),
             _ => String::new(),
         }
     }
@@ -270,6 +285,7 @@ pub struct Model {
     pub requesters: Slot<Requesters>,
     pub keys: Slot<Keys>,
     pub owner: Slot<Session>,
+    pub address: Slot<Address>,
     pub recognition: Slot<Recognition>,
     /// Everything there is by the words in the search, and one of those.
     pub finds: Slot<Finds>,
@@ -296,6 +312,8 @@ pub struct Model {
     pub asking: Asking,
     /// What they unfolded, typed or put off on the screen they are on.
     pub hand: Hand,
+    /// What they say something is, when its name does not.
+    pub naming: Naming,
     /// What is gone from a list because somebody pressed something, while the server hears of it.
     pub gone: BTreeSet<String>,
     /// What the server would not have, and why. It stands beside what it is about until they go somewhere else.
@@ -319,6 +337,8 @@ pub struct Model {
     settled: (String, String),
     /// Where somebody opened something, and what, for when they come back.
     opened: Option<(Route, String)>,
+    /// How many questions deep the browser thinks that they are: see `depth`.
+    inside: usize,
     /// Counts what is typed into a search, so that only the last of it is looked for outside.
     typed: u32,
     ticking: bool,
@@ -356,6 +376,7 @@ impl Model {
             requesters: Slot::default(),
             keys: Slot::default(),
             owner: Slot::default(),
+            address: Slot::default(),
             recognition: Slot::default(),
             finds: Slot::default(),
             found: Slot::default(),
@@ -373,6 +394,7 @@ impl Model {
             desk: Desk::default(),
             asking: Asking::default(),
             hand: Hand::default(),
+            naming: Naming::default(),
             gone: BTreeSet::new(),
             refused: BTreeMap::new(),
             look_up: TextEdit::default(),
@@ -385,6 +407,7 @@ impl Model {
             found_for: Default::default(),
             settled: Default::default(),
             opened: None,
+            inside: 0,
             typed: 0,
             ticking: false,
         }
@@ -417,7 +440,7 @@ impl Model {
             }
             Route::Library => "Library".into(),
             Route::Requests => "Requests".into(),
-            Route::Activity => "Activity".into(),
+            Route::Activity | Route::Stray(_) => "Activity".into(),
             Route::Settings => "Settings".into(),
             Route::Setting(_) => {
                 key.push_str(&self.corner_place());
@@ -439,6 +462,8 @@ impl Model {
     /// Asked before every picture, so no way of getting somewhere can be forgotten. True when there was something to do.
     pub fn settle_in(&mut self, tx: &mut Tx) -> bool {
         self.look_ahead();
+        self.begin_naming();
+        self.tell_depth(tx);
         let (key, name) = self.place();
         if (&key, &name) == (&self.settled.0, &self.settled.1) {
             return false;
@@ -491,6 +516,7 @@ impl Model {
             Route::Found(..) => old(&self.found),
             Route::Requests => old(&self.wants),
             Route::Activity => old(&self.orders) || old(&self.news),
+            Route::Stray(_) => old(&self.strays),
             Route::Settings => old(&self.health) || old(&self.connections) || old(&self.quality) || old(&self.languages),
             Route::Setting(corner) => match corner {
                 Corner::Connection(_) | Corner::Connect(_) => old(&self.connections) || old(&self.parts),
@@ -500,6 +526,7 @@ impl Model {
                 Corner::Advanced => old(&self.advanced),
                 Corner::People => old(&self.requesters),
                 Corner::Keys => old(&self.keys),
+                Corner::Address => old(&self.address),
                 Corner::Password | Corner::About => false,
             },
         }
@@ -599,12 +626,59 @@ impl Model {
     }
 
     /// The address changed under us: somebody went back or forward in the browser, or typed another one.
-    pub fn travelled(&mut self, url: &str) {
+    pub fn travelled(&mut self, url: &str, tx: &mut Tx) {
         if self.setup.at.is_some() && !self.ready() {
             self.setup_travelled(url);
-        } else {
-            self.turn_to(Route::read(url));
+            return;
         }
+        let (route, depth) = (Route::read(url), depth_in(url));
+        if route != self.route || depth > self.inside {
+            // What was open there is not kept, so there is only the page itself to go forward to.
+            if depth > 0 {
+                let _ = tx.replace_url(&route.url());
+            }
+            self.turn_to(route);
+        } else if self.depth() > depth {
+            while self.depth() > depth && self.step_out() {}
+            self.inside = self.depth();
+        } else if self.has_inside() {
+            // They closed it another way, and the browser still had an entry for it. They want to leave.
+            let up = self.route.up();
+            let _ = tx.replace_url(&up.url());
+            self.turn_to(up);
+        }
+    }
+    /// How many questions deep somebody is on a page that asks more than one: a folder that is being picked, the form of what
+    /// was chosen from a list. Each is an entry in the browser's history, so that its Back does what the arrow does.
+    fn depth(&self) -> usize {
+        match &self.route {
+            Route::Setting(_) => self.corner_depth(),
+            Route::Stray(_) => usize::from(self.naming.title.is_some()),
+            _ => 0,
+        }
+    }
+    fn has_inside(&self) -> bool {
+        matches!(self.route, Route::Setting(_) | Route::Stray(_))
+    }
+    /// Out of the last of them. False: there was none.
+    pub(crate) fn step_out(&mut self) -> bool {
+        match &self.route {
+            Route::Setting(_) => self.corner_step_out(),
+            Route::Stray(_) => self.naming.title.take().is_some(),
+            _ => false,
+        }
+    }
+    /// The browser hears of it, however it came about.
+    fn tell_depth(&mut self, tx: &mut Tx) {
+        let depth = self.depth();
+        if depth == self.inside {
+            return;
+        }
+        let base = self.route.url();
+        let url = if depth > 0 { format!("{base}/+{depth}") } else { base };
+        // The arrow, or an answer, took them out of it. The entry it had is one of the page they are on now.
+        let _ = if depth > self.inside { tx.push_url(&url) } else { tx.replace_url(&url) };
+        self.inside = depth;
     }
 
     pub fn turn_to(&mut self, route: Route) {
@@ -616,6 +690,7 @@ impl Model {
                 self.opened = Some((route.clone(), self.route.opened_by()));
             }
             // What was begun on the screen before is not for this one.
+            self.inside = 0;
             self.form = None;
             self.draft = Draft::default();
             self.desk = Desk::default();
@@ -624,7 +699,8 @@ impl Model {
                 self.hand = Hand { first: self.hand.first.take().filter(|_| route == Route::Questions), ..Hand::default() };
             }
             self.refused.clear();
-            if matches!(self.route, Route::Questions) {
+            self.naming = Naming::default();
+            if matches!(self.route, Route::Questions | Route::Stray(_)) {
                 self.look_up = TextEdit::default();
                 self.finds.forget();
             }
@@ -711,6 +787,7 @@ impl Model {
                 self.load(asks::suggestions(), |m| &mut m.suggestions);
                 self.load(asks::news(None), |m| &mut m.news);
             }
+            Route::Stray(_) => self.load(asks::strays(), |m| &mut m.strays),
             Route::Settings => {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
@@ -721,6 +798,7 @@ impl Model {
                 self.load(asks::requesters(), |m| &mut m.requesters);
                 self.load(asks::keys(), |m| &mut m.keys);
                 self.load(asks::owner(), |m| &mut m.owner);
+                self.load(asks::address(), |m| &mut m.address);
             }
             Route::Setting(corner) => self.visit_corner(corner),
         }
@@ -810,7 +888,7 @@ impl Model {
     pub fn find(&mut self) {
         let (words, kind) = match self.route {
             // Of both kinds: a show in the folder with films is better said to be one than to be unknown.
-            Route::Questions => (self.look_up.text.clone(), None),
+            Route::Questions | Route::Stray(_) => (self.look_up.text.clone(), None),
             _ => (self.shelf.words.clone(), self.shelf.kind),
         };
         if words.trim().chars().count() > 1 {
@@ -958,7 +1036,7 @@ impl Model {
         if has("questions") && matches!(on, Route::Home | Route::Activity | Route::Questions | Route::Title(_)) {
             self.load(asks::questions(), |m| &mut m.questions);
         }
-        if has("strays") && on == Route::Activity {
+        if has("strays") && matches!(on, Route::Activity | Route::Stray(_)) {
             self.load(asks::strays(), |m| &mut m.strays);
         }
         if has("suggestions") && on == Route::Activity {
@@ -981,7 +1059,7 @@ impl Model {
         if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
             self.fetch_titles();
         }
-        if matches!(on, Route::Library | Route::Questions) && has("find") {
+        if matches!(on, Route::Library | Route::Questions | Route::Stray(_)) && has("find") {
             self.find();
         }
         // Its picture came after it.
@@ -996,7 +1074,7 @@ impl Model {
         {
             self.fetch_title(id);
         }
-        if on == Route::Questions {
+        if matches!(on, Route::Questions | Route::Stray(_)) {
             for id in what.iter().filter_map(|w| w.strip_prefix("title:")?.parse().ok()) {
                 if self.title.contains_key(&id) {
                     self.fetch_title(id);

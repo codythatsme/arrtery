@@ -106,6 +106,15 @@ pub fn view(m: &Model, l: &Look) -> El {
     };
 
     let mut page = col().w_full().px(l.margin()).pt(if l.wide { TOP + 40.0 } else { l.safe[0] + 28.0 }).pb(48.0).gap(28.0).child(head);
+    // Where there are more of our own than two lines, what else there is would come too late.
+    let many = m.titles.value.as_ref().is_some_and(|t| t.next.is_some() || t.titles.len() > 2 * columns as usize);
+    let first = many && m.hand.is_open(super::asking::FIRST);
+    if many {
+        page = page.child_if(super::asking::also(m, l));
+    }
+    if first {
+        page = page.child_if(super::asking::beyond(m, l, columns as usize, w, gap));
+    }
     match &m.titles.value {
         Some(t) if t.titles.is_empty() => {
             if named.is_empty() {
@@ -145,7 +154,7 @@ pub fn view(m: &Model, l: &Look) -> El {
         page = page.child_if(unnamed(m, l));
     }
     // Only when all of the library that matches is on screen: else nobody would ever see the end of it.
-    if m.titles.value.as_ref().is_some_and(|t| t.next.is_none()) {
+    if !first && m.titles.value.as_ref().is_some_and(|t| t.next.is_none()) {
         page = page.child_if(super::asking::beyond(m, l, columns as usize, w, gap));
     }
     tell_the_bar(col().key("scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))

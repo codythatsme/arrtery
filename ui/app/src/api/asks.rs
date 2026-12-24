@@ -44,6 +44,8 @@ pub struct NewConnection {
     pub settings: BTreeMap<String, String>,
     /// From signing in elsewhere: the server fills in what that earned.
     pub ticket: Option<String>,
+    /// Of a list of wishes: what counts of it. See `ListOf`.
+    pub begin: Option<String>,
 }
 
 impl NewConnection {
@@ -51,6 +53,9 @@ impl NewConnection {
         let mut body = json!({"part": self.part, "settings": self.settings});
         if let Some(ticket) = &self.ticket {
             body["ticket"] = json!(ticket);
+        }
+        if let Some(begin) = &self.begin {
+            body["begin"] = json!(begin);
         }
         body
     }
@@ -79,6 +84,18 @@ pub fn escaped(text: &str) -> String {
         }
     }
     out
+}
+
+/// The way back.
+pub fn plain(escaped: &str) -> String {
+    let (mut out, bytes) = (Vec::with_capacity(escaped.len()), escaped.as_bytes());
+    let mut at = 0;
+    while at < bytes.len() {
+        let code = (bytes[at] == b'%').then(|| escaped.get(at + 1..at + 3)).flatten().and_then(|two| u8::from_str_radix(two, 16).ok());
+        out.push(code.unwrap_or(bytes[at]));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub fn state() -> Ask<ServerState> {
@@ -260,6 +277,8 @@ pub enum HowMuch {
     None,
     Season(u32),
     Unit(u64),
+    /// Not this one any more. The rest stays as it is.
+    Without(u64),
 }
 impl HowMuch {
     fn into(self, mut body: Value) -> Value {
@@ -269,6 +288,7 @@ impl HowMuch {
             HowMuch::None => ("none", None),
             HowMuch::Season(n) => ("season", Some(("season", u64::from(n)))),
             HowMuch::Unit(id) => ("unit", Some(("unit", id))),
+            HowMuch::Without(id) => ("none", Some(("unit", id))),
         };
         body["want"] = json!(word);
         if let Some((key, value)) = more {
@@ -310,6 +330,13 @@ pub fn another(unit: u64) -> Ask<Done> {
 pub fn take_offer(unit: u64, offer: &str) -> Ask<Done> {
     post("/api/orders", json!({"unit": unit, "offer": offer}))
 }
+pub fn address() -> Ask<Address> {
+    get("/api/address")
+}
+/// Empty: the one arrtery found out.
+pub fn set_address(address: &str, links: bool) -> Ask<Address> {
+    put("/api/address", json!({"address": (!address.is_empty()).then_some(address), "links": links}))
+}
 pub fn requesters() -> Ask<Requesters> {
     get("/api/requesters")
 }
@@ -350,6 +377,10 @@ pub fn strays() -> Ask<Strays> {
 /// Into the library with it, or never show it again.
 pub fn settle_stray(id: &str, file: bool) -> Ask<Done> {
     post(format!("/api/strays/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
+}
+/// These are what is in it, whatever its name says.
+pub fn name_stray(id: &str, units: &[u64]) -> Ask<Done> {
+    post(format!("/api/strays/{}", escaped(id)), json!({"do": "file", "units": units}))
 }
 pub fn suggestions() -> Ask<Suggestions> {
     get("/api/suggestions")

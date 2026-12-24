@@ -94,8 +94,14 @@ answers! {
     Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String> }
 
     Connections { connections: Vec<Connection> }
-    Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag> }
-    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String> }
+    Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag>, list: Option<ListOf> }
+    /// Of a list of wishes: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
+    /// are left alone because they were there before.
+    ListOf { begin: String, passed: u64 }
+    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList> }
+    /// How much is on a list of wishes now, and how much of that the owner put there.
+    #[derive(Copy)]
+    OnList { count: u64, yours: u64 }
     Door { url: String, ticket: String }
     /// `choices` when there is something to pick, such as which of their servers. `settings` is the best of them.
     Passed { passed: bool, settings: Option<Settings>, choices: Vec<Earned> }
@@ -108,6 +114,9 @@ answers! {
     Weighed { look: Look, size: Size, gb_per_hour: f64 }
     Languages { subtitles: Vec<String>, sound: Option<String> }
     Advanced { avoid: Vec<String>, prefer: Vec<String>, most_gb_per_hour: Option<f64>, replace_by_itself: bool }
+
+    /// Where links in messages lead. `seen`: the one they came by, as far as it is of any use.
+    Address { address: Option<String>, seen: Option<String>, links: bool }
 
     Health { connections: Vec<HealthOf>, roots: Vec<RootHealth> }
     HealthOf { id: u64, part: String, name: String, role: Role, snag: Option<Snag> }
@@ -145,11 +154,11 @@ answers! {
     }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 
-    /// Finished things that nobody ordered.
+    /// Finished things that nobody ordered. `guess`: what the name begins with, when nobody can tell what it is.
     Strays { strays: Vec<Stray> }
     Stray {
         id: String, name: String, bytes: u64, grabber: String, title: Option<TitleRef>, label: Option<String>, said: String,
-        can_file: bool,
+        can_file: bool, guess: Option<String>,
     }
     /// Copies that would be better than the ones that are here.
     Suggestions { suggestions: Vec<Suggestion> }

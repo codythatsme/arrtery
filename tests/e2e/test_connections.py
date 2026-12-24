@@ -30,7 +30,7 @@ class Connecting(E2E):
 
     def tried(self, body, **more):
         t = self.api("POST", "/api/connections/try", dict(body, **more))
-        self.assertEqual(set(t), {"ok", "said", "hints", "field"})
+        self.assertEqual(set(t), {"ok", "said", "hints", "field", "list"})
         self.assertTrue(t["said"])
         return t
 
@@ -79,6 +79,14 @@ class Trying(Connecting):
         self.assertEqual(self.tried(here)["hints"], [])
         here["settings"]["folder"] = "/nowhere/at/all"
         self.assertIn("/nowhere/at/all", self.tried(here)["hints"][0])
+
+    def test_a_grabber_whose_folder_arrtery_may_not_touch(self):
+        done = os.path.join(self.world.home, "downloads", "complete")
+        os.chmod(done, 0o555)
+        self.addCleanup(os.chmod, done, 0o755)
+        t = self.tried(self.client())
+        self.assertEqual((t["ok"], len(t["hints"])), (True, 1), t)
+        self.assertIn("may not move anything out of there", t["hints"][0])
 
     def test_what_is_wrong_is_said_under_its_field(self):
         t = self.tried(self.site(key="wrong"))
@@ -170,7 +178,7 @@ class Trying(Connecting):
 class Keeping(Connecting):
     def test_it_is_kept_and_says_no_secret(self):
         c = self.connect(self.site())
-        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.world.port), "role": "source", "settings": {"address": self.world.key("newznab")["address"], "key": {"set": True}}, "snag": None})
+        self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.world.port), "role": "source", "settings": {"address": self.world.key("newznab")["address"], "key": {"set": True}}, "snag": None, "list": None})
         self.assertEqual(self.mine(), [c])
         self.server.restart()
         self.assertEqual(self.mine(), [c])

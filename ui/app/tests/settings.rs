@@ -8,6 +8,7 @@ use arrtery_app::model::{Corner, Route};
 use arrtery_app::proof::{Says, Stage, settle};
 use common::*;
 use rune::TextEdit;
+use serde_json::json;
 
 const TWO: &str = r#"{"connections":[
     {"id":2,"part":"newznab","name":"Example Index","role":"source","settings":{"address":"https://api.example.org","key":{"set":true}},"snag":null},
@@ -81,6 +82,55 @@ fn another_one_is_added_and_leads_back() {
     assert_eq!(sent(&stage, Method::Post).last().unwrap().path, "/api/connections");
     press(&mut rt, "button", "Done");
     see(&rt, "Everything works.");
+}
+
+/// Two hundred films at once are rarely what somebody means who connects their watchlist.
+#[test]
+fn a_list_of_years_is_asked_about_before_anything_is_kept() {
+    let stage = Stage::new(&[]);
+    stage.say("POST /api/connections/try", Says::File("try.list.json"));
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Requests)));
+    rt.update(|m, _| {
+        let form = m.form.as_mut().unwrap();
+        form.by_hand = true;
+        *form.text.get_mut("token").unwrap() = TextEdit::new("example-token");
+    });
+    settle(&mut rt);
+    press(&mut rt, "button", "Connect");
+    see(&rt, "214 titles are on the list already.");
+    see(&rt, "180 of them are yours");
+    assert!(sent(&stage, Method::Post).iter().all(|a| a.path == "/api/connections/try"), "nothing is kept before they say so");
+    press_starting(&mut rt, "button", "Only what is added from now on");
+    let kept = sent(&stage, Method::Post).pop().unwrap();
+    assert_eq!((kept.path.as_str(), &kept.body.as_ref().unwrap()["begin"]), ("/api/connections", &"new".into()));
+    see(&rt, "arrtery hears what people would like.");
+}
+
+/// And later they may have the rest of it.
+#[test]
+fn what_was_left_alone_on_a_list_can_be_taken_later() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(4)));
+    see(&rt, "arrtery leaves 214 titles alone");
+    assert!(!sees(&rt, "Save"), "there is nothing to save yet");
+    press(&mut rt, "radio", "Everything on it");
+    press(&mut rt, "button", "Save");
+    let put = sent(&stage, Method::Put).remove(0);
+    assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["begin"]), ("/api/connections/4", &"all".into()));
+}
+
+/// arrtery knows by itself where it is reached, and somebody may know better.
+#[test]
+fn links_lead_where_they_say() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Address));
+    see(&rt, "This is the one you came by");
+    rt.update(|m, _| m.desk.links.as_mut().unwrap().address = TextEdit::new("http://nas:4747"));
+    settle(&mut rt);
+    press(&mut rt, "button", "Save");
+    let put = sent(&stage, Method::Put).remove(0);
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/address", json!({"address": "http://nas:4747", "links": true})));
+    see(&rt, "Saved.");
 }
 
 /// Where there is one way to do it, that is no question.

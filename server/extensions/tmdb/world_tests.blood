@@ -28,3 +28,32 @@ test "the pretend TMDB is understood: two of one name, a foreign film, one that 
         } }
     }
 }
+
+/// "1x20 2x01 #21" for an episode: ours is not known here, so its place and its running number.
+fn counted(f: arrtery.Facts, at: u64) -> str {
+    let .Some(e) = f.episodes.get_view(at) else { return "nothing" }
+    "${e.season}x${e.episode}${if e.absolute is .Some(n) { " #$n" } else { "" }} ${e.airs}"
+}
+fn the_show(key: str, value: str) -> Option<arrtery.Facts> needs { arrtery.Catalogue } fails { arrtery.Snag } {
+    arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] })?
+}
+test "how the pretend TMDB counts shows: by halves, by the year, a pilot among the specials, and from the very first" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { world.Into(base) } { provide { Tmdb(kit("pretend-tmdb-key"), OURS) } {
+            let .Some(halves) = the_show("tvdb", "8900016")? else { return assert false }
+            assert halves.name.title == "The Winter Timetable" && halves.name.ids.map({ p => p.key.clone() }) == ["tmdb", "imdb", "tvdb"] && halves.ended
+            assert halves.episodes.len() == 32 && counted(halves, 16) == "3x1 2023-06-05" && counted(halves, 31) == "4x8 2024-05-21"
+            let .Some(yearly) = the_show("imdb", "tt99500017")? else { return assert false }
+            assert counted(yearly, 0) == "2022x1 2022-08-02" && counted(yearly, 17) == "2024x6 2024-09-10"
+            let .Some(mops) = the_show("tmdb", "9500014")? else { return assert false }
+            assert counted(mops, 0) == "0x1 2025-01-09" && mops.episodes[0].title == "Pilot" && counted(mops, 1) == "1x1 2025-01-16"
+            let .Some(rain) = the_show("tvdb", "8900018")? else { return assert false }
+            assert counted(rain, 19).starts_with("1x20 #20") && counted(rain, 20).starts_with("2x1 #21") && rain.language == "ja"
+            // Never by its name alone, and nobody it does not know.
+            assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "Sable Junction" })? is .None && the_show("tvdb", "5")? is .None
+            assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+        } } }
+    }
+}

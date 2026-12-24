@@ -18,14 +18,14 @@ fn topic_of(s: str) -> core.Topic {
         _ => .Needs
     }
 }
-fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: str, who: str, at: u64) needs { native.Db } fails { native.DbTrouble } {
-    put_notice(mut tx, key, core.Notice { worth: topic, what: what.clone(), part: part.clone(), who: who.clone(), at })?
+fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: str, who: str, place: str, at: u64) needs { native.Db } fails { native.DbTrouble } {
+    put_notice(mut tx, key, core.Notice { worth: topic, what: what.clone(), part: part.clone(), who: who.clone(), at, place: place.clone() })?
 }
 fn put_notice(mut tx: native.Tx, key: str, n: core.Notice) needs { native.Db } fails { native.DbTrouble } {
-    let _ = tx.run(sql"INSERT OR IGNORE INTO notice(key, topic, what, part, who, at, extent) VALUES ($key, ${topic_word(n.worth)}, ${n.what}, ${n.part}, ${n.who}, ${n.at}, ${extent_word(n)})")?
+    let _ = tx.run(sql"INSERT OR IGNORE INTO notice(key, topic, what, part, who, at, extent, place) VALUES ($key, ${topic_word(n.worth)}, ${n.what}, ${n.part}, ${n.who}, ${n.at}, ${extent_word(n)}, ${n.place})")?
 }
 
-@derive(sql.Row) struct NoticeRow { id: u64, topic: str, what: str, part: str, who: str, at: u64, key: str, extent: str }
+@derive(sql.Row) struct NoticeRow { id: u64, topic: str, what: str, part: str, who: str, at: u64, key: str, extent: str, place: str }
 /// What a messenger has not told yet. One that is new begins with what comes from now on. What has settled itself
 /// meanwhile is not worth a message any more: somebody said yes, or no.
 pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbTrouble } {
@@ -40,7 +40,7 @@ pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { n
         }?
         return []
     }
-    native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key, extent FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM want w WHERE 'want ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: if r.extent == "word" { .Word } else { topic_of(r.topic) }, what: r.what.clone(), part: r.part.clone(), extent: match r.extent { "first" => .First, "all" => .All, _ => .One }, who: r.who.clone(), at: r.at } })
+    native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key, extent, place FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM want w WHERE 'want ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: if r.extent == "word" { .Word } else { topic_of(r.topic) }, what: r.what.clone(), part: r.part.clone(), extent: match r.extent { "first" => .First, "all" => .All, _ => .One }, who: r.who.clone(), at: r.at, place: r.place.clone() } })
 }
 /// Said before a message is sent: should arrtery end in between, it is lost and not doubled.
 pub fn notified(connection: u64, upto: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE notified SET upto = $upto WHERE connection = $connection")? }
@@ -51,9 +51,9 @@ pub fn notified_upto(connection: u64) -> u64 needs { native.Db } fails { native.
 pub fn has_listener() -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM notified")? > 0 }
 
 /// arrtery needs the owner, about `key`, or `.Word`: there is something to know, and nothing to do.
-pub fn note_need(key: str, worth: core.Topic, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn note_need(key: str, worth: core.Topic, said: str, place: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
     if native.value<u64>(sql"SELECT count(*) FROM notice WHERE key = $key")? > 0 { return }
-    native.write { mut tx => add_notice(mut tx, key, worth, said, "", "", now)? }?
+    native.write { mut tx => add_notice(mut tx, key, worth, said, "", "", place, now)? }?
 }
 
 /// What came out so long ago is new, and not part of a back catalogue.
@@ -86,7 +86,7 @@ fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { n
                 let who: Vec<str> = []
                 for w in mine { for n in tx.column<str>(sql"SELECT name FROM requester WHERE id = ${w.who.n} AND owner = 0")? { if !who.contains(n) { who.push(n.clone()) } } }
                 let part = if u.number(.Aired) is .Some(k) { core.called_part(k, u.day) } else { "" }
-                let n = core.Notice { worth: .Ready, what: f.title.name.title.clone(), part, who: std.text.join(who, " and "), at: now }
+                let n = core.Notice { worth: .Ready, what: f.title.name.title.clone(), part, who: std.text.join(who, " and "), at: now, place: "title/${f.title.id.n}" }
                 // A better copy later is no news. Only what was given up and asked for again is.
                 let key = "ready ${u.id.n} ${u.let_go ?? 0}"
                 // What came out just now is worth a word each time. Of a back catalogue the first is, and the last.
@@ -115,7 +115,7 @@ pub fn note_questions(first_day: bool, now: u64) needs { native.Db } fails { nat
     let upto = std.num.parse_u64(setting(QUESTIONS_TOLD)? ?? "") ?? { set(QUESTIONS_TOLD, "$last")?; return }
     if last <= upto { return }
     native.write { mut tx =>
-        if !first_day { for l in tx.rows<Line>(sql"SELECT id, at, what, said, title FROM news WHERE id > $upto AND what = 'question' ORDER BY id LIMIT 50")? { add_notice(mut tx, "question ${l.id}", .Needs, l.said, "", "", now)? } }
+        if !first_day { for l in tx.rows<Line>(sql"SELECT id, at, what, said, title FROM news WHERE id > $upto AND what = 'question' ORDER BY id LIMIT 50")? { add_notice(mut tx, "question ${l.id}", .Needs, l.said, "", "", "questions", now)? } }
         set_within(mut tx, QUESTIONS_TOLD, "$last")?
     }?
 }

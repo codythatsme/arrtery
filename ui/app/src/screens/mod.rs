@@ -8,6 +8,7 @@ pub mod hand;
 mod home;
 mod keeping;
 mod library;
+pub mod naming;
 mod page;
 pub mod questions;
 mod requests;

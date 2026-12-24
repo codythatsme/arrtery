@@ -4,29 +4,29 @@ fn asks(who: str, what: str) -> Notice { Notice { worth: .Asked, who: who.clone(
 fn is_ready(what: str, part: str, who: str) -> Notice { Notice { worth: .Ready, who: who.clone(), what: what.clone(), part: part.clone(), at: JAN } }
 
 test "one thing is said in one sentence" {
-    let n = one_note([asks("Noor", "Moth Season")])
+    let n = one_note([asks("Noor", "Moth Season")], "")
     assert n.subject == "Noor would like Moth Season." && n.words == "Say yes or no in arrtery, under Requests." && n.weight == .Quiet
-    let r = one_note([is_ready("Moth Season", "", "Sam")])
+    let r = one_note([is_ready("Moth Season", "", "Sam")], "")
     assert r.subject == "Moth Season is ready to watch." && r.words == "Sam asked for it."
-    assert one_note([is_ready("Tin Orchard", "season 1, episode 4", "")]).subject == "Tin Orchard, season 1, episode 4, is ready to watch."
+    assert one_note([is_ready("Tin Orchard", "season 1, episode 4", "")], "").subject == "Tin Orchard, season 1, episode 4, is ready to watch."
 }
 test "ten episodes are one thing, and so is a whole watchlist" {
     let all: Vec<Notice> = []
     for i in 1u64..=10 { all.push(is_ready("Tin Orchard", "season 1, episode $i", "Sam")) }
-    let n = one_note(all)
+    let n = one_note(all, "")
     assert n.subject == "10 episodes of Tin Orchard are ready to watch." && n.words == "Sam asked for it."
     let list: Vec<Notice> = []
     for i in 1u64..=40 { list.push(asks("Noor", "Film $i")) }
-    assert one_note(list).subject == "Noor would like Film 1, Film 2 and 38 more."
+    assert one_note(list, "").subject == "Noor would like Film 1, Film 2 and 38 more."
 }
 test "of several things, what cannot wait gives the message its name" {
-    let n = one_note([asks("Noor", "Moth Season"), is_ready("Kettle & Co.", "", "Sam"), Notice { worth: .Needs, what: "The disk is full.", at: JAN }])
+    let n = one_note([asks("Noor", "Moth Season"), is_ready("Kettle & Co.", "", "Sam"), Notice { worth: .Needs, what: "The disk is full.", at: JAN }], "")
     assert n.subject == "arrtery needs you" && n.weight == .Normal && n.words == "The disk is full.\nNoor would like Moth Season.\nKettle & Co. is ready to watch."
-    let two = one_note([asks("Noor", "A"), asks("Sam", "B")])
+    let two = one_note([asks("Noor", "A"), asks("Sam", "B")], "")
     assert two.subject == "2 things wait for your yes" && two.words == "Noor would like A.\nSam would like B."
     let many: Vec<Notice> = []
     for i in 0u64..20 { many.push(is_ready("Film $i", "", "")) }
-    let m = one_note(many)
+    let m = one_note(many, "")
     assert m.subject == "20 things are ready to watch" && m.words.ends_with("And 8 more.")
 }
 test "a message waits until it is quiet, and not for ever" {
@@ -40,14 +40,20 @@ test "a message waits until it is quiet, and not for ever" {
 }
 test "of a show of years the first episode is said, and that all of it is here" {
     let first = Notice { extent: .First, ..is_ready("Harrow Lane", "season 1, episode 3", "Sam") }
-    assert one_note([first.clone()]).subject == "Harrow Lane, season 1, episode 3, is ready to watch. The rest follows by and by, and you hear of it when all is here."
+    assert one_note([first.clone()], "").subject == "Harrow Lane, season 1, episode 3, is ready to watch. The rest follows by and by, and you hear of it when all is here."
     let all = Notice { extent: .All, ..is_ready("Harrow Lane", "all of it", "Sam") }
-    assert one_note([all.clone()]).subject == "Harrow Lane, all of it, is ready to watch." && one_note([first, all]).subject == "Harrow Lane, all of it, is ready to watch."
+    assert one_note([all.clone()], "").subject == "Harrow Lane, all of it, is ready to watch." && one_note([first, all], "").subject == "Harrow Lane, all of it, is ready to watch."
 }
 test "what nobody at home can mend is said without calling anybody" {
     let down = Notice { worth: .Word, what: "Lantern has not answered since yesterday.", at: JAN }
-    let n = one_note([down.clone()])
+    let n = one_note([down.clone()], "")
     assert n.subject == "Lantern has not answered since yesterday." && n.weight == .Quiet && !n.words.contains("needs you")
-    assert one_note([down, is_ready("Moth Season", "", "")]).subject == "News from arrtery"
+    assert one_note([down, is_ready("Moth Season", "", "")], "").subject == "News from arrtery"
 }
 test "a name is not said twice" { assert told_by("Harbour", "Harbour's disk is full.") == "Harbour's disk is full." && told_by("Lantern", "It does not answer.") == "Lantern: It does not answer." }
+
+test "a message leads to what it is about, and to the front page when that is several things" {
+    let film = Notice { place: "title/12", ..is_ready("Moth Season", "", "") }
+    assert one_note([film.clone()], "").link == "" && one_note([film.clone()], "https://arrtery.example").link == "https://arrtery.example/#/title/12"
+    assert one_note([film, asks("Noor", "Salt")], "http://nas:4747").link == "http://nas:4747/#/"
+}

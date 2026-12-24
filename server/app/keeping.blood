@@ -234,7 +234,18 @@ const STUCK_MS: u64 = 20_000
 const IDLE_MS: u64 = 50_000
 
 /// What the task remembers between two looks: which orders there were, and how often each had been changed.
-struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0 }
+struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0, since: Option<Contact> = .None }
+/// So long after a client answers again, what is missing there counts as lost while nobody was looking. An extension may list
+/// what vanished for a few looks more, because clients take jobs from one list to another in their own time.
+const ANSWERS_AGAIN: u64 = 120
+/// From when on it has answered every look, on the clock that only runs and on the one on the wall.
+@derive(Copy) struct Contact { ran: u64, at: u64 }
+fn Watch.back_since(w: Watch, now: u64, ran: u64) -> Option<u64> {
+    match w.since {
+        .Some(c) => if ran < c.ran + ANSWERS_AGAIN { .Some(c.at) } else { .None }
+        .None => .Some(now)
+    }
+}
 /// How far the clock on the wall got ahead of the one that only runs since the last look. Less than ten minutes is nothing.
 fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
     let passed = w.looked + (ran - std.num.min(ran, w.ran))
@@ -244,7 +255,17 @@ fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
     by
 }
 
-fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
+fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, std.tasks.Tasks, arrtery.Grabber, core.Shelf, core.Ledger } {
+    provide { Carried("grabber ${c.connection.id.n}", PORTER_WAITS_MS) } {
+        scope {
+            let porter = fork { Porter.work() }
+            tend_on(c, hidden, me, development)
+            Porter.stop()
+            porter.join_ok()
+        }
+    }
+}
+fn tend_on(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
     let id = c.connection.id.n
     // Another address may be another client, with other jobs under the same numbers.
     let w = Watch { t: Tended { id } }
@@ -277,7 +298,8 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     let now = Now.seconds()
     let by = w.jumped(now, Now.running())
     if by > 0 { core.clock_moved(c.connection.id, by, now)? }
-    let r = core.tend(c.connection.id, me, now)
+    let r = core.tend(c.connection.id, me, now, w.back_since(now, Now.running()))
+    w.since = if !r.met { .None } else if w.since is .None { .Some(Contact { ran: Now.running(), at: now }) } else { w.since }
     if r.snag is .Some(s) && is_stopping(s.said) { return .None }
     hear(c, r.snag, r.hints)?
     if r.ours is .Some(s) && s.said != w.ours { problem("Looking after ${c.connection.name}: ${s.said}") }

@@ -73,7 +73,7 @@ class Recognising(Library):
         self.assertEqual((len(self.here("The Glass Parish", 2008)), len(self.here("The Glass Parish", 2021))), (12, 16))
         self.assertEqual({t["title"] for t in self.titles("?status=here&kind=film")}, {t["title"] for t in self.titles("?kind=film")})
         o = self.api("GET", "/api/overview")
-        self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (sum(m.startswith(self.films) for m in made), 15, len(made)))
+        self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (sum(m.startswith(self.films) for m in made), 18, len(made)))
         self.assertIn("The Tidewater Office", [s["title"]["title"] for s in o["soon"]])
         self.assertIn("knows {} videos".format(len(made)), self.api("GET", "/api/news")["news"][0]["said"])
         # Nothing was touched, and nobody else was asked.
@@ -154,6 +154,55 @@ class Recognising(Library):
         self.assertEqual(len(self.titles()), len(made))
         # What was known before was not asked about again: a search and the facts for each, and a few of them twice.
         self.assertLess(len(self.world.asked("tmdb", "/3/movie/")), len(made) + 6)
+
+    def test_one_show_the_list_stumbles_over_does_not_hold_up_the_rest(self):
+        shows = self.world("shelve", folder=self.tv, titles=["kettle-and-co", "glass-parish-2021", "moth-department"], kind="show")["made"]
+        self.assertTrue(shows)
+        bad = self.world("titles/moth-department")["tvmaze"]
+        self.world("trouble", service="tvmaze", how="error", only="/shows/{}/episodes".format(bad))
+        self.choose()
+
+        def aside():
+            r = self.recognition()
+            self.world("clock", advance="2m")       # nobody waits for the pauses in between
+            return not r["first"] and r["unclear"] and r
+        r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
+        self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
+        self.assertIn("every day", r["unclear"][0]["said"])
+        self.assertIsNone(r["snag"])
+        self.assertIsNone(self.snag_of("tvmaze"))
+        self.world("trouble", service="tvmaze", how="fine")
+        self.world("clock", advance="25h")
+        self.eventually(lambda: self.title("The Moth Department") and not self.recognition()["unclear"], what="it to be known after all")
+
+    def snag_of(self, part):
+        return next(c["snag"] for c in self.api("GET", "/api/connections")["connections"] if c["part"] == part)
+
+    def test_one_show_that_ends_arrtery_each_time_is_left_alone_and_not_its_list(self):
+        """Nobody knows of such an answer. Should there be one, all the other shows must be known all the same."""
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "glass-parish-2021", "moth-department"], kind="show")
+        bad = "/shows/{}/episodes".format(self.world("titles/moth-department")["tvmaze"])
+        self.world("trouble", service="tvmaze", how="slow", seconds=15, only=bad)
+        self.choose()
+        for _ in range(3):
+            asked = len(self.world.asked("tvmaze", bad))
+            if not self.server.alive():
+                self.server.start()
+            self.eventually(lambda: len(self.world.asked("tvmaze", bad)) > asked, what="it to be asked")
+            self.server.kill()
+        self.world("trouble", method="DELETE")
+        asked = len(self.world.asked("tvmaze", bad))
+        self.server.start()
+
+        def aside():
+            self.world("clock", advance="2m")
+            r = self.recognition()
+            return not r["first"] and r["unclear"] and r
+        r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
+        self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
+        self.assertTrue(self.title("Kettle & Co.") and self.title("The Glass Parish"))
+        self.assertIsNone(self.snag_of("tvmaze"))
+        self.assertEqual(len(self.world.asked("tvmaze", bad)), asked)
 
     def test_it_stops_in_the_middle_when_asked(self):
         self.world("shelve", folder=self.films, titles="all", kind="film")
