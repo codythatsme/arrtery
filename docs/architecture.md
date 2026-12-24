@@ -22,7 +22,7 @@ arrtery is one server process and one app. The server is a small core that knows
 
 | Package | Knows | May use |
 |---|---|---|
-| `arrtery` | The public interface. The only package an extension imports. | nothing |
+| `arrtery` | The public interface, and all that an extension ever sees of arrtery. | nothing |
 | `parse` | Release names. Pure text in, facts out. | nothing |
 | `media` | What is in a video file: length, picture, languages. It asks for a few pieces of it. Bytes in, facts out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |

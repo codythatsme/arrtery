@@ -2,6 +2,7 @@
    which web.blood turns into words. No word of an address beyond its host and port ever leaves this file. */
 #include <curl/curl.h>
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -423,6 +424,24 @@ static char *one_hop(call *c, const char *method, const char *url, struct curl_s
     return to;
 }
 
+/* Whether the last answer leads to something that is no web page, as "magnet:" does. It says so in its own words, because
+   some versions of libcurl take that for a page of the same site. */
+static int leads_off_the_web(const call *c) {
+    static const char *const name[] = { "location", 0 };
+    const char *p = (const char *)c->head.p, *end = p + c->head.len;
+    while (p < end) {
+        const char *line = p, *stop = memchr(p, '\n', (size_t)(end - p));
+        p = stop ? stop + 1 : end;
+        if (!named(line, (size_t)(p - line), name)) continue;
+        line += sizeof "location:" - 1;
+        while (line < p && (*line == ' ' || *line == '\t')) line++;
+        size_t n = 0;
+        while (line + n < p && (isalnum((unsigned char)line[n]) || (n && strchr("+.-", line[n]) && line[n]))) n++;
+        return n && line + n < p && line[n] == ':' && !(n == 4 && !strncasecmp(line, "http", 4)) && !(n == 5 && !strncasecmp(line, "https", 5));
+    }
+    return 0;
+}
+
 /* Always answers a call to ask about and then to free, or 0 when memory ran out. */
 uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
                   size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
@@ -448,6 +467,7 @@ uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, siz
         char *next = one_hop(c, method, going, headers, body, size, with_body, left, trust, stranger ? "" : pin);
         curl_slist_free_all(headers);
         if (!next) break;
+        if (leads_off_the_web(c)) { free(next); break; } /* whoever asked may know what to do with it */
         /* An address that the owner typed may be at home, and may send us on to another there. Nobody outside may: a GET
            is enough to restart many a router. */
         if (!hop && !c->near) c->outsider = 1;
