@@ -58,6 +58,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] A backup every day, in a folder of the owner's choice, and back into an empty one
 - [x] The database of an old version comes along, with a way back (`test_updating.py`)
 - [x] A plain page when the app cannot load (`test_plain.py`)
+- [x] Nothing but the archive, and no compiler near it: a first run, a restart, a backup, another machine, a forgotten password, and a database from milestone 1 (`Unpacked` in `test_release.py`)
 - [ ] The image, the unit, old processors and the examples for proxies, on Linux (`./dev machine`). Written, and not run yet: it needs CI
 - [ ] A release from a tag: archives for three systems that run on other distributions, and a draft (`release.yml`). Written, and not run yet
 
