@@ -142,6 +142,20 @@ fn a_server_without_questions_or_strays_is_no_trouble() {
     see(&rt, "This comes later.");
 }
 
+#[test]
+fn the_page_of_a_title_asks_for_its_password_as_well() {
+    let orders = with("orders.json", |o| {
+        o["now"][0]["id"] = "o112".into();
+        o["now"][0]["status"] = "ordered".into();
+    });
+    let title = with("title.json", |t| t["seasons"][0]["units"][4]["status"] = "ordered".into());
+    let stage = Stage::new(&[("GET /api/questions", question(0)), ("GET /api/orders", orders), ("GET /api/titles/12", title)]);
+    let mut rt = open(&stage, Route::Title(12));
+    press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
+    press(&mut rt, "button", "Give the password: episode 5");
+    see(&rt, "What is the password?");
+}
+
 // ---- what nobody ordered
 
 #[test]

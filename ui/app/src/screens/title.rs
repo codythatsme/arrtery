@@ -251,6 +251,7 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
         }
         Status::Ordered | Status::Fetching | Status::Filing => {
             out = out
+                .child_if(m.order_of(unit).and_then(|o| super::activity::answer(m, l, o, &what)))
                 .child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, false, tx)))
                 .child(choose);
             if m.order_of(unit).is_some() {
