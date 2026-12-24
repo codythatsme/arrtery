@@ -10,12 +10,13 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 - Without signing in there are only `GET /api/state`, `POST /api/setup/owner` and `POST /api/session`. Everything else is a 401, whether it exists or not.
 - A failure is `{"error": {"code": "snake_case", "said": "words for a person", "field": "optional"}}` with a fitting status: 400 bad input, 401 not signed in (code `signed_out`, which is how the app tells it from a wrong password), 403 not allowed, 404, 409 in the way, 422 refused by a rule, 429 too often (`Retry-After` says for how many seconds), 503 a connection is in trouble.
 - `contract/` holds one example of every answer, and `contract/index.json` says which request gets it and what body goes with it. The server's tests prove it writes them; the app's tests prove it reads them. Change them together. The shapes are there and not repeated here.
+- `/plain` is a page and no part of this API: sign-in and health in plain HTML, for when the app cannot load.
 
 ## Starting out
 
 | | | |
 |---|---|---|
-| `GET` | `/api/state` | `{version, setup, signed_in}`. Open to anyone. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
+| `GET` | `/api/state` | `{version, setup, signed_in, build}`. Open to anyone, but for `build`: what this arrtery was made from (`commit`, `made`), what it runs on and which libraries it uses, for a report when something is wrong. It is null for strangers and for keys that may only look, and its `commit` and `made` are when somebody built it by hand. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
 | `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only in the first hour after a start: later it is a 403 `too_late` that says to restart arrtery. Signs in. |
 | `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it, and nothing begins it again. |
 | `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |
@@ -40,6 +41,9 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `GET` | `/api/languages/outlook?subtitles=en,nl&foreign=` | What it would mean to want these: how many `files` lack one, how many were not looked into yet (`unseen`), how many may be fetched in a day, and `said`, how long that takes. |
 | `GET PUT` | `/api/advanced` | `{avoid, prefer, most_gb_per_hour, replace_by_itself}` |
 | `GET PUT` | `/api/address` | Where links in messages lead: `{address, seen, links}`. `seen` is the address somebody signed in has come by, or null, and it is used unless `PUT {address}` says another. `{address: null}` goes back to that, and `{links: false}` leaves links out. |
+| `GET PUT` | `/api/backups` | Copies of everything arrtery knows, one a day. `PUT {folder, keep}`: a folder that is there, or null for arrtery's own, and how many of the daily ones to keep. `named` says whether the owner chose the folder. `backups` are those in it, newest first. A folder that will not do is a 422 with its `field`. |
+| `POST` | `/api/backups` | Makes one now, which stays until somebody deletes it. A 422 `no_backup` says why it could not be. There is no way to read one through this API, because it has every key in it. |
+| `GET PUT` | `/api/updates` | `PUT {tell: true}` has arrtery ask GitHub once a day whether there is a newer version. Until then nobody is asked. `newest` is there only when it is newer than this one, and `how` says what to do about it. arrtery never updates itself. |
 
 ## The library
 
@@ -99,8 +103,8 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `GET` | `/api/suggestions` | Better copies of what is here, with what there is `now`, what there would be `then`, and which files are deleted for it (`goes`). Better is only what is sharper, up to what was chosen, or a repair of the very same copy. |
 | `POST` | `/api/suggestions/{id}` | `{do: "yes" \| "no"}`. After a no only something sharper is suggested. |
 | `GET` | `/api/news?after=` | What happened, newest first. |
-| `GET` | `/api/health` | Every connection and root, and its snag if it has one. |
-| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `subtitles:<unit>`, `questions`, `strays`, `suggestions`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
+| `GET` | `/api/health` | Every connection and root, and its snag if it has one. `backups` says when the last one was made that is whole, and why there is none since. |
+| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `subtitles:<unit>`, `questions`, `strays`, `suggestions`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters`, `keys`, `backups` and `updates`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
 
 ## Looking from outside
 

@@ -1,6 +1,6 @@
 # The pretend world
 
-One process that plays every outside service: two Newznab indexers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 63 films and 18 shows that do not exist, about 1,600 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
+One process that plays every outside service: two Newznab indexers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles, GitHub's list of releases and a webhook. It has 63 films and 18 shows that do not exist, about 1,600 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
 
 ## One minute
 
@@ -36,6 +36,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `/at/api.tvmaze.com` `/at/static.tvmaze.com` | |
 | `/at/plex.tv` `/at/app.plex.tv` `/at/discover.provider.plex.tv` `/at/community.plex.tv` `/at/rss.plex.tv` | Sign-in, people, and watchlists three ways. Open `/at/app.plex.tv/auth` in a browser to say yes. |
 | `/at/api.opensubtitles.com` `/at/www.opensubtitles.com` | |
+| `/at/api.github.com` | The newest arrtery. There is none until somebody says so. |
 | `/hook/…` | Takes anything. `/hook/discord/…`, `/hook/slack/…`, `/hook/ntfy` and `/hook/gotify/message` are as particular as the real ones. |
 
 **A development build of the server sends `https://<host>/<path>` to `$ARRTERY_WORLD/at/<host>/<path>`** whenever `ARRTERY_WORLD` is set, in the one place where requests leave (`arrtery.Web`). Extensions keep the real addresses and never know. A host the world does not play is answered with 502 and written down, so a test can ask whether anything strange was contacted. The same goes for an address given to a person's browser, such as Plex's sign-in page.
@@ -49,6 +50,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `ARRTERY_ADDRESS` `--address` | On which of this machine's addresses. Development builds listen on `127.0.0.1` unless told otherwise. |
 | `ARRTERY_WEB` `--web` | The folder with the app. `web` beside the program unless told otherwise. |
 | `ARRTERY_MEDIA` `--media` | Where choosing the folders for films and shows begins. `/` unless told otherwise. |
+| `ARRTERY_IMAGE` | Set in the Docker image, so that Settings says how an image is updated and not how a program is. |
 | `ARRTERY_WORLD` | The world's address. Development builds only. |
 | `ARRTERY_KEYLESS` | `1`: as long as nobody has registered arrtery at TMDB and OpenSubtitles, people have to do without its keys there. In the pretend world it has them, unless this is set. Development builds only. |
 | `ARRTERY_ROOM` | How many GB every disk has free, as far as arrtery is told: 2000 unless said otherwise, of 4000. What this machine really has says nothing about films that only pretend to be large. `0` is what it really has. Development builds in a world only. |
@@ -81,6 +83,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `watchlist` | `who`, `title`. DELETE takes it off. With `nameless=1` Plex does not say what others call that title, until somebody says `nameless=0`. |
 | `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
 | `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
+| `releases` | `version=0.2.0`: there is a newer arrtery. With `kind=draft` or `kind=prerelease` it is not for everybody. |
 | `snare` | Kill the server when it asks for something: `pid`, `service`, `contains`, `when` (`before`, `after` or `sent`), `skip`. (`guard` is the harness's own: what to end if the tests are killed.) |
 
 A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-office/s03e04`). The world writes and looks only inside its own folder.

@@ -1,14 +1,11 @@
 namespace app
 
 pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
-    let flags = cli.try_parse_env_as<Flags>("arrtery", "arrtery $VERSION") catch { u => return cli.report(move u) }
-    try {
-        let s = settle(flags, development, std.sys.Process.self_path() ?? "", std.sys.Env.snapshot())?
-        if flags.new_password { new_password(s)? } else { run(s)? }
-        0
-    } catch {
+    let told = cli.try_parse_env_as<Told>("arrtery", "arrtery $VERSION") catch { u => return cli.report(move u) }
+    let runs = told is .Run { .. }
+    do_as_told(told, development) catch {
         Hitch { said } => {
-            problem(said)
+            if runs { problem(said) } else { std.sys.Stdio.eprintln(said) }
             1
         }
     }
@@ -26,7 +23,7 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hi
     } }
     try {
         provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.Disk.Real, http.SseHub.Memory(.{}), Tries.Remembered } {
-            store.migrate("${s.home}/arrtery.db.before")?
+            move_on(s.home)?
             provide { Modest, Strings.In(s.strings), DiskOfTheWorld(s.room) } { serve(s, site, signals)? }
         }
     } catch {
@@ -99,7 +96,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     note("arrtery $VERSION${if s.development { ", for development," } else { "" }} is at ${whereabouts(s.address, handle.port(), native.my_address())} and keeps its things in ${s.home}")
     if ownerless { note("It has no owner yet. Open that address in a browser within the hour and make it yours. After that it has to be restarted first.") }
     let keys = keys_for(s.world, s.keyless)
-    provide { IntoWorld(s.world), Brought.These(keys), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, Calls.Kept, Desks.Kept, Lines.Kept, Finds.Kept, Texts.Kept, Company.Kept, store.Glances.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), Desk(site, Here { home: s.home.clone(), world: s.world.clone(), media: s.media.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    provide { IntoWorld(s.world), Brought.These(keys), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, Calls.Kept, Desks.Kept, Lines.Kept, Finds.Kept, Texts.Kept, Company.Kept, store.Glances.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), Desk(site, Here { home: s.home.clone(), world: s.world.clone(), media: s.media.clone(), build: build_said(details(myself()), native.about()), how_to_update: how_to_update(std.sys.Env.snapshot()) }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
     // By itself, because what stands beside it would have its time shifted twice.
     provide { InWorldTime(s.clock_file) } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
@@ -118,6 +115,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             let library = fork { tend_library(s.development, s.home) }
             let fetching = fork { fetch_things(s.home, s.development) }
             let company = fork { keep_company(s.development, s.home) }
+            let upkeep = fork { look_after_itself(s.home, s.development) }
             let trouble: str = try {
                 server.run_on_signals(signals)?
                 ""
@@ -147,6 +145,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             library.join_ok()
             fetching.join_ok()
             company.join_ok()
+            upkeep.join_ok()
             stopped.close()
             insisting.join_ok()
             store.end_run()?

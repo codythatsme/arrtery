@@ -15,6 +15,13 @@ fn near(path: &str) -> &str {
     path.trim_start_matches('/')
 }
 
+/// The same as a whole address, which is what opening another tab wants.
+pub fn address_of(page: &str) -> String {
+    let here = web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default();
+    let app = here.split(['#', '?']).next().unwrap_or_default();
+    format!("{}/{page}", app.rsplit_once('/').map_or(app, |(above, _)| above))
+}
+
 pub fn send(ask: RawAsk, done: impl FnOnce(RawReply) + 'static) {
     spawn_local(async move { done(fetch(ask).await.ok()) });
 }

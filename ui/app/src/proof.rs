@@ -211,7 +211,7 @@ fn typed(m: &mut Model, key: &str, words: &str) {
 }
 
 fn setup(name: &'static str, step: Step) -> Scene {
-    let state = serde_json::json!({"version": "0.1.0", "setup": step, "signed_in": step != Step::Owner});
+    let state = serde_json::json!({"version": "0.1.0", "setup": step, "signed_in": step != Step::Owner, "build": null});
     let scene = Scene::new(name, Route::Home).with("GET /api/state", Says::Body(200, state.to_string()));
     // What the steps before this one connected, and nothing after.
     let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("connections.json")).unwrap()).unwrap();
@@ -328,7 +328,9 @@ fn only_tmdb() -> String {
     format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{{}},"snag":{NO_KEY}}}]}}"#)
 }
 fn health_without_key() -> String {
-    format!(r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{NO_KEY}}}],"roots":[]}}"#)
+    format!(
+        r#"{{"connections":[{{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{NO_KEY}}}],"roots":[],"backups":{{"last":null,"snag":null}}}}"#
+    )
 }
 fn one_title() -> String {
     let mut page = example("titles.json");
@@ -701,7 +703,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings", Route::Settings),
         Scene::new("settings-whole", Route::Settings).tall(1900.0, 1000.0),
         Scene::new("settings-trouble", Route::Settings).with("GET /api/health", Says::File("health.trouble.json")),
-        Scene::new("settings-bare", Route::Settings).with("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[]}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())).tall(1700.0, 900.0),
+        Scene::new("settings-bare", Route::Settings).with("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())).with("GET /api/health", Says::Body(200, r#"{"connections":[],"roots":[],"backups":{"last":null,"snag":null}}"#.into())).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())).tall(1700.0, 900.0),
         Scene::new("settings-away", Route::Settings).with("GET /api/connections", Says::Nothing).with("GET /api/health", Says::Nothing),
         Scene::new("settings-connection", Route::Setting(Corner::Connection(3))),
         Scene::new("settings-connection-trouble", Route::Setting(Corner::Connection(3))).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| typed(m, "key", "a-new-key")),
@@ -734,7 +736,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-keys", Route::Setting(Corner::Keys)).act(|m, _| m.desk.sure = Some("key-2".into())),
         Scene::new("settings-key-made", Route::Setting(Corner::Keys)).act(|m, _| m.desk.made = Some(serde_json::from_str(&std::fs::read_to_string(contract().join("key.json")).unwrap()).unwrap())),
         Scene::new("settings-address", Route::Setting(Corner::Address)),
-        Scene::new("settings-about", Route::Setting(Corner::About)).tall(1100.0, 900.0),
+        Scene::new("settings-backups", Route::Setting(Corner::Backups)).tall(1100.0, 900.0),
+        Scene::new("settings-backups-none", Route::Setting(Corner::Backups)).with("GET /api/backups", Says::File("backups.none.json")),
+        Scene::new("settings-about", Route::Setting(Corner::About)).tall(1700.0, 1400.0),
+        Scene::new("settings-about-newer", Route::Setting(Corner::About)).with("GET /api/updates", Says::File("updates.newer.json")),
     ]
 }
 

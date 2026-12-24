@@ -388,7 +388,7 @@ fn a_new_disk_is_told_apart_from_one_that_is_only_away() {
 #[test]
 fn what_a_notice_is_about_is_never_folded_away() {
     let one = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","settings":{},"snag":null}]}"#;
-    let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[]}"#;
+    let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[],"backups":{"last":null,"snag":null}}"#;
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one.into())), ("GET /api/health", Says::Body(200, ill.into()))]);
     let mut rt = open(&stage, Route::Home);
     press_starting(&mut rt, "link", "Films need a key. Films cannot be looked up");
@@ -429,4 +429,58 @@ fn two_names_can_be_one_person() {
     see(&rt, "Imke");
     let put = sent(&stage, Method::Put).pop().unwrap();
     assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/requesters/5", serde_json::json!({"same_as": 2})));
+}
+
+#[test]
+fn backups_go_where_the_owner_says_and_what_will_not_do_is_said_there() {
+    let away = r#"{"error":{"code":"no_folder","said":"The folder for backups, /mnt/usb, is not there.","field":"folder"}}"#;
+    let stage = Stage::new(&[("PUT /api/backups", Says::Body(422, away.into()))]);
+    let mut rt = open(&stage, Route::Settings);
+    press_starting(&mut rt, "link", "Backups. One a day. The last: ");
+    assert_eq!(rt.state.route, Route::Setting(Corner::Backups));
+    see(&rt, "arrtery-2026-12-24.db");
+    see(&rt, "And an older one.");
+    type_into(&mut rt, "folder", "/mnt/usb");
+    press(&mut rt, "button", "Save");
+    see(&rt, "The folder for backups, /mnt/usb, is not there.");
+    stage.say("PUT /api/backups", Says::File("backups.json"));
+    press(&mut rt, "button", "Save");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"folder": "/mnt/usb", "keep": 7}));
+    assert_eq!(rt.state.route, Route::Settings);
+    see(&rt, "Saved.");
+}
+
+#[test]
+fn one_more_backup_is_a_press_and_a_number_that_is_none_is_said_at_once() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Backups));
+    press(&mut rt, "button", "Make one now");
+    see(&rt, "There is a new backup.");
+    assert_eq!(sent(&stage, Method::Post)[0].path, "/api/backups");
+    type_into(&mut rt, "keep", "x");
+    press(&mut rt, "button", "Save");
+    see(&rt, "A number of days between 1 and 365.");
+    assert!(sent(&stage, Method::Put).is_empty());
+}
+
+#[test]
+fn a_backup_that_did_not_come_is_said_where_everything_else_is() {
+    let stage = Stage::new(&[("GET /api/health", Says::File("health.trouble.json"))]);
+    let mut rt = open(&stage, Route::Settings);
+    see(&rt, "There is no new backup");
+    press_starting(&mut rt, "link", "There is no new backup");
+    assert_eq!(rt.state.route, Route::Setting(Corner::Backups));
+}
+
+/// Asking GitHub is the owner's to switch on, and what it says is no alarm.
+#[test]
+fn a_newer_version_is_told_only_to_whoever_wants_to_hear_of_it() {
+    let stage = Stage::new(&[("PUT /api/updates", Says::File("updates.newer.json"))]);
+    let mut rt = open(&stage, Route::Setting(Corner::About));
+    assert!(!sees(&rt, "0.2.0"));
+    see(&rt, "Linux 6.12.0 on x86_64");
+    press_starting(&mut rt, "switch", "Tell me when there is a newer version");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), serde_json::json!({"tell": true}));
+    see(&rt, "arrtery 0.2.0 is out");
+    see(&rt, "docker compose pull");
 }

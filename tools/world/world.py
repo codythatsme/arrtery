@@ -7,6 +7,7 @@ import threading
 from . import control, posts, video
 from .catalogue import PEOPLE, Catalogue
 from .clock import Clock, iso
+from .github import Github
 from .hook import Hook
 from .jellyfin import Jellyfin
 from .newznab import Indexer
@@ -28,6 +29,7 @@ HOSTS = {
     "api.tvmaze.com": "tvmaze", "static.tvmaze.com": "tvmaze",
     "plex.tv": "plextv", "clients.plex.tv": "plextv", "app.plex.tv": "plextv", "discover.provider.plex.tv": "plextv", "metadata.provider.plex.tv": "plextv",
     "community.plex.tv": "plextv", "rss.plex.tv": "plextv",
+    "api.github.com": "github",
     "api.opensubtitles.com": "opensubtitles", "vip-api.opensubtitles.com": "opensubtitles", "www.opensubtitles.com": "opensubtitles",
 }
 PICTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posters")
@@ -52,7 +54,7 @@ class World:
         self.swarm = Swarm(self)
         self.sharers = {"qbittorrent": Qbittorrent(self), "transmission": Transmission(self)}
         self.services = {"newznab": Indexer(self, "newznab"), "newznab2": Indexer(self, "newznab2"), "sabnzbd": self.sabnzbd, "plex": self.plex, "plextv": self.plextv,
-                         "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook(), "torznab": Torznab(self), **self.sharers}
+                         "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook(), "github": Github(self), "torznab": Torznab(self), **self.sharers}
         self.closed = threading.Event()
         threading.Thread(target=self._live, daemon=True).start()
 

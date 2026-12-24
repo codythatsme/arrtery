@@ -23,6 +23,7 @@ UI = pathlib.Path(__file__).resolve().parent
 REPO = UI.parent
 sys.path.insert(0, str(REPO / "tools"))
 import fetch  # noqa: E402
+import licences  # noqa: E402
 import pins  # noqa: E402
 from quiet import quiet  # noqa: E402
 
@@ -83,6 +84,7 @@ def made_from(dev: bool) -> str:
     sum = hashlib.sha256(f"{dev} {bool(shutil.which('wasm-opt'))}".encode())
     pieces = [p for top in (UI / "app" / "src", UI / "app" / "fonts", UI / "app" / "assets", UI / "web") for p in top.rglob("*")]
     pieces += [UI / n for n in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/Cargo.toml", "build.py", "quiet.py")]
+    pieces += [REPO / "LICENSE", REPO / "tools" / "licences.py"]
     pieces += [REPO / "assets" / "icon.svg", REPO / "assets" / "icon-180.png", REPO / "tools" / "pins.py"]
     for p in sorted(p for p in pieces if p.is_file()):
         sum.update(f"{p.relative_to(REPO)} {hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
@@ -146,11 +148,13 @@ def main() -> None:
     manifest_name = hashed(made, "app.webmanifest", json.dumps(manifest).encode())
     shutil.rmtree(glue)
 
+    # What the app is made of goes wherever the app goes. The page about arrtery leads to it by this name.
+    (made / "licences.txt").write_text(licences.text())
     files = sorted(p for p in made.rglob("*") if p.is_file())
 
     def press(path: pathlib.Path) -> dict:
         body = path.read_bytes()
-        row = {"name": path.relative_to(made).as_posix(), "bytes": len(body), "forever": path.name != "index.html"}
+        row = {"name": path.relative_to(made).as_posix(), "bytes": len(body), "forever": path.name not in ("index.html", "licences.txt")}
         if path.suffix != ".png":
             for end, small in ((".gz", gzip.compress(body, 9, mtime=0)), (".br", brotli(body))):
                 path.with_name(path.name + end).write_bytes(small)

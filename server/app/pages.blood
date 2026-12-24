@@ -12,6 +12,8 @@ pub shareable service Pages {
     fn gone(conn: http.ConnId)
     /// Whoever it was hears nothing more, on any page.
     fn leave(who: str)
+    /// Whoever listens now, each once.
+    fn listening() -> Vec<str>
 }
 
 struct Page { conn: http.ConnId, who: str }
@@ -37,6 +39,13 @@ pub layer Pages.Listening: Pages needs { http.SseHub } {
             found
         }
         for conn in theirs { http.SseHub.unsubscribe_all(conn) }
+    }
+    fn listening() -> Vec<str> {
+        all.with { mut p =>
+            let out: Vec<str> = []
+            for x in p { if !out.contains(x.who) { out.push(x.who.clone()) } }
+            out
+        }
     }
 }
 

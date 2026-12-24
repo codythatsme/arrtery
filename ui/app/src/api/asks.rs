@@ -235,6 +235,22 @@ pub fn advanced() -> Ask<Advanced> {
 pub fn set_advanced(advanced: &Advanced) -> Ask<Advanced> {
     put("/api/advanced", json!(advanced))
 }
+pub fn backups() -> Ask<Backups> {
+    get("/api/backups")
+}
+/// No folder is arrtery's own.
+pub fn plan_backups(folder: Option<&str>, keep: u64) -> Ask<Backups> {
+    put("/api/backups", json!({"folder": folder, "keep": keep}))
+}
+pub fn back_up_now() -> Ask<Backups> {
+    ask(Method::Post, "/api/backups", None)
+}
+pub fn updates() -> Ask<Updates> {
+    get("/api/updates")
+}
+pub fn tell_of_updates(tell: bool) -> Ask<Updates> {
+    put("/api/updates", json!({"tell": tell}))
+}
 pub fn health() -> Ask<Health> {
     get("/api/health")
 }

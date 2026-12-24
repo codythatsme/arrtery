@@ -1,0 +1,114 @@
+/// What keeps arrtery itself in good order: whether a database is whole and one of ours, the copies that are made of it,
+/// who used it last, and whether there is a newer arrtery.
+namespace store
+
+// ---- is it one of ours, and whole
+
+/// Whether an arrtery made this database, and somebody has begun to use it.
+pub fn is_arrterys() -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('setting', 'owner', 'connection')")? == 3
+}
+/// Reads all of it. Empty: there is nothing wrong with it.
+pub fn wrong_with_it() -> str needs { native.Db } fails { native.DbTrouble } {
+    let said = native.column<str>(sql"PRAGMA quick_check(3)")?
+    if said == ["ok"] { "" } else { std.text.join(said, "; ") }
+}
+
+/// Who changed the shape of this database, when that was an arrtery that knows more than this one. `.Some("")`: it did not
+/// leave its name.
+pub fn from_newer() -> Option<str> needs { native.Db } fails { native.DbTrouble } {
+    if native.version()?.to_u64() <= STEPS.len { return .None }
+    // A newer one may keep its settings in another way, and that is no reason not to say what is wrong.
+    let nameless = ""
+    .Some(try { setting("version")? ?? nameless } catch { native.DbTrouble { .. } => nameless })
+}
+/// The shape that this arrtery gives a database, as a number.
+pub fn todays_version() -> u64 { STEPS.len }
+
+/// Writes down which arrtery uses it, so that an older one can say who was here. Answers who was before, when that was
+/// another one.
+pub fn used_by(version: str) -> Option<str> needs { native.Db } fails { native.DbTrouble } {
+    let was = setting("version")?
+    if was == .Some(version.clone()) { return .None }
+    set("version", version)?
+    was
+}
+
+// ---- after a backup was put back
+
+/// What is in it, for whoever put it back or looks after it.
+@derive(Copy, sql.Row, Eq, Show) pub struct Holds { titles: u64, files: u64, connections: u64, last: Option<u64> }
+pub fn holds() -> Holds needs { native.Db } fails { native.DbTrouble } {
+    native.one<Holds>(sql"SELECT (SELECT count(*) FROM title WHERE removed IS NULL) AS titles, (SELECT count(*) FROM file) AS files, (SELECT count(*) FROM connection) AS connections, (SELECT max(at) FROM news) AS last")?
+}
+
+/// Makes a copy ready to be used in place of what was there. `pictures` are the posters that are still in the folder; all
+/// others are fetched again. The copy was made while arrtery ran, and that is no crash.
+pub fn settle_restored(pictures: Vec<str>) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        for file in tx.column<str>(sql"SELECT file FROM poster WHERE file <> ''")? {
+            if !pictures.contains(file) { tx.run(sql"UPDATE poster SET file = '', kind = '', at = 0 WHERE file = $file")? }
+        }
+        set_within(mut tx, "running", "")?
+    }?
+}
+
+// ---- backups
+
+/// `folder`: the one the owner named, or empty for arrtery's own. `last`: when one was made that is whole. `tried`: when that
+/// was attempted. `snag`: why the last attempt came to nothing, or empty.
+@derive(Eq, Show) pub struct BackupPlan { folder: str, keep: u64, last: u64, tried: u64, snag: str }
+
+pub const KEEP_BACKUPS: u64 = 7
+
+pub fn backup_plan() -> BackupPlan needs { native.Db } fails { native.DbTrouble } {
+    BackupPlan { folder: setting("backups.folder")? ?? "", keep: number("backups.keep", KEEP_BACKUPS)?, last: number("backups.last", 0)?, tried: number("backups.tried", 0)?, snag: setting("backups.snag")? ?? "" }
+}
+fn number(name: str, or: u64) -> u64 needs { native.Db } fails { native.DbTrouble } { std.num.parse_u64(setting(name)? ?? "") ?? or }
+/// Another folder begins anew: whatever was wrong with the old one is over, and there is no backup in this one.
+pub fn plan_backups(folder: str, keep: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        let old = tx.column<str>(sql"SELECT value FROM setting WHERE name = 'backups.folder'")?
+        let was = old.try_pop() ?? ""
+        set_within(mut tx, "backups.folder", folder)?
+        set_within(mut tx, "backups.keep", "$keep")?
+        if was != folder { let _ = tx.run(sql"DELETE FROM setting WHERE name IN ('backups.last', 'backups.tried', 'backups.snag')")? }
+    }?
+}
+/// `snag` is empty when it went well.
+pub fn backed_up(now: u64, snag: str) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        set_within(mut tx, "backups.tried", "$now")?
+        set_within(mut tx, "backups.snag", snag)?
+        if snag == "" { set_within(mut tx, "backups.last", "$now")? }
+    }?
+}
+
+// ---- newer versions
+
+/// `tell`: the owner wants to hear of them. `newest` and `link`: what the last answer said.
+@derive(Eq, Show) pub struct Updates { tell: bool, newest: str, link: str, out: u64, looked: u64, snag: str }
+
+pub fn updates() -> Updates needs { native.Db } fails { native.DbTrouble } {
+    Updates {
+        tell: setting("updates.tell")? == .Some("yes"), newest: setting("updates.newest")? ?? "", link: setting("updates.link")? ?? "", out: number("updates.out", 0)?
+        looked: number("updates.looked", 0)?, snag: setting("updates.snag")? ?? ""
+    }
+}
+/// When nobody wants to hear of them any more, what was heard is forgotten.
+pub fn tell_of_updates(yes: bool) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        if yes { set_within(mut tx, "updates.tell", "yes")? } else { let _ = tx.run(sql"DELETE FROM setting WHERE name LIKE 'updates.%'")? }
+    }?
+}
+pub fn heard_of(newest: str, link: str, out: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        for (name, value) in [("newest", newest.clone()), ("link", link.clone()), ("out", "$out"), ("looked", "$now"), ("snag", "")] { set_within(mut tx, "updates.$name", value)? }
+    }?
+}
+pub fn heard_nothing(snag: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        set_within(mut tx, "updates.looked", "$now")?
+        set_within(mut tx, "updates.snag", snag)?
+    }?
+}

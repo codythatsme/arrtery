@@ -1,0 +1,18 @@
+namespace native
+
+test "it knows this machine and whoever runs it" {
+    provide { std.sys.Host, C } {
+        let a = about()
+        assert (a.system == "Darwin" || a.system == "Linux") && a.processor != "" && a.release != ""
+        assert a.sqlite.starts_with("3.") && a.curl.starts_with("libcurl/")
+        let me = person("") ?? { fail std.NotFound {} }
+        assert me.name != "" && me.home.starts_with("/")
+        assert person(me.name) == .Some(me.clone())
+        assert person("nobody-is-called-this") == .None
+        let t = std.r#test.TempDir.with_prefix("arrtery-about-")?
+        defer t.close()?
+        assert owner_of(t.path()) == .Some(me.id)
+        assert owner_of("/") == .Some(0)
+        assert owner_of("/nowhere/at/all") == .None
+    }
+}

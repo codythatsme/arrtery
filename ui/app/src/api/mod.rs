@@ -145,6 +145,17 @@ impl<S: 'static> Api<S> {
         }
     }
 
+    /// The whole address of a page of the server, for opening it beside the app.
+    pub fn address_of(&self, page: &str) -> String {
+        match &self.line {
+            Line::Canned(_) => format!("http://localhost/{page}"),
+            #[cfg(target_arch = "wasm32")]
+            Line::Server(_) => web::address_of(page),
+            #[cfg(not(target_arch = "wasm32"))]
+            Line::Server(base) => format!("{}/{page}", base.trim_end_matches('/')),
+        }
+    }
+
     /// Tries the line for news again at once. The Mac app looks again by itself, within half a minute.
     pub fn listen_now(&self) {
         #[cfg(target_arch = "wasm32")]

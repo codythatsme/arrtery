@@ -51,6 +51,16 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [ ] A Usenet engine passes the grabber laws and replaces SABnzbd without a change to `core`
 - [x] Torrents come the same way: sites that speak Torznab, qBittorrent and Transmission are extensions, and pass the laws for sources and grabbers in every version they know (`laws_tests.blood` of each). Alone, after Usenet and beside it, shared for a week and cleaned up (`tests/e2e/test_torrents.py`). They fetch, share and clean up without a change to `core`. That the owner's order of downloaders also says which kind goes first needed one, in `decide`
 
+## 6. Something a stranger can install
+- [x] One folder and one archive with everything in it, everybody's licences, and what it was made from (`test_release.py`, `tests/tools/test_licences.py`)
+- [x] A script that installs it, a newer one beside it, and nothing when anything is wrong (`tests/tools/test_install.py`)
+- [x] At the machine: check, backup, restore, a new password, a service (`test_commands.py`)
+- [x] A backup every day, in a folder of the owner's choice, and back into an empty one
+- [x] The database of an old version comes along, with a way back (`test_updating.py`)
+- [x] A plain page when the app cannot load (`test_plain.py`)
+- [ ] The image, the unit, old processors and the examples for proxies, on Linux (`./dev machine`). Written, and not run yet: it needs CI
+- [ ] A release from a tag: archives for three systems that run on other distributions, and a draft (`release.yml`). Written, and not run yet
+
 ## Later
 Importing an existing Sonarr and Radarr setup; a Mac app; long-running anime with split seasons; music.
 
@@ -80,6 +90,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Two people who are taken for one because they have one name cannot be told apart again, only the other way round, under Settings.
 - qBittorrent and Transmission were only met as pretend ones, written from their documentation. What a real one does differently shows when somebody connects it.
 - What a site says beside an offer, such as that a torrent is freeleech or which tracker it is from, is known (`Offer.notes`) and shown nowhere yet.
+- On a Mac arrtery runs only while its owner is signed in, because it is an agent and not a daemon: only then may it ask for access to disks. Its log, `~/Library/Logs/arrtery.log`, is never cut short.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
 
@@ -94,6 +105,8 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - While a client keeps unfinished downloads in a folder of their own, two torrents with files of the same name share it. Finished ones each have their own.
 - A site that wants a ratio and a time, and not one of the two, gets it exactly only from qBittorrent 5.3 or Transmission. An older qBittorrent shares such a torrent until somebody stops it.
 - Transmission does not know torrents that have only the newer kind of hash, so those are left to others.
+- Two arrterys that put their backups into one folder write over each other's of the same day.
+- A program built against Debian's libcurl says one line about "no version information" on systems that build theirs without it. It works all the same.
 - What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
 - The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
 - While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.
@@ -103,6 +116,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 
 - What a browser does not say cannot be refused: without https it does not tell where a request comes from, so a page of another program on the same machine can still make it ask (never change) something in the owner's name, and does not see the answer.
 - A redirect into a network at home is refused only when it comes from outside. A site that stands at home itself, or behind a proxy there, may still send arrtery to its neighbours.
+- Nothing makes sure yet that an archive is the one that GitHub built: the checksum beside it comes from the same place. macOS does not know who made it either, which only matters to whoever downloads it with a browser.
 - That a finished copy is flushed to the disk (`ndk_copy_end`) has no test: only a power cut would show it.
 - Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
 

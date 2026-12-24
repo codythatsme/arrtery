@@ -1,0 +1,49 @@
+namespace store
+
+test "another arrtery leaves its name, and one that knows more is noticed" {
+    provide { std.tasks.PoolTasks, native.C } {
+        provide { native.Db.Memory } {
+            assert !is_arrterys()?
+            migrate("/nowhere/aside")?
+            assert is_arrterys()? && wrong_with_it()? == "" && from_newer()? is .None
+            assert used_by("0.1.0")? is .None && used_by("0.1.0")? is .None
+            assert used_by("0.2.0")? == .Some("0.1.0")
+            native.write { mut tx => tx.set_version(todays_version().to_u32() + 1)? }?
+            assert from_newer()? == .Some("0.2.0")
+        }
+    }
+}
+
+test "another folder for backups begins anew, and the same one goes on" {
+    provide { std.tasks.PoolTasks, native.C } {
+        provide { native.Db.Memory } {
+            migrate("/nowhere/aside")?
+            assert backup_plan()? == BackupPlan { folder: "", keep: KEEP_BACKUPS, last: 0, tried: 0, snag: "" }
+            backed_up(100, "")?
+            backed_up(200, "The disk is full")?
+            assert backup_plan()? == BackupPlan { folder: "", keep: 7, last: 100, tried: 200, snag: "The disk is full" }
+            plan_backups("", 3)?
+            assert backup_plan()?.last == 100 && backup_plan()?.keep == 3
+            plan_backups("/mnt/usb", 3)?
+            assert backup_plan()? == BackupPlan { folder: "/mnt/usb", keep: 3, last: 0, tried: 0, snag: "" }
+        }
+    }
+}
+
+test "after a backup was put back only the posters that are gone are fetched again" {
+    provide { std.tasks.PoolTasks, native.C } {
+        provide { native.Db.Memory } {
+            migrate("/nowhere/aside")?
+            for id in [1u64, 2] {
+                native.run(sql"INSERT INTO title(id, kind, lead, added) VALUES ($id, 'film', 'tmdb', 1)")?
+                native.run(sql"INSERT INTO facts(title, catalogue, name, words, sorted, about, poster, language, country, minutes, ended, namesake, fetched, due) VALUES ($id, 'tmdb', 'A', 'a', 'a', '', ${"https://x/$id"}, '', '', 90, 0, 0, 1, 1)")?
+                native.run(sql"INSERT INTO poster(title, catalogue, address, file, kind, at) VALUES ($id, 'tmdb', ${"https://x/$id"}, ${"$id.jpg"}, 'image/jpeg', 1000000)")?
+            }
+            set("running", "yes")?
+            assert due_posters(1_000_100, 9)?.is_empty()
+            settle_restored(["2.jpg"])?
+            assert due_posters(1_000_100, 9)?.map({ d => d.title }) == [1]
+            assert setting("running")? == .Some("")
+        }
+    }
+}
