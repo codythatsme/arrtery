@@ -45,6 +45,20 @@ pub layer Opensubtitles(kit: arrtery.Kit): arrtery.Subtitles needs { arrtery.Web
         collect(link_in(a)?)?
     }
     fn print(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str { moviehash(bytes, first, last) }
+    fn allowance() -> Option<arrtery.Allowance> fails { arrtery.Snag } {
+        let pass = enter(kit)?
+        let a = ask(pass, "GET", "/infos/user", "")?
+        if is_stale(a) {
+            Desk.forget(account(kit), pass.token)
+            a = ask(enter(kit)?, "GET", "/infos/user", "")?
+        }
+        if a.status != 200 { fail refusal(a) }
+        let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail unreadable() }
+        let .Some(d) = doc.root().get("data") else { fail unreadable() }
+        let .Some(per_day) = arrtery.number_if_any(d, "allowed_downloads") else { return .None }
+        // They count by the day, and say when it is over only to whoever asks for one too many.
+        .Some(arrtery.Allowance { left: arrtery.number(d, "remaining_downloads"), per_day: per_day.to_u64() })
+    }
 }
 
 fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
@@ -190,7 +204,14 @@ fn read_one(d: std.json.DocNode, about: arrtery.Heard, languages: Vec<str>) -> O
     .Some(arrtery.Caption {
         key: files[0].0.clone(), language, title: if release.is_empty() { files[0].1.clone() } else { release }, exact
         for_deaf: arrtery.yes(x, "hearing_impaired"), foreign_only: arrtery.yes(x, "foreign_parts_only")
+        rate: rate_in(arrtery.text(x, "fps")), episode: if about.name.kind == .Show && x.get("feature_details") is .Some(f) { arrtery.text(f, "title") } else { "" }
     })
+}
+
+/// "23.976" is 23976. Whoever does not know writes 0.
+fn rate_in(said: str) -> u32 {
+    let n = std.num.parse_f64(said) ?? 0.0
+    if n > 1.0 && n < 1_000.0 { (n * 1_000.0 + 0.5).to_u64().to_u32() } else { 0 }
 }
 
 /// They find a little more than what was asked for: another episode, or a title that has the same words in it.

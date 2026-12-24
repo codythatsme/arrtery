@@ -9,6 +9,7 @@ from .catalogue import PEOPLE
 from .clock import iso, moment
 from .jellyfin import KEY as JELLYFIN_KEY, PASSWORD as JELLYFIN_PASSWORD
 from .plex import TOKEN
+from .opensubtitles import SPOILT
 from .posts import TROUBLES, Post
 from .sabnzbd import KEY as SAB_KEY
 from .serve import Reply, Trouble
@@ -215,6 +216,26 @@ def limits(world, method, rest, ask):
             "opensubtitles": {"downloads": world.opensubtitles.left, "anonymous": world.opensubtitles.anonymous, "vip": world.opensubtitles.vip}}
 
 
+def subtitles(world, method, rest, ask):
+    """What OpenSubtitles has, by `title`, `unit`, `language` or id. POST the same with `trouble` to spoil them, or `fine`."""
+    site = world.opensubtitles
+    found = [(u, s) for u, s in site.everything(ask.get("title"), ask.get("unit"), ask.get("language")) if not rest or str(s[0]) == rest]
+    if rest and not found:
+        raise Wrong("no subtitles " + rest)
+    if method == "POST":
+        how = ask.get("trouble") or "fine"
+        if how not in list(SPOILT) + ["fine"]:
+            raise Wrong("subtitles can be {} or fine".format(", ".join(SPOILT)))
+        if not rest and not any(ask.get(k) for k in ("title", "unit", "language", "all")):
+            raise Wrong("which subtitles? Give an id, title, unit or language, or all=1")
+        for _, s in found:
+            site.spoilt.pop(s[0], None)
+            if how != "fine":
+                site.spoilt[s[0]] = how
+    return [{"id": s[0], "unit": u.key, "language": s[1], "name": s[2].name if s[2] else "", "for_deaf": bool(s[3].get("hearing_impaired")), "foreign_only": bool(s[3].get("foreign_parts_only")),
+             "trouble": site.spoilt.get(s[0])} for u, s in found if not any(s[3].get(k) for k in ("ai_translated", "machine_translated"))]
+
+
 def watching(world, method, rest, ask):
     """POST starts somebody watching, POST /<id> changes it, DELETE /<id> stops it."""
     for k in ("paused", "away", "finish"):
@@ -348,7 +369,7 @@ def snare(world, method, rest, ask):
     return world.snares
 
 
-PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
+PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "trouble": trouble, "limits": limits, "subtitles": subtitles, "watching": watching, "watched": watched, "watchlist": watchlist,
          "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard}
 
 

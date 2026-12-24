@@ -1,0 +1,112 @@
+namespace captions
+
+fn texts(s: Sheet) -> Vec<str> { s.cues.map({ c => c.text.clone() }) }
+fn times(s: Sheet) -> str { std.text.join(s.cues.map({ c => "${c.from}-${c.to}" }), " ") }
+
+test "SRT as it should be, and as it is" {
+    let good = read("1\n00:00:01,000 --> 00:00:02,500\nHello.\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo\nlines.\n")?
+    assert good.form == .Srt && texts(good) == ["Hello.", "Two\nlines."] && times(good) == "1000-2500 3000-4000"
+    // Line ends of Windows, a mark in front, points for commas, no number, places behind the time, hours missing.
+    let odd = read("\u{FEFF}1\r\n00:00:01.00 --> 00:00:02.5  X1:100 X2:200\r\nHello.\r\n\r\n\r\n00:03,000-->00:04,000\r\nThere.\r\n")?
+    assert texts(odd) == ["Hello.", "There."] && times(odd) == "1000-2500 3000-4000"
+    // An empty line in the middle, a cue that is only a number, and one with a line that is a number.
+    let numbers = read("1\n00:00:01,000 --> 00:00:02,000\nFirst\n\nsecond\n\n2\n00:00:03,000 --> 00:00:04,000\n1984\n\n3\n00:00:05,000 --> 00:00:06,000\nIt was\n1985\n\n")?
+    assert texts(numbers) == ["First\nsecond", "1984", "It was\n1985"]
+    // Every line followed by an empty one.
+    let wide = read("1\n\n00:00:01,000 --> 00:00:02,000\n\nOne\n\n2\n\n00:00:03,000 --> 00:00:04,000\n\nTwo\n\n3\n\n00:00:05,000 --> 00:00:06,000\n\nThree\n")?
+    assert texts(wide) == ["One", "Two", "Three"]
+}
+test "what is no subtitles says so" {
+    for (text, said) in [("", "There are no subtitles in it."), ("hello", "There are no subtitles in it."), ("<!DOCTYPE html><html>--> ", "It is a page of a site, and not subtitles."), ("{\"message\": \"no\"}", "It is a page of a site, and not subtitles."), ("1\n00:00:01,000 --> 00:00:02,000\n\n", "There are no subtitles in it."), ("1\n99999999:00:01,000 --> 00:00:02,000\nx", "There are no subtitles in it.")] {
+        let why = try { let _ = read(text)?; "" } catch { u => u.said }
+        assert why == said
+    }
+}
+test "WebVTT: notes, styles, settings, and signs as pages write them" {
+    let s = read("WEBVTT - made up\n\nNOTE\nnobody\n\nSTYLE\n::cue { color: red }\n\nintro\n00:01.000 --> 00:02.000 align:start position:0%\n<v Maud>Salt &amp; <c.loud>smoke</c>\n\nNOTE one more\n\n00:00:03.000 --> 00:00:04.000\n1 &lt; 2\n")?
+    assert s.form == .Vtt && texts(s) == ["Salt & smoke", "1 < 2"] && times(s) == "1000-2000 3000-4000"
+}
+const STUDIO: str = "[Script Info]\nTitle: made up\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Bold, Italic\nStyle: Main,Arial,20,0,0\nStyle: Thought,Arial,20,0,-1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+test "ASS: words with commas, orders to the player, and layers of one line" {
+    let s = read("${STUDIO}Dialogue: 0,0:00:05.00,0:00:06.50,Thought,,0,0,0,,If only\nDialogue: 0,0:00:01.00,0:00:02.00,Main,Maud,0,0,0,,{\\i1}Yes{\\i0}, well\\N\\hno\nDialogue: 1,0:00:01.00,0:00:02.00,Main,Maud,0,0,0,,{\\i1}Yes{\\i0}, well\\N\\hno\nComment: 0,0:00:01.00,0:00:02.00,Main,,0,0,0,,not this\n")?
+    assert !s.styled && texts(s) == ["<i>Yes</i>, well\nno", "<i>If only</i>"] && times(s) == "1000-2000 5000-6500" && s.ending() == "srt"
+    assert s.write() == "1\n00:00:01,000 --> 00:00:02,000\n<i>Yes</i>, well\nno\n\n2\n00:00:05,000 --> 00:00:06,500\n<i>If only</i>\n\n"
+}
+test "ASS whose words stand somewhere stays ASS, with new times and without its advertisements" {
+    let s = read("${STUDIO}Dialogue: 0,0:00:10.00,0:00:12.00,Main,,0,0,0,,{\\pos(10,20)}Harbour Office\nDialogue: 0,0:00:01.00,0:00:02.00,Main,,0,0,0,,Good morning, all\nDialogue: 0,0:00:03.00,0:00:04.00,Main,,0,0,0,,Synced by x, www.example-subs.com\nDialogue: 0,0:00:05.00,0:00:06.00,Main,,0,0,0,,{\\p1}m 0 0 l 1 1{\\p0}\n")?
+    assert s.styled && s.ending() == "ass" && s.cues.len() == 4
+    s.clean("")
+    s.stretch((2, 1))
+    let out = s.write()
+    assert s.adverts == 1 && out.contains("Dialogue: 0,0:00:20.00,0:00:24.00,Main,,0,0,0,,{\\pos(10,20)}Harbour Office\n") && out.contains("Dialogue: 0,0:00:02.00,0:00:04.00,Main,,0,0,0,,Good morning, all\n")
+    assert !out.contains("example-subs") && out.contains("{\\p1}m 0 0 l 1 1{\\p0}") && out.starts_with("[Script Info]\n") && out.contains("Style: Thought")
+    let again = read(out)?
+    assert again.cues.len() == 3 && again.styled
+}
+test "marks: slanted stays and is closed, the rest goes" {
+    for (was, is) in [
+        ("<i>a", "<i>a</i>"), ("a</i>", "a"), ("<I>a</I>", "<i>a</i>"), ("<i><b>a</i></b>", "<i><b>a</b></i>"), ("<font color=\"#fff\">a</font>", "a"), ("{\\an8}a", "a"), ("I <3 you", "I <3 you")
+        ("<i></i>", ""), ("a{b}", "a{b}"), ("<br>a<br/>b", "a\nb"), ("  a  \n\n b", "a\nb"), ("a\u{0}\u{FEFF}b", "ab"), ("<sigh>", "<sigh>"), ("<em>a</em>", "<i>a</i>"), ("<i>a</i>\n<i>b</i>", "<i>a</i>\n<i>b</i>")
+    ] { assert tidy(was, false) == is }
+}
+test "advertisements go, and what is said in the film stays" {
+    for ad in [
+        "Subtitles downloaded from www.example-subs.org", "Advertise your product or brand here\ncontact www.example-subs.org today", "Watch any video online with Open-SUBTITLES\nFree Browser extension", "www.example.com"
+        "Support us and become VIP member\nto remove all ads from www.example-subs.org", "<font color=\"#ff0000\">Synced by nobody - https://example.net/x</font>", "Download Movies at example-films.to"
+    ] { assert without_adverts(tidy(ad, false)) == "" }
+    for said in ["Did you watch the film?", "Subtitles by Maud Harbour", "He said it was free.", "Go to www.lantern-keepers.com and tell them that I sent you, Sam.", "Mr.Come on, get in!", "It costs 3.50 to go.", "What's on the net?", "Download it. Now."] { assert without_adverts(said) == said }
+    // Whoever made them may say so.
+    assert without_adverts("Subtitles by Maud Harbour\nwww.example-subs.org") == "Subtitles by Maud Harbour"
+    let s = read("1\n00:00:01,000 --> 00:00:02,000\nwww.example-subs.org\n\n2\n00:00:03,000 --> 00:00:04,000\nHello.\n\n3\n00:09:03,000 --> 00:09:04,000\nBecome VIP member at www.Lantern-Texts.com\n")?
+    s.clean("lantern-texts.com")
+    // The word of whoever hands them out stays, and is still not counted.
+    assert texts(s) == ["Hello.", "Become VIP member at www.Lantern-Texts.com"] && s.adverts == 1
+    let f = s.facts()
+    assert f.cues == 1 && f.first_ms == 3_000 && f.last_ms == 4_000
+}
+test "times out of order are put in order, and two halves are noticed" {
+    let s = read("1\n00:00:05,000 --> 00:00:04,000\nb\n\n2\n00:00:01,000 --> 00:00:02,000\na\n")?
+    assert texts(s) == ["a", "b"] && s.back == 0 && times(s) == "1000-2000 5000-7000"
+    let halves = ""
+    for half in 0..2u64 { for i in 0..40u64 { halves.push("${half * 40 + i + 1}\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") } }
+    assert read(halves)?.facts().halves
+}
+test "one line out of its order is no second half" {
+    let text = ""
+    for i in 0..40u64 { text.push("$i\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") }
+    assert !read("${text}41\n00:00:00,100 --> 00:00:00,900\nx\n")?.facts().halves
+}
+test "a film in 25 pictures a second is over sooner" {
+    let s = read("1\n01:00:00,000 --> 01:00:02,000\na\n")?
+    s.stretch((23_976, 25_000))
+    assert s.cues[0].from == 3_452_544
+    s.stretch((1, 0))
+    assert s.cues[0].from == 3_452_544
+}
+
+fn from_hex(text: str) -> Vec<u8> { std.text.from_hex(text) ?? [] }
+test "text however it was saved" {
+    for (hex, language, text) in [
+        ("efbbbf4a61", "en", "Ja"), ("fffe4a006100e900", "fr", "Jaé"), ("feff004a006100e9", "fr", "Jaé"), ("4a006100e9002000", "fr", "Jaé "), ("c3a9", "fr", "é")
+        ("e9e8", "fr", "éè"), ("80", "nl", "€"), ("9ee1ba", "cs", "žáş"), ("bee1b9", "cs", "žáš"), ("cff0e8e2e5f2", "ru", "Привет"), ("f0d2c9d7c5d4", "ru", "Привет"), ("c3e5e9e1", "el", "Γεια"), ("e0e1", "he", "אב"), ("c7e1", "ar", "ال"), ("fdfe", "tr", "ış")
+    ] { assert decode(from_hex(hex), language)? == text }
+    for (hex, language) in [("0001020000000909", "en"), ("", "en"), ("82a082a2", "ja")] { assert (try decode(from_hex(hex), language)) is .Err(_) }
+    // Read wrongly once before, and saved like that.
+    assert decode(std.bytes.of_str("CafÃ© crÃ¨me"), "fr")? == "Café crème" && decode(std.bytes.of_str("Ã la carte"), "fr")? == "Ã la carte"
+}
+fn repeated(text: str) -> str { "$text\n".repeat(12) }
+test "which language it is" {
+    for (language, text) in [
+        ("en", "Did you lock the harbour? It was open when I got here. Then somebody has the other key."), ("es", "¿Cerraste el puerto? Estaba abierto cuando llegué. Entonces alguien tiene la otra llave.")
+        ("de", "Hast du den Hafen abgeschlossen? Er war offen, als ich kam. Dann hat jemand den anderen Schlüssel."), ("fr", "Tu as fermé le port ? Il était ouvert quand je suis arrivé. Alors quelqu'un a l'autre clé.")
+        ("nl", "Heb je de haven afgesloten? Hij was open toen ik kwam. Dan heeft iemand de andere sleutel."), ("sv", "Har du låst hamnen? Den var öppen när jag kom hit. Då har någon den andra nyckeln, eller inte."), ("it", "Hai chiuso il porto? Era aperto quando sono arrivato. Allora qualcuno ha l'altra chiave, non io.")
+        ("pl", "Zamknąłeś port? Był otwarty, kiedy przyszedłem. To znaczy, że ktoś ma drugi klucz, ale nie ja."), ("fi", "Lukitsitko sataman? Se oli auki, kun tulin. Sitten jollakin on toinen avain, mutta ei minulla."), ("tr", "Limanı kilitledin mi? Ben geldiğimde açıktı. O zaman bir başkasında bu anahtar var, ama ben değil.")
+        ("ru", "Ты запер гавань? Она была открыта, когда я пришёл. Значит, у кого-то есть другой ключ."), ("uk", "Ти замкнув гавань? Вона була відчинена, коли я прийшов. Отже, у когось є інший ключ."), ("el", "Κλείδωσες το λιμάνι; Ήταν ανοιχτό όταν ήρθα."), ("ja", "港に鍵をかけた？来たときは開いていたよ。"), ("zh", "你锁了港口吗？我来的时候是开着的。"), ("ko", "항구를 잠갔어? 내가 왔을 때 열려 있었어."), ("he", "נעלת את הנמל? הוא היה פתוח כשהגעתי."), ("ar", "هل أغلقت الميناء؟ كان مفتوحا عندما وصلت.")
+    ] {
+        let g = tongue_of(repeated(text))
+        assert "$language ${g.sure}" == "${g.language} true" && g.alone
+    }
+    for unclear in ["", "Rosalind! Rosalind!", repeated("La la la. Oh. Rosalind."), "Hello there.", repeated("1984 2001 42")] { assert !tongue_of(unclear).sure }
+    // Danish may be taken for Norwegian, and nobody draws a conclusion from it.
+    assert are_kin("da", "no") && are_kin("pt-BR", "pt") && are_kin("sk", "cs") && !are_kin("en", "nl")
+}

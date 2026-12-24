@@ -6,7 +6,7 @@ use super::{save, saved, sure};
 use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
-use crate::form::switch;
+use crate::form::{Maybe, switch};
 use crate::look::Look;
 use crate::look::parts::{Button, Field, Loud, chip, chips, hair};
 use crate::model::{Corner, Model, Route, to_field};
@@ -209,20 +209,122 @@ fn sound(m: &Model) -> Option<String> {
     m.desk.sound.clone().unwrap_or_else(|| m.languages.value.as_ref().and_then(|l| l.sound.clone()))
 }
 
+impl Model {
+    /// What the languages they are choosing would mean, once they stop choosing.
+    pub(crate) fn look_out_for_languages(&mut self) {
+        if !matches!(self.route, Route::Setting(Corner::Languages)) {
+            return;
+        }
+        if self.outlook.untouched() {
+            let was = self.chosen_reading();
+            return self.load(asks::outlook(&was.subtitles, was.foreign), |m| &mut m.outlook);
+        }
+        let turn = self.outlook.begin();
+        self.api.later(0.4, move |m, _| {
+            if !m.outlook.is_at(turn) {
+                return;
+            }
+            let now = m.chosen_reading();
+            m.api.send(asks::outlook(&now.subtitles, now.foreign), move |m, reply, _| {
+                m.look_out(&reply);
+                m.outlook.land(turn, reply);
+            });
+        });
+    }
+}
+
+/// How many files lack one of these languages, and how long it takes until they have them. Nobody should be surprised.
+fn outlook(m: &Model, l: &Look) -> Option<El> {
+    let now = m.chosen_reading();
+    if now.subtitles.is_empty() {
+        return Some(l.soft("arrtery looks for no subtitles. What is there already stays."));
+    }
+    if now.only_new {
+        return Some(l.soft("Only what comes from now on gets them. What is here already is left as it is, until you ask for it."));
+    }
+    let o = m.outlook.value.as_ref()?;
+    let mut said = vec![match o.files {
+        0 => "Everything you have has these already.".to_owned(),
+        1 => "1 video lacks one of these.".into(),
+        n => format!("{} lack one of these.", words::count(n as i64, "video")),
+    }];
+    if !o.said.is_empty() {
+        said.push(o.said.clone());
+    }
+    if o.unseen > 0 {
+        said.push(format!("arrtery has not looked into {} yet.", words::count(o.unseen as i64, "video")));
+    }
+    let faded = if m.outlook.asking { 0.5 } else { 1.0 };
+    Some(l.soft(said.join(" ")).key("outlook").live_region(rune::LiveRegion::Polite).opacity(faded))
+}
+
+/// What most people never need: whom subtitles are for, and which files get them.
+fn finer(m: &Model, l: &Look) -> El {
+    let now = m.chosen_reading();
+    let kinds = [(Deaf::Either, "Whichever fits best"), (Deaf::Rather, "Rather those"), (Deaf::Never, "Never those")]
+        .map(|(is, words)| chip(l, format!("{is:?}"), words, now.deaf == is, move |m: &mut Model| m.draft.deaf = Some(is)));
+    let (foreign, only_new) = (now.foreign, now.only_new);
+    col()
+        .key("finer")
+        .w_full()
+        .gap(26.0)
+        .child(
+            col()
+                .w_full()
+                .gap(14.0)
+                .child(l.heading("For whoever does not hear well"))
+                .child(l.soft("Some subtitles also say what can be heard: a door, a song, who is speaking."))
+                .child(chips("Subtitles for whoever does not hear well", kinds)),
+        )
+        .child(switch(
+            l,
+            "foreign",
+            "Also those for what is said in another language",
+            "Where a film speaks a language from above and only a few lines are in another, there are subtitles for just those lines.",
+            foreign,
+            move |m: &mut Model| {
+                m.draft.foreign = Some(!foreign);
+                m.look_out_for_languages();
+            },
+        ))
+        .child(switch(
+            l,
+            "only_new",
+            "Only for what is new from now on",
+            "Without this, arrtery also looks for what your library lacks, a little every day.",
+            only_new,
+            move |m: &mut Model| m.draft.only_new = Some(!only_new),
+        ))
+}
+
 pub fn languages(m: &Model, l: &Look) -> Page {
     let now = sound(m);
     let mut spoken = vec![chip(l, "original", "As it was made", now.is_none(), |m: &mut Model| m.desk.sound = Some(None))];
-    spoken.extend(words::LANGUAGES.iter().map(|(code, name)| {
+    // How a country speaks a language is no language of its own to whoever names a copy.
+    spoken.extend(words::LANGUAGES.iter().filter(|(code, _)| !code.contains('-')).map(|(code, name)| {
         chip(l, format!("sound-{code}"), *name, now.as_deref() == Some(code), move |m: &mut Model| {
             m.desk.sound = Some(Some((*code).into()))
         })
     }));
     let was = m.languages.value.as_ref();
-    let changed = was.is_some_and(|was| was.sound != now || was.subtitles != m.chosen_languages());
+    let changed = was.is_some_and(|was| *was != Languages { sound: now.clone(), ..m.chosen_reading() });
+    let more = if m.hand.is_open("finer") {
+        finer(m, l)
+    } else {
+        row().child(Button::new("more", "More choices", Loud::Soft).small().go(l, |m: &mut Model| m.hand.turn("finer")))
+    };
     let body = col()
         .w_full()
         .gap(36.0)
-        .child(col().w_full().gap(14.0).child(l.heading("Subtitles in")).child(choices::languages(m, l)))
+        .child(
+            col()
+                .w_full()
+                .gap(14.0)
+                .child(l.heading("Subtitles in"))
+                .child(choices::languages(m, l).key("which"))
+                .child_if(outlook(m, l).filter(|_| !changed))
+                .child(row().key("more").w_full().pt(if m.hand.is_open("finer") { 22.0 } else { 4.0 }).child(more)),
+        )
         .child(hair(l))
         .child(
             col()
@@ -237,10 +339,11 @@ pub fn languages(m: &Model, l: &Look) -> Page {
         ask: "Which languages you like.".into(),
         why: "arrtery adds subtitles to everything that does not have them yet. What is there already stays.".into(),
         body,
-        main: Some(save(l, m, changed, |m, _| {
+        // What it means stands where it is saved: under forty languages nobody would see it.
+        main: Some(col().w_full().gap(12.0).child_if(outlook(m, l).filter(|_| changed)).child(save(l, m, changed, |m, _| {
             let sound = sound(m);
             m.keep_languages(sound, saved);
-        })),
+        }))),
         skip: None,
     }
 }

@@ -1,0 +1,138 @@
+/// Which language some words are in: by their letters, and where many languages share those, by the small words that no
+/// sentence does without. It is a guess that knows when it is one. Languages that are nearly the same are not told apart.
+namespace captions
+
+/// `sure`: it can hardly be anything else, but for its near kin. `alone`: and not those either.
+@derive(Eq, Show) pub struct Guess { language: str = "", sure: bool = false, alone: bool = false }
+
+/// So few words say nothing.
+const FEWEST: u64 = 60
+
+/// The commonest words of films in each. A word that two of them share counts for both.
+const SMALL_WORDS: [(str, str); 26] = [
+    ("en", "the you i to a it of and is that in what we me this he for my your on have do no don't was are be not with it's i'm know can but all so just there here like they if she him her get go up out about when then has will got")
+    ("es", "de que no a la el es y en lo un por qué me una te los se con para mi está si bien pero yo eso las sí su tu aquí del al como más esto ya todo esta muy hay ahora algo estoy tengo cuando alguien nadie tiene tienes estaba entonces otra otro puede ser he ha")
+    ("fr", "de je est pas le vous la tu que un il et à a ne les ce en on ça une ai pour des moi qui nous mais y me dans du bien elle si tout plus non mon suis te au avec oui va toi fait c'est j'ai quand alors était êtes avez cette être rien")
+    ("de", "ich sie das ist du nicht die und es der was wir zu ein er in mir mit ja wie den auf mich dass so hier eine wenn hat all sind von dich war haben für an habe da nein bin noch dir uns sich nur einen kann auch dann als jemand niemand schon sehr hast wird mal")
+    ("nl", "ik je het de dat is een niet en van wat we in ze hij op te zijn er maar die heb voor met als ben was mijn u aan hem hebben om jij hier naar dan weet kan nog ja nee geen wil moet zo wel gaan heeft iemand niemand toen dit deze doen waar goed")
+    ("it", "che non di è la il un a per in sono mi ho si lo ma ti le ha cosa una con no da se come io ci questo qui bene tu sei del me mio al solo hai più perché quando della gli fatto tutto anche era allora qualcuno nessuno questa quello")
+    ("pt", "que não o de a é e eu um do para se me uma está com os no por na bem em você te ele isso ela aqui sim mas as foi da como mais meu estou isto tem vou muito são já nós tudo quando então alguém ninguém era ser")
+    ("sv", "jag det är du inte att en och har vi på i för han vad med mig som här om dig var den så till kan de ni ska ett men av vill nu ja nej vet hon där bara från din min då")
+    ("no", "jeg det er du ikke en og har vi på til med for han deg meg hva som å av at den så kan de hvor vil var et om skal her men ja nei vet hun din min bare noe være dere hvis")
+    ("da", "jeg det er du ikke en og har vi på til med for han dig mig hvad som at af den så kan de hvor vil var et om skal her men ja nej ved hun din min bare noget være der hvis af")
+    ("fi", "ei on se hän että ja en mitä minä sinä olen tämä oli mutta niin sen ole hyvä kun mikä nyt minun ne olet jos voi kuin vain me te mutta siitä sitä tule tiedän täällä kyllä sinun")
+    ("is", "ég að það er ekki þú og í hann við á um til var þetta mér með sem hvað af en þér eru vera hún þig mig fyrir svo hér ert já nei hefur")
+    ("pl", "nie to się w na i że co jest jak ja z do tak mnie za o ale mam ty tu po czy ten był go dla tego już być jestem może jej ci od tylko dobrze wiem masz tym że kiedy ktoś był nikt gdzie ma znaczy")
+    ("cs", "to je se že co na v jsem a ne nic tak jo si ale mi jak já s z do by za mě ty byl jsi o jsme už tady bude jen když máš vím protože chci není")
+    ("sk", "to je sa že čo na v som a nie nič tak si ale mi ako ja s z do by za ma ty bol o sme už tu bude len keď máš viem pretože chcem nie ste")
+    ("hu", "a nem az hogy és ez egy van is mit de igen meg csak én mi itt ha vagy ki volt már kell el te azt jó most neki nincs ezt vagyok fel tudom miért le")
+    ("ro", "nu să și de a o e în ce la că un cu am ai este mai pe eu te mă o fi din dar ne aici bine pentru asta ești sunt cum fost ăsta când știu")
+    ("tr", "bir bu ne ve için mi o da de ben sen evet var hayır değil çok daha ama gibi seni beni bana sana kadar iyi şey neden burada nasıl biz şimdi onu yok")
+    ("hr", "je ne da i se u to sam na što mi si ti za on od su sa ja bi kako nije ali ako samo smo tako ovo me te li koji nema znam sve bio dobro gdje može hvala")
+    ("sl", "je ne da in se v to sem na kaj mi si ti za bi pa so kako ni če samo smo tako me te ki vse bil dobro kje lahko hvala še že tukaj ampak nisem bom")
+    ("et", "ei on ma sa ja see et mis oli ta kui me aga siis mida nii seda pole oma olen kas ka siin mul kes te nad hästi välja jah")
+    ("lv", "ir es un tu ka tas nav ko par no man to vai mēs bet uz kas jā ar kā viņš tev nē lai mani ja tikai šeit ļoti labi bija")
+    ("lt", "ir tai ne aš kad tu yra ką su kaip man į mes jis taip bet iš jei buvo ar tik čia mane tau gerai labai savo ji jūs nėra")
+    ("id", "aku kau tidak yang itu ini di dan apa ada untuk dia kita ya akan dengan saya bisa dari ke anda mereka jangan kami sudah tahu tak hanya harus lagi")
+    ("vi", "không tôi anh là có và một cô em gì này đó của cho đi được ở ta các đã với làm người chúng nó phải sẽ thì con mà ông đang rồi")
+    ("ca", "no que és de la a el i en un què per una ho em amb està si això més el les ha és els tinc aquí molt però hi jo bé")
+]
+
+fn tongue_of(text: str) -> Guess {
+    let by_letters = script_of(text)
+    if by_letters is .Some(g) { return g }
+    let known: Map<str, Vec<u64>> = Map.new()
+    for i in 0..SMALL_WORDS.len {
+        for w in SMALL_WORDS[i].1.split(" ") {
+            let in_these = known.get_cloned(w) ?? []
+            if !in_these.contains(i) { in_these.push(i) }
+            known.insert(w.clone(), in_these)
+        }
+    }
+    let hits: Vec<u64> = Vec.filled(SMALL_WORDS.len, 0u64)
+    let total: u64 = 0
+    for raw in std.text.lower(text).replace("’", "'").replace("\n", " ").replace("<", " ").replace(">", " ").split(" ") {
+        let w = raw.trim_matches(".,;:!?¡¿\"'()[]-–—…*♪#«»„“”/0123456789")
+        if w == "" { continue }
+        total += 1
+        if known.get_cloned(w) is .Some(those) { for i in those { hits[i] += 1 } }
+        // "l'autre" and "dell'acqua" say more by what stands in front.
+        else if known.get_cloned(w[..w.find("'") ?? 0].clone()) is .Some(those) { for i in those { hits[i] += 1 } }
+    }
+    let best: u64 = 0
+    for i in 0..hits.len() { if hits[i] > hits[best] { best = i } }
+    if total == 0 || hits[best] * 12 < total { return Guess {} }
+    let language = SMALL_WORDS[best].0.clone()
+    let (next, kin) = (0u64, 0u64)
+    for i in 0..hits.len() {
+        if i == best { continue }
+        if are_kin(language, SMALL_WORDS[i].0) { kin = std.num.max(kin, hits[i]) } else { next = std.num.max(next, hits[i]) }
+    }
+    let sure = total >= FEWEST && hits[best] * 7 >= total && hits[best] * 2 >= next * 3
+    Guess { language, sure, alone: sure && hits[best] * 4 >= kin * 5 }
+}
+
+/// So near to each other that a small list of words cannot say which it is.
+const KIN: [str; 6] = ["no nb nn da", "cs sk", "hr sr bs sl", "id ms", "pt gl", "ca es oc"]
+/// Whether two languages are one, or so near that nobody here can tell them apart. "pt-br" and "pt" are one.
+pub fn are_kin(a: str, b: str) -> bool {
+    let (x, y) = (front_of(std.text.ascii_lower_str(a)), front_of(std.text.ascii_lower_str(b)))
+    if x == y { return true }
+    for k in KIN {
+        let all = k.split(" ")
+        if all.contains(x) && all.contains(y) { return true }
+    }
+    false
+}
+
+struct Seen {
+    latin: u64 = 0, cyrillic: u64 = 0, greek: u64 = 0, hebrew: u64 = 0, arabic: u64 = 0, thai: u64 = 0, hindi: u64 = 0, bengali: u64 = 0, tamil: u64 = 0, telugu: u64 = 0, malayalam: u64 = 0
+    han: u64 = 0, kana: u64 = 0, hangul: u64 = 0, georgian: u64 = 0, armenian: u64 = 0
+}
+/// Letters that only one language, or one of a few, has.
+fn script_of(text: str) -> Option<Guess> {
+    let n = Seen {}
+    let marks: Map<u32, u64> = Map.new()
+    for one in text.chars() {
+        let c: u32 = one
+        if c < 0x41 { continue }
+        if c < 0x250 { if std.text.is_alphanumeric(one) { n.latin += 1 } }
+        else if c >= 0x370 && c < 0x400 { n.greek += 1 }
+        else if c >= 0x400 && c < 0x530 { n.cyrillic += 1; marks.insert(c, (marks.get_cloned(c) ?? 0) + 1) }
+        else if c >= 0x530 && c < 0x590 { n.armenian += 1 }
+        else if c >= 0x590 && c < 0x600 { n.hebrew += 1 }
+        else if c >= 0x600 && c < 0x700 { n.arabic += 1; marks.insert(c, (marks.get_cloned(c) ?? 0) + 1) }
+        else if c >= 0x900 && c < 0x980 { n.hindi += 1 }
+        else if c >= 0x980 && c < 0xA00 { n.bengali += 1 }
+        else if c >= 0xB80 && c < 0xC00 { n.tamil += 1 }
+        else if c >= 0xC00 && c < 0xC80 { n.telugu += 1 }
+        else if c >= 0xD00 && c < 0xD80 { n.malayalam += 1 }
+        else if c >= 0xE00 && c < 0xE80 { n.thai += 1 }
+        else if c >= 0x10A0 && c < 0x1100 { n.georgian += 1 }
+        else if c >= 0x3040 && c < 0x3100 { n.kana += 1 }
+        else if c >= 0x4E00 && c < 0xA000 { n.han += 1 }
+        else if c >= 0xAC00 && c < 0xD7B0 { n.hangul += 1 }
+    }
+    let all: Vec<(str, u64)> = [("el", n.greek), ("cyrillic", n.cyrillic), ("he", n.hebrew), ("arabic", n.arabic), ("th", n.thai), ("hi", n.hindi), ("bn", n.bengali), ("ta", n.tamil), ("te", n.telugu), ("ml", n.malayalam), ("ko", n.hangul), ("ka", n.georgian), ("hy", n.armenian), ("ja", n.kana), ("zh", n.han)]
+    let (name, most) = ("", 0u64)
+    for a in all { if a.1 > most { name = a.0.clone(); most = a.1 } }
+    // Japanese is written with both. A few of its letters settle it.
+    if name == "zh" && n.kana * 20 > n.han { name = "ja"; most += n.kana }
+    if name == "ja" { most = n.kana + n.han }
+    if most == 0 || most * 2 < n.latin { return .None }
+    // Names and songs are often written in our letters, also where nothing else is.
+    let sure = most >= 40 && most > n.latin
+    if name == "cyrillic" {
+        let (own_uk, own_be, own_sr, own_mk, own_ru) = (of_these(marks, "їєґ"), of_these(marks, "ў"), of_these(marks, "љњћђ"), of_these(marks, "ќѓѕ"), of_these(marks, "ыэё"))
+        name = if own_be * 100 > most { "be" } else if own_uk * 200 > most { "uk" } else if own_mk * 400 > most { "mk" } else if own_sr * 200 > most { "sr" } else if own_ru * 100 > most { "ru" } else { "bg" }
+        // Without a letter of their own it may be any of the last three.
+        return .Some(Guess { sure: sure && !(name == "bg" && most < 400), alone: sure && name != "bg", language: name })
+    }
+    if name == "arabic" { name = if of_these(marks, "ٹڈڑےں") * 100 > most { "ur" } else if of_these(marks, "پچژگک") * 60 > most { "fa" } else { "ar" } }
+    .Some(Guess { language: name, sure, alone: sure })
+}
+fn of_these(marks: Map<u32, u64>, letters: str) -> u64 {
+    let sum: u64 = 0
+    for n in scalars(letters) { sum += marks.get_cloned(n) ?? 0 }
+    sum
+}

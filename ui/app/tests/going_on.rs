@@ -566,7 +566,8 @@ fn the_page_of_a_title_says_what_is_in_the_file_and_where_it_is() {
     let mut rt = open(&stage, Route::Title(14));
     for words in [
         "1080p, 25 GB",
-        "English in the file, Dutch beside it",
+        "In the file. They are pictures, and some players have to convert the video to show them.",
+        "Beside it, from arrtery",
         "/media/films/Salt and Satellites (2025)/Salt and Satellites (2025) - 1080p.mkv",
         "Robin",
     ] {
@@ -578,7 +579,8 @@ fn the_page_of_a_title_says_what_is_in_the_file_and_where_it_is() {
     stage.say("GET /api/titles/14", with("title.film.json", |t| t["unit"]["file"]["tracks"] = json!([])));
     press(&mut rt, "button", "Back to the title");
     see(&rt, "1080p, 25 GB");
-    assert!(!sees(&rt, "Subtitles") && !sees(&rt, "Sound"));
+    see(&rt, "Nobody has looked into this file yet");
+    assert!(!sees(&rt, "Sound"));
 }
 
 #[test]

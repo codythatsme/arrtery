@@ -40,8 +40,12 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] A household lives with it for a simulated week, with services that go away and arrtery killed every day, and nothing grows that should not, and nothing gets stuck (`./dev week`, by hand)
 
 ## 4. Subtitles
-- [ ] Wanted languages are found, checked against the file and placed beside it
-- [ ] Languages already inside the file are left alone
+- [x] Wanted languages are found, checked against the file and placed beside it (this and all below: `tests/e2e/test_subtitles.py`)
+- [x] Languages already inside the file are left alone, and so is what somebody put beside it
+- [x] What came is looked at before it is believed: another language, another film, two halves, nothing but advertisements
+- [x] A day's allowance is shared: what comes tonight and what people watch before the rest, and Settings says beforehand what another language takes
+- [x] They follow their video when it is moved, replaced or removed, and killing arrtery on the way leaves neither half a file nor two
+- [x] On the page of a title: what is there, what is missing and why, look now, choose yourself, and "these are wrong" (in a real browser: `test_in_a_browser.py`)
 
 ## 5. Our own grabbers
 - [ ] A Usenet engine passes the grabber laws and replaces SABnzbd without a change to `core`
@@ -66,7 +70,13 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - What a media server in a container calls our folders has to be typed in. arrtery could guess it from the folders of its libraries, and says so only when the first new file is not taken up.
 - While a large file is copied the page says that it is being checked, and not how far the copy is.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
-- OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
+- OpenSubtitles puts a word of its own into what people fetch who do not pay for it. arrtery leaves that in, because doing without it is what they sell. Their terms do not speak of it as far as we could read them; whoever registers arrtery there should ask.
+- Subtitles in Chinese, Japanese or Korean that were not saved as UTF-8 or UTF-16 are refused, and the next ones are tried: the tables for the old ways are large.
+- Subtitles that are a few seconds too early or late throughout are not noticed. One would have to listen to the sound, or compare them with others known to be right.
+- Subtitles that fit are never traded for ones that fit better, only when somebody says that they are wrong.
+- Whether Plex tells `pt-BR` from `pt` in the name of a file is not in what we could read of its documentation. Emby's names `zh-CN` and `zh-TW`, and Jellyfin's `en_us`.
+- Where the lists of OpenSubtitles and of arrtery count episodes differently, those of the wrong number are refused by the episode's name, but those of the right one are not looked for under their number there.
+- Every video is looked into once more after this version arrives, because until now it was not written down how fast it runs and which subtitles in it are drawn. Until that is done nobody looks for its subtitles.
 - Two people who are taken for one because they have one name cannot be told apart again, only the other way round, under Settings.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.

@@ -165,6 +165,18 @@ _Avoid_: seeding, completed
 **Track**:
 Subtitles or sound in one language, inside a File or beside it.
 
+**Caption**:
+Subtitles that somebody offers. Beside a video they are a Track.
+_Avoid_: subtitle result, release
+
+**Need**:
+Subtitles that a File should have and has not: a language, and whether they are for all that is said or only for what is in another language.
+_Avoid_: missing subtitle
+
+**Quest**:
+What is remembered of looking for a Need at one place: when, how often, and why there are none. What a Hunt is for a Unit.
+_Avoid_: search history
+
 **Media Server**:
 A Part that plays the library, such as Plex.
 _Avoid_: player

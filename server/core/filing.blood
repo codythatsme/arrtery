@@ -196,7 +196,7 @@ fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
     if of == "" && alone && r.take.len() == 1 { of = r.take[0].path.clone() }
     let stem = without_ending(name_of(of))
     let tail = behind(name, stem) ?? name.clone()
-    let language = language_in(tail)
+    let language = language_behind(tail)
     if of == "" || language == "" {
         r.ignored.push(Ignored { path: p.path.clone(), why: if of == "" { "Subtitles for nothing that was taken." } else { "Subtitles that do not say their language." } })
         return
@@ -222,6 +222,7 @@ fn behind(name: str, stem: str) -> Option<str> {
 fn is_about_subtitles(rest: str, counted: bool) -> bool {
     let word = ""
     let may = counted
+    let first = short_tongue(rest)
     for c in "${std.text.lower(rest)} ".chars() {
         if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
         if word == "" { continue }
@@ -230,16 +231,16 @@ fn is_about_subtitles(rest: str, counted: bool) -> bool {
             may = true
         }
         let number = word.len() < 4 && std.text.skip_bytes(word, 0, { b => b >= '0' && b <= '9' }) == word.len()
-        let known = word == "" || if number { may } else { SAID_OF_THEM.find_index({ w => w == word }) is .Some(_) || language_in(word) != "" }
+        let known = word == "" || if number { may } else { SAID_OF_THEM.find_index({ w => w == word }) is .Some(_) || language_in(word) != "" || (first != "" && word == first) }
         if !known { return false }
         may = true
         word = ""
     }
     true
 }
-const SAID_OF_THEM: [str; 33] = [
+const SAID_OF_THEM: [str; 35] = [
     "sdh", "cc", "hi", "forced", "foreign", "full", "default", "normal", "signs", "songs", "sub", "subs", "subtitle", "subtitles", "und", "undefined"
-    "br", "pt", "us", "gb", "uk", "ca", "la", "latam", "latin", "mx", "be", "ch", "cn", "tw", "hk", "simplified", "traditional"
+    "br", "pt", "us", "gb", "uk", "ca", "la", "latam", "latin", "mx", "be", "ch", "cn", "tw", "hk", "hant", "hans", "simplified", "traditional"
 ]
 
 /// Two-letter code, then every way it is written in file names.
@@ -251,6 +252,22 @@ const LANGUAGES: [str; 37] = [
     "ja jpn japanese", "ko kor korean", "zh chi zho chinese", "vi vie vietnamese", "th tha thai", "id ind indonesian",
     "hr hrv croatian", "sr srp serbian", "sl slv slovenian", "lv lav latvian", "lt lit lithuanian", "fa per fas farsi persian", "bn ben bengali",
 ]
+/// These have codes that are words, or names of films, so they only count right behind the name of a video: ".et.srt".
+const SHORT_ONES: [(str, str); 15] = [
+    ("ta", "Tamil"), ("te", "Telugu"), ("ms", "Malay"), ("ca", "Catalan"), ("et", "Estonian"), ("ml", "Malayalam"), ("mk", "Macedonian"), ("sq", "Albanian"), ("bs", "Bosnian"), ("eu", "Basque")
+    ("gl", "Galician"), ("ka", "Georgian"), ("hy", "Armenian"), ("ur", "Urdu"), ("be", "Belarusian")
+]
+fn short_tongue(tail: str) -> str {
+    if !tail.starts_with(".") { return "" }
+    let bits = std.text.lower(tail).split(".")
+    let code = bits[1].split("-")[0].clone()
+    if SHORT_ONES.find_index({ l => l.0 == code }) is .Some(_) { code } else { "" }
+}
+/// The language that the end of a name says, behind that of its video.
+fn language_behind(tail: str) -> str {
+    let l = language_in(tail)
+    if l != "" { l } else { short_tongue(tail) }
+}
 /// The last language named wins: "Italian.Job.en.srt" is in English.
 fn language_in(tail: str) -> str {
     let found = ""
@@ -290,9 +307,10 @@ priv fn tail_for(language: str, foreign_only: bool, for_deaf: bool, e: str) -> s
     missing: u64 = 0                      // bytes that should come behind its end, going by what it says of itself
     silent: bool = false                  // it has a picture, and nothing to hear
     stands_in: bool = false               // it is small whatever it plays, and only stands for a real one
+    rate: u32 = 0                         // pictures in a thousand seconds: 23976. 0: it does not say
 }
 /// Subtitles or sound inside a file.
-@derive(Eq, Show) pub struct Inside { kind: TrackKind, language: str, for_deaf: bool = false, foreign_only: bool = false }
+@derive(Eq, Show) pub struct Inside { kind: TrackKind, language: str, for_deaf: bool = false, foreign_only: bool = false, pictures: bool = false }
 
 /// Below this no picture is worth the name: 150 thousand bits a second.
 const LEAST_BYTES_PER_SECOND: u64 = 18_750

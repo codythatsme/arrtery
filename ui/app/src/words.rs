@@ -418,6 +418,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
     ("ar", "Arabic"),
     ("bn", "Bengali"),
+    ("pt-br", "Brazilian Portuguese"),
     ("bg", "Bulgarian"),
     ("ca", "Catalan"),
     ("zh", "Chinese"),

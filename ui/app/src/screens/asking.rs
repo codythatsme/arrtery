@@ -30,6 +30,10 @@ pub struct Asking {
     pub sure: bool,
     /// The offer they chose, while the server hears of it.
     pub taking: Option<String>,
+    /// The language they look for subtitles in, when it is not the one that is missing.
+    pub language: Option<String>,
+    /// The languages this one should have, while they choose.
+    pub languages: Option<Vec<String>>,
 }
 
 impl Model {

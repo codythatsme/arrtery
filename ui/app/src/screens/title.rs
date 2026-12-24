@@ -52,7 +52,7 @@ impl Model {
     fn order_of(&self, unit: u64) -> Option<&Order> {
         self.moving().find(|o| o.unit == unit)
     }
-    fn unit_mut(&mut self, id: u64, unit: u64) -> Option<&mut Unit> {
+    pub(super) fn unit_mut(&mut self, id: u64, unit: u64) -> Option<&mut Unit> {
         let t = self.title.get_mut(&id)?.value.as_mut()?;
         t.unit.iter_mut().chain(t.seasons.iter_mut().flat_map(|s| &mut s.units)).find(|u| u.id == unit)
     }
@@ -229,6 +229,7 @@ fn more(l: &Look, t: &TitleDetail) -> El {
         .w_full()
         .max_w(TEXT)
         .child(line("quality", "How good it should look", quality, Route::TitleQuality(id)))
+        .child(line("languages", "Which subtitles it should have", super::subtitles::in_short(t), Route::TitleLanguages(id)))
         .child_if(
             seen.then(|| line("watched", "Who watched it", "And when, and how far they got".into(), Route::Watching(Whose::Title(id)))),
         )
@@ -373,10 +374,10 @@ fn copy(file: &VideoFile) -> String {
     }
 }
 
-/// The languages of one kind that are in a file or beside it.
-fn spoken(file: &VideoFile, kind: TrackKind, inside: Option<bool>) -> Vec<String> {
+/// The languages that can be heard in a file.
+fn spoken(file: &VideoFile) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for t in file.tracks.iter().filter(|t| t.kind == kind && inside.is_none_or(|is| t.inside == is)) {
+    for t in file.tracks.iter().filter(|t| t.kind == TrackKind::Sound) {
         let name = words::language(&t.language);
         if !names.contains(&name) {
             names.push(name);
@@ -384,30 +385,14 @@ fn spoken(file: &VideoFile, kind: TrackKind, inside: Option<bool>) -> Vec<String
     }
     names
 }
-/// "English", "English in the file, Dutch beside it", "None".
-fn subtitles(file: &VideoFile) -> String {
-    let (inside, beside) = (spoken(file, TrackKind::Subtitles, Some(true)), spoken(file, TrackKind::Subtitles, Some(false)));
-    match (inside.is_empty(), beside.is_empty()) {
-        (true, true) => "None".into(),
-        (false, true) => words::listed(&inside),
-        (true, false) => format!("{}, beside the file", words::listed(&beside)),
-        (false, false) => format!("{} in the file, {} beside it", words::listed(&inside), words::listed(&beside)),
-    }
-}
-
 /// What is really there of one unit, line by line, and who saw it.
 fn facts(m: &Model, l: &Look, unit: &Unit, now: i64) -> Option<El> {
     let mut lines: Vec<(&str, String)> = Vec::new();
     if let Some(file) = &unit.file {
         lines.push(("Copy", copy(file)));
-        let sound = spoken(file, TrackKind::Sound, None);
-        let looked_into = !sound.is_empty();
-        if looked_into {
+        let sound = spoken(file);
+        if !sound.is_empty() {
             lines.push(("Sound", words::listed(&sound)));
-        }
-        // Of a file nobody has looked into yet it is not known that there are none.
-        if looked_into || file.tracks.iter().any(|t| t.kind == TrackKind::Subtitles) {
-            lines.push(("Subtitles", subtitles(file)));
         }
         lines.push(("Where", file.path.clone()));
     } else if let Some(at) = unit.next_try {
@@ -435,7 +420,12 @@ fn facts(m: &Model, l: &Look, unit: &Unit, now: i64) -> Option<El> {
 }
 
 fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
-    col().w_full().gap(20.0).child(ways(m, l, t, unit)).child_if(facts(m, l, unit, now))
+    col()
+        .w_full()
+        .gap(20.0)
+        .child(ways(m, l, t, unit))
+        .child_if(facts(m, l, unit, now))
+        .child_if(super::subtitles::block(m, l, t, unit, now).map(|b| b.pt(12.0)))
 }
 
 fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
@@ -606,7 +596,12 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool
     if open && can {
         let left = if l.wide { 40.0 } else { 0.0 };
         let inside = col().key("inside").w_full().pl(left).pb(20.0).gap(14.0).transition(rune::Transition::opacity());
-        out = out.child(inside.child_if(facts(m, l, u, now)).child(ways(m, l, t, u)));
+        out = out.child(
+            inside
+                .child_if(facts(m, l, u, now))
+                .child(ways(m, l, t, u))
+                .child_if(super::subtitles::block(m, l, t, u, now).map(|b| b.pt(10.0))),
+        );
     }
     out
 }

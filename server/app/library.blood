@@ -19,7 +19,7 @@ const FIND_ONE: u32 = 80
 const TAKE_OUT: u32 = 81
 
 /// Everything the library does by itself, until `Errands` is closed.
-pub fn tend_library(development: bool, home: str) needs { native.Db, native.Disk, arrtery.Web, Catalogues, Searches, Errands, Doings, Roots, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+pub fn tend_library(development: bool, home: str) needs { native.Db, native.Disk, arrtery.Web, Catalogues, Searches, Errands, Doings, Roots, Texts, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     scope {
         let shows = fork { keep_stock("tv") }
         let films = fork { keep_stock("films") }
@@ -27,12 +27,14 @@ pub fn tend_library(development: bool, home: str) needs { native.Db, native.Disk
         let painting = fork { paint_library(development, home) }
         let finding = fork { find_things(home) }
         let opening = fork { open_videos(development) }
+        let texts = fork { mind_texts(development) }
         shows.join_ok()
         films.join_ok()
         reading.join_ok()
         painting.join_ok()
         finding.join_ok()
         opening.join_ok()
+        texts.join_ok()
     }
 }
 
@@ -159,10 +161,11 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Desks, Now
     let around = abroad()?.around(f.title.name.kind, f.around)
     let s = core.summary(f.title, f.units, around, now)
     let tracks = store.tracks_of(id.n)?
+    let short = shortcomings(id)?
     let seen_by = store.watchers(id.n)?
     let roots = store.roots()?
     let units: Vec<UnitSaid> = []
-    for u in f.units { units.push(unit_said(f.title, u, around, tracks, seen_by, roots, now)) }
+    for u in f.units { units.push(unit_said(f.title, u, around, tracks, short, seen_by, roots, now)) }
     let unsure: Vec<UnsureSaid> = []
     // How the videos of one folder are counted is one question, however many hang on it.
     let alike: Vec<(str, u64)> = []
@@ -204,7 +207,7 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Desks, Now
     answer(TitleSaid {
         id: id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(id.n, f.poster != ""), about: f.title.about.clone(), minutes: f.title.minutes, ended: f.title.ended
         ids: pairs_said(f.title.name.ids), status: s.is.text(), said: if s.is == .Here && s.here < s.units { some_text(s.said) } else { worth_saying(s.is, s.said) }, here: s.here + s.suspect, of: s.units, bytes
-        want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: OwnQuality { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, unsure
+        want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: OwnQuality { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })
 }
@@ -215,19 +218,26 @@ fn want_said(wants: Vec<core.Want>) -> str {
     if yes.any({ w => w.of is .New }) { return "new" }
     if yes.is_empty() { "none" } else { "some" }
 }
-fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, roots: Vec<store.Root>, now: u64) -> UnitSaid needs { Desks } {
-    let s = core.status(t, u, a, now)
-    // Of several copies the sharpest is shown.
-    let file: Option<FileSaid> = .None
+/// Of several copies the sharpest is shown.
+fn best_file(files: Vec<core.File>, unit: core.UnitId) -> Option<core.File> {
+    let out: Option<core.File> = .None
     let best: u64 = 0
-    for f in a.files {
-        if !f.units.contains(u.id) { continue }
+    for f in files {
+        if !f.units.contains(unit) { continue }
         let rank = 1 + (if f.look is .Some(l) { core.step_of(l) * 2 + 2 } else { 0 }) + (if f.suspect() { 0 } else { 1 })
         if rank <= best { continue }
         best = rank
-        let mine = tracks.filter({ x => x.file == f.id.n }).map({ x => TrackSaid { kind: x.kind.clone(), language: x.language.clone(), inside: x.inside } })
+        out = .Some(f.clone())
+    }
+    out
+}
+fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, short: Shortcomings, seen_by: Vec<store.Watcher>, roots: Vec<store.Root>, now: u64) -> UnitSaid needs { Desks } {
+    let s = core.status(t, u, a, now)
+    let file: Option<FileSaid> = .None
+    if best_file(a.files, u.id) is .Some(f) {
+        let mine = tracks.filter({ x => x.file == f.id.n }).map({ x => TrackSaid { id: x.id, kind: x.kind.clone(), language: x.language.clone(), inside: x.inside, for_deaf: x.for_deaf, foreign_only: x.foreign_only, pictures: x.pictures, ours: x.ours } })
         let top = if roots.find({ r => r.id == f.place.root }) is .Some(r) { "${r.path}/" } else { "" }
-        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path: "$top${f.place.path}", tracks: mine })
+        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path: "$top${f.place.path}", tracks: mine, lacks: short.lacks(f, tracks, now) })
     }
     let (got, bytes): (Option<u64>, Option<u64>) = (.None, .None)
     if s.is == .Fetching {

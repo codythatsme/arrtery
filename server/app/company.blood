@@ -1,4 +1,4 @@
-/// The loops that stay with one connection each: with a media server, with a list of wishes, with a messenger. One that
+/// The loops that stay with one connection each: with a media server, with a list of wishes, with a messenger, with a subtitle site. One that
 /// hangs keeps nobody waiting but itself. Beside them, the small chores that belong to none of them.
 namespace app
 
@@ -96,8 +96,8 @@ fn Visit.heard(v: Visit, snag: Option<arrtery.Snag>) needs { native.Db, Now, Bel
 struct Chores { tie_at: u64 = 0, library: u64 = 0, waiting: u64 = 0, needs_at: u64 = 0 }
 
 /// Runs until `Company.close`.
-pub fn keep_company(development: bool, home: str) needs { Company, native.Db, Outside, Catalogues, Errands, Roots, Minding, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
-    scope {
+pub fn keep_company(development: bool, home: str) needs { Company, native.Db, native.Disk, Outside, Catalogues, Errands, Roots, Texts, Minding, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    provide { Puts.Remembered } { provide { Disk.Rooted(development) } { scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         let chores = Chores {}
         while Company.rest(1_000) {
@@ -115,12 +115,12 @@ pub fn keep_company(development: bool, home: str) needs { Company, native.Db, Ou
             }
         }
         for t in move all { (move t).join_ok() }
-    }
+    } } }
 }
 /// Whoever really uses a connection knows how it is. `mind` asks all others.
-pub fn has_a_loop(r: arrtery.Role) -> bool { r is .MediaServer | .Requests | .Notifier }
+pub fn has_a_loop(r: arrtery.Role) -> bool { r is .MediaServer | .Requests | .Notifier | .Subtitles }
 
-fn visit(id: u64, development: bool, home: str) needs { Company, native.Db, Outside, Catalogues, Errands, Minding, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn visit(id: u64, development: bool, home: str) needs { Company, native.Db, native.Disk, Outside, Catalogues, Errands, Roots, Texts, Puts, core.Disk, Minding, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let wait: u64 = 0
     while Company.rest(wait) {
         wait = 200

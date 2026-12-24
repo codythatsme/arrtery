@@ -1,0 +1,201 @@
+/// arrtery's own subtitles on the disk: putting them beside a video, and keeping them with it. What somebody else put
+/// there is never written over, changed or taken away. docs/architecture.md, "Subtitles".
+namespace app
+
+/// What it takes to go about them.
+pub bundle Shelving = { native.Db, native.Disk, Puts, Roots, core.Disk, std.sys.Fs, std.sys.Random }
+
+/// By what arrtery knows its own again.
+fn print_of_text(bytes: Vec<u8>) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(bytes)
+    "${bytes.len()}-${arrtery.cut(std.enc.hex_32(h.finish()), 0, 32)}"
+}
+/// What is in that place now, or nothing when there is nothing.
+fn print_at(at: arrtery.Place) -> str needs { native.Db, Puts, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
+    let s = spot(at)?
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(s.path(), captions.LARGEST * 2) catch { std.sys.IoError { .. } => return "" }
+    print_of_text([b for b in bytes.view_of()])
+}
+
+/// Puts them where nothing is yet, under a name that every media server understands, and tells everybody. They are in the
+/// books before they are on the disk. `.None`: the video is gone meanwhile.
+fn put_beside(p: store.OwnText, tail: str, text: str, now: u64) -> Option<store.OwnText> needs { Shelving } fails { native.DbTrouble, arrtery.Snag } {
+    let bytes = std.bytes.of_str(text)
+    let stem = core.stem_of(p.video)
+    for n in 1u64..=20 {
+        // The number goes in front: players read a name from its end.
+        let at = arrtery.Place { root: p.at.root.clone(), path: if n == 1 { "$stem$tail" } else { "$stem.$n$tail" } }
+        if core.Disk.stat(at)? is .Some(_) { continue }
+        let own = store.OwnText { at: at.clone(), print: print_of_text(bytes), ..p.clone() }
+        let id = store.place_text(own)? ?? {
+            // The video is no more, or the books still have something in that place which is not there.
+            if store.placed_in(at)? { continue }
+            return .None
+        }
+        own.id = id
+        let done = try write_new(spot(at)?, bytes)
+        if done is .Err(s) {
+            store.text_forgotten(own, false, now)?
+            fail s.clone()
+        }
+        if done is .Ok(yes) && !yes {
+            // Somebody was faster.
+            store.text_forgotten(own, false, now)?
+            continue
+        }
+        if store.text_placed(id, own, now)? { return .Some(own) }
+        core.Disk.remove(at)?
+        store.text_forgotten(own, true, now)?
+        return .None
+    }
+    fail arrtery.Snag { cause: .Storage, said: "There are twenty subtitles of the same name in the library." }
+}
+/// A new file, whole or not at all. False: something has that name already.
+fn write_new(to: Spot, bytes: Vec<u8>) -> bool needs { native.Db, native.Disk, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
+    to.stands()?
+    let folder = to.folder()
+    let half = joined(folder, half_name(my_name(), "subtitles", to.path()))
+    try {
+        if space_at(folder)?.refuses(bytes.len(), to.whose) is .Some(s) { fail s.clone() }
+        let _ = native.Disk.remove(half)?
+        std.sys.Fs.write(half, bytes) catch { std.sys.IoError { kind, .. } => fail gone(kind, folder, to.whose) }
+        native.Disk.fit(half)?
+        native.Disk.settle(half)?
+        try { native.Disk.rename(half, to.path(), false)? } catch { native.DiskTrouble { why, said } => {
+            let _ = native.Disk.remove(half) ?? false
+            if why == .Taken { return false }
+            fail native.DiskTrouble { why, said }
+        } }
+        native.Disk.settle(folder)?
+        true
+    } catch {
+        native.DiskTrouble { why, said } => fail in_words(native.DiskTrouble { why, said }, to.whose)
+        _ => ?
+    }
+}
+
+/// Takes ours away. When somebody has changed the file since, it is theirs and stays. True: it is not there any more.
+fn take_text(p: store.OwnText, now: u64) -> bool needs { Shelving } fails { native.DbTrouble, arrtery.Snag } {
+    if core.Disk.stat(p.at)? is .Some(_) {
+        if print_at(p.at)? != p.print {
+            store.text_forgotten(p, false, now)?
+            return false
+        }
+        core.Disk.remove(p.at)?
+    }
+    store.text_forgotten(p, true, now)?
+    true
+}
+
+// ---- with their video
+
+/// Two copies that run equally long are cut alike, and what was made for one fits the other.
+const EQUALLY_LONG_MS: u64 = 1_500
+
+/// Goes after one whose video was moved, replaced or removed, or that is missing itself. False: it is not time yet.
+fn follow_video(p: store.OwnText, now: u64) -> bool needs { Shelving } fails { native.DbTrouble, arrtery.Snag } {
+    let h = store.heir_of(p)? ?? {
+        // Its title was taken out and the files stay: then so do these, and are the owner's.
+        if core.Disk.stat(p.beside())? is .Some(_) { store.text_forgotten(p, false, now)? } else { let _ = take_text(p, now)? }
+        return true
+    }
+    let f = h.file
+    if f.suspect() { return false }
+    let same = f.id == p.file && f.bytes == p.video_bytes
+    if same && f.place == p.beside() {
+        if core.Disk.stat(p.at)? is .Some(_) { store.text_seen(p)?; return true }
+        // Somebody threw them away. That is an answer, as it is with a video.
+        store.say_of_text(store.Said { file: f.id, need: p.need.clone(), word: .Leave, at: now })?
+        store.text_forgotten(p, true, now)?
+        return true
+    }
+    if !same && !h.opened { return false }
+    let far = std.num.max(f.length_ms, p.video_ms) - std.num.min(f.length_ms, p.video_ms)
+    let fits = same || (f.length_ms > 0 && p.video_ms > 0 && far <= EQUALLY_LONG_MS)
+    if !fits || h.served { return take_text(p, now)? || true }
+    let to = store.OwnText { file: f.id, units: f.units.clone(), video: f.place.path.clone(), video_bytes: f.bytes, video_ms: f.length_ms, at: arrtery.Place { root: f.place.root.clone(), path: "${core.stem_of(f.place.path)}${tail_behind(p)}" }, ..p.clone() }
+    if to.at != p.at {
+        // Moved in the moment before arrtery ended, or by whoever moved the video.
+        let there = core.Disk.stat(to.at)? is .Some(_)
+        if !there && core.Disk.stat(p.at)? is .Some(_) {
+            if print_at(p.at)? != p.print { store.text_forgotten(p, false, now)?; return true }
+            if !core.Disk.relocate(p.at, to.at, false)? { return false }
+        } else if !there || print_at(to.at)? != p.print { return take_text(p, now)? || true }
+    }
+    store.text_follows(p, to, now)?
+    true
+}
+/// ".2.nl.srt" of "Ember (2017).2.nl.srt" beside "Ember (2017).mkv".
+fn tail_behind(p: store.OwnText) -> str {
+    let stem = core.stem_of(p.video)
+    if p.at.path.starts_with(stem) { p.at.path[stem.len()..].clone() } else { core.text_tail(p.need, p.for_deaf, core.ending(p.at.path)) }
+}
+
+/// Longer than this nobody writes a file of a hundred kilobytes.
+const BEING_WRITTEN: u64 = 10
+
+/// What arrtery was putting in its place when it ended.
+fn finish_text(p: store.OwnText, now: u64) needs { Shelving } fails { native.DbTrouble, arrtery.Snag } {
+    if core.Disk.stat(p.at)? is .Some(_) && print_at(p.at)? == p.print { if store.text_placed(p.id, p, now)? { return } }
+    store.text_forgotten(p, false, now)?
+}
+
+/// Keeps arrtery's subtitles with their videos, and finds out which language those are in whose name does not say it.
+/// Until `Errands` is closed. While nothing changes it asks the database a small question now and then, and no disk.
+pub fn mind_texts(development: bool) needs { native.Db, native.Disk, Roots, Errands, Bell, Now, Texts, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+    provide { Puts.Remembered } { provide { Disk.Rooted(development) } {
+        let after = 0u64
+        let later: Vec<(u64, u64)> = []       // those a disk would not let us touch, and until when they wait
+        let wait: u64 = 500
+        while Errands.rest(.Texts, wait) {
+            wait = if development { 300 } else { 20_000 }
+            try {
+                let roots = roots_there()?
+                // Begun, and arrtery ended in between. What was begun a moment ago is somebody's who is at it.
+                for p in store.unplaced()? { if roots.contains(p.at.root) && (p.made + BEING_WRITTEN < Now.seconds() || Now.seconds() < p.made) { finish_text(p, Now.seconds())? } }
+                let at = Now.running()
+                later.retain({ x => x.1 > at })
+                let changed: Vec<str> = []
+                for p in store.adrift()? {
+                    if !roots.contains(p.at.root) || later.any({ x => x.0 == p.id }) { continue }
+                    let done = try { follow_video(p, Now.seconds())? } catch {
+                        arrtery.Snag { said, .. } => {
+                            note("The subtitles ${core.name_of(p.at.path)} have to wait: $said")
+                            false
+                        }
+                        _ => ?
+                    }
+                    if !done { later.push((p.id, at + if development { 1 } else { 300 })); continue }
+                    if store.title_of_file(p)? is .Some(t) { changed.push("title:${t.n}") }
+                }
+                if !changed.is_empty() { Texts.hurry(); Bell.changed(changed) }
+                if store.next_nameless(after, roots)? is .Some(n) {
+                    after = n.id
+                    wait = if development { 20 } else { 1_000 }
+                    read_language(n)?
+                }
+            } catch {
+                native.DbTrouble { said, .. } => { problem("Looking after subtitles: $said"); wait = 30_000 }
+                arrtery.Snag { said, .. } => { problem("Looking after subtitles: $said"); wait = 30_000 }
+            }
+        }
+    } }
+}
+/// The roots whose disk is there.
+fn roots_there() -> Vec<str> needs { native.Db, Roots } fails { native.DbTrouble } {
+    let out: Vec<str> = []
+    for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { out.push(r.id.clone()) } }
+    out
+}
+/// "Ember (2017).srt" does not say which language it is in, but its words do.
+fn read_language(n: store.Nameless) needs { native.Db, Puts, Texts, Bell, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, arrtery.Snag } {
+    let s = spot(arrtery.Place { root: n.root.clone(), path: n.path.clone() })?
+    let bytes = std.sys.Fs.read_regular_bounded(s.path(), captions.LARGEST) catch { std.sys.IoError { .. } => return }
+    let sheet = captions.open(bytes.view_of(), "") catch { captions.Unreadable { .. } => return }
+    let f = sheet.facts()
+    if !f.alone { return }
+    store.name_track(n.id, f.language)?
+    Texts.hurry()
+    Bell.changed(["title:${n.title}"])
+}

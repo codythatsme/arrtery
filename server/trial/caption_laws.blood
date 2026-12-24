@@ -17,6 +17,9 @@ fn not_fetched(law: str, key: str) -> Option<arrtery.Snag> needs { arrtery.Subti
         arrtery.Fault { said, .. } => fail broken(law, "it blames the subtitles: $said")
     }
 }
+fn allowed(law: str) -> Option<arrtery.Allowance> needs { arrtery.Subtitles, Stage } fails { Broken } {
+    try { arrtery.Subtitles.allowance()? } catch { s => { let s = hushed(s)?; fail broken(law, s.said) } }
+}
 
 pub fn subtitles() needs { arrtery.Subtitles, Stage, Shelf } fails { Broken } {
     let both = found("subtitles are found in every language asked for", Shelf.known(), ["en", Shelf.second()])?
@@ -36,7 +39,10 @@ pub fn subtitles() needs { arrtery.Subtitles, Stage, Shelf } fails { Broken } {
     let blamed = try { let _ = arrtery.Subtitles.fetch("999999999999")?; false } catch { arrtery.Snag { .. } => false, arrtery.Fault { .. } => true }
     if !blamed { fail broken("one that is not there is no trouble of ours", "it is said to be") }
 
+    let whole = allowed("what may be fetched can be asked")?
+    if whole is .Some(a) && (a.left > a.per_day || a.left == 0) { fail broken("what may be fetched can be asked", "$a") }
     Shelf.use_up(true)
+    if whole is .Some(_) && !(allowed("what may be fetched can be asked")? is .Some(a) && a.left == 0) { fail broken("a used up allowance is said before anybody tries", "it is not") }
     let spent = not_fetched("a used up allowance is not the subtitles' fault", one[0].key)?
     let still = nothing_found(Shelf.known())
     Shelf.use_up(false)

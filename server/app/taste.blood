@@ -37,22 +37,27 @@ pub fn set_quality(req: http.Request) -> http.Response needs { native.Db, Bell }
     quality()?
 }
 
-@derive(std.Json, Eq, Show) struct Languages { subtitles: Vec<str>, sound: Option<str> }
+/// `deaf`: whether subtitles that also say what can be heard are welcome ("either"), wanted ("rather") or not ("never").
+/// `foreign`: also those only for what is said in another language. `only_new`: what was here before is left alone.
+@derive(std.Json, Eq, Show) struct Languages { subtitles: Vec<str>, sound: Option<str>, deaf: Option<str>, foreign: Option<bool>, only_new: Option<bool> }
 
 pub fn languages() -> http.Response needs { native.Db } fails { native.DbTrouble } {
     let sound = store.advanced()?.sound
-    answer(Languages { subtitles: store.languages()?, sound: if sound.is_empty() { .None } else { .Some(sound) } })
+    let r = store.reading()?
+    answer(Languages { subtitles: r.reads.languages.clone(), sound: if sound.is_empty() { .None } else { .Some(sound) }, deaf: .Some(store.deaf_word(r.reads.deaf)), foreign: .Some(r.reads.foreign), only_new: .Some(r.only_from > 0) })
 }
-pub fn set_languages(req: http.Request) -> http.Response needs { native.Db, Bell } fails { native.DbTrouble, No } {
+/// What is not said of the last three stays as it was.
+pub fn set_languages(req: http.Request) -> http.Response needs { native.Db, Texts, Bell, Now } fails { native.DbTrouble, No } {
     let b = body_of<Languages>(req)?
-    if b.subtitles.len() > 30 { fail bad("subtitles", "Nobody reads that many.") }
-    let list: Vec<str> = []
-    for s in b.subtitles {
-        let code = language_code(s) ?? { fail bad("subtitles", "\"$s\" is no language. They look like en, nl or pt-br.") }
-        if !list.contains(code) { list.push(code) }
-    }
+    let list = languages_in(b.subtitles, "subtitles")?
+    let r = store.reading()?
+    if b.deaf is .Some(word) { r.reads.deaf = match word { "either" => .Either, "rather" => .Rather, "never" => .Never, _ => fail bad("deaf", "It is either, rather or never.") } }
+    if b.foreign is .Some(on) { r.reads.foreign = on }
+    if b.only_new is .Some(on) { r.only_from = if !on { 0 } else if r.only_from > 0 { r.only_from } else { Now.seconds() } }
     let sound = match b.sound { .Some(s) => language_code(s) ?? { fail bad("sound", "\"$s\" is no language. They look like en or nl.") }, .None => "" }
-    store.set_languages(list, sound)?
+    r.reads.languages = list
+    store.set_reading(r, sound)?
+    Texts.hurry()
     store.look_again_since(0)?
     Bell.changed(["languages"])
     languages()?

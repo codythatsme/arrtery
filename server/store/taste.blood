@@ -3,15 +3,32 @@ namespace store
 
 /// Subtitles wanted, best first.
 pub fn languages() -> Vec<str> needs { native.Db } fails { native.DbTrouble } { kept<Vec<str>>("languages")? ?? [] }
-pub fn set_languages(subtitles: Vec<str>, sound: str) needs { native.Db } fails { native.DbTrouble } {
+
+@derive(std.Json) priv struct ReadsText { deaf: str, foreign: bool, only_from: u64 }
+
+/// What people want to read, and from when on: files that were there before `only_from` are left alone. 0: all of them.
+pub struct Reading { reads: core.Reads, only_from: u64 = 0 }
+pub fn reading() -> Reading needs { native.Db } fails { native.DbTrouble } {
+    let r = Reading { reads: core.Reads { languages: languages()? } }
+    if kept<ReadsText>("reads")? is .Some(k) {
+        r.reads.deaf = match k.deaf { "rather" => .Rather, "never" => .Never, _ => .Either }
+        r.reads.foreign = k.foreign
+        r.only_from = k.only_from
+    }
+    r
+}
+/// With the language people want to hear, because they are asked about both at once.
+pub fn set_reading(r: Reading, sound: str) needs { native.Db } fails { native.DbTrouble } {
     let a = advanced()?
     a.sound = sound.clone()
-    let (list, rest) = (std.json.encode(subtitles), std.json.encode(AdvancedText.of(a)))
+    let (list, how, rest) = (std.json.encode(r.reads.languages), std.json.encode(ReadsText { deaf: deaf_word(r.reads.deaf), foreign: r.reads.foreign, only_from: r.only_from }), std.json.encode(AdvancedText.of(a)))
     native.write { mut tx =>
         set_within(mut tx, "languages", list)?
+        set_within(mut tx, "reads", how)?
         set_within(mut tx, "advanced", rest)?
     }?
 }
+pub fn deaf_word(d: core.Deaf) -> str { match d { .Either => "either", .Rather => "rather", .Never => "never" } }
 
 @derive(std.Json) priv struct QualityText { shows: ChoiceText, films: ChoiceText }
 @derive(std.Json) priv struct ChoiceText { look: str, size: str }
