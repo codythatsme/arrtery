@@ -58,8 +58,9 @@ const UNSURE_FOR: u64 = 7 * DAY
 const TOUCH: u64 = MINUTE
 
 /// One look at one grabber, and one careful step for each of its orders, the most urgent first.
-/// Run one of these at a time for each grabber.
-pub fn tend(desk: ConnectionId, me: str, now: u64) -> Round needs { arrtery.Grabber, Shelf, Ledger } {
+/// Run one of these at a time for each grabber. `back`: it began to answer again a moment ago, and at that
+/// moment. Nobody has seen what happened there before.
+pub fn tend(desk: ConnectionId, me: str, now: u64, back: Option<u64> = .None) -> Round needs { arrtery.Grabber, Shelf, Ledger } {
     let r = Round {}
     let v = try { arrtery.Grabber.look()? } catch {
         arrtery.Snag { cause, said, until } => {
@@ -70,18 +71,18 @@ pub fn tend(desk: ConnectionId, me: str, now: u64) -> Round needs { arrtery.Grab
     r.snag = v.snag.clone()
     r.hints = v.hints.clone()
     r.seen = v.jobs.map({ j => j.id.clone() })
-    try { tend_all(mut r, v, desk, me, now)? } catch {
+    try { tend_all(mut r, v, desk, me, now, back)? } catch {
         arrtery.Snag { cause, said, until } => r.ours = .Some(arrtery.Snag { cause, said, until })
     }
     r
 }
 
-fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag } {
+fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64, back: Option<u64>) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag } {
     let mine = Ledger.running(.Some(desk))?
     claim(mut r, v, mine, desk, me, now)?
     r.met = true
     mine.sort_by({ (a: Order, b: Order) -> Ordering => before(a, b) })
-    let together = vanished_together(mine, v, me)
+    let together = vanished_together(mine, v, me, back)
     // First of all, and for all of them, write down who is missing. A look that is cut short after closing one of
     // them would otherwise leave the next look with a single job gone, which means something else.
     for o in mut mine {
@@ -174,9 +175,14 @@ fn claim(mut r: Round, v: arrtery.View, mine: Vec<Order>, desk: ConnectionId, me
 
 /// True when every job we had there is gone in one look. That is a client that lost its list more often than
 /// a person who deleted everything, so nobody is judged by it.
-fn vanished_together(mine: Vec<Order>, v: arrtery.View, me: str) -> bool {
+///
+/// One single job says less. Somebody who removes the only download there is leaves an empty list as well, and does it more
+/// often than any client loses one. But a client only loses its list by ending. So when it went while arrtery was looking all
+/// the time, a person did that; and when nobody was looking and nothing at all is there now, of anybody, either may be true.
+fn vanished_together(mine: Vec<Order>, v: arrtery.View, me: str, back: Option<u64>) -> bool {
     let fresh: u64 = 0
     let known = false
+    let unseen = false                         // it was there before, and nobody has looked at it since
     for o in mine {
         // One that is on its way out was there as well, and its going says as much.
         if o.stage == .Asked { continue }
@@ -185,11 +191,14 @@ fn vanished_together(mine: Vec<Order>, v: arrtery.View, me: str) -> bool {
         let told = o.id.told(me)
         if v.jobs.any({ j => j.id == told }) { return false }
         // One that was missed a moment ago went with the others: some clients show for a while what they last had.
-        if o.absent < GONE_AFTER { fresh += 1 }
+        if o.absent < GONE_AFTER {
+            fresh += 1
+            unseen = unseen || (back is .Some(at) && o.looked <= at)
+        }
         // Some of them may have been written down before arrtery was stopped in the middle of this very look.
         if o.absent > 0 && o.together { known = true }
     }
-    fresh > 1 || known
+    fresh > 1 || known || (fresh == 1 && unseen && v.jobs.is_empty())
 }
 
 fn keep(mut o: Order, news: Vec<News>) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
@@ -336,7 +345,7 @@ fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () 
     o.absent += 1
     o.looked = now
     let ask = o.together && o.absent == GONE_AFTER
-    keep(mut o, if ask { told_people(o, .Question, "{it} vanished from the downloader together with everything else. Did you remove it?", now) } else { quiet() })?
+    keep(mut o, if ask { told_people(o, .Question, "{it} vanished from the downloader, and nothing else is left there. Did you remove it?", now) } else { quiet() })?
 }
 
 /// One look at a job the grabber still has.

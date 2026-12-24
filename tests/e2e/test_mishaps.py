@@ -184,7 +184,7 @@ class Contract(Theirs):
         self.assertTrue([n for n in orders["next"] if n["title"]["id"] == lost])
         kinds = {q["kind"]: q for q in questions}
         real = {"/units/3100/": "/units/{}/".format(have["id"]), "/units/1213/": "/units/{}/".format(have["id"]), "3-SABnzbd_nzo_d4e5f6": strays[0]["id"], "3-SABnzbd_nzo_g7h8i9": strays[0]["id"], "/suggestions/4": "/suggestions/{}".format(suggested[0]["id"]),
-                "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["got"])}
+                "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "1215": str(have["id"]), "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["got"])}
         seen = []
         rows = [r for r in example("index.json") if r["ask"].split(" ")[1].startswith(("/api/orders", "/api/units", "/api/questions", "/api/strays", "/api/suggestions")) or "early" in (r.get("body") or {})]
         # What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
