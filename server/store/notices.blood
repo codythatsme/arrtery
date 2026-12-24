@@ -1,0 +1,93 @@
+/// What is worth telling somebody who is not looking. Each thing is written down once, by what it is about, so nothing
+/// is told twice; and for each messenger how far it got.
+namespace store
+
+fn topic_word(t: core.Topic) -> str {
+    match t {
+        .Needs => "needs"
+        .Asked => "asked"
+        .Ready => "ready"
+    }
+}
+fn topic_of(s: str) -> core.Topic {
+    match s {
+        "asked" => .Asked
+        "ready" => .Ready
+        _ => .Needs
+    }
+}
+fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: str, who: str, at: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = tx.run(sql"INSERT OR IGNORE INTO notice(key, topic, what, part, who, at) VALUES ($key, ${topic_word(topic)}, $what, $part, $who, $at)")?
+}
+
+@derive(sql.Row) struct NoticeRow { id: u64, topic: str, what: str, part: str, who: str, at: u64, key: str }
+/// What a messenger has not told yet. One that is new begins with what comes from now on. What has settled itself
+/// meanwhile is not worth a message any more: somebody said yes, or no.
+pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbTrouble } {
+    if native.value<u64>(sql"SELECT count(*) FROM notified WHERE connection = $connection")? == 0 {
+        let _ = native.run(sql"INSERT OR IGNORE INTO notified(connection, upto) SELECT id, (SELECT coalesce(max(id), 0) FROM notice) FROM connection WHERE id = $connection")?
+        return []
+    }
+    native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM want w WHERE 'want ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: topic_of(r.topic), what: r.what.clone(), part: r.part.clone(), who: r.who.clone(), at: r.at } })
+}
+/// Said before a message is sent: should arrtery end in between, it is lost and not doubled.
+pub fn notified(connection: u64, upto: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE notified SET upto = $upto WHERE connection = $connection")? }
+/// How far it got.
+pub fn notified_upto(connection: u64) -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT coalesce((SELECT upto FROM notified WHERE connection = $connection), 0)")? }
+
+/// Whether anybody would be told. If not, nothing is written down for them.
+pub fn has_listener() -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM notified")? > 0 }
+
+/// arrtery needs the owner, about `key`.
+pub fn note_need(key: str, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    if native.value<u64>(sql"SELECT count(*) FROM notice WHERE key = $key")? > 0 { return }
+    native.write { mut tx => add_notice(mut tx, key, .Needs, said, "", "", now)? }?
+}
+
+@derive(sql.Row) struct NewFileRow { file: u64, title: u64, added: u64 }
+const FILES_TOLD: str = "notices.file"
+const QUESTIONS_TOLD: str = "notices.question"
+
+/// Looks through the files that came since the last time for what somebody had asked for. True: there may be more.
+pub fn note_ready(now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let last = native.value<u64>(sql"SELECT coalesce(max(id), 0) FROM file")?
+    let upto = std.num.parse_u64(setting(FILES_TOLD)? ?? "") ?? { set(FILES_TOLD, "$last")?; return false }
+    if last <= upto { return false }
+    native.write { mut tx => ready_in(mut tx, upto, last, now)? }?
+}
+fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    // What was in the folder before arrtery came was not brought by anybody.
+    let some = tx.rows<NewFileRow>(sql"SELECT f.id AS file, f.title, f.added FROM file f LEFT JOIN root r ON r.id = f.root WHERE f.id > $upto AND (f.brought_by IS NOT NULL OR (r.known = r.path AND f.added > r.came)) AND EXISTS (SELECT 1 FROM want w WHERE w.title = f.title AND w.answer = 'approved') ORDER BY f.id LIMIT 200")?
+    let titles: Vec<u64> = []
+    for s in some { if !titles.contains(s.title) { titles.push(s.title) } }
+    for f in folios_in(mut tx, .These { ids: titles })? {
+        if f.removed { continue }
+        for x in f.around.files {
+            if !some.any({ s => s.file == x.id.n }) { continue }
+            for id in x.units {
+                let .Some(u) = f.units.find({ u => u.id == id }) else { continue }
+                let mine = f.around.wants.filter({ w => w.answer == .Approved && w.covers(f.title, u) })
+                if mine.is_empty() { continue }
+                let who: Vec<str> = []
+                for w in mine { for n in tx.column<str>(sql"SELECT name FROM requester WHERE id = ${w.who.n} AND owner = 0")? { if !who.contains(n) { who.push(n.clone()) } } }
+                let n = u.number(.Aired)
+                let part = if n is .Some(k) { if k.season == 0 { "special ${k.episode}" } else { "season ${k.season}, episode ${k.episode}" } } else { "" }
+                // A better copy later is no news. Only what was given up and asked for again is.
+                add_notice(mut tx, "ready ${u.id.n} ${u.let_go ?? 0}", .Ready, f.title.name.title, part, std.text.join(who, " and "), now)?
+            }
+        }
+    }
+    let at = if some.len() == 200 && some.get_view(199) is .Some(s) { s.file } else { last }
+    set_within(mut tx, FILES_TOLD, "$at")?
+    at < last
+}
+/// Questions only the owner can answer, once the first day is over and there are few of them.
+pub fn note_questions(first_day: bool, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let last = native.value<u64>(sql"SELECT coalesce(max(id), 0) FROM news")?
+    let upto = std.num.parse_u64(setting(QUESTIONS_TOLD)? ?? "") ?? { set(QUESTIONS_TOLD, "$last")?; return }
+    if last <= upto { return }
+    native.write { mut tx =>
+        if !first_day { for l in tx.rows<Line>(sql"SELECT id, at, what, said, title FROM news WHERE id > $upto AND what = 'question' ORDER BY id LIMIT 50")? { add_notice(mut tx, "question ${l.id}", .Needs, l.said, "", "", now)? } }
+        set_within(mut tx, QUESTIONS_TOLD, "$last")?
+    }?
+}

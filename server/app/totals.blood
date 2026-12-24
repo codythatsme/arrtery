@@ -1,0 +1,49 @@
+/// What was watched, added up, as docs/api.md and contract/ have it: for the charts.
+namespace app
+
+const TOTALS: u32 = 40
+
+fn totals_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add_with_plan(.Get, "/api/plays/totals", TOTALS, SHORT)? }
+/// `.None`: that address is not one of ours.
+fn totals_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db, Now } fails { native.DbTrouble, No } {
+    if route == TOTALS { .Some(play_totals(req)?) } else { .None }
+}
+
+@derive(std.Json) struct TotalsSaid { days: Vec<DaySaid>, minutes: u64, plays: u64, people: Vec<PersonTotalSaid>, titles: Vec<TitleTotalSaid> }
+@derive(std.Json) struct PersonTotalSaid { who: PersonSaid, minutes: u64, plays: u64 }
+@derive(std.Json) struct TitleTotalSaid { title: TitleRef, minutes: u64, plays: u64 }
+
+/// Four weeks have the same days in them, so one can be held against another.
+const DAYS_USUALLY: u64 = 28
+const DAYS_AT_MOST: u64 = 366
+/// Nobody reads a longer list of bars.
+const TOTALS_AT_ONCE: u64 = 20
+
+fn play_totals(req: http.Request) -> http.Response needs { native.Db, Now } fails { native.DbTrouble, No } {
+    let q = asked_in(req)?
+    let many = number_asked(q, "days")? ?? DAYS_USUALLY
+    if many == 0 || many > DAYS_AT_MOST { fail bad("days", "That is 1 to $DAYS_AT_MOST days.") }
+    // An evening belongs to the day that the people here call it by.
+    let zone = Now.zone()
+    let today = std.num.max(Now.seconds().to_i64() + zone, 0).to_u64() / 86_400
+    let first = today - std.num.min(today, many - 1)
+    let a = store.added_up(std.num.max((first * 86_400).to_i64() - zone, 0).to_u64(), zone, number_asked(q, "who")?, TOTALS_AT_ONCE)?
+    let days: Vec<DaySaid> = []
+    let (minutes, plays): (u64, u64) = (0, 0)
+    for day in first..today + 1 {
+        let p = a.days.find({ p => p.day == day })
+        let (m, n): (u64, u64) = if p is .Some(x) { (x.minutes, x.plays) } else { (0, 0) }
+        minutes += m
+        plays += n
+        days.push(DaySaid { day: day_text(day), minutes: m, plays: n })
+    }
+    let ids: Vec<u64> = []
+    for t in a.titles { if t.title is .Some(id) { ids.push(id) } }
+    let cards = store.cards_of(ids)?
+    let titles: Vec<TitleTotalSaid> = []
+    for t in a.titles {
+        let ours: Option<TitleRef> = if t.title is .Some(id) && cards.find({ c => c.id == id }) is .Some(c) { .Some(ref_of(c)) } else { .None }
+        titles.push(TitleTotalSaid { title: ours ?? TitleRef { id: 0, kind: t.kind.clone(), title: t.name.clone(), year: t.year, poster: .None }, minutes: t.minutes, plays: t.plays })
+    }
+    answer(TotalsSaid { days, minutes, plays, people: a.people.map({ p => PersonTotalSaid { who: PersonSaid { id: p.id, name: p.name.clone() }, minutes: p.minutes, plays: p.plays } }), titles })
+}

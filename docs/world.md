@@ -71,7 +71,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `mess` | `films`, `tv`: put a collection there as people really have one: about 60 films and 12 shows, named in every way there is, with a few videos nobody but their owner can explain. Answers what each of them is. `./dev run` begins with it. |
 | `watching` `watching/<id>` | Start with `who`, `unit`, and maybe `server`, `at`, `player`, `away`, `delivery` (`direct`, `remux`, `convert`), `paused`. Change with POST, stop with DELETE. |
 | `watched` | What the media server remembers; add to it with `who`, `unit`, `at`, and for a long history `times` and `every`. The unit `all` is each there is. |
-| `watchlist` | `who`, `title`. DELETE takes it off. |
+| `watchlist` | `who`, `title`. DELETE takes it off. With `nameless=1` Plex does not say what others call that title, until somebody says `nameless=0`. |
 | `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
 | `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
 | `snare` | Kill the server when it asks for something: `pid`, `service`, `contains`, `when` (`before`, `after` or `sent`), `skip`. (`guard` is the harness's own: what to end if the tests are killed.) |

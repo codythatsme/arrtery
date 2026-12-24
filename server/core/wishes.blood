@@ -1,0 +1,129 @@
+/// What people ask for through a list of their own, such as a watchlist. Such a list only says what is on it now, so
+/// everything else has to be remembered: who asked, what came of it, and what the owner said.
+namespace core
+
+/// How things stand with one wish. It is remembered for as long as it is on the list, whatever became of the title.
+@derive(Copy, Eq, Show) pub enum Standing {
+    Nameless    // nobody knows yet which title that is
+    Taken       // there is a Want for it, whatever the owner said to that
+    AtHand      // all there is of it was here already, so nobody had to be asked
+    Removed     // the owner took the title out. It does not come back by itself
+    Gone        // it is not on the list any more
+}
+pub struct Wished {
+    key: str
+    standing: Standing
+    fleeting: bool = false
+    missed: u32 = 0                       // looks in a row without it
+    since: u64 = 0                        // when it was missing first
+}
+
+/// What one look at the list means. The first three are places in what was heard.
+pub struct Hearing {
+    new: Vec<u64> = []                    // never heard of
+    again: Vec<u64> = []                  // was gone, and is asked for anew
+    named: Vec<u64> = []                  // had no name until now
+    back: Vec<str> = []                   // was missing, and is there after all
+    missed: Vec<str> = []                 // not there. That may be a slip
+    gone: Vec<str> = []                   // they do not want it any more
+}
+
+/// A wish has to be missing this often, and for this long. A list that is suddenly empty is a slip more often than a
+/// change of mind, so then it takes longer.
+const OFF_AFTER_LOOKS: u32 = 3
+const OFF_AFTER: u64 = 5 * MINUTE
+const ALL_OFF_AFTER: u64 = 2 * HOUR
+
+/// `known`: what is remembered of this very list. When the list could not be read, do not call this.
+pub fn hear(known: Vec<Wished>, all: Vec<arrtery.Wish>, now: u64) -> Hearing {
+    let h = Hearing {}
+    let at: Map<str, u64> = Map.new()
+    for i in 0..known.len() { at.insert(known[i].key.clone(), i) }
+    let seen: Set<str> = Set.new()
+    for i in 0..all.len() {
+        let w = all[i]
+        if !seen.insert(w.key.clone()) { continue }
+        let .Some(k) = at.get_cloned(w.key) else {
+            h.new.push(i)
+            continue
+        }
+        if known[k].standing == .Gone { h.again.push(i) } else {
+            if known[k].missed > 0 { h.back.push(w.key.clone()) }
+            if known[k].standing == .Nameless { h.named.push(i) }
+        }
+    }
+    let missing: Vec<u64> = []
+    let lasting: u64 = 0
+    for i in 0..known.len() {
+        // What falls off the end of a list of only the newest is still wanted.
+        if known[i].standing == .Gone || known[i].fleeting { continue }
+        lasting += 1
+        if !seen.contains(known[i].key) { missing.push(i) }
+    }
+    let after = if missing.len() == lasting && lasting > 2 { ALL_OFF_AFTER } else { OFF_AFTER }
+    for i in missing {
+        let since = if known[i].missed == 0 { now } else { known[i].since }
+        if known[i].missed + 1 >= OFF_AFTER_LOOKS && now >= since + after { h.gone.push(known[i].key.clone()) } else { h.missed.push(known[i].key.clone()) }
+    }
+    h
+}
+
+/// What is true when somebody asks for all of a title.
+@derive(Copy, Eq, Show) pub struct Asking {
+    owner: bool = false                   // the owner's own list
+    trusted: bool = false
+    declined: bool = false                // the owner has said no to this very wish
+    removed: bool = false                 // the owner took the title out after it had been asked for
+    wanted: bool = false                  // somebody has a yes for all of it already
+    here: bool = false                    // everything that is out is here
+    over: bool = false                    // and nothing more will come: a film, or a show that has ended
+}
+@derive(Copy, Eq, Show) pub enum Ruling { Yes, No, Ask, AtHand }
+
+pub fn Asking.ruling(a: Asking) -> Ruling {
+    if a.owner { return .Yes }
+    if a.declined { return .No }
+    // Whoever may have anything without asking still does not undo what the owner did by hand.
+    if a.removed { return .Ask }
+    if a.trusted || a.wanted || (a.here && a.over) { return .Yes }
+    // A yes would mean every episode still to come, and that is for the owner to say.
+    if a.here { .AtHand } else { .Ask }
+}
+
+/// Whether everything that is out is here, specials aside. `files` are those of the title.
+pub fn is_all_here(t: Title, units: Vec<Unit>, files: Vec<File>, now: u64) -> bool {
+    let out = units.filter({ u => u.season() != .Some(0) && is_out(t, u, now) })
+    out.len() > 0 && out.all({ u => files.any({ f => f.units.contains(u.id) }) })
+}
+
+/// About how much room it would take to have all that is out and not here.
+pub fn likely_bytes(t: Title, units: Vec<Unit>, files: Vec<File>, c: Choice, now: u64) -> u64 {
+    let sum: u64 = 0
+    for u in units {
+        if u.season() == .Some(0) || !(t.name.kind == .Film || is_out(t, u, now)) || files.any({ f => f.units.contains(u.id) }) { continue }
+        sum = std.u64.saturating_add(sum, window(c.look, c.size, u.long(t), .None).aim)
+    }
+    sum
+}
+
+// ---- people
+
+/// Somebody we know, and by what names.
+pub struct KnownPerson { id: RequesterId, name: str, owner: bool = false, here: bool = false }
+
+/// Who somebody is that `connection` has never named before. `.None`: somebody new. `here` says that the same
+/// connection knows this person already by another key: then it is somebody else of the same name.
+/// `asks`: they can ask for things there. A name alone makes nobody the owner in such a place, because the owner is
+/// never asked.
+pub fn who_is(who: arrtery.Person, known: Vec<KnownPerson>, asks: bool) -> Option<RequesterId> {
+    if who.own { if known.find({ k => k.owner }) is .Some(k) { return .Some(k.id) } }
+    if who.name.trim() == "" { return .None }
+    let same = known.filter({ k => !k.here && std.text.eq_fold(k.name.trim(), who.name.trim()) && !(asks && k.owner) })
+    // Two of that name, and nobody can tell.
+    if same.len() == 1 { .Some(same[0].id) } else { .None }
+}
+
+// ---- words
+
+/// A sentence that ends in a title, which may have its own full stop: "You asked for Kettle & Co."
+pub fn ended(said: str) -> str { if said.ends_with(".") || said.ends_with("?") || said.ends_with("!") || said.ends_with("…") { said.clone() } else { "$said." } }

@@ -1,0 +1,83 @@
+/// What is worth telling somebody who is not looking, and how several such things become one message.
+namespace core
+
+@derive(Copy, Eq, Ord, Show) pub enum Topic {
+    Needs       // arrtery cannot go on without the owner
+    Asked       // somebody waits for a yes
+    Ready       // something that was asked for can be watched
+}
+/// One thing worth telling. `what` is a title, or for `Needs` a whole sentence.
+@derive(Eq, Show) pub struct Notice {
+    id: u64 = 0
+    worth: Topic
+    what: str
+    part: str = ""                        // "season 1, episode 6"
+    who: str = ""                         // who asked
+    at: u64 = 0
+}
+
+/// Which of these somebody wants to hear.
+@derive(Copy, Eq, Show) pub struct Hears { needs: bool = true, asked: bool = true, ready: bool = true }
+pub fn Hears.hears(h: Hears, w: Topic) -> bool {
+    match w {
+        .Needs => h.needs
+        .Asked => h.asked
+        .Ready => h.ready
+    }
+}
+
+/// Ten episodes arrive one after the other, and somebody fills a watchlist film by film. So a message waits until
+/// nothing has been added for a while, but not for ever.
+const QUIET_FOR: u64 = 90
+const AT_MOST: u64 = 10 * MINUTE
+pub fn is_time(all: Vec<Notice>, now: u64) -> bool {
+    let (first, last) = (std.u64.MAX, 0u64)
+    for n in all { first = std.num.min(first, n.at); last = std.num.max(last, n.at) }
+    if all.is_empty() { return false }
+    now >= std.u64.saturating_add(last, QUIET_FOR) || now >= std.u64.saturating_add(first, AT_MOST)
+}
+
+const MOST_LINES: u64 = 12
+
+/// All of it in one message. Nothing here is worth a sound in the night.
+pub fn one_note(all: Vec<Notice>) -> arrtery.Note {
+    let lines: Vec<str> = []
+    let (needs, asked, ready): (Vec<Notice>, Vec<Notice>, Vec<Notice>) = ([], [], [])
+    for n in all { match n.worth { .Needs => needs.push(n.clone()), .Asked => asked.push(n.clone()), .Ready => ready.push(n.clone()) } }
+    for n in needs { if !lines.contains(n.what) { lines.push(n.what.clone()) } }
+    // By person, and by title: who asked for five things did it once, and ten episodes are one thing.
+    let people: Vec<str> = []
+    for n in asked { if !people.contains(n.who) { people.push(n.who.clone()) } }
+    for p in people { lines.push(ended("$p would like ${enumerated(asked.filter({ n => n.who == p }).map({ n => n.what.clone() }))}")) }
+    let titles: Vec<str> = []
+    for n in ready { if !titles.contains(n.what) { titles.push(n.what.clone()) } }
+    for t in titles {
+        let mine = ready.filter({ n => n.what == t })
+        lines.push(if mine.len() == 1 { "${t}${if mine[0].part == "" { "" } else { ", ${mine[0].part}," }} is ready to watch." } else { "${mine.len()} episodes of $t are ready to watch." })
+    }
+    let subject = if !needs.is_empty() { "arrtery needs you" } else if lines.len() == 1 { lines[0].clone() } else if !asked.is_empty() { "${asked.len()} things wait for your yes" } else { "${titles.len()} things are ready to watch" }
+    let words = ""
+    if lines.len() == 1 && needs.is_empty() {
+        words = if asked.is_empty() { thanks_to(ready) } else if asked.len() == 1 { "Say yes or no in arrtery, under Requests." } else { "Say yes or no to each in arrtery, under Requests." }
+    } else {
+        let more = lines.len() - std.num.min(lines.len(), MOST_LINES)
+        lines.truncate(MOST_LINES)
+        if more > 0 { lines.push("And $more more.") }
+        words = std.text.join(lines, "\n")
+    }
+    arrtery.Note { subject, words, weight: if needs.is_empty() { .Quiet } else { .Normal } }
+}
+fn thanks_to(ready: Vec<Notice>) -> str {
+    let who: Vec<str> = []
+    for n in ready { if n.who != "" && !who.contains(n.who) { who.push(n.who.clone()) } }
+    if who.is_empty() { "It was asked for." } else { "${enumerated(who)} asked for it." }
+}
+/// "A", "A and B", "A, B and C", "A, B and 4 more"
+fn enumerated(names: Vec<str>) -> str {
+    let n = names.len()
+    if n == 0 { return "" }
+    if n == 1 { return names[0].clone() }
+    if n == 2 { return "${names[0]} and ${names[1]}" }
+    if n == 3 { return "${names[0]}, ${names[1]} and ${names[2]}" }
+    "${names[0]}, ${names[1]} and ${n - 2} more"
+}
