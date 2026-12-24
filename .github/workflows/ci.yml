@@ -1,5 +1,6 @@
 # Every job runs `./dev verify`, so what is green here is green on your own machine. On Linux `./dev machine` comes after it:
-# the image, the service and old processors, which want a machine of their own.
+# the image, the service, old processors and proxies, which want a machine of their own. A push that touches none of that
+# goes without it. Somebody who starts this by hand gets it always, and so does every release.
 name: ci
 
 on:
@@ -67,7 +68,21 @@ jobs:
       - &verify
         name: ./dev verify
         run: ./dev verify
+      - name: Whether ./dev machine has anything new to try
+        id: machine
+        if: ${{ !cancelled() }}      # whatever else is wrong: one run should say everything
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename' >changed &&
+            [ "$(wc -l <changed)" -lt 300 ] && ! grep -qE '^(docker/|tests/machine/|server/app/(service|commands|checking)\.blood|docs/https\.md|tools/pack\.py|\.github/)' changed
+          then echo "Nothing of it was touched."
+          else echo run=yes >>"$GITHUB_OUTPUT"
+          fi
+          rm -f changed
       - name: ./dev machine
+        if: ${{ !cancelled() && steps.machine.outputs.run == 'yes' }}
         env:
           ARRTERY_MACHINE: 1
           ARRTERY_STRICT: 1
