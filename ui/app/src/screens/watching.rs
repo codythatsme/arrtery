@@ -31,14 +31,7 @@ impl Model {
             return;
         }
         self.load(asks::play_totals(DAYS, who), |m| &mut m.totals);
-        if who.is_some() && self.viewers.is_empty() {
-            // They came by an address, and there are other people to look at.
-            self.api.send(asks::play_totals(DAYS, None), |m, reply, _| {
-                if let Ok(all) = reply {
-                    m.viewers = all.people.into_iter().map(|p| p.who).collect();
-                }
-            });
-        }
+        self.load(asks::people(), |m| &mut m.people);
     }
     fn more_plays(&mut self, whose: Whose) {
         let Some(after) = self.plays.value.as_ref().and_then(|p| p.next.clone()) else { return };
@@ -64,30 +57,20 @@ impl Model {
             m.plays.land(turn, whole);
         });
     }
-    /// Everybody who watched something, for choosing one of them.
-    fn seen(&self) -> Vec<Person> {
-        match (&self.totals.value, &self.route) {
-            (Some(t), Route::Watching(Whose::All)) => t.people.iter().map(|p| p.who.clone()).collect(),
-            _ => self.viewers.clone(),
-        }
-    }
 }
 
 // ---- who is watching now
 
 /// How a stream gets to them, in words. Converting is hard work for the server, so it says why.
-fn delivery(s: &Sitting) -> String {
-    let what = match (s.video, s.sound) {
+fn delivery(video: Delivery, sound: Delivery, why: Option<&str>) -> String {
+    let what = match (video, sound) {
         (Delivery::Converted, Delivery::Converted) => "Picture and sound are converted",
         (Delivery::Converted, _) => "The picture is converted",
         (_, Delivery::Converted) => "The sound is converted",
         (Delivery::Remuxed, _) | (_, Delivery::Remuxed) => "Repacked on the way, and nothing is lost",
         _ => "Played as it is",
     };
-    match &s.why {
-        Some(why) => format!("{what}. {why}"),
-        None => format!("{what}."),
-    }
+    why.map_or_else(|| format!("{what}."), |why| format!("{what}. {why}"))
 }
 
 /// "Living room (Apple TV)" as people at home call it. What kind of thing it is stands with the rest.
@@ -143,7 +126,7 @@ fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
         .child(el().h(4.0))
         .child(bar)
         .child(el().h(4.0))
-        .child(l.small(delivery(s)));
+        .child(l.small(delivery(s.video, s.sound, s.why.as_deref())));
     let mine = key.clone();
     let face = row()
         .key("face")
@@ -207,7 +190,8 @@ pub fn view(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     let inside = if l.wide { 720.0 } else { l.inside() };
     let unbuilt = m.plays.failed.as_ref().is_some_and(crate::api::Failure::unbuilt);
     let none = m.plays.value.as_ref().is_some_and(|p| p.plays.is_empty());
-    let named = |id: u64| m.seen().into_iter().find(|p| p.id == id).map(|p| p.name);
+    let people = m.people.value.as_ref().map(|p| p.people.as_slice()).unwrap_or_default();
+    let named = |id: u64| people.iter().find(|p| p.id == id).map(|p| p.name.clone());
     let four = "in four weeks";
     let voice = match (whose, &m.totals.value) {
         _ if unbuilt => "This comes later.".into(),
@@ -230,7 +214,6 @@ pub fn view(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
             out.child(l.soft("When somebody plays something from your library, it shows up here, with who it was and how far they got.")),
         );
     }
-    let people = m.seen();
     if !matches!(whose, Whose::Title(_)) && people.len() > 1 {
         let to = |key: String, words: &str, to: Whose| {
             chip(l, key, words, whose == to, move |m: &mut Model, tx: &mut Tx| m.go(Route::Watching(to), tx))
@@ -307,15 +290,13 @@ fn by_title(m: &Model, l: &Look, t: &PlayTotals) -> Option<El> {
     let mut list = col().role("list").label("By title").w_full();
     for (i, it) in t.titles.iter().take(shown).enumerate() {
         let much = words::length(it.minutes);
-        let art = match &it.title {
-            Some(title) => poster(&m.posters, l, title, 32.0, 48.0, 5.0),
-            None => el().size(32.0, 48.0).radius(5.0).fill(l.c.line).center().a11y_hidden().child(sign(&icons::SCREEN, 18.0, l.c.soft)),
-        };
-        let face = share(l, Some(art), &it.name, &much, it.minutes as f32 / most as f32);
-        let label = format!("{}: {much}", it.name);
-        list = list.child(match &it.title {
-            Some(title) => leading(l, format!("title-{}", title.id), label, face, Route::Watching(Whose::Title(title.id))),
-            None => col().key(format!("name-{i}")).role("listitem").label(label).w_full().py(9.0).child(face),
+        let (id, name) = (it.title.id, &it.title.title);
+        let face = share(l, Some(poster(&m.posters, l, &it.title, 32.0, 48.0, 5.0)), name, &much, it.minutes as f32 / most as f32);
+        let label = format!("{name}: {much}");
+        list = list.child(if id > 0 {
+            leading(l, format!("title-{id}"), label, face, Route::Watching(Whose::Title(id)))
+        } else {
+            col().key(format!("name-{i}")).role("listitem").label(label).w_full().py(9.0).child(face)
         });
     }
     let more = (t.titles.len() > shown).then(|| {
@@ -342,7 +323,7 @@ fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
     let mut under = String::new();
     let mut list = col();
     for p in &all.plays {
-        let day = words::day_of(p.at, m.clock, now);
+        let day = words::day_of(p.began, m.clock, now);
         if day != under {
             if !under.is_empty() {
                 out = out.child(std::mem::replace(&mut list, col()));
@@ -361,49 +342,52 @@ fn history(m: &Model, l: &Look, now: i64, whose: Whose) -> El {
 }
 
 fn play(m: &Model, l: &Look, p: &Play, whose: Whose) -> El {
-    let far = if p.watched { "to the end".to_owned() } else { format!("{:.0}% of it", (p.part * 100.0).clamp(0.0, 100.0)) };
-    let mut facts = vec![words::time(p.at, m.clock), far, room(&p.player).to_owned()];
+    let far = match (p.ended, p.finished, p.percent) {
+        (None, ..) => "still watching".to_owned(),
+        (_, true, _) => "to the end".into(),
+        (_, _, Some(percent)) => format!("{percent}% of it"),
+        (_, _, None) => String::new(),
+    };
+    let mut facts = vec![p.who.name.clone(), words::time(p.began, m.clock), far, room(&p.player).to_owned()];
     // On the page of a film there is nothing to say but who it was.
-    let only_who = matches!(whose, Whose::Title(_)) && p.label.is_none();
-    if !matches!(whose, Whose::Person(_)) && !only_who {
-        facts.insert(0, p.who.name.clone());
+    if matches!(whose, Whose::Person(_)) || matches!(whose, Whose::Title(_)) && p.label.is_none() {
+        facts.remove(0);
     }
-    let mut lines = col().grow(1.0).shrink().gap(2.0);
+    facts.retain(|fact| !fact.is_empty());
     let label = p.label.as_deref().map(words::label);
     // On the page of one title, which episode it was says more than what it is called.
     let (first, second) = match (whose, label) {
         (Whose::Title(_), Some(label)) => (label, p.unit_title.clone()),
         (Whose::Title(_), None) => (p.who.name.clone(), None),
-        (_, label) => {
-            (p.name.clone(), label.map(|label| p.unit_title.as_ref().map_or_else(|| label.clone(), |t| format!("{label} · {t}"))))
+        (_, None) => (p.title.title.clone(), None),
+        (_, Some(label)) => {
+            (p.title.title.clone(), Some(p.unit_title.as_ref().map_or_else(|| label.clone(), |t| format!("{label} · {t}"))))
         }
     };
-    lines = lines.child(l.strong(first));
+    let mut lines = col().grow(1.0).shrink().gap(2.0).child(l.strong(first));
     if let Some(second) = second {
         lines = lines.child(l.small(second));
     }
     lines = lines.child(l.small(facts.join(" · ")));
-    if let Some(why) = &p.why {
-        lines = lines.child(l.small(format!("Converted. {why}")));
+    // Only what was hard work is worth a line afterwards.
+    if let (Some(video), Some(sound)) = (p.video, p.sound)
+        && [video, sound].contains(&Delivery::Converted)
+    {
+        lines = lines.child(l.small(delivery(video, sound, p.why.as_deref())));
     }
-    let art = match (&p.title, whose) {
-        (_, Whose::Title(_)) => None,
-        (Some(t), _) => Some(poster(&m.posters, l, t, 44.0, 66.0, 6.0)),
-        (None, _) => {
-            Some(el().size(44.0, 66.0).radius(6.0).fill(l.c.line).center().a11y_hidden().child(sign(&icons::SCREEN, 22.0, l.c.soft)))
-        }
-    };
-    let line = row().key("open").w_full().gap(14.0).py(8.0).items_center().child_if(art).child(lines);
-    let line = match (&p.title, whose) {
-        (Some(t), Whose::All | Whose::Person(_)) => {
-            let id = t.id;
-            line.role("link")
+    let mut line = row().key("open").w_full().gap(14.0).py(8.0).items_center();
+    if !matches!(whose, Whose::Title(_)) {
+        line = line.child(poster(&m.posters, l, &p.title, 44.0, 66.0, 6.0));
+        // What was never in the library has no page here.
+        if p.title.id > 0 {
+            let id = p.title.id;
+            line = line
+                .role("link")
                 .radius(8.0)
                 .hover_fill(l.c.line.alpha(0.6))
                 .focusable(true)
-                .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
+                .on_press(move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx));
         }
-        _ => line,
-    };
-    col().key(format!("play-{}", p.id)).role("listitem").w_full().child(line)
+    }
+    col().key(format!("play-{}", p.id)).role("listitem").w_full().child(line.child(lines))
 }

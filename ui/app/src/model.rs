@@ -280,8 +280,7 @@ pub struct Model {
     pub questions: Slot<Questions>,
     pub plays: Slot<Plays>,
     pub totals: Slot<PlayTotals>,
-    /// Everybody who watched something, for whoever looks at one of them and wants another.
-    pub viewers: Vec<Person>,
+    pub people: Slot<People>,
 
     pub sign_in: SignIn,
     /// The connection somebody is setting up or changing.
@@ -363,7 +362,7 @@ impl Model {
             questions: Slot::default(),
             plays: Slot::default(),
             totals: Slot::default(),
-            viewers: Vec::new(),
+            people: Slot::default(),
             sign_in: SignIn::default(),
             form: None,
             setup: Setup::default(),
@@ -625,9 +624,6 @@ impl Model {
             if matches!(self.route, Route::Questions) {
                 self.look_up = TextEdit::default();
                 self.finds.forget();
-            }
-            if let (Route::Watching(Whose::All), Some(all)) = (&self.route, &self.totals.value) {
-                self.viewers = all.people.iter().map(|p| p.who.clone()).collect();
             }
             if matches!(route, Route::Watching(_)) {
                 // Somebody else's are no answer to this.
