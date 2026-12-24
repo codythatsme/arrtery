@@ -1,0 +1,79 @@
+/// How long to share what is finished. The owner says in one choice what is fair, a site may ask for more, and whoever
+/// asks for more gets it.
+namespace torrents
+
+/// What a site wants before somebody stops. Ratios are in thousandths, so that nobody has to compare fractions.
+@derive(Copy, Eq, Show) pub struct Owed {
+    ratio: Option<u64> = .None            // how much to give back of what was taken
+    seconds: Option<u64> = .None          // how long to share
+    both: bool = false                    // one of the two is enough, unless this
+}
+const RATIO: str = "share_ratio"
+const SECONDS: str = "share_seconds"
+const BOTH: str = "share_both"
+
+/// How a source tells a grabber: `Parcel.extras`, which nobody reads in between.
+pub fn Owed.extras(o: Owed) -> Vec<arrtery.Pair> {
+    let out: Vec<arrtery.Pair> = []
+    if o.ratio is .Some(r) { out.push(arrtery.Pair { key: RATIO, value: said_ratio(r) }) }
+    if o.seconds is .Some(s) { out.push(arrtery.Pair { key: SECONDS, value: "$s" }) }
+    if o.both && !out.is_empty() { out.push(arrtery.Pair { key: BOTH, value: "true" }) }
+    out
+}
+pub fn Owed.read(extras: Vec<arrtery.Pair>) -> Owed {
+    Owed { ratio: thousandths(said(extras, RATIO)), seconds: whole(said(extras, SECONDS)), both: said(extras, BOTH) == "true" }
+}
+fn said(all: Vec<arrtery.Pair>, key: str) -> str { if all.find({ p => p.key == key }) is .Some(p) { p.value.clone() } else { "" } }
+/// "1.5" as 1500. Nothing for nothing, and for nought, which asks for nothing.
+pub fn thousandths(said: str) -> Option<u64> {
+    let n = std.num.parse_f64(said.trim()) ?? return .None
+    // Whoever writes a million means that nobody ever stops, and no program keeps to such a number.
+    if n > 0.0 && n < 100_000.0 { .Some(std.num.max((n * 1_000.0 + 0.5).to_u64(), 1)) } else { .None }
+}
+/// 1500 as "1.500".
+pub fn said_ratio(r: u64) -> str {
+    let rest = "${r % 1_000}"
+    "${r / 1_000}.${"0".repeat(3 - std.num.min(rest.len(), 3))}$rest"
+}
+pub fn whole(said: str) -> Option<u64> {
+    let n = std.num.parse_f64(said.trim()) ?? return .None
+    if n > 0.0 && n < 1_000_000_000.0 { .Some(n.to_u64()) } else { .None }
+}
+
+/// When sharing is over. `.None`: that is no reason to stop.
+@derive(Copy, Eq, Show) pub struct Until {
+    ratio: Option<u64> = .None
+    seconds: Option<u64> = .None
+    both: bool = false
+    theirs: bool = false                  // the program's own limits hold, and the two above are not told
+}
+
+const DAY: u64 = 86_400
+const FAIR: str = "Until as much is given back as was taken, for two weeks at most"
+const TWICE: str = "Until twice as much is given back, for four weeks at most"
+const FOR_GOOD: str = "For good. Nothing is cleaned up"
+const NOT_AT_ALL: str = "Not at all, unless its site asks for it"
+/// `client` is a name such as "Transmission".
+fn as_set(client: str) -> str { "As it is set in $client" }
+
+/// The one question about it, for the form of every program that shares.
+pub fn setting(client: str) -> arrtery.Setting {
+    arrtery.Setting { key: "share", label: "How long to share what is finished", help: "arrtery copies or links it into your library at once, and the download itself goes when sharing is over. A site that asks for more gets it.", input: .Choice { of: [FAIR.clone(), TWICE.clone(), as_set(client), FOR_GOOD.clone(), NOT_AT_ALL.clone()] } }
+}
+pub fn until(choice: str, owed: Owed) -> Until {
+    let theirs = choice.starts_with(as_set(""))
+    let nobody_asks = owed.ratio is .None && owed.seconds is .None
+    if theirs && nobody_asks { return Until { theirs: true } }
+    if choice == FOR_GOOD { return Until {} }
+    let own = if choice == TWICE { Until { ratio: .Some(2_000), seconds: .Some(28 * DAY) } } else if theirs || choice == NOT_AT_ALL { Until { ratio: .Some(0), seconds: .Some(0) } } else { Until { ratio: .Some(1_000), seconds: .Some(14 * DAY) } }
+    if nobody_asks { return own }
+    // A limit that the site said nothing of must not end what it asks for.
+    Until { ratio: larger(own.ratio, owed.ratio), seconds: if owed.both { owed.seconds } else { larger(own.seconds, owed.seconds) }, both: owed.both && owed.ratio is .Some(_) && owed.seconds is .Some(_) }
+}
+fn larger(own: Option<u64>, owed: Option<u64>) -> Option<u64> { if owed is .Some(o) { .Some(std.num.max(o, own ?? 0)) } else { .None } }
+
+/// Whether enough was given back.
+pub fn Until.is_over(u: Until, ratio: u64, seconds: u64) -> bool {
+    let (r, s) = (u.ratio is .Some(x) && ratio >= x, u.seconds is .Some(y) && seconds >= y)
+    if u.both { r && s } else { r || s }
+}

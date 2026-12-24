@@ -1,0 +1,84 @@
+/// The way a .torrent is written down: numbers, strings, lists and dictionaries, one inside the other. It comes from a
+/// stranger, so nothing here believes a length, and nothing calls itself: a thousand lists in each other are only a number.
+namespace torrents
+
+/// Where one value lies in the bytes.
+@derive(Copy, Eq, Show) struct Span { from: u64, to: u64 }
+
+const DEEPEST: u64 = 100
+
+/// What begins at `at`, whatever it is. `.None`: nothing whole does.
+fn value_at(b: [u8], at: u64) -> Option<Span> {
+    let (i, depth) = (at, 0u64)
+    loop {
+        if i >= b.len { return .None }
+        let c = b[i]
+        if c == 'e' {
+            if depth == 0 { return .None }
+            depth -= 1
+            i += 1
+        } else if c == 'l' || c == 'd' {
+            depth += 1
+            if depth > DEEPEST { return .None }
+            i += 1
+        } else if c == 'i' {
+            i = after_number(b, i)?
+        } else { i = string_at(b, i)?.to }
+        if depth == 0 { return .Some(Span { from: at, to: i }) }
+    }
+}
+/// "i42e" and "i-42e".
+fn after_number(b: [u8], at: u64) -> Option<u64> {
+    let i = at + 1
+    if i < b.len && b[i] == '-' { i += 1 }
+    let digits = i
+    while i < b.len && std.text.is_ascii_digit(b[i]) { i += 1 }
+    if i == digits || i - digits > 20 || i >= b.len || b[i] != 'e' { .None } else { .Some(i + 1) }
+}
+/// "4:spam": where the letters lie.
+fn string_at(b: [u8], at: u64) -> Option<Span> {
+    let (i, n) = (at, 0u64)
+    while i < b.len && std.text.is_ascii_digit(b[i]) {
+        // No file is longer than this, and no sum gets near the end of the numbers.
+        if i - at > 11 { return .None }
+        n = n * 10 + (b[i] - '0').to_u64()
+        i += 1
+    }
+    if i == at || i >= b.len || b[i] != ':' || n > b.len - i - 1 { return .None }
+    .Some(Span { from: i + 1, to: i + 1 + n })
+}
+
+fn is_dictionary(b: [u8], s: Span) -> bool { s.from < s.to && b[s.from] == 'd' }
+
+/// Goes through what is in a list or a dictionary, one value after the other. In a dictionary every other one is a name.
+@derive(Copy) struct Walk { at: u64, to: u64 }
+fn Span.inside(s: Span) -> Walk { Walk { at: s.from + 1, to: s.to - std.num.min(s.to, 1) } }
+fn Walk.next(mut w: Walk, b: [u8]) -> Option<Span> {
+    if w.at >= w.to { return .None }
+    let s = value_at(b, w.at)?
+    w.at = s.to
+    .Some(s)
+}
+
+/// What a dictionary has under a name. Of two under the same name the first, as in the programs that will read it.
+fn under(b: [u8], s: Span, name: str) -> Option<Span> {
+    if !is_dictionary(b, s) { return .None }
+    let w = s.inside()
+    loop {
+        let key = w.next(b)?
+        let value = w.next(b)?
+        let k = string_at(b, key.from) ?? continue
+        if b[k.from..k.to] == std.bytes.of_str(name).view_of() { return .Some(value) }
+    }
+}
+fn text_in(b: [u8], s: Option<Span>) -> str {
+    let .Some(x) = s else { return "" }
+    let .Some(t) = string_at(b, x.from) else { return "" }
+    std.text.from_utf8_lossy(b[t.from..t.to])
+}
+/// Nothing below nought.
+fn number_in(b: [u8], s: Option<Span>) -> u64 {
+    let .Some(x) = s else { return 0 }
+    if x.to < x.from + 3 || b[x.from] != 'i' { return 0 }
+    std.num.parse_u64(std.text.from_utf8_lossy(b[x.from + 1..x.to - 1])) ?? 0
+}

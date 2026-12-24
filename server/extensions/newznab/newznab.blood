@@ -12,202 +12,81 @@ pub fn parts() -> Vec<arrtery.Part> {
     }]
 }
 
+const KIND: str = "application/x-nzb"
+/// In what is remembered of an offer.
+const PASSWORD: str = "password"
+
 pub layer Newznab(kit: arrtery.Kit): arrtery.Source needs { arrtery.Web, std.sys.Clock } {
-    let site: Site = Site.of(kit)
-    let memory: std.sync.Mutex<Memory> = open_memory()
-    defer close_memory(move memory)
-    fn find(query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Snag } {
-        let c = caps_of(site, memory)?
-        if query.want == .Newest { newest(site, memory, c, after)? } else { search(site, memory, c, query, after)? }
-    }
+    let site: sites.Site = sites.Site.of(kit, "a Newznab site", "https")
+    let memory: std.sync.Mutex<sites.Memory> = sites.open_memory()
+    defer sites.close_memory(move memory)
+    fn find(query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Snag } { sites.find(site, memory, query, after, item_of)? }
     fn fetch(key: str) -> arrtery.Parcel fails { arrtery.Fault, arrtery.Snag } { fetch(site, memory, key)? }
 }
 
-/// Where the site is, and what must never be said aloud.
-struct Site { api: str, key: str, host: str }
+// ---- a list ---------------------------------------------------------------------------------------
 
-/// People paste what their site shows them: with "/api" and without, with a "?" and a key behind it.
-fn Site.of(kit: arrtery.Kit) -> Site {
-    let address = (kit.settings.get("address") ?? "").trim().split("?")[0].trim()
-    let key = (kit.settings.get("key") ?? "").trim()
-    if address.is_empty() { return Site { api: "", key, host: "" } }
-    if !address.contains("://") { address = "https://$address" }
-    while address.ends_with("/") { address = address[0..address.len() - 1].clone() }
-    let host = address.split("://")[1].split("/")[0].split("@")
-    Site { api: if address.ends_with("/api") { address } else { "$address/api" }, key, host: host[host.len() - 1].clone() }
-}
-
-/// What is known of the site for as long as arrtery runs. Losing it costs one question.
-struct Memory { caps: Option<Caps> = .None, asked: u64 = 0, passwords: Vec<arrtery.Pair> = [] }
-fn open_memory() -> std.sync.Mutex<Memory> { std.sync.Mutex.new(Memory {}) }
-fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
-
-const DAY_NS: u64 = 86_400_000_000_000
-
-fn caps_of(s: Site, memory: std.sync.Mutex<Memory>) -> Caps needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let now = std.sys.Clock.now()
-    let known = memory.with { mut m => if now - std.num.min(now, m.asked) < DAY_NS { m.caps.clone() } else { Option<Caps>.None } }
-    if known is .Some(c) { return c.clone() }
-    let body = s.ask("t=caps", 1_048_576)?
-    if is_page(body) { fail arrtery.Snag { cause: .Setup, said: "${s.host} answers with a web page and not with its API. The address for programs is on the site's own page about its API, often beside your key." } }
-    let c = match read_caps(body) {
-        .Some(c) => c.clone()
-        .None => {
-            let f = read_feed(body)
-            let .Some(no) = f.refused else { fail arrtery.Snag { cause: .Setup, said: "What answers at ${s.host} is not a Newznab site." } }
-            // Refusing to say what it can do is no reason not to ask by words, unless it is about the account.
-            if s.snag_for(no, 0).cause != .Unclear { fail s.snag_for(no, now_seconds()) }
-            Caps {}
-        }
+fn item_of(r: sites.Raw) -> Option<sites.Item> {
+    let key = key_of(r)
+    let title = r.title.trim()
+    if key.is_empty() || title.is_empty() { return .None }
+    let bytes = sites.number(sites.attr(r.attrs, "size"))
+    let posted = sites.moment(sites.attr(r.attrs, "usenetdate"))
+    let notes: Vec<arrtery.Pair> = []
+    if r.grabbed() is .Some(n) { notes.push(n.clone()) }
+    let password = sites.attr(r.attrs, "password").trim()
+    let keep: Vec<arrtery.Pair> = []
+    match std.text.ascii_lower_str(password) {
+        "" | "0" | "no" | "false" | "none" => {}
+        "1" | "yes" | "true" => notes.push(arrtery.Pair { key: "Password", value: "It needs one, and the site does not say which." })
+        "2" => notes.push(arrtery.Pair { key: "Password", value: "It may need one." })
+        // A few sites write the word itself.
+        _ => keep.push(arrtery.Pair { key: PASSWORD, value: password.clone() })
     }
-    memory.with { mut m =>
-        m.caps = .Some(c.clone())
-        m.asked = now
+    let offer = arrtery.Offer {
+        key, title, kind: if r.kind.is_empty() { KIND.clone() } else { r.kind.clone() },
+        bytes: if bytes > 0 { bytes } else { r.length }, posted: if posted > 0 { posted } else { sites.moment(r.date) }, notes,
     }
-    c
+    .Some(sites.Item { offer, ids: r.ids(), keep })
 }
-fn now_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
-
-// ---- looking ------------------------------------------------------------------------------------
-
-/// Which way we are on, how far, and what the last page began with: some sites give the same page for ever.
-@derive(Eq, Show) struct At { way: u64 = 0, offset: u64 = 0, began: str = "" }
-fn At.read(after: str) -> At {
-    let parts = std.text.splitn(after, " ", 3)
-    if parts.len() < 3 { return At {} }
-    At { way: number(parts[0]), offset: number(parts[1]), began: parts[2].clone() }
-}
-fn At.told(a: At) -> str { "${a.way} ${a.offset} ${a.began}" }
-
-/// Whoever has read a thousand has seen enough.
-const DEEP: u64 = 1_000
-
-fn search(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, q: arrtery.Query, after: str) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let at = At.read(after)
-    let all = ways(q, c)
-    if at.way >= all.len() { return arrtery.Page { offers: [] } }
-    let way = all[at.way].clone()
-    let next = if at.way + 1 < all.len() { At { way: at.way + 1 }.told() } else { "" }
-    let f = page(s, memory, c, way.params, at.offset)?
-    if f.refused is .Some(no) {
-        // It said that it can look for this number, and it cannot. Words are left.
-        if way.sure && no.code / 100 == 2 && !next.is_empty() { return arrtery.Page { offers: [], more: next, spent: f.spent } }
-        fail s.snag_for(no, now_seconds())
+/// What the site calls it, for t=get. The link for downloading has it, together with the key to the account, and so
+/// only this part of it is ever kept.
+fn key_of(r: sites.Raw) -> str {
+    for link in [r.link.clone(), r.page.clone()] {
+        let id = sites.asked_in(link, "id")
+        if !id.is_empty() { return id }
     }
-    let began = if f.items.get_view(0) is .Some(i) { i.offer.key.clone() } else { "" }
-    let again = !at.began.is_empty() && at.began == began
-    let right = f.items.filter({ i => !again && !contradicts(i, q) })
-    let offers = right.map({ i => i.offer.clone() })
-    let seen = at.offset + f.listed
-    let further = f.listed > 0 && !again && !began.is_empty() && seen < DEEP && (if f.total is .Some(n) { n > seen } else { f.listed >= c.most } || !f.whole)
-    // An answer by number in which nothing goes by the name may be about something else.
-    let believed = !way.sure || at.offset > 0 || right.any({ i => q.names.is_empty() || is_named(i.offer.title, q.names) })
-    let more = if further && believed { At { way: at.way, offset: seen, began }.told() } else if way.sure && believed { "" } else { next }
-    arrtery.Page { offers, more, spent: f.spent }
-}
-
-/// The page of a feed at `offset`. A `refused` in it is the caller's to judge.
-fn page(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, params: str, offset: u64) -> Feed needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let body = s.ask("$params&extended=1&limit=${c.most}${if offset > 0 { "&offset=$offset" } else { "" }}", 33_554_432)?
-    let f = read_feed(body)
-    if !f.known {
-        fail arrtery.Snag { cause: .Offline, said: if is_page(body) { "${s.host} answers with a web page instead of what was asked. It may be down for a while." } else { "${s.host} answered something that cannot be read." } }
-    }
-    if !f.whole && f.items.is_empty() && f.refused is .None { fail arrtery.Snag { cause: .Offline, said: "${s.host} stopped in the middle of its answer." } }
-    memory.with { mut m => m.keep(f.items) }
-    f
-}
-/// Sites that know the password say so in the list, and the parcel is fetched later.
-fn Memory.keep(mut m: Memory, items: Vec<Item>) {
-    for i in items {
-        if i.password.is_empty() || m.passwords.any({ p => p.key == i.offer.key }) { continue }
-        m.passwords.push(arrtery.Pair { key: i.offer.key.clone(), value: i.password.clone() })
-        if m.passwords.len() > 500 { let _ = m.passwords.try_remove(0) }
-    }
-}
-
-// ---- what is new ---------------------------------------------------------------------------------
-
-/// The newest we have seen: when it was posted, and what the first few were called. One alone might be taken down.
-@derive(Eq, Show) struct Mark { posted: u64 = 0, keys: Vec<str> = [] }
-fn Mark.read(text: str) -> Mark {
-    let parts = text.split(" ").filter({ p => !p.is_empty() })
-    if parts.len() < 2 { return Mark {} }
-    let keys: Vec<str> = []
-    for p in parts.view_of()[1..] {
-        let k = ""
-        std.enc.push_percent_decode_lossy(mut k, p)
-        keys.push(k)
-    }
-    Mark { posted: number(parts[0]), keys }
-}
-fn Mark.told(m: Mark) -> str {
-    let out = "${m.posted}"
-    for k in m.keys {
-        out.push(" ")
-        std.enc.push_percent(mut out, k, .Component)
-    }
-    out
-}
-
-/// What was missed because arrtery was off for long is found by looking for it, and not by reading for ever.
-const PAGES: u64 = 10
-
-fn newest(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, after: str) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let all = c.tv_in.clone()
-    all.append_cloned(c.films_in)
-    let params = "t=search${within(all)}"
-    let mark = Mark.read(after)
-    let fresh: Vec<arrtery.Offer> = []
-    let (next, spent): (Mark, Option<arrtery.Spent>) = (Mark {}, .None)
-    let offset: u64 = 0
-    for n in 0..PAGES {
-        let f = page(s, memory, c, params, offset)?
-        if f.refused is .Some(no) { fail s.snag_for(no, now_seconds()) }
-        spent = f.spent
-        if n == 0 { for i in f.items {
-            next.posted = std.num.max(next.posted, i.offer.posted)
-            if next.keys.len() < 5 { next.keys.push(i.offer.key.clone()) }
-        } }
-        let (met, new) = (false, false)
-        for i in f.items {
-            if mark.keys.contains(i.offer.key) {
-                met = true
-                continue
-            }
-            // Below something we have seen there may still be something newer. The order of sites is their own.
-            if met && i.offer.posted <= mark.posted { continue }
-            if i.offer.posted >= mark.posted { new = true }
-            // While we read, new ones come in at the top and push others onto the next page.
-            if !fresh.any({ o => o.key == i.offer.key }) { fresh.push(i.offer.clone()) }
-        }
-        offset += f.listed
-        if mark.keys.is_empty() || met || !new || f.listed == 0 || (f.total is .Some(t) && t <= offset) { break }
-    }
-    arrtery.Page { offers: fresh, more: if next.keys.is_empty() { after.clone() } else { next.told() }, spent }
+    let own = sites.attr(r.attrs, "guid").trim()
+    if !own.is_empty() { return own }
+    let guid = r.guid.trim()
+    let id = sites.asked_in(guid, "id")
+    if !id.is_empty() { return id }
+    // https://indexer.example/details/<guid>, or the guid and nothing else
+    let parts = guid.split("?")[0].split("/").filter({ x => !x.is_empty() })
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
 }
 
 // ---- fetching ------------------------------------------------------------------------------------
 
-fn fetch(s: Site, memory: std.sync.Mutex<Memory>, key: str) -> arrtery.Parcel needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
+fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Parcel needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
     let id = ""
     std.enc.push_percent(mut id, key, .Component)
     let a = s.send("t=get&id=$id", 268_435_456)?
     if a.status == 404 || a.status == 410 { fail arrtery.Fault { flaw: .Missing, said: "${s.host} does not have it any more." } }
-    s.check(a, now_seconds())?
+    s.check(a, sites.now_seconds())?
     // Down for repairs is not the post's doing.
-    if is_page(a.body) { fail arrtery.Snag { cause: .Offline, said: "${s.host} sent a web page instead of the download. It may be down for a while." } }
+    if sites.is_page(a.body) { fail arrtery.Snag { cause: .Offline, said: "${s.host} sent a web page instead of the download. It may be down for a while." } }
     let o = open_nzb(a.body)
     if o.root == "error" {
-        let no = read_feed(a.body).refused ?? Refusal { code: 0, said: "" }
+        let no = sites.read_feed(a.body).refused ?? sites.Refusal { code: 0, said: "" }
         if no.code / 100 == 3 { fail arrtery.Fault { flaw: .Missing, said: "${s.host} does not have it any more." } }
-        fail s.snag_for(no, now_seconds())
+        fail s.snag_for(no, sites.now_seconds())
     }
     if o.root != "nzb" { fail arrtery.Fault { flaw: .Damaged, said: if a.body.is_empty() { "What ${s.host} sent for it is empty." } else { "What ${s.host} sent for it is not a list of articles." } } }
     if o.ids.is_empty() { fail arrtery.Fault { flaw: .Damaged, said: "The list that ${s.host} sent for it names no articles." } }
     if !o.whole { fail arrtery.Fault { flaw: .Damaged, said: "The list that ${s.host} sent for it stops in the middle." } }
     let passwords = o.passwords.clone()
-    let told = memory.with { mut m => m.passwords.filter({ p => p.key == key }).map({ p => p.value.clone() }) }
+    let told = (sites.recall(memory, key) ?? []).filter({ p => p.key == PASSWORD }).map({ p => p.value.clone() })
     if a.header("X-DNZB-Password") is .Some(p) { told.push(p.trim()) }
     for p in told { if !p.is_empty() && !passwords.contains(p) { passwords.push(p.clone()) } }
     let marks = prints(o.ids)
