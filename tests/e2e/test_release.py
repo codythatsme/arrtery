@@ -69,6 +69,8 @@ class Shipped(E2E):
     def setUp(self):
         self._dev = harness.BIN
         self.addCleanup(setattr, harness, "BIN", self._dev)
+        # Whoever makes a release has no development build, and does not need one.
+        harness.BIN = str(harness.ROOT / "install.sh")
         super().setUp()
         self.home = self.folder
         env = {"HOME": self.home, "PATH": os.environ["PATH"]}
