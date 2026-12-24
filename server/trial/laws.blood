@@ -25,6 +25,9 @@ fn order(id: str, p: arrtery.Parcel) -> arrtery.Order { arrtery.Order { id: id.c
 fn jobs(law: str) -> Vec<arrtery.Job> needs { arrtery.Grabber } fails { Broken } {
     try { arrtery.Grabber.look()?.jobs } catch { arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } } }
 }
+fn room(law: str) -> u64 needs { arrtery.Grabber } fails { Broken } {
+    try { arrtery.Grabber.look()?.room } catch { arrtery.Snag { said, .. } => { fail Broken { law: law.clone(), saw: said } } }
+}
 fn job(law: str, id: str) -> Option<arrtery.Job> needs { arrtery.Grabber } fails { Broken } {
     let mine: Vec<arrtery.Job> = jobs(law)?.filter({ j => j.id == id })
     if mine.len() > 1 { fail Broken { law: "one order is one job", saw: "${mine.len()} jobs for $id" } }
@@ -130,8 +133,12 @@ pub fn first() -> () needs { arrtery.Grabber, World } fails { Broken } {
     drop("a job can be dropped", "jam", .Now)?
 
     if World.parcel(.Locked, "locked") is .Some(p) {
+        let before = room("a grabber says how much more it would like")?
         put("an order is taken", order("locked", p))?
         let shut = settle("a missing password is said as such", "locked")?
+        let after = room("a grabber says how much more it would like")?
+        // It may be days before somebody looks for it, and everything else would stand still.
+        if after < before { fail Broken { law: "what waits for a password takes nobody's place", saw: "room for $before, and then for $after" } }
         if !(shut is .Failed { fault } && fault.flaw == .Locked) { fail Broken { law: "a missing password is said as such", saw: "$shut" } }
         put("a failed job can be put again", order("locked", arrtery.Parcel { passwords: ["wrong", "sesame"], ..p.clone() }))?
         let open = settle("every password is tried", "locked")?

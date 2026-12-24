@@ -20,6 +20,7 @@ struct Entry {
     room: bool = false                    // it failed because SABnzbd could not write
     twice: bool = false                   // it is held back for looking like something it has had
     script: bool = false                  // a script of the owner's called it a failure
+    held: bool = false                    // it stands still by itself, until a person does something about it
 }
 fn Entry.job(e: Entry) -> arrtery.Job {
     arrtery.Job { id: if e.order.is_empty() { e.nzo.clone() } else { e.order.clone() }, title: e.title.clone(), state: e.state.clone(), got: e.got, bytes: e.bytes }
@@ -84,6 +85,7 @@ fn queued(slot: std.json.Value, stuck: Option<arrtery.Snag>) -> Entry {
         password: text(slot, "password"), priority: text(slot, "priority"), state: works("Downloading"),
     }
     if status == "Paused" {
+        e.held = true
         if labels.any({ l => l.contains("ENCRYPTED") }) {
             e.locked = true
             e.state = .Failed { fault: arrtery.Fault { flaw: .Locked, said: in_words(.Locked, "") } }

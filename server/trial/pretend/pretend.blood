@@ -30,7 +30,7 @@ pub struct Client {
     clock: u64 = 0
 }
 /// Mistakes a real adapter could make. The laws must catch every one.
-@derive(Copy, Eq, Show) pub enum Bug { None, Doubles, Forgets, Empties, Blames, Fidgets, Grabs, Shares, Nods, Hastes, Climbs }
+@derive(Copy, Eq, Show) pub enum Bug { None, Doubles, Forgets, Empties, Blames, Fidgets, Grabs, Shares, Nods, Hastes, Climbs, Crowds }
 
 fn size(i: Item) -> u64 { 3 }
 fn is(i: Item, sort: str) -> bool { i.parcel.prints.any({ p => p.starts_with(sort) }) }
@@ -68,7 +68,7 @@ fn view(c: Client) -> arrtery.View {
     let busy: u64 = 0
     for n in 0..c.items.len() {
         let i = c.items[n]
-        if i.failed is .None && i.got < 3 { busy += 1 }
+        if (i.failed is .None && i.got < 3) || (c.fault == .Crowds && i.failed is .Some(_)) { busy += 1 }
         jobs.push(arrtery.Job { id: i.id.clone(), title: i.title.clone(), state: state(c, n), got: i.got, bytes: 3 })
     }
     let stuck: Option<arrtery.Snag> = if c.jammed { .Some(snag(.Storage, "the disk is not there")) } else if c.paused { .Some(snag(.Paused, "the queue is paused")) } else { .None }
@@ -126,4 +126,4 @@ pub layer Pretend(c: std.sync.Shared<std.sync.Mutex<Client>>): arrtery.Grabber {
     fn drop(id: str, when: arrtery.When) -> () { std.sync.Shared.with_mutex(c) { mut c => remove(mut c, id) } }
 }
 
-pub fn parcel(print: str) -> arrtery.Parcel { arrtery.Parcel { kind: KIND.clone(), body: [1], prints: [print.clone()], bytes: 3 } }
+pub fn parcel(print: str) -> arrtery.Parcel { arrtery.Parcel { kind: KIND.clone(), body: [1], prints: [print.clone()] } }

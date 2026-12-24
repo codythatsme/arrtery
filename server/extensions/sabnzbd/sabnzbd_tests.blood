@@ -375,3 +375,14 @@ test "what failed for want of room is tried again when there is some, and not al
         assert arrtery.Canned.unmet() == []
     } }
 }
+
+test "what waits for a person takes nobody's place, however long that lasts" {
+    let q = queue(false, [
+        waiting("n1", "One.[k3-1]", "Paused", "\"ENCRYPTED\""), waiting("n2", "Two.[k3-2]", "Paused", "\"ENCRYPTED\""), waiting("n3", "Three.[k3-3]", "Paused", ""), waiting("n4", "Four.[k3-4]", "Paused", "\"DUPLICATE\"")
+        waiting("n5", "Five.[k3-5]", "Downloading", "")
+    ])
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, history(7, [])), setup())) } { provide { Sabnzbd(kit()) } {
+        let v = arrtery.Grabber.look()?
+        assert v.jobs.len() == 5 && v.room == 2
+    } }
+}
