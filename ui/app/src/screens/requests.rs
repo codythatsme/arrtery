@@ -1,6 +1,7 @@
 use super::shell::scroller;
+use crate::api::Failure;
 use crate::api::types::*;
-use crate::look::parts::{Button, Loud, empty, hair, notice, poster};
+use crate::look::parts::{Button, Loud, calm, empty, hair, notice, poster};
 use crate::look::{Look, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -8,7 +9,9 @@ use rune::{El, Tx, col, row, text};
 
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
     let wants = m.wants.value.as_ref().map(|w| w.wants.as_slice()).unwrap_or_default();
+    let unbuilt = m.wants.failed.as_ref().is_some_and(Failure::unbuilt);
     let voice = match wants {
+        [] if unbuilt => "Requests come later.".into(),
         [] if m.wants.value.is_none() => String::new(),
         [] => "Nobody is waiting for an answer.".into(),
         [one] => format!("{} asked for something.", one.who.name),
@@ -27,7 +30,14 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         }
     };
     let mut page = col().w_full().max_w(720.0).gap(if l.wide { 40.0 } else { 28.0 }).child(l.voice(voice));
-    if m.wants.value.is_none()
+    if m.wants.value.is_none() && unbuilt {
+        page = page.child(calm(
+            l,
+            "unbuilt",
+            "This part of arrtery is not built yet",
+            "What friends would like to see will wait here for your yes. There is nothing you need to do.",
+        ));
+    } else if m.wants.value.is_none()
         && let Some(why) = &m.wants.failed
     {
         page = page.child(notice(l, "failed", None, &why.said()));

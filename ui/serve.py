@@ -252,6 +252,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["owner"]:
             if way == "PUT" and "wrong" in ask["password"]:
                 return self.refuse(422, "wrong_password", "That is not the password you have now.", "password")
+            if way == "PUT":
+                w.keys = [] if ask.get("end_keys") else w.keys
+                return self.json({"name": "Robin", "keys": len(w.keys)})
             return self.json({"name": "Robin"})
         if bits[0] == "keys":
             if way == "POST":

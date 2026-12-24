@@ -21,7 +21,7 @@ class Starting(E2E):
 
     def test_an_address_that_is_not_there(self):
         self.owner()
-        self.assertEqual(self.api("GET", "/api/nowhere", status=404)["error"], {"code": "nothing", "said": "This part of arrtery is not built yet.", "field": None})
+        self.assertEqual(self.api("GET", "/api/nowhere", status=404)["error"], {"code": "not_built", "said": "This part of arrtery is not built yet.", "field": None})
         self.assertEqual(self.api("GET", "/nowhere", status=404)["error"]["said"], "There is nothing here.")
         self.assertEqual(self.api("DELETE", "/api/state", status=405)["error"]["code"], "wrong_method")
 

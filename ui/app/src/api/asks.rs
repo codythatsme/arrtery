@@ -99,8 +99,12 @@ pub fn sign_out() -> Ask<Done> {
 pub fn owner() -> Ask<Session> {
     get("/api/owner")
 }
-pub fn set_password(now: &str, new: &str) -> Ask<Session> {
-    put("/api/owner", json!({"password": now, "new": new}))
+pub fn set_password(now: &str, new: &str, end_keys: bool) -> Ask<PasswordChanged> {
+    let mut body = json!({"password": now, "new": new});
+    if end_keys {
+        body["end_keys"] = json!(true);
+    }
+    put("/api/owner", body)
 }
 pub fn keys() -> Ask<Keys> {
     get("/api/keys")
@@ -114,11 +118,21 @@ pub fn drop_key(id: u64) -> Ask<Done> {
 pub fn folders() -> Ask<Folders> {
     get("/api/folders")
 }
-/// `anew` names those whose disk was replaced: what is in them now is right.
-pub fn set_folders(tv: Option<&str>, films: Option<&str>, anew: Option<&str>) -> Ask<Folders> {
+/// What the owner says of one of the folders, beside where it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Word {
+    Nothing,
+    /// Its disk was replaced: what is in it now is right.
+    Anew(&'static str),
+    /// It looked as if it held the other kind, and does not.
+    Sure(&'static str),
+}
+pub fn set_folders(tv: Option<&str>, films: Option<&str>, word: Word) -> Ask<Folders> {
     let mut body = json!({"tv": tv, "films": films});
-    if let Some(anew) = anew {
-        body["anew"] = json!([anew]);
+    match word {
+        Word::Nothing => {}
+        Word::Anew(which) => body["anew"] = json!([which]),
+        Word::Sure(which) => body["sure"] = json!([which]),
     }
     put("/api/folders", body)
 }

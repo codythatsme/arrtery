@@ -37,6 +37,10 @@ impl Failure {
             }
         }
     }
+    /// The server knows of it and does not have it yet. That is nobody's trouble.
+    pub fn unbuilt(&self) -> bool {
+        matches!(self, Failure::No { code, .. } if code == "not_built")
+    }
     pub fn field(&self) -> Option<&str> {
         match self {
             Failure::No { field, .. } => field.as_deref(),

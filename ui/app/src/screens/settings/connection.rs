@@ -5,7 +5,7 @@ use super::super::page::{Page, missing};
 use super::sure;
 use crate::api::asks;
 use crate::api::types::*;
-use crate::form::{self, Form};
+use crate::form::{self, Form, Maybe};
 use crate::look::parts::{Button, Loud, hair, notice, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
@@ -93,9 +93,14 @@ pub fn add(m: &Model, l: &Look, role: Role) -> Page {
         Role::Grabber => ("What does the downloading?", "arrtery decides what to get. This is the program that fetches it."),
         Role::MediaServer => ("What do you watch with?", "arrtery tells it about new files, and learns what has been watched."),
         Role::Subtitles => ("Where do subtitles come from?", "Only for what has none inside already."),
-        Role::Requests => ("How do people ask?", "What they would like shows up under Requests, and waits for your yes."),
+        Role::Requests => (
+            "How do people ask?",
+            "With a watchlist, in the app they watch with. What they would like shows up under Requests, and waits for your yes.",
+        ),
         Role::Catalogue => ("Who knows the names and dates?", ""),
-        Role::Notifier | Role::Other => ("How would you like to be told?", ""),
+        Role::Notifier | Role::Other => {
+            ("Where should messages go?", "arrtery writes to you when something needs you, and when something new is there.")
+        }
     };
     match &m.form {
         Some(form) => {
@@ -143,9 +148,15 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     match form {
         Some(form) => {
             let fields = form::fields(l, form);
-            body = body.child(if form.asks_door() { fields } else { col().w_full().gap(16.0).child(fields).child(ways(l, form)) });
+            // Without a button at the foot there was only "Try it now", and what came of that is said beside it.
+            let tried = if form.changed() { None } else { form::trouble(l, form) };
+            body = body.child(if form.asks_door() {
+                fields
+            } else {
+                col().w_full().gap(16.0).child(fields).child(ways(l, form)).child_if(tried)
+            });
             if form.asks_door() {
-                main = connecting::door(l, form, &format!("Sign in with {}", form.part.name));
+                main = connecting::door(l, form, &format!("Sign in with {}", form::house(&form.part)));
                 skip = Some(Button::new("by-hand", "Never mind", Loud::Plain).full(true).go(l, |m: &mut Model| {
                     if let Some(form) = &mut m.form {
                         form.by_hand = true;
@@ -155,7 +166,8 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
             } else {
                 main = (form.changed() && form.picks.is_empty()).then(|| {
                     let words = if form.busy { format!("Asking {}", it.name) } else { "Save".into() };
-                    Button::new("main", words, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button()
+                    let main = Button::new("main", words, Loud::Main).full(true).busy(form.busy).go(l, form::connect).default_button();
+                    connecting::with_trouble(l, form, main)
                 });
             }
         }

@@ -72,6 +72,8 @@ pub type Settings = BTreeMap<String, Given>;
 answers! {
     ServerState { version: String, setup: Step, signed_in: bool }
     Session { name: String }
+    /// `keys`: how many keys for scripts there still are. They outlive a password.
+    PasswordChanged { name: String, keys: u64 }
     Done {}
 
     Snag { cause: Cause, said: String, until: Option<i64> }
@@ -82,7 +84,7 @@ answers! {
     Named { name: String, path: String }
 
     Parts { parts: Vec<Part> }
-    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting>, credit: Option<Credit> }
+    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting>, credit: Option<Credit>, not_yet: Option<String> }
     /// What a service wants said wherever its facts are used, word for word and with the link.
     Credit { said: String, link: String }
     Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String> }
@@ -109,7 +111,8 @@ answers! {
 
     /// A title as every list shows it.
     TitleRef { id: u64, kind: Kind, title: String, year: Option<u32>, poster: Option<String> }
-    Titles { titles: Vec<Card>, total: u64, next: Option<String> }
+    /// `unknown`: videos that have no name yet. `unnamed`: what those of them are called that the words fit.
+    Titles { titles: Vec<Card>, total: u64, next: Option<String>, unknown: u64, unnamed: Vec<String> }
     Card { #[serde(flatten)] title: TitleRef, status: Status, said: Option<String>, here: u32, of: u32, added: i64 }
     TitleDetail {
         #[serde(flatten)] title: TitleRef,
@@ -119,7 +122,8 @@ answers! {
     Pair { key: String, value: String }
     OwnQuality { look: Look, size: Size, own: bool }
     Unsure { name: String, said: String, could_be: Vec<UnitName> }
-    UnitName { unit: u64, label: String }
+    /// `title` is what the episode is called, and `here` that there is a file of it already.
+    UnitName { unit: u64, label: String, title: Option<String>, here: bool }
     Season { number: u32, here: u32, of: u32, units: Vec<Unit> }
     Unit {
         id: u64, episode: Option<u32>, title: String, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
@@ -159,13 +163,14 @@ answers! {
 
     /// Videos of a title that do not say which episode they are. The page of the title asks.
     Episodes { title: TitleRef, videos: u64 }
-    /// How far working out what is in the folders is. `first` until all of them were gone through once.
+    /// How far working out what is in the folders is. `first` until all of them were gone through once. `odd` are folders
+    /// that look as if they held the other kind.
     Recognition {
         first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
-        episodes: Vec<Episodes>, snag: Option<Snag>,
+        episodes: Vec<Episodes>, odd: Vec<String>, snag: Option<Snag>,
     }
     /// A folder or file whose title only the owner can name.
-    Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, said: String, guesses: Vec<Found> }
+    Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, files: Vec<String>, said: String, guesses: Vec<Found> }
 
     /// A film or show that exists, whether we have it (then it has an `id`) or not.
     Found {

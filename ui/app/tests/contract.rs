@@ -1,7 +1,7 @@
 //! Holds the app's types against contract/: every example is read and written back unchanged, and every
 //! body in contract/index.json is what the app would send.
 
-use arrtery_app::api::asks::{self, HowMuch, NewConnection, RawAsk};
+use arrtery_app::api::asks::{self, HowMuch, NewConnection, RawAsk, Word};
 use arrtery_app::api::types::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -54,6 +54,7 @@ fn every_example_is_read_whole() {
             | ("PUT", ["requesters", _])
             | ("PUT", ["titles", _, "quality"])
             | ("DELETE", _) => round::<Done>(file),
+            ("PUT", ["owner"]) => round::<PasswordChanged>(file),
             (_, ["owner"]) => round::<Session>(file),
             ("GET", ["keys"]) => round::<Keys>(file),
             ("POST", ["keys"]) => round::<NewKey>(file),
@@ -141,7 +142,8 @@ fn every_question_is_asked_as_agreed() {
         asks::sign_in("Robin", "wrong").raw,
         asks::sign_out().raw,
         asks::owner().raw,
-        asks::set_password("correct horse", "battery staple").raw,
+        asks::set_password("correct horse", "battery staple", false).raw,
+        asks::set_password("battery staple", "correct horse", true).raw,
         asks::keys().raw,
         asks::make_key("Doorbell").raw,
         asks::drop_key(2).raw,
@@ -169,8 +171,9 @@ fn every_question_is_asked_as_agreed() {
         asks::requesters().raw,
         asks::set_approve(3, Approve::Always).raw,
         asks::folders().raw,
-        asks::set_folders(Some("/media/tv"), Some("/media/films"), None).raw,
-        asks::set_folders(Some("/media/tv"), Some("/media/films"), Some("tv")).raw,
+        asks::set_folders(Some("/media/tv"), Some("/media/films"), Word::Nothing).raw,
+        asks::set_folders(Some("/media/tv"), Some("/media/films"), Word::Anew("tv")).raw,
+        asks::set_folders(Some("/media/tv"), Some("/media/films"), Word::Sure("films")).raw,
         asks::browse("/media").raw,
         asks::parts().raw,
         asks::connections().raw,

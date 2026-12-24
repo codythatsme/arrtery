@@ -104,6 +104,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 - Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.
 - `away` resets the connection. For a refused one, use a port where nobody listens.
 - Newznab answers only in XML.
+- OpenSubtitles sends whoever writes a space as `%20` on to the address with a `+`, as its page of advice says it may. Whether it really does can only be seen there.
 - plex.tv, its watchlists and its feeds are mostly undocumented. They follow what other projects have seen.
 
 ## Writing an end-to-end test

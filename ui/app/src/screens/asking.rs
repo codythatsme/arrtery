@@ -7,7 +7,7 @@ use super::title::{TEXT, art, back};
 use crate::api::asks::{self, HowMuch};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, chip, chips, dots, empty, glow, hair, notice, poster, sign};
+use crate::look::parts::{Button, Loud, chip, chips, dots, empty, glow, hair, leads, notice, poster, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -79,7 +79,11 @@ pub fn beyond(m: &Model, l: &Look, columns: usize, w: f32, gap: f32) -> Option<E
     };
     out = out.child(head("Everything there is"));
     if let Some(snag) = &finds.snag {
-        out = out.child(notice(l, "find-snag", None, &snag.said));
+        // Where it can be mended, when it is something of the owner's.
+        out = out.child(match super::settings::whose_snag(m, snag) {
+            Some((title, to)) => leads(l, "find-snag", &title, &snag.said, to),
+            None => notice(l, "find-snag", None, &snag.said),
+        });
     }
     // What we have is above already.
     let shown: Vec<&Found> =
@@ -196,7 +200,14 @@ pub fn found(m: &Model, l: &Look, now: i64) -> El {
             let open = Button::new("main", "Open it", Loud::Main).full(!l.wide);
             (l.soft("This is on the list already."), open.go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx)))
         }
-        None => (asking(m, l, whole, now), ask_button(m, l, whole)),
+        None => {
+            let button = ask_button(m, l, whole);
+            let main = match no_room(m, l, whole) {
+                Some(full) => col().w_full().max_w(TEXT).gap(12.0).child(full).child(row().w_full().child(button)),
+                None => button,
+            };
+            (asking(m, l, whole, now), main)
+        }
     };
     let about = l.body(f.about.clone()).max_w(TEXT);
     // Beside the poster there is room for it. On a phone it stays under the thumb, however long the page is.
@@ -229,6 +240,25 @@ pub fn found(m: &Model, l: &Look, now: i64) -> El {
     col().w_full().h_full().child(page).child(hair(l)).child(foot)
 }
 
+/// How large what they are about to ask for will be, as far as anybody can tell.
+fn how_large(m: &Model, whole: &FoundWhole) -> Option<u64> {
+    let choice = m.asking.quality.or_else(|| m.usual(whole.found.kind))?;
+    let gb = gb_of(m.quality.value.as_ref()?, choice).filter(|_| whole.minutes > 0)?;
+    let units = match m.asking.how_much.unwrap_or(HowMuch::All) {
+        _ if whole.found.kind != Kind::Show => 1,
+        HowMuch::New => 1,
+        HowMuch::Season(n) => whole.seasons.iter().find(|s| s.number == n).map_or(0, |s| s.units),
+        _ => whole.seasons.iter().filter(|s| s.number > 0).map(|s| s.units).sum(),
+    };
+    (units > 0).then(|| (gb * 1e9 * f64::from(whole.minutes) / 60.0 * f64::from(units)) as u64)
+}
+/// It does not fit. That is said right above the button that asks for it.
+fn no_room(m: &Model, l: &Look, whole: &FoundWhole) -> Option<El> {
+    let free = m.folder(whole.found.kind)?.free_bytes?;
+    let said = format!("Its disk has {} free. Make room there, ask for less of it, or choose a smaller size.", words::space(free));
+    how_large(m, whole).filter(|bytes| *bytes > free).map(|_| notice(l, "full", Some("That does not fit"), &said))
+}
+
 fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
     let words = match (whole.found.kind, m.asking.how_much.unwrap_or(HowMuch::All)) {
         (Kind::Show, HowMuch::New) => "Get new episodes".to_owned(),
@@ -244,7 +274,6 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
     let mut out = col().key("ask").w_full().max_w(TEXT).gap(20.0).pt(4.0);
     let how_much = m.asking.how_much.unwrap_or(HowMuch::All);
     let seasons: Vec<&FoundSeason> = whole.seasons.iter().filter(|s| s.number > 0).collect();
-    let all: u32 = seasons.iter().map(|s| s.units).sum();
     if f.kind == Kind::Show {
         let answer = |key: String, words: String, is: HowMuch| {
             chip(l, key, words, how_much == is, move |m: &mut Model| m.asking.how_much = Some(is))
@@ -260,19 +289,12 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
         }
         out = out.child(col().w_full().gap(12.0).child(l.heading("How much of it?")).child(chips("How much of it", answers)));
     }
-    let units = match how_much {
-        HowMuch::Season(n) => seasons.iter().find(|s| s.number == n).map_or(0, |s| s.units),
-        HowMuch::New => 1,
-        _ if f.kind == Kind::Show => all,
-        _ => 1,
-    };
     if let (Some(q), Some(usual)) = (&m.quality.value, m.usual(f.kind)) {
         let choice = m.asking.quality.unwrap_or(usual);
         let mut said = format!("In {}.", look_and_size(choice));
-        if let Some(gb) = gb_of(q, choice).filter(|_| whole.minutes > 0 && units > 0) {
-            let bytes = gb * 1e9 * f64::from(whole.minutes) / 60.0 * f64::from(units);
+        if let Some(bytes) = how_large(m, whole) {
             let each = if f.kind == Kind::Show && how_much == HowMuch::New { " an episode" } else { "" };
-            said = format!("In {}, about {}{each}.", look_and_size(choice), words::space(bytes as u64));
+            said = format!("In {}, about {}{each}.", look_and_size(choice), words::space(bytes));
         }
         let mut line = row().w_full().gap(12.0).items_center().child(l.body(said).grow(1.0).shrink());
         if !m.asking.open {

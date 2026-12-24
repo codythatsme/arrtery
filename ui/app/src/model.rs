@@ -289,6 +289,9 @@ pub struct Model {
     typed: u32,
 }
 
+/// How the key of every question of setup begins.
+const SETUP: &str = "setup ";
+
 impl Model {
     pub fn new(api: Api<Model>, clock: Clock, posters: Posters, route: Route) -> Self {
         Model {
@@ -349,7 +352,7 @@ impl Model {
         if server.setup == Step::Owner || server.signed_in && server.setup != Step::Done {
             let at = self.setup.at.unwrap_or(Step::Owner);
             let words = if at == Step::Done { "Set up".to_owned() } else { format!("Setting up, {} of 7", at.place() + 1) };
-            return (self.setup_place(), named(&words));
+            return (format!("{SETUP}{}", self.setup_place()), named(&words));
         }
         if !server.signed_in {
             return ("sign-in".into(), named("Sign in"));
@@ -394,6 +397,10 @@ impl Model {
         }
         if key != self.settled.0 {
             self.under_bar = false;
+            // The first screen of all has an entry already, and a page that comes with an answer is no step of anybody's.
+            if key.starts_with(SETUP) && self.settled.0.starts_with(SETUP) {
+                self.setup_turned(tx);
+            }
             match self.opened.take_if(|(at, _)| *at == self.route) {
                 // Back to what they opened.
                 Some((_, key)) => tx.focus_when_shown_in(key, "open", tx.by_keys()),
@@ -539,6 +546,15 @@ impl Model {
         self.go(self.route.up(), tx);
     }
 
+    /// The address changed under us: somebody went back or forward in the browser, or typed another one.
+    pub fn travelled(&mut self, url: &str) {
+        if self.setup.at.is_some() && !self.ready() {
+            self.setup_travelled(url);
+        } else {
+            self.turn_to(Route::read(url));
+        }
+    }
+
     pub fn turn_to(&mut self, route: Route) {
         if route != self.route && self.ready() {
             if route.title() != self.route.title() {
@@ -576,6 +592,7 @@ impl Model {
                 self.load(asks::orders(), |m| &mut m.orders);
                 self.load(asks::now(), |m| &mut m.now);
                 self.load(asks::recognition(), |m| &mut m.recognition);
+                self.load(asks::folders(), |m| &mut m.folders);
             }
             Route::Unclear => self.load(asks::recognition(), |m| &mut m.recognition),
             Route::Library => {
@@ -601,6 +618,8 @@ impl Model {
             Route::Found(kind, key) => {
                 self.load(asks::found(kind, &key), |m| &mut m.found);
                 self.load(asks::quality(), |m| &mut m.quality);
+                // How much room there is for it.
+                self.load(asks::folders(), |m| &mut m.folders);
             }
             Route::Requests => {}
             Route::Activity => {
@@ -683,7 +702,8 @@ impl Model {
     /// Everything there is by the words on this screen. Under two letters that is no question.
     pub fn find(&mut self) {
         let (words, kind) = match self.route {
-            Route::Unclear => (self.look_up.text.clone(), self.unclear_now().map(|u| u.kind)),
+            // Of both kinds: a show in the folder with films is better said to be one than to be unknown.
+            Route::Unclear => (self.look_up.text.clone(), None),
             _ => (self.shelf.words.clone(), self.shelf.kind),
         };
         if words.trim().chars().count() > 1 {
@@ -753,7 +773,7 @@ impl Model {
                 page
             });
             if whole.is_err() {
-                m.titles.value = Some(Titles { total: before.len() as u64, titles: before, next: None });
+                m.titles.value = Some(Titles { total: before.len() as u64, titles: before, next: None, unknown: 0, unnamed: Vec::new() });
             }
             m.titles.land(turn, whole);
         });
@@ -786,6 +806,10 @@ impl Model {
             return;
         }
         if !self.ready() {
+            // And what is in them may turn out to be of the other kind.
+            if self.setup.at == Some(Step::Done) && event.name == "changed" && event.data.contains("\"recognition\"") {
+                self.load(asks::recognition(), |m| &mut m.recognition);
+            }
             // In setup the videos in a folder are still being counted while somebody looks at the number.
             if self.setup.at == Some(Step::Folders) && event.name == "changed" && event.data.contains("\"folders\"") {
                 self.load(asks::folders(), |m| &mut m.folders);

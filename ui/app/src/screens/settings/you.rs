@@ -5,6 +5,8 @@ use super::super::setup::too_short;
 use super::sure;
 use crate::api::Failure;
 use crate::api::asks;
+use crate::api::types::Session;
+use crate::form::{Maybe, switch};
 use crate::look::parts::{Button, Field, Loud, hair};
 use crate::look::{Look, type_};
 use crate::model::{Corner, Model, Route, to_field};
@@ -27,13 +29,18 @@ fn change(m: &mut Model, tx: &mut Tx) {
     }
     m.draft.busy = true;
     m.draft.wrong = None;
-    m.api.send(asks::set_password(&m.desk.now.text, &m.desk.new.text), |m, reply, tx| {
+    m.api.send(asks::set_password(&m.desk.now.text, &m.desk.new.text, m.desk.end_keys), |m, reply, tx| {
         m.draft.busy = false;
         match reply {
-            Ok(owner) => {
-                m.owner.value = Some(owner);
+            Ok(changed) => {
+                m.owner.value = Some(Session { name: changed.name });
                 m.go_from(&Route::Setting(Corner::Password), Route::Settings, tx);
-                m.say("Your password is changed. Everybody else is signed out.", tx);
+                let keys = match changed.keys {
+                    0 => String::new(),
+                    1 => " One key for another program still works.".into(),
+                    n => format!(" {} keys for other programs still work.", words::number(n as usize)),
+                };
+                m.say(format!("Your password is changed. Every other browser is signed out.{keys}"), tx);
             }
             Err(why) => {
                 if let Some(field) = why.field() {
@@ -68,6 +75,17 @@ pub fn password(m: &Model, l: &Look) -> Page {
                 .wrong(wrong("new"))
                 .build(l, |m| Some(&mut m.desk.new), change, None),
         );
+    // A key was not made with the password, so another password alone does not end it. Whoever changes theirs because
+    // they do not trust somebody has to know.
+    let keys = m.keys.value.as_ref().map_or(0, |k| k.keys.len());
+    let body = body.child_if((keys > 0).then(|| {
+        let (label, help) = if keys == 1 {
+            ("End the key for another program too".to_owned(), "It works without your password, and would go on opening everything.")
+        } else {
+            (format!("End the {keys} keys for other programs too"), "They work without your password, and would go on opening everything.")
+        };
+        switch(l, "end-keys", &label, help, m.desk.end_keys, |m: &mut Model| m.desk.end_keys = !m.desk.end_keys)
+    }));
     let why = m.owner.value.as_ref().map_or_else(String::new, |o| format!("You sign in as {}. ", o.name));
     Page {
         key: "change-password".into(),

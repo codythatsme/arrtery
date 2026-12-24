@@ -106,7 +106,7 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
                     .gap(26.0)
                     .pt(6.0)
                     .child(lead)
-                    .child(standing(l, t))
+                    .child(standing(m, l, t, now))
                     .child(about)
                     .child_if(unsure)
                     .child(body)
@@ -121,7 +121,7 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
             .child(back(l))
             .child(row().w_full().justify_center().child(art(m, l, &t.title, 184.0)))
             .child(lead)
-            .child(standing(l, t))
+            .child(standing(m, l, t, now))
             .child(about)
             .child_if(unsure)
             .child(body)
@@ -227,26 +227,61 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
 }
 
 /// A name that could mean several things, and the ways to say which. It is asked once, and the answer is kept.
+///
+/// Whoever remembers the story and not the number finds it by its name, so every answer has both.
 fn which(l: &Look, title: u64, u: &Unsure) -> El {
-    let answer = |key: String, words: String, units: Vec<u64>| {
+    let answer = |key: String, words: String, second: Option<String>, units: Vec<u64>| {
         let name = u.name.clone();
-        Button::new(key, words, Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| m.settle_match(title, &name, units.clone(), tx))
+        let mut lines = col().grow(1.0).shrink().gap(1.0).child(l.body(words.clone()));
+        let mut said = words;
+        if let Some(second) = second {
+            said = format!("{said}. {second}");
+            lines = lines.child(l.small(second));
+        }
+        col().key(key).role("listitem").w_full().child(hair(l)).child(
+            row()
+                .key("open")
+                .role("button")
+                .label(said)
+                .w_full()
+                .min_h(48.0)
+                .gap(12.0)
+                .py(10.0)
+                .items_center()
+                .radius(10.0)
+                .hover_fill(l.c.line.alpha(0.6))
+                .focusable(true)
+                .press_on_return()
+                .press_scale(0.99)
+                .motion(motion::TOUCH)
+                .on_press(move |m: &mut Model, tx: &mut Tx| m.settle_match(title, &name, units.clone(), tx))
+                .child(lines)
+                .child(sign(&icons::ONWARD, 18.0, l.c.soft)),
+        )
     };
-    let mut answers = row().role("group").label("Which episode is this?").w_full().flex_wrap().gap(8.0);
+    let mut answers = col().role("list").label("Which episode is this?").w_full();
     for c in &u.could_be {
-        answers = answers.child(answer(format!("is-{}", c.unit), c.label.clone(), vec![c.unit]));
+        let label = words::label(&c.label);
+        let here = if c.here { "You have this one already, and keep both" } else { "Not here yet" };
+        let (first, second) = match &c.title {
+            Some(name) => (name.clone(), format!("{label}. {here}")),
+            None => (label, here.to_owned()),
+        };
+        answers = answers.child(answer(format!("is-{}", c.unit), first, Some(second), vec![c.unit]));
     }
-    answers = answers.child(answer(
-        "is-none".into(),
-        if u.could_be.len() > 1 { "None of these".into() } else { "Something else".into() },
-        vec![],
-    ));
+    let none = if u.could_be.len() > 1 { "None of these" } else { "Something else" };
+    answers = answers.child(answer("is-none".into(), none.into(), Some("arrtery leaves it alone".into()), vec![])).child(hair(l));
     col()
         .key("unsure")
         .w_full()
         .max_w(TEXT)
         .gap(12.0)
-        .child(notice(l, "which", Some("Which episode is this?"), &format!("{}\n{}", u.said, u.name)))
+        .child(notice(
+            l,
+            "which",
+            Some("Which episode is this?"),
+            &format!("{}\n{}\nThe file stays where it is and keeps its name.", u.said, u.name),
+        ))
         .child(answers)
 }
 
@@ -255,8 +290,14 @@ pub fn back(l: &Look) -> El {
 }
 
 /// Where this title stands, in one line.
-fn standing(l: &Look, t: &TitleDetail) -> El {
+fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
+    // The day a film comes out stands nowhere else on its page.
+    let out = t.unit.iter().filter(|_| t.status == Status::NotOut).find_map(|u| u.airs.as_deref());
     let said = t.said.clone().unwrap_or_else(|| match (t.status, t.title.kind) {
+        (Status::NotOut, _) if out.is_some() => {
+            format!("Comes out {}. arrtery gets it as soon as it is there", words::on(out.unwrap_or_default(), m.clock, now))
+        }
+        (Status::Here, Kind::Show) if !t.unsure.is_empty() => "Every episode so far is here, and one video nobody can place".into(),
         (Status::Here, Kind::Show) => "Every episode so far is here".into(),
         (Status::Here, _) => "Ready to watch".into(),
         (other, _) => words::status(other).into(),
@@ -333,12 +374,16 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     seasons.sort_by_key(|s| s.number);
     let picks = seasons.iter().map(|s| {
         let number = s.number;
-        let words = if number == 0 { "Specials".to_owned() } else { format!("Season {number}") };
+        let words = match number {
+            0 => "Specials".to_owned(),
+            n if by_days(n) => n.to_string(),
+            n => format!("Season {n}"),
+        };
         chip(l, format!("season-{number}"), words, number == season.number, move |m: &mut Model| m.season = Some(number))
     });
     let mut list = col().key(format!("episodes-{}", season.number)).role("list").label("Episodes").w_full().max_w(TEXT);
     for unit in &season.units {
-        list = list.child(hair(l)).child(episode(m, l, t, unit, now));
+        list = list.child(hair(l)).child(episode(m, l, t, unit, now, by_days(season.number)));
     }
     // What nobody asked for, of the season on screen.
     let rest = season.units.iter().filter(|u| u.status == Status::Unwanted).count();
@@ -346,6 +391,7 @@ fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     let rest = (rest > 0).then(|| {
         let words = match (rest == season.units.len(), number) {
             (true, 0) => "Get the specials".to_owned(),
+            (true, n) if by_days(n) => format!("Get {n}"),
             (true, n) => format!("Get season {n}"),
             (false, _) => format!("Get the other {rest}"),
         };
@@ -398,7 +444,12 @@ fn how_much(l: &Look, t: &TitleDetail) -> El {
         .child(l.small(said))
 }
 
-fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
+/// A show that is on every day is counted by the year, and its episodes go by their day.
+fn by_days(season: u32) -> bool {
+    season >= 1900
+}
+
+fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool) -> El {
     let here = u.status == Status::Here;
     let quiet = matches!(u.status, Status::NotOut | Status::Unwanted);
     let day = u.airs.as_deref().map(|d| words::day(d, m.clock, now));
@@ -409,12 +460,18 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
         Status::Suspect => sign(&icons::NOTICE, 20.0, l.c.amber),
         other => l.small(words::status(other)).nowrap(),
     };
+    // "Episode 33" says nothing that its day does not say better.
+    let dated = u.airs.as_deref().filter(|_| daily).map(words::dated);
+    let called = match &dated {
+        Some(day) if u.title.starts_with("Episode ") => day.clone(),
+        _ => u.title.clone(),
+    };
     let mut words_of = col()
         .grow(1.0)
         .shrink()
         .gap(2.0)
-        .child(text(u.title.clone()).font(type_::BODY).color(if quiet { l.c.soft } else { l.c.ink }).wrap_anywhere());
-    let mut second = Vec::new();
+        .child(text(called.clone()).font(type_::BODY).color(if quiet { l.c.soft } else { l.c.ink }).wrap_anywhere());
+    let mut second: Vec<String> = dated.into_iter().filter(|day| *day != called).collect();
     if let Some(said) = &u.said {
         second.push(said.clone());
     } else if here && !u.watched_by.is_empty() {
@@ -429,11 +486,11 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
     if let (Status::Fetching, Some(got), Some(of)) = (u.status, u.got, u.bytes.filter(|b| *b > 0)) {
         words_of = words_of.child(el().h(5.0)).child(progress(l, "progress", got as f32 / of as f32, &format!("{} downloaded", u.title)));
     }
-    let number = u.episode.map(|n| n.to_string()).unwrap_or_default();
+    let number = u.episode.filter(|_| !daily).map(|n| n.to_string()).unwrap_or_default();
     // What is said is what is seen, and where only a sign is seen, what it means.
     let label = format!(
-        "Episode {number}, {}. {}{}",
-        u.title,
+        "{}{called}. {}{}",
+        if number.is_empty() { String::new() } else { format!("Episode {number}, ") },
         if second.is_empty() { String::new() } else { format!("{}. ", words::sentences(&second).trim_end_matches('.')) },
         day.filter(|_| u.status == Status::NotOut).unwrap_or_else(|| words::status(u.status).into())
     );
@@ -448,7 +505,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> El {
         .py(13.0)
         .items_center()
         .radius(10.0)
-        .child(text(number).font(type_::BODY.features("'tnum' 1")).color(l.c.soft).w(24.0))
+        .children((!daily).then(|| text(number).font(type_::BODY.features("'tnum' 1")).color(l.c.soft).w(24.0)))
         .child(words_of)
         .child(right);
     let can = u.status != Status::NotOut && u.status != Status::Other;

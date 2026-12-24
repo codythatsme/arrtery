@@ -171,7 +171,7 @@ fn folders_quality_and_languages_are_changed_with_the_questions_of_setup() {
 fn what_else_matters_is_read_as_it_was_typed() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Settings);
-    press_starting(&mut rt, "link", "Also. Never cam, upscaled");
+    press_starting(&mut rt, "link", "More rules. Never cam, upscaled");
     type_into(&mut rt, "avoid", ", screener");
     type_into(&mut rt, "most_gb_per_hour", "a lot");
     press(&mut rt, "button", "Save");
@@ -223,9 +223,9 @@ fn the_password_is_changed_and_a_wrong_one_is_said_under_its_field() {
     type_into(&mut rt, "new", " but long enough");
     press(&mut rt, "button", "Change it");
     see(&rt, "That name and password do not go together.");
-    stage.say("PUT /api/owner", Says::File("session.json"));
+    stage.say("PUT /api/owner", Says::File("owner.changed.json"));
     press(&mut rt, "button", "Change it");
-    see(&rt, "Your password is changed. Everybody else is signed out.");
+    see(&rt, "Your password is changed. Every other browser is signed out. Two keys for other programs still work.");
     assert_eq!(
         sent(&stage, Method::Put).pop().unwrap().body.unwrap(),
         serde_json::json!({"password": "correct horse", "new": "short but long enough"})
@@ -317,7 +317,7 @@ fn what_a_notice_is_about_is_never_folded_away() {
     let ill = r#"{"connections":[{"id":8,"part":"tmdb","name":"TMDB","role":"catalogue","snag":{"cause":"setup","said":"Films cannot be looked up without a key.","until":null}}],"roots":[]}"#;
     let stage = Stage::new(&[("GET /api/connections", Says::Body(200, one.into())), ("GET /api/health", Says::Body(200, ill.into()))]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "link", "TMDB. Films cannot be looked up");
+    press_starting(&mut rt, "link", "Films need a key. Films cannot be looked up");
     see(&rt, "Your own key");
     assert!(!sees(&rt, "More choices"));
 }

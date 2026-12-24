@@ -232,6 +232,17 @@ test "another folder forgets what was in the old one, and the same library in a 
         assert native.value<u64>(sql"SELECT came FROM root WHERE id = 'tv'")? == 31
     } }
 }
+test "what was on a disk that was replaced is wanted again when somebody asked for it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv"]))?
+        recognise_all(t, 11)?
+        assert want_title(t, .All, 12)?
+        set_roots([Root { id: "tv", path: "/media/tv", mark: "new" }, Root { id: "films", path: "/media/films", mark: "" }], false, 20)?
+        assert look_at("tv", 21, [])?.left_behind == 2 && files_in_root("tv")?.is_empty()
+        assert native.value<u64>(sql"SELECT count(*) FROM unit WHERE let_go IS NOT NULL")? == 0 && cards(.None, "", .Name)?.len() == 1
+    } }
+}
 test "a title that somebody asked for stays when its folder does not" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?

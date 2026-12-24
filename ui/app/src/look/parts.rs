@@ -33,12 +33,24 @@ pub struct Button {
     busy: bool,
     small: bool,
     full: bool,
+    middle: bool,
     label: Option<String>,
 }
 
 impl Button {
     pub fn new(key: impl Into<String>, words: impl Into<String>, loud: Loud) -> Button {
-        Button { key: key.into(), words: words.into(), glyph: None, loud, off: false, busy: false, small: false, full: false, label: None }
+        Button {
+            key: key.into(),
+            words: words.into(),
+            glyph: None,
+            loud,
+            off: false,
+            busy: false,
+            small: false,
+            full: false,
+            middle: false,
+            label: None,
+        }
     }
     pub fn glyph(mut self, glyph: &'static Icon) -> Self {
         self.glyph = Some(glyph);
@@ -59,6 +71,11 @@ impl Button {
     }
     pub fn full(mut self, full: bool) -> Self {
         self.full = full;
+        self
+    }
+    /// The words end in a path, whose last part matters most: what does not fit is left out in the middle.
+    pub fn middle(mut self) -> Self {
+        self.middle = true;
         self
     }
     /// What a screen reader says when the words alone would not be enough ("Yes" to what?).
@@ -99,7 +116,8 @@ impl Button {
             face = face.child(sign(glyph, if self.small { 18.0 } else { 20.0 }, ink));
         }
         let font = if self.small { type_::SMALL_STRONG } else { type_::STRONG };
-        face = face.child(text(self.words).font(font).color(ink).truncate());
+        let words = text(self.words).font(font).color(ink);
+        face = face.child(if self.middle { words.truncate_middle() } else { words.truncate() });
         if self.off || self.busy {
             return face.disabled(true).layer_opacity(if self.busy { 1.0 } else { 0.4 });
         }
@@ -149,6 +167,8 @@ pub fn chip<M>(l: &Look, key: impl Into<String>, words: impl Into<String>, on: b
         .role("radio")
         .label(words.clone())
         .checked(on)
+        // Tab enters a group at the answer that is chosen, and not at the first one.
+        .focus_selected(on)
         .h(40.0)
         .px(16.0)
         .radius(20.0)
@@ -244,9 +264,8 @@ impl<'a> Field<'a> {
             input = input.autocorrect(false).autocapitalize(rune::Autocapitalize::None).spellcheck(false);
         }
         if let Some(shown) = self.secret {
-            if !shown {
-                input = input.secure();
-            }
+            // It stays a secret while it is shown: nobody may copy it, and it is wiped from memory.
+            input = input.secure().revealed(shown);
             if let Some(turn) = eye {
                 let words = if shown { "Hide" } else { "Show" };
                 input = input.trailing(
@@ -306,6 +325,11 @@ pub fn notice(l: &Look, key: &str, title: Option<&str>, said: &str) -> El {
         .fill(l.c.wash)
         .child(col().pt(1.0).child(sign(&icons::NOTICE, 22.0, l.c.amber)))
         .child(words)
+}
+
+/// Something that is as it should be and can be worth knowing. Amber is for what needs somebody.
+pub fn calm(l: &Look, key: &str, words: &str, more: &str) -> El {
+    col().key(key.to_owned()).w_full().max_w(560.0).gap(6.0).child(l.strong(words.to_owned())).child(l.soft(more.to_owned()))
 }
 
 /// The same, and pressing it leads to the thing it is about.

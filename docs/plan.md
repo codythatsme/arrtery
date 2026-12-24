@@ -54,7 +54,11 @@ Small, known, and nobody's milestone yet.
 - An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
 - The picture beside setup is plain next to the rest of the app.
-- arrtery brings no key for TMDB yet (it goes into `OURS` in `server/extensions/tmdb/tmdb.blood`), and setup does not ask for one: films are not recognised until somebody follows the notice on the front page and fills it in.
+- arrtery brings no key for TMDB yet (it goes into `OURS` in `server/extensions/tmdb/tmdb.blood`). Until then setup asks for one.
+- What a browser does not say cannot be refused: without https it does not tell where a request comes from, so a page of another program on the same machine can still make it ask (never change) something in the owner's name, and does not see the answer.
+- A redirect into a network at home is refused only when it comes from outside. A site that stands at home itself, or behind a proxy there, may still send arrtery to its neighbours.
+- A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
+- In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
 - No video is opened yet. How long it runs, how sharp it really is and which languages are in it wait for `core.Disk.probe`, and a file whose name does not say has the look `unknown` until then. `core.Disk` and `core.Sources` have no layer yet; `Ledger`, `Library` and `Names` have.
 - Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.

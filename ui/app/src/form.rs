@@ -334,6 +334,11 @@ fn pick(l: &Look, form: &Form) -> El {
     list.child(crate::look::parts::hair(l))
 }
 
+/// Whose page one signs in at: "Plex watchlists" are Plex's.
+pub fn house(part: &Part) -> &str {
+    part.name.split(' ').next().unwrap_or(&part.name)
+}
+
 /// The host of an address, for telling somebody where they are going.
 fn host(url: &str) -> &str {
     url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or(url)
@@ -341,7 +346,7 @@ fn host(url: &str) -> &str {
 
 /// The form itself. The buttons under it belong to the screen it is on.
 pub fn view(l: &Look, form: &Form) -> El {
-    if form.done.is_some() { col().w_full().child_if(outcome(l, form)) } else { fields(l, form) }
+    if form.done.is_some() { col().w_full().child_if(good(l, form)) } else { fields(l, form) }
 }
 
 /// What it asks for, and what came of trying it.
@@ -426,7 +431,7 @@ pub fn fields(l: &Look, form: &Form) -> El {
             }
         })));
     }
-    out.child_if(outcome(l, form)).child_if(form.part.credit.as_ref().map(|c| credit(l, c)))
+    out.child_if(good(l, form)).child_if(form.part.credit.as_ref().map(|c| credit(l, c)))
 }
 
 /// Their words, and the way to them.
@@ -449,8 +454,8 @@ fn credit(l: &Look, credit: &Credit) -> El {
         .child(sign(&icons::AWAY, 16.0, l.c.soft))
 }
 
-/// What came of trying it, when that is not about one field.
-fn outcome(l: &Look, form: &Form) -> Option<El> {
+/// It works, and what is worth knowing all the same.
+fn good(l: &Look, form: &Form) -> Option<El> {
     if form.done.is_some() || form.tried.as_ref().is_some_and(|t| t.ok) {
         let tried = form.tried.as_ref();
         let said = tried.map_or("It works.", |t| t.said.as_str());
@@ -467,6 +472,15 @@ fn outcome(l: &Look, form: &Form) -> Option<El> {
         }
         return Some(good);
     }
+    None
+}
+
+/// Why it does not work, when that is not about one field. It belongs right above the button that was pressed: at the end
+/// of a long form nobody on a phone would see it.
+pub fn trouble(l: &Look, form: &Form) -> Option<El> {
+    if form.asks_door() {
+        return None; // said beside the door
+    }
     if let Some(tried) = form.tried.as_ref().filter(|t| !t.ok) {
         if tried.field.is_some() {
             return None; // said under that field
@@ -482,7 +496,7 @@ fn outcome(l: &Look, form: &Form) -> Option<El> {
 }
 
 fn door(l: &Look, form: &Form) -> El {
-    let name = &form.part.name;
+    let name = house(&form.part);
     let mut out = col().key("door").w_full().gap(18.0);
     if let Doorway::Open(door) = &form.door {
         let url = door.url.clone();

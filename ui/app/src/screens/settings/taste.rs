@@ -15,7 +15,7 @@ use rune::{El, TextEdit, Tx, col, row};
 
 /// A folder can be out of sight for good, because its disk was replaced. Only the owner knows.
 pub fn replaced(m: &Model, l: &Look) -> Option<El> {
-    let root = m.health.value.as_ref()?.roots.iter().find(|r| r.snag.is_some())?;
+    let root = m.health.value.as_ref()?.roots.iter().find(|r| r.snag.is_some() && !r.there)?;
     let (kind, what) = if root.id == "tv" { (Kind::Show, "shows") } else { (Kind::Film, "films") };
     m.folder(kind)?;
     let this = format!("anew-{what}");
@@ -24,7 +24,7 @@ pub fn replaced(m: &Model, l: &Look) -> Option<El> {
             l,
             &format!("Is what is in {} now all there is?", root.path),
             &format!(
-                "Say yes only when you replaced the disk. arrtery then takes the {what} that are missing for gone, and gets them again. If the disk is only unplugged or still starting, wait: it is noticed by itself."
+                "Say yes only when you replaced the disk. arrtery then takes the {what} that are missing for gone, and gets those again that somebody asked for. If the disk is only unplugged or still starting, wait: it is noticed by itself."
             ),
             "Yes, the disk is new",
             "No, wait for it",
@@ -59,7 +59,7 @@ pub fn folder_ways(m: &Model, l: &Look) -> Option<El> {
                 &format!("Stop looking after {what}?"),
                 &format!("arrtery forgets the {known} in {} and gets no new {what}. The files stay where they are.", folder.path),
                 &format!("Stop looking after {what}"),
-                "Carry on",
+                &format!("Keep looking after {what}"),
                 move |m, _| {
                     m.desk.sure = None;
                     m.set_folder(kind, None);
