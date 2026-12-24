@@ -162,9 +162,10 @@ fn read_session(kit: arrtery.Kit, m: std.json.DocNode) -> Option<Session> {
 fn person(m: std.json.DocNode) -> arrtery.Person {
     let .Some(u) = m.get("User") else { return arrtery.Person { id: "", name: SOMEBODY } }
     let name = arrtery.text(u, "title")
-    arrtery.Person { id: arrtery.text(u, "id"), name: if name.is_empty() { SOMEBODY } else { name } }
+    arrtery.Person { id: arrtery.text(u, "id"), name: if name.is_empty() { SOMEBODY } else { name }, own: arrtery.text(u, "id") == OWNER }
 }
 const SOMEBODY: str = "Somebody"
+const OWNER: str = "1"
 
 /// What a session and a line of the history have in common.
 fn showing(m: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.Showing {
@@ -263,7 +264,7 @@ fn history(kit: arrtery.Kit, since: u64) -> Vec<arrtery.Past> needs { arrtery.We
         if at < since || !(kind is "movie" | "episode") { return .None }
         let who = arrtery.text(m, "accountID")
         let key = arrtery.last_of(arrtery.text(m, "historyKey"))
-        let past = arrtery.Past { key: if key.is_empty() { "$who $at" } else { key }, who: arrtery.Person { name: names.lookup(who) ?? SOMEBODY, id: who }, showing: showing(m, .None), at }
+        let past = arrtery.Past { key: if key.is_empty() { "$who $at" } else { key }, who: arrtery.Person { name: names.lookup(who) ?? SOMEBODY, own: who == OWNER, id: who }, showing: showing(m, .None), at }
         .Some((past, if kind == "movie" { arrtery.text(m, "ratingKey") } else { arrtery.last_of(arrtery.text(m, "grandparentKey")) }))
     } })?
     // Once a file is gone Plex has no key for it any more, and a name is all that is left.
