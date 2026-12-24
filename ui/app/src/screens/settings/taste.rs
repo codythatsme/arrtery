@@ -322,7 +322,7 @@ pub fn languages(m: &Model, l: &Look) -> Page {
                 .gap(14.0)
                 .child(l.heading("Subtitles in"))
                 .child(choices::languages(m, l).key("which"))
-                .child_if(outlook(m, l))
+                .child_if(outlook(m, l).filter(|_| !changed))
                 .child(row().key("more").w_full().pt(if m.hand.is_open("finer") { 22.0 } else { 4.0 }).child(more)),
         )
         .child(hair(l))
@@ -339,10 +339,11 @@ pub fn languages(m: &Model, l: &Look) -> Page {
         ask: "Which languages you like.".into(),
         why: "arrtery adds subtitles to everything that does not have them yet. What is there already stays.".into(),
         body,
-        main: Some(save(l, m, changed, |m, _| {
+        // What it means stands where it is saved: under forty languages nobody would see it.
+        main: Some(col().w_full().gap(12.0).child_if(outlook(m, l).filter(|_| changed)).child(save(l, m, changed, |m, _| {
             let sound = sound(m);
             m.keep_languages(sound, saved);
-        })),
+        }))),
         skip: None,
     }
 }

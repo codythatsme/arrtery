@@ -36,7 +36,8 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `POST` | `/api/connections/try` | The same body as `POST`, saved nowhere: `{ok, said, hints, field}`. `field` is the setting that is wrong, when it is one. With `id`, a secret left out is the one that connection has. |
 | `POST` | `/api/connections/door` | `{part}` → `{url, ticket}` to sign in elsewhere; `POST …/door/{ticket}` → `{passed, settings, choices}`. `choices`, `{name, settings}` each, when there is something to pick, such as which of their servers: send the `address` of one along with the ticket. `settings` is the first of them. What it earned stays here: secrets read `{"set": true}`, and a body with `ticket` in it (`try`, `POST` or `PUT`) uses them. |
 | `GET PUT` | `/api/quality` | `{tv: {look, size}, films: {look, size}, choices}`. `choices` gives GB an hour for each. |
-| `GET PUT` | `/api/languages` | `{subtitles: ["en"], sound: null}` |
+| `GET PUT` | `/api/languages` | `{subtitles: ["en"], sound: null, deaf, foreign, only_new}`. `deaf` is about subtitles that also say what can be heard: `either`, `rather` or `never`. With `foreign` also those only for what is said in another language, where the rest is spoken in one of these. With `only_new` what is here already is left alone until somebody asks. In a `PUT` each of these three may be left out, and stays. |
+| `GET` | `/api/languages/outlook?subtitles=en,nl&foreign=` | What it would mean to want these: how many `files` lack one, how many were not looked into yet (`unseen`), how many may be fetched in a day, and `said`, how long that takes. |
 | `GET PUT` | `/api/advanced` | `{avoid, prefer, most_gb_per_hour, replace_by_itself}` |
 
 ## The library
@@ -59,13 +60,22 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `POST` | `/api/orders` | `{unit, offer}`: fetch this one, whatever its verdict. It takes the place of what is on its way for the unit, and of the file that is here once it has come. Of several files only the sharpest that is no sharper than the new one goes. 409 `gone` when arrtery does not remember the offer any more: ask for them again. 422 `no_room` when the disk it would go to cannot take it. When its source cannot hand it over just now it waits, and the title says for what; when it never will, the news say so. |
 | `POST` | `/api/titles/{id}/match` | Settles an unsure match: `{name, units}` or `{name, never: true}`. `unsure` in a title has the names, and one with a `/` in it is a video in a folder. Each of its `could_be` has the episode's `label` and `title`, and says whether it is `here`. |
 
-A unit's `file` says where it is (`path`, as arrtery sees it) and what is in it: `tracks`, inside the file or beside it.
+A unit's `file` says where it is (`path`, as arrtery sees it) and what is in it: `tracks`, inside the file or beside it. `pictures` are subtitles that are drawn, and `ours` those that arrtery put there. `lacks` are the subtitles it should have and has not, with why (`said`) and `next_try`. It is empty while nobody has looked into the file.
 
 An episode that is not out is `not_out` whether or not anybody asked for it.
 
 A title's `want` reads back as `all`, `new`, `none`, or `some` when only seasons or episodes were asked for. A copy whose sharpness nobody knows has the look `unknown`.
 
 A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetching`, `filing`, `here`, `suspect`. With it come `said` (why, in words) and `next_try`. A title's `status` is that of its most pressing unit: `filing`, `fetching`, `ordered`, `suspect`, `wanted`, `here`, `not_out`, `unwanted`, in that order.
+
+## Subtitles
+
+| | | |
+|---|---|---|
+| `PUT` | `/api/titles/{id}/languages` | `{own: ["en"]}`: subtitles for this title alone, or `{own: null}` for the usual ones again. None at all is `[]`. `languages` in a title says which it has. |
+| `GET` | `/api/units/{id}/subtitles?language=` | All there are in one language for the copy that its page shows, best first, with a `verdict` and why, as for `offers`: `here`, `best`, `fine`, `no`. Without a `language` it is the first that is missing. Asking looks again when the last look is ten minutes old; `looking` and `changed` with `subtitles:<unit>` as for `find`. 409 `no_file` when there is no copy yet, and `no_site` when nothing is connected that has subtitles. |
+| `POST` | `/api/units/{id}/subtitles` | `{do: "look", language?}`: look now for all that is missing, also for what somebody threw away. `{do: "take", id, language}`: these, whatever their verdict. They take the place of arrtery's own in that language. 409 `gone` when arrtery does not remember them any more. |
+| `POST` | `/api/tracks/{id}` | `{do: "wrong"}`: these are taken away, never fetched again for this file, and the next ones are tried. 422 `not_ours` for those that arrtery did not put there, or that somebody has changed since. |
 
 ## What is going on
 
@@ -89,7 +99,7 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `POST` | `/api/suggestions/{id}` | `{do: "yes" \| "no"}`. After a no only something sharper is suggested. |
 | `GET` | `/api/news?after=` | What happened, newest first. |
 | `GET` | `/api/health` | Every connection and root, and its snag if it has one. |
-| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `questions`, `strays`, `suggestions`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
+| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `subtitles:<unit>`, `questions`, `strays`, `suggestions`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
 
 ## Looking from outside
 

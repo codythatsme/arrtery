@@ -1147,6 +1147,38 @@ if (real) {
     await p.picture('evening-together-5-watched');
   });
 
+  // Subtitles that came by themselves are wrong: the next ones come, others are chosen by hand, in another language too,
+  // and Settings says what one more language would take.
+  plays.subtitles = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    await signIn(p);
+    await p.press('Library', 'link');
+    await p.press(await named(p, 'Copperwing'), 'link');
+    await p.see('Beside it, from arrtery');
+    await p.picture('subtitles-1-title');
+    await p.press('These are wrong: English', 'button');
+    await p.see('They also say what can be heard');
+    await p.press('Choose subtitles myself: Copperwing', 'button');
+    await p.see('What you have');
+    await p.see('You said that they are wrong.');
+    await p.see('Subtitles provided by OpenSubtitles.com');
+    await p.picture('subtitles-2-choosing');
+    await p.press('Another language', 'button');
+    await p.press('German', 'radio');
+    await p.see('The best ones');
+    await p.press(await named(p, 'Take these', 'button'), 'button');
+    await p.see('German');
+    await p.press(await named(p, 'Which subtitles it should have. ', 'link'), 'link');
+    await p.see('Like everything else');
+    await p.run('history.back()');
+    await p.press('Settings', 'link');
+    await p.press(await named(p, 'Languages', 'link'), 'link');
+    await p.press('Dutch', 'checkbox');
+    await p.until('what it would take', async () => /lack one of these\. Your account may fetch 20 a day/.test(await p.words()));
+    await p.picture('subtitles-3-settings');
+    await p.press('Save', 'button');
+    await p.see('Saved.');
+  });
+
   // As long as arrtery brings no key for TMDB, films need one of their own. The notice about it leads to where it goes.
   plays.keyless = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     const { services } = await told('');

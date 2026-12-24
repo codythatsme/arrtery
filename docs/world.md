@@ -65,6 +65,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
 | `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`, and its NZB does not say which), `slow` (thirty times), `fake` (a 90-second clip), `fine`. With `bytes` they are as large as you say. With `sites=` nobody lists them any more, and with `sites=newznab2` only Lantern does. `posts/<id>` with `video=1` has the video itself, in base64, and what OpenSubtitles calls it. |
 | `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
+| `subtitles` `subtitles/<id>` | What OpenSubtitles has, by `title`, `unit` or `language`. With `trouble`, spoil them: `missing` (nobody has uploaded them yet), `gone` (listed, and not to be had), `tongue` (in another language than they say), `short`, `long`, `halves` (two discs in one), `empty` (only advertisements), `adverts`, `page` (a page of the site in their place), `old` (a code page of Windows), `fine`. |
 | `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, `script_fails` (a script calls everything a failure), `forget=1` (it is started anew and knows of no download), `locked` (its settings cannot be changed), `sorters`, `sentences` (what it answers to `translate`), and SABnzbd's own switches such as `pause_on_pwrar`. |
 | `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself, `after=1` lets one question go well first, and `only=history` leaves everything alone that has no such thing in its address. |
 | `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, `anonymous=1` for a key that lets people download without signing in, and `vip=1` for an account that is sent to another host. |
@@ -106,6 +107,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 - Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.
 - `away` resets the connection. For a refused one, use a port where nobody listens.
 - Newznab answers only in XML.
+- What OpenSubtitles hands over says the same five sentences again and again, in the right language and for the right time, with a word of the site itself at the end.
 - OpenSubtitles sends whoever writes a space as `%20` on to the address with a `+`, as its page of advice says it may. Whether it really does can only be seen there.
 - plex.tv, its watchlists and its feeds are mostly undocumented. They follow what other projects have seen.
 

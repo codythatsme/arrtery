@@ -696,6 +696,7 @@ pub fn scenes() -> Vec<Scene> {
             }
         }),
         Scene::new("settings-languages", Route::Setting(Corner::Languages)).tall(1500.0, 1200.0),
+        Scene::new("settings-languages-new", Route::Setting(Corner::Languages)).act(|m, _| m.draft.languages = Some(vec!["en".into(), "nl".into(), "fr".into()])),
         Scene::new("settings-languages-more", Route::Setting(Corner::Languages)).act(|m, _| m.hand.turn("finer")).tall(1900.0, 1500.0),
         Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
         Scene::new("settings-people", Route::Setting(Corner::People)),

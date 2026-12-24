@@ -44,6 +44,10 @@ test "stirred files never trap, and what is written can be read again and says t
 test "files nobody should send" {
     for text in ["<".repeat(20_000), "{".repeat(20_000), "<i>".repeat(20_000), "{\\i1}".repeat(20_000), "-->\n".repeat(20_000), "Dialogue:,".repeat(20_000), "1\n".repeat(50_000), ":".repeat(50_000), "\u{FEFF}".repeat(20_000)] {
         let whole = "1\n00:00:01,000 --> 00:00:02,000\n$text\n"
-        for t in [text.clone(), whole] { if (try open(std.bytes.of_str(t), "en")) is .Ok(s) { s.clean(""); let _ = s.facts(); let _ = s.write() } }
+        for t in [text.clone(), whole] {
+            let s = open(std.bytes.of_str(t), "en") catch { u => { assert u.said != ""; continue } }
+            s.clean("")
+            assert s.facts().cues <= s.cues.len() && s.write().len() < t.len() * 2 + 1_000
+        }
     }
 }

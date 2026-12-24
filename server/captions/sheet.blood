@@ -142,7 +142,7 @@ fn Sheet.settle(mut s: Sheet) {
 // ---- ASS
 
 /// One place for each field that matters, from the line that says how the others are laid out.
-struct Plan { start: u64 = 1, end: u64 = 2, style: u64 = 3, text: u64 = 9 }
+@derive(Copy) struct Plan { start: u64 = 1, end: u64 = 2, style: u64 = 3, text: u64 = 9 }
 /// What stands behind a word that a line begins with.
 fn behind(line: str, word: str) -> str { if line.starts_with(word) { line[word.len()..].clone() } else { "" } }
 fn plan_of(line: str) -> Plan {
@@ -267,6 +267,7 @@ pub fn Sheet.write(s: Sheet) -> str {
         if l.trim().starts_with("Dialogue:") {
             let .Some(at) = kept.get_cloned(i) else { continue }
             let f = behind(l.trim(), "Dialogue:").splitn(",", plan.text + 1)
+            if plan.start >= f.len() || plan.end >= f.len() { continue }
             f[plan.start] = short_time(s.cues[at].from)
             f[plan.end] = short_time(s.cues[at].to)
             l = "Dialogue:${std.text.join(f, ",")}"
@@ -280,8 +281,8 @@ pub fn Sheet.write(s: Sheet) -> str {
 /// Every time by `by.0` / `by.1`: a film that is shown in 25 pictures a second is over sooner than one in 24.
 pub fn Sheet.stretch(mut s: Sheet, by: (u64, u64)) {
     if by.1 == 0 { return }
-    for i in 0..s.cues.len() {
-        s.cues[i].from = s.cues[i].from * by.0 / by.1
-        s.cues[i].to = s.cues[i].to * by.0 / by.1
+    for c in mut s.cues {
+        c.from = c.from * by.0 / by.1
+        c.to = c.to * by.0 / by.1
     }
 }
