@@ -214,7 +214,9 @@ class InTheWay(Reading):
             self.server.start()
             self.eventually(lambda: ("nl", True) in self.subtitles(name), wait=40, what="those of {}, after {}".format(name, place))
             folder = os.path.dirname(self.file(name)["path"])
-            self.assertEqual(len([f for f in os.listdir(folder) if not f.startswith(".DS")]), 2, os.listdir(folder))
+            # One film, and one file beside it, under the name it should have.
+            stem = os.path.basename(self.file(name)["path"])[:-len(".mkv")]
+            self.assertEqual(sorted(f for f in os.listdir(folder) if not f.startswith(".DS")), [stem + ".mkv", stem + ".nl.srt"])
         self.assertEqual([p for p in glob.glob(self.films + "/**/.arrtery-*", recursive=True) if not p.endswith("-folder")], [])
 
 
@@ -236,7 +238,8 @@ class Deciding(Reading):
         self.comes(COPPER, stem + ".en.srt")
         unit, all_ = self.texts()
         self.assertEqual([(f["verdict"], f["for_deaf"]) for f in all_["found"]], [("here", False), ("best", True), ("no", False)])
-        track = lambda: next(t["id"] for t in self.file("Copperwing")["tracks"] if t["ours"])
+        # The file is on the disk a moment before the page knows of it.
+        track = lambda: self.eventually(lambda: [t["id"] for t in self.file("Copperwing")["tracks"] if t["ours"]], what="ours")[0]
         self.api("POST", "/api/tracks/{}".format(track()), {"do": "wrong"})
         self.comes(COPPER, stem + ".en.sdh.srt")
         _, all_ = self.texts()

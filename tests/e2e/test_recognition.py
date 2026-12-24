@@ -102,7 +102,7 @@ class Recognising(Library):
                            ("Paper Comets", ["2x01"]), ("Orbital Janitors", ["1x01"])):
             self.assertEqual(self.here(name), want, name)
         film = self.title("Copperwing")["unit"]["file"]
-        self.assertEqual((film["look"], film["tracks"]), ("1080p", [{"kind": "subtitles", "language": "nl", "inside": False}]))
+        self.assertEqual((film["look"], [(t["kind"], t["language"], t["inside"], t["ours"]) for t in film["tracks"]]), ("1080p", [("subtitles", "nl", False, False)]))
         self.assertEqual(film["path"], os.path.join(self.films, "Copperwing.2025.1080p.WEB-GRP/Copperwing.2025.1080p.WEB-GRP.mkv"))
         self.assertEqual(self.title("Marrow & Tin")["unit"]["file"]["look"], "unknown")
 

@@ -1,0 +1,60 @@
+namespace app
+
+const THE_DAY: u64 = 1_800_000_000
+fn a_visit(id: u64) -> Visit { Visit { id, part: "opensubtitles", name: "Site $id", settings: Map.new(), folders: "", development: true } }
+/// Which files the loop of a site would look for now, in their order.
+fn lined_up(id: u64) -> Vec<u64> needs { Captioning } fails { native.DbTrouble } {
+    let r = Round {}
+    line_up(a_visit(id), mut r, 1, true)?
+    r.queue.reverse()
+    r.queue.map({ s => s.file.n })
+}
+fn a_quest(file: u64, by: u64, looked: u64, next: u64) -> store.Quest { store.Quest { file, language: "nl", foreign_only: false, connection: by, looked, tries: 1, next, said: "" } }
+
+test "whose turn it is: one site after the other, what is due, what the day allows, and what the owner said" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.At(THE_DAY), Texts.Kept, Minding.Kept, Company.Kept, Puts.Remembered, arrtery.Web.Canned([]) } { provide { Disk.Rooted(true), Deadline.Given } {
+            lay_out(top)?
+            store.set_reading(store.Reading { reads: core.Reads { languages: ["nl"] } }, "")?
+            for id in ["films", "tv"] { if store.root(id)? is .Some(r) { let _ = Roots.put(id, .Some(Seen { path: r.path.clone(), there: true })) } }
+            native.write { mut tx => tx.script("UPDATE root SET known = path, came = 5")? }?
+            for n in 1u64..=3 {
+                let title = store.add_title(store.NewTitle { kind: .Film, lead: "list", name: "Film $n", year: .Some(2020) }, 1)?
+                // The third came yesterday.
+                let id = native.write { mut tx => store.put_file(mut tx, core.File { id: core.FileId { n: 0 }, title, units: [], place: at("films", "$n.mkv"), bytes: 10, added: if n == 3 { THE_DAY - 86_400 } else { n } })? }?
+                let s = store.Shut { id, title: title.n, root: "films", path: "$n.mkv", bytes: 10 }
+                assert store.opening(s)? && store.was_opened(s, core.Probe { length_ms: 6_000_000, width: 1920, height: 1080 }, 9)?
+            }
+            let (a, b) = (store.connect("opensubtitles", "A", Map.new(), 1)?, store.connect("opensubtitles", "B", Map.new(), 1)?)
+            assert lined_up(a)? == [3, 2, 1] && lined_up(b)? == []
+            // The second is asked for what the first did not have, and for everything while the first cannot be asked.
+            store.keep_quest(a_quest(2, a, THE_DAY - 5, THE_DAY + 900))?
+            assert lined_up(a)? == [3, 1] && lined_up(b)? == [2]
+            let _ = store.heard(a, Map.new(), .Some(arrtery.Snag { cause: .Offline, said: "No." }), [], THE_DAY)?
+            assert lined_up(b)? == [3, 2, 1]
+            let _ = store.heard(a, Map.new(), .None, [], THE_DAY)?
+            store.keep_quest(a_quest(2, a, THE_DAY - 900, THE_DAY - 5))?
+            assert lined_up(a)? == [3, 2, 1]
+            // A quarter of the day is for what is new.
+            store.keep_allowance(a, arrtery.Allowance { left: 5, per_day: 20 }, THE_DAY)?
+            assert lined_up(a)? == [3]
+            store.keep_allowance(a, arrtery.Allowance { left: 9, per_day: 20 }, THE_DAY)?
+            let nl = core.Need { language: "nl" }
+            // Whoever threw some away does not get them again, and whoever asks goes first, however lately somebody looked.
+            store.say_of_text(store.Said { file: core.FileId { n: 1 }, need: nl.clone(), word: .Leave, at: THE_DAY })?
+            store.keep_quest(a_quest(2, a, THE_DAY - 5, THE_DAY + 900))?
+            store.say_of_text(store.Said { file: core.FileId { n: 2 }, need: nl.clone(), word: .Look, at: THE_DAY })?
+            assert lined_up(a)? == [2, 3]
+            // Only for what is new from some moment on, but for what somebody asks for all the same.
+            store.unsay_of_text(core.FileId { n: 1 }, nl)?
+            store.set_reading(store.Reading { reads: core.Reads { languages: ["nl"] }, only_from: THE_DAY - 10 }, "")?
+            assert lined_up(a)? == [2]
+        } }
+    }
+}
+test "where a site names itself" {
+    assert host_in("https://opensubtitles.com") == "opensubtitles.com" && host_in("https://www.example.org/a/b") == "example.org" && host_in("nothing") == ""
+}

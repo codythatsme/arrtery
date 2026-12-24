@@ -255,7 +255,13 @@ fn ring_texts(file: core.FileId) needs { native.Db, Bell } fails { native.DbTrou
 
 fn look_for(v: Visit, mut r: Round, s: core.Short, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbTrouble } {
     let now = Now.seconds()
-    let j = try { shoot_of(s.file, now)? } catch {
+    let j = try {
+        // Those that arrtery was putting there when it ended are there, or were never written.
+        let left = store.unplaced()?.filter({ p => p.file == s.file })
+        for p in left { finish_text(p, now)? }
+        if !left.is_empty() { r.start_over(); return }
+        shoot_of(s.file, now)?
+    } catch {
         // The disk is in the way, and none of these can be blamed for it.
         arrtery.Snag { said, .. } => {
             note("Subtitles have to wait: $said")
