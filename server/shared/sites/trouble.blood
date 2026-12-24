@@ -1,23 +1,23 @@
 /// The many ways in which a site says no.
-namespace newznab
+namespace sites
 
 const HOUR: u64 = 3_600
 
 /// The only place where the key is written into anything.
-fn Site.send(s: Site, params: str, most: u64) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
+pub fn Site.send(s: Site, params: str, most: u64) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
     if s.api.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of the site is missing." } }
     let key = ""
     std.enc.push_percent(mut key, s.key, .Component)
     arrtery.Web.send(arrtery.Ask { url: "${s.api}?$params&apikey=$key", most })?
 }
-fn Site.ask(s: Site, params: str, most: u64) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+pub fn Site.ask(s: Site, params: str, most: u64) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let a = s.send(params, most)?
     s.check(a, now_seconds())?
     a.body.clone()
 }
 
 /// Fails when the status alone says that there is nothing to read.
-fn Site.check(s: Site, a: arrtery.Answer, now: u64) -> () fails { arrtery.Snag } {
+pub fn Site.check(s: Site, a: arrtery.Answer, now: u64) -> () fails { arrtery.Snag } {
     if a.status == 200 { return }
     // Some do use the status, and explain themselves all the same.
     if read_feed(a.body).refused is .Some(no) && no.code > 0 {
@@ -43,7 +43,7 @@ fn wait_in(a: arrtery.Answer, otherwise: u64) -> u64 {
 
 /// What an error in a site's own form comes to. Numbers below 500 are in the description of the API. What the rest
 /// mean differs, and most of it is about what an account may do in a day.
-fn Site.snag_for(s: Site, no: Refusal, now: u64) -> arrtery.Snag {
+pub fn Site.snag_for(s: Site, no: Refusal, now: u64) -> arrtery.Snag {
     let said = s.quote(no.said)
     let small = std.text.lower(no.said)
     if no.code == 101 || small.contains("suspended") || small.contains("banned") { return arrtery.Snag { cause: .Login, said: "${s.host} says that your account is suspended.$said" } }
@@ -57,7 +57,7 @@ fn Site.snag_for(s: Site, no: Refusal, now: u64) -> arrtery.Snag {
     arrtery.Snag { cause: .Unclear, said: "${s.host} answers with an error.$said" }
 }
 /// Its own words behind ours, without the key, should it repeat it.
-fn Site.quote(s: Site, said: str) -> str {
+pub fn Site.quote(s: Site, said: str) -> str {
     let words = std.text.join(std.text.split_whitespace(said), " ")
     if words.is_empty() { return "" }
     words = arrtery.without(words, s.key)

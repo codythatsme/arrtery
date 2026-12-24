@@ -1,11 +1,11 @@
 /// XML as sites really send it: read from the front for as long as it makes sense.
-namespace newznab
+namespace sites
 
-enum Piece { Open { name: str, attrs: Vec<arrtery.Pair>, empty: bool }, Text { text: str }, Close { name: str } }
+pub enum Piece { Open { name: str, attrs: Vec<arrtery.Pair>, empty: bool }, Text { text: str }, Close { name: str } }
 
-struct Reader { scan: xml.Scanner, depth: u64 = 0, root: str = "", broken: bool = false, ended: bool = false }
+pub struct Reader { scan: xml.Scanner, depth: u64 = 0, root: str = "", broken: bool = false, ended: bool = false }
 
-fn Reader.of(body: Vec<u8>) -> Reader {
+pub fn Reader.of(body: Vec<u8>) -> Reader {
     let scan = xml.Scanner.new()
     // Control characters turn up in titles. They are not allowed in XML, and nobody misses them.
     if body.any({ b => b < 32 && b != '\t' && b != '\n' && b != '\r' }) || !std.bytes.is_valid_utf8(body) {
@@ -19,7 +19,7 @@ fn Reader.of(body: Vec<u8>) -> Reader {
 }
 
 /// Names are in small letters and without their prefix. `.None` at the end, and where it stops making sense.
-fn Reader.next(mut r: Reader) -> Option<Piece> {
+pub fn Reader.next(mut r: Reader) -> Option<Piece> {
     loop {
         if r.broken || r.ended { return .None }
         let step = r.scan.next() catch { xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } | xml.Error.WrongState { .. } => {
@@ -52,16 +52,16 @@ fn Reader.next(mut r: Reader) -> Option<Piece> {
     }
 }
 /// Everything that was opened was closed again. Ask when there is nothing more to read.
-fn Reader.is_whole(r: Reader) -> bool { r.ended && r.depth == 0 && !r.root.is_empty() }
+pub fn Reader.is_whole(r: Reader) -> bool { r.ended && r.depth == 0 && !r.root.is_empty() }
 
-fn attr(all: Vec<arrtery.Pair>, key: str) -> str {
+pub fn attr(all: Vec<arrtery.Pair>, key: str) -> str {
     for p in all { if p.key == key { return p.value.clone() } }
     ""
 }
-fn number(text: str) -> u64 { std.num.parse_u64(text.trim()) ?? 0 }
+pub fn number(text: str) -> u64 { std.num.parse_u64(text.trim()) ?? 0 }
 
 /// A login page, a "back in five minutes", somebody checking that we are human.
-fn is_page(body: Vec<u8>) -> bool {
+pub fn is_page(body: Vec<u8>) -> bool {
     let front = std.text.ascii_lower_str(std.text.from_utf8_lossy(body.view_of()[0..std.num.min(body.len(), 2_000)]))
     front.contains("<!doctype html") || front.contains("<html")
 }

@@ -26,7 +26,7 @@ Finish by running `./dev verify` and reading what it says. A milestone in `docs/
 - **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use the [pretend world](docs/world.md). arrtery's ports are 4747 (server), 4748 (world) and 4749 (`./dev look`); tests pick free ones.
 - Credit any MIT-licensed code you use.
 - **No real release names, titles from anyone's library, addresses or keys in the repository.** Invent them. `./dev check` looks for some; `check: invented` on a line lets one through.
-- `core` and `arrtery` never name a protocol or product. An extension imports `arrtery` and nothing else of ours.
+- `core` and `arrtery` never name a protocol or product. An extension imports `arrtery`, and at most the small packages in `server/shared`, which import `arrtery` and nothing else of ours.
 - A change to an API answer changes its file in `contract/`, the server and the app together.
 
 ## Writing Blood

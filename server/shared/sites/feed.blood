@@ -1,17 +1,11 @@
 /// A page of what a site has found.
-namespace newznab
+namespace sites
 
-const KIND: str = "application/x-nzb"
-
-struct Item {
-    offer: arrtery.Offer
-    ids: Vec<arrtery.Pair> = []           // what the site says it is: "tvdb", "tvmaze", "imdb" or "tmdb"
-    password: str = ""
-}
 /// The site's own words for why not. 0 when it gives no number.
-@derive(Eq, Show) struct Refusal { code: u64, said: str }
-struct Feed {
-    items: Vec<Item> = []
+@derive(Eq, Show) pub struct Refusal { code: u64, said: str }
+pub struct Feed {
+    things: Vec<Raw> = []                 // as the site has them
+    items: Vec<Item> = []                 // and as an extension reads them
     listed: u64 = 0                       // how many it held, those that could not be used included
     total: Option<u64> = .None            // how many there are in all
     spent: Option<arrtery.Spent> = .None
@@ -20,7 +14,7 @@ struct Feed {
     whole: bool = false                   // it did not stop in the middle
 }
 
-fn read_feed(body: Vec<u8>) -> Feed {
+pub fn read_feed(body: Vec<u8>) -> Feed {
     let r = Reader.of(body)
     let f = Feed {}
     let (item, open) = (Raw {}, false)
@@ -58,7 +52,8 @@ fn read_feed(body: Vec<u8>) -> Feed {
                     "guid" => item.guid.push(text)
                     "link" => item.page.push(text)
                     "pubdate" => item.date.push(text)
-                    _ => {}
+                    "" | "item" | "description" => {}
+                    _ => item.say(inside, text)
                 }
             }
             .Close { name } => {
@@ -66,7 +61,7 @@ fn read_feed(body: Vec<u8>) -> Feed {
                 if name == "item" && open {
                     f.listed += 1
                     open = false
-                    if item.finish() is .Some(done) { f.items.push(done.clone()) }
+                    f.things.push(std.mem.replace(mut item, Raw {}))
                 }
             }
         }
@@ -75,55 +70,28 @@ fn read_feed(body: Vec<u8>) -> Feed {
     f
 }
 
-struct Raw { title: str = "", guid: str = "", page: str = "", date: str = "", link: str = "", length: u64 = 0, kind: str = "", attrs: Vec<arrtery.Pair> = [] }
+/// One thing in a list. `more`: what else it has between tags of its own, such as which of its sites a program found it at.
+pub struct Raw { title: str = "", guid: str = "", page: str = "", date: str = "", link: str = "", length: u64 = 0, kind: str = "", attrs: Vec<arrtery.Pair> = [], more: Vec<arrtery.Pair> = [] }
 
-fn Raw.finish(r: Raw) -> Option<Item> {
-    let key = r.key()
-    let title = r.title.trim()
-    if key.is_empty() || title.is_empty() { return .None }
-    let bytes = number(attr(r.attrs, "size"))
-    let posted = moment(attr(r.attrs, "usenetdate"))
-    let notes: Vec<arrtery.Pair> = []
-    let grabs = attr(r.attrs, "grabs")
-    if number(grabs) > 0 { notes.push(arrtery.Pair { key: "Fetched", value: if number(grabs) == 1 { "once" } else { "${number(grabs)} times" } }) }
-    let password = attr(r.attrs, "password").trim()
-    let secret = ""
-    match std.text.ascii_lower_str(password) {
-        "" | "0" | "no" | "false" | "none" => {}
-        "1" | "yes" | "true" => notes.push(arrtery.Pair { key: "Password", value: "It needs one, and the site does not say which." })
-        "2" => notes.push(arrtery.Pair { key: "Password", value: "It may need one." })
-        // A few sites write the word itself.
-        _ => secret = password.clone()
-    }
+fn Raw.say(mut r: Raw, key: str, text: str) {
+    if text.trim().is_empty() || text.len() > 400 || r.more.len() > 30 { return }
+    if r.more.find_index({ p => p.key == key }) is .Some(i) { if r.more[i].value.len() < 400 { r.more[i].value.push(text) } } else { r.more.push(arrtery.Pair { key: key.clone(), value: text.clone() }) }
+}
+/// What the site says it is.
+pub fn Raw.ids(r: Raw) -> Vec<arrtery.Pair> {
     let ids: Vec<arrtery.Pair> = []
     for (theirs, ours) in [("tvdbid", "tvdb"), ("tvmazeid", "tvmaze"), ("imdb", "imdb"), ("imdbid", "imdb"), ("tmdbid", "tmdb")] {
         let n = digits(attr(r.attrs, theirs))
         if !n.is_empty() { ids.push(arrtery.Pair { key: ours.clone(), value: n }) }
     }
-    let offer = arrtery.Offer {
-        key, title, kind: if r.kind.is_empty() { KIND.clone() } else { r.kind.clone() },
-        bytes: if bytes > 0 { bytes } else { r.length }, posted: if posted > 0 { posted } else { moment(r.date) }, notes,
-    }
-    .Some(Item { offer, ids, password: secret })
+    ids
 }
-/// What the site calls it, for t=get. The link for downloading has it, together with the key to the account, and so
-/// only this part of it is ever kept.
-fn Raw.key(r: Raw) -> str {
-    for link in [r.link.clone(), r.page.clone()] {
-        let id = asked_in(link, "id")
-        if !id.is_empty() { return id }
-    }
-    let own = attr(r.attrs, "guid").trim()
-    if !own.is_empty() { return own }
-    let guid = r.guid.trim()
-    let id = asked_in(guid, "id")
-    if !id.is_empty() { return id }
-    // https://indexer.example/details/<guid>, or the guid and nothing else
-    let parts = guid.split("?")[0].split("/").filter({ x => !x.is_empty() })
-    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+pub fn Raw.grabbed(r: Raw) -> Option<arrtery.Pair> {
+    let n = number(attr(r.attrs, "grabs"))
+    if n > 0 { .Some(arrtery.Pair { key: "Fetched", value: if n == 1 { "once" } else { "$n times" } }) } else { .None }
 }
 /// The value of `name` in an address.
-fn asked_in(url: str, name: str) -> str {
+pub fn asked_in(url: str, name: str) -> str {
     let at = url.find("?") catch { std.NotFound { .. } => return "" }
     let asked: str = url[at + 1..].clone()
     for pair in asked.split("&") {
@@ -135,7 +103,7 @@ fn asked_in(url: str, name: str) -> str {
     ""
 }
 /// "tt0058935" and "58935" are the same film. Nothing when it is 0, which is how sites say that they do not know.
-fn digits(text: str) -> str {
+pub fn digits(text: str) -> str {
     let t = text.trim()
     let n = number(if t.starts_with("tt") { t[2..].clone() } else { t })
     if n == 0 { "" } else { "$n" }
