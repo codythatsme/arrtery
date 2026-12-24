@@ -115,6 +115,9 @@ answers! {
     Languages { subtitles: Vec<String>, sound: Option<String> }
     Advanced { avoid: Vec<String>, prefer: Vec<String>, most_gb_per_hour: Option<f64>, replace_by_itself: bool }
 
+    /// Where links in messages lead. `seen`: the one they came by, as far as it is of any use.
+    Address { address: Option<String>, seen: Option<String>, links: bool }
+
     Health { connections: Vec<HealthOf>, roots: Vec<RootHealth> }
     HealthOf { id: u64, part: String, name: String, role: Role, snag: Option<Snag> }
     RootHealth { id: String, path: String, there: bool, free_bytes: Option<u64>, snag: Option<Snag> }

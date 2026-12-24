@@ -2,6 +2,7 @@
 //! beside setup, grown up: every piece leads to where it can be changed, and a broken one is where the line stops.
 
 mod about;
+mod address;
 mod connection;
 pub mod people;
 mod taste;
@@ -25,6 +26,7 @@ pub struct Desk {
     /// They pressed something that cannot be taken back, and were asked whether they mean it. Which one.
     pub sure: Option<String>,
     pub advanced: Option<taste::Words>,
+    pub links: Option<address::Links>,
     pub sound: Option<Option<String>>,
     pub now: TextEdit,
     pub new: TextEdit,
@@ -62,6 +64,7 @@ impl Model {
                 self.load(asks::keys(), |m| &mut m.keys);
             }
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
+            Corner::Address => self.load(asks::address(), |m| &mut m.address),
             Corner::About => self.fetch_parts(),
         }
     }
@@ -82,6 +85,10 @@ impl Model {
             Route::Setting(Corner::Advanced) if self.desk.advanced.is_none() => {
                 self.desk.advanced = self.advanced.value.as_ref().map(taste::Words::of);
                 self.desk.advanced.is_some()
+            }
+            Route::Setting(Corner::Address) if self.desk.links.is_none() => {
+                self.desk.links = self.address.value.as_ref().map(address::Links::of);
+                self.desk.links.is_some()
             }
             // Where there is one way to do it, that is no question.
             Route::Setting(Corner::Connect(role)) if self.form.is_none() => match self.parts_for(role).as_slice() {
@@ -182,6 +189,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
         Corner::People => people::view(m, l),
         Corner::Password => you::password(m, l),
         Corner::Keys => you::keys(m, l, now),
+        Corner::Address => address::view(m, l),
         Corner::About => about::view(m, l),
     };
     sheet(m, l, page, "Back", |m: &mut Model, tx: &mut Tx| m.corner_back(tx))
@@ -575,7 +583,10 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         second: p.about.clone(),
         snag: None,
     }));
-    let telling = some(&[Role::Notifier, Role::Other], "arrtery writes to you here");
+    let mut telling = some(&[Role::Notifier, Role::Other], "arrtery writes to you here");
+    if let Some(a) = m.address.value.as_ref().filter(|_| !telling.is_empty()) {
+        telling.push(Line { to: Corner::Address, name: "Where links lead".into(), second: address::in_short(a), snag: None });
+    }
 
     let named = m.owner.value.as_ref().map_or_else(|| "Your password".to_owned(), |o| format!("You sign in as {}", o.name));
     let keys = m.keys.value.as_ref().map_or_else(String::new, |k| match k.keys.len() {

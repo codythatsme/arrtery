@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from harness import E2E, Client, call
+from harness import E2E, Client, Server, call
 
 OWNER = {"name": "rowan", "password": "correct horse battery"}
 
@@ -187,7 +187,8 @@ class Sessions(E2E):
     def cookie_of(self, headers=None):
         a = Client(self.server).ask("POST", "/api/session", OWNER, headers=headers)
         self.assertEqual(a.status, 200, a)
-        return {c.split("=")[0]: c for c in a.headers.get_all("Set-Cookie")}
+        # Behind the name is which arrtery it is, so that two of them on one machine keep out of each other's way.
+        return {c.split("=")[0].rsplit("-", 1)[0]: c for c in a.headers.get_all("Set-Cookie")}
 
     def test_what_the_cookie_says(self):
         self.owner()
@@ -204,10 +205,48 @@ class Sessions(E2E):
                 a = call(self.server.port, "GET", "/api/state", headers={"Cookie": c.split(";")[0]})
                 self.assertTrue(a.json["signed_in"])
 
+    def test_two_of_them_on_one_machine(self):
+        """A browser sends the cookies of a machine to every port of it."""
+        self.owner()
+        folder = os.path.join(self.folder, "two")
+        os.makedirs(folder)
+        two = Server(folder)
+        self.addCleanup(two.kill)
+        two.start()
+        browser = Client(self.server)
+        browser("POST", "/api/session", OWNER)
+        browser.server = two
+        self.assertFalse(browser("GET", "/api/state")["signed_in"])
+        browser("POST", "/api/setup/owner", {"name": "imke", "password": "another long sentence"})
+        for server, name in ((self.server, "rowan"), (two, "imke"), (self.server, "rowan")):
+            browser.server = server
+            self.assertEqual(browser("GET", "/api/owner"), {"name": name})
+        browser("DELETE", "/api/session")
+        self.assertFalse(browser("GET", "/api/state")["signed_in"])
+        browser.server = two
+        self.assertEqual(browser("GET", "/api/owner"), {"name": "imke"})
+
+    def test_it_remembers_where_it_was_reached(self):
+        """For the links in messages. Nobody has to say it, and the owner may."""
+        self.owner()
+        def by(host, **more):
+            self.api("GET", "/api/state", headers=dict({"Host": host}, **more))
+            return self.api("GET", "/api/address")
+        # Set up on the machine itself, where that is of no use to a phone.
+        self.assertEqual(by("localhost:4747"), {"address": None, "seen": None, "links": True})
+        Client(self.server)("GET", "/api/state", headers={"Host": "stranger.example"})
+        self.assertEqual(by("192.0.2.10:4747")["seen"], "http://192.0.2.10:4747")
+        self.assertEqual(by("192.0.2.11:4747")["seen"], "http://192.0.2.10:4747", "the first one stays")
+        self.assertEqual(by("127.0.0.1", **{"X-Forwarded-Host": "arrtery.example", "X-Forwarded-Proto": "https"})["seen"], "https://arrtery.example")
+        self.assertEqual(self.api("PUT", "/api/address", {"address": "https://films.example/#/library"})["address"], "https://films.example")
+        self.assertEqual(self.api("PUT", "/api/address", {"address": "films.example"}, status=400)["error"]["field"], "address")
+        self.assertEqual(self.api("PUT", "/api/address", {"address": None, "links": False})["links"], False)
+        self.assertEqual(self.api("PUT", "/api/address", {"address": None, "links": True}), {"address": None, "seen": "https://arrtery.example", "links": True})
+
     def test_only_a_fingerprint_is_kept(self):
         self.owner()
         key = self.api("POST", "/api/keys", {"name": "script"})["key"]
-        secrets = [self.api.cookies["arrtery"].split(".")[1], key.split("-", 2)[2], OWNER["password"]]
+        secrets = [next(v for k, v in self.api.cookies.items() if k.startswith("arrtery-")).split(".")[1], key.split("-", 2)[2], OWNER["password"]]
         self.server.stop()
         kept = b""
         for d, _, files in os.walk(self.server.home):
@@ -319,7 +358,7 @@ class Slowing(E2E):
         self.world("clock", stop=1)
         for n in range(8):
             stranger = Client(self.server)
-            stranger.cookies = {"arrtery_known": "browser{}.{}".format(n, "A" * 43)}
+            stranger.cookies = {next(k for k in self.api.cookies if k.startswith("arrtery_known-")): "browser{}.{}".format(n, "A" * 43)}
             last = self.wrong(stranger).status
         self.assertEqual(last, 429)
 
