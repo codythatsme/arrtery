@@ -65,7 +65,14 @@ class Week(Sofa):
     def test_a_week(self):
         harness.MOST_CALLS = 60_000
         luck = random.Random(ARGS.seed)
-        self.world("mess", films=self.films, tv=self.tv)
+        titles = self.world("titles")
+        films = [t for t in titles if t["kind"] == "film"]
+        luck.shuffle(films)
+        # Half of what there is they have, and some of it nobody can name.
+        self.world("shelve", folder=self.films, titles=[films.pop()["key"] for _ in range(24)], kind="film")
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction", "quillfeather", "casa-del-reloj", "orbital-janitors"], kind="show")
+        for f in ("final_v3_really.mp4", "Harbour Nine/Harbour Nine.mkv", "holiday/beach.avi"):
+            self.put(self.films, f)
         self.world("library", films=self.films, tv=self.tv)
         for who in ("imke", "teodor"):
             self.world("watched", who=who, unit="all", at="2026-10-01T20:00:00Z", every="3h")
@@ -76,9 +83,6 @@ class Week(Sofa):
         self.settled(240)
         say("the library is known: {} titles".format(len(self.titles())))
         self.world("sab", seconds=900)
-        titles = self.world("titles")
-        films = [t for t in titles if t["kind"] == "film"]
-        luck.shuffle(films)
         for key in ("tidewater-office", "late-with-odalys", "moth-department", "nowhere-street"):
             t = next(t for t in titles if t["key"] == key)
             self.api("POST", "/api/titles", {"kind": "show", "ids": [{"key": "tvmaze", "value": str(t["tvmaze"])}], "want": "all" if key == "moth-department" else "new"})
@@ -105,7 +109,7 @@ class Week(Sofa):
                 self.world("watching", who=who, server=server, unit=luck.choice(there), at=0, player="Room {}".format(luck.randrange(3)))
             if hour % 24 == 23:
                 self.world("watching", method="DELETE")
-            if luck.random() < 0.10 and films:
+            if luck.random() < 0.25 and films:
                 self.world("watchlist", who=luck.choice(["imke", "teodor", "rowan"]), title=films.pop()["key"])
             if luck.random() < 0.15:
                 for w in self.api("GET", "/api/wants?state=asked")["wants"]:
