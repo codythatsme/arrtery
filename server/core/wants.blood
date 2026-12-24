@@ -12,6 +12,7 @@ pub struct Want {
     answer: Answer = .Asked
     at: u64                       // when it was asked
     key: str = ""                 // the request source's own, so that the same wish is one Want
+    early: bool = false           // look for it at once, though it is not out yet
 }
 
 /// Whoever asks. Not always somebody who can sign in.
@@ -42,6 +43,12 @@ fn comes_after(t: Title, u: Unit, at: u64) -> bool {
         .Some(out) => out > at
         .None => true
     }
+}
+
+/// From when the unit is looked for: when it comes out, or at once when somebody said so. `.None`: nobody knows when.
+pub fn sought_from(t: Title, u: Unit, wants: Vec<Want>) -> Option<u64> {
+    if wants.any({ w => w.early && w.answer == .Approved && w.covers(t, u) }) { return .Some(0) }
+    out_at(t, u)
 }
 
 /// Since when the unit is wanted: the newest approved Want that covers it. `.None`: nobody wants it.
