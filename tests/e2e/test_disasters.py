@@ -68,6 +68,25 @@ class TheClient(Disasters):
         self.assertEqual(self.orders()["now"], [])
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
 
+    def test_it_comes_back_without_the_only_one_it_had(self):
+        """One alone is mostly removed by somebody. But not while the client itself was gone."""
+        self.world("sab", seconds=100_000)
+        a = self.ask("copperwing")
+        self.at_the_client(1)
+        self.eventually(lambda: self.units(a)[""]["status"] == "fetching")
+        self.world("trouble", service="sabnzbd", how="away")
+        self.eventually(lambda: any(c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["part"] == "sabnzbd"))
+        self.world("sab", forget=True)
+        self.world("trouble", method="DELETE")
+        q = self.eventually(lambda: self.api("GET", "/api/questions")["questions"], wait=30)
+        self.assertEqual((q[0]["kind"], q[0]["count"]), ("downloads", 1))
+        self.assertIn("nothing left in it", q[0]["said"])
+        self.world("sab", seconds=2)
+        self.never(lambda: self.world("sab")["queue"], wait=2, what="nothing is fetched before somebody says so")
+        self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
+        self.arrive(40)
+        self.assertEqual(list(self.parcels().values()), [2])
+
     def test_its_disk_goes_away_with_a_finished_film_on_it(self):
         self.world("sab", seconds=20)
         a = self.ask("copperwing")

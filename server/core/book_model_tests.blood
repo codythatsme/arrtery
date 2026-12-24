@@ -22,6 +22,7 @@ struct World {
     by: Vec<OrderId> = []
     away: bool = false
     hidden: bool = false                  // `DESK` does not answer
+    apart: bool = true                    // nobody has looked at `DESK` since it did, or since arrtery began
     plan: Option<Known> = .None
     // How much bad luck is left.
     kills: u64 = 0
@@ -302,20 +303,24 @@ fn World.run(mut w: World, m: Small, e: Errand) -> () {
     }
     // The clock stands still here. What was a moment ago is long enough ago for a look to count.
     if e is .Look { .. } { for o in mut w.pages.orders { if o.looked > JAN - MINUTE { o.looked = JAN - APART } } }
+    let apart = w.apart
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut w, move World {}))
     let at = match e {
         .Look { desk } => desk
         .Chase | .Finish | .Answer { .. } => DESK
     }
+    let met = false
     provide { World.Ledger(s), World.Grabber(s, at), World.Shelf(s), World.Sources(s) } {
         match e {
-            .Look { desk } => { let _ = tend(desk, "m", JAN) }
+            .Look { desk } => met = tend(desk, "m", JAN, if desk == DESK && apart { .Some(JAN) } else { .None }).met
             .Chase | .Finish => { let _ = order_best(mut b, all, decide(b, all)) ?? Placed {} }
             .Answer { removed } => { let _ = answer_lost(DESK, removed, JAN) ?? 0 }
         }
     }
     w = std.sync.Shared.with_mutex(s) { mut x => std.mem.replace(mut x, move World {}) }
     std.sync.Shared.release_mutex(move s)
+    // Killed, it begins anew and knows nothing of what it saw.
+    if w.fuse == .Some(0) { w.apart = true } else if e is .Look { desk } && desk == DESK { w.apart = !met }
 }
 
 fn Small.go(m: Small, from: World, a: Act) -> World {
@@ -368,7 +373,8 @@ fn Small.go(m: Small, from: World, a: Act) -> World {
             w.wipes -= 1
             // Jobs the book already knew are there. It cannot miss what it never saw.
             let known = w.pages.orders.filter({ o => o.stage == .Held && o.absent == 0 && w.items.any({ i => i.told == o.id.told("m") }) })
-            if known.len() > 1 { for o in known { w.wiped.push(o.id) } }
+            // One alone may as well have been removed by somebody, unless arrtery saw that the client was away.
+            if known.len() > 1 || (w.hidden && w.apart) { for o in known { w.wiped.push(o.id) } }
             for i in std.mem.replace(mut w.items, []) { w.excuse(i) }
         }
         .Answer { removed } => {
@@ -401,7 +407,7 @@ fn World.tidy(mut w: World) -> () {
     w.stop_at = .None
     w.rival = false
     w.pages.news.clear()
-    let k = "${w.away} ${w.hidden} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.judged} ${w.retried}|"
+    let k = "${w.away} ${w.hidden} ${w.apart} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.judged} ${w.retried}|"
     for o in mut w.pages.orders {
         o.rev = 1
         if o.looked > JAN - MINUTE { o.looked = JAN }
