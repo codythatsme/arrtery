@@ -110,12 +110,13 @@ fn make(m: &mut Model, tx: &mut Tx) {
     }
     m.draft.busy = true;
     m.draft.wrong = None;
-    m.api.send(asks::make_key(&name), |m, reply, _| {
+    m.api.send(asks::make_key(&name, m.desk.only_looks), |m, reply, _| {
         m.draft.busy = false;
         match reply {
             Ok(made) => {
                 m.desk.made = Some(made);
                 m.desk.key = TextEdit::default();
+                m.desk.only_looks = false;
                 m.load(asks::keys(), |m| &mut m.keys);
             }
             Err(why) => m.draft.wrong = Some(why),
@@ -172,6 +173,7 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
                 let id = k.id;
                 let this = format!("key-{id}");
                 let used = k.used.map_or_else(|| "never used".to_owned(), |at| format!("last used {}", words::ago(at, m.clock, now)));
+                let only = if k.read_only { "May only look. " } else { "" };
                 let line = row()
                     .w_full()
                     .gap(12.0)
@@ -182,7 +184,7 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
                             .shrink()
                             .gap(2.0)
                             .child(l.strong(k.name.clone()))
-                            .child(l.small(format!("Made {}, {used}", words::ago(k.made, m.clock, now)))),
+                            .child(l.small(format!("{only}Made {}, {used}", words::ago(k.made, m.clock, now)))),
                     )
                     .child({
                         let this = this.clone();
@@ -215,7 +217,7 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
     Page {
         key: "keys".into(),
         ask: "Keys for other programs.".into(),
-        why: "A script or a screen in the hall can use arrtery with a key instead of your password. Each can do everything you can.".into(),
+        why: "A script or a screen in the hall can use arrtery with a key instead of your password. Each can do everything you can, unless it may only look.".into(),
         body,
         main: Some(Button::new("main", "Make a key", Loud::Main).full(true).busy(m.draft.busy).go(l, make).default_button()),
         skip: None,
@@ -224,9 +226,12 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
 
 fn new_key(m: &Model, l: &Look) -> El {
     let wrong = m.draft.wrong.as_ref().filter(|w| w.field() == Some("name")).map(Failure::said);
-    Field::new("name", "What is it for?", &m.desk.key)
+    let name = Field::new("name", "What is it for?", &m.desk.key)
         .placeholder("Hall display")
         .help("You see this name in the list, and nobody else does.")
         .wrong(wrong)
-        .build(l, |m| Some(&mut m.desk.key), make, None)
+        .build(l, |m| Some(&mut m.desk.key), make, None);
+    let help = "For a screen or a home that dims the lights: it sees who is watching and what is there, and changes nothing.";
+    let only = switch(l, "only-looks", "It may only look", help, m.desk.only_looks, |m: &mut Model| m.desk.only_looks = !m.desk.only_looks);
+    col().w_full().gap(20.0).child(name).child(only)
 }

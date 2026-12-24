@@ -1,0 +1,66 @@
+namespace app
+
+test "every answer about people has the shape of its example" {
+    provide { std.sys.Host } {
+        assert holds<NowSaid>("now.json")? && holds<PlaysSaid>("plays.json")? && holds<PeopleSaid>("people.json")?
+        assert holds<WantsSaid>("wants.json")? && holds<RequestersSaid>("requesters.json")?
+    }
+}
+
+test "what somebody wants to be told" {
+    let of = what_to_tell()
+    assert of.input is .Choice { of: all } && all.len() == 4
+    let settings: Map<str, str> = Map.new()
+    assert what_it_hears(settings) == core.Hears {}
+    settings.insert(TELL.clone(), "Only when arrtery needs you")
+    assert what_it_hears(settings) == core.Hears { asked: false, ready: false }
+    settings.insert(TELL.clone(), "Only when something is ready to watch")
+    assert what_it_hears(settings) == core.Hears { asked: false, needs: false }
+    // Every messenger asks it, whoever made it, and nobody else does.
+    for p in every_part() { assert p.settings.any({ s => s.key == TELL }) == (p.role is .Notifier) }
+}
+
+test "who is watching is remembered for each server, and goes with it" {
+    provide { std.sys.Host } { provide { Company.Kept } {
+        let s = arrtery.Sitting { id: "a", who: arrtery.Person { id: "1", name: "Sam" }, showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Film" } }, at_ms: 5, length_ms: 10 }
+        assert !Company.airs(1, []) && Company.airs(1, [Airing { play: 7, began: 100, server: 1, sitting: s.clone() }]) && Company.airs(2, [Airing { play: 5, began: 90, server: 2, sitting: s.clone() }])
+        assert Company.on_air().map({ a => a.play }) == [5, 7]
+        assert Company.airs(1, []) && Company.on_air().len() == 1 && !Company.airs(1, [])
+        assert Company.sit_with(2) && !Company.sit_with(2)
+        Company.leave(2)
+        assert Company.on_air().is_empty() && Company.sit_with(2)
+        assert Company.rest(1) && Company.open()
+        Company.close()
+        assert !Company.rest(1) && !Company.open()
+    } }
+}
+
+test "between two tries it waits longer and longer, and not for ever" {
+    let v = Visit { id: 1, part: "plex", name: "Plex", settings: Map.new(), folders: "", development: false }
+    assert v.after_trouble(1, 60_000) == 10_000 && v.after_trouble(2, 60_000) == 20_000 && v.after_trouble(30, 60_000) == 60_000
+}
+
+test "a film that is watched for an hour is written down once a minute, and not at every look" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        store.migrate("/nowhere/aside")?
+        let id = store.connect("plex", "Plex", Map.new(), 1)?
+        let v = Visit { id, part: "plex", name: "Plex", settings: Map.new(), folders: "", development: false }
+        provide { Bell.Silent, Company.Kept } {
+            let m = Watch {}
+            let s = arrtery.Sitting { id: "a", who: arrtery.Person { id: "1", name: "Sam" }, showing: arrtery.Showing { name: arrtery.Name { kind: .Film, title: "Film" } }, at_ms: 0, length_ms: 7_200_000 }
+            let writes: u64 = 0
+            let last: u64 = 0
+            for i in 0u64..720 {
+                s.at_ms = i * 5_000
+                keep_up(v, mut m, [s.clone()], 1_000_000 + i * 5)?
+                let kept = store.plays_since(id, 0)?
+                assert kept.len() == 1
+                if kept[0].seen != last { writes += 1; last = kept[0].seen }
+            }
+            assert writes >= 59 && writes <= 61
+            keep_up(v, mut m, [], 1_000_000 + 3_600)?
+            let p = store.plays_since(id, 0)?
+            assert p.len() == 1 && !p[0].on && p[0].watched_ms == 719 * 5_000 && Company.on_air().is_empty()
+        }
+    } }
+}

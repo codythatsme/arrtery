@@ -4,6 +4,8 @@ import os
 import sqlite3
 import unittest
 
+import test_connections
+from harness import ROOT
 from test_watching import Sofa
 
 
@@ -159,6 +161,17 @@ class Wishing(Wishes):
         self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Grandmother Versus the Moon"))
         self.assertEqual(self.asked_by("imke.osei")["asked"], 2)
 
+    def test_what_falls_off_a_list_of_the_newest_is_still_wanted(self):
+        """The feed of what friends want says neither who, nor what they wanted before that."""
+        self.world("watchlist", who="imke", title="moth-department")
+        self.lists(feed="https://rss.plex.tv/pretend-feed-friends")
+        self.waiting(("A friend", "The Moth Department"))
+        self.world("watchlist?who=imke&title=moth-department", method="DELETE")
+        for _ in range(3):
+            self.looked()
+            self.world("clock", advance="3h")
+        self.assertEqual(self.names(), [("A friend", "The Moth Department")])
+
     def test_one_person_on_a_server_and_on_a_list(self):
         """Plex knows them by one number on the server and by another one everywhere else."""
         self.world("watchlist", who="imke", title="moth-department")
@@ -192,6 +205,31 @@ class Wishing(Wishes):
                 self.assertEqual(self.api.ask("POST", "/api/wants/{}".format(id), body).status, 400)
         self.assertEqual(self.api.ask("PUT", "/api/requesters/{}".format(self.asked_by("imke.osei")["id"]), {"approve": "maybe"}).status, 400)
         self.assertEqual(len(self.names()), 1)
+
+
+class Shapes(Wishes):
+    fits = test_connections.Contract.fits
+
+    def test_every_answer_about_people_fits_its_example(self):
+        self.world("watchlist", who="imke", title="moth-department")
+        self.world("watched", who="teodor", unit="copperwing", at="2026-12-01T20:00:00Z")
+        self.lists()
+        self.ready(self.plex())
+        self.world("watching", who="imke", unit="kettle-and-co/s02e03", at=60, delivery="convert", captions="nl")
+        self.shown(1)
+        want = self.waiting(("imke.osei", "The Moth Department"))[0]
+        self.eventually(lambda: self.wants()[0]["about_bytes"] and self.wants()[0]["title"]["poster"])
+        seen = 0
+        for row in json.loads((ROOT / "contract" / "index.json").read_text()):
+            method, path = row["ask"].split(" ")
+            if not path.startswith(("/api/now", "/api/plays", "/api/people", "/api/wants", "/api/requesters", "/api/overview")) or "same_as" in row.get("body", {}):
+                continue
+            with self.subTest(row["ask"], when=row.get("when")):
+                a = self.api.ask(method, path.replace("/71", "/{}".format(want["id"])).replace("/requesters/3", "/requesters/{}".format(want["who"]["id"])), row.get("body"))
+                self.assertEqual(a.status, 200, a)
+                self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
+                seen += 1
+        self.assertEqual(seen, 9)
 
 
 class Messages(Wishes):

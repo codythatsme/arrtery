@@ -79,25 +79,36 @@ pub fn keep_past(server: u64, all: Vec<arrtery.Past>) -> u64 needs { native.Db }
     for p in all { first = std.num.min(first, p.at) }
     let known: Map<str, Vec<core.Play>> = Map.new()
     for p in plays_since(server, first - std.num.min(first, A_DAY))? { known.push_entry(p.who.id.clone(), p.clone()) }
+    let lines: Map<str, Vec<arrtery.Past>> = Map.new()
+    for p in all { lines.push_entry(p.who.id.clone(), p.clone()) }
+    let keep: Vec<core.Play> = []
     let new: u64 = 0
-    let from: u64 = 0
-    while from < all.len() {
-        let some = all.slice(from, std.num.min(from + PAST_AT_ONCE, all.len()))
-        from += PAST_AT_ONCE
-        let keep: Vec<core.Play> = []
-        for past in some {
-            let theirs = known.get_cloned(past.who.id) ?? []
-            let near = theirs.filter({ p => std.u64.saturating_add(p.seen, A_DAY) >= past.at && p.began <= std.u64.saturating_add(past.at, A_DAY) })
+    for who in lines.keys() {
+        let theirs = known.get_cloned(who) ?? []
+        theirs.sort_by({ (a: core.Play, b: core.Play) -> Ordering => a.began.cmp(b.began) })
+        // Both go forward in time, so only what is near has to be looked at.
+        let from: u64 = 0
+        let fresh: Vec<core.Play> = []
+        for past in lines.get_cloned(who) ?? [] {
+            while from < theirs.len() && std.u64.saturating_add(theirs[from].seen, A_DAY) < past.at { from += 1 }
+            let near = fresh.slice(fresh.len() - std.num.min(fresh.len(), 8), fresh.len())
+            for i in from..theirs.len() {
+                if theirs[i].began > std.u64.saturating_add(past.at, A_DAY) { break }
+                near.push(theirs[i].clone())
+            }
             let .Some(p) = core.from_past(core.ConnectionId { n: server }, past, near) else { continue }
-            if p.id.n == 0 { new += 1 }
-            keep.push(p.clone())
-            theirs.retain({ x => x.id.n == 0 || x.id != p.id })
-            // Those from long ago are not near anything that is still to come.
-            if theirs.len() > 200 { theirs = theirs.slice(theirs.len() - 100, theirs.len()) }
-            theirs.push(p)
-            known.insert(past.who.id.clone(), theirs)
+            if p.id.n == 0 {
+                new += 1
+                fresh.push(p.clone())
+            } else if theirs.find_index({ x => x.id == p.id }) is .Some(i) { theirs[i] = p.clone() }
+            keep.push(p)
         }
-        let _ = keep_plays(keep)?
+    }
+    let from: u64 = 0
+    while from < keep.len() {
+        let to = std.num.min(from + PAST_AT_ONCE, keep.len())
+        let _ = keep_plays(keep.slice(from, to))?
+        from = to
     }
     new
 }

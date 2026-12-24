@@ -1,4 +1,4 @@
-/// `weigh <database>`: 2,000 films, 500 shows and 40,000 episodes, nearly all of them here.
+/// `weigh <database>`: 2,000 films, 500 shows and 40,000 episodes, nearly all of them here, and 20,000 plays.
 namespace store.weigh
 
 const FILMS: u64 = 2_000
@@ -78,9 +78,51 @@ fn weigh() needs { native.Db, store.Glances, std.sys.Stdio } fails { native.DbTr
     at = std.perf.now_ns()
     let bands = core.bands_of(.Show, seen)
     took("sorting them into ${bands.len()} bands, as if none were known", at)
+    weigh_plays()?
     let waiting = 0u64
     first.for_each { _, g => { if g.is == .Wanted { waiting += 1 } } }
     std.sys.Stdio.eprintln("${first.len()} titles, $waiting of them wanted")
+}
+
+const PLAYS: u64 = 20_000
+/// Ten years of a household, as a media server hands them over: nobody has put them to an episode yet.
+fn weigh_plays() needs { native.Db, std.sys.Stdio } fails { native.DbTrouble } {
+    let server = store.connect("weigh", "A media server", Map.new(), NOW)?
+    let past: Vec<arrtery.Past> = []
+    for i in 0..PLAYS {
+        let (show, e) = (i * 7 % SHOWS, i % 76)
+        let of = if i % 5 == 0 { arrtery.Showing { name: arrtery.Name { kind: .Film, title: name_of(i % FILMS), ids: [arrtery.Pair { key: "tmdb", value: "${9_000_000 + i % FILMS}" }] } } } else {
+            arrtery.Showing { name: arrtery.Name { kind: .Show, title: "${name_of(show)} Show", ids: [arrtery.Pair { key: "tvmaze", value: "${900_000 + show}" }] }, season: .Some((e / 10 + 1).to_u32()), episode: .Some((e % 10 + 1).to_u32()) }
+        }
+        past.push(arrtery.Past { key: "$i", who: arrtery.Person { id: "${i % 6}", name: "Person ${i % 6}" }, showing: of, at: NOW - (PLAYS - i) * 15_000 })
+    }
+    let at: u64 = 0
+    at = std.perf.now_ns()
+    let new = store.keep_past(server, past)?
+    took("keeping $new plays that a media server remembers", at)
+    at = std.perf.now_ns()
+    let same = store.keep_past(server, past)?
+    took("the same again, and $same of them are new", at)
+    at = std.perf.now_ns()
+    let tied = store.tie_loose()?
+    took("finding out what $tied of them were", at)
+    at = std.perf.now_ns()
+    let page = store.plays(store.Looking {}, 51)?
+    took("the last ${page.len()} plays", at)
+    at = std.perf.now_ns()
+    let _ = store.plays(store.Looking { who: .Some(page[0].who.id), until: .Some(NOW - 200_000_000) }, 51)?
+    took("some of one person's, six years ago", at)
+    at = std.perf.now_ns()
+    let _ = store.plays(store.Looking { title: page[0].title }, 51)?
+    took("those of one title", at)
+    at = std.perf.now_ns()
+    let _ = store.viewers()?
+    took("how much everybody has watched", at)
+    at = std.perf.now_ns()
+    let _ = store.played_days(NOW - 14 * 86_400, 0)?
+    took("the days of the front page", at)
+    store.disconnect(server)?
+    let _ = native.run(sql"DELETE FROM play")?
 }
 
 const FIRST: [str; 20] = ["Harbour", "Paper", "Copper", "Quiet", "Tin", "Glass", "Salt", "Winter", "Lantern", "Moth", "Slow", "Second", "Borrowed", "Crooked", "Hollow", "Missing", "Late", "Folded", "Distant", "Wooden"]

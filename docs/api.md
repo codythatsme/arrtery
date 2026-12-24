@@ -21,7 +21,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |
 | `DELETE` | `/api/session` | Signs out. |
 | `GET PUT` | `/api/owner` | Who the owner is: `{name}`. `PUT {password, new}` changes the password and signs out everywhere but here; its answer is `{name, keys}`, because API keys stay. With `end_keys: true` they end too. |
-| `GET POST` | `/api/keys` | API keys. `POST {name}` makes one, and its answer is the only time the key itself is said. `DELETE …/{id}` ends one. |
+| `GET POST` | `/api/keys` | API keys. `POST {name, read_only?}` makes one, and its answer is the only time the key itself is said. `DELETE …/{id}` ends one. One that is `read_only` opens the addresses under [Looking from outside](#looking-from-outside); everything else is a 403 `read_only`. |
 
 ## Settings
 
@@ -70,15 +70,67 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `GET` | `/api/orders` | What is being fetched and what is next, with progress and reasons. |
 | `DELETE` | `/api/orders/{id}` | `?then=next\|stop` |
 | `GET` | `/api/strays` | Finished things nobody ordered. `POST /api/strays/{id}` `{do: "file" \| "forget"}` |
-| `GET` | `/api/wants?state=asked` | Waiting for a yes. |
-| `POST` | `/api/wants/{id}` | `{do: "approve" \| "decline", look?, size?}` |
-| `GET` | `/api/requesters` | People who ask, through what, and how often they did. `PUT …/{id}` `{approve: "always" \| "ask"}`. |
-| `GET` | `/api/now` | Who is watching what. |
-| `GET` | `/api/plays?who=&title=&after=` | What was watched. |
-| `GET` | `/api/overview` | For the front page: totals, a daily series, what is new (`fresh`, newest first, and `found` when it was in the folders before arrtery came) and what comes out soon (`soon`). A `label` is "Season 2, episode 5", or a day where a show goes by its days. |
+| `GET` | `/api/wants?state=asked` | What people asked for, the last to ask first: `asked` (waiting for a yes), `approved`, `declined`, or all of them. The owner is not among them. `about_bytes` is about how much room it would take. |
+| `POST` | `/api/wants/{id}` | `{do: "approve" \| "decline", look?, size?}`. A yes is for everybody who waits for the same. With `look` or `size` it is to be other than usual. A no holds for as long as it is the same wish; it can still become a yes. |
+| `GET` | `/api/requesters` | People who ask, through what, and how often they did. `PUT …/{id}` `{approve: "always" \| "ask"}`: with `always` nobody is asked about their wishes, and those that wait are answered too. `{same_as: <id>}` says that they are somebody else in the list: this entry goes, and all that hangs on it is the other's. |
+| `GET` | `/api/now` | Who is watching what. `video` and `sound` are `direct`, `remuxed` (packed anew, nothing is lost) or `converted`, and `why` says why. A title that arrtery does not have has the `id` 0. |
+| `GET` | `/api/plays?who=&title=&kind=&server=&from=&until=&after=` | What was watched, the last to begin first, 50 at a time. `who` is a person, `server` a connection, `from` and `until` are times. `watched_ms` is time spent watching, without pauses and what was skipped. `ended` is null while it goes on. Of what only the media server remembers, from before arrtery came, nobody knows how it was played: `percent`, `video` and `sound` are null, and it counts as long as the thing is. |
+| `GET` | `/api/people` | Everybody who has watched something, with how many plays and minutes. Their numbers are those of `requesters`: it is one list of people. The owner is 1. |
+| `GET` | `/api/overview` | For the front page: totals, a daily series (`days`, the last fourteen, by the clocks on the walls here), what is new (`fresh`, newest first, and `found` when it was in the folders before arrtery came) and what comes out soon (`soon`). A `label` is "Season 2, episode 5", or a day where a show goes by its days. |
 | `GET` | `/api/questions` | What only the owner can say: downloads or files that vanished all at once, a missing password, or which episode a finished video is. |
 | `POST` | `/api/questions/{id}` | `{removed: true \| false}`, `{password}`, or as for `match` above |
 | `GET` | `/api/suggestions` | Things to delete or replace. `POST …/{id}` `{do: "yes" \| "no"}` |
 | `GET` | `/api/news?after=` | What happened, newest first. |
 | `GET` | `/api/health` | Every connection and root, and its snag if it has one. |
-| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`. A comment at least every half minute keeps the line open. |
+| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters`, `plays` and `keys`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
+
+## Looking from outside
+
+For a screen on the wall, or a home that dims the lights when a film begins. Make a key in Settings with "It may only look", or with `POST /api/keys {name, read_only: true}`. It opens these with `GET`, and nothing else:
+
+| | |
+|---|---|
+| `/api/now` | who is watching what |
+| `/api/plays` `/api/people` `/api/overview` | what was watched |
+| `/api/titles` `/api/titles/{id}` `/api/posters/{id}` | the library |
+| `/api/orders` `/api/news` | what is on its way, and what happened |
+| `/api/health` | whether everything works |
+| `/api/events` `/api/state` | |
+
+**`/api/now`, `/api/health` and `/api/events` are kept stable from now on**: what is in their answers stays there and means the same. More may be added, so pass over what you do not know.
+
+Asking now and then, every ten seconds or so:
+
+```sh
+curl -s -H "Authorization: Bearer $KEY" http://arrtery.example:4747/api/now
+```
+
+```yaml
+# Home Assistant, configuration.yaml
+rest:
+  - resource: http://arrtery.example:4747/api/now
+    headers:
+      Authorization: !secret arrtery_key        # "Bearer arrtery-3-…"
+    scan_interval: 10
+    binary_sensor:
+      - name: Somebody is watching
+        value_template: "{{ value_json.sittings | rejectattr('paused') | list | count > 0 }}"
+    sensor:
+      - name: On the living room TV
+        value_template: >-
+          {% set s = value_json.sittings | selectattr('player', 'search', 'Living room') | list %}
+          {{ s[0].title.title if s else 'nothing' }}
+```
+
+Hearing of it as it happens. The line stays open, and each `playing` is a whole `/api/now`:
+
+```sh
+curl -sN -H "Authorization: Bearer $KEY" http://arrtery.example:4747/api/events
+```
+
+```
+event: playing
+data: {"sittings": [{"id": "s-91", "who": {"id": 2, "name": "Sam"}, "title": {…}, "paused": false, "player": "Living room (Apple TV)", …}]}
+```
+
+When the line breaks, open it again and ask `/api/now` once: what happened in between is not repeated. A sitting keeps its `id` through pauses, another device, and restarts of arrtery and of the media server.
