@@ -148,11 +148,16 @@ impl Corner {
     }
 }
 
+/// "#/settings/folders/+1" is a question deep.
+fn depth_in(url: &str) -> usize {
+    url.rsplit_once("/+").and_then(|(_, n)| n.parse().ok()).unwrap_or(0)
+}
+
 impl Route {
     /// From the part of the address after `#`. Anything unknown is Home.
     pub fn read(url: &str) -> Route {
         let path = url.split_once('#').map_or("", |(_, p)| p).trim_matches('/');
-        let bits: Vec<&str> = path.split('/').collect();
+        let bits: Vec<&str> = path.split('/').filter(|bit| !bit.starts_with('+')).collect();
         match bits.as_slice() {
             // It was called that before it asked about more than folders.
             ["questions" | "unclear"] => Route::Questions,
@@ -332,6 +337,8 @@ pub struct Model {
     settled: (String, String),
     /// Where somebody opened something, and what, for when they come back.
     opened: Option<(Route, String)>,
+    /// How many questions deep the browser thinks that they are: see `depth`.
+    inside: usize,
     /// Counts what is typed into a search, so that only the last of it is looked for outside.
     typed: u32,
     ticking: bool,
@@ -400,6 +407,7 @@ impl Model {
             found_for: Default::default(),
             settled: Default::default(),
             opened: None,
+            inside: 0,
             typed: 0,
             ticking: false,
         }
@@ -455,6 +463,7 @@ impl Model {
     pub fn settle_in(&mut self, tx: &mut Tx) -> bool {
         self.look_ahead();
         self.begin_naming();
+        self.tell_depth(tx);
         let (key, name) = self.place();
         if (&key, &name) == (&self.settled.0, &self.settled.1) {
             return false;
@@ -617,12 +626,59 @@ impl Model {
     }
 
     /// The address changed under us: somebody went back or forward in the browser, or typed another one.
-    pub fn travelled(&mut self, url: &str) {
+    pub fn travelled(&mut self, url: &str, tx: &mut Tx) {
         if self.setup.at.is_some() && !self.ready() {
             self.setup_travelled(url);
-        } else {
-            self.turn_to(Route::read(url));
+            return;
         }
+        let (route, depth) = (Route::read(url), depth_in(url));
+        if route != self.route || depth > self.inside {
+            // What was open there is not kept, so there is only the page itself to go forward to.
+            if depth > 0 {
+                let _ = tx.replace_url(&route.url());
+            }
+            self.turn_to(route);
+        } else if self.depth() > depth {
+            while self.depth() > depth && self.step_out() {}
+            self.inside = self.depth();
+        } else if self.has_inside() {
+            // They closed it another way, and the browser still had an entry for it. They want to leave.
+            let up = self.route.up();
+            let _ = tx.replace_url(&up.url());
+            self.turn_to(up);
+        }
+    }
+    /// How many questions deep somebody is on a page that asks more than one: a folder that is being picked, the form of what
+    /// was chosen from a list. Each is an entry in the browser's history, so that its Back does what the arrow does.
+    fn depth(&self) -> usize {
+        match &self.route {
+            Route::Setting(_) => self.corner_depth(),
+            Route::Stray(_) => usize::from(self.naming.title.is_some()),
+            _ => 0,
+        }
+    }
+    fn has_inside(&self) -> bool {
+        matches!(self.route, Route::Setting(_) | Route::Stray(_))
+    }
+    /// Out of the last of them. False: there was none.
+    pub(crate) fn step_out(&mut self) -> bool {
+        match &self.route {
+            Route::Setting(_) => self.corner_step_out(),
+            Route::Stray(_) => self.naming.title.take().is_some(),
+            _ => false,
+        }
+    }
+    /// The browser hears of it, however it came about.
+    fn tell_depth(&mut self, tx: &mut Tx) {
+        let depth = self.depth();
+        if depth == self.inside {
+            return;
+        }
+        let base = self.route.url();
+        let url = if depth > 0 { format!("{base}/+{depth}") } else { base };
+        // The arrow, or an answer, took them out of it. The entry it had is one of the page they are on now.
+        let _ = if depth > self.inside { tx.push_url(&url) } else { tx.replace_url(&url) };
+        self.inside = depth;
     }
 
     pub fn turn_to(&mut self, route: Route) {
@@ -634,6 +690,7 @@ impl Model {
                 self.opened = Some((route.clone(), self.route.opened_by()));
             }
             // What was begun on the screen before is not for this one.
+            self.inside = 0;
             self.form = None;
             self.draft = Draft::default();
             self.desk = Desk::default();

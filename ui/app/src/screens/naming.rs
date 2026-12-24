@@ -94,7 +94,11 @@ impl Model {
 }
 
 pub fn view(m: &Model, l: &Look) -> El {
-    let way = back(l, "Back to what is going on", |m: &mut Model, tx: &mut Tx| m.go(Route::Activity, tx));
+    let way = back(l, "Back", |m: &mut Model, tx: &mut Tx| {
+        if !m.step_out() {
+            m.go(Route::Activity, tx);
+        }
+    });
     let sheet = |page: El| {
         let wide = if l.wide { 720.0 } else { l.inside() };
         scroller(l, col().w_full().items_center().px(l.margin()).pt(if l.wide { 28.0 } else { 4.0 }).child(page.w(wide)))

@@ -108,7 +108,7 @@ impl Model {
             .form
             .as_ref()
             .filter(|f| f.id.is_none() || f.done.is_some() && !matches!(self.route, Route::Setting(Corner::Connection(_))));
-        let form = form.map_or(String::new(), |f| format!(" {} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
+        let form = form.map_or(String::new(), |f| format!(" {} {} {} {}", f.part.id, f.done.is_some(), f.asks_door(), f.asks.is_some()));
         format!("{}{form}{}", self.draft.deep(), if self.desk.made.is_some() { " made" } else { "" })
     }
 
@@ -116,22 +116,36 @@ impl Model {
     fn corner_back(&mut self, tx: &mut Tx) {
         self.draft.back = true;
         self.draft.wrong = None;
+        if !self.corner_step_out() {
+            self.go_up(tx);
+        }
+    }
+    /// How many questions deep somebody is in a corner. Each of them can be left by itself.
+    pub(crate) fn corner_depth(&self) -> usize {
+        let Route::Setting(Corner::Connect(role)) = self.route else { return usize::from(self.draft.picking.is_some()) };
+        let Some(form) = self.form.as_ref().filter(|f| f.done.is_none()) else { return 0 };
+        let door = form.asks_door() && form.door != Doorway::Shut;
+        usize::from(self.parts_for(role).len() > 1) + usize::from(door) + usize::from(form.asks.is_some())
+    }
+    pub(crate) fn corner_step_out(&mut self) -> bool {
+        self.draft.back = true;
         if self.draft.picking.take().is_some() {
-            return;
+            return true;
         }
-        if let (Route::Setting(Corner::Connect(role)), Some(form)) = (&self.route, &mut self.form)
-            && form.done.is_none()
-        {
-            if form.asks_door() && form.door != Doorway::Shut {
-                form.door = Doorway::Shut;
-                return;
-            }
-            if self.parts_for(*role).len() > 1 {
-                self.form = None;
-                return;
-            }
+        let Route::Setting(Corner::Connect(role)) = self.route else { return false };
+        let several = self.parts_for(role).len() > 1;
+        let Some(form) = self.form.as_mut().filter(|f| f.done.is_none()) else { return false };
+        if form.asks.take().is_some() {
+            return true;
         }
-        self.go_up(tx);
+        if form.asks_door() && form.door != Doorway::Shut {
+            form.door = Doorway::Shut;
+            return true;
+        }
+        if several {
+            self.form = None;
+        }
+        several
     }
 }
 
