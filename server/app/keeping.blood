@@ -193,6 +193,7 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     let now = Now.seconds()
     Stopwatch.start(ROUND_S)
     store.asking(id, VERSION, now)?
+    let before = core.Ledger.running(.Some(c.connection.id))?
     let r = core.tend(c.connection.id, me, now)
     store.asked(id)?
     if r.snag is .Some(s) && is_stopping(s.said) { return .None }
@@ -206,7 +207,7 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     if r.met && !settled.is_empty() {
         // One that is being filed is nobody's stray for a while, and would be one again when that is done.
         let there = r.strays.map({ j => j.id.clone() })
-        for o in mine { if o.job is .Some(j) { there.push(j.id.clone()) } }
+        for o in before { if o.job is .Some(j) { there.push(j.id.clone()) } }
         store.tidy_strays(id, there)?
     }
     w.t = Tended { id, met: was.met || r.met, looked: true, snag: r.snag.clone(), strays: if r.met { r.strays.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.strays.clone() } }
