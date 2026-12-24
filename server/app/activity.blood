@@ -163,7 +163,8 @@ fn drop_order(req: http.Request) -> http.Response needs { Asking, core.Ledger } 
     if then != "next" && then != "stop" { fail bad("then", "It is next or stop.") }
     let o = core.Ledger.get(id)? ?? { fail nobody }
     if !o.is_live() || !core.cancel(id, Now.seconds())? { fail nobody }
-    if then == "stop" { store.give_up_units(o.units.filter({ u => !o.filled.contains(u) }), Now.seconds())? }
+    let open = o.units.filter({ u => !o.filled.contains(u) })
+    if then == "stop" { store.give_up_units(open, Now.seconds())? } else { store.look_soon(open)? }
     Calls.wake("grabber ${o.grabber.n}")
     Bell.changed(["titles", "orders", "title:${o.title.n}", "news", "overview"])
     done()
@@ -253,6 +254,7 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fai
     for o in f.around.orders {
         if !o.is_live() || !o.units.contains(unit) { continue }
         if core.cancel(o.id, now)? { stopped = true }
+        store.look_soon(o.units)?
         Calls.wake("grabber ${o.grabber.n}")
     }
     let units: Vec<core.UnitId> = []
