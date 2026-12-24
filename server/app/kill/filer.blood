@@ -1,0 +1,192 @@
+/// `filer FOLDER set TALE` lays out disks with a finished download on one of them, and an order for it in the books.
+/// `filer FOLDER go [STEP before|after]` does what the server does until the download is dealt with, and says how many
+/// steps that took. At STEP it ends itself with SIGKILL. `filer FOLDER check` says what is where.
+///
+/// All of it is the code that people run, on real files. Only the grabber is played.
+namespace app.kill
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks, native.C } {
+        let a = std.os.args()
+        try {
+            let step = if a.len() > 3 { std.num.parse_u64(a[2]) ?? 0 } else { 0 }
+            provide { native.Disk.Pretend(a[0]), native.Db.Open("${a[0]}/arrtery.db", .{}), store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, Steps.To(step, a.len() > 3 && a[3] == "after") } {
+                // Killed is not without power: what was written is there. Waiting for the disk ten thousand times would
+                // only disturb everybody else on this machine.
+                native.run(sql"PRAGMA synchronous = OFF")?
+                match a[1] {
+                    "set" => {
+                        std.sys.write_text("${a[0]}/tale", a[2])?
+                        lay_out(a[0], tale(a[2]))?
+                    }
+                    "go" => go(a[0])?
+                    _ => check(a[0])?
+                }
+            }
+            0
+        } catch {
+            native.DbTrouble { said, .. } | arrtery.Snag { said, .. } => {
+                std.sys.Stdio.eprintln(said)
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("the disk itself is in trouble")
+                1
+            }
+        }
+    }
+}
+layer Quiet: app.Bell { fn changed(_what: [str]) {} }
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+// ---- steps
+
+/// Everything that changes something outside this process is one, and each can be the last.
+shareable service Steps {
+    fn begins()
+    fn ends()
+    fn taken() -> u64
+    /// Whether this process is about to end, in the middle of what it is doing.
+    fn is_last() -> bool
+}
+layer Steps.To(last: u64, after: bool): Steps needs { std.sys.Process, std.sys.Clock } {
+    let n: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    defer forget(move n)
+    fn begins() {
+        let now = n.with { mut n => { n += 1; n } }
+        if now == last && !after { die() }
+    }
+    fn ends() { if n.with({ mut n => n }) == last && after { die() } }
+    fn taken() -> u64 { n.with { mut n => n } }
+    fn is_last() -> bool { n.with({ mut n => n }) == last }
+}
+fn forget(move n: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move n) }
+fn die() needs { std.sys.Process, std.sys.Clock } {
+    std.sys.Process.kill(std.sys.Process.pid().to_u64(), 9) ?? ()
+    // It takes the system a moment, and nothing more may happen in it.
+    std.sys.Clock.sleep(std.time.seconds(60))
+}
+
+layer MortalDisk: native.Disk needs { native.Disk, Steps, std.sys.Fs } {
+    fn room(path: str) -> native.Room fails { native.DiskTrouble } { native.Disk.room(path)? }
+    fn may_write(path: str) -> bool fails { native.DiskTrouble } { native.Disk.may_write(path)? }
+    fn together(a: str, b: str) -> bool fails { native.DiskTrouble } { native.Disk.together(a, b)? }
+    fn settle(path: str) fails { native.DiskTrouble } { native.Disk.settle(path)? }
+    fn read_begin(path: str, follow: bool, pieces: bool) -> native.Reading fails { native.DiskTrouble } { native.Disk.read_begin(path, follow, pieces)? }
+    fn read_some(r: native.Reading, at: u64, n: u64) -> Vec<u8> fails { native.DiskTrouble } { native.Disk.read_some(r, at, n)? }
+    fn read_end(r: native.Reading) { native.Disk.read_end(r) }
+    fn link(from: str, to: str) fails { native.DiskTrouble } {
+        Steps.begins()
+        native.Disk.link(from, to)?
+        Steps.ends()
+    }
+    fn rename(from: str, to: str, over: bool) fails { native.DiskTrouble } {
+        Steps.begins()
+        native.Disk.rename(from, to, over)?
+        Steps.ends()
+    }
+    fn folder(path: str) -> bool fails { native.DiskTrouble } {
+        Steps.begins()
+        let made = native.Disk.folder(path)?
+        Steps.ends()
+        made
+    }
+    fn fit(path: str) fails { native.DiskTrouble } {
+        Steps.begins()
+        native.Disk.fit(path)?
+        Steps.ends()
+    }
+    fn remove(path: str) -> bool fails { native.DiskTrouble } {
+        Steps.begins()
+        let was = native.Disk.remove(path)?
+        Steps.ends()
+        was
+    }
+    fn copy_begin(from: str, to: str) -> native.Copying fails { native.DiskTrouble } {
+        Steps.begins()
+        let k = native.Disk.copy_begin(from, to)?
+        Steps.ends()
+        k
+    }
+    fn copy_some(k: native.Copying, to: str, most: u64) -> u64 fails { native.DiskTrouble } {
+        Steps.begins()
+        let done = native.Disk.copy_some(k, to, std.num.min(most, 9_000))?
+        // A Mac copies small files at once, and a power cut may leave less than was written. So it is cut in two here.
+        if Steps.is_last() { cut_in_two(to) }
+        Steps.ends()
+        done
+    }
+    fn copy_end(k: native.Copying, to: str, keep: bool) fails { native.DiskTrouble } {
+        Steps.begins()
+        native.Disk.copy_end(k, to, keep)?
+        Steps.ends()
+    }
+}
+fn cut_in_two(path: str) needs { std.sys.Fs } {
+    let f = std.sys.Fs.open(path, .ReadWrite) ?? return
+    std.sys.Fs.truncate(f, (std.sys.Fs.size(f) ?? 0) / 2) ?? ()
+    std.sys.Fs.close_quiet(move f)
+}
+layer MortalLibrary: core.Library needs { core.Library, Steps } {
+    fn room(title: core.TitleId) -> core.Room fails { arrtery.Snag } { core.Library.room(title)? }
+    fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Snag } { core.Library.here(units)? }
+    fn filings(order: core.OrderId, parcel: str) -> Vec<core.Filing> fails { arrtery.Snag } { core.Library.filings(order, parcel)? }
+    fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Snag } {
+        Steps.begins()
+        core.Library.begin(all, instead)?
+        Steps.ends()
+    }
+    fn finish(filing: core.Filing) -> () fails { arrtery.Snag } {
+        Steps.begins()
+        core.Library.finish(filing)?
+        Steps.ends()
+    }
+    fn give_up(filing: core.Filing) -> () fails { arrtery.Snag } {
+        Steps.begins()
+        core.Library.give_up(filing)?
+        Steps.ends()
+    }
+    fn measured(title: core.TitleId, m: core.Measured) -> () fails { arrtery.Snag } { core.Library.measured(title, m)? }
+}
+layer MortalLedger: core.Ledger needs { core.Ledger, Steps } {
+    fn open(order: core.Order, parcel: arrtery.Parcel, beside: Vec<core.OrderId>, news: Vec<core.News>) -> Option<core.OrderId> fails { arrtery.Snag } { core.Ledger.open(order, parcel, beside, news)? }
+    fn running(grabber: Option<core.ConnectionId>) -> Vec<core.Order> fails { arrtery.Snag } { core.Ledger.running(grabber)? }
+    fn get(id: core.OrderId) -> Option<core.Order> fails { arrtery.Snag } { core.Ledger.get(id)? }
+    fn parcel(id: core.OrderId) -> arrtery.Parcel fails { arrtery.Snag } { core.Ledger.parcel(id)? }
+    fn save(order: core.Order, news: Vec<core.News>) -> bool fails { arrtery.Snag } {
+        Steps.begins()
+        let done = core.Ledger.save(order, news)?
+        Steps.ends()
+        done
+    }
+    fn tried(title: core.TitleId) -> Vec<core.Tried> fails { arrtery.Snag } { core.Ledger.tried(title)? }
+    fn note(tried: core.Tried) -> () fails { arrtery.Snag } { core.Ledger.note(tried)? }
+    fn skip_past(id: core.OrderId) -> () fails { arrtery.Snag } { core.Ledger.skip_past(id)? }
+}
+
+/// A grabber with one finished download. It hands over a folder that is ours, or lends its files one by one. What it is
+/// told outlives arrtery, as with any other program.
+layer Finished(top: str, lends: bool, puts: arrtery.Place): arrtery.Grabber needs { std.sys.Fs, Steps } {
+    fn look() -> arrtery.View {
+        let v = arrtery.View { jobs: [], room: 0, puts: .Some(puts.clone()) }
+        if !(std.sys.Fs.exists("$top/let-go") ?? false) { v.jobs.push(arrtery.Job { id: JOB, title: "a download", state: .Done, got: 9, bytes: 9 }) }
+        v
+    }
+    fn files(id: str) -> Vec<arrtery.File> {
+        let own = arrtery.Place { root: puts.root.clone(), path: "${puts.path}/$POST.[$JOB]" }
+        if !lends { return [arrtery.File { name: core.name_of(own.path), bytes: 9, hold: .Yours { at: own } }] }
+        let where = if puts.root == arrtery.MACHINE { "/${own.path}" } else { "$top/${puts.root}/${own.path}" }
+        let out: Vec<arrtery.File> = []
+        for e in std.sys.Fs.list(where) ?? [] { if e.kind == .File { out.push(arrtery.File { name: "$POST/${e.name}", bytes: 9, hold: .Lent { at: arrtery.Place { root: own.root.clone(), path: "${own.path}/${e.name}" } } }) } }
+        out.sort_by({ (a: arrtery.File, b: arrtery.File) -> Ordering => a.name.cmp(b.name) })
+        out
+    }
+    fn put(order: arrtery.Order) -> () {}
+    fn drop(id: str, when: arrtery.When) -> () {
+        Steps.begins()
+        std.sys.Fs.write("$top/let-go", []) ?? ()
+        Steps.ends()
+    }
+}
+const JOB: str = "k1-1"
+const POST: str = "A.Download"

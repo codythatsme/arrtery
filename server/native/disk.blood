@@ -119,7 +119,7 @@ pub layer Disk.Real: Disk needs { C } {
     fn read_end(r: Reading) { C.disk_read_end(r.h) }
     fn copy_begin(from: str, to: str) -> Copying fails { DiskTrouble } { real_copy_begin(from, to)? }
     fn copy_some(k: Copying, to: str, most: u64) -> u64 fails { DiskTrouble } { real_copy_some(k, to, most)? }
-    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } { real_copy_end(k, to, keep)? }
+    fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } { real_copy_end(k, to, if keep { 1 } else { 0 })? }
 }
 
 /// For tests: real files below `top`, a temporary folder, where every folder directly in it is a disk of its own with
@@ -141,7 +141,8 @@ pub layer Disk.Pretend(top: str): Disk, Drives needs { C } {
         one_drive(top, from, to)?
         real_rename(from, to, over)?
     }
-    fn settle(path: str) fails { DiskTrouble } { real_settle(path)? }
+    /// Nothing here outlives a power cut, and nobody has to wait for it.
+    fn settle(path: str) {}
     fn folder(path: str) -> bool fails { DiskTrouble } { real_folder(path)? }
     fn fit(path: str) fails { DiskTrouble } { real_fit(path)? }
     fn remove(path: str) -> bool fails { DiskTrouble } { real_remove(path)? }
@@ -155,7 +156,7 @@ pub layer Disk.Pretend(top: str): Disk, Drives needs { C } {
         done
     }
     fn copy_end(k: Copying, to: str, keep: bool) fails { DiskTrouble } {
-        real_copy_end(k, to, keep)?
+        real_copy_end(k, to, if keep { 2 } else { 0 })?
         if keep { take_from(free, drive_of(top, to), k.total) }
     }
     fn set_free(drive: str, bytes: u64) { free.with { mut m => m.insert(drive.clone(), bytes) } }
@@ -260,7 +261,7 @@ priv fn real_copy_some(k: Copying, to: str, most: u64) -> u64 needs { C } fails 
     if n < 0 { fail disk_trouble((-n).to_i32(), to) }
     n.to_u64()
 }
-priv fn real_copy_end(k: Copying, to: str, keep: bool) needs { C } fails { DiskTrouble } { check(C.disk_copy_end(k.k, if keep { 1 } else { 0 }), to)? }
+priv fn real_copy_end(k: Copying, to: str, how: i32) needs { C } fails { DiskTrouble } { check(C.disk_copy_end(k.k, how), to)? }
 
 priv fn folder_of(path: str) -> str {
     let at = path.rfind("/") catch { std.NotFound { .. } => return "." }

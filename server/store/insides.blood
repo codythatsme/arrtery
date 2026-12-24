@@ -29,17 +29,19 @@ priv const INSIDES: str = "
 @derive(Eq, Show, sql.Row) pub struct Shut { id: u64, title: u64, root: str, path: str, bytes: u64 }
 pub fn Shut.place(s: Shut) -> arrtery.Place { arrtery.Place { root: s.root.clone(), path: s.path.clone() } }
 
-/// It is said before a file is opened that it will be. One that ends arrtery does not get a third chance.
+/// It is said before a file is opened that it will be. One that ends arrtery does not get a third chance, and nor does
+/// one that does not open: the first time somebody may just have been copying it.
 const CHANCES: u64 = 2
+const AGAIN_AFTER: u64 = 86_400
 
 /// The next one to open in one of these roots: first those whose name does not say how sharp they are, and the newest
 /// of them. `not`: these had their turn a moment ago, and something was in the way.
-pub fn next_shut(roots: Vec<str>, not: Vec<u64>) -> Option<Shut> needs { native.Db } fails { native.DbTrouble } {
+pub fn next_shut(roots: Vec<str>, not: Vec<u64>, now: u64) -> Option<Shut> needs { native.Db } fails { native.DbTrouble } {
     if roots.is_empty() { return .None }
     let passed = if not.is_empty() { sql"1" } else { sql"f.id NOT IN ${sql.list(not)}" }
     native.first<Shut>(sql"SELECT f.id, f.title, f.root, f.path, f.bytes FROM file f LEFT JOIN inside i ON i.file = f.id AND i.bytes = f.bytes
-        WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND (i.file IS NULL OR (i.at = 0 AND i.tries < $CHANCES)) AND $passed
-        ORDER BY f.look IS NOT NULL, f.id DESC LIMIT 1")?
+        WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND (i.file IS NULL OR (i.tries < $CHANCES AND (i.at = 0 OR (i.trouble <> '' AND i.at + $AGAIN_AFTER <= $now)))) AND $passed
+        ORDER BY i.file IS NOT NULL, f.look IS NOT NULL, f.id DESC LIMIT 1")?
 }
 /// How many of all files were opened.
 @derive(Copy, Eq, Show, sql.Row) pub struct OpenedSoFar { opened: u64, files: u64 }
@@ -55,9 +57,13 @@ pub fn opening(s: Shut) needs { native.Db } fails { native.DbTrouble } {
 pub fn not_opened(s: Shut) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"DELETE FROM inside WHERE file = ${s.id} AND at = 0")?
 }
-/// It is no video that opens, and why. Everything that was known of it stays.
-pub fn does_not_open(s: Shut, why: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"UPDATE inside SET at = $now, trouble = $why WHERE file = ${s.id} AND bytes = ${s.bytes}")?
+/// It does not open, or its end is missing, and why. Everything that was known of it stays. Answers how often that was
+/// found: once may be somebody who was still copying it.
+pub fn is_broken(s: Shut, why: str, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        tx.run(sql"UPDATE inside SET at = ${std.num.max(now, 1)}, trouble = $why WHERE file = ${s.id} AND bytes = ${s.bytes}")?
+        tx.value<u64>(sql"SELECT coalesce((SELECT tries FROM inside WHERE file = ${s.id} AND bytes = ${s.bytes}), 0)")?
+    }?
 }
 /// What is in it. What is on the screen counts for more than what its name said. False: it is not that file any more.
 pub fn was_opened(s: Shut, p: core.Probe, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
@@ -68,8 +74,9 @@ pub fn was_opened(s: Shut, p: core.Probe, now: u64) -> bool needs { native.Db } 
         true
     }?
 }
+/// `tries` stays when there is a row for it already.
 fn put_inside(mut tx: native.Tx, file: u64, bytes: u64, p: core.Probe, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    tx.run(sql"INSERT OR REPLACE INTO inside(file, bytes, tries, at, width, height, codec, light) VALUES ($file, $bytes, 1, ${std.num.max(now, 1)}, ${p.width}, ${p.height}, ${p.codec}, ${p.light})")?
+    tx.run(sql"INSERT INTO inside(file, bytes, tries, at, width, height, codec, light) VALUES ($file, $bytes, 1, ${std.num.max(now, 1)}, ${p.width}, ${p.height}, ${p.codec}, ${p.light}) ON CONFLICT(file) DO UPDATE SET bytes = excluded.bytes, at = excluded.at, trouble = '', width = excluded.width, height = excluded.height, codec = excluded.codec, light = excluded.light")?
     tx.run(sql"DELETE FROM track WHERE file = $file AND path IS NULL")?
     for t in p.tracks { put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: file }, kind: t.kind, language: t.language.clone(), for_deaf: t.for_deaf, foreign_only: t.foreign_only })? }
 }

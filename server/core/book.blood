@@ -178,10 +178,11 @@ fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () n
         let here = Shelf.here(o.units)?
         if o.units.all({ u => here.any({ h => h.unit == u }) }) {
             // It may have been this order that brought them, and arrtery was stopped before it could say so.
+            let said = o.filled.len()
             for h in here {
                 if h.by == .Some(o.id) && !o.filled.contains(h.unit) { o.filled.push(h.unit) }
             }
-            leave(mut o, if o.filled.is_empty() { .Beaten } else { .Filed }, now)?
+            leave_saying(mut o, if o.filled.is_empty() { .Beaten } else { .Filed }, if o.filled.len() > said { told_people(o, .Here, "it is here.", now) } else { quiet() }, now)?
         }
     }
     let seen = v.jobs.find({ j => j.id == told })
@@ -408,11 +409,14 @@ fn settle(mut o: Order, job: arrtery.Job, listed: u64, coming: bool, now: u64) -
 }
 
 /// Settled on our side. Written down, so that whatever happens next we only ever let it go.
-fn leave(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
+fn leave(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } { leave_saying(mut o, how, quiet(), now)? }
+fn leave_saying(mut o: Order, how: End, news: Vec<News>, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
     o.stage = .Leaving { how }
     o.hitch = .None
     o.ended = now
-    keep(mut o, news_of(o, how, now))?
+    let all = news.clone()
+    all.append_cloned(news_of(o, how, now))
+    keep(mut o, all)?
 }
 fn news_of(o: Order, how: End, now: u64) -> Vec<News> {
     match how {

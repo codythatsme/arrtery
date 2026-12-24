@@ -1,0 +1,95 @@
+namespace app
+
+test "everything in the library is opened once, and what is inside counts for more than the name" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-open-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Errands.Handed, Now.Of("") } {
+            lay_out(top)?
+            let film = reel.Reel { minutes: 100, width: 1280, height: 720, captions: ["dut"] }.file()
+            lay("$top/films/A (2020)/A (2020) - 1080p.mkv", film)?
+            lay("$top/films/B (2020)/B (2020).mkv", film.slice(0, film.len() - 5_000))?
+            lay("$top/films/C (2020)/C (2020).mkv", [0, 0, 0, 0])?
+            lay("$top/films/D (2020)/D (2020).wmv", [0x30, 0x26, 0xB2, 0x75, 1, 1, 1, 1])?
+            for name in ["A", "B", "C", "D"] {
+                let title = store.add_title(store.NewTitle { kind: .Film, lead: "list", name: name.clone(), year: .Some(2020) }, 1)?
+                let path = std.sys.Fs.list("$top/films/$name (2020)")?[0].name.clone()
+                let place = at("films", "$name (2020)/$path")
+                let bytes = std.sys.Fs.stat("$top/films/${place.path}")?.len
+                native.write { mut tx => store.put_file(mut tx, core.File { id: core.FileId { n: 0 }, title, units: [], place: place.clone(), bytes, look: core.label_of(path).look, added: 1 })? }?
+            }
+            assert open_all()? == 4
+            assert known_looks()? == ["A (2020) - 1080p.mkv 720p 6000000 sound en, subtitles nl", "B (2020).mkv 720p 6000000 sound en, subtitles nl", "C (2020).mkv - 0", "D (2020).wmv - 0"]
+            // Nothing is opened twice, except what was broken: that is looked at once more a day later, and told.
+            assert open_all()? == 0 && store.news(0, 9)?.is_empty()
+            provide { Now.At(Now.seconds() + 90_000) } { assert open_all()? == 3 && open_all()? == 0 }
+            provide { Now.At(Now.seconds() + 900_000) } { assert open_all()? == 0 }
+            let said = store.news(0, 9)?.map({ n => n.said.clone() })
+            assert said.len() == 2 && said.any({ s => s.starts_with("“C (2020).mkv” in your library may not play. There is nothing where it should begin") }) && said.any({ s => s.starts_with("“B (2020).mkv” in your library may not play. The end of it is missing") })
+        }
+    }
+}
+/// Opens whatever is due, one after the other, and says how many that were.
+fn open_all() -> u64 needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let n: u64 = 0
+    while store.next_shut(["films", "tv"], [], Now.seconds())? is .Some(s) {
+        assert_open(open_one(s, true)?)
+        n += 1
+    }
+    n
+}
+fn assert_open(yes: bool) requires yes {}
+fn known_looks() -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<str> = []
+    for c in store.cards(.None, "", .Name)? {
+        let .Some(f) = store.folio(core.TitleId { n: c.id })? else { continue }
+        for x in f.around.files {
+            let tracks = std.text.join(store.tracks_of(c.id)?.map({ t => "${t.kind} ${t.language}" }), ", ")
+            out.push("${core.name_of(x.place.path)} ${if x.look is .Some(l) { l.text() } else { "-" }} ${x.length_ms} $tracks".trim())
+        }
+    }
+    out
+}
+
+test "while a disk is away nothing is held against its videos" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-open-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Errands.Handed, Now.Of("") } {
+            lay_out(top)?
+            let title = store.add_title(store.NewTitle { kind: .Film, lead: "list", name: "A" }, 1)?
+            native.write { mut tx => store.put_file(mut tx, core.File { id: core.FileId { n: 0 }, title, units: [], place: at("films", "a.mkv"), bytes: 5, added: 1 })? }?
+            std.sys.Fs.rename("$top/films", "$top/unplugged")?
+            std.sys.Fs.create_dir_mode("$top/films", 0o755)?
+            for _ in 0..5 {
+                let .Some(s) = store.next_shut(["films"], [], Now.seconds())? else { return }
+                assert !open_one(s, true)?
+            }
+            assert store.next_shut(["films"], [], Now.seconds())?.is_some()
+        }
+    }
+}
+
+test "what may still be ordered is what is free on the disk, less what is on its way there" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-open-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, store.Books } {
+            assert (try space_for(.Film)) is .Err(_)
+            lay_out(top)?
+            let title = store.add_title(store.NewTitle { kind: .Show, lead: "list", name: "A" }, 1)?
+            let o = core.Order { title, units: [], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], bytes: 30_000_000_000 }
+            let _ = core.Ledger.open(o, arrtery.Parcel { kind: "x", body: [], prints: [] }, [], [])?
+            native.Drives.set_free("films", 100_000_000_000)
+            native.Drives.set_free("tv", 100_000_000_000)
+            assert space_for(.Film)? is .Some(f) && f.free == 100_000_000_000 && space_for(.Show)? is .Some(s) && s.free == 70_000_000_000
+            // Two folders on one disk fill the same one.
+            std.sys.Fs.create_dir_mode("$top/films/shows", 0o755)?
+            store.set_roots([store.Root { id: "films", path: "$top/films", mark: "" }, store.Root { id: "tv", path: "$top/films/shows", mark: "" }], false, 1)?
+            assert space_for(.Film)? is .Some(f) && f.free == 70_000_000_000
+        }
+    }
+}
