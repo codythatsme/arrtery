@@ -29,6 +29,9 @@ pub fn view(m: &Model, l: &Look) -> El {
     if let Some(why) = s.wrong.as_ref().filter(|w| w.field().is_none()) {
         form = form.child(notice(l, "wrong", None, &why.said()));
     }
+    if s.wrong.as_ref().is_some_and(|w| w.field() == Some("password")) {
+        form = form.child(l.soft("Forgot it? On the machine arrtery runs on, “arrtery --new-password” makes another."));
+    }
     let sheet = col()
         .w(if l.wide { 400.0 } else { l.width - 40.0 })
         .gap(32.0)

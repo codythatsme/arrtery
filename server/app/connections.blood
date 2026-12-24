@@ -230,7 +230,7 @@ fn call_it(t: Typed, others: Vec<store.Linked>) -> str {
 /// Longer than this nobody waits at a form.
 const TRY_S: u64 = 20
 
-pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     let t = read_typed(req, .None)?
     let kit = kit_for(t.part.id, t.settings, home)?
     let word = do_within(TRY_S, t.part.id, kit, .Try) catch { s => return answer(did_not_work(t.part, t.settings, s)) }
@@ -255,11 +255,15 @@ fn it_works(p: arrtery.Part) -> str {
 }
 
 /// What a grabber fetches has to be in a folder that is here. Another machine and a container have other names for it, and
-/// that is better said while somebody sits at the form than after the first download.
-fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+/// that is better said while somebody sits at the form than after the first download. So is that arrtery may not take
+/// anything out of it.
+fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
     let top = if puts.root == arrtery.MACHINE { "" } else { if store.roots()?.find({ r => r.id == puts.root }) is .Some(r) { r.path.clone() } else { return .None } }
     let path = "$top/${puts.path}"
-    if (try follow(path)) is .Ok(s) && s.kind == .Dir { return .None }
+    if (try follow(path)) is .Ok(s) && s.kind == .Dir {
+        if native.Disk.may_write(path) ?? true { return .None }
+        return .Some("${part.name} puts what is finished into $path, and arrtery may not move anything out of there. Give the user it runs as permission to read and write in that folder.")
+    }
     let how = if part.settings.find({ x => x.key == "folder" }) is .Some(x) { " If ${part.name} runs in a container or on another machine, fill in “${x.label}”." } else { "" }
     .Some("${part.name} puts what is finished into $path, and there is no such folder on the machine arrtery runs on.$how")
 }
