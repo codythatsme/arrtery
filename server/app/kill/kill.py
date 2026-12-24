@@ -87,9 +87,13 @@ def look(before, after, there):
         # Whatever stays where it is in the end stays there all the time.
         if after.get(path) == what and there.get(path) != what:
             raise Trouble("{} was changed, and nobody asked for that".format(path))
-        # And the old copy goes only when the new one is there.
-        if path.split("/")[0] in ("films", "tv") and "/down/" not in path and path not in there and not set(after.values()) - set(before.values()) <= set(there.values()):
-            raise Trouble("{} is gone before there is another".format(path))
+    # An old copy goes only when the new one is in its place, so there is never less to watch than there was.
+    if len(watchable(there)) < len(watchable(before)):
+        raise Trouble("an old copy is gone before there is another: {}".format(sorted(watchable(there))))
+
+
+def watchable(there):
+    return [p for p in there if p.split("/")[0] in ("films", "tv") and "/down/" not in p and p.rsplit(".", 1)[1] in ("mkv", "avi")]
 
 
 def tell(program, tale, folder):
