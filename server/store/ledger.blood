@@ -78,18 +78,25 @@ fn take_order_up(id: core.OrderId, grabber: core.ConnectionId, now: u64) -> bool
     native.write { mut tx =>
         let .Some(r) = tx.first<OrderRow>(sql"SELECT ${order_columns()} FROM orders o WHERE id = ${id.n} AND EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL)")? else { return false }
         let o = r.order()?
-        if !core.may_go_on(running_in(mut tx, .None)?, o, grabber) { return false }
+        if !core.may_go_on(running_in(mut tx, .None)?, o, grabber) || !is_wanted_still(mut tx, o)? { return false }
         let x = o.going_on(grabber, now)
         tx.run(sql"UPDATE orders SET rev = rev + 1, grabber = ${grabber.n}, stage = 'held', how = '', ended = 0, rest = ${std.json.encode(order_doc(x))} WHERE id = ${id.n}")?
         true
     }?
 }
+/// Whether the owner has let go of all that an order was still to bring, since it was made.
+fn is_wanted_still(mut tx: native.Tx, o: core.Order) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let all = folios_in(mut tx, .These { ids: [o.title.n] })?
+    let .Some(f) = all.get_view(0) else { return false }
+    let open = f.units.filter({ u => o.units.contains(u.id) && !o.filled.contains(u.id) })
+    open.is_empty() || open.any({ u => !(u.let_go is .Some(at) && at >= o.made) || core.wanted_since(f.title, u, f.around.wants) is .Some(_) })
+}
 /// How many orders have something to hope for from this grabber.
 pub fn waits_for(grabber: u64) -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND stage IN ('asked', 'held') AND grabber = $grabber")? }
-/// How many orders wait in arrtery for their grabber.
-pub fn orders_waiting() -> u64 needs { native.Db } fails { native.DbTrouble } { 
+/// How many orders wait in arrtery for this grabber.
+pub fn orders_waiting(grabber: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
     // The first half is what the index is about.
-    native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND stage = 'asked'")?
+    native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND stage = 'asked' AND grabber = $grabber")?
 }
 fn get_order(id: core.OrderId) -> Option<core.Order> needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = native.first<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE id = ${id.n}")? else { return .None }

@@ -9,6 +9,9 @@ const RESTS: [u64; 5] = [12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY]
 /// What was fetched longer ago than this says nothing about the next one.
 const REMEMBERED: u64 = 30 * DAY
 
+/// How long to wait after so many.
+fn pause_after(copies: u64) -> u64 { if copies < IN_A_ROW { 0 } else { RESTS[std.num.min(copies - IN_A_ROW, 4)] } }
+
 /// Of everything together so much may be thrown away in a day, and never fewer than so many copies: one film can be as
 /// large as that by itself.
 const MOST_A_DAY: u64 = 100 * GIGA
@@ -35,7 +38,7 @@ pub fn rest_of(tried: Vec<Tried>, unit: UnitId, from: u64) -> Option<Rest> {
     for t in tried { if t.wasted(unit) && t.at > since { last = std.num.max(last, t.at) } }
     let n = tried.count({ t => t.wasted(unit) && t.at > since && t.at + REMEMBERED > last })
     if n < IN_A_ROW { return .None }
-    .Some(Rest { copies: n, until: last + RESTS[std.num.min(n - IN_A_ROW, 4)] })
+    .Some(Rest { copies: n, until: last + pause_after(n) })
 }
 pub fn Rest.said(r: Rest) -> str { "${r.copies} copies of it came, and none of them was any good. arrtery waits a while before it fetches another, unless you tell it to go on." }
 

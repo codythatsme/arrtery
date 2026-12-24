@@ -369,25 +369,28 @@ fn said_minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } 
 
 /// When the lists are wrong, every copy is as wrong as the next, and the unit would never come. So a second opinion
 /// counts: another upload of the same thing that ran equally long, or another episode of the same season that is here
-/// and does. Two that are wrong in the same way are right.
+/// and does. Two that are wrong in the same way are right. `all`: every unit of the title.
 ///
 /// Fakes are often all the same clip, padded to the size of a film. So something of a few minutes is never believed, nor a
 /// film that is far shorter than it should be, nor anything that would take the place of a copy that is here: that one is
 /// the better witness.
-fn agrees(length_ms: u64, t: Title, units: Vec<Unit>, o: Order, measured: Vec<Measured>, files: Vec<File>) -> bool {
+fn agrees(length_ms: u64, t: Title, units: Vec<Unit>, o: Order, measured: Vec<Measured>, files: Vec<File>, all: Vec<Unit>) -> bool {
+    if insisted_on(length_ms, units, o, measured) { return true }
     if o.replaces { return false }
-    let slack = std.num.max(120_000, length_ms / 20)
-    let alike = measured.filter({ m => m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack })
-    // The owner knows how long this very one runs, and picked it again.
-    if o.chosen && alike.any({ m => m.post == o.post }) { return true }
+    let slack = slack_for(length_ms)
+    let alike = alike_to(length_ms, units, measured)
     let least: u64 = 0
     for x in units { least += x.long(t).least * 60_000 }
     if length_ms < LEAST_WITNESSED || length_ms < (if t.name.kind == .Film { least / 3 * 2 } else { least / 3 }) { return false }
     let near = alike.count({ m => m.post != o.post })
     if near == 0 && units.len() == 1 && units[0].season() is .Some(season) && season > 0 {
-        for f in files { if f.units.len() == 1 && f.length_ms > 0 && !f.units.contains(units[0].id) && far_from(f.length_ms, length_ms) <= slack { near += 1 } }
+        let mates = all.filter({ x => x.season() == .Some(season) && x.id != units[0].id }).map({ x => x.id })
+        for f in files { if f.units.len() == 1 && f.length_ms > 0 && mates.contains(f.units[0]) && far_from(f.length_ms, length_ms) <= slack { near += 1 } }
     }
     near > 0
 }
+fn alike_to(length_ms: u64, units: Vec<Unit>, measured: Vec<Measured>) -> Vec<Measured> { measured.filter({ m => m.units == units.map({ x => x.id }) && far_from(m.length_ms, length_ms) <= slack_for(length_ms) }) }
+/// The owner heard what is the matter with this very one, and picked it again.
+fn insisted_on(length_ms: u64, units: Vec<Unit>, o: Order, measured: Vec<Measured>) -> bool { o.chosen && alike_to(length_ms, units, measured).any({ m => m.post == o.post }) }
 const LEAST_WITNESSED: u64 = 600_000
 fn far_from(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }

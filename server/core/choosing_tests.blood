@@ -179,7 +179,8 @@ test "each unit says what came of looking for it, or why nobody can" {
 test "no more is ordered at once than there is room for, and what is left is known to be there" {
     let b = Bench.new()
     let m = a_mind("a1")
-    let board = Board { most: 2, desks: m.desks.clone(), ..a_board(5) }
+    let board = Board { desks: m.desks.clone(), ..a_board(5) }
+    board.desks[0].room = 2
     let all: Vec<Candidate> = []
     let parcels: Vec<(str, arrtery.Parcel)> = []
     for i in 101u64..=105 {
@@ -194,4 +195,89 @@ test "no more is ordered at once than there is room for, and what is left is kno
     std.sync.Shared.release_mutex(move pages)
     b.end()
     assert done.orders.len() == 2 && done.left == [u(103), u(104), u(105)]
+}
+
+/// Orders for these units from what is on offer, with so much room in the line of each grabber.
+fn placed_with(rooms: (u64, u64), paused: bool, both: bool) -> (Vec<ConnectionId>, Vec<UnitId>) {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let board = Board { desks: m.desks.clone(), ..a_board(3) }
+    board.desks[0].room = rooms.0
+    board.desks[1].room = rooms.1
+    if paused { board.desks[0].snag = .Some(arrtery.Snag { cause: .Setup, said: "It is paused." }) }
+    let (all, parcels): (Vec<Candidate>, Vec<(str, arrtery.Parcel)>) = ([], [])
+    for i in 101u64..=103 {
+        let kinds: Vec<(str, arrtery.Parcel)> = if both { [hands("good-$i"), lends("swarm:$i", 1)] } else { [hands("good-$i")] }
+        for k in kinds {
+            let c = a_post(k.0, [u(i)])
+            c.offer.kind = k.1.kind.clone()
+            all.push(move c)
+            parcels.push(k.clone())
+        }
+    }
+    let pages = std.sync.Shared.new_mutex(Pages {})
+    let done = Placed {}
+    provide { Ledger.Memory(pages), Stall(parcels) } { done = order_best(mut board, all, decide(board, all)) ?? Placed {} }
+    let to = std.sync.Shared.with_mutex(pages) { mut p => p.orders.map({ o => o.grabber }) }
+    std.sync.Shared.release_mutex(move pages)
+    b.end()
+    (to, done.left)
+}
+test "each grabber has a line of its own, and a full one in front of somebody who cannot work holds up nobody else" {
+    // Whose turn it is works, and its line is full: the rest waits for it, though the other has nothing to do.
+    assert placed_with((1, 9), false, true) == ([HANDS], [u(102), u(103)])
+    // It is paused. What only it can fetch waits there, and the other takes all it can.
+    assert placed_with((0, 9), true, true) == ([LENDS, LENDS, LENDS], [])
+    assert placed_with((2, 9), true, false) == ([HANDS, HANDS], [u(103)])
+    assert placed_with((0, 1), true, true) == ([LENDS], [u(102), u(103)])
+    // And what is looked for next is for whoever can work.
+    let (a, b) = (Desk { id: HANDS, accepts: [], met: true }, Desk { id: LENDS, accepts: [], met: true })
+    let off = Desk { snag: .Some(arrtery.Snag { cause: .Offline, said: "" }), ..a.clone() }
+    assert whose_turn([a.clone(), b.clone()]) is .Some(x) && x.id == HANDS && whose_turn([off.clone(), b.clone()]) is .Some(y) && y.id == LENDS
+    assert whose_turn([off]) is .Some(z) && z.id == HANDS && whose_turn([]) is .None
+}
+test "copies that wait for a word do not keep a good one away, and cost as much time as others that were no good" {
+    let now = JAN + 30 * DAY
+    let locked = Order { stage: .Held, moved: now, job: .Some(arrtery.Job { id: "j", title: "", state: .Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } }, got: 1 }), ..a_plain_order("a", 1, HANDS) }
+    let unnamed = Order { stage: .Held, moved: now, unsure: ["x.mkv"], job: .Some(arrtery.Job { id: "j", title: "", state: .Done, got: 1 }), ..a_plain_order("b", 1, HANDS) }
+    let desks: Vec<Desk> = [a_desk(1)]
+    // So many of them, and how long after the last one it goes on.
+    let cases: Vec<(u64, u64)> = [(1, 0), (2, 0), (3, 12 * HOUR), (4, DAY), (6, 4 * DAY), (12, 7 * DAY)]
+    for (n, after) in cases { for o in [locked.clone(), unnamed.clone()] {
+        let all: Vec<Order> = Vec.filled(n, o.clone())
+        assert needs_more(u(1), all, desks, now + after) && (after == 0 || !needs_more(u(1), all, desks, now + after - 1))
+    } }
+    // Three that are fetched and do not move are enough, whatever else waits for a word.
+    let slow = Order { stage: .Held, moved: JAN, job: .Some(arrtery.Job { id: "j", title: "", state: .Working { doing: "" }, got: 1 }), ..a_plain_order("c", 1, HANDS) }
+    assert needs_more(u(1), [slow.clone(), slow.clone(), locked.clone()], desks, now) && !needs_more(u(1), [slow.clone(), slow.clone(), slow, locked], desks, now)
+}
+test "whatever comes first, the copy that somebody picked is taken when it comes" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+    b.look(mut m)
+    let _ = b.pick(mut m, u(1), hands("good-2"))
+    // The first one gave way. It was being brought here at that moment, and is there now all the same.
+    assert m.order(2).rivals == [OrderId { n: 1 }] && m.order(1).stage is .Leaving { how: .Beaten }
+    std.sync.Shared.with_mutex(b.lib) { mut l => { l.units = [u(1)]; l.by = [OrderId { n: 1 }] } }
+    for _ in 0..8 { b.turn(mut m) }
+    let lib = b.library()
+    b.end()
+    assert m.end(2) == .Some(.Filed) && lib == ["good-2.[a1-2]"]
+}
+test "a pick that is far larger than it said is not fetched, and why is said" {
+    let board = Board { desks: [Desk { id: HANDS, accepts: [pretend.KIND.clone()], met: true }], ..a_board(1) }
+    for (said, is, fine) in [(6 * GIG, 6 * GIG, true), (6 * GIG, 12 * GIG, true), (6 * GIG, 13 * GIG, false), (0u64, 99 * GIG, true)] {
+        let c = with_bytes(a_post("good-1", [u(101)]), said)
+        let post = arrtery.Parcel { bytes: is, ..pretend.parcel("good-1") }
+        let pages = std.sync.Shared.new_mutex(Pages {})
+        let why = ""
+        provide { Ledger.Memory(pages), Stall([("good-1", post)]) } { try { let _ = order_this(board, c, [u(101)], [])? } catch {
+            arrtery.Fault { said, .. } => why = said
+            arrtery.Snag { said, .. } => why = said
+        } }
+        let n = std.sync.Shared.with_mutex(pages) { mut p => p.orders.len() }
+        std.sync.Shared.release_mutex(move pages)
+        assert (n == 1) == fine && (why == "") == fine && (fine || why == "It was offered with ${said_bytes(said)}, and it is ${said_bytes(is)}.")
+    }
 }

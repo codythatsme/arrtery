@@ -151,3 +151,14 @@ test "what is known outside is said of the titles it is about, and only those ar
         assert a.nowhere == "There is nowhere to look."
     } } }
 }
+
+test "another copy can be called off, of one episode and of all" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        for e in 1u64..=3 { let _ = put(t, e, "$e.mkv")?; want_again([core.UnitId { n: e }], NOW)? }
+        pick(t, [core.UnitId { n: 1 }], core.ConnectionId { n: 4 }, an_offer("One"), [], NOW)?
+        no_other(t, [core.UnitId { n: 1 }])?
+        assert folio(t)? is .Some(f) && f.around.again == [core.UnitId { n: 2 }, core.UnitId { n: 3 }] && f.around.picks.is_empty() && f.around.files.len() == 3
+        assert want_title(t, .Nothing, NOW + 5)? && folio(t)? is .Some(g) && g.around.again.is_empty() && sought_ids()?.is_empty()
+    } }
+}

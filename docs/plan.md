@@ -72,7 +72,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 
 - arrtery brings no key for TMDB yet (it goes into `OURS` in `server/extensions/tmdb/tmdb.blood`). Until then setup asks for one.
 - A show is counted more than one way only when there is a key for TMDB. Without one, the four signs that a show is odd (docs/architecture.md, "Numbering") are a guess from what is known in public about such shows, and never met a real collection. An upload of a show without any of them is taken for the number in its name.
-- A film in a language that nobody asked for is not refused when only the inside says so, though it is known then. Files that say nothing about their language count as English, so refusing by that would throw out good copies of anything that is not.
+- A film in a language that nobody asked for is not refused when only the inside says so and there is no copy yet that somebody understands, though it is known then. Files that say nothing about their language count as English, so refusing by that would throw out good copies of anything that is not.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
 - Videos that were given their episodes before the second list was known keep them. Whoever adds the key for TMDB later is not told which of them that list would read another way.
 - That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
