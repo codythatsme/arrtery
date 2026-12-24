@@ -1,0 +1,37 @@
+/// What a grabber leaves behind: a folder that was one order's own, with nothing in it any more. Whoever shares a download
+/// takes its files away when that is over, which may be weeks after arrtery let go of it, and leaves the folder they were in.
+namespace app
+
+/// A folder may be empty because somebody is about to put something into it.
+const EMPTY_FOR: u64 = 86_400
+
+/// Goes through where grabbers put things, and one folder deeper, where some have one for each category. Answers how many
+/// are gone.
+pub fn clear_husks() -> u64 needs { native.Db, native.Disk, Puts, Now, core.Ledger, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
+    let n: u64 = 0
+    let todo: Vec<(str, bool)> = []
+    for p in Puts.folders() { todo.push((joined(top_of_root(p.root)?, p.path), true)) }
+    while todo.try_pop() is .Some((folder, deeper)) {
+        // A disk that is away has nothing for us to clear.
+        for e in std.sys.Fs.list(folder) ?? [] {
+            if e.kind != .Dir || is_noise(e.name) { continue }
+            let path = joined(folder, e.name)
+            let .Some(id) = order_of_folder(e.name) else {
+                if deeper { todo.push((path, false)) }
+                continue
+            }
+            let .Some(o) = core.Ledger.get(id)? else { continue }
+            if o.is_open() || Now.seconds() < o.ended + EMPTY_FOR || !(std.sys.Fs.list(path) ?? continue).all({ x => is_noise(x.name) && x.kind != .Dir }) { continue }
+            // Should something have come into it in this moment, it stays.
+            for x in std.sys.Fs.list(path) ?? [] { let _ = native.Disk.remove(joined(path, x.name)) ?? false }
+            if native.Disk.remove(path) ?? false { n += 1 }
+        }
+    }
+    n
+}
+/// "Harbour Lights.[k3-17]", where k3 is this arrtery.
+fn order_of_folder(name: str) -> Option<core.OrderId> needs { native.Db, std.sys.Random } {
+    if own_folder_in(name) is .None { return .None }
+    let at = name.rfind("[") ?? return .None
+    core.OrderId.from_told(arrtery.cut(name, at + 1, name.len() - 1), my_name())
+}

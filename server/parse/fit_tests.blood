@@ -324,6 +324,21 @@ test "specials are asked about" {
     assert ask(k, "[Grp] Hoshi no Umi - OVA 1 [1080p]") == "no" && ask(k, "[Grp] Hoshi no Umi - NCOP01 [1080p]") == "no"
     assert ask(k, "Paper.Lanterns.S02E00.Special.$WEB") == "unsure 1:"
 }
+fn second_season(name: str, episodes: Vec<u32>) -> Numbering { Numbering { name: name.clone(), partial: name == "other disk", spots: episodes.map({ e => Spot { season: 2, episode: e, unit: 100 + e.to_u64() } }) } }
+fn eight(move numberings: Vec<Numbering>) -> Known {
+    let t = Title { id: 1, kind: .Show, name: "Paper Lanterns", numberings: move numberings }
+    for e in 1u64..=9 { t.units.push(Unit { id: 100 + e, name: "" }) }
+    Known.of([t])
+}
+test "what somebody has of a season is no other opinion about how long it is" {
+    let all: Vec<u32> = [1, 2, 3, 4, 5, 6, 7, 8]
+    for k in [eight([second_season("other disk", [1, 5]), second_season("aired", all)]), eight([second_season("aired", all), second_season("other disk", [1, 5])])] { assert ask(k, "Paper.Lanterns.S02.$WEB") == "sure 1: pack 101 102 103 104 105 106 107 108" }
+    // Another list that knows fewer is one.
+    assert ask(eight([second_season("other tmdb", [1, 5]), second_season("aired", all)]), "Paper.Lanterns.S02.$WEB").starts_with("unsure")
+    // Nobody else knows the show, or the disk has something that the list does not.
+    assert ask(eight([second_season("other disk", [1, 5])]), "Paper.Lanterns.S02.$WEB") == "sure 1: pack 101 105"
+    assert ask(eight([second_season("other disk", [1, 9]), second_season("aired", all)]), "Paper.Lanterns.S02.$WEB").starts_with("unsure")
+}
 test "numberings that disagree are settled by a name or a day, or not at all" {
     let k = Known.of(library())
     // S02E01 is the fifth episode for one site and the third for the other.
