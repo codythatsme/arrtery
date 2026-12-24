@@ -16,9 +16,11 @@ struct Seeker {
 }
 
 /// So many orders may wait in arrtery for a grabber. More would only be parcels that grow old, and every one of them was
-/// counted by the site it came from.
+/// counted by the site it came from. No title has more than `LINE_EACH` of them, so that a show of three hundred episodes
+/// leaves room for a film.
 const LINE: u64 = 4
-const LINE_TONIGHT: u64 = 12
+const LINE_TONIGHT: u64 = 40
+const LINE_EACH: u64 = 4
 /// Titles that are gone through in one go, and questions put before somebody else gets a turn.
 const TITLES_AT_ONCE: u64 = 40
 const SEARCHES_AT_ONCE: u64 = 2
@@ -152,7 +154,7 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
     let held = Finds.of(f.title.id.n, now)
     let ready = mine.units().filter({ u => fresh || known_good(f, u, now) })
     if !ready.is_empty() && !held.is_empty() {
-        let room = room_in_line(s.tonight)?
+        let room = room_in_line(f.title.id, s.tonight)?
         if room == 0 { return Considered { next: now + 60 } }
         let b = board_of(f, a, all, mine.among(ready), now)?
         b.most = room
@@ -221,10 +223,11 @@ fn next_moment(f: store.Folio, a: core.Around, now: u64) -> u64 {
     for o in a.orders { if o.is_live() && core.stuck_at(o) > now { next = std.num.min(next, core.stuck_at(o)) } }
     next
 }
-fn room_in_line(tonight: bool) -> u64 needs { core.Ledger } fails { arrtery.Snag } {
-    let waiting = core.Ledger.running(.None)?.count({ o => o.stage == .Asked && (!tonight || o.urgency == .Now) })
+fn room_in_line(t: core.TitleId, tonight: bool) -> u64 needs { core.Ledger } fails { arrtery.Snag } {
+    let waiting = core.Ledger.running(.None)?.filter({ o => o.stage == .Asked && (!tonight || o.urgency == .Now) })
     let line = if tonight { LINE_TONIGHT } else { LINE }
-    line - std.num.min(line, waiting)
+    let mine = waiting.count({ o => o.title == t })
+    std.num.min(line - std.num.min(line, waiting.len()), LINE_EACH - std.num.min(LINE_EACH, mine))
 }
 
 /// All that deciding needs to know about one title.
@@ -307,7 +310,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) needs { Seek
     let a = ab.around(f.title.name.kind, f.around)
     let p = purpose(f, a, now).among(q.units)
     let b = board_of(f, a, all, p, now)?
-    b.most = room_in_line(q.urgency == .Now)?
+    b.most = room_in_line(q.title, q.urgency == .Now)?
     let o = order_from(b, Finds.of(id, now), f)?
     let hunts: Vec<core.Hunt> = []
     let open: Vec<core.UnitId> = []
@@ -404,7 +407,7 @@ fn improve(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) n
     let good = core.decide(b, candidates).filter({ v => v.good() && v.replaces && v.units.all({ u => core.needs_more(u, a.orders, a.desks, now) }) })
     if good.is_empty() { return }
     if by_itself {
-        b.most = room_in_line(false)?
+        b.most = room_in_line(f.title.id, false)?
         let placed = core.order_best(mut b, candidates, good)?
         for d in a.desks { if !placed.orders.is_empty() { Calls.wake("grabber ${d.id.n}") } }
         if !placed.orders.is_empty() { Bell.changed(["orders", "title:${f.title.id.n}", "news"]) }
