@@ -47,6 +47,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `ARRTERY_ADDRESS` `--address` | On which of this machine's addresses. Development builds listen on `127.0.0.1` unless told otherwise. |
 | `ARRTERY_WEB` `--web` | The folder with the app. `web` beside the program unless told otherwise. |
 | `ARRTERY_MEDIA` `--media` | Where choosing the folders for films and shows begins. `/` unless told otherwise. |
+| `ARRTERY_IMAGE` | Set in the Docker image, so that Settings says how an image is updated and not how a program is. |
 | `ARRTERY_WORLD` | The world's address. Development builds only. |
 | `ARRTERY_KEYLESS` | `1`: as long as nobody has registered arrtery at TMDB and OpenSubtitles, people have to do without its keys there. In the pretend world it has them, unless this is set. Development builds only. |
 | `ARRTERY_ROOM` | How many GB every disk has free, as far as arrtery is told: 2000 unless said otherwise, of 4000. What this machine really has says nothing about films that only pretend to be large. `0` is what it really has. Development builds in a world only. |
