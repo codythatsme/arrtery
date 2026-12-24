@@ -703,7 +703,7 @@ if (real) {
     await p.picture('real-company-home');
     await p.press('Requests, 2 waiting', 'link');
     await p.until('both of them', async () => /(imke.osei and teodorv|teodorv and imke.osei) asked for something/.test(await p.words()));
-    await p.until('what a film is about', async () => (await p.words()).includes('Film · 2024 · about '), 30000);
+    await p.until('what a film is about', async () => /Film · 2024[^]*About [\d.]+ GB · /.test(await p.words()), 30000);
     await p.picture('real-company-requests');
     await p.press('Yes to Grandmother Versus the Moon', 'button');
     await p.see('imke.osei asked for something.');

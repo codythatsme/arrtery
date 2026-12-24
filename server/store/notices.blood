@@ -25,7 +25,14 @@ fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: s
 /// meanwhile is not worth a message any more: somebody said yes, or no.
 pub fn untold(connection: u64) -> Vec<core.Notice> needs { native.Db } fails { native.DbTrouble } {
     if native.value<u64>(sql"SELECT count(*) FROM notified WHERE connection = $connection")? == 0 {
-        let _ = native.run(sql"INSERT OR IGNORE INTO notified(connection, upto) SELECT id, (SELECT coalesce(max(id), 0) FROM notice) FROM connection WHERE id = $connection")?
+        native.write { mut tx =>
+            // While there was nobody to tell, nobody has looked at what came.
+            if tx.value<u64>(sql"SELECT count(*) FROM notified")? == 0 {
+                set_within(mut tx, FILES_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM file")?}")?
+                set_within(mut tx, QUESTIONS_TOLD, "${tx.value<u64>(sql"SELECT coalesce(max(id), 0) FROM news")?}")?
+            }
+            tx.run(sql"INSERT OR IGNORE INTO notified(connection, upto) SELECT id, (SELECT coalesce(max(id), 0) FROM notice) FROM connection WHERE id = $connection")?
+        }?
         return []
     }
     native.rows<NoticeRow>(sql"SELECT id, topic, what, part, who, at, key FROM notice n WHERE id > (SELECT upto FROM notified WHERE connection = $connection) AND (topic <> 'asked' OR EXISTS (SELECT 1 FROM want w WHERE 'want ' || w.id = n.key AND w.answer = 'asked')) ORDER BY id LIMIT 500")?.map({ r => core.Notice { id: r.id, worth: topic_of(r.topic), what: r.what.clone(), part: r.part.clone(), who: r.who.clone(), at: r.at } })

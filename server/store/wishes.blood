@@ -32,7 +32,7 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
     if !brings_news(connection, wishes, now)? { return Heeded {} }
     native.write { mut tx =>
         let out = Heeded { changed: true }
-        let lines: Vec<Line2> = []
+        let lines: Vec<Outcome> = []
         let known: Vec<core.Wished> = []
         let rows: Map<str, WishRow> = Map.new()
         adopt(mut tx, connection, wishes)?
@@ -99,10 +99,10 @@ fn adopt(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>) needs { 
 }
 
 /// Something to be said about a wish, once all of them are through.
-struct Line2 { who: u64, title: u64, name: str, ruling: core.Ruling, want: u64 }
+struct Outcome { who: u64, title: u64, name: str, ruling: core.Ruling, want: u64 }
 
 /// It is known which title somebody means. Gives it to them, asks the owner, or does nothing because it is here.
-fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Line2>) needs { native.Db } fails { native.DbTrouble } {
+fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = tx.first<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE key = $key")? else { return }
     let had = titled_by(mut tx, name.kind, name.ids)?
     // One that is only waiting to be thrown away was not there.
@@ -119,7 +119,7 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
     let made = new || (r.made && r.want is .None)
     if ruling == .AtHand {
         tx.run(sql"UPDATE wish SET standing = 'at_hand', want = NULL, made = $made WHERE key = $key")?
-        lines.push(Line2 { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want: 0 })
+        lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want: 0 })
         return
     }
     let answer: core.Answer = match ruling { .Yes => .Approved, .No => .Declined, _ => .Asked }
@@ -130,7 +130,7 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
     if !out.titles.contains(id.n) { out.titles.push(id.n) }
     if ruling == .Yes { out.granted += 1 }
     if ruling == .Ask { out.asked += 1 }
-    if ruling != .No { lines.push(Line2 { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want }) }
+    if ruling != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want }) }
 }
 @derive(Copy, sql.Row) struct PersonRow { owner: bool, trusted: bool }
 
@@ -170,7 +170,7 @@ fn say_how_back(mut tx: native.Tx, r: WishRow, now: u64) needs { native.Db } fai
 
 /// More than so many at once are said in one line for each person.
 const ONE_BY_ONE: u64 = 4
-fn tell_of(mut tx: native.Tx, lines: Vec<Line2>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+fn tell_of(mut tx: native.Tx, lines: Vec<Outcome>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let people: Vec<u64> = []
     for l in lines { if !people.contains(l.who) { people.push(l.who) } }
     for p in people {
@@ -216,7 +216,7 @@ pub fn name_wish(key: str, name: Option<arrtery.Name>, next: u64, leads: Leads, 
             return out
         }
         tx.run(sql"UPDATE wish SET ids = ${std.json.encode(pair_docs(n.ids))}, year = ${n.year} WHERE key = $key")?
-        let lines: Vec<Line2> = []
+        let lines: Vec<Outcome> = []
         settle_wish(mut tx, key, n, leads, now, mut out, mut lines)?
         tell_of(mut tx, lines, now)?
         out
@@ -255,6 +255,16 @@ fn approve_in(mut tx: native.Tx, want: u64, now: u64) -> Option<u64> needs { nat
     tx.run(sql"UPDATE want SET answer = 'approved', at = $at WHERE id = $want OR (title = ${w.title} AND answer = 'asked' AND ${w.part} = 'all')")?
     tx.run(sql"UPDATE wish SET verdict = '' WHERE want IN (SELECT id FROM want WHERE title = ${w.title} AND answer = 'approved')")?
     .Some(w.title)
+}
+/// Films that somebody waits for, and that are here now, whoever brought them. Answers how many.
+pub fn approve_here(now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let here = sql"SELECT w.id FROM want w JOIN title t ON t.id = w.title WHERE w.answer = 'asked' AND t.kind = 'film' AND EXISTS (SELECT 1 FROM file f WHERE f.title = t.id AND f.absent_since IS NULL)"
+    if native.value<u64>(sql"SELECT count(*) FROM ($here)")? == 0 { return 0 }
+    native.write { mut tx =>
+        let all = tx.column<u64>(here)?
+        for w in all { let _ = approve_in(mut tx, w, now)? }
+        all.len()
+    }?
 }
 /// Says no to one. They are not asked about again, for as long as it is the same wish. False: it is not there.
 pub fn decline(want: u64) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
