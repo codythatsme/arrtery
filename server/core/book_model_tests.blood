@@ -11,7 +11,7 @@ const OTHER: ConnectionId = ConnectionId { n: 2 }     // takes the same kind
 
 struct Item { desk: ConnectionId, told: str, print: str, got: u64 = 0, dead: Option<arrtery.Flaw> = .None }
 /// Mistakes that somebody could make in a store, a grabber or a shelf. The model must notice every one.
-@derive(Copy, Eq, Show) enum Slip { None, SavesOver, OpensBlindly, Doubles, ForgetsWipes }
+@derive(Copy, Eq, Show) enum Slip { None, SavesOver, OpensBlindly, Doubles, ForgetsWipes, KeepsQuiet }
 
 /// What somebody who is about to order knew when they began to ask the sources.
 struct Known { needed: Vec<UnitId>, tried: Vec<Tried> }
@@ -24,6 +24,9 @@ struct World {
     hidden: bool = false                  // `DESK` does not answer
     apart: bool = true                    // nobody has looked at `DESK` since it did, or since arrtery began
     plan: Option<Known> = .None
+    far: bool = false                     // the library is on another disk, and bringing something there takes a while
+    load: Option<OrderId> = .None         // whose file is on its way there now
+    brought: Vec<OrderId> = []            // whose arrived, and nobody has asked since
     // How much bad luck is left.
     kills: u64 = 0
     wipes: u64 = 0
@@ -37,6 +40,7 @@ struct World {
     lost_work: bool = false               // a finished file was thrown away while somebody needed it
     wiped: Vec<OrderId> = []              // vanished all at once, and nobody has answered
     stopped: Vec<OrderId> = []            // the owner said stop
+    torn: bool = false                    // a file was thrown away while it was being copied
     judged: bool = false                  // one of those was given up without asking
     retried: bool = false                 // a post was ordered after it was ruled out everywhere
     slip: Slip = .None
@@ -202,6 +206,7 @@ fn World.put(mut w: World, desk: ConnectionId, o: arrtery.Order) -> () {
     w.items.push(Item { desk, told: o.id.clone(), print: o.parcel.prints[0].clone() })
 }
 fn World.drop(mut w: World, id: str) -> () {
+    if w.load is .Some(o) && o.told("m") == id { w.torn = true }
     for i in w.items {
         if i.told != id || i.got == 0 { continue }
         let unit = unit_of(i.print)
@@ -215,15 +220,12 @@ layer World.Shelf(s: std.sync.Shared<std.sync.Mutex<World>>): Shelf {
     fn take(order: Order, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> Haul fails { arrtery.Fault, arrtery.Snag } {
         let alive = std.sync.Shared.with_mutex(s) { mut w => !w.away && w.lives() }
         if !alive { fail dead() }
-        std.sync.Shared.with_mutex(s) { mut w => {
-            for x in order.units {
-                if w.units.contains(x) { continue }
-                w.units.push(x)
-                w.by.push(order.id)
-            }
-        } }
+        let busy = std.sync.Shared.with_mutex(s) { mut w => w.sets_out(order) }
+        if busy { return Haul { units: [], busy } }
+        std.sync.Shared.with_mutex(s) { mut w => w.shelve(order.id, order.units) }
         Haul { units: order.units.clone() }
     }
+    fn carries(order: OrderId) -> bool { std.sync.Shared.with_mutex(s) { mut w => w.load == .Some(order) && w.slip != .KeepsQuiet } }
     fn useless(order: Order, files: Vec<str>) -> Vec<str> {
         let all_here = std.sync.Shared.with_mutex(s) { mut w => order.units.all({ x => w.units.contains(x) }) }
         files.filter({ f => f != "main" || all_here })
@@ -240,6 +242,23 @@ layer World.Shelf(s: std.sync.Shared<std.sync.Mutex<World>>): Shelf {
     fn clear(at: arrtery.Place) -> () fails { arrtery.Snag } {
         let gone = std.sync.Shared.with_mutex(s) { mut w => w.gone() }
         if gone { fail dead() }
+    }
+}
+/// True while something is on its way, this or another. One at a time.
+fn World.sets_out(mut w: World, o: Order) -> bool {
+    if !w.far { return false }
+    if w.brought.contains(o.id) {
+        w.brought.retain({ x => x != o.id })
+        return false
+    }
+    if w.load is .None { w.load = .Some(o.id) }
+    true
+}
+fn World.shelve(mut w: World, by: OrderId, units: Vec<UnitId>) -> () {
+    for x in units {
+        if w.units.contains(x) { continue }
+        w.units.push(x)
+        w.by.push(by)
     }
 }
 layer World.Sources(s: std.sync.Shared<std.sync.Mutex<World>>): Sources {
@@ -269,10 +288,11 @@ fn unit_of(print: str) -> UnitId { if print == "c" { u(2) } else { u(1) } }
     Answer { removed: bool }
     Library
     Hide
+    Arrive                                // what was on its way to the library is there
     Nap                                   // a long time in which nothing moves
 }
 
-struct Small { slip: Slip = .None, kills: u64 = 1, wipes: u64 = 1, removals: u64 = 1, stops: u64 = 0, naps: u64 = 0, rivals: u64 = 0, trouble: bool = false, slow: bool = false, both: bool = false, posts: Vec<str> }
+struct Small { slip: Slip = .None, kills: u64 = 1, wipes: u64 = 1, removals: u64 = 1, stops: u64 = 0, naps: u64 = 0, rivals: u64 = 0, trouble: bool = false, slow: bool = false, both: bool = false, far: bool = false, posts: Vec<str> }
 
 fn Small.board(m: Small, w: World) -> (Board, Vec<Candidate>) {
     let b = a_board(2)
@@ -320,7 +340,11 @@ fn World.run(mut w: World, m: Small, e: Errand) -> () {
     w = std.sync.Shared.with_mutex(s) { mut x => std.mem.replace(mut x, move World {}) }
     std.sync.Shared.release_mutex(move s)
     // Killed, it begins anew and knows nothing of what it saw.
-    if w.fuse == .Some(0) { w.apart = true } else if e is .Look { desk } && desk == DESK { w.apart = !met }
+    if w.fuse == .Some(0) {
+        w.apart = true
+        w.load = .None
+        w.brought.clear()
+    } else if e is .Look { desk } && desk == DESK { w.apart = !met }
 }
 
 fn Small.go(m: Small, from: World, a: Act) -> World {
@@ -386,6 +410,15 @@ fn Small.go(m: Small, from: World, a: Act) -> World {
             w.run(m, .Answer { removed })
         }
         .Library => w.away = !w.away
+        .Arrive => {
+            let by = w.load ?? OrderId { n: 0 }
+            w.load = .None
+            // Nobody wants what was stopped, and nobody asks for it again.
+            if w.pages.orders.find({ o => o.id == by }) is .Some(o) && !(o.stage is .Leaving { how: .Cancelled } | .Closed { how: .Cancelled }) {
+                w.shelve(by, o.units)
+                w.brought.push(by)
+            }
+        }
         .Hide => w.hidden = !w.hidden
         .Nap => {
             w.naps -= 1
@@ -407,7 +440,7 @@ fn World.tidy(mut w: World) -> () {
     w.stop_at = .None
     w.rival = false
     w.pages.news.clear()
-    let k = "${w.away} ${w.hidden} ${w.apart} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.judged} ${w.retried}|"
+    let k = "${w.away} ${w.hidden} ${w.apart} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.torn} ${w.judged} ${w.retried} ${w.load} ${w.brought}|"
     for o in mut w.pages.orders {
         o.rev = 1
         if o.looked > JAN - MINUTE { o.looked = JAN }
@@ -434,7 +467,7 @@ fn Small.effects(m: Small, from: World, e: Errand) -> u64 {
 
 impl verify.Model<World, Act> for Small {
     fn init(m: Self, mut out: Vec<World>) {
-        let w = World { kills: m.kills, wipes: m.wipes, removals: m.removals, stops: m.stops, naps: m.naps, rivals: m.rivals, slip: m.slip }
+        let w = World { kills: m.kills, wipes: m.wipes, removals: m.removals, stops: m.stops, naps: m.naps, rivals: m.rivals, slip: m.slip, far: m.far }
         w.tidy()
         out.push(move w)
     }
@@ -443,6 +476,7 @@ impl verify.Model<World, Act> for Small {
         out.push(.Chase { kill: .None })
         if m.both { out.push(.LookThere) }
         if m.slow { out.push(if s.plan is .None { Act.Plan } else { Act.Finish }) }
+        if s.load is .Some(_) { out.push(.Arrive) }
         if s.rivals > 0 { out.push(.ChaseBeaten) }
         if s.kills > 0 {
             for n in 0..m.effects(s, .Look { desk: DESK }) { out.push(.Look { kill: .Some(n) }) }
@@ -498,6 +532,7 @@ fn Small.broken_by(m: Small, w: World) -> Vec<str> {
     for o in w.pages.orders {
         if w.stopped.contains(o.id) && !(o.stage == .Leaving { how: .Cancelled } || o.stage == .Closed { how: .Cancelled }) { out.push("the owner's stop was forgotten") }
     }
+    if w.torn { out.push("a file was thrown away while it was being copied") }
     if w.lost_work { out.push("finished work was thrown away") }
     if w.judged { out.push("a job that vanished with all the others was given up without asking") }
     if m.ends_from(w) is .Some(why) { out.push(why) }
@@ -515,6 +550,7 @@ fn Small.ends_from(m: Small, from: World) -> Option<str> {
         w = kind.go(w, .Chase { kill: .None })
         w = kind.go(w, .Look { kill: .None })
         if m.both { w = kind.go(w, .LookThere) }
+        if w.load is .Some(_) { w = kind.go(w, .Arrive) }
         for i in 0..w.items.len() { if w.items[i].dead is .None && w.items[i].got < 2 { w = kind.go(w, .Work { at: i }) } }
     }
     if w.pages.orders.any({ o => o.is_open() }) { return .Some("an order never ends") }
@@ -559,11 +595,17 @@ test "in every state it can reach: the sources answer slowly, and much happens m
 test "in every state it can reach: two grabbers that take the same kind, and one of them comes and goes" {
     prove(Small { posts: ["a", "b"], kills: 0, wipes: 0, removals: 0, stops: 1, both: true, trouble: true })
 }
+test "in every state it can reach: the library is on another disk, and bringing something there takes a while" {
+    prove(Small { posts: ["a", "b"], kills: 0, wipes: 0, stops: 1, far: true })
+    prove(Small { posts: ["a", "c"], kills: 1, wipes: 0, removals: 0, far: true })
+    prove(Small { posts: ["a", "c"], kills: 0, removals: 0, far: true })
+}
 test "the model notices a store, a client or a memory that makes mistakes" {
     let cases: Vec<(str, Small, str)> = [
         ("a store that lets the last writer win", Small { slip: .SavesOver, posts: ["a"], kills: 0, wipes: 0, removals: 0, stops: 1 }, "the owner's stop was forgotten"),
         ("a store that opens without looking", Small { slip: .OpensBlindly, posts: ["a", "b"], kills: 0, wipes: 0, removals: 0, rivals: 1 }, "one post was ordered twice"),
         ("a client that starts a second copy", Small { slip: .Doubles, posts: ["a"], kills: 1, wipes: 0, removals: 0 }, "two jobs for one post"),
+        ("a shelf that does not say what it has hold of", Small { slip: .KeepsQuiet, posts: ["a"], kills: 0, wipes: 0, removals: 0, stops: 1, far: true }, "a file was thrown away while it was being copied"),
         ("a book that forgets what vanished together", Small { slip: .ForgetsWipes, posts: ["a", "c"], kills: 0, removals: 0 }, "a job that vanished with all the others was given up without asking"),
     ]
     for c in cases {

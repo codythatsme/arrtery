@@ -166,6 +166,26 @@ class Films(Fetching):
         self.world("sab", paused=False)
         self.ready(id)
 
+    def test_a_long_copy_holds_up_nothing_else(self):
+        """The library is on another disk. While one film is copied there the client is looked after all the same."""
+        self.server.pull("apart", "slow 12000")
+        first = self.ask_for("copperwing")
+        self.eventually(lambda: "before disk.copy" in self.server.passed(), wait=60, what="the copy to begin")
+        second = self.ask_for("slow-thunder")
+
+        def finished():
+            orders = {o["title"]["id"]: o for o in self.orders()["now"]}
+            return orders.get(second, {}).get("status") == "filing" and orders
+        orders = self.eventually(finished, wait=15, every=0.1, what="the client to finish the other")
+        self.assertEqual((orders[first]["status"], orders[first]["snag"], self.on_disk(self.films)), ("filing", None, []))
+        self.assertEqual(len(self.world("sab")["history"]), 2)
+        self.server.pull("apart")
+        self.ready(first)
+        self.ready(second)
+        self.eventually(lambda: not self.world("sab")["history"], what="the client to be told that it may forget them")
+        self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv", "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
+        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+
     def test_a_full_disk_waits_and_loses_nothing(self):
         self.world("sab", full=True)
         id = self.ask_for("copperwing")
