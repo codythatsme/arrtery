@@ -940,6 +940,33 @@ if (real) {
     await p.picture('evening-5-title');
   });
 
+  // Somebody downloaded a film without arrtery, and then empties the client while arrtery waits for two others.
+  plays['evening-by-hand'] = () => visit({ size: [390, 844], touch: true, at: '#/activity' }, async (p) => {
+    const { services } = await told('');
+    await signIn(p);
+    await p.see('Two things are on their way.');
+    await p.see('Found in SABnzbd');
+    await p.picture('evening-by-hand-1-stray');
+    await p.press('Put it in the library: Marrow & Tin', 'button');
+    await p.see('Marrow & Tin goes into your library.');
+    await p.press('Home', 'link');
+    await p.see('Marrow & Tin is ready to watch.');
+    await fetch(`${services.sabnzbd.address}/api?mode=queue&name=delete&value=all&output=json&apikey=${services.sabnzbd.key}`);
+    // It is not a word from arrtery's own: three looks in a row have to agree.
+    await p.until('it to be asked about', async () => /Did you remove\s+everything\s+from\s+SABnzbd\?/.test(await p.words()), 60000);
+    await p.picture('evening-by-hand-2-asked');
+    await p.press('Did you remove everything from SABnzbd? Everything arrtery had in SABnzbd is gone at once. Did you remove it? If not, arrtery fetches it again.', 'link');
+    await p.see('Did you remove these?');
+    await p.see('Copperwing.2025');
+    await p.picture('evening-by-hand-3-question');
+    await p.press('No, get them again. arrtery asks for the same ones once more.', 'button');
+    await p.see('Nothing left to ask.');
+    await p.press('Activity', 'link');
+    await p.see('Two things are on their way.');
+    await p.until('it to be fetched again', async () => /left|Downloading/.test(await p.words()), 60000);
+    await p.picture('evening-by-hand-4-again');
+  });
+
   // As long as arrtery brings no key for TMDB, films need one of their own. The notice about it leads to where it goes.
   plays.keyless = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     const { services } = await told('');

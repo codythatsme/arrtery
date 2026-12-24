@@ -1,6 +1,10 @@
 """An evening with the app: asking for something, following it, answering what it asks, and seeing it arrive. In a real
 browser, against the real server and the pretend world."""
+import hashlib
+import json
 import unittest
+import urllib.parse
+import urllib.request
 
 from harness import WEB
 from test_fetching import Fetching
@@ -10,20 +14,48 @@ from test_fetching import Fetching
 class Evening(Fetching):
     seconds = 4
 
-    def stray(self, title):
-        """Somebody puts a post into the client by themselves."""
-        post = self.world("posts", title=title, look=1080)[0]
-        sab, site = self.world.key("sabnzbd"), self.world.key("newznab")
-        self.world.get("{}/api?mode=addurl&apikey={}&output=json&name={}".format(sab["address"], sab["key"], self.world.nzb(site, post["id"])))
+    def setUp(self):
+        super().setUp()
+        self.api("POST", "/api/setup/step", {"at": "done"})
+
+    def at_the_client(self, **ask):
+        """Somebody uses the client by themselves."""
+        s = self.world.key("sabnzbd")
+        url = s["address"] + "/api?" + urllib.parse.urlencode(dict(ask, apikey=s["key"], output="json"))
+        with urllib.request.urlopen(url, timeout=10) as answer:
+            return json.load(answer)
+
+    def by_hand(self, title):
+        """Downloads something without arrtery. Answers the name it was posted under."""
+        post = self.world("posts", title=title, look=1080, group="HARBR")[0]
+        site = self.world.key("newznab")
+        guid = hashlib.sha1(("newznab" + post["id"]).encode()).hexdigest()[:32]
+        self.assertTrue(self.at_the_client(mode="addurl", name="{}/api?t=get&id={}&apikey={}".format(site["address"], guid, site["key"]))["nzo_ids"])
         return post["name"]
 
-    def test_from_asking_to_watching(self):
-        self.api("POST", "/api/setup/step", {"at": "done"})
+    def titles(self):
+        return {t["title"]: t for t in self.api("GET", "/api/titles")["titles"]}
+
+    def test_a_locked_film_is_opened_with_a_word(self):
         self.world("posts", title="slow-thunder", trouble="locked", password="tide 42")
         self.play("evening")
-        film = next(t for t in self.api("GET", "/api/titles")["titles"] if t["title"] == "Slow Thunder")
-        self.assertEqual(film["status"], "here")
+        self.assertEqual(self.titles()["Slow Thunder"]["status"], "here")
         self.no_strangers()
+
+    def test_what_somebody_did_at_the_client_is_seen_and_asked_about(self):
+        # A title we know and nobody asked for, downloaded by hand.
+        self.ask_for("marrow-and-tin", want="none")
+        self.by_hand("marrow-and-tin")
+        self.eventually(lambda: self.api("GET", "/api/strays")["strays"], wait=90, every=0.5, what="the one downloaded by hand")
+        # And two that arrtery waits for, while somebody empties the client.
+        self.world("sab", seconds=600)
+        for key in ("copperwing", "whale-post-office"):
+            self.ask_for(key)
+        self.eventually(lambda: len(self.world("sab")["queue"]) == 2, what="both to be at the client")
+        self.play("evening-by-hand")
+        self.assertEqual(self.titles()["Marrow & Tin"]["status"], "here")
+        # What was put into the library is not offered for that again, though it is still at the client.
+        self.assertEqual(self.api("GET", "/api/strays"), {"strays": []})
 
 
 del Fetching

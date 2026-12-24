@@ -137,9 +137,10 @@ answers! {
     Track { kind: TrackKind, language: String, inside: bool }
 
     Orders { now: Vec<Order>, next: Vec<NextUp> }
+    /// `question`: what only the owner can say about it.
     Order {
         id: String, unit: u64, title: TitleRef, label: Option<String>, name: String, status: Status, said: String,
-        got: u64, bytes: u64, left_s: Option<u64>, grabber: String, snag: Option<Snag>, since: i64,
+        got: u64, bytes: u64, left_s: Option<u64>, grabber: String, snag: Option<Snag>, since: i64, question: Option<String>,
     }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 
