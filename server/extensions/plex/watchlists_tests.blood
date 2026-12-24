@@ -9,7 +9,6 @@ fn whole(key: str, inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/m
 fn own(inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/sections/watchlist/all", "{\"MediaContainer\": {$inside}}") }
 fn wishes_of(uuid: str, after: Option<str>) -> Question { Question { query: WISHES, variables: Variables { uuid: .Some(uuid.clone()), first: .Some(100), after: after.clone() } } }
 const ONE: str = "\"totalSize\": 1, \"Metadata\": [{\"ratingKey\": \"aa1\", \"type\": \"movie\", \"title\": \"Two Moons\", \"year\": 2022}]"
-const NO_FRIENDS: str = "{\"data\": {\"allFriendsV2\": []}}"
 
 test "what somebody and their friends would like, with the names others know it by" {
     let robin = arrtery.Person { id: "u-robin", name: "robin", own: true }
@@ -25,8 +24,8 @@ test "what somebody and their friends would like, with the names others know it 
         whole("aa1", "\"year\": 2022, \"Guid\": [{\"id\": \"tmdb://9000008\"}]")
         whole("bb2", "\"year\": 2021, \"Guid\": [{\"id\": \"tvdb://8900010\"}]")
         arrtery.Exchange { url: "$DISCOVER/library/metadata/cc3", status: 404 }
-        // A minute later. Only what is still unknown is looked up again.
-        asked("https://plex.tv/api/v2/user", ME), own(ONE), posted(Question { query: FRIENDS }, NO_FRIENDS)
+        // Five minutes later. Whose account it is and who the friends are is known, and one of the two has a turn.
+        own(ONE), posted(wishes_of("u-imke", .None), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [], \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}}}}}")
     ]), Watchlists(set()) } {
         let moons = arrtery.Name { kind: .Film, title: "Two Moons", year: .Some(2022), ids: [pair("tmdb", "9000008")] }
         assert arrtery.Requests.wishes()? == [
@@ -70,7 +69,7 @@ test "trouble while looking up what others call a title does not hide the wish, 
     let k = kit([("token", "t0ken"), ("alone", "true")])
     provide { arrtery.Web.Canned([
         asked("https://plex.tv/api/v2/user", ME), own(two), arrtery.Exchange { url: "$DISCOVER/library/metadata/aa1", status: 429 }
-        asked("https://plex.tv/api/v2/user", ME), own(two), whole("aa1", "\"Guid\": [{\"id\": \"tmdb://1\"}]"), whole("bb2", "\"Guid\": [{\"id\": \"tmdb://2\"}]")
+        own(two), whole("aa1", "\"Guid\": [{\"id\": \"tmdb://1\"}]"), whole("bb2", "\"Guid\": [{\"id\": \"tmdb://2\"}]")
     ]), Watchlists(k) } {
         assert [w.name.ids.len() for w in arrtery.Requests.wishes()?] == [0, 0]
         assert [w.name.ids.len() for w in arrtery.Requests.wishes()?] == [1, 1]
@@ -103,4 +102,24 @@ test "the official feed says what friends would like, but not who, and is never 
     let begin: Vec<arrtery.Exchange> = [asked("https://plex.tv/api/v2/user", ME), own("\"totalSize\": 0")]
     assert trouble(k, [begin[0].clone(), begin[1].clone(), arrtery.Exchange { url: "https://rss.plex.tv/f-1?format=json", status: 404 }]).said.contains("Copy its address again")
     assert trouble(kit([("token", "t0ken"), ("feed", "https://feeds.example/f-1")]), begin).said.contains("begins with https://rss.plex.tv/")
+}
+test "friends have their turn one after the other, a new one at once, and after a day everything is asked anew" {
+    let r = Round { lists: [], looks: 0 }
+    for id in ["a", "b", "c", "d", "e"] { r.lists.push(FriendsList { who: arrtery.Person { id: id.clone(), name: id.clone() } }) }
+    let seen: Vec<Vec<u64>> = []
+    for _ in 0..4 {
+        r.begin()
+        let turn = r.turn()
+        for i in turn { r.lists[i].looked = r.looks }
+        turn.sort()
+        seen.push(turn)
+    }
+    assert seen == [[0u64, 1, 2, 3, 4].to_vec(), [0u64, 1].to_vec(), [2u64, 3].to_vec(), [0u64, 4].to_vec()]
+    r.lists.push(FriendsList { who: arrtery.Person { id: "new", name: "new" } })
+    r.begin()
+    assert r.turn().contains(5)
+    r.me = .Some(arrtery.Person { id: "me", name: "me" })
+    let kept = 0u64
+    while r.me is .Some(_) { r.begin(); kept += 1 }
+    assert kept == 283 && r.friends is .None
 }

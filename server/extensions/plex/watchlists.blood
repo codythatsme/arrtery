@@ -4,13 +4,26 @@ namespace plex
 pub layer Watchlists(kit: arrtery.Kit): arrtery.Requests needs { arrtery.Web } {
     let book: std.sync.Mutex<Map<str, Known>> = open_book()
     defer close_book(move book)
+    let round: std.sync.Mutex<Round> = first_round()
+    defer end_rounds(move round)
 
     fn wishes() -> Vec<arrtery.Wish> fails { arrtery.Snag } {
-        let me = myself(kit)?
+        let r = round.with { mut r => { r.begin(); r.clone() } }
+        if r.me is .None { r.me = .Some(myself(kit)?) }
+        let me = r.me ?? arrtery.Person { id: "", name: "" }
         let all = [Entry { who: me.clone(), item: i.clone() } for i in own_list(kit)?]
         if !is_on(kit.setting("alone")) && kit.setting("feed").trim().is_empty() {
-            for f in friends(kit)? { for i in list_of(kit, f)? { all.push(Entry { who: f.clone(), item: i.clone() }) } }
+            if r.friends is .None {
+                let now = friends(kit)?
+                r.lists.retain({ l => now.any({ f => f.id == l.who.id }) })
+                for f in now { if !r.lists.any({ l => l.who.id == f.id }) { r.lists.push(FriendsList { who: f.clone() }) } }
+                r.friends = .Some(now)
+            }
+            for i in r.turn() { r.lists[i] = FriendsList { items: list_of(kit, r.lists[i].who)?, looked: r.looks, who: r.lists[i].who.clone() } }
+            for l in r.lists { for i in l.items { all.push(Entry { who: l.who.clone(), item: i.clone() }) } }
         }
+        // Only what was answered whole is remembered.
+        round.with { mut kept => kept = r.clone() }
         // A list says no more than a title. Everybody else's names for it are asked for once, one by one, and kept for as
         // long as this layer lives. A long list the first time, or trouble on the way, is no reason to keep people
         // waiting for all of it: the rest is asked for next time.
@@ -40,6 +53,31 @@ pub layer Watchlists(kit: arrtery.Kit): arrtery.Requests needs { arrtery.Web } {
         if !is_on(kit.setting("alone")) && !kit.setting("feed").trim().is_empty() { out.append_cloned(feed(kit)?) }
         out
     }
+}
+
+/// What is remembered between two looks. These addresses are nobody's promise, so they are asked for no more than it takes:
+/// whose account it is and who the friends are once in a day of looks, and the lists of friends in turn.
+struct Round { looks: u64 = 0, me: Option<arrtery.Person> = .None, friends: Option<Vec<arrtery.Person>> = .None, lists: Vec<FriendsList> = [] }
+struct FriendsList { who: arrtery.Person, items: Vec<Item> = [], looked: u64 = 0 }
+/// So many looks are about a day, and after so many each friend's list has been looked at again.
+const A_DAY_OF_LOOKS: u64 = 288
+const TURNS: u64 = 3
+fn first_round() -> std.sync.Mutex<Round> { std.sync.Mutex.new(Round {}) }
+fn end_rounds(move r: std.sync.Mutex<Round>) { let _ = std.sync.Mutex.into_inner(move r) }
+fn Round.begin(mut r: Round) {
+    r.looks += 1
+    if r.looks % A_DAY_OF_LOOKS == 0 {
+        r.me = .None
+        r.friends = .None
+    }
+}
+/// Which lists are looked at this time: those that never were, and of the others a third, the oldest first.
+fn Round.turn(r: Round) -> Vec<u64> {
+    let all: Vec<u64> = [i for i in 0..r.lists.len()]
+    all.sort_by({ (a: u64, b: u64) -> Ordering => r.lists[a].looked.cmp(r.lists[b].looked) })
+    let new = r.lists.count({ l => l.looked == 0 })
+    all.truncate(std.num.max(new, (r.lists.len() + TURNS - 1) / TURNS))
+    all
 }
 
 const A_TIME: u64 = 60
