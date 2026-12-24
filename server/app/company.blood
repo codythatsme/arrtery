@@ -121,17 +121,32 @@ pub fn keep_company(development: bool, home: str) needs { Company, native.Db, Ou
 pub fn has_a_loop(r: arrtery.Role) -> bool { r is .MediaServer | .Requests | .Notifier }
 
 fn visit(id: u64, development: bool, home: str) needs { Company, native.Db, Outside, Catalogues, Errands, Minding, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
-    while Company.open() {
+    let wait: u64 = 0
+    while Company.rest(wait) {
+        wait = 200
         try {
-            let .Some(c) = store.connection(id)? else { break }
+            let .Some(c) = store.connection(id)? else {
+                // It is not connected any more, so nobody can say how it ended.
+                store.end_plays(id, 0)?
+                break
+            }
             let v = Visit { id, part: c.connection.part.clone(), name: c.connection.name.clone(), settings: c.settings.clone(), folders: folders_text()?, development }
             stay_with(v, kit_for(v.part, v.settings, home)?)?
         } catch {
-            native.DbTrouble { said, .. } => problem(said)
-            No { said, .. } => problem(said)
-            arrtery.Snag { said, .. } => problem(said)
+            native.DbTrouble { said, .. } => {
+                problem(said)
+                wait = 10_000
+            }
+            No { said, .. } => {
+                problem(said)
+                wait = 10_000
+            }
+            // There is no loop for this kind of part.
+            arrtery.Snag { said, .. } => {
+                problem(said)
+                wait = 3_600_000
+            }
         }
-        if !Company.rest(200) { break }
     }
     Company.leave(id)
 }
@@ -140,7 +155,10 @@ fn do_chores(mut c: Chores, development: bool) needs { native.Db, Bell, Roots, N
     // The page with what waits for a yes hears of posters and of what a film is about as soon as they are known.
     let waiting = store.asked_stamp()?
     if waiting != c.waiting {
-        if c.waiting != 0 || waiting != 0 { Bell.changed(["wants"]) }
+        // A film that turned up by itself needs no yes any more.
+        let here = store.approve_here(Now.seconds())?
+        if here > 0 { waiting = store.asked_stamp()? }
+        Bell.changed(["wants"])
         c.waiting = waiting
     }
     let now = std.sys.Clock.now() / 1_000_000

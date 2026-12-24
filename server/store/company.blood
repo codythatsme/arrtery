@@ -94,12 +94,12 @@ priv const COMPANY: str = "
 fn called(r: str) -> sql.Query { sql"CASE ${sql.ident(r)}.owner WHEN 1 THEN coalesce((SELECT name FROM owner), ${sql.ident(r)}.name) ELSE ${sql.ident(r)}.name END" }
 
 @derive(sql.Row) struct KnownRow { id: u64, name: str, owner: bool, here: bool }
-@derive(sql.Row) struct KeyRow2 { requester: u64, name: str }
+@derive(sql.Row) struct NamedKey { requester: u64, name: str }
 
 /// Whom `connection` means. Somebody it never named before is one we know by another way, or somebody new.
 /// `asks`: people ask for things there.
 fn person_in(mut tx: native.Tx, connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbTrouble } {
-    if tx.first<KeyRow2>(sql"SELECT requester, name FROM requester_key WHERE connection = $connection AND key = ${who.id}")? is .Some(k) {
+    if tx.first<NamedKey>(sql"SELECT requester, name FROM requester_key WHERE connection = $connection AND key = ${who.id}")? is .Some(k) {
         if k.name != who.name && who.name != "" {
             tx.run(sql"UPDATE requester_key SET name = ${who.name} WHERE connection = $connection AND key = ${who.id}")?
             // They call themselves something else now. A name that came from elsewhere stays.

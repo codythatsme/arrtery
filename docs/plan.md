@@ -29,10 +29,12 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [ ] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 
 ## 3. Media servers, requests, overview
-- [ ] Who is watching what, live, from Plex and Jellyfin
-- [ ] A new file is visible in the media server within a minute
-- [ ] Plex watchlists become wants; the owner approves from a phone
-- [ ] Plays are recorded once per sitting, with history that survives the media server renumbering things
+- [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
+- [x] A new file is visible in the media server within a minute. Tried with one that somebody puts there by hand; one that was fetched is told of in the same write that files it (`store`), and gets a test from end to end with milestone 2
+- [x] Plex watchlists become wants; the owner approves from a phone (`tests/e2e/test_wishing.py`, and in a browser `test_in_a_browser.py`)
+- [x] Plays are recorded once per sitting, with history that survives the media server renumbering things
+- [x] A key that may only look, for a screen on the wall or a home that dims the lights
+- [x] Messengers hear of the few things worth it, gathered, and never twice
 
 ## 4. Subtitles
 - [ ] Wanted languages are found, checked against the file and placed beside it
@@ -79,3 +81,8 @@ Small, known, and nobody's milestone yet.
 - SABnzbd takes a job out of its queue a moment before it shows it in its history. Should arrtery be killed after it handed an order over and before it wrote that down, and start again in that very moment, the order is added twice.
 - A download that arrtery cannot name can only be forgotten in the app. `POST /api/strays/{id}` takes `units` already, and what is missing is a way to choose them.
 - Looking for one episode cannot be stopped by itself in the app, only for the whole show or by stopping its download.
+- A watchlist of the owner with two hundred films asks for all of them the moment it is connected, because the owner's own wishes need no yes. Setup should say how many there are, and offer to begin with what is added from now on.
+- Two people who are taken for one because they have one name cannot be told apart again, only the other way round, under Settings.
+- When the folder of a film is gone together with it, a media server is sent to a folder that is not there. Whether Plex then drops the film at once is not documented. If not, it does at its own next look.
+- While the history of years is read for the first time, which can take a minute, who is watching is not looked at.
+- A message has no link, because arrtery does not know under which address the owner reaches it.

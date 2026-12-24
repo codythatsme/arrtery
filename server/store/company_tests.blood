@@ -178,6 +178,22 @@ test "a long list is one line of news, and its people are told apart" {
     } }
 }
 
+test "a yes to all of it is a yes to everybody, and so is a film that turned up by itself" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let list = linked("plex.watchlist")?
+        let noor = somebody("n", "Noor")
+        let _ = heed(list, "plex.watchlist", [a_film_wish("1", noor, "Moth Season", "31"), a_film_wish("2", noor, "Salt Water", "32")], TV, NOW)?
+        // The owner asks for the one, and somebody puts the other into its folder.
+        let moth = asked_for("asked")?.find({ w => w.id == 1 }) ?? return
+        assert want_title(core.TitleId { n: moth.title }, .All, NOW + 10)?
+        assert asked_for("asked")?.len() == 1 && approve_here(NOW)? == 0
+        let salt = asked_for("asked")?[0].title
+        let _ = put(core.TitleId { n: salt }, native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = $salt")?, "Salt Water.mkv")?
+        assert approve_here(NOW + 20)? == 1 && asked_for("asked")?.is_empty() && asked_for("approved")?.len() == 2
+    } }
+}
+
 // ---- telling media servers
 
 test "a media server hears of what changes from now on, and of a place only what is true now" {
@@ -234,7 +250,11 @@ test "a messenger hears of each thing once, and only from the day it was connect
         let (list, bell) = (linked("plex.watchlist")?, linked("webhook")?)
         let noor = somebody("n", "Noor")
         let _ = heed(list, "plex.watchlist", [a_film_wish("1", noor, "Before", "30")], TV, NOW)?
-        assert !note_ready(NOW)? && untold(bell)?.is_empty()
+        // It was asked for, and came, while there was nobody to tell.
+        native.run(sql"INSERT INTO root(id, path, known, came) VALUES ('tv', '/tv', '/tv', 0)")?
+        let before = approve(asked_for("asked")?[0].id, .None, NOW)? ?? return
+        let _ = put(core.TitleId { n: before.id }, native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = ${before.id}")?, "before.mkv")?
+        assert untold(bell)?.is_empty() && !note_ready(NOW)? && untold(bell)?.is_empty()
         let _ = heed(list, "plex.watchlist", [a_film_wish("1", noor, "Before", "30"), a_film_wish("2", noor, "Moth Season", "31"), a_film_wish("3", noor, "Salt Water", "32")], TV, NOW + 10)?
         assert untold(bell)?.map({ n => (n.who.clone(), n.what.clone()) }) == [("Noor", "Moth Season"), ("Noor", "Salt Water")]
         // Answered before the message went out.
@@ -244,7 +264,6 @@ test "a messenger hears of each thing once, and only from the day it was connect
         notified(bell, untold(bell)?[0].id)?
         assert untold(bell)?.is_empty()
         // It arrives, and later a better copy of it.
-        native.run(sql"INSERT INTO root(id, path, known, came) VALUES ('tv', '/tv', '/tv', 5)")?
         let unit = native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = ${moth.title}")?
         for copy in ["a.mkv", "b.mkv"] {
             let _ = put(core.TitleId { n: moth.title }, unit, copy)?

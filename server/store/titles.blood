@@ -297,6 +297,8 @@ fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool n
             tx.run(sql"DELETE FROM want WHERE title = ${title.n} AND who = $owner")?
             // Whoever else asked is told no as well: the owner has the last word.
             if ask != .All { tx.run(sql"UPDATE want SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
+            // And yes to all of it is a yes to everybody who waits for that.
+            if ask == .All { tx.run(sql"UPDATE want SET answer = 'approved', at = $at WHERE title = ${title.n} AND answer = 'asked'")? }
             if ask == .Nothing { return true }
             let part = if ask == .All { "all" } else { "new" }
             tx.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }})")?
