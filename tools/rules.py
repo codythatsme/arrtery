@@ -7,6 +7,7 @@
 
 packages   who may use whom, read from the table in docs/architecture.md
 words      core and arrtery name no protocol and no product
+cuts       no text is cut at a fixed byte: a letter from outside may lie across it, and that ends arrtery
 private    no addresses, keys, e-mail or home folders of real people in any file git would take.
            A line that says "check: invented" is let through
 contract   every file in contract/ is valid JSON, and says each thing once
@@ -123,6 +124,27 @@ def words(root):
                 m = FORBIDDEN.search(line)
                 if m:
                     yield "{}:{}: says {!r}. Protocols and products belong in an extension".format(file.relative_to(root), n, m.group())
+
+
+# cuts ------------------------------------------------------------------------------------------------------------
+
+# `text[1..3]`, `text[..10]`, and `text[1..]`, whose beginning is only sure behind a `starts_with` on the same line.
+FIXED = re.compile(r"(?<![\w.])([\w.]+(?:\(\))?)\[\s*(?:(?:\d[\d_]*)?\s*\.\.=?\s*\d[\d_]*|([1-9][\d_]*)\s*\.\.[^\]\n]*)\s*\]")
+
+
+def cuts(root):
+    folders = [root / "server" / n for n in ("extensions", "app", "core", "store", "arrtery")]
+    if not any(f.is_dir() for f in folders):
+        raise Skip("there is nothing in server/")
+    for folder in folders:
+        for file in sorted(folder.rglob("*.blood")):
+            if not file.is_file() or ".blood" in [p.name for p in file.parents] or file.name.endswith("_tests.blood"):
+                continue
+            for n, line in enumerate(uncomment(file.read_text()).splitlines(), 1):
+                for m in FIXED.finditer(line):
+                    if m.group(1).endswith(".view_of()") or (m.group(2) and "starts_with(" in line):
+                        continue
+                    yield "{}:{}: {} may end in the middle of a letter, and that ends arrtery. arrtery.cut() gives nothing then".format(file.relative_to(root), n, m.group())
 
 
 # private -------------------------------------------------------------------------------------------------------------
@@ -257,7 +279,7 @@ def pins(root):
             yield "ui/Cargo.toml: Rune must be pinned to one whole revision. It says {}".format(", ".join(sorted(revs)) or "none")
 
 
-RULES = {"packages": packages, "words": words, "private": private, "contract": contract, "links": links, "pins": pins}
+RULES = {"packages": packages, "words": words, "cuts": cuts, "private": private, "contract": contract, "links": links, "pins": pins}
 
 
 def main():

@@ -115,7 +115,7 @@ fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
         if (best.get_cloned(r.unit) ?? 9) <= rank { continue }
         best.insert(r.unit, rank)
         let old = out[p.0].units[p.1].clone()
-        out[p.0].units[p.1] = core.Unit { name: r.name.clone(), out: core.Out.from_text(r.airs), day: day_in(r.airs), minutes: r.minutes, ..old }
+        out[p.0].units[p.1] = core.Unit { name: r.name.clone(), out: core.Out.from_text(r.airs), day: arrtery.day_of(r.airs), minutes: r.minutes, ..old }
     }
     // The numbers of the catalogue in charge are the ones people see. Those of others count too, under their own name.
     for r in tx.rows<NumberRow>(sql"SELECT title, unit, catalogue, by, season, episode FROM number WHERE ${among(sql"title", which)} ORDER BY title, catalogue, by, season, episode")? {
@@ -147,8 +147,6 @@ fn order_of(u: core.Unit) -> u64 {
     let .Some(n) = u.number(.Aired) else { return std.u64.MAX }
     (if n.season == 0 { 1_000_000u64 } else { n.season.to_u64() }) * 100_000 + std.num.min(n.episode.to_u64(), 99_999)
 }
-/// The date in "2026-12-24T23:35:00-05:00" is the one on the wall where it was shown.
-fn day_in(airs: str) -> str { if airs.len() >= 10 && airs.is_char_boundary(10) { airs[..10].clone() } else { "" } }
 
 fn read_files(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
     for f in files_where(mut tx, among(sql"f.title", which))? {
@@ -334,7 +332,19 @@ pub fn left_folders(root: str) -> Vec<str> needs { native.Db } fails { native.Db
     }
     out
 }
-/// The subtitles beside a title's videos.
+/// The subtitles that can only be about this title's videos, and may go with them. Those whose name says something more
+/// are left out: they may be about another video that lies there.
 pub fn captions_of(title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<PlaceRow>(sql"SELECT t.root, t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.path IS NOT NULL")?.map({ p => arrtery.Place { root: p.root.clone(), path: p.path.clone() } })
+    native.read { mut tx => captions_in(mut tx, title)? }?
+}
+fn captions_in(mut tx: native.Tx, title: core.TitleId) -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<arrtery.Place> = []
+    for root in tx.column<str>(sql"SELECT DISTINCT root FROM file WHERE title = ${title.n}")? {
+        let mine = tx.column<str>(sql"SELECT t.path FROM track t JOIN file f ON f.id = t.file WHERE f.title = ${title.n} AND t.root = $root AND t.path IS NOT NULL")?
+        if mine.is_empty() { continue }
+        let all = root_files(mut tx, root)?
+        all.append_move(videos_unknown(mut tx, sql"root = $root")?)
+        for c in core.captions_beside(all, mine) { if c.sure && all.any({ f => f.id == c.file && f.title == title }) { out.push(arrtery.Place { root: root.clone(), path: c.path.clone() }) } }
+    }
+    out
 }

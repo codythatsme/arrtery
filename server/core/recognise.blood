@@ -230,11 +230,11 @@ fn id_in(text: str) -> Option<arrtery.Pair> {
 
 /// "Quiet Harbour, The (2010)" as "The Quiet Harbour (2010)".
 fn article_first(name: str) -> str {
-    for a in [", The", ", A", ", An"] {
-        let at = name.find(a) ?? continue
-        let behind = at + a.len()
+    for a in ["The", "A", "An"] {
+        let at = name.find(", $a") ?? continue
+        let behind = at + 2 + a.len()
         if at == 0 || (behind < name.len() && !(name.byte(behind) is 32 | 40 | 91)) { continue }
-        return "${a[2..]} ${name[..at]}${name[behind..]}"
+        return "$a ${name[..at]}${name[behind..]}"
     }
     name.clone()
 }
@@ -398,8 +398,9 @@ fn look_above(folders: Vec<str>) -> Option<Look> {
 
 // ---- subtitles beside a video
 
-/// Subtitles lying beside a video that is ours. `language` is empty when the name does not say it.
-@derive(Eq, Show) pub struct Companion { file: FileId, path: str, language: str, for_deaf: bool, foreign_only: bool }
+/// Subtitles lying beside a video that is ours. `language` is empty when the name does not say it. `sure`: they can
+/// be nobody else's, and may go where the video goes.
+@derive(Eq, Show) pub struct Companion { file: FileId, path: str, language: str, for_deaf: bool, foreign_only: bool, sure: bool = false }
 
 pub fn is_captions(path: str) -> bool { sort_of(path) == .Captions }
 
@@ -423,24 +424,33 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<Companion> {
         if is_subs(inner) { around.push(folder_of(folder)) } else if is_subs(name_of(folder_of(folder))) { around.push(folder_of(folder_of(folder))) }
         let best: Option<u64> = .None
         let longest: u64 = 0
+        let sure = false
         for f in around {
             let there = in_folder.get_cloned(f) ?? []
             for i in there {
                 let stem = without_ending(name_of(files[i].place.path))
-                if (name.starts_with(stem) || inner == stem) && stem.len() > longest {
-                    longest = stem.len()
-                    best = .Some(i)
-                }
+                if stem.len() <= longest { continue }
+                let rest = behind(name, stem)
+                let plain = (f != folder && inner == stem) || (rest is .Some(r) && is_about_subtitles(r, false))
+                // "Slow Thunder and other stories.srt" may be about something else that lies there too. Behind an
+                // episode anything may follow.
+                if !plain && !((rest is .Some(_) || inner == stem) && (there.len() == 1 || parse.read(stem).says is .Episodes { .. })) { continue }
+                longest = stem.len()
+                best = .Some(i)
+                sure = plain || (there.len() == 1 && is_about_subtitles(name, true))
             }
             // "Subs/2_English.srt", and one video beside "Subs".
-            if best is .None && f != folder && there.len() == 1 { best = .Some(there[0]) }
+            if best is .None && f != folder && there.len() == 1 {
+                best = .Some(there[0])
+                sure = is_about_subtitles(name, true)
+            }
             if best.is_some() { break }
         }
         let .Some(i) = best else { continue }
         let stem = without_ending(name_of(files[i].place.path))
-        let tail = if name.starts_with(stem) { name[stem.len()..].clone() } else { name.clone() }
+        let tail = behind(name, stem) ?? name.clone()
         out.push(Companion {
-            file: files[i].id, path: c.clone(), language: language_in(tail), for_deaf: has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi"), foreign_only: has_word(tail, "forced") || has_word(tail, "foreign"),
+            file: files[i].id, path: c.clone(), language: language_in(tail), for_deaf: has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi"), foreign_only: has_word(tail, "forced") || has_word(tail, "foreign"), sure,
         })
     }
     out

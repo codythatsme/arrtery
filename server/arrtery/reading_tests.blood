@@ -9,6 +9,13 @@ test "what is read is read whatever way it was written" {
     assert yes(n, "d") && yes(n, "e") && !yes(n, "a") && !yes(n, "f") && !yes(n, "zz")
 }
 
+test "a cut never goes through a letter" {
+    assert cut("+0230", 1, 3) == "02" && cut("+0230", 3, 5) == "30" && cut("", 0, 0) == ""
+    for (text, from, to) in [("+1é2", 1u64, 3u64), ("+1é2", 3, 5), ("abc", 2, 9), ("abc", 3, 2), ("", 0, 4)] { assert cut(text, from, to) == "" }
+    assert day_of("2026-12-24") == "2026-12-24" && day_of("2026-12-24T20:00:00-05:00") == "2026-12-24"
+    for odd in ["", "2026", "2026-12-é4", "2026-12-2é", "soon, they say", "2026-13-40"] { assert day_of(odd) == "" }
+}
+
 test "a list that is not there is empty, and one thing alone is a list of one" {
     let d = std.json.Doc.parse("{\"many\": [{\"a\": 1}, {\"a\": 9}, {\"a\": 2}], \"one\": {\"a\": 3}, \"none\": null}")?
     let sums = gather(d.root(), "many", { e => if number(e, "a") == 9 { .None } else { .Some(number(e, "a")) } })

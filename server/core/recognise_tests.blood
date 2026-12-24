@@ -72,6 +72,22 @@ test "subtitles go with the video they are named after, or the only one there is
     let said = captions_beside(films, ["Ember (2017)/Ember (2017).en.sdh.srt", "Ember (2017)/Subs/2_Dutch.srt", "Show/S01E01b.srt", "Show/Subs/S01E01/3_English.forced.srt", "Show/Subs/what.srt", "loose.de.ass", "Other/x.srt"])
     assert said.map({ c => "${c.file.n} ${c.language} ${c.for_deaf} ${c.foreign_only}" }) == ["1 en true false", "1 nl false false", "3  false false", "2 en false true", "4 de false false"]
 }
+test "subtitles of something else are not taken for a film with a short name" {
+    let films: Vec<File> = [a_file_at(1, "Copperwing.mkv"), a_file_at(2, "Copperwings.2019.mkv"), a_file_at(3, "Slow Thunder (2013).mkv"), a_file_at(4, "Up/Up.mkv"), a_file_at(5, "Show/Show.S01E02.mkv"), a_file_at(6, "Show/Show.S01E03.mkv")]
+    for (path, whose) in [
+        ("Copperwing.en.srt", "1"), ("Copperwing.srt", "1"), ("Copperwing [English] (SDH).srt", "1"), ("Copperwing_track3_pt-BR.srt", "1"), ("Copperwing.eng.2.srt", "1"), ("Copperwing-forced.nl.ass", "1")
+        ("Copperwings.en.srt", "-"), ("Copperwings.2019.en.srt", "2"), ("Slow Thunder (2013).de.srt", "3"), ("Slow Thunder (2013) and other stories.en.srt", "-"), ("Copperwing 2.en.srt", "-")
+        // Alone in its folder it can hardly be about anything else, and still nobody deletes it for that.
+        ("Up/Up and away.en.srt", "4?"), ("Up/Upgrade.en.srt", "4?"), ("Up/English.srt", "4"), ("Up/Subs/2_English.srt", "4"), ("Up/Subs/the director talks.srt", "4?")
+        // An episode's number says which one it is, whatever comes behind it.
+        ("Show/Show.S01E02.720p.HDTV-GRP.en.srt", "5?"), ("Show/Show.S01E02.en.hi.srt", "5"), ("Show/Subs/Show.S01E03/2_eng.srt", "6"), ("Show/Show.S01E021.srt", "-")
+    ] { assert "$path: ${whose_are(films, path)}" == "$path: $whose" }
+}
+/// "1", "1?" when it is only likely, or "-" for nobody's.
+fn whose_are(films: Vec<File>, captions: str) -> str {
+    let found = captions_beside(films, [captions.clone()])
+    if found.get_view(0) is .Some(x) { "${x.file.n}${if x.sure { "" } else { "?" }}" } else { "-" }
+}
 fn a_file_at(n: u64, path: str) -> File { File { id: FileId { n }, title: TitleId { n: 1 }, units: [], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 1 } }
 
 fn a_hopeful(title: str, year: u32, id: str) -> Hopeful { Hopeful { name: arrtery.Name { kind: .Film, title: title.clone(), year: .Some(year), ids: [arrtery.Pair { key: "tmdb", value: id.clone() }] } } }

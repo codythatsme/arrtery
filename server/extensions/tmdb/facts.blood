@@ -27,9 +27,7 @@ namespace tmdb
 fn some(o: Option<str>) -> str { match o { .Some(s) => s.clone(), .None => "" } }
 
 fn Film.year(f: Film) -> Option<u32> {
-    let day = some(f.first)
-    if day.len() < 4 { return .None }
-    let n = std.num.parse_u64(day[0..4]) ?? return .None
+    let n = std.num.parse_u64(arrtery.cut(some(f.first), 0, 4)) ?? return .None
     .Some(n.to_u32())
 }
 fn Film.name(f: Film) -> arrtery.Name {
@@ -73,9 +71,8 @@ fn Film.at_home(f: Film) -> str {
     let (home, shown) = ("", "")
     if f.released is .Some(r) && r.results is .Some(all) {
         for country in all { if country.dates is .Some(dates) { for d in dates {
-            let whole = some(d.at)
-            if whole.len() < 10 { continue }
-            let day: str = whole[0..10].clone()
+            let day = arrtery.day_of(some(d.at))
+            if day.is_empty() { continue }
             // 1 premiere, 2 and 3 cinemas, 4 digital, 5 disc, 6 television
             match d.kind ?? 0 {
                 4 | 5 | 6 => home = sooner(home, day)
@@ -88,4 +85,4 @@ fn Film.at_home(f: Film) -> str {
     if !home.is_empty() && !shown.is_empty() && year_in(home) > year_in(shown) + 1 { "" } else { home }
 }
 fn sooner(a: str, b: str) -> str { if a.is_empty() || std.text.cmp(b, a) == .Less { b.clone() } else { a.clone() } }
-fn year_in(day: str) -> u64 { std.num.parse_u64(day[0..4]) ?? 0 }
+fn year_in(day: str) -> u64 { std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? 0 }

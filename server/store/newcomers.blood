@@ -382,13 +382,15 @@ fn match_captions(mut tx: native.Tx, root: str, folder: str) needs { native.Db }
     if near.is_empty() { return }
     let all = files_where(mut tx, sql"f.root = $root AND f.path >= $from AND f.path < $to")?
     // Those nobody knows yet are there too, and some of these may be theirs.
-    for p in tx.column<str>(sql"SELECT path FROM newcomer_file WHERE root = $root AND path >= $from AND path < $to")? {
-        all.push(core.File { id: core.FileId { n: 0 }, title: core.TitleId { n: 0 }, units: [], place: arrtery.Place { root: root.clone(), path: p.clone() }, bytes: 0 })
-    }
+    all.append_move(videos_unknown(mut tx, sql"root = $root AND path >= $from AND path < $to")?)
     let have = tx.column<str>(sql"SELECT path FROM track WHERE root = $root AND path >= $from AND path < $to")?
     for c in core.captions_beside(all, near) {
         if c.file.n != 0 && !have.contains(c.path) { put_companion(mut tx, root, c)? }
     }
+}
+/// Videos nobody knows yet, as if they were files: number 0, of title 0.
+fn videos_unknown(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { native.Db } fails { native.DbTrouble } {
+    tx.rows<PlaceRow>(sql"SELECT root, path FROM newcomer_file WHERE $cond")?.map({ p => core.File { id: core.FileId { n: 0 }, title: core.TitleId { n: 0 }, units: [], place: arrtery.Place { root: p.root.clone(), path: p.path.clone() }, bytes: 0 } })
 }
 @derive(sql.Row) struct BesideRow { id: u64, file: u64, path: str }
 
@@ -411,7 +413,10 @@ fn keep_captions(mut tx: native.Tx, s: core.Sweep, seen: Vec<str>, again: bool) 
     }
     if !changed { return }
     let all = tx.column<str>(sql"SELECT path FROM caption WHERE root = ${s.root}")?
-    let mine = core.captions_beside(root_files(mut tx, s.root)?, all)
+    let videos = root_files(mut tx, s.root)?
+    videos.append_move(videos_unknown(mut tx, sql"root = ${s.root}")?)
+    let mine = core.captions_beside(videos, all)
+    mine.retain({ c => c.file.n != 0 })
     let kept: Set<str> = Set.new()
     for r in tx.rows<BesideRow>(sql"SELECT id, file, path FROM track WHERE root = ${s.root} AND path IS NOT NULL")? {
         if mine.any({ c => c.path == r.path && c.file.n == r.file }) { let _ = kept.insert(r.path.clone()) } else { tx.run(sql"DELETE FROM track WHERE id = ${r.id}")? }
