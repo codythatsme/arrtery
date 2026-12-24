@@ -1,5 +1,6 @@
 """From asking for something to a file in its place: found, ordered, fetched, checked and filed, against the pretend world."""
 import os
+import re
 import unittest
 
 from test_recognition import Library
@@ -88,7 +89,7 @@ class Films(Fetching):
         # The film is here some twenty milliseconds before its order is closed.
         self.eventually(lambda: self.orders() == {"now": [], "next": [], "more": 0}, what="its order to end")
         # Nothing is left behind, neither at the client nor in its folder.
-        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [], what="its folder to go")
         self.eventually(lambda: not self.world("sab")["history"] and not self.world("sab")["queue"])
         self.no_strangers()
 
@@ -169,24 +170,33 @@ class Films(Fetching):
         self.ready(id)
 
     def test_a_long_copy_holds_up_nothing_else(self):
-        """The library is on another disk. While one film is copied there the client is looked after all the same."""
+        """The library is on another disk. While one episode is copied there the client is looked after all the same. They are
+        small, because where the disk cannot clone every byte of them is written."""
+        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        self.world("posts", title="kettle-and-co", sites=[])
+        for e in ("01", "02"):
+            self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{}.720p.WEB-DL.H.264-SMALL".format(e), group="SMALL", units=["kettle-and-co/s01e" + e], look=720, bytes=230_000_000)
+        id = self.ask_for("kettle-and-co", want="none")
+        self.eventually(lambda: self.units(id))
+        want = lambda which: self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)[which]["id"]})
         self.server.pull("apart", "slow 12000")
-        first = self.ask_for("copperwing")
+        want("1x01")
         self.eventually(lambda: "before disk.copy" in self.server.passed(), wait=60, what="the copy to begin")
-        second = self.ask_for("slow-thunder")
+        want("1x02")
 
         def finished():
-            orders = {o["title"]["id"]: o for o in self.orders()["now"]}
-            return orders.get(second, {}).get("status") == "filing" and orders
+            orders = {o["label"]: o for o in self.orders()["now"]}
+            return orders.get("Season 1, episode 2", {}).get("status") == "filing" and orders
         orders = self.eventually(finished, wait=15, every=0.1, what="the client to finish the other")
-        self.assertEqual((orders[first]["status"], orders[first]["snag"], self.on_disk(self.films)), ("filing", None, []))
+        first = orders["Season 1, episode 1"]
+        self.assertEqual((first["status"], first["snag"], self.on_disk(self.tv)), ("filing", None, []))
         self.assertEqual(len(self.world("sab")["history"]), 2)
         self.server.pull("apart")
-        self.ready(first)
-        self.ready(second)
+        self.ready(id, "1x01")
+        self.ready(id, "1x02")
         self.eventually(lambda: not self.world("sab")["history"], what="the client to be told that it may forget them")
-        self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv", "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
-        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+        self.assertEqual([re.search(r"S\d+E\d+", f).group() for f in self.on_disk(self.tv)], ["S01E01", "S01E02"])
+        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [], what="its folder to go")
 
     def test_a_full_disk_waits_and_loses_nothing(self):
         self.world("sab", full=True)

@@ -13,7 +13,7 @@ from harness import E2E
 # The oldest there are: an Intel from 2006, and what is in a Raspberry Pi 3 and 4.
 OLD = {"x86_64": ("qemu-x86_64", ["core2duo"]), "aarch64": ("qemu-aarch64", ["cortex-a53", "cortex-a72"])}.get(os.uname().machine, ("", []))
 # Something each of them lacks. If the emulator let this through, the rest of this would prove nothing.
-NEWER = {"x86_64": ("-mavx2", "#include <immintrin.h>\nint main(int n, char **v) { __m256i a = _mm256_set1_epi32(n); a = _mm256_add_epi32(a, a); return _mm256_extract_epi32(a, 3) - 2; }"),
+NEWER = {"x86_64": ("-mavx2", "int main(void) { __asm__ volatile(\"vpaddd %%ymm0, %%ymm0, %%ymm0\" ::: \"xmm0\"); return 0; }"),
          "aarch64": ("-march=armv8.2-a+lse", "int main(int n, char **v) { long x = n; __asm__(\"ldadd %1, %1, [%0]\" :: \"r\"(&x), \"r\"(1L) : \"memory\"); return 0; }")}
 
 

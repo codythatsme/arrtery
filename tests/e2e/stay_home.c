@@ -21,7 +21,10 @@ static void note(const char *whom) {
     (void)!write(fd, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
     close(fd);
 }
+/* Its own name is asked for by a library that Ubuntu's libcurl brings along, as soon as somebody wants to know its version. */
 static int is_ours(const char *name) {
+    char own[256] = "";
+    if (name && !gethostname(own, sizeof own - 1) && !strcmp(name, own)) return 1;
     return !name || !strcmp(name, "localhost") || !strncmp(name, "127.", 4) || !strcmp(name, "::1") || !strcmp(name, "0.0.0.0");
 }
 static int stays(const struct sockaddr *to) {
