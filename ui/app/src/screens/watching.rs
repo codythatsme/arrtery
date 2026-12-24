@@ -97,13 +97,13 @@ fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
     let at = (s.at_ms + since).min(s.length_ms);
     let left = (s.length_ms - at).div_ceil(60_000);
     let state = match (s.paused, s.length_ms) {
-        (true, _) => "Paused".to_owned(),
+        (true, 0) => "Paused".to_owned(),
+        (true, _) => format!("Paused, {} left", words::length(left as u32)),
         (false, 0) => "Playing".into(),
         (false, _) => format!("{} left", words::length(left as u32)),
     };
     let part = at as f32 / s.length_ms.max(1) as f32;
-    let name = words::in_full(&s.title, s.label.as_deref());
-    let bar = if s.paused { halted } else { progress }(l, "progress", part, &format!("{name}, how far {} is", s.who.name));
+    let bar = if s.paused { halted } else { progress }(l, "progress", part, "How far");
     let mut line = row().w_full().gap(8.0).items_center();
     if !s.paused {
         line = line.child(beat(l));
@@ -124,9 +124,11 @@ fn sitting(m: &Model, l: &Look, s: &Sitting, now: i64, w: f32) -> El {
     words = words
         .child(line.pt(2.0).child(l.small(format!("{state} · {place}")).grow(1.0).shrink()))
         .child(el().h(4.0))
-        .child(bar)
+        // The words above say how far it is, to whoever listens.
+        .child(bar.a11y_hidden())
         .child(el().h(4.0))
-        .child(l.small(delivery(s.video, s.sound, s.why.as_deref())));
+        // Three lines say enough in passing. All of it is there when it is unfolded.
+        .child(l.small(delivery(s.video, s.sound, s.why.as_deref())).max_lines(if open { 12 } else { 3 }));
     let mine = key.clone();
     let face = row()
         .key("face")

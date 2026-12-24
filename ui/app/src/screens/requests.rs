@@ -120,7 +120,7 @@ fn who(m: &Model, l: &Look) -> Option<El> {
             .max_w(720.0)
             .gap(16.0)
             .child(col().w_full().gap(4.0).child(l.heading("Who may ask")).child(l.small(why)))
-            .child(people::rows(l, all)),
+            .child(people::rows(l, all, &|_| None)),
     )
 }
 

@@ -233,8 +233,8 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
 const equal = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
 
 /** The whole name of something that goes on with what is not known here. */
-const named = async (p, start) => {
-  const find = () => p.run(`[...document.querySelectorAll('[data-rune-a11y] *')].map((e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim()).filter((n) => n.startsWith(${JSON.stringify(start)})).sort((a, b) => a.length - b.length)[0]`);
+const named = async (p, start, role = '*') => {
+  const find = () => p.run(`[...document.querySelectorAll('[data-rune-a11y] ${role === '*' ? '*' : `[role="${role}"], [data-rune-a11y] ${role}`}')].map((e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim()).filter((n) => n.startsWith(${JSON.stringify(start)})).sort((a, b) => a.length - b.length)[0]`);
   await p.until(`something that begins with ${JSON.stringify(start)}`, find);
   return find();
 };
@@ -965,6 +965,36 @@ if (real) {
     await p.see('Two things are on their way.');
     await p.until('it to be fetched again', async () => /left|Downloading/.test(await p.words()), 60000);
     await p.picture('evening-by-hand-4-again');
+  });
+
+  // Two people watch, and two others would like something. The owner is on the sofa with a phone.
+  plays['evening-together'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    await signIn(p);
+    await p.see('Waiting for your yes');
+    await p.see('imke.osei');
+    await p.see('Kitchen');
+    await p.see('Picture and sound are converted.');
+    await p.picture('evening-together-1-home');
+    await p.press(await named(p, 'teodorv Copperwing', 'button'), 'button');
+    await p.see('Mbit a second');
+    await p.picture('evening-together-2-who');
+    await p.press('Requests, 2 waiting', 'link');
+    await p.see('teodorv and imke.osei asked for something.');
+    await p.picture('evening-together-3-requests');
+    await p.press('Smaller or sharper than usual: Grandmother Versus the Moon', 'button');
+    await p.press('4K', 'radio');
+    await p.picture('evening-together-4-sharper');
+    await p.press('Yes, in 4K, standard to Grandmother Versus the Moon', 'button');
+    await p.see('imke.osei asked for something.');
+    await p.press('No to The Moth Department', 'button');
+    await p.see('Nobody is waiting for an answer.');
+    await p.press('Always yes', 'radio');
+    await p.see('is on the list at once.');
+    await p.run(`location.hash = '#/watching'`);
+    await p.see('in four weeks.');
+    await p.see('Slow Thunder');
+    await p.see('still watching');
+    await p.picture('evening-together-5-watched');
   });
 
   // As long as arrtery brings no key for TMDB, films need one of their own. The notice about it leads to where it goes.

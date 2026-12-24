@@ -55,6 +55,7 @@ impl Model {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
                 self.load(asks::requesters(), |m| &mut m.requesters);
+                self.load(asks::people(), |m| &mut m.people);
             }
             Corner::Password => {
                 self.load(asks::owner(), |m| &mut m.owner);
