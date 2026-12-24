@@ -334,9 +334,10 @@ pub fn calm(l: &Look, key: &str, words: &str, more: &str) -> El {
 
 /// The same, and pressing it leads to the thing it is about.
 pub fn leads(l: &Look, key: &str, title: &str, said: &str, to: Route) -> El {
+    let stop = if title.ends_with('?') { "" } else { "." };
     notice(l, key, Some(title), said)
         .role("link")
-        .label(format!("{title}. {said}"))
+        .label(format!("{title}{stop} {said}"))
         .focusable(true)
         .press_scale(0.99)
         .motion(motion::TOUCH)
