@@ -31,6 +31,19 @@ test "what subtitles are called" {
     }
 }
 
+test "every language that the app offers has a name, and is known again beside a video among others" {
+    // Those of ui/app/src/words.rs.
+    for code in "en ar bn pt-br bg ca zh hr cs da nl et fi fr de el he hi hu is id it ja ko lv lt ms no fa pl pt ro ru sr sk sl es sv ta te th tr uk vi".split(" ") {
+        assert language_named(code) != std.text.upper(code)
+        let tail = text_tail(Need { language: code.clone() }, false, "srt")
+        let c = captions_beside([a_file_at(1, "a/Ember.mkv"), a_file_at(2, "a/Ember and Ash.mkv")], ["a/Ember$tail"])
+        assert c.len() == 1 && c[0].file.n == 1 && c[0].sure
+        assert code == "hi" || same_language(code, c[0].language)
+    }
+    // As a word somewhere else they are none.
+    for tail in [".the.cat.returns", " et al", ".1080p.ca"] { assert language_behind(tail) == "" }
+}
+
 fn a_reel(kind: arrtery.Kind) -> Reel {
     let t = if kind == .Film { a_film(1) } else { a_show(1) }
     let units: Vec<Unit> = if kind == .Film { [Unit { id: u(1), title: t.id }] } else { [Unit { name: "Low Water", ..an_episode(t, 1, 2) }] }
