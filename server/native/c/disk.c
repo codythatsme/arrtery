@@ -308,7 +308,8 @@ int64_t ndk_copy_some(uint64_t h, uint64_t most) {
     return (int64_t)k->done;
 }
 
-/* Keeps the copy, once it is whole and on the disk, or removes it. */
+/* Keeps the copy, once it is whole and on the disk, or removes it. With 2 it is kept without waiting for the disk, for
+   tests: nobody pulls the plug on them, and a flush holds up everybody else on the machine. */
 int32_t ndk_copy_end(uint64_t h, int32_t keep) {
     copying *k = K(h);
     int e = 0;
@@ -328,7 +329,7 @@ int32_t ndk_copy_end(uint64_t h, int32_t keep) {
             /* Shares that know no permissions or times refuse these, and nothing is lost by it. */
             (void)fchmod(k->out, k->was.st_mode & 0777);
             (void)futimens(k->out, times);
-            e = flush(k->out);
+            if (keep == 1) e = flush(k->out);
         }
     }
     if (!keep || e) unlink(k->to);

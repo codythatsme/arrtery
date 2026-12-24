@@ -64,3 +64,62 @@ fn credits_in(v: media.Video) -> u64 {
     }
     0
 }
+
+// ---- the library that was there before
+
+/// Opens every video that nobody has looked into, one at a time and with a pause after each. A file is a few pieces from
+/// a disk that others are using too, so while somebody is watching nothing is opened at all. What was opened is in the
+/// books, so this goes on where it was, and comes to an end.
+pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+    let later: Vec<(u64, u64)> = []       // files that a disk would not hand over, and until when they are left alone
+    let wait = 1_000u64
+    while Errands.rest(.Opener, wait) {
+        wait = if development { 200 } else { 20_000 }
+        try {
+            if store.somebody_watches(Now.seconds())? { continue }
+            let at = Now.running()
+            later.retain({ x => x.1 > at })
+            let roots: Vec<str> = []
+            for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { roots.push(r.id.clone()) } }
+            let .Some(s) = store.next_shut(roots, later.map({ x => x.0 }), Now.seconds())? else { continue }
+            let from = std.sys.Clock.now()
+            if !open_one(s, development)? { later.push((s.id, at + 3_600)) } else {
+                // It has the disk for a quarter of the time at most.
+                let took = (std.sys.Clock.now() - from) / 1_000_000
+                wait = if development { 5 } else { std.num.max(1_000, took * 3) }
+            }
+        } catch { native.DbTrouble { said, .. } => {
+            problem("Looking into the videos of your library: $said")
+            wait = 30_000
+        } }
+    }
+}
+
+/// False: the disk was in the way, and nobody knows any more about it than before.
+fn open_one(s: store.Shut, development: bool) -> bool needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    store.opening(s)?
+    let broken: Option<arrtery.Fault> = .None
+    try {
+        let p = core.Probe { length_ms: 0, width: 0, height: 0 }
+        provide { Puts.Nowhere } { provide { Disk.Rooted(development) } { p = core.Disk.probe(s.place())? } }
+        if store.was_opened(s, p, Now.seconds())? { Bell.changed(["title:${s.title}"]) }
+        // One that does not say how long it is may be a recording of somebody's, and plays.
+        if p.length_ms > 0 { broken = core.broken(s.bytes, p) }
+    } catch {
+        arrtery.Fault { flaw, said } => broken = .Some(arrtery.Fault { flaw, said })
+        arrtery.Snag { .. } => {
+            store.not_opened(s)?
+            return false
+        }
+        _ => ?
+    }
+    let .Some(f) = broken else { return true }
+    let name = core.name_of(s.path)
+    let times = store.is_broken(s, f.said, Now.seconds())?
+    note("“$name” in your library: ${f.said}")
+    // Not every kind that plays can be looked into, and that is nobody's business.
+    if times < 2 || f.flaw != .Damaged { return true }
+    store.tell([core.News { at: Now.seconds(), what: .Trouble, said: "“$name” in your library may not play. ${f.said} It is left as it is; another copy can be fetched from the page of its title.", title: .Some(core.TitleId { n: s.title }) }])?
+    Bell.changed(["news"])
+    true
+}

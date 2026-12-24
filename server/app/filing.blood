@@ -1,0 +1,20 @@
+/// Everything that putting files in their places needs, in the order in which it has to be there.
+namespace app
+
+/// One look at one grabber: whatever it has for us is checked and filed, and it is given the next orders. The layer of
+/// the grabber is the caller's, because it remembers things from one look to the next.
+pub fn look_after(desk: core.ConnectionId, development: bool) -> core.Round needs { arrtery.Grabber, native.Db, native.Disk, Roots, Errands, Now, std.sys.Fs, std.sys.Random } {
+    let mine = my_name()
+    provide { Overheard, store.Shelves, store.Books, Names.Read } { provide { Disk.Rooted(development) } { provide { core.Shelf.Filing } { core.tend(desk, mine, Now.seconds()) } } }
+}
+
+/// How much may still be ordered for one kind of title: what `core.Board.space` wants to know. What is on its way to
+/// the same disk is gone already. `.None`: the disk cannot be asked, and then nobody should order for it anyway.
+pub fn space_for(kind: arrtery.Kind) -> Option<core.Space> needs { native.Db, native.Disk } fails { native.DbTrouble } {
+    let .Some(mine) = store.root(store.root_of(kind))? else { return .None }
+    let space = space_at(mine.path) ?? return .None
+    let out = space.less(store.promised(kind)?)
+    let other: arrtery.Kind = if kind == .Film { .Show } else { .Film }
+    let .Some(theirs) = store.root(store.root_of(other))? else { return .Some(out) }
+    if native.Disk.together(mine.path, theirs.path) ?? false { .Some(out.less(store.promised(other)?)) } else { .Some(out) }
+}

@@ -94,6 +94,8 @@ fn finish_filing(f: core.Filing) needs { native.Db } fails { native.DbTrouble } 
             if f.probe is .Some(p) { put_inside(mut tx, id, f.bytes, p, file.added)? }
         }
         if f.captions is .Some(c) {
+            // Whoever swept the root meanwhile put them to their video already.
+            tx.run(sql"DELETE FROM track WHERE root = ${f.to.root} AND path = ${f.to.path}")?
             let of = tx.column<u64>(sql"SELECT id FROM file WHERE root = ${f.to.root} AND path = ${f.of}")?
             if of.get_cloned(0) is .Some(video) { put_track(mut tx, core.Track { file: core.FileId { n: video }, beside: .Some(f.to.clone()), ..c.clone() })? }
         }
