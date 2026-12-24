@@ -20,8 +20,10 @@ CATEGORIES = [(2000, "Movies", [(2010, "Foreign"), (2030, "SD"), (2040, "HD"), (
 
 
 class Indexer:
+    prefix, schema = "newznab", "http://www.newznab.com/DTD/2010/feeds/attributes/"
+
     def __init__(self, world, site):
-        self.world, self.site, self.key = world, site, KEYS[site]
+        self.world, self.site, self.key, self.name = world, site, KEYS.get(site), NAMES.get(site)
         self.by_id = site == "newznab"
         self.most = 100 if self.by_id else 50
         self.most_asks = self.most_grabs = None     # in a day. None: no limit
@@ -69,7 +71,10 @@ class Indexer:
             '      <subcat id="{}" name="{}"/>\n'.format(a, b) for a, b in subs)) for i, n, subs in CATEGORIES)
         return as_xml('<caps>\n  <server version="1.2" title={} url="{}/"/>\n  <limits max="{}" default="{}"/>\n  <retention days="5800"/>\n'
                       '  <registration available="no" open="no"/>\n  <searching>\n{}  </searching>\n  <categories>\n{}  </categories>\n</caps>\n'.format(
-                          quoteattr(NAMES[self.site]), r.base, self.most, self.most, searching, categories))
+                          quoteattr(self.name), r.base, self.most, self.most, searching, categories))
+
+    def posts(self):
+        return [p for p in self.world.posts if self.site in p.sites]
 
     def search(self, r, what):
         now, found = self.world.now(), []
@@ -80,8 +85,8 @@ class Indexer:
         if not self.by_id and ids and not words:
             return error(201, "Incorrect parameter")
         maxage = r.number("maxage", 0)
-        for p in self.world.posts:
-            if self.site not in p.sites or p.posted > now or (maxage and p.posted < now - maxage * DAY):
+        for p in self.posts():
+            if p.posted > now or (maxage and p.posted < now - maxage * DAY):
                 continue
             film = p.title.kind == "film"
             if (what == "movie" and not film) or (what == "tvsearch" and film):
@@ -103,10 +108,10 @@ class Indexer:
             # What was used, and what is allowed. Half of the real ones write capitals in the middle.
             names = ("apicurrent", "apimax", "grabcurrent", "grabmax") if self.by_id else ("apiCurrent", "apiMax", "grabCurrent", "grabMax")
             numbers = (self.asks, self.most_asks, self.grabs, self.most_grabs)
-            limits = "    <newznab:apilimits {}/>\n".format(" ".join('{}="{}"'.format(k, n) for k, n in zip(names, numbers) if n is not None))
-        return as_xml('<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">\n  <channel>\n'
-                      '    <title>{}</title>\n    <description>{} API results</description>\n    <link>{}/</link>\n{}    <newznab:response offset="{}" total="{}"/>\n{}  </channel>\n</rss>\n'.format(
-                          NAMES[self.site], NAMES[self.site], r.base, limits, start, len(found), items), kind="application/rss+xml; charset=utf-8")
+            limits = "    <{}:apilimits {}/>\n".format(self.prefix, " ".join('{}="{}"'.format(k, n) for k, n in zip(names, numbers) if n is not None))
+        return as_xml('<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:{0}="{1}">\n  <channel>\n'
+                      '    <title>{2}</title>\n    <description>{2} API results</description>\n    <link>{3}/</link>\n{4}    <{0}:response offset="{5}" total="{6}"/>\n{7}  </channel>\n</rss>\n'.format(
+                          self.prefix, self.schema, self.name, r.base, limits, start, len(found), items), kind="application/rss+xml; charset=utf-8")
 
     @staticmethod
     def is_season(p, season, episode):

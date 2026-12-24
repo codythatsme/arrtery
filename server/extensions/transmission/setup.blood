@@ -1,0 +1,44 @@
+/// How this Transmission is set up: how old it is, where it puts things, and what of it would hurt.
+namespace transmission
+
+struct Setup { hints: Vec<str> = [], folder: str = "", until_whole: str = "", labels_with_it: bool = false }
+
+/// The first with labels, 3.0, and the first that takes them together with a torrent, 4.0.
+const OLDEST: u64 = 16
+const TAKES_LABELS: u64 = 17
+
+const TEN_MINUTES: u64 = 600_000_000_000
+fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let now = std.sys.Clock.now()
+    let known = memory.with { mut m => m.setup_at_hand(now) }
+    if known is .Some(s) { return s.clone() }
+    let body = ask_facts(c, memory, "session_get", [])?
+    let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
+    let n = facts_in(doc.root())
+    let version = number(n, "rpc_version")
+    if version == 0 { fail c.stranger() }
+    if version < OLDEST { fail snag(.Setup, "This Transmission is too old. arrtery needs 3.0 or newer, because older ones have no labels.") }
+    let s = Setup { folder: said(n, "download_dir"), until_whole: if yes(n, "incomplete_dir_enabled") { said(n, "incomplete_dir") } else { "" }, labels_with_it: version >= TAKES_LABELS, hints: hints_from(n) }
+    memory.with { mut m =>
+        m.setup = .Some(s.clone())
+        m.setup_at = now
+        // One that never asks for its number on a question has not said yet how it wants to be spoken to.
+        if version >= 18 { m.newer = true }
+    }
+    s
+}
+fn Memory.setup_at_hand(m: Memory, now: u64) -> Option<Setup> { if now < m.setup_at + TEN_MINUTES { m.setup.clone() } else { .None } }
+
+/// Settings that would hurt.
+fn hints_from(n: std.json.DocNode) -> Vec<str> {
+    let most = number(n, "download_queue_size")
+    if !yes(n, "download_queue_enabled") || yes(n, "queue_stalled_enabled") || most == 0 || most >= 10 { return [] }
+    ["Transmission downloads no more than $most at once, and counts those that nobody has as well. A few of them, and nothing else moves. Switch on “queue-stalled-enabled” in its settings, or let it download more at once."]
+}
+
+fn joined(top: str, name: str) -> str { if top.ends_with("/") { "$top$name" } else { "$top/$name" } }
+/// Ours go into a folder of their own beside the others.
+fn folder_for(s: Setup) -> str { joined(s.folder, "arrtery") }
+fn places_of(kit: arrtery.Kit, s: Setup) -> torrents.Places {
+    torrents.Places { client: "Transmission", top: s.folder.clone(), kit: arrtery.Kit { settings: kit.settings.clone(), roots: kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
+}

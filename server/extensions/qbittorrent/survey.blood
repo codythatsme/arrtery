@@ -1,0 +1,153 @@
+/// Everything qBittorrent has. It says all of it once, and after that only what is new.
+namespace qbittorrent
+
+/// One torrent, whoever added it. `word`: its state, as qBittorrent calls it.
+struct Torrent {
+    hash: str
+    name: str = ""
+    word: str = ""
+    tags: Vec<str> = []
+    folder: str = ""                      // where its files go in the end
+    until_whole: str = ""                 // and where they are before that, when it is somewhere else
+    got: u64 = 0
+    bytes: u64 = 0                        // of what is wanted of it
+    left: u64 = 0
+    all: u64 = 0                          // with what is not
+    ratio: u64 = 0                        // in thousandths
+    shared: Option<u64> = .None           // for so many seconds. Older ones do not say
+    most_ratio: Option<u64> = .None       // when it stops by itself, going by what counts for it
+    most_seconds: Option<u64> = .None
+    both: bool = false
+    said: str = ""                        // why it stopped, where it says so
+}
+
+/// A minus is how it says "none" and "not known".
+fn number_in(n: std.json.DocNode, key: str) -> Option<f64> {
+    let x = std.num.parse_f64(arrtery.text(n, key).trim()) ?? return .None
+    if x >= 0.0 && x < 1_000_000_000_000_000.0 { .Some(x) } else { .None }
+}
+fn whole_in(n: std.json.DocNode, key: str) -> Option<u64> { if number_in(n, key) is .Some(x) { .Some(x.to_u64()) } else { .None } }
+fn thousandths_in(n: std.json.DocNode, key: str) -> Option<u64> { if number_in(n, key) is .Some(x) && x < 1_000_000.0 { .Some((x * 1_000.0 + 0.5).to_u64()) } else { .None } }
+
+/// Takes in what is said of it, and leaves alone what is not mentioned.
+fn Torrent.hear(mut t: Torrent, n: std.json.DocNode) {
+    if n.get("name") is .Some(_) { t.name = arrtery.text(n, "name") }
+    if n.get("state") is .Some(_) { t.word = arrtery.text(n, "state") }
+    if n.get("tags") is .Some(_) { t.tags = arrtery.text(n, "tags").split(",").map({ x => x.trim() }).filter({ x => x != "" }) }
+    if n.get("save_path") is .Some(_) { t.folder = arrtery.text(n, "save_path") }
+    if n.get("download_path") is .Some(_) { t.until_whole = arrtery.text(n, "download_path") }
+    if n.get("completed") is .Some(_) { t.got = whole_in(n, "completed") ?? 0 }
+    if n.get("size") is .Some(_) { t.bytes = whole_in(n, "size") ?? 0 }
+    if n.get("amount_left") is .Some(_) { t.left = whole_in(n, "amount_left") ?? 0 }
+    if n.get("total_size") is .Some(_) { t.all = whole_in(n, "total_size") ?? 0 }
+    if n.get("ratio") is .Some(_) { t.ratio = thousandths_in(n, "ratio") ?? 0 }
+    if n.get("seeding_time") is .Some(_) { t.shared = whole_in(n, "seeding_time") }
+    if n.get("max_ratio") is .Some(_) { t.most_ratio = thousandths_in(n, "max_ratio") }
+    // In minutes.
+    if n.get("max_seeding_time") is .Some(_) { t.most_seconds = if whole_in(n, "max_seeding_time") is .Some(m) { .Some(m * 60) } else { .None } }
+    if n.get("share_limits_mode") is .Some(_) { t.both = arrtery.text(n, "share_limits_mode") == "MatchAll" }
+    if n.get("error") is .Some(_) { t.said = arrtery.text(n, "error") }
+}
+
+/// Asks what is new. A list that is not all there is no list.
+fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let rid = memory.with { mut m => m.rid }
+    let body = get(c, memory, "sync/maindata?rid=$rid")?
+    let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
+    if doc.root().get("rid") is .None { fail arrtery.Snag { cause: .Unclear, said: "qBittorrent did not say what it has." } }
+    let now = std.sys.Clock.now()
+    memory.with { mut m =>
+        m.hear(doc.root())
+        m.seen_at = now
+    }
+}
+fn Memory.hear(mut m: Memory, n: std.json.DocNode) {
+    m.rid = arrtery.number(n, "rid")
+    if arrtery.yes(n, "full_update") {
+        m.all = Map.new()
+        m.categories = Map.new()
+    }
+    if n.get("torrents") is .Some(all) {
+        let i = all.fields()
+        while i.next(all) is .Some(f) {
+            let hash = std.text.lower(f.key_str())
+            let t = m.all.get_cloned(hash) ?? Torrent { hash: hash.clone() }
+            t.hear(f.value)
+            m.all.insert(hash, t)
+        }
+    }
+    if arrtery.yes(n, "full_update") { m.notes.keep(m.all.keys()) }
+    if n.get("categories") is .Some(all) {
+        let i = all.fields()
+        while i.next(all) is .Some(f) { m.categories.insert(f.key_str(), arrtery.text(f.value, "savePath")) }
+    }
+    arrtery.each(n, "torrents_removed", { x => if x.as_str() is .Some(hash) { m.forget(std.text.lower(hash)) } })
+    arrtery.each(n, "categories_removed", { x => if x.as_str() is .Some(name) { let _ = m.categories.remove(name) } })
+    if n.get("server_state") is .Some(s) {
+        if s.get("free_space_on_disk") is .Some(_) { m.free = whole_in(s, "free_space_on_disk") }
+        // Without the network that finds others by itself this says nothing, and `Setup` knows whether that is on.
+        if s.get("connection_status") is .Some(_) { m.alone = arrtery.text(s, "connection_status") == "disconnected" }
+    }
+}
+
+/// With less than this it cannot go on. It has no word for it: each torrent stops with an error when its turn comes.
+const NO_ROOM: u64 = 100_000_000
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
+fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
+fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
+fn full() -> arrtery.Snag { snag(.Storage, "qBittorrent's disk is full.") }
+fn cut_off() -> arrtery.Snag { snag(.Offline, "qBittorrent is connected to nobody. If it goes through a VPN, look whether that is up.") }
+
+/// Why nothing at all moves there.
+fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Snag> {
+    if m.free is .Some(n) && n < NO_ROOM { return .Some(full()) }
+    if m.alone && s.finds_others { .Some(cut_off()) } else { .None }
+}
+
+/// What is going on with it, in words. They change only when something does.
+fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Snag>) -> arrtery.State {
+    match t.word {
+        "uploading" | "stalledUP" | "forcedUP" | "queuedUP" | "pausedUP" | "stoppedUP" => .Done
+        "pausedDL" | "stoppedDL" => waits(.Paused, "Somebody stopped this one in qBittorrent.")
+        "missingFiles" => waits(.Storage, "qBittorrent does not find the files it had of this. If their disk is back, choose “Force recheck” for it there.")
+        "error" => {
+            if stands is .Some(s) && s.cause == .Storage { return .Waiting { on: s.clone() } }
+            waits(.Storage, if t.said.trim() == "" { "qBittorrent stopped this one because it could not read or write its files. Its own log says why." } else { "qBittorrent stopped this one. It says: “${t.said.trim()}”" })
+        }
+        "queuedDL" => waits(.Turn, "Others go first in qBittorrent.")
+        "checkingUP" | "checkingDL" | "checkingResumeData" | "queuedForChecking" => works("Checking what is there")
+        "allocating" => works("Making room for it")
+        "moving" => works("Putting it in its folder")
+        "metaDL" | "forcedMetaDL" | "downloading" | "forcedDL" | "stalledDL" => {
+            if stands is .Some(s) { return .Waiting { on: s.clone() } }
+            if t.word is "metaDL" | "forcedMetaDL" { waits(.Supply, "It came as a magnet link, and nobody has said yet what is in it.") } else if nowhere { waits(.Supply, "Nobody who has it is there right now.") } else { works("Downloading") }
+        }
+        _ => waits(.Unclear, "qBittorrent says “${t.word}” of it, and arrtery does not know that word.")
+    }
+}
+fn Torrent.is_resting(t: Torrent) -> bool { t.word is "pausedUP" | "stoppedUP" | "error" | "missingFiles" }
+/// Whether it was shared for as long as its limits say. A half of a percent and a minute are how it rounds.
+fn Torrent.has_enough(t: Torrent) -> bool {
+    let u = torrents.Until { ratio: t.most_ratio, seconds: t.most_seconds, both: t.both }
+    // An old one stops by itself and does not say for how long it shared.
+    u.is_over(t.ratio + 5, if t.shared is .Some(s) { s + 60 } else if t.is_resting() { std.u64.MAX } else { 0 })
+}
+
+fn held_of(t: Torrent, state: arrtery.State, stands: bool) -> torrents.Held {
+    // While it only knows a name and a hash there is nothing left to fetch either.
+    let whole = t.left == 0 && t.bytes > 0 && !(t.word.ends_with("DL") || t.word is "downloading" | "allocating" | "checkingResumeData" | "unknown")
+    torrents.Held {
+        hash: t.hash.clone(), name: t.name.clone(), folder: t.folder.clone(), orders: torrents.orders_in(t.tags), got: t.got, bytes: t.bytes
+        state: state.clone(), whole, enough: whole && t.has_enough(), stopped: t.is_resting(), may_go_on: t.word == "error" && !stands
+    }
+}
+fn Memory.held(mut m: Memory, s: Setup) -> Vec<torrents.Held> {
+    let stands = m.stands_still(s)
+    let out: Vec<torrents.Held> = []
+    for t in m.all.values() {
+        let silent = t.word is "stalledDL" | "metaDL" | "forcedMetaDL"
+        let nowhere = (silent || t.word is "downloading" | "forcedDL") && m.notes.gets_nowhere(t.hash, t.got, silent)
+        out.push(held_of(t, m.notes.judge(t.hash, state_of(t, nowhere, stands)), stands is .Some(_)))
+    }
+    out
+}

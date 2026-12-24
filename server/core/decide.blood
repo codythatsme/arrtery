@@ -302,6 +302,7 @@ fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
     let liked = v.why.count({ w => w is .Preferred { .. } })
     v.rank = [
         look, if r.bare { 1 } else { 0 }, resort, odds,
+        b.turn_of(c.offer.kind),
         // One post with six wanted episodes before six posts with one.
         1_000_000 - std.num.min(v.units.len(), 1_000_000),
         1_000 - std.num.min(liked, 1_000),
@@ -311,6 +312,25 @@ fn Board.judge(b: Board, at: u64, c: Candidate) -> Verdict {
         std.u64.MAX - c.offer.posted,
     ]
     v
+}
+
+/// Whose turn it is to fetch something of this kind: how far down the owner's list the first grabber stands that takes it.
+/// Kinds have different grabbers, so this is where that list says which kind goes first. Whoever cannot work just now comes
+/// after everybody who can.
+fn Board.turn_of(b: Board, kind: str) -> u64 {
+    let later = b.desks.len() * 2
+    for i in 0..b.desks.len() {
+        if !b.desks[i].accepts.contains(kind) { continue }
+        if b.desks[i].snag is .None { return i }
+        if later == b.desks.len() * 2 { later = b.desks.len() + i }
+    }
+    later
+}
+/// Whether a moment is worth waiting: the grabber whose turn it is was not looked at since arrtery started, and another one
+/// was. Without this the last in the owner's list gets everything that is due in the first seconds.
+pub fn Board.waits_for_first(b: Board, kind: str) -> bool {
+    for d in b.desks { if d.accepts.contains(kind) && d.snag is .None { return !d.met && b.desks.any({ x => x.met }) } }
+    false
 }
 
 /// The units a post can really hold: not those that were still to come when it was posted.
@@ -489,7 +509,8 @@ fn Board.odds(b: Board, c: Candidate, mut v: Verdict) -> u64 {
             worse += 1
         }
     }
-    if c.offer.posted > 0 {
+    // Age is only a guess at how much of it is left, for where nobody can say who has it.
+    if c.offer.posted > 0 && c.offer.copies is .None {
         let age = b.now - std.num.min(b.now, c.offer.posted)
         if age > OLD {
             v.why.push(.Old)

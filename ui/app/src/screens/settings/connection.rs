@@ -227,9 +227,10 @@ fn ways(l: &Look, form: &Form) -> El {
 fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
     let (title, why) = match it.role {
         Role::Source => ("Which one goes first", "When two have an equally good copy, the first one gets it."),
-        Role::Grabber => {
-            ("Which one goes first", "When two can fetch the same thing, the first one does. The next takes over when it cannot.")
-        }
+        Role::Grabber => (
+            "Which one goes first",
+            "What the first one can get is fetched there. The next takes over when that comes to nothing, or when the first cannot work just now.",
+        ),
         _ => ("Which one goes first", "The first one is asked first, and the next only when it has nothing."),
     };
     let mut list = col().role("list").label(title).w_full();

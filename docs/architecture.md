@@ -22,7 +22,7 @@ arrtery is one server process and one app. The server is a small core that knows
 
 | Package | Knows | May use |
 |---|---|---|
-| `arrtery` | The public interface. The only package an extension imports. | nothing |
+| `arrtery` | The public interface, and all that an extension ever sees of arrtery. | nothing |
 | `parse` | Release names. Pure text in, facts out. | nothing |
 | `media` | What is in a video file: length, picture, languages. It asks for a few pieces of it. Bytes in, facts out. | nothing |
 | `captions` | What is in a file of subtitles: words and their times, whichever way they were written and saved. It cleans them, says which language they are in as far as words can, and writes them. Bytes in, text out. | nothing |
@@ -31,7 +31,8 @@ arrtery is one server process and one app. The server is a small core that knows
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
-| `extensions/*` | One outside service each. | `arrtery` |
+| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read, and `torrents`, what is in a torrent and how long it is shared. They have no more access than an extension has. | `arrtery` |
+| `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents` |
 | `app` | Wiring. The one package that names extensions. | all |
 
 Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and `trial/*`. An extension's tests may use `native` too: they meet the pretend world over the real `Curl`.
@@ -70,7 +71,9 @@ Want ──approved──▶ wanted Units ──seek──▶ Offers ──decid
 
 ## What decides between offers
 
-In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (age, source's own hint, how its neighbours did), closeness to the wanted size, repack over original, source preference. No scores for people to tune. What will not do is listed after them, nearest first: what was tried before, then what misses the size by least. The status of a unit says how far off that one is, and whether another size would do.
+In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (its age, or how many have it where that is known, and how its neighbours did), whose turn it is, closeness to the wanted size, repack over original, source preference. No scores for people to tune.
+
+The order of the downloaders in Settings says whose turn it is. Where one is for Usenet and another for torrents, that order says which of the two goes first, and the second takes over when nothing at the first is any good, when what it had came to nothing, and when the first one cannot work. In the first seconds after a start nobody gets what is the turn of a downloader that was not looked at yet. What will not do is listed after them, nearest first: what was tried before, then what misses the size by least. The status of a unit says how far off that one is, and whether another size would do.
 
 A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything.
 
@@ -113,6 +116,18 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 - A finished job that somebody else began becomes an order when the owner wants it filed (`Order.goes_by`). Its files are copied, and its grabber is asked for nothing else.
 
 What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), and `Disk`, `Names` and `Sources` (`app`, over `native`, `parse` and the extensions). `app.Disk.Rooted` is the disk, and wants to be told where grabbers put things: `app.Overheard` around each of them does that. `core.ledger_laws` says what a ledger must keep; run it against every one.
+
+## Torrents
+
+Three extensions, and nothing in `core` knows what a torrent is: `torznab` finds them, `qbittorrent` and `transmission` fetch them. What both programs have in common is in `server/shared/torrents`, as pure rules over plain structs, so another program needs only the words for it.
+
+- **One torrent is there once, however many want it.** An order travels as a tag, `[k3-17]`, and in the name of the folder its torrent gets for itself. The tag goes when the order is over; the folder's name stays and says for good that arrtery began this and may end it. So nothing about sharing has to be remembered here, and a restart, or weeks without arrtery, change nothing.
+- **What a person added is theirs**, also when an order asks for the same torrent: it gets a tag, which goes again, and nothing else is touched. When they switched some of its files off, another copy is looked for.
+- **Lent while it is shared, yours after that.** The library gets a second name for the file, or a copy on another disk, as soon as that file is whole. When sharing is over the program is told to stop, and what nobody has taken yet is moved. What was let go is deleted with its files once it was shared for long enough.
+- **For how long** is one choice with a default that needs no question: until as much is given back as was taken, and two weeks at most. What a site asks for comes with the parcel (`Parcel.extras`) and goes first. In qBittorrent both are the torrent's own limits, where a person sees and may change them. Transmission knows no limit of days, so there a label says what was meant and arrtery counts.
+- **One that nobody has** waits with `Supply`, whatever its site said about how many share it. Somebody who promises and sends nothing does not make it look alive (`Notes.gets_nowhere`). After ten minutes another is tried beside it, and after six hours it is given up, a day or three for what matters less.
+- **A source looks into what it hands over.** A `.torrent` has to hold a video of about the size that was promised. A magnet link says nothing, so the same is asked as soon as somebody has told the program what is in it.
+- **A folder that was one order's own stays behind empty**, weeks after arrtery let go of what was in it. Once a day `app.clear_husks` removes those whose order has been over for a day. No grabber has to know of it.
 
 ## Looking and fetching
 

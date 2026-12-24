@@ -29,6 +29,7 @@ pub fn fetch_things(home: str, development: bool) needs { native.Db, native.Disk
         scope {
             let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             let known: Vec<u64> = []
+            let swept: u64 = 0
             let tonight = fork { provide { Sources.Lined(0), NamedSources } { seek(true, development) } }
             let later = fork { provide { Sources.Lined(2), NamedSources } { seek(false, development) } }
             let closer = fork { provide { Sources.Lined(0) } { fill_pages() } }
@@ -43,8 +44,14 @@ pub fn fetch_things(home: str, development: bool) needs { native.Db, native.Disk
                     let t: std.tasks.Task<(), std.tasks.NoError> = fork { if source { keep_source(id, home, development) } else { keep_grabber(id, home, development) } }
                     all.push_linear(move t)
                 }
+                // Empty folders are looked for once a day, as soon as somebody has said where.
+                if Now.seconds() >= swept + 86_400 && !Puts.folders().is_empty() {
+                    swept = Now.seconds()
+                    let n = clear_husks() catch { arrtery.Snag { said, .. } => { problem("Looking for empty folders: $said"); 0 } }
+                    if n > 0 { note("$n empty folders of downloads that are long over are gone.") }
+                }
                 // Whoever connects something tells the crew. The rest is for what nobody told.
-                if !Calls.rest(CREW, 60_000) { break }
+                if !Calls.rest(CREW, if development { 2_000 } else { 60_000 }) { break }
             }
             tonight.join_ok()
             later.join_ok()

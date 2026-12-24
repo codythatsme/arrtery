@@ -23,44 +23,6 @@ fn titles(p: arrtery.Page) -> Vec<str> { p.offers.map({ o => o.title.clone() }) 
 
 // ---- the site and what it can do ----------------------------------------------------------------
 
-test "an address is taken the way a site shows it" {
-    for (given, api) in [("https://api.example.org", "https://api.example.org/api"), (" https://example.org/api/ ", "https://example.org/api"), ("example.org", "https://example.org/api"),
-        ("https://example.org/api?t=search&apikey=abc", "https://example.org/api"), ("http://192.0.2.10:5076/newznab/", "http://192.0.2.10:5076/newznab/api")] {
-        assert site_at(given).api == api
-    }
-    assert site_at("https://me:word@example.org/api").host == "example.org"
-}
-fn site_at(address: str) -> Site {
-    let k = kit()
-    k.settings.insert("address", address.clone())
-    Site.of(k)
-}
-
-test "what a site can do is read from what it says, and older ones say little" {
-    let .Some(c) = read_caps(std.bytes.of_str(CAPS)) else { fail std.NotFound {} }
-    assert c == Caps { title: "Example Index", most: 3, tv: ["q", "tvdbid", "tvmazeid", "season", "ep"], films: ["q", "imdbid"], tv_in: [5000, 5070], films_in: [2000, 2040] }
-    // The example in the description of the API, which ends in a tag it never began.
-    let .Some(old) = read_caps(b"<caps><limits max=\"100\"/><searching><tv-search available=\"yes\"/><movie-search available=\"no\"/></searching><categories><category id=\"2000\" name=\"Movies\"/><category id=\"1000002\" name=\"TV\"><subcat id=\"1000003\" name=\"Nordic\"/></category></categories></caps></xml>") else { fail std.NotFound {} }
-    assert old.tv == ["q", "season", "ep"] && old.films == [] && old.films_in == [2000] && old.tv_in == [1_000_002]
-    assert read_caps(b"<rss><channel/></rss>") is .None && read_caps(b"") is .None
-}
-
-test "a film or show is asked for by number first, and then by each of its names" {
-    let .Some(c) = read_caps(std.bytes.of_str(CAPS)) else { fail std.NotFound {} }
-    let film = arrtery.Query { want: .Film, names: ["Dr. Ampersand's Løst & Found", "dr ampersands lost and found"], year: .Some(2024), ids: [arrtery.Pair { key: "tmdb", value: "7" }, arrtery.Pair { key: "imdb", value: "tt0058935" }] }
-    assert ways(film, c) == [Way { params: "t=movie&imdbid=0058935&cat=2000,2040", sure: true }, Way { params: "t=movie&q=Dr%20Ampersands%20Lost%20and%20Found%202024&cat=2000,2040" }]
-    assert ways(show(.Season { season: 2 }), c) == [Way { params: "t=tvsearch&tvdbid=501&season=2&cat=5000,5070", sure: true }, Way { params: "t=search&q=Harbour%20Lights%20S02&cat=5000,5070" }, Way { params: "t=search&q=Havnelys%20S02&cat=5000,5070" }]
-    assert ways(show(.Episode { season: 2, episode: 11 }), c)[0..2].to_vec() == [Way { params: "t=tvsearch&tvdbid=501&season=2&ep=11&cat=5000,5070", sure: true }, Way { params: "t=search&q=Harbour%20Lights%20S02E11&cat=5000,5070" }]
-    assert ways(show(.Day { date: "2026-12-24" }), c)[0..2].to_vec() == [Way { params: "t=tvsearch&tvdbid=501&season=2026&ep=12%2F24&cat=5000,5070", sure: true }, Way { params: "t=search&q=Harbour%20Lights%202026%2012%2024&cat=5000,5070" }]
-    assert ways(arrtery.Query { want: .Words, names: ["紙の彗星 05"] }, c) == [Way { params: "t=search&q=%E7%B4%99%E3%81%AE%E5%BD%97%E6%98%9F%2005&cat=5000,5070,2000,2040" }]
-    // A site that only knows words, and one that says nothing of categories.
-    assert ways(show(.Season { season: 2 }), Caps {}) == [Way { params: "t=search&q=Harbour%20Lights%20S02" }, Way { params: "t=search&q=Havnelys%20S02" }]
-    // One that knows the number and cannot count seasons would answer with all there is.
-    assert !ways(show(.Season { season: 2 }), Caps { tv: ["q", "tvdbid"] })[0].sure
-}
-
-// ---- looking ------------------------------------------------------------------------------------
-
 test "offers say what they are, and never carry the key" {
     let more = "<newznab:attr name=\"size\" value=\"4294967295\"/><newznab:attr name=\"grabs\" value=\"12\"/><newznab:attr name=\"password\" value=\"1\"/><newznab:attr name=\"usenetdate\" value=\"Wed, 23 Dec 2026 23:30:00 -0100\"/>"
     let bare = "<item><title>Harbour.Lights.S02E11 &amp; more</title><guid isPermaLink=\"false\">abc</guid><pubDate>Thu, 24 Dec 2026 20:00:00 +0200</pubDate><enclosure url=\"https://indexer.example/getnzb/abc.nzb&amp;i=1&amp;r=s3cret\" length=\"77\" type=\"application/x-nzb\"/></item>"
@@ -97,7 +59,7 @@ test "what a site does not find by number is looked for by words" {
     // Nothing on the page goes by any of its names, and nothing says otherwise: here it is, and words are tried as well.
     provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(by, feed(900, [item("q", "What.Is.New.2026", at(1), "")]))]) } { provide { Newznab(kit()) } {
         let p = arrtery.Source.find(show(.Season { season: 2 }), "")?
-        assert p.offers.len() == 1 && At.read(p.more) == At { way: 1 }
+        assert p.offers.len() == 1 && p.more.starts_with("1 0")
     } }
 }
 
@@ -120,15 +82,10 @@ test "an answer that stops in the middle keeps what came whole" {
     let by = "t=tvsearch&tvdbid=501&season=2&cat=5000,5070&extended=1&limit=3"
     provide { std.sys.Clock.Test, arrtery.Web.Canned([told("t=caps", CAPS), told(by, cut), told(by, whole[0..80].clone())]) } { provide { Newznab(kit()) } {
         let p = arrtery.Source.find(show(.Season { season: 2 }), "")?
-        assert titles(p) == ["Harbour.Lights.S02E01"] && At.read(p.more).offset == 1
+        assert titles(p) == ["Harbour.Lights.S02E01"] && p.more.starts_with("0 1 ")
         assert (try arrtery.Source.find(show(.Season { season: 2 }), "")) is .Err(arrtery.Snag { cause: .Offline, .. })
     } }
 }
-test "a control character in a title does not cost the page" {
-    let f = read_feed(b"<rss><channel><item><title>A\x01B</title><guid>g</guid></item><item><title><![CDATA[C & D]]></title><guid>https://x.example/details/h?a=1</guid></item></channel></rss>")
-    assert f.items.map({ i => i.offer.title.clone() }) == ["AB", "C & D"] && f.items[1].offer.key == "h" && f.whole
-}
-
 test "what is new is what came since the last look, however many pages that takes" {
     let q = arrtery.Query { want: .Newest }
     let all = "t=search&cat=5000,5070,2000,2040&extended=1&limit=3"
@@ -154,19 +111,27 @@ test "what is new is what came since the last look, however many pages that take
     } }
 }
 test "after a long time away the newest are read for so long and no longer" {
-    let page = feed(9_999, [item("x1", "X", at(20), ""), item("x2", "X", at(20), ""), item("x3", "X", at(20), "")])
+    let page = [feed(9_999, [item("x$n", "X", at(20), ""), item("y$n", "X", at(20), ""), item("z$n", "X", at(20), "")]) for n in 0..10u64]
     let all = "t=search&cat=5000,5070,2000,2040&extended=1&limit=3"
-    let web: Vec<arrtery.Exchange> = [told("t=caps", CAPS), told(all, page)]
-    for n in 1..PAGES { web.push(told("$all&offset=${n * 3}", page)) }
+    let web: Vec<arrtery.Exchange> = [told("t=caps", CAPS), told(all, page[0])]
+    for n in 1..10u64 { web.push(told("$all&offset=${n * 3}", page[n])) }
+    // One that has a single page and shows it whatever is asked for is asked twice, and not ten times.
+    web.append_cloned([told(all, page[0]), told("$all&offset=3", page[0])].to_vec())
     provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Newznab(kit()) } {
-        let p = arrtery.Source.find(arrtery.Query { want: .Newest }, "${moment(at(1))} gone")?
-        assert p.offers.len() == 3
+        let since = "${sites.moment(at(1))} gone"
+        assert arrtery.Source.find(arrtery.Query { want: .Newest }, since)?.offers.len() == 30
+        assert arrtery.Source.find(arrtery.Query { want: .Newest }, since)?.offers.len() == 3
         assert arrtery.Canned.unmet() == []
     } }
 }
 
 // ---- no -----------------------------------------------------------------------------------------
 
+test "a site that writes the password itself is believed, and nobody else reads it" {
+    let r = sites.Raw { title: "A", guid: "https://x.example/details/h?a=1", attrs: [arrtery.Pair { key: "password", value: "sesame" }] }
+    let .Some(i) = item_of(r) else { fail std.NotFound {} }
+    assert i.offer.key == "h" && i.offer.notes == [] && i.keep == [arrtery.Pair { key: PASSWORD, value: "sesame" }]
+}
 test "every way of saying no is understood, and none of them repeats the key" {
     let q = "t=search&cat=5000,5070,2000,2040&extended=1&limit=3"
     let now: u64 = 1_000_000
@@ -225,11 +190,4 @@ test "a site that will not say what it can do is asked by words, and asked what 
         let _ = arrtery.Source.find(q, "")?
         assert arrtery.Canned.unmet() == []
     } }
-}
-test "days are read whatever the zone, and nonsense is no day" {
-    assert moment("Thu, 24 Dec 2026 18:00:00 +0000") == 1_798_135_200
-    assert moment("24 Dec 2026 20:00 +0200") == 1_798_135_200 && moment("Thu, 24 Dec 2026 13:00:00 EST") == 1_798_135_200 && moment("Thu, 24 December 2026 18:00:00 GMT") == 1_798_135_200
-    for bad in ["", "yesterday", "Thu, 31 Feb 2026 18:00:00 +0000", "Thu, 24 Dec 2026", "Thu, 24 Dec 2026 99:00:00 +0000", "Thu, 24 Dec 26 18:00:00 +0000", "Thu, 24 Dec 1950 18:00:00 +0000"] { assert moment(bad) == 0 }
-    // A zone nobody can read is Greenwich. A letter of two bytes across the cut once ended arrtery.
-    for odd in ["+1é2", "-é00", "+aé0", "é", "+00000"] { assert moment("Thu, 24 Dec 2026 18:00:00 $odd") == 1_798_135_200 }
 }

@@ -9,19 +9,21 @@ class Fetching(Library):
     """A household with folders, one site and one client, and nothing in them. The client needs a second for a download."""
     seconds = 1
     sites = ("newznab",)
+    grabbers = ("sabnzbd",)
+    # What somebody fills in, by what the world calls them.
+    FORMS = {"torznab": ("torznab", "address", "key"), "torznab2": ("torznab", "address", "key"), "qbittorrent": ("qbittorrent", "address", "name", "password"), "transmission": ("transmission", "address", "name", "password"), "sabnzbd": ("sabnzbd", "address", "key")}
 
     def setUp(self):
         super().setUp()
         self.world("sab", seconds=self.seconds)
         self.choose()
         self.ids = {}
-        for s in self.sites:
-            self.ids[s] = self.connect("newznab", s)
-        self.ids["sabnzbd"] = self.connect("sabnzbd", "sabnzbd")
+        for s in self.sites + self.grabbers:
+            self.ids[s] = self.connect(self.FORMS.get(s, ("newznab",))[0], s)
 
-    def connect(self, part, service):
+    def connect(self, part, service, **more):
         s = self.world.key(service)
-        return self.api("POST", "/api/connections", {"part": part, "settings": {"address": s["address"], "key": s["key"]}})["id"]
+        return self.api("POST", "/api/connections", {"part": part, "settings": dict({k: s[k] for k in self.FORMS.get(service, (part, "address", "key"))[1:]}, **more)})["id"]
 
     def named(self, key):
         """What the world knows about a title."""

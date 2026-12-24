@@ -1,0 +1,191 @@
+/// One site, and looking for something there.
+namespace sites
+
+/// Where the site is, and what must never be said aloud. `of`: what it is, as "a Newznab site".
+pub struct Site { api: str, key: str, host: str, of: str }
+
+/// People paste what their site shows them: with "/api" and without, with a "?" and a key behind it. `usual`: what an
+/// address begins with when it does not say.
+pub fn Site.of(kit: arrtery.Kit, what: str, usual: str) -> Site {
+    let address = kit.setting("address").trim().split("?")[0].trim()
+    let key = kit.setting("key").trim()
+    if address.is_empty() { return Site { api: "", key, host: "", of: what.clone() } }
+    if !address.contains("://") { address = "$usual://$address" }
+    while address.ends_with("/") { address = address[0..address.len() - 1].clone() }
+    let host = address.split("://")[1].split("/")[0].split("@")
+    Site { api: if address.ends_with("/api") { address } else { "$address/api" }, key, host: host[host.len() - 1].clone(), of: what.clone() }
+}
+
+/// What an extension makes of one thing in a list. `.None`: it is of no use.
+pub struct Item {
+    offer: arrtery.Offer
+    ids: Vec<arrtery.Pair> = []           // what the site says it is: "tvdb", "tvmaze", "imdb" or "tmdb"
+    keep: Vec<arrtery.Pair> = []          // what has to be remembered for when it is fetched, and nobody may see
+}
+
+/// What is new, or whatever fits. `read` says what one thing in a list is.
+pub fn find(s: Site, memory: std.sync.Mutex<Memory>, query: arrtery.Query, after: str, read: (Raw) -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let c = caps_of(s, memory)?
+    if query.want == .Newest { newest(s, memory, c, after, read)? } else { search(s, memory, c, query, after, read)? }
+}
+
+/// What is known of the site for as long as arrtery runs. Losing it costs a question or two.
+pub struct Memory { caps: Option<Caps> = .None, asked: u64 = 0, kept: Vec<Kept> = [] }
+struct Kept { key: str, what: Vec<arrtery.Pair> }
+pub fn open_memory() -> std.sync.Mutex<Memory> { std.sync.Mutex.new(Memory {}) }
+pub fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
+/// What was to be remembered of an offer. `.None`: it is long ago, or arrtery was stopped since.
+pub fn recall(memory: std.sync.Mutex<Memory>, key: str) -> Option<Vec<arrtery.Pair>> { memory.with { mut m => m.kept_of(key) } }
+fn Memory.kept_of(m: Memory, key: str) -> Option<Vec<arrtery.Pair>> { if m.kept.find_index({ k => k.key == key }) is .Some(i) { .Some(m.kept[i].what.clone()) } else { .None } }
+
+const DAY_NS: u64 = 86_400_000_000_000
+
+fn caps_of(s: Site, memory: std.sync.Mutex<Memory>) -> Caps needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let now = std.sys.Clock.now()
+    let known = memory.with { mut m => if now - std.num.min(now, m.asked) < DAY_NS { m.caps.clone() } else { Option<Caps>.None } }
+    if known is .Some(c) { return c.clone() }
+    let body = s.ask("t=caps", 1_048_576)?
+    if is_page(body) { fail arrtery.Snag { cause: .Setup, said: "${s.host} answers with a web page and not with its API. The address for programs is on the site's own page about its API, often beside your key." } }
+    let c = match read_caps(body) {
+        .Some(c) => c.clone()
+        .None => {
+            let f = read_feed(body)
+            let .Some(no) = f.refused else { fail arrtery.Snag { cause: .Setup, said: "What answers at ${s.host} is not ${s.of}." } }
+            // Refusing to say what it can do is no reason not to ask by words, unless it is about the account.
+            if s.snag_for(no, 0).cause != .Unclear { fail s.snag_for(no, now_seconds()) }
+            Caps {}
+        }
+    }
+    memory.with { mut m =>
+        m.caps = .Some(c.clone())
+        m.asked = now
+    }
+    c
+}
+pub fn now_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+// ---- looking ------------------------------------------------------------------------------------
+
+/// Which way we are on, how far, and what the last page began with: some sites give the same page for ever.
+@derive(Eq, Show) struct At { way: u64 = 0, offset: u64 = 0, began: str = "" }
+fn At.read(after: str) -> At {
+    let parts = std.text.splitn(after, " ", 3)
+    if parts.len() < 3 { return At {} }
+    At { way: number(parts[0]), offset: number(parts[1]), began: parts[2].clone() }
+}
+fn At.told(a: At) -> str { "${a.way} ${a.offset} ${a.began}" }
+
+/// Whoever has read a thousand has seen enough.
+const DEEP: u64 = 1_000
+
+fn search(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, q: arrtery.Query, after: str, read: (Raw) -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let at = At.read(after)
+    let all = ways(q, c)
+    if at.way >= all.len() { return arrtery.Page { offers: [] } }
+    let way = all[at.way].clone()
+    let next = if at.way + 1 < all.len() { At { way: at.way + 1 }.told() } else { "" }
+    let f = page(s, memory, c, way.params, at.offset, read)?
+    if f.refused is .Some(no) {
+        // It said that it can look for this number, and it cannot. Words are left.
+        if way.sure && no.code / 100 == 2 && !next.is_empty() { return arrtery.Page { offers: [], more: next, spent: f.spent } }
+        fail s.snag_for(no, now_seconds())
+    }
+    let began = if f.items.get_view(0) is .Some(i) { i.offer.key.clone() } else { "" }
+    let again = !at.began.is_empty() && at.began == began
+    let right = f.items.filter({ i => !again && !contradicts(i, q) })
+    let offers = right.map({ i => i.offer.clone() })
+    let seen = at.offset + f.listed
+    let further = f.listed > 0 && !again && !began.is_empty() && seen < DEEP && (if f.total is .Some(n) { n > seen } else { f.listed >= c.most } || !f.whole)
+    // An answer by number in which nothing goes by the name may be about something else.
+    let believed = !way.sure || at.offset > 0 || right.any({ i => q.names.is_empty() || is_named(i.offer.title, q.names) })
+    let more = if further && believed { At { way: at.way, offset: seen, began }.told() } else if way.sure && believed { "" } else { next }
+    arrtery.Page { offers, more, spent: f.spent }
+}
+
+/// The page of a feed at `offset`. A `refused` in it is the caller's to judge.
+fn page(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, params: str, offset: u64, read: (Raw) -> Option<Item>) -> Feed needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let body = s.ask("$params&extended=1&limit=${c.most}${if offset > 0 { "&offset=$offset" } else { "" }}", 33_554_432)?
+    let f = read_feed(body)
+    if !f.known {
+        fail arrtery.Snag { cause: .Offline, said: if is_page(body) { "${s.host} answers with a web page instead of what was asked. It may be down for a while." } else { "${s.host} answered something that cannot be read." } }
+    }
+    for r in f.things { if read(r) is .Some(i) { f.items.push(i.clone()) } }
+    if !f.whole && f.items.is_empty() && f.refused is .None { fail arrtery.Snag { cause: .Offline, said: "${s.host} stopped in the middle of its answer." } }
+    memory.with { mut m => m.keep(f.items) }
+    f
+}
+/// What has to be known when it is fetched is said in the list, and that is later.
+fn Memory.keep(mut m: Memory, items: Vec<Item>) {
+    for i in items {
+        if i.keep.is_empty() { continue }
+        let new = Kept { key: i.offer.key.clone(), what: i.keep.clone() }
+        // A link may be another one an hour later, and the last is the one that works.
+        if m.kept.find_index({ k => k.key == new.key }) is .Some(at) { m.kept[at] = new; continue }
+        m.kept.push(new)
+        if m.kept.len() > MOST_KEPT { let _ = m.kept.try_remove(0) }
+    }
+}
+const MOST_KEPT: u64 = 2_000
+
+// ---- what is new ---------------------------------------------------------------------------------
+
+/// The newest we have seen: when it was posted, and what the first few were called. One alone might be taken down.
+@derive(Eq, Show) struct Mark { posted: u64 = 0, keys: Vec<str> = [] }
+fn Mark.read(text: str) -> Mark {
+    let parts = text.split(" ").filter({ p => !p.is_empty() })
+    if parts.len() < 2 { return Mark {} }
+    let keys: Vec<str> = []
+    for p in parts.view_of()[1..] {
+        let k = ""
+        std.enc.push_percent_decode_lossy(mut k, p)
+        keys.push(k)
+    }
+    Mark { posted: number(parts[0]), keys }
+}
+fn Mark.told(m: Mark) -> str {
+    let out = "${m.posted}"
+    for k in m.keys {
+        out.push(" ")
+        std.enc.push_percent(mut out, k, .Component)
+    }
+    out
+}
+
+/// What was missed because arrtery was off for long is found by looking for it, and not by reading for ever.
+const PAGES: u64 = 10
+
+fn newest(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, after: str, read: (Raw) -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let all = c.tv_in.clone()
+    all.append_cloned(c.films_in)
+    let params = "t=search${within(all)}"
+    let mark = Mark.read(after)
+    let fresh: Vec<arrtery.Offer> = []
+    let (next, spent): (Mark, Option<arrtery.Spent>) = (Mark {}, .None)
+    let offset: u64 = 0
+    for n in 0..PAGES {
+        let f = page(s, memory, c, params, offset, read)?
+        if f.refused is .Some(no) { fail s.snag_for(no, now_seconds()) }
+        spent = f.spent
+        if n == 0 { for i in f.items {
+            next.posted = std.num.max(next.posted, i.offer.posted)
+            if next.keys.len() < 5 { next.keys.push(i.offer.key.clone()) }
+        } }
+        let (met, new, had) = (false, false, fresh.len())
+        for i in f.items {
+            if mark.keys.contains(i.offer.key) {
+                met = true
+                continue
+            }
+            // Below something we have seen there may still be something newer. The order of sites is their own.
+            if met && i.offer.posted <= mark.posted { continue }
+            if i.offer.posted >= mark.posted { new = true }
+            // While we read, new ones come in at the top and push others onto the next page.
+            if !fresh.any({ o => o.key == i.offer.key }) { fresh.push(i.offer.clone()) }
+        }
+        offset += f.listed
+        // Some have one page and show it whatever is asked for.
+        if mark.keys.is_empty() || met || !new || fresh.len() == had || f.listed == 0 || (f.total is .Some(t) && t <= offset) { break }
+    }
+    arrtery.Page { offers: fresh, more: if next.keys.is_empty() { after.clone() } else { next.told() }, spent }
+}
+
