@@ -51,7 +51,7 @@ class Connecting(E2E):
 class Trying(Connecting):
     def test_everything_that_can_be_connected(self):
         parts = {p["id"]: p for p in self.api("GET", "/api/parts")["parts"]}
-        self.assertEqual(set(parts), {"plex", "plex.watchlist", "jellyfin", "newznab", "sabnzbd", "opensubtitles", "webhook", "tmdb", "tvmaze"})
+        self.assertEqual(set(parts), {"plex", "plex.watchlist", "jellyfin", "newznab", "torznab", "sabnzbd", "qbittorrent", "transmission", "opensubtitles", "webhook", "tmdb", "tvmaze"})
         self.assertEqual(parts["plex"]["role"], "media_server")
         self.assertTrue(parts["plex"]["sign_in"])
         self.assertEqual([(s["key"], s["input"], s["needed"]) for s in parts["newznab"]["settings"]], [("address", "text", True), ("key", "secret", True)])
@@ -62,6 +62,29 @@ class Trying(Connecting):
             self.assertEqual((t["ok"], t["field"]), (True, None), t)
         self.assertEqual(self.mine(), [])
         self.no_strangers()
+
+    def test_torrents_are_connected_like_everything_else_and_say_what_is_wrong(self):
+        def body(part, *keys, **more):
+            k = self.world.key(part)
+            return {"part": part, "settings": dict({x: k[x] for x in keys}, **more)}
+        base = self.world.key("sabnzbd")["address"][:-len("/sabnzbd")]
+        site, qbit, other = body("torznab", "address", "key"), body("qbittorrent", "address", "name", "password"), body("transmission", "address", "name", "password")
+        for b in (site, qbit, other, body("qbittorrent", "address", password=self.world.key("qbittorrent")["key"], name="-")):
+            t = self.tried(b)
+            self.assertEqual((t["ok"], t["field"], t["hints"]), (True, None, []), t)
+        for b, field, words in (
+                (dict(site, settings=dict(site["settings"], key="wrong")), "key", "does not accept the key"),
+                (body("torznab", "key", address=base + "/torznab"), "address", "ends with the number of an indexer"),
+                (dict(qbit, settings=dict(qbit["settings"], password="wrong")), "password", "does not accept this name with this password"),
+                (dict(qbit, settings=dict(qbit["settings"], address=base + "/sabnzbd")), "address", "is not qBittorrent"),
+                # Most need neither name nor password, so nobody was asked for one. Now that is the thing to fill in.
+                (body("transmission", "address"), "password", "wants a name and a password")):
+            t = self.tried(b)
+            self.assertEqual((t["ok"], t["field"]), (False, field), t)
+            self.assertIn(words, t["said"])
+        self.world("qbittorrent", folder_as="/downloads")
+        self.assertIn("“Where arrtery finds what is finished”", self.tried(qbit)["hints"][0])
+        self.assertEqual(self.tried(dict(qbit, settings=dict(qbit["settings"], folder=self.world.home + "/torrents/qbittorrent")))["hints"], [])
 
     def test_a_grabber_with_other_names_for_folders(self):
         # On the same machine there is nothing to say.
@@ -305,7 +328,7 @@ class Secrets(Connecting):
                     a = self.api(method, path, dict({"part": p["id"], "settings": asks}, **more), status=400)
                     self.assertEqual(a["error"]["code"], "say_again", (p["id"], lead))
                     checked.add((p["id"], lead))
-        self.assertEqual(checked, {(p, k) for p in ("plex", "jellyfin", "sabnzbd") for k in ("address", "trust")} | {("newznab", "address"), ("webhook", "address"), ("plex.watchlist", "feed")})
+        self.assertEqual(checked, {(p, k) for p in ("plex", "jellyfin", "sabnzbd", "qbittorrent", "transmission") for k in ("address", "trust")} | {("newznab", "address"), ("torznab", "address"), ("webhook", "address"), ("plex.watchlist", "feed")})
 
     def test_a_site_that_repeats_the_key_does_not_give_it_away(self):
         """It is sent in the address, where some of its signs are spelled another way."""
