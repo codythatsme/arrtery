@@ -1,6 +1,6 @@
 # The pretend world
 
-One process that plays every outside service: two Newznab indexers, SABnzbd, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 63 films and 15 shows that do not exist, about 1,300 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
+One process that plays every outside service: two Newznab indexers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 63 films and 15 shows that do not exist, about 1,300 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
 
 ## One minute
 
@@ -28,6 +28,9 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 |---|---|
 | `/newznab` `/newznab2` | Harbour Index searches by id and by words. Lantern Index knows only words, writes local time, and has some posts of its own. |
 | `/sabnzbd` | Leaves small real files in `<home>/downloads/complete`. |
+| `/torznab/1` `/torznab/2` `/torznab/all` | Tide Pool is private, knows ids, hands out `.torrent` files and asks for three days or as much as was taken. Open Quay is public, knows only words, and its links lead to magnet links. `all` is both in one list, as Jackett does it. |
+| `/qbittorrent` | 5.2 unless told otherwise. Files land in `<home>/torrents/qbittorrent`. |
+| `/transmission` | 4.1 unless told otherwise, in `<home>/torrents/transmission`. |
 | `/plex` `/jellyfin` | Know what is in the folders they were given, once told to look. |
 | `/at/api.themoviedb.org` `/at/image.tmdb.org` | |
 | `/at/api.tvmaze.com` `/at/static.tvmaze.com` | |
@@ -63,9 +66,10 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 |---|---|
 | `clock` | `set` (a time), `advance` (seconds, `90m`, `6h`, `2d`), `pace` (`60`: a minute passes in each second), `jump` (somebody sets the clock, forward or back: nobody has waited for it), `stop`, `run`. |
 | `titles` `titles/<key>` | Every title; one with its units, dates and ids. |
-| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`, and its NZB does not say which), `slow` (thirty times), `fake` (a 90-second clip), `fine`. With `bytes` they are as large as you say. With `sites=` nobody lists them any more, and with `sites=newznab2` only Lantern does. `posts/<id>` with `video=1` has the video itself, in base64, and what OpenSubtitles calls it. |
+| `posts` | Find by `title`, `unit`, `look`, `group`, `words`. With `trouble`, change them: `dead` (articles missing), `damaged` (cannot be repaired), `locked` (needs a `password`, and its NZB does not say which), `slow` (thirty times), `fake` (a 90-second clip), `fine`. With `bytes` they are as large as you say. With `sites=` nobody lists them any more, and with `sites=newznab2` only Lantern does; the torrent sites are `tide` and `quay`. `seeds` is how many share it, as far as a site says: of a `dead` one nobody does, whatever that number is. `posts/<id>` with `video=1` has the video itself, in base64, and what OpenSubtitles calls it. |
 | `posts/new` | A post of your own: `name`, `title`, and maybe `units`, `look`, `bytes`, `posted`, `password`, `files`, `seed`, `sites`. |
 | `sab` | `paused`, `full` (the disk), `seconds` (how long a download takes, 20), `gap` (between queue and history), `downloads_as` (what it calls the folder in its container), `categories`, `script_fails` (a script calls everything a failure), `forget=1` (it is started anew and knows of no download), `locked` (its settings cannot be changed), `sorters`, `sentences` (what it answers to `translate`), and SABnzbd's own switches such as `pause_on_pwrar`. |
+| `qbittorrent` `transmission` | `seconds` (how long a torrent takes, 20), `days` (how long until as much was given back as was taken, 5), `full` (the disk: each torrent stops with an error), `version`, `folder_as` (what it calls the folder in its container), `open` (it asks nobody for a password), `forget=1`, `signed_out=1`, `lose`, `stop` and `check` (a piece of a torrent's name: its files are gone, somebody stops it, it looks at every byte), and their own settings such as `queueing_enabled` and `temp_path_enabled`, or `download_queue_size` and `incomplete_dir_enabled`. `POST qbittorrent/add` with `post`, and maybe `site` and `folder`, is a person who adds one by hand. |
 | `trouble` | `service` (or `all`) and `how`: `slow` (with `seconds`), `error` (500), `busy` (429), `refuse` (the key), `away` (hangs up), `fine`. `times=2` makes it pass by itself, `after=1` lets one question go well first, and `only=history` leaves everything alone that has no such thing in its address. |
 | `limits` | `service=newznab searches=0 grabs=3`: what is allowed from now on. `service=opensubtitles downloads=0`, `anonymous=1` for a key that lets people download without signing in, and `vip=1` for an account that is sent to another host. |
 | `library` | `films`, `tv`: folders for Plex and Jellyfin. `films_as`, `tv_as`: what they call them. `renumber=1`: every ratingKey changes. `old_keys=1`: Jellyfin takes a key the old ways too, which since 12 it does only for owners who turned that on. |
@@ -106,6 +110,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 - Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.
 - `away` resets the connection. For a refused one, use a port where nobody listens.
 - Newznab answers only in XML.
+- Nobody ever sends a byte of a torrent. The hashes of its pieces are made up, and its info hash is right. A file has its name and its size from the first moment on, with nothing in it, as with the real ones.
 - OpenSubtitles sends whoever writes a space as `%20` on to the address with a `+`, as its page of advice says it may. Whether it really does can only be seen there.
 - plex.tv, its watchlists and its feeds are mostly undocumented. They follow what other projects have seen.
 

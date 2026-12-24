@@ -73,6 +73,8 @@ Open that and set it up, as you would at home. Nothing in it is real. When it as
   Plex           sign in, and say yes on the page that opens
   a Newznab site {newznab[address]}   key {newznab[key]}
   SABnzbd        {sabnzbd[address]}   key {sabnzbd[key]}
+  or torrents    a Torznab site {torznab[address]}   key {torznab[key]}
+                 qBittorrent {qbittorrent[address]}   name {qbittorrent[name]}   password {qbittorrent[password]}
   OpenSubtitles  {opensubtitles[name]}   password {opensubtitles[password]}
 More of this world: ./dev world, and docs/world.md. ./dev run --fresh begins again.
 """.format(media=DEV / "world" / "media", **s))

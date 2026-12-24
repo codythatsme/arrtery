@@ -44,7 +44,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 5. Our own grabbers
 - [ ] A Usenet engine passes the grabber laws and replaces SABnzbd without a change to `core`
-- [ ] A torrent extension does the same
+- [x] Torrents come the same way: sites that speak Torznab, qBittorrent and Transmission are extensions, and pass the laws for sources and grabbers in every version they know (`laws_tests.blood` of each). Alone, after Usenet and beside it, shared for a week and cleaned up (`tests/e2e/test_torrents.py`). They fetch, share and clean up without a change to `core`. That the owner's order of downloaders also says which kind goes first needed one, in `decide`
 
 ## Later
 Importing an existing Sonarr and Radarr setup; a Mac app; long-running anime with split seasons; music.
@@ -94,4 +94,9 @@ Small, known, and nobody's milestone yet.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
 - What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
 - That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
+- qBittorrent and Transmission were only met as pretend ones, written from their documentation. What a real one does differently shows when somebody connects it.
+- What a site says beside an offer, such as that a torrent is freeleech or which tracker it is from, is known (`Offer.notes`) and shown nowhere yet.
+- While a client keeps unfinished downloads in a folder of their own, two torrents with files of the same name share it. Finished ones each have their own.
+- A site that wants a ratio and a time, and not one of the two, gets it exactly only from qBittorrent 5.3 or Transmission. An older qBittorrent shares such a torrent until somebody stops it.
+- Transmission does not know torrents that have only the newer kind of hash, so those are left to others.
 - In `e2e-first_run` a press on "Sign out" landed once on "About" just above it, and the test failed. The same stretch, done 333 times under load, never did it again, so the cause is not known. Should it come back, look at what `press` in `ui/browser.mjs` measures against what is on the screen.
