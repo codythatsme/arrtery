@@ -912,6 +912,34 @@ if (real) {
     await p.picture('keyless-setup-done');
   });
 
+  // Something is asked for, turns out to be locked, is opened with a word from the owner, and is there. See
+  // tests/e2e/test_evening.py.
+  plays.evening = () => visit({ size: [390, 844], touch: true, dark: true, at: '#/library' }, async (p) => {
+    await signIn(p);
+    await p.type('Search for a film or show', 'slow thunder');
+    await p.press('Slow Thunder, 2013, Film. Not in your library', 'link');
+    await p.press('Get this film', 'button');
+    await p.see('Slow Thunder is on the list.');
+    await p.picture('evening-1-asked');
+    await p.press('Activity', 'link');
+    await p.see('Slow Thunder');
+    await p.see('Waiting for you');
+    await p.picture('evening-2-locked');
+    await p.press('Give the password: Slow Thunder', 'button');
+    await p.type('Password', 'tide 42');
+    await p.press('Try it', 'button');
+    await p.see('Nothing left to ask.');
+    await p.press('Activity', 'link');
+    await p.until('it to arrive', async () => /Nothing is on its way right now/.test(await p.words()), 60000);
+    await p.picture('evening-3-news');
+    await p.press('Home', 'link');
+    await p.see('Slow Thunder is ready to watch.');
+    await p.picture('evening-4-ready');
+    await p.press('Open Slow Thunder', 'link');
+    await p.see('Slow Thunder (2013) - 1080p.mkv');
+    await p.picture('evening-5-title');
+  });
+
   // As long as arrtery brings no key for TMDB, films need one of their own. The notice about it leads to where it goes.
   plays.keyless = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     const { services } = await told('');

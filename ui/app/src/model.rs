@@ -673,8 +673,9 @@ impl Model {
             }
             Route::Title(id) => {
                 self.fetch_title(id);
-                // Which order brings which episode, for stopping it.
+                // Which order brings which episode, for stopping it, and what it waits for.
                 self.load(asks::orders(), |m| &mut m.orders);
+                self.load(asks::questions(), |m| &mut m.questions);
             }
             Route::TitleQuality(id) => {
                 self.fetch_title(id);
@@ -948,7 +949,7 @@ impl Model {
         if has("overview") && on == Route::Home {
             self.load(asks::overview(), |m| &mut m.overview);
         }
-        if has("questions") && matches!(on, Route::Home | Route::Activity | Route::Questions) {
+        if has("questions") && matches!(on, Route::Home | Route::Activity | Route::Questions | Route::Title(_)) {
             self.load(asks::questions(), |m| &mut m.questions);
         }
         if has("strays") && on == Route::Activity {

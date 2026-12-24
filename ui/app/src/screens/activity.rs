@@ -224,6 +224,14 @@ fn page_of(l: &Look, title: &TitleRef) -> El {
         .label(format!("Open its page: {}", title.title))
         .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Title(id), tx))
 }
+/// The way to what an order waits for, when only the owner can say it.
+pub fn answer(m: &Model, l: &Look, o: &Order, what: &str) -> Option<El> {
+    let q = m.question_about(o)?;
+    let words = if q.kind == Doubt::Password { "Give the password" } else { "Say which episode it is" };
+    let key = q.key();
+    let button = Button::new("answer", words, Loud::Main).small().label(format!("{words}: {what}"));
+    Some(button.go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx)))
+}
 /// To the list of copies of a unit.
 fn choose(l: &Look, title: &TitleRef, unit: u64, what: &str) -> El {
     let id = title.id;
@@ -239,13 +247,7 @@ fn whole(m: &Model, l: &Look, o: &Order) -> El {
     let mut out = col().key(key.clone()).role("listitem").w_full().motion(motion::MOVE).transition(Transition::opacity());
     out = out.child(face(m, l, &key, &o.title, about(l, o, true, m.question_about(o).is_some())));
     // It waits for a word from the owner, so the way to say it is no press further.
-    if let Some(q) = m.question_about(o) {
-        let words = if q.kind == Doubt::Password { "Give the password" } else { "Say which episode it is" };
-        let key = q.key();
-        let answer = Button::new("answer", words, Loud::Main)
-            .small()
-            .label(format!("{words}: {what}"))
-            .go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx));
+    if let Some(answer) = answer(m, l, o, &what) {
         out = out.child(row().w_full().pl(68.0).pt(12.0).child(answer));
     }
     out = out.child_if(refused(m, l, &key).map(|r| r.pt(10.0)));
