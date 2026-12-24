@@ -43,8 +43,8 @@ test "what has arrived is ours, once, with its subtitles, and what it replaces i
         core.Library.begin([a.clone(), b.clone()], [])?
         assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .None }]
         for _ in 0u64..2 {
-            core.Library.finish(a)?
-            core.Library.finish(b)?
+            assert core.Library.finish(a)?
+            assert core.Library.finish(b)?
         }
         assert core.Library.here([core.UnitId { n: 1 }, core.UnitId { n: 2 }])? == [core.Arrived { unit: core.UnitId { n: 1 }, by: .Some(o) }]
         let r = core.Library.room(core.TitleId { n: 1 })?
@@ -59,11 +59,11 @@ test "subtitles that were met on the disk before they were written down are coun
         let .Some(o) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
         let (a, b) = (a_filing(o.n, 1, "a.mkv"), subtitles(o.n, "a.mkv", "a.nl.srt"))
         core.Library.begin([a.clone(), b.clone()], [])?
-        core.Library.finish(a)?
+        assert core.Library.finish(a)?
         // Moved, and then arrtery was stopped. Whoever goes through the folder next finds them beside their video.
         let video = native.value<u64>(sql"SELECT id FROM file WHERE path = 'a.mkv'")?
         native.write { mut tx => put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: video }, kind: .Subtitles, language: "nl", beside: .Some(b.to.clone()) })? }?
-        core.Library.finish(b)?
+        assert core.Library.finish(b)?
         assert native.column<str>(sql"SELECT language || for_deaf || path FROM track")? == ["nl1a.nl.srt"]
     } }
 }
@@ -138,4 +138,20 @@ test "a title that is taken out leaves its videos alone, and goes when its order
         look_again("tv", "Harbour Lights")?
         assert next_newcomer("tv", 50)? is .Some(_)
     } }
+}
+
+test "what comes for a title that was taken out, or for an order that was stopped, is not on the books" {
+    for removed in [true, false] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+            furnish()?
+            let .Some(o) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
+            let a = Option.Some(a_filing(o.n, 1, "a.mkv")) ?? return
+            a.replaces = []
+            core.Library.begin([a.clone()], [])?
+            assert core.Library.is_welcome(o)?
+            if removed { let _ = remove_title(core.TitleId { n: 1 }, false, 9)? } else { assert core.cancel(o, 9)? }
+            assert !core.Library.is_welcome(o)? && !core.Library.finish(a)?
+            assert native.value<u64>(sql"SELECT count(*) FROM file")? == 0 && core.Library.filings(o, "pack")?.any({ f => !f.done })
+        } }
+    }
 }

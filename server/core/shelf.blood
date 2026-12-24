@@ -67,7 +67,10 @@ pub shareable service Library {
     /// Writes them all down, or none, and in the same step forgets those they are written `instead` of.
     fn begin(all: Vec<Filing>, instead: Vec<Filing>) -> () fails { arrtery.Snag }
     /// It is in its place. In one step: marks it done, adds its file or its track, and ends the records it replaces.
-    fn finish(filing: Filing) -> () fails { arrtery.Snag }
+    /// False, and nothing is written: nobody wants it any more, see `is_welcome`.
+    fn finish(filing: Filing) -> bool fails { arrtery.Snag }
+    /// Whether what this order brings is to be filed. It is not once the owner has stopped it or taken its title out.
+    fn is_welcome(order: OrderId) -> bool fails { arrtery.Snag }
     /// It never got there and never will.
     fn give_up(filing: Filing) -> () fails { arrtery.Snag }
     /// A copy was not believed because of its length alone. It is remembered for the next one: `Room.measured`.
@@ -307,6 +310,8 @@ fn tail_of(f: Filing, c: Track) -> str { tail_for(c.language, c.foreign_only, c.
 /// One go at one file. It is written down, so doing it again after being killed anywhere in here is fine. `gone` is told
 /// which files made way for it.
 fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails { arrtery.Snag } {
+    // Copying a film to another disk may take an hour, and a lot can be said in an hour.
+    if !Library.is_welcome(f.order)? { return .Gone }
     let waiting = Disk.stat(f.from)?
     let there = Disk.stat(f.to)?
     let fits = there is .Some(e) && e.bytes == f.bytes
@@ -323,6 +328,7 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
         let after = Disk.stat(f.to)?
         if !(after is .Some(e) && e.bytes == f.bytes) { fail arrtery.Snag { cause: .Storage, said: "The copy in the library is not the size it should be." } }
     }
+    if !Library.is_welcome(f.order)? { return take_back(f)? }
     for old in f.replaces {
         if !same_place(old.place, f.to) && Disk.stat(old.place)? is .Some(e) {
             // The owner put another in its place.
@@ -331,6 +337,12 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
         }
         gone.push(name_of(old.place.path))
     }
-    Library.finish(f)?
+    if !Library.finish(f)? { return take_back(f)? }
     .Here
+}
+/// The owner stopped it, or took the title out, while it was being brought here. Then it does not stay, unless what it was
+/// to replace is gone already: that is no moment to leave them with nothing.
+fn take_back(f: Filing) -> Carried needs { Disk } fails { arrtery.Snag } {
+    if f.replaces.is_empty() { Disk.remove(f.to)? }
+    .Gone
 }

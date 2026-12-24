@@ -11,22 +11,22 @@ fn a_row(letters: str, one_title: bool) -> Vec<Ended> {
     }
     out
 }
-test "five failures in a row of different titles are a bad day, and anything less is bad luck" {
-    for x in [("mmmmm", true), ("mumcum", true), ("mmmm", false), ("mmfmm", false), ("mmmxmmmm", false), ("", false)] { assert "${x.0} ${!spell_in(a_row(x.0, false)).posts.is_empty()}" == "${x.0} ${x.1}" }
+test "six failures in a row of different titles are a bad day, and anything less is bad luck" {
+    for x in [("mmmmmm", true), ("mumcumm", true), ("mmmmm", false), ("mmmfmmm", false), ("mmmxmmmmmm", false), ("", false)] { assert "${x.0} ${!spell_in(a_row(x.0, false)).posts.is_empty()}" == "${x.0} ${x.1}" }
     // An old film of which nothing is left is no bad day.
     assert spell_in(a_row("mmmmmmmmm", true)).posts.is_empty()
-    // Nor are five that failed in as many days.
-    let slow = a_row("mmmmm", false)
+    // Nor are six that failed in as many days.
+    let slow = a_row("mmmmmm", false)
     for i in 0..slow.len() { slow[i].at = JAN - i * 2 * DAY }
     assert spell_in(slow).posts.is_empty()
 }
 test "it is over as soon as something comes through, good or not" {
-    for x in ["fmmmmm", "xmmmmm", "cfmmmmm"] { assert spell_in(a_row(x, false)).over && spell_in(a_row(x, false)).posts.len() == 5 }
-    assert !spell_in(a_row("mmmmmf", false)).over && spell_in(a_row("ffffff", false)).posts.is_empty()
+    for x in ["fmmmmmm", "xmmmmmm", "cfmmmmmm"] { assert spell_in(a_row(x, false)).over && spell_in(a_row(x, false)).posts.len() == 6 }
+    assert !spell_in(a_row("mmmmmmf", false)).over && spell_in(a_row("ffffff", false)).posts.is_empty()
 }
 test "the pauses grow with every one that fails, up to six hours" {
     let pauses: Vec<u64> = []
-    let row = "mmmmm"
+    let row = "mmmmmm"
     for _ in 0..6 {
         pauses.push(spell_in(a_row(row, false)).until() - JAN)
         row.push("m")
@@ -34,10 +34,10 @@ test "the pauses grow with every one that fails, up to six hours" {
     assert pauses == [30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR]
 }
 
-/// Six titles with an order each at the first grabber, none of which has all its parts there today.
+/// Seven titles with an order each at the first grabber, none of which has all its parts there today.
 fn a_bad_day(b: Bench) -> Mind {
     let m = a_mind("a1")
-    for i in 1u64..=6 { let _ = m.write_for(i, "dead-$i") }
+    for i in 1u64..=7 { let _ = m.write_for(i, "dead-$i") }
     for _ in 0..40 { b.turn(mut m) }
     m
 }
@@ -49,9 +49,9 @@ test "on a bad day nothing more is handed over but one at a time, and when it is
     let b = Bench.new()
     let m = a_bad_day(b)
     let failed = m.pages.orders.filter({ o => o.tried() is .Some(t) && t.end == .Bad { flaw: .Missing } })
-    assert failed.len() >= 5 && m.hands.bad_day && m.hands.snag is .Some(s) && s.cause == .Offline && s.until > m.now && s.said.starts_with("The last ${failed.len()} downloads there failed")
+    assert failed.len() >= 6 && m.hands.bad_day && m.hands.snag is .Some(s) && s.cause == .Offline && s.until > m.now && s.said.starts_with("The last ${failed.len()} downloads there failed")
     // What is ordered now waits, and is tried when the pause is over.
-    let next = m.write_for(7, "good-7")
+    let next = m.write_for(11, "good-7")
     let (adds, other) = (b.adds(), m.write_for(8, "good-8"))
     b.turn(mut m)
     assert b.adds() == adds && m.order(next).stage == .Asked
@@ -66,7 +66,7 @@ test "on a bad day nothing more is handed over but one at a time, and when it is
     assert failed_since(Hunt { unit: u(10), looked: JAN + 60 }, failed_at(tried, u(10)))
     assert m.said(.Back) == ["Downloads come through again. ${failed.len()} that failed before were probably not to blame, so arrtery tries them again."]
     // Once. What fails on another such day is more likely gone.
-    for i in 1u64..=6 { let _ = m.write_for(i, "dead-$i") }
+    for i in 1u64..=7 { let _ = m.write_for(i, "dead-$i") }
     m.now += 7 * DAY
     for _ in 0..60 { m.now += HOUR; b.turn(mut m) }
     let _ = m.write_for(9, "good-9")

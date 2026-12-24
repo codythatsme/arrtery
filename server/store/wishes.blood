@@ -8,8 +8,8 @@ fn standing_of(s: str) -> core.Standing {
     .Nameless
 }
 
-@derive(sql.Row) struct WishRow { key: str, connection: u64, who: u64, kind: str, name: str, year: Option<u32>, ids: str, fleeting: bool, standing: str, want: Option<u64>, made: bool, verdict: str, said: bool, heard: u64, missed: u32, since: u64, tries: u64, next: u64 }
-fn wish_columns() -> sql.Query { sql"key, connection, who, kind, name, year, ids, fleeting, standing, want, made, verdict, said, heard, missed, since, tries, next" }
+@derive(sql.Row) struct WishRow { key: str, connection: u64, who: u64, kind: str, name: str, year: Option<u32>, ids: str, fleeting: bool, standing: str, want: Option<u64>, made: bool, verdict: str, said: bool, heard: u64, missed: u32, since: u64, tries: u64, next: u64, off: u64, was: Option<u64> }
+fn wish_columns() -> sql.Query { sql"key, connection, who, kind, name, year, ids, fleeting, standing, want, made, verdict, said, heard, missed, since, tries, next, off, was" }
 fn WishRow.label(r: WishRow) -> arrtery.Name fails { native.DbTrouble } { arrtery.Name { kind: kind_of(r.kind), title: r.name.clone(), year: r.year, ids: pairs_of(doc_of<Vec<PairDoc>>(r.ids, "the numbers of a wish")?) } }
 
 /// What came of a look at a list, for whoever tells the open pages.
@@ -51,6 +51,11 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
         }
         for i in h.again {
             let w = wishes[i]
+            // What it became is still wanted, so it is the same wish, however long it was away: nothing is asked for anew.
+            if rows.get_view(w.key) is .Some(r) && r.was is .Some(want) && tx.run(sql"UPDATE want SET key = ${w.key} WHERE id = $want AND key = ''")?.changed > 0 {
+                tx.run(sql"UPDATE wish SET standing = 'taken', want = $want, was = NULL, heard = $now, missed = 0, said = 0 WHERE key = ${w.key}")?
+                continue
+            }
             let ids = std.json.encode(pair_docs(w.name.ids))
             tx.run(sql"UPDATE wish SET standing = 'nameless', want = NULL, heard = $now, missed = 0, tries = 0, next = 0, said = 0, name = ${w.name.title}, year = ${w.name.year}, ids = CASE WHEN $ids = '[]' THEN ids ELSE $ids END WHERE key = ${w.key}")?
             let name = if w.name.ids.is_empty() && rows.get_view(w.key) is .Some(r) { r.label()? } else { w.name.clone() }
@@ -99,7 +104,8 @@ fn adopt(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>) needs { 
 }
 
 /// Something to be said about a wish, once all of them are through.
-struct Outcome { who: u64, title: u64, name: str, ruling: core.Ruling, want: u64 }
+/// `kept_away`: what the owner had let go of does not come back because of it.
+struct Outcome { who: u64, title: u64, name: str, ruling: core.Ruling, want: u64, kept_away: bool = false }
 
 /// It is known which title somebody means. Gives it to them, asks the owner, or does nothing because it is here.
 fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
@@ -111,7 +117,10 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
     let all = folios_in(mut tx, .These { ids: [id.n] })?
     let .Some(f) = all.get_view(0) else { return }
     let person = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
+    // Something of it was here, and the owner gave it up.
+    let let_go = f.units.any({ u => u.let_go.is_some() && !f.around.files.any({ x => x.units.contains(u.id) }) })
     let ruling = (core.Asking {
+        let_go
         owner: person.owner, trusted: person.trusted, declined: r.verdict == "declined", removed: r.verdict == "removed"
         wanted: f.around.wants.any({ w => w.answer == .Approved && w.of is .All })
         here: core.is_all_here(f.title, f.units, f.around.files, now), over: name.kind == .Film || f.title.ended
@@ -124,14 +133,16 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
         return
     }
     let answer: core.Answer = match ruling { .Yes => .Approved, .No => .Declined, _ => .Asked }
-    // Given up and wished for again in the same second is wished for.
+    // Given up and wished for again in the same second is wished for. But a list that had a slip of a day is no wish, and
+    // whoever still has some of it has it on the list for the rest. Then only a word in arrtery brings back what was let go.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${id.n}")? + 1)
-    let want = tx.value<u64>(sql"INSERT INTO want(title, who, part, answer, at, key) VALUES (${id.n}, ${r.who}, 'all', ${answer_word(answer)}, $at, $key) RETURNING id")?
+    let back = !let_go || (f.around.files.is_empty() && !(r.off > 0 && now < r.off + core.SLIP_FOR))
+    let want = tx.value<u64>(sql"INSERT INTO want(title, who, part, answer, at, key, back) VALUES (${id.n}, ${r.who}, 'all', ${answer_word(answer)}, $at, $key, $back) RETURNING id")?
     tx.run(sql"UPDATE wish SET standing = 'taken', want = $want, made = $made, verdict = CASE WHEN verdict = 'removed' THEN '' ELSE verdict END WHERE key = $key")?
     if !out.titles.contains(id.n) { out.titles.push(id.n) }
     if ruling == .Yes { out.granted += 1 }
     if ruling == .Ask { out.asked += 1 }
-    if ruling != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want }) }
+    if ruling != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want, kept_away: ruling == .Yes && !back }) }
 }
 @derive(Copy, sql.Row) struct PersonRow { owner: bool, trusted: bool }
 
@@ -139,13 +150,14 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
 /// Once any of it is here it stays wanted: lists drop what was watched by themselves, and a new season is welcome.
 fn take_back(mut tx: native.Tx, key: str, now: u64, mut out: Heeded) needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = tx.first<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE key = $key")? else { return }
-    tx.run(sql"UPDATE wish SET standing = 'gone', want = NULL, missed = 0 WHERE key = $key")?
+    tx.run(sql"UPDATE wish SET standing = 'gone', want = NULL, was = NULL, off = $now, missed = 0 WHERE key = $key")?
     let .Some(want) = r.want else { return }
-    let .Some(w) = tx.first<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early FROM want WHERE id = $want")? else { return }
+    let .Some(w) = tx.first<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early, back FROM want WHERE id = $want")? else { return }
     if w.answer == "declined" { tx.run(sql"UPDATE wish SET verdict = 'declined' WHERE key = $key")? }
     if w.answer == "approved" && tx.value<u64>(sql"SELECT count(*) FROM file WHERE title = ${w.title}")? > 0 {
         // The key is free again, should they put it back on the list.
         tx.run(sql"UPDATE want SET key = '' WHERE id = $want")?
+        tx.run(sql"UPDATE wish SET was = $want WHERE key = $key")?
         return
     }
     let name = if card_in(mut tx, w.title)? is .Some(c) { c.name.clone() } else { r.name.clone() }
@@ -186,7 +198,7 @@ fn tell_of(mut tx: native.Tx, lines: Vec<Outcome>, now: u64) needs { native.Db }
             add_news(mut tx, [core.News { at: now, what: .Asked, said: "$person asked for ${mine.len()} films and shows.$rest" }])?
             continue
         }
-        for l in mine { add_news(mut tx, [core.News { at: now, what: .Asked, said: if l.ruling == .AtHand { "${core.ended("$person asked for ${l.name}")} It is here already." } else { core.ended("$person asked for ${l.name}") }, title: .Some(core.TitleId { n: l.title }) }])? }
+        for l in mine { add_news(mut tx, [core.News { at: now, what: .Asked, said: if l.ruling == .AtHand { "${core.ended("$person asked for ${l.name}")} It is here already." } else if l.kept_away { "${core.ended("$person asked for ${l.name}")} What you let go of it stays away, unless you ask for it in arrtery." } else { core.ended("$person asked for ${l.name}") }, title: .Some(core.TitleId { n: l.title }) }])? }
     }
 }
 
@@ -249,11 +261,11 @@ pub fn approve(want: u64, own: Option<core.Choice>, now: u64) -> Option<Card> ne
     }?
 }
 fn approve_in(mut tx: native.Tx, want: u64, now: u64) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
-    let .Some(w) = tx.first<WantRow>(sql"SELECT w.id, w.title, w.who, w.part, w.season, w.unit, w.answer, w.at, w.key, w.early FROM want w JOIN title t ON t.id = w.title WHERE w.id = $want AND t.removed IS NULL")? else { return .None }
+    let .Some(w) = tx.first<WantRow>(sql"SELECT w.id, w.title, w.who, w.part, w.season, w.unit, w.answer, w.at, w.key, w.early, w.back FROM want w JOIN title t ON t.id = w.title WHERE w.id = $want AND t.removed IS NULL")? else { return .None }
     if w.answer == "approved" { return .Some(w.title) }
     // It counts from now on: what was given up meanwhile is asked for again.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${w.title}")? + 1)
-    tx.run(sql"UPDATE want SET answer = 'approved', at = $at WHERE id = $want OR (title = ${w.title} AND answer = 'asked' AND ${w.part} = 'all')")?
+    tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE id = $want OR (title = ${w.title} AND answer = 'asked' AND ${w.part} = 'all')")?
     tx.run(sql"UPDATE wish SET verdict = '' WHERE want IN (SELECT id FROM want WHERE title = ${w.title} AND answer = 'approved')")?
     .Some(w.title)
 }

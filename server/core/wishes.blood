@@ -31,8 +31,10 @@ pub struct Hearing {
 /// A wish has to be missing this often, and for this long. A list that is suddenly empty is a slip more often than a
 /// change of mind, so then it takes longer.
 const OFF_AFTER_LOOKS: u32 = 3
-const OFF_AFTER: u64 = 5 * MINUTE
-const ALL_OFF_AFTER: u64 = 2 * HOUR
+const OFF_AFTER: u64 = 2 * HOUR
+const ALL_OFF_AFTER: u64 = DAY
+/// One that is there again within so long was never gone: it is the old wish, and nobody has asked anew.
+pub const SLIP_FOR: u64 = 3 * DAY
 
 /// `known`: what is remembered of this very list. When the list could not be read, do not call this.
 pub fn hear(known: Vec<Wished>, all: Vec<arrtery.Wish>, now: u64) -> Hearing {
@@ -74,6 +76,7 @@ pub fn hear(known: Vec<Wished>, all: Vec<arrtery.Wish>, now: u64) -> Hearing {
     trusted: bool = false
     declined: bool = false                // the owner has said no to this very wish
     removed: bool = false                 // the owner took the title out after it had been asked for
+    let_go: bool = false                  // the owner gave up some of it, and that is not here
     wanted: bool = false                  // somebody has a yes for all of it already
     here: bool = false                    // everything that is out is here
     over: bool = false                    // and nothing more will come: a film, or a show that has ended
@@ -84,7 +87,7 @@ pub fn Asking.ruling(a: Asking) -> Ruling {
     if a.owner { return .Yes }
     if a.declined { return .No }
     // Whoever may have anything without asking still does not undo what the owner did by hand.
-    if a.removed { return .Ask }
+    if a.removed || a.let_go { return .Ask }
     if a.trusted || a.wanted || (a.here && a.over) { return .Yes }
     // A yes would mean every episode still to come, and that is for the owner to say.
     if a.here { .AtHand } else { .Ask }

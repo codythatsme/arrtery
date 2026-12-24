@@ -26,16 +26,17 @@ test "a wish is new once, gone after a while, and may come back" {
     // It is not there for a moment, and then it is.
     assert remember(mut known, [a_wish("a")], JAN + 2 * MINUTE).missed == ["b"]
     assert remember(mut known, both, JAN + 3 * MINUTE).back == ["b"]
-    for i in 4u64..8 { assert remember(mut known, [a_wish("a")], JAN + i * MINUTE).gone.is_empty() }
-    assert remember(mut known, [a_wish("a")], JAN + 10 * MINUTE).gone == ["b"]
-    assert remember(mut known, [a_wish("a")], JAN + 11 * MINUTE).gone.is_empty()
-    assert remember(mut known, both, JAN + 12 * MINUTE).again == [1u64]
+    // Lists have slips that last longer than a moment. Two hours are no whim of a server.
+    for i in 1u64..24 { assert remember(mut known, [a_wish("a")], JAN + HOUR + i * 5 * MINUTE).gone.is_empty() }
+    assert remember(mut known, [a_wish("a")], JAN + 4 * HOUR).gone == ["b"]
+    assert remember(mut known, [a_wish("a")], JAN + 5 * HOUR).gone.is_empty()
+    assert remember(mut known, both, JAN + 6 * HOUR).again == [1u64]
 }
 test "a list that is suddenly empty is not believed so soon" {
     let known: Vec<Wished> = []
     let _ = remember(mut known, [a_wish("a"), a_wish("b"), a_wish("c")], JAN)
-    for i in 1u64..30 { assert remember(mut known, [], JAN + i * 3 * MINUTE).gone.is_empty() }
-    assert remember(mut known, [], JAN + 3 * HOUR).gone.len() == 3
+    for i in 1u64..24 { assert remember(mut known, [], JAN + i * HOUR).gone.is_empty() }
+    assert remember(mut known, [], JAN + 26 * HOUR).gone.len() == 3
 }
 test "what falls off a list of the newest is still wanted" {
     let known: Vec<Wished> = []
@@ -53,6 +54,8 @@ test "a wish without a name gets one, and the same key twice is one wish" {
 
 test "who has to be asked" {
     assert (Asking {}).ruling() == .Ask && (Asking { trusted: true }).ruling() == .Yes && (Asking { owner: true }).ruling() == .Yes
+    // What the owner let go of comes back only when the owner says so, whoever asks and whoever has a yes.
+    assert (Asking { let_go: true, wanted: true, trusted: true }).ruling() == .Ask && (Asking { let_go: true, owner: true }).ruling() == .Yes
     // Somebody has a yes for all of it, or there is nothing left to say yes to.
     assert (Asking { wanted: true }).ruling() == .Yes && (Asking { here: true, over: true }).ruling() == .Yes
     // A show that goes on would mean every new episode.

@@ -177,3 +177,48 @@ test "titles are found by the word they begin with, in any of their names" {
         assert titles_like(.Film, "Harbour")?.is_empty() && titles_like(.Show, "")?.is_empty()
     } }
 }
+
+/// What a show with two episodes comes to when its list has only the first of them on these days. `what` was there of the
+/// second by then.
+fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
+    migrate("/nowhere/aside")?
+    let t = add_title(new_show(), 10)?
+    let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"]) ?? []
+    let _ = keep_facts(t, "tvmaze", a_show([], whole), false, 1_000)?
+    let two = core.UnitId { n: 2 }
+    match what {
+        "a word" => give_up_units([two], 500)?
+        "again" => want_again([two], 500)?
+        "a video" => ask_name(t, Unsure { name: "Harbour Lights/x.mkv", said: "?", could_be: [two] }, 500)?
+        "a play" => { let _ = native.run(sql"INSERT INTO play(server, stream, person, person_name, unit, showing, began, seen, is_on, watched_ms, at_ms, reached_ms, length_ms, credits_ms, paused, video, sound, why, most_kbps, player, address, away, captions) VALUES (1, 's', 'p', 'P', 2, '{}', 1, 1, 0, 1, 1, 1, 1, 0, 0, '', '', '', 0, '', '', 0, '')")? }
+        "an order" | "a pack" => {
+            let filled = what == "a pack"
+            let o = core.Order { title: t, units: [core.UnitId { n: if filled { 1 } else { 2 } }], filled: if filled { [two] } else { [] }, grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 9 }, post: "p", prints: ["p"], made: 5 }
+            let _ = core.Ledger.open(o, arrtery.Parcel { kind: "text/x-test", body: [], prints: ["p"] }, [], [])?
+        }
+        _ => {}
+    }
+    for d in days { let _ = keep_facts(t, "tvmaze", a_show([], [whole[0].clone()]), false, 1_000 + d * 86_400)? }
+    list_of(t)?
+}
+test "an episode goes only when several lists over some days do not have it" {
+    let cases: Vec<(Vec<u64>, u64)> = [([1], 2), ([1, 1, 1, 1], 2), ([1, 2], 2), ([1, 2, 3], 1), ([1, 9], 2)]
+    for x in cases {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } { assert "${x.0} ${after_gaps(x.0, "")?.len()}" == "${x.0} ${x.1}" } }
+    }
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        // Once it is in a list again the count begins anew, and until then it is asked about every day.
+        assert after_gaps([1, 2], "")?.len() == 2
+        let t = core.TitleId { n: 1 }
+        assert due_titles(1_000 + 3 * 86_400, 9)?.len() == 1
+        let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"])?
+        let _ = keep_facts(t, "tvmaze", a_show([], whole), false, 1_000 + 3 * 86_400)?
+        let _ = keep_facts(t, "tvmaze", a_show([], [whole[0].clone()]), false, 1_000 + 9 * 86_400)?
+        assert list_of(t)? == ["1:1x1 Pilot", "2:1x2 Glass"]
+    } }
+}
+test "one that means something to us stays, however long it is in no list" {
+    for (what, left) in [("", 1u64), ("a word", 2), ("again", 2), ("a video", 2), ("a play", 2), ("an order", 2), ("a pack", 2)] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } { assert "$what ${after_gaps([1, 2, 3, 9, 30], what)?.len()}" == "$what $left" } }
+    }
+}

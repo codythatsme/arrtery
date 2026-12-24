@@ -238,7 +238,7 @@ priv fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hand
             .Apart => {}
         }
     }
-    copy_over(there, here, folder, what.len, to.whose, over, keep)?
+    copy_over(there, here, folder, what.len, to.whose, over, keep, r)?
 }
 @derive(Copy, Eq) enum Done { Moved, Taken, Apart }
 
@@ -264,7 +264,7 @@ priv fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> 
     .Moved
 }
 
-priv fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: bool, keep: bool) -> bool needs { native.Db, native.Disk, Roots, std.sys.Random } fails { arrtery.Snag } {
+priv fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: bool, keep: bool, r: store.Root) -> bool needs { native.Db, native.Disk, Roots, std.sys.Random } fails { arrtery.Snag } {
     let half = joined(folder, half_name(my_name(), there, here))
     try {
         // What was left of the last try. It counts as free room.
@@ -272,6 +272,11 @@ priv fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, ov
         if space_at(folder)?.refuses(bytes, whose) is .Some(s) { fail s.clone() }
         native.copy(there, half) { _, _ => Roots.open() }?
         native.Disk.fit(half)?
+        // The owner may have chosen another folder in all that time. Then it belongs there, and is still where it was.
+        if !(root_called(r.id)? is .Some(now) && now.path == r.path) {
+            let _ = native.Disk.remove(half)?
+            fail arrtery.Snag { cause: .Storage, said: "Another folder was chosen for your $whose while this was on its way. It goes there instead." }
+        }
         // Its bytes are on the disk, and now it gets its name.
         try { native.Disk.rename(half, here, over)? } catch {
             native.DiskTrouble { why: .Taken, .. } => {

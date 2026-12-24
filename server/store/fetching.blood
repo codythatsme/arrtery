@@ -75,6 +75,20 @@ priv const SECOND_LOOKS: str = "
     -- Some of these were no better. Those that are, are suggested again.
     DELETE FROM suggestion WHERE answer IS NULL;
 
+    -- Episodes that a catalogue had in its list and has not any more.
+    CREATE TABLE unit_absent(
+        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+        catalogue TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        looks INTEGER NOT NULL,
+        PRIMARY KEY (unit, catalogue)
+    ) STRICT, WITHOUT ROWID;
+    -- 0: it does not bring back what the owner had let go of before.
+    ALTER TABLE want ADD COLUMN back INTEGER NOT NULL DEFAULT 1;
+    -- When a wish was taken off its list, and the Want that stayed: lists have slips, and it may be there again tomorrow.
+    ALTER TABLE wish ADD COLUMN off INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE wish ADD COLUMN was INTEGER;
+
     -- How the last orders at a grabber ended, and what of all of them was no good.
     CREATE INDEX orders_ended ON orders(grabber, ended) WHERE stage IN ('leaving', 'closed');
     CREATE INDEX orders_wasted ON orders(ended) WHERE how IN ('bad damaged', 'bad unfit');
