@@ -114,6 +114,12 @@ class Sabnzbd:
             if job.completed is None:
                 self.process(job, now)
 
+    def clock_set(self, by):
+        """Somebody set the clock, and no time has passed."""
+        self.at += by
+        for j in self.history:
+            j.left_queue += by
+
     def runs(self, j):
         if j.paused or j.grabbing is not None or self.full:
             return False
@@ -547,6 +553,11 @@ class Sabnzbd:
                 self.warnings.append({"type": "ERROR", "text": "Disk full! Forcing Pause", "time": int(self.world.now()), "origin": "sabnzbd"})
         if "paused" in change:
             self.paused = bool(change["paused"])
+        if change.get("forget"):
+            # As when its own folder was lost, or put back to an older day: it is well, and knows of nothing. What it had
+            # finished stays where it is.
+            self.queue, self.history = [], []
+            self.changed += 1
         for k in ("seconds", "gap"):
             if k in change:
                 setattr(self, k, float(change[k]))

@@ -218,7 +218,7 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
 }
 /// As deciding sees it when somebody chooses for one unit, whatever has been asked for. One that is here is judged as if
 /// another copy were wanted.
-fn choosing_board(f: store.Folio, a: core.Around, all: Vec<store.Linked>, unit: core.UnitId, now: u64) -> core.Board needs { native.Db } fails { native.DbTrouble } {
+fn choosing_board(f: store.Folio, a: core.Around, all: Vec<store.Linked>, unit: core.UnitId, now: u64) -> core.Board needs { native.Db, Roots } fails { native.DbTrouble } {
     let p = purpose(f, a, now)
     if !p.units().contains(unit) { p.all.push(Wanted { unit, urgency: .Now, again: f.around.files.any({ x => x.units.contains(unit) }) }) }
     board_of(f, a, all, p, now)?
@@ -235,6 +235,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
     let unit = core.UnitId { n: p.unit }
     let t = store.title_of(unit)? ?? { fail No { status: 404, code: "nothing", said: "arrtery does not have this one.", field: "unit" } }
     let f = store.folio(t)? ?? { fail No { status: 404, code: "nothing", said: "arrtery does not have this one.", field: "unit" } }
+    let all = store.connections()?
     let ab = abroad()?
     let a = ab.around(f.title.name.kind, f.around)
     let now = Now.seconds()
@@ -243,6 +244,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
     }
     if ab.desks.is_empty() { fail No { status: 409, code: "no_downloader", said: "There is nothing to download with yet. Connect a downloader in Settings." } }
     let read = lexicon_of(f)?.read(o.offer.title, o.offer.posted)
+    if board_of(f, a, all, Purpose { all: [] }, now)?.no_room_for(core.Candidate { source: o.source, offer: o.offer.clone(), read: read.clone() }) is .Some(full) { fail No { status: 422, code: "no_room", said: full.said, field: "offer" } }
     let units: Vec<core.UnitId> = [unit]
     if read.sure is .Certain | .Settled {
         // The rest of a season comes along when somebody is waiting for it.

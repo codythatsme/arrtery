@@ -12,7 +12,8 @@ pub shareable service Now {
 }
 
 /// `file` is empty, or the pretend world's clock: `+3600` is an hour from now, `=1798135200` is exactly then. It is
-/// read each time, because the world moves it whenever a test says so.
+/// read each time, because the world moves it whenever a test says so. A second number says how much of that is no time
+/// that passed: somebody set the clock.
 pub layer Now.Of(file: str): Now needs { std.sys.Clock, std.sys.Fs } {
     let began: Began = begin(file)
     fn seconds() -> u64 { seconds_by(file) }
@@ -32,13 +33,18 @@ fn seconds_by(file: str) -> u64 needs { std.sys.Clock, std.sys.Fs } {
 fn ahead(file: str) -> i64 needs { std.sys.Clock, std.sys.Fs } {
     if file.is_empty() { return 0 }
     let real = real_seconds()
-    shifted(real, std.sys.Fs.read_text(file) ?? "").to_i64() - real.to_i64()
+    let line = std.sys.Fs.read_text(file) ?? ""
+    shifted(real, line).to_i64() - real.to_i64() - set_by(line)
 }
 fn since(began: Began, now: u64, ahead: i64) -> u64 {
     let real = ((now - std.num.min(now, began.at)) / 1_000_000_000).to_i64()
     std.num.max(real + ahead - began.ahead, 0).to_u64()
 }
 
+fn set_by(line: str) -> i64 {
+    let words = line.trim().split(" ")
+    std.num.parse_i64((words.get_cloned(1) ?? "").split(".")[0]) ?? 0
+}
 fn shifted(real: u64, line: str) -> u64 {
     let text = line.trim()
     let whole = text.split(".")[0]      // the world writes thousandths too

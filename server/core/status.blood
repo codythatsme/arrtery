@@ -53,7 +53,10 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
         let away = copies.any({ f => a.away.contains(f.place.root) })
         return Status { is: .Suspect, said: if away { "The folder it is in is away. Nothing is lost." } else { "It could not be seen last time. It is not treated as deleted." } }
     }
-    if a.filing.contains(u.id) { return Status { is: .Filing, said: "Being put in its place." } }
+    if a.filing.contains(u.id) {
+        for o in a.orders { if o.units.contains(u.id) && !o.filled.contains(u.id) && o.hitch is .Some(h) { return Status { is: .Filing, said: "It is finished, and waits: ${h.said}" } } }
+        return Status { is: .Filing, said: "Being put in its place." }
+    }
 
     let best: Option<Status> = .None
     for o in a.orders {

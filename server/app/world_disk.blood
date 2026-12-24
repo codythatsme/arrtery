@@ -1,0 +1,67 @@
+namespace app
+
+/// The disks as the pretend world has them. What is downloaded there says that it is as large as a real film and takes
+/// next to nothing, so what this machine has free says nothing about what fits. `free_gb` is what every disk is said to
+/// have. 0: what it really has. When a test says so (strings.blood), films, shows and downloads are on disks of their
+/// own, and copying from one to another takes a while.
+pub layer DiskOfTheWorld(free_gb: u64): native.Disk needs { native.Disk, Strings, std.sys.Clock } {
+    fn room(path: str) -> native.Room fails { native.DiskTrouble } {
+        let real = native.Disk.room(path)?
+        if free_gb == 0 { real } else { native.Room { free: free_gb * 1_000_000_000, total: 4_000_000_000_000 } }
+    }
+    fn may_write(path: str) -> bool fails { native.DiskTrouble } { native.Disk.may_write(path)? }
+    fn together(a: str, b: str) -> bool fails { native.DiskTrouble } { native.Disk.together(a, b)? && !(Strings.apart() && drive_in_world(a) != drive_in_world(b)) }
+    fn link(from: str, to: str) fails { native.DiskTrouble } {
+        across(from, to)?
+        Strings.passes("before disk.link")
+        native.Disk.link(from, to)?
+        Strings.passes("after disk.link")
+    }
+    fn rename(from: str, to: str, over: bool) fails { native.DiskTrouble } {
+        across(from, to)?
+        Strings.passes("before disk.rename")
+        native.Disk.rename(from, to, over)?
+        Strings.passes("after disk.rename")
+    }
+    fn settle(path: str) fails { native.DiskTrouble } { native.Disk.settle(path)? }
+    fn folder(path: str) -> bool fails { native.DiskTrouble } {
+        Strings.passes("before disk.folder")
+        let new = native.Disk.folder(path)?
+        Strings.passes("after disk.folder")
+        new
+    }
+    fn fit(path: str) fails { native.DiskTrouble } { native.Disk.fit(path)? }
+    fn remove(path: str) -> bool fails { native.DiskTrouble } {
+        Strings.passes("before disk.remove")
+        let was = native.Disk.remove(path)?
+        Strings.passes("after disk.remove")
+        was
+    }
+    fn read_begin(path: str, follow: bool, pieces: bool) -> native.Reading fails { native.DiskTrouble } { native.Disk.read_begin(path, follow, pieces)? }
+    fn read_some(r: native.Reading, at: u64, n: u64) -> Vec<u8> fails { native.DiskTrouble } { native.Disk.read_some(r, at, n)? }
+    fn read_end(r: native.Reading) { native.Disk.read_end(r) }
+    fn copy_begin(from: str, to: str) -> native.Copying fails { native.DiskTrouble } {
+        Strings.passes("before disk.copy")
+        native.Disk.copy_begin(from, to)?
+    }
+    fn copy_some(k: native.Copying, to: str, most: u64) -> u64 fails { native.DiskTrouble } {
+        // A disk that can clone has the whole of it at once, and there would be no "during the copy".
+        let rests = Strings.rests()
+        if rests > 0 { std.sys.Clock.sleep(std.time.millis(rests.to_i64())) }
+        Strings.passes("during disk.copy")
+        if Strings.full() { fail native.DiskTrouble { why: .Full, said: "The disk is full." } }
+        native.Disk.copy_some(k, to, most)?
+    }
+    fn copy_end(k: native.Copying, to: str, keep: bool) fails { native.DiskTrouble } {
+        native.Disk.copy_end(k, to, keep)?
+        Strings.passes("after disk.copy")
+    }
+}
+/// The world keeps films, shows and downloads in folders with these names.
+fn drive_in_world(path: str) -> str {
+    for d in ["/downloads/", "/media/films", "/media/tv"] { if path.contains(d) { return d.clone() } }
+    ""
+}
+fn across(from: str, to: str) needs { Strings } fails { native.DiskTrouble } {
+    if Strings.apart() && drive_in_world(from) != drive_in_world(to) { fail native.DiskTrouble { why: .Apart, said: "The two are not on one disk." } }
+}

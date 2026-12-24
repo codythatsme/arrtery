@@ -86,7 +86,7 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         let known: Vec<str> = [offer_print(c.source, c.offer.key)]
         if desk_for(b, running, known, c.offer.kind, units, alone) is .None { continue }
         // Before a source is asked for it, because most count how often they are.
-        if b.space is .Some(s) && s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) is .Some(full) {
+        if b.no_room_for(c) is .Some(full) {
             if !done.snags.contains(full) { done.snags.push(full.clone()) }
             // A smaller one of what they chose would fit, and they did not choose that.
             needed.retain({ u => !units.contains(u) })
@@ -132,6 +132,8 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
     }
     done
 }
+/// Why the disk it would go to cannot take it. `.None`: it can, or nobody could look.
+pub fn Board.no_room_for(b: Board, c: Candidate) -> Option<arrtery.Snag> { if b.space is .Some(s) { s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) } else { .None } }
 /// True when a unit that was needed has arrived since the board was made.
 fn Board.came(b: Board, u: UnitId, running: Vec<Order>) -> bool {
     running.any({ o => o.filled.contains(u) }) || b.tried.any({ t => t.at >= b.now && t.filled.contains(u) })
@@ -202,6 +204,10 @@ pub fn hurry(b: Board) -> u64 needs { Ledger } fails { arrtery.Snag } {
 /// A `Fault`: its source says that it is no good.
 pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>) -> Placed needs { Ledger, Sources } fails { arrtery.Fault, arrtery.Snag } {
     let done = Placed {}
+    if b.no_room_for(c) is .Some(full) {
+        done.snags.push(full)
+        return done
+    }
     let parcel = Sources.fetch(c.source, c.offer.key)?
     let known: Vec<str> = [offer_print(c.source, c.offer.key)]
     for p in parcel.prints { if !known.contains(p) { known.push(p.clone()) } }

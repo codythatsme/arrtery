@@ -29,6 +29,18 @@ class Control(WorldCase):
         self.control("clock", set="2026-12-24T18:00:00Z")
         self.assertEqual(line(), "=1798135200.000\n")
 
+    def test_time_can_run_faster(self):
+        self.control("clock", run=True)
+        began, at = time.monotonic(), self.control("clock", pace=100)["now"]
+        time.sleep(0.5)
+        self.control("clock", pace=1)
+        passed, real = self.control("clock")["now"] - at, time.monotonic() - began
+        self.assertAlmostEqual(passed / real, 100, delta=40)
+        time.sleep(0.2)
+        self.assertLess(self.control("clock")["now"] - at - passed, 1)
+        self.control("clock", stop=True)
+        self.control("clock", set="2026-12-24T18:00:00Z")
+
     def test_trouble_can_wait_and_be_picky(self):
         shows = lambda path="/shows/900001": self.ask("/at/api.tvmaze.com" + path).status
         self.control("trouble", service="tvmaze", how="error", after=2, only="episodes")

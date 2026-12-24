@@ -24,14 +24,13 @@ fn wake_seekers(what: [str]) needs { Calls } {
 }
 
 /// Runs until `Calls.close`.
-pub fn fetch_things(home: str, development: bool) needs { native.Db, native.Disk, Outside, Fetching, Minding, Roots, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
-    // The one line that says which disk: see plain_disk.blood.
-    provide { PlainDisk, store.Books, store.Shelves, Names.Read, core.Shelf.Filing } {
+pub fn fetch_things(home: str, development: bool) needs { native.Db, native.Disk, Outside, Fetching, Minding, Roots, Bell, Now, Strings, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    provide { Puts.Remembered, Disk.Rooted(development), WaryDisk, store.Books, store.Shelves, Names.Read, NamedLedger, NamedLibrary, core.Shelf.Filing } {
         scope {
             let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             let known: Vec<u64> = []
-            let tonight = fork { provide { Sources.Lined(0) } { seek(true, development) } }
-            let later = fork { provide { Sources.Lined(2) } { seek(false, development) } }
+            let tonight = fork { provide { Sources.Lined(0), NamedSources } { seek(true, development) } }
+            let later = fork { provide { Sources.Lined(2), NamedSources } { seek(false, development) } }
             let closer = fork { provide { Sources.Lined(0) } { fill_pages() } }
             while Calls.open() {
                 let new = try { hire(known)? } catch {
@@ -82,7 +81,7 @@ fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { nativ
     provide { OnTheClock } { hold_source(c, kit, development)? }
     true
 }
-fn keep_grabber(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, Minding, Bell, Now, core.Shelf, core.Ledger, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn keep_grabber(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let on = true
     while on && Calls.open() {
         try { on = keep_grabber_once(id, home, development)? } catch {
@@ -94,7 +93,7 @@ fn keep_grabber(id: u64, home: str, development: bool) needs { native.Db, Outsid
     }
     Desks.gone(id)
 }
-fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, Minding, Bell, Now, core.Shelf, core.Ledger, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
+fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
     let .Some(c) = store.connection(id)? else { return false }
     let kit = kit_for(c.connection.part, c.settings, home)?
     provide { OnTheClock } { hold_grabber(c, kit, development)? }

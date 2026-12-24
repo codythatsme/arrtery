@@ -61,10 +61,34 @@ fn stop_minding(move all: std.sync.Mutex<Vec<Minded>>) { let _ = std.sync.Mutex.
 
 const MIND_S: u64 = 15
 
+/// Watches the calendar. A clock that is set back leaves moments behind that have not come yet: store/clock.blood.
+struct Days { last: u64 = 0, settled: bool = false }
+/// arrtery is younger than this. A small board without a clock begins every day in 1970, and whatever it says then is wrong.
+const BEFORE_ARRTERY: u64 = 1_766_000_000
+/// Some boards begin with the time at which they were last on, and hear the right one within a minute or two.
+const SETTLED_S: u64 = 180
+fn Days.went_back(mut d: Days, now: u64, running: u64) -> bool {
+    if now < BEFORE_ARRTERY { return false }
+    let back = now + 600 < d.last
+    d.last = now
+    if back { return true }
+    if d.settled || running < SETTLED_S { return false }
+    // It may have been set back while arrtery was not there.
+    d.settled = true
+    true
+}
+
 /// Runs until `Minding.close`.
 pub fn mind(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let days = Days {}
     loop {
-        try { mind_all(home)? } catch {
+        try {
+            if days.went_back(Now.seconds(), Now.running()) {
+                store.nothing_from_tomorrow(Now.seconds())?
+                Bell.changed(["titles", "orders"])
+            }
+            mind_all(home)?
+        } catch {
             native.DbTrouble { said, .. } => problem("Asking how the connections are: $said")
             No { said, .. } => problem(said)
         }
@@ -73,12 +97,15 @@ pub fn mind(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
     }
 }
 
-/// Something this one says is more than arrtery can read, and it would end again at every start. docs/architecture.md,
-/// "Processes, tasks and failure".
-fn too_dangerous(name: str) -> arrtery.Snag {
-    arrtery.Snag { cause: .Setup, said: "arrtery ended several times in a row while it was asking $name, so it leaves $name alone. Everything else goes on. To try once more, open $name in Settings and save it again." }
+/// Something this one says may be more than arrtery can read, and it would end again at every start. docs/architecture.md,
+/// "Processes, tasks and failure". `.None`: it may be asked.
+fn too_dangerous(id: u64, name: str) -> Option<arrtery.Snag> needs { native.Db, Now } fails { native.DbTrouble } {
+    let until = store.alone_until(id, VERSION, Now.seconds())?
+    if until == 0 { return .None }
+    .Some(arrtery.Snag { cause: .Setup, until, said: "arrtery ended several times in a row while it was asking $name, so it leaves $name alone for a while. Everything else goes on. It tries again by itself, or when you open $name in Settings and save it again." })
 }
-fn is_stopping(said: str) -> bool { said == "arrtery is stopping." }
+/// An extension may have put words of its own around it.
+fn is_stopping(said: str) -> bool { said.contains("arrtery is stopping.") }
 
 fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No } {
     // Nobody is asked anything before somebody lives here.
@@ -90,8 +117,7 @@ fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
         let .Some(part) = part_of(c.connection.part) else { continue }
         // Those have a loop that knows better. And to try a messenger is to send a message.
         if has_a_loop(part.role) || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
-        if !store.may_ask(id, VERSION)? {
-            let s = too_dangerous(c.connection.name)
+        if too_dangerous(id, c.connection.name)? is .Some(s) {
             Minding.asked(id, false, Now.running())
             if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? {
                 problem(s.said)
