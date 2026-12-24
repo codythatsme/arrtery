@@ -1,0 +1,90 @@
+/// What an extension remembers of its torrents between two looks. Losing it costs a few questions and never a file.
+namespace torrents
+
+/// One that was handed over a moment ago, and what is still to be said about it once it is listed.
+pub struct Coming { order: str, hash: str, title: str, bytes: u64, skip: Vec<str>, at: u64 }
+
+pub struct Notes {
+    coming: Vec<Coming> = []
+    // By hash.
+    stuck: Map<str, u64> = Map.new()      // how much there was of those that nobody sent anything of last time
+    tried_at: Map<str, u64> = Map.new()   // when those that could not be written were last started again
+    promised: Map<str, u64> = Map.new()   // how large a magnet link was said to be
+    unfit: Map<str, str> = Map.new()      // what is no good, and why
+}
+
+/// It is gone, and whatever was remembered of it.
+pub fn Notes.forget(mut n: Notes, hash: str) {
+    let _ = n.stuck.remove(hash)
+    let _ = n.tried_at.remove(hash)
+    let _ = n.promised.remove(hash)
+    let _ = n.unfit.remove(hash)
+    n.coming.retain({ x => x.hash != hash })
+}
+/// It was handed over. `link`: as a magnet link, so that what is in it shows only later.
+pub fn Notes.handed_over(mut n: Notes, o: arrtery.Order, hash: str, link: bool, now: u64) {
+    n.forget(hash)
+    n.coming.retain({ x => x.order != o.id })
+    n.coming.push(Coming { order: o.id.clone(), hash: hash.clone(), title: o.title.clone(), bytes: o.parcel.bytes, skip: o.skip.clone(), at: now })
+    if link { n.promised.insert(hash.clone(), o.parcel.bytes) }
+}
+pub fn Notes.is_settled(mut n: Notes, order: str) { n.coming.retain({ x => x.order != order }) }
+
+/// Whether one that is said to be downloading gets anywhere. `silent`: nobody sends anything just now. Somebody who
+/// promises and sends nothing makes it look alive every few minutes, and it would never be given up.
+pub fn Notes.gets_nowhere(mut n: Notes, hash: str, got: u64, silent: bool) -> bool {
+    if silent {
+        if n.stuck.get_cloned(hash) is .None { n.stuck.insert(hash.clone(), got) }
+        return true
+    }
+    let .Some(was) = n.stuck.get_cloned(hash) else { return false }
+    if got <= was { return true }
+    let _ = n.stuck.remove(hash)
+    false
+}
+
+/// How long to leave one alone that could not be written, before it is started again.
+const BREATHER: u64 = 300_000_000_000
+/// Those of ours that stopped over something on our side. There is room again, or it was something else that has passed.
+pub fn Notes.to_start(mut n: Notes, all: Vec<Held>, me: str, now: u64) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for h in all {
+        if !h.may_go_on || h.whole || h.orders.is_empty() || !is_own(h.folder, me) { continue }
+        if n.tried_at.get_cloned(h.hash) is .Some(at) && now < at + BREATHER { continue }
+        n.tried_at.insert(h.hash.clone(), now)
+        out.push(.Start { hash: h.hash.clone() })
+    }
+    out
+}
+
+/// Only when somebody has it is it known what a magnet link leads to. `parts`: what is in it.
+pub fn Notes.look_into(mut n: Notes, h: Held, parts: Vec<Part>, me: str) {
+    if h.whole || !is_own(h.folder, me) { return }
+    if doubt(parts.map({ p => Piece { path: p.name.clone(), bytes: p.bytes } }), n.promised.get_cloned(h.hash) ?? 0) is .Some(f) { n.unfit.insert(h.hash.clone(), f.said.clone()) }
+}
+/// Its state, unless it is known to be no good.
+pub fn Notes.judge(n: Notes, hash: str, state: arrtery.State) -> arrtery.State { if n.unfit.get_cloned(hash) is .Some(said) { .Failed { fault: arrtery.Fault { flaw: .Unfit, said } } } else { state.clone() } }
+
+/// Everything there is, and what was handed over and is not listed yet.
+pub fn Notes.jobs(n: Notes, all: Vec<Held>, me: str, client: str) -> Vec<arrtery.Job> {
+    let out = jobs_of(all, me)
+    for x in n.coming { if !out.any({ j => j.id == x.order }) { out.push(arrtery.Job { id: x.order.clone(), title: x.title.clone(), state: .Working { doing: "Handing it to $client" }, bytes: x.bytes }) } }
+    out
+}
+/// So long something may take to be listed that was taken. After that it is not there.
+const TURNS_UP_WITHIN: u64 = 60_000_000_000
+pub fn Coming.is_late(x: Coming, now: u64) -> bool { now > x.at + TURNS_UP_WITHIN }
+
+/// Which files to switch on and which off, for what an order may say about them.
+pub fn to_switch(parts: Vec<Part>, skip: Vec<str>, rights: Rights) -> (Vec<u64>, Vec<u64>) {
+    let (on, off): (Vec<u64>, Vec<u64>) = ([], [])
+    if rights == .Nothing { return (on, off) }
+    for i in 0..parts.len() {
+        let unneeded = skip.contains(parts[i].name)
+        if !unneeded && !parts[i].wanted { on.push(i) }
+        if unneeded && parts[i].wanted && rights == .All { off.push(i) }
+    }
+    (on, off)
+}
+/// A person has it already, and may not be fetching what an order needs. What they chose is theirs.
+pub fn is_cut_down(parts: Vec<Part>, skip: Vec<str>) -> bool { parts.any({ p => !p.wanted && is_video(p.name) && !skip.contains(p.name) }) }

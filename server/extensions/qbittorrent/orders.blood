@@ -11,7 +11,7 @@ fn put(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, o: arrtery.O
             .Add => add(c, kit, memory, s, o, t)?
             .Tag { hash } => {
                 // A person has it already, and it may not be fetching what we need. What they chose is theirs.
-                if there is .Some(h) && h.rights(o.id, kit.me) == .Nothing && parts_of(c, memory, hash)?.any({ p => !p.wanted && torrents.is_video(p.name) && !o.skip.contains(p.name) }) {
+                if there is .Some(h) && h.rights(o.id, kit.me) == .Nothing && torrents.is_cut_down(parts_of(c, memory, hash)?, o.skip) {
                     fail arrtery.Fault { flaw: .Unclear, said: "Somebody added this to qBittorrent and switched some of its files off. arrtery leaves that as it is." }
                 }
                 tag(c, memory, hash, o.id)?
@@ -35,15 +35,10 @@ fn see_to_files(c: Client, memory: std.sync.Mutex<Memory>, h: torrents.Held, ord
     if rights == .Nothing { return true }
     let parts = parts_of(c, memory, h.hash)?
     if parts.is_empty() { return false }
-    let (on, off): (Vec<str>, Vec<str>) = ([], [])
-    for i in 0..parts.len() {
-        let unneeded = skip.contains(parts[i].name)
-        if !unneeded && !parts[i].wanted { on.push("$i") }
-        if unneeded && parts[i].wanted && rights == .All { off.push("$i") }
-    }
+    let (on, off) = torrents.to_switch(parts, skip, rights)
     // First what is needed: with nothing to fetch it would think that it is finished.
     for (some, value) in [(on, "1"), (off, "0")] {
-        if !some.is_empty() { let _ = post(c, memory, "torrents/filePrio", [say("hash", h.hash), say("id", std.text.join(some, "|")), say("priority", value)])? }
+        if !some.is_empty() { let _ = post(c, memory, "torrents/filePrio", [say("hash", h.hash), say("id", std.text.join(some.map({ i => "$i" }), "|")), say("priority", value)])? }
     }
     true
 }
@@ -76,12 +71,7 @@ fn add(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, s: Setup, o:
         let _ = post(c, memory, "torrents/setShareLimits", limits)?
     }
     let now = std.sys.Clock.now()
-    memory.with { mut m =>
-        m.forget(t.id())
-        m.coming.retain({ x => x.order != o.id })
-        m.coming.push(Coming { order: o.id.clone(), hash: t.id(), title: o.title.clone(), bytes: o.parcel.bytes, skip: o.skip.clone(), at: now })
-        if link { m.promised.insert(t.id(), o.parcel.bytes) }
-    }
+    memory.with { mut m => m.notes.handed_over(o, t.id(), link, now) }
 }
 /// How long to share, in its own words: -2 is what its owner has set for all, and -1 is no limit.
 fn limits_for(u: torrents.Until, api: u64) -> Vec<arrtery.Pair> {
@@ -96,11 +86,11 @@ fn limits_for(u: torrents.Until, api: u64) -> Vec<arrtery.Pair> {
 fn drop(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str, when: arrtery.When) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
     let s = setup_of(c, memory)?
     listen(c, memory)?
-    for x in memory.with({ mut m => m.coming.clone() }) {
+    for x in memory.with({ mut m => m.notes.coming.clone() }) {
         if x.order != id { continue }
         // It was let go before it ever turned up. Should it do so now, it goes.
         if !memory.with({ mut m => m.all.contains(x.hash) }) { carry_out(c, memory, s, .Remove { hash: x.hash.clone() })? }
-        memory.with { mut m => m.coming.retain({ y => y.order != id }) }
+        memory.with { mut m => m.notes.is_settled(id) }
     }
     for x in torrents.to_drop(memory.with({ mut m => m.held(s) }), id, when, kit.me) { carry_out(c, memory, s, x)? }
 }
