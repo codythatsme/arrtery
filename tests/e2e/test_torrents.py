@@ -226,7 +226,7 @@ class Beside(Torrents):
 
     def test_usenet_goes_first_and_torrents_when_that_comes_to_nothing(self):
         # The torrent is nearer to the size that is wanted, and that does not matter.
-        self.only("copperwing", {"sites": ["newznab"], "trouble": "dead", "bytes": 7 * GB}, {"sites": ["newznab"], "trouble": "damaged", "bytes": 7 * GB}, {"sites": ["tide"], "bytes": 6 * GB})
+        self.only("copperwing", {"sites": ["newznab"], "trouble": "dead", "bytes": 8 * GB}, {"sites": ["newznab"], "trouble": "damaged", "bytes": 8 * GB}, {"sites": ["tide"], "bytes": 6 * GB})
         id = self.ask_for("copperwing")
         seen = []
 
