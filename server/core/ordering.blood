@@ -115,7 +115,7 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         let order = Order { holds, replaces, ..b.order_of(c, parcel, known, units, desk) }
         let beside = running.filter({ o => shares_unit(o, units) }).map({ o => o.id })
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
-        if Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))? is .Some(id) {
+        if Ledger.open(order, parcel, beside, told_people(order, .Ordered, said_found(order), b.now))? is .Some(id) {
             done.orders.push(id)
             needed.retain({ u => !units.contains(u) })
         }
@@ -154,11 +154,12 @@ fn Board.order_of(b: Board, c: Candidate, parcel: arrtery.Parcel, prints: Vec<st
         look: c.read.look, urgency: b.urgency_of(units), made: b.now, looked: b.now, moved: b.now,
     }
 }
-/// The units in words: "Harbour Lights S01E02", or "Harbour Lights, 8 episodes".
+fn said_found(o: Order) -> str { if o.units.len() < 2 { "{it} was found and is on its way." } else { "{it} were found and are on their way." } }
+/// The units in words: "Harbour Lights, season 1, episode 2", or "8 episodes of Harbour Lights".
 fn Board.what(b: Board, units: Vec<UnitId>) -> str {
     if units.len() == 1 && b.unit(units[0]) is .Some(x) { return said_unit(b.title, x) }
     if units.len() < 2 { return b.title.name.title.clone() }
-    "${b.title.name.title}, ${units.len()} episodes"
+    "${units.len()} episodes of ${b.title.name.title}"
 }
 fn Board.urgency_of(b: Board, units: Vec<UnitId>) -> arrtery.Urgency {
     let best: arrtery.Urgency = .Whenever
@@ -208,7 +209,7 @@ pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>) -> Placed needs { 
     let order = Order { chosen: true, replaces: here, holds: std.num.max(c.read.units.len(), units.len()), ..b.order_of(c, parcel, known, units, desk.id) }
     order.urgency = .Now
     let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
-    let .Some(id) = Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))? else { return done }
+    let .Some(id) = Ledger.open(order, parcel, beside, told_people(order, .Ordered, said_found(order), b.now))? else { return done }
     done.orders.push(id)
     for old in beside {
         let _ = change(old, .None, b.now) { mut o => give_way(mut o, units, b.now) }?
@@ -249,7 +250,7 @@ fn change(id: OrderId, news: Option<(What, str)>, now: u64, how: |mut Order| -> 
 
 /// The owner stops it. Its post is not tried again. The grabber hears of it at the next look.
 pub fn cancel(id: OrderId, now: u64) -> bool needs { Ledger } fails { arrtery.Snag } {
-    let r = change(id, .Some((.SetAside, "you stopped it.")), now) { mut o =>
+    let r = change(id, .Some((.SetAside, "You stopped a copy of {it}. It is not fetched again.")), now) { mut o =>
         if !o.is_live() { false } else {
             o.stage = .Leaving { how: .Cancelled }
             o.ended = now
@@ -260,7 +261,7 @@ pub fn cancel(id: OrderId, now: u64) -> bool needs { Ledger } fails { arrtery.Sn
 }
 /// One more password to try. What was fetched so far is kept.
 pub fn add_password(id: OrderId, word: str, now: u64) -> bool needs { Ledger } fails { arrtery.Snag } {
-    let r = change(id, .Some((.Answered, "trying your password.")), now) { mut o =>
+    let r = change(id, .Some((.Answered, "arrtery tries your password on {it}.")), now) { mut o =>
         if !o.is_live() || word == "" { false } else {
             if !o.passwords.contains(word) { o.passwords.push(word.clone()) }
             o.untold = true
@@ -274,7 +275,7 @@ pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs 
     let n: u64 = 0
     for o in Ledger.running(.Some(grabber))? {
         if !o.is_lost() { continue }
-        let r = change(o.id, .Some((.Answered, if removed { "you removed it." } else { "fetching it again." })), now) { mut o =>
+        let r = change(o.id, .Some((.Answered, if removed { "You removed {it} from the downloader." } else { "{it} is fetched again." })), now) { mut o =>
             if !o.is_lost() { false } else {
                 if removed {
                     o.stage = .Closed { how: .Removed }
@@ -294,7 +295,7 @@ pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs 
 /// The owner disconnected a grabber. Nobody is left to let these go, and no post is to blame.
 pub fn forget_grabber(grabber: ConnectionId, now: u64) -> () needs { Ledger } fails { arrtery.Snag } {
     for o in Ledger.running(.Some(grabber))? {
-        let _ = change(o.id, .Some((.LetGo, "its downloader was disconnected.")), now) { mut o =>
+        let _ = change(o.id, .Some((.LetGo, "{it} was on its way, and its downloader was disconnected.")), now) { mut o =>
             o.stage = .Closed { how: .Unplaced }
             o.ended = now
             true
