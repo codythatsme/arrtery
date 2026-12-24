@@ -35,7 +35,7 @@ def moved(value, key=""):
         return {k: moved(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [moved(v, key) for v in value]
-    if key in MOMENTS and isinstance(value, int):
+    if key in MOMENTS and isinstance(value, int) and not isinstance(value, bool):      # a show has `ended`, too
         return value + SINCE
     if key in DAYS and isinstance(value, str):
         return str(datetime.date.fromisoformat(value) + datetime.timedelta(days=round(SINCE / 86400)))
