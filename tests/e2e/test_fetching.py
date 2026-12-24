@@ -262,6 +262,9 @@ class Shows(Fetching):
         self.assertGreater(len([u for u in self.units(show).values() if u["status"] == "wanted"]), 10)
         next = self.orders()["next"]
         self.assertTrue(next and "Found" in next[0]["said"], next)
+        # Nobody is asked about the rest of it before there is room.
+        asked = len(self.world.asked("newznab"))
+        self.never(lambda: len(self.world.asked("newznab")) > asked + 1, wait=4)
         # Somebody wants a film tonight.
         film = self.ask_for("copperwing")
         at = self.eventually(lambda: [i for i, o in enumerate(self.orders()["now"]) if o["title"]["id"] == film])[0]
@@ -349,6 +352,21 @@ class Two(Fetching):
         self.eventually(lambda: self.world.asked("newznab2", "") and self.api("GET", "/api/titles/{}".format(id))["about"])
         self.world("trouble", service="newznab", how="away")
         self.ready(id)
+
+
+class Counted(Fetching):
+    """A site that counts what it is asked."""
+    def test_when_the_day_is_used_up_the_rest_comes_tomorrow(self):
+        self.world("limits", service="newznab", grabs=1)
+        a = self.ask_for("copperwing")
+        self.ready(a)
+        b = self.ask_for("slow-thunder")
+        self.eventually(lambda: self.units(b)[""]["status"] == "wanted" and "Nobody can be asked" in (self.units(b)[""]["said"] or ""))
+        asked = len(self.world.asked("newznab"))
+        self.never(lambda: len(self.world.asked("newznab")) > asked + 2, wait=4)
+        self.world("limits", service="newznab", grabs=100)
+        self.world("clock", advance="25h")
+        self.ready(b)
 
 
 class Choosing(Fetching):
