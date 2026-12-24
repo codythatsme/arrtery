@@ -70,6 +70,13 @@ pub fn mind(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
     }
 }
 
+/// Something this one says is more than arrtery can read, and it would end again at every start. docs/architecture.md,
+/// "Processes, tasks and failure".
+fn too_dangerous(name: str) -> arrtery.Snag {
+    arrtery.Snag { cause: .Setup, said: "arrtery ended several times in a row while it was asking $name, so it leaves $name alone. Everything else goes on. To try once more, open $name in Settings and save it again." }
+}
+fn is_stopping(said: str) -> bool { said == "arrtery is stopping." }
+
 fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No } {
     // Nobody is asked anything before somebody lives here.
     if store.owner()? is .None { return }
@@ -80,13 +87,24 @@ fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
         let .Some(part) = part_of(c.connection.part) else { continue }
         // To try a messenger is to send a message.
         if part.role is .Notifier || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
+        if !store.may_ask(id, VERSION)? {
+            let s = too_dangerous(c.connection.name)
+            Minding.asked(id, false, Now.running())
+            if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? {
+                problem(s.said)
+                Bell.changed(["connections", "health"])
+            }
+            continue
+        }
         let kit = kit_for(part.id, c.settings, home)?
+        store.asking(id, VERSION, Now.seconds())?
         let (snag, hints): (Option<arrtery.Snag>, Vec<str>) = match (try do_within(MIND_S, part.id, kit, .Try)) {
             .Ok(w) => (w.snag.clone(), w.hints.clone())
             .Err(s) => (.Some(s), [])
         }
+        store.asked(id)?
         // Told to stop in the middle of it, every question fails, and that is nobody's fault.
-        if snag is .Some(s) && s.said == "arrtery is stopping." { return }
+        if snag is .Some(s) && is_stopping(s.said) { return }
         Minding.asked(id, snag is .None, Now.running())
         if store.heard(id, c.settings, snag, hints, Now.seconds())? {
             if snag is .Some(s) { problem("${c.connection.name}: ${s.said}") } else { note("${c.connection.name} is well again.") }

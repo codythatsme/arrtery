@@ -151,8 +151,38 @@ pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } 
 
 pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
-    provide { Hurried(until) } { do_job(part, kit, job)? }
+    let hidden = secrets_in(part, kit)
+    let w = try { provide { Hurried(until), tvmaze.Pace.Within(until) } { do_job(part, kit, job)? } } catch { s => fail hushed(s, hidden) }
+    Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone() }
 }
+/// The same for looking something up while somebody waits for it.
+pub fn consult_within(seconds: u64, part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    let hidden = secrets_in(part, kit)
+    try { provide { Hurried(until), tvmaze.Pace.Within(until) } { consult(part, kit, q)? } } catch { s => fail hushed(s, hidden) }
+}
+
+// ---- what nobody may read
+
+/// The secrets a part was given, and the passwords in its addresses. What it says of trouble goes into the database, the
+/// log and the app, so they are taken out here, for all parts, before anybody else sees it.
+fn secrets_in(part: str, kit: arrtery.Kit) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(p) = part_of(part) else { return out }
+    for s in p.settings {
+        let v = kit.setting(s.key)
+        if v == "" { continue }
+        if s.input is .Secret { out.push(v.clone()) }
+        if password_in(v) is .Some(at) { out.push(arrtery.cut(v, at.0, at.1)) }
+    }
+    out
+}
+fn hush(said: str, hidden: Vec<str>) -> str {
+    let out = said.clone()
+    for h in hidden { out = arrtery.without(out, h) }
+    out
+}
+fn hushed(s: arrtery.Snag, hidden: Vec<str>) -> arrtery.Snag { arrtery.Snag { cause: s.cause, said: hush(s.said, hidden), until: s.until } }
 pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Snag } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     provide { Hurried(until) } { knock(part, kit, job)? }

@@ -7,7 +7,12 @@ pub fn note(said: str) needs { std.sys.Stdio, std.sys.Clock } { line("", said) }
 pub fn problem(said: str) needs { std.sys.Stdio, std.sys.Clock } { line("problem: ", said) }
 
 fn line(kind: str, said: str) needs { std.sys.Stdio, std.sys.Clock } {
-    let now = std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1_000_000_000 * 1_000_000_000 }
-    // A line break in a name from outside must not look like a second line of ours.
-    std.sys.Stdio.eprintln("${std.time.format_rfc3339(now)} $kind${said.replace("\n", " ").replace("\r", " ")}")
+    std.sys.Stdio.eprintln(as_line(std.sys.Clock.wall().ns / 1_000_000_000, kind, said))
+}
+/// A line break in a name from outside must not look like a second line of ours, and nor may anything else that a
+/// terminal takes for an order.
+fn as_line(at: i64, kind: str, said: str) -> str {
+    let plain = ""
+    for c in said.chars() { std.text.push_scalar(mut plain, if c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 { 32 } else { c }) }
+    "${std.time.format_rfc3339(std.time.Timestamp { ns: at * 1_000_000_000 })} $kind$plain"
 }
