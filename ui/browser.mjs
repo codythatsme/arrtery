@@ -404,7 +404,7 @@ const plays = {
     await p.press('Home', 'link');
     // The same line stands on both pages.
     await p.see('Salt and Satellites is ready to watch.');
-    await p.press('Four things need a word from you. Everything Maud Buried needs a password.', 'link');
+    await p.press('Five things need a word from you. Everything Maud Buried needs a password.', 'link');
     await p.see('What is the password?');
     await p.type('Password', 'tide 42');
     await p.press('Try it', 'button');
@@ -415,9 +415,11 @@ const plays = {
     await p.press('No, get them again. arrtery asks for the same ones once more.', 'button');
     await p.see('Did you remove these files?');
     await p.press('Ask me later', 'button');
+    await p.see('Is this Moth Season?');
+    await p.press('Yes, that is it. arrtery takes it, and others that are named like it.', 'button');
     await p.see('The rest can wait.');
     await p.press('To the front page', 'button');
-    await p.press('Did you remove these files? 14 films are missing from /media/films at once. The folder itself is there.', 'link');
+    await p.press('Did you remove these files? 14 videos vanished from /media/films at once. Did you remove them? Until you say so, arrtery keeps them on its books and fetches nothing in their place.', 'link');
     await p.press('Yes, they are gone. arrtery forgets them, and gets them again only when somebody asks.', 'button');
     await p.see('Nothing left to ask.');
     await p.press('Requests, 2 waiting', 'link');
@@ -439,7 +441,7 @@ const plays = {
     await p.run('history.back()');
     await p.see('50 hours watched in four weeks.');
     const asked = (await p.dev('asked')).filter((a) => /^(POST|DELETE)/.test(a));
-    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-nzo_w0c3td', 'POST /api/questions/password-o7f3c', 'POST /api/questions/episode-o7f36-1', 'POST /api/questions/jobs-3', 'POST /api/questions/files-films', 'POST /api/wants/71'], 'what the server heard');
+    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-nzo_w0c3td', 'POST /api/questions/p112', 'POST /api/questions/e118-1f3c', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/ffilms', 'POST /api/wants/71'], 'what the server heard');
   }),
 
   // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.

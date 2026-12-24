@@ -52,7 +52,7 @@ fn every_example_is_read_whole() {
             (
                 "POST",
                 ["setup", "step"]
-                | ["wants" | "strays" | "questions", _]
+                | ["wants" | "strays" | "questions" | "suggestions", _]
                 | ["titles", _, "match" | "want"]
                 | ["recognition", ..]
                 | ["orders"],
@@ -87,6 +87,7 @@ fn every_example_is_read_whole() {
             ("GET", ["orders"]) => round::<Orders>(file),
             ("GET", ["wants"]) => round::<Wants>(file),
             ("GET", ["strays"]) => round::<Strays>(file),
+            ("GET", ["suggestions"]) => round::<Suggestions>(file),
             ("GET", ["questions"]) => round::<Questions>(file),
             ("GET", ["plays"]) => round::<Plays>(file),
             ("GET", ["people"]) => round::<People>(file),
@@ -146,7 +147,6 @@ fn every_question_is_asked_as_agreed() {
     let show: FoundWhole = serde_json::from_str(&text("found.json")).unwrap();
     let film: FoundWhole = serde_json::from_str(&text("found.film.json")).unwrap();
     let small = Choice { look: Look::K4, size: Size::Small };
-    let finished = "Kitchen.for.Strangers.The.Long.Table.1080p.WEB-EXAMPLE.mkv";
     let asked: Vec<RawAsk> = vec![
         asks::state().raw,
         asks::make_owner("Robin", "correct horse").raw,
@@ -218,11 +218,13 @@ fn every_question_is_asked_as_agreed() {
         asks::settle_stray("3-nzo_k2x9ab", true).raw,
         asks::settle_stray("3-nzo_w0c3td", false).raw,
         asks::questions().raw,
-        asks::settle_question("jobs-3", &Answer::Removed(true)).raw,
-        asks::settle_question("password-o7f3c", &Answer::Password("an example".into())).raw,
-        asks::settle_question("password-o7f3c", &Answer::NoPassword).raw,
-        asks::settle_question("episode-o7f36-1", &Answer::Is(finished.into(), vec![2407])).raw,
-        asks::settle_question("episode-o7f36-1", &Answer::Is(finished.into(), vec![])).raw,
+        asks::settle_question("d3", &Answer::Removed(true)).raw,
+        asks::settle_question("p112", &Answer::Password("an example".into())).raw,
+        asks::settle_question("e118-1f3c", &Answer::Is(vec![2407])).raw,
+        asks::settle_question("e118-1f3c", &Answer::Is(vec![])).raw,
+        asks::suggestions().raw,
+        asks::settle_suggestion(4, true).raw,
+        asks::settle_suggestion(4, false).raw,
         asks::answer_want(71, true, None).raw,
         asks::answer_want(71, true, Some(Choice { look: Look::P1080, size: Size::Small })).raw,
         asks::answer_want(71, false, None).raw,

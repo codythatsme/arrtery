@@ -277,6 +277,8 @@ pub struct Model {
     pub offers: Slot<Offers>,
     /// Finished things that nobody ordered.
     pub strays: Slot<Strays>,
+    /// Copies that would be better than the ones that are here.
+    pub suggestions: Slot<Suggestions>,
     pub questions: Slot<Questions>,
     pub plays: Slot<Plays>,
     pub totals: Slot<PlayTotals>,
@@ -359,6 +361,7 @@ impl Model {
             found: Slot::default(),
             offers: Slot::default(),
             strays: Slot::default(),
+            suggestions: Slot::default(),
             questions: Slot::default(),
             plays: Slot::default(),
             totals: Slot::default(),
@@ -698,6 +701,7 @@ impl Model {
                 self.load(asks::orders(), |m| &mut m.orders);
                 self.load(asks::questions(), |m| &mut m.questions);
                 self.load(asks::strays(), |m| &mut m.strays);
+                self.load(asks::suggestions(), |m| &mut m.suggestions);
                 self.load(asks::news(None), |m| &mut m.news);
             }
             Route::Settings => {
@@ -949,6 +953,9 @@ impl Model {
         }
         if has("strays") && on == Route::Activity {
             self.load(asks::strays(), |m| &mut m.strays);
+        }
+        if has("suggestions") && on == Route::Activity {
+            self.load(asks::suggestions(), |m| &mut m.suggestions);
         }
         if let Route::Watching(whose) = on
             && has("plays")

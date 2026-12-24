@@ -335,7 +335,7 @@ fn locked_order() -> String {
     order["title"] = q["title"].clone();
     order["unit"] = 1800.into();
     order["label"] = serde_json::Value::Null;
-    order["name"] = q["names"][0].clone();
+    order["name"] = q["name"].clone();
     order["snag"] = serde_json::Value::Null;
     order["said"] = "It needs a password.".into();
     orders["now"].as_array_mut().unwrap().push(order);
@@ -578,17 +578,19 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("activity-nothing", Route::Activity)
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
             .with("GET /api/strays", Says::Body(200, r#"{"strays":[]}"#.into()))
+            .with("GET /api/suggestions", Says::Body(200, r#"{"suggestions":[]}"#.into()))
             .with("GET /api/news", Says::Body(200, r#"{"news":[],"next":null}"#.into())),
         Scene::new("activity-away", Route::Activity).with("GET /api/orders", Says::Nothing).with("GET /api/news", Says::Nothing),
         Scene::new("questions-password", Route::Questions).with("GET /api/questions", Says::File("questions.json")).act(|m, _| m.hand.word = TextEdit::new("lantern")),
         Scene::new("questions-episode", Route::Questions).with("GET /api/questions", one_question(1)),
         Scene::new("questions-jobs", Route::Questions).with("GET /api/questions", one_question(2)),
         Scene::new("questions-files", Route::Questions).with("GET /api/questions", one_question(3)),
+        Scene::new("questions-name", Route::Questions).with("GET /api/questions", one_question(4)),
         Scene::new("questions-refused", Route::Questions)
             .with("GET /api/questions", one_question(2))
-            .with("POST /api/questions/jobs-3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))
-            .act(|m, tx| m.answer_question("jobs-3", crate::api::asks::Answer::Removed(false), tx)),
-        Scene::new("questions-later", Route::Questions).with("GET /api/questions", one_question(2)).act(|m, _| m.hand.put_off.push("question-jobs-3".into())),
+            .with("POST /api/questions/d3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))
+            .act(|m, tx| m.answer_question("d3", crate::api::asks::Answer::Removed(false), tx)),
+        Scene::new("questions-later", Route::Questions).with("GET /api/questions", one_question(2)).act(|m, _| m.hand.put_off.push("question-d3".into())),
         Scene::new("questions-away", Route::Questions).with("GET /api/recognition", Says::Nothing).with("GET /api/questions", Says::Nothing),
         Scene::new("watching", Route::Watching(Whose::All)),
         Scene::new("watching-whole", Route::Watching(Whose::All)).tall(2000.0, 1900.0),
