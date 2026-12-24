@@ -50,6 +50,9 @@ class Run(unittest.TestCase):
         p = self.run_it(ARRTERY_BIN=str(self.root / "stand_in.py"))
         self.assertEqual(self.get(self.port, "/api/state")["setup"], "owner")
         self.assertEqual(len(self.get(self.world, "/world/watching")), 3)
+        # As `./dev world` does, which has to find it there as well.
+        told = subprocess.run([sys.executable, str(self.root / "tools" / "world"), "ask", "clock"], env=dict(os.environ, ARRTERY_WORLD_PORT=str(self.world)), capture_output=True, text=True, timeout=30)
+        self.assertIn("now", json.loads(told.stdout or "{}"), told.stderr)
         first = self.pids()["server"]
         os.kill(first, signal.SIGKILL)
         time.sleep(0.5)
