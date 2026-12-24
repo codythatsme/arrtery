@@ -306,9 +306,21 @@ fn wake_left(kind: arrtery.Kind, name: arrtery.Name) needs { native.Db } fails {
 fn want(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let a = body_of<WantAsked>(req)?
+    if a.want == "none" && (a.unit.is_some() || a.season.is_some()) { return stop_part(id, a)? }
     if !store.want_title(id, how_much(a.want, a.season, a.unit)?, Now.seconds())? { fail no_title() }
     if a.early == .Some(true) { store.want_early(id)? }
     Bell.changed(["titles", "title:${id.n}", "overview"])
+    done()
+}
+/// Not these any more: one episode, or what is missing of a season. The rest of the show stays as it is, and so does what
+/// is on its way already.
+fn stop_part(id: core.TitleId, a: WantAsked) -> http.Response needs { native.Db, Bell, Now } fails { native.DbTrouble, No } {
+    let f = store.folio(id)? ?? { fail no_title() }
+    if f.removed { fail no_title() }
+    let mine = f.units.filter({ u => if a.unit is .Some(n) { u.id.n == n } else { u.season() == a.season } })
+    if mine.is_empty() { fail if a.unit.is_some() { bad("unit", "That is not an episode of this title.") } else { bad("season", "There is no such season.") } }
+    store.give_up_units(mine.filter({ u => !f.around.files.any({ x => x.units.contains(u.id) }) }).map({ u => u.id }), Now.seconds())?
+    Bell.changed(["titles", "title:${id.n}", "overview", "orders", "questions"])
     done()
 }
 fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { native.DbTrouble, No } {

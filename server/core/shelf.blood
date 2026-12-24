@@ -97,7 +97,7 @@ fn useless_of(o: Order, files: Vec<str>) -> Vec<str> needs { Library, Names } fa
     let welcome: Option<Vec<UnitId>> = .None
     for file in files {
         // A folder, or a name without an ending, may hold anything.
-        if ending(file) == "" { continue }
+        if may_be_folder(file) { continue }
         match sort_of(file) {
             .Video | .Captions => {}
             // A packed file may be all there is while it is being fetched, so it is not ours to turn away.
@@ -165,7 +165,12 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
     }
     // The folder's name often says what the file's does not, and what one file leaves open the others may settle.
     let read = Names.read_all(o.title, waiting.map({ w => w.2.clone() }), parse.read(o.post).says is .Seasons { .. })?
-    for i in 0..waiting.len() { pieces.push(Piece { path: waiting[i].0.clone(), bytes: waiting[i].1, read: read[i].clone() }) }
+    // Somebody looked at it and said what it is. Then a name that says something else is a name and no more.
+    let only = o.chosen && waiting.count({ w => is_video(w.0) }) + siblings.len() == 1
+    for i in 0..waiting.len() {
+        let m = if only && read[i].sure is .No { said } { Match { sure: .Unsure { said: said.clone() }, units: [], ..read[i].clone() } } else { read[i].clone() }
+        pieces.push(Piece { path: waiting[i].0.clone(), bytes: waiting[i].1, read: m })
+    }
     for f in begun { if f.file is .Some(x) && !seen.any({ e => same_place(inside(at, e.path), f.from) }) { siblings.push(Sibling { path: f.from.path.clone(), bytes: x.bytes }) } }
     let welcome = room.welcome(o)
     welcome.retain({ u => !h.units.contains(u) })

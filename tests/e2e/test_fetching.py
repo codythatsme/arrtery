@@ -267,6 +267,24 @@ class Shows(Fetching):
         self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("ordered", "fetching", "filing") or (u["status"] == "wanted" and "Something better may still come" not in u["said"])], wait=120, every=0.5)
 
 
+    def test_one_episode_that_nobody_has_can_be_left_out(self):
+        self.world("posts", title="eleven-doors-down", trouble="dead")
+        self.world("sab", seconds=600)
+        id = self.ask_for("eleven-doors-down")
+        self.eventually(lambda: self.units(id).get("1x03"))
+        unit = lambda e: self.units(id)["1x{:02d}".format(e)]
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": unit(3)["id"]})
+        self.assertEqual((unit(3)["status"], unit(3)["said"]) if unit(3)["status"] == "unwanted" else None, ("unwanted", "You let it go."))
+        self.assertEqual([unit(e)["status"] for e in (1, 2, 4, 5, 6)].count("unwanted"), 0)
+        self.assertEqual(self.one(id)["want"], "all")
+        # And all of a season, and then that one again after all.
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 1})
+        self.assertEqual({u["status"] for u in self.units(id).values()} - {"ordered", "fetching"}, {"unwanted"})
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": unit(3)["id"]})
+        self.assertNotEqual(unit(3)["status"], "unwanted")
+        self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": 99999}).status, 400)
+        self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 9}).status, 400)
+
 
 class Counted(Fetching):
     """A site that counts what it is asked."""

@@ -614,6 +614,27 @@ test "a film that is far too short is a fake however many say the same, unless t
     assert h.takes_film(Order { chosen: true, ..first }) is .Took { units, .. } && units == [u(1)]
 }
 
+test "a folder with a dot in its name is no paper" {
+    let h = a_house()
+    let o = an_order([u(102)])
+    assert h.useless(o, ["H.720p", "H.S01E02.1080p.x264", "read.me", "about.nfo", "cover.jpg"]) == ["about.nfo", "cover.jpg"]
+}
+test "what the owner says a download is counts more than what it is called, when there is one video in it" {
+    let other = Match { sure: .No { said: "It is something else." } }
+    let h = a_house()
+    h.answers.push(("job/Anything.S09E09.mkv", other.clone()))
+    h.put("done", "job/Anything.S09E09.mkv", 2 * GIG)
+    let o = an_order([u(102)])
+    assert h.take(o, "job", place("done", "job"), false, .None) is .Bad { fault } && fault.flaw == .Unfit
+    assert h.take(Order { chosen: true, ..o.clone() }, "job", place("done", "job"), false, .None) is .Took { units, .. } && units == [u(102)]
+    // Of two nobody knows which one was meant.
+    let k = a_house()
+    for name in ["Anything.S09E09.mkv", "Another.mkv"] {
+        k.answers.push(("job/$name", other.clone()))
+        k.put("done", "job/$name", 2 * GIG)
+    }
+    assert k.take(Order { chosen: true, ..o }, "job", place("done", "job"), false, .None) is .Bad { .. }
+}
 test "what the owner stops while it is being brought here does not stay, whenever that is, and nothing else goes for it" {
     for may_move in [true, false] { for asked in [0u64, 1, 2] {
         let h = a_house()

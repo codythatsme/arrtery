@@ -151,11 +151,11 @@ answers! {
     }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 
-    /// Finished things that nobody ordered.
+    /// Finished things that nobody ordered. `guess`: what the name begins with, when nobody can tell what it is.
     Strays { strays: Vec<Stray> }
     Stray {
         id: String, name: String, bytes: u64, grabber: String, title: Option<TitleRef>, label: Option<String>, said: String,
-        can_file: bool,
+        can_file: bool, guess: Option<String>,
     }
     /// Copies that would be better than the ones that are here.
     Suggestions { suggestions: Vec<Suggestion> }

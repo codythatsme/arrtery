@@ -11,6 +11,12 @@ const PROGRAMS: [str; 14] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "j
 const PACKED: [str; 6] = ["rar", "zip", "7z", "tar", "gz", "001"]
 const DISCS: [str; 6] = ["iso", "img", "vob", "ifo", "bdmv", "mpls"]
 
+const PAPERS: [str; 18] = ["nfo", "txt", "jpg", "jpeg", "png", "gif", "sfv", "md5", "par2", "url", "html", "htm", "pdf", "srr", "srs", "log", "doc", "rtf"]
+/// "Harbour Lights.720p" is a folder as likely as not: what stands behind its last dot is the ending of no file there is.
+fn may_be_folder(name: str) -> bool {
+    let e = ending(name)
+    e == "" || (sort_of(name) == .Paper && !PAPERS.any({ x => x == e }))
+}
 fn sort_of(path: str) -> Sort {
     let e = ending(path)
     for x in VIDEOS { if x == e { return .Video } }
@@ -60,7 +66,7 @@ fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { flaw: .Unfi
 @derive(Eq, Show) pub struct Sibling { path: str, bytes: u64 }
 /// The videos a job has besides one of its files. A name without an ending may be a folder with anything in it.
 pub fn siblings_of(file: str, job: Vec<arrtery.File>) -> Vec<Sibling> {
-    job.filter({ f => f.name != file && (ending(f.name) == "" || is_video(f.name)) }).map({ f => Sibling { path: f.name.clone(), bytes: f.bytes } })
+    job.filter({ f => f.name != file && (may_be_folder(f.name) || is_video(f.name)) }).map({ f => Sibling { path: f.name.clone(), bytes: f.bytes } })
 }
 
 /// `ordered`: what the order was for. `needed`: every unit of the title that would be welcome, those included.

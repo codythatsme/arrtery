@@ -21,15 +21,23 @@ impl Model {
             HowMuch::None => ("none", "arrtery stops looking. What is here stays.".into()),
             HowMuch::Season(n) => (was.as_str(), format!("Season {n} is on the list.")),
             HowMuch::Unit(_) => (was.as_str(), "On the list.".into()),
+            HowMuch::Without(_) => (was.as_str(), "arrtery stops looking for this one.".into()),
         };
         t.want = word.to_owned();
         self.say(said, tx);
+        let before = match how_much {
+            HowMuch::Without(unit) => self.unit_says(id, unit, Status::Unwanted, "You let it go").map(|u| (unit, u)),
+            _ => None,
+        };
         self.tell(
             asks::want(id, how_much),
             move |m, _, _| m.fetch_title(id),
             move |m| {
                 if let Some(t) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
                     t.want = was;
+                }
+                if let Some((unit, was)) = before {
+                    m.unit_was(id, unit, Some(was));
                 }
             },
         );
@@ -133,7 +141,7 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
         Some(unit) => film(m, l, t, unit, now),
         None => show(m, l, t, now),
     };
-    let unsure = t.unsure.first().map(|u| which(l, t.title.id, u));
+    let unsure = t.unsure.first().map(|u| which(m, l, t.title.id, u));
 
     let page = if l.wide {
         row()
@@ -254,9 +262,12 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
         Status::NotOut => {}
         Status::Wanted => {
             out = out.child(choose);
-            if film {
-                out = out.child(button("stop", "Stop looking", Loud::Soft, |m, id, _, tx| m.want(id, HowMuch::None, tx)));
-            }
+            out = out.child(button(
+                "stop",
+                "Stop looking",
+                Loud::Soft,
+                if film { |m, id, _, tx| m.want(id, HowMuch::None, tx) } else { |m, id, unit, tx| m.want(id, HowMuch::Without(unit), tx) },
+            ));
         }
         Status::Ordered | Status::Fetching | Status::Filing => {
             out = out
@@ -283,8 +294,8 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
 /// A name that could mean several things, and the ways to say which. It is asked once, and the answer is kept.
 ///
 /// Whoever remembers the story and not the number finds it by its name, so every answer has both.
-fn which(l: &Look, title: u64, u: &Unsure) -> El {
-    let answers = which_episode(l, &u.could_be, move |name, units, m, tx| m.settle_match(title, name, units, tx), &u.name);
+fn which(m: &Model, l: &Look, title: u64, u: &Unsure) -> El {
+    let answers = super::naming::which(m, l, title, &u.could_be, move |name, units, m, tx| m.settle_match(title, name, units, tx), &u.name);
     col()
         .key("unsure")
         .w_full()
@@ -299,12 +310,14 @@ fn which(l: &Look, title: u64, u: &Unsure) -> El {
         .child(answers)
 }
 
-/// The episodes a video could be, and that it is none of them. What is chosen goes to `tell`, with the name it is about.
+/// The episodes a video could be, a way to the others, and that it is none of them. What is chosen goes to `tell`, with the
+/// name it is about.
 pub fn which_episode(
     l: &Look,
     could_be: &[UnitName],
     tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static,
     name: &str,
+    others: Option<El>,
 ) -> El {
     let press = |units: Vec<u64>| {
         let (name, tell) = (name.to_owned(), tell.clone());
@@ -320,6 +333,7 @@ pub fn which_episode(
         };
         all.push(parts::answer(l, format!("is-{}", c.unit), &first, Some(&second), press(vec![c.unit])));
     }
+    all.extend(others);
     let none = if could_be.len() > 1 { "None of these" } else { "Something else" };
     all.push(parts::answer(l, "is-none", none, Some("arrtery leaves it alone"), press(vec![])));
     parts::answers(l, "Which episode is this?", all)

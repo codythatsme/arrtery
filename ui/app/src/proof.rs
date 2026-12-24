@@ -550,6 +550,11 @@ pub fn scenes() -> Vec<Scene> {
             m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.name != "holiday 2019").map(|u| format!("folder-{}", u.id)).collect();
         }),
         Scene::new("questions-none", Route::Questions),
+        Scene::new("naming", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())),
+        Scene::new("naming-episode", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {
+            m.naming.title = Some(12);
+            m.fetch_title(12);
+        }),
         Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))

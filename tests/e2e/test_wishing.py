@@ -65,7 +65,9 @@ class Wishing(Wishes):
         self.no_strangers()
 
     def test_a_list_of_years_does_not_come_all_at_once(self):
-        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] not in ("copperwing", "paper-astronaut", "tomorrows-bread")][:15]
+        had = {t["title"] for t in self.titles()}
+        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["title"] not in had and t["key"] not in ("paper-astronaut", "tomorrows-bread")][:16]
+        later = self.world("titles/" + films.pop())
         for k in films:
             self.world("watchlist", who="rowan", title=k)
         for k in films[:3]:
@@ -79,12 +81,12 @@ class Wishing(Wishes):
             return next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]
         self.eventually(lambda: mine() == {"begin": "usual", "passed": 18})
         self.assertIn("18 titles were on the list already, and arrtery leaves them alone. It goes by what is added from now on. You can change that in Settings, where the list is.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
-        self.world("watchlist", who="rowan", title="copperwing")
-        self.eventually(lambda: self.title("Copperwing"))
-        self.assertEqual((len(self.titles()), self.wants()), (1, []))
+        self.world("watchlist", who="rowan", title=later["key"])
+        self.eventually(lambda: self.title(later["title"]))
+        self.assertEqual((len(self.titles()), self.wants()), (len(had) + 1, []))
         # And then all of it, without saying the secret again.
         self.assertEqual(self.api("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="all"))["list"]["begin"], "all")
-        self.eventually(lambda: len(self.titles()) == 16 and mine()["passed"] == 0, wait=40)
+        self.eventually(lambda: len(self.titles()) == len(had) + 16 and mine()["passed"] == 0, wait=40)
         self.assertEqual(self.api.ask("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="soon")).status, 400)
         self.no_strangers()
 
