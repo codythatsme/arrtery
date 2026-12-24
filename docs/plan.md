@@ -84,10 +84,10 @@ Small, known, and nobody's milestone yet.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
 - OpenSubtitles puts a word of its own into what people fetch who do not pay for it. arrtery leaves that in, because doing without it is what they sell. Their terms do not speak of it as far as we could read them; whoever registers arrtery there should ask.
-- Subtitles in Chinese, Japanese or Korean that were not saved as UTF-8 or UTF-16 are refused: the tables for the old ways are large. OpenSubtitles hands out UTF-8.
+- Subtitles in Chinese, Japanese or Korean that were not saved as UTF-8 or UTF-16 are refused, and the next ones are tried: the tables for the old ways are large.
 - Subtitles that are a few seconds too early or late throughout are not noticed. One would have to listen to the sound, or compare them with others known to be right.
 - Subtitles that fit are never traded for ones that fit better, only when somebody says that they are wrong.
-- That Plex tells `pt-BR` from `pt` in the name of a file is not in its documentation, only that both are read. Jellyfin and Emby say that they do.
+- Whether Plex tells `pt-BR` from `pt` in the name of a file is not in what we could read of its documentation. Emby's names `zh-CN` and `zh-TW`, and Jellyfin's `en_us`.
 - Where the lists of OpenSubtitles and of arrtery count episodes differently, those of the wrong number are refused by the episode's name, but those of the right one are not looked for under their number there.
 - Every video is looked into once more after this version arrives, because until now it was not written down how fast it runs and which subtitles in it are drawn. Until that is done nobody looks for its subtitles.
 - Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.

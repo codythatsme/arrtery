@@ -132,6 +132,9 @@ fn tail_behind(p: store.OwnText) -> str {
     if p.at.path.starts_with(stem) { p.at.path[stem.len()..].clone() } else { core.text_tail(p.need, p.for_deaf, core.ending(p.at.path)) }
 }
 
+/// Longer than this nobody writes a file of a hundred kilobytes.
+const BEING_WRITTEN: u64 = 10
+
 /// What arrtery was putting in its place when it ended.
 fn finish_text(p: store.OwnText, now: u64) needs { Shelving } fails { native.DbTrouble, arrtery.Snag } {
     if core.Disk.stat(p.at)? is .Some(_) && print_at(p.at)? == p.print { if store.text_placed(p.id, p, now)? { return } }
@@ -142,19 +145,15 @@ fn finish_text(p: store.OwnText, now: u64) needs { Shelving } fails { native.DbT
 /// Until `Errands` is closed. While nothing changes it asks the database a small question now and then, and no disk.
 pub fn mind_texts(development: bool) needs { native.Db, native.Disk, Roots, Errands, Bell, Now, Texts, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     provide { Puts.Remembered } { provide { Disk.Rooted(development) } {
-        let (first, after) = (true, 0u64)
+        let after = 0u64
         let later: Vec<(u64, u64)> = []       // those a disk would not let us touch, and until when they wait
         let wait: u64 = 500
         while Errands.rest(.Texts, wait) {
             wait = if development { 300 } else { 20_000 }
             try {
                 let roots = roots_there()?
-                if first {
-                    // Those that were begun before this start. Whatever is begun from now on is somebody's who is at it.
-                    if roots.len() < store.roots()?.len() { continue }
-                    for p in store.unplaced()? { finish_text(p, Now.seconds())? }
-                    first = false
-                }
+                // Begun, and arrtery ended in between. What was begun a moment ago is somebody's who is at it.
+                for p in store.unplaced()? { if roots.contains(p.at.root) && (p.made + BEING_WRITTEN < Now.seconds() || Now.seconds() < p.made) { finish_text(p, Now.seconds())? } }
                 let at = Now.running()
                 later.retain({ x => x.1 > at })
                 let changed: Vec<str> = []
