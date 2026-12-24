@@ -84,6 +84,11 @@ test "on one disk a file only gets another name, or a second one" {
                 std.sys.Fs.remove("$top/tv/down/job/link.mkv")?
                 assert core.Disk.duplicate(at("tv", "down/job/a.mkv"), at("tv", "Show/b.mkv"), over)?
                 assert std.sys.Fs.stat("$top/tv/Show/b.mkv")?.inode == own && std.sys.Fs.stat("$top/tv/down/job/a.mkv")?.inode == own
+                // Somebody else had the name first, between looking and moving. It is theirs.
+                lay("$top/tv/Show/theirs.mkv", [7, 7])?
+                for keep in [true, false] { assert !(if keep { core.Disk.duplicate(at("tv", "down/job/a.mkv"), at("tv", "Show/theirs.mkv"), false)? } else { core.Disk.relocate(at("tv", "down/job/a.mkv"), at("tv", "Show/theirs.mkv"), false)? }) }
+                assert std.sys.Fs.read("$top/tv/Show/theirs.mkv")? == [7, 7] && std.sys.Fs.exists("$top/tv/down/job/a.mkv")?
+                std.sys.Fs.remove("$top/tv/Show/theirs.mkv")?
                 // Killed after that and asked again, it is no other file.
                 assert !core.Disk.duplicate(at("tv", "down/job/a.mkv"), at("tv", "Show/b.mkv"), false)? && core.Disk.same(at("tv", "down/job/a.mkv"), at("tv", "Show/b.mkv"))?
                 assert core.Disk.duplicate(at("tv", "down/job/a.mkv"), at("tv", "Show/b.mkv"), true)?
@@ -214,6 +219,70 @@ test "a disk that is not there is said to be away, and nothing is put where it w
         } }
     }
 }
+test "a folder without our file that is empty, and was not, is what a disk leaves behind" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } { provide { Disk.Rooted(true) } {
+            lay_out(top)?
+            lay("$top/down/job/a.mkv", [1, 2, 3])?
+            // arrtery may only look into this one, so it never left its file there.
+            std.sys.Fs.remove("$top/films/$MARK_FILE")?
+            for videos in [0u64, 5] {
+                let _ = native.run(sql"UPDATE root SET mark = '' WHERE id = 'films'")?
+                store.root_counted("films", "$top/films", videos, 2)?
+                let r = why(try core.Disk.duplicate(on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"), false))
+                assert "$videos $r" == "$videos ${if videos == 0 { "it went well" } else { "Cause.Storage: The folder with your films is empty, and it was not before. $WAITS" }}"
+                std.sys.Fs.remove_tree("$top/films")?
+                std.sys.Fs.create_dir_mode("$top/films", 0o755)?
+            }
+        } }
+    }
+}
+test "another folder that is chosen in the middle of a copy gets the file, and the old one keeps nothing" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Puts.At(on_machine("$top/down")) } {
+            lay_out(top)?
+            std.sys.Fs.create_dir_mode("$top/more", 0o755)?
+            let _ = leave_mark("$top/more", "mark-of-more")
+            lay("$top/down/job/a.mkv", [1, 2, 3])?
+            provide { Moving("$top/more") } { provide { Disk.Rooted(true) } {
+                let (from, to) = (on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"))
+                for keep in [true, false] {
+                    let _ = native.run(sql"UPDATE root SET path = ${"$top/films"}, mark = 'mark-of-films' WHERE id = 'films'")?
+                    assert why(if keep { try core.Disk.duplicate(from, to, false) } else { try core.Disk.relocate(from, to, false) }).contains("It goes there instead.")
+                    assert below("$top/films").is_empty() && below("$top/more").is_empty() && std.sys.Fs.read("$top/down/job/a.mkv")? == [1, 2, 3]
+                }
+                assert core.Disk.relocate(from, to, false)? && below("$top/more") == ["A/a.mkv"] && below("$top/down").is_empty()
+            } }
+        }
+    }
+}
+/// While something is copied somebody chooses another folder for films.
+layer Moving(to: str): native.Disk needs { native.Disk, native.Db } {
+    fn copy_some(k: native.Copying, half: str, most: u64) -> u64 fails { native.DiskTrouble } {
+        store.set_roots([store.Root { id: "films", path: to.clone(), mark: "mark-of-more" }, store.Root { id: "tv", path: "/nowhere", mark: "x" }], false, 3) ?? return 0
+        native.Disk.copy_some(k, half, most)?
+    }
+    fn room(path: str) -> native.Room fails { native.DiskTrouble } { native.Disk.room(path)? }
+    fn may_write(path: str) -> bool fails { native.DiskTrouble } { native.Disk.may_write(path)? }
+    fn together(a: str, b: str) -> bool fails { native.DiskTrouble } { native.Disk.together(a, b)? }
+    fn settle(path: str) fails { native.DiskTrouble } { native.Disk.settle(path)? }
+    fn read_begin(path: str, follow: bool, pieces: bool) -> native.Reading fails { native.DiskTrouble } { native.Disk.read_begin(path, follow, pieces)? }
+    fn read_some(r: native.Reading, at: u64, n: u64) -> Vec<u8> fails { native.DiskTrouble } { native.Disk.read_some(r, at, n)? }
+    fn read_end(r: native.Reading) { native.Disk.read_end(r) }
+    fn link(from: str, to: str) fails { native.DiskTrouble } { native.Disk.link(from, to)? }
+    fn rename(from: str, to: str, over: bool) fails { native.DiskTrouble } { native.Disk.rename(from, to, over)? }
+    fn folder(path: str) -> bool fails { native.DiskTrouble } { native.Disk.folder(path)? }
+    fn fit(path: str) fails { native.DiskTrouble } { native.Disk.fit(path)? }
+    fn remove(path: str) -> bool fails { native.DiskTrouble } { native.Disk.remove(path)? }
+    fn copy_begin(from: str, to: str) -> native.Copying fails { native.DiskTrouble } { native.Disk.copy_begin(from, to)? }
+    fn copy_end(k: native.Copying, to: str, keep: bool) fails { native.DiskTrouble } { native.Disk.copy_end(k, to, keep)? }
+}
 test "a disk that is nearly full is left alone, and one that becomes full on the way loses nothing" {
     provide { std.sys.Host, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
@@ -262,9 +331,20 @@ test "what a crash left half written is no video, and goes when nobody will fini
             // The one that was being written is written anew.
             assert core.Disk.relocate(on_machine(from), at("films", "A (2024)/a.mkv"), false)? && std.sys.Fs.read(to)? == [1, 2, 3]
             assert below("$top/films") == ["A (2024)/.arrtery-0000000000-0011223344556677.part", "A (2024)/a.mkv"]
-            // Another one belongs to nothing that was begun. That of another arrtery may be in use.
+            // One that is being written just now is in the books, and nobody touches it.
             lay("$top/films/A (2024)/$half", [9, 9])?
             let .Some(r) = store.root("films")? else { return }
+            native.write { mut tx =>
+                tx.run(sql"INSERT INTO title(id, kind, lead, added) VALUES (1, 'film', '', 1)")?
+                tx.run(sql"INSERT INTO orders(id, rev, title, grabber, source, stage, post, crew, urgency, bytes, made, ended, rest) VALUES (1, 1, 1, 1, 1, 'held', '', '', '', 0, 0, 0, '{}')")?
+            }?
+            provide { store.Shelves } {
+                let f = core.Filing { order: core.OrderId { n: 1 }, parcel: "job", from: on_machine(from), to: at("films", "A (2024)/a.mkv"), bytes: 3, may_move: true }
+                core.Library.begin([f.clone()], [])?
+                assert clear_halves(r, walk("$top/films") { _ => true }.halves)? == 0 && std.sys.Fs.exists("$top/films/A (2024)/$half")?
+                core.Library.give_up(f)?
+            }
+            // Another one belongs to nothing that was begun. That of another arrtery may be in use.
             assert clear_halves(r, walk("$top/films") { _ => true }.halves)? == 1 && below("$top/films").len() == 2
             provide { Now.At(Now.seconds() + 3 * 86_400) } { assert clear_halves(r, w.halves)? == 1 }
             assert below("$top/films") == ["A (2024)/a.mkv"]

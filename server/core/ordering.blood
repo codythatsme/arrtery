@@ -317,16 +317,20 @@ pub fn add_password(id: OrderId, word: str, now: u64) -> bool needs { Ledger } f
 /// The same for every copy of these units that is locked, because the owner is asked about one of them only.
 pub fn try_password(id: OrderId, word: str, now: u64) -> bool needs { Ledger } fails { arrtery.Snag } {
     let .Some(o) = Ledger.get(id)? else { return false }
-    if !o.is_locked() || !add_password(id, word, now)? { return false }
-    for x in Ledger.running(.None)? {
-        if x.id == id || !x.is_live() || !x.is_locked() || !shares_unit(x, o.units) { continue }
+    let locked = Ledger.running(.None)?.filter({ x => x.is_live() && x.is_locked() && shares_unit(x, o.units) })
+    // It may just be busy with the word before this one, while the others wait.
+    let .Some(first) = locked.get_view(0) else { return false }
+    let asked = first.id
+    let tried = add_password(asked, word, now)?
+    for x in locked {
+        if x.id == asked { continue }
         let _ = change(x.id, .None, now) { mut o =>
             if !o.passwords.contains(word) { o.passwords.push(word.clone()) }
             o.untold = true
             true
         }?
     }
-    true
+    tried
 }
 /// The owner's answer when everything vanished at once. Not removed: it is asked for again, under the same number.
 pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs { Ledger } fails { arrtery.Snag } {

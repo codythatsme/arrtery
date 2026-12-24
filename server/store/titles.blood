@@ -31,7 +31,7 @@ pub struct Folio {
 @derive(sql.Row) struct NumberRow { title: u64, unit: u64, catalogue: str, by: str, season: u32, episode: u32 }
 @derive(sql.Row) struct FileRow { id: u64, title: u64, root: str, path: str, bytes: u64, look: Option<str>, length_ms: u64, credits_ms: u64, post: str, crew: str, repack: u32, brought_by: Option<u64>, added: u64, absent_since: Option<u64>, absent_looks: u32 }
 @derive(Copy, sql.Row) struct FileUnitRow { file: u64, unit: u64 }
-@derive(sql.Row) struct WantRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool }
+@derive(sql.Row) struct WantRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool, back: bool }
 @derive(sql.Row) struct HuntRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool }
 @derive(Copy, sql.Row) struct AgainRow { unit: u64, title: u64 }
 @derive(Copy, sql.Row) struct PardonRow { unit: u64, title: u64, at: u64 }
@@ -176,7 +176,7 @@ fn files_where(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { nat
 }
 
 fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
-    for r in tx.rows<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early FROM want WHERE ${among(sql"title", which)} ORDER BY id")? {
+    for r in tx.rows<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early, back FROM want WHERE ${among(sql"title", which)} ORDER BY id")? {
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.wants.push(r.want())
     }
@@ -220,7 +220,7 @@ fn WantRow.want(r: WantRow) -> core.Want {
         "one" => .One { unit: core.UnitId { n: r.unit ?? 0 } }
         _ => .All
     }
-    core.Want { id: core.WantId { n: r.id }, title: core.TitleId { n: r.title }, who: core.RequesterId { n: r.who }, of, answer: answer_of(r.answer), at: r.at, key: r.key.clone(), early: r.early }
+    core.Want { id: core.WantId { n: r.id }, title: core.TitleId { n: r.title }, who: core.RequesterId { n: r.who }, of, answer: answer_of(r.answer), at: r.at, key: r.key.clone(), early: r.early, back: r.back }
 }
 
 // ---- finding one
@@ -308,7 +308,7 @@ fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool n
             // Whoever else asked is told no as well: the owner has the last word.
             if ask != .All { tx.run(sql"UPDATE want SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
             // And yes to all of it is a yes to everybody who waits for that.
-            if ask == .All { tx.run(sql"UPDATE want SET answer = 'approved', at = $at WHERE title = ${title.n} AND answer = 'asked'")? }
+            if ask == .All { tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE title = ${title.n} AND answer = 'asked'")? }
             if ask == .Nothing {
                 tx.run(sql"DELETE FROM pick WHERE title = ${title.n}")?
                 return true

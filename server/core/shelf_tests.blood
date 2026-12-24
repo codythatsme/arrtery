@@ -21,6 +21,7 @@ struct House {
     fuse: Option<u64> = .None             // effects until the process is dead
     guest: Option<Thing> = .None          // somebody else puts this down at the very moment when we move something
     next: u64 = 1
+    stopped: u64 = std.u64.MAX            // the owner stops it after so many times that somebody asked
 }
 fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 
@@ -69,6 +70,11 @@ fn House.finish(mut h: House, f: Filing) -> () {
     h.next += 1
 }
 
+fn House.is_welcome(mut h: House) -> bool {
+    if h.stopped == 0 { return false }
+    h.stopped -= 1
+    true
+}
 fn off() -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "It is not there." } }
 layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
     fn list(at: arrtery.Place) -> Option<Vec<Entry>> fails { arrtery.Snag } {
@@ -130,11 +136,16 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
             h.filings.append_cloned(all)
         } }
     }
-    fn finish(filing: Filing) -> () fails { arrtery.Snag } {
+    fn finish(filing: Filing) -> bool fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
         if stop { fail off() }
-        std.sync.Shared.with_mutex(s) { mut h => h.finish(filing) }
+        std.sync.Shared.with_mutex(s) { mut h => {
+            if !h.is_welcome() { return false }
+            h.finish(filing)
+            true
+        } }
     }
+    fn is_welcome(order: OrderId) -> bool { std.sync.Shared.with_mutex(s) { mut h => h.is_welcome() } }
     fn give_up(filing: Filing) -> () fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(place("", ""), true) }
         if stop { fail off() }
@@ -599,4 +610,20 @@ test "a film that is far too short is a fake however many say the same, unless t
     for post in ["one", "two", "three"] { assert h.takes_film(Order { post: post.clone(), ..first.clone() }) is .Bad { fault } && fault.flaw == .Unfit }
     assert h.takes_film(Order { post: "four", chosen: true, ..first.clone() }) is .Bad { .. }
     assert h.takes_film(Order { chosen: true, ..first }) is .Took { units, .. } && units == [u(1)]
+}
+
+test "what the owner stops while it is being brought here does not stay, whenever that is, and nothing else goes for it" {
+    for may_move in [true, false] { for asked in [0u64, 1, 2] {
+        let h = a_house()
+        h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        h.stopped = asked
+        let _ = h.take(an_order([u(101)]), "job", place("done", "job"), may_move, .None)
+        assert "$asked ${h.at_root("tv")} ${h.films.len()} ${h.filings.len()}" == "$asked [] 0 0"
+        // One that was to take the place of another: the old one stays, or the new one does.
+        let k = a_house_with("old name.avi", [u(101)])
+        k.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        k.stopped = asked
+        let _ = k.take(k.better([u(101)]), "job", place("done", "job"), may_move, .None)
+        assert k.at_root("tv").contains("old name.avi") != (asked == 2) && !k.at_root("tv").is_empty()
+    } }
 }

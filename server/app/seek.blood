@@ -295,9 +295,10 @@ fn turns_after(f: store.Folio, units: Vec<core.UnitId>, left: Vec<core.UnitId>) 
     out
 }
 /// Whether something good for this unit is known without asking anybody: it waits for room, an order for it came to
-/// nothing a moment ago, or the owner has just said what a name means.
+/// nothing a moment ago, or waits for a word from the owner, or that has just said what a name means.
 fn known_good(f: store.Folio, u: core.UnitId, now: u64) -> bool {
     let .Some(h) = f.around.hunts.find({ h => h.unit == u }) else { return false }
+    if f.around.orders.any({ o => o.is_live() && o.units.contains(u) && (o.is_locked() || o.is_asking()) }) { return true }
     h.turn || h.looked == 0 || core.failed_since(h, core.failed_at(f.around.tried, u))
 }
 

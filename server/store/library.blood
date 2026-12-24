@@ -6,7 +6,8 @@ pub layer Shelves: core.Library needs { native.Db } {
     fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Snag } { here_of(units) catch { t => fail t.snag() } }
     fn filings(order: core.OrderId, parcel: str) -> Vec<core.Filing> fails { arrtery.Snag } { filings_of(order, parcel) catch { t => fail t.snag() } }
     fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Snag } { begin_filings(all, instead) catch { t => fail t.snag() } }
-    fn finish(filing: core.Filing) -> () fails { arrtery.Snag } { finish_filing(filing) catch { t => fail t.snag() } }
+    fn finish(filing: core.Filing) -> bool fails { arrtery.Snag } { finish_filing(filing) catch { t => fail t.snag() } }
+    fn is_welcome(order: core.OrderId) -> bool fails { arrtery.Snag } { native.value<bool>(welcome(order)) catch { t => fail t.snag() } }
     fn give_up(filing: core.Filing) -> () fails { arrtery.Snag } {
         let _ = native.run(sql"DELETE FROM filing WHERE orders = ${filing.order.n} AND to_root = ${filing.to.root} AND to_path = ${filing.to.path} AND done = 0") catch { t => fail t.snag() }
     }
@@ -79,11 +80,14 @@ fn begin_filings(all: Vec<core.Filing>, instead: Vec<core.Filing>) needs { nativ
         for f in all { tx.run(sql"INSERT INTO filing(orders, parcel, to_root, to_path, done, rest) VALUES (${f.order.n}, ${f.parcel}, ${f.to.root}, ${f.to.path}, ${f.done}, ${std.json.encode(filing_doc(f))})")? }
     }?
 }
-fn finish_filing(f: core.Filing) needs { native.Db } fails { native.DbTrouble } {
+fn welcome(order: core.OrderId) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM orders o JOIN title t ON t.id = o.title WHERE o.id = ${order.n} AND t.removed IS NULL AND NOT (o.stage IN ('leaving', 'closed') AND o.how = 'cancelled'))" }
+fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
+        // Asked in the same step: between a look and this somebody may have taken the title out.
+        if !tx.value<bool>(welcome(f.order))? { return false }
         let done = tx.run(sql"UPDATE filing SET done = 1 WHERE orders = ${f.order.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")?
         // Told twice, after we were stopped at a bad moment, it is still one file.
-        if done.changed == 0 { return }
+        if done.changed == 0 { return true }
         for old in f.replaces { tx.run(sql"DELETE FROM file WHERE id = ${old.id.n}")? }
         // Media servers hear of it, whatever happens after this.
         let at = if f.file is .Some(x) { x.added } else { tx.value<u64>(sql"SELECT coalesce((SELECT added FROM file WHERE root = ${f.to.root} AND path = ${f.of}), 0)")? }
@@ -103,6 +107,7 @@ fn finish_filing(f: core.Filing) needs { native.Db } fails { native.DbTrouble } 
             let of = tx.column<u64>(sql"SELECT id FROM file WHERE root = ${f.to.root} AND path = ${f.of}")?
             if of.get_cloned(0) is .Some(video) { put_track(mut tx, core.Track { file: core.FileId { n: video }, beside: .Some(f.to.clone()), ..c.clone() })? }
         }
+        true
     }?
 }
 

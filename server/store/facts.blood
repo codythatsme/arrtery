@@ -56,10 +56,15 @@ pub fn keep_facts(title: core.TitleId, catalogue: str, f: arrtery.Facts, namesak
         for p in f.name.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, $catalogue, ${p.key}, ${p.value})")? }
         tx.run(sql"DELETE FROM alias WHERE title = $id AND catalogue = $catalogue")?
         for a in f.aliases { tx.run(sql"INSERT INTO alias(title, catalogue, name, season, country, words) VALUES ($id, $catalogue, ${a.title}, ${a.season}, ${a.country}, ${core.plain_words(a.title)})")? }
-        if f.name.kind == .Film { keep_film(mut tx, id, catalogue, f)? } else { keep_episodes(mut tx, id, catalogue, f, lead[0] == catalogue)? }
+        if f.name.kind == .Film { keep_film(mut tx, id, catalogue, f)? } else { keep_episodes(mut tx, id, catalogue, f, lead[0] == catalogue, now)? }
         // Read back, because when to ask again depends on what is on.
         let now_known = folios_in(mut tx, .These { ids: [id] })?
-        if now_known.get_view(0) is .Some(k) { tx.run(sql"UPDATE facts SET due = ${core.ask_again(k.title, k.units, now)} WHERE title = $id AND catalogue = $catalogue")? }
+        if now_known.get_view(0) is .Some(k) {
+            let due = core.ask_again(k.title, k.units, now)
+            // Episodes that were in the last list and are not in this one: whether that was meant shows in the next ones.
+            if tx.value<u64>(sql"SELECT count(*) FROM unit_absent a JOIN unit u ON u.id = a.unit WHERE u.title = $id AND a.catalogue = $catalogue")? > 0 { due = std.num.min(due, now + 86_400) }
+            tx.run(sql"UPDATE facts SET due = $due WHERE title = $id AND catalogue = $catalogue")?
+        }
         Option.Some(title)
     }?
 }
@@ -73,7 +78,19 @@ fn keep_film(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts) needs
 @derive(sql.Row) struct UnitIdentRow { unit: u64, key: str, value: str }
 @derive(sql.Row) struct NamedRow { unit: u64, catalogue: str, name: str, airs: str }
 
-fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, lead: bool) needs { native.Db } fails { native.DbTrouble } {
+@derive(Copy, sql.Row) struct AbsentRow { since: u64, looks: u64 }
+/// A list may have a gap for a day. An episode is dropped only when it was not in so many of them, over so long a time.
+const ABSENT_LOOKS: u64 = 3
+const ABSENT_FOR: u64 = 2 * 86_400
+/// True when a unit has been missing from the lists for long enough. Asked once for each list.
+fn is_dropped(mut tx: native.Tx, unit: u64, catalogue: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let a = tx.first<AbsentRow>(sql"SELECT since, looks FROM unit_absent WHERE unit = $unit AND catalogue = $catalogue")? ?? AbsentRow { since: now, looks: 0 }
+    if a.looks + 1 >= ABSENT_LOOKS && now >= a.since + ABSENT_FOR { return true }
+    tx.run(sql"INSERT INTO unit_absent(unit, catalogue, since, looks) VALUES ($unit, $catalogue, ${a.since}, 1) ON CONFLICT(unit, catalogue) DO UPDATE SET looks = looks + 1")?
+    false
+}
+
+fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, lead: bool, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let known = counted_units(mut tx, id, catalogue)?
     // A list with nothing in it is a catalogue that has trouble more often than a show that lost all its episodes.
     if f.episodes.is_empty() && known.any({ k => k.mine.is_some() }) { return }
@@ -93,7 +110,9 @@ fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, l
     for k in known {
         let .Some(at) = k.mine else { continue }
         if units.contains(k.unit.n) { continue }
-        if in_use(mut tx, id, k.unit.n)? {
+        // Where another episode has its place now, the list has said what became of it.
+        let replaced = f.episodes.any({ e => (e.season, e.episode) == at })
+        if in_use(mut tx, id, k.unit.n)? || (!replaced && !is_dropped(mut tx, k.unit.n, catalogue, now)?) {
             dropped.push((k.unit.n, at))
             continue
         }
@@ -101,7 +120,10 @@ fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, l
         tx.run(sql"DELETE FROM unit WHERE id = ${k.unit.n} AND NOT EXISTS (SELECT 1 FROM unit_facts WHERE unit = ${k.unit.n} AND catalogue <> '')")?
     }
     tx.run(sql"DELETE FROM number WHERE title = $id AND catalogue = $catalogue")?
-    for unit in units { tx.run(sql"DELETE FROM unit_ident WHERE unit = $unit AND catalogue = $catalogue")? }
+    for unit in units {
+        tx.run(sql"DELETE FROM unit_ident WHERE unit = $unit AND catalogue = $catalogue")?
+        tx.run(sql"DELETE FROM unit_absent WHERE unit = $unit AND catalogue = $catalogue")?
+    }
     for i in 0..units.len() {
         let unit = units[i]
         let e = f.episodes[i]
@@ -139,11 +161,13 @@ fn counted_units(mut tx: native.Tx, id: u64, catalogue: str) -> Vec<core.Counted
     out
 }
 
-/// Whether anything is known of a unit besides what lists say.
+/// Whether anything is known of a unit besides what lists say. That the owner let it go is worth as much as a file: without
+/// that word it would be fetched again.
 fn in_use(mut tx: native.Tx, title: u64, unit: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
     tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file_unit WHERE unit = $unit) OR EXISTS (SELECT 1 FROM want WHERE unit = $unit) OR EXISTS (SELECT 1 FROM play WHERE unit = $unit)
         OR EXISTS (SELECT 1 FROM orders o, json_each(o.rest, '$$.units') e WHERE o.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM orders o, json_each(o.rest, '$$.filled') e WHERE o.title = $title AND e.value = $unit)
-        OR EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit)")?
+        OR EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM unsure s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit AND s.name LIKE '%/%')
+        OR EXISTS (SELECT 1 FROM unit WHERE id = $unit AND let_go IS NOT NULL) OR EXISTS (SELECT 1 FROM again WHERE unit = $unit)")?
 }
 
 /// Takes out everything one catalogue ever said, pictures included, and answers the files of those. Titles, files,
