@@ -53,12 +53,12 @@ fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
     let b = http.HtmlBuf.new()
     if setup == "owner" {
         b.elem("h1", [], "Nobody lives here yet.")
-        b.raw("<p>arrtery is running, and has no owner. Setting it up needs <a href=\"/\">the app</a>, in a browser of the last few years.</p>")
+        b.raw("<p>arrtery is running, and has no owner. Setting it up needs <a href=\"./\">the app</a>, in a browser of the last few years.</p>")
         return page(status, (move b).finish())
     }
     b.elem("h1", [], "arrtery is running.")
-    b.raw("<p class=\"soft\">This page works without <a href=\"/\">the app</a>. Sign in to see how everything is.</p>")
-    b.raw("<form method=\"post\" action=\"/plain\">")
+    b.raw("<p class=\"soft\">This page works without <a href=\"./\">the app</a>. Sign in to see how everything is.</p>")
+    b.raw("<form method=\"post\" action=\"plain\">")
     if wrong != "" {
         b.open("p", [("class", "wrong"), ("role", "alert")])
         b.text(wrong)
@@ -87,7 +87,7 @@ fn health_page(h: Health, build: BuildSaid) -> http.Response {
         1 => "One thing needs a look."
         n => "$n things need a look."
     })
-    b.raw("<p class=\"soft\">This page works without <a href=\"/\">the app</a>, and changes nothing.</p>")
+    b.raw("<p class=\"soft\">This page works without <a href=\"./\">the app</a>, and changes nothing.</p>")
     b.raw("<h2>Folders</h2><ul>")
     for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.snag) }
     if h.roots.is_empty() { b.raw("<li>None chosen yet.</li>") }
@@ -96,7 +96,7 @@ fn health_page(h: Health, build: BuildSaid) -> http.Response {
     for c in h.connections { line_of(mut b, c.name, "", c.snag) }
     b.raw("</ul><h2>This arrtery</h2>")
     b.elem("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
-    b.raw("<form method=\"post\" action=\"/plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
+    b.raw("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
     page(200, (move b).finish())
 }
 
@@ -117,9 +117,9 @@ fn plain_sent(req: http.Request, caller: Option<Caller>, cost: Cost) -> http.Res
     }
     if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "That was wrong too often. Wait a minute, and try again.", name) }
 }
-/// Keeps the cookies.
+/// Keeps the cookies. Every way out of this page is written from where it is, because arrtery may live below a path.
 fn back_to_it(move r: http.Response) -> http.Response {
     r.status = 303
     r.body = .Empty
-    (move r).with_header("Location", PLAIN_AT)
+    (move r).with_header("Location", "plain")
 }

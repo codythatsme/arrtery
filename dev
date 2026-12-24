@@ -11,7 +11,7 @@ usage() {
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
 ./dev verify               all of the above. CI runs exactly this
 ./dev world [path] [k=v]   talk to the world that ./dev run started. See docs/world.md
-./dev build                the server that people run, into out/arrtery-release, and the app, into out/web
+./dev build                what people download, for this kind of machine: a folder and an archive of it in out/
 ./dev slot COMMAND…        wait for a free build slot on this machine, then run COMMAND
 ./dev week [--days 7]      a household lives with it for a week, in half an hour: does anything grow, or get stuck?
 
@@ -161,13 +161,17 @@ build_server() {
   "${alone[@]}" "${slot[@]}" blood build app.dev.main --dev -o out/arrtery.part && mv -f out/arrtery.part out/arrtery
 }
 
-# What people run.
+# What people run. On Linux it asks for no processor in particular: Blood would take one with AVX2 for granted, or on ARM
+# one that is newer than a Raspberry Pi 4, and end with "illegal instruction" on anybody else's.
 build_release() {
   have_blood
-  "${alone[@]}" "${slot[@]}" blood build app.main -o out/arrtery-release.part && mv -f out/arrtery-release.part out/arrtery-release
+  local any=()
+  [ "$(uname -s)" = Linux ] && any=(env BLOOD_CPU=generic)
+  "${alone[@]}" "${slot[@]}" ${any[@]+"${any[@]}"} blood build app.main -o out/arrtery-release.part && mv -f out/arrtery-release.part out/arrtery-release
 }
 
 build_ui() { "$py" ui/build.py; }
+pack() { "$py" tools/pack.py; }
 
 # Building comes first, alone: a server that does not build fails every test below it.
 ready_server() {
@@ -214,7 +218,9 @@ case $command in
     ready_server || exit 1
     trap - INT TERM
     exec "$py" tests/e2e/week.py "$@" ;;
-  build) part build-release build_release; part build-ui build_ui; finish ;;
+  build)
+    part build-release build_release; part build-ui build_ui; finish
+    [ "$failed" = 0 ] && { part pack pack; finish; } ;;
   run)
     if [ -z "${ARRTERY_BIN:-}" ]; then part build-server build_server; part build-ui build_ui; finish; [ "$failed" = 0 ] || exit 1; fi
     trap - INT TERM
