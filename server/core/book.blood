@@ -43,6 +43,7 @@ pub struct Round {
     hints: Vec<str> = []
     strays: Vec<arrtery.Job> = []         // jobs no order made
     seen: Vec<str> = []                   // every job there is, by the grabber's own number for it
+    unlisted: bool = false                // something that was there a moment ago is not listed just now, which may pass
     lost: Vec<OrderId> = []               // these vanished all at once. Only the owner knows whether that was meant
 }
 
@@ -75,6 +76,7 @@ pub fn tend(desk: ConnectionId, me: str, now: u64, back: Option<u64> = .None) ->
     r.snag = v.snag.clone()
     r.hints = v.hints.clone()
     r.seen = v.jobs.map({ j => j.id.clone() })
+    r.unlisted = v.jobs.any({ j => !j.listed })
     try { tend_all(mut r, v, desk, me, now, back)? } catch {
         arrtery.Snag { cause, said, until } => r.ours = .Some(arrtery.Snag { cause, said, until })
     }
@@ -89,7 +91,9 @@ fn tend_all(mut r: Round, v: arrtery.View, desk: ConnectionId, me: str, now: u64
     let together = vanished_together(mine, v, me, back)
     // First of all, and for all of them, write down who is missing. A look that is cut short after closing one of
     // them would otherwise leave the next look with a single job gone, which means something else.
+    // A client that was started anew lists what it has bit by bit. While one of ours is not in its list yet, none is missed.
     for o in mut mine {
+        if r.unlisted { break }
         // Whoever tidies up there while we bring it here takes nothing away: what we have hold of still arrives.
         if Shelf.carries(o.id) { continue }
         try { miss(mut o, v, together, me, now)? } catch {
@@ -357,6 +361,8 @@ fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () 
 /// One look at a job the grabber still has.
 fn hold(mut o: Order, seen: Option<arrtery.Job>, stuck: Option<arrtery.Snag>, told: str, mut room: u64, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
     let .Some(job) = seen else { return }
+    // Nobody has seen it, so nothing is known of it: neither that it is well nor that it stands still.
+    if !job.listed { return }
     let was_locked = o.is_locked()
     let changed = notice(mut o, job, stuck, now)
     if o.untold {

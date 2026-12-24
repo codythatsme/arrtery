@@ -1,6 +1,7 @@
 """What goes wrong around arrtery while it fetches: the client forgets, disks come and go or fill up, the clock jumps, nobody
 answers for a day. Each time: nothing is lost, nothing is fetched twice, no file of anybody else is touched, every order
-ends, and what arrtery says meanwhile is so. test_dying.py has what happens to arrtery itself."""
+ends, every video has its subtitles in the end, and what arrtery says meanwhile is so. test_dying.py has what happens to
+arrtery itself."""
 import os
 import sqlite3
 import time
@@ -10,6 +11,8 @@ from test_dying import Dying
 
 
 class Disasters(Dying):
+    texts = ("en",)
+
     def ask(self, key, n=1, **more):
         id = self.ask_for(key, **more)
         self.asked.append((id, n))
@@ -18,8 +21,18 @@ class Disasters(Dying):
     def said(self, id, which=""):
         return self.units(id)[which]["said"] or ""
 
+    def client(self, **change):
+        return self.world("sab", **change)
+
+    def waiting(self):
+        """What the client has not finished."""
+        return self.client()["queue"]
+
+    def finished(self):
+        return [x for x in self.client()["history"] if x["status"] == "Completed"]
+
     def at_the_client(self, n, wait=30):
-        self.eventually(lambda: len(self.world("sab")["queue"]) == n, wait=wait, what="{} downloads at the client".format(n))
+        self.eventually(lambda: len(self.waiting()) == n, wait=wait, what="{} downloads at the client".format(n))
 
     def away(self, folder):
         """The disk is unplugged. What it was mounted on is an empty folder like any other."""
@@ -47,21 +60,24 @@ class Disasters(Dying):
 
 
 class TheClient(Disasters):
+    service = "sabnzbd"
+    believed = 30           # so many seconds until it is sure that something is gone
+
     def test_it_comes_back_and_knows_of_nothing(self):
-        self.world("sab", seconds=100_000)
+        self.client(seconds=100_000)
         a, b = self.ask("copperwing"), self.ask("slow-thunder")
         self.at_the_client(2)
         self.eventually(lambda: all(self.units(x)[""]["status"] in ("fetching", "ordered") and "in line" not in self.said(x) for x in (a, b)))
-        self.world("sab", forget=True)
-        q = self.eventually(lambda: (lambda q: [(x["kind"], x["count"]) for x in q] == [("downloads", 2)] and q)(self.api("GET", "/api/questions")["questions"]), wait=30)
+        self.client(forget=True)
+        q = self.eventually(lambda: (lambda q: [(x["kind"], x["count"]) for x in q] == [("downloads", 2)] and q)(self.api("GET", "/api/questions")["questions"]), wait=self.believed)
         self.assertIn("vanished", self.said(a))
         # A restart does not forget the question, and nobody answers it by themselves.
         self.server.restart()
         self.world("clock", advance="3d")
         time.sleep(2)
-        self.assertEqual(self.world("sab")["queue"], [])
+        self.assertEqual(self.waiting(), [])
         self.assertEqual([x["id"] for x in self.api("GET", "/api/questions")["questions"]], [q[0]["id"]])
-        self.world("sab", seconds=4)
+        self.client(seconds=4)
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
         self.arrive(40)
         self.assertEqual(sorted(self.parcels().values()), [2, 2], "once, and once more because the owner said so")
@@ -70,29 +86,29 @@ class TheClient(Disasters):
 
     def test_it_comes_back_without_the_only_one_it_had(self):
         """One alone is mostly removed by somebody. But not while the client itself was gone."""
-        self.world("sab", seconds=100_000)
+        self.client(seconds=100_000)
         a = self.ask("copperwing")
         self.at_the_client(1)
         self.eventually(lambda: self.units(a)[""]["status"] == "fetching")
-        self.world("trouble", service="sabnzbd", how="away")
-        self.eventually(lambda: any(c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["part"] == "sabnzbd"))
-        self.world("sab", forget=True)
+        self.world("trouble", service=self.service, how="away")
+        self.eventually(lambda: any(c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["part"] == self.service))
+        self.client(forget=True)
         self.world("trouble", method="DELETE")
-        q = self.eventually(lambda: self.api("GET", "/api/questions")["questions"], wait=30)
+        q = self.eventually(lambda: self.api("GET", "/api/questions")["questions"], wait=self.believed)
         self.assertEqual((q[0]["kind"], q[0]["count"]), ("downloads", 1))
         self.assertIn("nothing left in it", q[0]["said"])
-        self.world("sab", seconds=2)
-        self.never(lambda: self.world("sab")["queue"], wait=2, what="nothing is fetched before somebody says so")
+        self.client(seconds=2)
+        self.never(lambda: self.waiting(), wait=2, what="nothing is fetched before somebody says so")
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
         self.arrive(40)
         self.assertEqual(list(self.parcels().values()), [2])
 
     def test_its_disk_goes_away_with_a_finished_film_on_it(self):
-        self.world("sab", seconds=20)
+        self.client(seconds=20)
         a = self.ask("copperwing")
         self.at_the_client(1)
         self.server.kill()
-        self.eventually(lambda: self.world("sab")["history"] and self.world("sab")["history"][0]["status"] == "Completed", wait=30)
+        self.eventually(lambda: self.finished(), wait=30)
         self.away(self.complete)
         self.server.restart()
         self.eventually(lambda: "check that the disk is there" in self.said(a), wait=20)
@@ -119,6 +135,37 @@ class TheClient(Disasters):
         self.world("clock", advance="2d")
         time.sleep(1)
         self.world("sab", paused=False)
+        self.well()
+
+
+class TheSharingClient(TheClient):
+    """The same with torrents, which stay at the client for as long as they are shared."""
+    service = "qbittorrent"
+    believed = 90           # it may be reading its list still, and gets a minute for that
+    sites, grabbers = ("torznab",), ("qbittorrent",)
+
+    def setUp(self):
+        super().setUp()
+        self.complete = os.path.join(self.world.home, "torrents", "qbittorrent")
+
+    def client(self, **change):
+        return self.world("qbittorrent", **change)
+
+    def waiting(self):
+        return [t for t in self.torrents() if not t["done"]]
+
+    def finished(self):
+        return [t for t in self.torrents() if t["done"]]
+
+    def test_its_disk_is_full_and_somebody_else_pauses_it(self):
+        self.client(seconds=20)
+        a = self.ask("copperwing")
+        self.at_the_client(1)
+        self.client(full=True)
+        self.assertIn("full", self.eventually(lambda: "full" in self.said(a).lower() and self.said(a), wait=20).lower())
+        self.world("clock", advance="2d")
+        time.sleep(1)
+        self.client(full=False)
         self.well()
 
 

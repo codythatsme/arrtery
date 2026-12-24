@@ -174,6 +174,7 @@ class Client:
     def __init__(self, world, name):
         self.world, self.name = world, name
         self.shares = []                        # the last to be added first
+        self.given = {}                         # how often it was handed each of them, also what it has forgotten since
         self.seconds = 20.0                     # how long a torrent takes to download, whatever its size
         self.days = 5.0                         # and how long until as much was given back
         self.full = False
@@ -332,6 +333,8 @@ class Client:
             except (ValueError, KeyError, TypeError):
                 return None
             known = self.world.swarm.find(v1)
+        name = known.post.name if known else v1
+        self.given[name] = self.given.get(name, 0) + 1
         old = self.find(v1)
         if old:
             return old, False
@@ -381,7 +384,7 @@ class Client:
         self.changed += 1
 
     def about(self):
-        return {"full": self.full, "seconds": self.seconds, "days": self.days, "folder": self.folder, "folder_as": self.folder_as, "torrents": [
+        return {"full": self.full, "seconds": self.seconds, "days": self.days, "folder": self.folder, "folder_as": self.folder_as, "given": self.given, "torrents": [
             {"hash": s.v1, "name": s.name, "tags": s.tags, "category": s.category, "folder": s.folder, "stopped": s.stopped, "done": s.done(), "ratio": round(s.ratio(), 3), "shared": int(s.seconds),
              "files": [{"name": n, "bytes": size, "have": int(h), "wanted": w, "whole": size - h < 1} for n, size, h, w in zip(s.torrent.files, s.torrent.sizes, s.have, s.wanted)] if s.torrent else []}
             for s in self.shares]}

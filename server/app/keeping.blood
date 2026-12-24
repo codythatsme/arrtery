@@ -246,6 +246,14 @@ fn Watch.back_since(w: Watch, now: u64, ran: u64) -> Option<u64> {
         .None => .Some(now)
     }
 }
+/// While it does not list something that was there it may still be starting, and what comes of that shows only afterwards.
+fn Watch.heard(mut w: Watch, met: bool, unlisted: bool, now: u64, ran: u64) {
+    w.since = match w.since {
+        _ if !met => .None
+        .None => .Some(Contact { ran, at: now })
+        .Some(c) => .Some(if unlisted { Contact { ran, at: c.at } } else { c })
+    }
+}
 /// How far the clock on the wall got ahead of the one that only runs since the last look. Less than ten minutes is nothing.
 fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
     let passed = w.looked + (ran - std.num.min(ran, w.ran))
@@ -299,7 +307,7 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     let by = w.jumped(now, Now.running())
     if by > 0 { core.clock_moved(c.connection.id, by, now)? }
     let r = core.tend(c.connection.id, me, now, w.back_since(now, Now.running()))
-    w.since = if !r.met { .None } else if w.since is .None { .Some(Contact { ran: Now.running(), at: now }) } else { w.since }
+    w.heard(r.met, r.unlisted, now, Now.running())
     if r.snag is .Some(s) && is_stopping(s.said) { return .None }
     hear(c, r.snag, r.hints)?
     if r.ours is .Some(s) && s.said != w.ours { problem("Looking after ${c.connection.name}: ${s.said}") }
