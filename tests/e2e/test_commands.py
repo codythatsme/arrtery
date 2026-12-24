@@ -265,10 +265,12 @@ class Backups(Commands):
         self.told("backup", early)
         self.api("POST", "/api/keys", {"name": "Later"})
         self.server.stop()
-        seen = set()
-        for i in range(30):
+        seen, i = set(), -1
+        # Thirty moments close together, and then later ones, until one comes after the end: that depends on the machine.
+        while i < 30 or 0 not in seen and i < 50:
+            i += 1
             p = subprocess.Popen([BIN, "restore", early], env=self.server.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.004 * i)
+            time.sleep(0.004 * i if i < 30 else 0.12 * 1.2 ** (i - 30))
             p.kill()
             p.wait()
             # Looked at in a copy, because looking at one changes the files around it.
