@@ -29,10 +29,12 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [ ] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 
 ## 3. Media servers, requests, overview
-- [ ] Who is watching what, live, from Plex and Jellyfin
-- [ ] A new file is visible in the media server within a minute
-- [ ] Plex watchlists become wants; the owner approves from a phone
-- [ ] Plays are recorded once per sitting, with history that survives the media server renumbering things
+- [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
+- [x] A new file is visible in the media server within a minute. Tried with one that somebody puts there by hand; one that was fetched is told of in the same write that files it (`store`), and gets a test from end to end with milestone 2
+- [x] Plex watchlists become wants; the owner approves from a phone (`tests/e2e/test_wishing.py`, and in a browser `test_in_a_browser.py`)
+- [x] Plays are recorded once per sitting, with history that survives the media server renumbering things
+- [x] A key that may only look, for a screen on the wall or a home that dims the lights
+- [x] Messengers hear of the few things worth it, gathered, and never twice
 
 ## 4. Subtitles
 - [ ] Wanted languages are found, checked against the file and placed beside it
@@ -67,10 +69,15 @@ Small, known, and nobody's milestone yet.
 - What a media server in a container calls our folders has no setting yet: `Kit.roots` says our own paths. A grabber's folder has one.
 - Whether arrtery may read and write in the folder of a grabber is not tried when that is connected, only whether it is there.
 - A folder whose name a catalogue always answers with an error is tried again and again, further and further apart, and the first day does not end before it is settled.
-- The page of a title offers to choose a copy, to try another one and to get what is missing. Until milestone 2 has their addresses, pressing those says that this part is not built yet, and Activity and Requests say so as well.
+- The page of a title offers to choose a copy, to try another one and to get what is missing. Until milestone 2 has their addresses, pressing those says that this part is not built yet, and Activity says so as well.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
 - OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
 - Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
 - Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
 - SABnzbd takes a job out of its queue a moment before it shows it in its history. Should arrtery be killed after it handed an order over and before it wrote that down, and start again in that very moment, the order is added twice.
+- A watchlist of the owner with two hundred films asks for all of them the moment it is connected, because the owner's own wishes need no yes. Setup should say how many there are, and offer to begin with what is added from now on.
+- Two people who are taken for one because they have one name cannot be told apart again, only the other way round (`same_as`). There is no screen for either yet.
+- When the folder of a film is gone together with it, a media server is sent to a folder that is not there. Whether Plex then drops the film at once is not documented. If not, it does at its own next look.
+- While the history of years is read for the first time, which can take a minute, who is watching is not looked at.
+- A message has no link, because arrtery does not know under which address the owner reaches it.
