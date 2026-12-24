@@ -1,0 +1,49 @@
+/// The laws of every source, against the pretend sites and over the real libcurl.
+namespace torznab
+
+fn world_kit(base: str, site: str) -> arrtery.Kit {
+    let settings = Map.new<str, str>()
+    settings.insert("address", "$base/torznab/$site/")
+    settings.insert("key", WORD.clone())
+    arrtery.Kit { settings, roots: [], home: "" }
+}
+const WORD: str = "pretend-torznab-key"
+
+test "Torznab keeps the laws of every source, whether a tracker has files or links, and with several behind one address" {
+    for (site, kind) in [("1", torrents.FILE.clone()), ("2", torrents.MAGNET.clone()), ("all", torrents.FILE.clone())] {
+        provide { std.sys.Host, native.C } {
+            let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+            defer python.abort()
+            provide { native.Curl(.OnlyThisMachine, "") } {
+                let kept = provide { world.Rig(base, "torznab", "t=search", [WORD.clone()]), Torznab(world_kit(base, site)) } { trial.source()? }
+                provide { world.Rig(base, "torznab", "t=search", [WORD.clone()]), Torznab(world_kit(base, site)) } {
+                    trial.source_again(kept)?
+                    let p = arrtery.Source.fetch(kept)?
+                    assert (site == "all" || p.kind == kind) && p.prints[0].starts_with("btih:")
+                    // Only the private one has rules.
+                    assert if p.kind == torrents.MAGNET { p.extras == [] } else { p.extras.map({ x => x.value.clone() }) == ["1.000", "259200"] }
+                }
+                assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+            }
+        }
+    }
+}
+test "two trackers have the same film as two torrents, and each says whose it is" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { Torznab(world_kit(base, "all")) } {
+            let all = arrtery.Source.find(arrtery.Query { want: .Film, names: ["Copperwing"], year: .Some(2025) }, "")?.offers.filter({ o => o.title.contains("720p") })
+            assert all.len() == 2 && all.all({ o => o.copies is .Some(n) && n > 3 })
+            let from = all.map({ o => o.notes[0].value.clone() })
+            from.sort()
+            assert from == ["Open Quay", "Tide Pool"]
+            assert arrtery.Source.fetch(all[0].key)?.prints != arrtery.Source.fetch(all[1].key)?.prints
+            // One of them hands out nothing more today.
+            world.tell(base, "limits", "{\"service\": \"torznab\", \"grabs\": 0}")?
+            let .Some(tide) = all.find({ o => o.notes[0].value == "Tide Pool" }) else { fail std.NotFound {} }
+            let said = try { arrtery.Source.fetch(tide.key)?.kind } catch { arrtery.Fault { said, .. } => "fault: $said", arrtery.Snag { cause, until, .. } => "$cause ${until > 1_700_000_000}" }
+            assert said == "Cause.Offline true"
+        } }
+    }
+}
