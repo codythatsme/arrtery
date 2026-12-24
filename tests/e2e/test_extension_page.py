@@ -51,7 +51,9 @@ class ExtensionPage(E2E):
         harness.BIN = str(self.copy / "out" / "arrtery")
         self.server.start()
         self.owner()
-        self.assertIn("Doorbell", [p["name"] for p in self.api("GET", "/api/parts")["parts"]])
+        form = {p["name"]: p["settings"] for p in self.api("GET", "/api/parts")["parts"]}["Doorbell"]
+        # What is not needed is folded away, and arrtery puts something of its own there.
+        self.assertEqual([s["key"] for s in form if s["needed"]], ["address", "key"])
         bell = {"part": "doorbell", "settings": {"address": self.world.address + "/hook/doorbell", "key": "x"}}
         tried = self.api("POST", "/api/connections/try", bell)
         self.assertTrue(tried["ok"], tried)

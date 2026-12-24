@@ -34,7 +34,7 @@ pub fn parts() -> Vec<arrtery.Part> {
         about: "Says it out loud at your front door."
         settings: [
             arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, help: "Such as http://192.0.2.44. It is on the back of the doorbell." }
-            arrtery.Setting { key: "key", label: "Key", input: .Secret, help: "In the doorbell's own app, under Other programs." }
+            arrtery.Setting { key: "key", label: "Key", input: .Secret, needed: true, help: "In the doorbell's own app, under Other programs." }
         ]
     }]
 }
@@ -58,6 +58,7 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 ```
 
 - **A `Part`** is what people see: arrtery draws the form in setup and Settings from it, checks it, stores it, and tries it before it is kept. You write no screen.
+- **A setting that is `needed`** stands in the form at once. All others are folded away behind *More choices*, so whatever it does not work without has to be marked, a key above all.
 - **A setting that `leads`** decides where secrets are sent. When it changes, arrtery wants the secrets typed again, so that nobody can have them sent elsewhere.
 - **`Kit`** has what was typed, and a folder of your own (`kit.home`) for what may get lost.
 - **`arrtery.Web`** is the only way out. It checks certificates, ends in time, and never puts a secret into what it reports.

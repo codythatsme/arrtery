@@ -40,7 +40,8 @@ def ask(argv):
     for a in argv[1:]:
         k, _, v = a.partition("=")
         values[k.rstrip(":")] = json.loads(v) if k.endswith(":") else v
-    base = os.environ.get("ARRTERY_WORLD", "http://127.0.0.1:4748")
+    # Where ./dev run has put it. ARRTERY_WORLD is for a world that somebody started another way.
+    base = os.environ.get("ARRTERY_WORLD") or "http://127.0.0.1:{}".format(os.environ.get("ARRTERY_WORLD_PORT") or 4748)
     method = method or ("POST" if values else "GET")
     data = json.dumps(values).encode() if method != "GET" else None
     if values and method == "GET":

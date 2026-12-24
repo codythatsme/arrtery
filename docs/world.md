@@ -18,7 +18,7 @@ One process that plays every outside service: two Newznab indexers, two torrent 
 
 `./dev run` keeps its world in `.dev/`. Started again it is the same world a little later, with whatever somebody did to its folders. `--fresh` makes a new one. The two catalogues take a fifth of a second for each answer there, as the real ones do.
 
-`./dev world PATH` reads, `key=value` changes (`key:=…` for JSON), `-X DELETE` removes. It is plain HTTP and JSON: `curl -d '{"advance": "6h"}' localhost:4748/world/clock` does the same. A mistake is answered with a 400 that says what was wrong.
+`./dev world PATH` reads, `key=value` changes (`key:=…` for JSON), `-X DELETE` removes. It is plain HTTP and JSON: `curl -d '{"advance": "6h"}' localhost:4748/world/clock` does the same. A mistake is answered with a 400 that says what was wrong. When `ARRTERY_WORLD_PORT` put the world of `./dev run` elsewhere, `./dev world` goes by it too.
 
 ## Where things are
 
