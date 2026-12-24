@@ -8,6 +8,7 @@ use crate::posters::Posters;
 use crate::screens::asking::Asking;
 use crate::screens::choices::Draft;
 use crate::screens::hand::Hand;
+use crate::screens::naming::Naming;
 use crate::screens::settings::Desk;
 use crate::screens::setup::Setup;
 use crate::words::Clock;
@@ -77,6 +78,8 @@ pub enum Route {
     Found(Kind, String),
     Requests,
     Activity,
+    /// A finished download that nobody can name, to say what it is.
+    Stray(String),
     Settings,
     Setting(Corner),
 }
@@ -166,6 +169,7 @@ impl Route {
             ["find", "show", key] => Route::Found(Kind::Show, (*key).to_owned()),
             ["requests"] => Route::Requests,
             ["activity"] => Route::Activity,
+            ["activity", "download", id] => Route::Stray(asks::plain(id)),
             ["settings", word, more @ ..] => Corner::read(word, more.first().copied()).map_or(Route::Settings, Route::Setting),
             ["settings"] => Route::Settings,
             _ => Route::Home,
@@ -186,6 +190,7 @@ impl Route {
             Route::Found(kind, key) => format!("#/find/{}/{key}", if *kind == Kind::Film { "film" } else { "show" }),
             Route::Requests => "#/requests".into(),
             Route::Activity => "#/activity".into(),
+            Route::Stray(id) => format!("#/activity/download/{}", asks::escaped(id)),
             Route::Settings => "#/settings".into(),
             Route::Setting(corner) => format!("#/settings/{}", corner.word()),
         }
@@ -197,6 +202,7 @@ impl Route {
             Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Route::Title(*id),
             Route::Watching(Whose::Title(id)) => Route::Title(*id),
             Route::Setting(_) => Route::Settings,
+            Route::Stray(_) => Route::Activity,
             _ => Route::Home,
         }
     }
@@ -206,6 +212,7 @@ impl Route {
             Route::Questions | Route::Watching(_) => Route::Home,
             Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) | Route::Found(..) => Route::Library,
             Route::Setting(_) => Route::Settings,
+            Route::Stray(_) => Route::Activity,
             other => other.clone(),
         }
     }
@@ -220,6 +227,7 @@ impl Route {
             Route::Setting(corner) => corner.word(),
             Route::Questions => "questions".into(),
             Route::Watching(_) => "watched".into(),
+            Route::Stray(id) => format!("stray-{id}"),
             _ => String::new(),
         }
     }
@@ -296,6 +304,8 @@ pub struct Model {
     pub asking: Asking,
     /// What they unfolded, typed or put off on the screen they are on.
     pub hand: Hand,
+    /// What they say something is, when its name does not.
+    pub naming: Naming,
     /// What is gone from a list because somebody pressed something, while the server hears of it.
     pub gone: BTreeSet<String>,
     /// What the server would not have, and why. It stands beside what it is about until they go somewhere else.
@@ -373,6 +383,7 @@ impl Model {
             desk: Desk::default(),
             asking: Asking::default(),
             hand: Hand::default(),
+            naming: Naming::default(),
             gone: BTreeSet::new(),
             refused: BTreeMap::new(),
             look_up: TextEdit::default(),
@@ -417,7 +428,7 @@ impl Model {
             }
             Route::Library => "Library".into(),
             Route::Requests => "Requests".into(),
-            Route::Activity => "Activity".into(),
+            Route::Activity | Route::Stray(_) => "Activity".into(),
             Route::Settings => "Settings".into(),
             Route::Setting(_) => {
                 key.push_str(&self.corner_place());
@@ -439,6 +450,7 @@ impl Model {
     /// Asked before every picture, so no way of getting somewhere can be forgotten. True when there was something to do.
     pub fn settle_in(&mut self, tx: &mut Tx) -> bool {
         self.look_ahead();
+        self.begin_naming();
         let (key, name) = self.place();
         if (&key, &name) == (&self.settled.0, &self.settled.1) {
             return false;
@@ -491,6 +503,7 @@ impl Model {
             Route::Found(..) => old(&self.found),
             Route::Requests => old(&self.wants),
             Route::Activity => old(&self.orders) || old(&self.news),
+            Route::Stray(_) => old(&self.strays),
             Route::Settings => old(&self.health) || old(&self.connections) || old(&self.quality) || old(&self.languages),
             Route::Setting(corner) => match corner {
                 Corner::Connection(_) | Corner::Connect(_) => old(&self.connections) || old(&self.parts),
@@ -624,7 +637,8 @@ impl Model {
                 self.hand = Hand { first: self.hand.first.take().filter(|_| route == Route::Questions), ..Hand::default() };
             }
             self.refused.clear();
-            if matches!(self.route, Route::Questions) {
+            self.naming = Naming::default();
+            if matches!(self.route, Route::Questions | Route::Stray(_)) {
                 self.look_up = TextEdit::default();
                 self.finds.forget();
             }
@@ -711,6 +725,7 @@ impl Model {
                 self.load(asks::suggestions(), |m| &mut m.suggestions);
                 self.load(asks::news(None), |m| &mut m.news);
             }
+            Route::Stray(_) => self.load(asks::strays(), |m| &mut m.strays),
             Route::Settings => {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
@@ -810,7 +825,7 @@ impl Model {
     pub fn find(&mut self) {
         let (words, kind) = match self.route {
             // Of both kinds: a show in the folder with films is better said to be one than to be unknown.
-            Route::Questions => (self.look_up.text.clone(), None),
+            Route::Questions | Route::Stray(_) => (self.look_up.text.clone(), None),
             _ => (self.shelf.words.clone(), self.shelf.kind),
         };
         if words.trim().chars().count() > 1 {
@@ -958,7 +973,7 @@ impl Model {
         if has("questions") && matches!(on, Route::Home | Route::Activity | Route::Questions | Route::Title(_)) {
             self.load(asks::questions(), |m| &mut m.questions);
         }
-        if has("strays") && on == Route::Activity {
+        if has("strays") && matches!(on, Route::Activity | Route::Stray(_)) {
             self.load(asks::strays(), |m| &mut m.strays);
         }
         if has("suggestions") && on == Route::Activity {
@@ -981,7 +996,7 @@ impl Model {
         if on == Route::Library && what.iter().any(|w| w == "titles" || w.starts_with("title:")) {
             self.fetch_titles();
         }
-        if matches!(on, Route::Library | Route::Questions) && has("find") {
+        if matches!(on, Route::Library | Route::Questions | Route::Stray(_)) && has("find") {
             self.find();
         }
         // Its picture came after it.
@@ -996,7 +1011,7 @@ impl Model {
         {
             self.fetch_title(id);
         }
-        if on == Route::Questions {
+        if matches!(on, Route::Questions | Route::Stray(_)) {
             for id in what.iter().filter_map(|w| w.strip_prefix("title:")?.parse().ok()) {
                 if self.title.contains_key(&id) {
                     self.fetch_title(id);

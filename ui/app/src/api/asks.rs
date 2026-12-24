@@ -86,6 +86,18 @@ pub fn escaped(text: &str) -> String {
     out
 }
 
+/// The way back.
+pub fn plain(escaped: &str) -> String {
+    let (mut out, bytes) = (Vec::with_capacity(escaped.len()), escaped.as_bytes());
+    let mut at = 0;
+    while at < bytes.len() {
+        let code = (bytes[at] == b'%').then(|| escaped.get(at + 1..at + 3)).flatten().and_then(|two| u8::from_str_radix(two, 16).ok());
+        out.push(code.unwrap_or(bytes[at]));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn state() -> Ask<ServerState> {
     get("/api/state")
 }
@@ -265,6 +277,8 @@ pub enum HowMuch {
     None,
     Season(u32),
     Unit(u64),
+    /// Not this one any more. The rest stays as it is.
+    Without(u64),
 }
 impl HowMuch {
     fn into(self, mut body: Value) -> Value {
@@ -274,6 +288,7 @@ impl HowMuch {
             HowMuch::None => ("none", None),
             HowMuch::Season(n) => ("season", Some(("season", u64::from(n)))),
             HowMuch::Unit(id) => ("unit", Some(("unit", id))),
+            HowMuch::Without(id) => ("none", Some(("unit", id))),
         };
         body["want"] = json!(word);
         if let Some((key, value)) = more {
@@ -355,6 +370,10 @@ pub fn strays() -> Ask<Strays> {
 /// Into the library with it, or never show it again.
 pub fn settle_stray(id: &str, file: bool) -> Ask<Done> {
     post(format!("/api/strays/{}", escaped(id)), json!({"do": if file { "file" } else { "forget" }}))
+}
+/// These are what is in it, whatever its name says.
+pub fn name_stray(id: &str, units: &[u64]) -> Ask<Done> {
+    post(format!("/api/strays/{}", escaped(id)), json!({"do": "file", "units": units}))
 }
 pub fn suggestions() -> Ask<Suggestions> {
     get("/api/suggestions")

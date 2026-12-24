@@ -329,7 +329,7 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fai
 // ---- finished jobs nobody ordered
 
 @derive(std.Json) struct StraysSaid { strays: Vec<StraySaid> }
-@derive(std.Json) struct StraySaid { id: str, name: str, bytes: u64, grabber: str, title: Option<TitleRef>, label: Option<str>, said: str, can_file: bool }
+@derive(std.Json) struct StraySaid { id: str, name: str, bytes: u64, grabber: str, title: Option<TitleRef>, label: Option<str>, said: str, can_file: bool, guess: Option<str> }
 
 /// What a job is, going by its name. `.None`: no title we have, or not for certain.
 struct Meant { f: store.Folio, units: Vec<core.UnitId>, here: bool }
@@ -358,6 +358,8 @@ fn strays() -> http.Response needs { Asking } fails { native.DbTrouble } {
         out.push(StraySaid {
             id: "${t.id}-${j.id}", name: j.title.clone(), bytes: j.bytes, grabber: name_in(names, core.ConnectionId { n: t.id }), title: if m is .Some(x) { .Some(title_ref(x.f)) } else { .None }, label: if m is .Some(x) { label_for(x.f, x.units) } else { .None }
             said: if m is .Some(x) { if x.here { "You have this already." } else { "Nobody ordered this here. It can be put in its place all the same." } } else { "arrtery cannot tell what this is." }, can_file: m is .Some(x) && !x.here
+            // Something to begin with, for whoever says what it is.
+            guess: if m is .Some(_) { .None } else { some_text(core.guess_of(.Film, j.title, true).title) }
         })
     } }
     answer(StraysSaid { strays: out })

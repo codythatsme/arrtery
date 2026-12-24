@@ -83,6 +83,26 @@ class Theirs(Fetching):
         self.never(self.strays, wait=3)
         self.assertEqual(self.api.ask("POST", "/api/strays/" + ours["id"], {"do": "file"}).status, 404)
 
+    def test_what_has_no_name_is_given_one(self):
+        """Somebody fetched these by hand, and called them anything."""
+        self.world("sab", seconds=1)
+        self.by_hand("holiday video final", title="slow-thunder")
+        self.by_hand("Kettle.Things.720p", title="kettle-and-co", units=["kettle-and-co/s02e03"], bytes=700000000)
+        s = self.eventually(lambda: len(self.strays()) == 2 and self.strays(), wait=40)
+        film, show = (next(x for x in s if w in x["name"]) for w in ("holiday", "Kettle"))
+        self.assertEqual((film["can_file"], film["title"], show["guess"]), (False, None, "Kettle Things"))
+        # arrtery has neither of them. The app takes them in without wanting any of it.
+        a, b = self.ask_for("slow-thunder", want="none"), self.ask_for("kettle-and-co", want="none")
+        self.eventually(lambda: self.units(b).get("2x03"))
+        self.assertEqual(self.api.ask("POST", "/api/strays/" + film["id"], {"do": "file", "units": [999999]}).status, 400)
+        self.api("POST", "/api/strays/" + film["id"], {"do": "file", "units": [self.units(a)[""]["id"]]})
+        self.api("POST", "/api/strays/" + show["id"], {"do": "file", "units": [self.units(b)["2x03"]["id"]]})
+        self.ready(a)
+        self.ready(b, "2x03")
+        self.assertEqual(self.on_disk(self.films), ["Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
+        self.assertEqual(len(self.on_disk(self.tv)), 1)
+        self.never(lambda: self.orders()["now"] or self.strays(), wait=3)
+
     def test_everything_gone_at_once_is_a_question(self):
         self.world("sab", seconds=600)
         a, b = self.ask_for("copperwing"), self.ask_for("slow-thunder")
@@ -133,7 +153,7 @@ class Contract(Theirs):
     """Everything about looking and fetching answers with the names and kinds of its example in contract/."""
     fits = test_connections.Contract.fits
     test_what_nobody_ordered_can_be_filed_or_forgotten = test_everything_gone_at_once_is_a_question = None
-    test_videos_gone_at_once_are_one_too = test_a_client_that_is_disconnected_leaves_nothing_hanging = None
+    test_videos_gone_at_once_are_one_too = test_a_client_that_is_disconnected_leaves_nothing_hanging = test_what_has_no_name_is_given_one = None
 
     def test_every_answer_fits_its_example(self):
         example = lambda name: json.loads((ROOT / "contract" / name).read_text())

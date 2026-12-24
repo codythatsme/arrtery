@@ -4,7 +4,7 @@
 use super::hand::refused;
 use super::page::{missing, soon};
 use super::shell::scroller;
-use super::title::which_episode;
+use super::naming;
 use super::unclear;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
@@ -126,6 +126,7 @@ impl Model {
     fn put_off_question(&mut self, key: String) {
         self.hand.put_off.push(key);
         self.hand.word = TextEdit::default();
+        self.naming = Default::default();
         self.look_up = TextEdit::default();
         self.finds.forget();
     }
@@ -142,6 +143,7 @@ impl Model {
             Answer::GoOn(false) => "Good. arrtery stops looking for it.",
         };
         let key = q.key();
+        self.naming = Default::default();
         let typed = std::mem::take(&mut self.hand.word);
         self.settle::<Questions>(key, said.into(), asks::settle_question(id, &answer), move |m| m.hand.word = typed, tx);
     }
@@ -225,7 +227,7 @@ pub fn view(m: &Model, l: &Look) -> El {
             Sheet {
                 ask: "Which episode is this?".into(),
                 what: about(l, Some((m, t)), &icons::FOLDER, &t.title, &u.said, std::slice::from_ref(&u.name), 1),
-                body: vec![which_episode(l, &u.could_be, tell, &u.name)],
+                body: vec![naming::which(m, l, id, &u.could_be, tell, &u.name)],
                 never: None,
             }
         }
@@ -304,7 +306,10 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
     let which = || {
         let id = id.clone();
         let tell = move |_: &str, units, m: &mut Model, tx: &mut Tx| m.answer_question(&id, Answer::Is(units), tx);
-        which_episode(l, &q.could_be, tell, "")
+        match &q.title {
+            Some(t) => naming::which(m, l, t.id, &q.could_be, tell, ""),
+            None => super::title::which_episode(l, &q.could_be, tell, "", None),
+        }
     };
     match q.kind {
         Doubt::Password => {
