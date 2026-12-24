@@ -104,6 +104,7 @@ pub enum Corner {
     People,
     Password,
     Keys,
+    Address,
     About,
 }
 
@@ -116,7 +117,7 @@ const ROLES: [(Role, &str); 7] = [
     (Role::Notifier, "notifier"),
     (Role::Catalogue, "catalogue"),
 ];
-const CORNERS: [(Corner, &str); 8] = [
+const CORNERS: [(Corner, &str); 9] = [
     (Corner::Folders, "folders"),
     (Corner::Quality, "quality"),
     (Corner::Languages, "languages"),
@@ -124,6 +125,7 @@ const CORNERS: [(Corner, &str); 8] = [
     (Corner::People, "people"),
     (Corner::Password, "password"),
     (Corner::Keys, "keys"),
+    (Corner::Address, "address"),
     (Corner::About, "about"),
 ];
 
@@ -278,6 +280,7 @@ pub struct Model {
     pub requesters: Slot<Requesters>,
     pub keys: Slot<Keys>,
     pub owner: Slot<Session>,
+    pub address: Slot<Address>,
     pub recognition: Slot<Recognition>,
     /// Everything there is by the words in the search, and one of those.
     pub finds: Slot<Finds>,
@@ -366,6 +369,7 @@ impl Model {
             requesters: Slot::default(),
             keys: Slot::default(),
             owner: Slot::default(),
+            address: Slot::default(),
             recognition: Slot::default(),
             finds: Slot::default(),
             found: Slot::default(),
@@ -513,6 +517,7 @@ impl Model {
                 Corner::Advanced => old(&self.advanced),
                 Corner::People => old(&self.requesters),
                 Corner::Keys => old(&self.keys),
+                Corner::Address => old(&self.address),
                 Corner::Password | Corner::About => false,
             },
         }
@@ -736,6 +741,7 @@ impl Model {
                 self.load(asks::requesters(), |m| &mut m.requesters);
                 self.load(asks::keys(), |m| &mut m.keys);
                 self.load(asks::owner(), |m| &mut m.owner);
+                self.load(asks::address(), |m| &mut m.address);
             }
             Route::Setting(corner) => self.visit_corner(corner),
         }

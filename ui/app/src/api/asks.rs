@@ -330,6 +330,13 @@ pub fn another(unit: u64) -> Ask<Done> {
 pub fn take_offer(unit: u64, offer: &str) -> Ask<Done> {
     post("/api/orders", json!({"unit": unit, "offer": offer}))
 }
+pub fn address() -> Ask<Address> {
+    get("/api/address")
+}
+/// Empty: the one arrtery found out.
+pub fn set_address(address: &str, links: bool) -> Ask<Address> {
+    put("/api/address", json!({"address": (!address.is_empty()).then_some(address), "links": links}))
+}
 pub fn requesters() -> Ask<Requesters> {
     get("/api/requesters")
 }

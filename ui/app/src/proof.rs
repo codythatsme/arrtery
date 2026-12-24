@@ -684,6 +684,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-password", Route::Setting(Corner::Password)),
         Scene::new("settings-keys", Route::Setting(Corner::Keys)).act(|m, _| m.desk.sure = Some("key-2".into())),
         Scene::new("settings-key-made", Route::Setting(Corner::Keys)).act(|m, _| m.desk.made = Some(serde_json::from_str(&std::fs::read_to_string(contract().join("key.json")).unwrap()).unwrap())),
+        Scene::new("settings-address", Route::Setting(Corner::Address)),
         Scene::new("settings-about", Route::Setting(Corner::About)).tall(1100.0, 900.0),
     ]
 }

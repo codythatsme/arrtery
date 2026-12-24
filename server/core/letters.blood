@@ -22,6 +22,7 @@ namespace core
     extent: Extent = .One
     who: str = ""                         // who asked
     at: u64 = 0
+    place: str = ""                       // where in the app it is, as "title/12"
 }
 
 /// Which of these somebody wants to hear.
@@ -47,8 +48,8 @@ pub fn is_time(all: Vec<Notice>, now: u64) -> bool {
 
 const MOST_LINES: u64 = 12
 
-/// All of it in one message. Nothing here is worth a sound in the night.
-pub fn one_note(all: Vec<Notice>) -> arrtery.Note {
+/// All of it in one message. Nothing here is worth a sound in the night. `base`: under which address people reach arrtery.
+pub fn one_note(all: Vec<Notice>, base: str) -> arrtery.Note {
     let lines: Vec<str> = []
     let (needs, words_of, asked, ready): (Vec<Notice>, Vec<Notice>, Vec<Notice>, Vec<Notice>) = ([], [], [], [])
     for n in all { match n.worth { .Needs => needs.push(n.clone()), .Word => words_of.push(n.clone()), .Asked => asked.push(n.clone()), .Ready => ready.push(n.clone()) } }
@@ -76,7 +77,10 @@ pub fn one_note(all: Vec<Notice>) -> arrtery.Note {
         if more > 0 { lines.push("And $more more.") }
         words = std.text.join(lines, "\n")
     }
-    arrtery.Note { subject, words, weight: if needs.is_empty() { .Quiet } else { .Normal } }
+    // Where several things are told, the front page has all of them.
+    let place = all[0].place
+    let link = if base == "" { "" } else if all.all({ n => n.place == place }) { "$base/#/$place" } else { "$base/#/" }
+    arrtery.Note { subject, words, link, weight: if needs.is_empty() { .Quiet } else { .Normal } }
 }
 fn thanks_to(ready: Vec<Notice>) -> str {
     let who: Vec<str> = []

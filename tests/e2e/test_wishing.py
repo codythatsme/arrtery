@@ -315,6 +315,8 @@ class Messages(Wishes):
         self.world("watchlist", who="imke", title="marrow-and-tin")
         self.lists()
         w = self.eventually(self.wants)[0]
+        # Whoever says yes on a phone has come by an address that a phone knows.
+        self.api("GET", "/api/state", headers={"Host": "192.0.2.10:4747"})
         self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve"})
         # Nobody downloads anything yet, so somebody puts it there.
         self.world("shelve", folder=self.films, titles=["marrow-and-tin", "harbour-nine-2025"], kind="film")
@@ -324,6 +326,7 @@ class Messages(Wishes):
         self.quiet_for()
         m = self.eventually(lambda: self.heard("ready"))
         self.assertEqual([(x["subject"], x["words"]) for x in m], [("Marrow & Tin is ready to watch.", "imke.osei asked for it.")])
+        self.assertEqual(m[0]["link"], "http://192.0.2.10:4747/#/title/{}".format(self.title("Marrow & Tin")["id"]))
 
     def test_arrtery_needs_somebody_and_the_messenger_was_away(self):
         self.messenger("needs", self.NEEDS)

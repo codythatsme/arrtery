@@ -8,6 +8,7 @@ use arrtery_app::model::{Corner, Route};
 use arrtery_app::proof::{Says, Stage, settle};
 use common::*;
 use rune::TextEdit;
+use serde_json::json;
 
 const TWO: &str = r#"{"connections":[
     {"id":2,"part":"newznab","name":"Example Index","role":"source","settings":{"address":"https://api.example.org","key":{"set":true}},"snag":null},
@@ -116,6 +117,20 @@ fn what_was_left_alone_on_a_list_can_be_taken_later() {
     press(&mut rt, "button", "Save");
     let put = sent(&stage, Method::Put).remove(0);
     assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["begin"]), ("/api/connections/4", &"all".into()));
+}
+
+/// arrtery knows by itself where it is reached, and somebody may know better.
+#[test]
+fn links_lead_where_they_say() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Address));
+    see(&rt, "This is the one you came by");
+    rt.update(|m, _| m.desk.links.as_mut().unwrap().address = TextEdit::new("http://nas:4747"));
+    settle(&mut rt);
+    press(&mut rt, "button", "Save");
+    let put = sent(&stage, Method::Put).remove(0);
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/address", json!({"address": "http://nas:4747", "links": true})));
+    see(&rt, "Saved.");
 }
 
 /// Where there is one way to do it, that is no question.
