@@ -1,0 +1,40 @@
+/// For an owner who forgot the password: `arrtery --new-password`, said where arrtery runs. Whoever can do that can read
+/// the database as well, so it asks for nothing. arrtery may be running meanwhile, as it is in a container.
+namespace app
+
+fn new_password(s: Settings) needs { std.sys.Host, native.C } fails { Hitch } {
+    let kept = "${s.home}/arrtery.db"
+    if !(std.sys.Fs.exists(kept) ?? false) { fail Hitch { said: "arrtery keeps nothing in ${s.home}. Say which folder is its own: --home FOLDER." } }
+    try {
+        provide { native.Db.Open(kept, .{}) } {
+            let .Some(owner) = store.owner()? else { fail Hitch { said: "This arrtery has no owner yet. Start it, open it in a browser and make it yours." } }
+            let new = easy_to_type(random_bytes(SYLLABLES)?)
+            store.set_password(hash_password(new, random_bytes(16)?, if s.development { LIGHT_COST } else { COST }))?
+            // Whoever is signed in somewhere may be the reason for this.
+            let _ = store.end_other_sessions(0)?
+            let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+            // An arrtery that was updated and not started since has another list of news. The password matters more.
+            store.tell([core.News { at: now, what: .Trouble, said: "Somebody made a new password for you on the machine arrtery runs on, and every browser was signed out. If that was not you, find out who can get in there." }]) ?? ()
+            std.sys.Stdio.write_out("The new password of ${owner.name} is $new\nSign in with it, and choose one of your own in Settings. Every browser is signed out.\n")?
+        }
+    } catch {
+        native.DbTrouble { said, .. } | No { said, .. } => fail Hitch { said }
+        std.sys.IoError { kind, .. } => fail Hitch { said: "It cannot be said here: $kind. Ask for another one." }
+        _ => ?
+    }
+}
+
+/// Sixty bits: nobody guesses that at a door that lets them try a few times a minute.
+const SYLLABLES: u64 = 10
+/// "kofu-beni-tara-mosu-lipa". No letter in it is taken for another one.
+fn easy_to_type(random: [u8]) -> str {
+    let (first, then) = ("bdfghkmnprstvwyz", "aeio")
+    let out = ""
+    for i in 0..random.len {
+        if i > 0 && i % 2 == 0 { out.push("-") }
+        let (a, b) = ((random[i] % 16).to_u64(), (random[i] / 16 % 4).to_u64())
+        out.push(first[a..a + 1])
+        out.push(then[b..b + 1])
+    }
+    out
+}
