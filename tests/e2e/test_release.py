@@ -179,6 +179,7 @@ class Unpacked(FromLongAgo):
         self.at(os.path.join(self.folder, "two"))
         self.told("restore", saved)
         self.server.start()
+        self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
         self.assertEqual(self.everything(), was)
         # And there somebody has forgotten the password.
         password = re.search(r"password is:\s+(\S+)", self.told("owner", "reset")).group(1)

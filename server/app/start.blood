@@ -1,7 +1,11 @@
 namespace app
 
 pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
-    let told = cli.try_parse_env_as<Told>("arrtery", "arrtery $VERSION") catch { u => return cli.report(move u) }
+    let told = cli.try_parse_env_as<Told>("arrtery", "arrtery $VERSION") catch { u => {
+        // Below a command it would name what only running takes, and the command refuses it.
+        if u.kind is .Help { .. } { u.message = without_globals(u.message) }
+        return cli.report(move u)
+    } }
     let runs = told is .Run { .. }
     do_as_told(told, development) catch {
         Hitch { said } => {
@@ -9,6 +13,15 @@ pub fn start(development: bool) -> u8 needs { std.sys.Host, std.tasks.Tasks, nat
             1
         }
     }
+}
+
+/// A page of help without the options that belong to `arrtery` alone.
+fn without_globals(page: str) -> str {
+    let from = page.find("\nGlobal Options:\n") ?? return page.clone()
+    let rest = arrtery.cut(page, from + 1, page.len())
+    // It ends where the next part begins.
+    let end = rest.find("\n\n") ?? rest.len()
+    "${arrtery.cut(page, 0, from)}${arrtery.cut(rest, std.num.min(end + 1, rest.len()), rest.len())}"
 }
 
 fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hitch } {
@@ -27,7 +40,7 @@ fn run(s: Settings) needs { std.sys.Host, std.tasks.Tasks, native.C } fails { Hi
             provide { Modest, Strings.In(s.strings), DiskOfTheWorld(s.room) } { serve(s, site, signals)? }
         }
     } catch {
-        native.DbTrouble { said, .. } => fail Hitch { said }
+        native.DbTrouble { why, said } => fail Hitch { said: if why == .Damaged { "$said ${way_back(s.home)}" } else { said } }
         std.sys.IoError { kind, .. } => fail Hitch { said: "arrtery cannot go on: $kind." }
         _ => ?
     }

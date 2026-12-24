@@ -8,7 +8,7 @@ const KEEP_ASIDE: u64 = 3
 fn aside_in(home: str) -> str { "$home/arrtery.db.before" }
 
 /// To be done before anything else is read or written.
-fn move_on(home: str) needs { native.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Hitch, native.DbTrouble } {
+fn move_on(home: str) needs { native.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { Hitch, native.DbTrouble } {
     if store.from_newer()? is .Some(by) { fail Hitch { said: too_new(by, home) } }
     let was = native.version()?.to_u64()
     store.migrate(aside_in(home))?
@@ -38,9 +38,27 @@ fn forget_old_ones(home: str) needs { std.sys.Fs } {
     for i in KEEP_ASIDE..std.num.max(all.len(), KEEP_ASIDE) { std.sys.Fs.remove("${aside_in(home)}.${all[i]}") ?? () }
 }
 
+/// Which version the name `arrtery` leads to, when that is not this one. install.sh keeps the version from before beside the
+/// new one, and whoever starts that by its own path finds that a service, and their own fingers, still start the other.
+fn leads_elsewhere() -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let me = myself()
+    for at in ["${std.sys.Env.snapshot().get("HOME") ?? "/nowhere"}/.local/bin/arrtery", "/usr/local/bin/arrtery"] {
+        let there = std.sys.Fs.resolve(at) catch { std.sys.IoError { .. } => continue }
+        // Beside this one, in a folder of its own: anything else has nothing to do with it.
+        let kept = std.path.parent(std.path.parent(there) ?? "/") ?? "/"
+        if there != me && kept == (std.path.parent(std.path.parent(me) ?? "/") ?? "") { return .Some(at.clone()) }
+        if there == me { return .None }
+    }
+    .None
+}
+const TURN_BACK: str = "curl -fsSL https://raw.githubusercontent.com/$MADE_AT/main/install.sh | sh -s -- --back"
+
 /// Both ways out, and the second one so that it can be typed as it stands.
-fn too_new(by: str, home: str) -> str needs { std.sys.Fs } {
+fn too_new(by: str, home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let front = "This database was last used by ${named_version(by)}, and this is arrtery $VERSION, which does not understand it. Nothing was changed. Install the newer one again."
     let mine = asides(home).find({ n => n <= store.todays_version() }) ?? { return "$front Or put back a backup from before with: arrtery restore FILE" }
-    "$front Or go back to how it was before that: arrtery restore ${quoted("${aside_in(home)}.$mine")} --home ${quoted(home)}"
+    let restore = "restore ${quoted("${aside_in(home)}.$mine")} --home ${quoted(home)}"
+    // Otherwise the newer one would be started next, and move it all on again.
+    if leads_elsewhere() is .Some(at) { return "$front Or go back to how it was before that. First make this version the one that ${quoted(at)} starts: $TURN_BACK Then: ${quoted(at)} $restore" }
+    "$front Or go back to how it was before that: arrtery $restore"
 }

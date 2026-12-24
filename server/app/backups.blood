@@ -198,6 +198,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     defer std.sys.Fs.close_quiet(move lock)
     let (db, fresh) = ("$home/arrtery.db", "$home/arrtery.db.restoring")
     if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail Hitch { said: "That is the database arrtery uses already." } }
+    let older = false
     let aside = provide { native.Disk.Real, Now.Of("") } {
         // What an earlier attempt left behind would be taken for a part of this one.
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
@@ -206,15 +207,17 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             if store.from_newer()? is .Some(by) { fail Hitch { said: "$file was made by ${named_version(by)}, and this is $VERSION. Update arrtery first. Nothing was changed." } }
             let wrong = store.wrong_with_it()?
             if wrong != "" { fail Hitch { said: "$file is damaged: $wrong. Nothing was changed. Try an older one." } }
+            older = native.version()?.to_u64() < store.todays_version()
             native.backup(fresh)?
         }
         let pictures: Vec<str> = []
         for e in std.sys.Fs.list(posters_in(home)) ?? [] { pictures.push(e.name.clone()) }
         let held = provide { native.Db.Open(fresh, .{}) } {
-            store.settle_restored(pictures)?
+            let keys = store.settle_restored(pictures)?
             let h = store.holds()?
             say("In $file are ${h.titles} titles, ${h.files} videos that were in your folders, and ${h.connections} connections.")
-            if store.owner()? is .Some(o) { say("You sign in as ${o.name}, with the password you had then.") }
+            if store.owner()? is .Some(o) { say("You sign in as ${o.name}, with the password you had then. Every browser is signed out, also those that were signed in then.") }
+            if !keys.is_empty() { say("These keys of other programs work again, also if you had ended one of them since: ${std.text.join(keys, ", ")}. Settings has them.") }
             h
         }
         if std.sys.Fs.exists("$fresh-wal") ?? true { fail Hitch { said: "The copy could not be finished. Nothing was changed. Is the disk full?" } }
@@ -243,8 +246,25 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         Hitch { said } => fail Hitch { said }
     }
     if aside != "" { say("What was there before is in $aside. It has your keys too: delete it when you do not need it any more.") }
+    // Whoever comes from a version that did them no good must not be sent straight back to it.
+    if leads_elsewhere() is .Some(at) { say("${quoted(at)} still starts another version, which would move all of this on again. So first: $TURN_BACK") }
+    else if is_aside(file) && older { say("This was put aside before arrtery $VERSION changed it, and this is that version. To stay with the one before it, first: $TURN_BACK") }
     say("Now start arrtery.")
     0
+}
+/// Whether it is what `move_on` put aside, by its name.
+fn is_aside(file: str) -> bool { core.name_of(file).starts_with("arrtery.db.before.") }
+
+/// What to type when the database is damaged: the newest backup there is, or where to look for one. A folder that the owner
+/// named is written down in the database, so nobody knows it now.
+fn way_back(home: str) -> str needs { std.sys.Fs } {
+    let folder = own_backups(home)
+    let all: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && is_backup(e.name) { all.push(e.name.clone()) } }
+    // The moment is in the name, so that the alphabet sorts them. One made by hand goes behind that of its day.
+    all.sort()
+    let command = if all.try_pop() is .Some(name) { "The newest backup in arrtery's own folder: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)}" } else { "There is no backup in $folder. If you have one elsewhere: arrtery restore FILE --home ${quoted(home)}" }
+    "Nothing in your folders is lost. $command If you named another folder for backups in Settings, there may be a newer one."
 }
 /// Whether there is no log beside a database. After arrtery was killed there is one, and a sound database takes it in when
 /// it is opened and closed. A damaged one is not touched: what is in its log may be all that somebody can still save.

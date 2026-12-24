@@ -27,7 +27,7 @@ pub fn view(m: &Model, l: &Look) -> El {
                 .build(l, |m| Some(&mut m.sign_in.password), send, Some(|m| m.sign_in.shown = !m.sign_in.shown)),
         );
     if s.wrong.as_ref().is_some_and(|w| w.field() == Some("password")) {
-        form = form.child(l.small("Forgotten it? Somebody at the machine arrtery runs on can make a new one: arrtery owner reset"));
+        form = form.child(l.small("Forgotten it? Somebody at the machine arrtery runs on can make a new one: arrtery owner reset. With Docker: docker exec arrtery arrtery owner reset"));
     }
     if let Some(why) = s.wrong.as_ref().filter(|w| w.field().is_none()) {
         form = form.child(notice(l, "wrong", None, &why.said()));

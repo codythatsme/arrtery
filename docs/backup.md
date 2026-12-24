@@ -27,7 +27,7 @@ arrtery backup /mnt/usb/arrtery.db      # or a file or folder of your own
 docker exec arrtery arrtery backup      # the same in Docker
 ```
 
-It can run meanwhile. What you make by hand, here or with *Make one now* in Settings, stays until you delete it.
+When your shell does not know `arrtery`, [write the whole of it](install.md#commands). It can run meanwhile. What you make by hand, here or with *Make one now* in Settings, stays until you delete it.
 
 Do not copy `arrtery.db` itself while arrtery runs: the newest of it is in a second file beside it.
 
@@ -51,8 +51,11 @@ On another machine it is the same, into an empty folder: `arrtery restore FILE` 
 
 - A file that is damaged, or no backup of arrtery, or from a newer version, is refused, and nothing is changed.
 - What was there before is not deleted. It stays beside the new one as `arrtery-replaced-….db`, and can be put back the same way.
-- You sign in with the password you had when the backup was made.
+- You sign in with the password you had when the backup was made. Every browser is signed out, so that a lost phone which you shut out since then does not get back in.
+- Keys of other programs work again that you had when the backup was made, also those you ended since. It names them, and Settings ends them.
 - What came into your folders since then, arrtery finds and recognises. What you asked for since then you have to ask for again.
+
+**When the database is damaged**, arrtery does not start, and says this command with the name of the newest backup in its own folder. If you named another folder in Settings, look there too. That one may be newer.
 
 ## Trying it
 

@@ -8,7 +8,7 @@ arrtery is one program that you open in a browser. It runs on the machine your f
 | [Linux, without Docker](#linux-without-docker) | you have a Linux machine and like things plain |
 | [A Mac](#a-mac) | your films hang on a Mac with Apple silicon |
 
-You need: little memory (about 100 MB, most of it for a moment while you sign in), a folder with room for films, and something that can search and download, which arrtery asks for when it starts. It brings nothing to watch.
+You need: little memory (about 100 MB, most of it for a moment while you sign in), a folder with room for films, and something that can search and download, which arrtery asks for when it starts. For the names of films it also wants a key from TMDB, which is free and takes [an account there](https://www.themoviedb.org/settings/api). It brings nothing to watch.
 
 > Until the first release, build from source. Run `./dev setup` and `./dev build` to create the archive in `out/`, then install it with `./install.sh --from out`.
 
@@ -31,7 +31,11 @@ services:
       - /srv/media:/media       # films, shows and downloads, all below one folder
 ```
 
+Make the folders first. Docker makes one that is missing as root, and then nobody else can write there:
+
 ```sh
+sudo mkdir -p /srv/media/films /srv/media/tv /srv/media/downloads
+sudo chown 1000:1000 /srv/media /srv/media/films /srv/media/tv /srv/media/downloads     # PUID and PGID
 docker compose up -d
 ```
 
@@ -46,11 +50,11 @@ docker compose up -d
 
 ## Linux, without Docker
 
-Any Linux with glibc 2.34 or newer: Debian 12, Ubuntu 22.04, Fedora, Arch and what is built on them. Any 64-bit processor, a Raspberry Pi 3 included.
+It is built for any Linux with glibc 2.34 or newer: Debian 12, Ubuntu 22.04, Fedora, Arch and what is built on them. (Until the first release that is what it is made for, and not what somebody has seen.) Any 64-bit processor, a Raspberry Pi 3 included.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
-arrtery
+~/.local/bin/arrtery
 ```
 
 It puts the program into `~/.local/share/arrtery` and a link to it into `~/.local/bin`, and says so. [Read it first](../install.sh) if you like. Everything arrtery knows goes into `~/.arrtery`.
@@ -61,7 +65,7 @@ When you like it, have it start by itself:
 sudo ~/.local/bin/arrtery service install
 ```
 
-That shows the unit for systemd that it would write, asks, and starts it. It runs as you and not as root, because it has to read and write your films. `--user NAME` takes somebody else.
+That shows the unit for systemd that it would write, asks, and starts it. It runs as you and not as root, because it has to read and write your films. `--user NAME` takes somebody else. With [a proxy](https.md) in front, add `--address 127.0.0.1`, and only that machine can reach it.
 
 **A newer version:** the first command again, then `sudo systemctl restart arrtery`.
 
@@ -88,6 +92,14 @@ From outside your home, or on a phone, it needs [https in front](https.md).
 
 ## Commands
 
+In Docker, put `docker exec arrtery` in front of each. Without Docker, `arrtery` is in `~/.local/bin`, or in `/usr/local/bin` when root installed it. A Mac does not look in the first of them, and Debian and Ubuntu do only after you sign in anew. So write `~/.local/bin/arrtery`, or have it found from now on, and open a new window:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: ~/.bashrc
+```
+
+`sudo` never looks there. Behind it, always write `~/.local/bin/arrtery`.
+
 | | |
 |---|---|
 | `arrtery` | runs it |
@@ -95,7 +107,7 @@ From outside your home, or on a phone, it needs [https in front](https.md).
 | `arrtery backup` | copies everything it knows into one file: [backups](backup.md) |
 | `arrtery restore FILE` | puts one back |
 | `arrtery owner reset` | a new password, for when yours is forgotten |
-| `arrtery service install` | starts it with the machine. `status` and `remove` do what they say |
+| `arrtery service install` | starts it with the machine. `status` and `remove` do what they say. On Linux: `sudo ~/.local/bin/arrtery service install` |
 | `arrtery version` | which one it is |
 
 `arrtery --help` has the rest. What can be said when it starts:
@@ -107,31 +119,51 @@ From outside your home, or on a phone, it needs [https in front](https.md).
 | `--address` | `ARRTERY_ADDRESS` | on which of the machine's addresses it listens. All, unless you say so: `127.0.0.1` is only this machine |
 | `--media` | `ARRTERY_MEDIA` | where choosing a folder begins |
 
+`arrtery service install` takes the same, and starts it with them every time. To change one, install the service again.
+
 ## When something is wrong
 
 1. `arrtery check`.
 2. Its log: `docker logs arrtery`, `journalctl -u arrtery`, or `~/Library/Logs/arrtery.log`. Whatever went wrong has `problem:` in its line.
 3. When the app does not load, <http://localhost:4747/plain> signs in without it and says how everything is.
-4. Settings, About has a line that says which arrtery you have. Put it into [an issue](https://github.com/codythatsme/arrtery/issues), along with what happened. There is nothing about you in it.
+4. When its database is damaged, it says so and does not start, and names the command that puts the newest [backup](backup.md#putting-one-back) back. Your films are not in there, and nothing happens to them.
+5. Settings, About has a line that says which arrtery you have. Put it into [an issue](https://github.com/codythatsme/arrtery/issues), along with what happened. There is nothing about you in it.
 
 On some systems the very first line is `… no version information available (required by arrtery)`. That is about how your system built its libcurl, and harmless.
 
 ## Going back
 
-A newer arrtery brings its database along and first puts a copy of it aside. An older one does not touch a database it does not understand: it says so, and what to type. The installer keeps the version from before, so on Linux and a Mac it is:
+A newer arrtery brings its database along and first puts a copy of it aside. An older one does not touch a database it does not understand: it says so, and which command puts that copy back. So there are two steps, and the program comes first. Otherwise the newer one starts again and moves everything on once more.
 
-```sh
-~/.local/share/arrtery/arrtery-0.1.0-*/arrtery        # says the command that puts the copy back
-```
+1. Stop arrtery, and take the program from before. The installer kept it:
 
-In Docker, name the version in place of `latest`: `ghcr.io/codythatsme/arrtery:0.1.0`.
+   ```sh
+   sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
+   curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --back
+   ```
+
+   Any other version is `--version 0.1.0` in place of `--back`.
+
+2. Ask it how things are. If the newer one had changed the database, it says the whole command, with the name of the copy:
+
+   ```sh
+   ~/.local/bin/arrtery check
+   ~/.local/bin/arrtery restore ~/.arrtery/arrtery.db.before.11       # for example
+   sudo systemctl start arrtery            # a Mac: ~/.local/bin/arrtery service install
+   ```
+
+What you asked for since then is not in that copy. The one that was there stays beside it, as after [every restore](backup.md#putting-one-back).
+
+In Docker, name the version in place of `latest`, `ghcr.io/codythatsme/arrtery:0.1.0`, do `docker compose up -d` and look at `docker compose logs arrtery`. When it names a command, stop it with `docker compose stop arrtery`, and put what comes after the word `arrtery` behind `docker compose run --rm arrtery`.
 
 ## Taking it away
 
 ```sh
-arrtery service remove          # with sudo on Linux
+~/.local/bin/arrtery service remove     # Linux: sudo ~/.local/bin/arrtery service remove
 curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --remove
-rm -r ~/.arrtery                # everything it knew, and your keys. Your films stay
+rm -r ~/.arrtery                        # everything it knew, and your keys. Your films stay
 ```
+
+The service goes first. Without the program it could not be taken away any more, so the script refuses while it is there.
 
 In each of your folders it leaves a small file, `.arrtery-folder`, by which it knew them. Delete those too if they bother you.

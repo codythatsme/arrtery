@@ -147,6 +147,34 @@ class Install(unittest.TestCase):
         self.assertFalse(self.base.exists() or self.link.is_symlink())
         self.assertTrue((self.home / ".arrtery").is_dir())
 
+    def test_what_starts_it_goes_first(self):
+        self.archive("0.1.0")
+        self.install()
+        unit = self.home / "Library/LaunchAgents/arrtery.plist"
+        unit.parent.mkdir(parents=True)
+        unit.write_text("<string>{}</string>".format(self.link))
+        said = self.run_it("--remove", ends=1)
+        self.assertIn("{} service remove".format(self.link), said)
+        self.assertTrue(self.link.exists() and unit.exists())
+        # Somebody else's is none of ours.
+        unit.write_text("<string>/opt/other/arrtery</string>")
+        self.assertIn("The program is gone", self.run_it("--remove"))
+
+    def test_back_to_the_one_from_before(self):
+        self.assertIn("There is no arrtery in", self.run_it("--back", ends=1))
+        self.archive("0.1.0")
+        self.install()
+        self.assertIn("There is no other version", self.run_it("--back", ends=1))
+        self.archive("0.2.0")
+        self.assertIn("install.sh --back", self.install())
+        said = self.run_it("--back")
+        self.assertIn("leads to arrtery-0.1.0-linux-x86_64 again", said)
+        self.assertIn("systemctl stop arrtery", said)
+        self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.1.0\n")
+        self.assertEqual(self.versions(), ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"])
+        # And forward again.
+        self.assertIn("leads to arrtery-0.2.0-linux-x86_64 again", self.run_it("--back"))
+
     def test_from_an_address_and_through_a_pipe(self):
         self.archive("0.1.0")
         out = str(self.out)

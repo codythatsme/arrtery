@@ -64,6 +64,18 @@ test "a unit says who, what and where, whatever is in the names of folders" {
     assert unit_text(a_ward("/a", "/b", 80)).contains("\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n")
 }
 
+test "where a service listens is what somebody said, and nothing when they said nothing" {
+    let w = Ward { address: "127.0.0.1", media: "/srv/my media", ..a_ward("/a", "/b", 4747) }
+    assert unit_text(w).contains("\nExecStart=\"/a\" --home \"/b\" --port 4747 --address \"127.0.0.1\" --media \"/srv/my media\"\n")
+    assert agent_text(w).contains("<string>--address</string>\n        <string>127.0.0.1</string>") && agent_text(w).contains("<string>/srv/my media</string>")
+    assert !unit_text(a_ward("/a", "/b", 4747)).contains("--address") && !agent_text(a_ward("/a", "/b", 4747)).contains("--media")
+}
+test "help names only what a command takes" {
+    let page = "Do it\n\nUsage: arrtery x\n\nOptions:\n      --port  Where\n\nGlobal Options:\n      --web  The app\n           goes on\n\nMore with --help-all\n"
+    assert without_globals(page) == "Do it\n\nUsage: arrtery x\n\nOptions:\n      --port  Where\n\nMore with --help-all\n"
+    assert without_globals("Options:\n  --a\n\nGlobal Options:\n  --b\n") == "Options:\n  --a\n" && without_globals("Options:\n  --a\n") == "Options:\n  --a\n"
+}
+
 test "an agent is a list that launchd reads" {
     let w = Ward { own_home: "/Users/me", ..a_ward("/a & b/arrtery", "/Users/me/<x>", 4747) }
     let p = agent_text(w)
