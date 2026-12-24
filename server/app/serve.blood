@@ -66,7 +66,15 @@ const SAFE: [(str, str); 5] = [
 
 /// Another site can make a browser send a form here, but not with a header of ours, and browsers say where it is from.
 fn forged(req: http.Request) -> Option<http.Response> {
-    if req.method() is .Get | .Head | .Options { return .None }
+    if req.method() is .Get | .Head | .Options {
+        // Nothing is changed by asking. But a page from another program on this machine has no business asking in the
+        // owner's name either, and a browser sends the cookie along to it: for a cookie another port is the same site.
+        let site = req.header("Sec-Fetch-Site") ?? ""
+        if (site == "same-site" || site == "cross-site") && req.header("Cookie") is .Some(_) && std.text.from_utf8_lossy(req.path()).starts_with("/api/") {
+            return .Some(refuse(403, "from_elsewhere", "This request came from a page that is not arrtery's."))
+        }
+        return .None
+    }
     if req.header("X-Arrtery") != Option.Some("1") {
         return .Some(refuse(403, "no_header", "This request did not come from the app. A script should send the header X-Arrtery: 1."))
     }

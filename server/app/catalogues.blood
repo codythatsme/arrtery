@@ -8,41 +8,56 @@ pub shareable service Catalogues {
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag }
     /// `.None`: `catalogue` has no such title.
     fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
+    /// The same for somebody who waits for it.
+    fn facts_now(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
 }
+
+/// A task has this long for all it asks about one title, and a person in front of a screen `TRY_S`.
+const FOR_A_TASK_S: u64 = 300
 
 /// The connected ones. `home`: arrtery's own folder.
 pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } {
     fn lead(kind: arrtery.Kind) -> str { catalogue_of(kind) }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
-        match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() })? {
+        match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
             .Facts { .. } => []
         }
     }
     fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
-        match look_up(catalogue, home, .Facts { name: name.clone() })? {
-            .Facts { of } => of.clone()
-            .Found { .. } => .None
-        }
+        only_facts(look_up(catalogue, home, .Facts { name: name.clone() }, FOR_A_TASK_S)?)
+    }
+    fn facts_now(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+        only_facts(look_up(catalogue, home, .Facts { name: name.clone() }, TRY_S)?)
+    }
+}
+
+fn only_facts(r: Reply) -> Option<arrtery.Facts> {
+    match r {
+        .Facts { of } => of.clone()
+        .Found { .. } => .None
     }
 }
 
 /// Asks, and writes down how that went, so that Settings knows of trouble as soon as we do.
-fn look_up(part: str, home: str, q: Question) -> Reply needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
+fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
     let all = store.connections() catch { t => fail t.snag() }
     let id: u64 = 0
     let settings: Map<str, str> = Map.new()
     if all.find({ c => c.connection.part == part }) is .Some(c) {
         id = c.connection.id.n
         settings = c.settings.clone()
+        if !(store.may_ask(id, VERSION) ?? true) { fail too_dangerous(c.connection.name) }
     }
     let kit = kit_for(part, settings, home) catch {
         native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
         No { said, .. } => fail arrtery.Snag { cause: .Unclear, said }
     }
-    let r = try consult(part, kit, q)
+    store.asking(id, VERSION, Now.seconds()) ?? ()
+    let r = try consult_within(within_s, part, kit, q)
+    store.asked(id) ?? ()
     let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
-    let news = id > 0 && (store.heard(id, settings, snag, [], Now.seconds()) ?? false)
+    let news = id > 0 && !(snag is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, snag, [], Now.seconds()) ?? false)
     if news { Bell.changed(["health", "connections"]) }
     match move r {
         .Ok(x) => x
@@ -55,4 +70,5 @@ pub layer Catalogues.Only(name: str): Catalogues needs { arrtery.Catalogue } {
     fn lead(_kind: arrtery.Kind) -> str { name.clone() }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } { arrtery.Catalogue.search(words, kind)? }
     fn facts(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
+    fn facts_now(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
 }

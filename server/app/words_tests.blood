@@ -12,6 +12,14 @@ test "answers have the shape of the examples" {
     }
 }
 
+test "a number too large to be anything's is none" {
+    assert number_from("7") == .Some(7) && number_from("9000000000000000") == .Some(9_000_000_000_000_000)
+    for wild in ["9000000000000001", "18446744073709551615", "18446744073709551616", "-1", "", "x", "1e3"] { assert number_from(wild) is .None }
+    for (json, wild) in [("{\"a\": 18446744073709551615}", true), ("[1, 1e19]", true), ("{\"a\": \"18446744073709551615\", \"b\": 4.5}", false), ("{\"a\\\"\": \"\\\\\", \"b\": 9999999999999999999}", true), ("{\"e1\": true, \"b\": 123456789012345678}", false), ("", false)] {
+        assert has_wild_number(std.bytes.of_str(json)) == wild
+    }
+}
+
 /// Read into our own type and written again, nothing may be lost, added or moved.
 fn holds<T: std.Json>(file: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     like_the_example(file, std.json.decode<T>(std.sys.Fs.read_text("contract/$file")?)?)?

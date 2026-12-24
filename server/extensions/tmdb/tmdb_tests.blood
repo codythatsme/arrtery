@@ -109,13 +109,17 @@ test "a long key goes where nobody writes it down, and a refused key is said to 
 }
 test "told to slow down, it waits longer each time and then gives up for now" {
     let busy = arrtery.Exchange { url: "https://api.themoviedb.org/3/search/movie?query=x&include_adult=false&api_key=k", status: 429 }
-    let slow = arrtery.Exchange { headers: [arrtery.Pair { key: "retry-after", value: "9" }], ..busy.clone() }
+    let slow = arrtery.Exchange { headers: [arrtery.Pair { key: "retry-after", value: "4" }], ..busy.clone() }
+    let long = arrtery.Exchange { headers: [arrtery.Pair { key: "retry-after", value: "999999" }], ..busy.clone() }
     let fine = arrtery.Exchange { status: 200, answer: b"{\"results\": []}", ..busy.clone() }
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([busy.clone(), slow, fine, busy.clone(), busy.clone(), busy.clone(), busy]) } { provide { Tmdb(kit("k"), OURS) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([busy.clone(), slow, fine, busy.clone(), busy.clone(), busy.clone(), busy, long]) } { provide { Tmdb(kit("k"), OURS) } {
         assert arrtery.Catalogue.search("x", .Film)? == []
-        assert std.sys.Clock.now() == 10_000_000_000
+        assert std.sys.Clock.now() == 5_000_000_000
         assert (try arrtery.Catalogue.search("x", .Film)) is .Err(arrtery.Snag { cause: .Offline, .. })
-        assert std.sys.Clock.now() == 17_000_000_000
+        assert std.sys.Clock.now() == 12_000_000_000
+        // Told to be quiet for days, it says so at once and keeps nobody waiting.
+        let r = try arrtery.Catalogue.search("x", .Film)
+        assert r is .Err(s) && s.until > 0 && std.sys.Clock.now() == 12_000_000_000
         assert arrtery.Canned.unmet() == []
     } }
 }

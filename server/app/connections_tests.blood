@@ -2,13 +2,14 @@ namespace app
 
 fn client() -> arrtery.Part {
     arrtery.Part { id: "attic", name: "Attic", role: .Grabber { accepts: [] }, settings: [
-        arrtery.Setting { key: "address", label: "Address", needed: true }
+        arrtery.Setting { key: "address", label: "Address", needed: true, leads: true }
         arrtery.Setting { key: "key", label: "API key", help: "In Attic: Config.", input: .Secret, needed: true }
         arrtery.Setting { key: "second", label: "Second key", input: .Secret }
         arrtery.Setting { key: "category", label: "Category" }
         arrtery.Setting { key: "lines", label: "Lines", input: .Number }
         arrtery.Setting { key: "check", label: "Check", input: .Switch }
         arrtery.Setting { key: "order", label: "Order", input: .Choice { of: ["first", "last"] } }
+        arrtery.Setting { key: "trust", label: "Trust", leads: true }
     ] }
 }
 fn typed(json: str) -> Map<str, std.json.Value> { std.json.decode<Map<str, std.json.Value>>(json) ?? Map.new() }
@@ -51,6 +52,49 @@ test "a secret that is left out stays as it was, but goes nowhere new" {
     // Every secret counts, not only the first.
     let two = plain([("address", "http://192.0.2.10:8080"), ("key", "old"), ("second", "older")])
     assert why_not("{\"address\": \"http://192.0.2.11:8080\", \"key\": \"new\"}", .Some(two)) == ("second", "say_again")
+}
+
+test "nor is it told to anybody who is only believed now" {
+    let kept = plain([("address", "https://192.0.2.10"), ("key", "old"), ("trust", "sha256//one")])
+    let at = "\"address\": \"https://192.0.2.10\""
+    assert checked(client(), typed("{$at, \"trust\": \"sha256//one\"}"), .Some(kept.clone()), [])?.lookup("key") == .Some("old")
+    for trust in ["\"sha256//two\"", "null", "\"\""] { assert why_not("{$at, \"trust\": $trust}", .Some(kept.clone())) == ("key", "say_again") }
+    assert why_not("{$at}", .Some(kept.clone())) == ("key", "say_again")
+    assert checked(client(), typed("{$at, \"trust\": \"sha256//two\", \"key\": \"new\"}"), .Some(kept), [])?.lookup("trust") == .Some("sha256//two")
+}
+
+test "an address that is a secret itself leads somewhere too" {
+    let bell = arrtery.Part { id: "bell", name: "Bell", role: .Notifier, settings: [arrtery.Setting { key: "address", label: "Address", input: .Secret, needed: true, leads: true }, arrtery.Setting { key: "key", label: "Key", input: .Secret }] }
+    let kept = plain([("address", "https://bell.example/hook/7"), ("key", "old")])
+    assert checked(bell, typed("{}"), .Some(kept.clone()), [])? == kept
+    assert checked(bell, typed("{\"address\": \"https://bell.example/hook/8\"}"), .Some(kept.clone()), [])?.lookup("key") == .Some("old")
+    assert (try checked(bell, typed("{\"address\": \"http://127.0.0.1:9\"}"), .Some(kept), [])) is .Err(No { code: "say_again", field: "key", .. })
+}
+
+test "every part says which of its settings decide where secrets go" {
+    for p in every_part() { for s in p.settings {
+        let where = s.key is "address" | "feed" | "trust"
+        assert "${p.id} ${s.key} ${s.leads}" == "${p.id} ${s.key} $where"
+    } }
+}
+
+test "a password inside an address is not said, and stays when the address does" {
+    let at = "http://rowan:hunter2hunter2@192.0.2.10:8080/sab"
+    let kept = plain([("address", at.clone()), ("key", "old")])
+    assert without_password(at) == "http://rowan:…@192.0.2.10:8080/sab"
+    for plain_one in ["http://rowan@nas/x", "http://nas:8080/a:b@c", "http://nas/?u=http://a:b@c", "nas:8080", "", "http://:@nas"] { assert without_password(plain_one) == plain_one }
+    assert !std.json.encode(shown(client(), kept)).contains("hunter2")
+    let same = checked(client(), typed("{\"address\": \"http://rowan:…@192.0.2.10:8080/other\"}"), .Some(kept.clone()), [])?
+    assert same.lookup("address") == .Some("http://rowan:hunter2hunter2@192.0.2.10:8080/other") && same.lookup("key") == .Some("old")
+    assert why_not("{\"address\": \"http://rowan:…@192.0.2.11:8080\", \"key\": \"k\"}", .Some(kept)) == ("address", "say_again")
+    assert why_not("{\"address\": \"http://rowan:…@192.0.2.11:8080\", \"key\": \"k\"}", .None) == ("address", "say_again")
+}
+
+test "what others say of trouble is told without any secret, however they spell it" {
+    let kit = arrtery.Kit { settings: plain([("address", "http://rowan:hunter2hunter2@nas"), ("key", "ab+cd/efgh==")]), roots: [], home: "" }
+    let hidden = secrets_in("sabnzbd", kit)
+    assert hidden == ["hunter2hunter2", "ab+cd/efgh=="]
+    for said in ["ab+cd/efgh==", "t=search&apikey=ab%2Bcd%2Fefgh%3D%3D&q=x", "ab%2bcd%2fefgh%3d%3d", "hunter2hunter2"] { assert !hush("Not this one: $said.", hidden).contains("efgh") && hush(said, hidden).contains("…") && !hush(said, hidden).contains("hunter2") }
 }
 
 test "what a sign-in earned fills in the rest" {

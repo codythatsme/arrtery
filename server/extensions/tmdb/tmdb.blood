@@ -80,16 +80,22 @@ fn read<T: std.Json>(key: Key, path: str) -> Option<T> needs { arrtery.Web, std.
             404 => { return .None }
             401 | 403 => fail arrtery.Snag { cause: .Login, said: if key.theirs { "TMDB does not accept your key. Look at it again at themoviedb.org, under Settings, API." } else { "TMDB no longer accepts the key that arrtery brings. Put one of your own into the settings of TMDB. It is free." } }
             429 => {
-                // Too fast. It says for how long, and doubling is for when it does not.
-                if i + 1 < TRIES { std.sys.Clock.sleep(std.time.seconds(seconds_in(a, wait).to_i64())) }
+                // Too fast. It says for how long, and doubling is for when it does not. For longer than a moment nobody
+                // is kept waiting: whoever asked comes back.
+                let pause = seconds_in(a, wait)
+                if pause > PAUSE { fail arrtery.Snag { cause: .Offline, said: BUSY, until: (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() + pause } }
+                if i + 1 < TRIES { std.sys.Clock.sleep(std.time.seconds(pause.to_i64())) }
                 wait *= 2
             }
             _ => fail arrtery.Snag { cause: .Offline, said: "TMDB has trouble of its own just now (error ${a.status})." }
         }
     }
-    fail arrtery.Snag { cause: .Offline, said: "TMDB is getting more questions from arrtery than it takes. arrtery asks again later." }
+    fail arrtery.Snag { cause: .Offline, said: BUSY }
 }
-fn seconds_in(a: arrtery.Answer, otherwise: u64) -> u64 { std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? otherwise, 1, 30) }
+const BUSY: str = "TMDB is getting more questions from arrtery than it takes. arrtery asks again later."
+/// The longest pause between two tries of one question, in seconds.
+const PAUSE: u64 = 4
+fn seconds_in(a: arrtery.Answer, otherwise: u64) -> u64 { std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? otherwise, 1, 3_600) }
 
 // ---- which film ----------------------------------------------------------------------------------
 

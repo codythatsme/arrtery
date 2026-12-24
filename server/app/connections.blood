@@ -43,7 +43,7 @@ pub fn parts() -> http.Response needs { Brought } { answer(Parts { parts: parts_
 fn shown(part: arrtery.Part, settings: Map<str, str>) -> Map<str, std.json.Value> {
     let out: Map<str, std.json.Value> = Map.new()
     for s in part.settings {
-        if settings.lookup(s.key) is .Some(v) { out.insert(s.key.clone(), if s.input is .Secret { is_set() } else { .Str { value: v.clone() } }) }
+        if settings.lookup(s.key) is .Some(v) { out.insert(s.key.clone(), if s.input is .Secret { is_set() } else { .Str { value: without_password(v) } }) }
     }
     out
 }
@@ -124,6 +124,13 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
                 .List { .. } => fail bad(s.key, "${s.label} is not filled in as it should be.")
             }
         }
+        // An address that came from here, with its password still hidden.
+        if value is .Some(v) && password_in(v) is .Some(at) && arrtery.cut(v, at.0, at.1) == HIDDEN {
+            let was = if kept is .Some(k) { k.lookup(s.key) ?? "" } else { "" }
+            if where_to(s.key, without_password(was)) != where_to(s.key, v) { fail No { status: 400, code: "say_again", said: "The password in that address has to be filled in again. arrtery sends it only where you meant it to go.", field: s.key.clone() } }
+            let is = password_in(was) ?? (0, 0)
+            value = .Some("${v[..at.0]}${was[is.0..is.1]}${v[at.1..]}")
+        }
         if value is .None && left_out {
             if earned.find({ p => p.key == s.key }) is .Some(p) { value = .Some(p.value.clone()) }
             else if s.input is .Secret && kept is .Some(k) && k.lookup(s.key) is .Some(old) {
@@ -147,9 +154,9 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
     }
     if held is .Some(secret) && kept is .Some(k) {
         for s in part.settings {
-            if s.input is .Text && where_to(s.key, out.lookup(s.key) ?? "") != where_to(s.key, k.lookup(s.key) ?? "") {
+            if s.leads && leads_to(s.key, out.lookup(s.key) ?? "") != leads_to(s.key, k.lookup(s.key) ?? "") {
                 let label = if part.settings.find({ x => x.key == secret }) is .Some(x) { x.label.clone() } else { secret.clone() }
-                fail No { status: 400, code: "say_again", said: "The address is another one, so $label has to be filled in again. arrtery sends it only where you meant it to go.", field: secret }
+                fail No { status: 400, code: "say_again", said: "“${s.label}” is another one, so “$label” has to be filled in again. arrtery sends it only where you meant it to go.", field: secret }
             }
         }
     }
@@ -163,6 +170,25 @@ fn where_to(key: str, value: str) -> str {
     // "http://nas@evil.example" leads to evil.example.
     std.text.lower("${value[..at]} ${rest.split("/")[0].split("?")[0].split("#")[0]}")
 }
+/// The same for anything that decides where secrets go: of an address the machine, and of all else every letter.
+fn leads_to(key: str, value: str) -> str {
+    let machine = where_to(key, value)
+    if machine == "" { value.clone() } else { machine }
+}
+
+const HIDDEN: str = "…"
+/// Where the password in "http://name:password@nas" begins and ends. People behind a proxy have such addresses.
+fn password_in(address: str) -> Option<(u64, u64)> {
+    let from = (address.find("://") ?? { return .None }) + 3
+    let end = address.len()
+    for mark in ["/", "?", "#"] { end = std.num.min(end, address.find_from(mark, from) ?? end) }
+    let at = address[..end].rfind("@") ?? { return .None }
+    let colon = address.find_from(":", from) ?? { return .None }
+    if at < from || colon >= at || colon + 1 == at { return .None }
+    .Some((colon + 1, at))
+}
+fn without_password(address: str) -> str { if password_in(address) is .Some(p) { "${address[..p.0]}$HIDDEN${address[p.1..]}" } else { address.clone() } }
+
 /// "https://api.example.org/x" is "example.org" to a person.
 fn site_name(address: str) -> str {
     let host = where_to("address", address)
@@ -268,6 +294,8 @@ pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, Doors, N
 }
 
 fn kept_now(id: u64) -> http.Response needs { native.Db, Bell, Minding } fails { native.DbTrouble, No } {
+    // Whoever saves it again wants it asked again, whatever happened the last time.
+    store.asked(id)?
     Minding.look(id)
     Bell.changed(["connections", "health"])
     let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }

@@ -27,6 +27,32 @@ pub fn query(all: Vec<Pair>) -> str {
     out
 }
 
+/// What stands in for a secret.
+const HIDDEN: str = "…"
+/// `text` without `secret`, however it is spelled there: as it is, as it goes into an address or a form, or inside
+/// JSON. Whoever says no likes to repeat the question.
+pub fn without(text: str, secret: str) -> str {
+    // One so short is in half of all words, and hiding it would only show where it is.
+    if secret.len() < 4 { return text.clone() }
+    let coded = ""
+    std.enc.push_percent(mut coded, secret, .Component)
+    let quoted = std.json.encode(secret)
+    let out = text.clone()
+    for way in [secret.clone(), coded.clone(), small_signs(coded), coded.replace("%20", "+"), arrtery.cut(quoted, 1, quoted.len() - 1)] { out = out.replace(way, HIDDEN) }
+    out
+}
+/// "%2B" as "%2b", which some write.
+priv fn small_signs(coded: str) -> str {
+    let out = ""
+    let left: u64 = 0
+    for c in coded.chars() {
+        let one = std.text.from_scalar(c)
+        if left > 0 { left -= 1; one = std.text.lower(one) } else if one == "%" { left = 2 }
+        out.push(one)
+    }
+    out
+}
+
 /// Says a language the short way: "eng", "en-US" and "EN" are "en". What it does not know stays as it is.
 pub fn language(code: str) -> str {
     let c = std.text.ascii_lower_str(code)

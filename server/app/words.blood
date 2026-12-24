@@ -15,8 +15,37 @@ pub fn No.answer(n: No) -> http.Response {
 /// Something in the body is not right, and `field` says which.
 pub fn bad(field: str, said: str) -> No { No { status: 400, code: "bad_input", said: said.clone(), field: field.clone() } }
 
+/// Nothing arrtery counts gets near this, and the database can hold no more than a thousand times as much.
+const LARGEST_NUMBER: u64 = 9_000_000_000_000_000
+/// A number that somebody sent, in an address or a body. Every one of them is read here or by `body_of`: what is too
+/// large to be anything's number is none.
+pub fn number_from(text: str) -> Option<u64> {
+    let n = std.num.parse_u64(text) ?? return .None
+    if n > LARGEST_NUMBER { .None } else { .Some(n) }
+}
+/// Whether there is a number in this JSON that is too long to be one of ours: more than eighteen digits, or with an
+/// exponent, which nobody needs.
+fn has_wild_number(json: [u8]) -> bool {
+    let (inside, digits, i) = (false, 0u64, 0u64)
+    while i < json.len() {
+        let b = json[i]
+        if inside {
+            if b == '\\' { i += 1 } else if b == '"' { inside = false }
+        } else if b == '"' { inside = true; digits = 0 } else if b >= '0' && b <= '9' {
+            digits += 1
+            if digits > 18 { return true }
+        } else {
+            if digits > 0 && (b == 'e' || b == 'E') { return true }
+            digits = 0
+        }
+        i += 1
+    }
+    false
+}
+
 /// A request's body as `T`. What it was meant to be is in docs/api.md, so a misfit need not say more than where.
 pub fn body_of<T: std.Json>(req: http.Request) -> T fails { No } {
+    if has_wild_number(req.body_bytes()) { fail No { status: 400, code: "bad_input", said: "There is a number in that request that cannot be right." } }
     std.json.decode_bytes<T>(req.body_bytes()) catch { b => fail No { status: 400, code: "bad_input", said: "arrtery does not understand that request.", field: b.field ?? "" } }
 }
 
