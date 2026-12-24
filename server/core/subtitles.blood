@@ -24,14 +24,19 @@ pub fn same_language(wanted: str, has: str) -> bool {
     a.len() < 2 || b.len() < 2 || a[1] == b[1]
 }
 
+/// Whether a track is what somebody needs.
+pub fn Need.met_by(n: Need, t: Track) -> bool { t.kind == .Subtitles && t.foreign_only == n.foreign_only && same_language(n.language, t.language) }
+
 /// What a file has not got of all that is wanted. Whatever is there already counts, whoever put it there, and also when it
 /// is drawn instead of written.
 pub fn lacks(r: Reads, tracks: Vec<Track>) -> Vec<Need> {
     let out: Vec<Need> = []
     for l in r.languages {
-        if !tracks.any({ t => t.kind == .Subtitles && !t.foreign_only && same_language(l, t.language) }) { out.push(Need { language: l.clone() }) }
+        let all = Need { language: l.clone() }
+        if !tracks.any({ t => all.met_by(t) }) { out.push(all) }
         if !r.foreign || !tracks.any({ t => t.kind == .Sound && same_language(l, t.language) }) { continue }
-        if !tracks.any({ t => t.kind == .Subtitles && t.foreign_only && same_language(l, t.language) }) { out.push(Need { language: l.clone(), foreign_only: true }) }
+        let some = Need { language: l.clone(), foreign_only: true }
+        if !tracks.any({ t => some.met_by(t) }) { out.push(some) }
     }
     out
 }
@@ -54,6 +59,16 @@ fn with_capital(word: str) -> str {
 }
 /// "Dutch subtitles", or "Subtitles for what is not said in English".
 pub fn Need.said(n: Need) -> str { if n.foreign_only { "Subtitles for what is not said in ${language_named(n.language)}" } else { "${language_named(n.language)} subtitles" } }
+
+/// What stands behind the name of the video in that of its subtitles: ".nl.srt", ".en.forced.srt", ".pt-BR.sdh.srt". Plex,
+/// Jellyfin and Emby all read it that way: the language first, "forced" or "sdh" behind it, and never "hi", which is Hindi.
+pub fn text_tail(n: Need, for_deaf: bool, e: str) -> str {
+    let bits = std.text.lower(n.language).split("-")
+    let tag = if bits.len() < 2 { bits[0].clone() } else { "${bits[0]}-${if bits[1].len() == 4 { with_capital(bits[1]) } else { std.text.upper(bits[1]) }}" }
+    tail_for(tag, n.foreign_only, for_deaf, e)
+}
+/// The path of a video without its ending. What belongs to it is called after that.
+pub fn stem_of(video: str) -> str { without_ending(video) }
 
 // ---- choosing
 

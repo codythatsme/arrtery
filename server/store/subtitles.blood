@@ -77,24 +77,6 @@ priv const SUBTITLES: str = "
 
 // ---- what is wanted
 
-@derive(std.Json) priv struct ReadsText { deaf: str, foreign: bool, only_from: u64 }
-
-/// What people want to read, and from when on: files that were there before `only_from` are left alone. 0: all of them.
-pub struct Reading { reads: core.Reads, only_from: u64 = 0 }
-pub fn reading() -> Reading needs { native.Db } fails { native.DbTrouble } {
-    let r = Reading { reads: core.Reads { languages: languages()? } }
-    if kept<ReadsText>("reads")? is .Some(k) {
-        r.reads.deaf = match k.deaf { "rather" => .Rather, "never" => .Never, _ => .Either }
-        r.reads.foreign = k.foreign
-        r.only_from = k.only_from
-    }
-    r
-}
-pub fn set_reading(r: Reading) needs { native.Db } fails { native.DbTrouble } {
-    set("reads", std.json.encode(ReadsText { deaf: deaf_word(r.reads.deaf), foreign: r.reads.foreign, only_from: r.only_from }))?
-}
-pub fn deaf_word(d: core.Deaf) -> str { match d { .Either => "either", .Rather => "rather", .Never => "never" } }
-
 /// The languages for one title alone. `.None`: the usual ones.
 pub fn title_reads(title: core.TitleId) -> Option<Vec<str>> needs { native.Db } fails { native.DbTrouble } {
     if native.column<str>(sql"SELECT coalesce(reads, '') FROM title WHERE id = ${title.n}")?.get_cloned(0) is .Some(text) { reads_in(text) } else { .None }
@@ -164,6 +146,15 @@ pub fn quests() -> Vec<Quest> needs { native.Db } fails { native.DbTrouble } { n
 pub fn quests_of(file: core.FileId) -> Vec<Quest> needs { native.Db } fails { native.DbTrouble } {
     native.rows<Quest>(sql"SELECT file, language, foreign_only, connection, looked, tries, next, said FROM quest WHERE file = ${file.n}")?
 }
+/// The same for all files of a title.
+pub fn quests_with(title: core.TitleId) -> Vec<Quest> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Quest>(sql"SELECT q.file, q.language, q.foreign_only, q.connection, q.looked, q.tries, q.next, q.said FROM file f JOIN quest q ON q.file = f.id WHERE f.title = ${title.n}")?
+}
+/// Those of its files that somebody has looked into.
+pub fn opened_in(title: core.TitleId) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } {
+    native.column<u64>(sql"SELECT f.id FROM file f JOIN inside i ON i.file = f.id AND i.bytes = f.bytes AND i.at > 0 WHERE f.title = ${title.n}")?
+}
+pub fn is_track(id: u64) -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM track WHERE id = $id")? > 0 }
 /// Somebody was asked for this and had nothing good.
 pub fn keep_quest(q: Quest) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"INSERT OR REPLACE INTO quest(file, language, foreign_only, connection, looked, tries, next, said) SELECT f.id, ${q.language}, ${q.foreign_only}, c.id, ${q.looked}, ${q.tries}, ${q.next}, ${q.said} FROM file f, connection c WHERE f.id = ${q.file} AND c.id = ${q.connection}")?
@@ -216,6 +207,11 @@ pub fn keep_allowance(connection: u64, a: arrtery.Allowance, now: u64) needs { n
     let _ = native.run(sql"INSERT INTO allowance(connection, per_day, remains, renews, at) SELECT id, ${held(a.per_day)}, ${held(a.left)}, ${held(a.renews)}, $now FROM connection WHERE id = $connection
         ON CONFLICT(connection) DO UPDATE SET per_day = excluded.per_day, remains = excluded.remains, renews = excluded.renews, at = excluded.at WHERE per_day <> excluded.per_day OR remains <> excluded.remains OR renews <> excluded.renews OR at + 3600 < excluded.at")?
 }
+
+pub fn title_with(file: core.FileId) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    if native.column<u64>(sql"SELECT f.title FROM file f JOIN title t ON t.id = f.title WHERE f.id = ${file.n} AND t.removed IS NULL")?.get_cloned(0) is .Some(n) { .Some(core.TitleId { n }) } else { .None }
+}
+pub fn units_in(file: core.FileId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbTrouble } { unit_ids(native.column<u64>(sql"SELECT unit FROM file_unit WHERE file = ${file.n} ORDER BY at")?) }
 
 /// Pictures in a thousand seconds.
 pub fn rate_of(file: core.FileId) -> u32 needs { native.Db } fails { native.DbTrouble } { native.value<u32>(sql"SELECT coalesce((SELECT rate FROM inside WHERE file = ${file.n}), 0)")? }
@@ -279,6 +275,10 @@ pub fn place_text(p: OwnText) -> Option<u64> needs { native.Db } fails { native.
     let r = native.run(sql"INSERT OR IGNORE INTO placed(file, units, root, path, print, language, foreign_only, for_deaf, connection, key, name, video, video_bytes, video_ms, at) SELECT id, ${ids_text(p.units)}, ${p.at.root}, ${p.at.path}, ${p.print}, ${p.need.language}, ${p.need.foreign_only}, ${p.for_deaf}, ${p.source.n}, ${p.key}, ${p.name}, ${p.video}, ${p.video_bytes}, ${p.video_ms}, ${p.made} FROM file WHERE id = ${p.file.n}")?
     if r.changed == 0 { .None } else { .Some(r.id.to_u64()) }
 }
+/// Whether the books have something of ours in that place.
+pub fn placed_in(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM placed WHERE root = ${at.root} AND path = ${at.path}")? > 0 }
+/// The title it belongs to, or belonged to.
+pub fn title_of_file(p: OwnText) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } { if p.units.is_empty() { .None } else { title_of(p.units[0])? } }
 /// It is there. From here on the page shows it, media servers hear of it, and nobody looks for it any more. False: the
 /// record of its video is gone meanwhile.
 pub fn text_placed(id: u64, p: OwnText, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
@@ -318,16 +318,18 @@ pub fn text_follows(was: OwnText, to: OwnText, now: u64) needs { native.Db } fai
     }?
 }
 
-/// The file that holds the same as one that is gone, and whether somebody has looked into it.
-pub struct Heir { file: core.File, opened: bool }
-pub fn heir_of(units: Vec<core.UnitId>) -> Option<Heir> needs { native.Db } fails { native.DbTrouble } {
-    if units.is_empty() { return .None }
-    let first = units[0].n
-    native.read { mut tx => {
-        for f in files_where(mut tx, sql"f.id IN (SELECT file FROM file_unit WHERE unit = $first)")? {
-            if f.units != units { continue }
-            return .Some(Heir { file: f.clone(), opened: tx.value<u64>(sql"SELECT count(*) FROM inside WHERE file = ${f.id.n} AND bytes = ${f.bytes} AND at > 0")? > 0 })
-        }
-        .None
-    } }?
+/// Whose they are now: the video they were made for, or the one that holds the same in its place. `opened`: somebody has
+/// looked into it. `served`: it has something in that language that is not this.
+pub struct Heir { file: core.File, opened: bool, served: bool }
+pub fn heir_of(p: OwnText) -> Option<Heir> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => heir_in(mut tx, p)? }? }
+fn heir_in(mut tx: native.Tx, p: OwnText) -> Option<Heir> needs { native.Db } fails { native.DbTrouble } {
+    let first = if p.units.is_empty() { 0u64 } else { p.units[0].n }
+    let all = files_where(mut tx, sql"f.id = ${p.file.n} OR f.id IN (SELECT file FROM file_unit WHERE unit = $first)")?
+    let i = all.find_index({ f => f.id == p.file }) ?? all.find_index({ f => f.units == p.units }) ?? { return .None }
+    let f = all[i].clone()
+    let tracks = tracks_in(tx.value<str>(sql"SELECT coalesce((SELECT group_concat(kind || ':' || language || ':' || foreign_only, ' ') FROM track WHERE file = ${f.id.n} AND NOT (coalesce(root, '') = ${p.at.root} AND coalesce(path, '') = ${p.at.path})), '')")?)
+    let opened = tx.value<u64>(sql"SELECT count(*) FROM inside WHERE file = ${f.id.n} AND bytes = ${f.bytes} AND at > 0")? > 0
+    .Some(Heir { file: f, opened, served: tracks.any({ t => p.need.met_by(t) }) })
 }
+/// It was seen in its place after all.
+pub fn text_seen(p: OwnText) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"INSERT OR IGNORE INTO caption(root, path) VALUES (${p.at.root}, ${p.at.path})")? }

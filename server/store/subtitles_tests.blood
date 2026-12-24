@@ -61,9 +61,9 @@ test "what people want to read is kept, and is modest until they say more" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         migrate("/nowhere/aside")?
         assert reading()?.reads == core.Reads {} && reading()?.only_from == 0
-        set_languages(["en"], "")?
-        set_reading(Reading { reads: core.Reads { deaf: .Rather, foreign: true }, only_from: 7 })?
+        set_reading(Reading { reads: core.Reads { languages: ["en"], deaf: .Rather, foreign: true }, only_from: 7 }, "ja")?
         let r = reading()?
+        assert languages()? == ["en"] && advanced()?.sound == "ja"
         assert r.reads == core.Reads { languages: ["en"], deaf: .Rather, foreign: true } && r.only_from == 7
     } }
 }
@@ -124,8 +124,8 @@ test "arrtery's own subtitles: written down first, known for its own, and notice
         // Another copy took the place of the first.
         native.run(sql"DELETE FROM file")?
         let next = a_video(film, unit, "Ember - 4K.mkv", 90, [])?
-        let .Some(h) = heir_of([unit])? else { return assert false }
-        assert h.opened && h.file.id == next && heir_of([core.UnitId { n: 99 }])? is .None
+        let .Some(h) = heir_of(mine)? else { return assert false }
+        assert h.opened && !h.served && h.file.id == next && heir_of(OwnText { units: [core.UnitId { n: 99 }], ..mine.clone() })? is .None
         let there = OwnText { id, file: next, at: arrtery.Place { root: "films", path: "Ember - 4K.pt-BR.srt" }, video: "Ember - 4K.mkv", ..p.clone() }
         text_follows(mine, there, 95)?
         assert adrift()?.is_empty() && placed_of(next)? == [there.clone()] && tracks_of(film.n)?.map({ x => x.path.clone() }) == ["Ember - 4K.pt-BR.srt"]

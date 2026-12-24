@@ -202,6 +202,9 @@ pub fn askers(title: u64) -> Vec<str> needs { native.Db } fails { native.DbTroub
     native.column<str>(sql"SELECT r.name FROM want w JOIN requester r ON r.id = w.who WHERE w.title = $title AND r.owner = 0 AND w.answer <> 'declined' GROUP BY r.id ORDER BY min(w.id)")?
 }
 @derive(Eq, Show, sql.Row) pub struct TrackLine { id: u64, file: u64, kind: str, language: str, inside: bool, path: str, for_deaf: bool, foreign_only: bool, pictures: bool, ours: bool }
+pub fn TrackLine.track(t: TrackLine) -> core.Track {
+    core.Track { id: core.TrackId { n: t.id }, file: core.FileId { n: t.file }, kind: track_of(t.kind), language: t.language.clone(), for_deaf: t.for_deaf, foreign_only: t.foreign_only, pictures: t.pictures }
+}
 pub fn tracks_of(title: u64) -> Vec<TrackLine> needs { native.Db } fails { native.DbTrouble } {
     native.rows<TrackLine>(sql"SELECT t.id, t.file, t.kind, t.language, t.path IS NULL AS inside, coalesce(t.path, '') AS path, t.for_deaf, t.foreign_only, t.pictures, EXISTS (SELECT 1 FROM placed p WHERE p.done = 1 AND p.root = t.root AND p.path = t.path) AS ours FROM track t JOIN file f ON f.id = t.file WHERE f.title = $title ORDER BY t.kind, t.id")?
 }

@@ -21,6 +21,16 @@ test "languages that are one, and those that are not" {
     for (code, name) in [("nl", "Dutch"), ("pt-br", "Brazilian Portuguese"), ("fa", "Persian"), ("xx", "XX"), ("nn", "Norwegian")] { assert language_named(code) == name }
 }
 
+test "what subtitles are called" {
+    let names: Vec<(str, bool, bool, str)> = [("nl", false, false, ".nl.srt"), ("en", true, false, ".en.forced.srt"), ("pt-br", false, true, ".pt-BR.sdh.srt"), ("zh-hant", false, false, ".zh-Hant.srt")]
+    for (language, foreign_only, deaf, tail) in names {
+        assert text_tail(Need { language: language.clone(), foreign_only }, deaf, "srt") == tail
+        // And arrtery reads its own as it wrote them.
+        let c = captions_beside([a_file_at(1, "a/Ember (2017).mkv")], ["a/Ember (2017)$tail"])
+        assert c.len() == 1 && c[0].sure && same_language(language, c[0].language) && c[0].foreign_only == foreign_only && c[0].for_deaf == deaf
+    }
+}
+
 fn a_reel(kind: arrtery.Kind) -> Reel {
     let t = if kind == .Film { a_film(1) } else { a_show(1) }
     let units: Vec<Unit> = if kind == .Film { [Unit { id: u(1), title: t.id }] } else { [Unit { name: "Low Water", ..an_episode(t, 1, 2) }] }
