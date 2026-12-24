@@ -19,7 +19,7 @@
 
 enum {
     FINE, BAD_ADDRESS, NOT_HERE, NO_SUCH_NAME, NOBODY, SLOW, TOO_BIG, IN_CIRCLES, UNPROTECTED, CERT_OLD, CERT_UNKNOWN,
-    CERT_OTHER_NAME, NO_TLS, HUNG_UP, NONSENSE, STOPPING, NO_TRUST, CERT_CHANGED, OTHER
+    CERT_OTHER_NAME, NO_TLS, HUNG_UP, NONSENSE, STOPPING, NO_TRUST, CERT_CHANGED, INSIDE, OTHER
 };
 enum { HOPS = 5, HEAD_MOST = 262144, CONNECT_MS = 10000, SPARE = 8 };
 
@@ -31,6 +31,7 @@ typedef struct {
     pile head, body, cert; /* cert: what was shown by a server that was not believed, as PEM */
     char where[320];
     int here_only, refused, big;
+    int near, outsider; /* the first one asked is in a network of our own; or it is not, and wants to send us on */
 } call;
 
 static call *A(uint64_t h) { return (call *)(uintptr_t)h; }
@@ -74,12 +75,42 @@ static int loopback(const struct sockaddr *a) {
     const struct in6_addr *six = &((const struct sockaddr_in6 *)(const void *)a)->sin6_addr;
     return IN6_IS_ADDR_LOOPBACK(six) || (IN6_IS_ADDR_V4MAPPED(six) && six->s6_addr[12] == 127);
 }
+static int near4(uint32_t a) { /* RFC 6890: this machine, networks at home, behind a provider's own router, link-local, many at once */
+    return a >> 24 == 0 || a >> 24 == 10 || a >> 24 == 127 || a >> 22 == (100u << 2 | 1) || a >> 16 == (169u << 8 | 254) ||
+           a >> 20 == (172u << 4 | 1) || a >> 16 == (192u << 8 | 168) || a >> 28 >= 14;
+}
+/* Whether an address is on this machine or in a network that is somebody's own, where a router or a camera does as it is
+   told by whoever asks from inside. */
+static int near_us(const struct sockaddr *a) {
+    if (a->sa_family == AF_INET) return near4(ntohl(((const struct sockaddr_in *)(const void *)a)->sin_addr.s_addr));
+    if (a->sa_family != AF_INET6) return 1;
+    const uint8_t *six = ((const struct sockaddr_in6 *)(const void *)a)->sin6_addr.s6_addr;
+    static const uint8_t mapped[12] = { [10] = 255, [11] = 255 }, translated[12] = { 0, 0x64, 0xff, 0x9b };
+    if (!memcmp(six, mapped, 12) || !memcmp(six, translated, 12)) return near4((uint32_t)six[12] << 24 | (uint32_t)six[13] << 16 | (uint32_t)six[14] << 8 | six[15]);
+    return !six[0] || (six[0] & 0xfe) == 0xfc || (six[0] == 0xfe && six[1] >= 0x80) || six[0] == 0xff;
+}
+static int near_text(const char *ip) {
+    struct sockaddr_in four = { .sin_family = AF_INET };
+    struct sockaddr_in6 six = { .sin6_family = AF_INET6 };
+    if (inet_pton(AF_INET, ip, &four.sin_addr) == 1) return near_us((struct sockaddr *)&four);
+    if (inet_pton(AF_INET6, ip, &six.sin6_addr) == 1) return near_us((struct sockaddr *)&six);
+    return 1;
+}
+int32_t nwb_is_near(const char *ip) { return near_text(ip); }
+/* For tests, which reach nobody but this machine: what listens on this port counts as somebody far away. */
+static atomic_int far_port;
+void nwb_far_port(int32_t port) { atomic_store(&far_port, port); }
+
 /* The one place every connection goes through, with the address it will really be made to. */
 static curl_socket_t on_socket(void *of, curlsocktype purpose, struct curl_sockaddr *a) {
     call *c = of;
     (void)purpose;
     if (c->here_only && !loopback(&a->addr)) {
-        c->refused = 1;
+        c->refused = NOT_HERE;
+        return CURL_SOCKET_BAD;
+    }
+    if (c->outsider && near_us(&a->addr)) {
+        c->refused = INSIDE;
         return CURL_SOCKET_BAD;
     }
     int s = socket(a->family, a->socktype, a->protocol);
@@ -276,7 +307,7 @@ static int why_not(CURL *curl, CURLcode rc, call *c) {
     case CURLE_OK: return FINE;
     case CURLE_URL_MALFORMAT: return BAD_ADDRESS;
     case CURLE_COULDNT_RESOLVE_HOST: return NO_SUCH_NAME;
-    case CURLE_COULDNT_CONNECT: return c->refused ? NOT_HERE : NOBODY;
+    case CURLE_COULDNT_CONNECT: return c->refused ? c->refused : NOBODY;
     case CURLE_OPERATION_TIMEDOUT: return SLOW;
     case CURLE_SSL_CONNECT_ERROR: return NO_TLS;
     case CURLE_PEER_FAILED_VERIFICATION:
@@ -356,6 +387,8 @@ static char *one_hop(call *c, const char *method, const char *url, struct curl_s
     SET(CURLOPT_ACCEPT_ENCODING, "");
     SET(CURLOPT_USERAGENT, "arrtery");
     SET(CURLOPT_HTTPHEADER, headers);
+    /* One that is open already was opened for somebody else, who may have been allowed to. */
+    if (c->outsider) SET(CURLOPT_FRESH_CONNECT, 1L);
     SET(CURLOPT_OPENSOCKETFUNCTION, on_socket);
     SET(CURLOPT_OPENSOCKETDATA, c);
     SET(CURLOPT_HEADERFUNCTION, on_head);
@@ -380,6 +413,11 @@ static char *one_hop(call *c, const char *method, const char *url, struct curl_s
         long s = c->status;
         if (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &next);
         if (next) to = strdup(next);
+        const char *ip = 0;
+        long port = 0;
+        curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ip);
+        curl_easy_getinfo(curl, CURLINFO_PRIMARY_PORT, &port);
+        c->near = !ip || (near_text(ip) && port != atomic_load(&far_port));
     }
     put_back(curl, spot, c->here_only);
     return to;
@@ -410,6 +448,9 @@ uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, siz
         char *next = one_hop(c, method, going, headers, body, size, with_body, left, trust, stranger ? "" : pin);
         curl_slist_free_all(headers);
         if (!next) break;
+        /* An address that the owner typed may be at home, and may send us on to another there. Nobody outside may: a GET
+           is enough to restart many a router. */
+        if (!hop && !c->near) c->outsider = 1;
         free(going);
         going = next;
         if (hop == HOPS) { c->why = IN_CIRCLES; break; }
