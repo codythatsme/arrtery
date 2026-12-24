@@ -1,0 +1,95 @@
+/// Torrent search sites. Behind one address there may be a single tracker, or a program such as Prowlarr or Jackett with
+/// dozens of them.
+namespace torznab
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "torznab", name: "Torznab site", role: .Source,
+        about: "Torrent sites, through Prowlarr or Jackett, or one that speaks Torznab itself.",
+        settings: [
+            arrtery.Setting { key: "address", leads: true, label: "Torznab address", help: "Prowlarr: its own address with the number of one of its indexers behind it, such as http://192.0.2.10:9696/1. Jackett: “Copy Torznab Feed” beside an indexer.", needed: true },
+            arrtery.Setting { key: "key", label: "API key", help: "Prowlarr has it under Settings, General, and Jackett at the top of its page.", input: .Secret, needed: true },
+        ],
+    }]
+}
+
+pub layer Torznab(kit: arrtery.Kit): arrtery.Source needs { arrtery.Web, std.sys.Clock } {
+    let site: sites.Site = sites.Site.of(kit, "a Torznab site", "http")
+    let memory: std.sync.Mutex<sites.Memory> = sites.open_memory()
+    defer sites.close_memory(move memory)
+    fn find(query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Snag } {
+        sites.find(site, memory, query, after, item_of) catch { arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said: if cause == .Setup && site.api != "" { "$said $WHERE" } else { said }, until } }
+    }
+    fn fetch(key: str) -> arrtery.Parcel fails { arrtery.Fault, arrtery.Snag } { fetch(site, memory, key)? }
+}
+const WHERE: str = "With Prowlarr the address ends with the number of an indexer, as in http://192.0.2.10:9696/1."
+
+// ---- a list ---------------------------------------------------------------------------------------
+
+/// What is remembered of an offer until somebody fetches it. Links often have a key in them, so nobody else sees them.
+const LINK: str = "link"
+const MAGNET: str = "magnet"
+const HASH: str = "hash"
+const BYTES: str = "bytes"
+
+fn item_of(r: sites.Raw) -> Option<sites.Item> {
+    let title = std.text.join(std.text.split_whitespace(r.title), " ")
+    // Prowlarr has Usenet sites behind it as well. Those are for the other extension.
+    if title.is_empty() || std.text.lower(r.kind).contains("nzb") { return .None }
+    let link = [r.link.clone(), r.page.clone()].to_vec().find({ l => is_web(l) }) ?? ""
+    let magnet = [sites.attr(r.attrs, "magneturl"), r.link.clone(), r.page.clone(), r.guid.clone()].to_vec().find({ l => torrents.read_magnet(l) is .Some(_) }) ?? ""
+    let hash = torrents.v1_of(sites.attr(r.attrs, "infohash"))
+    if link == "" && magnet == "" && hash == "" { return .None }
+
+    let bytes = sites.number(sites.attr(r.attrs, "size"))
+    if bytes == 0 { bytes = r.length }
+    if bytes == 0 { bytes = sites.number(sites.attr(r.more, "size")) }
+    let seeders = sites.attr(r.attrs, "seeders").trim()
+    let keep: Vec<arrtery.Pair> = []
+    for (key, value) in [(LINK, link.clone()), (MAGNET, magnet), (HASH, hash.clone()), (BYTES, "$bytes")] { if value != "" { keep.push(arrtery.Pair { key: key.clone(), value: value.trim() }) } }
+    keep.append_cloned(owed(r).extras())
+    let offer = arrtery.Offer {
+        key: key_of(r, title, hash), title, kind: if link == "" { torrents.MAGNET.clone() } else { torrents.FILE.clone() }, bytes, posted: sites.moment(r.date)
+        copies: if seeders != "" && seeders.byte(0) >= '0' && seeders.byte(0) <= '9' { .Some(sites.number(seeders)) } else { .None }, notes: notes_of(r)
+    }
+    .Some(sites.Item { offer, ids: r.ids(), keep })
+}
+fn is_web(link: str) -> bool { let l = std.text.lower(arrtery.cut(link.trim(), 0, 7)); l == "http://" || l == "https:/" }
+
+/// A number made of what the site calls it, the hash when that is known, and the title. It is all there is to go by when
+/// arrtery was stopped since, and there is no key and no link in it.
+fn key_of(r: sites.Raw, title: str, hash: str) -> str {
+    let own = if r.guid.trim().is_empty() { if r.link.is_empty() { r.page.clone() } else { r.link.clone() } } else { r.guid.trim() }
+    let id = std.enc.hex_str(std.crypto.sha1(std.bytes.of_str("$own\n${tracker_of(r)}")))
+    "${arrtery.cut(id, 0, 16)} ${if hash == "" { "-" } else { hash }} $title"
+}
+
+/// Which of its trackers a program had it from.
+fn tracker_of(r: sites.Raw) -> str {
+    for name in ["jackettindexer", "prowlarrindexer", "indexer"] {
+        let said = sites.attr(r.more, name).trim()
+        if said != "" { return said }
+    }
+    ""
+}
+fn notes_of(r: sites.Raw) -> Vec<arrtery.Pair> {
+    let out: Vec<arrtery.Pair> = []
+    let tracker = tracker_of(r)
+    if tracker != "" { out.push(arrtery.Pair { key: "Site", value: tracker }) }
+    // How much of the download counts there. Nothing at all is what people call freeleech.
+    let n = std.num.parse_f64(sites.attr(r.attrs, "downloadvolumefactor").trim()) ?? 1.0
+    if n < 1.0 { out.push(arrtery.Pair { key: "Freeleech", value: if n <= 0.0 { "What you download does not count there." } else { "Only ${(n * 100.0 + 0.5).to_u64()}% of what you download counts there." } }) }
+    if (std.num.parse_f64(sites.attr(r.attrs, "uploadvolumefactor").trim()) ?? 1.0) > 1.0 { out.push(arrtery.Pair { key: "Sharing", value: "What you share counts more than once there." }) }
+    if r.grabbed() is .Some(n) { out.push(n.clone()) }
+    out
+}
+/// What its tracker asks of everybody who takes something.
+fn owed(r: sites.Raw) -> torrents.Owed {
+    let kind = std.text.lower(sites.attr(r.attrs, "seedtype")).trim()
+    let o = torrents.Owed { ratio: torrents.thousandths(sites.attr(r.attrs, "minimumratio")), seconds: torrents.whole(sites.attr(r.attrs, "minimumseedtime")), both: kind == "both" }
+    match kind {
+        "ratio" => torrents.Owed { seconds: .None, ..o }
+        "seedtime" => torrents.Owed { ratio: .None, ..o }
+        _ => o
+    }
+}
