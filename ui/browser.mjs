@@ -642,6 +642,24 @@ if (real) {
     await p.see('arrtery knows them all.');
   });
 
+  // On a phone, while a friend watches: who that is, and what two others would like.
+  plays.company = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    await signIn(p);
+    await p.see('Copperwing');
+    await p.see('imke.osei');
+    await p.picture('real-company-home');
+    await p.press('Requests, 2 waiting', 'link');
+    await p.until('both of them', async () => /(imke.osei and teodorv|teodorv and imke.osei) asked for something/.test(await p.words()));
+    await p.until('what a film is about', async () => (await p.words()).includes('Film · 2024 · about '), 30000);
+    await p.picture('real-company-requests');
+    await p.press('Yes to Grandmother Versus the Moon', 'button');
+    await p.see('imke.osei asked for something.');
+    // The other one moves up to where the first was, and what a screen reader is told follows a moment later.
+    await sleep(1000);
+    await p.press('No to The Moth Department', 'button');
+    await p.see('Nobody is waiting for an answer.');
+  });
+
   // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/test_first_run.py
 
   /** A picture for each thing a newcomer sees, in order. */
