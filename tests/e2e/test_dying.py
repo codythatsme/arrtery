@@ -95,6 +95,10 @@ class Dying(Fetching):
                 out[name] = out.get(name, 0) + 1
         return out
 
+    def every_film(self):
+        """All that come when they are asked for."""
+        return [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] not in ("tomorrows-bread", "paper-astronaut", "o", "harbour-nine-2017")]
+
     unanswered = None       # the place in `films_left` of one that was asked for, and nobody knows whether arrtery heard it
 
     def ask_for_one(self, at):
@@ -189,7 +193,8 @@ class OnOneDisk(Dying):
         self.ask_for_one(0)
 
     def test_at_every_place_that_has_a_name(self):
-        self.films_left = list(FILMS)
+        # Where a start takes a second, which is ten here, a film is done in each life, and there are more lives than FILMS.
+        self.films_left = FILMS + [f for f in self.every_film() if f not in FILMS]
         for _ in range(2):
             self.next_film()
         self.arrive()
@@ -250,7 +255,7 @@ class AtAnyMoment(Dying):
         key = self.world.key("plex")
         self.world("library", films=self.films, tv=self.tv)
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": key["address"], "token": key["token"]}})
-        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] not in ("tomorrows-bread", "paper-astronaut", "o", "harbour-nine-2017")]
+        films = self.every_film()
         for t in luck.sample(films, len(films) // 3):
             self.world("posts", title=t, group="HARBR", trouble="dead")
             self.dead.add(self.world("titles/" + t)["title"])
