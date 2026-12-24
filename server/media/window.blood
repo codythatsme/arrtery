@@ -1,0 +1,103 @@
+/// Reading a file a few pieces at a time. Every number in a video file may be a lie, so nothing here fails or traps on
+/// one: what is not there reads as nothing, and there is an end to how much is ever asked for.
+namespace media
+
+/// The bytes of one file, from wherever it is.
+pub shareable service Bytes {
+    fn size() -> u64 fails { Unread }
+    /// `n` bytes from `at` on. Fewer only where the file ends.
+    fn piece(at: u64, n: u64) -> Vec<u8> fails { Unread }
+}
+/// The disk did not hand them over. That says nothing about the file.
+@derive(Eq, Show) pub struct Unread { said: str }
+
+struct Piece { at: u64, bytes: Vec<u8> }
+struct Window {
+    size: u64
+    pieces: Vec<Piece> = []
+    asked: u64 = 0                        // how often the disk was asked. Each time costs a network disk a few milliseconds
+    got: u64 = 0
+}
+
+/// Whatever is wanted, so much is fetched: the next thing wanted is most often right behind it.
+const AHEAD: u64 = 131_072
+/// No honest file needs a third of this. A mangled one could go on for ever.
+const MOST_ASKED: u64 = 64
+const MOST_BYTES: u64 = 25_165_824
+
+/// Up to `n` bytes from `at` on: fewer at the end of the file, and none once too much was asked for.
+fn Window.take(mut w: Window, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { Unread } {
+    if at >= w.size || n == 0 { return [] }
+    let most = std.num.min(n, w.size - at)
+    for p in w.pieces {
+        if at >= p.at && at - p.at + most <= p.bytes.len() { return p.bytes.slice(at - p.at, at - p.at + most) }
+    }
+    let want = std.num.min(std.num.max(most, AHEAD), w.size - at)
+    if w.asked >= MOST_ASKED || w.got + want > MOST_BYTES { return [] }
+    let bytes = Bytes.piece(at, want)?
+    w.asked += 1
+    w.got += want
+    let some = bytes.slice(0, std.num.min(most, bytes.len()))
+    w.pieces.push(Piece { at, bytes: move bytes })
+    some
+}
+
+fn plus(a: u64, b: u64) -> u64 { std.u64.saturating_add(a, b) }
+fn times(a: u64, b: u64) -> u64 { std.u64.saturating_mul(a, b) }
+/// `a * b / c` without going over the edge on the way. 0 when `c` is.
+fn share(a: u64, b: u64, c: u64) -> u64 {
+    if c == 0 { return 0 }
+    if b == 0 || a <= std.u64.MAX / b { return a * b / c }
+    times(a / c, b)
+}
+fn small(n: u64) -> u32 { std.num.min(n, 4_294_967_295).to_u32() }
+
+/// A number of `n` bytes, the largest digit first. 0 when they are not all there.
+fn be(b: [u8], at: u64, n: u64) -> u64 {
+    if n > 8 || plus(at, n) > b.len { return 0 }
+    let x: u64 = 0
+    for i in 0..n { x = x << 8 | b[at + i].to_u64() }
+    x
+}
+/// The same, the smallest digit first.
+fn le(b: [u8], at: u64, n: u64) -> u64 {
+    if n > 8 || plus(at, n) > b.len { return 0 }
+    let x: u64 = 0
+    for i in 0..n { x = x | b[at + i].to_u64() << (i * 8) }
+    x
+}
+fn byte_at(b: [u8], at: u64) -> u64 { if at < b.len { b[at].to_u64() } else { 0 } }
+/// Whether `what` stands at `at`.
+fn is_at(b: [u8], at: u64, what: str) -> bool {
+    if plus(at, what.len()) > b.len { return false }
+    for i in 0..what.len() { if b[at + i] != what.byte(i) { return false } }
+    true
+}
+/// The four letters by which most formats name their parts. A letter that is none becomes a dot.
+fn four(b: [u8], at: u64) -> str {
+    let s = ""
+    for i in 0..4u64 {
+        let c = byte_at(b, plus(at, i))
+        if c >= 0x20 && c < 0x7F { std.text.push_scalar(mut s, c.to_u32()) } else { s.push(".") }
+    }
+    s
+}
+
+/// A name out of a file: up to the first nought, no longer than anybody would write, on one line.
+fn words_in(b: [u8]) -> str {
+    let end: u64 = 0
+    while end < b.len && end < LONGEST_NAME && b[end] != 0 { end += 1 }
+    let out = ""
+    let space = false
+    for c in std.text.from_utf8_lossy(b[0..end]).chars() {
+        if c <= 0x20 || c == 0x7F || c == 0xFFFD {
+            space = true
+            continue
+        }
+        if space && out != "" { out.push(" ") }
+        space = false
+        std.text.push_scalar(mut out, c)
+    }
+    out
+}
+const LONGEST_NAME: u64 = 600
