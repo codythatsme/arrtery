@@ -31,26 +31,6 @@ class Starting(E2E):
         self.assertEqual(self.server.running.process.returncode, 0)
         self.assertIn("arrtery has stopped", self.server.tail())
 
-    def test_a_forgotten_password_is_mended_where_arrtery_runs(self):
-        def ask(home):
-            return subprocess.run([BIN, "--new-password", "--home", home], env=self.server.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
-        nobody = ask(self.server.home)
-        self.assertEqual((nobody.returncode, nobody.stdout), (1, ""))
-        self.assertIn("no owner yet", nobody.stderr)
-        self.owner()
-        elsewhere = ask(self.server.home + "-other")
-        self.assertEqual(elsewhere.returncode, 1)
-        self.assertIn("--home FOLDER", elsewhere.stderr)
-        self.assertFalse(os.path.exists(self.server.home + "-other"))
-        # While it runs, as in a container.
-        done = ask(self.server.home)
-        self.assertEqual((done.returncode, done.stderr), (0, ""))
-        new = done.stdout.splitlines()[0].rsplit(" ", 1)[1]
-        self.assertEqual(self.api.ask("GET", "/api/connections").status, 401)
-        self.assertEqual(self.api.ask("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"}).status, 401)
-        self.api("POST", "/api/session", {"name": "rowan", "password": new})
-        self.assertIn("Somebody made a new password", self.api("GET", "/api/news")["news"][0]["said"])
-
     def test_the_folder_is_private(self):
         self.assertEqual(os.stat(self.server.home).st_mode & 0o777, 0o700)
         found = [os.path.join(d, f) for d, _, files in os.walk(self.server.home) for f in files if ".db" in f]

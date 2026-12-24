@@ -1,0 +1,19 @@
+# Changes
+
+What is new for whoever uses arrtery, the newest first. Notes for every commit are in the [releases](https://github.com/codythatsme/arrtery/releases).
+
+Before 1.0 a new middle number may change how something works, and says so here. Your data always comes along: arrtery brings its database forward by itself, and [puts a copy aside first](docs/install.md#going-back).
+
+## Not released yet
+
+The first version. It
+
+- recognises the films and shows you have, whatever they are called, and asks about the few it cannot name
+- finds what you ask for, downloads it, looks inside before it believes it, files it under its proper name, and tells your media server
+- does so from Usenet and with torrents, whichever you have or both, and goes on sharing a torrent for as long as its site wants
+- knows that shows are counted in more than one way, and asks once when it cannot tell which one is meant
+- finds subtitles in your languages, looks whether they fit, and keeps them beside their video
+- knows from Plex and Jellyfin who watches what, and from watchlists what people would like
+- waits for a disk that is away, and deletes nothing because of it
+- makes a backup every day, and brings a forgotten password back at the machine
+- runs on Linux (x86-64 and ARM), macOS and in Docker

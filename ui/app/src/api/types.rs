@@ -76,7 +76,9 @@ pub enum Given {
 pub type Settings = BTreeMap<String, Given>;
 
 answers! {
-    ServerState { version: String, setup: Step, signed_in: bool }
+    /// `build` is there for the owner: which arrtery exactly, and on what.
+    ServerState { version: String, setup: Step, signed_in: bool, build: Option<Build> }
+    Build { commit: Option<String>, made: Option<i64>, system: String, parts: String }
     Session { name: String }
     /// `keys`: how many keys for scripts there still are. They outlive a password.
     PasswordChanged { name: String, keys: u64 }
@@ -123,9 +125,20 @@ answers! {
     /// Where links in messages lead. `seen`: the one they came by, as far as it is of any use.
     Address { address: Option<String>, seen: Option<String>, links: bool }
 
-    Health { connections: Vec<HealthOf>, roots: Vec<RootHealth> }
+    Health { connections: Vec<HealthOf>, roots: Vec<RootHealth>, backups: BackupHealth }
+    /// `last`: when the last one was made that is whole.
+    BackupHealth { last: Option<i64>, snag: Option<Snag> }
     HealthOf { id: u64, part: String, name: String, role: Role, snag: Option<Snag> }
     RootHealth { id: String, path: String, there: bool, free_bytes: Option<u64>, snag: Option<Snag> }
+
+    /// `named`: the owner chose the folder. The daily ones beyond `keep` go by themselves.
+    Backups {
+        folder: String, named: bool, keep: u64, last: Option<i64>, next: Option<i64>, snag: Option<Snag>, backups: Vec<BackupFile>,
+    }
+    BackupFile { name: String, at: i64, bytes: u64 }
+    /// `newest` is there when it is newer than this one, and `how` is what to do about it where this one runs.
+    Updates { tell: bool, version: String, newest: Option<Newest>, looked: Option<i64>, snag: Option<Snag>, how: String }
+    Newest { version: String, link: String, at: Option<i64> }
 
     /// A title as every list shows it.
     TitleRef { id: u64, kind: Kind, title: String, year: Option<u32>, poster: Option<String> }

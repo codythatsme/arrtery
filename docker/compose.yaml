@@ -1,0 +1,59 @@
+# arrtery with a media server and a downloader, as an example. Copy it, change the lines that are marked, and:
+#
+#   docker compose up -d        then open http://localhost:4747 within the hour
+#
+# All three see the same /media. That matters more than anything else in here: docs/folders.md says why.
+#
+#   /srv/media/films            what arrtery files, and Jellyfin shows
+#   /srv/media/tv
+#   /srv/media/downloads        where SABnzbd puts what it has fetched
+services:
+  arrtery:
+    image: ghcr.io/codythatsme/arrtery:latest
+    container_name: arrtery
+    restart: unless-stopped
+    ports:
+      - "4747:4747"
+    environment:
+      PUID: "1000"                  # change: whom your films belong to. `id` says your numbers
+      PGID: "1000"
+      TZ: Europe/Amsterdam          # change: where you are
+    volumes:
+      - ./arrtery:/config           # everything arrtery knows
+      - /srv/media:/media           # change the left side: where your films and shows are
+    # Not needed, and good to have: it writes nowhere but in those two.
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]     # only to become the user above
+    security_opt: ["no-new-privileges:true"]
+
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    user: "1000:1000"               # change: the same two numbers
+    ports:
+      - "8096:8096"
+    environment:
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./jellyfin/config:/config
+      - ./jellyfin/cache:/cache
+      - /srv/media:/media:ro
+
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: sabnzbd
+    hostname: sabnzbd               # it answers only to names it knows, and its own is one of them
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./sabnzbd:/config
+      - /srv/media:/media           # in SABnzbd, Config, Folders: /media/downloads/incomplete and /media/downloads/complete
+
+# Between themselves they are called by name. In arrtery, SABnzbd is http://sabnzbd:8080 and Jellyfin http://jellyfin:8096.

@@ -1,7 +1,9 @@
 //! What this is, and whose work it stands on.
 
 use super::super::page::Page;
-use crate::look::parts::{hair, sign};
+use super::upkeep;
+use crate::form::Maybe;
+use crate::look::parts::{Button, Loud, hair, sign};
 use crate::look::{Look, icons};
 use crate::model::Model;
 use rune::{El, Tx, col, icon, row};
@@ -53,7 +55,13 @@ pub fn view(m: &Model, l: &Look) -> Page {
         key: "about".into(),
         ask: format!("arrtery {version}"),
         why: "It keeps a household’s films and shows present, playable and subtitled. It is free, and so is its source: MIT.".into(),
-        body: col().w_full().gap(16.0).child(l.heading("With thanks to")).child(list.child(hair(l))),
+        body: col().w_full().gap(44.0).child(upkeep::updates(m, l)).child_if(upkeep::build(m, l)).child(
+            col().w_full().gap(16.0).child(l.heading("With thanks to")).child(list.child(hair(l))).child(row().w_full().child(
+                Button::new("licences", "Every licence, word for word", Loud::Soft).small().go(l, |m: &mut Model, tx: &mut Tx| {
+                    let _ = tx.open_url(&m.api.address_of("licences.txt"));
+                }),
+            )),
+        ),
         main: None,
         skip: None,
     }

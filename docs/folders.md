@@ -1,0 +1,64 @@
+# One shared folder
+
+arrtery, your downloader and your media server work on the same files. They have to see them in the same place. When they run in containers, that is yours to arrange, and everything else depends on it.
+
+**Give all three one folder, under one name:**
+
+```
+/srv/media                  on your machine         /media    in every container
+├── films                                           /media/films
+├── tv                                              /media/tv
+└── downloads                                       /media/downloads
+    ├── incomplete
+    └── complete
+```
+
+```yaml
+services:
+  arrtery:
+    volumes: ["/srv/media:/media"]
+  sabnzbd:
+    volumes: ["/srv/media:/media"]
+  jellyfin:
+    volumes: ["/srv/media:/media:ro"]
+```
+
+[docker/compose.yaml](../docker/compose.yaml) is the whole of it. Without containers there is nothing to do: everybody sees the same disk.
+
+## Why
+
+**So that filing is instant.** On one disk a finished film is not moved, it only gets another name. That takes no time however large it is. When it has to stay with the downloader as well, because it is still shared with others, it gets a *second* name and takes no more room. Both work only inside one mount. Two volumes are two disks to every program, also when they lead to the same one:
+
+```yaml
+    volumes:
+      - /srv/media/films:/films             # do not
+      - /srv/media/downloads:/downloads     # three disks, as far as anybody inside can tell
+```
+
+Everything works that way too. But each film is copied, byte by byte. It takes minutes, twice the room for that long, and it wears the disk.
+
+**So that a name means one thing.** Your downloader says "it is in `/media/downloads/complete/Copperwing`", and that is where arrtery looks. When the downloader calls it `/downloads/complete/Copperwing` and arrtery has no such folder, arrtery cannot find it. It says so when you connect it: *SABnzbd puts what is finished into …, and there is no such folder on the machine arrtery runs on.* Where it cannot be helped, as with a downloader on another machine, its settings have a line for what that folder is called here.
+
+The same goes for a media server: arrtery tells it which folder to look at when something new is there, by the name arrtery knows.
+
+## Who may do what
+
+All three should run as the same user, or be in the same group, and that user has to own the files. In Docker those are `PUID` and `PGID`; `id` says your numbers. New folders and files get the rights of the folder they go into. So when you want a group to have them, say so once, at the top:
+
+```sh
+sudo chown -R rowan:media /srv/media
+sudo chmod -R u+rwX,g+rwX /srv/media
+sudo find /srv/media -type d -exec chmod g+s {} +
+```
+
+arrtery needs to write to films, shows and downloads. A media server only needs to read.
+
+## Disks that come and go
+
+arrtery leaves a small file, `.arrtery-folder`, at the top of your films and your shows. When a disk or a network share is not there, the file is not either, and arrtery takes the folder to be away: nothing is deleted, nothing is fetched again, and it goes on by itself when the disk is back. So leave the file where it is.
+
+In Docker the disk has to be there *before* the container starts, or the container sees the empty folder below it until it is started again.
+
+**Films on one disk and shows on another** is fine: mount them as `/media/films` and `/media/tv` below one folder, and put downloads on the one that gets more. What crosses from one disk to the other is copied.
+
+**On a NAS**, run arrtery on the NAS itself if you can. Over the network everything works as well, but every new film travels twice.

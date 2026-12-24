@@ -54,7 +54,7 @@ class Dev(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("#!/bin/sh\n" + text + "\n")
             path.chmod(0o755)
-        for f in ("tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/build.py", "ui/shots.py"):
+        for f in ("tools/fetch.py", "server/native/vendor/check.py", "server/native/kill/kill.py", "server/app/kill/kill.py", "ui/build.py", "ui/shots.py", "tools/pack.py"):
             self.write(f, "")
         self.write("tools/rules.py", "import sys\nprint('pins' if '--list' in sys.argv else 'ok   pins')\n")
         for f in ("world", "e2e"):
@@ -67,6 +67,7 @@ class Dev(unittest.TestCase):
         self.assertRegex(said, r"(?m)^ok    rust-test +\d+s  5 tests$")
         self.assertRegex(said, r"(?m)^ok    build-server ")
         self.assertRegex(said, r"(?m)^ok    e2e-e2e +\d+s  1 tests$")
+        self.assertRegex(said, r"(?m)^ok    pack ")
         self.assertNotIn("skip", said)
 
     def test_verify_lets_nothing_be_skipped_in_silence(self):

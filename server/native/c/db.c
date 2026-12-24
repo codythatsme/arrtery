@@ -198,6 +198,8 @@ int32_t ndb_copy(uint64_t h, const char *to) {
             sqlite3_backup_finish(b);
         }
         rc = sqlite3_extended_errcode(out);
+        /* The original keeps a log beside it and says so inside. A copy is one file, and stays one when it is opened. */
+        if (!rc) rc = sqlite3_exec(out, "PRAGMA journal_mode = DELETE", 0, 0, 0);
     }
     int end = sqlite3_close(out);
     return rc ? rc : end;

@@ -1,9 +1,14 @@
 /// Everything arrtery depends on, and what is wrong with it if something is.
 namespace app
 
-@derive(std.Json, Eq, Show) struct Health { connections: Vec<ConnectionHealth>, roots: Vec<RootHealth> }
+@derive(std.Json, Eq, Show) struct Health { connections: Vec<ConnectionHealth>, roots: Vec<RootHealth>, backups: BackupHealth }
 @derive(std.Json, Eq, Show) struct ConnectionHealth { id: u64, part: str, name: str, role: str, snag: Option<SnagSaid> }
 
-pub fn health() -> http.Response needs { native.Db, Roots } fails { native.DbTrouble } {
-    answer(Health { connections: connections_health()?, roots: roots_health()? })
+/// `last` is when the last copy of arrtery's database was made that is whole.
+@derive(std.Json, Eq, Show) struct BackupHealth { last: Option<u64>, snag: Option<SnagSaid> }
+
+pub fn health() -> http.Response needs { native.Db, Roots } fails { native.DbTrouble } { answer(health_now()?) }
+fn health_now() -> Health needs { native.Db, Roots } fails { native.DbTrouble } {
+    let p = store.backup_plan()?
+    Health { connections: connections_health()?, roots: roots_health()?, backups: BackupHealth { last: if p.last == 0 { .None } else { .Some(p.last) }, snag: backup_snag(p) } }
 }

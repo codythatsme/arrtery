@@ -155,6 +155,9 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         let at = await page.where(name, role);
         for (let i = 0, same = 0; i < 100 && same < (process.env.CI ? 12 : 6); i++) {
           await sleep(80);
+          // Time alone proves nothing: on a busy machine half a second can pass without a picture, and then everything seems
+          // to stand still while it is about to move.
+          await page.run(`new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 2000); }).then(() => 0)`);
           const next = await page.where(name, role);
           same = Math.abs(next.x - at.x) + Math.abs(next.y - at.y) < 0.5 ? same + 1 : 0;
           at = next;

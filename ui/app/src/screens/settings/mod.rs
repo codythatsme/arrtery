@@ -6,6 +6,7 @@ mod address;
 mod connection;
 pub mod people;
 mod taste;
+mod upkeep;
 mod you;
 
 use super::choices::{self, gb_of, look_and_size};
@@ -27,6 +28,9 @@ pub struct Desk {
     pub sure: Option<String>,
     pub advanced: Option<taste::Words>,
     pub links: Option<address::Links>,
+    pub backups: Option<upkeep::Plan>,
+    /// A backup is being made.
+    pub copying: bool,
     pub sound: Option<Option<String>>,
     pub now: TextEdit,
     pub new: TextEdit,
@@ -68,7 +72,11 @@ impl Model {
             }
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
             Corner::Address => self.load(asks::address(), |m| &mut m.address),
-            Corner::About => self.fetch_parts(),
+            Corner::Backups => self.load(asks::backups(), |m| &mut m.backups),
+            Corner::About => {
+                self.fetch_parts();
+                self.load(asks::updates(), |m| &mut m.updates);
+            }
         }
     }
 
@@ -92,6 +100,10 @@ impl Model {
             Route::Setting(Corner::Address) if self.desk.links.is_none() => {
                 self.desk.links = self.address.value.as_ref().map(address::Links::of);
                 self.desk.links.is_some()
+            }
+            Route::Setting(Corner::Backups) if self.desk.backups.is_none() => {
+                self.desk.backups = self.backups.value.as_ref().map(upkeep::Plan::of);
+                self.desk.backups.is_some()
             }
             // Where there is one way to do it, that is no question.
             Route::Setting(Corner::Connect(role)) if self.form.is_none() => match self.parts_for(role).as_slice() {
@@ -207,6 +219,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
         Corner::Password => you::password(m, l),
         Corner::Keys => you::keys(m, l, now),
         Corner::Address => address::view(m, l),
+        Corner::Backups => upkeep::backups(m, l, now),
         Corner::About => about::view(m, l),
     };
     sheet(m, l, page, "Back", |m: &mut Model, tx: &mut Tx| m.corner_back(tx))
@@ -261,7 +274,8 @@ fn state(m: &Model, all: Option<&[Piece]>) -> String {
     let Some(all) = all else { return "Settings".into() };
     let broken = all.iter().filter(|p| p.snag.is_some_and(|s| words::needs_you(s.cause))).count()
         // A folder that is away comes back by itself or not at all, so somebody has to look.
-        + m.health.value.iter().flat_map(|h| &h.roots).filter(|r| r.snag.is_some()).count();
+        + m.health.value.iter().flat_map(|h| &h.roots).filter(|r| r.snag.is_some()).count()
+        + m.health.value.iter().filter(|h| h.backups.snag.is_some()).count();
     match broken {
         0 => {}
         1 => return "One thing needs a look.".into(),
@@ -384,7 +398,9 @@ pub fn trouble(m: &Model, l: &Look) -> Option<El> {
         let snag = c.snag.as_ref().filter(|s| words::needs_you(s.cause))?;
         Some(leads(l, &format!("trouble-{}", c.id), &headed(c, snag), &snag.said, Route::Setting(Corner::Connection(c.id))))
     });
-    let all: Vec<El> = roots.chain(connections).collect();
+    let backups =
+        health.backups.snag.iter().map(|s| leads(l, "trouble-backups", "There is no new backup", &s.said, Route::Setting(Corner::Backups)));
+    let all: Vec<El> = roots.chain(connections).chain(backups).collect();
     (!all.is_empty()).then(|| col().key("trouble").w_full().max_w(720.0).gap(10.0).children(all))
 }
 
@@ -611,9 +627,18 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
         n => words::count(n as i64, "program") + " may talk to arrtery",
     });
     let version = m.server.value.as_ref().map(|s| format!("arrtery {}", s.version)).unwrap_or_default();
+    let newer = m.updates.value.as_ref().and_then(|u| u.newest.as_ref()).map(|n| format!(". {} is out", n.version)).unwrap_or_default();
+    let version = version + &newer;
+    let backups = m.health.value.as_ref().map(|h| &h.backups);
     let you = vec![
         Line { to: Corner::Password, name: "Password".into(), second: named, snag: None },
         Line { to: Corner::Keys, name: "API keys".into(), second: keys, snag: None },
+        Line {
+            to: Corner::Backups,
+            name: "Backups".into(),
+            second: backups.map_or_else(String::new, |b| upkeep::in_short(b, m, now)),
+            snag: backups.and_then(|b| b.snag.as_ref()),
+        },
         Line { to: Corner::About, name: "About".into(), second: version, snag: None },
     ];
     let people: &[(&str, Role)] = if missing_requests { &[("Connect their watchlists", Role::Requests)] } else { &[] };
