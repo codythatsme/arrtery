@@ -76,8 +76,15 @@ fn read_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, Doin
                 // Whoever asked for a key has to be answered first, and it is not this folder's fault. Nor is it when
                 // nobody answers: the catalogue is left in peace, and the others go first. Only one that fails again
                 // and again waits by itself.
-                if !(cause is .Setup | .Login) { store.delay_newcomer(n.id, if n.tries < 2 { now } else { now + 600 * (n.tries.to_u64() - 1) })? }
-                no_answer(mut r, kind, arrtery.Snag { cause, said, until }, now)
+                let ours = cause is .Setup | .Login
+                if !ours && n.tries >= PATIENT_WITH_ONE && answers_others(kind)? {
+                    store.set_aside(n.id, "Looking this one up fails each time, and others are found. $said arrtery tries again every day. You can also say yourself what it is.", now + 86_400, now)?
+                    heard_from(mut r, kind)
+                    r.tell(["recognition", "overview"])
+                } else {
+                    if !ours { store.delay_newcomer(n.id, if n.tries < 2 { now } else { now + 600 * (n.tries.to_u64() - 1) })? }
+                    no_answer(mut r, kind, arrtery.Snag { cause, said, until }, now)
+                }
             }
             _ => ?
         }
@@ -85,6 +92,16 @@ fn read_one(mut r: Reading) -> bool needs { native.Db, Catalogues, Errands, Doin
         return true
     }
     false
+}
+/// So often a folder may fail before it is asked whether that is the folder's fault. It then fails for the third time.
+const PATIENT_WITH_ONE: u32 = 2
+/// Whether a catalogue says anything at all just now. It is asked about a title it knew a while ago, or about any word.
+fn answers_others(kind: arrtery.Kind) -> bool needs { native.Db, Catalogues } fails { native.DbTrouble } {
+    let lead = Catalogues.lead(kind)
+    match store.known_to(lead, kind)? {
+        .Some(name) => (try Catalogues.facts(lead, name)) is .Ok(_)
+        .None => (try Catalogues.search(kind, "night")) is .Ok(_)
+    }
 }
 fn heard_from(mut r: Reading, kind: arrtery.Kind) needs { Doings } {
     r.set(kind, Rest {})

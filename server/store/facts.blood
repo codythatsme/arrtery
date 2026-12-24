@@ -213,6 +213,13 @@ pub fn beginnings(of: Option<core.TitleId>, now: u64) -> Vec<Due> needs { native
     for r in rows { if folio(core.TitleId { n: r.title })? is .Some(f) { out.push(Due { title: f.title.id, name: f.title.name.clone(), catalogue: r.catalogue.clone(), fetched: 0 }) } }
     out
 }
+/// One that this catalogue could tell us about, and not long ago.
+pub fn known_to(catalogue: str, kind: arrtery.Kind) -> Option<arrtery.Name> needs { native.Db } fails { native.DbTrouble } {
+    let ids = native.column<u64>(sql"SELECT f.title FROM facts f JOIN title t ON t.id = f.title WHERE f.catalogue = $catalogue AND t.kind = ${kind_word(kind)} AND f.fetched > 0 ORDER BY f.fetched DESC, f.title DESC LIMIT 1")?
+    let .Some(id) = ids.get_cloned(0) else { return .None }
+    let .Some(f) = folio(core.TitleId { n: id })? else { return .None }
+    .Some(f.title.name.clone())
+}
 /// The catalogue did not answer. Try this title again at `at`, and others meanwhile.
 pub fn ask_later(title: core.TitleId, at: u64) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"INSERT INTO later(title, at) VALUES (${title.n}, $at) ON CONFLICT(title) DO UPDATE SET at = excluded.at")?

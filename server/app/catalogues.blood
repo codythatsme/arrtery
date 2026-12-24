@@ -40,6 +40,13 @@ fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbTrouble } 
     let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
     c.settings.lookup("key") ?? ""
 }
+/// What a question is about, in few words.
+fn asked_about(q: Question) -> str {
+    match q {
+        .Search { kind, words } => "$kind $words"
+        .Facts { name } => "${name.kind} ${if name.ids.is_empty() { name.title } else { std.text.join(name.ids.map({ p => "${p.key} ${p.value}" }), ", ") }}"
+    }
+}
 fn only_facts(r: Reply) -> Option<arrtery.Facts> {
     match r {
         .Facts { of } => of.clone()
@@ -52,18 +59,24 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
     let all = store.connections() catch { t => fail t.snag() }
     let id: u64 = 0
     let settings: Map<str, str> = Map.new()
+    let called = part.clone()
     if all.find({ c => c.connection.part == part }) is .Some(c) {
         id = c.connection.id.n
         settings = c.settings.clone()
+        called = c.connection.name.clone()
         if (too_dangerous(id, c.connection.name) ?? .None) is .Some(s) { fail s }
     }
     let kit = kit_for(part, settings, home) catch {
         native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
         No { said, .. } => fail arrtery.Snag { cause: .Unclear, said }
     }
+    // What it says of one title may be more than arrtery can read. Then that title is left alone, and not all of them.
+    let what = "$part ${asked_about(q)}"
+    if !(store.may_open(what, Now.seconds()) ?? true) { fail arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read what $called says of this one, so it leaves it alone for now." } }
     store.asking(id, VERSION, Now.seconds()) ?? ()
     let r = try consult_within(within_s, part, kit, q)
     store.asked(id) ?? ()
+    store.opened(what) ?? ()
     let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
     let news = id > 0 && !(snag is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, snag, [], Now.seconds()) ?? .None) is .Some(_)
     if news { Bell.changed(["health", "connections"]) }
