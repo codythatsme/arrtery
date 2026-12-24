@@ -47,6 +47,25 @@ class Rules(unittest.TestCase):
     def wrong(self, rule):
         return list(rules.RULES[rule](self.root))
 
+    def test_no_text_is_cut_at_a_fixed_byte(self):
+        self.write("server/extensions/newznab/a.blood", """
+            let a = zone[1..3]
+            let b = "${day[..10]}"
+            let c = whole[2..]
+            let d = s.day()[0..4].clone()
+        """)
+        self.assertEqual([w.split(": ")[1].split(" may")[0] for w in self.wrong("cuts")], ["zone[1..3]", "day[..10]", "whole[2..]", "s.day()[0..4]"])
+        self.write("server/extensions/newznab/a.blood", """
+            // zone[1..3] in a comment
+            let a = body.view_of()[0..4]
+            let b = if t.starts_with("tt") { t[2..].clone() } else { t }
+            let c = t[at + 1..]
+            for i in 0..9 { all[i] = [1, 2] }
+        """)
+        self.write("server/extensions/newznab/a_tests.blood", "let a = zone[1..3]")
+        self.write("server/parse/a.blood", "let a = words[1..3]")
+        self.assertEqual(self.wrong("cuts"), [])
+
     def test_packages_keep_to_the_table(self):
         self.package("arrtery", "caps: []")
         self.package("core", 'deps: [Dep { name: "arrtery" }, Dep { name: "parse" }]\n    test_deps: [Dep { name: "trial" }, Dep { name: "swarm" }, Dep { name: "verify", source: .Blood }]')

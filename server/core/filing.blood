@@ -185,11 +185,11 @@ fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
     for v in r.take {
         let stem = without_ending(name_of(v.path))
         // "Subs/Show.S01E02/2_English.srt" is as common as "Show.S01E02.en.srt".
-        if stem != "" && (name.starts_with(stem) || p.path.split("/").any({ part => part == stem })) && stem.len() > without_ending(name_of(of)).len() { of = v.path.clone() }
+        if stem != "" && (behind(name, stem) is .Some(_) || p.path.split("/").any({ part => part == stem })) && stem.len() > without_ending(name_of(of)).len() { of = v.path.clone() }
     }
     if of == "" && alone && r.take.len() == 1 { of = r.take[0].path.clone() }
     let stem = without_ending(name_of(of))
-    let tail = if stem != "" && name.starts_with(stem) { name[stem.len()..].clone() } else { name.clone() }
+    let tail = behind(name, stem) ?? name.clone()
     let language = language_in(tail)
     if of == "" || language == "" {
         r.ignored.push(Ignored { path: p.path.clone(), why: if of == "" { "Subtitles for nothing that was taken." } else { "Subtitles that do not say their language." } })
@@ -203,6 +203,38 @@ fn sort_captions(mut r: Sorted, p: Piece, alone: bool) -> () {
     }
     r.captions.push(Beside { path: p.path.clone(), of, language, for_deaf: deaf, foreign_only: foreign })
 }
+
+/// What stands behind the name of a video in the name of its subtitles: ".en.forced" of "Up.en.forced" and "Up".
+/// `.None`: it is not called after it. "Upgrade.en" begins with "Up" as well.
+fn behind(name: str, stem: str) -> Option<str> {
+    if stem == "" || !name.starts_with(stem) { return .None }
+    let rest = name[stem.len()..].clone()
+    if rest == "" || rest.byte(0) is '.' | '-' | '_' | ' ' | '[' | '(' { .Some(rest) } else { .None }
+}
+/// Whether all of that is about subtitles: a language, a number, and words such as "forced". Anything else may be the
+/// name of something else. A number may only come first when `counted`: "Slow Thunder 2.en" is the second film.
+fn is_about_subtitles(rest: str, counted: bool) -> bool {
+    let word = ""
+    let may = counted
+    for c in "${std.text.lower(rest)} ".chars() {
+        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if word == "" { continue }
+        if word.starts_with("track") {
+            word = word["track".len()..].clone()
+            may = true
+        }
+        let number = word.len() < 4 && std.text.skip_bytes(word, 0, { b => b >= '0' && b <= '9' }) == word.len()
+        let known = word == "" || if number { may } else { SAID_OF_THEM.find_index({ w => w == word }) is .Some(_) || language_in(word) != "" }
+        if !known { return false }
+        may = true
+        word = ""
+    }
+    true
+}
+const SAID_OF_THEM: [str; 33] = [
+    "sdh", "cc", "hi", "forced", "foreign", "full", "default", "normal", "signs", "songs", "sub", "subs", "subtitle", "subtitles", "und", "undefined"
+    "br", "pt", "us", "gb", "uk", "ca", "la", "latam", "latin", "mx", "be", "ch", "cn", "tw", "hk", "simplified", "traditional"
+]
 
 /// Two-letter code, then every way it is written in file names.
 const LANGUAGES: [str; 30] = [
@@ -223,7 +255,7 @@ fn language_in(tail: str) -> str {
             let at = (std.text.rfind(low, w) ?? 0) + 1
             if at <= furthest { continue }
             furthest = at
-            found = l[0..2].clone()
+            found = arrtery.cut(l, 0, 2)
         }
     }
     found

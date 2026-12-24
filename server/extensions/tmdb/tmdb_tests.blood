@@ -41,6 +41,13 @@ test "a new edition of an old film is not when it came out, and nobody's word is
     assert out_of("", [("soon", 4), ("", 4)]) == ""
 }
 
+test "a date with an odd letter in it is no date" {
+    for day in ["202é-1", "é", "202", "2024-é1-01", "2024-01-0é"] {
+        let f = std.json.decode<Film>("{\"id\": 1, \"title\": \"A\", \"release_date\": \"$day\", \"release_dates\": {\"results\": [{\"release_dates\": [{\"release_date\": \"$day\", \"type\": 4}, {\"release_date\": \"2023-0é-011\", \"type\": 1}]}]}}")?
+        assert f.facts().out == "" && f.year() == (if day.starts_with("2024") { .Some(2024) } else { .None })
+    }
+}
+
 fn hit(id: u64, title: str, day: str) -> str { "{\"id\": $id, \"title\": \"$title\", \"release_date\": \"$day\", \"poster_path\": null}" }
 test "a year behind the words is a year, unless a film is called that" {
     let q = "&include_adult=false"
