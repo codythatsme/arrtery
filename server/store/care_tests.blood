@@ -53,6 +53,44 @@ test "a download that ends arrtery whenever it is opened is not opened for ever"
     } }
 }
 
+test "a title that ends arrtery is left alone for longer and longer, and not whoever was asked about it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let list = connect("tvmaze", "TVmaze", Map.new(), 1)?
+        begin_run(9)?
+        assert asking_about(list, "bad", "1", 9)? == 0
+        // It ended there, and nobody took notes. Then twice more.
+        for n in 10u64..=11 {
+            begin_run(n)?
+            assert asking_about(list, "good", "1", n)? == 0
+            asked_about(list, "good")?
+            assert asking_about(list, "bad", "1", n)? == 0
+        }
+        begin_run(20)?
+        assert asking_about(list, "bad", "1", 20)? == 11 + 600 && asking_about(list, "good", "1", 20)? == 0 && alone_until(list, "1", 20)? == 0
+        asked_about(list, "good")?
+        for (at, pause) in [(700u64, 3_600u64), (5_000, 86_400), (91_401, 86_400)] {
+            begin_run(at)?
+            assert asking_about(list, "bad", "1", at)? == 0 && asking_about(list, "bad", "1", at)? == at + pause
+        }
+        // It was well after all.
+        asked_about(list, "bad")?
+        assert asking_about(list, "bad", "1", 91_500)? == 0
+    } }
+}
+test "a list whose every answer ends arrtery is left alone, whatever it was asked about" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let list = connect("tvmaze", "TVmaze", Map.new(), 1)?
+        begin_run(9)?
+        for n in 1u64..=4 {
+            begin_run(10 + n)?
+            assert alone_until(list, "1", 10 + n)? == if n == 4 { 13 + 3_600 } else { 0 }
+            if n < 4 { assert asking_about(list, "show $n", "1", 10 + n)? == 0 }
+        }
+    } }
+}
+
 test "a database from before knows what was gone through already" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         migrate_by(["CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;", SIGN_IN_AND_SETTINGS, LIBRARY], "/nowhere/aside")?

@@ -51,10 +51,10 @@ fn recall(v: Visit) needs { arrtery.MediaServer, Deadline, Recall, Now, native.D
 fn read_back(v: Visit, since: u64) -> Recalled needs { arrtery.MediaServer, Deadline, Now, native.Db } fails { native.DbTrouble } {
     // Something in it may be more than arrtery can read. Then only the past is left alone, and not the server.
     let what = "the history of ${v.id}"
-    if !store.may_open(what, Now.seconds())? { return .Snag { snag: arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read that, so it leaves it alone." } } }
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Snag { snag: arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read that, so it leaves it alone." } } }
     Deadline.have(RECALL_S)
     let past = try arrtery.MediaServer.past(since)
-    store.opened(what)?
+    store.asked_about(0, what)?
     match past {
         .Ok(p) => .Plays { all: p.clone() }
         .Err(s) => .Snag { snag: s.clone() }
