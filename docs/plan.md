@@ -21,7 +21,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 2. Ask, download, file
 - [ ] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself
-- [x] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready (`tests/e2e/test_fetching.py`, as all of these)
+- [x] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready (this and all below: `test_fetching.py`, `test_choosing.py` and `test_mishaps.py` in `tests/e2e`)
 - [x] The same for a show, a season pack and a new episode on the day it airs
 - [x] A dead post is set aside and the next one is tried
 - [x] Killing arrtery at any point loses nothing and downloads nothing twice
