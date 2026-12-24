@@ -1,10 +1,13 @@
 """Subtitles: found, looked at before they are believed, put beside the video, and kept with it. And everything in the way of that."""
 import glob
+import json
 import os
 import shutil
+import time
 import unittest
 
-from harness import E2E
+import test_connections
+from harness import ROOT
 from test_recognition import Library
 
 COPPER = "Copperwing (2025)"
@@ -356,6 +359,90 @@ class Following(Reading):
         t = self.eventually(lambda: (self.title("Copperwing") or {}).get("status") == "here" and self.title("Copperwing")["id"], what="it to be back")
         self.api("DELETE", "/api/titles/{}?files=delete".format(t))
         self.assertFalse(os.path.exists(os.path.join(self.films, COPPER)))
+
+
+class Sharing(Reading):
+    """A library that needs more than a day allows."""
+    films_there = ()
+    shows_there = ("kettle-and-co", "paper-comets")
+
+    def test_who_goes_first_and_what_is_kept_for_tonight(self):
+        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] != "two-moons"][:30]
+        self.world("shelve", folder=self.films, titles=films, kind="film")
+        self.world("library", films=self.films, tv=self.tv)
+        self.world("watched", who="imke", unit="kettle-and-co/s01e02", at="2026-12-20T20:00:00Z")
+        s = self.world.key("plex")
+        self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}})
+        self.known()
+        episodes = lambda: [u for x in self.title("Kettle & Co.")["seasons"] for u in x["units"]]
+        self.eventually(lambda: any(u["watched_by"] for u in episodes()), what="who watched what to be known")
+        self.eventually(lambda: self.api("GET", "/api/languages/outlook")["unseen"] == 0, wait=60, what="every video to be opened")
+        self.wants("es")
+        self.site()
+        # Twenty a day, and five of them are kept for what comes tonight.
+        self.eventually(lambda: len(self.fetched()) >= 15, wait=60, what="the day's share")
+        time.sleep(3)
+        self.assertEqual(len(self.fetched()), 15)
+        texts = lambda top: [f for _, _, fs in os.walk(top) for f in fs if f.endswith(".srt")]
+        shows = texts(self.tv)
+        # The next episodes of what somebody watches, and not the one that was seen.
+        self.assertTrue(any("S01E03" in f for f in shows), shows)
+        self.assertFalse(any("Kettle" in f and ("S01E01" in f or "S01E02" in f) for f in shows), shows)
+        # And one of each title before the second of any, so the films had a share as well.
+        self.assertGreaterEqual(len(texts(self.films)), 3)
+        waiting = next(u for u in episodes() if u["file"]["lacks"])
+        self.assertEqual(waiting["file"]["lacks"][0]["said"], "Not looked for yet. New ones and what you watch go first.")
+        # What comes now does not have to wait for tomorrow.
+        self.world("shelve", folder=self.films, titles=["two-moons"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: ("es", True) in self.subtitles("Two Moons over Kessel"), wait=40, what="tonight's film")
+        self.assertEqual(len(self.fetched()), 16)
+
+
+class TwoInOne(Reading):
+    films_there = ()
+    shows_there = ("quillfeather",)
+
+    def test_a_file_with_two_episodes_gets_none_that_are_for_one(self):
+        self.wants("es")
+        self.known()
+        self.site()
+        t = self.title("Quillfeather")
+        two = lambda: [u for x in self.title(t["title"])["seasons"] for u in x["units"] if u["file"]]
+        self.eventually(lambda: any(u["file"]["lacks"] and "for this copy" in u["file"]["lacks"][0]["said"] or any(k["ours"] for k in u["file"]["tracks"]) for u in two()), wait=40, what="a look")
+        for f in [f for r, _, fs in os.walk(self.tv) for f in fs if f.endswith(".srt")]:
+            self.assertRegex(f, r"E\d+-?E\d+")
+
+
+class Contract(Reading):
+    """Every address about subtitles answers with the names and kinds of its example in contract/."""
+    fits = test_connections.Contract.fits
+    films_there = ("copperwing",)
+
+    def test_every_answer_fits_its_example(self):
+        self.wants("en")
+        self.known()
+        self.site()
+        self.comes(COPPER, COPPER + " 1080p.en.srt")
+        unit = self.title("Copperwing")["unit"]["id"]
+        ask = "/api/units/{}/subtitles".format(unit)
+        self.eventually(lambda: self.api("GET", ask + "?language=nl")["found"], what="something to choose")
+        real = {"/units/1400": "/units/{}".format(unit), "/units/1213": "/units/{}".format(unit), "/tracks/238": "/tracks/{}".format(next(t["id"] for t in self.file("Copperwing")["tracks"] if t["ours"])),
+                "f3b": self.api("GET", ask + "?language=nl")["found"][0]["id"]}
+        seen = 0
+        for row in json.loads((ROOT / "contract" / "index.json").read_text()):
+            method, path = row["ask"].split(" ")
+            if not ("/subtitles" in path or path.startswith("/api/tracks")):
+                continue
+            body = json.dumps(row.get("body"))
+            for a, b in real.items():
+                path, body = path.replace(a, b), body.replace(a, b)
+            with self.subTest(row["ask"], when=row.get("when")):
+                a = self.api.ask(method, path, json.loads(body))
+                self.assertEqual(a.status, 200, a)
+                self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
+                seen += 1
+        self.assertEqual(seen, 5)
 
 
 if __name__ == "__main__":
