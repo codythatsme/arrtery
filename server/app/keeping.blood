@@ -131,23 +131,36 @@ fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { 
 
 // ---- a grabber
 
+/// What a grabber is asked for may take so long. A download's list can be many megabytes, and has to be handed over.
+const LOOK_S: u64 = 120
+const PUT_S: u64 = 240
+
 /// All that a grabber says goes through here, so that no secret of its owner ends up in the book, the news or the app.
-layer Discreet(hidden: Vec<str>): arrtery.Grabber needs { arrtery.Grabber } {
+/// Each thing it is asked for has its own time: bringing a file to another disk takes as long as it takes in between.
+layer Discreet(hidden: Vec<str>): arrtery.Grabber needs { arrtery.Grabber, Stopwatch } {
     fn look() -> arrtery.View fails { arrtery.Snag } {
+        Stopwatch.start(LOOK_S)
         let v = arrtery.Grabber.look() catch { s => fail hushed(s, hidden) }
         arrtery.View {
             jobs: v.jobs.map({ j => arrtery.Job { state: discreet(j.state, hidden), ..j.clone() } }), room: v.room, snag: if v.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }
             hints: v.hints.map({ h => hush(h, hidden) }), puts: v.puts.clone()
         }
     }
-    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { arrtery.Grabber.files(id) catch { s => fail hushed(s, hidden) } }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } {
+        Stopwatch.start(LOOK_S)
+        arrtery.Grabber.files(id) catch { s => fail hushed(s, hidden) }
+    }
     fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+        Stopwatch.start(PUT_S)
         try { arrtery.Grabber.put(order)? } catch {
             arrtery.Fault { flaw, said } => fail arrtery.Fault { flaw, said: hush(said, hidden) }
             arrtery.Snag { cause, said, until } => fail hushed(arrtery.Snag { cause, said, until }, hidden)
         }
     }
-    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { arrtery.Grabber.drop(id, when) catch { s => fail hushed(s, hidden) } }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } {
+        Stopwatch.start(LOOK_S)
+        arrtery.Grabber.drop(id, when) catch { s => fail hushed(s, hidden) }
+    }
 }
 fn discreet(s: arrtery.State, hidden: Vec<str>) -> arrtery.State {
     match s {
@@ -158,8 +171,6 @@ fn discreet(s: arrtery.State, hidden: Vec<str>) -> arrtery.State {
     }
 }
 
-/// A look may take this long for all it asks. Bringing files to another disk is not counted.
-const ROUND_S: u64 = 300
 /// How long to wait before the next look: while something comes in, while everything waits for somebody, and when there is
 /// nothing at all, just under the minute after which whoever minds connections would ask.
 const BUSY_MS: u64 = 3_000
@@ -200,7 +211,6 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
         return .Some(IDLE_MS)
     }
     let now = Now.seconds()
-    Stopwatch.start(ROUND_S)
     store.asking(id, VERSION, now)?
     let r = core.tend(c.connection.id, me, now)
     store.asked(id)?
