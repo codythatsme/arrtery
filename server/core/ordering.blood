@@ -30,6 +30,8 @@ pub fn stuck(o: Order, desks: Vec<Desk>, now: u64) -> bool {
         .Leaving { .. } | .Closed { .. } => false
     }
 }
+/// When an order that does not move from now on will count as stuck.
+pub fn stuck_at(o: Order) -> u64 { (if o.stage == .Asked { o.made } else { o.moved }) + patience(o.urgency).beside + 1 }
 /// True when nothing that was started for the unit is getting anywhere.
 pub fn needs_more(unit: UnitId, running: Vec<Order>, desks: Vec<Desk>, now: u64) -> bool {
     let mine = running.filter({ o => o.is_live() && o.units.contains(unit) })
@@ -53,7 +55,11 @@ pub fn desk_for(b: Board, running: Vec<Order>, prints: Vec<str>, kind: str, unit
 }
 
 /// What came of trying to order.
-pub struct Placed { orders: Vec<OrderId> = [], snags: Vec<arrtery.Snag> = [] }
+pub struct Placed {
+    orders: Vec<OrderId> = []
+    snags: Vec<arrtery.Snag> = []
+    left: Vec<UnitId> = []                // something good is there for these, and there was no room for more orders
+}
 
 /// Orders the best for every needed unit that has nothing promising on its way. Grabbers hear of it at their next look.
 /// `verdicts` are what `decide` made of the same board and candidates.
@@ -69,6 +75,10 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
         let picks = choose(left, needed)
         let .Some(v) = picks.get_view(0) else { break }
         let (at, units, replaces, holds) = (v.at, v.units.clone(), v.replaces, v.of)
+        if done.orders.len() >= b.most {
+            for p in picks { for u in p.units { if !done.left.contains(u) { done.left.push(u) } } }
+            break
+        }
         left.retain({ x => x.at != at })
         if replaces && !units.all({ u => needs_more(u, running, b.desks, b.now) }) { continue }
         let c = candidates[at].clone()
@@ -177,6 +187,54 @@ pub fn hurry(b: Board) -> u64 needs { Ledger } fails { arrtery.Snag } {
 }
 
 // ---- what the owner can do ----------------------------------------------------------------------
+
+/// The owner picked this very post for these units. What arrtery thinks of it does not count, and neither does what
+/// became of it before. Whatever was on its way for them gives way, and no post is blamed for that.
+/// A `Fault`: its source says that it is no good.
+pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>) -> Placed needs { Ledger, Sources } fails { arrtery.Fault, arrtery.Snag } {
+    let done = Placed {}
+    let parcel = Sources.fetch(c.source, c.offer.key)?
+    let known: Vec<str> = [offer_print(c.source, c.offer.key)]
+    for p in parcel.prints { if !known.contains(p) { known.push(p.clone()) } }
+    let running = Ledger.running(.None)?
+    // It is on its way already.
+    if running.any({ o => o.is_live() && share_print(o.prints, known) && shares_unit(o, units) }) { return done }
+    let able = b.desks.filter({ d => d.accepts.contains(parcel.kind) && d.met && !running.any({ o => o.grabber == d.id && share_print(o.prints, known) }) })
+    let desk = able.find({ d => d.snag is .None }) ?? able.get_cloned(0) ?? {
+        done.snags.push(arrtery.Snag { cause: .Setup, said: "None of your downloaders can fetch this just now." })
+        return done
+    }
+    let here = units.any({ u => b.copy_of(u).is_some() })
+    let order = Order { chosen: true, replaces: here, holds: std.num.max(c.read.units.len(), units.len()), ..b.order_of(c, parcel, known, units, desk.id) }
+    order.urgency = .Now
+    let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
+    let .Some(id) = Ledger.open(order, parcel, beside, told_people(order, .Ordered, "found it.", b.now))? else { return done }
+    done.orders.push(id)
+    for old in beside {
+        let _ = change(old, .None, b.now) { mut o => give_way(mut o, units, b.now) }?
+    }
+    done
+}
+/// One that has more to bring than these units goes on.
+fn give_way(mut o: Order, units: Vec<UnitId>, now: u64) -> bool {
+    let open = o.units.filter({ u => !o.filled.contains(u) })
+    if !o.is_live() || !open.all({ u => units.contains(u) }) { return false }
+    o.stage = .Leaving { how: .Beaten }
+    o.ended = now
+    true
+}
+/// A finished job that nobody ordered becomes an order, so that its files are filed like any other's. Its grabber is
+/// asked for nothing but the files. `.None`: it is being filed already.
+pub fn adopt(b: Board, grabber: ConnectionId, job: arrtery.Job, units: Vec<UnitId>) -> Option<OrderId> needs { Ledger } fails { arrtery.Snag } {
+    let running = Ledger.running(.None)?
+    let print = "job:${grabber.n}:${job.id}"
+    let order = Order {
+        title: b.title.id, units: units.clone(), what: b.what(units), replaces: units.any({ u => b.copy_of(u).is_some() }), chosen: true, goes_by: job.id.clone(), grabber, source: ConnectionId { n: 0 },
+        post: job.title.clone(), prints: [print], season: b.season_of(units), bytes: job.bytes, holds: units.len(), urgency: .Now, made: b.now, looked: b.now, moved: b.now, stage: .Held, job: .Some(job.clone())
+    }
+    let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
+    Ledger.open(order, arrtery.Parcel { kind: "", body: [], prints: [] }, beside, [])?
+}
 
 /// Changes an order whoever else is busy with it. `.None`: there is no such order, or it has ended.
 fn change(id: OrderId, news: Option<(What, str)>, now: u64, how: |mut Order| -> bool) -> Option<Order> needs { Ledger } fails { arrtery.Snag } {

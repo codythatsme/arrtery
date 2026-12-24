@@ -53,7 +53,7 @@ fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Finds, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     match route {
         TITLES => .Some(titles(req)?)
         TITLE => .Some(title(id_in(req)?)?)
@@ -91,15 +91,15 @@ fn asked_in(req: http.Request) -> Map<str, str> fails { No } {
 fn roots_away() -> Vec<str> needs { native.Db, Roots } fails { native.DbTrouble } {
     store.looks()?.filter({ l => l.away != "" || (Roots.seen(l.id, l.path) is .Some(s) && !s.there) }).map({ l => l.id.clone() })
 }
-fn glances_of(all: Vec<store.Card>) -> Map<u64, store.Glance> needs { native.Db, store.Glances, Roots, Now } fails { native.DbTrouble } {
-    store.Glances.of(all.map({ c => (c.id, c.changed) }), roots_away()?, Now.seconds())?
+fn glances_of(all: Vec<store.Card>) -> Map<u64, store.Glance> needs { native.Db, store.Glances, Roots, Desks, Now } fails { native.DbTrouble } {
+    store.Glances.of(all.map({ c => (c.id, c.changed) }), abroad()?, Now.seconds())?
 }
 
 // ---- lists
 
 const ON_A_PAGE: u64 = 60
 
-fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, Roots, Now } fails { native.DbTrouble, No } {
+fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, Roots, Desks, Now } fails { native.DbTrouble, No } {
     let q = asked_in(req)?
     let kind = kind_asked(q.lookup("kind") ?? "")
     if (q.lookup("kind") ?? "") != "" && kind is .None { fail bad("kind", "It is film or show.") }
@@ -150,11 +150,11 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
 
 // ---- one title
 
-fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Now } fails { native.DbTrouble, No } {
+fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Desks, Now } fails { native.DbTrouble, No } {
     let f = store.folio(id)? ?? { fail no_title() }
     if f.removed { fail no_title() }
     let now = Now.seconds()
-    let around = core.Around { away: roots_away()?, ..f.around.clone() }
+    let around = abroad()?.around(f.title.name.kind, f.around)
     let s = core.summary(f.title, f.units, around, now)
     let tracks = store.tracks_of(id.n)?
     let seen_by = store.watchers(id.n)?
@@ -202,7 +202,7 @@ fn want_said(wants: Vec<core.Want>) -> str {
     if yes.any({ w => w.of is .New }) { return "new" }
     if yes.is_empty() { "none" } else { "some" }
 }
-fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, roots: Vec<store.Root>, now: u64) -> UnitSaid {
+fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, roots: Vec<store.Root>, now: u64) -> UnitSaid needs { Desks } {
     let s = core.status(t, u, a, now)
     // Of several copies the sharpest is shown.
     let file: Option<FileSaid> = .None
@@ -221,6 +221,8 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
         for o in a.orders { if o.is_live() && o.units.contains(u.id) && o.job is .Some(j) && j.bytes > 0 {
             got = .Some(j.got)
             bytes = .Some(j.bytes)
+            // The numbers stand beside it.
+            s.said = if seconds_left(o) is .Some(n) { said_left(n) } else if j.state is .Working { doing } { doing.clone() } else { s.said.clone() }
         } }
     }
     let n = u.number(.Aired)
@@ -233,8 +235,9 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
 
 // ---- asking
 
-@derive(std.Json) struct NewAsked { kind: str, ids: Vec<PairSaid>, want: str, season: Option<u32>, quality: Option<ChoiceOf> }
-@derive(std.Json) struct WantAsked { want: str, season: Option<u32>, unit: Option<u64> }
+/// `early`: look for it at once, though it is not out yet.
+@derive(std.Json) struct NewAsked { kind: str, ids: Vec<PairSaid>, want: str, season: Option<u32>, quality: Option<ChoiceOf>, early: Option<bool> }
+@derive(std.Json) struct WantAsked { want: str, season: Option<u32>, unit: Option<u64>, early: Option<bool> }
 
 fn how_much(want: str, season: Option<u32>, unit: Option<u64>) -> store.Ask fails { No } {
     match want {
@@ -262,6 +265,7 @@ fn ask_for(req: http.Request) -> http.Response needs { native.Db, Catalogues, Se
     let had = store.title_by_ids(kind, ids)?
     let lead = Catalogues.lead(kind)
     let id = store.ask_for(store.NewTitle { kind, lead: lead.clone(), name: "", ids: ids.clone() }, ask, own, now)?
+    if a.early == .Some(true) { store.want_early(id)? }
     if had is .None {
         // Whoever asked has just seen its name, so it has one from the start.
         if Searches.recall(kind, ids) is .Some(f) {
@@ -290,6 +294,7 @@ fn want(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails
     let id = id_in(req)?
     let a = body_of<WantAsked>(req)?
     if !store.want_title(id, how_much(a.want, a.season, a.unit)?, Now.seconds())? { fail no_title() }
+    if a.early == .Some(true) { store.want_early(id)? }
     Bell.changed(["titles", "title:${id.n}", "overview"])
     done()
 }
@@ -304,21 +309,23 @@ fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { 
         }
     }
     if !store.choose_for(id, own)? { fail no_title() }
+    // What would not do before may do now.
+    if store.folio(id)? is .Some(f) { store.look_soon(f.units.map({ u => u.id }))? }
     Bell.changed(["title:${id.n}"])
     done()
 }
 
 @derive(std.Json) struct MatchAsked { name: str, units: Option<Vec<u64>>, never: Option<bool> }
-fn match_name(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails { native.DbTrouble, No } {
+fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let a = body_of<MatchAsked>(req)?
     let units = a.units ?? []
     if a.name == "" || a.name.len() > 1_000 { fail bad("name", "Say which name.") }
     if units.is_empty() && a.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
-    if store.folio(id)? is .None { fail no_title() }
+    let f = store.folio(id)? ?? { fail no_title() }
     let mine: Vec<core.UnitId> = if a.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }
-    if !store.settle_name(id, a.name, mine, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") }
-    Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders"])
+    if !settle_match(f, a.name, mine, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") }
+    Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders", "questions"])
     done()
 }
 
@@ -368,12 +375,12 @@ fn tidy_folders(top: str, folder: str) needs { std.sys.Fs } {
 
 // ---- what exists
 
-fn status_of(id: core.TitleId) -> Option<str> needs { native.Db, store.Glances, Roots, Now } fails { native.DbTrouble } {
+fn status_of(id: core.TitleId) -> Option<str> needs { native.Db, store.Glances, Roots, Desks, Now } fails { native.DbTrouble } {
     let c = store.cards_of([id.n])?
     let g = glances_of(c)?.get_cloned(id.n) ?? { return .None }
     .Some(g.is.text())
 }
-fn found_said(f: arrtery.Found, out: str, home: str) -> FoundSaid needs { native.Db, store.Glances, Roots, Now, std.sys.Fs } fails { native.DbTrouble } {
+fn found_said(f: arrtery.Found, out: str, home: str) -> FoundSaid needs { native.Db, store.Glances, Roots, Desks, Now, std.sys.Fs } fails { native.DbTrouble } {
     let ours = store.title_by_ids(f.name.kind, f.name.ids)?
     let status: Option<str> = .None
     let picture = guess_poster(home, f.poster)
@@ -386,7 +393,7 @@ fn found_said(f: arrtery.Found, out: str, home: str) -> FoundSaid needs { native
 }
 fn snag_out(s: Option<arrtery.Snag>) -> Option<SnagSaid> { if s is .Some(x) { .Some(snag_said(x)) } else { .None } }
 
-fn find(req: http.Request, home: str) -> http.Response needs { native.Db, store.Glances, Searches, Roots, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn find(req: http.Request, home: str) -> http.Response needs { native.Db, store.Glances, Searches, Roots, Desks, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     let q = asked_in(req)?
     let words = std.text.trim(q.lookup("words") ?? "")
     if words.len() > 200 { fail bad("words", "That is too much to look for.") }
@@ -397,7 +404,7 @@ fn find(req: http.Request, home: str) -> http.Response needs { native.Db, store.
     for f in s.found { found.push(found_said(f, "", home)?) }
     answer(FindsSaid { looking: s.looking, found, snag: snag_out(s.snag) })
 }
-fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, store.Glances, Catalogues, Roots, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, store.Glances, Catalogues, Roots, Desks, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     let kind = kind_asked(req.param(0) ?? "") ?? { fail No { status: 404, code: "nothing", said: "It is film or show." } }
     let id = ""
     std.enc.push_percent_decode_lossy(mut id, req.param(1) ?? "")
@@ -432,7 +439,7 @@ fn find_one(req: http.Request, home: str) -> http.Response needs { native.Db, st
 const UNCLEAR_AT_ONCE: u64 = 20
 const FRESH_AT_ONCE: u64 = 24
 
-fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doings, Roots, Now, std.sys.Fs } fails { native.DbTrouble } {
+fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doings, Roots, Desks, Now, std.sys.Fs } fails { native.DbTrouble } {
     let d = Doings.now()
     let first = store.setting(FIRST_DONE)? is .None
     let paused = (store.setting(PAUSED)? ?? "") != ""

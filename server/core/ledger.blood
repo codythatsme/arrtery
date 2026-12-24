@@ -26,13 +26,14 @@ pub shareable service Ledger {
 
 /// The rule for a new order, given every order that is running now and what became of every try for its title.
 /// The same post is never asked of one grabber twice, nobody orders for a unit while not knowing of another order for
-/// it, and what was ruled out a moment ago is not ordered by somebody who has not heard.
+/// it, and what was ruled out a moment ago is not ordered by somebody who has not heard. Only the owner may order what
+/// failed before, and then what is learnt from now on counts.
 pub fn may_open(running: Vec<Order>, tried: Vec<Tried>, order: Order, beside: Vec<OrderId>) -> bool {
     for r in running {
         if r.grabber == order.grabber && share_print(r.prints, order.prints) { return false }
         if r.is_live() && !beside.contains(r.id) && r.units.any({ u => order.units.contains(u) }) { return false }
     }
-    !tried.any({ t => t.rules_out(order.prints, order.grabber, order.units, order.made) })
+    !tried.any({ t => t.rules_out(order.prints, order.grabber, order.units, order.made) && !(order.chosen && t.at <= order.made) })
 }
 
 /// A ledger in memory, for tests and for trying things out.

@@ -356,6 +356,22 @@ test "one job removed by hand is believed after three looks; everything gone at 
     again.owner(.Lost { removed: true })
     assert again.end(ids[0]) == .Some(.Removed) && again.end(ids[2]) == .Some(.Removed)
 }
+test "a job between two lists of its client is not gone, however often somebody looks" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+    b.look(mut m)
+    let kept = std.sync.Shared.with_mutex(b.client) { mut c => std.mem.take(mut c.items) }
+    for _ in 0..20 {
+        m.now -= 30
+        b.look(mut m)
+    }
+    let missed = m.order(1).absent
+    std.sync.Shared.with_mutex(b.client) { mut c => c.items = kept.clone() }
+    b.look(mut m)
+    b.end()
+    assert missed == 1 && m.order(1).absent == 0 && m.order(1).is_live()
+}
 test "a list that comes back by itself needs no answer" {
     let b = Bench.new()
     let m = a_mind("a1")

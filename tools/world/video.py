@@ -1,7 +1,8 @@
 """Small but genuine Matroska files, and subtitles.
 
-A pretend post says it is 4 GB. What lands on disk is about 200 KB: a valid file whose header gives the right
-running time, picture size and languages, padded with noise that is always the same for the same post.
+A pretend post says it is 4 GB. What it holds is about 200 KB: a valid file whose header gives the right running time,
+picture size and languages, padded with noise that is always the same for the same post. On disk it is as long as the
+post says and takes no more room than that, because the rest is a hole.
 """
 import base64
 import hashlib
@@ -68,10 +69,22 @@ def matroska(seed, minutes, height, sound=("en",), captions=(), title="", size=S
     return head + _el("18538067", body + _el("EC", noise[:padding]))
 
 
-def moviehash(data):
-    """The hash OpenSubtitles uses: the size plus the first and last 64 KB read as little-endian numbers."""
-    total = len(data)
-    for part in (data[:65536], data[-65536:]):
+def grow(path, size):
+    """Makes the file at `path` as long as it should be. What is added is one empty element, which players pass over,
+    and a hole in the file. Whoever copies it byte by byte does copy gigabytes: move it, or let the disk clone it."""
+    with open(path, "r+b") as f:
+        have = f.seek(0, 2)
+        if size > have + 9:
+            f.write(b"\xec" + struct.pack(">Q", (1 << 56) | (size - have - 9)))
+            f.truncate(size)
+
+
+def moviehash(data, size=0):
+    """The hash OpenSubtitles uses: the size plus the first and last 64 KB read as little-endian numbers. `size`: of the
+    file once it has grown to that."""
+    grown = size > len(data) + 65536 + 9
+    total = size if grown else len(data)
+    for part in (data[:65536], bytes(65536) if grown else data[-65536:]):
         total += sum(struct.unpack("<8192Q", part))
     return "{:016x}".format(total & 0xFFFFFFFFFFFFFFFF)
 
