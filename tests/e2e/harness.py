@@ -58,6 +58,8 @@ class Answer:
 # Each connection keeps one of this machine's 16,000 ports for half a minute after it is closed. A test that asks in a
 # loop without a pause takes them all, and then nothing on the machine can connect to anything.
 MOST_CALLS = 1500
+# A shared machine without a GPU, with fewer processors than parts of ./dev verify, needs longer for everything.
+SLOW = 3 if os.environ.get("CI") else 1
 calls = 0
 
 
@@ -408,7 +410,7 @@ class E2E(unittest.TestCase):
 
     def eventually(self, look, wait=20, every=0.1, what=""):
         """Wait until `look()` gives something true, and return it. An error on the way counts as not yet."""
-        end, last = time.monotonic() + wait, None
+        end, last = time.monotonic() + wait * SLOW, None
         while True:
             try:
                 last = look()

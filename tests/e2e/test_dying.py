@@ -139,7 +139,7 @@ class Dying(Fetching):
     def die(self, order, keep_busy, wait=40):
         """Until it has died as it was told to. `keep_busy` gives it something to do when it has nothing left."""
         self.server.pull(*(self.always + ["die " + order]))
-        end = time.monotonic() + wait
+        end = time.monotonic() + wait * harness.SLOW
         while self.server.alive():
             if time.monotonic() > end:
                 self.fail("{} was not reached within {} seconds. Before: {}\n{}\n{}".format(order, wait, self.deaths, self.orders(), self.missing()))
