@@ -62,7 +62,7 @@ class World:
         self.keys = example("keys.json")["keys"]
         self.orders = example("orders.json")
         self.strays = example("strays.json")["strays"]
-        self.questions = example("questions.json")["questions"]
+        self.questions = [] if fresh else example("questions.json")["questions"]
         self.cards = example("titles.json")
         self.unclear = [] if not fresh else example("recognition.first.json")["unclear"]
         self.day_one = None

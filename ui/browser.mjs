@@ -232,6 +232,14 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
 
 const equal = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
 
+/** The whole name of something that goes on with what is not known here. */
+const named = async (p, start) => {
+  const find = () => p.run(`[...document.querySelectorAll('[data-rune-a11y] *')].map((e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim()).filter((n) => n.startsWith(${JSON.stringify(start)})).sort((a, b) => a.length - b.length)[0]`);
+  await p.until(`something that begins with ${JSON.stringify(start)}`, find);
+  return find();
+};
+
+
 const plays = {
   // Seven steps, by touch, from nothing to the front page.
   setup: () => visit({ fresh: true, size: [390, 844], touch: true, dark: true }, async (p) => {
@@ -305,7 +313,7 @@ const plays = {
     const before = await known();
     await p.until('more to be recognised', async () => (await known()) > before + 100);
     await p.picture('first-day');
-    await p.press('Four folders need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
+    await p.press('Six things need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
     await p.see('Which film is this?');
     await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
     await p.see('Which show is this?');
@@ -382,6 +390,56 @@ const plays = {
     await p.picture('copies');
     await p.press('Take this one: 1080p, 4.6 GB from Example Index', 'button');
     await p.see('Good. That one it is.');
+  }),
+
+  // What is going on, with a thumb: something stopped, questions answered, a yes to something smaller, and who watched what.
+  'going-on': () => visit({ size: [390, 844], touch: true, at: '#/activity' }, async (p) => {
+    await p.see('Three things are on their way.');
+    await p.press('Tin Orchard Season 1, episode 3 Checking that it plays', 'button');
+    await p.press('Stop: Tin Orchard, season 1, episode 3', 'button');
+    await p.see('Two things are on their way.');
+    await p.press('Forget it: backup-photos-2019', 'button');
+    await p.see('Its files stay where they are.');
+    await p.picture('activity');
+    await p.press('Home', 'link');
+    // The same line stands on both pages.
+    await p.see('Salt and Satellites is ready to watch.');
+    await p.press('Four things need a word from you. Everything Maud Buried needs a password.', 'link');
+    await p.see('What is the password?');
+    await p.type('Password', 'tide 42');
+    await p.press('Try it', 'button');
+    await p.see('Which episode is this?');
+    await p.press('The Long Table. Season 1, episode 7. Not here yet', 'button');
+    await p.see('Did you remove these?');
+    await p.picture('questions');
+    await p.press('No, get them again. arrtery asks for the same ones once more.', 'button');
+    await p.see('Did you remove these files?');
+    await p.press('Ask me later', 'button');
+    await p.see('The rest can wait.');
+    await p.press('To the front page', 'button');
+    await p.press('Did you remove these files? 14 films are missing from /media/films at once. The folder itself is there.', 'link');
+    await p.press('Yes, they are gone. arrtery forgets them, and gets them again only when somebody asks.', 'button');
+    await p.see('Nothing left to ask.');
+    await p.press('Requests, 2 waiting', 'link');
+    await p.press('Smaller or sharper than usual: Moth Season', 'button');
+    await p.press('Small', 'radio');
+    await p.press('Yes, in 1080p, small to Moth Season', 'button');
+    await p.see('Noor asked for something.');
+    await p.picture('requests');
+    // Who watched what, by an address somebody kept, and a finger on the chart.
+    await p.run(`location.hash = '#/watching'`);
+    await p.see('50 hours watched in four weeks.');
+    await p.press('Hours watched each day', 'slider');
+    await p.until('the day under the finger', async () => !(await p.words()).includes('The most was'));
+    await p.picture('watching');
+    await p.press('Noor', 'radio');
+    await p.see('Noor watched 15 hours in four weeks.');
+    equal(await p.run('location.hash'), '#/watching/who/3', 'the address');
+    await p.press('Further back', 'button');
+    await p.run('history.back()');
+    await p.see('50 hours watched in four weeks.');
+    const asked = (await p.dev('asked')).filter((a) => /^(POST|DELETE)/.test(a));
+    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-nzo_w0c3td', 'POST /api/questions/password-o7f3c', 'POST /api/questions/episode-o7f36-1', 'POST /api/questions/jobs-3', 'POST /api/questions/files-films', 'POST /api/wants/71'], 'what the server heard');
   }),
 
   // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.
@@ -557,13 +615,6 @@ if (real) {
     await p.send('Input.insertText', { text: words });
     await p.sleep(100);
   };
-  /** The whole name of something that goes on with what is not known here. */
-  const named = async (p, start) => {
-    const find = () => p.run(`[...document.querySelectorAll('[data-rune-a11y] *')].map((e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim()).filter((n) => n.startsWith(${JSON.stringify(start)})).sort((a, b) => a.length - b.length)[0]`);
-    await p.until(`something that begins with ${JSON.stringify(start)}`, find);
-    return find();
-  };
-
   // Settings on a desk, with a mouse: everything the owner can change, changed.
   plays['change-it-all'] = () => visit({ size: [1280, 800], at: '#/settings' }, async (p) => {
     const { services } = await told('');
@@ -639,7 +690,7 @@ if (real) {
     await p.see('Which film is this?');
     await p.press(await named(p, 'Harbour Nine 2025'), 'button');
     await p.see('Harbour Nine it is.');
-    await p.see('arrtery knows them all.');
+    await p.see('Nothing left to ask.');
   });
 
   // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/test_first_run.py
@@ -746,7 +797,7 @@ if (real) {
     // Nobody wants to watch the rest at this pace.
     await told('trouble', undefined, 'DELETE');
     await p.until('all of it to be gone through', async () => (await known()) < 0, 120000);
-    await p.see('Three folders need a word from you');
+    await p.see('Four things need a word from you');
     await album(p, 'home');
   });
 
@@ -759,7 +810,7 @@ if (real) {
     await p.press('Sign in', 'button');
     await p.see('need a word from you');
     await album(p, 'home');
-    await p.press(await named(p, 'Three folders need a word from you'), 'link');
+    await p.press(await named(p, 'Four things need a word from you'), 'link');
     const asked = [];
     for (let i = 0; i < 3; i++) {
       await p.see('Which film is this?');
@@ -773,9 +824,13 @@ if (real) {
       await p.until('the next one', async () => !(await p.words()).includes(`/films/${folder},`));
     }
     equal([...asked].sort(), ['Harbour Nine', 'Holiday 2019', 'untitled folder'], 'the questions');
-    await p.see('arrtery knows them all.');
+    // One episode does not say which it is, and that is asked in the same place. Putting it off costs nothing.
+    await p.see('Which episode is this?');
+    await album(p, 'question-kettle');
+    await p.press('Ask me later', 'button');
+    await p.see('The rest can wait.');
     await album(p, 'all-known');
-    // One episode does not say which it is. The page of its show asks.
+    // The page of its show asks as well.
     await p.press('Library', 'link');
     await p.see('titles are in your library.');
     await album(p, 'library');

@@ -155,6 +155,10 @@ _Avoid_: session, stream
 **Suggestion**:
 Something arrtery would like to delete or replace, waiting for the Owner.
 
+**Question**:
+What only the Owner can say, such as which film a folder holds or whether files were removed on purpose. It is asked once, and the answer is kept.
+_Avoid_: prompt, alert, conflict
+
 **News**:
 The running account of what happened, in plain words.
 _Avoid_: history, log

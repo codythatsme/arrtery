@@ -176,9 +176,10 @@ pub fn dated_shortly(day: &str) -> (String, bool) {
     let words = if habits(|h| h.month_first) { format!("{month} {d}") } else { format!("{d} {month}") };
     (words, weekday(days(y, m, d)) == WEEK[0])
 }
-/// "Tuesday 22 December".
+/// "Tuesday 22 December", or "Tuesday, December 22" for who writes it so.
 pub fn dated_with_weekday(day: &str) -> String {
-    date(day).map_or_else(|| day.to_owned(), |(y, m, d)| format!("{} {}", weekday(days(y, m, d)), plain_date(y, m, d, y)))
+    let comma = if habits(|h| h.month_first) { "," } else { "" };
+    date(day).map_or_else(|| day.to_owned(), |(y, m, d)| format!("{}{comma} {}", weekday(days(y, m, d)), plain_date(y, m, d, y)))
 }
 
 /// "Season 2, episode 5" as it is. A show that goes by days sends a day, "2026-12-24", which is said as people say it.
@@ -533,6 +534,9 @@ mod tests {
         assert_eq!(dated_shortly("2026-12-21"), ("21 Dec".into(), true));
         assert_eq!(dated_shortly("2026-12-22"), ("22 Dec".into(), false));
         assert_eq!(dated_with_weekday("2026-12-22"), "Tuesday 22 December");
+        write_like(Habits::of("en-US", "1,234,567.5", true));
+        assert_eq!((dated_with_weekday("2026-12-22"), dated_shortly("2026-12-21").0), ("Tuesday, December 22".into(), "Dec 21".into()));
+        write_like(Habits::english());
     }
 
     #[test]

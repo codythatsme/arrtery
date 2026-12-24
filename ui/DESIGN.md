@@ -100,13 +100,37 @@ Every line leads to one question on a page of its own, laid out the same everywh
 - What the screen changes at once, it changes back when the server says no, and says why.
 - An order is two buttons beside each line, not something to drag.
 
+## A press answers at once
+
+Whatever is pressed is done on screen before the server has heard of it: what was stopped, answered or forgotten leaves its list, a copy that was chosen is on its way, a chip is chosen. When the server says no, it comes back where it was, and why stands beside it in amber until they go somewhere else; a word that goes by itself after four seconds is not enough for that. `Model::settle` does this for every list, so that none of them can do it another way. An answer that was already on its way is not believed, because it was given before they pressed.
+
+What can be done with one thing in a list is behind a press on it, as with an episode. Only one is unfolded at a time.
+
+## What is going on
+
+Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. The news stands under its days, each line with its time.
+
+## Questions
+
+There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. Each answer says under it what it will do. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
+
+## Requests
+
+For a thumb: the poster, who asked and when, what it is, what it takes and what is free, and then *Yes* and *No* across the whole width. *Smaller or sharper* unfolds look and size, and the button then says what it gives: *Yes, in 1080p, small*. What does not fit is amber, and still the owner's to say. The people who ask stand below, because after the third yes to somebody one wants to say it once.
+
+## Who is watching
+
+What is watched right now is on Home, after what waits for an answer: who, what, how far, in which room, and how it gets there in words: *Played as it is*, *The picture is converted. The tablet cannot play this kind of video.* It goes on by itself between two words from the server. Which program it is, how fast, and from which address is behind a press: an address says where somebody is. When nobody watches, nothing is on its way and nobody asks, the page says so in a sentence, and that is all.
+
+There are two charts, in `look/charts.rs`, and a third needs a question somebody really has. *Hours a day* has a column for each of the last 28 days, because four weeks have the same days in them. *By person* and *By title* are bars, longest first. All of them are in one quiet hue, since they only say how much; the day that is still running has the accent. The days are one stop for the keyboard and a screen reader, a slider that says *Tuesday 22 December: 3 h 52 min*; a mouse and a finger walk through them as well, and what they point at is written above. The number stands beside every bar, so nobody has to measure one.
+
 ## The first day
 
 What was in the folders before arrtery came is not called new: until something arrives the front page says *Your library is here.* A show with an episode nobody can place is found from there too.
 
 After setup the front page says how far it is, *412 of 1,596 recognised*, and fills with posters, newest first. It says that nothing is moved or changed, and that the page can be closed. When nobody outside answers, the bar loses its colour and the line under it says why and until when.
 
-A folder nobody can name is a question to itself: its name, what makes it unclear, and guesses as posters. So are the names of its first videos, because *final_v3_really.mp4* says at once what a folder does not. One press answers and the next one comes. *Ask me later* and *Leave it alone* are always there, and so is a search for what nobody guessed.
+A folder nobody can name is one of the [questions](#questions): its name, what makes it unclear, and guesses as posters. So are the names of its first videos, because *final_v3_really.mp4* says at once what a folder does not. One press answers and the next one comes. *Ask me later* and *Leave it alone* are always there, and so is a search for what nobody guessed.
 
 When a folder is full of the other kind, there is one question in place of all of those: *Did you swap the folders?*, with one button that swaps them.
 
@@ -116,7 +140,7 @@ Something may lie in the folders that has no name yet. A search that would find 
 
 The search in the library goes on below it: *Everything there is*. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. What does not fit on the disk is said above the button. There is one main button, and it says what it gets.
 
-On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it. A list of copies says of each, in a sentence, why it is or is not the one. Its raw name is there for those who read such names, last and quiet.
+On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it, with what is really in its file: how sharp and large, which languages, where it is. A list of copies says of each how sharp, how large, how old and from where it is, and in a sentence why it is or is not the one. The best has a check and the main button. Its raw name is there for those who read such names, last and quiet. Of a hundred that will not do, six are shown.
 
 ## Before the app is there
 
