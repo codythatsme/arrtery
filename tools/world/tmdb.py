@@ -3,8 +3,10 @@
 * Films have `title` and `release_date`; shows have `name` and `first_air_date`.
 * A missing date is "" for films and null for shows. A missing picture is null.
 * The key is ?api_key= or `Authorization: Bearer`.
-* It counts some shows differently from TVmaze: Paper Comets is one season of 24, and Orbital Janitors has its
-  pilot among the specials.
+* It counts some shows differently from TVmaze: Paper Comets is one season of 24, Orbital Janitors has its pilot among
+  the specials, The Winter Timetable has a season more, The Great Marrow Contest goes by the year, and Captain Umbrella
+  has two long seasons, and an episode group that counts from the very first.
+* `append_to_response` takes twenty things at most, and more is an error.
 * Pictures are at https://image.tmdb.org/t/p/<size>/<file>. Every size gives the same picture here.
 """
 from .catalogue import COUNTRIES, LANGUAGES, plain
@@ -13,7 +15,7 @@ from .serve import as_json
 
 KEY = "pretend-tmdb-key"
 GENRES = {n: i for i, n in enumerate(["Action", "Adventure", "Animation", "Anime", "Children", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History", "Mystery", "Nature", "Romance", "Science Fiction",
-                                      "Science-Fiction", "Talk Show", "Thriller", "Western", "Music", "War"], 1)}
+                                      "Science-Fiction", "Talk Show", "Thriller", "Western", "Music", "War", "Food"], 1)}
 
 
 class Tmdb:
@@ -57,13 +59,22 @@ class Tmdb:
             hit = [t for t in c.titles if field and str(getattr(t, field)) == bits[1] and (field == "imdb_id" or t.kind == "show")]
             return as_json({"movie_results": [dict(self.brief(t), media_type="movie") for t in hit if t.kind == "film"], "person_results": [], "tv_results": [dict(self.brief(t), media_type="tv") for t in hit if t.kind == "show"],
                             "tv_episode_results": [], "tv_season_results": []})
+        if bits[:2] == ["tv", "episode_group"] and len(bits) == 3:
+            t = next((t for t in c.shows if t.tmdb_style == "arcs" and self.group(t) == bits[2]), None)
+            if not t:
+                return as_json({"success": False, "status_code": 34, "status_message": "The resource you requested could not be found."}, 404)
+            turns = [dict(self.episode(u), order=i) for i, u in enumerate(t.units)]
+            return as_json({"description": "", "episode_count": len(turns), "group_count": 1, "groups": [{"id": "part" + self.group(t), "name": "Season 1", "order": 1, "episodes": turns, "locked": False}], "id": self.group(t), "name": "Absolute", "network": None, "type": 2})
         if bits[0] in ("movie", "tv") and len(bits) >= 2:
             kind = "film" if bits[0] == "movie" else "show"
             t = next((t for t in c.titles if t.kind == kind and str(t.tmdb_id) == bits[1]), None)
             out = t and (self.whole(t) if len(bits) == 2 else self.more(t, bits[2:]))
             if not out:
                 return as_json({"success": False, "status_code": 34, "status_message": "The resource you requested could not be found."}, 404)
-            for extra in [e for e in (r.arg("append_to_response") or "").split(",") if e]:
+            extras = [e for e in (r.arg("append_to_response") or "").split(",") if e]
+            if len(extras) > 20:
+                return as_json({"success": False, "status_code": 27, "status_message": "Too many append to response objects: The maximum number of remote calls is 20."}, 400)
+            for extra in extras:
                 part = self.more(t, extra.split("/"))
                 if part:
                     out[extra] = {k: v for k, v in part.items() if k != "id"}
@@ -113,6 +124,11 @@ class Tmdb:
         return {"air_date": u.day or None, "episode_number": u.tmdb[1], "episode_type": "standard", "id": u.ident, "name": u.name, "overview": "", "production_code": "", "runtime": u.minutes if u.day else None, "season_number": u.tmdb[0],
                 "show_id": u.title.tmdb_id, "still_path": None, "vote_average": 0, "vote_count": 0}
 
+    @staticmethod
+    def group(t):
+        """The name of the one way of counting that somebody made for it."""
+        return "9f00{:020x}".format(t.tmdb_id)
+
     def more(self, t, bits):
         """The answers below /movie/<id> and /tv/<id>."""
         what = bits[0]
@@ -135,6 +151,9 @@ class Tmdb:
             # 1 premiere, 3 cinemas, 4 digital, 5 disc
             home = [at(t.cinema - 20 * 86400, 1, "Harbour Film Festival"), at(t.cinema, 3), at(t.home, 4), at(t.home + 40 * 86400, 5)]
             return {"id": t.tmdb_id, "results": [{"iso_3166_1": t.country, "release_dates": home}] + ([{"iso_3166_1": "US", "release_dates": [at(t.home + 10 * 86400, 4)]}] if t.country != "US" else [{"iso_3166_1": "GB", "release_dates": [at(t.cinema + 7 * 86400, 3)]}])}
+        if what == "episode_groups" and t.kind == "show":
+            one = [{"description": "", "episode_count": len(t.units), "group_count": 1, "id": self.group(t), "name": "Absolute", "network": None, "type": 2}] if t.tmdb_style == "arcs" else []
+            return {"id": t.tmdb_id, "results": one}
         if what == "season" and t.kind == "show" and len(bits) in (2, 4) and bits[1].isdigit():
             units = [u for u in t.units if u.tmdb[0] == int(bits[1])]
             if len(bits) == 4:

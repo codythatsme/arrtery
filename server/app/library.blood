@@ -164,10 +164,21 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Desks, Now
     let units: Vec<UnitSaid> = []
     for u in f.units { units.push(unit_said(f.title, u, around, tracks, seen_by, roots, now)) }
     let unsure: Vec<UnsureSaid> = []
-    for x in store.unsure_names(id)? {
+    // How the videos of one folder are counted is one question, however many hang on it.
+    let alike: Vec<(str, u64)> = []
+    let names = store.unsure_names(id)?
+    for x in names {
+        let why = x.said.clone()
+        let more = if x.name.contains("/") && x.said == core.two_ways_said() { "${core.folder_of(x.name)}|${core.season_named(x.name)}" } else { "" }
+        if more != "" {
+            if alike.any({ a => a.0 == more }) { continue }
+            let beside = names.count({ y => y.said == x.said && core.folder_of(y.name) == core.folder_of(x.name) && core.season_named(y.name) == core.season_named(x.name) }) - 1
+            alike.push((more, beside))
+            if beside > 0 { why = "${x.said} The same is true of ${if beside == 1 { "one more" } else { "$beside more" }} beside it, and what you say here is for all of them." }
+        }
         let could: Vec<UnitNamed> = []
         for i in x.could_be { if f.units.find({ u => u.id == i }) is .Some(u) { could.push(UnitNamed { unit: i.n, label: if f.title.name.kind == .Film { "The film" } else { unit_label(u) }, title: if u.name == unit_label(u) { .None } else { some_text(u.name) }, here: around.files.any({ x => x.units.contains(i) }) }) } }
-        unsure.push(UnsureSaid { name: x.name.clone(), said: x.said.clone(), could_be: could })
+        unsure.push(UnsureSaid { name: x.name.clone(), said: why, could_be: could })
     }
     let bytes: u64 = 0
     for x in around.files { bytes += x.bytes }

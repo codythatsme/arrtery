@@ -4,7 +4,7 @@
     tools/world/posters/make.py --font DIR/Inter-SemiBold.ttf [key …]
 
 Everything is drawn here and in household.py from circles, lines and Inter (SIL Open Font License), so there is nothing to credit.
-Two titles have no poster on purpose: the app must look right without one.
+A few titles have no poster on purpose: the app must look right without one.
 """
 import base64
 import math
@@ -22,7 +22,7 @@ from world.catalogue import Catalogue           # noqa: E402
 from world.posters.household import HOUSEHOLD   # noqa: E402
 
 W, H = 500, 750
-WITHOUT = {"paper-astronaut", "nowhere-street"}
+WITHOUT = {"paper-astronaut", "nowhere-street", "winter-timetable", "marrow-contest", "captain-umbrella"}
 
 
 def c(x, y, r, fill, more=""):
