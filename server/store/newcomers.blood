@@ -352,10 +352,14 @@ pub fn unnamed(kind: Option<arrtery.Kind>, words: str, most: u64) -> Vec<str> ne
 pub fn next_look(root: str) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
     native.value<Option<u64>>(sql"SELECT min(next) FROM newcomer WHERE asked IS NULL AND left IS NULL AND root = $root AND ${is_here()}")?
 }
-/// The next one to look at, if there is one now. The oldest first, and those that had to wait after the others.
+/// The next one to look at, if there is one now. The oldest first, and those that had to wait after the others. Last of
+/// all those that were set aside.
 pub fn next_newcomer(root: str, now: u64) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
-    let found = native.read { mut tx => newcomers_where(mut tx, sql"asked IS NULL AND left IS NULL AND next <= $now AND root = $root AND ${is_here()} ORDER BY next, id LIMIT 1")? }?
-    found.try_pop()
+    native.read { mut tx =>
+        let found = newcomers_where(mut tx, sql"asked IS NULL AND left IS NULL AND next <= $now AND root = $root AND ${is_here()} ORDER BY next, id LIMIT 1")?
+        if found.is_empty() { found = newcomers_where(mut tx, sql"asked IS NOT NULL AND tries > 0 AND left IS NULL AND next <= $now AND root = $root AND ${is_here()} ORDER BY next, id LIMIT 1")? }
+        found.try_pop()
+    }?
 }
 pub fn get_newcomer(id: u64) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
     let found = native.read { mut tx => newcomers_where(mut tx, sql"id = $id")? }?
@@ -381,6 +385,11 @@ pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64) needs 
 }
 /// Nobody answered. This one waits until `next`, and behind those that do not wait.
 pub fn delay_newcomer(id: u64, next: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE newcomer SET next = $next, tries = tries + 1 WHERE id = $id")? }
+/// A list answers about others and never about this one. Nobody waits for it any longer: the owner can say what it is, and
+/// it is tried again at `next` all the same. Until somebody says something, `tries` is what tells it from a question.
+pub fn set_aside(id: u64, said: str, next: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, next = $next, tries = tries + 1 WHERE id = $id")?
+}
 /// The owner says what it is. It is looked at again at once.
 pub fn tell_newcomer(id: u64, what: GuessDoc) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.run(sql"UPDATE newcomer SET told = ${std.json.encode(what)}, title = NULL, asked = NULL, left = NULL, next = 0, tries = 0 WHERE id = $id")?.changed > 0
@@ -427,7 +436,7 @@ fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed
     }
     for f in folders { match_captions(mut tx, root, f)? }
     for u in unsure { put_unsure(mut tx, title.n, u, now)? }
-    tx.run(sql"UPDATE newcomer SET title = ${title.n}, asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(unsure)} WHERE id = $id")?
+    tx.run(sql"UPDATE newcomer SET title = ${title.n}, asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(unsure)}, tries = 0 WHERE id = $id")?
     tidy_newcomers(mut tx)?
 }
 fn unsure_said(all: Vec<Unsure>) -> str {
