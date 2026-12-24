@@ -115,14 +115,13 @@ fn Spot.stands(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery
     let there = std.sys.Fs.list(r.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, r.path, s.whose) }
     if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Snag { cause: .Storage, said: "The folder with your ${s.whose} is empty, and it was not before. $WAITS" } }
 }
-/// A name that leads out of a grabber's folder, or anywhere through a link: nobody knows what is behind it. In our own
-/// folders links are the owner's, who has several disks, and they are followed as everywhere.
+/// Fails when a link on the way leads out of a grabber's folder: nobody knows what is behind it. In our own folders links
+/// are the owner's, who has several disks, and they are followed as everywhere.
 fn Spot.straight(s: Spot) needs { std.sys.Fs } fails { arrtery.Snag } {
     if s.root.is_some() { return }
     let top = std.sys.Fs.resolve(s.top) catch { std.sys.IoError { kind, .. } => fail gone(kind, s.top, s.whose) }
     let real = std.sys.Fs.resolve(s.folder()) ?? return
-    let should = above_of(joined(top, s.below))
-    if real != should && core.nfc(real) != core.nfc(should) { fail arrtery.Snag { cause: .Setup, said: "“${s.below}” in the folder with finished downloads leads somewhere else, and arrtery does not follow it." } }
+    if real != top && !real.starts_with(if top == "/" { "/" } else { "$top/" }) { fail arrtery.Snag { cause: .Setup, said: "“${s.below}” in the folder with finished downloads leads somewhere else, and arrtery does not follow it." } }
 }
 
 // ---- looking
@@ -323,7 +322,7 @@ fn make_folders(top: str, below: str, whose: str) needs { native.Disk } fails { 
 fn in_words(t: native.DiskTrouble, whose: str) -> arrtery.Snag {
     let said = match t.why {
         .Full => "The disk with your $whose became full on the way. Nothing is lost. Make some room, and it goes on by itself."
-        .Refused => "arrtery may not write into the folder with your $whose. Give the user it runs as permission to read and write there. (${t.said})"
+        .Refused => if whose == "downloads" { "arrtery may not take what was downloaded. Give the user it runs as permission to read and write where the downloader puts it. (${t.said})" } else { "arrtery may not write into the folder with your $whose. Give the user it runs as permission to read and write there. (${t.said})" }
         .Away => "The disk with your $whose does not answer. $WAITS"
         .TooLarge => "The disk with your $whose takes no file larger than 4 GB, because it is formatted as FAT32. Any newer format takes them."
         .Busy => "Somebody is using a file in the folder with your $whose just now, and the disk does not let go of it. arrtery tries again."
@@ -339,7 +338,12 @@ fn in_words(t: native.DiskTrouble, whose: str) -> arrtery.Snag {
 /// What is behind a link stays: only the link goes.
 fn remove_at(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
     s.straight()?
-    let was_there = take_away(s.path(), 0) catch { t => fail in_words(t, s.whose) }
+    let was_there = try { take_away(s.path(), 0)? } catch { native.DiskTrouble { why, said } => {
+        // Something in it has a name that is no text, as old archives have them. A download goes all the same.
+        if why != .Taken || s.root.is_some() { fail in_words(native.DiskTrouble { why, said }, s.whose) }
+        std.sys.Fs.remove_tree(s.path()) catch { std.sys.IoError { kind, .. } => fail gone(kind, s.path(), s.whose) }
+        true
+    } }
     if !was_there {
         s.stands()?
         return

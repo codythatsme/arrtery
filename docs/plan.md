@@ -63,6 +63,7 @@ Small, known, and nobody's milestone yet.
 - `core.Sources` has no layer yet; `Ledger`, `Library`, `Names` and `Disk` have. No loop looks after a grabber yet.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
+- Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
 - While a large file is copied to another disk its grabber is not looked at. Everything else goes on.
 - A film in a language that nobody asked for is not refused when only the inside says so, though it is known then.
 - A film copied as a disc with `.vob` files is not seen at all.
