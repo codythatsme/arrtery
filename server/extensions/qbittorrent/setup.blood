@@ -1,0 +1,65 @@
+/// How this qBittorrent is set up: how old it is, where it puts things, and what of it would hurt.
+namespace qbittorrent
+
+struct Setup {
+    api: u64 = 0                          // 2.11.4 as 2_011_004
+    hints: Vec<str> = []
+    folder: str = ""                      // where it puts things that nobody said anything about
+    finds_others: bool = false            // it looks for people who have something without asking a tracker
+}
+/// The first with tags. 4.2.
+const OLDEST: u64 = 2_003_000
+
+fn version_of(said: str) -> u64 {
+    let n = said.trim().split(".").map({ p => std.num.parse_u64(p) ?? 0 })
+    std.num.min(n.get_cloned(0) ?? 0, 999) * 1_000_000 + std.num.min(n.get_cloned(1) ?? 0, 999) * 1_000 + std.num.min(n.get_cloned(2) ?? 0, 999)
+}
+
+const TEN_MINUTES: u64 = 600_000_000_000
+fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let now = std.sys.Clock.now()
+    let known = memory.with { mut m => m.setup_at_hand(now) }
+    if known is .Some(s) { return s.clone() }
+    let said = std.text.from_utf8_lossy(get(c, memory, "app/webapiVersion")?)
+    let s = Setup { api: version_of(said) }
+    if s.api < 2_000_000 || said.len() > 40 { fail c.stranger() }
+    if s.api < OLDEST { fail snag(.Setup, "This qBittorrent is too old. arrtery needs 4.2 or newer, because older ones have no tags.") }
+    let wishes = get(c, memory, "app/preferences")?
+    let doc = std.json.Doc.parse_bytes(wishes) catch { std.json.Bad { .. } => fail c.stranger() }
+    let p = doc.root()
+    s.folder = arrtery.text(p, "save_path")
+    s.finds_others = arrtery.yes(p, "dht")
+    s.hints = hints_from(p, s.api)
+    memory.with { mut m =>
+        m.setup = .Some(s.clone())
+        m.setup_at = now
+    }
+    s
+}
+fn Memory.setup_at_hand(m: Memory, now: u64) -> Option<Setup> { if now < m.setup_at + TEN_MINUTES { m.setup.clone() } else { .None } }
+
+/// Settings that would hurt, in the order in which they do.
+fn hints_from(p: std.json.DocNode, api: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    // Newer ones are told what to do with ours. 1: it takes them out. 3: with their files.
+    if api < 2_012_000 && arrtery.text(p, "max_ratio_act") is "1" | "3" { out.push("qBittorrent takes torrents out when they were shared for long enough (Options, BitTorrent, Seeding Limits), and arrtery may never hear that they were finished. Let it pause them instead. arrtery takes its own out by itself.") }
+    let most = arrtery.number(p, "max_active_downloads")
+    if arrtery.yes(p, "queueing_enabled") && !arrtery.yes(p, "dont_count_slow_torrents") && most > 0 && most < 10 {
+        out.push("qBittorrent downloads no more than $most at once, and counts those that nobody has as well. A few of them, and nothing else moves. Switch on “Do not count slow torrents in these limits” under Options, BitTorrent.")
+    }
+    out
+}
+
+fn is_absolute(path: str) -> bool { path.starts_with("/") || path.starts_with("\\\\") || (path.len() > 1 && path.byte(1) == ':') }
+fn joined(top: str, name: str) -> str {
+    let mark = if top.contains("\\") && !top.contains("/") { "\\" } else { "/" }
+    if top.ends_with("/") || top.ends_with("\\") { "$top$name" } else { "$top$mark$name" }
+}
+/// Where a category puts its torrents: in the folder it was given, or in one of its own name beside the others.
+fn folder_of(category: str, given: str, s: Setup) -> str { if is_absolute(given) { given.clone() } else { joined(s.folder, if given == "" { category } else { given }) } }
+
+fn places_of(kit: arrtery.Kit, s: Setup) -> torrents.Places {
+    torrents.Places { client: "qBittorrent", top: s.folder.clone(), kit: arrtery.Kit { settings: kit.settings.clone(), roots: kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
+}
+/// What arrtery may take things out of: the folder for everything, when that of our category is in it, as it mostly is.
+fn puts(kit: arrtery.Kit, s: Setup, ours: str) -> Option<arrtery.Place> { places_of(kit, s).folder(if arrtery.below(s.folder, ours) { s.folder } else { ours }) }

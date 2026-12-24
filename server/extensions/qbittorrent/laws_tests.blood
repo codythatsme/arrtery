@@ -1,0 +1,100 @@
+/// The laws of every grabber, against the pretend qBittorrent and over the real libcurl.
+namespace qbittorrent
+
+const TICK: str = "{\"advance\": 2}"
+const WORD: str = "pretend-qbittorrent-password"
+const API_KEY: str = "qbt_PretendPretendPretendPreten0"
+
+/// The world outside qBittorrent, and qBittorrent's own window. It asks the world directly and never the layer under test.
+/// `site`: the tracker that has .torrent files (1) or the one that has magnet links (2).
+layer Rig(base: str, site: str): trial.World needs { arrtery.Web, std.sys.Clock } {
+    fn parcel(sort: trial.Sort, name: str) -> Option<arrtery.Parcel> { if sort == .Locked { .None } else { parcel_of(base, site, name, sort == .Dead) } }
+    fn tick() -> () { pull(base, "clock", TICK) }
+    // It stops each torrent with an error, and none of them goes on by itself.
+    fn jam(on: bool) -> () { pull(base, "qbittorrent", "{\"full\": $on}") }
+    fn hide(on: bool) -> () { pull(base, "trouble", "{\"service\": \"qbittorrent\", \"how\": \"${if on { "away" } else { "fine" }}\"}") }
+    fn by_hand(parcel: arrtery.Parcel) -> () { assert added(base, parcel, "somewhere") }
+    fn whole(id: str, name: str) -> bool { is_whole(base, id, name) }
+}
+fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
+    let done: Option<str> = try world.tell(base, path, body)
+    assert done.is_some()
+}
+/// What a person does in its window.
+fn added(base: str, p: arrtery.Parcel, folder: str) -> bool needs { arrtery.Web, std.sys.Clock } {
+    let c = Client { base: "$base/qbittorrent", host: "", name: "admin", secret: WORD.clone(), trust: .Usual }
+    let memory = open_memory(arrtery.Kit { settings: Map.new(), roots: [], home: "" })
+    let home = home_of(base) ?? ""
+    let link = p.kind == torrents.MAGNET
+    let all = [say("savepath", "$home/torrents/qbittorrent/$folder")].to_vec()
+    if link { all.push(say("urls", std.text.from_utf8_lossy(p.body))) }
+    let done: Option<arrtery.Answer> = try upload(c, memory, "torrents/add", all, "torrents", if link { [] } else { p.body.clone() })
+    close_memory(move memory)
+    done is .Some(a) && a.status == 200
+}
+
+/// A post of its own for each name, as one of the trackers hands it out.
+fn parcel_of(base: str, site: str, name: str, dead: bool) -> Option<arrtery.Parcel> needs { arrtery.Web } {
+    let title = "Copperwing.2025.$name.1080p.WEB-DL-TRIAL"
+    let _: Option<str> = try world.tell(base, "posts/new", "{\"name\": \"$title\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"trouble\": \"${if dead { "dead" } else { "" }}\"}")
+    handed_out(base, site, title)
+}
+fn handed_out(base: str, site: str, title: str) -> Option<arrtery.Parcel> needs { arrtery.Web } {
+    let words = std.text.join(title.replace("-", ".").split("."), "+")
+    let list = sent("$base/torznab/$site/api?t=search&q=$words&apikey=pretend-torznab-key")?
+    let text = std.text.from_utf8_lossy(list.body)
+    let item: str = text[text.find("<item>") ?? { return .None }..].clone()
+    let from = (item.find("<link>") ?? { return .None }) + 6
+    let where: str = item[from..item.find("</link>") ?? { return .None }].clone()
+    let a = sent(where.replace("&amp;", "&"))?
+    if a.header("location") is .Some(link) {
+        let t = torrents.read_magnet(link)?
+        return .Some(arrtery.Parcel { kind: torrents.MAGNET.clone(), body: std.bytes.of_str(link), prints: t.prints() })
+    }
+    let t = torrents.read(a.body)?
+    .Some(arrtery.Parcel { kind: torrents.FILE.clone(), body: a.body.clone(), prints: t.prints(), bytes: t.bytes })
+}
+fn sent(url: str) -> Option<arrtery.Answer> needs { arrtery.Web } { try arrtery.Web.send(arrtery.Ask { url: url.clone() }) }
+
+/// Whether the program's own list has all of it.
+fn is_whole(base: str, id: str, name: str) -> bool needs { arrtery.Web } {
+    let about: Option<str> = try world.look(base, "qbittorrent")
+    let doc = std.json.Doc.parse(about ?? "{}") ?? return false
+    let found = false
+    arrtery.each(doc.root(), "torrents", { t => {
+        let mine = false
+        arrtery.each(t, "tags", { x => if x.as_str() == .Some("[$id]") { mine = true } })
+        if mine { arrtery.each(t, "files", { f => if arrtery.text(f, "name") == name && arrtery.yes(f, "whole") { found = true } }) }
+    } })
+    found
+}
+fn home_of(base: str) -> str needs { arrtery.Web } fails { arrtery.Snag } {
+    let about = world.look(base, "")?
+    let doc = std.json.Doc.parse(about) catch { std.json.Bad { .. } => fail snag(.Unclear, "no world") }
+    arrtery.text(doc.root(), "home")
+}
+fn kit_for(base: str) -> arrtery.Kit {
+    let settings = Map.new<str, str>()
+    settings.insert("address", "$base/qbittorrent/")
+    settings.insert("name", "admin")
+    settings.insert("password", WORD.clone())
+    arrtery.Kit { settings, roots: [arrtery.Root { id: "machine", theirs: "/" }], home: "" }
+}
+
+test "qBittorrent keeps the laws of every grabber, whichever it is and however it is given a torrent" {
+    // Its age, the tracker, and what somebody signs in with.
+    for (version, site, word) in [("5.2.0", "1", WORD.clone()), ("5.2.0", "2", API_KEY.clone()), ("5.3.0", "1", API_KEY.clone()), ("5.0.4", "2", WORD.clone()), ("4.6.7", "1", WORD.clone()), ("4.2.5", "2", WORD.clone())] {
+        provide { std.sys.Host, native.C } {
+            let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+            defer python.abort()
+            provide { native.Curl(.OnlyThisMachine, "") } {
+                world.tell(base, "qbittorrent", "{\"seconds\": 6, \"version\": \"$version\"}")?
+                let kit = kit_for(base)
+                kit.settings.insert("password", word.clone())
+                provide { Rig(base, site), Qbittorrent(kit) } { trial.first()? }
+                provide { Rig(base, site), Qbittorrent(kit) } { trial.second()? }
+                assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+            }
+        }
+    }
+}
