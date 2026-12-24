@@ -158,8 +158,9 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Now } fail
     let s = core.summary(f.title, f.units, around, now)
     let tracks = store.tracks_of(id.n)?
     let seen_by = store.watchers(id.n)?
+    let roots = store.roots()?
     let units: Vec<UnitSaid> = []
-    for u in f.units { units.push(unit_said(f.title, u, around, tracks, seen_by, now)) }
+    for u in f.units { units.push(unit_said(f.title, u, around, tracks, seen_by, roots, now)) }
     let unsure: Vec<UnsureSaid> = []
     for x in store.unsure_names(id)? {
         let could: Vec<UnitNamed> = []
@@ -201,7 +202,7 @@ fn want_said(wants: Vec<core.Want>) -> str {
     if yes.any({ w => w.of is .New }) { return "new" }
     if yes.is_empty() { "none" } else { "some" }
 }
-fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, now: u64) -> UnitSaid {
+fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, roots: Vec<store.Root>, now: u64) -> UnitSaid {
     let s = core.status(t, u, a, now)
     // Of several copies the sharpest is shown.
     let file: Option<FileSaid> = .None
@@ -212,7 +213,8 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
         if rank <= best { continue }
         best = rank
         let mine = tracks.filter({ x => x.file == f.id.n }).map({ x => TrackSaid { kind: x.kind.clone(), language: x.language.clone(), inside: x.inside } })
-        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, tracks: mine })
+        let top = if roots.find({ r => r.id == f.place.root }) is .Some(r) { "${r.path}/" } else { "" }
+        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path: "$top${f.place.path}", tracks: mine })
     }
     let (got, bytes): (Option<u64>, Option<u64>) = (.None, .None)
     if s.is == .Fetching {

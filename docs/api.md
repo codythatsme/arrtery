@@ -59,6 +59,8 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `POST` | `/api/orders` | `{unit, offer}`: fetch this one. |
 | `POST` | `/api/titles/{id}/match` | Settles an unsure match: `{name, units}` or `{name, never: true}`. `unsure` in a title has the names, and one with a `/` in it is a video in a folder. Each of its `could_be` has the episode's `label` and `title`, and says whether it is `here`. |
 
+A unit's `file` says where it is (`path`, as arrtery sees it) and what is in it: `tracks`, inside the file or beside it.
+
 A title's `want` reads back as `all`, `new`, `none`, or `some` when only seasons or episodes were asked for. A copy whose sharpness nobody knows has the look `unknown`.
 
 A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetching`, `filing`, `here`, `suspect`. With it come `said` (why, in words) and `next_try`. A title's `status` is that of its most pressing unit: `filing`, `fetching`, `ordered`, `suspect`, `wanted`, `here`, `not_out`, `unwanted`, in that order.
@@ -69,16 +71,17 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 |---|---|---|
 | `GET` | `/api/orders` | What is being fetched and what is next, with progress and reasons. |
 | `DELETE` | `/api/orders/{id}` | `?then=next\|stop` |
-| `GET` | `/api/strays` | Finished things nobody ordered. `POST /api/strays/{id}` `{do: "file" \| "forget"}` |
-| `GET` | `/api/wants?state=asked` | Waiting for a yes. |
-| `POST` | `/api/wants/{id}` | `{do: "approve" \| "decline", look?, size?}` |
+| `GET` | `/api/strays` | Finished things in a grabber that nobody ordered. `title` and `label` say what each looks like, and are null when nothing we know fits; then `can_file` is false. `where` is what the grabber is called. `POST /api/strays/{id}` `{do: "file" \| "forget"}`: into the library, or not shown again. Forgetting deletes nothing. |
+| `GET` | `/api/wants?state=asked` | Waiting for a yes. `part` is `all`, `new`, `season` or `one`, and `label` names the season or episode. `about_bytes` is what it takes in the usual look and size, or null when nobody can tell. |
+| `POST` | `/api/wants/{id}` | `{do: "approve" \| "decline", look?, size?}`. With `look` and `size`, always both, the title gets that for its own. |
 | `GET` | `/api/requesters` | People who ask, through what, and how often they did. `PUT …/{id}` `{approve: "always" \| "ask"}`. |
 | `GET` | `/api/now` | Who is watching what. |
-| `GET` | `/api/plays?who=&title=&after=` | What was watched. |
+| `GET` | `/api/plays?who=&title=&after=` | What was watched, newest first. `who` is the `id` of a person in the answer. `minutes` is time spent watching, `part` how far they got (0 to 1), and `watched` whether that counts as seen. `title` is null when it was never in the library, and `name` is what the media server called it. |
+| `GET` | `/api/plays/totals?days=&who=` | The same added up, for the last so many days: `days`, one for each, also those without a play; `people` and `titles`, most watched first. |
 | `GET` | `/api/overview` | For the front page: totals, a daily series, what is new (`fresh`, newest first, and `found` when it was in the folders before arrtery came) and what comes out soon (`soon`). A `label` is "Season 2, episode 5", or a day where a show goes by its days. |
-| `GET` | `/api/questions` | What only the owner can say: downloads or files that vanished all at once, a missing password, or which episode a finished video is. |
-| `POST` | `/api/questions/{id}` | `{removed: true \| false}`, `{password}`, or as for `match` above |
+| `GET` | `/api/questions` | What only the owner can say and nothing goes on without, first what holds up a download. `kind` is `jobs_gone` or `files_gone` (vanished all at once), `password`, or `episode` (which one a finished download is). Every one has the same fields: `where` is the grabber or folder, `names` the first few things it is about and `more` how many there are beyond them, `order` the order it holds up. What is in the folders already and has no name is asked for by `/api/recognition` and `match`. |
+| `POST` | `/api/questions/{id}` | `{removed: true \| false}`; `{password}`, or `{never: true}` when nobody knows it, and another copy is tried; or as for `match` above. |
 | `GET` | `/api/suggestions` | Things to delete or replace. `POST …/{id}` `{do: "yes" \| "no"}` |
 | `GET` | `/api/news?after=` | What happened, newest first. |
 | `GET` | `/api/health` | Every connection and root, and its snag if it has one. |
-| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`. A comment at least every half minute keeps the line open. |
+| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `questions`, `strays`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters` and `keys`. `playing` carries `/api/now`. A comment at least every half minute keeps the line open. |
