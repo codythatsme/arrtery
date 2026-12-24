@@ -168,14 +168,14 @@ pub fn Sheet.clean(mut s: Sheet, host: str) {
     cues: u64                             // without those that advertise, whoever put them there
     first_ms: u64 = 0
     last_ms: u64 = 0                      // when the last of them ends
-    jumps: u64 = 0
+    halves: bool = false                  // the times begin anew in the middle
     adverts: u64 = 0
     language: str = ""                    // as far as the words say. Empty: they do not
     sure: bool = false
     alone: bool = false                   // and it is not one of its near kin either
 }
 pub fn Sheet.facts(s: Sheet) -> Facts {
-    let f = Facts { cues: 0, jumps: s.jumps, adverts: s.adverts }
+    let f = Facts { cues: 0, adverts: s.adverts }
     let words = ""
     for c in s.cues {
         if without_adverts(c.text) == "" && c.text != "" { continue }
@@ -184,6 +184,8 @@ pub fn Sheet.facts(s: Sheet) -> Facts {
         f.last_ms = std.num.max(f.last_ms, c.to)
         if words.len() < ENOUGH_WORDS { words.push(c.text); words.push(" ") }
     }
+    // Signs in ASS stand wherever their maker put them, and one line out of order says nothing.
+    f.halves = s.form != .Ass && s.back * 5 > s.cues.len()
     let g = tongue_of(words)
     f.language = g.language.clone()
     f.sure = g.sure

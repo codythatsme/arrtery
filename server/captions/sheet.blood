@@ -10,7 +10,7 @@ pub struct Sheet {
     form: Form
     cues: Vec<Cue> = []                   // by when they begin
     styled: bool = false                  // where the words stand matters, so it stays as it is
-    jumps: u64 = 0                        // how often it went back by more than a minute, as it was written
+    back: u64 = 0                         // cues that stood more than a minute behind where the ones before them had got to
     adverts: u64 = 0                      // cues that only advertised, and are gone
     priv lines: Vec<str> = []
 }
@@ -123,8 +123,8 @@ fn number_before(lines: Vec<str>, from: u64, end: u64) -> Option<u64> {
 fn Sheet.settle(mut s: Sheet) {
     let furthest: u64 = 0
     for c in s.cues {
-        // Two halves in one file: the second begins at nothing again.
-        if c.from + 60_000 < furthest { s.jumps += 1; furthest = c.from }
+        // Of two halves in one file the second begins at nothing again.
+        if c.from + 60_000 < furthest { s.back += 1 }
         furthest = std.num.max(furthest, c.from)
     }
     s.cues.sort_by({ (a: Cue, b: Cue) -> Ordering => {

@@ -11,6 +11,7 @@
 * A login gives a token, good for 24 hours, and the host to use from then on: another one for who pays, which is a
   switch here (`vip=1`).
 * On /download almost everything is a 406: a used up quota, a wrong file_id, and a token that is no good any more.
+* What people upload is often no good. `/world/subtitles` makes any of them so: see SPOILT.
 """
 import hashlib
 import urllib.parse
@@ -25,6 +26,11 @@ DEFAULTS = {"ai_translated": "include", "machine_translated": "exclude", "hearin
 QUOTA = 20
 UNNAMED = 5
 SPEAKS = ["en", "es", "de", "fr", "nl"]
+SPOILT = {
+    "missing": "nobody has uploaded them yet", "gone": "they are listed, and cannot be fetched", "tongue": "they are in another language than they say", "short": "they stop after a third",
+    "long": "they are for something that runs longer", "halves": "two halves in one file", "empty": "nothing but advertisements", "page": "a page of the site in their place",
+    "old": "in a code page of Windows, with its line ends", "adverts": "advertisements between the lines",
+}
 
 
 class OpenSubtitles:
@@ -34,6 +40,7 @@ class OpenSubtitles:
         self.links = {}
         self.tokens, self.vip = {}, False           # token -> when it was given
         self.anonymous, self.unnamed = False, 0     # whether the key allows it, and how many went that way today
+        self.spoilt = {}                            # number -> what is wrong with them
 
     def answer(self, r, refuse):
         path = r.path.rstrip("/")
@@ -87,8 +94,8 @@ class OpenSubtitles:
             v = ",".join(sorted(v.split(",")))
         return v.lower()
 
-    def subtitles(self, unit):
-        """Everything there is for one unit: [(id, language, post or None, traits)]. Always the same."""
+    def subtitles(self, unit, hidden=False):
+        """Everything there is for one unit: [(id, language, post or None, traits)]. Always the same, but for those that are `missing`."""
         posts = [p for p in self.world.posts if unit in p.units and len(p.units) <= 2 and p.posted <= self.world.now()]
         out = []
         for n, lang in enumerate(SPEAKS):
@@ -103,7 +110,33 @@ class OpenSubtitles:
             if unit.title.language == "en":
                 out.append((self.number(unit, 8, 2), "en", posts[-1], {"foreign_parts_only": True}))
                 out += [(self.number(unit, 9, m), "en", p, {}) for m, p in enumerate(posts[:1])]
-        return out
+        return [s for s in out if hidden or self.spoilt.get(s[0]) != "missing"]
+
+    def everything(self, title=None, unit=None, language=None):
+        """For the strings: also those that nobody can find just now."""
+        return [(u, s) for t in self.world.catalogue.titles for u in t.units if title in (None, t.key) and unit in (None, u.key) for s in self.subtitles(u, True) if language in (None, s[1])]
+
+    def words(self, unit, s):
+        """What is in the file, as bytes."""
+        number, lang, _, traits = s
+        how, minutes = self.spoilt.get(number), unit.minutes
+        if how == "page":
+            return b"<!DOCTYPE html><title>Too many requests</title> 1 --> 2"
+        if how == "tongue":
+            lang = "es" if lang != "es" else "de"
+        if traits.get("foreign_parts_only"):
+            return video.srt(minutes, lang, most=3).encode()
+        text = video.srt(minutes * 2 if how == "long" else max(1, minutes // 3) if how == "short" else minutes, lang, bool(traits.get("hearing_impaired")))
+        if how == "halves":
+            half = video.srt(max(2, minutes // 2), lang)
+            text = half + "\n" + half
+        if how == "empty":
+            text = "1\n00:00:05,000 --> 00:00:09,000\nAdvertise your product or brand here\ncontact www.example-subs.org today\n"
+        if how == "adverts":
+            text = "0\n00:00:01,000 --> 00:00:09,000\nWatch any video online with Example-SUBS\nFree Browser extension: www.example-subs.org\n\n" + text
+        # What the site itself puts in, for those who do not pay.
+        text += "\n9999\n{}\nSupport us and become VIP member\nto remove all ads from www.OpenSubtitles.com\n".format("00:00:00,500 --> 00:00:00,900")
+        return text.replace("\n", "\r\n").encode("cp1252", "replace") if how == "old" else text.encode()
 
     @staticmethod
     def number(unit, n, m):
@@ -180,9 +213,9 @@ class OpenSubtitles:
             self.left, self.used = left, used
         else:
             self.unnamed = used
-        unit, (_, lang, post, traits) = found
-        text = video.srt(unit.minutes, lang, bool(traits.get("hearing_impaired")))
+        unit, (_, lang, post, _traits) = found
+        text = self.words(unit, found[1])
         token = hashlib.sha1("{} {} {}".format(number, used, signed_in).encode()).hexdigest()
         name = (post.name if post else unit.title.key) + "." + lang + ".srt"
-        self.links[token] = (text.encode(), self.world.now())
+        self.links[token] = (text, self.world.now() - (4 * 3600 if self.spoilt.get(int(number)) == "gone" else 0))
         return as_json(dict({"link": "https://www.opensubtitles.com/download/{}/subfile/{}".format(token, urllib.parse.quote(name)), "file_name": name, "requests": used, "remaining": left, "message": "Your quota will be renewed in {} ({} UTC) ".format(words, iso(self.renews, "%Y-%m-%d %H:%M:%S"))}, **when))

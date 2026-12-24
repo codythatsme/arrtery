@@ -103,11 +103,11 @@ LINES = {
 }
 
 
-def srt(minutes, lang, deaf=False):
+def srt(minutes, lang, deaf=False, most=None):
     def stamp(s):
         return "{:02d}:{:02d}:{:02d},000".format(int(s) // 3600, int(s) // 60 % 60, int(s) % 60)
     lines, out = LINES.get(lang, LINES["en"]), []
-    count = max(5, int(minutes * 2))
+    count = most or max(5, int(minutes * 2))
     for i in range(count):
         at = 20 + i * (minutes * 60 - 60) / count
         text = lines[i % len(lines)]
