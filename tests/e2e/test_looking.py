@@ -73,6 +73,19 @@ class Looking(E2E):
         db.close()
         self.eventually(self.everything_is_open, wait=60, what="every video to be opened")
 
+    def test_a_disk_that_is_nearly_full_is_said_to_be(self):
+        self.server.env["ARRTERY_ROOM"] = "42"
+        self.server.restart()
+        self.move_in()
+        films = self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films" and r["snag"]), what="the notice")
+        self.assertEqual((films["there"], films["free_bytes"], films["snag"]["cause"]), (True, 42_000_000_000, "storage"))
+        self.assertEqual(films["snag"]["said"], "The disk with your films has 42 GB free. arrtery leaves 50 GB of it alone. Make some room, and it goes on by itself.")
+        self.assertEqual(self.api("GET", "/api/folders")["films"]["said"], films["snag"]["said"])
+        # Somebody makes room.
+        self.server.env["ARRTERY_ROOM"] = "300"
+        self.server.restart()
+        self.eventually(lambda: all(r["there"] and not r["snag"] for r in self.api("GET", "/api/health")["roots"]), what="no notice")
+
 
 if __name__ == "__main__":
     unittest.main()
