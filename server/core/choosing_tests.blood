@@ -101,6 +101,26 @@ test "whoever wants another copy does not get the same one again" {
     let v = decide(b, all)
     assert v[0].at == 1 && v[0].good() && v[0].replaces && v[0].units == [u(101)] && v[1].no == [No.Here]
 }
+test "the copy there is is no better than itself, and a repair is one only once" {
+    let h = a_house()
+    let o = Order { post: "Harbour.Lights.S01E01.REPACK2.1080p.WEB.H264-EXAMPLE", group: "EXAMPLE", ..an_order([u(101)]) }
+    h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+    let _ = h.take(o, "job", place("done", "job"), true, .None)
+    let kept = h.films.clone()
+    assert kept.len() == 1 && kept[0].repack == 2 && kept[0].post == o.post
+    let b = Board { advanced: Advanced { replace_by_itself: true }, needed: [], have: kept.clone(), ..a_board(1) }
+    let same = a_post(o.post, [u(101)])
+    same.read.repack = 2
+    same.read.group = "EXAMPLE"
+    let next = a_post("Harbour.Lights.S01E01.REPACK3.1080p.WEB.H264-EXAMPLE", [u(101)])
+    next.read.repack = 3
+    next.read.group = "EXAMPLE"
+    let v = decide(b, [same.clone(), next])
+    assert v[0].at == 1 && v[0].good() && v[0].replaces && v[1].no == [No.NotBetter]
+    // Even when nothing is known of the copy but its name.
+    b.have[0].repack = 0
+    assert decide(b, [same])[0].no == [No.NotBetter]
+}
 test "what is looked for before it is out may have been posted before that" {
     let t = a_film(1)
     let x = a_unit(t, 1, .At { secs: JAN + 9 * DAY })
