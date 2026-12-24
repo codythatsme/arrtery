@@ -337,5 +337,10 @@ fn heir_in(mut tx: native.Tx, p: OwnText) -> Option<Heir> needs { native.Db } fa
     let opened = tx.value<u64>(sql"SELECT count(*) FROM inside WHERE file = ${f.id.n} AND bytes = ${f.bytes} AND at > 0")? > 0
     .Some(Heir { file: f, opened, served: tracks.any({ t => p.need.met_by(t) }) })
 }
+/// Whether something that arrtery put beside another copy, or beside this one when it was elsewhere, may go with this file.
+pub fn may_inherit(file: core.FileId) -> bool needs { native.Db } fails { native.DbTrouble } {
+    for p in adrift()? { if heir_of(p)? is .Some(h) && h.file.id == file { return true } }
+    false
+}
 /// It was seen in its place after all.
 pub fn text_seen(p: OwnText) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"INSERT OR IGNORE INTO caption(root, path) VALUES (${p.at.root}, ${p.at.path})")? }
