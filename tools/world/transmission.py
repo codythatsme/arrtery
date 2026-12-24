@@ -71,8 +71,10 @@ class Transmission(Client):
     # The API --------------------------------------------------------------------------------------------------
 
     def answer(self, r, refuse):
-        if r.path.rstrip("/") != "/transmission/rpc":
-            return Reply(200, "<!DOCTYPE html><html><head><title>Transmission Web Interface</title></head></html>", "text/html") if r.path.startswith("/transmission/web") else None
+        # All of it is below /transmission/, which is also what this world calls it.
+        path = r.path[len("/transmission"):] if r.path.startswith("/transmission/") else r.path
+        if path.rstrip("/") != "/rpc":
+            return Reply(200, "<!DOCTYPE html><html><head><title>Transmission Web Interface</title></head></html>", "text/html") if path.startswith("/web") else None
         if refuse or not self.open and r.header("Authorization") != "Basic " + base64.b64encode("{}:{}".format(USER, PASSWORD).encode()).decode():
             return Reply(401, "<h1>401: Unauthorized</h1>", "text/html", [("WWW-Authenticate", 'Basic realm="Transmission"')])
         if r.header("X-Transmission-Session-Id") != self.session:

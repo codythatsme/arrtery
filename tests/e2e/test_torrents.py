@@ -176,6 +176,30 @@ class Alone(Torrents):
         self.assertEqual((self.torrent("Slow.Thunder")["tags"], self.torrent("Slow.Thunder")["stopped"]), ([], False))
 
 
+class OtherClient(Torrents):
+    """The same with Transmission, and with magnet links."""
+    sites = ("torznab2",)
+    grabbers = ("transmission",)
+
+    def client(self, **change):
+        return self.world("transmission", **change)
+
+    def test_a_film_and_a_season_come_are_shared_and_go(self):
+        film, show = self.ask_for("copperwing"), self.ask_for("moth-department", want="season", season=2)
+        self.ready(film)
+        self.eventually(lambda: len([u for u in self.units(show).values() if u["status"] == "here"]) == 8, wait=60)
+        self.eventually(lambda: self.orders()["now"] == [])
+        self.assertTrue(all(os.stat(os.path.join(self.films, f)).st_nlink == 2 for f in self.on_disk(self.films)))
+        self.eventually(lambda: not [t for t in self.torrents() if [l for l in t["tags"] if l.startswith("[")]])
+        self.world("clock", advance="7d")
+        n = len(self.torrents())
+        self.never(lambda: len(self.torrents()) < n, wait=2)
+        self.world("clock", advance="8d")
+        self.eventually(lambda: not self.torrents())
+        self.assertEqual((len(self.on_disk(self.films)), len(self.on_disk(self.tv))), (1, 8))
+        self.no_strangers()
+
+
 class Dying(Torrents):
     def test_killed_when_the_client_hears_of_it_there_is_still_one_of_everything(self):
         for n, (contains, when) in enumerate((("torrents/add", "before"), ("torrents/add", "after"), ("torrents/deleteTags", "before"), ("torrents/deleteTags", "after"))):

@@ -11,7 +11,7 @@ class Fetching(Library):
     sites = ("newznab",)
     grabbers = ("sabnzbd",)
     # What somebody fills in, by what the world calls them.
-    FORMS = {"torznab": ("torznab", "address", "key"), "torznab2": ("torznab", "address", "key"), "qbittorrent": ("qbittorrent", "address", "name", "password"), "sabnzbd": ("sabnzbd", "address", "key")}
+    FORMS = {"torznab": ("torznab", "address", "key"), "torznab2": ("torznab", "address", "key"), "qbittorrent": ("qbittorrent", "address", "name", "password"), "transmission": ("transmission", "address", "name", "password"), "sabnzbd": ("sabnzbd", "address", "key")}
 
     def setUp(self):
         super().setUp()

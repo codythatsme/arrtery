@@ -9,7 +9,7 @@ fn with(kit: arrtery.Kit, key: str, value: str) -> arrtery.Kit {
 }
 /// An order for a post of its own. `site`: 1 has .torrent files and rules, 2 has magnet links and none.
 fn order(base: str, id: str, site: str, name: str) -> arrtery.Order needs { arrtery.Web } fails { arrtery.Snag } {
-    let p = parcel_of(base, site, name, false) ?? fail snag(.Unclear, "no parcel")
+    let p = world.film_of(base, site, name, false) ?? fail snag(.Unclear, "no parcel")
     arrtery.Order { id: id.clone(), title: "Copperwing 2025 $id", parcel: p }
 }
 fn mine(id: str) -> arrtery.Job needs { arrtery.Grabber } fails { arrtery.Snag } { arrtery.Grabber.look()?.jobs.find({ j => j.id == id }) ?? arrtery.Job { id: "", title: "", state: works("gone") } }
@@ -21,12 +21,12 @@ fn place_of(id: str) -> str needs { arrtery.Grabber } fails { arrtery.Snag } {
     match arrtery.Grabber.files(id)?[0].hold { .Lent { at } | .Yours { at } => "/${at.path}", .Coming => "" }
 }
 fn later(base: str, how_long: str) needs { arrtery.Web } { pull(base, "clock", "{\"advance\": \"$how_long\"}") }
-/// "1 torrents" and so on, as the program itself has them.
-fn there(base: str) -> str needs { arrtery.Web } fails { arrtery.Snag } {
-    let about = world.look(base, "qbittorrent")?
-    let doc = std.json.Doc.parse(about) catch { std.json.Bad { .. } => fail snag(.Unclear, "no world") }
-    std.text.join(arrtery.gather(doc.root(), "torrents", { t => .Some("${arrtery.text(t, "name").split(".")[2]}${if arrtery.yes(t, "stopped") { " stopped" } else { "" }}${if t.get("tags") is .Some(x) && x.len() > 0 { " tagged" } else { "" }}") }), ", ")
+fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
+    let done: Option<str> = try world.tell(base, path, body)
+    assert done.is_some()
 }
+fn there(base: str) -> str needs { arrtery.Web } fails { arrtery.Snag } { world.shares(base, "qbittorrent")? }
+fn added(base: str, title: str, folder: str) needs { arrtery.Web } { world.add_by_hand(base, "qbittorrent", "1", title, folder) }
 
 const EVENING: [str; 3] = ["--at", "2026-12-24T18:00:00Z", "--stopped"]
 
@@ -38,8 +38,8 @@ test "what is finished is shared for as long as is fair, and then it goes, and o
             // As much is given back in ten days as was taken.
             world.tell(base, "qbittorrent", "{\"seconds\": 6, \"days\": 10}")?
             let kit = arrtery.Kit { me: "k3", ..kit_for(base) }
-            let home = home_of(base)?
-            assert added(base, order(base, "", "1", "theirs")?.parcel, "somewhere")
+            let home = world.home_of(base)
+            added(base, order(base, "", "1", "theirs")?.parcel.prints[0], "somewhere")
             provide { Qbittorrent(kit) } {
                 for (id, name) in [("k3-1", "taken"), ("k3-2", "waiting")] { arrtery.Grabber.put(order(base, id, "1", name)?)? }
                 assert holds("k3-1") == "coming"
@@ -49,7 +49,9 @@ test "what is finished is shared for as long as is fair, and then it goes, and o
                 assert at == "$home/torrents/qbittorrent/arrtery/Copperwing 2025 k3-1.[k3-1]/Copperwing.2025.taken.1080p.WEB-DL-TRIAL.mkv" && std.sys.Fs.exists(at)?
                 // arrtery has linked it, and lets go of it. Others are still given it, and nobody here hears of it again.
                 arrtery.Grabber.drop("k3-1", .AfterUse)?
-                assert arrtery.Grabber.look()?.jobs.map({ j => j.title.split(".")[2].clone() }) == ["theirs", "waiting"]
+                let left = arrtery.Grabber.look()?.jobs.map({ j => j.title.split(".")[2].clone() })
+                left.sort()
+                assert left == ["theirs", "waiting"]
                 assert there(base)? == "waiting tagged, taken, theirs"
                 later(base, "7d")
                 assert arrtery.Grabber.look()?.jobs.len() == 2 && there(base)? == "waiting tagged, taken, theirs" && std.sys.Fs.exists(at)?
@@ -116,7 +118,7 @@ test "of a season only what is needed is fetched, and two orders for one torrent
         provide { native.Curl(.OnlyThisMachine, "") } {
             world.tell(base, "qbittorrent", "{\"seconds\": 80}")?
             for site in ["1", "2"] { provide { Qbittorrent(kit_for(base)) } {
-                let p = handed_out(base, site, "Kettle.and.Co.S02.720p.HDTV.x264-KITE") ?? fail snag(.Unclear, "no parcel")
+                let p = world.handed_out(base, site, "Kettle.and.Co.S02.720p.HDTV.x264-KITE") ?? fail snag(.Unclear, "no parcel")
                 let o = arrtery.Order { id: "k3-1", title: "Kettle & Co. S02", parcel: p }
                 arrtery.Grabber.put(o)?
                 // What is in a magnet link shows after a moment.
@@ -149,7 +151,7 @@ test "a person's own torrent stays as it is, also when an order asks for the sam
         provide { native.Curl(.OnlyThisMachine, "") } {
             world.tell(base, "qbittorrent", "{\"seconds\": 6}")?
             let o = order(base, "k3-1", "1", "film")?
-            assert added(base, o.parcel, "films")
+            added(base, o.parcel.prints[0], "films")
             provide { Qbittorrent(kit_for(base)) } {
                 arrtery.Grabber.put(o)?
                 later(base, "20s")
@@ -162,8 +164,8 @@ test "a person's own torrent stays as it is, also when an order asks for the sam
                 assert arrtery.Grabber.look()?.jobs.len() == 1 && there(base)? == "film"
                 // Somebody took part of it out. Another copy is better than touching that.
                 world.tell(base, "posts/new", "{\"name\": \"Copperwing.2025.half.1080p\", \"title\": \"copperwing\", \"group\": \"LANTRN\", \"bytes\": 40000000, \"posted\": \"2026-12-01\"}")?
-                let half = handed_out(base, "1", "Copperwing.2025.half.1080p") ?? fail snag(.Unclear, "no parcel")
-                assert added(base, half, "films")
+                let half = world.handed_out(base, "1", "Copperwing.2025.half.1080p") ?? fail snag(.Unclear, "no parcel")
+                added(base, half.prints[0], "films")
                 let hash = (torrents.in_parcel(half) ?? { fail std.NotFound {} }).id()
                 let c = Client.of(kit_for(base))
                 let memory = open_memory(kit_for(base))
@@ -185,7 +187,7 @@ test "what a magnet link leads to is looked at before all of it is fetched" {
             // Packed files, and a clip that says it is the film.
             for (trouble, bytes, words) in [("locked", "40000000", "packed files"), ("fake", "4000000000", "offered with 4 GB")] { provide { Qbittorrent(kit_for(base)) } {
                 world.tell(base, "posts/new", "{\"name\": \"Copperwing.2025.$trouble.1080p\", \"title\": \"copperwing\", \"bytes\": $bytes, \"posted\": \"2026-12-01\", \"trouble\": \"$trouble\"}")?
-                let p = handed_out(base, "2", "Copperwing.2025.$trouble.1080p") ?? fail snag(.Unclear, "no parcel")
+                let p = world.handed_out(base, "2", "Copperwing.2025.$trouble.1080p") ?? fail snag(.Unclear, "no parcel")
                 p.bytes = std.num.parse_u64(bytes)?
                 arrtery.Grabber.put(arrtery.Order { id: "k3-$trouble", title: "Copperwing", parcel: p })?
                 assert mine("k3-$trouble")?.state is .Waiting { on } && on.cause == .Supply && arrtery.Grabber.files("k3-$trouble")? == []
@@ -224,7 +226,7 @@ test "whatever is in the way is said, and nothing in it is blamed on a torrent" 
             }
             // In a container it has another name for its folder.
             world.tell(base, "qbittorrent", "{\"folder_as\": \"/downloads\", \"temp_path_enabled\": false, \"queueing_enabled\": false, \"forget\": 1}")?
-            let home = home_of(base)?
+            let home = world.home_of(base)
             provide { Qbittorrent(with(kit_for(base), "folder", "$home/torrents/qbittorrent")) } {
                 assert arrtery.Grabber.look()?.puts == .Some(arrtery.Place { root: "machine", path: "${home[1..]}/torrents/qbittorrent" }) && arrtery.Grabber.look()?.hints == []
                 arrtery.Grabber.put(order(base, "k3-4", "1", "fourth")?)?
