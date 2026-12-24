@@ -42,7 +42,7 @@ class Qbittorrent(Client):
         self.categories, self.tags = {}, []
         self.prefs = {"queueing_enabled": False, "max_active_downloads": 3, "max_active_torrents": 5, "max_active_uploads": 3, "dont_count_slow_torrents": False, "max_ratio_enabled": False, "max_ratio": -1,
                       "max_seeding_time_enabled": False, "max_seeding_time": -1, "max_ratio_act": 0, "temp_path_enabled": False, "incomplete_files_ext": False, "auto_tmm_enabled": False, "excluded_file_names_enabled": False,
-                      "excluded_file_names": "", "web_ui_max_auth_fail_count": 5, "web_ui_ban_duration": 3600, "dht": True}
+                      "excluded_file_names": "", "web_ui_max_auth_fail_count": 5, "web_ui_ban_duration": 3600, "dht": True, "torrent_stop_condition": "None", "start_paused_enabled": False}
         self.temp = os.path.join(world.home, "torrents", "qbittorrent-temp")
 
     def api(self):
@@ -198,7 +198,11 @@ class Qbittorrent(Client):
             s.category = category
         if self.api() >= (2, 6, 2):
             self.tag(s, r.arg("tags") or "")
-        s.stopped = r.arg("stopped" if self.api() >= (2, 11) else "paused") == "true"
+        # What nobody says goes by what its owner has set for all of them.
+        said = r.arg("stopped" if self.api() >= (2, 11) else "paused")
+        s.stopped = said == "true" if said is not None else self.prefs["start_paused_enabled"]
+        if (r.arg("stopCondition") or self.prefs["torrent_stop_condition"]) != "None":
+            s.stopped = True
         if self.api() >= (2, 8, 1):
             s.ratio_limit, s.time_limit = float(r.arg("ratioLimit", -2)), int(r.arg("seedingTimeLimit", -2))
         if self.api() >= (2, 12):

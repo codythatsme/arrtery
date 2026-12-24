@@ -114,6 +114,18 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 
 What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), and `Disk`, `Names` and `Sources` (`app`, over `native`, `parse` and the extensions). `app.Disk.Rooted` is the disk, and wants to be told where grabbers put things: `app.Overheard` around each of them does that. `core.ledger_laws` says what a ledger must keep; run it against every one.
 
+## Torrents
+
+Three extensions, and nothing in `core` knows what a torrent is: `torznab` finds them, `qbittorrent` and `transmission` fetch them. What both programs have in common is in `server/shared/torrents`, as pure rules over plain structs, so another program needs only the words for it.
+
+- **One torrent is there once, however many want it.** An order travels as a tag, `[k3-17]`, and in the name of the folder its torrent gets for itself. The tag goes when the order is over; the folder's name stays and says for good that arrtery began this and may end it. So nothing about sharing has to be remembered here, and a restart, or weeks without arrtery, change nothing.
+- **What a person added is theirs**, also when an order asks for the same torrent: it gets a tag, which goes again, and nothing else is touched. When they switched some of its files off, another copy is looked for.
+- **Lent while it is shared, yours after that.** The library gets a second name for the file, or a copy on another disk, as soon as that file is whole. When sharing is over the program is told to stop, and what nobody has taken yet is moved. What was let go is deleted with its files once it was shared for long enough.
+- **For how long** is one choice with a default that needs no question: until as much is given back as was taken, and two weeks at most. What a site asks for comes with the parcel (`Parcel.extras`) and goes first. In qBittorrent both are the torrent's own limits, where a person sees and may change them. Transmission knows no limit of days, so there a label says what was meant and arrtery counts.
+- **One that nobody has** waits with `Supply`, whatever its site said about how many share it. Somebody who promises and sends nothing does not make it look alive (`Notes.gets_nowhere`). After ten minutes another is tried beside it, and after six hours it is given up, a day or three for what matters less.
+- **A source looks into what it hands over.** A `.torrent` has to hold a video of about the size that was promised. A magnet link says nothing, so the same is asked as soon as somebody has told the program what is in it.
+- **A folder that was one order's own stays behind empty**, weeks after arrtery let go of what was in it. Once a day `app.clear_husks` removes those whose order has been over for a day. No grabber has to know of it.
+
 ## Looking and fetching
 
 `server/app/fetching.blood` starts a task for each connected source and grabber, and three more.
