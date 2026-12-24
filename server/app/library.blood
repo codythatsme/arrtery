@@ -53,7 +53,7 @@ fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Finds, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     match route {
         TITLES => .Some(titles(req)?)
         TITLE => .Some(title(id_in(req)?)?)
@@ -201,7 +201,7 @@ fn want_said(wants: Vec<core.Want>) -> str {
     if yes.any({ w => w.of is .New }) { return "new" }
     if yes.is_empty() { "none" } else { "some" }
 }
-fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, now: u64) -> UnitSaid {
+fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.TrackLine>, seen_by: Vec<store.Watcher>, now: u64) -> UnitSaid needs { Desks } {
     let s = core.status(t, u, a, now)
     // Of several copies the sharpest is shown.
     let file: Option<FileSaid> = .None
@@ -219,6 +219,8 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
         for o in a.orders { if o.is_live() && o.units.contains(u.id) && o.job is .Some(j) && j.bytes > 0 {
             got = .Some(j.got)
             bytes = .Some(j.bytes)
+            // The numbers stand beside it.
+            s.said = if seconds_left(o) is .Some(n) { said_left(n) } else if j.state is .Working { doing } { doing.clone() } else { s.said.clone() }
         } }
     }
     let n = u.number(.Aired)
@@ -231,8 +233,9 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
 
 // ---- asking
 
-@derive(std.Json) struct NewAsked { kind: str, ids: Vec<PairSaid>, want: str, season: Option<u32>, quality: Option<ChoiceOf> }
-@derive(std.Json) struct WantAsked { want: str, season: Option<u32>, unit: Option<u64> }
+/// `early`: look for it at once, though it is not out yet.
+@derive(std.Json) struct NewAsked { kind: str, ids: Vec<PairSaid>, want: str, season: Option<u32>, quality: Option<ChoiceOf>, early: Option<bool> }
+@derive(std.Json) struct WantAsked { want: str, season: Option<u32>, unit: Option<u64>, early: Option<bool> }
 
 fn how_much(want: str, season: Option<u32>, unit: Option<u64>) -> store.Ask fails { No } {
     match want {
@@ -260,6 +263,7 @@ fn ask_for(req: http.Request) -> http.Response needs { native.Db, Catalogues, Se
     let had = store.title_by_ids(kind, ids)?
     let lead = Catalogues.lead(kind)
     let id = store.ask_for(store.NewTitle { kind, lead: lead.clone(), name: "", ids: ids.clone() }, ask, own, now)?
+    if a.early == .Some(true) { store.want_early(id)? }
     if had is .None {
         // Whoever asked has just seen its name, so it has one from the start.
         if Searches.recall(kind, ids) is .Some(f) {
@@ -288,6 +292,7 @@ fn want(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails
     let id = id_in(req)?
     let a = body_of<WantAsked>(req)?
     if !store.want_title(id, how_much(a.want, a.season, a.unit)?, Now.seconds())? { fail no_title() }
+    if a.early == .Some(true) { store.want_early(id)? }
     Bell.changed(["titles", "title:${id.n}", "overview"])
     done()
 }
@@ -302,21 +307,23 @@ fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { 
         }
     }
     if !store.choose_for(id, own)? { fail no_title() }
+    // What would not do before may do now.
+    if store.folio(id)? is .Some(f) { store.look_soon(f.units.map({ u => u.id }))? }
     Bell.changed(["title:${id.n}"])
     done()
 }
 
 @derive(std.Json) struct MatchAsked { name: str, units: Option<Vec<u64>>, never: Option<bool> }
-fn match_name(req: http.Request) -> http.Response needs { native.Db, Bell, Now } fails { native.DbTrouble, No } {
+fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let a = body_of<MatchAsked>(req)?
     let units = a.units ?? []
     if a.name == "" || a.name.len() > 1_000 { fail bad("name", "Say which name.") }
     if units.is_empty() && a.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
-    if store.folio(id)? is .None { fail no_title() }
+    let f = store.folio(id)? ?? { fail no_title() }
     let mine: Vec<core.UnitId> = if a.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }
-    if !store.settle_name(id, a.name, mine, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") }
-    Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders"])
+    if !settle_match(f, a.name, mine, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") }
+    Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders", "questions"])
     done()
 }
 

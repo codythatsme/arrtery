@@ -43,6 +43,9 @@ pub struct Round {
 @derive(Copy) struct Changed {}
 
 const GONE_AFTER: u32 = 3
+/// Looks closer together than this count as one. Clients take a job from one list to another in their own time, and a
+/// look may come at any moment, because somebody pressed something.
+const APART: u64 = 5
 /// The most time one look may add to `Order.still`. While arrtery was off, nobody was watching whether things moved.
 const STEP: u64 = 10 * MINUTE
 const LOCKED_FOR: u64 = 7 * DAY
@@ -253,8 +256,10 @@ fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arr
 fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
     let told = o.called(me)
     if o.stage != .Held || o.absent >= GONE_AFTER || v.jobs.any({ j => j.id == told }) { return }
+    if o.absent > 0 && now < o.looked + APART && now >= o.looked { return }
     if o.absent == 0 { o.together = together && !o.is_adopted() }
     o.absent += 1
+    o.looked = now
     let ask = o.together && o.absent == GONE_AFTER
     keep(mut o, if ask { told_people(o, .Question, "every download vanished at once. Did you remove them?", now) } else { quiet() })?
 }
