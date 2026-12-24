@@ -70,6 +70,35 @@ pub fn hear(known: Vec<Wished>, all: Vec<arrtery.Wish>, now: u64) -> Hearing {
     h
 }
 
+/// What to do with what is on a list already when it is looked at for the first time. Somebody's list of years is not what
+/// they want to see tonight, and two hundred films at once fill a disk.
+@derive(Copy, Eq, Show) pub enum Beginning {
+    Usual       // nobody said: all of it when it is a few things, and otherwise what is added from now on
+    All
+    New         // only what is added from now on
+    NotMine     // nothing of the owner's own list, now or later. What others add is asked about as always
+}
+const BEGINNINGS: [(str, Beginning); 4] = [("usual", .Usual), ("all", .All), ("new", .New), ("none", .NotMine)]
+pub fn Beginning.from_text(s: str) -> Option<Beginning> {
+    for (word, b) in BEGINNINGS { if word == s { return .Some(b) } }
+    .None
+}
+pub fn Beginning.text(b: Beginning) -> str {
+    for (word, x) in BEGINNINGS { if x == b { return word.clone() } }
+    "usual"
+}
+/// More than this is not what somebody put there this week.
+pub const A_FEW: u64 = 10
+/// Whether a wish that nobody has heard of before is left alone. `first`: the list was never looked at. `all`: how many are on
+/// it then. `stranger`: the first that is heard of this person there, and `theirs` how many they have.
+pub fn Beginning.passes(b: Beginning, own: bool, first: bool, all: u64, stranger: bool, theirs: u64) -> bool {
+    if b == .All { return false }
+    if own && b == .NotMine { return true }
+    if first { return b == .New || all > A_FEW }
+    // The owner's list was empty before, so they have just filled it.
+    !own && stranger && theirs > A_FEW
+}
+
 /// What is true when somebody asks for all of a title.
 @derive(Copy, Eq, Show) pub struct Asking {
     owner: bool = false                   // the owner's own list

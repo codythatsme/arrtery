@@ -3,7 +3,7 @@
 use crate::api::Failure;
 use crate::api::asks::{self, NewConnection};
 use crate::api::types::*;
-use crate::look::parts::{Button, Field, Loud, chip, chips, notice, sign};
+use crate::look::parts::{Button, Field, Loud, answer, answers, chip, chips, notice, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::{Model, to_field};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -43,6 +43,12 @@ pub struct Form {
     pub failed: Option<Failure>,
     /// It works, and it is saved.
     pub done: Option<Connection>,
+    /// There is much on the list already, and only they can say what counts of it.
+    pub asks: Option<OnList>,
+    /// And what they said.
+    pub begin: Option<String>,
+    /// So many titles were on the list before, and are left alone.
+    passed: u64,
     /// What it said when it was opened.
     was: NewConnection,
 }
@@ -66,6 +72,13 @@ impl Form {
             tried: None,
             failed: None,
             done: None,
+            asks: None,
+            passed: was.and_then(|c| c.list.as_ref()).map_or(0, |l| l.passed),
+            begin: was.and_then(|c| c.list.as_ref()).map(|l| match l.begin.as_str() {
+                "usual" if l.passed > 0 => "new".into(),
+                "usual" => "all".into(),
+                said => said.into(),
+            }),
             was: NewConnection::default(),
             part,
         };
@@ -117,7 +130,7 @@ impl Form {
         }
         settings.extend(self.switch.iter().map(|(k, on)| (k.clone(), on.to_string())));
         settings.extend(self.choice.iter().map(|(k, v)| (k.clone(), v.clone())));
-        NewConnection { part: self.part.id.clone(), settings, ticket: self.ticket.clone() }
+        NewConnection { part: self.part.id.clone(), settings, ticket: self.ticket.clone(), begin: self.begin.clone() }
     }
 
     /// The first thing still missing.
@@ -182,8 +195,12 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
         let Some(form) = m.form.as_mut().filter(|f| f.part.id == part && f.busy) else { return };
         match reply {
             Ok(tried) if tried.ok => {
+                let much = tried.list.filter(|l| l.count > A_FEW && form.id.is_none() && form.begin.is_none());
                 form.tried = Some(tried);
-                if and_keep {
+                if and_keep && much.is_some() {
+                    form.asks = much;
+                    form.busy = false;
+                } else if and_keep {
                     keep(m, new);
                 } else {
                     form.busy = false;
@@ -202,6 +219,50 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
             }
         }
     });
+}
+
+/// This many titles are what somebody put on a list this month, and nobody has to be asked about them.
+const A_FEW: u64 = 10;
+
+/// They said what counts of what is on their list. Nothing else was missing.
+fn begins(m: &mut Model, how: &str) {
+    let Some(form) = &mut m.form else { return };
+    form.asks = None;
+    form.busy = true;
+    form.begin = Some(how.to_owned());
+    let new = form.connection();
+    keep(m, new);
+}
+
+/// Somebody has a list of years. All of it at once is rarely what they mean, so the first answer is what happens when nobody
+/// says anything.
+pub fn beginning(l: &Look, on: OnList) -> El {
+    let others = on.count - on.yours.min(on.count);
+    let all = match (on.yours, others) {
+        (0, _) => "Each of them waits for your yes.".to_owned(),
+        (_, 0) => "arrtery looks for all of them at once.".to_owned(),
+        (yours, others) => format!(
+            "arrtery looks for your {} at once. The {} of others wait for your yes.",
+            crate::words::thousands(yours as i64),
+            crate::words::thousands(others as i64)
+        ),
+    };
+    let new = answer(
+        l,
+        "new",
+        "Only what is added from now on",
+        Some("What is on it now stays there, and arrtery leaves it alone. You can still take it later, in Settings."),
+        |m: &mut Model, _: &mut Tx| begins(m, "new"),
+    );
+    let whole = answer(l, "all", "Everything on it", Some(&all), |m: &mut Model, _: &mut Tx| begins(m, "all"));
+    let none = answer(
+        l,
+        "none",
+        "Nothing of mine",
+        Some("Only what others add counts, and waits for your yes. Your own list is left alone, now and later."),
+        |m: &mut Model, _: &mut Tx| begins(m, "none"),
+    );
+    answers(l, "What arrtery should go by", [new, whole, none])
 }
 
 fn keep(m: &mut Model, new: NewConnection) {
@@ -423,6 +484,34 @@ pub fn fields(l: &Look, form: &Form) -> El {
                 out = out.child(field.build(l, move |m: &mut Model| m.form.as_mut().and_then(|f| f.text.get_mut(&key)), connect, eye));
             }
         }
+    }
+    if let Some(now) = form.begin.as_deref().filter(|_| form.id.is_some()) {
+        let ways = [("new", "Only what is added from now on"), ("all", "Everything on it"), ("none", "Nothing of mine")];
+        let left = form.done.as_ref().and_then(|c| c.list.as_ref()).map_or(form.passed, |l| l.passed);
+        let said = match (now, left) {
+            ("new", 1..) => format!("arrtery leaves {} alone that were on it before.", crate::words::count(left as i64, "title")),
+            ("none", _) => "Your own list is left alone. What others add waits for your yes.".into(),
+            _ => String::new(),
+        };
+        out = out.child(
+            col()
+                .key("begin")
+                .w_full()
+                .gap(10.0)
+                .child(l.small_strong("What counts of the list").a11y_hidden())
+                .child(chips(
+                    "What counts of the list",
+                    ways.map(|(how, words)| {
+                        chip(l, format!("begin-{how}"), words, how == now, move |m: &mut Model| {
+                            touched(m);
+                            if let Some(form) = &mut m.form {
+                                form.begin = Some(how.to_owned());
+                            }
+                        })
+                    }),
+                ))
+                .child_if((!said.is_empty()).then(|| l.small(said))),
+        );
     }
     if folded {
         out = out.child(row().child(Button::new("more", "More choices", Loud::Soft).small().go(l, |m: &mut Model| {

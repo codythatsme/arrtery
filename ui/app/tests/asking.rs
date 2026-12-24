@@ -239,6 +239,52 @@ fn an_episode_unfolds_to_what_can_be_done_with_it() {
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/orders/o7f3a?then=stop");
 }
 
+/// Somebody with three hundred films that match sees at once that there is one more, and need not scroll past all of theirs.
+#[test]
+fn what_else_there_is_is_named_before_the_library_ends() {
+    let mut page = example("titles.json");
+    let one = page["titles"][0].clone();
+    page["titles"] = (0..60)
+        .map(|i| {
+            let mut card = one.clone();
+            (card["id"], card["title"]) = ((2000 + i).into(), format!("Moth number {i}").into());
+            card
+        })
+        .collect();
+    (page["total"], page["next"]) = (300.into(), "2059-60".into());
+    let stage = Stage::new(&[("GET /api/titles", Says::Body(200, page.to_string()))]);
+    let mut rt = open(&stage, Route::Library);
+    rt.update(|m, _| {
+        m.search = TextEdit::new("moth");
+        m.look_for();
+        m.find();
+    });
+    settle(&mut rt);
+    see(&rt, "300 titles match");
+    see(&rt, "The Moth Department, Grandmother Versus the Moon,");
+    see(&rt, "are not in your library.");
+    assert!(!sees(&rt, "Everything there is"));
+    press(&mut rt, "button", "Show them");
+    see(&rt, "Everything there is");
+    press_starting(&mut rt, "link", "The Moth Department, 2025");
+    assert_eq!(rt.state.route, Route::Found(Kind::Show, "tvmaze:900044".into()));
+}
+
+/// One episode that nobody has can be left out without giving up the show.
+#[test]
+fn looking_for_one_episode_can_be_stopped() {
+    let mut show = example("title.json");
+    let unit = &mut show["seasons"][0]["units"][3];
+    (unit["status"], unit["said"], unit["file"]) = ("wanted".into(), "Nobody has it.".into(), serde_json::Value::Null);
+    let stage = Stage::new(&[("GET /api/titles/12", Says::Body(200, show.to_string()))]);
+    let mut rt = open(&stage, Route::Title(12));
+    press_starting(&mut rt, "button", "Episode 4, Undertow");
+    press(&mut rt, "button", "Stop looking: episode 4");
+    let put = sent(&stage, Method::Post).remove(0);
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/titles/12/want", json!({"want": "none", "unit": 1213})));
+    see(&rt, "arrtery stops looking for this one.");
+}
+
 #[test]
 fn a_copy_can_be_chosen_by_hand_and_each_says_why() {
     let stage = Stage::new(&[]);

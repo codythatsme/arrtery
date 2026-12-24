@@ -161,3 +161,50 @@ test "the first day ends when everything was looked at, once" {
         assert news.len() == 1 && news[0].said == "arrtery went through your folders and knows 2 videos. One needs a word from you."
     } }
 }
+/// The same list, and about one of them it never gets any further.
+layer Grudge(all: Vec<arrtery.Facts>, about: str): arrtery.Catalogue {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } { provide { PretendList(all, .None) } { arrtery.Catalogue.search(words, kind)? } }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+        if name.ids.any({ p => p.value == about }) { fail arrtery.Snag { cause: .Unclear, said: "The list stumbled." } }
+        provide { PretendList(all, .None) } { arrtery.Catalogue.facts(name)? }
+    }
+}
+/// Goes on for so long, looking every quarter of an hour.
+fn read_from(mut r: Reading, at: u64, looks: u64) needs { native.Db, Catalogues, Errands, Doings, Bell, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    for i in 0..looks { provide { Now.At(at + i * 900) } {
+        for _ in 0u64..20 { if !read_one(mut r)? { break } }
+        finish_first(mut r)?
+    } }
+}
+test "one that a list always fails for is set aside, the first day ends without it, and it is tried again every day" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent } {
+        furnish()?
+        stock("tv", ["Tin Orchard/Season 1/Tin Orchard S01E01.mkv", "The Glass Parish (2008)/Season 1/The Glass Parish S01E01.mkv"])?
+        stock("films", [])?
+        let (began, r) = (1_798_134_000u64, Reading {})
+        provide { Grudge(known_things(), "12"), Catalogues.Only("list") } { read_from(mut r, began, 5)? }
+        let open = store.asked_newcomers(0, 9)?
+        assert open.len() == 1 && open[0].folder == "Tin Orchard" && open[0].said.contains("The list stumbled.")
+        assert store.setting(FIRST_DONE)? is .Some(_) && Doings.now().snag(.Show) is .None && known(.Show)?.len() == 1
+        // Not again and again.
+        let tries = open[0].tries
+        provide { Grudge(known_things(), "12"), Catalogues.Only("list") } { read_from(mut r, began + 10_000, 20)? }
+        assert store.asked_newcomers(0, 9)?[0].tries == tries
+        provide { Grudge(known_things(), "12"), Catalogues.Only("list") } { read_from(mut r, began + 90_000, 2)? }
+        assert store.asked_newcomers(0, 9)?[0].tries == tries + 1
+        provide { PretendList(known_things(), .None), Catalogues.Only("list") } { read_from(mut r, began + 190_000, 1)? }
+        assert store.asked_newcomers(0, 9)?.is_empty() && known(.Show)?.len() == 2
+    } }
+}
+test "a list that says nothing at all is not one title's fault" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent } {
+        furnish()?
+        stock("tv", ["Tin Orchard/Season 1/Tin Orchard S01E01.mkv"])?
+        stock("films", [])?
+        let r = Reading {}
+        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "It is away." })), Catalogues.Only("list") } { read_from(mut r, 1_798_134_000, 30)? }
+        assert store.asked_newcomers(0, 9)?.is_empty() && store.setting(FIRST_DONE)? is .None && Doings.now().snag(.Show) is .Some(_)
+        provide { PretendList(known_things(), .None), Catalogues.Only("list") } { read_from(mut r, 1_798_234_000, 1)? }
+        assert store.setting(FIRST_DONE)? is .Some(_) && known(.Show)?.len() == 1
+    } }
+}

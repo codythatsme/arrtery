@@ -490,6 +490,11 @@ pub fn scenes() -> Vec<Scene> {
             .act(choose("plex"))
             .act(form::knock)
             .act(|m, _| form::look_through(m, "t-5d0c2f".into())),
+        Scene::new("settings-list-of-years", Route::Setting(Corner::Connect(Role::Requests)))
+            .with("POST /api/connections/try", Says::File("try.list.json"))
+            .act(|m, _| m.form.as_mut().unwrap().by_hand = true)
+            .act(|m, _| typed(m, "token", "example-token"))
+            .act(form::connect),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
         setup("setup-5-grabber-wrong", Step::Grabber).with("POST /api/connections/try", Says::File("try.failed.json")).act(choose("sabnzbd")).act(sab).act(form::connect),
@@ -545,6 +550,11 @@ pub fn scenes() -> Vec<Scene> {
             m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.name != "holiday 2019").map(|u| format!("folder-{}", u.id)).collect();
         }),
         Scene::new("questions-none", Route::Questions),
+        Scene::new("naming", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())),
+        Scene::new("naming-episode", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {
+            m.naming.title = Some(12);
+            m.fetch_title(12);
+        }),
         Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
             .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
@@ -555,6 +565,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-twins", Route::Library).with("GET /api/titles", Says::Body(200, twins())),
         Scene::new("library-empty", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())),
         Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
+        Scene::new("library-search-many", Route::Library).act(|m, _| search_for(m, "moth")),
         Scene::new("library-unnamed", Route::Library)
             .with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"next":null,"unknown":62,"unnamed":["Slow Thunder (2013)","Slow.Thunder.2.2016.1080p.WEB-GRP"]}"#.into()))
             .with("GET /api/health", Says::Body(200, health_without_key()))
@@ -653,6 +664,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connection-tried", Route::Setting(Corner::Connection(3))).act(form::only_try).tall(1000.0, 800.0),
         Scene::new("settings-connection-waits", Route::Setting(Corner::Connection(5))),
         Scene::new("settings-connection-plex", Route::Setting(Corner::Connection(1))),
+        Scene::new("settings-connection-list", Route::Setting(Corner::Connection(4))),
         Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
         Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
@@ -673,6 +685,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-password", Route::Setting(Corner::Password)),
         Scene::new("settings-keys", Route::Setting(Corner::Keys)).act(|m, _| m.desk.sure = Some("key-2".into())),
         Scene::new("settings-key-made", Route::Setting(Corner::Keys)).act(|m, _| m.desk.made = Some(serde_json::from_str(&std::fs::read_to_string(contract().join("key.json")).unwrap()).unwrap())),
+        Scene::new("settings-address", Route::Setting(Corner::Address)),
         Scene::new("settings-about", Route::Setting(Corner::About)).tall(1100.0, 900.0),
     ]
 }

@@ -63,6 +63,25 @@ class Tmdb(WorldCase):
         self.assertEqual([(s["season_number"], s["episode_count"]) for s in mops["seasons"]], [(0, 1), (1, 10)])
         self.assertEqual(self.tmdb("/tv/9500014/season/0")["episodes"][0]["name"], "Pilot")
 
+    def test_seasons_that_are_cut_elsewhere(self):
+        for id, ours, theirs in ((9500016, [8, 16, 8], [(1, 8), (2, 8), (3, 8), (4, 8)]), (9500017, [6, 6, 6], [(2022, 6), (2023, 6), (2024, 6)]), (9500018, [13, 13, 12], [(1, 20), (2, 18)])):
+            self.assertEqual([(s["season_number"], s["episode_count"]) for s in self.tmdb("/tv/{}".format(id))["seasons"]], theirs)
+            all = self.ask("/at/api.tvmaze.com/shows/{}/episodes".format(id - 8600000)).json
+            self.assertEqual([sum(e["season"] == n for e in all) for n in (1, 2, 3)], ours)
+
+    def test_several_seasons_along_with_one_question(self):
+        t = self.tmdb("/tv/9500016", append_to_response="external_ids,season/1,season/3")
+        self.assertEqual((t["external_ids"]["tvdb_id"], len(t["season/1"]["episodes"]), t["season/3"]["episodes"][0]["air_date"]), (8900016, 8, "2023-06-05"))
+        many = ",".join("season/{}".format(n) for n in range(21))
+        self.tmdb("/tv/9500016", status=400, append_to_response=many)
+
+    def test_counted_from_the_very_first(self):
+        self.assertEqual(self.tmdb("/tv/9500016/episode_groups")["results"], [])
+        g, = self.tmdb("/tv/9500018/episode_groups")["results"]
+        self.assertEqual((g["type"], g["episode_count"]), (2, 38))
+        turns = self.tmdb("/tv/episode_group/" + g["id"])["groups"][0]["episodes"]
+        self.assertEqual([(e["order"], e["season_number"], e["episode_number"]) for e in turns][19:21], [(19, 1, 20), (20, 2, 1)])
+
     def test_finding_by_somebody_elses_id(self):
         self.assertEqual([t["id"] for t in self.tmdb("/find/8900001", external_source="tvdb_id")["tv_results"]], [9500001])
         self.assertEqual([t["id"] for t in self.tmdb("/find/tt99000001", external_source="imdb_id")["movie_results"]], [9000001])
@@ -73,7 +92,7 @@ class Tmdb(WorldCase):
         a = self.ask("/at/image.tmdb.org/t/p/w500" + path)
         self.assertEqual((a.status, a.headers["Content-Type"], a.body[:3]), (200, "image/jpeg", b"\xff\xd8\xff"))
         without = [t.key for t in self.world.catalogue.titles if not self.world.has_picture(t)]
-        self.assertEqual(without, ["paper-astronaut", "nowhere-street"])
+        self.assertEqual(without, ["paper-astronaut", "nowhere-street", "winter-timetable", "marrow-contest", "captain-umbrella"])
         self.assertIsNone(self.tmdb("/search/movie", query="paper astronaut")["results"][0]["poster_path"])
 
 

@@ -129,3 +129,29 @@ test "what cannot be read, and trouble over there, is a snag" {
         assert (try arrtery.Catalogue.facts(named("tmdb", "1"))) is .Err(arrtery.Snag { cause: .Offline, .. })
     } }
 }
+
+fn a_season(n: u64) -> str { "\"season/$n\": {\"season_number\": $n, \"episodes\": [{\"id\": ${100 + n}, \"name\": \"E$n\", \"air_date\": null, \"season_number\": $n, \"episode_number\": 1}]}" }
+/// The answer about seasons `from` to `to`, and how it is asked for.
+fn some_seasons(from: u64, to: u64) -> arrtery.Exchange {
+    let (asked, all): (Vec<str>, Vec<str>) = ([], ["\"id\": 7, \"name\": \"Long\""])
+    for n in from..to {
+        asked.push("season/$n")
+        // One of them could not be had. The rest is no worse for it.
+        if n != 21 { all.push(a_season(n)) }
+    }
+    told("/tv/7?append_to_response=${std.text.join(asked, ",")}&api_key=k", "{${std.text.join(all, ", ")}}")
+}
+test "a show of more than twenty seasons is asked for in pieces, and the parts of a count go in their order" {
+    let numbers: Vec<str> = []
+    for n in 0u64..23 { numbers.push("{\"season_number\": $n, \"episode_count\": 1}") }
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        told("/tv/7?append_to_response=external_ids,episode_groups&api_key=k", "{\"id\": 7, \"name\": \"Long\", \"first_air_date\": null, \"seasons\": [${std.text.join(numbers, ", ")}], \"external_ids\": {\"imdb_id\": null, \"tvdb_id\": null}, \"episode_groups\": {\"results\": [{\"id\": \"disc\", \"type\": 3}, {\"id\": \"abs\", \"type\": 2}]}}")
+        some_seasons(0, 20), some_seasons(20, 23)
+        told("/tv/episode_group/abs?api_key=k", r#"{"id": "abs", "type": 2, "groups": [{"name": "Specials", "order": 0, "episodes": [{"id": 100, "order": 0}]}, {"name": "Later", "order": 2, "episodes": [{"id": 101, "order": 0}]}, {"name": "First", "order": 1, "episodes": [{"id": 103, "order": 1}, {"id": 102, "order": 0}]}]}"#)
+    ]) } { provide { Tmdb(kit("k"), OURS) } {
+        let .Some(f) = arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: "tmdb", value: "7" }] })? else { return assert false }
+        assert f.episodes.len() == 22 && f.name.ids.len() == 1 && f.name.year is .None
+        assert f.episodes.slice(0, 5).map({ e => e.absolute }) == [.None, .Some(3u32), .Some(1u32), .Some(2u32), .None]
+        assert arrtery.Canned.unmet() == []
+    } }
+}

@@ -213,7 +213,7 @@ fn back_in_the_browser_goes_one_question_back() {
     let pushed = urls(&mut rt);
     assert!(pushed.len() == 2 && pushed[0].contains("#/setup/1") && pushed[1].contains("#/setup/2"), "{pushed:?}");
     let back = |rt: &mut Runtime<Model>, to: &'static str| {
-        rt.update(move |m, _| m.travelled(to));
+        rt.update(move |m, tx| m.travelled(to, tx));
         settle(rt);
     };
     back(&mut rt, "http://nas:4747/#/setup/1");
@@ -230,6 +230,47 @@ fn back_in_the_browser_goes_one_question_back() {
     assert!(urls(&mut rt).is_empty());
     back(&mut rt, "http://nas:4747/");
     see(&rt, "Where should arrtery look?");
+}
+
+/// The same in Settings: out of the folder or the form, and only then out of the page.
+#[test]
+fn back_in_the_browser_leaves_one_thing_at_a_time_in_settings() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Settings);
+    let urls = |rt: &mut Runtime<Model>| rt.take_history_requests().iter().map(|r| format!("{r:?}")).collect::<Vec<_>>().join(" ");
+    let back = |rt: &mut Runtime<Model>, to: &'static str| {
+        rt.update(move |m, tx| m.travelled(to, tx));
+        settle(rt);
+    };
+    press(&mut rt, "link", "Add a media server");
+    assert!(urls(&mut rt).contains("#/settings/connect/media-server"));
+    rt.click("jellyfin");
+    settle(&mut rt);
+    see(&rt, "Connect your Jellyfin.");
+    assert!(urls(&mut rt).contains("#/settings/connect/media-server/+1"));
+    back(&mut rt, "http://nas:4747/#/settings/connect/media-server");
+    see(&rt, "What do you watch with?");
+    assert_eq!(urls(&mut rt), "", "the browser knows already");
+    back(&mut rt, "http://nas:4747/#/settings");
+    see(&rt, "Add a media server");
+    // Whoever takes the arrow and then the browser's Back wants to leave.
+    press(&mut rt, "link", "Add a media server");
+    rt.click("jellyfin");
+    settle(&mut rt);
+    press(&mut rt, "button", "Back");
+    see(&rt, "What do you watch with?");
+    back(&mut rt, "http://nas:4747/#/settings/connect/media-server");
+    see(&rt, "Add a media server");
+    // Forward leads to the page. What was filled in is not kept.
+    back(&mut rt, "http://nas:4747/#/settings/connect/media-server/+1");
+    see(&rt, "What do you watch with?");
+    // A folder that is being picked.
+    rt.update(|m, tx| m.go(Route::Setting(Corner::Folders), tx));
+    rt.update(|m, _| m.pick(Kind::Film, None));
+    settle(&mut rt);
+    see(&rt, "Use /media");
+    back(&mut rt, "http://nas:4747/#/settings/folders");
+    see(&rt, "Where your shows and films live.");
 }
 
 #[test]

@@ -2,9 +2,9 @@
 //! put it off. One at a time, whatever it is and wherever it comes from.
 
 use super::hand::refused;
+use super::naming;
 use super::page::{missing, soon};
 use super::shell::scroller;
-use super::title::which_episode;
 use super::unclear;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
@@ -58,6 +58,9 @@ impl Asked<'_> {
                     Doubt::Episode => format!("Which episode of {what} is this?"),
                     Doubt::Name if q.is_film() => format!("Is this {}?", q.title.as_ref().map(words::with_year).unwrap_or_default()),
                     Doubt::Name => format!("Which episode of {what} is this?"),
+                    Doubt::Downloads if q.count == 1 => {
+                        format!("Did you remove a download from {}?", q.name.as_deref().unwrap_or("your downloader"))
+                    }
                     Doubt::Downloads => format!("Did you remove everything from {}?", q.name.as_deref().unwrap_or("your downloader")),
                     Doubt::Files => "Did you remove these files?".into(),
                     Doubt::Spoilt if q.title.is_some() => format!("No copy of {what} was any good"),
@@ -126,6 +129,7 @@ impl Model {
     fn put_off_question(&mut self, key: String) {
         self.hand.put_off.push(key);
         self.hand.word = TextEdit::default();
+        self.naming = Default::default();
         self.look_up = TextEdit::default();
         self.finds.forget();
     }
@@ -142,6 +146,7 @@ impl Model {
             Answer::GoOn(false) => "Good. arrtery stops looking for it.",
         };
         let key = q.key();
+        self.naming = Default::default();
         let typed = std::mem::take(&mut self.hand.word);
         self.settle::<Questions>(key, said.into(), asks::settle_question(id, &answer), move |m| m.hand.word = typed, tx);
     }
@@ -225,7 +230,7 @@ pub fn view(m: &Model, l: &Look) -> El {
             Sheet {
                 ask: "Which episode is this?".into(),
                 what: about(l, Some((m, t)), &icons::FOLDER, &t.title, &u.said, std::slice::from_ref(&u.name), 1),
-                body: vec![which_episode(l, &u.could_be, tell, &u.name)],
+                body: vec![naming::which(m, l, id, &u.could_be, tell, &u.name)],
                 never: None,
             }
         }
@@ -304,7 +309,10 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
     let which = || {
         let id = id.clone();
         let tell = move |_: &str, units, m: &mut Model, tx: &mut Tx| m.answer_question(&id, Answer::Is(units), tx);
-        which_episode(l, &q.could_be, tell, "")
+        match &q.title {
+            Some(t) => naming::which(m, l, t.id, &q.could_be, tell, ""),
+            None => super::title::which_episode(l, &q.could_be, tell, "", None),
+        }
     };
     match q.kind {
         Doubt::Password => {
@@ -327,18 +335,32 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
             }
         }
         Doubt::Downloads => Sheet {
-            ask: "Did you remove these?".into(),
+            ask: if q.count == 1 { "Did you remove this?" } else { "Did you remove these?" }.into(),
             what: what(&icons::FETCH),
             body: vec![answers(
                 l,
                 "Did you remove these?",
                 [
-                    answer(l, "no", "No, get them again", Some("arrtery asks for the same ones once more."), tell(Answer::Removed(false))),
+                    answer(
+                        l,
+                        "no",
+                        "No, get them again",
+                        Some(if q.count == 1 {
+                            "arrtery asks for the same one once more."
+                        } else {
+                            "arrtery asks for the same ones once more."
+                        }),
+                        tell(Answer::Removed(false)),
+                    ),
                     answer(
                         l,
                         "yes",
-                        "Yes, I removed them",
-                        Some("They are not fetched again. What is still wanted comes as another copy."),
+                        if q.count == 1 { "Yes, I removed it" } else { "Yes, I removed them" },
+                        Some(if q.count == 1 {
+                            "It is not fetched again. If it is still wanted, another copy comes."
+                        } else {
+                            "They are not fetched again. What is still wanted comes as another copy."
+                        }),
                         tell(Answer::Removed(true)),
                     ),
                 ],

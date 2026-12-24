@@ -27,6 +27,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] Killing arrtery at any point loses nothing and downloads nothing twice (`test_dying.py`), and neither does anything that goes wrong around it (`test_disasters.py`)
 - [x] A root that goes away stops work on that root only, and comes back by itself
 - [x] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
+- [x] A show that two lists count differently gets the episodes its uploads mean, or the owner is asked once for a season (`test_counting.py`)
 
 ## 3. Media servers, requests, overview
 - [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
@@ -50,48 +51,49 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 Importing an existing Sonarr and Radarr setup; a Mac app; long-running anime with split seasons; music.
 
 ## Known gaps
-Small, known, and nobody's milestone yet.
+Small, known, and nobody's milestone yet. The first would hurt people most.
 
-- While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.
-- That a finished copy is flushed to the disk (`ndk_copy_end`) has no test: only a power cut would show it.
-- A downloader that comes back with nothing in its lists while one single download was on its way looks like somebody who removed that one. It is set aside for good, and another upload is fetched. With two or more the owner is asked.
-- Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
-- An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
-- Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
-- The picture beside setup is plain next to the rest of the app.
+**What people would notice**
+
 - arrtery brings no key for TMDB yet (it goes into `OURS` in `server/extensions/tmdb/tmdb.blood`). Until then setup asks for one.
-- What a browser does not say cannot be refused: without https it does not tell where a request comes from, so a page of another program on the same machine can still make it ask (never change) something in the owner's name, and does not see the answer.
-- A redirect into a network at home is refused only when it comes from outside. A site that stands at home itself, or behind a proxy there, may still send arrtery to its neighbours.
-- A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
-- In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
-- While the library is searched, what else there is comes only after the last title that matches is on screen.
-- Shows are counted one way, because only TVmaze is asked about them. Where TMDB counts otherwise (a pilot, seasons cut elsewhere), an upload that follows TMDB and is not from the days after the episode is taken for the one TVmaze gives that number, and nobody is asked. `core` can tell the two apart as soon as a second list is there: `Numbering.Other`.
-- The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
-- Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
+- A show is counted more than one way only when there is a key for TMDB. Without one, the four signs that a show is odd (docs/architecture.md, "Numbering") are a guess from what is known in public about such shows, and never met a real collection. An upload of a show without any of them is taken for the number in its name.
+- A film in a language that nobody asked for is not refused when only the inside says so, though it is known then. Files that say nothing about their language count as English, so refusing by that would throw out good copies of anything that is not.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
-- Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
-- While a large file is copied to another disk its grabber is not looked at. Everything else goes on.
-- A film in a language that nobody asked for is not refused when only the inside says so, though it is known then.
-- A film copied as a disc with `.vob` files is not seen at all.
-- A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
-- What a media server in a container calls our folders has no setting yet: `Kit.roots` says our own paths. A grabber's folder has one.
-- Whether arrtery may read and write in the folder of a grabber is not tried when that is connected, only whether it is there.
-- A folder whose name a catalogue always answers with an error is tried again and again, further and further apart, and the first day does not end before it is settled.
-- Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
+- Videos that were given their episodes before the second list was known keep them. Whoever adds the key for TMDB later is not told which of them that list would read another way.
+- That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
+- A film whose list is wrong about its length by more than a third too much never comes by itself. Whoever knows better picks the same upload twice, or puts the file into the folder.
+- A downloader that ends, loses its list and is back between two looks, a few seconds apart, still looks like somebody who removed the one download it had. With two or more the owner is asked.
+- What a media server in a container calls our folders has to be typed in. arrtery could guess it from the folders of its libraries, and says so only when the first new file is not taken up.
+- While a large file is copied the page says that it is being checked, and not how far the copy is.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
 - OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
-- Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
-- Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
-- A download that arrtery cannot name can only be forgotten in the app. `POST /api/strays/{id}` takes `units` already, and what is missing is a way to choose them.
-- Looking for one episode cannot be stopped by itself in the app, only for the whole show or by stopping its download.
-- A watchlist of the owner with two hundred films asks for all of them the moment it is connected, because the owner's own wishes need no yes. Setup should say how many there are, and offer to begin with what is added from now on.
 - Two people who are taken for one because they have one name cannot be told apart again, only the other way round, under Settings.
-- When the folder of a film is gone together with it, a media server is sent to a folder that is not there. Whether Plex then drops the film at once is not documented. If not, it does at its own next look.
-- While the history of years is read for the first time, which can take a minute, who is watching is not looked at.
-- A message has no link, because arrtery does not know under which address the owner reaches it.
-- A film whose list is wrong about its length by more than a third too much never comes by itself. Whoever knows better picks the same upload twice, or puts the file into the folder.
-- A finished download with nothing in its folder is given up after a while and another is fetched, but it stays in its grabber's list until somebody removes it there: the folder may only be away.
+- Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
+- A film copied as a disc with `.vob` files is not seen at all.
+
+**What happens rarely**
+
+- Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
+- A finished download with nothing in its folder is given up after a while and another is fetched, but it stays in its grabber's list until somebody removes it there: the folder may only be away.
+- When the folder of a film is gone together with it, a media server is sent to a folder that is not there. Whether Plex then drops the film at once is not documented. If not, it does at its own next look.
+- Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
+- Of the orders that TMDB has for a show beside its own only the one that counts through is used, not the one of the discs.
 - What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
-- That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
-- In `e2e-first_run` a press on "Sign out" landed once on "About" just above it, and the test failed. The same stretch, done 333 times under load, never did it again, so the cause is not known. Should it come back, look at what `press` in `ui/browser.mjs` measures against what is on the screen.
+- The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
+- While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.
+- An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
+
+**What only a stranger or a power cut would find**
+
+- What a browser does not say cannot be refused: without https it does not tell where a request comes from, so a page of another program on the same machine can still make it ask (never change) something in the owner's name, and does not see the answer.
+- A redirect into a network at home is refused only when it comes from outside. A site that stands at home itself, or behind a proxy there, may still send arrtery to its neighbours.
+- That a finished copy is flushed to the disk (`ndk_copy_end`) has no test: only a power cut would show it.
+- Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
+
+**What only we notice**
+
+- Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
+- Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
+- The picture beside setup is plain next to the rest of the app.
+- Three shows of the pretend world (The Winter Timetable, The Great Marrow Contest, Captain Umbrella) have no poster, so in pictures they are drawn from their titles.

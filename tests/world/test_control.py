@@ -127,7 +127,7 @@ class Control(WorldCase):
 
     def test_the_world_is_as_big_as_promised(self):
         c = self.world.catalogue
-        self.assertEqual((len(c.films), len(c.shows)), (63, 15))
+        self.assertEqual((len(c.films), len(c.shows)), (63, 18))
         self.assertGreater(len(self.world.posts), 1000)
         self.assertEqual(len({p.id for p in self.world.posts}), len(self.world.posts))
 

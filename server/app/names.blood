@@ -4,9 +4,15 @@ namespace app
 
 pub layer Names.Read: core.Names needs { native.Db } {
     fn read(title: core.TitleId, path: str) -> core.Match fails { arrtery.Snag } { meaning(title, path) catch { t => fail t.snag() } }
+    fn read_all(title: core.TitleId, paths: Vec<str>, whole: bool) -> Vec<core.Match> fails { arrtery.Snag } { meanings_of(title, paths, whole) catch { t => fail t.snag() } }
 }
 
 priv fn meaning(id: core.TitleId, path: str) -> core.Match needs { native.Db } fails { native.DbTrouble } {
-    let .Some(f) = store.folio(id)? else { return core.Match { sure: .No { said: "arrtery does not have this title any more." } } }
+    let .Some(f) = store.folio(id)? else { return nothing_of_ours() }
     lexicon_of(f)?.read_file(path)
 }
+priv fn meanings_of(id: core.TitleId, paths: Vec<str>, whole: bool) -> Vec<core.Match> needs { native.Db } fails { native.DbTrouble } {
+    let .Some(f) = store.folio(id)? else { return paths.map({ _ => nothing_of_ours() }) }
+    lexicon_of(f)?.read_files(paths, whole)
+}
+priv fn nothing_of_ours() -> core.Match { core.Match { sure: .No { said: "arrtery does not have this title any more." } } }

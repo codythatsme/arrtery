@@ -211,6 +211,20 @@ SHOWS = [
     dict(key="nowhere-street", title="North of Nowhere Street", minutes=47, genres=["Drama"], network="Northern Four", country="GB",
          seasons=[8, 0], first=["2025-02-02", None], every=7, status="To Be Determined",
          about="A postwoman discovers that her round has one more street than the map."),
+    # Three that the two lists cut up differently, as they do with real ones.
+    # A season with three months in the middle: one season of 16 on TVmaze, two of 8 on TMDB.
+    dict(key="winter-timetable", title="The Winter Timetable", minutes=47, genres=["Drama"], network="Meridian Six",
+         seasons=[8, 16, 8], first=["2022-01-11", "2023-01-10", "2024-04-02"], every=7, pause=(2, 8, 90), status="Ended", tmdb="halves",
+         about="Every train is on time, and nobody can say whose time it is."),
+    # A contest that is held every year: seasons 1 to 3 on TVmaze, 2022 to 2024 on TMDB.
+    dict(key="marrow-contest", title="The Great Marrow Contest", minutes=58, genres=["Food"], type="Reality", network="Northern Four", country="GB",
+         seasons=[6, 6, 6], first=["2022-08-02", "2023-08-01", "2024-08-06"], every=7, status="Ended", tmdb="by-year",
+         about="Twelve gardeners, one village hall, and a tape measure that takes sides."),
+    # Drawn and long: three seasons on TVmaze, two of another length on TMDB, and most people count from the very first.
+    dict(key="captain-umbrella", title="Captain Umbrella", original="傘船長", romaji="Kasa Sencho", minutes=24, language="ja", country="JP",
+         genres=["Anime", "Adventure"], type="Animation", network="Tokai Eight", anime=True, tmdb="arcs",
+         seasons=[13, 13, 12], first=["2021-04-03", "2021-10-02", "2022-07-02"], every=7, status="Ended", time="18:00",
+         about="The sea is full of rain, and he has the only umbrella."),
 ]
 
 # Who watches. The first one owns the Plex server.
@@ -295,7 +309,7 @@ class Film(Title):
 
 class Show(Title):
     kind = "show"
-    daily = web = network = scene_year = unknown_after = tmdb = None
+    daily = web = network = scene_year = unknown_after = tmdb = pause = None      # pause: (season, after which episode, days)
     type, time, specials, pairs, anime = "Scripted", "21:00", (), False, False
 
     def __init__(self, number, data, birth):
@@ -312,7 +326,8 @@ class Show(Title):
             for s, (count, start) in enumerate(zip(self.seasons, self.first), 1):
                 for e in range(1, count + 1):
                     absolute += 1
-                    at = self._airs(start, (e - 1) * self.every, birth)
+                    rest = self.pause[2] if self.pause and s == self.pause[0] and e > self.pause[1] else 0
+                    at = self._airs(start, (e - 1) * self.every + rest, birth)
                     if self.unknown_after and (s, e) > self.unknown_after:
                         at = None
                     tm = (s, e)
@@ -320,6 +335,13 @@ class Show(Title):
                         tm = (1, absolute)
                     elif how == "no-pilot":
                         tm = (0, 1) if e == 1 else (1, e - 1)
+                    elif how == "halves":
+                        ps, pe = self.pause[:2]
+                        tm = (s, e) if s < ps or s == ps and e <= pe else (s + 1, e - pe if s == ps else e)
+                    elif how == "by-year":
+                        tm = (int(self.day(at)[:4]), e)
+                    elif how == "arcs":
+                        tm = (1, absolute) if absolute <= 20 else (2, absolute - 20)
                     self._add(s, e, next(names), at, absolute, tm)
             for n, start in enumerate(self.specials, 1):
                 self._add(1, None, "Special: " + next(names), self._airs(start, 0, birth), None, (0, n), special=True)

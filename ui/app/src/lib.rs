@@ -62,7 +62,7 @@ pub fn start() {
         m.setup.past.entry = entry;
         m
     })
-    .on_url_change(|m: &mut Model, url: &str, _: &mut Tx| m.travelled(url))
+    .on_url_change(|m: &mut Model, url: &str, tx: &mut Tx| m.travelled(url, tx))
     .on_ready(move |_| ready.update(|m, _| m.start()))
     .run();
 }

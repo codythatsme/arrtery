@@ -112,7 +112,7 @@ class Indexer:
     def is_season(p, season, episode):
         """`season` is 3 or S03, or a year for daily shows, with `ep` then being 12/24."""
         season = season.lstrip("Ss").lstrip("0") or "0"
-        if len(season) == 4:
+        if len(season) == 4 and (not episode or "/" in episode):
             return any(u.day.startswith(season) and (not episode or u.day[5:].replace("-", "/") == episode) for u in p.units)
         code = p.name.upper()
         s = "S{:02d}".format(int(season))

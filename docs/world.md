@@ -1,6 +1,6 @@
 # The pretend world
 
-One process that plays every outside service: two Newznab indexers, SABnzbd, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 63 films and 15 shows that do not exist, about 1,300 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
+One process that plays every outside service: two Newznab indexers, SABnzbd, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles and a webhook. It has 63 films and 18 shows that do not exist, about 1,600 posts, five people and a clock you can move. It is Python with nothing to install, in [`tools/world/`](../tools/world/).
 
 ## One minute
 
@@ -89,6 +89,9 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 | `late-with-odalys` | Five nights a week, known by its date. |
 | `paper-comets` | Anime: two seasons on TVmaze, one of 24 on TMDB, 1 to 24 in most release names. |
 | `orbital-janitors` | TVmaze counts the pilot, TMDB does not. Half the releases follow one, half the other. |
+| `winter-timetable` | Season 2 has three months in the middle: 16 on TVmaze, two seasons of 8 on TMDB. |
+| `marrow-contest` | Seasons 1 to 3 on TVmaze, 2022 to 2024 on TMDB. |
+| `captain-umbrella` | Anime: 13, 13 and 12 on TVmaze, 20 and 18 on TMDB, 1 to 38 in an episode group there and in many release names. |
 | `glass-parish-2008` `glass-parish-2021` | Two shows with one name. One group never says which. |
 | `harbour-nine-2017` `harbour-nine-2025` | Two films with one name. |
 | `quillfeather` | Two episodes to a file. |

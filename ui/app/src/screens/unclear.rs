@@ -167,8 +167,10 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
         let w = ((inside - gap * (columns as f32 - 1.0)) / columns as f32).floor();
         let mut grid = col().role("list").label("Guesses").w_full().gap(20.0);
         for line in list.chunks(columns) {
-            grid =
-                grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| guess(m, l, id, f, w)).collect::<Vec<_>>()));
+            grid = grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| {
+                let is = (*f).clone();
+                guess(m, l, f, w, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, Some(&is), tx))
+            })));
         }
         grid
     };
@@ -209,12 +211,11 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
 }
 
 /// One answer, as the poster of it.
-fn guess(m: &Model, l: &Look, id: u64, f: &Found, w: f32) -> El {
+pub fn guess(m: &Model, l: &Look, f: &Found, w: f32, press: impl Fn(&mut Model, &mut Tx) + 'static) -> El {
     // What it is about helps to choose, where there is room to say it whole.
     let about = (w > 150.0).then(|| l.small(f.about.clone()));
     let title = f.as_title();
     let year = f.year.map(|y| y.to_string()).unwrap_or_default();
-    let is = f.clone();
     col().key(format!("guess-{}", f.key())).w(w).role("listitem").child(
         col()
             .key("open")
@@ -226,7 +227,7 @@ fn guess(m: &Model, l: &Look, id: u64, f: &Found, w: f32) -> El {
             .press_on_return()
             .press_scale(0.97)
             .motion(motion::TOUCH)
-            .on_press(move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, Some(&is), tx))
+            .on_press(press)
             .child(poster(&m.posters, l, &title, w, w * 1.5, 12.0))
             .child(
                 col()
@@ -239,7 +240,7 @@ fn guess(m: &Model, l: &Look, id: u64, f: &Found, w: f32) -> El {
     )
 }
 
-fn search(m: &Model, l: &Look, words: &str) -> El {
+pub fn search(m: &Model, l: &Look, words: &str) -> El {
     TextInput::new(&m.look_up)
         .label(words.to_owned())
         .placeholder(words.to_owned())

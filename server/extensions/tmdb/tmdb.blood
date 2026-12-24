@@ -1,4 +1,4 @@
-/// Films, when they can be watched at home, and their posters, from TMDB. Version 3 of its API is documented at
+/// Films, when they can be watched at home, and their posters, from TMDB, and how it counts the episodes of shows. Version 3 of its API is documented at
 /// https://developer.themoviedb.org/reference.
 namespace tmdb
 
@@ -14,7 +14,7 @@ pub fn parts(ours: str) -> Vec<arrtery.Part> { [part(ours)] }
 fn part(ours: str) -> arrtery.Part {
     arrtery.Part {
         id: "tmdb", name: "TMDB", role: .Catalogue,
-        about: "Names, dates and posters for films.",
+        about: "Names, dates and posters for films, and a second opinion on how the episodes of shows are counted.",
         settings: [arrtery.Setting {
             key: "key", label: if ours.is_empty() { "Your key" } else { "Your own key" }, input: .Secret, needed: ours.is_empty(),
             help: if ours.is_empty() {
@@ -35,8 +35,8 @@ pub layer Tmdb(kit: arrtery.Kit, ours: str): arrtery.Catalogue needs { arrtery.W
         look_for(key_in(kit, ours)?, words.trim())?.map({ f => f.found() })
     }
     fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
-        if name.kind == .Show { return .None }
         let key = key_in(kit, ours)?
+        if name.kind == .Show { return facts_of_show(key, name)? }
         let .Some(id) = number_of(key, name)? else { return .None }
         match read<Film>(key, "/movie/$id?append_to_response=alternative_titles,release_dates")? {
             .Some(f) => .Some(f.facts())

@@ -6,6 +6,7 @@ use crate::form::{self, Doorway, Form, Maybe, house};
 use crate::look::parts::{Button, Loud, hair, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::Model;
+use crate::words;
 use rune::{El, col, row, text};
 
 impl Model {
@@ -75,6 +76,21 @@ pub fn with_trouble(l: &Look, form: &Form, main: El) -> El {
 pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
     let name = form.part.name.clone();
     let done = form.done.is_some();
+    if let Some(on) = form.asks {
+        let whose = match on.yours {
+            0 => String::new(),
+            yours if yours == on.count => "All of them are yours, and what you ask for needs nobody's yes. ".into(),
+            yours => format!("{} of them are yours, and what you ask for needs nobody's yes. ", words::thousands(yours as i64)),
+        };
+        return Page {
+            key: format!("{}-begins", form.part.id),
+            ask: format!("{} titles are on the list already.", words::thousands(on.count as i64)),
+            why: format!("{whose}What should arrtery go by?"),
+            body: form::beginning(l, on),
+            main: None,
+            skip: None,
+        };
+    }
     let (ask, why) = if done {
         (sentences(&form.part).1, String::new())
     } else if form.asks_door() || !form.picks.is_empty() {

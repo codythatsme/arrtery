@@ -10,6 +10,7 @@ struct Vigil {
     looked: bool = false                  // it has answered since this loop began
     past_due: bool = true                 // its own history has something for us, or may have
     past_at: u64 = 0
+    past: Memories = Memories {}          // what was asked of it, and has come
     recent: Vec<core.Play> = []           // plays that may still go on
     kept: Map<u64, u64> = Map.new()       // when each of them was last written down
     said_at: u64 = 0                      // when it was last written down that it answers
@@ -25,7 +26,7 @@ const BELIEVED_MS: u64 = 60_000
 /// After this long somebody may have watched something to the end without us.
 const MISSED_MS: u64 = 300_000
 
-fn watch_server(v: Visit) needs { arrtery.MediaServer, Deadline, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn watch_server(v: Visit) needs { arrtery.MediaServer, Deadline, Recall, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let m = Vigil {}
     // Whoever was watching when arrtery ended may still be.
     m.recent = store.plays_since(v.id, Now.seconds() - std.num.min(Now.seconds(), GOES_ON))?
@@ -34,6 +35,7 @@ fn watch_server(v: Visit) needs { arrtery.MediaServer, Deadline, Company, Mindin
     while v.goes_on()? {
         let ms = std.sys.Clock.now() / 1_000_000
         if (ms >= m.look_at || !Minding.knows(v.id)) && v.may_ask()? { look(v, mut m, ms)? }
+        remember(v, mut m, ms)?
         if m.looked && m.fails == 0 && ms >= m.tell_at { tell(v, mut m, ms)? }
         if !Company.rest(1_000) { break }
     }
@@ -44,7 +46,7 @@ fn watch_server(v: Visit) needs { arrtery.MediaServer, Deadline, Company, Mindin
 /// As `core` has it: dinner, not another evening.
 const GOES_ON: u64 = 4 * 3_600
 
-fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Recall, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     store.asking(v.id, VERSION, Now.seconds())?
     Deadline.have(30)
     let on = try arrtery.MediaServer.sittings()
@@ -75,7 +77,7 @@ fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
         m.said_at = now
     }
     keep_up(v, mut m, on, now)?
-    if m.past_due && ms >= m.past_at { catch_up(v, mut m, ms, now)? }
+    think_back(v, mut m, ms, now)?
 }
 
 /// Writes down what is worth it, and tells the open pages.
@@ -111,38 +113,6 @@ fn keep_up(v: Visit, mut m: Vigil, on: Vec<arrtery.Sitting>, now: u64) needs { C
         for w in store.about_plays(changed.filter({ p => !p.on && p.id.n > 0 }))? { if w.title is .Some(t) && !words.contains("title:$t") { words.push("title:$t") } }
         if !words.is_empty() { Bell.changed(words) }
     }
-}
-
-/// Reads the server's own history: all of it the first time, and later from a while before we last looked, because one
-/// of us may have been away. What we have is not doubled.
-fn catch_up(v: Visit, mut m: Vigil, ms: u64, now: u64) needs { arrtery.MediaServer, Deadline, Bell, native.Db, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
-    let s = store.server_state(v.id)?
-    let since = if s.past is .Some(p) { let last = std.num.max(p, s.looked); last - std.num.min(last, GOES_ON) } else { 0 }
-    store.asking(v.id, VERSION, Now.seconds())?
-    // Years of it come in many pages.
-    Deadline.have(600)
-    let past = try arrtery.MediaServer.past(since)
-    store.asked(v.id)?
-    let all = match past {
-        .Ok(p) => p.clone()
-        .Err(s) => {
-            // Who is watching now matters more.
-            if !is_stopping(s.said) && m.past_at == 0 { note("${v.name} does not say what was watched before: ${s.said}") }
-            m.past_at = ms + v.pace(600_000, 3_000)
-            return
-        }
-    }
-    let new = store.keep_past(v.id, all)?
-    store.past_read(v.id, now)?
-    m.past_due = false
-    m.past_at = 0
-    // One that we saw only the beginning of may have been finished.
-    m.recent = store.plays_since(v.id, now - std.num.min(now, GOES_ON))?
-    if new > 0 {
-        let _ = store.tie_loose()?
-        note("${v.name} remembers $new plays that arrtery did not see.")
-    }
-    if !all.is_empty() { Bell.changed(["plays", "overview"]) }
 }
 
 // ---- files that came and went

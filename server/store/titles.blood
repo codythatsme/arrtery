@@ -23,7 +23,7 @@ pub struct Folio {
 }
 
 @derive(sql.Row) struct TitleRow { id: u64, kind: str, lead: str, added: u64, home_root: Option<str>, home_path: Option<str>, look: Option<str>, size: Option<str>, removed: Option<u64>, changed: u64, poster: Option<str> }
-@derive(sql.Row) struct FactsRow { title: u64, catalogue: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, namesake: bool }
+@derive(sql.Row) struct FactsRow { title: u64, catalogue: str, name: str, year: Option<u32>, about: str, poster: str, language: str, country: str, minutes: u32, out: str, ended: bool, drawn: bool, namesake: bool }
 @derive(sql.Row) struct IdentRow { title: u64, catalogue: str, key: str, value: str }
 @derive(sql.Row) struct AliasRow { title: u64, name: str, season: Option<u32>, country: str }
 @derive(Copy, sql.Row) struct UnitRow { id: u64, title: u64, let_go: Option<u64> }
@@ -73,7 +73,7 @@ fn text_or_none(s: Option<str>) -> str { if s is .Some(x) { x.clone() } else { "
 
 fn read_facts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str>, mut out: Vec<Folio>) needs { native.Db } fails { native.DbTrouble } {
     let best: Vec<u64> = Vec.filled(out.len(), 9)
-    for r in tx.rows<FactsRow>(sql"SELECT title, catalogue, name, year, about, poster, language, country, minutes, out, ended, namesake FROM facts WHERE ${among(sql"title", which)}")? {
+    for r in tx.rows<FactsRow>(sql"SELECT title, catalogue, name, year, about, poster, language, country, minutes, out, ended, drawn, namesake FROM facts WHERE ${among(sql"title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
         let rank = rank_of_word(r.catalogue, leads[i])
         if rank >= best[i] { continue }
@@ -81,7 +81,7 @@ fn read_facts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
         let t = out[i].title.clone()
         out[i].title = core.Title {
             name: arrtery.Name { title: r.name.clone(), year: r.year, ..t.name.clone() }
-            about: r.about.clone(), poster: r.poster.clone(), language: r.language.clone(), country: r.country.clone(), minutes: r.minutes, ended: r.ended, namesake: r.namesake, ..t.clone()
+            about: r.about.clone(), poster: r.poster.clone(), language: r.language.clone(), country: r.country.clone(), minutes: r.minutes, ended: r.ended, drawn: r.drawn, namesake: r.namesake, ..t.clone()
         }
     }
     for r in tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE ${among(sql"title", which)}")? {
@@ -131,6 +131,7 @@ fn read_units(mut tx: native.Tx, which: Which, at: Map<u64, u64>, leads: Vec<str
         let n = core.Number { by, season: r.season, episode: r.episode }
         if !out[p.0].units[p.1].numbers.any({ x => x.by == n.by }) { out[p.0].units[p.1].numbers.push(n) }
     }
+    read_counts(mut tx, which, at, place, mut out)?
     for f in mut out {
         for u in mut f.units { settle_numbers(mut u) }
         f.units.sort_by({ (a: core.Unit, b: core.Unit) -> Ordering => {

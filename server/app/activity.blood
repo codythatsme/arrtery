@@ -329,7 +329,7 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fai
 // ---- finished jobs nobody ordered
 
 @derive(std.Json) struct StraysSaid { strays: Vec<StraySaid> }
-@derive(std.Json) struct StraySaid { id: str, name: str, bytes: u64, grabber: str, title: Option<TitleRef>, label: Option<str>, said: str, can_file: bool }
+@derive(std.Json) struct StraySaid { id: str, name: str, bytes: u64, grabber: str, title: Option<TitleRef>, label: Option<str>, said: str, can_file: bool, guess: Option<str> }
 
 /// What a job is, going by its name. `.None`: no title we have, or not for certain.
 struct Meant { f: store.Folio, units: Vec<core.UnitId>, here: bool }
@@ -358,6 +358,8 @@ fn strays() -> http.Response needs { Asking } fails { native.DbTrouble } {
         out.push(StraySaid {
             id: "${t.id}-${j.id}", name: j.title.clone(), bytes: j.bytes, grabber: name_in(names, core.ConnectionId { n: t.id }), title: if m is .Some(x) { .Some(title_ref(x.f)) } else { .None }, label: if m is .Some(x) { label_for(x.f, x.units) } else { .None }
             said: if m is .Some(x) { if x.here { "You have this already." } else { "Nobody ordered this here. It can be put in its place all the same." } } else { "arrtery cannot tell what this is." }, can_file: m is .Some(x) && !x.here
+            // Something to begin with, for whoever says what it is.
+            guess: if m is .Some(_) { .None } else { some_text(core.guess_of(.Film, j.title, true).title) }
         })
     } }
     answer(StraysSaid { strays: out })
@@ -414,7 +416,7 @@ fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbT
             .Vanished { grabber, orders } => {
                 let who = name_in(names, grabber)
                 let mine = running.filter({ o => orders.contains(o.id) })
-                out.push(QuestionSaid { id: "d${grabber.n}", kind: "downloads", said: "Everything arrtery had in $who is gone at once. Did you remove it? If not, arrtery fetches it again.", title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
+                out.push(QuestionSaid { id: "d${grabber.n}", kind: "downloads", said: if mine.len() == 1 { "It was on its way, and when $who answered again there was nothing left in it. Did you remove it? If not, arrtery fetches it again." } else { "Everything arrtery had in $who is gone at once. Did you remove it? If not, arrtery fetches it again." }, title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
             }
             .Password { order, post } => {
                 let .Some(o) = running.find({ o => o.id == order }) else { continue }
@@ -532,10 +534,20 @@ fn units_said(a: QuestionAnswer) -> Vec<core.UnitId> fails { No } {
 /// Keeps what the owner says a name means, and what that says about all that the same people write. What was found is read
 /// again with it. False: those are not units of this title.
 fn settle_match(f: store.Folio, name: str, units: Vec<core.UnitId>, now: u64) -> bool needs { native.Db, Finds } fails { native.DbTrouble } {
-    let habit = if name.contains("/") { Option<core.Habit>.None } else { lexicon_of(f)?.learn(name, units) }
+    let l = lexicon_of(f)?
+    let habits: Vec<core.Habit> = if name.contains("/") { [] } else { l.learn(name, units) }
     let could = store.unsure_names(f.title.id)?
     if !store.settle_name(f.title.id, name, units, now)? { return false }
-    if habit is .Some(h) { store.keep_habit(f.title.id, h, now)? }
+    // Those that lie beside it are counted as it is.
+    if name.contains("/") && !units.is_empty() {
+        for x in l.like(name, units, could.filter({ x => x.name != name && x.name.contains("/") }).map({ x => x.name.clone() })) { let _ = store.settle_name(f.title.id, x.name, x.units, now)? }
+    }
+    for h in habits { store.keep_habit(f.title.id, h, now)? }
+    // What the same answer settles is not asked any more.
+    if !habits.is_empty() {
+        let wiser = lexicon_of(f)?
+        store.drop_names(f.title.id, could.filter({ x => !x.name.contains("/") && !(wiser.read(x.name, 0).sure is .Unsure { .. }) }).map({ x => x.name.clone() }))?
+    }
     let soon = units.clone()
     for x in could { if x.name == name { soon.append_cloned(x.could_be) } }
     store.look_soon(soon)?

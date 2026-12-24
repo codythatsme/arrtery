@@ -238,6 +238,7 @@ test "a long list is one line of news, and its people are told apart" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         migrate("/nowhere/aside")?
         let list = linked("plex.watchlist")?
+        begin_list(list, .All)?
         let all: Vec<arrtery.Wish> = []
         for i in 0u64..40 { all.push(a_film_wish("$i", if i < 38 { somebody("n", "Noor") } else { somebody("s", "Sam") }, "Film $i", "${100 + i}")) }
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
@@ -338,8 +339,8 @@ test "a messenger hears of each thing once, and only from the day it was connect
             let _ = note_ready(NOW + 30)?
         }
         assert untold(bell)?.map({ n => (n.worth, n.what.clone(), n.who.clone()) }) == [(core.Topic.Ready, "Moth Season", "Noor")]
-        note_need("needs c1", .Needs, "The downloader is full.", NOW + 40)?
-        note_need("needs c1", .Needs, "The downloader is full.", NOW + 50)?
+        note_need("needs c1", .Needs, "The downloader is full.", "settings", NOW + 40)?
+        note_need("needs c1", .Needs, "The downloader is full.", "settings", NOW + 50)?
         assert untold(bell)?.len() == 2
     } }
 }
@@ -416,5 +417,72 @@ test "what comes out soon has its moment, and yesterday's evening elsewhere may 
         // The morning of 24 December in Greenwich.
         let soon = out_soon(1_798_070_400, "2026-12-23", "2026-12-24", "2027-01-24", 12)?
         assert soon.map({ m => (m.title, m.day.clone(), m.at) }) == [(1u64, "2026-12-23", 1_798_083_000u64), (3, "2026-12-24", 0)]
+    } }
+}
+
+// ---- where a list begins
+
+fn many(who: arrtery.Person, from: u64, to: u64) -> Vec<arrtery.Wish> {
+    let out: Vec<arrtery.Wish> = []
+    for n in from..to { out.push(a_film_wish("$n", who, "Film ${who.id} $n", "${who.id.len() * 1_000 + n}")) }
+    out
+}
+fn left_alone(list: u64) -> u64 needs { native.Db } fails { native.DbTrouble } { if lists_begun()?.find({ b => b.connection == list }) is .Some(b) { b.passed } else { 0 } }
+
+test "a long list begins with what is added to it, and the owner may have the rest later" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        make_owner("Robin", "x", 1)?
+        let list = linked("plex.watchlist")?
+        let (me, noor) = (arrtery.Person { own: true, ..somebody("o", "robin_h") }, somebody("nn", "Noor"))
+        let all = many(me, 0, 180)
+        all.append_cloned(many(noor, 0, 34))
+        let h = heed(list, "plex.watchlist", all, TV, NOW)?
+        assert h.passed == 214 && h.titles.is_empty() && answers()?.is_empty() && left_alone(list)? == 214
+        assert said()?.len() == 1 && said()?[0].starts_with("214 titles were on the list already")
+        assert heed(list, "plex.watchlist", all, TV, NOW + 60)? == Heeded {}
+        // What is added counts, whoever adds it. Noor's list is known by now.
+        all.push(a_film_wish("new", me, "Moth Season", "31"))
+        all.push(a_film_wish("new", noor, "Salt Water", "32"))
+        let now = heed(list, "plex.watchlist", all, TV, NOW + 120)?
+        assert now.granted == 1 && now.asked == 1 && now.passed == 0 && answers()? == ["Moth Season approved", "Salt Water asked"]
+        // One of the old ones is taken off and put on again: now they mean it.
+        let less = all.filter({ w => w.key != "o 7" })
+        for i in 1u64..5 { let _ = heed(list, "plex.watchlist", less, TV, NOW + 3_600 * i)? }
+        assert left_alone(list)? == 213
+        assert heed(list, "plex.watchlist", all, TV, NOW + 40_000)?.granted == 1
+        // All of it after all.
+        begin_list(list, .All)?
+        let rest = heed(list, "plex.watchlist", all, TV, NOW + 50_000)?
+        assert rest.granted == 179 && rest.asked == 34 && left_alone(list)? == 0
+        assert heed(list, "plex.watchlist", all, TV, NOW + 50_060)? == Heeded {}
+    } }
+}
+test "a few are taken as they are, and the owner may say otherwise from the start" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        make_owner("Robin", "x", 1)?
+        let (me, noor) = (arrtery.Person { own: true, ..somebody("o", "robin_h") }, somebody("nn", "Noor"))
+        let few = linked("a.list")?
+        assert heed(few, "a.list", many(me, 0, 10), TV, NOW)?.granted == 10
+        let none = connect_list("b.list", "B", Map.new(), .New, 1)?
+        assert heed(none, "b.list", many(me, 20, 23), TV, NOW)?.passed == 3
+        // An empty list has begun as well. Whatever the owner puts on it then is new, however much it is.
+        let empty = connect_list("c.list", "C", Map.new(), .New, 1)?
+        let _ = heed(empty, "c.list", [], TV, NOW)?
+        assert heed(empty, "c.list", many(me, 30, 50), TV, NOW + 60)?.granted == 20
+        // Nothing of their own, now or later, and others are asked about.
+        let others = connect_list("d.list", "D", Map.new(), .NotMine, 1)?
+        let both = many(me, 60, 62)
+        both.append_cloned(many(noor, 0, 2))
+        let h = heed(others, "d.list", both, TV, NOW)?
+        assert h.passed == 2 && h.asked == 2
+        both.push(a_film_wish("later", me, "Later", "77"))
+        assert heed(others, "d.list", both, TV, NOW + 60)?.passed == 1
+        // Somebody who turns up later with years of wishes is no other matter than a list that is connected.
+        both.append_cloned(many(somebody("zzz", "Sam"), 0, 40))
+        both.append_cloned(many(somebody("yyyy", "Ada"), 0, 3))
+        let late = heed(others, "d.list", both, TV, NOW + 120)?
+        assert late.passed == 40 && late.asked == 3
     } }
 }

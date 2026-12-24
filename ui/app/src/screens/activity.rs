@@ -474,6 +474,13 @@ fn stray(m: &Model, l: &Look, s: &Stray) -> El {
                 .flex_wrap()
                 .gap(8.0)
                 .child_if(s.can_file.then(|| button("file", "Put it in the library", true)))
+                .child_if(s.title.is_none().then(|| {
+                    let id = s.id.clone();
+                    Button::new("open", "Say what it is", Loud::Main)
+                        .small()
+                        .label(format!("Say what it is: {what}"))
+                        .go(l, move |m: &mut Model, tx: &mut Tx| m.go(Route::Stray(id.clone()), tx))
+                }))
                 .child(button("forget", "Forget it", false)),
         )
 }

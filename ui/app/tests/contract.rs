@@ -79,6 +79,7 @@ fn every_example_is_read_whole() {
             ("POST", ["connections", "door"]) => round::<Door>(file),
             ("POST", ["connections", "door", _]) => round::<Passed>(file),
             ("POST" | "PUT", ["connections", ..]) => round::<Connection>(file),
+            (_, ["address"]) => round::<Address>(file),
             (_, ["quality"]) => round::<Quality>(file),
             (_, ["languages"]) => round::<Languages>(file),
             (_, ["advanced"]) => round::<Advanced>(file),
@@ -131,7 +132,7 @@ fn every_question_is_asked_as_agreed() {
     let sab = NewConnection {
         part: "sabnzbd".into(),
         settings: settings(&[("address", "http://192.0.2.10:8080"), ("key", "example-key"), ("category", "arrtery")]),
-        ticket: None,
+        ..NewConnection::default()
     };
     let kept = NewConnection { settings: settings(&[("address", "http://192.0.2.10:8080"), ("category", "arrtery")]), ..sab.clone() };
     let wrong = NewConnection { settings: settings(&[("address", "http://192.0.2.10:8080"), ("key", "wrong")]), ..sab.clone() };
@@ -139,7 +140,11 @@ fn every_question_is_asked_as_agreed() {
         part: "plex".into(),
         settings: settings(&[("address", "http://192.0.2.10:32400")]),
         ticket: Some("t-5d0c2f".into()),
+        ..NewConnection::default()
     };
+    let list =
+        NewConnection { part: "plex.watchlist".into(), settings: settings(&[("token", "example-token")]), ..NewConnection::default() };
+    let begun = NewConnection { begin: Some("new".into()), ..list.clone() };
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
@@ -176,6 +181,7 @@ fn every_question_is_asked_as_agreed() {
         asks::want(12, HowMuch::New).raw,
         asks::want(12, HowMuch::Season(1)).raw,
         asks::want(12, HowMuch::Unit(1215)).raw,
+        asks::want(12, HowMuch::Without(1215)).raw,
         asks::set_own_quality(12, Some(small)).raw,
         asks::set_own_quality(12, None).raw,
         asks::remove_title(12, false).raw,
@@ -197,9 +203,14 @@ fn every_question_is_asked_as_agreed() {
         asks::try_connection(&sab, None).raw,
         asks::try_connection(&kept, Some(3)).raw,
         asks::try_connection(&wrong, None).raw,
+        asks::try_connection(&list, None).raw,
+        asks::connect(&begun).raw,
         asks::open_door("plex").raw,
         asks::through_door("t-5d0c2f").raw,
         asks::connect(&plex).raw,
+        asks::address().raw,
+        asks::set_address("https://arrtery.example", true).raw,
+        asks::set_address("", false).raw,
         asks::quality().raw,
         asks::set_quality(tv, films).raw,
         asks::languages().raw,
@@ -215,6 +226,7 @@ fn every_question_is_asked_as_agreed() {
         asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[1210]).raw,
         asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[]).raw,
         asks::strays().raw,
+        asks::name_stray("3-SABnzbd_nzo_g7h8i9", &[1215]).raw,
         asks::settle_stray("3-SABnzbd_nzo_d4e5f6", true).raw,
         asks::settle_stray("3-SABnzbd_nzo_g7h8i9", false).raw,
         asks::questions().raw,

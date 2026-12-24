@@ -1,0 +1,90 @@
+/// Under which address people reach arrtery. A message on a phone should lead to what it is about, and arrtery cannot know
+/// by itself what it is called from outside. But whoever is signed in has just come by such an address, so it remembers
+/// that one. The owner may say another, or that there should be no links.
+namespace app
+
+const ADDRESS: u32 = 41
+const SET_ADDRESS: u32 = 42
+
+fn address_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/address", ADDRESS, SHORT)?
+    b.add_with_plan(.Put, "/api/address", SET_ADDRESS, SHORT)?
+}
+/// `.None`: that address is not one of ours.
+fn address_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db } fails { native.DbTrouble, No } {
+    match route {
+        ADDRESS => .Some(address()?)
+        SET_ADDRESS => .Some(set_address(req)?)
+        _ => .None
+    }
+}
+
+/// What the owner said. "none": no links.
+const SAID: str = "address"
+/// What somebody came by.
+const SEEN: str = "address.seen"
+const NO_LINKS: str = "none"
+
+/// `address`: what the owner said, or null. `seen`: what arrtery found out, or null. `links`: whether messages have any.
+@derive(std.Json, Eq, Show) struct AddressSaid { address: Option<str>, seen: Option<str>, links: bool }
+fn address() -> http.Response needs { native.Db } fails { native.DbTrouble } {
+    let said = store.setting(SAID)? ?? ""
+    let seen = store.setting(SEEN)? ?? ""
+    answer(AddressSaid { address: if said == NO_LINKS { .None } else { some_text(said) }, seen: if how_good(seen) > 0 { .Some(seen) } else { .None }, links: said != NO_LINKS })
+}
+
+@derive(std.Json) struct AddressAsked { address: Option<str>, links: Option<bool> }
+fn set_address(req: http.Request) -> http.Response needs { native.Db } fails { native.DbTrouble, No } {
+    let a = body_of<AddressAsked>(req)?
+    let text = (a.address ?? "").trim()
+    if a.links == .Some(false) { store.set(SAID, NO_LINKS)? } else if text == "" { store.unset(SAID)? } else {
+        store.set(SAID, tidy_address(text) ?? { fail bad("address", "That is no address. It looks like https://arrtery.example, or http://192.0.2.10:4747.") })?
+    }
+    address()?
+}
+
+/// Where a link in a message begins, or nothing.
+pub fn reached_at() -> str needs { native.Db } fails { native.DbTrouble } {
+    let said = store.setting(SAID)? ?? ""
+    if said == NO_LINKS { return "" }
+    if said != "" { return said }
+    let seen = store.setting(SEEN)? ?? ""
+    if how_good(seen) > 0 { seen } else { "" }
+}
+
+/// Somebody who is signed in came by this. The first such address stays, unless one comes along that is of more use: a
+/// name of this very machine leads nowhere from a phone, and what has https is what the owner put in front of arrtery.
+fn note_address(req: http.Request) needs { native.Db } fails { native.DbTrouble } {
+    let is = came_by(req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "", came_by_https(req))
+    let was = store.setting(SEEN)? ?? ""
+    if is != "" && is != was && (was == "" || how_good(is) > how_good(was)) { store.set(SEEN, is)? }
+}
+
+fn came_by(host: str, proxied: str, secure: bool) -> str {
+    let front = proxied.split(",")[0].trim()
+    tidy_address("${if secure { "https" } else { "http" }}://${if front == "" { host.clone() } else { front }}") ?? ""
+}
+
+/// "https://arrtery.example" of "https://arrtery.example/#/settings". `.None`: it is no address of a page.
+fn tidy_address(text: str) -> Option<str> {
+    let low = std.text.lower(text)
+    let from = if low.starts_with("https://") { 8u64 } else if low.starts_with("http://") { 7 } else { return .None }
+    let tail: str = text[from..].clone()
+    let rest = tail.split("#")[0].split("?")[0].clone()
+    while rest.ends_with("/") { rest = rest[..rest.len() - 1].clone() }
+    let host = rest.split("/")[0].clone()
+    // Letters of other scripts have a spelling of their own there. A name with a password in it is nobody's to pass on.
+    let bare = std.bytes.of_str(host).all({ b => std.text.is_ascii_alnum(b) || b is '.' | '-' | ':' | '[' | ']' | '_' })
+    if host == "" || !bare || rest.len() > 300 || !one_line(rest) || rest.contains(" ") || rest.contains("\"") || rest.contains("<") { return .None }
+    .Some("${low[..from]}$rest")
+}
+/// 0: it leads nowhere from another machine. 1: it does. 2: and it has https.
+fn how_good(address: str) -> u64 {
+    if address == "" { return 0 }
+    let at = address.find("://") ?? { return 0 }
+    let rest: str = address[at + 3..].clone()
+    let host = std.text.lower(rest.split("/")[0])
+    let name = if host.starts_with("[") { host.split("]")[0].clone() } else { host.split(":")[0].clone() }
+    if name is "localhost" | "[::1" | "0.0.0.0" || name.starts_with("127.") || name.ends_with(".localhost") { return 0 }
+    if address.starts_with("https://") { 2 } else { 1 }
+}

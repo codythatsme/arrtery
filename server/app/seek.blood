@@ -361,7 +361,15 @@ fn lexicon_of(f: store.Folio) -> core.Lexicon needs { native.Db } fails { native
     let near = store.titles_like(f.title.name.kind, f.title.name.title)?.filter({ t => t != f.title.id }).map({ t => t.n })
     if !near.is_empty() { for o in store.folios(.These { ids: near })? { others.push(core.Volume { title: o.title.clone(), units: o.units.clone() }) } }
     let settled = store.settled_names(f.title.id)?.map({ s => core.Answered { name: s.name.clone(), units: s.units.clone() } })
-    core.Lexicon.of(core.Volume { title: f.title.clone(), units: f.units.clone() }, others, settled, store.habits(f.title.id)?)
+    core.Lexicon.of(core.Volume { title: f.title.clone(), units: f.units.clone() }, others, settled, store.habits(f.title.id)?, store.ways_heard(f.title.id)?)
+}
+/// How those who post a show count its episodes, from every name of theirs that is known now. It is kept, so that the next
+/// name they write, and the files in what they made, are read the same way.
+fn listen_to(f: store.Folio) needs { native.Db, Finds, Now } fails { native.DbTrouble } {
+    if f.title.name.kind == .Film { return }
+    let before = store.ways_heard(f.title.id)?
+    let names = Finds.of(f.title.id.n, Now.seconds()).map({ o => (o.offer.title.clone(), o.offer.posted) })
+    store.keep_ways_heard(f.title.id, before, lexicon_of(f)?.listen(names, before))?
 }
 fn candidates_in(held: Vec<Offered>, l: core.Lexicon) -> Vec<core.Candidate> {
     held.map({ o => core.Candidate { source: o.source, offer: o.offer.clone(), read: l.read(o.offer.title, o.offer.posted) } })
@@ -421,12 +429,14 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
         // Later pages and other ways of asking are only for those who have not found enough.
         if asks.is_empty() || !Calls.open() || round + 1 == PAGES { break }
         let .Some(f) = store.folio(q.title)? else { return true }
+        listen_to(f)?
         if has_enough(f, ab, all, q)? { break }
     }
     // Silence says nothing about what there is. The source has a snag now, and when that is over it is asked again.
     if !answered { return false }
     let now = Now.seconds()
     let .Some(f) = store.folio(q.title)? else { return true }
+    listen_to(f)?
     let a = ab.around(f.title.name.kind, f.around)
     let p = purpose(f, a, now).among(q.units)
     let b = board_of(f, a, all, p, now)?
@@ -481,6 +491,9 @@ fn ask_about(f: store.Folio, o: Ordered, open: Vec<core.UnitId>, now: u64) needs
     if open.is_empty() { return }
     let asked = store.unsure_names(f.title.id)?.map({ x => x.name.clone() })
     let crews = asked.map({ n => core.crew_of(n) })
+    // How a season is counted is asked once, whoever it is that nobody knows about.
+    let l = lexicon_of(f)?
+    let seasons: Vec<Option<u32>> = asked.filter({ n => !n.contains("/") && l.read(n, 0).two_ways }).map({ n => core.season_named(n) })
     let new: Vec<str> = []
     for v in o.verdicts {
         if !v.ask() { continue }
@@ -489,6 +502,11 @@ fn ask_about(f: store.Folio, o: Ordered, open: Vec<core.UnitId>, now: u64) needs
         let (name, crew) = (c.offer.title.clone(), core.crew_of(c.offer.title))
         if new.len() >= 3 { break }
         if asked.any({ n => core.same_text(n, name) }) || new.contains(name) || (crew != "" && crews.contains(crew)) { continue }
+        if c.read.two_ways {
+            let season = core.season_named(name)
+            if seasons.contains(season) { continue }
+            seasons.push(season)
+        }
         let said = match c.read.sure { .Unsure { said } => said.clone(), _ => "Another title has the same name, and this does not say which one it is." }
         store.ask_name(f.title.id, store.Unsure { name: name.clone(), said, could_be: meanings(f, c) }, now)?
         crews.push(crew)
@@ -554,7 +572,7 @@ fn why_better(instead: Vec<core.Old>, c: core.Candidate) -> str {
 
 /// Finds out whose the new offers are. A name is first compared loosely with all titles there are, and only those that it
 /// could be about read it properly.
-fn sort_new(now: u64) needs { native.Db, Finds } fails { native.DbTrouble } {
+fn sort_new(now: u64) needs { native.Db, Finds, Now } fails { native.DbTrouble } {
     let new = Finds.take_new()
     if new.is_empty() { return }
     let names = store.all_names()?.map({ c => (c.title, squashed(c.words)) }).filter({ n => n.1 != "" })
@@ -576,6 +594,7 @@ fn sort_new(now: u64) needs { native.Db, Finds } fails { native.DbTrouble } {
         let mine = (piles.get_cloned(id) ?? []).filter({ o => !(l.read(o.offer.title, o.offer.posted).sure is .No { .. }) })
         if mine.is_empty() { continue }
         Finds.add(id, mine)
+        listen_to(f)?
         Finds.freshen(id)
     }
 }
@@ -701,6 +720,7 @@ fn look_for_page(unit: core.UnitId) -> Option<arrtery.Snag> needs { Seeking } fa
     let snags = std.tasks.par_map(well, { c => fill_from(c.connection.id, t.n, unit.n, queries) })
     // One that answers is enough.
     if snags.any({ s => s is .None }) {
+        listen_to(f)?
         // What was found may be just what is waited for.
         Finds.freshen(t.n)
         Calls.wake(SEEK_NOW)

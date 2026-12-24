@@ -166,6 +166,26 @@ class Films(Fetching):
         self.world("sab", paused=False)
         self.ready(id)
 
+    def test_a_long_copy_holds_up_nothing_else(self):
+        """The library is on another disk. While one film is copied there the client is looked after all the same."""
+        self.server.pull("apart", "slow 12000")
+        first = self.ask_for("copperwing")
+        self.eventually(lambda: "before disk.copy" in self.server.passed(), wait=60, what="the copy to begin")
+        second = self.ask_for("slow-thunder")
+
+        def finished():
+            orders = {o["title"]["id"]: o for o in self.orders()["now"]}
+            return orders.get(second, {}).get("status") == "filing" and orders
+        orders = self.eventually(finished, wait=15, every=0.1, what="the client to finish the other")
+        self.assertEqual((orders[first]["status"], orders[first]["snag"], self.on_disk(self.films)), ("filing", None, []))
+        self.assertEqual(len(self.world("sab")["history"]), 2)
+        self.server.pull("apart")
+        self.ready(first)
+        self.ready(second)
+        self.eventually(lambda: not self.world("sab")["history"], what="the client to be told that it may forget them")
+        self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv", "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
+        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+
     def test_a_full_disk_waits_and_loses_nothing(self):
         self.world("sab", full=True)
         id = self.ask_for("copperwing")
@@ -266,6 +286,24 @@ class Shows(Fetching):
         # Of last night's there may be only a small copy so far, depending on the time of day at which this runs.
         self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("ordered", "fetching", "filing") or (u["status"] == "wanted" and "Something better may still come" not in u["said"])], wait=120, every=0.5)
 
+
+    def test_one_episode_that_nobody_has_can_be_left_out(self):
+        self.world("posts", title="eleven-doors-down", trouble="dead")
+        self.world("sab", seconds=600)
+        id = self.ask_for("eleven-doors-down")
+        self.eventually(lambda: self.units(id).get("1x03"))
+        unit = lambda e: self.units(id)["1x{:02d}".format(e)]
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": unit(3)["id"]})
+        self.assertEqual((unit(3)["status"], unit(3)["said"]) if unit(3)["status"] == "unwanted" else None, ("unwanted", "You let it go."))
+        self.assertEqual([unit(e)["status"] for e in (1, 2, 4, 5, 6)].count("unwanted"), 0)
+        self.assertEqual(self.one(id)["want"], "all")
+        # And all of a season, and then that one again after all.
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 1})
+        self.assertEqual({u["status"] for u in self.units(id).values()} - {"ordered", "fetching"}, {"unwanted"})
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": unit(3)["id"]})
+        self.assertNotEqual(unit(3)["status"], "unwanted")
+        self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": 99999}).status, 400)
+        self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 9}).status, 400)
 
 
 class Counted(Fetching):

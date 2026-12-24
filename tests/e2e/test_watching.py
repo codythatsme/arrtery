@@ -213,6 +213,24 @@ class Watching(Sofa):
         self.assertEqual(sorted(p["plays"] for p in people), [1200] * 4)
         self.assertEqual(len(self.plays("from=1735689600&kind=film")), sum(1 for p in self.world("watched") if p["unit"] == "copperwing" and p["at"] >= "2025-01-01"))
 
+    def test_years_of_the_past_do_not_hide_who_is_watching_now(self):
+        self.known()
+        for who in ("imke", "teodor"):
+            self.world("watched", who=who, unit="copperwing", at="2024-01-01T20:00:00Z", times=600, every="37h")
+        self.world("trouble", service="plex", how="slow", seconds=12, only="history")
+        plex = self.plex()
+        self.eventually(lambda: self.world.asked("plex", "history"), what="its history to be asked for")
+        began = time.monotonic()
+        stream = self.world("watching", who="rowan", unit="slow-thunder", at=60)["id"]
+        self.shown(1, wait=6)
+        self.world("watching/" + stream, method="DELETE")
+        self.shown(0, wait=6)
+        self.assertLess(time.monotonic() - began, 11, "too slow to tell")
+        self.assertEqual({p["who"]["name"] for p in self.plays()}, {"rowan"}, "the past is here already, so this proves nothing")
+        self.world("trouble", service="plex", how="fine")
+        self.ready(plex)
+        self.assertEqual(len(self.plays()), 1201)
+
     def test_the_days_of_the_front_page_count_what_was_watched(self):
         self.known()
         self.ready(self.plex())
@@ -278,6 +296,28 @@ class Telling(Sofa):
         self.assertEqual(sorted(sent), sorted([os.path.join(self.tv, "Kettle & Co. (2009)"), os.path.dirname(film)]))
         self.assertEqual(len(self.world.asked("jellyfin", "/Media/Updated", since=since)), 1)
         self.assertEqual(self.world.asked("jellyfin", "/Library/Refresh"), [])
+
+    def test_a_server_in_a_container_has_other_names_for_the_folders(self):
+        self.world("library", films=self.films, tv=self.tv, films_as="/data/films", tv_as="/data/tv")
+        self.known()
+        s = self.world.key("plex")
+        plex = {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}}
+        id = self.api("POST", "/api/connections", plex)["id"]
+        self.ready(id)
+        self.world("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        snag = lambda: next(c["snag"] for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)
+        self.assertIn("another name for it", self.eventually(snag, what="Plex not to know the folder")["said"])
+        # What it says is asked on the page of this connection, and nobody has to say it for a server on the same machine.
+        optional = [s["key"] for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "plex" for s in p["settings"] if not s["needed"]]
+        self.assertEqual(optional, ["trust", "films_there", "tv_there"])
+        plex["settings"].update(films_there="/data/films", tv_there="/data/tv/")
+        self.api("PUT", "/api/connections/{}".format(id), plex)
+        self.eventually(lambda: any("Marrow" in p for p in self.of_plex()), wait=60, what="Plex to have the film")
+        self.eventually(lambda: snag() is None, what="Plex to be well")
+        self.assertIn("/data/films/Marrow & Tin (2023)", [r["query"].get("path") for r in self.world.asked("plex", "/refresh")])
+        self.world("watching", who="imke", unit="marrow-and-tin", at=60)
+        self.assertEqual(self.shown(1)[0]["title"]["id"], self.title("Marrow & Tin")["id"])
 
     def test_what_is_deleted_is_gone_there_too(self):
         self.known()
