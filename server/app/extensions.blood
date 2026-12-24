@@ -134,15 +134,15 @@ fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () need
 
 /// How it went. A `snag` here is about its own work, such as a paused queue: it was reached, and it let us in.
 /// `puts`: where a grabber leaves what it has fetched.
-/// `list`: how much is on a list of wishes.
-pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None, list: Option<OnIt> = .None }
+/// `list`: how much is on a list of wishes. `title`: what a site calls itself.
+pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None, list: Option<OnIt> = .None, title: str = "" }
 /// `yours`: what the owner put there. That needs nobody's yes.
 @derive(std.Json, Copy, Eq, Show) pub struct OnIt { count: u64, yours: u64 }
 
 fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
     match job { .Try => {
         let page = arrtery.Source.find(arrtery.Query { want: .Newest }, "")?
-        Word { hints: if page.offers.is_empty() { ["It answers, and shows nothing at all. Check at the site that your account may use its API."] } else { [] } }
+        Word { title: arrtery.Source.title(), hints: if page.offers.is_empty() { ["It answers, and shows nothing at all. Check at the site that your account may use its API."] } else { [] } }
     } }
 }
 fn as_grabber(job: Job) -> Word needs { arrtery.Grabber } fails { arrtery.Snag } {
@@ -247,7 +247,7 @@ pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word ne
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, kit)
     let w = try { provide { Hurried(until), tvmaze.Pace.Within(until) } { do_job(part, kit, job)? } } catch { s => fail hushed(s, hidden) }
-    Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), list: w.list }
+    Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), list: w.list, title: hush(w.title, hidden) }
 }
 /// The same for looking something up while somebody waits for it.
 pub fn consult_within(seconds: u64, part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {

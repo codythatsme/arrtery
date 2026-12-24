@@ -4,11 +4,12 @@ use super::page::{Page, missing};
 use crate::api::Failure;
 use crate::api::asks::{self, Word};
 use crate::api::types::*;
-use crate::look::parts::{Button, Loud, chip, chips, hair, notice, sign};
+use crate::form::Maybe;
+use crate::look::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
 use crate::look::{Look, icons, type_};
-use crate::model::{Model, Slot};
+use crate::model::{Model, Slot, to_field};
 use crate::words;
-use rune::{El, Icon, Tx, col, row, text};
+use rune::{El, Icon, TextEdit, Tx, col, row, text};
 
 /// What somebody is choosing, before the server has kept it.
 #[derive(Default)]
@@ -17,6 +18,8 @@ pub struct Draft {
     pub back: bool,
     /// Looking through the server's folders for one of the two.
     pub picking: Option<(Kind, Slot<Browse>)>,
+    /// What a new folder in there is to be called, while they type it.
+    pub new_folder: Option<TextEdit>,
     pub quality: Option<(Choice, Choice)>,
     pub languages: Option<Vec<String>>,
     /// The other things about subtitles: whom they are for, and which files.
@@ -88,6 +91,8 @@ impl Model {
     /// or beside the other one, or where the server says.
     pub fn pick(&mut self, kind: Kind, path: Option<String>) {
         self.draft.back = false;
+        self.draft.new_folder = None;
+        self.draft.wrong = None;
         let other = if kind == Kind::Show { Kind::Film } else { Kind::Show };
         let beside = || self.folder(other).and_then(|f| f.path.rsplit_once('/')).map(|(above, _)| above.to_owned());
         let guessed = path.is_none();
@@ -108,6 +113,51 @@ impl Model {
                 && *k == kind
             {
                 slot.land(turn, reply);
+            }
+        });
+    }
+
+    /// Makes the folder that they gave a name, and goes into it.
+    pub(crate) fn make_folder(&mut self, tx: &mut Tx) {
+        let (Some(name), Some((kind, slot))) = (self.draft.new_folder.as_ref(), self.draft.picking.as_ref()) else { return };
+        let (name, kind, Some(at)) = (name.text.trim().to_owned(), *kind, slot.value.as_ref().map(|b| b.path.clone())) else { return };
+        if name.is_empty() {
+            to_field("new-folder", tx);
+            return;
+        }
+        self.draft.busy = true;
+        self.draft.wrong = None;
+        self.api.send(asks::make_folders(&at, &[&name]), move |m, reply, tx| {
+            m.draft.busy = false;
+            if !m.draft.picking.as_ref().is_some_and(|(k, _)| *k == kind) {
+                return;
+            }
+            match reply {
+                Ok(there) => m.pick(kind, there.folders.into_iter().find(|f| f.name == name).map(|f| f.path)),
+                Err(why) => {
+                    to_field("new-folder", tx);
+                    m.draft.wrong = Some(why);
+                }
+            }
+        });
+    }
+    /// One press for whoever begins with nothing: a folder for each of the two, and both are chosen.
+    fn make_both(&mut self) {
+        let Some(at) = self.draft.picking.as_ref().and_then(|(_, slot)| slot.value.as_ref()).map(|b| b.path.clone()) else { return };
+        self.draft.busy = true;
+        self.draft.wrong = None;
+        self.api.send(asks::make_folders(&at, &["films", "tv"]), move |m, reply, _| {
+            m.draft.busy = false;
+            match reply {
+                Ok(there) => {
+                    let of = |name: &str| there.folders.iter().find(|f| f.name == name).map(|f| f.path.clone());
+                    m.draft.picking = None;
+                    m.draft.back = true;
+                    m.send_folders(of("tv"), of("films"), Word::Nothing);
+                }
+                // It is about no field that is on the screen.
+                Err(Failure::No { code, said, .. }) => m.draft.wrong = Some(Failure::No { code, said, field: None }),
+                Err(why) => m.draft.wrong = Some(why),
             }
         });
     }
@@ -294,7 +344,7 @@ pub fn folders(m: &Model, l: &Look) -> El {
 }
 
 /// Looking through the server's folders for one of the two.
-pub fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
+pub fn pick(m: &Model, l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
     let what = if kind == Kind::Show { "shows" } else { "films" };
     let mut list = col().key("list").w_full().role("list").label("Folders");
     let row_of = |key: String, glyph: &'static Icon, words: String, label: String, path: String| {
@@ -335,8 +385,51 @@ pub fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
             ));
         }
         if browse.folders.is_empty() {
-            list = list.child(l.soft("No folders in here.").py(16.0));
+            list = list.child(l.soft("No folders in here yet.").py(16.0));
         }
+    }
+    // Nobody makes a folder beside those of the system, and whoever has neither begins with nothing.
+    let may_make = !here.is_empty() && here != "/";
+    let nothing = m.folder(Kind::Show).is_none() && m.folder(Kind::Film).is_none();
+    let empty = slot.value.as_ref().is_some_and(|b| b.folders.is_empty());
+    let mut make = col().key("make").w_full().gap(12.0).pt(8.0);
+    if let Some(name) = m.draft.new_folder.as_ref().filter(|_| may_make) {
+        make = make
+            .child(
+                Field::new("new-folder", "What to call the new folder", name)
+                    .address()
+                    .wrong(m.draft.wrong.as_ref().filter(|w| w.field().is_some()).map(Failure::said))
+                    .build(l, |m| m.draft.new_folder.as_mut(), |m, tx| m.make_folder(tx), None),
+            )
+            .child(
+                row().child(
+                    Button::new("make-it", "Make it", Loud::Soft)
+                        .small()
+                        .busy(m.draft.busy)
+                        .go(l, |m: &mut Model, tx: &mut Tx| m.make_folder(tx)),
+                ),
+            );
+    } else if may_make {
+        let both = empty && nothing;
+        if both {
+            make = make.child(l.body("Starting with nothing? arrtery can make a folder for films and one for shows, side by side."));
+        }
+        let mut ways = row().w_full().flex_wrap().gap(8.0);
+        if both {
+            ways = ways.child(
+                Button::new("make-both", "Make \u{201c}films\u{201d} and \u{201c}tv\u{201d} here", Loud::Soft)
+                    .small()
+                    .busy(m.draft.busy)
+                    .go(l, |m: &mut Model| m.make_both()),
+            );
+        }
+        make = make.child(ways.child(Button::new("make-one", "Make a folder here", Loud::Soft).small().go(
+            l,
+            |m: &mut Model, tx: &mut Tx| {
+                m.draft.new_folder = Some(TextEdit::default());
+                to_field("new-folder", tx);
+            },
+        )));
     }
     if let Some(failed) = &slot.failed {
         list = list.child(notice(l, "failed", None, &failed.said()));
@@ -345,7 +438,7 @@ pub fn pick(l: &Look, kind: Kind, slot: &Slot<Browse>) -> Page {
         key: format!("pick-{what}-{here}"),
         ask: format!("Which folder holds your {what}?"),
         why: if here.is_empty() { "These are folders on the computer arrtery runs on.".into() } else { format!("You are in {here}") },
-        body: list,
+        body: col().w_full().gap(12.0).child(list).child_if(may_make.then_some(make)),
         main: Some(
             Button::new("main", if here.is_empty() { "Use this folder".into() } else { format!("Use {here}") }, Loud::Main)
                 .full(true)

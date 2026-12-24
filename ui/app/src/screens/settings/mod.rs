@@ -193,7 +193,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
         Corner::Connection(id) => connection::change(m, l, now, id),
         Corner::Connect(role) => connection::add(m, l, role),
         Corner::Folders => match &m.draft.picking {
-            Some((kind, slot)) => choices::pick(l, *kind, slot),
+            Some((kind, slot)) => choices::pick(m, l, *kind, slot),
             None => Page {
                 key: "folders".into(),
                 ask: "Where your shows and films live.".into(),

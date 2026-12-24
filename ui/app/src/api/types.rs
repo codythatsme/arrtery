@@ -102,7 +102,8 @@ answers! {
     /// Of a list of wishes: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
     /// are left alone because they were there before.
     ListOf { begin: String, passed: u64 }
-    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList> }
+    /// `name`: what a site calls itself.
+    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList>, name: Option<String> }
     /// How much is on a list of wishes now, and how much of that the owner put there.
     #[derive(Copy)]
     OnList { count: u64, yours: u64 }
@@ -270,8 +271,10 @@ answers! {
 
     /// The copies there are of one unit, best first.
     Offers { unit: u64, looking: bool, at: Option<i64>, offers: Vec<Offer>, snag: Option<Snag> }
+    /// `way`: "Usenet" or "torrent", when there are sites of both kinds.
     Offer {
-        id: String, name: String, look: Option<Look>, bytes: u64, posted: Option<i64>, source: String, verdict: Verdict, said: String,
+        id: String, name: String, look: Option<Look>, bytes: u64, posted: Option<i64>, source: String, way: Option<String>, verdict: Verdict,
+        said: String,
     }
 
     Requesters { requesters: Vec<Requester> }

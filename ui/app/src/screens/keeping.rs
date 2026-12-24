@@ -275,9 +275,14 @@ impl Model {
 fn one(m: &Model, l: &Look, title: u64, unit: u64, o: &Offer, now: i64) -> El {
     let look = o.look.map(|look| format!("{}, ", words::look(look))).unwrap_or_default();
     let head = format!("{look}{}", words::space(o.bytes));
-    let from = match o.posted {
-        Some(at) => format!("{}, {}", o.source, words::ago(at, m.clock, now)),
+    let place = match o.way.as_deref() {
+        Some("torrent") => format!("{}, a torrent", o.source),
+        Some(way) => format!("{}, {way}", o.source),
         None => o.source.clone(),
+    };
+    let from = match o.posted {
+        Some(at) => format!("{place}, {}", words::ago(at, m.clock, now)),
+        None => place,
     };
     let best = o.verdict == Verdict::Best;
     let (words, loud) = match o.verdict {

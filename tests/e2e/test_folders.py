@@ -246,6 +246,29 @@ class Browsing(Folders):
             self.assertEqual([x["name"] for x in self.browse(f["path"])["folders"]], ["inner"], f)
         self.assertEqual(self.browse(self.films + "//Shows/../Shows/")["path"], os.path.join(self.films, "Shows"))
 
+    def test_whoever_starts_with_nothing_makes_them_here(self):
+        top = os.path.join(self.films, "nothing yet")
+        os.mkdir(top)
+        make = lambda names, path=top, status=None: self.api("POST", "/api/browse", {"path": path, "names": names}, status=status)
+        self.assertEqual([f["name"] for f in make(["films", " tv "])["folders"]], ["films", "tv"])
+        self.assertTrue(os.path.isdir(os.path.join(top, "tv")))
+        # Pressed twice it is the same, and they can be chosen at once.
+        self.assertEqual(len(make(["tv"])["folders"]), 2)
+        both = self.api("PUT", "/api/folders", {"tv": top + "/tv", "films": top + "/films"})
+        self.assertEqual((both["tv"]["writable"], both["films"]["there"]), (True, True))
+        for names in (["../out"], ["a/b"], [".hidden"], ["x" * 300], ["two\nlines"], [".."]):
+            self.assertEqual(make(names, status=422)["error"]["field"], "names", names)
+        for names in ([], [""], ["a", "b", "c", "d", "e"]):
+            make(names, status=400)
+        make(["films"], path="relative", status=400)
+        make(["films"], path=top + "/nowhere", status=422)
+        self.assertFalse(os.path.exists(top + "/nowhere"))
+        if os.geteuid() != 0:
+            os.chmod(top, 0o555)
+            self.assertIn("permission to write", make(["more"], status=422)["error"]["said"])
+            os.chmod(top, 0o755)
+        self.assertEqual(sorted(os.listdir(top)), ["films", "tv"])
+
     def test_the_top(self):
         top = self.browse("/")
         self.assertIsNone(top["up"])

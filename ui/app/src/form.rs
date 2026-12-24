@@ -24,6 +24,8 @@ pub struct Form {
     pub part: Part,
     /// The connection being changed, or none for a new one.
     pub id: Option<u64>,
+    /// What they call it. Empty: what it calls itself.
+    pub name: TextEdit,
     pub text: BTreeMap<String, TextEdit>,
     pub switch: BTreeMap<String, bool>,
     pub choice: BTreeMap<String, String>,
@@ -57,6 +59,7 @@ impl Form {
     pub fn new(part: Part, was: Option<&Connection>) -> Form {
         let mut form = Form {
             id: was.map(|c| c.id),
+            name: was.map(|c| TextEdit::new(c.name.clone())).unwrap_or_default(),
             text: BTreeMap::new(),
             switch: BTreeMap::new(),
             choice: BTreeMap::new(),
@@ -130,7 +133,12 @@ impl Form {
         }
         settings.extend(self.switch.iter().map(|(k, on)| (k.clone(), on.to_string())));
         settings.extend(self.choice.iter().map(|(k, v)| (k.clone(), v.clone())));
-        NewConnection { part: self.part.id.clone(), settings, ticket: self.ticket.clone(), begin: self.begin.clone() }
+        let name = Some(self.name.text.trim().to_owned()).filter(|n| !n.is_empty() && self.has_a_name());
+        NewConnection { part: self.part.id.clone(), settings, ticket: self.ticket.clone(), begin: self.begin.clone(), name }
+    }
+    /// Whether there may be several, so that it is worth a name of theirs.
+    fn has_a_name(&self) -> bool {
+        matches!(self.part.role, Role::Source | Role::Grabber | Role::MediaServer | Role::Notifier)
     }
 
     /// The first thing still missing.
@@ -188,13 +196,15 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
     }
     form.failed = None;
     form.busy = true;
-    let (new, id) = (form.connection(), form.id);
+    let (mut new, id) = (form.connection(), form.id);
     let part = new.part.clone();
     m.api.send(asks::try_connection(&new, id), move |m, reply, tx| {
         // They may have gone to another part meanwhile.
         let Some(form) = m.form.as_mut().filter(|f| f.part.id == part && f.busy) else { return };
         match reply {
             Ok(tried) if tried.ok => {
+                // Of several sites behind one address this is what tells them apart.
+                new.name = new.name.take().or_else(|| tried.name.clone());
                 let much = tried.list.filter(|l| l.count > A_FEW && form.id.is_none() && form.begin.is_none());
                 form.tried = Some(tried);
                 if and_keep && much.is_some() {
@@ -277,6 +287,7 @@ fn keep(m: &mut Model, new: NewConnection) {
         match reply {
             Ok(connection) => {
                 form.id = Some(connection.id);
+                form.name = TextEdit::new(connection.name.clone());
                 form.done = Some(connection);
                 // Secrets are with the server now, and the next change starts from here.
                 for setting in form.part.settings.iter().filter(|s| s.input == Input::Secret) {
@@ -484,6 +495,16 @@ pub fn fields(l: &Look, form: &Form) -> El {
                 });
                 out = out.child(field.build(l, move |m: &mut Model| m.form.as_mut().and_then(|f| f.text.get_mut(&key)), connect, eye));
             }
+        }
+    }
+    if form.has_a_name() {
+        if more || form.failed.as_ref().is_some_and(|f| f.field() == Some("name")) {
+            let field = Field::new("called", "What to call it here", &form.name)
+                .help("Worth it when you have several. Left empty, it has a name of its own.")
+                .wrong(form.failed.as_ref().filter(|f| f.field() == Some("name") && !form.text.contains_key("name")).map(Failure::said));
+            out = out.child(field.build(l, |m: &mut Model| m.form.as_mut().map(|f| &mut f.name), connect, None));
+        } else {
+            folded = true;
         }
     }
     if let Some(now) = form.begin.as_deref().filter(|_| form.id.is_some()) {

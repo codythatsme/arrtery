@@ -503,6 +503,15 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-2-folders-none", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")),
         setup("setup-2-folders", Step::Folders),
         setup("setup-2-folders-pick", Step::Folders).act(|m, _| m.pick(Kind::Show, None)),
+        setup("setup-2-folders-pick-nothing", Step::Folders)
+            .with("GET /api/folders", Says::File("folders.empty.json"))
+            .with("GET /api/browse", Says::Body(200, r#"{"path":"/srv/media","up":"/srv","folders":[]}"#.into()))
+            .act(|m, _| m.pick(Kind::Show, None)),
+        setup("setup-2-folders-pick-new", Step::Folders)
+            .with("POST /api/browse", Says::Body(422, r#"{"error":{"code":"bad_name","said":"A folder cannot be called “new/shows”. Take letters and numbers.","field":"names"}}"#.into()))
+            .act(|m, _| m.pick(Kind::Show, None))
+            .act(|m, _| m.draft.new_folder = Some(TextEdit::new("new/shows")))
+            .act(|m, tx| m.make_folder(tx)),
         setup("setup-2-folders-taken", Step::Folders)
             .with("PUT /api/folders", Says::Body(422, r#"{"error":{"code":"same_folder","said":"Shows and films need a folder each. That is how arrtery knows which is which.","field":"films"}}"#.into()))
             .act(|m, _| m.set_folder(Kind::Film, m.folder(Kind::Show).map(|f| f.path.clone()))),
@@ -531,6 +540,12 @@ pub fn scenes() -> Vec<Scene> {
             .act(form::connect),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-4-source-torrents", Step::Source).act(choose("torznab")),
+        setup("setup-4-source-more", Step::Source).act(choose("torznab")).act(|m, _| m.form.as_mut().unwrap().more = true),
+        setup("setup-4-source-done", Step::Source)
+            .act(choose("newznab"))
+            .act(|m, _| typed(m, "address", "https://api.example.org"))
+            .act(|m, _| typed(m, "key", "example-key"))
+            .act(form::connect),
         setup("setup-5-grabbers", Step::Grabber),
         setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
         setup("setup-5-grabber-torrents", Step::Grabber).act(choose("qbittorrent")),
@@ -547,6 +562,10 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-7-languages", Step::Subtitles),
         setup("setup-7-subtitles", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(choose("opensubtitles")),
         setup("setup-8-done", Step::Subtitles).act(|m, _| m.setup_keep_languages()).act(|m, _| m.setup_onward()),
+        setup("setup-8-done-all", Step::Subtitles)
+            .with("GET /api/connections", Says::File("connections.json"))
+            .act(|m, _| m.setup_keep_languages())
+            .act(|m, _| m.setup_onward()),
         setup("setup-8-done-keyless", Step::Subtitles)
             .with("GET /api/parts", Says::Body(200, keyless_parts()))
             .with("GET /api/connections", Says::Body(200, only_tmdb()))

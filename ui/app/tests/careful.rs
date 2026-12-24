@@ -155,6 +155,119 @@ fn two_folders_can_change_places_in_one_go() {
 }
 
 #[test]
+fn whoever_begins_with_nothing_makes_both_folders_with_one_press() {
+    let empty = r#"{"path":"/srv/media","up":"/srv","folders":[]}"#;
+    let made =
+        r#"{"path":"/srv/media","up":"/srv","folders":[{"name":"films","path":"/srv/media/films"},{"name":"tv","path":"/srv/media/tv"}]}"#;
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("GET /api/folders", Says::File("folders.empty.json")),
+        ("GET /api/browse", Says::Body(200, empty.into())),
+        ("POST /api/browse", no(422, "not_allowed", "arrtery may not put anything into /srv/media.")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Choose the folder for shows");
+    see(&rt, "No folders in here yet.");
+    press(&mut rt, "button", "Make \u{201c}films\u{201d} and \u{201c}tv\u{201d} here");
+    see(&rt, "arrtery may not put anything into /srv/media.");
+    stage.say("POST /api/browse", Says::Body(200, made.into()));
+    press(&mut rt, "button", "Make \u{201c}films\u{201d} and \u{201c}tv\u{201d} here");
+    assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap(), json!({"path": "/srv/media", "names": ["films", "tv"]}));
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"tv": "/srv/media/tv", "films": "/srv/media/films"}));
+    see(&rt, "Where do your shows and films live?");
+}
+
+#[test]
+fn a_folder_is_made_where_somebody_looks_and_they_are_in_it_then() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Folders, true)),
+        ("POST /api/browse", Says::Body(200, r#"{"path":"/media","up":"/","folders":[{"name":"series","path":"/media/series"}]}"#.into())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press(&mut rt, "button", "Change the folder for shows");
+    // They have folders already, so nobody offers to make both.
+    assert!(!sees(&rt, "Starting with nothing?"));
+    press(&mut rt, "button", "Make a folder here");
+    press(&mut rt, "button", "Make it");
+    assert!(sent(&stage, Method::Post).is_empty(), "one without a name is not made");
+    type_into(&mut rt, "new-folder", " series ");
+    press(&mut rt, "button", "Make it");
+    assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap(), json!({"path": "/media", "names": ["series"]}));
+    assert_eq!(asked(&stage, "/api/browse?path=%2Fmedia%2Fseries"), 1);
+}
+
+#[test]
+fn a_second_site_goes_beside_the_first_one_in_setup_and_is_called_what_it_calls_itself() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Source, true)),
+        ("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())),
+        (
+            "POST /api/connections/try",
+            Says::Body(200, r#"{"ok":true,"said":"It works.","hints":[],"field":null,"list":null,"name":"Harbour Index"}"#.into()),
+        ),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    let fill = |rt: &mut Runtime<Model>, part: &str| {
+        rt.click(part);
+        settle(rt);
+        for (key, words) in [("address", "http://192.0.2.10:9696/4/api"), ("key", "example")] {
+            rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut(key).unwrap() = TextEdit::new(words));
+        }
+        settle(rt);
+        press(rt, "button", "Connect");
+    };
+    fill(&mut rt, "newznab");
+    let kept = |stage: &Stage| sent(stage, Method::Post).into_iter().rfind(|a| a.path == "/api/connections").unwrap().body.unwrap();
+    assert_eq!(kept(&stage)["name"], "Harbour Index");
+    press(&mut rt, "button", "Add another site");
+    see(&rt, "Where should arrtery look?");
+    see(&rt, "That is all of them");
+    fill(&mut rt, "torznab");
+    assert_eq!(sent(&stage, Method::Post).iter().filter(|a| a.path == "/api/connections").count(), 2);
+    // The way back leads to the first one and then to the step before.
+    press(&mut rt, "button", "Back");
+    see(&rt, "Where should arrtery look?");
+    press(&mut rt, "button", "Back");
+    see(&rt, "What do you watch with?");
+}
+
+#[test]
+fn a_name_of_their_own_is_behind_more_choices_and_goes_before_any_other() {
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Grabber, true)),
+        ("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    rt.click("sabnzbd");
+    settle(&mut rt);
+    assert!(!sees(&rt, "What to call it here"));
+    press(&mut rt, "button", "More choices");
+    see(&rt, "What to call it here");
+    for (key, words) in [("address", "http://192.0.2.10:8080"), ("key", "example")] {
+        rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut(key).unwrap() = TextEdit::new(words));
+    }
+    type_into(&mut rt, "called", "Attic");
+    press(&mut rt, "button", "Connect");
+    assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap()["name"], "Attic");
+}
+
+#[test]
+fn every_question_of_setup_begins_at_its_first_words() {
+    let stage = Stage::new(&[("GET /api/state", state(Step::Quality, true))]);
+    let mut rt = stage.app(Route::Home).headless_runtime((390.0, 560.0), Env::new(false, 1.0));
+    settle(&mut rt);
+    let top = |rt: &Runtime<Model>, words: &str| {
+        rt.elements().iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words}")).rect[1]
+    };
+    let before = top(&rt, "How good should it look?");
+    rt.wheel(195.0, 300.0, -600.0);
+    settle(&mut rt);
+    assert!(top(&rt, "How good should it look?") < before - 100.0, "it was scrolled");
+    press(&mut rt, "button", "Continue");
+    assert_eq!(top(&rt, "Which subtitles do you like to have?"), before);
+}
+
+#[test]
 fn folders_that_look_swapped_are_asked_about_in_place_of_what_is_in_them() {
     let stage = Stage::new(&[("GET /api/recognition", known(|r| r["odd"] = json!(["films"])))]);
     let mut rt = open(&stage, Route::Home);

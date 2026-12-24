@@ -27,6 +27,8 @@ pub struct Setup {
     /// And so are the folders for as long as arrtery brings no key of its own: where the films are, then what they are
     /// called.
     pub naming: bool,
+    /// They have one, and want another beside it.
+    pub another: bool,
     pub past: Past,
 }
 
@@ -103,6 +105,7 @@ impl Model {
             self.setup.from_where = false;
         }
         self.setup.naming = false;
+        self.setup.another = false;
         self.form = None;
         if step == Step::Done {
             // Whether the folders are the right way round can be told by now, more often than not.
@@ -120,7 +123,8 @@ impl Model {
     /// Another one for every question that is asked.
     pub fn setup_place(&self) -> String {
         let form = self.form.as_ref().map_or(String::new(), |f| format!("{} {} {}", f.part.id, f.done.is_some(), f.asks_door()));
-        format!("{:?} {} {} {} {form}", self.setup.at, self.setup.from_where, self.setup.naming, self.draft.deep())
+        let Setup { at, from_where, naming, another, .. } = &self.setup;
+        format!("{at:?} {from_where} {naming} {another} {} {form}", self.draft.deep())
     }
 
     /// Another question is on screen: the browser hears of it.
@@ -187,10 +191,19 @@ impl Model {
                 form.door = Doorway::Shut;
                 return;
             }
+            if self.setup.another && form.done.is_some() {
+                // The one they have just added. The first one is behind it.
+                self.setup_open(at);
+                return;
+            }
             if form.done.is_none() && !self.setup.naming && role_of(at).is_some_and(|role| !self.parts_for(role).is_empty()) {
                 self.form = None;
                 return;
             }
+        }
+        if self.setup.another {
+            self.setup_open(at);
+            return;
         }
         if self.setup.from_where || self.setup.naming {
             self.setup.from_where = false;
@@ -202,6 +215,13 @@ impl Model {
         if let Some(before) = at.before().filter(|s| *s != Step::Owner) {
             self.setup_open(before);
         }
+    }
+
+    /// One more of what this step connects.
+    fn setup_another(&mut self) {
+        self.draft.back = false;
+        self.setup.another = true;
+        self.form = None;
     }
 
     /// On to the next step, and tells the server so that a restart comes back here.
@@ -333,6 +353,8 @@ pub fn view(m: &Model, l: &Look) -> El {
     if !page.why.is_empty() {
         words = words.child(l.soft(page.why));
     }
+    // One for each question, so that the next one begins at its first words and not as far down as the last one was read.
+    let scroller = format!("setup-scroll-{}", page.key);
     let sheet = col()
         .key(page.key)
         .w(width)
@@ -343,15 +365,8 @@ pub fn view(m: &Model, l: &Look) -> El {
         .child(page.body)
         .transition(turn)
         .motion(motion::MOVE);
-    let scroll = col()
-        .key("setup-scroll")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .items_center()
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(28.0)
-        .child(sheet);
+    let scroll =
+        col().key(scroller).w_full().grow(1.0).min_h(0.0).items_center().scroll(ScrollSpec::default()).scroll_edge_fade(28.0).child(sheet);
 
     let mut foot = col().w(width).gap(4.0).pt(12.0).pb(if l.wide { 40.0 } else { 12.0 + l.safe[2] });
     if let Some(wrong) = m.draft.wrong.as_ref().filter(|w| w.field().is_none()) {
@@ -420,7 +435,7 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
     match at {
         Step::Owner | Step::Other => owner(m, l),
         Step::Folders => match &m.draft.picking {
-            Some((kind, slot)) => choices::pick(l, *kind, slot),
+            Some((kind, slot)) => choices::pick(m, l, *kind, slot),
             None if m.setup.naming => naming(m, l),
             None => folders(m, l),
         },
@@ -539,14 +554,23 @@ fn naming(m: &Model, l: &Look) -> Page {
 
 fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str) -> Page {
     match &m.form {
-        Some(form) => connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l, later))),
+        Some(form) => {
+            let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l, later)));
+            // Usenet and torrents go together, and nobody would guess that there is room for both.
+            if form.done.is_none() || !matches!(role, Role::Source | Role::Grabber) {
+                return page;
+            }
+            let words = if role == Role::Source { "Add another site" } else { "Add another program" };
+            let another = Button::new("another", words, Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_another());
+            Page { skip: Some(col().w_full().gap(4.0).child(another).child_if(page.skip)), ..page }
+        }
         None => Page {
             key: format!("{role:?}"),
             ask: ask.into(),
             why: why.into(),
             body: connecting::list(m, l, role),
             main: None,
-            skip: Some(skip(l, later)),
+            skip: Some(skip(l, if m.setup.another { "That is all of them" } else { later })),
         },
     }
 }
@@ -590,8 +614,11 @@ fn done(m: &Model, l: &Look) -> Page {
     let videos: u64 = m.folders.value.iter().flat_map(|f| [&f.tv, &f.films]).flatten().map(|f| f.videos).sum();
     // One that nobody gave a name is called by its kind, which takes a "your": "Your Newznab site".
     let connected = |role| {
-        m.connected(role)
+        let all = m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == role);
+        let names: Vec<String> = all
             .map(|c| if m.part(&c.part).is_some_and(|p| p.name == c.name) { format!("Your {}", c.name) } else { c.name.clone() })
+            .collect();
+        (!names.is_empty()).then_some(names)
     };
     let mut list = col().w_full().gap(14.0);
     let mut line = |good: bool, words: String| {
@@ -611,15 +638,24 @@ fn done(m: &Model, l: &Look) -> Page {
     if m.films_need_a_key().is_some() && m.folder(Kind::Film).is_some() {
         line(false, "Your films stay without names until you give arrtery a key for TMDB. Go back to the folders to do that.".into());
     }
-    for (role, yes, no) in [
-        (Role::MediaServer, "hears about new files at once.", "Nothing tells your media server about new files yet."),
-        (Role::Source, "is where arrtery looks.", "arrtery cannot find anything new yet."),
-        (Role::Grabber, "does the downloading.", "Nothing can be downloaded yet."),
+    for (role, one, several, no) in [
+        (
+            Role::MediaServer,
+            "hears about new files at once.",
+            "hear about new files at once.",
+            "Nothing tells your media server about new files yet.",
+        ),
+        (Role::Source, "is where arrtery looks.", "are where arrtery looks.", "arrtery cannot find anything new yet."),
+        (Role::Grabber, "does the downloading.", "do the downloading.", "Nothing can be downloaded yet."),
     ] {
         match connected(role) {
-            Some(name) => line(true, format!("{name} {yes}")),
+            Some(names) => line(true, format!("{} {}", words::listed(&names), if names.len() == 1 { one } else { several })),
             None => line(false, format!("{no} Go back to connect one.")),
         }
+    }
+    if let (Some(c), Some(read)) = (m.connected(Role::Subtitles), Some(m.chosen_languages()).filter(|l| !l.is_empty())) {
+        let read: Vec<String> = read.iter().map(|c| words::language(c)).collect();
+        line(true, format!("Subtitles in {} come from {}.", words::listed(&read), c.name));
     }
     if !m.chosen_languages().is_empty() && m.connected(Role::Subtitles).is_none() {
         // One that nobody can use yet is not a thing to go back for.
@@ -641,7 +677,12 @@ fn done(m: &Model, l: &Look) -> Page {
             "That’s everything.".into()
         },
         why: String::new(),
-        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list),
+        body: col()
+            .w_full()
+            .gap(28.0)
+            .child_if(choices::odd(m, l))
+            .child(list)
+            .child(l.small("Settings has a place for more sites and programs, for messages, and for people who ask for things.")),
         main: Some(
             Button::new("main", "Open arrtery", Loud::Main)
                 .full(true)
