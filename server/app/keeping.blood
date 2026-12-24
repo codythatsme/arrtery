@@ -202,11 +202,11 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
 
     let was = w.t.clone()
     let settled = store.strays_settled(id)?
-    if r.met && !settled.is_empty() { store.tidy_strays(id, r.strays.map({ j => j.id.clone() }))? }
+    let mine = core.Ledger.running(.Some(c.connection.id))?
+    if r.met && !settled.is_empty() { store.tidy_strays(id, r.seen)? }
     w.t = Tended { id, met: was.met || r.met, looked: true, snag: r.snag.clone(), strays: if r.met { r.strays.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.strays.clone() } }
     Desks.put(w.t)
 
-    let mine = core.Ledger.running(.Some(c.connection.id))?
     let news = w.note(mine)
     let turned = !was.met && w.t.met || said_of(was.snag) != said_of(w.t.snag)
     if w.t.strays.map({ j => j.id.clone() }) != was.strays.map({ j => j.id.clone() }) { Bell.changed(["strays"]) }

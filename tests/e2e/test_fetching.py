@@ -1,7 +1,10 @@
 """From asking for something to a file in its place: found, ordered, fetched, checked and filed, against the pretend world."""
 import os
+import time
 import unittest
+import urllib.parse
 
+from harness import call
 from test_recognition import Library
 
 
@@ -411,6 +414,126 @@ class Better(Fetching):
         self.eventually(lambda: self.units(id)[""]["file"]["look"] == "1080p", wait=60)
         self.eventually(lambda: len(self.on_disk(self.films)) == 1)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])
+
+
+
+class Killed(Fetching):
+    def added(self):
+        """The posts that were handed to the client, each as often as that happened."""
+        return sorted(r["body"].split('name="nzbname"')[1][:200].strip().split(".[")[0] for r in self.world.asked("sabnzbd") if "addfile" in (r.get("body") or ""))
+
+    def test_at_the_worst_moments_nothing_is_lost_or_fetched_twice(self):
+        for service, what, when in (("newznab", "t=get", "after"), ("sabnzbd", "addfile", "before"), ("sabnzbd", "addfile", "after"), ("sabnzbd", "addfile", "sent")):
+            with self.subTest(service=service, what=what, when=when):
+                key = {"after": "copperwing", "before": "slow-thunder", "sent": "seven-umbrellas"}[when] if service == "sabnzbd" else "button-museum"
+                before = len(self.added())
+                self.server.die_when(service, what, when)
+                id = self.ask_for(key)
+                self.server.wait_dead()
+                self.server.restart()
+                self.ready(id)
+                new = len(self.added()) - before
+                self.assertLessEqual(new, 1 if when != "before" else 2, self.added())
+        self.assertEqual(len(self.on_disk(self.films)), 4)
+        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+
+    def test_again_and_again_while_a_season_comes_in(self):
+        self.world("sab", seconds=2)
+        id = self.ask_for("moth-department", want="season", season=2)
+        film = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(id) and self.one(film)["about"])
+        for _ in range(14):
+            time.sleep(0.8)
+            self.server.kill()
+            self.server.start()
+        self.eventually(lambda: len([u for u in self.units(id).values() if u["status"] == "here"]) == 8, wait=60)
+        self.ready(film)
+        self.assertEqual((len(self.on_disk(self.tv)), len(self.on_disk(self.films))), (8, 1))
+        self.assertEqual(self.added(), sorted(set(self.added())))
+        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [])
+
+
+class Theirs(Fetching):
+    """What the client has besides our orders, and what it loses."""
+    def by_hand(self, name, **more):
+        """Somebody adds a download to the client themselves."""
+        p = self.world("posts/new", **dict(dict(name=name, title="copperwing", group="THEIRS", bytes=6000000000, posted="2026-06-01"), **more))
+        c = self.world.key("sabnzbd")
+        site = self.world.key("newznab")
+        listed = call(self.world.port, "GET", "/newznab/api?" + urllib.parse.urlencode({"t": "search", "q": name, "apikey": site["key"]})).body.decode()
+        link = listed.split("<link>")[-1].split("</link>")[0].replace("&amp;", "&")
+        a = call(self.world.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "addurl", "output": "json", "apikey": c["key"], "name": link, "nzbname": name}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertTrue(a.json["status"], a)
+        return p
+
+    def strays(self):
+        return self.api("GET", "/api/strays")["strays"]
+
+    def test_what_nobody_ordered_can_be_filed_or_forgotten(self):
+        self.by_hand("Copperwing.2025.1080p.WEB-DL.H.264-THEIRS")
+        self.by_hand("Slow.Thunder.2013.1080p.WEB-DL.H.264-THEIRS", title="slow-thunder")
+        id = self.ask_for("copperwing", want="none")
+        self.eventually(lambda: self.one(id)["about"])
+        s = self.eventually(lambda: len(self.strays()) == 2 and self.strays(), wait=40)
+        ours = next(x for x in s if "Copperwing" in x["name"])
+        other = next(x for x in s if "Slow" in x["name"])
+        self.assertEqual((ours["title"]["id"], other["title"], ours["grabber"]), (id, None, "SABnzbd"))
+        self.assertEqual(self.api.ask("POST", "/api/strays/" + other["id"], {"do": "file"}).status, 422)
+        self.api("POST", "/api/strays/" + other["id"], {"do": "forget"})
+        self.api("POST", "/api/strays/" + ours["id"], {"do": "file"})
+        self.assertEqual(self.ready(id)["file"]["look"], "1080p")
+        self.assertEqual(self.strays(), [])
+        # It was copied. What is theirs stays where it is.
+        self.assertEqual(len([f for f in self.on_disk(os.path.join(self.world.home, "downloads", "complete")) if f.endswith(".mkv")]), 2)
+        self.assertEqual(len(self.world("sab")["history"]), 2)
+        self.server.restart()
+        self.never(self.strays, wait=3)
+        self.assertEqual(self.api.ask("POST", "/api/strays/" + ours["id"], {"do": "file"}).status, 404)
+
+    def test_everything_gone_at_once_is_a_question(self):
+        self.world("sab", seconds=600)
+        a, b = self.ask_for("copperwing"), self.ask_for("slow-thunder")
+        self.eventually(lambda: len(self.world("sab")["queue"]) == 2)
+        c = self.world.key("sabnzbd")
+        call(self.world.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "queue", "name": "delete", "value": "all", "output": "json", "apikey": c["key"]}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+        # They are missed one after the other, and asked about as one.
+        q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["count"] == 2], wait=60)
+        self.assertEqual([(x["kind"], x["count"], x["name"]) for x in q], [("downloads", 2, "SABnzbd")])
+        self.assertIn("vanished", self.units(a)[""]["said"])
+        self.assertEqual(self.world("sab")["queue"], [], "nothing is fetched in their place before somebody says so")
+        self.world("sab", seconds=1)
+        self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
+        self.ready(a)
+        self.ready(b)
+        self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
+
+    def test_videos_gone_at_once_are_one_too(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "seven-umbrellas", "gravelmouth"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.settled()
+        for f in self.on_disk(self.films)[:2]:
+            os.remove(os.path.join(self.films, f))
+        for _ in range(6):
+            self.world("clock", advance="1d")
+            self.api("POST", "/api/recognition", {"do": "go"})
+            time.sleep(1.5)
+        q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["kind"] == "files"], wait=30)
+        self.assertEqual((q[0]["count"], len(q[0]["files"])), (2, 2))
+        self.assertFalse(self.orders()["now"])
+        self.api("POST", "/api/questions/" + q[0]["id"], {"removed": True})
+        self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
+        self.assertEqual(self.api.ask("POST", "/api/questions/" + q[0]["id"], {"removed": True}).status, 404)
+
+    def test_a_client_that_is_disconnected_leaves_nothing_hanging(self):
+        self.world("sab", seconds=600)
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
+        self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
+        self.eventually(lambda: self.orders()["now"] == [])
+        self.assertIn("Connect a downloader", self.eventually(lambda: self.units(id)[""]["status"] == "wanted" and self.units(id)[""]["said"]))
+        self.world("sab", seconds=1)
+        self.connect("sabnzbd", "sabnzbd")
+        self.ready(id)
 
 
 if __name__ == "__main__":
