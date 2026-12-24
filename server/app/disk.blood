@@ -1,0 +1,364 @@
+/// `core.Disk` over the folders arrtery looks after and the one where a grabber leaves what it has fetched. This is
+/// where files are really moved. docs/architecture.md, "Moving files", says what is promised and why it holds.
+///
+/// What is at a place is believed at once. That nothing is there is believed only when the disk is, because an empty
+/// folder is what a disk leaves behind.
+namespace app
+
+/// Where the grabber that is being looked at leaves what is finished, as it said itself.
+pub shareable service Puts { fn folder() -> Option<arrtery.Place> }
+
+/// Listens to a grabber. Wherever it says it puts things, arrtery may take them from, and from nowhere else on this
+/// machine: only its own folder is trusted, whatever a job claims.
+pub layer Overheard: arrtery.Grabber, Puts needs { arrtery.Grabber } {
+    let last: std.sync.Mutex<Option<arrtery.Place>> = nowhere_yet()
+    defer forget_where(move last)
+    fn look() -> arrtery.View fails { arrtery.Snag } {
+        let v = arrtery.Grabber.look()?
+        if v.puts.is_some() { last.with { mut l => { l = v.puts.clone() } } }
+        v
+    }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { arrtery.Grabber.files(id)? }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { arrtery.Grabber.put(order)? }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { arrtery.Grabber.drop(id, when)? }
+    fn work() -> () { arrtery.Grabber.work() }
+    fn folder() -> Option<arrtery.Place> { last.with { mut l => l.clone() } }
+}
+fn nowhere_yet() -> std.sync.Mutex<Option<arrtery.Place>> { std.sync.Mutex.new(Option<arrtery.Place>.None) }
+fn forget_where(move l: std.sync.Mutex<Option<arrtery.Place>>) { let _ = std.sync.Mutex.into_inner(move l) }
+
+/// Nobody hands anything over: only what is in the library.
+pub layer Puts.Nowhere: Puts { fn folder() -> Option<arrtery.Place> { .None } }
+
+/// What it takes to go about the disks.
+pub bundle Hands = { native.Db, native.Disk, Puts, Roots, Errands, std.sys.Fs, std.sys.Random }
+
+/// `pretend`: the world of docs/world.md hands over videos of 200 kB that play for two hours.
+pub layer Disk.Rooted(pretend: bool): core.Disk needs { Hands } {
+    fn list(at: arrtery.Place) -> Option<Vec<core.Entry>> fails { arrtery.Snag } { list_at(spot(at)?)? }
+    fn stat(at: arrtery.Place) -> Option<core.Entry> fails { arrtery.Snag } { stat_at(spot(at)?)? }
+    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { bring(spot(from)?, spot(to)?, over, false)? }
+    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { bring(spot(from)?, spot(to)?, over, true)? }
+    fn same(a: arrtery.Place, b: arrtery.Place) -> bool fails { arrtery.Snag } { same_at(spot(a)?, spot(b)?)? }
+    fn remove(at: arrtery.Place) -> () fails { arrtery.Snag } { remove_at(spot(at)?)? }
+    fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Snag } { probe_at(spot(at)?, pretend)? }
+}
+
+// ---- which places there are
+
+/// A place as a path. `top` is the folder that has to be there for it to mean anything.
+struct Spot {
+    root: Option<store.Root>              // one of our folders. `.None`: a grabber's
+    top: str
+    below: str
+    whose: str                            // "films", "shows" or "downloads"
+}
+fn Spot.path(s: Spot) -> str { joined(s.top, s.below) }
+fn Spot.folder(s: Spot) -> str { above_of(s.path()) }
+fn joined(top: str, below: str) -> str { if below == "" { top.clone() } else if top.ends_with("/") { "$top$below" } else { "$top/$below" } }
+fn above_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+fn spot(at: arrtery.Place) -> Spot needs { native.Db, Puts } fails { arrtery.Snag } {
+    if !at.sound() { fail arrtery.Snag { cause: .Setup, said: "“${at.path}” is no place for a file." } }
+    // What a grabber may put into one of our folders is still a grabber's.
+    if Puts.folder() is .Some(p) && p.root == at.root && at.path.starts_with("${p.path}/") {
+        return Spot { root: .None, top: joined(top_of_root(at.root)?, p.path), below: at.path[p.path.len() + 1..].clone(), whose: "downloads" }
+    }
+    if at.root == arrtery.MACHINE { fail arrtery.Snag { cause: .Setup, said: "“/${at.path}” is not in the folder where the downloader says it puts things, so arrtery does not touch it. Check in the downloader where finished downloads go." } }
+    let .Some(r) = root_called(at.root)? else { fail no_root(at.root) }
+    Spot { top: r.path.clone(), root: .Some(r), below: at.path.clone(), whose: what_is_in(at.root) }
+}
+fn root_called(id: str) -> Option<store.Root> needs { native.Db } fails { arrtery.Snag } { store.root(id) catch { t => fail t.snag() } }
+fn no_root(id: str) -> arrtery.Snag { arrtery.Snag { cause: .Setup, said: "There is no folder for your ${what_is_in(id)} yet. Choose one in Settings." } }
+fn top_of_root(id: str) -> str needs { native.Db } fails { arrtery.Snag } {
+    if id == arrtery.MACHINE { return "/" }
+    let .Some(r) = root_called(id)? else { fail no_root(id) }
+    r.path.clone()
+}
+
+/// Fails unless the disk is there and is the right one. One small file is read for it.
+fn Spot.stands(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
+    let .Some(r) = s.root else {
+        let g = look_at(s.top, s.whose)
+        if g.snag is .Some(x) { fail arrtery.Snag { cause: x.cause, said: "The folder with finished downloads, ${s.top}: ${x.said}" } }
+        return
+    }
+    if Roots.seen(r.id, r.path) is .Some(x) && !x.there { fail x.snag ?? gone(.NotFound, r.path, s.whose) }
+    if r.mark != "" {
+        let mark = read_mark(r.path)
+        if mark == r.mark { return }
+        // Whoever looks after the folder finds out what that means, and may put our file back.
+        Roots.look(r.id)
+        fail arrtery.Snag { cause: .Storage, said: "The disk with your ${s.whose} is not there, or it is another one. $WAITS" }
+    }
+    let there = std.sys.Fs.list(r.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, r.path, s.whose) }
+    if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Snag { cause: .Storage, said: "The folder with your ${s.whose} is empty, and it was not before. $WAITS" } }
+}
+/// A name that leads out of a grabber's folder, or anywhere through a link: nobody knows what is behind it. In our own
+/// folders links are the owner's, who has several disks, and they are followed as everywhere.
+fn Spot.straight(s: Spot) needs { std.sys.Fs } fails { arrtery.Snag } {
+    if s.root.is_some() { return }
+    let top = std.sys.Fs.resolve(s.top) catch { std.sys.IoError { kind, .. } => fail gone(kind, s.top, s.whose) }
+    let real = std.sys.Fs.resolve(s.folder()) ?? return
+    let should = above_of(joined(top, s.below))
+    if real != should && core.nfc(real) != core.nfc(should) { fail arrtery.Snag { cause: .Setup, said: "“${s.below}” in the folder with finished downloads leads somewhere else, and arrtery does not follow it." } }
+}
+
+// ---- looking
+
+/// A download with more in it than this is no video.
+const MOST_IN_A_JOB: u64 = 20_000
+
+/// Links in it are passed over, and so is what has no name anybody can write.
+fn list_at(s: Spot) -> Option<Vec<core.Entry>> needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
+    s.straight()?
+    let path = s.path()
+    let here = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, .. } => {
+        if !(kind is .NotFound | .NotDir) { fail gone(kind, path, s.whose) }
+        s.stands()?
+        return .None
+    } }
+    if here.kind == .File { return .Some([core.Entry { path: "", bytes: here.len }]) }
+    let out: Vec<core.Entry> = []
+    if here.kind != .Dir { return .Some(out) }
+    let todo: Vec<Hall> = [Hall { path, below: "", depth: 0 }]
+    while todo.try_pop() is .Some(h) {
+        let listing = std.sys.Fs.list_lossless(h.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, h.path, s.whose) }
+        for e in listing.entries {
+            let below = joined(h.below, e.name)
+            let full = joined(h.path, e.name)
+            if h.below == "" { below = e.name.clone() }
+            let kind = e.kind
+            // Some shares do not say in a list what each thing is.
+            let st = std.sys.Fs.stat(full) catch { std.sys.IoError { .. } => continue }
+            if kind != .File && kind != .Dir { kind = st.kind }
+            if kind == .Dir && h.depth < DEEPEST { todo.push(Hall { path: full, below, depth: h.depth + 1 }) }
+            else if kind == .File && out.len() < MOST_IN_A_JOB { out.push(core.Entry { path: below, bytes: st.len }) }
+        }
+    }
+    // Two looks at one download are in the same order.
+    out.sort_by({ (a: core.Entry, b: core.Entry) -> Ordering => a.path.cmp(b.path) })
+    .Some(out)
+}
+
+fn stat_at(s: Spot) -> Option<core.Entry> needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
+    s.straight()?
+    let path = s.path()
+    if seen_at(path, s.root.is_some(), s.whose)? is .Some(e) { return .Some(e) }
+    // The same name in another spelling is the same name to a person, and to most disks.
+    if s.root.is_some() && !std.text.is_ascii(path) {
+        let name = core.nfc(core.name_of(path))
+        for e in std.sys.Fs.list(s.folder()) ?? [] {
+            if core.nfc(e.name) == name && seen_at(joined(s.folder(), e.name), true, s.whose)? is .Some(x) { return .Some(x) }
+        }
+    }
+    s.stands()?
+    .None
+}
+/// `links`: they are followed, as when the library was gone through.
+fn seen_at(path: str, links: bool, whose: str) -> Option<core.Entry> needs { std.sys.Fs } fails { arrtery.Snag } {
+    let own = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, .. } => {
+        if kind is .NotFound | .NotDir { return .None }
+        fail gone(kind, path, whose)
+    } }
+    if own.kind == .File { return .Some(core.Entry { path: "", bytes: own.len }) }
+    if !links && own.kind != .Dir { return .None }
+    // Whatever else has the name, it is taken. No video is as small as nothing.
+    if own.kind == .Symlink && (try follow(path)) is .Ok(x) && x.kind == .File { return .Some(core.Entry { path: "", bytes: x.len }) }
+    .Some(core.Entry { path: "", bytes: 0 })
+}
+
+fn same_at(a: Spot, b: Spot) -> bool needs { native.Disk, Errands, std.sys.Fs } fails { arrtery.Snag } {
+    a.straight()?
+    b.straight()?
+    let (x, y) = (std.sys.Fs.stat(a.path()) catch { std.sys.IoError { kind, .. } => fail gone(kind, a.path(), a.whose) }, std.sys.Fs.stat(b.path()) catch { std.sys.IoError { kind, .. } => fail gone(kind, b.path(), b.whose) })
+    // Two names for one file, where the disk can do that.
+    if x.dev == y.dev && x.file_id() == y.file_id() && x.inode != 0 { return true }
+    native.same_bytes(a.path(), b.path()) { _ => Errands.open() } catch { t => fail in_words(t, b.whose) }
+}
+
+// ---- moving
+
+/// What a half-written copy is called: a name that is hidden, no video, and says which arrtery was writing it and what.
+/// The same copy always has the same name, so whoever starts again finds what was left of the last try.
+const HALF: str = ".arrtery-"
+const HALF_END: str = ".part"
+fn half_name(me: str, from: str, to: str) -> str {
+    let h = std.hash.Xxh64.new(0)
+    h.update(std.bytes.of_str("$from\n$to"))
+    let n = h.finish()
+    let digits: Vec<u8> = [(n >> (i * 8) & 255).to_u8() for i in 0..8u64]
+    "$HALF$me-${std.enc.hex_str(digits)}$HALF_END"
+}
+
+/// In one step where one disk can do it, and otherwise as a copy that gets its name when it is whole and safe. At any
+/// moment `to` is what it was before, or all of `from`.
+fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hands } fails { arrtery.Snag } {
+    let .Some(r) = to.root else { fail arrtery.Snag { cause: .Setup, said: "arrtery puts nothing into a downloader's folder." } }
+    from.straight()?
+    to.stands()?
+    let there = from.path()
+    let here = to.path()
+    // A rename would take a link along as it is, and then something in the library leads who knows where.
+    let what = std.sys.Fs.stat(there) catch { std.sys.IoError { kind, .. } => fail gone(kind, there, from.whose) }
+    if what.kind != .File { fail arrtery.Snag { cause: .Setup, said: "“${from.below}” is not a plain file, so arrtery leaves it where it is." } }
+    let folder = to.folder()
+    make_folders(r.path, core.folder_of(to.below), to.whose)?
+    let one_disk = native.Disk.together(from.folder(), folder) catch { t => fail in_words(t, from.whose) }
+    if one_disk {
+        let done = try { one_step(there, here, folder, over, keep)? } catch { native.DiskTrouble { why, said } => {
+            // They are on one disk and it will not do it all the same: two folders of one disk in a container, or no links.
+            if why != .Apart { fail in_words(native.DiskTrouble { why, said }, to.whose) }
+            Done.Apart
+        } }
+        match done {
+            .Moved => { return true }
+            .Taken => { return false }
+            .Apart => {}
+        }
+    }
+    copy_over(there, here, folder, what.len, to.whose, over, keep)?
+}
+@derive(Copy, Eq) enum Done { Moved, Taken, Apart }
+
+fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> Done needs { native.Db, native.Disk, std.sys.Random } fails { native.DiskTrouble } {
+    try {
+        if !keep { native.Disk.rename(there, here, over)? } else if !over { native.Disk.link(there, here)? } else {
+            // A second name cannot take a name that is there already, and a rename can.
+            let half = joined(folder, half_name(my_name(), there, here))
+            let _ = native.Disk.remove(half)?
+            native.Disk.link(there, half)?
+            native.Disk.rename(half, here, true)?
+            // When both were names of one file already, a rename does nothing and leaves both.
+            let _ = native.Disk.remove(half)?
+        }
+    } catch {
+        native.DiskTrouble { why: .Taken, .. } => return .Taken
+        _ => ?
+    }
+    native.Disk.fit(here)?
+    native.Disk.settle(here)?
+    native.Disk.settle(folder)?
+    if !keep { native.Disk.settle(above_of(there))? }
+    .Moved
+}
+
+fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: bool, keep: bool) -> bool needs { native.Db, native.Disk, Errands, std.sys.Random } fails { arrtery.Snag } {
+    let half = joined(folder, half_name(my_name(), there, here))
+    try {
+        // What was left of the last try. It counts as free room.
+        let _ = native.Disk.remove(half)?
+        if space_at(folder)?.refuses(bytes, whose) is .Some(s) { fail s.clone() }
+        native.copy(there, half) { _, _ => Errands.open() }?
+        native.Disk.fit(half)?
+        // Its bytes are on the disk, and now it gets its name.
+        try { native.Disk.rename(half, here, over)? } catch {
+            native.DiskTrouble { why: .Taken, .. } => {
+                let _ = native.Disk.remove(half)?
+                return false
+            }
+            native.DiskTrouble { why, said } => {
+                let _ = native.Disk.remove(half) ?? false
+                fail native.DiskTrouble { why, said }
+            }
+        }
+        native.Disk.settle(folder)?
+        if !keep {
+            let _ = native.Disk.remove(there)?
+            native.Disk.settle(above_of(there))?
+        }
+        true
+    } catch {
+        native.DiskTrouble { why, said } => fail in_words(native.DiskTrouble { why, said }, whose)
+        _ => ?
+    }
+}
+/// What this arrtery is called. Without an answer the name is still one of a half-written copy.
+fn my_name() -> str needs { native.Db, std.sys.Random } { me() ?? "0" }
+
+pub fn space_at(folder: str) -> core.Space needs { native.Disk } fails { native.DiskTrouble } {
+    let r = native.Disk.room(folder)?
+    core.Space { free: r.free, total: r.total }
+}
+
+/// Folder after folder, from the top of the root down. The top itself is never made: without it the disk is away.
+fn make_folders(top: str, below: str, whose: str) needs { native.Disk } fails { arrtery.Snag } {
+    let at = top.clone()
+    for name in below.split("/") {
+        if name == "" { continue }
+        let above = at.clone()
+        at = joined(at, name)
+        let made = native.Disk.folder(at) catch { t => fail in_words(t, whose) }
+        if made { native.Disk.settle(above) catch { t => fail in_words(t, whose) } }
+    }
+}
+
+/// What the disk said, for people. Its own words name paths that nobody knows.
+fn in_words(t: native.DiskTrouble, whose: str) -> arrtery.Snag {
+    let said = match t.why {
+        .Full => "The disk with your $whose became full on the way. Nothing is lost. Make some room, and it goes on by itself."
+        .Refused => "arrtery may not write into the folder with your $whose. Give the user it runs as permission to read and write there. (${t.said})"
+        .Away => "The disk with your $whose does not answer. $WAITS"
+        .Busy => "Somebody is using a file in the folder with your $whose just now, and the disk does not let go of it. arrtery tries again."
+        .Stopped => "arrtery was stopping."
+        .Changed => "The file was still changing while arrtery copied it. It tries again."
+        .Missing | .Taken | .Apart | .Unfit | .Unclear => t.said.clone()
+    }
+    arrtery.Snag { cause: t.snag().cause, said }
+}
+
+// ---- taking away
+
+/// What is behind a link stays: only the link goes.
+fn remove_at(s: Spot) needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
+    s.straight()?
+    let was_there = take_away(s.path(), 0) catch { t => fail in_words(t, s.whose) }
+    if !was_there {
+        s.stands()?
+        return
+    }
+    // A folder that only held what was replaced is of no use to anybody.
+    if s.root.is_some() { tidy_folders(s.top, core.folder_of(s.below)) }
+}
+fn take_away(path: str, depth: u64) -> bool needs { native.Disk, std.sys.Fs } fails { native.DiskTrouble } {
+    let kind = match (try std.sys.Fs.stat(path)) { .Ok(x) => x.kind, .Err(_) => std.sys.FileKind.Other }
+    if kind == .Dir && depth < DEEPEST {
+        for e in std.sys.Fs.list(path) ?? [] { let _ = take_away(joined(path, e.name), depth + 1)? }
+    }
+    native.Disk.remove(path)?
+}
+
+// ---- what a crash left behind
+
+fn is_half(name: str) -> bool { name.starts_with(HALF) && name.ends_with(HALF_END) }
+/// Another arrtery on another machine may be writing one just now. After so long it is not.
+const OTHERS_AFTER_S: u64 = 2 * 86_400
+
+/// Copies that nobody will finish: ours that belong to nothing that was begun, and those of others when they are old.
+/// `found` are paths below the root, seen before this was asked, so one that is being written now is in the books.
+pub fn clear_halves(r: store.Root, found: Vec<str>) -> u64 needs { native.Db, native.Disk, Now, std.sys.Fs, std.sys.Random } fails { native.DbTrouble } {
+    if found.is_empty() { return 0 }
+    let mine = "$HALF${my_name()}-"
+    let going = store.unfinished()?
+    let names: Vec<str> = []
+    for f in going { names.append_cloned(halves_of(f)?) }
+    let n: u64 = 0
+    for p in found {
+        let path = joined(r.path, p)
+        let name = core.name_of(p)
+        if names.contains(name) || !is_half(name) { continue }
+        if !name.starts_with(mine) {
+            let s = std.sys.Fs.stat(path) ?? continue
+            let changed = std.num.max(std.num.max(s.modified.ns, s.changed.ns) / 1_000_000_000, 0).to_u64()
+            if changed + OTHERS_AFTER_S > Now.seconds() { continue }
+        }
+        if native.Disk.remove(path) ?? false { n += 1 }
+    }
+    n
+}
+/// The name of the half-written copy of something that was begun, wherever its grabber's folder is said to be now.
+fn halves_of(f: core.Filing) -> Vec<str> needs { native.Db, std.sys.Random } fails { native.DbTrouble } {
+    let to = store.root(f.to.root)? ?? { return [] }
+    let from = if f.from.root == arrtery.MACHINE { "/" } else if store.root(f.from.root)? is .Some(x) { x.path.clone() } else { return [] }
+    [half_name(my_name(), joined(from, f.from.path), joined(to.path, f.to.path))]
+}
