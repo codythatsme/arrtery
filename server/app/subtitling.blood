@@ -9,7 +9,9 @@ pub bundle Captioning = { native.Db, native.Disk, Puts, Roots, core.Disk, Texts,
 struct Round {
     queue: Vec<core.Short> = []           // the last of them comes first
     stamp: str = ""                       // what the books were like when it was made
-    made_at: u64 = 0                      // by the clock that only runs, in thousandths of a second
+    asked_at: u64 = 0                     // when the books were last asked whether it still holds, by the clock that only runs, in ms
+    made_at: u64 = 0                      // the same, of when it was made
+    picks: bool = true                    // the owner may have picked something
     next: u64 = 0                         // when something is due that is not in it. 0: nothing is
     look_at: u64 = 0
     count_at: u64 = 0
@@ -17,7 +19,7 @@ struct Round {
     host: str = ""                        // what the site is called where it names itself
 }
 /// Whatever was next has to be found out anew.
-fn Round.start_over(mut r: Round) { r.queue = []; r.stamp = "" }
+fn Round.start_over(mut r: Round) { r.queue = []; r.stamp = ""; r.asked_at = 0 }
 /// How long the queue is good for, and how many are in it.
 const QUEUE: u64 = 200
 /// So many are fetched for one file in one go. When none of them is right, there is something odd about it.
@@ -37,8 +39,12 @@ fn keep_subtitles(v: Visit) needs { arrtery.Subtitles, Captioning } fails { nati
         let hurry = Texts.hurried(v.id)
         if (ms >= r.count_at || !Minding.knows(v.id)) && v.may_ask()? { count(v, mut r, ms)? }
         if ms < r.look_at && !hurry { continue }
-        if picked_for(v.id)? is .Some(s) { fetch_picked(v, mut r, s, ms)?; wait = 50; continue }
-        if hurry || r.queue.is_empty() { line_up(v, mut r, ms, hurry)? }
+        if hurry || r.picks {
+            let one = picked_for(v.id)?
+            r.picks = one.is_some()
+            if one is .Some(s) { fetch_picked(v, mut r, s, ms)?; wait = 50; continue }
+        }
+        if hurry || (r.queue.is_empty() && ms >= r.asked_at + v.pace(30_000, 300)) { line_up(v, mut r, ms, hurry)? }
         let .Some(s) = r.queue.try_pop() else { continue }
         r.look_at = ms + if s.turn == .Asked { 0 } else if s.turn == .New { v.pace(1_000, 20) } else { v.pace(8_000, 50) }
         look_for(v, mut r, s, ms)?
@@ -107,8 +113,8 @@ fn line_up(v: Visit, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fa
     let stamp = store.lack_stamp()?
     // Once an hour in any case: only the time may have changed something.
     let due = (r.next > 0 && now >= r.next) || ms >= r.made_at + v.pace(3_600_000, 5_000)
-    // Going through all files takes a moment, and on a first day something changes every second.
-    if !hurry && (stamp == r.stamp && !due || ms < r.made_at + v.pace(30_000, 300)) { return }
+    r.asked_at = ms
+    if !hurry && stamp == r.stamp && !due { return }
     r.stamp = stamp
     r.made_at = ms
     r.next = 0
@@ -133,7 +139,7 @@ fn line_up(v: Visit, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fa
         let needs: Vec<core.Need> = []
         for n in l.needs {
             let key = (l.file.n, n.language.clone(), n.foreign_only)
-            let word = said.get_cloned(key)
+            let word = said.get_view(key)
             if word is .Some(w) && w.word != .Look { continue }
             let since: u64 = if word is .Some(w) { w.at } else { 0 }
             if since == 0 && wants.only_from > 0 && l.added <= wants.only_from { continue }

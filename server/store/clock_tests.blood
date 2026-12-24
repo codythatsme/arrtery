@@ -12,7 +12,11 @@ test "after the clock was set back nothing counts from a day that has not come" 
         let o = core.Order { title: t, units: [f.units[0].id], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], made: then, moved: then, looked: now }
         let id = core.Ledger.open(o, arrtery.Parcel { kind: "x", body: [], prints: [] }, [], [])? ?? core.OrderId { n: 0 }
         let rev = if core.Ledger.get(id)? is .Some(x) { x.rev } else { 0 }
+        native.run(sql"INSERT INTO connection(part, name, settings, place, since) VALUES ('a', 'A', '{}', 1, 0)")?
+        native.run(sql"INSERT INTO file(title, root, path, bytes, added) VALUES (${t.n}, 'films', 'a.mkv', 1, 1)")?
+        keep_quest(Quest { file: 1, language: "nl", foreign_only: false, connection: 1, looked: then, tries: 2, next: then + 9_000_000, said: "" })?
         nothing_from_tomorrow(now)?
+        assert quests()?[0].next == now && quests()?[0].looked == now
         let .Some(g) = folio(t)? else { return }
         assert g.around.wants[0].at == now && g.around.hunts[0].looked == 0 && g.around.hunts[0].tries == 3
         // Whoever read the order before must not write over this.

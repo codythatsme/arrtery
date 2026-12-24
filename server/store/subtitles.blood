@@ -117,8 +117,7 @@ pub fn lacking(usual: core.Reads, roots: Vec<str>, now: u64) -> Vec<Lacking> nee
             coalesce(w.upto, 0) AS upto, coalesce((SELECT group_concat(k.kind || ':' || k.language || ':' || k.foreign_only, ' ') FROM track k WHERE k.file = f.id), '') AS tracks
         FROM file f JOIN title t ON t.id = f.title JOIN root r ON r.id = f.root JOIN inside i ON i.file = f.id AND i.bytes = f.bytes LEFT JOIN watched w ON w.title = f.title
         WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND t.removed IS NULL AND i.at > 0 ORDER BY f.added / 3600 DESC, number, f.id DESC")? {
-        let reads = if reads_in(r.reads) is .Some(own) { core.Reads { languages: own, ..usual.clone() } } else { usual.clone() }
-        let needs = core.lacks(reads, tracks_in(r.tracks))
+        let needs = if reads_in(r.reads) is .Some(own) { core.lacks(core.Reads { languages: own, foreign: usual.foreign }, tracks_in(r.tracks)) } else { core.lacks(usual, tracks_in(r.tracks)) }
         if needs.is_empty() { continue }
         out.push(Lacking { file: core.FileId { n: r.file }, title: core.TitleId { n: r.title }, needs, added: r.added, found: r.found, soon: r.upto > 0 && r.number > r.upto && r.number <= r.upto + NEXT_ONES })
     }
@@ -196,7 +195,7 @@ pub fn spurn(file: core.FileId, s: core.Spurned) needs { native.Db } fails { nat
     let _ = native.run(sql"INSERT OR REPLACE INTO spurned(file, connection, key, said) SELECT id, ${s.source.n}, ${s.key}, ${s.said} FROM file WHERE id = ${file.n}")?
 }
 
-@derive(sql.Row) struct AllowanceRow { per_day: u64, remains: u64, renews: u64, at: u64 }
+@derive(Copy, sql.Row) struct AllowanceRow { per_day: u64, remains: u64, renews: u64, at: u64 }
 /// What the account behind a connection may still fetch, as far as anybody knows. An answer from yesterday is none.
 pub fn allowance(connection: u64, now: u64) -> Option<arrtery.Allowance> needs { native.Db } fails { native.DbTrouble } {
     let .Some(a) = native.first<AllowanceRow>(sql"SELECT per_day, remains, renews, at FROM allowance WHERE connection = $connection")? else { return .None }

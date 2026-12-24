@@ -8,6 +8,7 @@ import unittest
 
 import test_connections
 from harness import ROOT
+from test_fetching import Fetching
 from test_recognition import Library
 
 COPPER = "Copperwing (2025)"
@@ -397,6 +398,55 @@ class Sharing(Reading):
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: ("es", True) in self.subtitles("Two Moons over Kessel"), wait=40, what="tonight's film")
         self.assertEqual(len(self.fetched()), 16)
+
+
+class Tonight(Fetching):
+    """What arrtery fetches itself."""
+    def begin(self, *languages):
+        self.api("PUT", "/api/languages", {"subtitles": list(languages), "sound": None})
+        s = self.world.key("opensubtitles")
+        self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})
+
+    def mine(self, id):
+        return sorted(t["language"] for t in self.units(id)[""]["file"]["tracks"] if t["ours"])
+
+    def test_a_film_that_came_a_moment_ago_and_another_copy_of_it(self):
+        self.world("posts", title="copperwing", words="repack", sites="")
+        self.begin("nl")
+        id = self.ask_for("copperwing")
+        self.ready(id)
+        self.eventually(lambda: self.mine(id) == ["nl"], what="its subtitles")
+        there = ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv", "Copperwing (2025)/Copperwing (2025) - 1080p.nl.srt"]
+        self.assertEqual(self.on_disk(self.films), there)
+        # The site knows this very file, whatever it is called.
+        unit = self.units(id)[""]["id"]
+        found = self.eventually(lambda: self.api("GET", "/api/units/{}/subtitles?language=nl".format(unit))["found"], what="the list")
+        self.assertEqual((found[0]["verdict"], found[0]["said"]), ("here", "Made for this very file."))
+        fetched = lambda: len([q for q in self.world.asked("opensubtitles", path="/download") if q["method"] == "POST"])
+        self.assertEqual(fetched(), 1)
+        # Another copy that runs just as long is cut alike, so what was made for the first one goes with it.
+        self.world("posts", title="copperwing", words="repack", sites="newznab")
+        size = lambda: self.units(id)[""]["file"]["bytes"]
+        was = size()
+        self.api("POST", "/api/units/{}/another".format(unit))
+        self.eventually(lambda: size() != was, wait=60, what="the other one")
+        self.eventually(lambda: self.mine(id) == ["nl"] and self.on_disk(self.films) == there, wait=30, what="them to be with it: {}".format(self.on_disk(self.films)))
+        self.assertEqual(fetched(), 1)
+
+    def test_nobody_has_any_yet_on_the_first_evening(self):
+        self.world("subtitles", unit="copperwing", language="nl", trouble="missing")
+        self.begin("nl")
+        id = self.ask_for("copperwing")
+        self.ready(id)
+        lack = lambda: self.units(id)[""]["file"]["lacks"][0]
+        x = self.eventually(lambda: lack() if lack()["next_try"] else None, what="a first look")
+        now = self.world("clock")["now"]
+        self.assertEqual(x["said"], "OpenSubtitles has none yet.")
+        # Somebody is making them just now, so it is worth looking again tonight.
+        self.assertLess(x["next_try"], now + 2 * 3600)
+        self.world("subtitles", unit="copperwing", language="nl", trouble="fine")
+        self.world("clock", advance="2h")
+        self.eventually(lambda: self.mine(id) == ["nl"], wait=40, what="them to come")
 
 
 class TwoInOne(Reading):

@@ -88,6 +88,14 @@ fn weigh() needs { native.Db, store.Glances, std.sys.Stdio } fails { native.DbTr
     at = std.perf.now_ns()
     let bands = core.bands_of(.Show, seen)
     took("sorting them into ${bands.len()} bands, as if none were known", at)
+    let _ = native.run(sql"INSERT INTO inside(file, bytes, tries, at) SELECT id, bytes, 1, 1 FROM file")?
+    let _ = native.run(sql"INSERT INTO track(file, kind, language) SELECT id, 'sound', 'en' FROM file UNION ALL SELECT id, 'subtitles', 'en' FROM file")?
+    at = std.perf.now_ns()
+    let short = store.lacking(core.Reads { languages: ["en", "nl"] }, ["films", "tv"], NOW)?
+    took("the ${short.len()} files that lack one of two languages", at)
+    at = std.perf.now_ns()
+    let _ = store.lack_stamp()?
+    took("whether that may have changed", at)
     weigh_plays()?
     let waiting = 0u64
     first.for_each { _, g => { if g.is == .Wanted { waiting += 1 } } }

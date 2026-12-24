@@ -161,7 +161,7 @@ Either way that post is not tried again anywhere. A file that is sharper than it
 
 ### Looking into a video
 
-`media` reads the headers of Matroska, MP4, AVI, MPEG-TS and DVD files itself. It goes by what is in a file and never by its name. It is given a service that hands out pieces of 128 KB and mostly needs one of them, two when the facts stand at the end, and never more than 64 pieces or 25 MB, whatever a file claims about itself. A language is always "en", also when the file says "eng" or "en-US". A Matroska track without a language is English, because that is what the format says and what programs do.
+`media` reads the headers of Matroska, MP4, AVI, MPEG-TS and DVD files itself. It goes by what is in a file and never by its name. It is given a service that hands out pieces of 128 KB and mostly needs one of them, two when the facts stand at the end, and never more than 64 pieces or 25 MB, whatever a file claims about itself. A language is always "en", also when the file says "eng" or "en-US". It also says how many pictures there are in a second, and which subtitles are drawn instead of written. A Matroska track without a language is English, because that is what the format says and what programs do.
 
 **The library that was there before** is opened too, by `open_videos`: one file at a time, a pause of at least a second and three times as long as the file took, and nothing at all while somebody is watching. What it finds fills in looks, lengths and the languages of sound and subtitles, and outweighs what the name said. `inside` has a row for each file that was opened, so it goes on after a restart where it was, and a file is opened again only when its size changes. The row is written before the file is opened: one that ends arrtery gets two chances and no more. One that does not open is looked at once more a day later, because somebody may just have been copying it, and only then is the owner told.
 
@@ -271,6 +271,8 @@ Measured with an invented library of 2,000 films and 500 shows with 40,000 episo
 | sorting 38,000 new videos by the folders they belong to | 300 ms |
 | keeping 20,000 plays that a media server remembers | 300 ms |
 | finding out which of our episodes they were | 420 ms |
+| which of 42,000 files lack subtitles in one of two languages | 90 ms |
+| whether that may have changed since | 1.5 ms |
 | a page of plays, also of one person or title | 1 ms |
 | how much everybody has watched | 40 ms |
 
@@ -318,13 +320,60 @@ Every word between a title and its episode has to be explained: a year, a countr
 - **Subtitles beside a video** are its own when what stands behind its name begins with a sign and is only about subtitles: a language, a number, "forced". Those go when it is deleted. "Upgrade.en.srt" is not about "Up", and a number may be the second film. What is less certain is shown at most, and never deleted.
 - **Credit.** `Part.credit` is what a service wants to see, word for word and linked, wherever its things are searched or picked.
 
+## Subtitles
+
+What is wanted is a list of languages, for everything or for one title. A file that has one of them, inside or beside it, is left alone, whoever put them there and also when they are drawn as pictures: some players have to convert the video for those, and the page says so. Subtitles only for what is said in another language are a need of their own, and only where the rest is spoken in a language from the list.
+
+`keep_subtitles` is a loop for each connected site, with its layer alive, as for media servers. It answers the pages that ask what there is, then fetches what the owner picked, and then goes through the files that lack something and that somebody has looked into:
+
+- **Whose turn it is** (`core.in_turn`): what somebody pressed, what came in the last two weeks, the next ten episodes of what somebody watches, and then the rest. Of each title one goes before the second of any, so a show of years does not keep every film waiting.
+- **What a day allows is shared.** A site says how much the account may still fetch (`Subtitles.allowance`). What is old leaves a quarter of it for tonight. When it is used up the page says until when, and pressing something does not get around it.
+- **How often** (`core.look_again_at`): for what is new after an hour, three, six and so on up to four weeks, because people make subtitles in the first days. For what was there before arrtery after a week, four weeks and twelve.
+- **Several sites** are asked one after the other in the owner's order: the next one only when those before it had nothing, or cannot be asked.
+- **Before somebody saves another language** Settings says how many files lack it and how long that takes. *Only for what is new* leaves the rest alone until somebody asks for it.
+
+**Choosing** (`core.choose_captions`) is like deciding: every caption gets a verdict, and the page shows it. Best is what the site knows to be for this very file, then the same upload, another copy by the same people, the same kind of copy, one that does not say, and last another kind of copy, for which a new file waits five days. Never one that says it is for another episode, season, film or cut, or whose episode has the name of another one of ours, because lists do not all count alike. A file with two episodes takes only what says that it is for both.
+
+**Believing** (`core.judge_script`). `captions` reads SRT, WebVTT and ASS, as UTF-8, UTF-16 or one of the old pages of 256 letters, which it chooses by the language they should be in. What came is refused when
+
+| | |
+|---|---|
+| its words are surely in another language | the small words that no sentence does without decide, and it says when it is not sure. Languages that are nearly the same, such as Danish and Norwegian, are not told apart |
+| it goes on after the video is over | by more than ten seconds |
+| it stops long before | in the first three quarters |
+| there is hardly anything in it | less than a line in five minutes, advertisements not counted |
+| the times begin anew in the middle | two halves for two discs |
+
+A caption that was refused is `spurned`: not fetched again for that file, unless the owner picks it. After three in one go there is a day's rest.
+
+**The wrong speed.** Television in Europe shows a film a little faster, and subtitles made for one speed drift by four minutes in a hundred at the other. It is mended only when it is certain: when they go on after the end, would end where they should at the video's speed, and either their site says for which speed they are or the lists say that this copy is shorter by just that much. The other way round only the mark where the credits begin can settle it. When a site names another speed and nothing settles it, they are refused. Whether every line comes at the right moment cannot be known without listening, and arrtery does not say that it does.
+
+**Cleaning.** Marks that not every player knows go; slanted, bold and underlined words stay. Advertisements go: a cue with one of a few phrases that nobody says in a film, or a web address with a word that sells something. Who made the subtitles may say so, and stays. So does what names the site itself: OpenSubtitles puts a word of its own into what people fetch who do not pay, and sells doing without it. It counts neither as a line nor as the last one. What is written is SRT, unless the words of an ASS file stand somewhere on the picture; then it stays ASS.
+
+**Placing** (`server/app/beside.blood`). The name is the video's with `.nl.srt`, `.en.forced.srt` or `.en.sdh.srt` behind it, which Plex, Jellyfin and Emby all read. What has the name already stays, and a number goes in between. They are in the books (`placed`) before they are on the disk, with a print of what was written, are written under a hidden name first, and media servers hear of the video in the same step in which it is noted that they are there.
+
+**With their video.** `mind_texts` asks the database, and no disk, for those whose video is not where or what it was:
+
+| | |
+|---|---|
+| the video has another name or folder | so have they |
+| another copy took its place | they stay with it when both run equally long, to a second and a half. Otherwise they go, and others are looked for |
+| the copy that came has subtitles in that language | they go |
+| the video is gone for good | they go |
+| the title was taken out and its files stay | they stay, and are the owner's |
+| they are gone themselves, and the video is there | somebody threw them away. That is an answer, and others come only when asked for |
+
+A file of ours that somebody has changed since is not ours any more, and nothing here touches it. *These are wrong* takes them away, remembers them, and tries the next ones at once.
+
+Subtitles beside a video whose name does not say their language are read once, and named when their words are clear about it.
+
 ## When somebody watches and the line is thin
 
 Not built yet, and this is how. A download that takes the whole line makes a film stutter for whoever watches from outside; at home it does not, and nothing should slow down there. So `watch_server` adds up what goes out: `kbps` of every sitting that is `away`, runs and is not paused, times one and a half, because a stream comes in bursts. That number goes to the loop of each grabber through the same shared memory as `/api/now` (`Company`), as a `room` it should leave. The interface of a grabber gets one more function with a default, `ease(leave_kbps: Option<u64>) -> () fails { Snag }`: `.Some` asks it to leave that much of the line alone, `.None` that all is as before, and a grabber that cannot do that does nothing. What the whole line can carry is the owner's to say, in one number under Advanced; without it nothing is ever slowed, because arrtery cannot know it and a guess would slow everybody down for nothing. It is asked only when the number moves by more than a fifth, and taken back one minute after the last such sitting has ended. A limit that the owner set in the client itself is never raised: the extension remembers what it found, writes that down in its own folder before it changes anything (rule 2), and puts it back after a crash. Seeding counts as going out as well, so a torrent client is asked to leave room in both directions.
 
 ## Processes, tasks and failure
 
-One process, supervised by launchd, systemd or Docker. Tasks: `keep_grabber` (one per grabber: look, reconcile, take whole files, put the next orders), `keep_source` (one per source: answer who stands in its line, and ask what is new), `seek` twice (for tonight, and for the rest), `fill_pages` (the copies somebody is looking at), `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `open_videos` (what is in the videos), `watch` (one per root: is it there), `mind` (is every connection well, for those that have no loop of their own). `keep_company` begins a loop for each media server (`watch_server`: every five seconds while somebody watches, every fifteen when nobody does), each list of wishes (`hear_wishes`: every five minutes; Plex's undocumented addresses are asked for the lists of friends in turn, and for who they are once a day) and each messenger (`keep_told`), when it is connected, and that ends by itself when it is disconnected or changed. The layer of an extension lives as long as its loop (`stay_with`), because it remembers things between two looks. Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
+One process, supervised by launchd, systemd or Docker. Tasks: `keep_grabber` (one per grabber: look, reconcile, take whole files, put the next orders), `keep_source` (one per source: answer who stands in its line, and ask what is new), `seek` twice (for tonight, and for the rest), `fill_pages` (the copies somebody is looking at), `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `open_videos` (what is in the videos), `mind_texts` (whether arrtery's subtitles are still with their videos), `watch` (one per root: is it there), `mind` (is every connection well, for those that have no loop of their own). `keep_company` begins a loop for each media server (`watch_server`: every five seconds while somebody watches, every fifteen when nobody does), each list of wishes (`hear_wishes`: every five minutes; Plex's undocumented addresses are asked for the lists of friends in turn, and for who they are once a day), each messenger (`keep_told`) and each subtitle site (`keep_subtitles`), when it is connected, and that ends by itself when it is disconnected or changed. The layer of an extension lives as long as its loop (`stay_with`), because it remembers things between two looks. Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
 **Somebody whose answers end arrtery** would end it again at every start, because everybody is asked once then. So for a day after an end that nobody asked for, it writes down whom it asks, before it does (`store.asking`). Whoever was being asked at three ends in a row is left alone for an hour, and after each further one for a day, and Settings says so. When the owner saves it again or another version of arrtery comes, it is asked at once. It is never for good, because where arrtery ends for a reason of its own, whoever was being asked just then has done nothing. It counts for as long as the question takes and no longer: whoever is killed three times in the middle of copying a film has no trouble with a downloader. A download that is being opened is written down in the same way, and one that ended arrtery three times is set aside. On an ordinary day nothing is written for this, because every write wakes the disk.
 
