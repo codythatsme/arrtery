@@ -148,8 +148,11 @@ class Unpacked(FromLongAgo):
         return r.stdout + r.stderr
 
     def everything(self):
-        ask = lambda path: self.api("GET", path)
-        return {path: ask(path) for path in ("/api/owner", "/api/keys", "/api/quality", "/api/languages", "/api/connections")}
+        """What somebody has set up. How the connections are just now is something else."""
+        all = {path: self.api("GET", path) for path in ("/api/owner", "/api/keys", "/api/quality", "/api/languages", "/api/connections")}
+        for c in all["/api/connections"]["connections"]:
+            del c["snag"]
+        return all
 
     def test_a_first_run_a_backup_and_another_machine(self):
         self.at(os.path.join(self.folder, "one"))
