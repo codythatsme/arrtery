@@ -52,7 +52,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | `POST` | `/api/titles` | `{kind, ids, want, season?, quality?}` → `{id}`. Asks for it. `want` as below, without `unit`; `quality` is `{look, size}` when it is to be other than usual. |
 | `GET DELETE` | `/api/titles/{id}` | Everything about one, with seasons and units. `DELETE ?files=keep\|delete`. |
 | `PUT` | `/api/titles/{id}/quality` | `{own: {look, size}}`, or `{own: null}` for the usual again. |
-| `POST` | `/api/titles/{id}/want` | `{want: "all" \| "new" \| "none" \| "season" \| "unit", season?, unit?}` |
+| `POST` | `/api/titles/{id}/want` | `{want: "all" \| "new" \| "none" \| "season" \| "unit", season?, unit?, early?}`. With `early: true` it is looked for at once, though it is not out yet. |
 | `GET` | `/api/posters/{id}` | An image, about 480 by 720: any type a browser reads. A title we do not have can have one too; its `poster` is an address of this server like any other. |
 | `GET` | `/api/units/{id}/offers` | Everything found for it, best first, with a `verdict` and why in words: `best`, `fine`, `no`, `here` (the copy we have) or `coming` (the one on its way). Asking looks again when the last look is old; `looking` and `changed` with `offers:<unit>` as for `find`. |
 | `POST` | `/api/units/{id}/another` | Not this copy. What it has or is being fetched is set aside and the next one is looked for. A file stays until the new one is there. |

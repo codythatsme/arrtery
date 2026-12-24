@@ -199,10 +199,13 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
                 );
                 body = body.child(empty(l, "Nobody has it right now", &next));
             }
+            // Beside one that is here or on its way, the best of the others is only that.
+            let any = o.offers.iter().any(|x| matches!(x.verdict, Verdict::Coming | Verdict::Here));
+            let best = if any { "The next best" } else { "The best one" };
             for (title, is) in [
                 ("On its way", Verdict::Coming),
                 ("What you have", Verdict::Here),
-                ("The best one", Verdict::Best),
+                (best, Verdict::Best),
                 ("These would do", Verdict::Fine),
                 ("Not these, and why", Verdict::No),
             ] {

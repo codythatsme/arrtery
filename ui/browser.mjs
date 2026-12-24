@@ -441,7 +441,7 @@ const plays = {
     await p.run('history.back()');
     await p.see('50 hours watched in four weeks.');
     const asked = (await p.dev('asked')).filter((a) => /^(POST|DELETE)/.test(a));
-    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-nzo_w0c3td', 'POST /api/questions/p112', 'POST /api/questions/e118-1f3c', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/ffilms', 'POST /api/wants/71'], 'what the server heard');
+    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-SABnzbd_nzo_g7h8i9', 'POST /api/questions/p41', 'POST /api/questions/e38-f5120', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/ffilms', 'POST /api/wants/71'], 'what the server heard');
   }),
 
   // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.
@@ -956,6 +956,34 @@ if (real) {
     await p.press('Open Slow Thunder', 'link');
     await p.see('Slow Thunder (2013) - 1080p.mkv');
     await p.picture('evening-5-title');
+  });
+
+  // Somebody who knows better than arrtery: a copy chosen by hand, then another one, and then none at all.
+  plays['evening-choosing'] = () => visit({ size: [1280, 800] }, async (p) => {
+    await signIn(p);
+    await p.press('Library', 'link');
+    await p.type('Search for a film or show', 'copperwing');
+    await p.press('Copperwing, 2025, Film. Not in your library', 'link');
+    await p.press('Get this film', 'button');
+    await p.press('Choose a copy myself: Copperwing', 'button');
+    await p.see('Copies of Copperwing.');
+    await p.see('On its way');
+    await p.see('These would do');
+    await p.see('Not these, and why');
+    await p.picture('evening-choosing-1-copies');
+    await p.press(await named(p, 'Take this one: 720p', 'button'), 'button');
+    await p.see('Good. That one it is.');
+    await p.until('the page of the film', () => p.run(`/title\\/\\d+$/.test(location.hash)`));
+    await p.press('Activity', 'link');
+    await p.press(await named(p, 'Copperwing', 'button'), 'button');
+    await p.see('Copperwing.2025.720p');
+    await p.picture('evening-choosing-2-chosen');
+    await p.press('Stop: Copperwing', 'button');
+    await p.see('Nothing is on its way right now.');
+    await p.press('Library', 'link');
+    await p.press(await named(p, 'Copperwing', 'link'), 'link');
+    await p.see('You let it go');
+    await p.picture('evening-choosing-3-stopped');
   });
 
   // Somebody downloaded a film without arrtery, and then empties the client while arrtery waits for two others.

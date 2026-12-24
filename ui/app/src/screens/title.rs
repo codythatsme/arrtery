@@ -35,6 +35,11 @@ impl Model {
         );
     }
 
+    fn want_early(&mut self, id: u64, tx: &mut Tx) {
+        self.say("arrtery looks for it from now on.", tx);
+        self.tell(asks::want_early(id), move |m, _, _| m.fetch_title(id), |_| {});
+    }
+
     /// The order that brings a unit right now.
     fn order_of(&self, unit: u64) -> Option<&Order> {
         self.moving().find(|o| o.unit == unit)
@@ -241,6 +246,10 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
     match u.status {
         Status::Unwanted => {
             out = out.child(button("get", if film { "Get this film" } else { "Get this one" }, Loud::Main, get)).child(choose);
+        }
+        // Some things can be had before the day they come out.
+        Status::NotOut if film => {
+            out = out.child(button("early", "Look for it already", Loud::Soft, |m, id, _, tx| m.want_early(id, tx))).child(choose);
         }
         Status::NotOut => {}
         Status::Wanted => {
