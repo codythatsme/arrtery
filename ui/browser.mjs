@@ -1103,6 +1103,8 @@ if (real) {
     await p.press('Stop: Copperwing', 'button');
     await p.see('Nothing is on its way right now.');
     await p.press('Library', 'link');
+    // The words from before are still in the search. For a moment the film stands among what else there is, too.
+    await p.see('You have it already.');
     await p.press(await named(p, 'Copperwing', 'link'), 'link');
     await p.see('You let it go');
     await p.picture('evening-choosing-3-stopped');

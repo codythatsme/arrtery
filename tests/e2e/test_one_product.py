@@ -14,6 +14,12 @@ class OneProduct(Counting):
     sites = ("newznab", "torznab")
     grabbers = ("sabnzbd", "qbittorrent")
 
+    def choose(self, *a, **k):
+        """What they had is there before arrtery hears of the folders. Otherwise it is new."""
+        self.world("shelve", folder=self.films, titles=["two-moons", "button-museum", "grandmother-moon", "marrow-and-tin", "tram-5"])
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co"])
+        return super().choose(*a, **k)
+
     def titles(self):
         return {t["title"]: t for t in self.api("GET", "/api/titles")["titles"]}
 
@@ -24,9 +30,6 @@ class OneProduct(Counting):
 
     def test_from_a_wish_to_somebody_watching_it(self):
         self.api("POST", "/api/setup/step", {"at": "done"})
-        self.world("shelve", folder=self.films, titles=["two-moons", "button-museum", "grandmother-moon", "marrow-and-tin", "tram-5"])
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"])
-        self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: len(self.titles()) == 6, wait=60)
         self.settled()
         self.world("library", films=self.films, tv=self.tv)
