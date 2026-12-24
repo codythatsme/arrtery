@@ -12,6 +12,8 @@ usage() {
 ./dev verify               all of the above. CI runs exactly this
 ./dev world [path] [k=v]   talk to the world that ./dev run started. See docs/world.md
 ./dev build                what people download, for this kind of machine: a folder and an archive of it in out/
+./dev program              only the program of that, without the app: what a release builds on an old Linux
+./dev machine              the image, the service and old processors. CI runs it: it wants a Linux machine of its own
 ./dev slot COMMAND…        wait for a free build slot on this machine, then run COMMAND
 ./dev week [--days 7]      a household lives with it for a week, in half an hour: does anything grow, or get stuck?
 
@@ -190,6 +192,16 @@ e2e_parts() {
   done
 }
 
+machine_parts() {
+  local file name
+  for file in tests/machine/test_*.py; do
+    name=$(basename "$file" .py)
+    # Only a release is built to run on other systems than the one that built it.
+    [ "$name" = test_distributions ] && [ "${ARRTERY_EVERYWHERE:-}" != 1 ] && continue
+    part "machine-${name#test_}" "$py" tools/unit.py "$file" "$@"
+  done
+}
+
 make_pictures() { build_ui && "$py" ui/shots.py; }
 draw_pictures() { "$py" ui/shots.py --quick; }
 play_pictures() { "$py" ui/shots.py --played; }
@@ -218,6 +230,8 @@ case $command in
     ready_server || exit 1
     trap - INT TERM
     exec "$py" tests/e2e/week.py "$@" ;;
+  program) part build-release build_release; finish ;;
+  machine) machine_parts "$@"; finish ;;
   build)
     part build-release build_release; part build-ui build_ui; finish
     [ "$failed" = 0 ] && { part pack pack; finish; } ;;

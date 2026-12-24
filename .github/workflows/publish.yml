@@ -1,0 +1,59 @@
+# When somebody has published a release, its image goes to where Docker finds it. It is made from the very archives of the
+# release, after their checksums were compared, so there is one program and not two.
+name: publish
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  TAG: ${{ github.event.release.tag_name }}
+
+jobs:
+  image:
+    if: ${{ !github.event.release.prerelease }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, kind: linux-x86_64, arch: amd64 }
+          - { os: ubuntu-24.04-arm, kind: linux-arm64, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.release.tag_name }}
+      - name: Build it from the archive and push it for this processor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ matrix.kind }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir got && cd got
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "arrtery-$KIND.tar.gz*"
+          sha256sum --check "arrtery-$KIND.tar.gz.sha256"
+          tar -xzf "arrtery-$KIND.tar.gz" && cd ..
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$IMAGE:${TAG#v}-$ARCH" -f docker/Dockerfile --build-context docker=docker --provenance=false \
+            --build-arg VERSION="${TAG#v}" --build-arg COMMIT="$GITHUB_SHA" got/arrtery-*/
+          docker run --rm "$IMAGE:${TAG#v}-$ARCH" version
+          docker push "$IMAGE:${TAG#v}-$ARCH"
+
+  together:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: One name for both processors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          version=${TAG#v}
+          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:${version%.*}" -t "$IMAGE:latest" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
