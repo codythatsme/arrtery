@@ -1,0 +1,86 @@
+namespace trial
+
+/// A site with something to find, played by the rig's author.
+pub shareable service Market {
+    /// Something of which it has several copies.
+    fn wanted() -> arrtery.Query
+    /// Another copy of that comes in just now. Answers what it is called. The same number is the same copy.
+    fn posted(n: u32) -> str
+}
+
+fn offered(law: str, q: arrtery.Query) -> Vec<arrtery.Offer> needs { arrtery.Source, Stage } fails { Broken } {
+    let out: Vec<arrtery.Offer> = []
+    let after = ""
+    for _ in 0..40 {
+        let p = try { arrtery.Source.find(q, after)? } catch { s => fail broken(law, hushed(s)?.said) }
+        for secret in Stage.secrets() { if std.text.show(p.offers).contains(secret) || p.more.contains(secret) { fail broken("no secret is in an offer", p.more) } }
+        out.append_cloned(p.offers)
+        if p.more.is_empty() || q.want == .Newest { return out }
+        after = p.more.clone()
+    }
+    fail broken("a list comes to its end", "forty pages, and there are more")
+}
+fn fetched(law: str, key: str) -> arrtery.Parcel needs { arrtery.Source, Stage } fails { Broken } {
+    let p = try { arrtery.Source.fetch(key)? } catch {
+        arrtery.Fault { said, .. } => fail broken(law, said)
+        arrtery.Snag { cause, said, until } => fail broken(law, hushed(arrtery.Snag { cause, said, until })?.said)
+    }
+    if p.kind.is_empty() || p.body.is_empty() || p.prints.is_empty() { fail broken("a parcel says what it is and which post", "kind ${p.kind}, ${p.body.len()} bytes, ${p.prints.len()} prints") }
+    for secret in Stage.secrets() { if std.text.show(p.prints).contains(secret) { fail broken("no secret is in a print", "${p.prints}") } }
+    p
+}
+/// Everything new since `mark`, and the next mark.
+fn new_since(law: str, mark: str) -> arrtery.Page needs { arrtery.Source, Stage } fails { Broken } {
+    let p = try { arrtery.Source.find(arrtery.Query { want: .Newest }, mark)? } catch { s => fail broken(law, hushed(s)?.said) }
+    if p.more.is_empty() { fail broken("what is new comes with a mark for the next time", "none") }
+    p
+}
+
+/// What every source must keep. Answers the key of an offer, for `source_again`.
+pub fn source() -> str needs { arrtery.Source, Stage, Market } fails { Broken } {
+    let q = Market.wanted()
+    let all = offered("what it has is found", q)?
+    if all.len() < 2 { fail broken("what it has is found", "${all.len()} offers") }
+    for o in all { if o.title.trim().is_empty() || o.kind.is_empty() { fail broken("an offer says what it is", "$o") } }
+    unique("every offer has a key of its own", all.map({ o => o.key.clone() }))?
+    let again = offered("what it has is found", q)?.map({ o => o.key.clone() })
+    if !all.all({ o => again.contains(o.key) }) { fail broken("the same question finds the same", "${again.len()} the second time") }
+
+    let first = all[0].clone()
+    let p = fetched("what was found can be fetched", first.key)?
+    let (more, less) = (std.num.max(p.bytes, first.bytes), std.num.min(p.bytes, first.bytes))
+    if less > 0 && more - less > more / 5 { fail broken("a parcel is as large as it was offered", "${p.bytes}, and not ${first.bytes}") }
+    if !fetched("what was found can be fetched", first.key)?.prints.any({ x => p.prints.contains(x) }) { fail broken("one post has one print", "${p.prints}") }
+    if fetched("what was found can be fetched", all[1].key)?.prints.any({ x => p.prints.contains(x) }) { fail broken("two posts share no print", "${p.prints}") }
+    let lost = try { arrtery.Source.fetch("nothing-is-called-this")?.kind } catch { arrtery.Fault { .. } => "", arrtery.Snag { said, .. } => said }
+    if lost != "" { fail broken("what is not there is the post's fault", lost) }
+
+    let mark = new_since("what is new is told", "")?.more
+    let none = new_since("what is new is told", mark)?
+    if !none.offers.is_empty() { fail broken("what is new is told once", "${none.offers.len()} again") }
+    let name = Market.posted(1)
+    let one = new_since("what is new is told", none.more)?
+    // Behind one address there may be several sites, and each has it.
+    if one.offers.is_empty() || one.offers.any({ o => o.title != name }) { fail broken("what is new is told", "${one.offers.map({ o => o.title.clone() })}, and not $name") }
+    if !new_since("what is new is told", one.more)?.offers.is_empty() { fail broken("what is new is told once", "again") }
+
+    Stage.hide(true)
+    refused("a source that cannot be asked says so", snag_of(q), .Offline)?
+    let blamed = try { arrtery.Source.fetch(first.key)?.kind } catch {
+        arrtery.Fault { said, .. } => said
+        arrtery.Snag { cause, said, until } => if hushed(arrtery.Snag { cause, said, until })?.said == "" { "nothing" } else { "" }
+    }
+    if blamed != "" { fail broken("trouble at the site is not the post's fault", blamed) }
+    Stage.hide(false)
+    Stage.refuse(true)
+    refused("a key that is not taken is said to be one", snag_of(q), .Login)?
+    Stage.refuse(false)
+    if offered("it goes on when the site is back", q)?.len() < all.len() { fail broken("it goes on when the site is back", "less than before") }
+    first.key
+}
+fn snag_of(q: arrtery.Query) -> Option<arrtery.Snag> needs { arrtery.Source } { if (try arrtery.Source.find(q, "")) is .Err(s) { .Some(s.clone()) } else { .None } }
+
+/// The second life: arrtery was killed and started again. What the owner picked before is still fetched.
+pub fn source_again(key: str) -> () needs { arrtery.Source, Stage } fails { Broken } {
+    let _ = fetched("an offer from before a restart can still be fetched", key)?
+}
