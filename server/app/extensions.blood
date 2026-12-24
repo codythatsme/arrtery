@@ -12,7 +12,9 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
     all.append_move(move plex.parts())
     all.append_move(move jellyfin.parts())
     all.append_move(move newznab.parts())
+    all.append_move(move torznab.parts())
     all.append_move(move sabnzbd.parts())
+    all.append_move(move qbittorrent.parts())
     all.append_move(move opensubtitles.parts(keys.opensubtitles))
     all.append_move(move tmdb.parts(keys.tmdb))
     all.append_move(move tvmaze.parts())
@@ -31,7 +33,9 @@ pub bundle Outside = { arrtery.Web, tvmaze.Pace, opensubtitles.Desk, Brought, st
 fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
     match part {
         "newznab" => provide { newznab.Newznab(kit) } { as_source(job)? }
+        "torznab" => provide { torznab.Torznab(kit) } { as_source(job)? }
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { as_grabber(job)? }
+        "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { as_grabber(job)? }
         "plex" => provide { plex.Server(kit) } { as_media_server(job)? }
         "jellyfin" => provide { jellyfin.Server(kit) } { as_media_server(job)? }
         "plex.watchlist" => provide { plex.Watchlists(kit) } { as_requests(job)? }
@@ -74,6 +78,7 @@ fn hold_source(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs
     let hidden = secrets_in(c.connection.part, kit)
     match c.connection.part {
         "newznab" => provide { newznab.Newznab(kit) } { serve_source(c, hidden, development) }
+        "torznab" => provide { torznab.Torznab(kit) } { serve_source(c, hidden, development) }
         _ => fail unknown(c.connection.name)
     }
 }
@@ -82,6 +87,7 @@ fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () need
     let hidden = secrets_in(c.connection.part, kit)
     match c.connection.part {
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
+        "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         _ => fail unknown(c.connection.name)
     }
 }
