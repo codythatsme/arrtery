@@ -40,8 +40,11 @@ fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbTrouble } 
     let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
     c.settings.lookup("key") ?? ""
 }
+const LEFT_ALONE: str = ", so it leaves it alone for a while."
+/// Nobody outside was asked, and this one was not looked up on purpose.
+fn is_left_alone(s: arrtery.Snag) -> bool { s.said.ends_with(LEFT_ALONE) }
 /// What a question is about, in few words.
-fn asked_about(q: Question) -> str {
+fn topic_of(q: Question) -> str {
     match q {
         .Search { kind, words } => "$kind $words"
         .Facts { name } => "${name.kind} ${if name.ids.is_empty() { name.title } else { std.text.join(name.ids.map({ p => "${p.key} ${p.value}" }), ", ") }}"
@@ -71,12 +74,11 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
         No { said, .. } => fail arrtery.Snag { cause: .Unclear, said }
     }
     // What it says of one title may be more than arrtery can read. Then that title is left alone, and not all of them.
-    let what = "$part ${asked_about(q)}"
-    if !(store.may_open(what, Now.seconds()) ?? true) { fail arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read what $called says of this one, so it leaves it alone for now." } }
-    store.asking(id, VERSION, Now.seconds()) ?? ()
+    let what = "$part ${topic_of(q)}"
+    let until = store.asking_about(id, what, VERSION, Now.seconds()) ?? 0
+    if until > 0 { fail arrtery.Snag { cause: .Unclear, until, said: "arrtery ended several times while it read what $called says of this one$LEFT_ALONE" } }
     let r = try consult_within(within_s, part, kit, q)
-    store.asked(id) ?? ()
-    store.opened(what) ?? ()
+    store.asked_about(id, what) ?? ()
     let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
     let news = id > 0 && !(snag is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, snag, [], Now.seconds()) ?? .None) is .Some(_)
     if news { Bell.changed(["health", "connections"]) }
