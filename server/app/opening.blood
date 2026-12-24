@@ -72,6 +72,7 @@ fn credits_in(v: media.Video) -> u64 {
 /// books, so this goes on where it was, and comes to an end.
 pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let later: Vec<(u64, u64)> = []       // files that a disk would not hand over, and until when they are left alone
+    let next: Vec<store.Shut> = []        // the last of them comes first
     let wait = 1_000u64
     while Errands.rest(.Opener, wait) {
         wait = if development { 200 } else { 20_000 }
@@ -81,7 +82,13 @@ pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, Err
             later.retain({ x => x.1 > at })
             let roots: Vec<str> = []
             for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there { roots.push(r.id.clone()) } }
-            let .Some(s) = store.next_shut(roots, later.map({ x => x.0 }), Now.seconds())? else { continue }
+            // A disk may have gone away since these were looked up.
+            next.retain({ s => roots.contains(s.root) })
+            if next.is_empty() {
+                next = store.next_shut(roots, later.map({ x => x.0 }), Now.seconds(), 200)?
+                next.reverse()
+            }
+            let .Some(s) = next.try_pop() else { continue }
             let from = std.sys.Clock.now()
             if !open_one(s, development)? { later.push((s.id, at + 3_600)) } else {
                 // It has the disk for a quarter of the time at most.
@@ -97,7 +104,7 @@ pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, Err
 
 /// False: the disk was in the way, and nobody knows any more about it than before.
 fn open_one(s: store.Shut, development: bool) -> bool needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
-    store.opening(s)?
+    if !store.opening(s)? { return true }
     let broken: Option<arrtery.Fault> = .None
     try {
         let p = core.Probe { length_ms: 0, width: 0, height: 0 }

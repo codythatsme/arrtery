@@ -53,6 +53,20 @@ test "what has arrived is ours, once, with its subtitles, and what it replaces i
         assert native.column<str>(sql"SELECT t.language || t.path || t.for_deaf || t.foreign_only FROM track t JOIN file f ON f.id = t.file WHERE f.path = 'a.mkv'")? == ["nla.nl.srt11"]
     } }
 }
+test "subtitles that were met on the disk before they were written down are counted once" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
+        furnish()?
+        let .Some(o) = core.Ledger.open(an_order(1, "p"), a_parcel("p"), [], [])? else { return }
+        let (a, b) = (a_filing(o.n, 1, "a.mkv"), subtitles(o.n, "a.mkv", "a.nl.srt"))
+        core.Library.begin([a.clone(), b.clone()], [])?
+        core.Library.finish(a)?
+        // Moved, and then arrtery was stopped. Whoever goes through the folder next finds them beside their video.
+        let video = native.value<u64>(sql"SELECT id FROM file WHERE path = 'a.mkv'")?
+        native.write { mut tx => put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: video }, kind: .Subtitles, language: "nl", beside: .Some(b.to.clone()) })? }?
+        core.Library.finish(b)?
+        assert native.column<str>(sql"SELECT language || for_deaf || path FROM track")? == ["nl1a.nl.srt"]
+    } }
+}
 test "a title gets one folder, that is nobody else's, and keeps it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books, Shelves } {
         migrate("/nowhere/aside")?

@@ -10,38 +10,40 @@ fn what_is_in(file: u64) -> str needs { native.Db } fails { native.DbTrouble } {
     std.text.join([std.text.join(f, ","), std.text.join(t, ",")], " | ")
 }
 
+fn one_shut(roots: Vec<str>, not: Vec<u64>, now: u64) -> Option<Shut> needs { native.Db } fails { native.DbTrouble } { next_shut(roots, not, now, 1)?.get_cloned(0) }
+
 test "each video is opened once, and again only when it is another one" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.1080p.mkv|700", "Harbour Lights/S01E02.mkv|800", "Harbour Lights/S01E03.mkv|900"]))?
         recognise_all(t, 20)?
         // First those that do not say how sharp they are, and of a root that is there.
-        assert next_shut(["films"], [], 100)? is .None && next_shut([], [], 100)? is .None
-        let .Some(a) = next_shut(["films", "tv"], [], 100)? else { return }
-        assert a.path == "Harbour Lights/S01E03.mkv" && next_shut(["tv"], [a.id], 100)? is .Some(x) && x.path == "Harbour Lights/S01E02.mkv"
-        opening(a)?
+        assert one_shut(["films"], [], 100)? is .None && one_shut([], [], 100)? is .None
+        let .Some(a) = one_shut(["films", "tv"], [], 100)? else { return }
+        assert a.path == "Harbour Lights/S01E03.mkv" && one_shut(["tv"], [a.id], 100)? is .Some(x) && x.path == "Harbour Lights/S01E02.mkv"
+        assert opening(a)?
         assert was_opened(a, FILM, 30)?
         assert what_is_in(a.id)? == "720p 2580000 2500000 | sound en00,subtitles nl10,subtitles en01"
-        let .Some(b) = next_shut(["tv"], [], 100)? else { return }
-        opening(b)?
+        let .Some(b) = one_shut(["tv"], [], 100)? else { return }
+        assert opening(b)?
         assert is_broken(b, "It is empty.", 31)? == 1
-        let .Some(c) = next_shut(["tv"], [], 100)? else { return }
+        let .Some(c) = one_shut(["tv"], [], 100)? else { return }
         // What is on the screen is the truth.
         assert c.path == "Harbour Lights/S01E01.1080p.mkv" && what_is_in(c.id)? == "1080p 0 0 | "
-        opening(c)?
+        assert opening(c)?
         assert was_opened(c, FILM, 32)? && what_is_in(c.id)?.starts_with("720p 2580000")
-        assert next_shut(["tv"], [], 100)? is .None && opened_so_far()? == OpenedSoFar { opened: 3, files: 3 }
+        assert one_shut(["tv"], [], 100)? is .None && opened_so_far()? == OpenedSoFar { opened: 3, files: 3 }
         // Somebody may just have been copying it. It is looked at once more a day later, and then no more.
-        assert next_shut(["tv"], [], 31 + 86_400)? is .Some(x) && x == b
-        opening(b)?
-        assert is_broken(b, "It is empty.", 90_000)? == 2 && next_shut(["tv"], [], 900_000)? is .None
+        assert one_shut(["tv"], [], 31 + 86_400)? is .Some(x) && x == b
+        assert opening(b)?
+        assert is_broken(b, "It is empty.", 90_000)? == 2 && one_shut(["tv"], [], 900_000)? is .None
         // Somebody puts another copy in its place, and moves one.
         let _ = look_at("tv", 40, seen(["Harbour Lights/S01E01.1080p.mkv|701", "Harbour Lights/S01E02.mkv|800", "Harbour Lights/Season 1/S01E03.mkv|900"]))?
-        let .Some(d) = next_shut(["tv"], [], 100)? else { return }
+        let .Some(d) = one_shut(["tv"], [], 100)? else { return }
         assert d.id == c.id && d.bytes == 701 && opened_so_far()?.opened == 2
-        // It changed once more while it was being looked at.
-        opening(c)?
-        assert !was_opened(c, FILM, 50)? && next_shut(["tv"], [], 100)? is .Some(e) && e == d
+        // It is not that one any more, and one that is known is not opened again.
+        assert !opening(c)? && !opening(a)? && opening(d)?
+        assert !was_opened(c, FILM, 50)? && one_shut(["tv"], [], 100)? is .Some(e) && e == d
     } }
 }
 test "a video that ends arrtery is opened twice and then never again" {
@@ -49,17 +51,17 @@ test "a video that ends arrtery is opened twice and then never again" {
         let t = library()?
         let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv|700"]))?
         recognise_all(t, 20)?
-        let .Some(a) = next_shut(["tv"], [], 100)? else { return }
+        let .Some(a) = one_shut(["tv"], [], 100)? else { return }
         // A disk that does not answer is no try.
         for _ in 0..5 {
-            opening(a)?
+            assert opening(a)?
             not_opened(a)?
         }
         for _ in 0u64..CHANCES {
-            assert next_shut(["tv"], [], 100)? is .Some(_)
-            opening(a)?
+            assert one_shut(["tv"], [], 100)? is .Some(_)
+            assert opening(a)?
         }
-        assert next_shut(["tv"], [], 100)? is .None && opened_so_far()?.opened == 0
+        assert one_shut(["tv"], [], 100)? is .None && opened_so_far()?.opened == 0
     } }
 }
 test "what was seen in a file on its way here is known when it arrives, and it is not opened again" {
@@ -73,7 +75,7 @@ test "what was seen in a file on its way here is known when it arrives, and it i
         assert back[0].probe == .Some(FILM) && back[1].probe is .None && unfinished()?.len() == 2
         for x in back { core.Library.finish(x)? }
         let id = native.value<u64>(sql"SELECT id FROM file WHERE path = 'a.mkv'")?
-        assert what_is_in(id)?.ends_with(" | sound en00,subtitles nl10,subtitles en01,subtitles nl11a.nl.srt") && next_shut(["tv"], [], 100)? is .None && unfinished()?.is_empty()
+        assert what_is_in(id)?.ends_with(" | sound en00,subtitles nl10,subtitles en01,subtitles nl11a.nl.srt") && one_shut(["tv"], [], 100)? is .None && unfinished()?.is_empty()
     } }
 }
 test "how long the copies ran that were not believed is remembered for each unit" {

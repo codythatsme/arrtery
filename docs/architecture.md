@@ -29,7 +29,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
-| `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
+| `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
 | `extensions/*` | One outside service each. | `arrtery` |
 | `app` | Wiring. The one package that names extensions. | all |
 
@@ -101,7 +101,7 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 - One video for one ordered unit needs no name. In any other case a video that does not say which episode it is stays where it is for a week, and the owner is asked. Meanwhile another post is tried beside it. Whatever is thrown away in the end is named in the news.
 - A post counts as failed from the moment its order is settled, not only when its grabber has let it go. The ledger refuses it in the same step in which it would open an order.
 
-What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), `Disk` (`native`), and `Names` and `Sources` (`app`, over `parse` and the extensions). `core.ledger_laws` says what a ledger must keep; run it against every one.
+What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), and `Disk`, `Names` and `Sources` (`app`, over `native`, `parse` and the extensions). `app.look_after` puts them together for one look at one grabber. `core.ledger_laws` says what a ledger must keep; run it against every one.
 
 ## Files
 
@@ -112,9 +112,57 @@ Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E02 - Low Water.mkv
 
 A title's folder is chosen once and kept. Names are composed Unicode (NFC) without anything a filesystem refuses. A path read from a disk is kept exactly as the disk spells it, and compared whatever the spelling.
 
-A file is opened before it is believed: it must have a picture, run for about the right time (half to two and a half times what the lists say), be no less sharp than it claims, and not be much smaller than its post. Nothing is ever written over except the file an order was meant to replace, and that one only while it is still the file arrtery knows. Hours can pass between choosing a place and using it, so the disk refuses in the same step as the move, and another place is chosen.
-
 A single file missing from a healthy root for three looks and two days is gone. Two or more, or all there is, are asked about.
+
+### Believing a file
+
+A finished file is opened before it moves. What is on the screen is the truth, and a name is only a promise (`core.doubt`):
+
+| | |
+|---|---|
+| **Damaged**: it is broken | it does not open, has no picture, does not say how long it is, or more than a hundredth of it should come behind its end and does not |
+| **Unfit**: it is whole, and something else than it said | it runs for less than half or more than two and a half times what the lists say, is less sharp than its name (a "1080p" that is 720p inside), is much smaller than its post, has no sound although it was made after 1930, is locked by whoever sold it, or is of a kind nobody can look into |
+
+Either way that post is not tried again anywhere. A file that is sharper than it said is welcome, and is called what it is.
+
+**When the lists are wrong** about how long something runs, every copy would be as wrong as the next and it would never come. So a second opinion counts (`core.agrees`): a copy that is refused for its length alone is remembered (`measured`), and when another upload runs equally long, or an episode of the same season that is here does, the copies are right and the list is not. It costs one download. Something of less than ten minutes is never believed, because fakes are often all the same clip.
+
+### Looking into a video
+
+`media` reads the headers of Matroska, MP4, AVI, MPEG-TS and DVD files itself. It goes by what is in a file and never by its name. It is given a service that hands out pieces of 128 KB and mostly needs one of them, two when the facts stand at the end, and never more than 64 pieces or 25 MB, whatever a file claims about itself. A language is always "en", also when the file says "eng" or "en-US". A Matroska track without a language is English, because that is what the format says and what programs do.
+
+**The library that was there before** is opened too, by `open_videos`: one file at a time, a pause of at least a second and three times as long as the file took, and nothing at all while somebody is watching. What it finds fills in looks, lengths and the languages of sound and subtitles, and outweighs what the name said. `inside` has a row for each file that was opened, so it goes on after a restart where it was, and a file is opened again only when its size changes. The row is written before the file is opened: one that ends arrtery gets two chances and no more. One that does not open is looked at once more a day later, because somebody may just have been copying it, and only then is the owner told.
+
+### Moving files
+
+`app.Disk.Rooted` is `core.Disk` over the two roots and the folder of one grabber. It promises this:
+
+- **At any moment a name in the library is what it was before, or all of the new file.** On one disk a file is renamed, or gets a second name when its grabber still uses it. Everywhere else it is copied to a hidden name beside its place, flushed, compared in size, given the rights of its new folder, and then renamed. The original goes last.
+- **Nothing is written over**, except the file an order was meant to replace, and that one only while it is still the file arrtery knows. The new one is proven and in its place before the old one goes. Hours can pass between choosing a place and using it, so the disk refuses in the same step as the move, and another place is chosen.
+- **What a crash leaves half written** is called `.arrtery-<which arrtery>-<hash>.part`. No walk takes it for a video and no media server looks at it. Whoever does the same copy again finds it by its name and begins anew. Any other goes when the root is gone through; that of another arrtery only after two days, because it may be writing.
+- **"Nothing is there" is only believed of a disk that is there.** What is at a place is believed at once, but before a "no" and before anything is written, our file at the top of the root is read again. In a grabber's folder it is enough that the folder is there and nothing should be mounted on it.
+- **A grabber is trusted in its own folder only**: the one it names itself (`View.puts`), as `app.Overheard` hears it. `arrtery.MACHINE` is not a root for anything else. A grabber that names none is trusted with folders that have the number of one of our orders in them. No link in there is followed, moved or copied. In the library links are the owner's, who may have spread it over several disks, and they lead where they led when it was gone through; only the link goes when one is taken away.
+- **Folders and files get the rights of the folder around them**, so whoever looks after the library can look after what is new in it. A file never loses a right it had.
+
+`server/app/kill/kill.py` proves it: it ends arrtery with `SIGKILL` before and after each step of eight downloads, twice in a row, and looks at every file each time.
+
+**Over a network** the same steps hold, for these reasons:
+
+| | |
+|---|---|
+| SMB has no hard links | a copy is made. The space is needed twice for as long as the grabber keeps its own |
+| SMB, NFS and exFAT cannot refuse a taken name in the same step as a rename | a second name is made and the first one removed, which can. Where there are no second names either, somebody looks right before. The gap is a moment, and only somebody using exactly that name in it would lose a file |
+| Times come in steps of a second or two | they are never compared between disks. Whether a file changed during a copy is asked of the same disk twice |
+| A file that is being played cannot be replaced or deleted | the disk says so, or says "not allowed" in a folder where arrtery may write. Both are taken for "in use", and it is tried again at every look |
+| Asking what a file is takes milliseconds | no list is made of a library to file something: a filing asks about its own few places |
+| The other machine goes away in the middle | a copy fails and is begun again. A rename has happened or not, and the next look sees which |
+| It hangs | only the loop of that grabber waits. After half a minute the root counts as away, and nothing new is begun there |
+
+What cannot be had there: a power cut on the *other* machine may lose what it said it had written.
+
+### Room on the disk
+
+A disk that is full stops everything else on it. So a fiftieth of it is left alone, at least 5 GB and at most 50, and a fifth of a very small one (`core.Space`). It is asked twice, and refused in words each time: before something is ordered, with all that is on its way there counted in (`Board.space`, `app.space_for`), and before a copy is begun. What does not fit is a `Snag`, and no smaller copy is taken in its place, because nobody chose that. A disk that is full on the way leaves what was there and removes what it had of the copy.
 
 ## Folders that come and go
 
@@ -145,7 +193,7 @@ Away means: nothing is deleted, nothing is ordered in its place, the owner is to
 
 ## What is in the folders
 
-A task for each root goes through all of it: at the start, every six hours, when its disk comes back, and when somebody says so. It reads names and sizes and nothing else. **Nothing on a disk is opened, renamed or moved for recognising it.** Links are followed when they lead out of the root, and once. A folder that cannot be read is not empty, and a link that leads nowhere may lead to a disk that is away: whatever we have in it stays as it is, and Settings says which one it is.
+A task for each root goes through all of it: at the start, every six hours, when its disk comes back, and when somebody says so. It reads names and sizes and nothing else. **Nothing on a disk is opened, renamed or moved for recognising it.** What is inside is looked at later: see "Looking into a video". Links are followed when they lead out of the root, and once. A folder that cannot be read is not empty, and a link that leads nowhere may lead to a disk that is away: whatever we have in it stays as it is, and Settings says which one it is.
 
 `core.compare_root` says what a look means, and `store.take_stock` writes it down in one step. Only a file that is still as it was when the look began is judged by it, because hours can lie between, and filing goes on meanwhile. A file that moved stays the same file, and when all of a title's files went to another folder, that is its folder from now on.
 
@@ -213,7 +261,7 @@ Every word between a title and its episode has to be explained: a year, a countr
 
 ## Processes, tasks and failure
 
-One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
+One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `open_videos` (what is in the videos), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
 **Somebody whose answers end arrtery** would end it again at every start, because everybody is asked once then. So for a day after an end that nobody asked for, it writes down whom it asks, before it does (`store.asking`). Whoever was being asked at three ends in a row is left alone, and Settings says so, until the owner saves it again or another version of arrtery comes. On an ordinary day nothing is written for this, because every write wakes the disk.
 
