@@ -37,7 +37,10 @@ test "links are followed out of the root, once, and never round in a circle" {
         std.sys.Fs.symlink("${t.path()}/other", "$top/c")?
         std.sys.Fs.symlink("${t.path()}/alone.mkv", "$top/three.mkv")?
         std.sys.Fs.symlink("${t.path()}/nowhere.mkv", "$top/four.mkv")?
-        assert told(walk(top) { _ => true }) == ["three.mkv 7", "a/one.mkv 3", "b/deep/two.mkv 5"]
+        std.sys.Fs.symlink("${t.path()}/unplugged", "$top/disk2")?
+        let w = walk(top) { _ => true }
+        // What leads nowhere may be on a disk that is away. It is told by its own name, and nothing behind it is gone.
+        assert told(w) == ["three.mkv 7", "a/one.mkv 3", "b/deep/two.mkv 5"] && w.blind == ["disk2", "four.mkv"]
         // And by way of a link to the root itself.
         std.sys.Fs.symlink(top, "${t.path()}/door")?
         assert told(walk("${t.path()}/door") { _ => true }).len() == 3

@@ -482,5 +482,27 @@ pub fn label_of(path: str) -> Label {
     if r.says is .Numbers { season: .None, numbers, .. } && season_above(folders) is .Some(s) { for n in numbers { l.counted.push((s, n)) } }
     l
 }
+/// Fewer than this say nothing about a whole root.
+const ENOUGH: u64 = 5
+/// Whether a root for one kind is full of the other: somebody chose the two folders the wrong way round. A few films in
+/// three parts among shows are no reason to ask, and nor is one show among films.
+pub fn looks_swapped(kind: arrtery.Kind, seen: Vec<Entry>) -> bool {
+    if seen.len() < ENOUGH { return false }
+    let episodes: u64 = 0
+    for e in seen {
+        let says = parse.read(without_ending(name_of(e.path))).says
+        let folders = e.path.split("/")
+        let _ = folders.try_pop()
+        let one = match says {
+            .Episodes { .. } | .Days { .. } | .Seasons { .. } => true
+            // "Ember 2" is a film, and "Harbour Lights - 02" is not.
+            .Numbers { marked, .. } => kind == .Show || marked
+            _ => season_above(folders) is .Some(_)
+        }
+        if one { episodes += 1 }
+    }
+    if kind == .Film { episodes * 2 > seen.len() } else { episodes * 5 < seen.len() }
+}
+
 /// The folder a title has for itself, going by where one of its videos is. "": none, the video lies at the top of the root.
 pub fn home_around(kind: arrtery.Kind, path: str) -> str { folder_of_title(kind, path) }

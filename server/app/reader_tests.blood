@@ -42,7 +42,7 @@ fn known_things() -> Vec<arrtery.Facts> {
 }
 fn furnish() needs { native.Db } fails { native.DbTrouble } {
     store.migrate("/nowhere/aside")?
-    store.set_roots([store.Root { id: "tv", path: "/media/tv", mark: "" }, store.Root { id: "films", path: "/media/films", mark: "" }])?
+    store.set_roots([store.Root { id: "tv", path: "/media/tv", mark: "" }, store.Root { id: "films", path: "/media/films", mark: "" }], false, 1)?
 }
 fn stock(root: str, paths: Vec<str>) needs { native.Db } fails { native.DbTrouble } {
     let seen = paths.map({ p => core.Entry { path: p.clone(), bytes: 1_000 + p.len() } })
@@ -118,7 +118,28 @@ test "a catalogue that has trouble is left in peace, and nothing is asked of the
         }
         provide { PretendList(known_things(), .None), Catalogues.Only("list") } {
             let _ = read_all()?
-            assert Doings.now().snag(.Film) is .None && known(.Film)?.len() == 1
+            // The one that was in the way is not to blame for it, and does not wait any longer than the other.
+            assert Doings.now().snag(.Film) is .None && known(.Film)?.len() == 2
+        }
+    } }
+}
+test "only what fails again and again waits by itself, and stopping is no failure" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("films", ["Ember (2017)/a.mkv", "Harbour Nine (2025)/b.mkv"])?
+        let .Some(first) = store.next_newcomer("films", 1_798_134_000)? else { return }
+        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "arrtery is stopping." })), Catalogues.Only("list") } {
+            let _ = read_all()?
+            assert store.get_newcomer(first.id)? is .Some(n) && n.tries == 0 && Doings.now().snag(.Film) is .None
+        }
+        provide { PretendList(known_things(), .Some(arrtery.Snag { cause: .Offline, said: "The list does not answer." })), Catalogues.Only("list") } {
+            let r = Reading {}
+            assert read_one(mut r)? && store.next_newcomer("films", 1_798_134_000)? is .Some(n) && n.id != first.id
+            for _ in 0u64..5 {
+                r.films = Rest {}
+                let _ = read_one(mut r)?
+            }
+            assert store.next_newcomer("films", 1_798_134_000)? is .None && store.next_look("films")? == .Some(1_798_134_600)
         }
     } }
 }

@@ -1,0 +1,40 @@
+namespace store
+
+test "somebody whose answers end arrtery is left alone in the end, and nobody else is" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let (bad, good) = (connect("newznab", "Bad", Map.new(), 1)?, connect("newznab", "Good", Map.new(), 1)?)
+        // As long as all goes well nothing is written down.
+        begin_run(10)?
+        asking(bad, "1", 10)?
+        assert native.value<u64>(sql"SELECT count(*) FROM asking")? == 0
+        for n in 1u64..=3 {
+            // It ends without anybody having asked it to, and begins again.
+            begin_run(10 + n)?
+            assert may_ask(bad, "1")? && may_ask(good, "1")?
+            asking(good, "1", 10 + n)?
+            asked(good)?
+            asking(bad, "1", 10 + n)?
+        }
+        begin_run(20)?
+        assert !may_ask(bad, "1")? && may_ask(good, "1")?
+        // Another arrtery may know better, and so may the owner.
+        assert may_ask(bad, "2")?
+        asked(bad)?
+        assert may_ask(bad, "1")?
+        end_run()?
+        begin_run(30 + WARY_FOR)?
+        asking(bad, "1", 30 + WARY_FOR)?
+        assert native.value<u64>(sql"SELECT count(*) FROM asking")? == 0
+    } }
+}
+
+test "a database from before knows what was gone through already" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate_by(["CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;", SIGN_IN_AND_SETTINGS, LIBRARY], "/nowhere/aside")?
+        native.run(sql"INSERT INTO root(id, path, swept) VALUES ('tv', '/tv', 90), ('films', '/films', 0)")?
+        native.run(sql"INSERT INTO setting(name, value) VALUES ('recognition.done', '77')")?
+        native.write { mut tx => tx.script(CARE)? }?
+        assert native.column<str>(sql"SELECT id || known || came FROM root ORDER BY id")? == ["films0", "tv/tv77"]
+    } }
+}

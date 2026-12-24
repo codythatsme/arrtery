@@ -20,7 +20,7 @@ fn paths(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
 /// A show with ten episodes in one season, that every "S01E0n" is one of.
 fn library() -> core.TitleId needs { native.Db } fails { native.DbTrouble, std.Malformed, std.Overflow } {
     migrate("/nowhere/aside")?
-    set_roots([Root { id: "tv", path: "/media/tv", mark: "" }, Root { id: "films", path: "/media/films", mark: "" }])?
+    set_roots([Root { id: "tv", path: "/media/tv", mark: "" }, Root { id: "films", path: "/media/films", mark: "" }], false, 1)?
     let t = add_title(new_show(), 1)?
     let list: Vec<str> = []
     for e in 1u64..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
@@ -168,6 +168,83 @@ test "a video that arrtery is just putting there is no newcomer" {
         assert look_at("tv", 20, seen(["Harbour Lights/S01E01.mkv|700"]))? == Stock {}
     } }
 }
+test "what the owner said about a video outlives a disk that is away for a while" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let all = seen(["film.mkv", "disk2/holiday.mkv", "disk2/party.mkv", "disk2/What/1.mkv"])
+        let _ = look_at("films", 10, all)?
+        let ids = native.column<u64>(sql"SELECT newcomer FROM newcomer_file WHERE path LIKE 'disk2/%' ORDER BY path")?
+        // One is for the owner to name, one is left alone, and one was named but not looked at again yet.
+        ask_newcomer(ids[0], "What is this?", [], 11)?
+        assert leave_newcomer(ids[1], false, 12)? && tell_newcomer(ids[2], GuessDoc { ids: [], title: "Ember", year: .None, about: "", poster: "" })?
+        for day in 1u64..=9 { let _ = look_at("films", 10 + day * D, seen(["film.mkv"]))? }
+        // While it is away nobody is asked about it, and it does not count.
+        assert waiting("films")? == ["film.mkv"] && count_asked()? == 0 && progress("films")? == (Progress { files: 0, waiting: 1, asked: 0, left: 0, questions: 0, folders: 1 })
+        let _ = look_at("films", 20 * D, all)?
+        assert native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE left = 12")? == 1 && get_newcomer(ids[2])? is .Some(n) && n.told is .Some(_)
+        // About one that nobody had said anything about it asks again after days, and not after a look or two.
+        assert get_newcomer(ids[0])? is .None
+    } }
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let all = seen(["film.mkv", "disk2/holiday.mkv"])
+        let _ = look_at("films", 10, all)?
+        let id = native.value<u64>(sql"SELECT newcomer FROM newcomer_file WHERE path LIKE 'disk2/%'")?
+        ask_newcomer(id, "What is this?", [], 11)?
+        let _ = look_at("films", D, seen(["film.mkv"]))?
+        let _ = look_at("films", 2 * D, seen(["film.mkv"]))?
+        let _ = look_at("films", 3 * D, all)?
+        assert get_newcomer(id)? is .Some(n) && n.asked == .Some(11) && n.said == "What is this?" && native.value<u64>(sql"SELECT found FROM newcomer WHERE id = $id")? == 10
+        assert native.value<u64>(sql"SELECT count(*) FROM newcomer_gone")? == 0
+    } }
+}
+test "what is in a folder that cannot be read just now stays as it was" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = take_stock(core.Sweep { root: "tv", at: 10, seen: seen(["Harbour Lights/S01E01.mkv", "Odd/what.mkv", "x.mkv"]), mark: .There }, ["Harbour Lights/S01E01.nl.srt", "x.en.srt"], [])?
+        let .Some(n) = next_newcomer("tv", 10)? else { return }
+        settle_newcomer(n.id, t, [Placed { path: "Harbour Lights/S01E01.mkv", units: [core.UnitId { n: native.value<u64>(sql"SELECT min(id) FROM unit")? }] }], [], 11)?
+        assert paths("tv")? == ["Harbour Lights/S01E01.mkv"] && tracks_of(t.n)?.len() == 1 && waiting("tv")? == ["Odd/what.mkv", "x.mkv"]
+        for day in 1u64..=9 {
+            let _ = take_stock(core.Sweep { root: "tv", at: 10 + day * D, seen: seen(["x.mkv"]), blind: ["Harbour Lights", "Odd"], mark: .There }, ["x.en.srt"], files_in_root("tv")?)?
+        }
+        assert paths("tv")? == ["Harbour Lights/S01E01.mkv"] && files_in_root("tv")?.all({ f => !f.suspect() }) && tracks_of(t.n)?.len() == 1 && waiting("tv")? == ["Odd/what.mkv", "x.mkv"]
+        assert looks()?.any({ l => l.id == "tv" && l.blind == "Harbour Lights" })
+        // Once it can be read again and is empty, what was in it is missing after all.
+        let _ = take_stock(core.Sweep { root: "tv", at: 20 * D, seen: seen(["x.mkv"]), mark: .There }, ["x.en.srt"], files_in_root("tv")?)?
+        assert files_in_root("tv")?.all({ f => f.suspect() }) && tracks_of(t.n)?.is_empty() && waiting("tv")? == ["x.mkv"] && looks()?.all({ l => l.blind == "" })
+    } }
+}
+test "another folder forgets what was in the old one, and the same library in a new place does not" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let there = seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv", "Harbour Lights/S01E03.mkv"])
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 11)?
+        let films = Root { id: "films", path: "/media/films", mark: "" }
+        // The library moved, and one of its files was lost on the way.
+        set_roots([Root { id: "tv", path: "/big/tv", mark: "" }, films.clone()], false, 20)?
+        assert files_in_root("tv")?.len() == 3
+        assert look_at("tv", 21, seen(["Harbour Lights/S01E01.mkv", "Harbour Lights/S01E02.mkv"]))?.left_behind == 0 && files_in_root("tv")?.len() == 3
+        // Somewhere else altogether. The show was here only because of its files.
+        set_roots([Root { id: "tv", path: "/other", mark: "o" }, films.clone()], false, 30)?
+        assert look_at("tv", 31, seen(["x/y.mkv"]))?.left_behind == 3 && files_in_root("tv")?.is_empty() && cards(.None, "", .Name)?.is_empty()
+        assert native.value<u64>(sql"SELECT came FROM root WHERE id = 'tv'")? == 31
+    } }
+}
+test "a title that somebody asked for stays when its folder does not" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let _ = look_at("tv", 10, seen(["Harbour Lights/S01E01.mkv"]))?
+        recognise_all(t, 11)?
+        assert want_title(t, .New, 12)?
+        set_roots([Root { id: "films", path: "/media/films", mark: "" }], false, 20)?
+        assert files_in_root("tv")?.is_empty() && cards(.None, "", .Name)?.len() == 1
+        // Nothing of it is fetched again for that.
+        assert native.value<u64>(sql"SELECT count(*) FROM unit WHERE let_go = 20")? == 1
+    } }
+}
+
 test "subtitles beside a video are its own, and follow it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?

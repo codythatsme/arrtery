@@ -24,8 +24,9 @@ pub fn folders() -> http.Response needs { native.Db, Roots } fails { native.DbTr
 }
 
 /// Both are always said, so that nobody takes one away by not mentioning it. `anew` are those whose disk was replaced:
-/// what is at that path now is the right one, whatever arrtery thinks.
-struct Chosen { tv: Option<str>, films: Option<str>, anew: Vec<str> }
+/// what is at that path now is the right one, whatever arrtery thinks. `sure` are those that looked as if they held the
+/// other kind, and do not.
+struct Chosen { tv: Option<str>, films: Option<str>, anew: Vec<str>, sure: Vec<str> }
 fn read_chosen(req: http.Request) -> Chosen fails { No } {
     let v = body_of<std.json.Value>(req)?
     let paths: Vec<Option<str>> = []
@@ -35,20 +36,22 @@ fn read_chosen(req: http.Request) -> Chosen fails { No } {
             .None => fail bad(id, "Say both, tv and films. One you do not have is null.")
         })
     }
-    let anew: Vec<str> = []
-    if v.get_view("anew") is .Some(list) {
-        let i = 0u64
-        while list.at_view(i) is .Some(x) {
-            anew.push(x.as_str() ?? "")
-            i += 1
-        }
+    Chosen { tv: paths[0].clone(), films: paths[1].clone(), anew: words_at(v, "anew"), sure: words_at(v, "sure") }
+}
+fn words_at(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = v.get_view(key) else { return out }
+    let i = 0u64
+    while list.at_view(i) is .Some(x) {
+        out.push(x.as_str() ?? "")
+        i += 1
     }
-    Chosen { tv: paths[0].clone(), films: paths[1].clone(), anew }
+    out
 }
 fn Chosen.path(c: Chosen, id: str) -> Option<str> { if id == "tv" { c.tv.clone() } else { c.films.clone() } }
 
 /// Everything is looked at before anything is written, here or on the disks.
-pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Roots, Bell, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     let chosen = read_chosen(req)?
     let had = store.roots()?
     let all: Vec<store.Root> = []
@@ -89,10 +92,15 @@ pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { nat
     if marked.len() == 2 && !marked[0].mark.is_empty() && marked[0].mark == marked[1].mark {
         fail No { status: 422, code: "same_folder", said: "${marked[0].path} and ${marked[1].path} are the same folder. Shows and films need one each.", field: "films" }
     }
-    store.set_roots(marked)?
+    // Whoever is still in setup has nothing to lose, and may only have looked into a folder.
+    let clean = store.setup()? != "done" && had.any({ h => !marked.any({ m => m.id == h.id && m.path == h.path }) })
+    store.set_roots(marked, clean, Now.seconds())?
+    if clean { store.unset(FIRST_DONE)? }
+    for id in ROOTS { if chosen.sure.contains(id) { store.root_is_right(id)? } }
+    for hand in [Hand.Shows, Hand.Films, Hand.Reader] { Errands.wake(hand) }
     for id in ROOTS { Roots.look(id) }
     for r in marked { Roots.settle(r.id, r.path, PATIENCE_MS) }
-    Bell.changed(["folders", "health"])
+    Bell.changed(["folders", "health", "titles", "overview", "recognition"])
     folders()?
 }
 
@@ -162,12 +170,17 @@ pub fn snag_said(s: arrtery.Snag) -> SnagSaid { SnagSaid { cause: store.cause_wo
 
 fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbTrouble } {
     let out: Vec<RootHealth> = []
+    let looks = store.looks()?
     for r in store.roots()? {
+        let look = looks.find({ l => l.id == r.id })
         // Until somebody has looked there is nothing to complain about.
         let s = Roots.seen(r.id, r.path) ?? Seen { path: r.path.clone(), there: true }
         let snag: Option<SnagSaid> = match s.snag {
             .Some(x) => .Some(snag_said(x))
-            .None => if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: "setup", said: s.said.clone(), until: .None }) }
+            // Whoever went through all of it knows more than whoever looked in at the door.
+            .None => if look is .Some(l) && l.away != "" { .Some(SnagSaid { cause: "storage", said: l.away.clone(), until: .None }) }
+                else if look is .Some(l) && l.blind != "" { .Some(SnagSaid { cause: "storage", said: "“${l.blind}” in the folder with your ${what_is_in(r.id)} leads nowhere, or cannot be read. What arrtery knows of it stays as it is.", until: .None }) }
+                else if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: "setup", said: s.said.clone(), until: .None }) }
         }
         out.push(RootHealth { id: r.id.clone(), path: r.path.clone(), there: s.there, free_bytes: s.free, snag })
     }

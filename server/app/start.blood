@@ -87,7 +87,9 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     let asks: std.sync.Channel<bench.Ask> = std.sync.Channel.new(16)
     defer std.sync.Channel.release(move asks)
     let config = http.Config { write_ms: SLOWEST_MS, queue_at_cap: true }
-    connect_catalogues((std.sys.Clock.wall().ns / 1_000_000_000).to_u64())?
+    let began = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    store.begin_run(began)?
+    connect_catalogues(began)?
     let ownerless = store.owner()? is .None
     let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: s.address, port: s.port, max_conns: CONNECTIONS, drain_ms: DRAIN_MS, config }) catch { e =>
         fail Hitch { said: "arrtery cannot listen on port ${s.port}: ${e.kind}. If another program has it, choose one with --port or ARRTERY_PORT." }
@@ -138,6 +140,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             library.join_ok()
             stopped.close()
             insisting.join_ok()
+            store.end_run()?
             if !trouble.is_empty() { fail Hitch { said: "The web server stopped: $trouble." } }
         }
     }

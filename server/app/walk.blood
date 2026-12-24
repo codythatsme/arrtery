@@ -5,7 +5,7 @@ namespace app
 pub struct Walked {
     videos: Vec<core.Entry> = []
     captions: Vec<str> = []
-    blind: Vec<str> = []                  // folders that could not be read. "" is the root itself
+    blind: Vec<str> = []                  // folders that could not be read, and links that lead nowhere. "" is the root itself
     unnamed: u64 = 0                      // names that are not text, which nobody can write down
     stopped: bool = false                 // somebody wanted something else before the end
 }
@@ -16,7 +16,7 @@ struct Hall { path: str, below: str, depth: u64 }
 /// says whether to go on.
 ///
 /// Links are followed when they lead out of the root, and once. A folder that cannot be read is told as blind, and so
-/// is one that was there a moment ago: a disk may go away in the middle, and then nothing in it is missing.
+/// is a link that leads nowhere, and one that was there a moment ago: a disk may go away in the middle, and then nothing in it is missing.
 pub fn walk(top: str, tell: |Vec<core.Entry>| -> bool from {}) -> Walked needs { std.sys.Fs } {
     let w = Walked {}
     let real_top = std.sys.Fs.resolve(top) ?? top.clone()
@@ -57,10 +57,19 @@ fn read_hall(h: Hall, real_top: str, mut led: Vec<str>, mut w: Walked) -> Vec<Ha
         let below = if h.below == "" { e.name.clone() } else { "${h.below}/${e.name}" }
         let kind = e.kind
         if kind != .File && kind != .Dir {
-            // A link that leads nowhere, or something that is no file at all.
-            kind = match (try follow(path)) { .Ok(s) => s.kind, .Err(_) => continue }
+            kind = match (try follow(path)) {
+                .Ok(s) => s.kind
+                // A link to a disk that is away leads nowhere, and what is behind it is not gone.
+                .Err(_) => {
+                    w.blind.push(below)
+                    continue
+                }
+            }
             if kind == .Dir && e.kind == .Symlink {
-                let real = std.sys.Fs.resolve(path) ?? { continue }
+                let real = std.sys.Fs.resolve(path) ?? {
+                    w.blind.push(below)
+                    continue
+                }
                 if real == real_top || real.starts_with("$real_top/") || real_top.starts_with("$real/") || led.contains(real) { continue }
                 led.push(real)
             }

@@ -72,6 +72,18 @@ test "subtitles go with the video they are named after, or the only one there is
     let said = captions_beside(films, ["Ember (2017)/Ember (2017).en.sdh.srt", "Ember (2017)/Subs/2_Dutch.srt", "Show/S01E01b.srt", "Show/Subs/S01E01/3_English.forced.srt", "Show/Subs/what.srt", "loose.de.ass", "Other/x.srt"])
     assert said.map({ c => "${c.file.n} ${c.language} ${c.for_deaf} ${c.foreign_only}" }) == ["1 en true false", "1 nl false false", "3  false false", "2 en false true", "4 de false false"]
 }
+test "folders that were chosen the wrong way round are noticed" {
+    let films = ["Ember (2017)/Ember (2017).mkv", "Slow Thunder 2 (2016).mkv", "1987 Kilometres (1987)/a.mkv", "Moons (2022)/CD1/moons.avi", "Moons (2022)/CD2/moons.avi", "holiday/beach.mkv", "Marrow.2023.1080p.WEB-GRP.mkv"]
+    let shows = ["Harbour Lights/Season 1/S01E01.mkv", "Harbour Lights/Season 1/02.mkv", "Tin.Orchard.S01E01.mkv", "Late/Late.2026.12.01.mkv", "[Grp] Paper Comets - 13 [1080p].mkv", "Pens/Specials/extra.mkv", "Pens/what.mkv"]
+    assert !looks_swapped(.Film, entries(films)) && looks_swapped(.Show, entries(films))
+    assert !looks_swapped(.Show, entries(shows)) && looks_swapped(.Film, entries(shows))
+    assert !looks_swapped(.Film, entries(["A.S01E01.mkv", "A.S01E02.mkv"])) && !looks_swapped(.Show, entries(["Ember (2017).mkv"]))
+}
+fn entries(paths: [str]) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for p in paths { out.push(Entry { path: p.clone(), bytes: 1 }) }
+    out
+}
 test "subtitles of something else are not taken for a film with a short name" {
     let films: Vec<File> = [a_file_at(1, "Copperwing.mkv"), a_file_at(2, "Copperwings.2019.mkv"), a_file_at(3, "Slow Thunder (2013).mkv"), a_file_at(4, "Up/Up.mkv"), a_file_at(5, "Show/Show.S01E02.mkv"), a_file_at(6, "Show/Show.S01E03.mkv")]
     for (path, whose) in [

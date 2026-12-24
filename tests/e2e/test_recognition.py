@@ -188,6 +188,187 @@ class Recognising(Library):
         self.assertEqual(self.settled()["known"], films)
 
 
+class Folders(Library):
+    """Which folders they are, and what is only away."""
+    def sweep(self, much="7h"):
+        """Everything is gone through again, some hours later."""
+        self.world("clock", advance=much)
+        now = self.world("clock")["now"]
+
+        def look():
+            with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
+                return all(s >= now - 5 for s, in db.execute("SELECT swept FROM root WHERE away = ''"))
+        self.eventually(look, what="every root to be gone through")
+
+    def asked_about(self):
+        return sorted(u["name"] for u in self.recognition()["unclear"])
+
+    def test_an_answer_is_not_asked_for_again_after_a_disk_was_away(self):
+        for f in ("beach.mkv", "dunes.mkv", "uncle.mkv"):
+            self.put(self.films, "disk2/{}/{}".format(f[:-4], f))
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        self.choose()
+        self.settled()
+        self.assertEqual(self.asked_about(), ["beach", "dunes", "uncle"])
+        for u in self.recognition()["unclear"]:
+            if u["name"] != "uncle":
+                self.api("POST", "/api/recognition/{}".format(u["id"]), {"never": True})
+        id = self.recognition()["unclear"][0]["id"]
+        # A disk that is mounted inside the root goes, and leaves its empty folder.
+        os.rename(os.path.join(self.films, "disk2"), os.path.join(self.folder, "unplugged"))
+        os.mkdir(os.path.join(self.films, "disk2"))
+        self.sweep()
+        self.assertEqual((self.asked_about(), self.recognition()["of"]), ([], 2))
+        os.rmdir(os.path.join(self.films, "disk2"))
+        os.rename(os.path.join(self.folder, "unplugged"), os.path.join(self.films, "disk2"))
+        self.sweep()
+        self.settled()
+        self.assertEqual([(u["name"], u["id"]) for u in self.recognition()["unclear"]], [("uncle", id)])
+
+    def test_behind_a_link_to_a_disk_that_is_away_nothing_is_gone(self):
+        there = os.path.join(self.folder, "disk2")
+        os.makedirs(there)
+        self.world("shelve", folder=self.films, titles=["slow-thunder", "marrow-and-tin"], kind="film")
+        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        # One film by a link to its folder, and one by a link to the file itself.
+        shutil.move(os.path.join(self.films, "Copperwing (2025)"), there)
+        os.symlink(os.path.join(there, "Copperwing (2025)"), os.path.join(self.films, "disk2"))
+        film = os.path.join(self.films, "Marrow & Tin (2023)", "Marrow & Tin (2023) 1080p.mkv")
+        shutil.move(film, there)
+        os.symlink(os.path.join(there, os.path.basename(film)), film)
+        self.choose()
+        self.settled()
+        self.assertEqual({t["title"]: t["status"] for t in self.titles()}, {"Copperwing": "here", "Marrow & Tin": "here", "Slow Thunder": "here"})
+        os.rename(there, there + "-unplugged")
+        for _ in range(5):
+            self.sweep("1d")
+        self.assertEqual({t["title"]: t["here"] for t in self.titles()}, {"Copperwing": 1, "Marrow & Tin": 1, "Slow Thunder": 1})
+        self.assertFalse(any("removed from its folder" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+        # And the owner is told which link it is.
+        snag = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["snag"]
+        self.assertIn("leads nowhere", snag["said"])
+        self.assertTrue("disk2" in snag["said"] or "Marrow" in snag["said"], snag)
+        os.rename(there + "-unplugged", there)
+        self.sweep()
+        self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["snag"] is None)
+
+    def test_a_folder_it_may_only_look_in_is_away_when_it_is_empty(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
+        os.chmod(self.films, 0o555)
+        self.addCleanup(lambda: os.path.isdir(self.films) and os.chmod(self.films, 0o755))
+        if os.access(self.films, os.W_OK):
+            return                          # nothing is shut to root
+        self.choose()
+        self.settled()
+        os.chmod(self.films, 0o755)         # or it cannot be renamed
+        os.rename(self.films, self.films + "-unplugged")
+        os.mkdir(self.films, 0o555)
+        self.world("clock", advance="1d")
+        self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False, what="the empty folder to be seen through")
+        self.assertIn("empty", self.api("GET", "/api/folders")["films"]["said"])
+        h = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")
+        self.assertEqual((h["there"], h["snag"]["cause"]), (False, "storage"))
+        self.assertEqual({t["status"] for t in self.titles()}, {"suspect"})
+        os.rmdir(self.films)
+        os.rename(self.films + "-unplugged", self.films)
+        self.world("clock", advance="2m")
+        self.eventually(lambda: {t["status"] for t in self.titles()} == {"here"}, what="the disk to be back")
+
+    def test_another_folder_forgets_the_old_one(self):
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"], kind="show")
+        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.choose()
+        self.settled()
+        self.api("POST", "/api/setup/step", {"at": "done"})
+        other = os.path.join(self.world.home, "media", "other")
+        os.makedirs(other)
+        self.world("shelve", folder=other, titles=["quillfeather"], kind="show")
+        self.api("PUT", "/api/folders", {"tv": other, "films": self.films})
+        self.eventually(lambda: [t["title"] for t in self.titles("?kind=show")] == ["Quillfeather"], what="only what is in the new folder")
+        self.settled()
+        o = self.api("GET", "/api/overview")
+        self.assertEqual((o["shows"]["count"], o["films"]["count"]), (1, 1))
+        # What was in it is not called new, however late it was chosen.
+        self.assertTrue(all(f["found"] for f in o["fresh"]), o["fresh"])
+        # An empty one leaves nothing behind either.
+        empty = os.path.join(self.world.home, "media", "empty")
+        os.makedirs(empty)
+        self.api("PUT", "/api/folders", {"tv": empty, "films": self.films})
+        self.eventually(lambda: self.titles("?kind=show") == [], what="the shows to be forgotten")
+        # And nor does a folder that is not looked after any more.
+        self.api("PUT", "/api/folders", {"tv": empty, "films": None})
+        self.assertEqual(self.titles(), [])
+        # The library itself in a new place is the same library.
+        self.api("PUT", "/api/folders", {"tv": empty, "films": self.films})
+        self.eventually(lambda: self.title("Copperwing"))
+        id = self.title("Copperwing")["id"]
+        self.settled()
+        moved = os.path.join(self.world.home, "media", "bigger")
+        os.rename(self.films, moved)
+        self.api("PUT", "/api/folders", {"tv": empty, "films": moved})
+        self.sweep()
+        self.assertEqual((self.title("Copperwing")["id"], self.title("Copperwing")["status"]), (id, "here"))
+        os.rename(moved, self.films)
+
+    def test_a_folder_that_somebody_only_looked_into_during_setup_leaves_nothing(self):
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.api("PUT", "/api/folders", {"tv": os.path.dirname(self.films), "films": None})
+        self.eventually(lambda: self.recognition()["known"] > 0)
+        self.choose()
+        self.settled()
+        self.assertEqual({t["title"] for t in self.titles()}, {"Kettle & Co.", "Copperwing"})
+
+    def test_folders_the_wrong_way_round_are_noticed_and_changed_in_one_go(self):
+        shows = self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"], kind="show")["made"]
+        films = self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "marrow-and-tin", "two-moons", "folding"][:4], kind="film")["made"]
+        self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
+        self.api("PUT", "/api/folders", {"tv": self.films, "films": self.tv})
+        r = self.eventually(lambda: self.recognition() if sorted(self.recognition()["odd"]) == ["films", "tv"] and not self.recognition()["busy"] else None, what="somebody to notice")
+        # Nobody is asked about each of them meanwhile, neither here nor outside.
+        self.assertEqual((r["unclear"], r["more"], r["known"], r["snag"]), ([], 0, 0, None))
+        self.assertEqual([q for q in self.world.asked("tmdb", "/3/search") if q["query"]["query"] != "metropolis"], [])
+        self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
+        r = self.settled()
+        self.assertEqual((r["odd"], r["known"], [u["name"] for u in r["unclear"]]), ([], len(shows) + len(films), ["Harbour Nine"]))
+        self.assertEqual(self.api("GET", "/api/folders")["films"]["path"], self.films)
+
+    def test_the_owner_may_say_that_they_are_right(self):
+        for n in range(1, 7):
+            self.put(self.films, "The Long Concert/The Long Concert S01E0{}.mkv".format(n))
+        self.choose()
+        self.eventually(lambda: self.recognition()["odd"] == ["films"])
+        self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films, "sure": ["films"]})
+        r = self.settled()
+        self.assertEqual((r["odd"], [u["name"] for u in r["unclear"]]), ([], ["The Long Concert"]))
+        self.sweep()
+        self.assertEqual(self.recognition()["odd"], [])
+
+
+class Stopping(Library):
+    def test_being_stopped_holds_nobody_back(self):
+        """Every question fails while arrtery stops, and that says nothing about the title it was about."""
+        made = self.world("shelve", folder=self.films, titles="all", kind="film")["made"]
+        self.world("trouble", service="tmdb", how="slow", seconds=1.5)
+        self.choose()
+        self.eventually(lambda: self.world.asked("tmdb", "/3/search"))
+        self.server.stop()
+        self.world("trouble", method="DELETE")
+        self.server.start()
+        self.assertEqual(self.settled()["known"], len(made))
+
+    def test_the_last_one_says_until_when_it_waits(self):
+        self.world("shelve", folder=self.films, titles=["copperwing"], kind="film")
+        self.choose()
+        self.settled()
+        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
+            until = int(self.world("clock")["now"]) + 600
+            db.execute("INSERT INTO newcomer(root, folder, name, found, next, tries) VALUES ('films', 'Ember', '', 1, ?, 3)", (until,))
+            db.execute("INSERT INTO newcomer_file(root, path, bytes, newcomer) SELECT 'films', 'Ember/ember.mkv', 5, id FROM newcomer WHERE folder = 'Ember'")
+        r = self.recognition()
+        self.assertEqual((r["busy"], r["snag"]["until"], r["left_s"]), (False, until, None))
+
+
 class Keeping(Library):
     """What changes on the disk changes here, and a disk that is away changes nothing."""
     def setUp(self):

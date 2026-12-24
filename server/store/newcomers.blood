@@ -3,9 +3,17 @@ namespace store
 
 // ---- roots
 
-/// What the last look at a root found. `away`: why it could not be seen. "": it could.
-@derive(Eq, Show, sql.Row) pub struct Look { id: str, path: str, swept: u64, away: str, since: u64 }
-pub fn looks() -> Vec<Look> needs { native.Db } fails { native.DbTrouble } { native.rows<Look>(sql"SELECT id, path, swept, away, since FROM root ORDER BY id")? }
+/// What the last look at a root found. `away`: why it could not be seen. "": it could. `blind`: something in it that
+/// leads nowhere, with videos of ours behind it. `odd`: what is in it looks like the other kind.
+@derive(Eq, Show, sql.Row) pub struct Look { id: str, path: str, swept: u64, away: str, since: u64, blind: str, odd: bool }
+pub fn looks() -> Vec<Look> needs { native.Db } fails { native.DbTrouble } { native.rows<Look>(sql"SELECT id, path, swept, away, since, blind, odd FROM root ORDER BY id")? }
+
+/// Whether it looks as if shows and films changed places. True when that is news. The owner's word outweighs it.
+pub fn root_looks_odd(id: str, path: str, odd: bool) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.run(sql"UPDATE root SET odd = $odd WHERE id = $id AND path = $path AND odd <> $odd AND (sure <> path OR NOT $odd)")?.changed > 0
+}
+/// The owner says that it is as it should be.
+pub fn root_is_right(id: str) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE root SET sure = path, odd = 0 WHERE id = $id")? }
 
 /// True when that is news.
 pub fn note_away(id: str, why: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
@@ -28,12 +36,16 @@ fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db 
     missed: u64 = 0
     gone: u64 = 0
     asked: bool = false                   // many are missing, and only the owner can say whether that was meant
+    left_behind: u64 = 0                  // in the folder the owner had before, and forgotten
     titles: Vec<u64> = []                 // these have changed
 }
 
 /// Writes down what a whole look at a root came to. `believed`: the files we thought were there when it began. What
 /// was filed, moved or recognised while somebody was looking counts as it is now.
-pub fn take_stock(s: core.Sweep, captions: Vec<str>, believed: Vec<core.File>) -> Stock needs { native.Db } fails { native.DbTrouble } {
+pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>) -> Stock needs { native.Db } fails { native.DbTrouble } {
+    let others = native.value<u64>(sql"SELECT (SELECT count(*) FROM newcomer_file WHERE root = ${look.root}) + (SELECT count(*) FROM newcomer_gone WHERE root = ${look.root}) + (SELECT count(*) FROM aside WHERE root = ${look.root})")?
+    let first = native.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${look.root} AND known <> '' AND known <> path")? > 0
+    let s = core.Sweep { others, first, ..look.clone() }
     let f = core.compare_root(s, believed)
     let out = Stock { away: f.away.clone() }
     if f.away != "" {
@@ -82,6 +94,13 @@ pub fn take_stock(s: core.Sweep, captions: Vec<str>, believed: Vec<core.File>) -
             out.gone += 1
             touch(mut out.titles, now, id)
         }
+        for id in f.left_behind {
+            if !unchanged(was, now, id) { continue }
+            forget_file(mut tx, id, s.at)?
+            out.left_behind += 1
+            touch(mut out.titles, now, id)
+        }
+        if out.left_behind > 0 { drop_empty(mut tx, out.titles)? }
         let many = f.missed.count({ m => m.absent.looks >= SURE_AFTER_LOOKS })
         if !f.ask.is_empty() && many > 0 {
             out.asked = true
@@ -92,12 +111,13 @@ pub fn take_stock(s: core.Sweep, captions: Vec<str>, believed: Vec<core.File>) -
         follow_homes(mut tx, s.root, moves, now)?
         out.fresh = keep_fresh(mut tx, s, f.fresh)?
         keep_captions(mut tx, s, captions, out.moved > 0 || out.gone > 0)?
-        tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '' WHERE id = ${s.root}")?
+        tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '', came = CASE WHEN known <> path THEN ${s.at} ELSE came END, known = path, blind = ${behind_blind(mut tx, s)?} WHERE id = ${s.root}")?
     }?
     out
 }
 /// As `core` has it: seen missing this often by a healthy root, it is not a slip.
 const SURE_AFTER_LOOKS: u32 = 3
+const SURE_AFTER: u64 = 2 * 86_400
 fn folder_word(root: str) -> str { if root == "films" { "the folder with films" } else { "the folder with shows" } }
 
 /// Only a file that is as it was when the look began can have been judged by it.
@@ -119,6 +139,25 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” was removed from its folder. It is not fetched again unless somebody asks.", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
+}
+
+/// The owner chose another folder. What was in the old one is forgotten without a word, and not fetched again.
+fn forget_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    tx.run(sql"UPDATE unit SET let_go = $now WHERE id IN (SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file))")?
+    let _ = tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
+}
+/// Of these titles, those that were here only because of a video, and have none any more.
+fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {
+    for t in titles {
+        tx.run(sql"DELETE FROM title WHERE id = $t AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = $t) AND NOT EXISTS (SELECT 1 FROM want w WHERE w.title = $t) AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.title = $t)")?
+    }
+}
+/// The first thing that leads nowhere and has something of ours behind it, for the owner to know.
+fn behind_blind(mut tx: native.Tx, s: core.Sweep) -> str needs { native.Db } fails { native.DbTrouble } {
+    for b in s.blind {
+        if tx.value<u64>(sql"SELECT count(*) FROM (SELECT path FROM file WHERE root = ${s.root} UNION ALL SELECT path FROM newcomer_file WHERE root = ${s.root}) WHERE path = $b OR (path >= ${"$b/"} AND path < ${"${b}0"})")? > 0 { return b.clone() }
+    }
+    ""
 }
 
 /// The owner says what became of files that vanished together. True: they are gone. False: they will be back.
@@ -157,17 +196,33 @@ fn follow_homes(mut tx: native.Tx, root: str, moves: Vec<core.Moved>, now: Map<u
 
 @derive(sql.Row) struct VideoRow { newcomer: u64, root: str, path: str, bytes: u64 }
 @derive(sql.Row) struct SeenRow { path: str, bytes: u64 }
+@derive(sql.Row) struct GoneRow { path: str, newcomer: u64, since: u64, looks: u32 }
 
-/// Puts videos that no file explains with the others of their folder, and forgets those that are not there any more.
+/// Puts videos that no file explains with the others of their folder. Those that are not there any more are laid aside
+/// with what is known of them, as with files: a disk that comes back is not asked about again. They are forgotten after
+/// some looks and days, but never when the owner has said something about them.
 fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>) -> u64 needs { native.Db } fails { native.DbTrouble } {
-    let still: Set<str> = Set.new()
-    for e in fresh { let _ = still.insert(e.path.clone()) }
-    for table in ["newcomer_file", "aside"] {
-        for p in tx.column<str>(sql"SELECT path FROM ${sql.ident(table)} WHERE root = ${s.root}")? {
-            if still.contains(p) || s.blind.any({ b => p.starts_with("$b/") }) { continue }
-            tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE root = ${s.root} AND path = $p")?
+    let still: Map<str, u64> = Map.new()
+    for e in fresh { still.insert(e.path.clone(), e.bytes) }
+    for p in tx.column<str>(sql"SELECT path FROM aside WHERE root = ${s.root}")? {
+        if !still.contains(p) && !core.is_below(p, s.blind) { tx.run(sql"DELETE FROM aside WHERE root = ${s.root} AND path = $p")? }
+    }
+    for g in tx.rows<GoneRow>(sql"SELECT path, newcomer, since, looks FROM newcomer_gone WHERE root = ${s.root}")? {
+        if still.get_cloned(g.path) is .Some(bytes) {
+            tx.run(sql"INSERT OR IGNORE INTO newcomer_file(root, path, bytes, newcomer) VALUES (${s.root}, ${g.path}, $bytes, ${g.newcomer})")?
+            tx.run(sql"DELETE FROM newcomer_gone WHERE root = ${s.root} AND path = ${g.path}")?
+            // Its title was found out while it was away, and nobody has looked for its episodes.
+            tx.run(sql"UPDATE newcomer SET asked = NULL, next = 0 WHERE id = ${g.newcomer} AND left IS NULL AND title IS NOT NULL")?
+        } else if !core.is_below(g.path, s.blind) {
+            tx.run(sql"UPDATE newcomer_gone SET looks = looks + 1 WHERE root = ${s.root} AND path = ${g.path}")?
         }
     }
+    for p in tx.column<str>(sql"SELECT path FROM newcomer_file WHERE root = ${s.root}")? {
+        if still.contains(p) || core.is_below(p, s.blind) { continue }
+        tx.run(sql"INSERT OR REPLACE INTO newcomer_gone(root, path, bytes, newcomer, since, looks) SELECT root, path, bytes, newcomer, ${s.at}, 1 FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
+        tx.run(sql"DELETE FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
+    }
+    tx.run(sql"DELETE FROM newcomer_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at - std.num.min(s.at, SURE_AFTER)} AND newcomer IN (SELECT id FROM newcomer WHERE left IS NULL AND told = '')")?
     let count = add_fresh(mut tx, s.root, s.seen, fresh, s.at)?
     tidy_newcomers(mut tx)?
     count
@@ -233,9 +288,12 @@ pub fn title_in_folder(root: str, folder: str) -> Option<core.TitleId> needs { n
 }
 @derive(sql.Row) struct OwnedRow { title: u64, path: str }
 
-fn forget_video(mut tx: native.Tx, root: str, path: str) needs { native.Db } fails { native.DbTrouble } { let _ = tx.run(sql"DELETE FROM newcomer_file WHERE root = $root AND path = $path")? }
+fn forget_video(mut tx: native.Tx, root: str, path: str) needs { native.Db } fails { native.DbTrouble } {
+    tx.run(sql"DELETE FROM newcomer_file WHERE root = $root AND path = $path")?
+    let _ = tx.run(sql"DELETE FROM newcomer_gone WHERE root = $root AND path = $path")?
+}
 /// A folder with nothing left in it to wonder about is no newcomer.
-fn tidy_newcomers(mut tx: native.Tx) needs { native.Db } fails { native.DbTrouble } { let _ = tx.run(sql"DELETE FROM newcomer WHERE (left IS NULL OR name <> '') AND NOT EXISTS (SELECT 1 FROM newcomer_file f WHERE f.newcomer = newcomer.id)")? }
+fn tidy_newcomers(mut tx: native.Tx) needs { native.Db } fails { native.DbTrouble } { let _ = tx.run(sql"DELETE FROM newcomer WHERE (left IS NULL OR name <> '') AND NOT EXISTS (SELECT 1 FROM newcomer_file f WHERE f.newcomer = newcomer.id) AND NOT EXISTS (SELECT 1 FROM newcomer_gone g WHERE g.newcomer = newcomer.id)")? }
 
 /// One folder, or one title in a folder with several, whose videos nobody has put to a title yet.
 pub struct Newcomer {
@@ -270,9 +328,16 @@ fn newcomers_where(mut tx: native.Tx, cond: sql.Query) -> Vec<Newcomer> needs { 
     }
     out
 }
+/// Some of it could be seen last time. About the others nobody is asked anything until they are back, and about none of
+/// a root in which everything seems to be of the other kind.
+fn is_here() -> sql.Query { sql"EXISTS (SELECT 1 FROM newcomer_file h WHERE h.newcomer = newcomer.id) AND NOT EXISTS (SELECT 1 FROM root o WHERE o.id = newcomer.root AND o.odd = 1)" }
+/// When the next one is to be looked at. `.None`: there is none that waits.
+pub fn next_look(root: str) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
+    native.value<Option<u64>>(sql"SELECT min(next) FROM newcomer WHERE asked IS NULL AND left IS NULL AND root = $root AND ${is_here()}")?
+}
 /// The next one to look at, if there is one now. The oldest first, and those that had to wait after the others.
 pub fn next_newcomer(root: str, now: u64) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
-    let found = native.read { mut tx => newcomers_where(mut tx, sql"asked IS NULL AND left IS NULL AND next <= $now AND root = $root ORDER BY next, id LIMIT 1")? }?
+    let found = native.read { mut tx => newcomers_where(mut tx, sql"asked IS NULL AND left IS NULL AND next <= $now AND root = $root AND ${is_here()} ORDER BY next, id LIMIT 1")? }?
     found.try_pop()
 }
 pub fn get_newcomer(id: u64) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
@@ -282,10 +347,10 @@ pub fn get_newcomer(id: u64) -> Option<Newcomer> needs { native.Db } fails { nat
 /// Those whose title only the owner can name, the ones with the most videos first. Where only the episodes are in
 /// question, that is asked on the title's own page: see `unsure_names`.
 pub fn asked_newcomers(after: u64, most: u64) -> Vec<Newcomer> needs { native.Db } fails { native.DbTrouble } {
-    native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL AND title IS NULL ORDER BY (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
+    native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()} ORDER BY (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
 }
 
-pub fn count_asked() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL")? }
+pub fn count_asked() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()}")? }
 
 /// Titles with videos that do not say which episode they are.
 @derive(Eq, Show, sql.Row) pub struct Lost { title: u64, videos: u64 }
@@ -297,7 +362,7 @@ pub fn asked_titles() -> Vec<Lost> needs { native.Db } fails { native.DbTrouble 
 pub fn ask_newcomer(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let _ = native.run(sql"UPDATE newcomer SET asked = coalesce(asked, $now), said = $said, guesses = ${std.json.encode(guesses)}, tries = 0 WHERE id = $id")?
 }
-/// Nobody answered. This one waits until `next`.
+/// Nobody answered. This one waits until `next`, and behind those that do not wait.
 pub fn delay_newcomer(id: u64, next: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE newcomer SET next = $next, tries = tries + 1 WHERE id = $id")? }
 /// The owner says what it is. It is looked at again at once.
 pub fn tell_newcomer(id: u64, what: GuessDoc) -> bool needs { native.Db } fails { native.DbTrouble } {
@@ -407,7 +472,7 @@ fn keep_captions(mut tx: native.Tx, s: core.Sweep, seen: Vec<str>, again: bool) 
         changed = true
     }
     for p in had.items_view() {
-        if have.contains(p) || s.blind.any({ b => p.starts_with("$b/") }) { continue }
+        if have.contains(p) || core.is_below(p, s.blind) { continue }
         tx.run(sql"DELETE FROM caption WHERE root = ${s.root} AND path = $p")?
         changed = true
     }
@@ -439,6 +504,6 @@ pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbTrou
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NULL) AS waiting,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NULL AND n.asked IS NOT NULL) AS asked,
         (SELECT count(*) FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NOT NULL) AS left,
-        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL) AS questions,
-        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NULL) AS folders")?
+        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NOT NULL AND ${is_here()}) AS questions,
+        (SELECT count(*) FROM newcomer WHERE root = $root AND left IS NULL AND asked IS NULL AND ${is_here()}) AS folders")?
 }

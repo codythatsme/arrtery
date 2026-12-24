@@ -57,6 +57,25 @@ test "what is in a folder that could not be read is neither here nor missing" {
     let f = compare_root(Sweep { blind: ["Cafe\u{301}"], ..a_sweep([a_seen("x.mkv", 1), a_seen("y.mkv", 2)]) }, known)
     assert f.missed.map({ m => m.file }) == [fid(2)]
 }
+test "behind a link that leads nowhere nothing is missing, be it a folder or a file" {
+    let known: Vec<File> = [a_known(1, "disk2/1.mkv", 10), a_known(2, "disk22/1.mkv", 20), a_known(3, "three.mkv", 1), a_known(4, "y.mkv", 2)]
+    let f = compare_root(Sweep { blind: ["disk2", "three.mkv"], ..a_sweep([a_seen("y.mkv", 2)]) }, known)
+    assert f.missed.map({ m => m.file }) == [fid(2)]
+}
+test "an empty folder without our mark is away when anything at all was in it" {
+    assert compare_root(Sweep { mark: .Never, others: 3, ..a_sweep([]) }, []).away != ""
+    assert compare_root(Sweep { others: 3, ..a_sweep([]) }, []).away == ""
+}
+test "in a folder that was chosen instead of another, what it does not have is left behind" {
+    let known: Vec<File> = [a_known(1, "a/1.mkv", 10), a_known(2, "a/2.mkv", 20), a_known(3, "a/3.mkv", 30)]
+    let other = compare_root(Sweep { first: true, ..a_sweep([a_seen("b/9.mkv", 99)]) }, known)
+    assert other.left_behind == [fid(1), fid(2), fid(3)] && other.missed.is_empty() && other.fresh.len() == 1
+    // The same library in a new place is told by what is in it, and what is missing of it is treated as always.
+    let moved = compare_root(Sweep { first: true, ..a_sweep([a_seen("films/1.mkv", 10), a_seen("films/2.mkv", 20)]) }, known)
+    assert moved.left_behind.is_empty() && moved.moved.len() == 2 && moved.missed.len() == 1
+    // Whatever was chosen, a disk that is away says nothing.
+    assert compare_root(Sweep { first: true, mark: .Never, ..a_sweep([]) }, known).left_behind.is_empty()
+}
 /// Sweeps once a day with what is really there, and keeps what comes of it, as the app would.
 fn days(mut known: Vec<File>, seen: Vec<Entry>, n: u64) -> Findings {
     let last = Findings {}

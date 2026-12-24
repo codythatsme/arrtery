@@ -18,6 +18,8 @@ pub struct Sweep {
     blind: Vec<str> = []                  // folders that could not be read. "" is the root itself
     mark: Mark = .Never
     snag: Option<arrtery.Snag> = .None    // the root could not be reached at all
+    others: u64 = 0                       // videos that were in it and are no files of ours: newcomers, trailers
+    first: bool = false                   // the owner chose another folder, and this is the first look at it
 }
 
 pub struct Moved { file: FileId, to: arrtery.Place }
@@ -32,6 +34,7 @@ pub struct Findings {
     missed: Vec<Missed> = []              // to be kept as `File.absent`. None of them is treated as deleted
     gone: Vec<FileId> = []                // these records end
     ask: Vec<FileId> = []                 // "Did you remove these?" Nothing happens to them until somebody says so
+    left_behind: Vec<FileId> = []         // in the folder that was there before. The owner chose another one, so these records end
 }
 
 /// How many files may go missing without anybody being asked.
@@ -44,7 +47,7 @@ pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
     let f = Findings {}
     let ours: Vec<u64> = []
     for i in 0..believed.len() { if believed[i].place.root == s.root { ours.push(i) } }
-    f.away = why_away(s, ours.len())
+    f.away = why_away(s, ours.len() + s.others)
     if f.away != "" { return f }
 
     // Everything seen, by its one true spelling.
@@ -76,6 +79,12 @@ pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
         }
         f.missed.push(Missed { file: believed[i].id, absent })
     }
+    // Another folder, and it does not have half of what we knew: it is not the same library in a new place.
+    if s.first && f.missed.len() * 2 > ours.len() {
+        f.left_behind = f.missed.map({ m => m.file })
+        f.missed = []
+        return f
+    }
     if !is_alone(f.missed.len(), ours.len()) {
         if f.missed.any({ m => m.absent.looks >= SURE_AFTER_LOOKS }) { f.ask = f.missed.map({ m => m.file }) }
         return f
@@ -98,15 +107,17 @@ pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
     missing.map({ f => f.id })
 }
 
-fn why_away(s: Sweep, believed: u64) -> str {
+/// `had`: how many videos were in it, whatever they are.
+fn why_away(s: Sweep, had: u64) -> str {
     if s.snag is .Some(x) { return x.said.clone() }
     if s.mark == .Gone { return "The folder is there, and it is not the disk we know." }
     if s.blind.contains("") { return "The folder cannot be read." }
     // With our mark still in it, it is the right disk and really empty. Without one, nobody can tell.
-    if s.seen.is_empty() && believed > 0 && s.mark != .There { return "The folder is empty, and should not be." }
+    if s.seen.is_empty() && had > 0 && s.mark != .There { return "The folder is empty, and should not be." }
     ""
 }
-fn is_below(path: str, folders: Vec<str>) -> bool { folders.any({ d => path.starts_with("$d/") }) }
+/// In one of these folders, or one of them itself: a link to a single file can lead nowhere too.
+pub fn is_below(path: str, folders: Vec<str>) -> bool { folders.any({ d => path == d || path.starts_with("$d/") }) }
 
 /// Finds a believed file among what was seen. True when it is there.
 fn Findings.claim(mut f: Findings, s: Sweep, file: File, index: Vec<(str, u64)>, exact: bool, mut claimed: Vec<bool>) -> bool {

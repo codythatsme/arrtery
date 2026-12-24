@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import socketserver
+import sqlite3
 import threading
 import time
 import unittest
@@ -269,6 +270,124 @@ class Secrets(Connecting):
         for d, _, files in os.walk(self.server.home):
             for f in files:
                 self.assertEqual(os.stat(os.path.join(d, f)).st_mode & 0o077 if ".db" in f else 0, 0, f)
+
+
+    def test_no_part_sends_what_it_kept_somewhere_new(self):
+        """Every part, and every setting of it that decides where things go or whom to believe."""
+        parts = self.api("GET", "/api/parts")["parts"]
+        checked = set()
+        for p in parts:
+            secrets = [s["key"] for s in p["settings"] if s["input"] == "secret"]
+            leads = [s["key"] for s in p["settings"] if s["key"] in ("address", "feed", "trust")]
+            if not leads or not secrets or p["role"] == "catalogue":
+                continue
+            values = {"address": "http://127.0.0.1:9/one", "feed": "http://127.0.0.1:9/feed", "trust": "sha256//" + "A" * 43 + "="}
+            full = {s["key"]: values.get(s["key"]) or (s["of"][0] if s["of"] else "false" if s["input"] == "switch" else "1" if s["input"] == "number" else "kept-" + s["key"]) for s in p["settings"]}
+            c = self.connect({"part": p["id"], "settings": full})
+            for lead in leads:
+                asks = {k: v for k, v in full.items() if k not in secrets}
+                asks[lead] = "sha256//" + "B" * 43 + "=" if lead == "trust" else "http://127.0.0.1:10/two"
+                for method, path, more in (("POST", "/api/connections/try", {"id": c["id"]}), ("PUT", "/api/connections/{}".format(c["id"]), {})):
+                    if set(secrets) == {lead}:
+                        continue        # the address is all there is to hide
+                    a = self.api(method, path, dict({"part": p["id"], "settings": asks}, **more), status=400)
+                    self.assertEqual(a["error"]["code"], "say_again", (p["id"], lead))
+                    checked.add((p["id"], lead))
+        self.assertEqual(checked, {(p, k) for p in ("plex", "jellyfin", "sabnzbd") for k in ("address", "trust")} | {("newznab", "address"), ("webhook", "address"), ("plex.watchlist", "feed")})
+
+    def test_a_site_that_repeats_the_key_does_not_give_it_away(self):
+        """It is sent in the address, where some of its signs are spelled another way."""
+        key = "ab+cd/efgh=="
+
+        def parrot(asked):
+            return "text/xml", '<?xml version="1.0"?><error code="201" description="Wrong: {}"/>'.format(asked.replace("&", "&amp;"))
+        address = self.stranger(parrot)
+        seen = json.dumps(self.tried({"part": "newznab", "settings": {"address": address, "key": key}}))
+        self.connect({"part": "newznab", "settings": {"address": address, "key": key}})
+        self.eventually(lambda: "problem:" in self.server.tail())
+        # And one with a password in it, as people have it behind a proxy.
+        c = self.connect({"part": "sabnzbd", "settings": {"address": "http://rowan:hunter2hunter2@127.0.0.1:9/sab", "key": "k"}})
+        self.assertEqual(c["settings"]["address"], "http://rowan:…@127.0.0.1:9/sab")
+        self.eventually(lambda: self.snag(c["id"]))
+        seen += json.dumps([self.all(), self.api("GET", "/api/health")]) + self.server.tail(500)
+        for secret in ("efgh", "hunter2"):
+            self.assertNotIn(secret, seen)
+        # Saved again as it is shown, it stays what it was.
+        self.api("PUT", "/api/connections/{}".format(c["id"]), {"part": "sabnzbd", "settings": {"address": c["settings"]["address"]}})
+        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
+            self.assertIn("rowan:hunter2hunter2@", db.execute("SELECT settings FROM connection WHERE id = ?", (c["id"],)).fetchone()[0])
+
+    def stranger(self, answers):
+        """A site of somebody's that answers `answers(what was asked)`: a kind and a text."""
+        class Site(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                kind, text = answers(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(text.encode())
+
+            def log_message(self, *_):
+                pass
+        s = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Site)
+        s.daemon_threads = True
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        return "http://127.0.0.1:{}".format(s.server_address[1])
+
+
+class Hostile(Secrets):
+    """Whatever somebody outside says, arrtery goes on, and starts again."""
+    test_a_secret_is_not_sent_to_another_address = test_no_part_sends_what_it_kept_somewhere_new = test_a_site_that_repeats_the_key_does_not_give_it_away = test_no_answer_and_no_log_has_one = None
+
+    def test_an_odd_letter_in_a_date_ends_nothing(self):
+        feed = """<?xml version="1.0"?><rss version="2.0"><channel><item><title>Copperwing.2025.1080p</title><guid>x1</guid><pubDate>Thu, 24 Dec 2026 18:00:00 +1é2</pubDate>
+            <enclosure url="http://x/?id=1" length="18446744073709551615" type="application/x-nzb"/></item></channel></rss>"""
+        caps = '<?xml version="1.0"?><caps><searching><search available="yes" supportedParams="q"/></searching><categories><category id="2000" name="Movies"/></categories></caps>'
+        site = {"part": "newznab", "settings": {"address": self.stranger(lambda asked: ("text/xml", caps if "t=caps" in asked else feed)), "key": "kkkk"}}
+        self.assertTrue(self.tried(site)["ok"])
+        self.connect(site)
+        for _ in range(3):
+            self.server.restart()
+            time.sleep(1)           # everybody is asked once after a start
+            self.assertTrue(self.server.alive(), self.server.tail())
+
+    def test_somebody_whose_answers_end_arrtery_is_left_alone(self):
+        """Nobody knows of such an answer any more. Should there be one, arrtery must not end at every start for ever."""
+        bad = self.connect(self.site())["id"]
+        good = self.connect(self.client())["id"]
+        self.eventually(lambda: self.world.asked("newznab"))
+        self.server.kill()
+        self.world("trouble", service="newznab", how="slow", seconds=15)
+        for _ in range(3):
+            asked = len(self.world.asked("newznab"))
+            self.server.start()
+            self.eventually(lambda: len(self.world.asked("newznab")) > asked, what="it to be asked")
+            self.server.kill()
+        self.world("trouble", method="DELETE")
+        self.server.start()
+        s = self.eventually(lambda: self.snag(bad), what="it to be left alone")
+        self.assertIn("leaves", s["said"])
+        self.assertIsNone(self.snag(good))
+        asked = len(self.world.asked("newznab"))
+        self.world("clock", advance="6h")
+        self.never(lambda: len(self.world.asked("newznab")) > asked, wait=3)
+        # Saved again it is asked again.
+        self.api("PUT", "/api/connections/{}".format(bad), self.site())
+        self.eventually(lambda: self.snag(bad) is None, what="it to be well")
+
+    def test_somebody_who_wants_quiet_for_days_is_not_waited_for(self):
+        for part in ("tvmaze", "tmdb"):
+            self.world("trouble", service=part, how="busy", seconds=999999)
+            began = time.monotonic()
+            t = self.tried({"part": part, "settings": {"key": self.world.key("tmdb")["key"]} if part == "tmdb" else {}})
+            self.assertFalse(t["ok"])
+            self.assertIn("asks again later", t["said"])
+            self.assertLess(time.monotonic() - began, 22)
+        began = time.monotonic()
+        self.api("GET", "/api/find/show/tvmaze:1", status=503)
+        self.assertLess(time.monotonic() - began, 22)
 
 
 class SigningInElsewhere(Connecting):
