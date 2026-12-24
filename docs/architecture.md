@@ -185,6 +185,10 @@ Measured with an invented library of 2,000 films and 500 shows with 40,000 episo
 | the totals of the front page | 9 ms |
 | taking stock of 38,000 videos when nothing has changed | 220 ms |
 | sorting 38,000 new videos by the folders they belong to | 300 ms |
+| keeping 20,000 plays that a media server remembers | 300 ms |
+| finding out which of our episodes they were | 420 ms |
+| a page of plays, also of one person or title | 1 ms |
+| how much everybody has watched | 40 ms |
 
 ## Numbering
 
@@ -196,10 +200,28 @@ Every word between a title and its episode has to be explained: a year, a countr
 
 ## Media servers, wishes, subtitles and messages
 
-- **Telling a media server.** Only the folder of the film or show that changed is looked into, never a library. A place that none of its libraries looks into is a `Setup` snag that names the folder. `shows` asks for the newest and then by name, so its "no" is quick and can be wrong for an old file under another title; nothing is deleted because of it.
+- **Telling a media server.** Whoever puts, replaces or deletes a file of the library says so in the same write (`store.places_changed`, or `note_places` for whoever is not in the middle of one), so it is told even when arrtery ends in between. The loop of each server gathers for two seconds, tells it once (`changed`), and asks after three seconds, six, ten and so on whether people can play it (`shows`). After two and a half minutes it is told again, four times at most. A file that lay in the folder before arrtery came is not mentioned; one that somebody puts there by hand later is. Only the folder of the film or show that changed is looked into, never a library. A place that none of its libraries looks into is a `Setup` snag that names the folder. `shows` asks for the newest and then by name, so its "no" is quick and can be wrong for an old file under another title; nothing is deleted because of it.
 - **What a media server says of a play** comes without the names others know a title by. The extension asks for those once and keeps them for as long as its layer lives, so a layer belongs to a loop and not to one question.
-- **Before arrtery was watching.** Plex remembers every play. Jellyfin remembers the last time each person saw each thing, and that is all there is to take over.
-- **A wish that is gone is taken back**, except one that is `fleeting`: it came from a list of only the newest, such as Plex's feed of what friends want.
+- **Before arrtery was watching.** Plex remembers every play. Jellyfin remembers the last time each person saw each thing, and that is all there is to take over. It is read once, and later at each start and after each longer silence from four hours before arrtery last looked, because somebody may have finished something without us. `core.from_past` says whether we have it: by person, title and time, never by the server's numbers.
+- **One sitting is one Play**, through pauses, another device, and restarts of anybody. How long somebody watched comes from where they are and how much time has passed, so it is written down once a minute and nothing is lost by a power cut.
+- **What a play was of** is found by its file, then by outside ids, then by a name that only one title has (`store.unit_on`). A play keeps what the server called it, so it outlives title, file and numbers. One that belongs to nothing we have is looked at again whenever the library has something new: on a first day the history comes before the titles do.
+- **People** are one list (`requester`), whether they watch or ask, because they are the same people. Each connection has its own name for them (`requester_key`). Whoever comes by a new way and is called the same as somebody we know is that somebody, unless that connection knows both. The owner is whoever's account arrtery was given (`Person.own`); in a list of wishes a name alone makes nobody the owner, because the owner is never asked. The owner can say that two are one.
+- **A wish** is remembered by the kind of list it is on and what that calls it (`wish`), and outlives the Want it became and the title, so that a no stays a no and what the owner took out does not come back by itself. `core.Asking.ruling` has the whole of it:
+
+| | |
+|---|---|
+| the owner's own list | yes |
+| the owner said no to this wish before | no, without asking |
+| the owner took the title out | ask, also for somebody who may have anything |
+| somebody who may have anything; somebody has a yes for it already; a film, or a show that has ended, that is here | yes |
+| a show that goes on, and everything of it that is out is here | nobody is asked, and nothing new is fetched because of it |
+| anything else | ask |
+
+- **A title that was taken out and is still on somebody's list** stays out, and the news say so once. It comes back when the owner asks for it in arrtery, or when it is taken off the list and put on it anew.
+- **A wish that is gone is taken back**: it has to be missing in three looks and for five minutes, or two hours when the whole list is suddenly empty. What nobody else waits for is not looked for any more, and a title that was here only because of it goes. Once any of it is here it stays wanted, because lists drop what was watched by themselves. One that is `fleeting` came from a list of only the newest, such as Plex's feed of what friends want, and is never taken back.
+- **A wish without a number** waits ten minutes for the list to find it. Then the catalogue is asked by name, and only a certain answer counts.
+- **What only waits for a yes is not in the library.** It has a page, and is under Requests.
+- **Messages** (`Notifier`) are about three things: somebody waits for a yes, something that was asked for is ready, arrtery cannot go on without the owner. `store.add_notice` writes each down once, by what it is about. A messenger waits until nothing was added for a minute and a half, ten at most, and sends one message (`core.one_note`), quiet unless arrtery needs somebody. How far it got is written down before it sends: one message may get lost in a crash, and none comes twice. What to tell is a setting that arrtery adds to the form of every messenger.
 - **Which file it is, to a subtitle site**, is worked out by the site's own extension (`Subtitles.print`) from the size and the first and last 64 kB, which the core reads once and hands to all of them.
 - **A key that belongs to arrtery** and not to a person, such as the one OpenSubtitles gives each application, is a constant in its extension. When a service forbids asking people for one, there is no setting for it. `app.Brought` hands them out, and in the pretend world they are there already, so that what is developed is what people will have. `ARRTERY_KEYLESS=1` shows how it is without.
 - **Where a grabber leaves what it has fetched** need not be in the library, so a grabber gets one root more than the others: the whole machine (`arrtery.MACHINE`). It says which folder it uses (`View.puts`), and arrtery looks whether that is here while somebody still sits at the form. A program in a container or on another machine has another name for that folder, and a setting for what it is called here. That is the extension's to translate, because only it knows how its paths look.
@@ -210,9 +232,13 @@ Every word between a title and its episode has to be explained: a year, a countr
 - **Subtitles beside a video** are its own when what stands behind its name begins with a sign and is only about subtitles: a language, a number, "forced". Those go when it is deleted. "Upgrade.en.srt" is not about "Up", and a number may be the second film. What is less certain is shown at most, and never deleted.
 - **Credit.** `Part.credit` is what a service wants to see, word for word and linked, wherever its things are searched or picked.
 
+## When somebody watches and the line is thin
+
+Not built yet, and this is how. A download that takes the whole line makes a film stutter for whoever watches from outside; at home it does not, and nothing should slow down there. So `watch_server` adds up what goes out: `kbps` of every sitting that is `away`, runs and is not paused, times one and a half, because a stream comes in bursts. That number goes to the loop of each grabber through the same shared memory as `/api/now` (`Company`), as a `room` it should leave. The interface of a grabber gets one more function with a default, `ease(leave_kbps: Option<u64>) -> () fails { Snag }`: `.Some` asks it to leave that much of the line alone, `.None` that all is as before, and a grabber that cannot do that does nothing. What the whole line can carry is the owner's to say, in one number under Advanced; without it nothing is ever slowed, because arrtery cannot know it and a guess would slow everybody down for nothing. It is asked only when the number moves by more than a fifth, and taken back one minute after the last such sitting has ended. A limit that the owner set in the client itself is never raised: the extension remembers what it found, writes that down in its own folder before it changes anything (rule 2), and puts it back after a crash. Seeding counts as going out as well, so a torrent client is asked to leave room in both directions.
+
 ## Processes, tasks and failure
 
-One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `watching` (one per media server), `wishes` (one per request source), `watch` (one per root: is it there), `mind` (is every connection well, for those nobody else has used lately). Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
+One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `watch` (one per root: is it there), `mind` (is every connection well, for those that have no loop of their own). `keep_company` begins a loop for each media server (`watch_server`: every five seconds while somebody watches, every fifteen when nobody does), each list of wishes (`hear_wishes`: every three minutes) and each messenger (`keep_told`), when it is connected, and that ends by itself when it is disconnected or changed. The layer of an extension lives as long as its loop (`stay_with`), because it remembers things between two looks. Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
 **Somebody whose answers end arrtery** would end it again at every start, because everybody is asked once then. So for a day after an end that nobody asked for, it writes down whom it asks, before it does (`store.asking`). Whoever was being asked at three ends in a row is left alone, and Settings says so, until the owner saves it again or another version of arrtery comes. On an ordinary day nothing is written for this, because every write wakes the disk.
 

@@ -150,6 +150,18 @@ answers! {
         captions: Option<String>, server: u64,
     }
 
+    /// What was watched, the last first. Of a play that only the media server remembers, nobody knows how far they got or
+    /// how it was played.
+    Plays { plays: Vec<Play>, next: Option<String> }
+    Play {
+        id: u64, who: Person, title: TitleRef, label: Option<String>, unit_title: Option<String>, began: i64, ended: Option<i64>, watched_ms: u64,
+        length_ms: u64, percent: Option<u32>, finished: bool, video: Option<Delivery>, sound: Option<Delivery>, why: Option<String>, kbps: u64,
+        player: String, address: String, away: bool, captions: Option<String>, server: u64,
+    }
+    /// Everybody who has watched something.
+    People { people: Vec<Viewer> }
+    Viewer { id: u64, name: String, plays: u64, minutes: u64, last: i64 }
+
     Overview { films: Films, shows: Shows, free_bytes: Option<u64>, days: Vec<Day>, fresh: Vec<Fresh>, soon: Vec<Soon> }
     Films { count: u64, bytes: u64 }
     Shows { count: u64, episodes: u64, bytes: u64 }
@@ -191,7 +203,8 @@ answers! {
     Requesters { requesters: Vec<Requester> }
     Requester { id: u64, name: String, through: String, approve: Approve, asked: u64 }
     Keys { keys: Vec<ApiKey> }
-    ApiKey { id: u64, name: String, made: i64, used: Option<i64> }
+    /// `read_only`: it may look at what a screen on the wall would show, and change nothing.
+    ApiKey { id: u64, name: String, made: i64, used: Option<i64>, read_only: bool }
     /// The only time the key itself is said.
     NewKey { id: u64, name: String, key: String }
 

@@ -109,8 +109,12 @@ pub fn set_password(now: &str, new: &str, end_keys: bool) -> Ask<PasswordChanged
 pub fn keys() -> Ask<Keys> {
     get("/api/keys")
 }
-pub fn make_key(name: &str) -> Ask<NewKey> {
-    post("/api/keys", json!({"name": name}))
+pub fn make_key(name: &str, read_only: bool) -> Ask<NewKey> {
+    let mut body = json!({"name": name});
+    if read_only {
+        body["read_only"] = json!(true);
+    }
+    post("/api/keys", body)
 }
 pub fn drop_key(id: u64) -> Ask<Done> {
     ask(Method::Delete, format!("/api/keys/{id}"), None)
@@ -320,6 +324,20 @@ pub fn wants() -> Ask<Wants> {
 }
 pub fn answer_want(id: u64, yes: bool) -> Ask<Done> {
     post(format!("/api/wants/{id}"), json!({"do": if yes { "approve" } else { "decline" }}))
+}
+/// Yes, and in another look than usual.
+pub fn approve_as(id: u64, own: Choice) -> Ask<Done> {
+    post(format!("/api/wants/{id}"), json!({"do": "approve", "look": own.look, "size": own.size}))
+}
+/// Two entries turn out to be one person. `id` goes, and all that hangs on it is the other's.
+pub fn same_person(id: u64, other: u64) -> Ask<Done> {
+    put(format!("/api/requesters/{id}"), json!({"same_as": other}))
+}
+pub fn plays() -> Ask<Plays> {
+    get("/api/plays")
+}
+pub fn people() -> Ask<People> {
+    get("/api/people")
 }
 pub fn now() -> Ask<Now> {
     get("/api/now")
