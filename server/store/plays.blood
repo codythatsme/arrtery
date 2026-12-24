@@ -218,7 +218,7 @@ pub struct Looking {
     after: Option<(u64, u64)> = .None
 }
 /// A play with what it says about our library: `title` is its number there.
-@derive(sql.Row) struct SeenRow2 { id: u64, who: u64, who_name: str, title: Option<u64>, season: Option<u32>, episode: Option<u32>, day: str, name: str, watched: bool, long_ms: u64 }
+@derive(sql.Row) struct AroundRow { id: u64, who: u64, who_name: str, title: Option<u64>, season: Option<u32>, episode: Option<u32>, day: str, name: str, watched: bool, long_ms: u64 }
 pub struct Watched { play: core.Play, who: Somebody, title: Option<u64>, season: Option<u32>, episode: Option<u32>, day: str, name: str, watched: bool, watched_ms: u64 }
 
 /// The last that began come first.
@@ -241,9 +241,9 @@ pub fn plays(l: Looking, most: u64) -> Vec<Watched> needs { native.Db } fails { 
 pub fn about_plays(plays: Vec<core.Play>) -> Vec<Watched> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => around(mut tx, plays)? }? }
 fn around(mut tx: native.Tx, plays: Vec<core.Play>) -> Vec<Watched> needs { native.Db } fails { native.DbTrouble } {
     if plays.is_empty() { return [] }
-    let more: Map<u64, SeenRow2> = Map.new()
+    let more: Map<u64, AroundRow> = Map.new()
     let ids = plays.map({ p => p.id.n })
-    for r in tx.rows<SeenRow2>(sql"SELECT p.id, coalesce(r.id, 0) AS who, coalesce(nullif(${called("r")}, ''), p.person_name) AS who_name, t.id AS title, n.season, n.episode, coalesce(substr(a.airs, 1, 10), '') AS day, coalesce(a.name, '') AS name, ${was_finished()} AS watched, ${watched_for()} AS long_ms
+    for r in tx.rows<AroundRow>(sql"SELECT p.id, coalesce(r.id, 0) AS who, coalesce(nullif(${called("r")}, ''), p.person_name) AS who_name, t.id AS title, n.season, n.episode, coalesce(substr(a.airs, 1, 10), '') AS day, coalesce(a.name, '') AS name, ${was_finished()} AS watched, ${watched_for()} AS long_ms
         FROM play p LEFT JOIN requester_key k ON k.connection = p.server AND k.key = p.person LEFT JOIN requester r ON r.id = k.requester
         LEFT JOIN unit u ON u.id = p.unit LEFT JOIN title t ON t.id = u.title AND t.removed IS NULL LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = t.lead LEFT JOIN unit_facts a ON a.unit = u.id AND a.catalogue = t.lead
         WHERE p.id IN ${sql.list(ids)} GROUP BY p.id")? { more.insert(r.id, r.clone()) }

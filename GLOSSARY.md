@@ -23,8 +23,12 @@ Another name a Title goes by, sometimes only for one season.
 Somebody asking for a Title or part of one. It is asked, approved or declined.
 _Avoid_: request, monitored flag
 
+**Wish**:
+One thing on somebody's list elsewhere, such as a watchlist. It becomes a Want when it is known which Title it means, and is remembered after that.
+_Avoid_: request, watchlist item
+
 **Requester**:
-Whoever a Want came from. Not necessarily somebody who can sign in.
+Whoever a Want came from, or whoever watches something: one list of people. Not necessarily somebody who can sign in.
 _Avoid_: user
 
 **Owner**:
@@ -158,6 +162,10 @@ Something arrtery would like to delete or replace, waiting for the Owner.
 **News**:
 The running account of what happened, in plain words.
 _Avoid_: history, log
+
+**Notice**:
+One of the few things worth telling somebody who is not looking. Several become one message.
+_Avoid_: alert, notification
 
 **Catalogue**:
 A Part that knows facts about Titles: names, episodes, dates and posters.
