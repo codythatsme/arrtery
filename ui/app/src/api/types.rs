@@ -94,8 +94,14 @@ answers! {
     Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String> }
 
     Connections { connections: Vec<Connection> }
-    Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag> }
-    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String> }
+    Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag>, list: Option<ListOf> }
+    /// Of a list of wishes: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
+    /// are left alone because they were there before.
+    ListOf { begin: String, passed: u64 }
+    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList> }
+    /// How much is on a list of wishes now, and how much of that the owner put there.
+    #[derive(Copy)]
+    OnList { count: u64, yours: u64 }
     Door { url: String, ticket: String }
     /// `choices` when there is something to pick, such as which of their servers. `settings` is the best of them.
     Passed { passed: bool, settings: Option<Settings>, choices: Vec<Earned> }

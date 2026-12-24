@@ -131,7 +131,7 @@ fn every_question_is_asked_as_agreed() {
     let sab = NewConnection {
         part: "sabnzbd".into(),
         settings: settings(&[("address", "http://192.0.2.10:8080"), ("key", "example-key"), ("category", "arrtery")]),
-        ticket: None,
+        ..NewConnection::default()
     };
     let kept = NewConnection { settings: settings(&[("address", "http://192.0.2.10:8080"), ("category", "arrtery")]), ..sab.clone() };
     let wrong = NewConnection { settings: settings(&[("address", "http://192.0.2.10:8080"), ("key", "wrong")]), ..sab.clone() };
@@ -139,7 +139,10 @@ fn every_question_is_asked_as_agreed() {
         part: "plex".into(),
         settings: settings(&[("address", "http://192.0.2.10:32400")]),
         ticket: Some("t-5d0c2f".into()),
+        ..NewConnection::default()
     };
+    let list = NewConnection { part: "plex.watchlist".into(), settings: settings(&[("token", "example-token")]), ..NewConnection::default() };
+    let begun = NewConnection { begin: Some("new".into()), ..list.clone() };
     let (tv, films) = (Choice { look: Look::P1080, size: Size::Standard }, Choice { look: Look::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
@@ -197,6 +200,8 @@ fn every_question_is_asked_as_agreed() {
         asks::try_connection(&sab, None).raw,
         asks::try_connection(&kept, Some(3)).raw,
         asks::try_connection(&wrong, None).raw,
+        asks::try_connection(&list, None).raw,
+        asks::connect(&begun).raw,
         asks::open_door("plex").raw,
         asks::through_door("t-5d0c2f").raw,
         asks::connect(&plex).raw,

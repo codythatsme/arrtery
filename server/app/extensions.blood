@@ -93,7 +93,10 @@ fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () need
 
 /// How it went. A `snag` here is about its own work, such as a paused queue: it was reached, and it let us in.
 /// `puts`: where a grabber leaves what it has fetched.
-pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None }
+/// `list`: how much is on a list of wishes.
+pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None, list: Option<OnIt> = .None }
+/// `yours`: what the owner put there. That needs nobody's yes.
+@derive(std.Json, Copy, Eq, Show) pub struct OnIt { count: u64, yours: u64 }
 
 fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
     match job { .Try => {
@@ -115,8 +118,8 @@ fn as_media_server(job: Job) -> Word needs { arrtery.MediaServer } fails { arrte
 }
 fn as_requests(job: Job) -> Word needs { arrtery.Requests } fails { arrtery.Snag } {
     match job { .Try => {
-        let _ = arrtery.Requests.wishes()?
-        Word {}
+        let all = arrtery.Requests.wishes()?
+        Word { list: .Some(OnIt { count: all.len(), yours: all.count({ w => w.who.own }) }) }
     } }
 }
 /// Finding is free where fetching is counted. Whoever needs a sign-in for either should ask for it here already.

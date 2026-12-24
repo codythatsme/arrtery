@@ -44,6 +44,8 @@ pub struct NewConnection {
     pub settings: BTreeMap<String, String>,
     /// From signing in elsewhere: the server fills in what that earned.
     pub ticket: Option<String>,
+    /// Of a list of wishes: what counts of it. See `ListOf`.
+    pub begin: Option<String>,
 }
 
 impl NewConnection {
@@ -51,6 +53,9 @@ impl NewConnection {
         let mut body = json!({"part": self.part, "settings": self.settings});
         if let Some(ticket) = &self.ticket {
             body["ticket"] = json!(ticket);
+        }
+        if let Some(begin) = &self.begin {
+            body["begin"] = json!(begin);
         }
         body
     }

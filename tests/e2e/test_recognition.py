@@ -73,7 +73,7 @@ class Recognising(Library):
         self.assertEqual((len(self.here("The Glass Parish", 2008)), len(self.here("The Glass Parish", 2021))), (12, 16))
         self.assertEqual({t["title"] for t in self.titles("?status=here&kind=film")}, {t["title"] for t in self.titles("?kind=film")})
         o = self.api("GET", "/api/overview")
-        self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (sum(m.startswith(self.films) for m in made), 15, len(made)))
+        self.assertEqual((o["films"]["count"], o["shows"]["count"], o["films"]["count"] + o["shows"]["episodes"]), (sum(m.startswith(self.films) for m in made), 18, len(made)))
         self.assertIn("The Tidewater Office", [s["title"]["title"] for s in o["soon"]])
         self.assertIn("knows {} videos".format(len(made)), self.api("GET", "/api/news")["news"][0]["said"])
         # Nothing was touched, and nobody else was asked.

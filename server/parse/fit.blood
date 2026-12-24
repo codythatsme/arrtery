@@ -731,6 +731,11 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
     }
     let single = readings.all { r => r.units.len() == 1 || r.units.is_empty() && r.strange }
     let called = if single { units_called(k, title, name.words[..], m.to) } else { [] }
+    // "S01E01 - Pilot": too short to look for anywhere, and all that stands there. It settles which of the readings it is.
+    if single && called.is_empty() && readings.len() > 1 {
+        let said = squash(name.words[m.to..std.num.max(m.to, tail_start(name.words[..], m.to, group(name.words[..])))])
+        if said.len() > 2 && !nameless(said) { called = [r.units[0] for r in readings if !r.units.is_empty() && unit_name(k, title, r.units[0]) == said] }
+    }
     if !called.is_empty() {
         let fits: Vec<Reading> = [r.clone() for r in readings if r.units.any { u => called.contains(u) }]
         if fits.len() == 1 {
