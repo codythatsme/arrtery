@@ -65,7 +65,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
     let was = m.address.value.as_ref();
     let body = match (&m.desk.links, was) {
         (Some(links), Some(was)) => {
-            let help = match &was.seen {
+            let help: String = match &was.seen {
                 Some(_) => "This is the one you came by, and arrtery goes by it as long as you fill in no other.".into(),
                 None => "Such as https://arrtery.example. You have only opened arrtery on the machine it runs on so far, and that leads nowhere from a phone.".into(),
             };
