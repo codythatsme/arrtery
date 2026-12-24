@@ -56,7 +56,7 @@ impl Asked<'_> {
                 let title = match q.kind {
                     Doubt::Password => format!("{what} needs a password"),
                     Doubt::Episode => format!("Which episode of {what} is this?"),
-                    Doubt::Name if q.is_film() => format!("Is this {what}?"),
+                    Doubt::Name if q.is_film() => format!("Is this {}?", q.title.as_ref().map(words::with_year).unwrap_or_default()),
                     Doubt::Name => format!("Which episode of {what} is this?"),
                     Doubt::Downloads => format!("Did you remove everything from {}?", q.name.as_deref().unwrap_or("your downloader")),
                     Doubt::Files => "Did you remove these files?".into(),
@@ -369,7 +369,7 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
         Doubt::Name if q.is_film() => {
             let units: Vec<u64> = q.could_be.iter().map(|c| c.unit).collect();
             Sheet {
-                ask: format!("Is this {named}?"),
+                ask: format!("Is this {}?", q.title.as_ref().map(words::with_year).unwrap_or_default()),
                 what: what(&icons::FETCH),
                 body: vec![answers(
                     l,

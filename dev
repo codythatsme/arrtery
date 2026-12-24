@@ -13,6 +13,7 @@ usage() {
 ./dev world [path] [k=v]   talk to the world that ./dev run started. See docs/world.md
 ./dev build                the server that people run, into out/arrtery-release, and the app, into out/web
 ./dev slot COMMAND…        wait for a free build slot on this machine, then run COMMAND
+./dev week [--days 7]      a household lives with it for a week, in half an hour: does anything grow, or get stuck?
 
 Whole logs are in out/logs/.
 TEXT
@@ -40,7 +41,8 @@ alone=("$py" tools/slot.py --alone)
 # says why; a last line that begins with "= " is a summary worth showing. `./dev verify` lets nothing be skipped but the
 # tests that tests/not-yet.txt names.
 names=() pids=() failed=0 ran=0
-most=${ARRTERY_PARTS:-6}
+# Most of them wait for a clock most of the time, so there may be as many as there are processors, and never fewer than six.
+most=${ARRTERY_PARTS:-$("$py" -c 'import os; print(max(6, os.cpu_count() or 0))')}
 
 line() { printf '%-5s %-22s %5s  %s\n' "$1" "$2" "$3" "$4"; }
 skip() { line skip "$1" "" "$2"; }
@@ -185,9 +187,13 @@ e2e_parts() {
 }
 
 make_pictures() { build_ui && "$py" ui/shots.py; }
+draw_pictures() { "$py" ui/shots.py --quick; }
+play_pictures() { "$py" ui/shots.py --played; }
 
 # --- The commands -------------------------------------------------------------------------------------------------
 
+# All of it in one piece, so that somebody may change this file while it runs.
+{
 command=${1:-help}
 [ $# -gt 0 ] && shift
 case $command in
@@ -204,6 +210,10 @@ case $command in
   test) test_parts "$@"; finish; found_any "$@" ;;
   e2e) ready_server && { ran=0; e2e_parts "$@"; }; finish; found_any "$@" ;;
   ui) part ui make_pictures; finish ;;
+  week)
+    ready_server || exit 1
+    trap - INT TERM
+    exec "$py" tests/e2e/week.py "$@" ;;
   build) part build-release build_release; part build-ui build_ui; finish ;;
   run)
     if [ -z "${ARRTERY_BIN:-}" ]; then part build-server build_server; part build-ui build_ui; finish; [ "$failed" = 0 ] || exit 1; fi
@@ -218,16 +228,19 @@ case $command in
     # Somebody else's build must not be tested in place of ours.
     unset ARRTERY_BIN
     part setup "$py" tools/fetch.py; finish
-    if [ "$failed" = 0 ]; then check_parts; test_parts; finish; fi
-    # Go on after a failure: one run should say everything that is wrong.
-    rm -rf out/arrtery-release out/web
+    rm -rf out/arrtery out/arrtery-release out/web
     export ARRTERY_RELEASE=$PWD/out/arrtery-release
-    part build-release build_release; part build-ui build_ui; finish
-    if ready_server; then e2e_parts; else skip e2e "the server did not build"; fi
-    part ui make_pictures
+    # What is built is built beside the tests that need none of it. What takes longest begins first.
+    if [ "$failed" = 0 ]; then part build-server build_server; part build-ui build_ui; check_parts; test_parts; fi
+    part build-release build_release
+    finish
+    # Go on after a failure: one run should say everything that is wrong.
+    part ui-played play_pictures; part ui-drawn draw_pictures
+    if [ -x out/arrtery ]; then e2e_parts; else skip e2e "the server did not build"; fi
     finish ;;
   *) echo "there is no ./dev $command"; echo; usage; exit 2 ;;
 esac
 
 if [ "$failed" = 0 ]; then echo "all is well"; else echo "NOT WELL. Whole logs: $logs/"; fi
 exit "$failed"
+}

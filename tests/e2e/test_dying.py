@@ -163,7 +163,9 @@ class Dying(Fetching):
 class OnOneDisk(Dying):
     """Films that only have to be renamed."""
     def next_film(self):
-        self.asked.append((self.ask_for(self.films_left.pop(0)), 1))
+        self.asked.append((self.ask_for(self.films_left[0]), 1))
+        # Killed before it could answer, it is asked for the same one again.
+        del self.films_left[0]
 
     def test_at_every_place_that_has_a_name(self):
         self.films_left = list(FILMS)
@@ -236,7 +238,8 @@ class AtAnyMoment(Dying):
 
         def more():
             if self.films_left:
-                self.asked.append((self.ask_for(self.films_left.pop()), 1))
+                self.asked.append((self.ask_for(self.films_left[-1]), 1))
+                self.films_left.pop()
         with self.subTest("ARRTERY_SEED={}".format(seed)):
             for i in range(150 if LONG else 15):
                 if self.coming() < 3:

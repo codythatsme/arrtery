@@ -178,6 +178,17 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
           for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
         }
       },
+      /** Presses a link and waits for what is behind it. On a machine that is busy a press can get lost while a page is still
+          being built, and a person presses again. Then it says so. */
+      async follow(name, words) {
+        await page.press(name, 'link');
+        const there = async () => (await page.words()).replace(/\s+/g, ' ').includes(words);
+        for (const end = Date.now() + 5000 * PATIENCE; Date.now() < end && !(await there());) await sleep(50);
+        if (await there()) return;
+        console.log(`  pressed twice: ${name}`);
+        await page.press(name, 'link');
+        await page.see(words);
+      },
       async type(name, words) {
         await page.press(name, 'textbox');
         await sleep(150);
@@ -404,8 +415,7 @@ const plays = {
     await p.press('Home', 'link');
     // The same line stands on both pages.
     await p.see('Salt and Satellites is ready to watch.');
-    await p.press('Five things need a word from you. Everything Maud Buried needs a password.', 'link');
-    await p.see('What is the password?');
+    await p.follow('Five things need a word from you. Everything Maud Buried needs a password.', 'What is the password?');
     await p.type('Password', 'tide 42');
     await p.press('Try it', 'button');
     await p.see('Which episode is this?');
@@ -415,7 +425,7 @@ const plays = {
     await p.press('No, get them again. arrtery asks for the same ones once more.', 'button');
     await p.see('Did you remove these files?');
     await p.press('Ask me later', 'button');
-    await p.see('Is this Moth Season?');
+    await p.see('Is this Moth Season (2026)?');
     await p.press('Yes, that is it. arrtery takes it, and others that are named like it.', 'button');
     await p.see('The rest can wait.');
     await p.press('To the front page', 'button');
@@ -956,6 +966,91 @@ if (real) {
     await p.press('Open Slow Thunder', 'link');
     await p.see('Slow Thunder (2013) - 1080p.mkv');
     await p.picture('evening-5-title');
+  });
+
+  // All of it in one evening, on a phone: a film is asked for, found, fetched and put in its place, though its first upload
+  // is gone for good; somebody watches it; a friend asks for a show; a name could be two films; and an episode airs and
+  // arrives by itself.
+  const plays_it = async (title) => {
+    for (const end = Date.now() + 60000; Date.now() < end; await sleep(500)) if ((await told('library')).plex.files.some((f) => f.path.includes(title))) return;
+    throw new Error(`Plex has not noticed ${title}`);
+  };
+  plays['one-product'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
+    await signIn(p);
+    await p.see('Your library is here.');
+    await p.picture('one-product-01-home');
+    await p.press('Library', 'link');
+    await p.type('Search for a film or show', 'copperwing');
+    await p.see('Everything there is');
+    await p.picture('one-product-02-search');
+    await p.press('Copperwing, 2025, Film. Not in your library', 'link');
+    await p.see('Get this film');
+    await p.picture('one-product-03-ask');
+    await p.press('Get this film', 'button');
+    await p.see('Copperwing is on the list.');
+    await p.until('it to be fetched', async () => /Downloading/.test(await p.words()), 30000);
+    await p.picture('one-product-04-fetching');
+    await p.press('Activity', 'link');
+    await p.see('Parts of it are gone for good.');
+    await p.picture('one-product-05-another');
+    await p.until('it to arrive', async () => /Copperwing is ready to watch\./.test(await p.words()), 60000);
+    await p.press('Home', 'link');
+    await p.see('Copperwing is ready to watch.');
+    await p.picture('one-product-06-ready');
+    await p.press('Open Copperwing', 'link');
+    await p.see('Copperwing (2025) - 1080p.mkv');
+    await p.picture('one-product-07-title');
+    await plays_it('Copperwing (2025)');
+
+    await told('watching', { who: 'imke', unit: 'copperwing', at: 600, player: 'Living room', product: 'TV App' });
+    await p.press('Home', 'link');
+    await p.see('imke.osei');
+    await p.see('Living room');
+    await p.picture('one-product-08-watching');
+
+    await told('watchlist', { who: 'teodor', title: 'eleven-doors-down' });
+    await p.press(await named(p, 'Requests, 1 waiting', 'link'), 'link');
+    await p.see('teodorv asked for something.');
+    await p.until('what it will take', async () => /GB/.test(await p.words()));
+    await p.picture('one-product-09-request');
+    await p.press(await named(p, 'Yes', 'button'), 'button');
+    await p.see('Nobody is waiting for an answer.');
+
+    await p.press('Library', 'link');
+    await replace(p, 'Search for a film or show', 'harbour nine');
+    await p.press('Harbour Nine, 2025, Film. Not in your library', 'link');
+    await p.press('Get this film', 'button');
+    await p.press('Home', 'link');
+    const ask = await named(p, 'Is this Harbour Nine (2025)?', 'link');
+    await p.picture('one-product-10-question');
+    await p.press(ask, 'link');
+    await p.see('Harbour.Nine.1080p');
+    await p.picture('one-product-11-answer');
+    await p.press(await named(p, 'Yes', 'button'), 'button');
+    await p.see('Nothing left to ask.');
+    await p.press('Activity', 'link');
+    await p.until('it to arrive', async () => /Harbour Nine is ready to watch\./.test(await p.words()), 60000);
+
+    await told('clock', { advance: '95m' });
+    await p.until('the episode of tonight', async () => /The Tidewater Office, season \d+, episode \d+[^.]* is ready to watch\./.test((await p.words()).replace(/\s+/g, ' ')), 60000);
+    await p.picture('one-product-12-aired');
+    await p.press('Home', 'link');
+    await p.see('The Tidewater Office');
+    await p.picture('one-product-13-evening');
+    await plays_it('The Tidewater Office');
+  });
+  // And the morning after, at a desk.
+  plays['one-product-desk'] = () => visit({ size: [1280, 800] }, async (p) => {
+    await signIn(p);
+    await p.see('The Tidewater Office');
+    await p.picture('one-product-14-desk-home');
+    await p.press('Activity', 'link');
+    await p.see('ready to watch.');
+    await p.picture('one-product-15-desk-activity');
+    await p.press('Library', 'link');
+    await p.press(await named(p, 'Eleven Doors Down', 'link'), 'link');
+    await p.see('teodorv');
+    await p.picture('one-product-16-desk-show');
   });
 
   // Somebody who knows better than arrtery: a copy chosen by hand, then another one, and then none at all.

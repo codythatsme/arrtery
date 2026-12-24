@@ -15,7 +15,7 @@ fn opening(m: &Model, now: i64) -> (String, Option<TitleRef>) {
     if let Some(f) = fresh.filter(|f| now - f.at < 3 * 86_400) {
         let words = if f.found {
             "Your library is here.".into()
-        } else if f.label.is_some() {
+        } else if f.label.is_some() && f.recent {
             format!("A new episode of {} is ready.", f.title.title)
         } else {
             format!("{} is ready to watch.", f.title.title)
@@ -361,6 +361,7 @@ fn more_watched(l: &Look) -> El {
 fn watched(m: &Model, l: &Look) -> Option<El> {
     let server = m.health.value.as_ref()?.connections.iter().any(|c| c.role == Role::MediaServer);
     let known = m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count > 0);
-    (server && known)
-        .then(|| col().key("weeks").w_full().gap(14.0).child(l.heading("Nothing watched in two weeks")).child(row().child(more_watched(l))))
+    let on = m.now.value.as_ref().is_some_and(|n| !n.sittings.is_empty());
+    let heading = if on { "Nothing else watched in two weeks" } else { "Nothing watched in two weeks" };
+    (server && known).then(|| col().key("weeks").w_full().gap(14.0).child(l.heading(heading)).child(row().child(more_watched(l))))
 }

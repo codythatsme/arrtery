@@ -125,6 +125,17 @@ test "everything one catalogue said goes in one step, and what is ours stays" {
         assert due_titles(2_000, 10)?.map({ d => d.title }) == [t, asked]
     } }
 }
+test "what was asked for by its number has its name in the news as soon as somebody says it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let t = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 8", "imdb tt5"]) }, 10)?
+        let other = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 80"]) }, 10)?
+        tell([core.News { at: 10, what: .Asked, said: "You asked for A film (tmdb 8).", title: .Some(t) }, core.News { at: 10, what: .Asked, said: "You asked for A film (tmdb 80).", title: .Some(other) }])?
+        let facts = arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Tin Orchard", ids: pairs(["tmdb 8"]) } }
+        let _ = keep_facts(t, "tmdb", facts, false, 1_000)?
+        assert news(0, 5)?.map({ n => n.said.clone() }) == ["You asked for A film (tmdb 80).", "You asked for Tin Orchard."]
+    } }
+}
 test "a title is due when it was never asked about, or its time has come, and not while its catalogue is away" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         migrate("/nowhere/aside")?

@@ -313,7 +313,7 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     see(&rt, "Nothing is deleted, and nothing is fetched again. arrtery waits until it sees them.");
     press_starting(&mut rt, "button", "No, they should be there");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/ffilms".into(), json!({"removed": false})));
-    see(&rt, "Is this Moth Season?");
+    see(&rt, "Is this Moth Season (2026)?");
     press_starting(&mut rt, "button", "No, it is something else");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/n7".into(), json!({"never": true})));
     // The one that was put off is still there for another time.

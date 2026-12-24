@@ -24,13 +24,14 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready (this and all below: `test_fetching.py`, `test_choosing.py` and `test_mishaps.py` in `tests/e2e`)
 - [x] The same for a show, a season pack and a new episode on the day it airs
 - [x] A dead post is set aside and the next one is tried
-- [x] Killing arrtery at any point loses nothing and downloads nothing twice
+- [x] Killing arrtery at any point loses nothing and downloads nothing twice (`test_dying.py`), and neither does anything that goes wrong around it (`test_disasters.py`)
 - [x] A root that goes away stops work on that root only, and comes back by itself
 - [x] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 
 ## 3. Media servers, requests, overview
 - [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
-- [x] A new file is visible in the media server within a minute. Tried with one that somebody puts there by hand; one that was fetched is told of in the same write that files it (`store`), and gets a test from end to end with milestone 2
+- [x] A new file is visible in the media server within a minute, whether arrtery fetched it (`test_evening.py`) or somebody put it there by hand (`test_watching.py`)
+- [x] One product: from a wish on a phone to a film that somebody watches, with a dead upload, a question, a friend's request and an episode that airs and arrives by itself (`tests/e2e/test_evening.py`, in a real browser)
 - [x] Plex watchlists become wants; the owner approves from a phone (`tests/e2e/test_wishing.py`, and in a browser `test_in_a_browser.py`)
 - [x] Plays are recorded once per sitting, with history that survives the media server renumbering things
 - [x] A key that may only look, for a screen on the wall or a home that dims the lights
@@ -52,6 +53,7 @@ Small, known, and nobody's milestone yet.
 
 - While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.
 - That a finished copy is flushed to the disk (`ndk_copy_end`) has no test: only a power cut would show it.
+- A downloader that comes back with nothing in its lists while one single download was on its way looks like somebody who removed that one. It is set aside for good, and another upload is fetched. With two or more the owner is asked.
 - Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
 - An order does not compare its title with the job it finds under its number, because clients rewrite titles. Nothing is ordered before every job of a grabber was seen, which settles the case it would help with.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
@@ -62,9 +64,7 @@ Small, known, and nobody's milestone yet.
 - A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
 - In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
-- What is fetched is opened by `server/app/plain_disk.blood`, which knows only Matroska: anything else counts as damaged. It stands in for the real layer of `core.Disk`.
 - Shows are counted one way, because only TVmaze is asked about them. Where TMDB counts otherwise (a pilot, seasons cut elsewhere), an upload that follows TMDB and is not from the days after the episode is taken for the one TVmaze gives that number, and nobody is asked. `core` can tell the two apart as soon as a second list is there: `Numbering.Other`.
-- Whether there is room in the library for what is ordered is not looked at before it is. When there is none the finished download waits and says so.
 - The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
@@ -81,7 +81,6 @@ Small, known, and nobody's milestone yet.
 - OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
 - Plex signs us in the older of its two ways. The newer one wants an Ed25519 signature every week, and Blood calls its own not ready for that.
 - Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
-- SABnzbd takes a job out of its queue a moment before it shows it in its history. Should arrtery be killed after it handed an order over and before it wrote that down, and start again in that very moment, the order is added twice.
 - A download that arrtery cannot name can only be forgotten in the app. `POST /api/strays/{id}` takes `units` already, and what is missing is a way to choose them.
 - Looking for one episode cannot be stopped by itself in the app, only for the whole show or by stopping its download.
 - A watchlist of the owner with two hundred films asks for all of them the moment it is connected, because the owner's own wishes need no yes. Setup should say how many there are, and offer to begin with what is added from now on.

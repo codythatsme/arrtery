@@ -2,6 +2,7 @@
 answers for a day. Each time: nothing is lost, nothing is fetched twice, no file of anybody else is touched, every order
 ends, and what arrtery says meanwhile is so. test_dying.py has what happens to arrtery itself."""
 import os
+import sqlite3
 import time
 import unittest
 
@@ -215,7 +216,11 @@ class TheRest(Disasters):
         self.world("trouble", service="plex", how="away")
         s = self.world.key("plex")
         plex = self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}})["id"]
-        # It was never there yet, and arrtery ends before it could be asked at all.
+        # It was never there yet, and arrtery ends before it could be asked at all. That it is to be told is written down.
+        self.server.kill()
+        with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
+            self.assertEqual(db.execute("SELECT connection FROM server_state").fetchall(), [(plex,)])
+        db.close()
         self.server.restart()
         a = self.ask("copperwing")
         self.arrive()
