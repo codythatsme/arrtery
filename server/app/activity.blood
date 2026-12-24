@@ -278,10 +278,10 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fai
 
 /// What a job is, going by its name. `.None`: no title we have, or not for certain.
 struct Meant { f: store.Folio, units: Vec<core.UnitId>, here: bool }
-fn meant_by(name: str) -> Option<Meant> needs { native.Db } fails { native.DbTrouble } {
+fn meant_by(name: str, names: Vec<store.Called>) -> Option<Meant> needs { native.Db } fails { native.DbTrouble } {
     let text = squashed(core.plain_words(name))
     let seen: Vec<u64> = []
-    for c in store.all_names()? {
+    for c in names {
         let s = squashed(c.words)
         if s == "" || seen.contains(c.title) || !text.contains(s) { continue }
         seen.push(c.title)
@@ -296,9 +296,10 @@ fn meant_by(name: str) -> Option<Meant> needs { native.Db } fails { native.DbTro
 fn strays() -> http.Response needs { Asking } fails { native.DbTrouble } {
     let names = store.connections()?.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
     let out: Vec<StraySaid> = []
+    let known = store.all_names()?
     for t in Desks.all() { for j in t.strays {
         if out.len() >= 50 { break }
-        let m = meant_by(j.title)?
+        let m = meant_by(j.title, known)?
         out.push(StraySaid {
             id: "${t.id}-${j.id}", name: j.title.clone(), bytes: j.bytes, grabber: name_in(names, core.ConnectionId { n: t.id }), title: if m is .Some(x) { .Some(title_ref(x.f)) } else { .None }, label: if m is .Some(x) { label_for(x.f, x.units) } else { .None }
             said: if m is .Some(x) { if x.here { "You have this already." } else { "Nobody ordered this here. It can be put in its place all the same." } } else { "arrtery cannot tell what this is." }
@@ -335,7 +336,7 @@ fn file_stray(desk: core.ConnectionId, j: arrtery.Job, units: Vec<u64>, now: u64
         let f = store.folio(t)? ?? { fail bad("units", "arrtery does not have this one.") }
         if !settle_match(f, j.title, said, now)? { fail bad("units", "Those are not of one title.") }
         Meant { units: said.clone(), here: said.all({ u => f.around.files.any({ x => x.units.contains(u) }) }), f }
-    } else { meant_by(j.title)? ?? { fail unclear } }
+    } else { meant_by(j.title, store.all_names()?)? ?? { fail unclear } }
     if m.here { fail No { status: 409, code: "here", said: "You have this already." } }
     let missing = m.units.filter({ u => !m.f.around.files.any({ x => x.units.contains(u) }) })
     let ab = abroad()?

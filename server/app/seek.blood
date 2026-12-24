@@ -24,6 +24,7 @@ const LINE_EACH: u64 = 4
 /// Titles that are gone through in one go, and questions put before somebody else gets a turn.
 const TITLES_AT_ONCE: u64 = 40
 const SEARCHES_AT_ONCE: u64 = 2
+const AT_LEISURE_MS: u64 = 3_000
 /// Pages read of what one site found for one question.
 const PAGES: u64 = 3
 
@@ -34,8 +35,9 @@ pub fn seek(tonight: bool, development: bool) needs { Seeking } {
     while Calls.rest(name, ms) {
         ms = try {
             let rest = seek_once(mut s)?
-            // A pretend world moves its clock without telling anybody. In the real one nobody needs to look every second.
-            if rest == 0 { 1 } else { std.num.min(rest, if development { 1 } else { 600 }) * 1_000 }
+            // A back catalogue of hundreds is gone through at a pace no site minds. A pretend world moves its clock without
+            // telling anybody, and in the real one nobody needs to look every second.
+            if rest == 0 { if tonight || development { 1 } else { AT_LEISURE_MS } } else { std.num.min(rest, if development { 1 } else { 600 }) * 1_000 }
         } catch {
             native.DbTrouble { said, .. } | arrtery.Snag { said, .. } => {
                 problem("Looking for what is wanted: $said")
@@ -61,9 +63,10 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
     if s.tonight {
         sort_new(now)?
         fresh = Finds.fresh()
-        if take_picks(ab, now)? { next = now + 2 }
+        next = std.num.min(next, now + take_picks(ab, now)?)
     }
     let sought = store.sought()?
+    if s.tonight { drop_idle_questions(sought)? }
     let quarries: Vec<core.Quarry> = []
     let taken: u64 = 0
     for t in sought {
@@ -468,13 +471,25 @@ fn sort_new(now: u64) needs { native.Db, Finds } fails { native.DbTrouble } {
 }
 fn squashed(words: str) -> str { std.text.join(words.split(" ").filter({ w => !(w is "the" | "a" | "an" | "and") }), "") }
 
-/// Orders what the owner picked. True: something has to wait until a grabber was looked at.
-fn take_picks(ab: store.Abroad, now: u64) -> bool needs { Seeking } fails { native.DbTrouble, arrtery.Snag } {
-    let waits = false
+/// Questions about posts of titles for which nothing is looked for any more.
+fn drop_idle_questions(sought: Vec<store.Sought>) needs { native.Db, Bell } fails { native.DbTrouble } {
+    let idle = store.asked_names()?.filter({ a => !a.name.contains("/") && !sought.any({ t => t.id == a.title.n }) })
+    for a in idle { store.drop_names(a.title, [a.name.clone()])? }
+    if !idle.is_empty() { Bell.changed(["questions"]) }
+}
+
+/// Orders what the owner picked. Answers in how many seconds to come back for what has to wait.
+fn take_picks(ab: store.Abroad, now: u64) -> u64 needs { Seeking } fails { native.DbTrouble, arrtery.Snag } {
+    let wait: u64 = 3_600
     for p in store.picks()? {
-        // After a start nothing is ordered before a grabber was looked at.
-        if !ab.desks.is_empty() && Desks.all().any({ t => !t.looked }) { waits = true; continue }
+        // Nothing is ordered before a grabber was looked at once. Right after a start that is a matter of a moment, and one
+        // that does not answer makes itself heard when it does.
+        if !ab.desks.is_empty() && !ab.desks.any({ d => d.met }) {
+            wait = if Desks.all().len() < ab.desks.len() || Desks.all().any({ t => !t.looked }) { 1 } else { 60 }
+            continue
+        }
         let .Some(f) = store.folio(p.title)? else { store.drop_pick(p.id)?; continue }
+        if f.removed { store.drop_pick(p.id)?; continue }
         let a = ab.around(f.title.name.kind, f.around)
         let units = p.units.filter({ u => f.units.any({ x => x.id == u }) })
         let b = board_of(f, a, [], Purpose { all: [] }, now)?
@@ -487,13 +502,13 @@ fn take_picks(ab: store.Abroad, now: u64) -> bool needs { Seeking } fails { nati
             arrtery.Fault { said, .. } => said
             arrtery.Snag { said, .. } => said
         } }
-        if trouble == "arrtery is stopping." { return false }
+        if is_stopping(trouble) { return wait }
         store.drop_pick(p.id)?
         if trouble != "" { store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” cannot be fetched. $trouble", title: .Some(p.title) }])? }
         store.drop_suggestions(units)?
         Bell.changed(["orders", "titles", "title:${p.title.n}", "news", "offers", "suggestions"])
     }
-    waits
+    wait
 }
 
 // ---- a look that somebody watches

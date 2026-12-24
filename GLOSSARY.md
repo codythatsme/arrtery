@@ -99,6 +99,16 @@ _Avoid_: blacklist, blocklist, ban
 What is remembered of looking for one Unit: when, how often, and what turned up.
 _Avoid_: search history
 
+**Pick**:
+An Offer the Owner chose, whatever arrtery thinks of it.
+
+**Habit**:
+How some people write a Title, as the Owner said once: whom they mean by it, or how they count its episodes.
+
+**Line**:
+Whoever waits their turn: Orders in front of a Grabber, or questions in front of a Source.
+_Avoid_: queue (fine for a grabber's own)
+
 **Fault**:
 Something wrong with the Post. arrtery tries another one.
 _Avoid_: error

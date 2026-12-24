@@ -21,12 +21,12 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 2. Ask, download, file
 - [ ] A way to ask in the app: a search that finds nothing in the library leads on to everything there is, and a title has what can be done with it: ask, stop, try another copy, choose one yourself
-- [ ] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready
-- [ ] The same for a show, a season pack and a new episode on the day it airs
-- [ ] A dead post is set aside and the next one is tried
-- [ ] Killing arrtery at any point loses nothing and downloads nothing twice
-- [ ] A root that goes away stops work on that root only, and comes back by itself
-- [ ] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
+- [x] Ask for a film: it is found, ordered, fetched, checked, filed, and shows as ready (`tests/e2e/test_fetching.py`, as all of these)
+- [x] The same for a show, a season pack and a new episode on the day it airs
+- [x] A dead post is set aside and the next one is tried
+- [x] Killing arrtery at any point loses nothing and downloads nothing twice
+- [x] A root that goes away stops work on that root only, and comes back by itself
+- [x] An unsure match asks the owner once, and so does a finished video that does not say which episode it is
 
 ## 3. Media servers, requests, overview
 - [ ] Who is watching what, live, from Plex and Jellyfin
@@ -60,14 +60,16 @@ Small, known, and nobody's milestone yet.
 - A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
 - In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
-- No video is opened yet. How long it runs, how sharp it really is and which languages are in it wait for `core.Disk.probe`, and a file whose name does not say has the look `unknown` until then. `core.Disk` and `core.Sources` have no layer yet; `Ledger`, `Library` and `Names` have.
-- Files that vanished all at once are news, and stay `suspect`. `store.vanished` and `store.answer_vanished` wait for `/api/questions`.
+- Videos that were in the folders already are not opened, so one whose name does not say how sharp it is has the look `unknown`. What is fetched is opened by `server/app/plain_disk.blood`, which knows only Matroska: anything else counts as damaged. It stands in for the real layer of `core.Disk`.
+- Shows are counted one way, because only TVmaze is asked about them. Where TMDB counts otherwise (a pilot, seasons cut elsewhere), an upload that follows TMDB and is not from the days after the episode is taken for the one TVmaze gives that number, and nobody is asked. `core` can tell the two apart as soon as a second list is there: `Numbering.Other`.
+- Whether there is room in the library for what is ordered is not looked at before it is. When there is none the finished download waits and says so.
+- The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
 - A film copied as a disc with `.vob` files is not seen at all.
 - A forgotten password can only be mended in the database. A way to make the owner anew, for somebody at the machine, is missing.
 - What a media server in a container calls our folders has no setting yet: `Kit.roots` says our own paths. A grabber's folder has one.
 - Whether arrtery may read and write in the folder of a grabber is not tried when that is connected, only whether it is there.
 - A folder whose name a catalogue always answers with an error is tried again and again, further and further apart, and the first day does not end before it is settled.
-- The page of a title offers to choose a copy, to try another one and to get what is missing. Until milestone 2 has their addresses, pressing those says that this part is not built yet, and Activity and Requests say so as well.
+- Requests say that they are not built yet, until milestone 3 has their addresses.
 - Two arrterys on one machine, at one host name, sign each other out: cookies do not know about ports.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
 - OpenSubtitles wants its credit wherever subtitles are searched or picked. It is under "About" and on its own form; the pages of milestone 4 need it too.
