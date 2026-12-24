@@ -61,6 +61,29 @@ class Unsure(Fetching):
         self.eventually(lambda: self.orders()["now"] == [] and self.questions("episode") == [])
 
 
+class There(Fetching):
+    """What somebody asks for may be in the folders already, and nobody knows yet."""
+    def test_nothing_is_fetched_that_is_there(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "gravelmouth"], kind="film")
+        self.put(self.films, "Harbour Nine/Harbour Nine.mkv", 100000)
+        self.world("trouble", service="tmdb", how="slow", seconds=2)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.recognition()["of"] >= 4)
+        id = self.ask_for("gravelmouth")
+        other = self.ask_for("harbour-nine-2025")
+        self.world("trouble", method="DELETE")
+        self.ready(id)
+        self.eventually(lambda: self.recognition()["unclear"])
+        self.eventually(lambda: "Only you can say so" in (self.units(other)[""]["said"] or ""))
+        self.never(lambda: self.orders()["now"], wait=3)
+        self.assertFalse([r for r in self.world.asked("sabnzbd") if "addfile" in (r.get("body") or "")])
+        # It is the older one of that name. So this one is not here.
+        old = self.named("harbour-nine-2017")
+        self.api("POST", "/api/recognition/{}".format(self.recognition()["unclear"][0]["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(old["tmdb"])}]})
+        self.ready(other)
+        self.assertEqual(len(self.on_disk(self.films)), 5)
+
+
 class Two(Fetching):
     """Two sites that have mostly the same."""
     sites = ("newznab", "newznab2")
@@ -175,6 +198,15 @@ class Better(Fetching):
         self.eventually(lambda: self.units(id)[""]["file"]["look"] == "1080p", wait=60)
         self.eventually(lambda: len(self.on_disk(self.films)) == 1)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])
+        # A repair of the very same thing is one as well, and once it is here it is no better than itself.
+        self.world("posts/new", name="Slow.Thunder.2013.REPACK.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
+        self.world("clock", advance="4h")
+        found = lambda: len([n for n in self.news() if "Slow Thunder was found" in n])
+        self.eventually(lambda: found() == 3, wait=60)
+        self.eventually(lambda: self.orders()["now"] == [], wait=30)
+        for _ in range(2):
+            self.world("clock", advance="4h")
+            self.never(lambda: found() > 3, wait=3)
 
 
 if __name__ == "__main__":

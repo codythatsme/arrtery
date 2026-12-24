@@ -29,10 +29,15 @@ pub fn hunted_since(t: Title, u: Unit, wants: Vec<Want>) -> Option<u64> {
     .Some(std.num.max(since, from))
 }
 
+/// Whether an order came to nothing that the last look did not know of. Moments are whole seconds: one that ended in the
+/// second of the look may well be the one that the look led to.
+pub fn failed_since(h: Hunt, failed_at: u64) -> bool { h.looked > 0 && failed_at >= h.looked }
+/// When a look counts as done that began at `now` and knew these. It is later than whatever it knew.
+pub fn look_done(tried: Vec<Tried>, unit: UnitId, now: u64) -> u64 { if failed_at(tried, unit) == now { now + 1 } else { now } }
 /// When to look next. `failed_at`: when an order for it last came to nothing, for then there is a reason to look at once.
 pub fn Hunt.due(h: Hunt, since: u64, failed_at: u64) -> u64 {
     if h.looked == 0 || h.looked < since { return since }
-    if failed_at > h.looked { return failed_at }
+    if failed_since(h, failed_at) { return failed_at }
     let g = gap(std.num.max(h.tries, 1))
     let next = h.looked + g + jitter(h.unit, h.tries, g / 5)
     if h.until > h.looked { std.num.min(next, h.until) } else { next }

@@ -47,6 +47,15 @@ test "an order that came to nothing is a reason to look at once, and not again a
     let again = h.after(JAN - 1, 2, 0, JAN + 60)
     assert again.tries == 9 && again.due(JAN - 1, JAN + 50) > JAN + DAY
 }
+test "an order that ends in the second it began in is noticed, once" {
+    let ended: Vec<Tried> = [Tried { title: TitleId { n: 1 }, units: [u(1)], prints: ["a"], end: .Unplaced, at: JAN }]
+    // The look at JAN led to it, and it ended before the second was over.
+    let led = Hunt { unit: u(1) }.after(JAN - 1, 6, 0, look_done([], u(1), JAN))
+    assert led.looked == JAN && led.due(JAN - 1, failed_at(ended, u(1))) == JAN
+    // The next look knew that, so there is no reason for a third.
+    let knew = led.after(JAN - 1, 6, 0, look_done(ended, u(1), JAN))
+    assert !failed_since(knew, failed_at(ended, u(1))) && knew.due(JAN - 1, failed_at(ended, u(1))) > JAN + 60
+}
 
 test "what matters most goes first, and what does not fit is said to be due" {
     let all: Vec<Quarry> = [a_quarry(1, 1, .Whenever), a_quarry(2, 1, .Soon), a_quarry(3, 1, .Now)]
