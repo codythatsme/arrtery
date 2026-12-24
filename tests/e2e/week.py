@@ -3,10 +3,11 @@
 
     ./dev week [--days 7] [--pace 330] [--seed 7]
 
-The pretend world's clock hurries. People watch, wish for things and are told yes or no, uploads turn out dead, services go
-away for some hours, somebody pauses the client, and arrtery is killed once a day. Every six hours of that time there is a
-line about how large it has become: its memory, its threads and files, its database, its log. It fails when something grew that
-should not, when an order is stuck, when something says it is wrong and is not, or the other way round.
+The pretend world's clock hurries. They have Usenet and torrents, and want subtitles in two languages. People watch, wish for
+things and are told yes or no, uploads turn out dead, services go away for some hours, somebody pauses the client, and arrtery
+is killed once a day. Every six hours of that time there is a line about how large it has become: its memory, its threads and
+files, its database, its log. It fails when something grew that should not, when an order is stuck, when a torrent was fetched
+twice, when something says it is wrong and is not, or the other way round.
 """
 import argparse
 import os
@@ -37,7 +38,8 @@ class Week(Sofa):
 
     def connect(self, part, service, **more):
         s = self.world.key(service)
-        given = {k: s[k] for k in ("address", "key", "token") if k in s}
+        wants = {"qbittorrent": ("address", "name", "password"), "opensubtitles": ("name", "password")}.get(part, ("address", "key", "token"))
+        given = {k: s[k] for k in wants if k in s}
         return self.api("POST", "/api/connections", {"part": part, "settings": dict(given, **more)})["id"]
 
     def size(self):
@@ -77,12 +79,17 @@ class Week(Sofa):
         for who in ("imke", "teodor"):
             self.world("watched", who=who, unit="all", at="2026-10-01T20:00:00Z", every="3h")
         self.choose()
-        for part, service in (("newznab", "newznab"), ("newznab", "newznab2"), ("sabnzbd", "sabnzbd"), ("plex", "plex"), ("jellyfin", "jellyfin")):
+        self.api("PUT", "/api/languages", {"subtitles": ["en", "nl"], "sound": None})
+        for part, service in (("newznab", "newznab"), ("newznab", "newznab2"), ("sabnzbd", "sabnzbd"), ("plex", "plex"), ("jellyfin", "jellyfin"), ("torznab", "torznab"), ("qbittorrent", "qbittorrent"), ("opensubtitles", "opensubtitles")):
             self.connect(part, service)
         self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}})
         self.settled(240)
         say("the library is known: {} titles".format(len(self.titles())))
         self.world("sab", seconds=900)
+        self.world("qbittorrent", seconds=3600, days=1)
+        # What has only torrents, so that there are always some.
+        for t in films[::3]:
+            self.world("posts", title=t["key"], sites=["tide"])
         for key in ("tidewater-office", "late-with-odalys", "moth-department", "nowhere-street"):
             t = next(t for t in titles if t["key"] == key)
             self.api("POST", "/api/titles", {"kind": "show", "ids": [{"key": "tvmaze", "value": str(t["tvmaze"])}], "want": "all" if key == "moth-department" else "new"})
@@ -117,7 +124,7 @@ class Week(Sofa):
             if luck.random() < 0.05:
                 self.world("posts", title=luck.choice(titles)["key"], group=luck.choice(["HARBR", "MOSSY", "KITE"]), trouble=luck.choice(["dead", "damaged", "fake"]))
             if luck.random() < 0.05:
-                s = luck.choice(["newznab", "newznab2", "sabnzbd", "plex", "jellyfin", "tmdb", "tvmaze", "plextv"])
+                s = luck.choice(["newznab", "newznab2", "sabnzbd", "plex", "jellyfin", "tmdb", "tvmaze", "plextv", "torznab", "qbittorrent", "opensubtitles"])
                 trouble[s] = hour + luck.randrange(1, 8)
                 self.world("trouble", service=s, how=luck.choice(["away", "error", "busy"]))
             if luck.random() < 0.04:
@@ -147,6 +154,7 @@ class Week(Sofa):
         self.world("trouble", method="DELETE")
         self.world("watching", method="DELETE")
         self.world("sab", paused=False, seconds=60)
+        self.world("qbittorrent", seconds=60)
         ended = self.world("clock")["now"]
         self.eventually(lambda: self.world("clock")["now"] > ended + 86_400, wait=86_400 / ARGS.pace + 60)
         self.world("clock", pace=1)
@@ -158,6 +166,10 @@ class Week(Sofa):
         self.assertEqual(stuck, [], "orders that go nowhere")
         self.assertEqual(self.health(), [], "nobody is in trouble any more")
         self.assertEqual(self.now(), [])
+        shared = self.world("qbittorrent")
+        say("{} torrents came, {} are still shared, and there are {} files of subtitles".format(len(shared["given"]), len(shared["torrents"]), sum(f.endswith(".srt") for _, _, fs in list(os.walk(self.films)) + list(os.walk(self.tv)) for f in fs)))
+        self.assertTrue(shared["given"], "no torrent ever came")
+        self.assertEqual({k: n for k, n in shared["given"].items() if n > 1}, {}, "torrents that were asked for twice")
         with open(self.server.log, errors="replace") as f:
             log = f.read().splitlines()
         kinds = {}
