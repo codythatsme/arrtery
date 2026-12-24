@@ -250,7 +250,7 @@ fn turns_after(f: store.Folio, units: Vec<core.UnitId>, left: Vec<core.UnitId>) 
 /// nothing a moment ago, or the owner has just said what a name means.
 fn known_good(f: store.Folio, u: core.UnitId, now: u64) -> bool {
     let .Some(h) = f.around.hunts.find({ h => h.unit == u }) else { return false }
-    h.turn || h.looked == 0 || core.failed_at(f.around.tried, u) > h.looked
+    h.turn || h.looked == 0 || core.failed_since(h, core.failed_at(f.around.tried, u))
 }
 
 /// One unit somebody is waiting for. `again`: it is here, and the owner wants another copy.
@@ -390,7 +390,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
         let was = f.around.hunts.find({ h => h.unit == u.id }) ?? core.Hunt { unit: u.id }
         let since = core.hunted_since(f.title, u, f.around.wants) ?? was.looked
         let x = core.finding(o.candidates, o.verdicts, u.id)
-        let h = was.after(since, x.found, x.asks, now)
+        let h = was.after(since, x.found, x.asks, core.look_done(f.around.tried, u.id, now))
         if o.units.contains(u.id) || !p.units().contains(u.id) { hunts.push(h); continue }
         if x.good { h = waiting_hunt(h, o.placed, a, u.id, now) } else {
             h.said = x.said
