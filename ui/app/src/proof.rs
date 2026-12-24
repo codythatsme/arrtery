@@ -428,6 +428,15 @@ fn one_in_letters() -> String {
     whole["poster"] = serde_json::Value::Null;
     whole.to_string()
 }
+fn two_grabbers() -> String {
+    let mut all = example("connections.json");
+    let mut second = all["connections"].as_array().unwrap().iter().find(|c| c["role"] == "grabber").unwrap().clone();
+    second["id"] = 31.into();
+    second["part"] = "qbittorrent".into();
+    second["name"] = "qBittorrent".into();
+    all["connections"].as_array_mut().unwrap().push(second);
+    all.to_string()
+}
 fn two_sources() -> String {
     let mut all = example("connections.json");
     let mut more = all["connections"][1].clone();
@@ -448,6 +457,8 @@ pub fn scenes() -> Vec<Scene> {
             "plex" => |m, _| m.choose_part("plex"),
             "newznab" => |m, _| m.choose_part("newznab"),
             "sabnzbd" => |m, _| m.choose_part("sabnzbd"),
+            "torznab" => |m, _| m.choose_part("torznab"),
+            "qbittorrent" => |m, _| m.choose_part("qbittorrent"),
             _ => |m, _| m.choose_part("opensubtitles"),
         }
     };
@@ -491,7 +502,11 @@ pub fn scenes() -> Vec<Scene> {
             .act(form::knock)
             .act(|m, _| form::look_through(m, "t-5d0c2f".into())),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
+        setup("setup-4-source-torrents", Step::Source).act(choose("torznab")),
+        setup("setup-5-grabbers", Step::Grabber),
         setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
+        setup("setup-5-grabber-torrents", Step::Grabber).act(choose("qbittorrent")),
+        setup("setup-5-grabber-torrents-more", Step::Grabber).act(choose("qbittorrent")).act(|m, _| m.form.as_mut().unwrap().more = true).tall(1500.0, 1300.0),
         setup("setup-5-grabber-wrong", Step::Grabber).with("POST /api/connections/try", Says::File("try.failed.json")).act(choose("sabnzbd")).act(sab).act(form::connect),
         setup("setup-5-grabber-away", Step::Grabber)
             .with("POST /api/connections/try", Says::Nothing)
@@ -655,6 +670,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connection-plex", Route::Setting(Corner::Connection(1))),
         Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
         Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
+        Scene::new("settings-order-grabbers", Route::Setting(Corner::Connection(3))).with("GET /api/connections", Says::Body(200, two_grabbers())).tall(1000.0, 800.0),
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
         Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
         Scene::new("settings-folders", Route::Setting(Corner::Folders)),
