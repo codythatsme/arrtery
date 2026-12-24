@@ -160,6 +160,29 @@ test "redirects are followed a little way, and keys stay with whom they were mea
     }
 }
 
+test "nobody outside sends arrtery to something at home" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Curl(.OnlyThisMachine, "") } {
+            // An open connection to the one inside, which must not be used either.
+            assert arrtery.Web.send(get(at.other, "echo"))?.status == 200
+            C.web_far_port(at.plain.to_i32())
+            let s = snag_of(get(at.plain, "to?url=http://localhost:${at.other}/goform/restart"))
+            assert s.cause == .Setup && s.said == "Somebody outside wants to send arrtery on to localhost:${at.other}, which is in your own network. arrtery did not go."
+            assert !std.text.from_utf8_lossy(arrtery.Web.send(get(at.other, "heard"))?.body).split(" ").contains("/goform/restart")
+            // One at home may, and so may somebody outside who stays outside.
+            C.web_far_port(0)
+            assert arrtery.Web.send(get(at.plain, "to?url=http://localhost:${at.other}/echo"))?.status == 200
+        }
+    }
+}
+test "what is near is told by its address" {
+    provide { std.mem.Arena, C } {
+        for near in ["127.0.0.1", "10.0.0.0", "172.16.0.0", "192.168.0.0", "169.254.0.0", "100.64.0.0", "0.0.0.0", "255.255.255.255", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "nonsense"] { assert "$near ${C.web_is_near(std.ffi.CStr.from_str(near)?)}" == "$near 1" }   // check: invented
+        for far in ["192.0.2.10", "198.51.100.7", "203.0.113.9", "2001:db8::1", "::ffff:192.0.2.10", "64:ff9b::c000:20a"] { assert "$far ${C.web_is_near(std.ffi.CStr.from_str(far)?)}" == "$far 0" }     // check: invented
+    }
+}
 test "a certificate must be good, in date, for that name, and from someone trusted" {
     provide { std.sys.Host, C } {
         let (site, at) = open_site()?
