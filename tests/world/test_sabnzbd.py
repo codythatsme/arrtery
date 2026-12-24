@@ -1,4 +1,5 @@
 import os
+import struct
 import unittest
 import urllib.parse
 
@@ -54,6 +55,23 @@ class Sabnzbd(WorldCase):
         q = self.queue()
         self.assertEqual((q["status"], q["slots"], q["noofslots"], q["paused"]), ("Idle", [], 0, False))
         self.assertIsInstance(q["diskspace1"], str)
+
+    def test_what_arrives_is_as_large_as_the_post_says_and_takes_no_room(self):
+        """What reads a file believes its size, its picture and its running time."""
+        self.add("copperwing 1080p web-dl", name="Big [a1-9]")
+        self.later(40)
+        folder = self.history()[0]["storage"]
+        name = next(n for n in os.listdir(folder) if n.endswith(".mkv"))
+        about, post = os.stat(os.path.join(folder, name)), self.world.post(self.post_named("copperwing 1080p web-dl")["id"])
+        self.assertEqual(about.st_size, post.bytes)
+        self.assertLess(about.st_blocks * 512, 2_000_000)
+        with open(os.path.join(folder, name), "rb") as f:
+            head = f.read(65536)
+            f.seek(-65536, 2)
+            tail = f.read()
+        total = about.st_size + sum(struct.unpack("<8192Q", head)) + sum(struct.unpack("<8192Q", tail))
+        self.assertIn("{:016x}".format(total % 2 ** 64), self.world.hashes(post))
+        self.assertTrue(self.world.hash(post) in self.world.hashes(post) and len(set(self.world.hashes(post))) == 2)
 
     def test_a_job_from_start_to_finish(self):
         job = self.add("copperwing 1080p web-dl", name="Copperwing (2025) [a1-7]")

@@ -254,6 +254,8 @@ Measured with an invented library of 2,000 films and 500 shows with 40,000 episo
 | a search | 2 ms |
 | one show with 80 episodes | 0.4 ms |
 | the totals of the front page | 9 ms |
+| which titles have something that is wanted and not here | 2 ms |
+| what is due in 200 of those | 28 ms |
 | taking stock of 38,000 videos when nothing has changed | 220 ms |
 | sorting 38,000 new videos by the folders they belong to | 300 ms |
 | keeping 20,000 plays that a media server remembers | 300 ms |
