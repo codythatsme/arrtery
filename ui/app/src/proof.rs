@@ -183,6 +183,27 @@ pub fn settle(rt: &mut Runtime<Model>) {
     rt.frame(1.0 / 60.0);
 }
 
+/// A film off a disc with a dozen languages in it, of which one is missing and one is nobody's.
+fn many_tongues() -> String {
+    let mut t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("title.film.json")).unwrap()).unwrap();
+    let file = &mut t["unit"]["file"];
+    let track = |id: u64, language: &str, inside: bool, ours: bool| serde_json::json!({"id": id, "kind": "subtitles", "language": language, "inside": inside, "for_deaf": id == 301, "foreign_only": false, "pictures": inside, "ours": ours});
+    let mut all: Vec<_> = ["en", "de", "fr", "es", "it", "da", "sv", "no", "fi", "pt", "ja"]
+        .iter()
+        .zip(301..)
+        .map(|(l, id)| track(id, l, true, false))
+        .collect();
+    all.push(track(320, "", false, false));
+    file["tracks"] = all.into();
+    file["lacks"] = serde_json::json!([{"language": "nl", "foreign_only": false, "said": "Nothing is connected that has subtitles. Add something in Settings.", "next_try": null}]);
+    t.to_string()
+}
+fn no_subtitle_site() -> String {
+    let mut h: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(contract().join("health.json")).unwrap()).unwrap();
+    h["connections"].as_array_mut().unwrap().retain(|c| c["role"] != "subtitles");
+    h.to_string()
+}
+
 fn typed(m: &mut Model, key: &str, words: &str) {
     if let Some(edit) = m.form.as_mut().and_then(|f| f.text.get_mut(key)) {
         *edit = TextEdit::new(words);
@@ -578,7 +599,16 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("title-film", Route::Title(14)),
         Scene::new("title-wanted", Route::Title(31)).tall(1000.0, 800.0),
         Scene::new("title-episode-open", Route::Title(12)).act(|m, _| m.asking.unit = Some(1213)).tall(1760.0, 1300.0),
+        Scene::new("title-film-whole", Route::Title(14)).tall(1500.0, 1200.0),
+        Scene::new("title-film-unread", Route::Title(14)).with("GET /api/titles/14", Says::Body(200, many_tongues())).with("GET /api/health", Says::Body(200, no_subtitle_site())).tall(1700.0, 1300.0),
         Scene::new("title-quality", Route::TitleQuality(31)),
+        Scene::new("title-languages", Route::TitleLanguages(14)).act(|m, _| m.asking.own = Some(true)),
+        Scene::new("subtitles", Route::Subtitles(14, 1400)).tall(1500.0, 1200.0),
+        Scene::new("subtitles-looking", Route::Subtitles(12, 1213)).with("GET /api/units/1213/subtitles", Says::File("subtitles.looking.json")),
+        Scene::new("subtitles-none", Route::Subtitles(12, 1213)).with(
+            "GET /api/units/1213/subtitles",
+            Says::Body(200, r#"{"unit":1213,"language":"nl","foreign_only":false,"languages":["en","nl"],"looking":false,"at":1798141100,"found":[],"snag":null}"#.into()),
+        ),
         Scene::new("title-remove", Route::TitleRemove(12)).act(|m, _| m.asking.sure = true),
         Scene::new("copies", Route::Copies(31, 3100)).tall(1500.0, 1200.0),
         Scene::new("copies-looking", Route::Copies(31, 3100)).with("GET /api/units/3100/offers", Says::Body(200, r#"{"unit":3100,"looking":true,"at":null,"offers":[],"snag":null}"#.into())),
@@ -665,7 +695,8 @@ pub fn scenes() -> Vec<Scene> {
                 m.draft.quality = Some((Choice { size: Size::Best, ..tv }, films));
             }
         }),
-        Scene::new("settings-languages", Route::Setting(Corner::Languages)).tall(1300.0, 1000.0),
+        Scene::new("settings-languages", Route::Setting(Corner::Languages)).tall(1500.0, 1200.0),
+        Scene::new("settings-languages-more", Route::Setting(Corner::Languages)).act(|m, _| m.hand.turn("finer")).tall(1900.0, 1500.0),
         Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
         Scene::new("settings-people", Route::Setting(Corner::People)),
         Scene::new("settings-people-same", Route::Setting(Corner::People)).act(|m, _| m.desk.sure = Some("same-5".into())).tall(1000.0, 800.0),

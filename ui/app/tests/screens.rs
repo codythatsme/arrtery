@@ -267,11 +267,17 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
 fn no_subtitles_at_all_skips_where_they_come_from() {
     let stage = Stage::new(&[
         ("GET /api/state", state(Step::Subtitles, true)),
-        ("GET /api/languages", Says::Body(200, r#"{"subtitles":["en"],"sound":null}"#.into())),
+        (
+            "GET /api/languages",
+            Says::Body(200, r#"{"subtitles":["en"],"sound":null,"deaf":"either","foreign":false,"only_new":false}"#.into()),
+        ),
     ]);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "checkbox", "English");
-    stage.say("PUT /api/languages", Says::Body(200, r#"{"subtitles":[],"sound":null}"#.into()));
+    stage.say(
+        "PUT /api/languages",
+        Says::Body(200, r#"{"subtitles":[],"sound":null,"deaf":"either","foreign":false,"only_new":false}"#.into()),
+    );
     press(&mut rt, "button", "Continue without subtitles");
     see(&rt, "That’s everything.");
 }

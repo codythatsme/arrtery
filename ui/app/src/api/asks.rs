@@ -188,6 +188,30 @@ pub fn languages() -> Ask<Languages> {
 pub fn set_languages(languages: &Languages) -> Ask<Languages> {
     put("/api/languages", json!(languages))
 }
+/// How many files lack one of these, and how long it would take to get them.
+pub fn outlook(languages: &[String], foreign: bool) -> Ask<Outlook> {
+    get(format!("/api/languages/outlook?subtitles={}&foreign={foreign}", languages.join(",")))
+}
+/// Languages of its own, or the usual ones again.
+pub fn set_own_languages(id: u64, own: Option<&[String]>) -> Ask<Done> {
+    put(format!("/api/titles/{id}/languages"), json!({"own": own}))
+}
+/// What there is for a unit, in one language or in the first that it lacks.
+pub fn subtitles(unit: u64, language: Option<&str>) -> Ask<Subtitles> {
+    get(format!("/api/units/{unit}/subtitles{}", language.map_or_else(String::new, |l| format!("?language={l}"))))
+}
+/// All that it lacks, now.
+pub fn look_for_subtitles(unit: u64) -> Ask<Done> {
+    post(format!("/api/units/{unit}/subtitles"), json!({"do": "look"}))
+}
+/// These very ones, whatever arrtery thinks of them.
+pub fn take_subtitles(unit: u64, id: &str, language: &str) -> Ask<Done> {
+    post(format!("/api/units/{unit}/subtitles"), json!({"do": "take", "id": id, "language": language}))
+}
+/// Away with them, and never again. The next ones are tried.
+pub fn wrong_subtitles(track: u64) -> Ask<Done> {
+    post(format!("/api/tracks/{track}"), json!({"do": "wrong"}))
+}
 pub fn advanced() -> Ask<Advanced> {
     get("/api/advanced")
 }

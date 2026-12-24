@@ -19,6 +19,10 @@ pub struct Draft {
     pub picking: Option<(Kind, Slot<Browse>)>,
     pub quality: Option<(Choice, Choice)>,
     pub languages: Option<Vec<String>>,
+    /// The other things about subtitles: whom they are for, and which files.
+    pub deaf: Option<Deaf>,
+    pub foreign: Option<bool>,
+    pub only_new: Option<bool>,
     /// They chose the folder that the other kind has already.
     pub taken: bool,
     pub busy: bool,
@@ -192,12 +196,24 @@ impl Model {
         self.draft.languages.clone().or_else(|| self.languages.value.as_ref().map(|l| l.subtitles.clone())).unwrap_or_default()
     }
 
+    /// Everything about subtitles as it is chosen now.
+    pub fn chosen_reading(&self) -> Languages {
+        let was = self.languages.value.as_ref();
+        Languages {
+            subtitles: self.chosen_languages(),
+            sound: was.and_then(|w| w.sound.clone()),
+            deaf: self.draft.deaf.or(was.map(|w| w.deaf)).unwrap_or(Deaf::Either),
+            foreign: self.draft.foreign.or(was.map(|w| w.foreign)).unwrap_or(false),
+            only_new: self.draft.only_new.or(was.map(|w| w.only_new)).unwrap_or(false),
+        }
+    }
     pub fn keep_languages(&mut self, sound: Option<String>, then: Then) {
         let subtitles = self.chosen_languages();
         self.draft.busy = true;
         self.draft.wrong = None;
         let from = self.route.clone();
-        self.api.send(asks::set_languages(&Languages { subtitles, sound }), move |m, reply, tx| {
+        let new = Languages { subtitles, sound, ..self.chosen_reading() };
+        self.api.send(asks::set_languages(&new), move |m, reply, tx| {
             m.draft.busy = false;
             match reply {
                 Ok(languages) => {
@@ -458,18 +474,21 @@ pub fn languages(m: &Model, l: &Look) -> El {
     if m.languages.value.is_none() && m.languages.failed.is_some() {
         return missing(l, m.languages.failed.as_ref());
     }
-    let chosen = m.chosen_languages();
+    any_languages(l, &m.chosen_languages(), |m, now| {
+        m.draft.languages = Some(now);
+        m.look_out_for_languages();
+    })
+}
+/// Every language, and any number of them chosen.
+pub fn any_languages(l: &Look, chosen: &[String], set: impl Fn(&mut Model, Vec<String>) + Copy + 'static) -> El {
     let answers = words::LANGUAGES.iter().map(|(code, name)| {
         let on = chosen.iter().any(|c| c == code);
-        chip(l, *code, *name, on, move |m: &mut Model| {
-            let mut now = m.chosen_languages();
-            match now.iter().position(|c| c == code) {
-                Some(at) => drop(now.remove(at)),
-                None => now.push((*code).to_owned()),
-            }
-            m.draft.languages = Some(now);
-        })
-        .role("checkbox")
+        let mut next = chosen.to_vec();
+        match next.iter().position(|c| c == code) {
+            Some(at) => drop(next.remove(at)),
+            None => next.push((*code).to_owned()),
+        }
+        chip(l, *code, *name, on, move |m: &mut Model| set(m, next.clone())).role("checkbox")
     });
     row().role("group").label("Subtitle languages").w_full().flex_wrap().gap(8.0).children(answers.collect::<Vec<_>>())
 }

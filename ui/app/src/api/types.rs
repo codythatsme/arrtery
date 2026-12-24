@@ -30,6 +30,8 @@ words! {
     Size { Small, Standard, Best }
     Delivery { Direct, Remuxed, Converted }
     TrackKind { Sound, Subtitles }
+    /// Subtitles that also say what can be heard: any will do, rather those, or never those.
+    Deaf { Either, Rather, Never }
     /// What arrtery makes of an offer. `Here` is the copy there is, `Coming` the one on its way.
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
@@ -106,7 +108,10 @@ answers! {
     Choice { look: Look, size: Size }
     #[derive(Copy)]
     Weighed { look: Look, size: Size, gb_per_hour: f64 }
-    Languages { subtitles: Vec<String>, sound: Option<String> }
+    /// `foreign`: also those only for what is said in another language. `only_new`: what was here before is left alone.
+    Languages { subtitles: Vec<String>, sound: Option<String>, deaf: Deaf, foreign: bool, only_new: bool }
+    /// What it would mean to want some languages. `files` lack one of them, `unseen` were not looked into yet.
+    Outlook { files: u64, unseen: u64, per_day: Option<u64>, said: String }
     Advanced { avoid: Vec<String>, prefer: Vec<String>, most_gb_per_hour: Option<f64>, replace_by_itself: bool }
 
     Health { connections: Vec<HealthOf>, roots: Vec<RootHealth> }
@@ -121,10 +126,12 @@ answers! {
     TitleDetail {
         #[serde(flatten)] title: TitleRef,
         about: String, minutes: u32, ended: bool, ids: Vec<Pair>, status: Status, said: Option<String>, here: u32, of: u32,
-        bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, unsure: Vec<Unsure>, unit: Option<Unit>, seasons: Vec<Season>,
+        bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Unsure>,
+        unit: Option<Unit>, seasons: Vec<Season>,
     }
     Pair { key: String, value: String }
     OwnQuality { look: Look, size: Size, own: bool }
+    OwnLanguages { subtitles: Vec<String>, own: bool }
     Unsure { name: String, said: String, could_be: Vec<UnitName> }
     /// `title` is what the episode is called, and `here` that there is a file of it already.
     UnitName { unit: u64, label: String, title: Option<String>, here: bool }
@@ -133,8 +140,19 @@ answers! {
         id: u64, episode: Option<u32>, title: String, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
         next_try: Option<i64>, got: Option<u64>, bytes: Option<u64>, file: Option<VideoFile>, watched_by: Vec<String>,
     }
-    VideoFile { look: Look, bytes: u64, path: String, tracks: Vec<Track> }
-    Track { kind: TrackKind, language: String, inside: bool }
+    VideoFile { look: Look, bytes: u64, path: String, tracks: Vec<Track>, lacks: Vec<Lack> }
+    /// `pictures`: they are drawn, and not written. `ours`: arrtery put them there.
+    Track {
+        id: u64, kind: TrackKind, language: String, inside: bool, for_deaf: bool, foreign_only: bool, pictures: bool, ours: bool,
+    }
+    /// Subtitles that a file should have and has not, and why.
+    Lack { language: String, foreign_only: bool, said: String, next_try: Option<i64> }
+    /// The subtitles there are for one unit in one language, best first. `languages` are those that are wanted for it.
+    Subtitles {
+        unit: u64, language: String, foreign_only: bool, languages: Vec<String>, looking: bool, at: Option<i64>, found: Vec<Subtitle>,
+        snag: Option<Snag>,
+    }
+    Subtitle { id: String, name: String, source: String, connection: u64, for_deaf: bool, verdict: Verdict, said: String }
 
     /// `more`: how many titles are looked for beyond those in `next`.
     Orders { now: Vec<Order>, next: Vec<NextUp>, more: u64 }

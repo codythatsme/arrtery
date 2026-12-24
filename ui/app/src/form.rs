@@ -435,7 +435,7 @@ pub fn fields(l: &Look, form: &Form) -> El {
 }
 
 /// Their words, and the way to them.
-fn credit(l: &Look, credit: &Credit) -> El {
+pub fn credit(l: &Look, credit: &Credit) -> El {
     let link = credit.link.clone();
     row()
         .key("credit")
