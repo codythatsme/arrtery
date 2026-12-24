@@ -377,6 +377,10 @@ pub fn plays(who: Option<u64>, title: Option<u64>, after: Option<&str>) -> Ask<P
             .collect();
     get(if query.is_empty() { "/api/plays".to_owned() } else { format!("/api/plays?{}", query.join("&")) })
 }
+/// Everybody who watched something.
+pub fn people() -> Ask<People> {
+    get("/api/people")
+}
 pub fn play_totals(days: u32, who: Option<u64>) -> Ask<PlayTotals> {
     get(format!("/api/plays/totals?days={days}{}", who.map_or_else(String::new, |id| format!("&who={id}"))))
 }

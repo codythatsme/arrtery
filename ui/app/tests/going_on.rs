@@ -422,14 +422,14 @@ fn history_is_kept_by_person_and_by_title() {
     let mut rt = open(&stage, Route::Watching(Whose::All));
     see(&rt, "Sam · 18:05 · to the end · Living room");
     see(&rt, "Noor · 17:10 · 63% of it · Tablet");
-    see(&rt, "The Long Way to the Pier (2011)");
+    see(&rt, "The Long Way to the Pier");
     press(&mut rt, "radio", "Sam");
     assert_eq!((asked(&stage, "/api/plays?who=2"), asked(&stage, "/api/plays/totals?days=28&who=2")), (1, 1));
     see(&rt, "Sam watched 50 hours in four weeks.");
     assert!(!sees(&rt, "By person"));
     see(&rt, "Robin");
     press(&mut rt, "button", "Further back");
-    assert_eq!(asked(&stage, "/api/plays?who=2&after=5507"), 1);
+    assert_eq!(asked(&stage, "/api/plays?who=2&after=1797969600-5507"), 1);
     press_starting(&mut rt, "link", "Paper Harbour: 10 h 12 min");
     assert_eq!(rt.state.route, Route::Watching(Whose::Title(13)));
     assert_eq!(asked(&stage, "/api/plays?title=13"), 1);

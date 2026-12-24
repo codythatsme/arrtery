@@ -36,7 +36,7 @@ words! {
     /// What the owner is asked about.
     Doubt { JobsGone, FilesGone, Password, Episode }
     /// How much of a title somebody asked for.
-    Extent { All, New, Season, One }
+    Extent { All, New, Season, Unit }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -172,16 +172,20 @@ answers! {
         captions: Option<String>, server: u64,
     }
 
-    /// One sitting each. `part` is how far they got, and `watched` whether that counts as seen. What was never in the
-    /// library has a name and no title.
+    /// One sitting each. `percent` is how far they got, and `finished` whether that counts as seen. The number of a title
+    /// that was never in the library is 0, and of what a media server only told us of nobody knows how it was played.
     Plays { plays: Vec<Play>, next: Option<String> }
     Play {
-        id: u64, who: Person, title: Option<TitleRef>, name: String, label: Option<String>, unit_title: Option<String>, at: i64,
-        minutes: u32, part: f64, watched: bool, player: String, away: bool, why: Option<String>,
+        id: u64, who: Person, title: TitleRef, label: Option<String>, unit_title: Option<String>, began: i64, ended: Option<i64>,
+        watched_ms: u64, length_ms: u64, percent: Option<u32>, finished: bool, video: Option<Delivery>, sound: Option<Delivery>,
+        why: Option<String>, kbps: u64, player: String, address: String, away: bool, captions: Option<String>, server: u64,
     }
+    People { people: Vec<Viewer> }
+    /// Somebody who watched something, and how much of that there was in all.
+    Viewer { id: u64, name: String, plays: u64, minutes: u64, last: i64 }
     PlayTotals { days: Vec<Day>, minutes: u32, plays: u32, people: Vec<PersonTotal>, titles: Vec<TitleTotal> }
     PersonTotal { who: Person, minutes: u32, plays: u32 }
-    TitleTotal { title: Option<TitleRef>, name: String, minutes: u32, plays: u32 }
+    TitleTotal { title: TitleRef, minutes: u32, plays: u32 }
 
     Overview { films: Films, shows: Shows, free_bytes: Option<u64>, days: Vec<Day>, fresh: Vec<Fresh>, soon: Vec<Soon> }
     Films { count: u64, bytes: u64 }

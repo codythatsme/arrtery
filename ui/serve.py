@@ -26,7 +26,7 @@ LOCK = threading.Lock()
 
 # The moment the examples are about, and how long ago that was. The app goes by the real clock, so they move along.
 SINCE = int(time.time()) - 1798141200
-MOMENTS = {"at", "until", "next_try", "since", "added", "made", "used", "posted"}
+MOMENTS = {"at", "until", "next_try", "since", "added", "made", "used", "posted", "began", "ended", "last"}
 DAYS = {"day", "airs", "out", "from"}
 
 
@@ -35,7 +35,7 @@ def moved(value, key=""):
         return {k: moved(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [moved(v, key) for v in value]
-    if key in MOMENTS and isinstance(value, int):
+    if key in MOMENTS and isinstance(value, int) and not isinstance(value, bool):
         return value + SINCE
     if key in DAYS and isinstance(value, str):
         return str(datetime.date.fromisoformat(value) + datetime.timedelta(days=round(SINCE / 86400)))
@@ -380,10 +380,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["plays"] and "after" in query:
             # There is a second page, and then no more.
             old = example("plays.json")["plays"]
-            return self.json({"plays": [dict(p, id=p["id"] - 100, at=p["at"] - 21 * 86400) for p in old] if query["after"] == "5507" else [], "next": None})
+            return self.json({"plays": [dict(p, id=p["id"] - 100, began=p["began"] - 21 * 86400) for p in old] if query["after"].endswith("-5507") else [], "next": None})
         if bits == ["plays"]:
             page = example("plays.json")
-            page["plays"] = [p for p in page["plays"] if query.get("who") in (None, str(p["who"]["id"])) and query.get("title") in (None, str((p["title"] or {}).get("id")))]
+            page["plays"] = [p for p in page["plays"] if query.get("who") in (None, str(p["who"]["id"])) and query.get("title") in (None, str(p["title"]["id"]))]
             return self.json(page if "title" not in query else dict(page, next=None))
         if bits == ["plays", "totals"]:
             all = example("plays.totals.json")
