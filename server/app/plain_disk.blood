@@ -7,8 +7,8 @@ namespace app
 pub layer PlainDisk: core.Disk needs { native.Db, native.Disk, Roots, std.sys.Fs } {
     fn list(at: arrtery.Place) -> Option<Vec<core.Entry>> fails { arrtery.Snag } { list_all(at) catch { e => fail disk_snag(e) } }
     fn stat(at: arrtery.Place) -> Option<core.Entry> fails { arrtery.Snag } { stat_one(at) catch { e => fail disk_snag(e) } }
-    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { carry_over(from, to, over, true) catch { e => fail disk_snag(e) } }
-    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { carry_over(from, to, over, false) catch { e => fail disk_snag(e) } }
+    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { carry_over(from, to, over, .Move) catch { e => fail disk_snag(e) } }
+    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { carry_over(from, to, over, .Keep) catch { e => fail disk_snag(e) } }
     fn same(a: arrtery.Place, b: arrtery.Place) -> bool fails { arrtery.Snag } { same_bytes(a, b) catch { e => fail disk_snag(e) } }
     fn remove(at: arrtery.Place) -> () fails { arrtery.Snag } { remove_all(at) catch { e => fail disk_snag(e) } }
     fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Snag } {
@@ -54,7 +54,7 @@ fn list_all(at: arrtery.Place) -> Option<Vec<core.Entry>> needs { native.Db, Roo
     let out: Vec<core.Entry> = []
     let todo: Vec<str> = [""]
     while todo.try_pop() is .Some(below) {
-        let folder = if below == "" { top.clone() } else { "$top/$below" }
+        let folder = if below == "" { "$top" } else { "$top/$below" }
         for e in std.sys.Fs.list(folder) catch { x => fail io_no(folder, x) } {
             let path = if below == "" { e.name.clone() } else { "$below/${e.name}" }
             let s = follow("$top/$path") catch { x => fail io_no(path, x) }
@@ -67,7 +67,10 @@ fn list_all(at: arrtery.Place) -> Option<Vec<core.Entry>> needs { native.Db, Roo
 /// A name beside the final one that nobody takes for a video.
 fn part_of_copy(to: str) -> str { "${folder_above(to)}/.arrtery-${core.name_of(to)}.part" }
 fn folder_above(path: str) -> str { std.path.parent(path) ?? "/" }
-fn carry_over(from: arrtery.Place, to: arrtery.Place, over: bool, move_it: bool) -> bool needs { native.Db, native.Disk, Roots, std.sys.Fs } fails { DiskNo } {
+/// Whether what is carried leaves its place.
+@derive(Copy, Eq) enum Carrying { Move, Keep }
+fn carry_over(from: arrtery.Place, to: arrtery.Place, over: bool, how: Carrying) -> bool needs { native.Db, native.Disk, Roots, std.sys.Fs } fails { DiskNo } {
+    let move_it = how == .Move
     let (a, b) = (path_of(from)?, path_of(to)?)
     std.sys.Fs.make_dir_all(folder_above(b)) catch { e => fail io_no(b, e) }
     let apart = false
