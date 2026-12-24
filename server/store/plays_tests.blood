@@ -1,0 +1,102 @@
+namespace store
+
+fn a_showing(title: str, ids: [str], season: Option<u32>, episode: Option<u32>) -> arrtery.Showing {
+    arrtery.Showing { name: arrtery.Name { kind: if season is .None { .Film } else { .Show }, title: title.clone(), ids: pairs(ids) }, season, episode }
+}
+fn night(e: u32) -> arrtery.Showing { a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(e)) }
+fn a_past(key: str, who: str, s: arrtery.Showing, at: u64) -> arrtery.Past { arrtery.Past { key: key.clone(), who: somebody(who, "P$who"), showing: s.clone(), at } }
+fn a_play(server: u64, who: str, s: arrtery.Showing, began: u64) -> core.Play {
+    core.Play { server: core.ConnectionId { n: server }, stream: "s", who: somebody(who, "P$who"), showing: s.clone(), began, seen: began + 600, watched_ms: 600_000, at_ms: 600_000, reached_ms: 600_000, length_ms: 2_700_000 }
+}
+
+test "a play is kept whole" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let server = linked("plex")?
+        let p = core.Play {
+            unit: .Some(core.UnitId { n: 2 }), credits_ms: 5, paused: true, video: .Converted, sound: .Remuxed, why: "Why.", most_kbps: 900, player: "TV", address: "192.0.2.4", away: true, captions: "nl", finished: true
+            ..a_play(server, "4", arrtery.Showing { episode_title: "Night2", place: .Some(place("tv", "a/b.mkv")), key: "k1", ..a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(2)) }, NOW)
+        }
+        let kept = keep_plays([p.clone()])?
+        assert kept.len() == 1 && kept[0].id.n > 0
+        let back = plays_since(server, NOW)?
+        assert back.len() == 1 && showing_doc(back[0].showing).showing() == p.showing && back[0].who.name == "P4" && back[0].unit == p.unit && back[0].video == .Converted && back[0].sound == .Remuxed && back[0].away && back[0].address == "192.0.2.4" && back[0].captions == "nl" && back[0].finished && back[0].paused
+        // Something watched for a while longer is the same play. A number no database holds is cut down.
+        let _ = keep_plays([core.Play { watched_ms: std.u64.MAX, on: false, ..back[0].clone() }])?
+        assert plays_since(server, 0)?.len() == 1 && plays_since(server, 0)?[0].watched_ms == MOST && plays_since(server + 1, 0)?.is_empty()
+        assert watchers(t.n)? == [Watcher { unit: 2, name: "P4" }]
+        // Nobody saw this one end.
+        let _ = keep_plays([a_play(server, "5", p.showing, NOW - 90_000)])?
+        end_plays(server, NOW - 80_000)?
+        assert plays_since(server, 0)?.all({ x => !x.on })
+    } }
+}
+test "what the server remembers is added once, however often it is read, and whatever its numbers are" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let server = linked("plex")?
+        // One that we saw the beginning of, one that we saw all of, and one from before.
+        let seen = keep_plays([core.Play { on: false, ..a_play(server, "4", night(1), NOW) }, core.Play { on: false, reached_ms: 2_690_000, seen: NOW + 13_000, ..a_play(server, "4", night(2), NOW + 10_000) }])?
+        let past: Vec<arrtery.Past> = [a_past("h1", "4", night(3), NOW - 90_000), a_past("h2", "4", night(1), NOW + 2_600), a_past("h3", "4", night(2), NOW + 12_500), a_past("h4", "5", night(2), NOW + 12_500)]
+        assert keep_past(server, past)? == 2
+        let all = plays_since(server, 0)?
+        assert all.len() == 4 && all.all({ p => p.watched() }) && all.any({ p => p.id == seen[0].id && p.finished && p.watched_ms == 600_000 })
+        // Everything has another number now.
+        for p in mut past { p.key = "new ${p.key}" }
+        assert keep_past(server, past)? == 0 && plays_since(server, 0)?.len() == 4
+    } }
+}
+test "a play finds its unit when the library gets to know it, and loses nothing when it goes" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        let server = linked("plex")?
+        let by_id = a_showing("Something Else", ["tvmaze 77"], .Some(1), .Some(1))
+        let by_name = a_showing("HARBOUR LIGHTS", [], .Some(1), .Some(2))
+        let by_file = arrtery.Showing { place: .Some(place("tv", "odd.mkv")), ..a_showing("Nobody Knows", [], .Some(9), .Some(9)) }
+        let other = a_showing("Never Here", ["tvmaze 5"], .Some(1), .Some(1))
+        let _ = keep_plays([a_play(server, "4", by_id, 1_000), a_play(server, "4", by_name, 2_000), a_play(server, "4", by_file, 3_000), a_play(server, "4", other, 4_000)])?
+        assert tie_loose()? == 0 && unit_on(by_id)? is .None
+        let was = loose()?
+        let t = add_title(new_show(), 1)?
+        let _ = keep_facts(t, "tvmaze", a_show(["tvmaze 77"], a_list(["1x1 Night1 2020-01-01 #1", "1x2 Night2 2020-01-02 #2", "1x3 Night3 2020-01-03 #3"])?), false, 1)?
+        let _ = put(t, 3, "odd.mkv")?
+        assert loose()?.library != was.library && loose()?.plays == 1
+        assert tie_loose()? == 3
+        assert plays_since(server, 0)?.map({ p => if p.unit is .Some(u) { u.n } else { 0 } }) == [1, 2, 3, 0]
+        assert unit_on(by_file)? == .Some(core.UnitId { n: 3 })
+        // The title goes. What was watched stays, and is tied again should it come back.
+        let _ = remove_title(t, false, 10)?
+        let _ = purge_removed()?
+        assert plays_since(server, 0)?.len() == 4 && plays_since(server, 0)?.all({ p => p.unit is .None })
+        let back = plays(Looking {}, 9)?
+        assert back.len() == 4 && back[3].title is .None && back[3].play.showing.name.title == "Something Else"
+    } }
+}
+test "looking back by person, by title, by time, and page by page" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        make_owner("Robin", "x", 1)?
+        let (plex, jelly) = (linked("plex")?, linked("jellyfin")?)
+        let s = a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(2))
+        let all: Vec<core.Play> = []
+        // Two that began in the same second, so that a page can end between them.
+        for i in 0u64..10 { all.push(a_play(if i < 7 { plex } else { jelly }, if i % 2 == 0 { "4" } else { "5" }, if i == 9 { a_showing("A Film", [], .None, .None) } else { s }, NOW + i / 2 * 100)) }
+        let _ = keep_plays(all)?
+        assert tie_loose()? == 9
+        let first = plays(Looking {}, 3)?
+        let last = first[2].play.clone()
+        let second = plays(Looking { after: .Some((last.began, last.id.n)) }, 100)?
+        assert first.len() == 3 && second.len() == 7 && !second.any({ w => first.any({ f => f.play.id == w.play.id }) })
+        assert first[1].title == .Some(t.n) && first[1].season == .Some(1) && first[1].episode == .Some(2) && first[1].name == "Night2" && first[1].day == "2020-01-02"
+        let four = first.find({ w => w.play.who.id == "4" }) ?? return
+        // "P4" is one person, on whichever server.
+        assert plays(Looking { who: .Some(four.who.id) }, 100)?.len() == 5 && plays(Looking { title: .Some(t.n) }, 100)?.len() == 9 && plays(Looking { kind: .Some(.Film) }, 100)?.len() == 1
+        assert plays(Looking { from: NOW + 100, until: .Some(NOW + 200) }, 100)?.len() == 2 && plays(Looking { server: .Some(jelly) }, 100)?.len() == 3
+        let v = viewers()?
+        assert v.len() == 2 && v[0].plays == 5 && v[0].minutes == 50 && v[0].last == NOW + 1_000
+        // What only the server told us of counts as long as the thing is, on the day of whoever looks.
+        let _ = keep_past(plex, [a_past("h", "6", s, 86_400 * 100 + 1_800)])?
+        assert tie_loose()? == 1
+        assert played_days(0, 0)?[0] == PlayedDay { day: 100, minutes: 45, plays: 1 } && played_days(0, -3_600)?[0].day == 99
+    } }
+}

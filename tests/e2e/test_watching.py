@@ -1,0 +1,349 @@
+"""Who is watching what, what was watched, and telling the media servers about files: Plex and Jellyfin, both at once."""
+import json
+import os
+import sqlite3
+import time
+import unittest
+
+from harness import Client
+from test_recognition import Library
+
+MINUTE = 60_000
+
+
+class Sofa(Library):
+    """A small library that both media servers know, and somebody to watch it."""
+    films_there = ("copperwing", "slow-thunder", "two-moons")
+    shows_there = ("kettle-and-co", "glass-parish-2021")
+
+    def setUp(self):
+        super().setUp()
+        self.world("shelve", folder=self.films, titles=list(self.films_there), kind="film")
+        self.world("shelve", folder=self.tv, titles=list(self.shows_there), kind="show")
+        self.world("library", films=self.films, tv=self.tv)
+
+    def known(self):
+        self.choose()
+        return self.settled()
+
+    def plex(self):
+        s = self.world.key("plex")
+        return self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": s["address"], "token": s["token"]}})["id"]
+
+    def jellyfin(self):
+        s = self.world.key("jellyfin")
+        return self.api("POST", "/api/connections", {"part": "jellyfin", "settings": {"address": s["address"], "key": s["key"]}})["id"]
+
+    def now(self):
+        return self.api("GET", "/api/now")["sittings"]
+
+    def plays(self, query=""):
+        page = self.api("GET", "/api/plays" + ("?" + query if query else ""))
+        out = page["plays"]
+        while page["next"]:
+            page = self.api("GET", "/api/plays?{}&after={}".format(query, page["next"]))
+            out += page["plays"]
+        return out
+
+    def ready(self, *servers):
+        """Until the first look at each of them is over, their history included."""
+        def look():
+            with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
+                done = {r[0] for r in db.execute("SELECT connection FROM server_state WHERE past IS NOT NULL")}
+            return set(servers) <= done
+        self.eventually(look, what="the media servers to be read")
+
+    def shown(self, n, wait=20):
+        return self.eventually(lambda: (lambda s: len(s) == n and s)(self.now()) if n else self.now() == [], wait=wait, what="{} to be watching".format(n))
+
+    def at_least(self, ms, wait=20):
+        """Until arrtery knows that the first of them is that far."""
+        return self.eventually(lambda: next((s for s in self.now() if s["at_ms"] >= ms), None), wait=wait, what="{} ms".format(ms))
+
+
+class Watching(Sofa):
+    def test_several_people_at_once_on_two_servers(self):
+        self.known()
+        plex, jellyfin = self.plex(), self.jellyfin()
+        self.ready(plex, jellyfin)
+        self.world("watching", who="imke", unit="kettle-and-co/s02e03", at=120, player="Kitchen", product="TV App", captions="nl")
+        self.world("watching", who="teodor", unit="copperwing", at=600, away=True, delivery="convert", sound="convert", kbps=3000, player="Phone", paused=True)
+        self.world("watching", server="jellyfin", who="sunniva", unit="two-moons", at=60, delivery="convert", why="VideoRangeTypeNotSupported", player="Bedroom", product="Jellyfin Web")
+        # Of this one arrtery has no file: it is watched all the same.
+        self.world("watching", server="jellyfin", who="imke", unit="sable-junction/s01e01", at=30)
+        on = {s["player"].split(" (")[0]: s for s in self.shown(4)}
+        a = on["Kitchen"]
+        kettle = self.title("Kettle & Co.")
+        self.assertEqual((a["title"]["id"], a["title"]["title"], a["label"], a["server"], a["captions"], a["away"], a["paused"], a["video"], a["why"]), (kettle["id"], "Kettle & Co.", "Season 2, episode 3", plex, "nl", False, False, "direct", None))
+        self.assertTrue(a["unit_title"])
+        self.assertGreaterEqual(a["at_ms"], 120_000)
+        b = on["Phone"]
+        self.assertEqual((b["title"]["title"], b["label"], b["unit_title"], b["paused"], b["away"], b["video"], b["sound"], b["kbps"], b["address"]), ("Copperwing", None, None, True, True, "converted", "converted", 3000, "198.51.100.20"))
+        self.assertTrue(b["why"])
+        c = on["Bedroom"]
+        self.assertEqual((c["server"], c["video"], c["why"]), (jellyfin, "converted", "The player cannot show this kind of HDR."))
+        d = next(s for s in on.values() if s["title"]["title"] == "Sable Junction")
+        self.assertEqual((d["title"]["id"], d["title"]["poster"], d["label"]), (0, None, "Season 1, episode 1"))
+        # Somebody who is called the same on both servers is one person.
+        names = {s["who"]["name"]: s["who"]["id"] for s in on.values()}
+        self.assertEqual(len(names), 4 if a["who"]["name"] != d["who"]["name"] else 3)
+        self.world("watching", method="DELETE")
+        self.shown(0)
+        self.assertEqual({p["title"]["title"] for p in self.plays()}, {"Kettle & Co.", "Copperwing", "Two Moons over Kessel", "Sable Junction"})
+        self.no_strangers()
+
+    def test_open_pages_hear_who_is_playing(self):
+        self.known()
+        self.ready(self.plex())
+        events = self.api.events()
+        id = self.world("watching", who="imke", unit="copperwing", at=60)["id"]
+        def next_playing(fits):
+            for name, data in events:
+                if name == "playing" and fits(data["sittings"]):
+                    return data["sittings"]
+        self.assertEqual(next_playing(lambda s: s)[0]["title"]["title"], "Copperwing")
+        self.world("watching/" + id, paused=True)
+        self.assertTrue(next_playing(lambda s: s and s[0]["paused"]))
+        self.world("watching/" + id, method="DELETE")
+        self.assertEqual(next_playing(lambda s: not s), [])
+
+    def test_one_evening_is_one_play_whatever_happens_to_it(self):
+        """Pauses, another device, a restart of arrtery, a crash, and a restart of the media server under new numbers."""
+        self.known()
+        plex = self.plex()
+        self.ready(plex)
+        id = self.world("watching", who="imke", unit="copperwing", player="TV")["id"]
+        self.shown(1)
+        self.world("clock", advance="20m")
+        first = self.at_least(20 * MINUTE)
+        self.world("watching/" + id, paused=True)
+        self.eventually(lambda: self.now()[0]["paused"])
+        self.world("clock", advance="45m")
+        self.world("watching/" + id, paused=False)
+        self.eventually(lambda: not self.now()[0]["paused"])
+        self.server.restart(gently=True)
+        self.world("clock", advance="10m")
+        self.at_least(30 * MINUTE)
+        # A power cut in the middle, and nobody is asked for ten minutes.
+        self.server.kill()
+        self.world("clock", advance="10m")
+        self.server.restart()
+        again = self.at_least(40 * MINUTE)
+        self.assertEqual(again["id"], first["id"])
+        # The media server is restarted, all its numbers are others afterwards, and Imke goes on in the kitchen.
+        self.world("trouble", service="plex", how="away")
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
+        self.world("watching", method="DELETE")
+        self.world("library", renumber=True)
+        self.world("watching", who="imke", unit="copperwing", at=41 * 60, player="Kitchen")
+        self.world("trouble", method="DELETE")
+        self.eventually(lambda: self.now()[0]["player"].startswith("Kitchen"))
+        self.world("clock", advance="30m")
+        self.at_least(70 * MINUTE)
+        self.world("watching", method="DELETE")
+        self.shown(0)
+        plays = self.plays()
+        self.assertEqual(len(plays), 1, plays)
+        p = plays[0]
+        self.assertEqual(("s-{}".format(p["id"]), p["finished"], p["title"]["id"]), (first["id"], False, self.title("Copperwing")["id"]))
+        # 70 minutes of film and none of the pause, give or take what happened between two looks.
+        self.assertAlmostEqual(p["watched_ms"] / MINUTE, 70, delta=2)
+        self.assertGreater(p["ended"] - p["began"], 110 * 60)
+
+    def test_seen_to_the_end_while_arrtery_was_away(self):
+        self.known()
+        self.ready(self.plex())
+        id = self.world("watching", who="imke", unit="kettle-and-co/s02e03")["id"]
+        self.shown(1)
+        self.world("clock", advance="5m")
+        self.at_least(5 * MINUTE)
+        self.server.kill()
+        self.world("watching/" + id, finish=True)
+        # And something that it never saw at all.
+        self.world("watched", who="teodor", unit="copperwing", at=self.world("")["now"])
+        self.server.restart()
+        plays = self.eventually(lambda: (lambda p: len(p) == 2 and all(x["finished"] for x in p) and p)(self.plays()))
+        mine = next(p for p in plays if p["who"]["name"] == "imke.osei")
+        self.assertAlmostEqual(mine["watched_ms"] / MINUTE, 5, delta=1)
+        self.assertIn("imke.osei", next(u for s in self.title("Kettle & Co.")["seasons"] for u in s["units"] if s["number"] == 2 and u["episode"] == 3)["watched_by"])
+
+    def test_history_outlives_the_numbers_of_the_media_server(self):
+        self.known()
+        for i, who in enumerate(("imke", "teodor", "rowan")):
+            self.world("watched", who=who, unit="all", at="2026-10-0{}T20:00:00Z".format(i + 1), every="2h")
+            self.world("watched", server="jellyfin", who=who, unit="all", at="2026-11-0{}T20:00:00Z".format(i + 1), every="2h")
+        plex, jellyfin = self.plex(), self.jellyfin()
+        self.ready(plex, jellyfin)
+        before = self.eventually(lambda: (lambda p: all(x["title"]["id"] for x in p) and p)(self.plays()), what="every play to have found its title")
+        self.assertEqual(len(before), 6 * len(self.world("library")["plex"]["files"]))
+        self.assertTrue(all(p["finished"] for p in before))
+        self.world("library", renumber=True)
+        # Read again from the beginning, as somebody would who connects it anew.
+        self.server.stop()
+        with sqlite3.connect(self.server.home + "/arrtery.db") as db:
+            db.execute("UPDATE server_state SET past = 0, looked = 0")
+        self.server.start()
+        self.eventually(lambda: "status/sessions/history" in json.dumps(self.world.asked("plex", since=self.world.asked()[-1]["n"] - 40)))
+        time.sleep(1.5)
+        self.assertEqual(self.plays(), before)
+
+    def test_plays_are_tied_to_the_library_when_it_gets_to_know_them(self):
+        """The media server is connected before the folders are chosen, as in setup."""
+        self.world("watched", who="imke", unit="all", at="2026-12-01T20:00:00Z", every="1h")
+        self.ready(self.plex())
+        plays = self.plays()
+        self.assertTrue(plays and all(p["title"]["id"] == 0 and p["title"]["title"] for p in plays))
+        self.known()
+        self.eventually(lambda: all(p["title"]["id"] for p in self.plays()), what="every play to find its title")
+
+    def test_thousands_of_past_plays_and_no_slow_page(self):
+        self.known()
+        for who in ("imke", "teodor", "rowan", "sunniva"):
+            self.world("watched", who=who, unit="copperwing", at="2024-01-01T20:00:00Z", times=600, every="37h")
+            self.world("watched", who=who, unit="kettle-and-co/s01e01", at="2024-01-02T20:00:00Z", times=600, every="31h")
+        began = time.monotonic()
+        self.ready(self.plex())
+        self.assertLess(time.monotonic() - began, 20)
+        for path in ("plays", "plays?title={}".format(self.title("Copperwing")["id"]), "plays?who={}".format(self.api("GET", "/api/people")["people"][0]["id"]), "plays?kind=show&from=1735689600", "people", "overview", "now"):
+            with self.subTest(path):
+                began = time.monotonic()
+                self.api("GET", "/api/" + path)
+                self.assertLess(time.monotonic() - began, 0.5)
+        people = self.api("GET", "/api/people")["people"]
+        self.assertEqual(sorted(p["plays"] for p in people), [1200] * 4)
+        self.assertEqual(len(self.plays("from=1735689600&kind=film")), sum(1 for p in self.world("watched") if p["unit"] == "copperwing" and p["at"] >= "2025-01-01"))
+
+    def test_the_days_of_the_front_page_count_what_was_watched(self):
+        self.known()
+        self.ready(self.plex())
+        id = self.world("watching", who="imke", unit="copperwing")["id"]
+        self.shown(1)
+        self.world("clock", advance="30m")
+        self.at_least(30 * MINUTE)
+        self.world("watching/" + id, method="DELETE")
+        self.shown(0)
+        days = self.api("GET", "/api/overview")["days"]
+        self.assertEqual(len(days), 14)
+        self.assertEqual(sum(d["plays"] for d in days), 1)
+        self.assertAlmostEqual(sum(d["minutes"] for d in days), 30, delta=2)
+
+    def test_nonsense_is_a_400(self):
+        for query in ("who=x", "title=x", "kind=song", "from=yesterday", "until=99999999999999999999", "after=5", "after=x-1", "server=-1"):
+            with self.subTest(query):
+                self.assertEqual(self.api.ask("GET", "/api/plays?" + query).status, 400)
+
+    def test_a_media_server_that_hangs_holds_up_nobody(self):
+        """With as few threads as a small board has."""
+        self.known()
+        self.server.stop()
+        self.server.env["BLOOD_THREADS"] = "1"
+        self.server.start()
+        self.plex(), self.jellyfin()
+        self.world("trouble", service="plex", how="slow", seconds=8)
+        self.world("trouble", service="jellyfin", how="slow", seconds=8)
+        time.sleep(1.5)
+        slowest = 0
+        for _ in range(20):
+            began = time.monotonic()
+            self.api("GET", "/api/titles")
+            slowest = max(slowest, time.monotonic() - began)
+            time.sleep(0.1)
+        self.assertLess(slowest, 1)
+
+
+class Telling(Sofa):
+    def of_plex(self):
+        return {f["path"] for f in self.world("library")["plex"]["files"]}
+
+    def of_jellyfin(self):
+        return {f["path"] for f in self.world("library")["jellyfin"]["files"]}
+
+    def test_a_new_file_is_seen_within_a_minute_and_nothing_else_is_looked_at(self):
+        self.known()
+        self.ready(self.plex(), self.jellyfin())
+        since = self.world.asked()[-1]["n"]
+        path = self.put(self.tv, "Kettle & Co. (2009)/Season 02/Kettle & Co. - S02E03 - Another copy.mkv")
+        self.world("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        began = time.monotonic()
+        film = next(os.path.join(d, f) for d, _, fs in os.walk(self.films) for f in fs if "Marrow" in f)
+        self.eventually(lambda: {path, film} <= self.of_plex() and {path, film} <= self.of_jellyfin(), wait=60, what="both servers to have both files")
+        self.assertLess(time.monotonic() - began, 60)
+        # They were sent to two folders, once, and then asked whether they had noticed.
+        def done():
+            with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
+                return db.execute("SELECT count(*), sum(done), max(times) FROM told").fetchone()
+        self.eventually(lambda: done() == (4, 4, 1), what="arrtery to know that they have")
+        sent = [r["query"].get("path") for r in self.world.asked("plex", "/refresh", since=since)]
+        self.assertEqual(sorted(sent), sorted([os.path.join(self.tv, "Kettle & Co. (2009)"), os.path.dirname(film)]))
+        self.assertEqual(len(self.world.asked("jellyfin", "/Media/Updated", since=since)), 1)
+        self.assertEqual(self.world.asked("jellyfin", "/Library/Refresh"), [])
+
+    def test_what_is_deleted_is_gone_there_too(self):
+        self.known()
+        self.ready(self.plex(), self.jellyfin())
+        self.assertTrue(any("Copperwing" in p for p in self.of_plex()))
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Copperwing")["id"]))
+        self.eventually(lambda: not any("Copperwing" in p for p in self.of_plex() | self.of_jellyfin()), what="both to have forgotten it")
+
+    def test_a_server_that_is_away_hears_of_it_later_even_after_a_crash(self):
+        self.known()
+        plex = self.plex()
+        self.ready(plex)
+        self.world("trouble", service="plex", how="away")
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Copperwing")["id"]))
+        self.server.kill()
+        self.server.restart()
+        time.sleep(1)
+        self.assertTrue(any("Copperwing" in p for p in self.of_plex()))
+        self.world("trouble", method="DELETE")
+        self.eventually(lambda: not any("Copperwing" in p for p in self.of_plex()))
+
+    def test_a_folder_that_no_library_looks_into_is_named(self):
+        self.known()
+        plex = self.plex()
+        self.ready(plex)
+        elsewhere = os.path.join(self.world.home, "elsewhere")
+        os.makedirs(elsewhere)
+        self.world("library", server="plex", films=elsewhere)
+        self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Copperwing")["id"]))
+        snag = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
+        self.assertEqual(snag["cause"], "setup")
+        self.assertIn("Copperwing (2025)", snag["said"])
+        # Who is watching is known all the same, and the trouble does not come and go with every look.
+        self.world("watching", who="imke", unit="kettle-and-co/s02e03")
+        self.shown(1)
+        self.never(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"] is None, wait=3)
+
+
+class Keys(Sofa):
+    def test_a_key_that_may_only_look(self):
+        """For a screen on the wall, or a home that dims the lights."""
+        self.known()
+        self.ready(self.plex())
+        key = self.api("POST", "/api/keys", {"name": "Hallway", "read_only": True})
+        self.assertEqual([(k["name"], k["read_only"]) for k in self.api("GET", "/api/keys")["keys"]], [("Hallway", True)])
+        wall = Client(self.server)
+        wall.key = key["key"]
+        self.world("watching", who="imke", unit="copperwing", at=60)
+        self.shown(1)
+        self.assertEqual(wall("GET", "/api/now")["sittings"][0]["title"]["title"], "Copperwing")
+        for path in ("state", "plays", "people", "overview", "titles", "titles/1", "news", "health"):
+            with self.subTest(path):
+                self.assertEqual(wall.ask("GET", "/api/" + path).status, 200)
+        poster = self.eventually(lambda: self.now()[0]["title"]["poster"])
+        self.assertEqual(wall.ask("GET", poster).status, 200)
+        # Nothing that changes anything, that says how arrtery is set up, or that makes it ask somebody.
+        for method, path, body in (("POST", "titles/1/want", {"want": "none"}), ("DELETE", "titles/1?files=delete", None), ("GET", "keys", None), ("POST", "keys", {"name": "more"}), ("GET", "connections", None), ("GET", "browse?path=/", None),
+                                   ("GET", "find?words=moth", None), ("GET", "folders", None), ("POST", "wants/1", {"do": "approve"}), ("PUT", "requesters/2", {"approve": "always"}), ("PUT", "owner", {"password": "x", "new": "y"}), ("DELETE", "session", None)):
+            with self.subTest(method + " " + path):
+                a = wall.ask(method, "/api/" + path, body)
+                self.assertEqual((a.status, a.json["error"]["code"]), (403, "read_only"))
+        self.assertTrue(self.title("Copperwing"))
+        # It hears events, and nothing more once it is taken away.
+        self.api("DELETE", "/api/keys/{}".format(key["id"]))
+        self.assertEqual(wall.ask("GET", "/api/now").status, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

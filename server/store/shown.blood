@@ -102,7 +102,8 @@ fn card_columns() -> sql.Query {
 
 /// Every title that fits, in order. `words`: each of them begins a word of one of its names.
 pub fn cards(kind: Option<arrtery.Kind>, words: str, sort: SortBy) -> Vec<Card> needs { native.Db } fails { native.DbTrouble } {
-    let fits = sql"t.removed IS NULL"
+    // What somebody would like and nobody has said yes to is under Requests, and not in the library.
+    let fits = sql"t.removed IS NULL AND (NOT EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer <> 'approved') OR EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved') OR EXISTS (SELECT 1 FROM file x WHERE x.title = t.id))"
     if kind is .Some(k) { fits = sql"$fits AND t.kind = ${kind_word(k)}" }
     for w in core.plain_words(words).split(" ") {
         if w == "" { continue }
@@ -144,9 +145,10 @@ pub fn totals() -> Totals needs { native.Db } fails { native.DbTrouble } {
         (SELECT coalesce(sum(f.bytes), 0) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'show' AND t.removed IS NULL) AS show_bytes")?
 }
 @derive(Copy, Eq, Show, sql.Row) pub struct PlayedDay { day: u64, minutes: u64, plays: u64 }
-/// Days since 1970 on which something was watched.
-pub fn played_days(since: u64) -> Vec<PlayedDay> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<PlayedDay>(sql"SELECT began / 86400 AS day, sum(watched_ms) / 60000 AS minutes, count(*) AS plays FROM play WHERE began >= $since GROUP BY 1 ORDER BY 1")?
+/// Days on which something was watched, as days since 1970 on the clock of a place that is `zone` seconds ahead of UTC.
+/// What was only told by a media server counts as long as the thing is.
+pub fn played_days(since: u64, zone: i64) -> Vec<PlayedDay> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<PlayedDay>(sql"SELECT max(p.began + $zone, 0) / 86400 AS day, sum(${watched_for()}) / 60000 AS minutes, count(*) AS plays FROM play p WHERE p.began >= $since GROUP BY 1 ORDER BY 1")?
 }
 /// A unit that arrived, or is about to.
 @derive(Eq, Show, sql.Row) pub struct Moment { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, at: u64, day: str, found: bool }
@@ -181,8 +183,7 @@ pub fn tell(all: Vec<core.News>) needs { native.Db } fails { native.DbTrouble } 
 /// Who has watched each unit of a title to the end.
 @derive(Eq, Show, sql.Row) pub struct Watcher { unit: u64, name: str }
 pub fn watchers(title: u64) -> Vec<Watcher> needs { native.Db } fails { native.DbTrouble } {
-    // As `core.Play.watched` has it: past nine tenths, or into the credits.
-    native.rows<Watcher>(sql"SELECT DISTINCT p.unit, p.person_name AS name FROM play p JOIN unit u ON u.id = p.unit WHERE u.title = $title AND p.reached_ms > 0 AND p.length_ms > 0 AND (p.reached_ms / 9 >= p.length_ms / 10 OR (p.credits_ms > p.length_ms / 2 AND p.reached_ms >= p.credits_ms)) ORDER BY p.unit, p.person_name")?
+    native.rows<Watcher>(sql"SELECT DISTINCT p.unit, coalesce(nullif(${called("r")}, ''), p.person_name) AS name FROM play p JOIN unit u ON u.id = p.unit LEFT JOIN requester_key k ON k.connection = p.server AND k.key = p.person LEFT JOIN requester r ON r.id = k.requester WHERE u.title = $title AND ${was_finished()} ORDER BY p.unit, name")?
 }
 /// Who asked for a title, without the owner.
 pub fn askers(title: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {

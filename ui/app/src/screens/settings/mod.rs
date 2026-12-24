@@ -32,6 +32,8 @@ pub struct Desk {
     /// With the old password the keys for other programs end too.
     pub end_keys: bool,
     pub key: TextEdit,
+    /// The new key may look and change nothing.
+    pub only_looks: bool,
     pub made: Option<NewKey>,
 }
 

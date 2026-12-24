@@ -1,7 +1,8 @@
 /// Every extension arrtery has. This is the one file that names them.
 ///
-/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `knock` when people can sign in to it, and a
-/// `Dep` in package.blood. Nothing else in arrtery has to know.
+/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `stay_with` when it is a media server, a list
+/// of wishes or a messenger, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
+/// in arrtery has to know.
 namespace app
 
 pub fn every_part() -> Vec<arrtery.Part> { parts_with(OwnKeys { tmdb: tmdb.OURS, opensubtitles: opensubtitles.OURS }) }
@@ -16,6 +17,8 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
     all.append_move(move tmdb.parts(keys.tmdb))
     all.append_move(move tvmaze.parts())
     all.append_move(move webhook.parts())
+    // What somebody wants to hear is arrtery's to know, and no messenger's.
+    for p in mut all { if p.role is .Notifier { p.settings.push(what_to_tell()) } }
     all
 }
 
@@ -38,6 +41,19 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
         "tvmaze" => provide { tvmaze.Tvmaze(kit) } { as_catalogue(job, .Show)? }
         _ => fail unknown(part)
     }
+}
+
+/// The same for a loop that stays with one connection. The layer lives as long as the loop does, because extensions
+/// remember things between two looks. It returns when the loop does.
+fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, Errands, Minding, Bell, Now, native.Db, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+    let hidden = secrets_in(v.part, kit)
+    provide { Deadline.Given } { match v.part {
+        "plex" => provide { plex.Server(kit) } { provide { DiscreetServer(hidden) } { watch_server(v)? } }
+        "jellyfin" => provide { jellyfin.Server(kit) } { provide { DiscreetServer(hidden) } { watch_server(v)? } }
+        "plex.watchlist" => provide { plex.Watchlists(kit) } { provide { DiscreetList(hidden) } { hear_wishes(v)? } }
+        "webhook" => provide { webhook.Webhook(kit) } { provide { DiscreetMessenger(hidden) } { keep_told(v)? } }
+        _ => fail unknown(v.part)
+    } }
 }
 
 /// The same for signing in elsewhere.
@@ -167,6 +183,22 @@ pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } 
     }
 }
 
+/// The same for a layer that lives on: whoever uses it says anew before each question how long that may take.
+pub shareable service Deadline { fn have(seconds: u64) }
+pub layer Deadline.Given: Deadline, arrtery.Web needs { arrtery.Web, std.sys.Clock } {
+    let until: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    defer end_deadline(move until)
+    fn have(seconds: u64) {
+        let end = std.sys.Clock.now() + seconds * 1_000_000_000
+        until.with { mut u => { u = end } }
+    }
+    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+        let end = until.with { mut u => u }
+        provide { Hurried(end) } { arrtery.Web.send(ask)? }
+    }
+}
+fn end_deadline(move until: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move until) }
+
 pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, kit)
@@ -201,6 +233,19 @@ fn hush(said: str, hidden: Vec<str>) -> str {
     out
 }
 fn hushed(s: arrtery.Snag, hidden: Vec<str>) -> arrtery.Snag { arrtery.Snag { cause: s.cause, said: hush(s.said, hidden), until: s.until } }
+/// The same for layers that live on: whatever they say of trouble has no secret in it.
+layer DiscreetServer(hidden: Vec<str>): arrtery.MediaServer needs { arrtery.MediaServer } {
+    fn sittings() -> Vec<arrtery.Sitting> fails { arrtery.Snag } { arrtery.MediaServer.sittings() catch { s => fail hushed(s, hidden) } }
+    fn past(since: u64) -> Vec<arrtery.Past> fails { arrtery.Snag } { arrtery.MediaServer.past(since) catch { s => fail hushed(s, hidden) } }
+    fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { arrtery.MediaServer.changed(places) catch { s => fail hushed(s, hidden) } }
+    fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { arrtery.MediaServer.shows(place) catch { s => fail hushed(s, hidden) } }
+}
+layer DiscreetList(hidden: Vec<str>): arrtery.Requests needs { arrtery.Requests } {
+    fn wishes() -> Vec<arrtery.Wish> fails { arrtery.Snag } { arrtery.Requests.wishes() catch { s => fail hushed(s, hidden) } }
+}
+layer DiscreetMessenger(hidden: Vec<str>): arrtery.Notifier needs { arrtery.Notifier } {
+    fn tell(n: arrtery.Note) -> () fails { arrtery.Snag } { arrtery.Notifier.tell(n) catch { s => fail hushed(s, hidden) } }
+}
 pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> DoorWord needs { Outside } fails { arrtery.Snag } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     provide { Hurried(until) } { knock(part, kit, job)? }

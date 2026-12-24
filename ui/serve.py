@@ -35,7 +35,7 @@ def moved(value, key=""):
         return {k: moved(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [moved(v, key) for v in value]
-    if key in MOMENTS and isinstance(value, int) and not isinstance(value, bool):
+    if key in MOMENTS and isinstance(value, int) and not isinstance(value, bool):      # a show has `ended`, too
         return value + SINCE
     if key in DAYS and isinstance(value, str):
         return str(datetime.date.fromisoformat(value) + datetime.timedelta(days=round(SINCE / 86400)))
@@ -262,7 +262,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({"name": "Robin"})
         if bits[0] == "keys":
             if way == "POST":
-                w.keys.append({"id": len(w.keys) + 10, "name": ask["name"], "made": int(time.time()), "used": None})
+                w.keys.append({"id": len(w.keys) + 10, "name": ask["name"], "made": int(time.time()), "used": None, "read_only": bool(ask.get("read_only"))})
                 return self.json(dict(example("key.json"), id=w.keys[-1]["id"], name=ask["name"]))
             if way == "DELETE":
                 w.keys = [k for k in w.keys if str(k["id"]) != bits[1]]

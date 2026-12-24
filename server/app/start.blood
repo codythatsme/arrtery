@@ -98,7 +98,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
     note("arrtery $VERSION${if s.development { ", for development," } else { "" }} is at ${whereabouts(s.address, handle.port(), native.my_address())} and keeps its things in ${s.home}")
     if ownerless { note("It has no owner yet. Open that address in a browser within the hour and make it yours. After that it has to be restarted first.") }
     let keys = keys_for(s.world, s.keyless)
-    provide { IntoWorld(s.world), Brought.These(keys), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, Calls.Kept, Desks.Kept, Lines.Kept, Finds.Kept, store.Glances.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), Desk(site, Here { home: s.home.clone(), world: s.world.clone(), media: s.media.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
+    provide { IntoWorld(s.world), Brought.These(keys), Now.Of(s.clock_file), Bell.At(handle), Pages.Listening, Roots.Watched, Doors.Kept, Minding.Kept, tvmaze.Pace.Shared, Catalogues.Connected(s.home), Errands.Handed, Searches.Remembered, Doings.Remembered, Calls.Kept, Desks.Kept, Lines.Kept, Finds.Kept, Company.Kept, store.Glances.Kept, opensubtitles.Desk.Shared(keys.opensubtitles), Desk(site, Here { home: s.home.clone(), world: s.world.clone(), media: s.media.clone() }, asks, if s.development { LIGHT_COST } else { COST }), http.WorkerLane.FromPool(pool), Beside(.Slow, slow_pool), Beside(.Secret, secret_pool), Front(site, s.development), http.Ticker.None, http.PipeLane.None } {
         let stopping: std.sync.Channel<bool> = std.sync.Channel.new(1)
         defer std.sync.Channel.release(move stopping)
         let stopped: std.sync.Channel<bool> = std.sync.Channel.new(1)
@@ -114,6 +114,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             let minding = fork { mind(s.home) }
             let library = fork { tend_library(s.development, s.home) }
             let fetching = fork { fetch_things(s.home, s.development) }
+            let company = fork { keep_company(s.development, s.home) }
             let trouble: str = try {
                 server.run_on_signals(signals)?
                 ""
@@ -129,6 +130,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             Minding.close()
             Errands.close()
             Calls.close()
+            Company.close()
             pool.close()
             slow_pool.close()
             secret_pool.close()
@@ -141,6 +143,7 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher) needs { std.sy
             minding.join_ok()
             library.join_ok()
             fetching.join_ok()
+            company.join_ok()
             stopped.close()
             insisting.join_ok()
             store.end_run()?

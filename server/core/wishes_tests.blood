@@ -1,0 +1,86 @@
+namespace core
+
+fn a_wish(key: str) -> arrtery.Wish { arrtery.Wish { key: key.clone(), who: arrtery.Person { id: "p1", name: "Ada" }, name: arrtery.Name { kind: .Film, title: "Film $key" } } }
+/// What the store does with a hearing.
+fn remember(mut known: Vec<Wished>, all: Vec<arrtery.Wish>, now: u64) -> Hearing {
+    let h = hear(known, all, now)
+    for i in h.new { known.push(Wished { key: all[i].key.clone(), standing: .Taken, fleeting: all[i].fleeting }) }
+    for w in mut known {
+        if h.again.any({ i => all[i].key == w.key }) { w = Wished { key: w.key.clone(), standing: .Taken } }
+        if h.back.contains(w.key) { w.missed = 0 }
+        if h.missed.contains(w.key) {
+            if w.missed == 0 { w.since = now }
+            w.missed += 1
+        }
+        if h.gone.contains(w.key) { w.standing = .Gone; w.missed = 0 }
+    }
+    h
+}
+
+test "a wish is new once, gone after a while, and may come back" {
+    let known: Vec<Wished> = []
+    let both: Vec<arrtery.Wish> = [a_wish("a"), a_wish("b")]
+    assert remember(mut known, both, JAN).new == [0u64, 1]
+    let h = remember(mut known, both, JAN + MINUTE)
+    assert h.new.is_empty() && h.missed.is_empty() && h.again.is_empty()
+    // It is not there for a moment, and then it is.
+    assert remember(mut known, [a_wish("a")], JAN + 2 * MINUTE).missed == ["b"]
+    assert remember(mut known, both, JAN + 3 * MINUTE).back == ["b"]
+    for i in 4u64..8 { assert remember(mut known, [a_wish("a")], JAN + i * MINUTE).gone.is_empty() }
+    assert remember(mut known, [a_wish("a")], JAN + 10 * MINUTE).gone == ["b"]
+    assert remember(mut known, [a_wish("a")], JAN + 11 * MINUTE).gone.is_empty()
+    assert remember(mut known, both, JAN + 12 * MINUTE).again == [1u64]
+}
+test "a list that is suddenly empty is not believed so soon" {
+    let known: Vec<Wished> = []
+    let _ = remember(mut known, [a_wish("a"), a_wish("b"), a_wish("c")], JAN)
+    for i in 1u64..30 { assert remember(mut known, [], JAN + i * 3 * MINUTE).gone.is_empty() }
+    assert remember(mut known, [], JAN + 3 * HOUR).gone.len() == 3
+}
+test "what falls off a list of the newest is still wanted" {
+    let known: Vec<Wished> = []
+    let _ = remember(mut known, [arrtery.Wish { fleeting: true, ..a_wish("a") }, a_wish("b")], JAN)
+    for i in 1u64..40 {
+        let h = remember(mut known, [a_wish("b")], JAN + i * HOUR)
+        assert h.missed.is_empty() && h.gone.is_empty()
+    }
+}
+test "a wish without a name gets one, and the same key twice is one wish" {
+    let known: Vec<Wished> = [Wished { key: "a", standing: .Nameless }]
+    let h = hear(known, [a_wish("a"), a_wish("b"), a_wish("b")], JAN)
+    assert h.named == [0u64] && h.new == [1u64]
+}
+
+test "who has to be asked" {
+    assert (Asking {}).ruling() == .Ask && (Asking { trusted: true }).ruling() == .Yes && (Asking { owner: true }).ruling() == .Yes
+    // Somebody has a yes for all of it, or there is nothing left to say yes to.
+    assert (Asking { wanted: true }).ruling() == .Yes && (Asking { here: true, over: true }).ruling() == .Yes
+    // A show that goes on would mean every new episode.
+    assert (Asking { here: true }).ruling() == .AtHand
+    // No is no, and what the owner took out comes back only when the owner says so.
+    assert (Asking { declined: true, trusted: true }).ruling() == .No && (Asking { removed: true, trusted: true }).ruling() == .Ask
+    assert (Asking { declined: true, owner: true }).ruling() == .Yes && (Asking { removed: true, owner: true }).ruling() == .Yes
+}
+
+test "people are known again by their name, and never taken for the owner by it where they can ask" {
+    let known: Vec<KnownPerson> = [KnownPerson { id: RequesterId { n: 1 }, name: "Robin", owner: true }, KnownPerson { id: RequesterId { n: 2 }, name: "Sam" }, KnownPerson { id: RequesterId { n: 3 }, name: "Noor", here: true }, KnownPerson { id: RequesterId { n: 4 }, name: "Kim" }, KnownPerson { id: RequesterId { n: 5 }, name: "kim" }]
+    let p = arrtery.Person { id: "x", name: "SAM" }
+    assert who_is(p, known, true) == .Some(RequesterId { n: 2 })
+    assert who_is(arrtery.Person { name: "Robin", ..p.clone() }, known, true) is .None && who_is(arrtery.Person { name: "Robin", ..p.clone() }, known, false) == .Some(RequesterId { n: 1 })
+    assert who_is(arrtery.Person { name: "whoever", own: true, ..p.clone() }, known, true) == .Some(RequesterId { n: 1 })
+    // Another one of the same name in the same place, two of one name elsewhere, and no name at all.
+    for name in ["Noor", "Kim", ""] { assert who_is(arrtery.Person { name: name.clone(), ..p.clone() }, known, false) is .None }
+}
+
+test "how much room a wish would take" {
+    let t = a_show(1)
+    let units: Vec<Unit> = [an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 0, 1)]
+    let c = Choice { look: .P1080, size: .Standard }
+    let all = likely_bytes(t, units, [], c, JAN + 900 * DAY)
+    let one = a_known(1, "a.mkv", 5)
+    one.units = [units[0].id]
+    assert all > 0 && likely_bytes(t, units, [one.clone()], c, JAN + 900 * DAY) == all / 2
+    assert !is_all_here(t, units, [one.clone()], JAN + 900 * DAY)
+    one.units = [units[0].id, units[1].id]
+    assert is_all_here(t, units, [one], JAN + 900 * DAY) && !is_all_here(t, [], [], JAN)
+}

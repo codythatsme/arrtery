@@ -234,7 +234,8 @@ answers! {
     Requesters { requesters: Vec<Requester> }
     Requester { id: u64, name: String, through: String, approve: Approve, asked: u64 }
     Keys { keys: Vec<ApiKey> }
-    ApiKey { id: u64, name: String, made: i64, used: Option<i64> }
+    /// `read_only`: it may look at what a screen on the wall would show, and change nothing.
+    ApiKey { id: u64, name: String, made: i64, used: Option<i64>, read_only: bool }
     /// The only time the key itself is said.
     NewKey { id: u64, name: String, key: String }
 

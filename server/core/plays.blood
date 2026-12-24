@@ -27,6 +27,7 @@ pub struct Play {
     address: str = ""
     away: bool = false
     captions: str = ""
+    finished: bool = false                // the server says that they saw it to the end, wherever we were then
 }
 
 /// Going on within this long is the same sitting: dinner, not another evening.
@@ -38,6 +39,7 @@ const AFTER_GOING_BACK_MS: u64 = 30_000
 
 /// Past nine tenths of it, or into the credits.
 pub fn Play.watched(p: Play) -> bool {
+    if p.finished { return true }
     if p.reached_ms == 0 || p.length_ms == 0 { return false }
     if p.credits_ms > 0 && p.credits_ms > p.length_ms / 2 && p.reached_ms >= p.credits_ms { return true }
     p.reached_ms / 9 >= p.length_ms / 10
@@ -96,7 +98,7 @@ fn latest(plays: Vec<Play>, used: Vec<u64>, s: arrtery.Sitting, same_stream: boo
 }
 
 /// They saw it to the end and began anew. Children do.
-fn again_from_the_start(p: Play, s: arrtery.Sitting) -> bool { p.watched() && s.at_ms < p.length_ms / 10 }
+fn again_from_the_start(p: Play, s: arrtery.Sitting) -> bool { p.watched() && s.at_ms < std.num.max(p.length_ms, s.length_ms) / 10 }
 
 /// The same thing on screen. The server's own key is not asked, for it changes.
 pub fn same_showing(a: arrtery.Showing, b: arrtery.Showing) -> bool {
@@ -152,11 +154,23 @@ fn worse(a: arrtery.Delivery, b: arrtery.Delivery) -> arrtery.Delivery {
     .Direct
 }
 
-/// A play the server remembers from before we were watching it, unless we have it already.
+/// What it means that the server remembers a play. We may have it already, and then this is `.None`. We may have seen
+/// only its beginning, because one of us was away: then it was finished. Otherwise it is new to us. `known`: what we
+/// have of this person around that time.
 pub fn from_past(server: ConnectionId, past: arrtery.Past, known: Vec<Play>) -> Option<Play> {
-    let had = known.any({ p => p.server == server && p.who.id == past.who.id && same_showing(p.showing, past.showing) && std.u64.saturating_add(past.at, SAME_SITTING) >= p.began && past.at <= std.u64.saturating_add(p.seen, SAME_SITTING) })
-    if had { return .None }
-    .Some(Play { server, stream: past.key.clone(), who: past.who.clone(), showing: past.showing.clone(), began: past.at, seen: past.at, on: false })
+    for p in known {
+        if p.server != server || p.who.id != past.who.id || !p.is_around(past.at) || !same_showing(p.showing, past.showing) { continue }
+        // One that is on has its end before it.
+        if p.watched() || p.on { return .None }
+        return .Some(Play { finished: true, seen: std.num.max(p.seen, past.at), ..p.clone() })
+    }
+    .Some(Play { server, stream: past.key.clone(), who: past.who.clone(), showing: past.showing.clone(), began: past.at, seen: past.at, on: false, finished: true })
+}
+/// Whether a moment the server names can be about this play. Some name its beginning, some its end.
+fn Play.is_around(p: Play, at: u64) -> bool {
+    // One that the server told us of has only this one moment. A child watches the same thing again right away.
+    let (before, after) = if p.watched_ms == 0 && p.finished { (MINUTE, MINUTE) } else if p.watched() { (5 * MINUTE, 15 * MINUTE) } else { (5 * MINUTE, SAME_SITTING) }
+    std.u64.saturating_add(at, before) >= p.began && at <= std.u64.saturating_add(p.seen, after)
 }
 
 /// Which unit is on screen. Where the file is settles it; failing that, what everybody calls the title does.

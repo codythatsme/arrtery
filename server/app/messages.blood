@@ -1,0 +1,81 @@
+/// Telling somebody who is not looking: which things are worth it, and one messenger that hears of them. `core` makes
+/// one message of several, and the store sees to it that nothing is told twice.
+namespace app
+
+const TELL: str = "tell"
+const TELLS: [str; 4] = ["Everything worth knowing", "When somebody asks, and when arrtery needs you", "Only when arrtery needs you", "Only when something is ready to watch"]
+/// The one setting that every messenger has, whoever made it.
+fn what_to_tell() -> arrtery.Setting {
+    arrtery.Setting { key: TELL, label: "What to tell", input: .Choice { of: TELLS.to_vec() }, help: "Somebody asks for something and waits for your yes, something that was asked for is ready to watch, or arrtery cannot go on without you. Several such things become one message, and nothing is told twice." }
+}
+fn what_it_hears(settings: Map<str, str>) -> core.Hears {
+    let said = settings.lookup(TELL) ?? ""
+    if said == TELLS[1] { return core.Hears { ready: false } }
+    if said == TELLS[2] { return core.Hears { ready: false, asked: false } }
+    if said == TELLS[3] { return core.Hears { needs: false, asked: false } }
+    core.Hears {}
+}
+
+/// Something that happened longer ago than this is no news, should a messenger have been out of reach.
+const STALE: u64 = 86_400
+
+fn keep_told(v: Visit) needs { arrtery.Notifier, Deadline, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let hears = what_it_hears(v.settings)
+    let (at, fails) = (0u64, 0u64)
+    while v.goes_on()? {
+        let ms = std.sys.Clock.now() / 1_000_000
+        if ms >= at || !Minding.knows(v.id) {
+            let all = store.untold(v.id)?
+            let now = Now.seconds()
+            if core.is_time(all, now) {
+                let upto = all[all.len() - 1].id
+                let mine = all.filter({ n => hears.hears(n.worth) && n.at + STALE > now })
+                let was = store.notified_upto(v.id)?
+                if mine.is_empty() { store.notified(v.id, upto)? } else if v.may_ask()? {
+                    // First written down and then sent. Should arrtery end in between, one message is lost, and none comes twice.
+                    store.notified(v.id, upto)?
+                    store.asking(v.id, VERSION, now)?
+                    Deadline.have(60)
+                    let r = try arrtery.Notifier.tell(core.one_note(mine))
+                    store.asked(v.id)?
+                    let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
+                    fails = if snag is .None { 0 } else { fails + 1 }
+                    if snag is .Some(_) {
+                        // It did not arrive, so it has not been told.
+                        store.notified(v.id, was)?
+                        at = ms + v.after_trouble(fails + 1, 3_600_000)
+                    }
+                    v.heard(snag)?
+                }
+            }
+        }
+        if !Company.rest(1_000) { return }
+    }
+}
+
+// ---- what is worth it
+
+/// Trouble that needs somebody mends itself more often than not, if it is given a moment. What nobody but the owner can
+/// mend is said sooner.
+const SOON: u64 = 300
+const LATER: u64 = 3_600
+
+fn note_what_matters() needs { native.Db, Roots, Now } fails { native.DbTrouble } {
+    if !store.has_listener()? { return }
+    let now = Now.seconds()
+    while store.note_ready(now)? {}
+    store.note_questions(store.setting(FIRST_DONE)? is .None, now)?
+    for c in store.connections()? {
+        let .Some(s) = c.connection.snag else { continue }
+        let id = c.connection.id.n
+        let since = c.connection.since
+        // What the owner did on purpose, and what mends itself at a known time, is no trouble.
+        if s.cause is .Turn | .Supply | .Paused || s.until > now || now < since + (if s.cause is .Login | .Setup { SOON } else { LATER }) { continue }
+        // Once a day at most, however often it comes and goes.
+        store.note_need("connection $id ${store.cause_word(s.cause)} ${since / 86_400}", "${c.connection.name}: ${s.said}", now)?
+    }
+    for l in store.looks()? {
+        if l.away == "" || now < l.since + SOON { continue }
+        store.note_need("folder ${l.id} ${l.since / 86_400}", l.away, now)?
+    }
+}

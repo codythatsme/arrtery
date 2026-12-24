@@ -109,8 +109,12 @@ pub fn set_password(now: &str, new: &str, end_keys: bool) -> Ask<PasswordChanged
 pub fn keys() -> Ask<Keys> {
     get("/api/keys")
 }
-pub fn make_key(name: &str) -> Ask<NewKey> {
-    post("/api/keys", json!({"name": name}))
+pub fn make_key(name: &str, read_only: bool) -> Ask<NewKey> {
+    let mut body = json!({"name": name});
+    if read_only {
+        body["read_only"] = json!(true);
+    }
+    post("/api/keys", body)
 }
 pub fn drop_key(id: u64) -> Ask<Done> {
     ask(Method::Delete, format!("/api/keys/{id}"), None)
@@ -360,6 +364,10 @@ pub fn settle_question(id: &str, answer: &Answer) -> Ask<Done> {
         Answer::Is(units) => json!({"units": units}),
     };
     post(format!("/api/questions/{}", escaped(id)), body)
+}
+/// Two entries turn out to be one person. `id` goes, and all that hangs on it is the other's.
+pub fn same_person(id: u64, other: u64) -> Ask<Done> {
+    put(format!("/api/requesters/{id}"), json!({"same_as": other}))
 }
 pub fn now() -> Ask<Now> {
     get("/api/now")

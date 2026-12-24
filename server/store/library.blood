@@ -85,6 +85,10 @@ fn finish_filing(f: core.Filing) needs { native.Db } fails { native.DbTrouble } 
         // Told twice, after we were stopped at a bad moment, it is still one file.
         if done.changed == 0 { return }
         for old in f.replaces { tx.run(sql"DELETE FROM file WHERE id = ${old.id.n}")? }
+        // Media servers hear of it, whatever happens after this.
+        let at = if f.file is .Some(x) { x.added } else { tx.value<u64>(sql"SELECT coalesce((SELECT added FROM file WHERE root = ${f.to.root} AND path = ${f.of}), 0)")? }
+        places_changed(mut tx, f.replaces.map({ x => x.place.clone() }), true, at)?
+        places_changed(mut tx, [if f.file is .Some(_) { f.to.clone() } else { arrtery.Place { root: f.to.root.clone(), path: f.of.clone() } }], false, at)?
         if f.file is .Some(file) {
             // Whoever swept the root between the move and now may have met it already.
             forget_video(mut tx, f.to.root, f.to.path)?

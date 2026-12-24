@@ -1,0 +1,24 @@
+/// What was watched, added up over some days, for whoever looks at where the evenings go. These are the plays of
+/// `plays`, and they count as they do on the front page.
+namespace store
+
+@derive(Eq, Show, sql.Row) pub struct PersonTotal { id: u64, name: str, minutes: u64, plays: u64 }
+/// `title`: its number in the library. `.None`: it is not there, and it is called what the media server calls it.
+@derive(Eq, Show, sql.Row) pub struct TitleTotal { title: Option<u64>, kind: str, name: str, year: Option<u32>, minutes: u64, plays: u64 }
+pub struct Added { days: Vec<PlayedDay>, people: Vec<PersonTotal>, titles: Vec<TitleTotal> }
+
+/// Everything that began at or after `since`, of everybody or of one person. `zone`: as for `played_days`. People and
+/// titles come with what was watched most first, and no more than `most` of either.
+pub fn added_up(since: u64, zone: i64, who: Option<u64>, most: u64) -> Added needs { native.Db } fails { native.DbTrouble } {
+    let fits = sql"p.began >= $since"
+    if who is .Some(n) { fits = sql"$fits AND EXISTS (SELECT 1 FROM requester_key k WHERE k.connection = p.server AND k.key = p.person AND k.requester = $n)" }
+    native.read { mut tx => Added {
+        days: tx.rows<PlayedDay>(sql"SELECT max(p.began + $zone, 0) / 86400 AS day, sum(${watched_for()}) / 60000 AS minutes, count(*) AS plays FROM play p WHERE $fits GROUP BY 1 ORDER BY 1")?
+        people: tx.rows<PersonTotal>(sql"SELECT coalesce(r.id, 0) AS id, coalesce(nullif(${called("r")}, ''), p.person_name) AS name, sum(${watched_for()}) / 60000 AS minutes, count(*) AS plays
+            FROM play p LEFT JOIN requester_key k ON k.connection = p.server AND k.key = p.person LEFT JOIN requester r ON r.id = k.requester
+            WHERE $fits GROUP BY coalesce(r.id, p.person_name) ORDER BY 3 DESC, 4 DESC, 2 LIMIT $most")?
+        titles: tx.rows<TitleTotal>(sql"SELECT t.id AS title, json_extract(p.showing, '$$.kind') AS kind, json_extract(p.showing, '$$.title') AS name, json_extract(p.showing, '$$.year') AS year, sum(${watched_for()}) / 60000 AS minutes, count(*) AS plays
+            FROM play p LEFT JOIN unit u ON u.id = p.unit LEFT JOIN title t ON t.id = u.title AND t.removed IS NULL
+            WHERE $fits GROUP BY coalesce(t.id, json_extract(p.showing, '$$.kind') || ' ' || json_extract(p.showing, '$$.title')) ORDER BY 5 DESC, 6 DESC, 3 LIMIT $most")?
+    } }?
+}
