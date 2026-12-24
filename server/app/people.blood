@@ -1,0 +1,252 @@
+/// The people of a household as docs/api.md and contract/ have them: who is watching what, what was watched, who asked
+/// for what, and what the owner says to it.
+namespace app
+
+const NOW_ON: u32 = 11
+const PLAYS: u32 = 12
+const PEOPLE: u32 = 13
+const WANTS: u32 = 14
+const ANSWER_WANT: u32 = 15
+const REQUESTERS: u32 = 16
+const SET_REQUESTER: u32 = 17
+
+fn people_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/now", NOW_ON, SHORT)?
+    b.add_with_plan(.Get, "/api/plays", PLAYS, SHORT)?
+    b.add_with_plan(.Get, "/api/people", PEOPLE, SHORT)?
+    b.add_with_plan(.Get, "/api/wants", WANTS, SHORT)?
+    b.add_with_plan(.Post, "/api/wants/{id}", ANSWER_WANT, SHORT)?
+    b.add_with_plan(.Get, "/api/requesters", REQUESTERS, SHORT)?
+    b.add_with_plan(.Put, "/api/requesters/{id}", SET_REQUESTER, SHORT)?
+}
+/// `.None`: that address is not one of ours.
+fn people_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db, Company, Errands, Bell, Now } fails { native.DbTrouble, No } {
+    match route {
+        NOW_ON => .Some(answer(now_said()?))
+        PLAYS => .Some(plays(req)?)
+        PEOPLE => .Some(answer(PeopleSaid { people: store.viewers()?.map({ v => ViewerSaid { id: v.id, name: v.name.clone(), plays: v.plays, minutes: v.minutes, last: v.last } }) }))
+        WANTS => .Some(wants(req)?)
+        ANSWER_WANT => .Some(answer_want(req)?)
+        REQUESTERS => .Some(requesters()?)
+        SET_REQUESTER => .Some(set_requester(req)?)
+        _ => .None
+    }
+}
+
+@derive(std.Json, Eq, Show) struct PersonSaid { id: u64, name: str }
+@derive(std.Json, Eq, Show) struct NowSaid { sittings: Vec<SittingSaid> }
+@derive(std.Json, Eq, Show) struct SittingSaid {
+    id: str
+    who: PersonSaid
+    title: TitleRef
+    label: Option<str>
+    unit_title: Option<str>
+    at_ms: u64
+    length_ms: u64
+    paused: bool
+    video: str
+    sound: str
+    why: Option<str>
+    kbps: u64
+    player: str
+    address: str
+    away: bool
+    captions: Option<str>
+    server: u64
+}
+@derive(std.Json, Eq, Show) struct PlaysSaid { plays: Vec<PlaySaid>, next: Option<str> }
+@derive(std.Json, Eq, Show) struct PlaySaid {
+    id: u64
+    who: PersonSaid
+    title: TitleRef
+    label: Option<str>
+    unit_title: Option<str>
+    began: u64
+    ended: Option<u64>
+    watched_ms: u64
+    length_ms: u64
+    percent: Option<u64>
+    finished: bool
+    video: Option<str>
+    sound: Option<str>
+    why: Option<str>
+    kbps: u64
+    player: str
+    address: str
+    away: bool
+    captions: Option<str>
+    server: u64
+}
+@derive(std.Json, Eq, Show) struct PeopleSaid { people: Vec<ViewerSaid> }
+@derive(std.Json, Eq, Show) struct ViewerSaid { id: u64, name: str, plays: u64, minutes: u64, last: u64 }
+@derive(std.Json, Eq, Show) struct WantsSaid { wants: Vec<WantSaid> }
+@derive(std.Json, Eq, Show) struct WantSaid { id: u64, who: PersonSaid, title: TitleRef, part: str, about: str, about_bytes: Option<u64>, at: u64, state: str }
+@derive(std.Json, Eq, Show) struct RequestersSaid { requesters: Vec<RequesterSaid> }
+@derive(std.Json, Eq, Show) struct RequesterSaid { id: u64, name: str, through: str, approve: str, asked: u64 }
+
+// ---- who is watching what
+
+fn delivery_said(d: arrtery.Delivery) -> str {
+    match d {
+        .Direct => "direct"
+        .Remuxed => "remuxed"
+        .Converted => "converted"
+    }
+}
+/// The title as our library has it. One that it does not have is called what the media server calls it, and its number
+/// is 0.
+fn title_on(w: store.Watched, cards: Vec<store.Card>) -> TitleRef {
+    if w.title is .Some(id) && cards.find({ c => c.id == id }) is .Some(c) { return ref_of(c) }
+    let n = w.play.showing.name
+    TitleRef { id: 0, kind: kind_said(n.kind), title: n.title.clone(), year: n.year, poster: .None }
+}
+fn label_on(w: store.Watched) -> Option<str> {
+    let s = w.play.showing
+    if w.title is .Some(_) { label_said(w.season, w.episode, w.day) } else { label_said(s.season, s.episode, "") }
+}
+/// What an episode is called. A film has said everything with its title.
+fn unit_title_on(w: store.Watched) -> Option<str> { if w.play.showing.name.kind == .Film { .None } else { some_text(if w.name != "" { w.name } else { w.play.showing.episode_title }) } }
+fn cards_on(all: Vec<store.Watched>) -> Vec<store.Card> needs { native.Db } fails { native.DbTrouble } {
+    let ids: Vec<u64> = []
+    for w in all { if w.title is .Some(t) && !ids.contains(t) { ids.push(t) } }
+    store.cards_of(ids)?
+}
+
+fn now_said() -> NowSaid needs { native.Db, Company } fails { native.DbTrouble } {
+    let on = Company.on_air()
+    // Only what it is about is asked of the database. How far they are is newer here.
+    let all = store.about_plays(on.map({ a => core.Play { id: core.PlayId { n: a.play }, server: core.ConnectionId { n: a.server }, stream: a.sitting.id.clone(), who: a.sitting.who.clone(), showing: a.sitting.showing.clone(), began: a.began, seen: a.began } }))?
+    let cards = cards_on(all)?
+    let out: Vec<SittingSaid> = []
+    for w in all {
+        let .Some(a) = on.find({ a => a.play == w.play.id.n }) else { continue }
+        let s = a.sitting
+        out.push(SittingSaid {
+            id: "s-${a.play}", who: PersonSaid { id: w.who.id, name: w.who.name.clone() }, title: title_on(w, cards), label: label_on(w), unit_title: unit_title_on(w), at_ms: small(s.at_ms), length_ms: small(s.length_ms), paused: s.paused
+            video: delivery_said(s.video), sound: delivery_said(s.sound), why: some_text(s.why), kbps: small(s.kbps), player: s.player.clone(), address: s.address.clone(), away: s.away, captions: some_text(s.captions), server: a.server
+        })
+    }
+    NowSaid { sittings: out }
+}
+/// For the open pages.
+fn playing() -> str needs { native.Db, Company } fails { native.DbTrouble } { std.json.encode(now_said()?) }
+/// A server may say any number. A browser has none beyond this.
+fn small(n: u64) -> u64 { std.num.min(n, LARGEST_NUMBER) }
+
+// ---- what was watched
+
+const PLAYS_ON_A_PAGE: u64 = 50
+
+fn number_asked(q: Map<str, str>, key: str) -> Option<u64> fails { No } {
+    let text = q.lookup(key) ?? ""
+    if text == "" { return .None }
+    .Some(number_from(text) ?? { fail bad(key, "That is not a number.") })
+}
+fn plays(req: http.Request) -> http.Response needs { native.Db } fails { native.DbTrouble, No } {
+    let q = asked_in(req)?
+    let kind = kind_asked(q.lookup("kind") ?? "")
+    if (q.lookup("kind") ?? "") != "" && kind is .None { fail bad("kind", "It is film or show.") }
+    let after: Option<(u64, u64)> = .None
+    if q.lookup("after") is .Some(text) && text != "" {
+        // "1798140000-412": the last one began then, and is play 412.
+        let bits = text.split("-")
+        let ended = bad("after", "That is not where a page ended.")
+        if bits.len() != 2 { fail ended }
+        after = .Some((number_from(bits[0]) ?? { fail ended }, number_from(bits[1]) ?? { fail ended }))
+    }
+    let all = store.plays(store.Looking { who: number_asked(q, "who")?, title: number_asked(q, "title")?, kind, server: number_asked(q, "server")?, from: number_asked(q, "from")? ?? 0, until: number_asked(q, "until")?, after }, PLAYS_ON_A_PAGE + 1)?
+    let more = all.len() > PLAYS_ON_A_PAGE
+    all.truncate(PLAYS_ON_A_PAGE)
+    let cards = cards_on(all)?
+    let next: Option<str> = if more && all.get_view(PLAYS_ON_A_PAGE - 1) is .Some(w) { .Some("${w.play.began}-${w.play.id.n}") } else { .None }
+    answer(PlaysSaid { plays: all.map({ w => play_said(w, cards) }), next })
+}
+fn play_said(w: store.Watched, cards: Vec<store.Card>) -> PlaySaid {
+    let p = w.play
+    // Of one that only the server told us of, nobody knows how it was played.
+    let told = p.finished && p.watched_ms == 0
+    PlaySaid {
+        id: p.id.n, who: PersonSaid { id: w.who.id, name: w.who.name.clone() }, title: title_on(w, cards), label: label_on(w), unit_title: unit_title_on(w), began: p.began, ended: if p.on { .None } else { .Some(p.seen) }
+        watched_ms: w.watched_ms, length_ms: p.length_ms, percent: if told { .None } else { .Some(p.percent()) }, finished: w.watched, video: if told { .None } else { .Some(delivery_said(p.video)) }, sound: if told { .None } else { .Some(delivery_said(p.sound)) }, why: some_text(p.why)
+        kbps: p.most_kbps, player: p.player.clone(), address: p.address.clone(), away: p.away, captions: some_text(p.captions), server: p.server.n
+    }
+}
+
+// ---- who asked for what
+
+fn piece_said(part: str) -> str { if part == "one" { "unit" } else { part.clone() } }
+
+fn wants(req: http.Request) -> http.Response needs { native.Db, Now } fails { native.DbTrouble, No } {
+    let state = asked_in(req)?.lookup("state") ?? ""
+    if !(state is "" | "asked" | "approved" | "declined") { fail bad("state", "It is asked, approved or declined.") }
+    let all = store.asked_for(state)?
+    let ids: Vec<u64> = []
+    for w in all { if !ids.contains(w.title) { ids.push(w.title) } }
+    let cards = store.cards_of(ids)?
+    let folios = store.folios(.These { ids })?
+    let quality = store.quality()?
+    let now = Now.seconds()
+    let out: Vec<WantSaid> = []
+    for w in all {
+        let .Some(c) = cards.find({ c => c.id == w.title }) else { continue }
+        let .Some(f) = folios.find({ f => f.title.id.n == w.title }) else { continue }
+        let .Some(own) = f.around.wants.find({ x => x.id.n == w.id }) else { continue }
+        let bytes = core.likely_bytes(f.title, f.units.filter({ u => own.covers(f.title, u) }), f.around.files, quality.of(f.title.name.kind, f.title.choice), now)
+        out.push(WantSaid { id: w.id, who: PersonSaid { id: w.who, name: w.name.clone() }, title: ref_of(c), part: piece_said(w.part), about: f.title.about.clone(), about_bytes: if bytes > 0 { .Some(bytes) } else { .None }, at: w.at, state: w.answer.clone() })
+    }
+    answer(WantsSaid { wants: out })
+}
+
+@derive(std.Json) struct SaidToWant { @std.Json(rename: "do") what: str, look: Option<str>, size: Option<str> }
+fn answer_want(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble, No } {
+    let gone = No { status: 404, code: "nothing", said: "Nobody is waiting for that any more." }
+    let id = number_from(req.param(0) ?? "") ?? { fail gone }
+    let a = body_of<SaidToWant>(req)?
+    let w = store.asked_for("")?.find({ w => w.id == id }) ?? { fail gone }
+    if a.what == "decline" {
+        let _ = store.decline(id)? ?? { fail gone }
+    } else if a.what == "approve" {
+        let own: Option<core.Choice> = .None
+        if a.look is .Some(_) || a.size is .Some(_) {
+            // Whoever says only one of the two means the usual for the other.
+            let f = store.folio(core.TitleId { n: w.title })? ?? { fail gone }
+            let usual = store.quality()?.of(f.title.name.kind, f.title.choice)
+            own = .Some((ChoiceOf { look: a.look ?? look_said(.Some(usual.look)), size: a.size ?? usual.size.text() }).read("look")?)
+        }
+        let _ = store.approve(id, own, Now.seconds())? ?? { fail gone }
+        Errands.wake(.Reader)
+    } else { fail bad("do", "It is approve or decline.") }
+    Bell.changed(["wants", "requesters", "titles", "title:${w.title}", "overview", "news", "orders"])
+    done()
+}
+
+fn requesters() -> http.Response needs { native.Db } fails { native.DbTrouble } {
+    let lists = store.connections()?.filter({ c => part_of(c.connection.part) is .Some(p) && p.role is .Requests })
+    let out: Vec<RequesterSaid> = []
+    for r in store.askers_of(lists.map({ l => l.connection.id.n }))? {
+        let names: Vec<str> = []
+        for n in r.through.split(",") { if lists.find({ l => "${l.connection.id.n}" == n }) is .Some(l) && !names.contains(l.connection.name) { names.push(l.connection.name.clone()) } }
+        out.push(RequesterSaid { id: r.id, name: r.name.clone(), through: std.text.join(names, ", "), approve: if r.trusted { "always" } else { "ask" }, asked: r.asked })
+    }
+    answer(RequestersSaid { requesters: out })
+}
+
+@derive(std.Json) struct SetRequester { approve: Option<str>, same_as: Option<u64> }
+fn set_requester(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble, No } {
+    let nobody = No { status: 404, code: "nothing", said: "Nobody has that number." }
+    let id = number_from(req.param(0) ?? "") ?? { fail nobody }
+    let a = body_of<SetRequester>(req)?
+    if a.same_as is .Some(other) {
+        if !store.join_people(id, other)? { fail bad("same_as", "Those are not two people that arrtery knows.") }
+        Bell.changed(["requesters", "wants", "plays", "titles"])
+        return done()
+    }
+    let how = a.approve ?? ""
+    if how != "always" && how != "ask" { fail bad("approve", "It is always or ask.") }
+    let titles = store.trust(id, how == "always", Now.seconds())? ?? { fail nobody }
+    if !titles.is_empty() { Errands.wake(.Reader) }
+    let words: Vec<str> = ["requesters", "wants", "titles", "overview", "orders"]
+    for t in titles { if words.len() < 40 { words.push("title:$t") } }
+    Bell.changed(words)
+    done()
+}

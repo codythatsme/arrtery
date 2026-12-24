@@ -332,6 +332,8 @@ fn take_out(req: http.Request) -> http.Response needs { native.Db, Roots, Errand
         for x in f.around.files { if !paths.contains(x.place.root) { fail No { status: 409, code: "away", said: "The disk with its files is not there. Connect it first, or take the title out and keep its files." } } }
         for x in f.around.files { delete_video(paths.lookup(x.place.root) ?? "", x)? }
         for p in store.captions_of(id)? { if paths.lookup(p.root) is .Some(top) && p.sound() { std.sys.Fs.remove("$top/${p.path}") ?? () } }
+        // Media servers are told at once: what they show cannot be played any more.
+        store.note_places(f.around.files.map({ x => x.place.clone() }), true, Now.seconds())?
         for x in f.around.files { tidy_folders(paths.lookup(x.place.root) ?? "", core.folder_of(x.place.path)) }
     }
     let _ = store.remove_title(id, how == "keep", Now.seconds())?
@@ -542,9 +544,11 @@ fn news(req: http.Request) -> http.Response needs { native.Db } fails { native.D
 
 fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.DbTrouble } {
     let now = Now.seconds()
-    let today = now / 86_400
+    // An evening belongs to the day that the people here call it by.
+    let zone = Now.zone()
+    let today = std.num.max(now.to_i64() + zone, 0).to_u64() / 86_400
     let t = store.totals()?
-    let played = store.played_days((today - std.num.min(today, 13)) * 86_400)?
+    let played = store.played_days(std.num.max(((today - std.num.min(today, 13)) * 86_400).to_i64() - zone, 0).to_u64(), zone)?
     let days: Vec<DaySaid> = []
     for i in 0u64..14 {
         let day = today - std.num.min(today, 13 - i)

@@ -10,6 +10,8 @@ pub shareable service Minding {
     // For the task that minds.
     fn due(id: u64, role: arrtery.Role, snag: Option<arrtery.Snag>, now: u64, today: u64) -> bool
     fn asked(id: u64, ok: bool, now: u64)
+    /// Whether anybody has asked this one since it was connected or saved again.
+    fn knows(id: u64) -> bool
     fn forget(but: Vec<u64>)
     fn next(wait_s: u64) -> bool
     fn close()
@@ -49,6 +51,7 @@ pub layer Minding.Kept: Minding {
             a.push(Minded { id, asked: .Some(now), failed: if ok { 0 } else { std.num.min(was.failed, 100) + 1 } })
         }
     }
+    fn knows(id: u64) -> bool { all.with { mut a => a.any({ x => x.id == id && x.asked is .Some(_) }) } }
     fn forget(but: Vec<u64>) { all.with { mut a => a.retain { x => but.contains(x.id) } } }
     fn next(wait_s: u64) -> bool { wait_for(bell, wait_s) }
     fn close() { bell.close() }
@@ -85,8 +88,8 @@ fn mind_all(home: str) needs { Minding, Bell, Now, native.Db, Outside, std.sys.F
     for c in all {
         let id = c.connection.id.n
         let .Some(part) = part_of(c.connection.part) else { continue }
-        // To try a messenger is to send a message.
-        if part.role is .Notifier || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
+        // Those have a loop that knows better. And to try a messenger is to send a message.
+        if has_a_loop(part.role) || !Minding.due(id, part.role, c.connection.snag, Now.running(), Now.seconds()) { continue }
         if !store.may_ask(id, VERSION)? {
             let s = too_dangerous(c.connection.name)
             Minding.asked(id, false, Now.running())

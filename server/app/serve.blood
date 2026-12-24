@@ -21,6 +21,7 @@ pub layer Front(site: Site, development: bool): http.Exchange needs { Pages } {
         sign_in_routes(mut b)?
         settings_routes(mut b)?
         library_routes(mut b)?
+        people_routes(mut b)?
         let n = ANYTHING
         for method in [http.Method.Get, .Post, .Put, .Delete, .Patch] {
             b.add_with_plan(method, "/api/*rest", n, .Worker {})?
@@ -88,13 +89,14 @@ fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route == HOME || route >= FILES || route == DEV_ASK || route == DEV_ASKED }
 
-pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: Cost): http.WorkerHandler needs { native.Db, native.Disk, Now, Bell, Pages, Tries, Roots, Doors, Minding, Outside, store.Glances, Catalogues, Searches, Errands, Doings, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: Cost): http.WorkerHandler needs { native.Db, native.Disk, Now, Bell, Pages, Tries, Roots, Doors, Minding, Outside, store.Glances, Catalogues, Searches, Errands, Doings, Company, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
             // Whoever comes to sign in is not helped by an old cookie, and a file is the same for everybody.
             let caller: Option<Caller> = if route == STATE || !is_open(route) { let_in(req)? } else { .None }
             if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Sign in first.")) }
+            if caller is .Some(c) && c.read_only && !only_looks(req) { return .Reply(refuse(403, "read_only", "This key may only look, and not everywhere. The other kind of key can do that.")) }
             let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
             let r = match route {
@@ -105,6 +107,7 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
                     sign_in_answers(route, req, caller, cost)?
                         ?? settings_answers(route, req, here)?
                         ?? library_answers(route, req, here.home)?
+                        ?? people_answers(route, req)?
                         // The app asks for all of docs/api.md, and most of it comes with the milestones of docs/plan.md.
                         ?? refuse(404, "not_built", "This part of arrtery is not built yet.")
                 }
@@ -119,6 +122,17 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
             no => .Reply(no.answer())
         }
     }
+}
+
+/// What a key that may only look opens: what a screen on the wall would show, and nothing about how arrtery is set up,
+/// what is on the disk, or what makes it ask somebody outside. A new address is closed to it until it is named here.
+const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "orders", "news", "health", "events"]
+fn only_looks(req: http.Request) -> bool {
+    if !(req.method() is .Get | .Head) { return false }
+    let bits = std.text.from_utf8_lossy(req.path()).split("/")
+    if bits.len() < 3 { return false }
+    for at in LOOKS_AT { if bits[2] == at { return true } }
+    false
 }
 
 /// The line on which a page hears what changed. It is looked at once more after `Pages` knows of it, because somebody
@@ -140,7 +154,11 @@ fn app_file(site: Site, req: http.Request) -> http.Response needs { std.sys.Fs, 
 }
 
 /// Tells every open page what to fetch again: the words in docs/api.md.
-pub shareable service Bell { fn changed(what: [str]) }
+pub shareable service Bell {
+    fn changed(what: [str])
+    /// Who is watching what, as `/api/now` has it.
+    fn playing(now: str)
+}
 
 @derive(std.Json) struct Changed { what: Vec<str> }
 
@@ -149,6 +167,10 @@ pub layer Bell.At(server: http.ServerHandle): Bell needs { http.SseHub } {
         let words: Vec<str> = []
         for w in what { words.push(w.clone()) }
         let _ = http.SseHub.publish(EVERYBODY, http.SseFrame { event: "changed", data: std.json.encode(Changed { what: words }) })
+        server.wake()
+    }
+    fn playing(now: str) {
+        let _ = http.SseHub.publish(EVERYBODY, http.SseFrame { event: "playing", data: now.clone() })
         server.wake()
     }
 }
