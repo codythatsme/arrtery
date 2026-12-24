@@ -12,7 +12,7 @@ use common::*;
 use rune::{Env, Key, Runtime, TextEdit};
 
 fn state(setup: Step, signed_in: bool) -> Says {
-    Says::Body(200, serde_json::json!({"version": "0.1.0", "setup": setup, "signed_in": signed_in}).to_string())
+    Says::Body(200, serde_json::json!({"version": "0.1.0", "setup": setup, "signed_in": signed_in, "build": null}).to_string())
 }
 const NOTHING_CONNECTED: &str = r#"{"connections":[]}"#;
 

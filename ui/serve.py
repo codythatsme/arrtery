@@ -26,7 +26,7 @@ LOCK = threading.Lock()
 
 # The moment the examples are about, and how long ago that was. The app goes by the real clock, so they move along.
 SINCE = int(time.time()) - 1798141200
-MOMENTS = {"at", "until", "next_try", "since", "added", "made", "used", "posted", "began", "ended", "last"}
+MOMENTS = {"at", "until", "next_try", "since", "added", "made", "used", "posted", "began", "ended", "last", "looked", "next"}
 DAYS = {"day", "airs", "out", "from"}
 
 
@@ -58,6 +58,8 @@ class World:
         self.quality = example("quality.json")
         self.languages = {"subtitles": ["en"], "sound": None} if fresh else example("languages.json")
         self.advanced = example("advanced.json")
+        self.backups = example("backups.none.json" if fresh else "backups.json")
+        self.updates = example("updates.json")
         self.people = example("requesters.json")["requesters"]
         self.keys = example("keys.json")["keys"]
         self.orders = example("orders.json")
@@ -99,7 +101,7 @@ class World:
     def health(self):
         kept = ("id", "part", "name", "role", "snag")
         roots = [{"id": k, "path": f["path"], "there": True, "free_bytes": f["free_bytes"], "snag": None} for k, f in self.folders.items() if f]
-        return {"connections": [{k: c[k] for k in kept} for c in self.connected], "roots": roots}
+        return {"connections": [{k: c[k] for k in kept} for c in self.connected], "roots": roots, "backups": {k: self.backups[k] for k in ("last", "snag")}}
 
     def find(self, words, kind):
         """What there is by these words: the examples, and whatever else is in the library."""
@@ -232,7 +234,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def api(self, bits, query, ask):
         w, way = self.world, self.command
         if bits == ["state"]:
-            return self.json({"version": "0.1.0", "setup": w.setup, "signed_in": w.signed_in})
+            return self.json(dict(example("state.json" if w.signed_in else "state.signed_out.json"), setup=w.setup))
         if bits == ["setup", "owner"]:
             if w.setup != "owner":
                 return self.refuse(409, "owned", "Somebody has set this up already.")
@@ -272,6 +274,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if way == "PUT":
                 w.advanced = ask
             return self.json(w.advanced)
+        if bits == ["backups"]:
+            if way == "PUT":
+                w.backups.update(folder=ask["folder"] or "/config/backups", named=bool(ask["folder"]), keep=ask["keep"])
+            if way == "POST":
+                now = int(time.time())
+                w.backups["backups"].insert(0, {"name": time.strftime("arrtery-%Y-%m-%d-%H%M%S.db"), "at": now, "bytes": 21430272})
+                w.backups["last"] = now
+            return self.json(w.backups)
+        if bits == ["updates"]:
+            if way == "PUT":
+                w.updates = example("updates.newer.json") if ask["tell"] else example("updates.json")
+            return self.json(w.updates)
         if bits[0] == "requesters":
             if way == "PUT":
                 next(p for p in w.people if str(p["id"]) == bits[1])["approve"] = ask["approve"]

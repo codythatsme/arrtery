@@ -82,6 +82,8 @@ fn every_example_is_read_whole() {
             (_, ["quality"]) => round::<Quality>(file),
             (_, ["languages"]) => round::<Languages>(file),
             (_, ["advanced"]) => round::<Advanced>(file),
+            (_, ["backups"]) => round::<Backups>(file),
+            (_, ["updates"]) => round::<Updates>(file),
             ("GET", ["titles"]) => round::<Titles>(file),
             ("GET", ["titles", _]) => round::<TitleDetail>(file),
             ("GET", ["orders"]) => round::<Orders>(file),
@@ -241,6 +243,12 @@ fn every_question_is_asked_as_agreed() {
         asks::news(None).raw,
         asks::news(Some("894")).raw,
         asks::health().raw,
+        asks::backups().raw,
+        asks::plan_backups(Some("/mnt/backups"), 14).raw,
+        asks::plan_backups(None, 7).raw,
+        asks::back_up_now().raw,
+        asks::updates().raw,
+        asks::tell_of_updates(true).raw,
     ];
     let agreed: Vec<(String, Option<Value>)> = index()
         .iter()
