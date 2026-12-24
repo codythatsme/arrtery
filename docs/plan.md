@@ -32,7 +32,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 ## 3. Media servers, requests, overview
 - [x] Who is watching what, live, from Plex and Jellyfin (`tests/e2e/test_watching.py`)
 - [x] A new file is visible in the media server within a minute, whether arrtery fetched it (`test_evening.py`) or somebody put it there by hand (`test_watching.py`)
-- [x] One product: from a wish on a phone to a film that somebody watches, with a dead upload, a question, a friend's request and an episode that airs and arrives by itself (`tests/e2e/test_evening.py`, in a real browser)
+- [x] One product: from a wish on a phone to a film that somebody watches, with a dead upload that a torrent stands in for, subtitles in two languages, a question, a friend's request, a show that is counted in two ways, and an episode that airs and arrives by itself (`tests/e2e/test_one_product.py`, in a real browser)
 - [x] Plex watchlists become wants; the owner approves from a phone (`tests/e2e/test_wishing.py`, and in a browser `test_in_a_browser.py`)
 - [x] Plays are recorded once per sitting, with history that survives the media server renumbering things
 - [x] A key that may only look, for a screen on the wall or a home that dims the lights
