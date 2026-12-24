@@ -30,7 +30,7 @@ class Connecting(E2E):
 
     def tried(self, body, **more):
         t = self.api("POST", "/api/connections/try", dict(body, **more))
-        self.assertEqual(set(t), {"ok", "said", "hints", "field", "list"})
+        self.assertEqual(set(t), {"ok", "said", "hints", "field", "list", "name"})
         self.assertTrue(t["said"])
         return t
 
@@ -199,6 +199,22 @@ class Trying(Connecting):
 
 
 class Keeping(Connecting):
+    def test_a_site_says_what_it_is_called_when_it_is_tried(self):
+        """Two behind one address, as a Prowlarr has them, are not told apart by a number at the end of it."""
+        names = []
+        for service, part in (("newznab", "newznab"), ("torznab", "torznab")):
+            k = self.world.key(service)
+            body = {"part": part, "settings": {"address": k["address"], "key": k["key"]}}
+            t = self.tried(body)
+            self.assertTrue(t["ok"], t)
+            names.append(self.connect(body, name=t["name"])["name"])
+        self.assertEqual(names, ["Harbour Index", "Tide Pool"])
+        # What the owner calls it stays when its settings change, and what is not a site has a name already.
+        self.assertIsNone(self.tried(self.client())["name"])
+        c = self.mine()[0]
+        site = self.world.key("newznab")
+        self.assertEqual(self.api("PUT", "/api/connections/{}".format(c["id"]), {"part": "newznab", "settings": {"address": site["address"] + "/"}})["name"], "Harbour Index")
+
     def test_it_is_kept_and_says_no_secret(self):
         c = self.connect(self.site())
         self.assertEqual({k: c[k] for k in c if k != "id"}, {"part": "newznab", "name": "127.0.0.1:{}".format(self.world.port), "role": "source", "settings": {"address": self.world.key("newznab")["address"], "key": {"set": True}}, "snag": None, "list": None})
@@ -639,7 +655,7 @@ class Contract(Connecting):
         key = self.api("POST", "/api/keys", {"name": "x"})
         door = self.api("POST", "/api/connections/door", {"part": "plex"})
         real = {
-            "/media/tv": tv, "/media/films": films, "%2Fmedia": tv,
+            "/media/tv": tv, "/media/films": films, "%2Fmedia": tv, '"/media"': json.dumps(os.path.dirname(tv)),
             "http://192.0.2.10:8080": self.world.key("sabnzbd")["address"], "example-key": self.world.key("sabnzbd")["key"], "http://192.0.2.10:32400": self.world.key("plex")["address"],
             "correct horse": "correct horse battery", "Robin": "rowan", "t-5d0c2f": door["ticket"], "/connections/3": "/connections/{}".format(site["id"]), "/keys/2": "/keys/{}".format(key["id"]),
         }

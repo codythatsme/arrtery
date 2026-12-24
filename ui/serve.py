@@ -54,6 +54,7 @@ class World:
         self.signed_in = not fresh
         self.connected = [] if fresh else example("connections.json")["connections"]
         self.folders = example("folders.empty.json" if fresh else "folders.json")
+        self.made = {}      # folders that somebody made here, by the one they are in
         self.wants = example("wants.json")["wants"]
         self.quality = example("quality.json")
         self.languages = dict(example("languages.json"), subtitles=["en"]) if fresh else example("languages.json")
@@ -313,13 +314,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 found = example("folders.json")
                 w.folders = {k: dict(found[k], path=ask[k]) if ask.get(k) else None for k in ("tv", "films")}
             return self.json(w.folders)
+        if bits == ["browse"] and way == "POST":
+            made = [n.strip() for n in ask["names"]]
+            if any("/" in n or n.startswith(".") for n in made):
+                return self.refuse(422, "bad_name", f"A folder cannot be called “{made[0]}”. Take letters and numbers.", "names")
+            w.made.setdefault(ask["path"], []).extend(n for n in made if n not in w.made.get(ask["path"], []))
+            query = {"path": ask["path"]}
         if bits == ["browse"]:
             path = query.get("path") or "/"
+            made = [{"name": n, "path": f"{path}/{n}"} for n in sorted(w.made.get(path, []))]
             if path == "/":
                 return self.json({"path": "/", "up": None, "folders": [{"name": "media", "path": "/media"}]})
             if path == "/media":
-                return self.json(example("browse.json"))
-            return self.json({"path": path, "up": str(pathlib.PurePosixPath(path).parent), "folders": []})
+                page = example("browse.json")
+                return self.json(dict(page, folders=page["folders"] + made))
+            return self.json({"path": path, "up": str(pathlib.PurePosixPath(path).parent), "folders": made})
         if bits[0] == "connections":
             return self.connections(bits[1:], ask)
         if bits == ["quality"]:
@@ -435,7 +444,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if any("wrong" in str(v) for v in given.values()):
                 return self.json(example("try.failed.json"))
             part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
-            return self.json({"ok": True, "said": f"arrtery can talk to {part['name']}.", "hints": [], "field": None})
+            return self.json({"ok": True, "said": f"arrtery can talk to {part['name']}.", "hints": [], "field": None, "list": None, "name": "Example Index" if part["role"] == "source" else None})
         if bits == ["door"]:
             w.knocks = 0
             return self.json(example("door.json"))
@@ -456,9 +465,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if ask.get("ticket"):
             settings["token"] = {"set": True}
         if was:
-            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, snag=None)
+            was.update(settings={**{k: v for k, v in was["settings"].items() if k in secret}, **settings}, snag=None, name=ask.get("name") or was["name"])
             return self.json(was)
-        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": part["name"], "role": part["role"], "settings": settings, "snag": None}
+        new = {"id": max([0] + [c["id"] for c in w.connected]) + 1, "part": part["id"], "name": ask.get("name") or part["name"], "role": part["role"], "settings": settings, "snag": None}
         w.connected.append(new)
         return self.json(new)
 

@@ -312,8 +312,15 @@ const plays = {
     await p.see('What does the downloading?');
     await p.press('Do this later', 'button');
     await p.see('How good should it look?');
+    // However far down one question was read, the next one begins with its first words.
+    const top = (await p.resting('How good should it look?')).y;
+    await p.drag(620, 180);
+    const scrolled = (await p.resting('How good should it look?')).y;
+    if (scrolled > top - 60) throw new Error(`there was nothing to scroll: ${top} and then ${scrolled}`);
     await p.press('Continue', 'button');
     await p.see('Which subtitles do you like to have?');
+    const next = (await p.resting('Which subtitles do you like to have?')).y;
+    if (next < top - 40) throw new Error(`the next question begins at ${next}, and this one began at ${top}`);
     await p.press('Dutch', 'checkbox');
     await p.press('Continue with English and Dutch', 'button');
     await p.see('Where do subtitles come from?');

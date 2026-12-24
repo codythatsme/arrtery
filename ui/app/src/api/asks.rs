@@ -46,6 +46,8 @@ pub struct NewConnection {
     pub ticket: Option<String>,
     /// Of a list of wishes: what counts of it. See `ListOf`.
     pub begin: Option<String>,
+    /// What it is called here. The server knows a name for most of them.
+    pub name: Option<String>,
 }
 
 impl NewConnection {
@@ -56,6 +58,9 @@ impl NewConnection {
         }
         if let Some(begin) = &self.begin {
             body["begin"] = json!(begin);
+        }
+        if let Some(name) = &self.name {
+            body["name"] = json!(name);
         }
         body
     }
@@ -159,6 +164,10 @@ pub fn set_folders(tv: Option<&str>, films: Option<&str>, word: Word) -> Ask<Fol
 }
 pub fn browse(path: &str) -> Ask<Browse> {
     get(format!("/api/browse?path={}", escaped(path)))
+}
+/// Folders inside another one, made there.
+pub fn make_folders(path: &str, names: &[&str]) -> Ask<Browse> {
+    post("/api/browse", json!({"path": path, "names": names}))
 }
 pub fn parts() -> Ask<Parts> {
     get("/api/parts")

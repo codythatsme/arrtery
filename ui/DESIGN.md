@@ -87,6 +87,12 @@ A slow start shows how far it is, says after five seconds what it is doing, and 
 
 One decision to a screen: the question, why it matters in a sentence, the answer, and one way on. What a connection needs is drawn from the part's own settings. Only what is needed shows; the rest is behind *More choices*. Everything is tried before it is kept, and what is wrong is said under the field it is about. What is wrong and belongs to no field is said right above the button that was pressed, never at the end of the form. Where skipping is allowed the button says what you are choosing (*I don't have one yet*), not *Skip*. The browser's Back goes back one question, as the arrow does: every question somebody goes on to is an entry in its history. A list of wishes with more than ten titles of the owner's on it asks one thing more, in the same form: how many there are, and whether to begin with *Only what is added from now on*, which is chosen already, with all of them or with none. As long as arrtery brings no key for TMDB, films get a question of their own (*What are your films called?*), and what was left out is said on the last page. Look and Size are shown as what they cost: gigabytes an hour, and how many hours fit on the disk.
 
+Every question begins at its top, however far down the one before it was scrolled: each has a scroller of its own.
+
+Whoever has no folders yet is not sent to a terminal. In a place without any, one press makes *films* and *tv* there; elsewhere *Make a folder here* asks for its name (`choices.rs`). What cannot be made says why, under the field.
+
+Once a site or program is connected there are two ways on: *Continue*, and quietly *Add another site* or *Add another program*. Whoever goes there and wants none after all presses *That is all of them*. What there may be several of can be given a name, *What to call it here*, behind *More choices*; left empty, a site has the name that it gives itself. The last page names everything that was connected, says where subtitles come from, and that Settings has a place for more.
+
 On a desk the other half of the window shows how the pieces fit together, from finding to watching, with the one we are talking about lit and the finished ones filled in. It is the whole idea of arrtery on one line.
 
 ## Settings
@@ -115,7 +121,7 @@ Activity has its things in the order somebody asks about them: what waits for a 
 
 ## Questions
 
-There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once, or whether to go on after three copies that were no good. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. Each answer says under it what it will do. Where the guesses may all be wrong, as with an episode, the last of them is *Another episode* and leads to all there are. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
+There is one place for everything arrtery asks, whatever it is and wherever it is written down: a password, an episode, a folder without a name, things that vanished all at once, or whether to go on after three copies that were no good. They come one at a time, what holds something up first, and always the same way: the question as the first words, what it is about, the answers, *Ask me later*. What it is about stands between two hairlines, not on a panel. How many are *to go* does not count those that were put off. Each answer says under it what it will do. Where the guesses may all be wrong, as with an episode, the last of them is *Another episode* and leads to all there are. An answer brings the next question. One amber line leads there, from Home and from Activity, and says the first of them in words: *Everything Maud Buried needs a password.* It is one line, however many there are.
 
 ## Requests
 
@@ -143,11 +149,11 @@ Something may lie in the folders that has no name yet. A search that would find 
 
 The search in the library goes on below it: *Everything there is*. When more of the library fits than the window shows, one line above it says so at once: *Night Ferry, Nightjar and 2 more are not in your library*, with a button that leads there. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. What does not fit on the disk is said above the button. There is one main button, and it says what it gets.
 
-On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it, with what is really in its file: how sharp and large, which languages, where it is. One that is looked for can be left alone by itself: *Stop looking*. A list of copies says of each how sharp, how large, how old and from where it is, and in a sentence why it is or is not the one. The best has a check and the main button. Its raw name is there for those who read such names, last and quiet. Of a hundred that will not do, six are shown.
+On a title's page, asking and stopping are one choice: *Everything*, *Only new episodes*, *Nothing more*. What can be done with one episode unfolds under it, with what is really in its file: how sharp and large, which languages, where it is. One that is looked for can be left alone by itself: *Stop looking*. A list of copies says of each how sharp, how large, how old and from where it is, whether it is a torrent when somebody has both kinds of site, and in a sentence why it is or is not the one. The best has a check and the main button. Its raw name is there for those who read such names, last and quiet. Of a hundred that will not do, six are shown.
 
 ## Signing in
 
-After a wrong password one quiet line says how to make another: *On the machine arrtery runs on, "arrtery --new-password" makes another.* There is no link to press, because arrtery has nobody to send it to.
+After a wrong password one quiet line says how to make another: *Somebody at the machine arrtery runs on can make a new one: arrtery owner reset. With Docker: docker exec arrtery arrtery owner reset.* There is no link to press, because arrtery has nobody to send it to. It names both, because a stranger at the door is not told how arrtery was installed.
 
 ## Subtitles
 

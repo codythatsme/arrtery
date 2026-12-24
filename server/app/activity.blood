@@ -224,7 +224,7 @@ fn drop_order(req: http.Request) -> http.Response needs { Asking, core.Ledger } 
 // ---- copies to choose from
 
 @derive(std.Json) struct OffersSaid { unit: u64, looking: bool, at: Option<u64>, offers: Vec<OfferSaid>, snag: Option<SnagSaid> }
-@derive(std.Json) struct OfferSaid { id: str, name: str, look: Option<str>, bytes: u64, posted: Option<u64>, source: str, verdict: str, said: str }
+@derive(std.Json) struct OfferSaid { id: str, name: str, look: Option<str>, bytes: u64, posted: Option<u64>, source: str, way: Option<str>, verdict: str, said: str }
 
 /// What was found this long ago is looked for again when somebody opens the page.
 const LOOK_AGAIN: u64 = 600
@@ -245,6 +245,9 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
     let held = Finds.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) })
     let candidates = candidates_in(held, lexicon_of(f)?).filter({ c => c.read.units.contains(unit) && !(c.read.sure is .No { .. }) })
     let (top, rest): (Vec<OfferSaid>, Vec<OfferSaid>) = ([], [])
+    // The same upload may be there twice. Which way it comes says something only where there are two.
+    let parts: Vec<str> = []
+    for c in all { if is_source(c) && !parts.contains(c.connection.part) { parts.push(c.connection.part.clone()) } }
     for v in core.decide(b, candidates) {
         let c = candidates[v.at]
         let print = core.offer_print(c.source, c.offer.key)
@@ -252,12 +255,14 @@ fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.Db
         let here = !coming && b.is_our_copy(c, unit)
         let word = if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting { .. } }) { "fine" } else { "no" }
         let said = if coming { "It is on its way." } else if here { "This is the copy you have." } else { reasons(v) }
-        let x = OfferSaid { id: offer_id(c.source, c.offer.key), name: c.offer.title.clone(), look: if c.read.look is .Some(k) { .Some(look_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), verdict: word, said }
+        let x = OfferSaid { id: offer_id(c.source, c.offer.key), name: c.offer.title.clone(), look: if c.read.look is .Some(k) { .Some(look_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
         if coming || here { top.push(x) } else { rest.push(x) }
     }
     top.append_move(move rest)
     answer(OffersSaid { unit: unit.n, looking: l.looking, at: if l.at > 0 { .Some(l.at) } else { .None }, offers: top, snag: if l.looking { .None } else { snag_out(l.snag) } })
 }
+/// How an upload comes, in the word that people have for it.
+fn way_of(kind: str) -> str { match kind { "application/x-nzb" => "Usenet", "application/x-bittorrent" | "x-scheme-handler/magnet" => "torrent", _ => "" } }
 /// As deciding sees it when somebody chooses for one unit, whatever has been asked for. One that is here is judged as if
 /// another copy were wanted.
 fn choosing_board(f: store.Folio, a: core.Around, all: Vec<store.Linked>, unit: core.UnitId, now: u64) -> core.Board needs { native.Db, Roots } fails { native.DbTrouble } {

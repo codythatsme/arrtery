@@ -139,7 +139,27 @@ pub fn browse(req: http.Request, media: str) -> http.Response needs { std.sys.Fs
     let wanted = if plain_path(media) is .Some(_) && (try std.sys.Fs.list(media)) is .Ok(_) { media.clone() } else { "/" }
     let pairs = http.parse_query_pairs(std.text.from_utf8_lossy(req.query())) catch { _ => fail bad("path", "That is not a path.") }
     for (key, value) in pairs { if key == "path" && !value.is_empty() { wanted = value.clone() } }
-    let path = plain_path(wanted) ?? { fail bad("path", "That is not a whole path. It should begin with /.") }
+    what_is_there(plain_path(wanted) ?? { fail bad("path", "That is not a whole path. It should begin with /.") })?
+}
+@derive(std.Json) struct NewFolders { path: str, names: Vec<str> }
+/// Makes folders inside one that is there, for whoever begins with nothing. They get the rights of the one around them. One
+/// that is there already is as good. Answers what is there now.
+pub fn new_folders(req: http.Request) -> http.Response needs { native.Disk, std.sys.Fs } fails { No } {
+    let a = body_of<NewFolders>(req)?
+    let path = plain_path(a.path) ?? { fail bad("path", "That is not a whole path. It should begin with /.") }
+    let names = a.names.map({ n => std.text.trim(n) })
+    if names.is_empty() || names.len() > 4 { fail bad("names", "Say what to call it.") }
+    for n in names {
+        if n == "" { fail bad("names", "Say what to call it.") }
+        if n.contains("/") || n.starts_with(".") || n.len() > 200 || !one_line(n) || is_noise(n) { fail No { status: 422, code: "bad_name", said: "A folder cannot be called “$n”. Take letters and numbers.", field: "names" } }
+    }
+    let g = look_at(path, "files")
+    if g.snag is .Some(s) { fail No { status: 422, code: "not_there", said: newly_chosen(path, s), field: "path" } }
+    if !g.writable { fail No { status: 422, code: "not_allowed", said: "arrtery may not put anything into $path. Give the user it runs as permission to write there, or make the folder yourself.", field: "path" } }
+    for n in names { let _ = native.Disk.folder(joined(path, n)) catch { native.DiskTrouble { said, .. } => fail No { status: 422, code: "not_made", said, field: "names" } } }
+    what_is_there(path)?
+}
+fn what_is_there(path: str) -> http.Response needs { std.sys.Fs } fails { No } {
     let found = std.sys.Fs.list(path) catch { std.sys.IoError { kind, .. } => fail match kind {
         .NotFound => No { status: 404, code: "nothing", said: "There is no folder $path.", field: "path" }
         .NotDir => No { status: 400, code: "bad_input", said: "$path is not a folder.", field: "path" }
@@ -159,7 +179,7 @@ pub fn browse(req: http.Request, media: str) -> http.Response needs { std.sys.Fs
         if o == .Equal { a.name.cmp(b.name) } else { o }
     } })
     let up: Option<str> = if path == "/" { .None } else { .Some(std.path.parent(path) ?? "/") }
-    answer(Browse { path, up, folders: all })
+    answer(Browse { path: path.clone(), up, folders: all })
 }
 
 // ---- health

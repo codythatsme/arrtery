@@ -121,6 +121,19 @@ test "a site is called by its name, and no two are called the same" {
     assert call_it(g, [linked("Attic"), linked("Attic (Loft)")]) == "Attic (nas:8080)"
     assert call_it(Typed { name: "Mine", ..g }, [linked("Mine")]) == "Mine"
 }
+test "a site is called what it calls itself, and one of many behind one address says which it is" {
+    let cases: Vec<(str, str, str)> = [
+        // What it calls itself, its address, and what it is called here.
+        ("Harbour Index", "https://api.harbour.example/api", "Harbour Index"), ("", "https://api.harbour.example/api", "harbour.example"), ("Harbour Index", "http://192.0.2.10:5000/2/api", "Harbour Index")
+        ("Prowlarr", "http://192.0.2.10:9696/4/api", "Prowlarr, 4"), ("Prowlarr", "http://192.0.2.10:9696", "Prowlarr"), ("", "http://192.0.2.10:9696/4/api", "192.0.2.10:9696, 4")
+        ("Jackett", "http://nas:9117/api/v2.0/indexers/tidepool/results/torznab/", "tidepool (Jackett)"), ("Jackett", "http://nas:9117/api/v2.0/indexers/all/results/torznab/", "Jackett")
+        ("a name\nwith two lines", "https://harbour.example", "harbour.example"), ("nas/4", "nas/4", "nas/4"), ("", "nas/4", "nas, 4"), ("  ", "", "")
+    ]
+    for (title, address, name) in cases { assert "$title $address: ${site_called(title, address)}" == "$title $address: $name" }
+    // Two of one name are told apart all the same.
+    let t = Typed { part: arrtery.Part { id: "site", name: "A site", role: .Source }, name: "", settings: plain([("address", "https://harbour.example")]), id: .None, earned_name: "" }
+    assert call_it(t, [linked("Harbour Index")], "Harbour Index") == "Harbour Index (harbour.example)"
+}
 fn linked(name: str) -> store.Linked { store.Linked { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: "attic", name: name.clone() }, settings: Map.new() } }
 
 test "what did not work is said under the field that is wrong, with what to do about it" {

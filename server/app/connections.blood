@@ -12,7 +12,7 @@ namespace app
 @derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid>, list: Option<ListSaid> }
 /// Of a list of wishes: where it begins, and how many titles on it are left alone because of that.
 @derive(std.Json, Eq, Show) struct ListSaid { begin: str, passed: u64 }
-@derive(std.Json, Eq, Show) struct Tried { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<OnIt> }
+@derive(std.Json, Eq, Show) struct Tried { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<OnIt>, name: Option<str> = .None }
 
 fn role_word(r: arrtery.Role) -> str {
     match r {
@@ -212,11 +212,33 @@ fn site_name(address: str) -> str {
     host
 }
 
+/// Programs with many sites behind one address. All of those would have the same name, so which one it is belongs to it.
+const HAVE_MANY: [str; 4] = ["prowlarr", "jackett", "nzbhydra", "nzbhydra2"]
+/// Which of the sites behind such an address is meant: "tidepool" of ".../indexers/tidepool/results/torznab", "4" of
+/// "http://nas:9696/4/api". Empty: the address does not say.
+fn site_behind(address: str) -> str {
+    let bits = address.split("?")[0].split("/")
+    for i in 1..bits.len() { if bits[i - 1] == "indexers" && bits[i] != "" && bits[i] != "all" { return bits[i].clone() } }
+    let from: u64 = if address.contains("://") { 3 } else { 1 }
+    for i in from..bits.len() { if bits[i] != "" && std.text.skip_bytes(bits[i], 0, { b => b >= '0' && b <= '9' }) == bits[i].len() { return bits[i].clone() } }
+    ""
+}
+/// What a site is called when nobody says otherwise. `title`: what it calls itself.
+fn site_called(title: str, address: str) -> str {
+    let (host, behind) = (site_name(address), site_behind(address))
+    let clean = title.trim()
+    if clean == "" || !one_line(clean) || std.text.char_count(clean) > 40 { return if host != "" && behind != "" { "$host, $behind" } else { host } }
+    if behind != "" && HAVE_MANY.any({ x => x == std.text.lower(clean) }) { return if number_from(behind) is .Some(_) { "$clean, $behind" } else { "$behind ($clean)" } }
+    clean
+}
+
 /// What a connection is called unless somebody says otherwise. Two never have the same name.
-fn call_it(t: Typed, others: Vec<store.Linked>) -> str {
+fn call_it(t: Typed, others: Vec<store.Linked>, title: str = "") -> str {
     if !t.name.is_empty() { return t.name.clone() }
-    let site = site_name(t.settings.lookup("address") ?? "")
-    let base = if t.part.role is .Source && !site.is_empty() { site.clone() } else { t.part.name.clone() }
+    let address = t.settings.lookup("address") ?? ""
+    let site = site_name(address)
+    let own = if t.part.role is .Source { site_called(title, address) } else { "" }
+    let base = if own != "" { own } else { t.part.name.clone() }
     let taken = others.map({ o => o.connection.name.clone() })
     if !taken.contains(base) { return base }
     for more in [t.earned_name.clone(), site] { if !more.is_empty() && more != base && !taken.contains("$base ($more)") { return "$base ($more)" } }
@@ -239,7 +261,8 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     if word.puts is .Some(p) && nowhere(t.part, p)? is .Some(said) { hints.push(said.clone()) }
     // Paused or full is worth knowing, and it is connected all the same.
     if word.snag is .Some(s) { hints.push(s.said.clone()) }
-    answer(Tried { ok: true, said: it_works(t.part), hints, field: .None, list: word.list })
+    let name: Option<str> = if t.part.role is .Source { .Some(call_it(t, store.connections()?.filter({ c => !(t.id is .Some(id) && id == c.connection.id.n) }), word.title)) } else { .None }
+    answer(Tried { ok: true, said: it_works(t.part), hints, field: .None, list: word.list, name })
 }
 
 /// In words that fit what it is: nobody talks to a "Newznab site", or to messages.
@@ -319,10 +342,10 @@ pub fn reconnect(req: http.Request) -> http.Response needs { native.Db, Doors, N
     let id = number_in(req)?
     let t = read_typed(req, .Some(id))?
     let others = store.connections()?
-    let was = if others.find({ c => c.connection.id.n == id }) is .Some(c) { c.connection.name.clone() } else { "" }
+    let (was, old) = if others.find({ c => c.connection.id.n == id }) is .Some(c) { (c.connection.name.clone(), site_called("", c.settings.lookup("address") ?? "")) } else { ("", "") }
     others.retain({ c => c.connection.id.n != id })
-    // A site's name goes with its address. A name somebody chose stays.
-    let name = if !t.name.is_empty() || (t.part.role is .Source && was.contains(".")) || was.is_empty() { call_it(t, others) } else { was }
+    // A site's address may be its name, and then that goes with it. Any other stays until somebody gives it another.
+    let name = if !t.name.is_empty() || (t.part.role is .Source && old != "" && was.starts_with(old)) || was.is_empty() { call_it(t, others) } else { was }
     if t.begin is .Some(b) { store.begin_list(id, b)? }
     store.reconnect(id, name, t.settings, Now.seconds())?
     kept_now(id)?
