@@ -210,10 +210,27 @@ class Server:
         self.address = "http://127.0.0.1:{}".format(self.port)
 
     def on_a_sick_host(self):
-        """From the next start on: see sick_host.c. The server is built with clang, so there is one."""
-        lib = os.path.join(os.path.dirname(self.home), "sick_host.so")
+        """From the next start on: see sick_host.c."""
+        self.between("sick_host")
+
+    def stays_home(self):
+        """From the next start on nothing leaves this machine, whatever it is told: see stay_home.c. For the build that
+        people run, which does not know the pretend world. Whom it wanted to reach is what `wanted` says."""
+        self.env["STAY_HOME_LOG"] = os.path.join(os.path.dirname(self.home), "stay_home.log")
+        self.between("stay_home")
+
+    def wanted(self):
+        try:
+            with open(self.env["STAY_HOME_LOG"]) as f:
+                return f.read().split()
+        except FileNotFoundError:
+            return []
+
+    def between(self, name):
+        """Puts tests/e2e/<name>.c between the server and its libc. The server is built with clang, so there is one."""
+        lib = os.path.join(os.path.dirname(self.home), name + ".so")
         mac = sys.platform == "darwin"
-        subprocess.run(["clang", "-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib, str(pathlib.Path(__file__).with_name("sick_host.c"))] + ([] if mac else ["-ldl"]), check=True)
+        subprocess.run(["clang", "-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib, str(pathlib.Path(__file__).with_name(name + ".c"))] + ([] if mac else ["-ldl"]), check=True)
         self.env["DYLD_INSERT_LIBRARIES" if mac else "LD_PRELOAD"] = lib
 
     def start(self, wait=20):
