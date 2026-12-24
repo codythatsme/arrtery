@@ -1,0 +1,19 @@
+namespace app
+
+/// Whoever just said that a disk is the right one must not be answered with what was seen before they did.
+test "an answer waits for a look that began, and not only for one that was asked for" {
+    provide { std.sys.Clock.Test, Bell.Silent } { provide { Roots.Watched } {
+        let before = Seen { path: "/media/films", there: false }
+        Roots.begin("films")
+        let _ = Roots.put("films", .Some(before.clone()))
+        Roots.look("films")
+        Roots.begin("films")
+        let at = std.sys.Clock.now()
+        Roots.settle("films", "/media/films", 100)
+        assert std.sys.Clock.now() - at >= 100_000_000
+        let _ = Roots.put("films", .Some(Seen { there: true, ..before }))
+        let then = std.sys.Clock.now()
+        Roots.settle("films", "/media/films", 100)
+        assert std.sys.Clock.now() == then && Roots.seen("films", "/media/films") is .Some(s) && s.there
+    } }
+}
