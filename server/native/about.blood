@@ -1,0 +1,29 @@
+/// What this machine is, who is asking, and which libraries are at work.
+namespace native
+
+/// `system` is "Darwin" or "Linux", as the kernel calls itself. `curl` has everything it is made of, itself first.
+@derive(Eq, Show) pub struct About { system: str, release: str, processor: str, sqlite: str, curl: str }
+/// Somebody with an account on this machine.
+@derive(Eq, Show) pub struct Person { name: str, id: u64, home: str }
+
+pub fn about() -> About needs { C } {
+    let out: Vec<u8> = Vec.filled(1_024, 0)
+    let n = C.about(mut out)
+    let l = text_in(out, n).split("\n")
+    About { system: l.get_cloned(0) ?? "", release: l.get_cloned(1) ?? "", processor: l.get_cloned(2) ?? "", sqlite: l.get_cloned(3) ?? "", curl: l.get_cloned(4) ?? "" }
+}
+
+/// An empty name is whoever runs this.
+pub fn person(name: str) -> Option<Person> needs { C } {
+    let out: Vec<u8> = Vec.filled(1_024, 0)
+    let n = provide { std.mem.Arena } { C.person(std.ffi.CStr.from_str(name) catch { std.Malformed { .. } => return .None }, mut out) }
+    if n <= 0 { return .None }
+    let l = text_in(out, n).split("\n")
+    .Some(Person { name: l.get_cloned(0) ?? "", id: std.num.parse_u64(l.get_cloned(1) ?? "") ?? return .None, home: l.get_cloned(2) ?? "" })
+}
+
+/// The number of whoever a file or folder belongs to. `.None`: it is not there, or nobody may say.
+pub fn owner_of(path: str) -> Option<u64> needs { C } {
+    let n = provide { std.mem.Arena } { C.owner(std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }) }
+    if n < 0 { .None } else { .Some(n.to_u64()) }
+}
