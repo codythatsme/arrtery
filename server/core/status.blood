@@ -37,6 +37,8 @@ pub struct Around {
     filing: Vec<UnitId> = []              // in a `Filing` that is not done, of an order that is still open
     desks: Vec<Desk> = []
     names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
+    again: Vec<UnitId> = []               // here, and the owner wants another copy
+    nowhere: str = ""                     // why nothing can be looked for or fetched at all, if that is so
 }
 
 pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
@@ -44,7 +46,7 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     let in_sight = copies.filter({ f => !f.suspect() && !a.away.contains(f.place.root) })
     if in_sight.len() > 0 {
         let better = a.orders.any({ o => o.replaces && o.is_live() && o.units.contains(u.id) })
-        return Status { is: .Here, said: if better { "Here. A better copy is on its way." } else { said_copy(in_sight) } }
+        return Status { is: .Here, said: if better { "Here. A better copy is on its way." } else if a.again.contains(u.id) { "Here. Another copy is being looked for." } else { said_copy(in_sight) } }
     }
     if copies.len() > 0 {
         let away = copies.any({ f => a.away.contains(f.place.root) })
@@ -65,16 +67,26 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
         let said = if is_asked(t, u, a.wants) { "Waiting for a yes." } else if u.let_go.is_some() { "You let it go." } else { "Nobody asked for it." }
         return Status { is: .Unwanted, said }
     }
-    if !is_out(t, u, now) {
+    if !(sought_from(t, u, a.wants) is .Some(at) && at <= now) {
         let day = u.out.said()
         return Status { is: .NotOut, said: if day == "" { "Nobody knows yet when it comes out." } else { "Comes out on $day." }, next_try: out_at(t, u) }
     }
     let since = hunted_since(t, u, a.wants) ?? now
     let h = a.hunts.find({ h => h.unit == u.id }) ?? Hunt { unit: u.id }
     let due = h.due(since, failed_at(a.tried, u.id))
+    // Whatever was found before, now nothing can come of it.
+    if a.nowhere != "" { return Status { is: .Wanted, said: a.nowhere.clone() } }
+    if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Found. It is fetched when what is ahead of it is done." } else { h.said.clone() } } }
     if h.looked == 0 || h.looked < since || due <= now { return Status { is: .Wanted, said: "Looking for it now.", next_try: .Some(now) } }
-    let said = if h.found == 0 { "Nobody has it right now." } else if h.asks > 0 { "Something was found, and only you can say whether it is this." } else if h.found == 1 { "One upload was found, and it will not do." } else { "${h.found} uploads were found, and none of them will do." }
-    Status { is: .Wanted, said, next_try: .Some(due) }
+    Status { is: .Wanted, said: h.in_words(), next_try: .Some(due) }
+}
+/// What came of the last look.
+fn Hunt.in_words(h: Hunt) -> str {
+    if h.found == 0 { return if h.said == "" { "Nobody has it right now." } else { h.said.clone() } }
+    if h.asks > 0 { return "Something was found, and only you can say whether it is this." }
+    let will_do = h.until > h.looked
+    let said = if will_do { "Something was found that will do if nothing better comes." } else if h.found == 1 { "One upload was found, and it will not do." } else { "${h.found} uploads were found, and none of them will do." }
+    if h.said == "" { said } else { "$said ${h.said}" }
 }
 fn step_in(i: Is) -> u64 {
     match i {

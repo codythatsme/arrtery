@@ -2,12 +2,15 @@
 namespace core
 
 /// What is remembered of looking for one unit.
-@derive(Copy, Eq, Show) pub struct Hunt {
+@derive(Eq, Show) pub struct Hunt {
     unit: UnitId
     looked: u64 = 0                       // when a source was last asked. 0: never
     tries: u32 = 0                        // looks since somebody asked, or since it came out
     found: u32 = 0                        // posts that claimed to be it, last time
     asks: u32 = 0                         // how many of those the owner could settle
+    said: str = ""                        // why the best of them will not do, or not yet
+    until: u64 = 0                        // when it will, if nothing better comes. 0: never
+    turn: bool = false                    // something good was found, and waits for room in the line
 }
 
 /// Minutes, hours, a day, a week, and then every week for good.
@@ -22,8 +25,8 @@ pub fn gap(tries: u32) -> u64 {
 /// From when the unit is looked for: when it was asked for or came out, whichever is later.
 pub fn hunted_since(t: Title, u: Unit, wants: Vec<Want>) -> Option<u64> {
     let since = wanted_since(t, u, wants)?
-    let out = out_at(t, u)?
-    .Some(std.num.max(since, out))
+    let from = sought_from(t, u, wants)?
+    .Some(std.num.max(since, from))
 }
 
 /// When to look next. `failed_at`: when an order for it last came to nothing, for then there is a reason to look at once.
@@ -31,7 +34,8 @@ pub fn Hunt.due(h: Hunt, since: u64, failed_at: u64) -> u64 {
     if h.looked == 0 || h.looked < since { return since }
     if failed_at > h.looked { return failed_at }
     let g = gap(std.num.max(h.tries, 1))
-    h.looked + g + jitter(h.unit, h.tries, g / 5)
+    let next = h.looked + g + jitter(h.unit, h.tries, g / 5)
+    if h.until > h.looked { std.num.min(next, h.until) } else { next }
 }
 /// When an order for the unit last came to nothing. 0: never.
 pub fn failed_at(tried: Vec<Tried>, unit: UnitId) -> u64 {
@@ -42,10 +46,10 @@ pub fn failed_at(tried: Vec<Tried>, unit: UnitId) -> u64 {
     }
     at
 }
-/// The hunt after a look at `now`.
+/// The hunt after a look at `now`. Whoever looked adds why nothing was good enough, if it was not.
 pub fn Hunt.after(h: Hunt, since: u64, found: u32, asks: u32, now: u64) -> Hunt {
     let fresh = h.looked < since
-    Hunt { looked: now, tries: if fresh { 1 } else { std.num.min(h.tries, 1_000) + 1 }, found, asks, ..h }
+    Hunt { unit: h.unit, looked: now, tries: if fresh { 1 } else { std.num.min(h.tries, 1_000) + 1 }, found, asks }
 }
 /// A little later for each unit in its own way, always the same way, so that a hundred units asked for together do
 /// not come back together for ever.

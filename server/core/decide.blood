@@ -35,6 +35,8 @@ pub struct Board {
     title: Title
     units: Vec<Unit>                      // all of its units
     needed: Vec<UnitId>                   // those to look for now
+    again: Vec<UnitId> = []               // these are here, and the owner wants another copy of them
+    early: Vec<UnitId> = []               // these are looked for though they are not out
     urgent: Vec<Urgent> = []              // how much each of them matters. One left out can wait
     have: Vec<File> = []                  // its files
     choice: Choice
@@ -42,6 +44,7 @@ pub struct Board {
     tried: Vec<Tried> = []
     desks: Vec<Desk>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
+    most: u64 = std.u64.MAX               // so many orders are enough for now. The rest waits until there is room
     now: u64
 }
 
@@ -119,6 +122,34 @@ fn compare(a: Verdict, b: Verdict) -> Ordering {
     a.at.cmp(b.at)
 }
 
+/// What a look came to for one unit: what `Hunt` remembers of it.
+@derive(Eq, Show) pub struct Finding {
+    found: u32 = 0                        // posts that claim to be it
+    asks: u32 = 0
+    good: bool = false
+    said: str = ""                        // what is wrong with the one that is nearest to being good
+    until: u64 = 0                        // when that will do, if nothing better comes. 0: never
+}
+pub fn finding(candidates: Vec<Candidate>, verdicts: Vec<Verdict>, unit: UnitId) -> Finding {
+    let f = Finding {}
+    let fewest = std.u64.MAX
+    for v in verdicts {
+        let .Some(c) = candidates.get_view(v.at) else { continue }
+        if !c.read.units.contains(unit) || v.no.any({ n => n is .Other { .. } | .TooEarly }) { continue }
+        f.found += 1
+        if v.good() { f.good = true }
+        if v.ask() { f.asks += 1 }
+        let waits = !v.no.is_empty() && v.no.all({ n => n is .Waiting { .. } })
+        for n in v.no { if waits && n is .Waiting { until, .. } { f.until = if f.until == 0 { until } else { std.num.min(f.until, until) } } }
+        // One that only has to wait is nearer than one with something wrong.
+        let wrong = if waits { 0 } else { v.no.len() }
+        if wrong >= fewest || v.no.is_empty() { continue }
+        fewest = wrong
+        f.said = v.no[0].said()
+    }
+    f
+}
+
 /// What to order, given the verdicts: each needed unit once, from the best post that has it.
 pub fn choose(verdicts: Vec<Verdict>, needed: Vec<UnitId>) -> Vec<Verdict> {
     let done: Vec<UnitId> = []
@@ -191,7 +222,7 @@ fn Board.really_in(b: Board, c: Candidate) -> Vec<UnitId> {
     let held: Vec<UnitId> = []
     for id in c.read.units {
         let .Some(x) = b.unit(id) else { continue }
-        if c.offer.posted > 0 && c.offer.posted < real_from(x) { continue }
+        if c.offer.posted > 0 && c.offer.posted < real_from(x) && !b.early.contains(id) { continue }
         if !held.contains(id) { held.push(id) }
     }
     held
@@ -241,7 +272,7 @@ fn Board.weigh_look(b: Board, c: Candidate, held: Vec<UnitId>, mut v: Verdict) -
 fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v: Verdict) -> () {
     v.units = held.filter({ u => b.needed.contains(u) })
     if v.units.is_empty() {
-        let better = held.filter({ u => b.improves(c, u, look) })
+        let better = held.filter({ u => if b.again.contains(u) { !b.is_our_copy(c, u) } else { b.improves(c, u, look) } })
         if better.is_empty() {
             let had = held.any({ u => b.copy_of(u).is_some() })
             v.no.push(if had && b.advanced.replace_by_itself { No.NotBetter } else { No.Here })
@@ -255,6 +286,8 @@ fn Board.weigh_units(b: Board, c: Candidate, held: Vec<UnitId>, look: u64, mut v
         if worth(n, v.of) == .Not { v.no.push(.MostlyHere { wanted: n, of: v.of }) } else { v.why.push(.Pack { wanted: n, of: v.of }) }
     }
 }
+/// The very one we have, as far as its name says.
+pub fn Board.is_our_copy(b: Board, c: Candidate, id: UnitId) -> bool { b.copy_of(id) is .Some(f) && f.post != "" && same_text(f.post, c.offer.title) }
 /// Only a copy nearer to what was chosen, or a repair of the very one we have, is worth replacing a file for.
 fn Board.improves(b: Board, c: Candidate, id: UnitId, look: u64) -> bool {
     if !b.advanced.replace_by_itself { return false }
