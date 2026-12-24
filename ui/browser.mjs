@@ -975,9 +975,9 @@ if (real) {
     await p.picture('evening-5-title');
   });
 
-  // All of it in one evening, on a phone: a film is asked for, found, fetched and put in its place, though its first upload
-  // is gone for good; somebody watches it; a friend asks for a show; a name could be two films; and an episode airs and
-  // arrives by itself.
+  // All of it in one evening, on a phone: a film is asked for, found, fetched and put in its place, though what Usenet has of
+  // it is gone for good and a torrent steps in; its subtitles come; somebody watches it; a friend asks for a show; a name
+  // could be two films; a show is counted in two ways; and an episode airs and arrives by itself.
   const plays_it = async (title) => {
     for (const end = Date.now() + 60000; Date.now() < end; await sleep(500)) if ((await told('library')).plex.files.some((f) => f.path.includes(title))) return;
     throw new Error(`Plex has not noticed ${title}`);
@@ -1006,6 +1006,7 @@ if (real) {
     await p.picture('one-product-06-ready');
     await p.press('Open Copperwing', 'link');
     await p.see('Copperwing (2025) - 1080p.mkv');
+    await p.until('its subtitles', async () => /English\s+Beside it, from arrtery.*Dutch\s+Beside it, from arrtery/s.test(await p.words()), 40000);
     await p.picture('one-product-07-title');
     await plays_it('Copperwing (2025)');
 
@@ -1038,26 +1039,36 @@ if (real) {
     await p.press('Activity', 'link');
     await p.until('it to arrive', async () => /Harbour Nine is ready to watch\./.test(await p.words()), 60000);
 
+    await told('sab', { seconds: 1 });
+    await p.press('Library', 'link');
+    await replace(p, 'Search for a film or show', 'orbital');
+    await p.press('Orbital Janitors, 2025, Show. Not in your library', 'link');
+    await p.press('Get all of it', 'button');
+    await p.see('Orbital Janitors is on the list.');
+    await p.until('all of it to be here', async () => (await p.run(`fetch('api/titles?words=orbital').then((r) => r.json())`)).titles[0]?.status === 'here', 90000);
+    await p.picture('one-product-12-counted');
+    await p.press('Activity', 'link');
+
     await told('clock', { advance: '95m' });
     await p.until('the episode of tonight', async () => /The Tidewater Office, season \d+, episode \d+[^.]* is ready to watch\./.test((await p.words()).replace(/\s+/g, ' ')), 60000);
-    await p.picture('one-product-12-aired');
+    await p.picture('one-product-13-aired');
     await p.press('Home', 'link');
     await p.see('The Tidewater Office');
-    await p.picture('one-product-13-evening');
+    await p.picture('one-product-14-evening');
     await plays_it('The Tidewater Office');
   });
   // And the morning after, at a desk.
   plays['one-product-desk'] = () => visit({ size: [1280, 800] }, async (p) => {
     await signIn(p);
     await p.see('The Tidewater Office');
-    await p.picture('one-product-14-desk-home');
+    await p.picture('one-product-15-desk-home');
     await p.press('Activity', 'link');
     await p.see('ready to watch.');
-    await p.picture('one-product-15-desk-activity');
+    await p.picture('one-product-16-desk-activity');
     await p.press('Library', 'link');
     await p.press(await named(p, 'Eleven Doors Down', 'link'), 'link');
     await p.see('teodorv');
-    await p.picture('one-product-16-desk-show');
+    await p.picture('one-product-17-desk-show');
   });
 
   // Somebody who knows better than arrtery: a copy chosen by hand, then another one, and then none at all.
