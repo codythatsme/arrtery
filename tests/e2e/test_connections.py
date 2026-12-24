@@ -390,11 +390,29 @@ class Hostile(Secrets):
         self.assertIn("leaves", s["said"])
         self.assertIsNone(self.snag(good))
         asked = len(self.world.asked("newznab"))
-        self.world("clock", advance="6h")
+        self.world("clock", advance="40m")
         self.never(lambda: len(self.world.asked("newznab")) > asked, wait=3)
         # Saved again it is asked again.
         self.api("PUT", "/api/connections/{}".format(bad), self.site())
         self.eventually(lambda: self.snag(bad) is None, what="it to be well")
+
+    def test_nobody_is_left_alone_for_good(self):
+        """Whoever was being asked when arrtery ended for another reason comes back without its owner."""
+        id = self.connect(self.site())["id"]
+        self.eventually(lambda: self.quiet("newznab"))
+        self.server.kill()
+        self.world("trouble", service="newznab", how="slow", seconds=15)
+        for _ in range(3):
+            asked = len(self.world.asked("newznab"))
+            self.server.start()
+            self.eventually(lambda: len(self.world.asked("newznab")) > asked, what="it to be asked")
+            self.server.kill()
+        self.world("trouble", method="DELETE")
+        self.server.start()
+        s = self.eventually(lambda: self.snag(id), what="it to be left alone")
+        self.assertAlmostEqual(s["until"] - self.world("clock")["now"], 3600, delta=60)
+        self.world("clock", advance="61m")
+        self.eventually(lambda: self.snag(id) is None, what="it to be well")
 
     def test_somebody_who_wants_quiet_for_days_is_not_waited_for(self):
         for part in ("tvmaze", "tmdb"):
