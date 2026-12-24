@@ -57,7 +57,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
         why: "It keeps a household’s films and shows present, playable and subtitled. It is free, and so is its source: MIT.".into(),
         body: col().w_full().gap(44.0).child(upkeep::updates(m, l)).child_if(upkeep::build(m, l)).child(
             col().w_full().gap(16.0).child(l.heading("With thanks to")).child(list.child(hair(l))).child(row().w_full().child(
-                Button::new("licences", "Every licence, word for word", Loud::Plain).small().go(l, |m: &mut Model, tx: &mut Tx| {
+                Button::new("licences", "Every licence, word for word", Loud::Soft).small().go(l, |m: &mut Model, tx: &mut Tx| {
                     let _ = tx.open_url(&m.api.address_of("licences.txt"));
                 }),
             )),
