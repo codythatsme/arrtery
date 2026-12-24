@@ -8,7 +8,7 @@ arrtery is one program that you open in a browser. It runs on the machine your f
 | [Linux, without Docker](#linux-without-docker) | you have a Linux machine and like things plain |
 | [A Mac](#a-mac) | your films hang on a Mac with Apple silicon |
 
-You need: 100 MB of memory or so, a folder with room for films, and something that can search and download, which arrtery asks for when it starts. It brings nothing to watch.
+You need: little memory (about 100 MB, most of it for a moment while you sign in), a folder with room for films, and something that can search and download, which arrtery asks for when it starts. It brings nothing to watch.
 
 > arrtery is not released yet, so the addresses below lead nowhere until it is. [Building it yourself](../CONTRIBUTING.md#one-command) works today: `./dev build` leaves the same archive in `out/`, and `./install.sh --from out` installs it.
 

@@ -99,6 +99,8 @@ Every line leads to one question on a page of its own, laid out the same everywh
 - What cannot be taken back asks once more, in place, with what is lost and what is not. The harmless answer has the keyboard. The other one is in ink like any main button: red still means moving.
 - What the screen changes at once, it changes back when the server says no, and says why.
 - An order is two buttons beside each line, not something to drag.
+- What keeps arrtery itself in order is under *You*: a backup each day, and in *About* whether there is a newer version. That one is no trouble and never amber: it is said once, with what to do about it, and only to whoever switched it on.
+- *About* has one line that says exactly which arrtery this is, ready to be copied into a report.
 
 ## A press answers at once
 
@@ -145,6 +147,8 @@ On a title's page, asking and stopping are one choice: *Everything*, *Only new e
 ## Before the app is there
 
 The app is five megabytes, and a phone far from home needs half a minute for them. What it will say first is known after two small answers, so `web/index.html` says it meanwhile, where it will stand: at 1.6 megabits after about a second and a half. `ui/browser.mjs far` fails when it takes longer than two.
+
+**The plain page** (`/plain`, `server/app/plain.blood`) is what is left when the app cannot load at all. It has our colours and the system's letters, needs no script, and does two things: signing in, and saying how everything is in the words of Settings. The page that waits for the app leads to it when the app does not come.
 
 ## Letters and numbers
 
