@@ -38,63 +38,76 @@ slot=("$py" tools/slot.py)
 alone=("$py" tools/slot.py --alone)
 
 # --- Running parts side by side -------------------------------------------------------------------------------
-# `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits, and says how each went:
-# one line for what is fine, the end of the log for what is not. A part whose first word is "skip" was not run and
-# says why; a last line that begins with "= " is a summary worth showing. `./dev verify` lets nothing be skipped but the
-# tests that tests/not-yet.txt names.
+# `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits for all of them. How each went is
+# said as soon as it is known: one line for what is fine, the end of the log for what is not. A part whose first word is
+# "skip" was not run and says why; a last line that begins with "= " is a summary worth showing. `./dev verify` lets nothing be
+# skipped but the tests that tests/not-yet.txt names. `wait_for NAME…` waits for those only.
 names=() pids=() failed=0 ran=0
-# Most of them wait for a clock most of the time, so there may be as many as there are processors, and never fewer than six.
-most=${ARRTERY_PARTS:-$("$py" -c 'import os; print(max(6, os.cpu_count() or 0))')}
+# Most of them wait for a clock most of the time, so there may be more than there are processors, and never fewer than six.
+most=${ARRTERY_PARTS:-$("$py" -c 'import os; print(max(6, (os.cpu_count() or 0) * 3 // 2))')}
 
 line() { printf '%-5s %-22s %5s  %s\n' "$1" "$2" "$3" "$4"; }
 skip() { line skip "$1" "" "$2"; }
 
 part() {
-  local name=$1 running=$most pid
+  local name=$1
   shift
-  while [ "$running" -ge "$most" ]; do
-    running=0
-    for pid in ${pids[@]+"${pids[@]}"}; do kill -0 "$pid" 2>/dev/null && running=$((running + 1)); done
-    [ "$running" -ge "$most" ] && sleep 0.1
-  done
+  while tell_ended; [ "${#names[@]}" -ge "$most" ]; do sleep 0.1; done
   rm -f "$logs/.$name.done"
   (
     began=$SECONDS
     "$@" >"$logs/$name.log" 2>&1 </dev/null
-    echo "$? $((SECONDS - began))s" >"$logs/.$name.done"
+    echo "$? $((SECONDS - began))s" >"$logs/.$name.end" && mv "$logs/.$name.end" "$logs/.$name.done"
   ) &
   names+=("$name") pids+=($!)
 }
 
-finish() {
-  local i name code took said
+# Says how those went that have ended, and forgets them.
+tell_ended() {
+  local i left_names=() left_pids=()
   for i in ${names[@]+"${!names[@]}"}; do
-    name=${names[$i]}
-    wait "${pids[$i]}" 2>/dev/null
-    code=1 took=""
-    [ -f "$logs/.$name.done" ] && read -r code took <"$logs/.$name.done"
-    rm -f "$logs/.$name.done"
-    said=$(tail -n 1 "$logs/$name.log" | sed -n 's/^= //p')
-    if [ "${ARRTERY_STRICT:-}" = 1 ] && [ "$code" = 0 ]; then
-      if head -n 1 "$logs/$name.log" | grep -q '^skip ' || [ "${said#0 }" != "$said" ]; then
-        echo "Nothing was run here, and ./dev verify wants everything." >>"$logs/$name.log"
-        code=1
-      fi
-    fi
-    if [ "$code" = 0 ] && head -n 1 "$logs/$name.log" | grep -q '^skip '; then
-      skip "$name" "$(head -n 1 "$logs/$name.log" | sed 's/^skip [^:]*: //')"
-    elif [ "$code" = 0 ] && [ "${said#0 }" != "$said" ]; then
-      skip "$name" "$said"
-    elif [ "$code" = 0 ]; then
-      ran=$((ran + 1))
-      line ok "$name" "$took" "$said"
+    if [ -f "$logs/.${names[$i]}.done" ] || ! kill -0 "${pids[$i]}" 2>/dev/null; then
+      wait "${pids[$i]}" 2>/dev/null
+      tell "${names[$i]}"
     else
-      failed=1
-      line FAIL "$name" "$took" "$logs/$name.log"
-      tail -n "${ARRTERY_TAIL:-40}" "$logs/$name.log" | sed 's/^/      | /'
+      left_names+=("${names[$i]}") left_pids+=("${pids[$i]}")
     fi
   done
-  names=() pids=()
+  names=(${left_names[@]+"${left_names[@]}"}) pids=(${left_pids[@]+"${left_pids[@]}"})
+}
+
+tell() {
+  local name=$1 code=1 took="" said
+  [ -f "$logs/.$name.done" ] && read -r code took <"$logs/.$name.done"
+  rm -f "$logs/.$name.done"
+  said=$(tail -n 1 "$logs/$name.log" | sed -n 's/^= //p')
+  if [ "${ARRTERY_STRICT:-}" = 1 ] && [ "$code" = 0 ]; then
+    if head -n 1 "$logs/$name.log" | grep -q '^skip ' || [ "${said#0 }" != "$said" ]; then
+      echo "Nothing was run here, and ./dev verify wants everything." >>"$logs/$name.log"
+      code=1
+    fi
+  fi
+  if [ "$code" = 0 ] && head -n 1 "$logs/$name.log" | grep -q '^skip '; then
+    skip "$name" "$(head -n 1 "$logs/$name.log" | sed 's/^skip [^:]*: //')"
+  elif [ "$code" = 0 ] && [ "${said#0 }" != "$said" ]; then
+    skip "$name" "$said"
+  elif [ "$code" = 0 ]; then
+    ran=$((ran + 1))
+    line ok "$name" "$took" "$said"
+  else
+    failed=1
+    line FAIL "$name" "$took" "$logs/$name.log"
+    tail -n "${ARRTERY_TAIL:-40}" "$logs/$name.log" | sed 's/^/      | /'
+  fi
+}
+
+finish() { while tell_ended; [ "${#names[@]}" -gt 0 ]; do sleep 0.1; done; }
+
+wait_for() {
+  local name
+  for name in "$@"; do
+    while tell_ended; case " ${names[*]-} " in *" $name "*) ;; *) false ;; esac; do sleep 0.1; done
+  done
 }
 
 found_any() {
@@ -184,12 +197,19 @@ ready_server() {
   [ -x out/arrtery ]
 }
 
+begun=""
 e2e_parts() {
-  local file name
-  for file in tests/e2e/test_*.py; do
-    name=$(basename "$file" .py)
-    part "e2e-${name#test_}" "$py" tools/unit.py "$file" "$@"
-  done
+  # The longest first, so that none of them is left over in the end.
+  local name long="fetching recognition disasters careful first_run in_a_browser one_product evening watching wishing choosing"
+  for name in $long $(ls tests/e2e | sed -n 's/^test_\(.*\)\.py$/\1/p'); do e2e_part "$name" "$@"; done
+}
+e2e_part() {
+  local name=$1 file=tests/e2e/test_$1.py
+  shift
+  case " $begun " in *" $name "*) return ;; esac
+  [ -f "$file" ] || return 0
+  begun="$begun $name"
+  part "e2e-$name" "$py" tools/unit.py "$file" "$@"
 }
 
 machine_parts() {
@@ -250,14 +270,20 @@ case $command in
     part setup "$py" tools/fetch.py; finish
     rm -rf out/arrtery out/arrtery-release out/web
     export ARRTERY_RELEASE=$PWD/out/arrtery-release ARRTERY_PACKED=$PWD/out
-    # What is built is built beside the tests that need none of it. What takes longest begins first.
-    if [ "$failed" = 0 ]; then part build-server build_server; part build-ui build_ui; check_parts; test_parts; fi
-    part build-release build_release
-    finish
-    if [ -x out/arrtery-release ]; then part pack pack; finish; else skip pack "something it needs did not build"; fi
-    # Go on after a failure: one run should say everything that is wrong.
-    part ui-played play_pictures; part ui-drawn draw_pictures
+    # Everything begins as soon as what it needs is built, and goes on after a failure: one run should say all that is wrong.
+    if [ "$failed" = 0 ]; then
+      part build-server build_server; part build-ui build_ui; part build-release build_release
+      check_parts; test_parts
+      wait_for build-server build-ui
+    fi
+    begun=release      # it wants what is packed
     if [ -x out/arrtery ]; then e2e_parts; else skip e2e "the server did not build"; fi
+    part ui-played play_pictures; part ui-drawn draw_pictures
+    wait_for build-release
+    if [ -x out/arrtery-release ]; then
+      part pack pack; wait_for pack
+      begun=""; e2e_part release
+    else skip pack "something it needs did not build"; fi
     finish ;;
   *) echo "there is no ./dev $command"; echo; usage; exit 2 ;;
 esac
