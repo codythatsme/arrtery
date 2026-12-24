@@ -189,7 +189,11 @@ def sab(world, method, rest, ask):
 
 def sharer(name):
     def look(world, method, rest, ask):
-        if method == "POST":
+        if method == "POST" and rest == "add":
+            # A person adds a post by hand: {post, site?, folder?}
+            t, client = world.swarm.of(need(world.post(ask.get("post")), "no post {}".format(ask.get("post"))), ask.get("site", "tide")), world.sharers[name]
+            client.add(t.body, "", os.path.join(client.folder, ask.get("folder", "")))
+        elif method == "POST":
             world.sharers[name].set(ask)
             world.tick()
         return world.sharers[name].about()
