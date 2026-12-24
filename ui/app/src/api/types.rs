@@ -197,8 +197,8 @@ answers! {
     Films { count: u64, bytes: u64 }
     Shows { count: u64, episodes: u64, bytes: u64 }
     Day { day: String, minutes: u32, plays: u32 }
-    /// `found`: it was in the folders already when arrtery came.
-    Fresh { title: TitleRef, label: Option<String>, at: i64, found: bool }
+    /// `found`: it was in the folders already when arrtery came. `recent`: it came out in the last two weeks.
+    Fresh { title: TitleRef, label: Option<String>, at: i64, found: bool, recent: bool }
     Soon { title: TitleRef, label: Option<String>, day: String }
 
     News { news: Vec<Item>, next: Option<String> }

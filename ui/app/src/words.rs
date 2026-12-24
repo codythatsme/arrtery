@@ -379,6 +379,14 @@ pub fn root(id: &str, path: &str) -> String {
     }
 }
 
+/// "Harbour Lights (2021)". Where two could be meant, the year is what tells them apart.
+pub fn with_year(title: &TitleRef) -> String {
+    match title.year {
+        Some(year) => format!("{} ({year})", title.title),
+        None => title.title.clone(),
+    }
+}
+
 /// "The Lantern Keepers, season 2, episode 5".
 pub fn in_full(title: &TitleRef, label: Option<&str>) -> String {
     match label {

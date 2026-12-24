@@ -320,6 +320,10 @@ The web server has one thread for the network and four workers for whatever touc
 
 On `SIGTERM` it takes no new requests, gives those under way five seconds, ends every request to the outside and stops. For a disk that hangs it does not wait. On anything worse it loses nothing that was said to be saved. Two servers never share a folder: the first holds a lock in it.
 
+**A clock that is wrong.** Everything that is remembered has its time from the clock on the wall (`Now.seconds`), and that one can be set, or begin the day in 1970 on a board without a battery. What has happened cannot have happened tomorrow: when the clock goes back, and once after each start, moments that lie ahead become now (`store.nothing_from_tomorrow`), or what was asked for "in three weeks" would be looked for in three weeks. When it goes forward, or the machine was asleep, nobody has waited for all that time, so no order counts as standing still for it (`core.clock_moved`). Which of the two it was says the clock that only runs (`Now.running`).
+
+**Killed at any moment.** `tests/e2e/test_dying.py` ends the real server at every place on the way that has a name (`server/app/strings.blood`), and at random ones, starts it again, and looks whether what it says is so. `tests/e2e/test_disasters.py` does the same to everything around it. An order is marked as `begun` before its grabber hears of it. When such an order is not found after a start, that is believed only at the second look, five seconds later: a finished job goes from one list of its client to another, and for a moment it is in neither.
+
 What goes wrong is one line on standard error with the word `problem:` in it. Before it can start at all, the same line is the last one, and it ends with 1.
 
 ## Storage

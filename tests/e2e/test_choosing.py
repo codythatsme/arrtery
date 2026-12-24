@@ -173,7 +173,7 @@ class Better(Fetching):
         self.ready(id)
         had = self.on_disk(self.films)
         old = os.stat(os.path.join(self.films, had[0])).st_ino
-        name = [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if x["verdict"] == "here"][0]
+        name = self.eventually(lambda: [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if x["verdict"] == "here"])[0]
         self.world("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
         self.world("clock", advance="4h")
         s = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"], wait=30)

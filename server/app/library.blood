@@ -553,6 +553,9 @@ fn news(req: http.Request) -> http.Response needs { native.Db } fails { native.D
     answer(NewsSaid { news: lines.map({ l => NewsLine { id: l.id, at: l.at, kind: l.what.clone(), said: l.said.clone(), title: l.title } }), next })
 }
 
+/// A film or an episode that came out so many days ago is new, and not only new here.
+const RECENT: u64 = 14
+
 fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.DbTrouble } {
     let now = Now.seconds()
     // An evening belongs to the day that the people here call it by.
@@ -573,7 +576,7 @@ fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.Db
     for m in soon { if !ids.contains(m.title) { ids.push(m.title) } }
     let cards = store.cards_of(ids)?
     let fresh: Vec<FreshSaid> = []
-    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), at: m.at, found: m.found }) } }
+    for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), at: m.at, found: m.found, recent: m.day != "" && m.day >= day_text(today - std.num.min(today, RECENT)) }) } }
     let coming: Vec<SoonSaid> = []
     for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), day: m.day.clone() }) } }
     answer(OverviewSaid { films: FilmsSaid { count: t.films, bytes: t.film_bytes }, shows: ShowsSaid { count: t.shows, episodes: t.episodes, bytes: t.show_bytes }, free_bytes: free_room()?, days, fresh, soon: coming })

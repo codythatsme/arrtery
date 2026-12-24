@@ -13,6 +13,7 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 ./dev run                  # everything on http://localhost:4747, with an untidy collection to set it up with
 ./dev look                 # only the app, with example data, on http://localhost:4749
 ./dev build                # what people run: out/arrtery-release and out/web
+./dev week                 # a simulated week in half an hour: does anything grow, or get stuck? Not part of verify
 ./dev verify               # all of the above. CI runs exactly this.
 ```
 

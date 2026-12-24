@@ -28,7 +28,7 @@ class Killed(Fetching):
                 new = len(self.added()) - before
                 self.assertLessEqual(new, 1 if when != "before" else 2, self.added())
         self.assertEqual(len(self.on_disk(self.films)), 4)
-        self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
+        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [], what="what came along to be tidied up")
 
     def test_again_and_again_while_a_season_comes_in(self):
         self.world("sab", seconds=2)
@@ -148,7 +148,7 @@ class Contract(Theirs):
         self.by_hand("Copperwing.2025.2160p.WEB-DL.H.265-THEIRS")
         film = self.ask_for("copperwing")
         have = self.ready(film)
-        name = [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "here"][0]
+        name = self.eventually(lambda: [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "here"])[0]
         self.world("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
         self.world("clock", advance="4h")
         lost, show = self.ask_for("gravelmouth"), self.ask_for("halvorsens-hage")
@@ -156,6 +156,8 @@ class Contract(Theirs):
         questions = self.eventually(lambda: len({q["kind"] for q in self.api("GET", "/api/questions")["questions"]}) == 2 and self.api("GET", "/api/questions")["questions"], wait=60)
         strays = self.eventually(lambda: self.api("GET", "/api/strays")["strays"])
         suggested = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"])
+        # Every upload of one of them is dead, and each has its turn.
+        self.eventually(lambda: "Looking for it now" not in self.units(lost)[""]["said"] and self.units(lost)[""]["status"] == "wanted", wait=90, every=0.3)
         self.world("sab", seconds=600)
         coming = self.ask_for("button-museum")
         orders = self.eventually(lambda: any(o["title"]["id"] == coming and o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)
@@ -165,8 +167,8 @@ class Contract(Theirs):
                 "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["title"]["id"] == coming)}
         seen = []
         rows = [r for r in example("index.json") if r["ask"].split(" ")[1].startswith(("/api/orders", "/api/units", "/api/questions", "/api/strays", "/api/suggestions")) or "early" in (r.get("body") or {})]
-        # What only asks goes first: the others change what there is to say.
-        for row in sorted(rows, key=lambda r: not r["ask"].startswith("GET")):
+        # What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
+        for row in sorted(rows, key=lambda r: (not r["ask"].startswith("GET"), "/suggestions" not in r["ask"])):
             method, path = row["ask"].split(" ")
             if path in ("/api/questions/d3", "/api/questions/n7"):
                 continue        # test_everything_gone_at_once_is_a_question and test_a_namesake_is_asked_about_once

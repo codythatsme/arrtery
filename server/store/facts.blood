@@ -35,6 +35,7 @@ fn put_facts_row(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, n
     let _ = tx.run(sql"INSERT INTO facts(title, catalogue, name, year, words, sorted, about, poster, language, country, minutes, out, ended, namesake, fetched, due) VALUES ($id, $catalogue, ${f.name.title}, ${f.name.year}, ${core.plain_words(f.name.title)}, ${core.sort_words(f.name.title)}, ${f.about}, ${f.poster}, ${f.language}, ${f.country}, ${f.minutes}, ${f.out}, ${f.ended}, $namesake, $now, $due) ON CONFLICT(title, catalogue) DO UPDATE SET name = excluded.name, year = excluded.year, words = excluded.words, sorted = excluded.sorted, about = excluded.about, poster = excluded.poster, language = excluded.language, country = excluded.country, minutes = excluded.minutes, out = excluded.out, ended = excluded.ended, namesake = excluded.namesake, fetched = excluded.fetched, due = excluded.due")?
 }
 
+@derive(sql.Row) struct NumberedRow { kind: str, key: str, value: str }
 /// Keeps what a catalogue said, in place of what it said before. Units stay what they are, however they are counted
 /// now, and one that has a file, a want, an order or a play stays even when the catalogue has dropped it.
 /// `.None`: the title is gone meanwhile.
@@ -43,6 +44,13 @@ pub fn keep_facts(title: core.TitleId, catalogue: str, f: arrtery.Facts, namesak
         let id = title.n
         let lead = tx.column<str>(sql"SELECT lead FROM title WHERE id = $id")?
         if lead.is_empty() { return .None }
+        // The news may have called it "A film (tmdb 8)", because somebody asked for a number.
+        let unnamed = tx.value<u64>(sql"SELECT count(*) FROM facts WHERE title = $id")? == 0
+        let numbers = if unnamed { tx.rows<NumberedRow>(sql"SELECT t.kind, i.key, i.value FROM title t JOIN ident i ON i.title = t.id WHERE t.id = $id")? } else { [] }
+        for n in numbers {
+            let called = nameless(arrtery.Name { kind: if n.kind == "film" { .Film } else { .Show }, title: "", ids: [arrtery.Pair { key: n.key.clone(), value: n.value.clone() }] })
+            tx.run(sql"UPDATE news SET said = replace(said, $called, ${f.name.title}) WHERE title = $id")?
+        }
         put_facts_row(mut tx, id, catalogue, f, namesake, now, now)?
         tx.run(sql"DELETE FROM ident WHERE title = $id AND catalogue = $catalogue")?
         for p in f.name.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, $catalogue, ${p.key}, ${p.value})")? }
