@@ -104,7 +104,7 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
         (
             "GET /api/orders",
             with("orders.json", |o| {
-                o["now"][0]["id"] = "o118".into();
+                o["now"][0]["question"] = "e118-1f3c".into();
                 o["now"][0]["status"] = "ordered".into();
             }),
         ),
@@ -142,10 +142,31 @@ fn a_server_without_questions_or_strays_is_no_trouble() {
     see(&rt, "This comes later.");
 }
 
+/// Ten downloads that vanished together are one question, not ten.
+#[test]
+fn what_vanished_is_said_once() {
+    let orders = with("orders.json", |o| {
+        for it in o["now"].as_array_mut().unwrap() {
+            it["question"] = "d3".into();
+            it["status"] = "ordered".into();
+            it["said"] = "Everything in SABnzbd vanished at once. Did you remove it?".into();
+            it["snag"] = Value::Null;
+            it["left_s"] = Value::Null;
+        }
+    });
+    let stage = Stage::new(&[("GET /api/questions", question(2)), ("GET /api/orders", orders)]);
+    let mut rt = open(&stage, Route::Activity);
+    see(&rt, "Three things wait for a word from you.");
+    let ways = |rt: &Runtime<Model>| rt.elements().iter().filter(|e| e.role == "button" && e.key.as_deref() == Some("answer")).count();
+    assert_eq!(ways(&rt), 0);
+    press_starting(&mut rt, "link", "Did you remove everything from SABnzbd?");
+    see(&rt, "Did you remove these?");
+}
+
 #[test]
 fn the_page_of_a_title_asks_for_its_password_as_well() {
     let orders = with("orders.json", |o| {
-        o["now"][0]["id"] = "o112".into();
+        o["now"][0]["question"] = "p112".into();
         o["now"][0]["status"] = "ordered".into();
     });
     let title = with("title.json", |t| t["seasons"][0]["units"][4]["status"] = "ordered".into());

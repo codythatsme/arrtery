@@ -25,7 +25,8 @@ impl Model {
     }
     /// What an order waits for the owner to say.
     pub fn question_about(&self, o: &Order) -> Option<&Question> {
-        self.questions_open().find(|q| q.order.as_deref() == Some(o.id.as_str()))
+        let id = o.question.as_deref()?;
+        self.questions_open().find(|q| q.id == id)
     }
     /// Ends an order. `next`: and tries another copy.
     pub fn drop_order(&mut self, id: &str, next: bool, tx: &mut Tx) {
@@ -84,7 +85,9 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         (Some(1), _) => "One thing is on its way.".into(),
         (Some(n), _) => format!("{} things are on their way.", words::number(n)),
     };
-    let here: Vec<String> = asking.iter().filter_map(|o| m.question_about(o)).map(Question::key).collect();
+    // What vanished all at once is one question about many of these, and stays one line.
+    let here: Vec<String> =
+        asking.iter().filter_map(|o| m.question_about(o)).filter(|q| q.kind != Doubt::Downloads).map(Question::key).collect();
     let mut left = col()
         .key("left")
         .grow(1.0)
@@ -227,7 +230,11 @@ fn page_of(l: &Look, title: &TitleRef) -> El {
 /// The way to what an order waits for, when only the owner can say it.
 pub fn answer(m: &Model, l: &Look, o: &Order, what: &str) -> Option<El> {
     let q = m.question_about(o)?;
-    let words = if q.kind == Doubt::Password { "Give the password" } else { "Say which episode it is" };
+    let words = match q.kind {
+        Doubt::Password => "Give the password",
+        Doubt::Downloads => return None,
+        _ => "Say which episode it is",
+    };
     let key = q.key();
     let button = Button::new("answer", words, Loud::Main).small().label(format!("{words}: {what}"));
     Some(button.go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx)))

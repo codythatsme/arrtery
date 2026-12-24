@@ -69,7 +69,7 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 
 | | | |
 |---|---|---|
-| `GET` | `/api/orders` | What is being fetched and what is next, with progress and reasons. |
+| `GET` | `/api/orders` | What is being fetched and what is next, with progress and reasons. `question` is the `id` of one of `/api/questions`, for an order that waits for the owner. |
 | `DELETE` | `/api/orders/{id}` | `?then=next\|stop` |
 | `GET` | `/api/strays` | Finished things in a grabber that nobody ordered, 50 at most. `title` and `label` say what each looks like, and are null when nothing we know fits. `can_file` says whether it can go into the library. |
 | `POST` | `/api/strays/{id}` | `{do: "file" \| "forget"}`: into the library, or not shown again. Forgetting deletes nothing. With `units` it is these, whatever its name says. |

@@ -202,11 +202,16 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
 
     let was = w.t.clone()
     let settled = store.strays_settled(id)?
-    if r.met && !settled.is_empty() { store.tidy_strays(id, r.strays.map({ j => j.id.clone() }))? }
+    let mine = core.Ledger.running(.Some(c.connection.id))?
+    if r.met && !settled.is_empty() {
+        // One that is being filed is nobody's stray for a while, and would be one again when that is done.
+        let there = r.strays.map({ j => j.id.clone() })
+        for o in mine { if o.job is .Some(j) { there.push(j.id.clone()) } }
+        store.tidy_strays(id, there)?
+    }
     w.t = Tended { id, met: was.met || r.met, looked: true, snag: r.snag.clone(), strays: if r.met { r.strays.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.strays.clone() } }
     Desks.put(w.t)
 
-    let mine = core.Ledger.running(.Some(c.connection.id))?
     let news = w.note(mine)
     let turned = !was.met && w.t.met || said_of(was.snag) != said_of(w.t.snag)
     if w.t.strays.map({ j => j.id.clone() }) != was.strays.map({ j => j.id.clone() }) { Bell.changed(["strays"]) }
@@ -236,7 +241,7 @@ fn Watch.note(mut w: Watch, mine: Vec<core.Order>) -> Turned {
     let book: Vec<(u64, u64, u64)> = []
     for o in mine {
         // How far it is in ways that matter to more than its own line on the screen.
-        let step = (match o.stage { .Asked => 0u64, .Held => 1, .Leaving { .. } => 2, .Closed { .. } => 3 }) * 1_000_000 + (o.filled.len() + o.unsure.len() * 100 + o.refused.len() * 10_000) * 10 + (match o.job { .Some(j) => match j.state { .Waiting { .. } => 1, .Working { .. } => 2, .Done => 3, .Failed { .. } => 4 }, .None => 0 })
+        let step = (match o.stage { .Asked => 0u64, .Held => 1, .Leaving { .. } => 2, .Closed { .. } => 3 }) * 1_000_000 + (o.filled.len() + o.unsure.len() * 100 + o.refused.len() * 10_000) * 10 + (match o.job { .Some(j) => match j.state { .Waiting { .. } => 1, .Working { .. } => 2, .Done => 3, .Failed { .. } => 4 }, .None => 0 }) + (if o.is_lost() { 5 } else { 0 })
         let old = w.book.find({ b => b.0 == o.id.n })
         book.push((o.id.n, o.rev, step))
         if old is .Some(b) && b.1 == o.rev { continue }

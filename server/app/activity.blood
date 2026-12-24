@@ -71,7 +71,7 @@ fn title_ref(f: store.Folio) -> TitleRef { TitleRef { id: f.title.id.n, kind: ki
 // ---- orders
 
 @derive(std.Json) struct OrdersSaid { now: Vec<OrderSaid>, next: Vec<NextSaid> }
-@derive(std.Json) struct OrderSaid { id: str, unit: u64, title: TitleRef, label: Option<str>, name: str, status: str, said: str, got: u64, bytes: u64, left_s: Option<u64>, grabber: str, snag: Option<SnagSaid>, since: u64 }
+@derive(std.Json) struct OrderSaid { id: str, unit: u64, title: TitleRef, label: Option<str>, name: str, status: str, said: str, got: u64, bytes: u64, left_s: Option<u64>, grabber: str, snag: Option<SnagSaid>, since: u64, question: Option<str> }
 @derive(std.Json) struct NextSaid { unit: u64, title: TitleRef, label: Option<str>, status: str, said: str, next_try: Option<u64> }
 
 /// More than this nobody reads, and what is due first comes first.
@@ -108,12 +108,20 @@ fn order_said(o: core.Order, f: store.Folio, a: core.Around, ahead: u64) -> Orde
     let snag = snag_on(o, a, ahead)
     OrderSaid {
         id: "o${o.id.n}", unit: if o.units.get_cloned(0) is .Some(u) { u.n } else { 0 }, title: title_ref(f), label: label_for(f, o.units), name: o.post.clone(), status: s.is.text()
-        said: if o.job is .Some(j) && j.state is .Working { doing } { doing.clone() } else if snag is .Some(x) && x.cause == .Turn { "Waiting its turn" } else { s.said }
-        got: std.num.min(got, bytes), bytes, left_s: seconds_left(o), grabber: name_in(a.names, o.grabber), snag: snag_out(snag), since: o.made
+        said: if o.is_lost() { s.said } else if o.job is .Some(j) && j.state is .Working { doing } { doing.clone() } else if snag is .Some(x) && x.cause == .Turn { "Waiting its turn" } else { s.said }
+        got: std.num.min(got, bytes), bytes, left_s: seconds_left(o), grabber: name_in(a.names, o.grabber), snag: snag_out(snag), since: o.made, question: question_of(o)
     }
+}
+/// Which of `questions` it waits for.
+fn question_of(o: core.Order) -> Option<str> {
+    if o.is_lost() { return .Some("d${o.grabber.n}") }
+    if o.is_locked() { return .Some("p${o.id.n}") }
+    if o.unsure.get_cloned(0) is .Some(file) { .Some("e${o.id.n}-${short_for(file)}") } else { .None }
 }
 /// How long it will take to come in, as far as anybody can tell.
 fn seconds_left(o: core.Order) -> Option<u64> needs { Desks } {
+    // One that vanished was last seen on its way, and is not.
+    if o.is_lost() { return .None }
     let .Some(j) = o.job else { return .None }
     let rate = Desks.rate(o.id.n)
     if !(j.state is .Working { .. }) || rate < 1_000 || j.bytes <= j.got { return .None }
@@ -121,6 +129,7 @@ fn seconds_left(o: core.Order) -> Option<u64> needs { Desks } {
 }
 /// What an order waits for.
 fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> {
+    if o.is_lost() { return .None }
     if o.stage == .Asked {
         if a.desks.find({ d => d.id == o.grabber }) is .Some(d) && d.snag is .Some(s) { return .Some(s.clone()) }
         if o.hitch is .Some(h) { return .Some(h.clone()) }

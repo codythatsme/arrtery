@@ -332,6 +332,7 @@ fn locked_order() -> String {
     let mut order = orders["now"][2].clone();
     let q = &example("questions.json")["questions"][0];
     order["id"] = q["order"].clone();
+    order["question"] = q["id"].clone();
     order["title"] = q["title"].clone();
     order["unit"] = 1800.into();
     order["label"] = serde_json::Value::Null;
