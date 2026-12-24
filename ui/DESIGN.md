@@ -147,6 +147,14 @@ On a title's page, asking and stopping are one choice: *Everything*, *Only new e
 
 After a wrong password one quiet line says how to make another: *On the machine arrtery runs on, "arrtery --new-password" makes another.* There is no link to press, because arrtery has nobody to send it to.
 
+## Subtitles
+
+They stand under the facts about a copy, one line for each language: which it is, and in small words where it comes from, *In the file*, *Beside it, from arrtery*. What is missing stands among them, quieter, with why and when somebody looks again: *No Dutch ones. OpenSubtitles has none yet. Next look tomorrow at 10:00*. It is no trouble, so it is not amber. A disc may bring thirty languages: those that somebody wants have a line each, and the rest share one. *These are wrong* stands only beside those that arrtery put there.
+
+*Choose subtitles myself* shows what arrtery sees, as with copies: the best has the check and the main button, and each says in a sentence how near it is to this file. What it is called comes last. The words of whoever hands them out stand at the end, linked, because they ask for that.
+
+Whoever switches a language on in Settings reads right above *Save* how many videos that means and how long it takes. Everything else about subtitles is behind *More choices*, and nobody has to know that it is there.
+
 ## Before the app is there
 
 The app is five megabytes, and a phone far from home needs half a minute for them. What it will say first is known after two small answers, so `web/index.html` says it meanwhile, where it will stand: at 1.6 megabits after about a second and a half. `ui/browser.mjs far` fails when it takes longer than two.

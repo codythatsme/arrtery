@@ -46,13 +46,26 @@ test "a show without a number they know is asked for by name, and others with th
     provide { std.sys.Clock.Fixed, arrtery.Web.Canned([
         let_in("api.opensubtitles.com", "t1")
         asked(by_name, "t1", page(1, [
-            row(1, ", \"feature_details\": {\"parent_title\": \"Harbour Lights!\", \"season_number\": 1, \"episode_number\": 2}")
+            row(1, ", \"fps\": 23.976, \"feature_details\": {\"parent_title\": \"Harbour Lights!\", \"title\": \"Low Water\", \"season_number\": 1, \"episode_number\": 2}")
             row(2, ", \"feature_details\": {\"parent_title\": \"Harbour Lights\", \"season_number\": 1, \"episode_number\": 3}")
             row(3, ", \"feature_details\": {\"parent_title\": \"The Harbour Lights Gang\", \"season_number\": 1, \"episode_number\": 2}")
         ]))
     ]), Desk.Shared("k3y") } { provide { Opensubtitles(kit()) } {
-        assert arrtery.Subtitles.find(show(), ["en"])? == [caption(1)]
+        assert arrtery.Subtitles.find(show(), ["en"])? == [arrtery.Caption { rate: 23_976, episode: "Low Water", ..caption(1) }]
         assert arrtery.Subtitles.find(show(), [])? == []
+        assert arrtery.Canned.unmet() == []
+    } }
+}
+test "what may still be fetched today is asked beforehand, with a new pass when the old one has run out" {
+    let user = "$API/infos/user"
+    provide { std.sys.Clock.Fixed, arrtery.Web.Canned([
+        let_in("api.opensubtitles.com", "t1")
+        arrtery.Exchange { status: 401, ..asked(user, "t1", "{\"message\": \"invalid token\"}") }
+        let_in("api.opensubtitles.com", "t2")
+        asked(user, "t2", "{\"data\": {\"allowed_downloads\": 20, \"remaining_downloads\": 7}}")
+        asked(user, "t2", "{\"data\": {\"level\": \"?\"}}")
+    ]), Desk.Shared("k3y") } { provide { Opensubtitles(kit()) } {
+        assert arrtery.Subtitles.allowance()? == .Some(arrtery.Allowance { left: 7, per_day: 20 }) && arrtery.Subtitles.allowance()? is .None
         assert arrtery.Canned.unmet() == []
     } }
 }

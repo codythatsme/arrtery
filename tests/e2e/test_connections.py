@@ -554,8 +554,12 @@ class Tastes(Connecting):
         self.assertEqual(self.api("GET", "/api/quality"), got)
 
     def test_languages(self):
-        self.assertEqual(self.api("GET", "/api/languages"), {"subtitles": [], "sound": None})
-        self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en", "NL", "en", "pt-br"], "sound": "en"}), {"subtitles": ["en", "nl", "pt-br"], "sound": "en"})
+        rest = {"deaf": "either", "foreign": False, "only_new": False}
+        self.assertEqual(self.api("GET", "/api/languages"), dict(rest, subtitles=[], sound=None))
+        self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en", "NL", "en", "pt-br"], "sound": "en"}), dict(rest, subtitles=["en", "nl", "pt-br"], sound="en"))
+        # What is not said stays as it was.
+        self.api("PUT", "/api/languages", {"subtitles": ["en", "nl", "pt-br"], "sound": "en", "deaf": "never", "foreign": True})
+        self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en", "nl", "pt-br"], "sound": "en"})["deaf"], "never")
         for bad, field in ((["klingon"], "subtitles"), ([""], "subtitles"), (["en"] * 31, "subtitles")):
             self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": bad, "sound": None}, status=400)["error"]["field"], field)
         self.assertEqual(self.api("PUT", "/api/languages", {"subtitles": ["en"], "sound": "x"}, status=400)["error"]["field"], "sound")

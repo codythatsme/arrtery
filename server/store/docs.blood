@@ -53,7 +53,7 @@ namespace store
     absent: Option<AbsenceDoc>
 }
 @derive(Copy, std.Json) struct AbsenceDoc { since: u64, looks: u32 }
-@derive(std.Json) struct TrackDoc { language: str, kind: str, for_deaf: bool, foreign_only: bool }
+@derive(std.Json) struct TrackDoc { language: str, kind: str, for_deaf: bool, foreign_only: bool, pictures: Option<bool> }
 @derive(std.Json) struct FilingDoc {
     from: PlaceDoc
     bytes: u64
@@ -65,7 +65,7 @@ namespace store
     replaces: Vec<FileDoc>
     probe: Option<ProbeDoc> = .None
 }
-@derive(std.Json) struct ProbeDoc { length_ms: u64, width: u32, height: u32, credits_ms: u64, codec: str, light: str, tracks: Vec<TrackDoc> }
+@derive(std.Json) struct ProbeDoc { length_ms: u64, width: u32, height: u32, credits_ms: u64, codec: str, light: str, rate: Option<u32>, tracks: Vec<TrackDoc> }
 
 /// SQLite's numbers have a sign, and some of ours use all 64 bits. These are the same bits.
 fn signed(n: u64) -> i64 {
@@ -294,14 +294,14 @@ fn NotedRow.tried(r: NotedRow) -> core.Tried fails { native.DbTrouble } {
 
 fn probe_doc(p: core.Probe) -> ProbeDoc {
     ProbeDoc {
-        length_ms: p.length_ms, width: p.width, height: p.height, credits_ms: p.credits_ms, codec: p.codec.clone(), light: p.light.clone()
-        tracks: p.tracks.map({ t => TrackDoc { language: t.language.clone(), kind: track_word(t.kind), for_deaf: t.for_deaf, foreign_only: t.foreign_only } })
+        length_ms: p.length_ms, width: p.width, height: p.height, credits_ms: p.credits_ms, codec: p.codec.clone(), light: p.light.clone(), rate: .Some(p.rate)
+        tracks: p.tracks.map({ t => TrackDoc { language: t.language.clone(), kind: track_word(t.kind), for_deaf: t.for_deaf, foreign_only: t.foreign_only, pictures: .Some(t.pictures) } })
     }
 }
 fn ProbeDoc.probe(d: ProbeDoc) -> core.Probe {
     core.Probe {
-        length_ms: d.length_ms, width: d.width, height: d.height, credits_ms: d.credits_ms, codec: d.codec.clone(), light: d.light.clone()
-        tracks: d.tracks.map({ t => core.Inside { language: t.language.clone(), kind: track_of(t.kind), for_deaf: t.for_deaf, foreign_only: t.foreign_only } })
+        length_ms: d.length_ms, width: d.width, height: d.height, credits_ms: d.credits_ms, codec: d.codec.clone(), light: d.light.clone(), rate: d.rate ?? 0
+        tracks: d.tracks.map({ t => core.Inside { language: t.language.clone(), kind: track_of(t.kind), for_deaf: t.for_deaf, foreign_only: t.foreign_only, pictures: t.pictures ?? false } })
     }
 }
 fn file_doc(f: core.File) -> FileDoc {

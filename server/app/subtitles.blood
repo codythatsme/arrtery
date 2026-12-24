@@ -1,0 +1,240 @@
+/// The addresses under "Subtitles" in docs/api.md, and what the page of a title says about them.
+namespace app
+
+const TITLE_LANGUAGES: u32 = 17
+const TEXTS_OF: u32 = 18
+const SAY_OF_TEXTS: u32 = 46
+// Slow: one takes a file away, the other goes through all there are.
+const SAY_OF_TRACK: u32 = 82
+const OUTLOOK: u32 = 83
+
+fn subtitle_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Put, "/api/titles/{id}/languages", TITLE_LANGUAGES, SHORT)?
+    b.add_with_plan(.Get, "/api/units/{id}/subtitles", TEXTS_OF, SHORT)?
+    b.add_with_plan(.Post, "/api/units/{id}/subtitles", SAY_OF_TEXTS, SHORT)?
+    b.add_with_plan(.Post, "/api/tracks/{id}", SAY_OF_TRACK, SHORT)?
+    b.add_with_plan(.Get, "/api/languages/outlook", OUTLOOK, SHORT)?
+}
+/// `.None`: that address is not one of ours.
+fn subtitle_answers(route: u32, req: http.Request) -> Option<http.Response> needs { native.Db, native.Disk, Texts, Roots, Bell, Now, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    match route {
+        TITLE_LANGUAGES => .Some(set_title_languages(req)?)
+        TEXTS_OF => .Some(texts_of(req)?)
+        SAY_OF_TEXTS => .Some(say_of_texts(req)?)
+        SAY_OF_TRACK => .Some(say_of_track(req)?)
+        OUTLOOK => .Some(outlook(req)?)
+        _ => .None
+    }
+}
+
+// ---- on the page of a title
+
+/// Subtitles that a file should have and has not. `said` is why, and `next_try` when they are looked for again.
+@derive(std.Json) struct LackSaid { language: str, foreign_only: bool, said: str, next_try: Option<u64> }
+@derive(std.Json) struct OwnLanguages { subtitles: Vec<str>, own: bool }
+
+/// What has to be known to say why something is missing.
+struct Shortcomings {
+    reads: core.Reads
+    only_from: u64
+    sites: Vec<core.Connection>           // that have subtitles, in the owner's order
+    quests: Vec<store.Quest>
+    wishes: Vec<store.Said>
+    opened: Vec<u64>                      // files that somebody has looked into
+}
+fn subtitle_sites() -> Vec<core.Connection> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<core.Connection> = []
+    for c in store.connections()? { if part_of(c.connection.part) is .Some(p) && p.role is .Subtitles { out.push(c.connection.clone()) } }
+    out
+}
+fn reads_of(title: core.TitleId, usual: core.Reads) -> (core.Reads, bool) needs { native.Db } fails { native.DbTrouble } {
+    if store.title_reads(title)? is .Some(own) { (core.Reads { languages: own, ..usual.clone() }, true) } else { (usual.clone(), false) }
+}
+fn shortcomings(title: core.TitleId) -> Shortcomings needs { native.Db } fails { native.DbTrouble } {
+    let r = store.reading()?
+    let (reads, _) = reads_of(title, r.reads)?
+    Shortcomings { reads, only_from: r.only_from, sites: subtitle_sites()?, quests: store.quests_with(title)?, wishes: store.text_wishes()?, opened: store.opened_in(title)? }
+}
+fn Shortcomings.lacks(s: Shortcomings, f: core.File, tracks: Vec<store.TrackLine>, now: u64) -> Vec<LackSaid> {
+    // They may be inside, and nobody has looked.
+    if !s.opened.contains(f.id.n) || f.suspect() { return [] }
+    core.lacks(s.reads, tracks.filter({ t => t.file == f.id.n }).map({ t => t.track() })).map({ n => s.why(f, n, now) })
+}
+fn Shortcomings.why(s: Shortcomings, f: core.File, n: core.Need, now: u64) -> LackSaid {
+    if s.sites.is_empty() { return lack(n, "Nothing is connected that has subtitles. Add something in Settings.", .None) }
+    let well = s.sites.filter({ c => c.snag is .None })
+    let word = s.wishes.find({ w => w.file == f.id && w.need == n })
+    if word is .Some(w) {
+        if w.word == .Leave { return lack(n, "You removed them. arrtery gets others when you ask for them.", .None) }
+        if !well.is_empty() { return lack(n, "arrtery is asking for them now.", .None) }
+    }
+    if well.is_empty() && s.sites[0].snag is .Some(x) { return lack(n, x.said, if x.until > now { .Some(x.until) } else { .None }) }
+    if word is .None && s.only_from > 0 && f.added <= s.only_from { return lack(n, "It was here before, and you only want them for what is new. Ask for them if you like.", .None) }
+    let tried = s.quests.filter({ q => q.file == f.id.n && q.language == n.language && q.foreign_only == n.foreign_only && s.sites.any({ c => c.id.n == q.connection }) })
+    if tried.is_empty() { return lack(n, "Not looked for yet. New ones and what you watch go first.", .None) }
+    let next: u64 = 0
+    for q in tried { next = sooner(next, q.next) }
+    lack(n, tried[tried.len() - 1].said, if next > now { .Some(next) } else { .None })
+}
+fn lack(n: core.Need, said: str, next_try: Option<u64>) -> LackSaid { LackSaid { language: n.language.clone(), foreign_only: n.foreign_only, said: said.clone(), next_try } }
+
+// ---- what is wanted
+
+fn languages_in(given: Vec<str>, field: str) -> Vec<str> fails { No } {
+    if given.len() > 30 { fail bad(field, "Nobody reads that many.") }
+    let list: Vec<str> = []
+    for s in given {
+        let code = language_code(s) ?? { fail bad(field, "\"$s\" is no language. They look like en, nl or pt-br.") }
+        if !list.contains(code) { list.push(code) }
+    }
+    list
+}
+fn set_title_languages(req: http.Request) -> http.Response needs { native.Db, Texts, Bell } fails { native.DbTrouble, No } {
+    let id = id_in(req)?
+    let v = body_of<std.json.Value>(req)?
+    let own: Option<Vec<str>> = match v.get_view("own") {
+        .None => fail bad("own", "Say which languages, or null for the usual ones.")
+        .Some(x) => if x.is_null() { .None } else {
+            let all = std.json.decode<Vec<str>>(x.encode()) catch { _ => fail bad("own", "It is a list of languages, or null.") }
+            .Some(languages_in(all, "own")?)
+        }
+    }
+    if !store.set_title_reads(id, own)? { fail no_title() }
+    Texts.hurry()
+    Bell.changed(["title:${id.n}"])
+    done()
+}
+
+@derive(std.Json) struct OutlookSaid { files: u64, unseen: u64, per_day: Option<u64>, said: str }
+/// What it would mean to want these languages: how many files lack one, and how long that takes.
+fn outlook(req: http.Request) -> http.Response needs { native.Db, Roots, Now } fails { native.DbTrouble, No } {
+    let q = asked_in(req)?
+    let r = store.reading()?.reads
+    if q.lookup("subtitles") is .Some(text) { r.languages = languages_in(text.split(",").filter({ t => t != "" }), "subtitles")? }
+    if q.lookup("foreign") is .Some(text) { r.foreign = text == "true" }
+    let now = Now.seconds()
+    let files = store.lacking(r, roots_there()?, now)?.len()
+    let sites = subtitle_sites()?
+    let per_day: Option<u64> = .None
+    for c in sites { if store.allowance(c.id.n, now)? is .Some(a) { per_day = .Some((per_day ?? 0) + a.per_day) } }
+    let o = store.opened_so_far()?
+    let said = if files == 0 { "" } else if sites.is_empty() { "Nothing is connected that has subtitles yet." } else { core.how_long(files, per_day ?? 0) }
+    answer(OutlookSaid { files, unseen: o.files - std.num.min(o.files, o.opened), per_day, said })
+}
+
+// ---- what there is to choose from
+
+@derive(std.Json) struct TextsSaid { unit: u64, language: str, foreign_only: bool, languages: Vec<str>, looking: bool, at: Option<u64>, found: Vec<TextSaid>, snag: Option<SnagSaid> }
+@derive(std.Json) struct TextSaid { id: str, name: str, source: str, connection: u64, for_deaf: bool, verdict: str, said: str }
+
+/// A unit, with the copy of it that its page shows.
+struct Shown { title: store.Folio, unit: core.UnitId, file: core.File }
+fn shown_in(req: http.Request) -> Shown needs { native.Db } fails { native.DbTrouble, No } {
+    let nobody = No { status: 404, code: "nothing", said: "arrtery does not have this one." }
+    let unit = core.UnitId { n: number_from(req.param(0) ?? "") ?? 0 }
+    let t = store.title_of(unit)? ?? { fail nobody }
+    let f = store.folio(t)? ?? { fail nobody }
+    let file = best_file(f.around.files, unit) ?? { fail No { status: 409, code: "no_file", said: "There is no file of this one yet, so nobody can say which subtitles would fit." } }
+    Shown { title: f, unit, file }
+}
+fn need_in(language: Option<str>, foreign: bool, s: Shown) -> core.Need needs { native.Db } fails { native.DbTrouble, No } {
+    if language is .Some(l) && l != "" { return core.Need { language: language_code(l) ?? { fail bad("language", "\"$l\" is no language. They look like en, nl or pt-br.") }, foreign_only: foreign } }
+    let w = shortcomings(s.title.title.id)?
+    let tracks = store.tracks_of(s.title.title.id.n)?.filter({ t => t.file == s.file.id.n }).map({ t => t.track() })
+    if core.lacks(w.reads, tracks).get_cloned(0) is .Some(n) { return n }
+    core.Need { language: w.reads.languages.get_cloned(0) ?? "en" }
+}
+
+fn texts_of(req: http.Request) -> http.Response needs { native.Db, Texts, Now } fails { native.DbTrouble, No } {
+    let s = shown_in(req)?
+    let q = asked_in(req)?
+    let need = need_in(q.lookup("language"), q.lookup("foreign") == .Some("true"), s)?
+    let sites = subtitle_sites()?
+    if sites.is_empty() { fail No { status: 409, code: "no_site", said: "Nothing is connected that has subtitles. Add something in Settings." } }
+    let now = Now.seconds()
+    let l = Texts.look(s.file.id, need) ?? TextLook { file: s.file.id.n, need: need.clone() }
+    let old = l.at == 0 || now >= l.at + LOOK_AGAIN || now < l.at || (l.snag is .Some(_) && now >= l.at + 20)
+    let looking = !l.waits.is_empty()
+    if !looking && old {
+        Texts.look_for(s.file.id, need, sites.map({ c => c.id.n }))
+        looking = true
+    }
+    let (reads, _) = reads_of(s.title.title.id, store.reading()?.reads)?
+    let reel = core.Reel.of(s.title.title, s.title.units, s.file, store.rate_of(s.file.id)?, false)
+    let mine = store.placed_of(s.file.id)?
+    let spurned = store.spurned(s.file.id)?
+    let all: Vec<(core.Fit, OnOffer, core.Connection)> = []
+    for c in sites {
+        let some = l.found.filter({ o => o.source == c.id })
+        for f in core.choose_captions(reel, need, reads.deaf, c.id, some.map({ o => o.caption.clone() }), spurned) { all.push((f.clone(), some[f.at].clone(), c.clone())) }
+    }
+    // Each site's own are in order. Between two that are as good, the owner's order of sites stays.
+    all.sort_by({ (a: (core.Fit, OnOffer, core.Connection), b: (core.Fit, OnOffer, core.Connection)) -> Ordering => {
+        if a.0.good() != b.0.good() { return if a.0.good() { Ordering.Less } else { Ordering.Greater } }
+        for i in 0..2u64 {
+            let o = a.0.rank[i].cmp(b.0.rank[i])
+            if o != .Equal { return o }
+        }
+        .Equal
+    } })
+    let (top, rest): (Vec<TextSaid>, Vec<TextSaid>) = ([], [])
+    let any = false
+    for x in all {
+        let here = mine.any({ p => p.source == x.1.source && p.key == x.1.caption.key })
+        let word = if here { "here" } else if x.0.good() { if any { "fine" } else { "best" } } else { "no" }
+        if word == "best" { any = true }
+        let said = if here || x.0.good() { x.0.near.said() } else { std.text.join(x.0.no.map({ n => n.said() }), " ") }
+        let t = TextSaid { id: offer_id(x.1.source, x.1.caption.key), name: x.1.caption.title.clone(), source: x.2.name.clone(), connection: x.2.id.n, for_deaf: x.1.caption.for_deaf, verdict: word, said }
+        if here { top.push(t) } else { rest.push(t) }
+    }
+    top.append_move(move rest)
+    answer(TextsSaid { unit: s.unit.n, language: need.language.clone(), foreign_only: need.foreign_only, languages: reads.languages.clone(), looking, at: if l.at > 0 { .Some(l.at) } else { .None }, found: top, snag: if looking { .None } else { snag_out(l.snag) } })
+}
+
+@derive(std.Json) struct TextsAsked { @std.Json(rename: "do") what: str, language: Option<str>, foreign_only: Option<bool>, id: Option<str> }
+/// Look now, or take this one. It is written down, and the loop of the site hears of it.
+fn say_of_texts(req: http.Request) -> http.Response needs { native.Db, Texts, Bell, Now } fails { native.DbTrouble, No } {
+    let s = shown_in(req)?
+    let a = body_of<TextsAsked>(req)?
+    let now = Now.seconds()
+    if subtitle_sites()?.is_empty() { fail No { status: 409, code: "no_site", said: "Nothing is connected that has subtitles. Add something in Settings." } }
+    match a.what {
+        "look" => {
+            let w = shortcomings(s.title.title.id)?
+            let tracks = store.tracks_of(s.title.title.id.n)?.filter({ t => t.file == s.file.id.n }).map({ t => t.track() })
+            let needs: Vec<core.Need> = if a.language is .Some(_) { [need_in(a.language, a.foreign_only ?? false, s)?] } else { core.lacks(w.reads, tracks) }
+            for n in needs { store.say_of_text(store.Said { file: s.file.id, need: n.clone(), word: .Look, at: now })? }
+        }
+        "take" => {
+            let need = need_in(a.language, a.foreign_only ?? false, s)?
+            let id = a.id ?? { fail bad("id", "Say which one.") }
+            let l = Texts.look(s.file.id, need) ?? TextLook { file: 0, need: need.clone() }
+            let .Some(o) = l.found.find({ o => offer_id(o.source, o.caption.key) == id }) else { fail No { status: 409, code: "gone", said: "arrtery does not know those any more. Look again, and choose from what is there now.", field: "id" } }
+            store.say_of_text(store.Said { file: s.file.id, need, word: .Take, connection: o.source.n, caption: .Some(o.caption.clone()), at: now })?
+        }
+        _ => fail bad("do", "It is look or take.")
+    }
+    Texts.hurry()
+    Bell.changed(["title:${s.title.title.id.n}", "subtitles:${s.unit.n}"])
+    done()
+}
+
+@derive(std.Json) struct TrackAsked { @std.Json(rename: "do") what: str }
+/// They are wrong: gone, remembered, and the next ones are tried at once.
+fn say_of_track(req: http.Request) -> http.Response needs { native.Db, native.Disk, Texts, Roots, Bell, Now, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
+    if body_of<TrackAsked>(req)?.what != "wrong" { fail bad("do", "It is wrong.") }
+    let id = number_from(req.param(0) ?? "") ?? 0
+    let p = store.placed_track(id)? ?? { fail if store.is_track(id)? { No { status: 422, code: "not_ours", said: "arrtery did not put these there, so it does not take them away. Remove them yourself if they are wrong." } } else { No { status: 404, code: "nothing", said: "They are not there any more." } } }
+    let now = Now.seconds()
+    // Remembered first: whatever happens next, these do not come back.
+    store.spurn(p.file, core.Spurned { source: p.source, key: p.key.clone(), said: "You said that they are wrong." })?
+    let gone = try { provide { Puts.Remembered } { provide { Disk.Rooted(false) } { take_text(p, now)? } } } catch {
+        arrtery.Snag { said, .. } => fail No { status: 503, code: "disk", said }
+        _ => ?
+    }
+    if !gone { fail No { status: 422, code: "not_ours", said: "Somebody has changed them since, so arrtery does not take them away. Remove them yourself if they are wrong." } }
+    store.say_of_text(store.Said { file: p.file, need: p.need.clone(), word: .Look, at: now })?
+    Texts.hurry()
+    if store.title_with(p.file)? is .Some(t) { Bell.changed(["title:${t.n}"]) }
+    done()
+}

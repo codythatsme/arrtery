@@ -1,0 +1,53 @@
+/// Whatever somebody uploads, the answer is an answer. More: `blood test -k stirred --seeds 0:5000`
+namespace captions
+
+const PIECES: str = "1|2|00:00:01,000 --> 00:00:02,000|00:00:01.5-->0:3|-->|:|,|99:59:59,999|WEBVTT|NOTE|STYLE|[Script Info]|[Events]|[V4+ Styles]|Format: Layer, Start, End, Style, Text|Format: Text|Format: |Format: Start, End, Text|Dialogue: 0,0:00:01.00,0:00:02.00,Main,,0,0,0,,a|Dialogue: 0:00:01.00,0:00:09.00,b|Dialogue:|Style: Main,1,-1|{\\pos(1,2)}|{\\p1}|{\\p0}|{\\i1}|{|}|<i>|</i>|<b>|</b>|<u>|<font color=red>|</font>|<|>|&amp;|&lt;|www.example.com|subtitles by|vip|é|Ã©|ß|İ|字幕|\u{301}|\u{FEFF}|\u{0}|\\N|\\h| |, |<!DOCTYPE|the|you|and|Привет|\r"
+
+fn stirred(mut rng: std.rand.Rng, pieces: Vec<str>) -> Vec<u8> {
+    let text = ""
+    for _ in 0..rng.below(40) {
+        text.push(pieces[rng.below(pieces.len())])
+        if rng.below(2) == 0 { text.push("\n") }
+    }
+    let bytes = std.bytes.of_str(text)
+    for _ in 0..rng.below(6) {
+        if bytes.is_empty() { break }
+        let at = rng.below(bytes.len())
+        match rng.below(3) {
+            0 => bytes[at] = rng.below(256).to_u8()
+            1 => bytes.truncate(at)
+            _ => bytes.push(rng.below(256).to_u8())
+        }
+    }
+    bytes
+}
+test "stirred files never trap, and what is written can be read again and says the same" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let pieces = PIECES.split("|")
+    let languages = ["en", "cs", "ru", "ja", "", "pt-br", "ar"]
+    for _ in 0..400 {
+        let bytes = stirred(mut rng, pieces)
+        let s = open(bytes, languages[rng.below(languages.len())]) catch { u => { assert u.said.ends_with("."); continue } }
+        s.clean(if rng.below(2) == 0 { "example.com" } else { "" })
+        if rng.below(3) == 0 { s.stretch((23_976, 25_000)) }
+        let f = s.facts()
+        assert f.cues <= s.cues.len() && f.first_ms <= f.last_ms
+        for i in 0..s.cues.len() { assert s.cues[i].from <= s.cues[i].to && (i == 0 || s.cues[i - 1].from <= s.cues[i].from) }
+        if s.cues.is_empty() { continue }
+        let out = s.write()
+        assert !out.contains("\r") && !out.contains("\u{FEFF}")
+        if s.styled { continue }
+        let again = read(out)?
+        assert std.text.join(again.cues.map({ c => "${c.from} ${c.to} ${c.text}" }), "|") == std.text.join(s.cues.map({ c => "${c.from} ${c.to} ${c.text}" }), "|")
+    }
+}
+test "files nobody should send" {
+    for text in ["<".repeat(20_000), "{".repeat(20_000), "<i>".repeat(20_000), "{\\i1}".repeat(20_000), "-->\n".repeat(20_000), "Dialogue:,".repeat(20_000), "1\n".repeat(50_000), ":".repeat(50_000), "\u{FEFF}".repeat(20_000)] {
+        let whole = "1\n00:00:01,000 --> 00:00:02,000\n$text\n"
+        for t in [text.clone(), whole] {
+            let s = open(std.bytes.of_str(t), "en") catch { u => { assert u.said != ""; continue } }
+            s.clean("")
+            assert s.facts().cues <= s.cues.len() && s.write().len() < t.len() * 2 + 1_000
+        }
+    }
+}

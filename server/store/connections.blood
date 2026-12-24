@@ -51,7 +51,13 @@ pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { 
         tx.run(sql"DELETE FROM told WHERE server = $id AND done = 0")?
     }?
 }
-pub fn disconnect(id: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM connection WHERE id = $id")? }
+pub fn disconnect(id: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx =>
+        tx.run(sql"DELETE FROM connection WHERE id = $id")?
+        // Subtitles that were picked there cannot be had any more.
+        let _ = tx.run(sql"DELETE FROM text_wish WHERE what = 'take' AND connection = $id")?
+    }?
+}
 
 /// These take each other's places. All others stay where they are.
 pub fn order_connections(ids: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {

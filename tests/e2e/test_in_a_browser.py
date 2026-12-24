@@ -88,6 +88,22 @@ class InABrowser(E2E):
         self.assertNotIn("The Moth Department", there)
         self.no_strangers()
 
+    def test_subtitles_that_are_wrong_and_others_in_their_place(self):
+        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "two-moons", "marrow-and-tin"])
+        self.set_up()
+        self.api("PUT", "/api/languages", {"subtitles": ["en"], "sound": None})
+        s = self.world.key("opensubtitles")
+        self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})
+        self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
+
+        def film():
+            t = next(t for t in self.api("GET", "/api/titles")["titles"] if t["title"] == "Copperwing")
+            return self.api("GET", "/api/titles/{}".format(t["id"]))["unit"]["file"]
+        self.eventually(lambda: [t for t in film()["tracks"] if t["ours"]], what="its first subtitles")
+        self.play("subtitles")
+        self.eventually(lambda: sorted(t["language"] for t in film()["tracks"] if t["ours"]) == ["de", "en", "nl"], wait=40, what="all three")
+        self.no_strangers()
+
 
 if __name__ == "__main__":
     unittest.main()

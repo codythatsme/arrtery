@@ -54,6 +54,10 @@ impl<T> Slot<T> {
     pub(crate) fn forget(&mut self) {
         *self = Slot { turn: self.turn + 1, ..Slot::default() };
     }
+    /// Whether that is still the newest question.
+    pub(crate) fn is_at(&self, turn: u32) -> bool {
+        self.turn == turn
+    }
     /// Has anybody asked for this yet?
     pub(crate) fn untouched(&self) -> bool {
         self.turn == 0
@@ -74,6 +78,10 @@ pub enum Route {
     TitleRemove(u64),
     /// The copies there are of one of its units, to choose from.
     Copies(u64, u64),
+    /// The subtitles there are for one of them.
+    Subtitles(u64, u64),
+    /// Which languages this one should have.
+    TitleLanguages(u64),
     /// One we do not have, by the key the server gave it.
     Found(Kind, String),
     Requests,
@@ -169,6 +177,8 @@ impl Route {
                 (Err(_), _) => Route::Library,
                 (Ok(id), ["quality"]) => Route::TitleQuality(id),
                 (Ok(id), ["remove"]) => Route::TitleRemove(id),
+                (Ok(id), ["languages"]) => Route::TitleLanguages(id),
+                (Ok(id), ["subtitles", unit]) => unit.parse().map_or(Route::Title(id), |unit| Route::Subtitles(id, unit)),
                 (Ok(id), ["copies", unit]) => unit.parse().map_or(Route::Title(id), |unit| Route::Copies(id, unit)),
                 (Ok(id), _) => Route::Title(id),
             },
@@ -194,6 +204,8 @@ impl Route {
             Route::TitleQuality(id) => format!("#/title/{id}/quality"),
             Route::TitleRemove(id) => format!("#/title/{id}/remove"),
             Route::Copies(id, unit) => format!("#/title/{id}/copies/{unit}"),
+            Route::Subtitles(id, unit) => format!("#/title/{id}/subtitles/{unit}"),
+            Route::TitleLanguages(id) => format!("#/title/{id}/languages"),
             Route::Found(kind, key) => format!("#/find/{}/{key}", if *kind == Kind::Film { "film" } else { "show" }),
             Route::Requests => "#/requests".into(),
             Route::Activity => "#/activity".into(),
@@ -206,7 +218,11 @@ impl Route {
     pub fn up(&self) -> Route {
         match self {
             Route::Title(_) | Route::Found(..) => Route::Library,
-            Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Route::Title(*id),
+            Route::TitleQuality(id)
+            | Route::TitleRemove(id)
+            | Route::TitleLanguages(id)
+            | Route::Copies(id, _)
+            | Route::Subtitles(id, _) => Route::Title(*id),
             Route::Watching(Whose::Title(id)) => Route::Title(*id),
             Route::Setting(_) => Route::Settings,
             Route::Stray(_) => Route::Activity,
@@ -217,7 +233,8 @@ impl Route {
     pub fn tab(&self) -> Route {
         match self {
             Route::Questions | Route::Watching(_) => Route::Home,
-            Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) | Route::Found(..) => Route::Library,
+            Route::Found(..) => Route::Library,
+            on if on.title().is_some() => Route::Library,
             Route::Setting(_) => Route::Settings,
             Route::Stray(_) => Route::Activity,
             other => other.clone(),
@@ -230,7 +247,8 @@ impl Route {
             Route::Found(_, key) => format!("find-{key}"),
             Route::TitleQuality(_) => "quality".into(),
             Route::TitleRemove(_) => "remove".into(),
-            Route::Copies(_, unit) => format!("unit-{unit}"),
+            Route::TitleLanguages(_) => "languages".into(),
+            Route::Copies(_, unit) | Route::Subtitles(_, unit) => format!("unit-{unit}"),
             Route::Setting(corner) => corner.word(),
             Route::Questions => "questions".into(),
             Route::Watching(_) => "watched".into(),
@@ -241,7 +259,12 @@ impl Route {
     /// The title it is about.
     pub fn title(&self) -> Option<u64> {
         match self {
-            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) | Route::Copies(id, _) => Some(*id),
+            Route::Title(id)
+            | Route::TitleQuality(id)
+            | Route::TitleRemove(id)
+            | Route::TitleLanguages(id)
+            | Route::Copies(id, _)
+            | Route::Subtitles(id, _) => Some(*id),
             _ => None,
         }
     }
@@ -291,6 +314,9 @@ pub struct Model {
     pub finds: Slot<Finds>,
     pub found: Slot<FoundWhole>,
     pub offers: Slot<Offers>,
+    pub subtitles: Slot<Subtitles>,
+    /// What the languages somebody is choosing would mean for the library.
+    pub outlook: Slot<Outlook>,
     /// Finished things that nobody ordered.
     pub strays: Slot<Strays>,
     /// Copies that would be better than the ones that are here.
@@ -381,6 +407,8 @@ impl Model {
             finds: Slot::default(),
             found: Slot::default(),
             offers: Slot::default(),
+            subtitles: Slot::default(),
+            outlook: Slot::default(),
             strays: Slot::default(),
             suggestions: Slot::default(),
             questions: Slot::default(),
@@ -447,9 +475,7 @@ impl Model {
                 "Settings".into()
             }
             Route::Found(..) => self.found.value.as_ref().map_or_else(|| "Library".into(), |f| f.found.title.clone()),
-            Route::Title(_) | Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) => {
-                self.titled(&self.route).map_or_else(|| "Library".into(), |t| t.title.title.clone())
-            }
+            _ => self.titled(&self.route).map_or_else(|| "Library".into(), |t| t.title.title.clone()),
         };
         (key, named(&words))
     }
@@ -512,7 +538,10 @@ impl Model {
             Route::Watching(_) => old(&self.plays) || old(&self.totals) || old(&self.now),
             Route::Library => old(&self.titles),
             Route::Copies(id, _) => old(&self.offers) || self.title.get(id).is_some_and(old),
-            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) => self.title.get(id).is_some_and(old),
+            Route::Subtitles(id, _) => old(&self.subtitles) || self.title.get(id).is_some_and(old),
+            Route::Title(id) | Route::TitleQuality(id) | Route::TitleRemove(id) | Route::TitleLanguages(id) => {
+                self.title.get(id).is_some_and(old)
+            }
             Route::Found(..) => old(&self.found),
             Route::Requests => old(&self.wants),
             Route::Activity => old(&self.orders) || old(&self.news),
@@ -711,6 +740,8 @@ impl Model {
             }
             self.found.forget();
             self.offers.forget();
+            self.subtitles.forget();
+            self.outlook.forget();
         }
         self.route = route;
         if self.ready() {
@@ -765,6 +796,15 @@ impl Model {
             Route::Copies(id, unit) => {
                 self.fetch_title(id);
                 self.fetch_offers(unit);
+            }
+            Route::Subtitles(id, unit) => {
+                self.fetch_title(id);
+                self.fetch_parts();
+                self.fetch_subtitles(unit);
+            }
+            Route::TitleLanguages(id) => {
+                self.fetch_title(id);
+                self.load(asks::languages(), |m| &mut m.languages);
             }
             Route::Found(kind, key) => {
                 self.load(asks::found(kind, &key), |m| &mut m.found);
@@ -903,6 +943,18 @@ impl Model {
             |m| {
                 if let Route::Copies(_, unit) = m.route {
                     m.fetch_offers(unit);
+                }
+            },
+        );
+    }
+    pub fn fetch_subtitles(&mut self, unit: u64) {
+        self.load_growing(
+            asks::subtitles(unit, self.asking.language.as_deref()),
+            |m| &mut m.subtitles,
+            |s| s.looking,
+            |m| {
+                if let Route::Subtitles(_, unit) = m.route {
+                    m.fetch_subtitles(unit);
                 }
             },
         );
@@ -1086,6 +1138,11 @@ impl Model {
         {
             self.fetch_offers(unit);
         }
+        if let Route::Subtitles(_, unit) = on
+            && has(&format!("subtitles:{unit}"))
+        {
+            self.fetch_subtitles(unit);
+        }
         if on.tab() == Route::Settings && ["connections", "folders", "quality", "languages", "requesters", "keys"].into_iter().any(has) {
             self.visit(false);
         }
@@ -1211,6 +1268,8 @@ mod tests {
             Route::TitleQuality(12),
             Route::TitleRemove(12),
             Route::Copies(12, 1214),
+            Route::Subtitles(12, 1214),
+            Route::TitleLanguages(12),
             Route::Found(Kind::Show, "tvmaze:900044".into()),
             Route::Requests,
             Route::Activity,

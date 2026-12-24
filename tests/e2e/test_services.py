@@ -43,7 +43,7 @@ class Services(E2E):
         t = self.tried("opensubtitles", name=s["name"], password=s["password"])
         self.assertTrue(t["ok"], t)
         self.connect("opensubtitles", name=s["name"], password=s["password"])
-        self.eventually(lambda: len(self.world.asked("opensubtitles", path="/subtitles")) >= 2, what="the connection to be looked after")
+        self.eventually(lambda: self.world.asked("opensubtitles", path="/infos/user"), what="the connection to be looked after")
         self.assertEqual(logins(), [401, 200])          # and one pass serves everybody here
         self.assertEqual([q for q in self.world.asked("opensubtitles") if q["status"] == 301], [])
         self.assertNotIn(s["password"], self.server.tail(1000) + json.dumps(self.api("GET", "/api/connections")))

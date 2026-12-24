@@ -190,8 +190,9 @@ class Contract(Theirs):
         # What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
         for row in sorted(rows, key=lambda r: (not r["ask"].startswith("GET"), "/suggestions" not in r["ask"])):
             method, path = row["ask"].split(" ")
-            if path in ("/api/questions/d3", "/api/questions/n7", "/api/questions/w22"):
-                # test_everything_gone_at_once_is_a_question, test_a_namesake_is_asked_about_once, test_forty_fakes_are_not_fetched_one_after_the_other
+            if path in ("/api/questions/d3", "/api/questions/n7", "/api/questions/w22") or "/subtitles" in path:
+                # test_everything_gone_at_once_is_a_question, test_a_namesake_is_asked_about_once, test_forty_fakes_are_not_fetched_one_after_the_other,
+                # and test_subtitles.py
                 continue
             body = json.dumps(row.get("body"))
             for a, b in real.items():

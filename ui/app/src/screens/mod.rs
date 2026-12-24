@@ -16,6 +16,7 @@ pub mod settings;
 pub mod setup;
 mod shell;
 mod sign_in;
+mod subtitles;
 mod title;
 mod unclear;
 mod watching;

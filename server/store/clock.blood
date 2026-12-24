@@ -3,12 +3,13 @@ namespace store
 /// What has happened cannot have happened tomorrow. Somebody set the clock back, or it was wrong when arrtery began, and
 /// whoever counts from such a moment would do nothing until it comes: look for nothing, tell nobody, wait for a film that
 /// was asked for "in three weeks". So those count from now on. What people read, such as the news, keeps its time.
-priv const PAST: [(str, str); 16] = [
+priv const PAST: [(str, str); 19] = [
     ("want", "at"), ("again", "at"), ("source", "looked"), ("orders", "made"), ("orders", "ended"), ("noted", "at"), ("unsure", "at"), ("notice", "at"), ("place_changed", "at"), ("asking", "at")
     ("root", "swept"), ("facts", "fetched"), ("server_state", "looked"), ("server_state", "past"), ("wish", "since"), ("second", "asked")
+    ("quest", "looked"), ("text_wish", "at"), ("allowance", "at")
 ]
 /// And these lie ahead, though never so far.
-priv const AHEAD: [(str, str); 6] = [("hunt", "until"), ("source", "renews"), ("connection", "until"), ("newcomer", "next"), ("told", "next"), ("wish", "next")]
+priv const AHEAD: [(str, str); 7] = [("hunt", "until"), ("source", "renews"), ("connection", "until"), ("newcomer", "next"), ("told", "next"), ("wish", "next"), ("allowance", "renews")]
 const MOST_AHEAD: u64 = 8 * 86_400
 /// Less than this is no trouble to anybody.
 const A_WHILE: u64 = 600
@@ -19,6 +20,8 @@ pub fn nothing_from_tomorrow(now: u64) needs { native.Db } fails { native.DbTrou
     native.write { mut tx =>
         // What was found "in three weeks" is no answer for today.
         tx.script("UPDATE hunt SET looked = 0, until = 0 WHERE looked > $late")?
+        // Subtitles that nobody had "in three weeks" may be there today.
+        tx.script("UPDATE quest SET next = $now WHERE looked > $late")?
         for (table, column) in PAST { tx.script("UPDATE $table SET $column = $now WHERE $column > $late")? }
         for (table, column) in AHEAD { tx.script("UPDATE $table SET $column = $now WHERE $column > $far")? }
         for key in ["looked", "moved"] {

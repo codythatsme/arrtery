@@ -66,6 +66,23 @@ class Rules(unittest.TestCase):
         self.write("server/parse/a.blood", "let a = words[1..3]")
         self.assertEqual(self.wrong("cuts"), [])
 
+    def test_two_addresses_never_share_a_number(self):
+        self.write("server/app/a.blood", """
+            const ORDERS: u32 = 5
+            const LONGEST: u32 = 5
+            b.add_with_plan(.Get, "/api/orders", ORDERS, SHORT)?
+        """)
+        self.write("server/app/b.blood", """
+            const NEWS: u32 = 6
+            b.add_with_plan(.Get, "/api/news", NEWS, SHORT)?
+        """)
+        self.assertEqual(self.wrong("routes"), [])
+        self.write("server/app/b.blood", """
+            const NEWS: u32 = 5
+            b.add_with_plan(.Get, "/api/news", NEWS, SHORT)?
+        """)
+        self.assertEqual(self.wrong("routes"), ["server/app: NEWS and ORDERS have the same number, 5. Take one that is free"])
+
     def test_packages_keep_to_the_table(self):
         self.package("arrtery", "caps: []")
         self.package("core", 'deps: [Dep { name: "arrtery" }, Dep { name: "parse" }]\n    test_deps: [Dep { name: "trial" }, Dep { name: "swarm" }, Dep { name: "verify", source: .Blood }]')

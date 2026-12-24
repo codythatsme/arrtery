@@ -1,6 +1,6 @@
 //! The frame around every screen once setup is done: where you are, and the way to everywhere else.
 
-use super::{activity, asking, home, keeping, library, naming, questions, requests, settings, title, watching};
+use super::{activity, asking, home, keeping, library, naming, questions, requests, settings, subtitles, title, watching};
 use crate::form::Maybe;
 use crate::look::parts::{hair, sign};
 use crate::look::{Look, icons, motion, type_};
@@ -38,6 +38,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         Route::Library => library::view(m, l),
         Route::Title(id) => title::view(m, l, now, id),
         Route::TitleQuality(_) | Route::TitleRemove(_) | Route::Copies(..) => keeping::view(m, l, now),
+        Route::Subtitles(..) | Route::TitleLanguages(_) => subtitles::view(m, l, now),
         Route::Found(..) => asking::found(m, l, now),
         Route::Requests => requests::view(m, l, now),
         Route::Activity => activity::view(m, l, now),

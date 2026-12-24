@@ -230,6 +230,8 @@ class OpenSubtitles(WorldCase):
         self.assertTrue(a.json["link"].startswith("https://www.opensubtitles.com/download/"))
         text = self.ask("/at/" + a.json["link"][len("https://"):]).text
         self.assertRegex(text, r"^1\n00:00:20,000 --> 00:00:23,000\n")
+        # Whoever does not pay gets a word from the site itself.
+        self.assertIn("become VIP member", text)
         self.control("limits", service="opensubtitles", downloads=0)
         out = get()
         self.assertEqual((out.status, out.json["remaining"]), (406, -1))
@@ -247,6 +249,35 @@ class OpenSubtitles(WorldCase):
             self.assertEqual(get().json["remaining"], 18)
         finally:
             self.control("limits", service="opensubtitles", anonymous=0)
+
+    def test_what_people_upload_may_be_no_good(self):
+        login = self.ask("/at/api.opensubtitles.com/api/v1/login", {"username": "rowanhale", "password": "pretend-password"}, **self.HEAD).json
+        head = dict(self.HEAD, Authorization="Bearer " + login["token"])
+        self.control("limits", service="opensubtitles", downloads=100)
+        all_ = self.control("subtitles?unit=copperwing&language=es")
+        self.assertTrue(all_ and not any(s["trouble"] for s in all_), all_)
+
+        def body(how):
+            self.control("subtitles", unit="copperwing", language="es", trouble=how)
+            a = self.ask("/at/api.opensubtitles.com/api/v1/download", {"file_id": all_[0]["id"]}, **head).json
+            return self.ask("/at/" + a["link"][len("https://"):])
+        try:
+            self.assertIn("puerto", body("fine").text)
+            self.assertIn("Hafen", body("tongue").text)
+            self.assertLess(len(body("short").body) * 2, len(body("fine").body))
+            self.assertGreater(len(body("long").body), len(body("fine").body))
+            self.assertEqual(body("halves").text.count("\n1\n") + body("halves").text.startswith("1\n"), 2)
+            self.assertIn(b"\xbfCerraste el puerto?\r\n", body("old").body)
+            self.assertIn("Example-SUBS", body("adverts").text)
+            self.assertNotIn("puerto", body("empty").text)
+            self.assertTrue(body("page").text.startswith("<!DOCTYPE"))
+            self.assertEqual(body("gone").status, 410)
+            self.control("subtitles", unit="copperwing", language="es", trouble="missing")
+            t = self.control("titles/copperwing")
+            self.assertEqual(self.subs("imdb_id={}&languages=es".format(t["imdb"].lstrip("t").lstrip("0")))["data"], [])
+        finally:
+            self.control("subtitles", all=1, trouble="fine")
+        self.assertEqual({s["foreign_only"] for s in self.control("subtitles?unit=copperwing&language=en")}, {True, False})
 
 
 if __name__ == "__main__":

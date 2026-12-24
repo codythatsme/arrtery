@@ -51,7 +51,10 @@ impl Model {
                 self.load(asks::quality(), |m| &mut m.quality);
                 self.load(asks::folders(), |m| &mut m.folders);
             }
-            Corner::Languages => self.load(asks::languages(), |m| &mut m.languages),
+            Corner::Languages => {
+                self.load(asks::languages(), |m| &mut m.languages);
+                self.look_out_for_languages();
+            }
             Corner::Advanced => self.load(asks::advanced(), |m| &mut m.advanced),
             Corner::People => {
                 self.fetch_parts();

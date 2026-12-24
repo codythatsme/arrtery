@@ -1,7 +1,7 @@
 /// Every extension arrtery has. This is the one file that names them.
 ///
 /// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `stay_with` when it is a media server, a list
-/// of wishes or a messenger, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
+/// of wishes, a messenger or a subtitle site, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
 /// in arrtery has to know.
 namespace app
 
@@ -52,12 +52,13 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
 
 /// The same for a loop that stays with one connection. The layer lives as long as the loop does, because extensions
 /// remember things between two looks. It returns when the loop does.
-fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, Errands, Minding, Bell, Now, native.Db, std.tasks.Tasks, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
+fn stay_with(v: Visit, kit: arrtery.Kit) needs { Outside, Company, Catalogues, Errands, Minding, Bell, Now, Texts, Puts, Roots, core.Disk, native.Db, native.Disk, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag } {
     let hidden = secrets_in(v.part, kit)
     if v.part is "plex" | "jellyfin" { return watch_and_recall(v, kit, hidden)? }
     provide { Deadline.Given } { match v.part {
         "plex.watchlist" => provide { plex.Watchlists(kit) } { provide { DiscreetList(hidden) } { hear_wishes(v)? } }
         "webhook" => provide { webhook.Webhook(kit) } { provide { DiscreetMessenger(hidden) } { keep_told(v)? } }
+        "opensubtitles" => provide { opensubtitles.Opensubtitles(kit) } { provide { DiscreetTexts(hidden) } { keep_subtitles(v)? } }
         _ => fail unknown(v.part)
     } }
 }
@@ -276,6 +277,17 @@ layer DiscreetServer(hidden: Vec<str>): arrtery.MediaServer needs { arrtery.Medi
 }
 layer DiscreetList(hidden: Vec<str>): arrtery.Requests needs { arrtery.Requests } {
     fn wishes() -> Vec<arrtery.Wish> fails { arrtery.Snag } { arrtery.Requests.wishes() catch { s => fail hushed(s, hidden) } }
+}
+layer DiscreetTexts(hidden: Vec<str>): arrtery.Subtitles needs { arrtery.Subtitles } {
+    fn find(about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Snag } { arrtery.Subtitles.find(about, languages) catch { s => fail hushed(s, hidden) } }
+    fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Snag } {
+        arrtery.Subtitles.fetch(key) catch {
+            arrtery.Snag { cause, said, until } => fail hushed(arrtery.Snag { cause, said, until }, hidden)
+            arrtery.Fault { flaw, said } => fail arrtery.Fault { flaw, said: hush(said, hidden) }
+        }
+    }
+    fn print(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str { arrtery.Subtitles.print(bytes, first, last) }
+    fn allowance() -> Option<arrtery.Allowance> fails { arrtery.Snag } { arrtery.Subtitles.allowance() catch { s => fail hushed(s, hidden) } }
 }
 layer DiscreetMessenger(hidden: Vec<str>): arrtery.Notifier needs { arrtery.Notifier } {
     fn tell(n: arrtery.Note) -> () fails { arrtery.Snag } { arrtery.Notifier.tell(n) catch { s => fail hushed(s, hidden) } }
