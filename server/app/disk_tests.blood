@@ -393,6 +393,7 @@ test "a video is opened where it lies, and what is wrong with it is its own faul
             lay("$top/films/a.mkv", film)?
             lay("$top/films/half.mkv", film.slice(0, film.len() - 9_000))?
             lay("$top/films/no.mkv", [1, 2, 3])?
+            lay("$top/films/tv.mkv", reel.Reel { captions: ["ger"], drawn: true, picture_ns: 40_000_000 }.file())?
             for pretend in [true, false] { provide { Disk.Rooted(pretend) } {
                 let p = core.Disk.probe(at("films", "a.mkv"))?
                 assert p == core.Probe {
@@ -400,6 +401,8 @@ test "a video is opened where it lies, and what is wrong with it is its own faul
                     tracks: [core.Inside { kind: .Sound, language: "en" }, core.Inside { kind: .Sound, language: "ja" }, core.Inside { kind: .Subtitles, language: "nl" }, core.Inside { kind: .Subtitles, language: "" }]
                 }
                 assert core.Disk.probe(at("films", "half.mkv"))?.missing == 9_000
+                let tv = core.Disk.probe(at("films", "tv.mkv"))?
+                assert tv.rate == 25_000 && tv.tracks.any({ t => t.kind == .Subtitles && t.language == "de" && t.pictures })
                 assert opened(at("films", "no.mkv")) == "Flaw.Damaged: It does not begin as a video does."
             } }
         }

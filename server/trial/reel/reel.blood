@@ -7,6 +7,8 @@ pub struct Reel {
     height: u64 = 1_080
     sound: Vec<str> = ["eng"]
     captions: Vec<str> = []
+    drawn: bool = false                   // the captions are pictures, as on a disc
+    picture_ns: u64 = 0                   // how long one picture is shown. 0: it does not say
     credits_at: u64 = 0                   // a chapter of that name, in minutes. 0: there is none
     made_by: str = "arrtery pretend world"
     seed: u8 = 1                          // two reels with the same are the same file
@@ -15,9 +17,9 @@ pub struct Reel {
 
 /// There is a header, and then noise where the pictures would be.
 pub fn Reel.file(r: Reel) -> Vec<u8> {
-    let tracks: Vec<u8> = el([0xAE], all([num([0xD7], 1), num([0x83], 1), word([0x86], "V_MPEG4/ISO/AVC"), el([0xE0], all([num([0xB0], r.width), num([0xBA], r.height)]))]))
+    let tracks: Vec<u8> = el([0xAE], all([num([0xD7], 1), num([0x83], 1), word([0x86], "V_MPEG4/ISO/AVC"), el([0xE0], all([num([0xB0], r.width), num([0xBA], r.height)])), if r.picture_ns > 0 { num([0x23, 0xE3, 0x83], r.picture_ns) } else { [] }]))
     for l in r.sound { tracks.append_cloned(el([0xAE], all([num([0x83], 2), word([0x86], "A_AC3"), word([0x22, 0xB5, 0x9C], l), el([0xE1], num([0x9F], 6))]))) }
-    for l in r.captions { tracks.append_cloned(el([0xAE], all([num([0x83], 17), word([0x86], "S_TEXT/UTF8"), word([0x22, 0xB5, 0x9C], l)]))) }
+    for l in r.captions { tracks.append_cloned(el([0xAE], all([num([0x83], 17), word([0x86], if r.drawn { "S_HDMV/PGS" } else { "S_TEXT/UTF8" }), word([0x22, 0xB5, 0x9C], l)]))) }
     let length = (r.minutes * 60_000).to_f64().to_bits()
     let info = el([0x15, 0x49, 0xA9, 0x66], all([num([0x2A, 0xD7, 0xB1], 1_000_000), el([0x44, 0x89], digits(length, 8)), word([0x57, 0x41], r.made_by)]))
     let body = all([info, el([0x16, 0x54, 0xAE, 0x6B], move tracks)])
