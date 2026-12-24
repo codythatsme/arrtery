@@ -348,8 +348,18 @@ def snare(world, method, rest, ask):
     return world.snares
 
 
+def releases(world, method, rest, ask):
+    """version=0.2.0: arrtery has a new version from now on. kind=draft or prerelease: one that is not for everybody. DELETE: there is none"""
+    all = world.services["github"].releases
+    if method == "POST":
+        all.append({"version": need(ask.get("version"), "say version=0.2.0"), "at": world.now(), "kind": ask.get("kind", "")})
+    if method == "DELETE":
+        del all[:]
+    return all
+
+
 PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "trouble": trouble, "limits": limits, "watching": watching, "watched": watched, "watchlist": watchlist,
-         "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard}
+         "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard, "releases": releases}
 
 
 def liven(world, films, tv):
