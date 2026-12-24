@@ -208,16 +208,16 @@ test "nothing is ordered that the disk has no room for, and what is on its way t
     for o in mut offers { o.1.bytes = 3 * GIGA }
     m.space = .Some(Space { free: 7 * GIGA, total: 100 * GIGA })
     let no = b.chase(mut m, [u(1)], offers)
-    assert no.orders.is_empty() && no.snags.len() == 1 && no.snags[0].cause == .Storage && no.snags[0].said.starts_with("The disk with your shows has 7 GB free, and arrtery leaves 5 GB of it alone.")
+    assert no.orders.is_empty() && no.snags.len() == 1 && no.snags[0].cause == .Storage && no.snags[0].said.starts_with("The disk with your shows has 7 GB free. arrtery leaves 5 GB of it alone.")
     // Nobody is to blame, so nothing is remembered of it.
     assert m.pages.notes.is_empty() && m.pages.orders.is_empty()
     // Somebody made room for one of them.
     m.space = .Some(Space { free: 10 * GIGA, total: 100 * GIGA })
     assert b.chase(mut m, [u(1)], offers).orders.len() == 1
-    m.space = .Some((m.space ?? Space { free: 0, total: 0 }).less(3 * GIGA))
+    m.space = .Some((m.space ?? Space { free: 0, total: 0 }).with(3 * GIGA))
     let second = b.chase(mut m, [u(2)], offers)
     b.end()
-    assert second.orders.is_empty() && second.snags.len() == 1
+    assert second.orders.is_empty() && second.snags.len() == 1 && second.snags[0].said.contains("alone and has 3 GB on their way there. This one takes 2.2 GB.")
 }
 test "being killed after anything the outside world saw never doubles, loses or strands a job" {
     for lent in [false, true] { for lost in 0..8 { for lost2 in 0..8 {

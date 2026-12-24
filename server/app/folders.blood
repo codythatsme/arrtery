@@ -168,6 +168,11 @@ pub fn browse(req: http.Request, media: str) -> http.Response needs { std.sys.Fs
 @derive(std.Json, Eq, Show) struct SnagSaid { cause: str, said: str, until: Option<u64> }
 pub fn snag_said(s: arrtery.Snag) -> SnagSaid { SnagSaid { cause: store.cause_word(s.cause), said: s.said.clone(), until: if s.until == 0 { .None } else { .Some(s.until) } } }
 
+/// How it stands with the room now, and not when somebody last looked: what is ordered meanwhile takes some of it.
+fn full_now(id: str) -> Option<SnagSaid> needs { native.Db, Roots } fails { native.DbTrouble } {
+    let .Some(s) = space_for(kind_in(id))? else { return .None }
+    if s.refuses(0, what_is_in(id)) is .Some(x) { .Some(snag_said(x)) } else { .None }
+}
 fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbTrouble } {
     let out: Vec<RootHealth> = []
     let looks = store.looks()?
@@ -180,7 +185,8 @@ fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.D
             // Whoever went through all of it knows more than whoever looked in at the door.
             .None => if look is .Some(l) && l.away != "" { .Some(SnagSaid { cause: "storage", said: l.away.clone(), until: .None }) }
                 else if look is .Some(l) && l.blind != "" { .Some(SnagSaid { cause: "storage", said: "“${l.blind}” in the folder with your ${what_is_in(r.id)} leads nowhere, or cannot be read. What arrtery knows of it stays as it is.", until: .None }) }
-                else if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: if s.full { "storage" } else { "setup" }, said: s.said.clone(), until: .None }) }
+                else if s.full { full_now(r.id)? }
+                else if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: "setup", said: s.said.clone(), until: .None }) }
         }
         out.push(RootHealth { id: r.id.clone(), path: r.path.clone(), there: s.there, free_bytes: s.free, snag })
     }

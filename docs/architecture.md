@@ -101,7 +101,7 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 - One video for one ordered unit needs no name. In any other case a video that does not say which episode it is stays where it is for a week, and the owner is asked. Meanwhile another post is tried beside it. Whatever is thrown away in the end is named in the news.
 - A post counts as failed from the moment its order is settled, not only when its grabber has let it go. The ledger refuses it in the same step in which it would open an order.
 
-What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), and `Disk`, `Names` and `Sources` (`app`, over `native`, `parse` and the extensions). `app.look_after` puts them together for one look at one grabber. `core.ledger_laws` says what a ledger must keep; run it against every one.
+What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), and `Disk`, `Names` and `Sources` (`app`, over `native`, `parse` and the extensions). `app.Disk.Rooted` is the disk, and wants to be told where grabbers put things: `app.Overheard` around each of them does that. `core.ledger_laws` says what a ledger must keep; run it against every one.
 
 ## Files
 
@@ -141,7 +141,7 @@ Either way that post is not tried again anywhere. A file that is sharper than it
 - **Nothing is written over**, except the file an order was meant to replace, and that one only while it is still the file arrtery knows. The new one is proven and in its place before the old one goes. Hours can pass between choosing a place and using it, so the disk refuses in the same step as the move, and another place is chosen.
 - **What a crash leaves half written** is called `.arrtery-<which arrtery>-<hash>.part`. No walk takes it for a video and no media server looks at it. Whoever does the same copy again finds it by its name and begins anew. Any other goes when the root is gone through; that of another arrtery only after two days, because it may be writing.
 - **"Nothing is there" is only believed of a disk that is there.** What is at a place is believed at once, but before a "no" and before anything is written, our file at the top of the root is read again. In a grabber's folder it is enough that the folder is there and nothing should be mounted on it.
-- **A grabber is trusted in its own folder only**: the one it names itself (`View.puts`), as `app.Overheard` hears it. `arrtery.MACHINE` is not a root for anything else. A grabber that names none is trusted with folders that have the number of one of our orders in them. No link in there is followed, moved or copied. In the library links are the owner's, who may have spread it over several disks, and they lead where they led when it was gone through; only the link goes when one is taken away.
+- **A grabber is trusted in its own folder only**: the one it names itself (`View.puts`), as `app.Overheard` hears it, and any folder with the number of one of our orders in its name. `arrtery.MACHINE` is not a root for anything else. No link in there is followed, moved or copied. In the library links are the owner's, who may have spread it over several disks, and they lead where they led when it was gone through; only the link goes when one is taken away.
 - **Folders and files get the rights of the folder around them**, so whoever looks after the library can look after what is new in it. A file never loses a right it had.
 
 `server/app/kill/kill.py` proves it: it ends arrtery with `SIGKILL` before and after each step of eight downloads, twice in a row, and looks at every file each time.
@@ -162,7 +162,7 @@ What cannot be had there: a power cut on the *other* machine may lose what it sa
 
 ### Room on the disk
 
-A disk that is full stops everything else on it. So a fiftieth of it is left alone, at least 5 GB and at most 50, and a fifth of a very small one (`core.Space`). It is asked twice, and refused in words each time: before something is ordered, with all that is on its way there counted in (`Board.space`, `app.space_for`), and before a copy is begun. What does not fit is a `Snag`, and no smaller copy is taken in its place, because nobody chose that. A disk that is full on the way leaves what was there and removes what it had of the copy.
+A disk that is full stops everything else on it. So a fiftieth of it is left alone, at least 5 GB and at most 50, and a fifth of a very small one (`core.Space`). It is asked twice, and refused in words each time: before something is ordered, with all that is on its way to the same disk counted in (`Board.space`, which `app.space_for` fills), and before a copy is begun. A disk that has no more to give is a notice in Settings and in `/api/health`. What does not fit is a `Snag`, and no smaller copy is taken in its place, because nobody chose that. A disk that is full on the way leaves what was there and removes what it had of the copy.
 
 ## Folders that come and go
 

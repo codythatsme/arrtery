@@ -10,7 +10,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let a = std.os.args()
         try {
             let step = if a.len() > 3 { std.num.parse_u64(a[2]) ?? 0 } else { 0 }
-            provide { native.Disk.Pretend(a[0]), native.Db.Open("${a[0]}/arrtery.db", .{}), store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, Steps.To(step, a.len() > 3 && a[3] == "after") } {
+            provide { native.Disk.Pretend(a[0]), native.Db.Open("${a[0]}/arrtery.db", .{}), store.Shelves, store.Books, app.Names.Read, Quiet, app.Now.Of(""), app.Errands.Handed, app.Doings.Remembered, app.Roots.Watched, app.Puts.Remembered, Steps.To(step, a.len() > 3 && a[3] == "after") } {
                 // Killed is not without power: what was written is there. Waiting for the disk ten thousand times would
                 // only disturb everybody else on this machine.
                 native.run(sql"PRAGMA synchronous = OFF")?
@@ -29,8 +29,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 std.sys.Stdio.eprintln(said)
                 1
             }
-            _ => {
-                std.sys.Stdio.eprintln("the disk itself is in trouble")
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("a disk is in trouble: $kind")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("that is no tale")
                 1
             }
         }
