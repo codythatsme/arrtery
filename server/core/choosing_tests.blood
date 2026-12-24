@@ -14,7 +14,7 @@ fn Bench.pick(b: Bench, mut m: Mind, unit: UnitId, post: (str, arrtery.Parcel)) 
     let all: Vec<(str, arrtery.Parcel)> = [post.clone()]
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
     let done = Placed {}
-    provide { Ledger.Memory(pages), Stall(all) } { done = order_this(board, c, [unit]) ?? Placed {} }
+    provide { Ledger.Memory(pages), Stall(all) } { done = order_this(board, c, [unit], board.instead_of_picked([unit], c.read.look)) ?? Placed {} }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
     std.sync.Shared.release_mutex(move pages)
     done.orders.get_cloned(0)
@@ -144,16 +144,16 @@ test "what a look came to is remembered by its best post, and when that will do"
     let small = with_bytes(with_look(with_posted(a_post("small", [u(101)]), JAN), .Some(.P720)), GIG)
     let other = Candidate { read: Match { sure: .No { said: "Another show." }, units: [u(101)] }, ..a_post("other", []) }
     let all: Vec<Candidate> = [rough.clone(), small, other]
-    let f = finding(all, decide(b, all), u(101))
+    let f = finding(b, all, decide(b, all), u(101))
     assert f == Finding { found: 2, said: "It is only 720p. Something better may still come.", until: JAN - HOUR + 2 * DAY }
     // Then it is time to look, though the next look would be later.
     let h = Hunt { said: f.said.clone(), until: f.until, tries: 9, ..Hunt { unit: u(101) }.after(JAN - HOUR, f.found, f.asks, JAN) }
     assert h.due(JAN - HOUR, 0) == f.until && h.due(JAN - HOUR, JAN + 5) == JAN + 5
     let only: Vec<Candidate> = [rough]
-    assert finding(only, decide(b, only), u(101)) == Finding { found: 1, said: "It was filmed off a screen." }
+    assert finding(b, only, decide(b, only), u(101)) == Finding { found: 1, said: "It was filmed off a screen." }
     let good: Vec<Candidate> = [a_post("good", [u(101)])]
     b.units[0].out = .At { secs: JAN - 100 * DAY }
-    assert finding(good, decide(b, good), u(101)) == Finding { found: 1, good: true }
+    assert finding(b, good, decide(b, good), u(101)) == Finding { found: 1, good: true }
 }
 test "each unit says what came of looking for it, or why nobody can" {
     let t = a_show(1)

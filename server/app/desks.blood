@@ -72,14 +72,18 @@ fn desks_of(all: Vec<store.Linked>, seen: Vec<Tended>) -> Vec<core.Desk> {
 }
 
 /// Everything outside of the database that bears on what is said of titles.
-fn abroad() -> store.Abroad needs { native.Db, Roots, Desks } fails { native.DbTrouble } {
+fn abroad() -> store.Abroad needs { native.Db, Roots, Desks, Now } fails { native.DbTrouble } {
     let all = store.connections()?
     let away = roots_away()?
     let roots = store.roots()?.map({ r => r.id.clone() })
     let new = store.looks()?.filter({ l => l.swept == 0 }).map({ l => l.id.clone() })
+    // Whatever is the matter, more of the same would only cost more.
+    let thrown = store.thrown(Now.seconds())?
+    let wasted = if thrown.too_much() { thrown.said() } else { "" }
+    let (films, shows) = (kept_from(.Film, all, roots, away, new), kept_from(.Show, all, roots, away, new))
     store.Abroad {
         desks: desks_of(all, Desks.all()), names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
-        films: kept_from(.Film, all, roots, away, new), shows: kept_from(.Show, all, roots, away, new), away, busy: store.orders_waiting()? >= LINE
+        films: if films == "" { wasted } else { films }, shows: if shows == "" { wasted } else { shows }, away, busy: store.orders_waiting()? >= LINE
     }
 }
 /// Why nothing of a kind can be looked for, or would have nowhere to go. Empty: it can. `new`: roots that were never gone

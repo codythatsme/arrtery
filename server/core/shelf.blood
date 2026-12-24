@@ -178,7 +178,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
             bad = doubt(room.title, units, o, t.bytes, p)
             // Nothing but its length speaks against it.
             if bad.is_some() && broken(t.bytes, p) is .None && not_as_promised(room.title, units, o, t.bytes, p) is .None {
-                if agrees(p.length_ms, units, o.post, room.measured, room.files) { bad = .None } else {
+                if agrees(p.length_ms, room.title, units, o, room.measured, room.files) { bad = .None } else {
                     Library.measured(o.title, Measured { units: units.map({ x => x.id }), length_ms: p.length_ms, post: o.post.clone() })?
                 }
             }
@@ -188,8 +188,9 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
             continue
         }
         let look = Look.from_picture(p.width, p.height)
-        // Only an order that was meant to replace something ever does. Anything else is the owner's to decide.
-        let replaces: Vec<File> = if o.replaces { room.files.filter({ f => f.units.all({ u => t.units.contains(u) }) }) } else { [] }
+        // Only a file that the order was made to replace ever goes, and none that turns out to be sharper than the new one,
+        // unless the owner named it. Anything else is the owner's to decide.
+        let replaces = room.files.filter({ f => o.instead.any({ x => x.is(f) }) && f.units.all({ u => t.units.contains(u) }) && (o.chosen || step_of(f.look ?? Look.Sd) <= step_of(look ?? Look.Sd)) })
         let (to, over) = free_place(room, all, units, look, ending(t.path), replaces)?
         let file = File {
             id: FileId { n: 0 }, title: o.title, units: t.units.clone(), place: to.clone(), bytes: t.bytes, look, length_ms: p.length_ms,
@@ -249,21 +250,22 @@ fn carry_out(mut all: Vec<Filing>, mut h: Haul) -> bool needs { Disk, Library } 
         if !all[i].done {
             // Subtitles for a video that never came have nowhere to go.
             let bereft = all[i].captions.is_some() && lost.contains(all[i].of)
-            if bereft || !settle_in(mut all, i)? {
+            if bereft || !settle_in(mut all, i, mut h.gone)? {
                 Library.give_up(all[i])?
                 lost.push(all[i].to.path.clone())
                 continue
             }
         }
+        else { for old in all[i].replaces { h.gone.push(name_of(old.place.path)) } }
         if all[i].file is .Some(file) { h.units.append_cloned(file.units) }
     }
     lost.len() > 0
 }
 /// Brings one to its place. When somebody put something there meanwhile, that stays, and another place is written
 /// down first. False when the file is neither where it was nor where it should be.
-fn settle_in(mut all: Vec<Filing>, i: u64) -> bool needs { Disk, Library } fails { arrtery.Snag } {
+fn settle_in(mut all: Vec<Filing>, i: u64, mut gone: Vec<str>) -> bool needs { Disk, Library } fails { arrtery.Snag } {
     for _ in 0..9 {
-        match carry(all[i])? {
+        match carry(all[i], mut gone)? {
             .Here => { return true }
             .Gone => { return false }
             .Taken => elsewhere(mut all, i)?
@@ -302,8 +304,9 @@ fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails {
 fn tail_of(f: Filing, c: Track) -> str { tail_for(c.language, c.foreign_only, c.for_deaf, ending(f.to.path)) }
 
 @derive(Copy, Eq, Show) enum Carried { Here, Gone, Taken }
-/// One go at one file. It is written down, so doing it again after being killed anywhere in here is fine.
-fn carry(f: Filing) -> Carried needs { Disk, Library } fails { arrtery.Snag } {
+/// One go at one file. It is written down, so doing it again after being killed anywhere in here is fine. `gone` is told
+/// which files made way for it.
+fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails { arrtery.Snag } {
     let waiting = Disk.stat(f.from)?
     let there = Disk.stat(f.to)?
     let fits = there is .Some(e) && e.bytes == f.bytes
@@ -321,8 +324,12 @@ fn carry(f: Filing) -> Carried needs { Disk, Library } fails { arrtery.Snag } {
         if !(after is .Some(e) && e.bytes == f.bytes) { fail arrtery.Snag { cause: .Storage, said: "The copy in the library is not the size it should be." } }
     }
     for old in f.replaces {
-        if same_place(old.place, f.to) { continue }
-        if Disk.stat(old.place)? is .Some(e) && is_that(old, old.place, e) { Disk.remove(old.place)? }
+        if !same_place(old.place, f.to) && Disk.stat(old.place)? is .Some(e) {
+            // The owner put another in its place.
+            if !is_that(old, old.place, e) { continue }
+            Disk.remove(old.place)?
+        }
+        gone.push(name_of(old.place.path))
     }
     Library.finish(f)?
     .Here

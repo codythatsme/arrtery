@@ -192,6 +192,10 @@ fn copies(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             } else if let Some(at) = o.at {
                 why = format!("{why} Looked {}.", words::ago(at, m.clock, now));
             }
+            // Whoever takes another has to know what becomes of this one.
+            if it.is_some_and(|u| u.file.is_some()) {
+                why = format!("{why} The one you have is deleted once another has taken its place.");
+            }
             if o.offers.is_empty() && !o.looking {
                 let next = it.and_then(|u| u.next_try).map_or_else(
                     || "arrtery keeps looking.".to_owned(),

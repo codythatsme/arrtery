@@ -99,13 +99,30 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
                 let t = b.not_worth(c, units, .None, .Bad { flaw })
                 Ledger.note(t)?
             }
-            arrtery.Snag { cause, said, until } => done.snags.push(arrtery.Snag { cause, said, until })
+            arrtery.Snag { cause, said, until } => {
+                done.snags.push(arrtery.Snag { cause, said, until })
+                // Whatever is in the way there is in the way of all it has, and every question is counted.
+                left.retain({ x => candidates[x.at].source != c.source })
+            }
         }
         // A source may take a minute to answer. Whatever was settled, stopped or ordered in it counts.
         running = Ledger.running(.None)?
         b.tried = Ledger.tried(b.title.id)?
         needed.retain({ u => needs_more(u, running, b.desks, b.now) && !b.came(u, running) })
         let .Some(parcel) = move got else { continue }
+        // Only now does anybody know how large it is. A list may say anything, or nothing.
+        let real = c.of_size(parcel.bytes)
+        if b.is_other_size(c, real) {
+            let t = b.not_worth(c, units, .None, .Bad { flaw: .Unfit })
+            Ledger.note(t)?
+            b.tried.push(move t)
+            continue
+        }
+        if b.no_room_for(real) is .Some(full) {
+            if !done.snags.contains(full) { done.snags.push(full.clone()) }
+            needed.retain({ u => !units.contains(u) })
+            continue
+        }
         if !units.all({ u => if replaces { needs_more(u, running, b.desks, b.now) } else { needed.contains(u) } }) { continue }
         for p in parcel.prints {
             if !known.contains(p) { known.push(p.clone()) }
@@ -119,7 +136,7 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
             }
             continue
         }
-        let order = Order { holds, replaces, ..b.order_of(c, parcel, known, units, desk) }
+        let order = Order { holds, replaces, instead: if replaces { b.instead_of(units) } else { [] }, ..b.order_of(c, parcel, known, units, desk) }
         let beside = running.filter({ o => shares_unit(o, units) }).map({ o => o.id })
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
         if Ledger.open(order, parcel, beside, told_people(order, .Ordered, said_found(order), b.now))? is .Some(id) {
@@ -132,6 +149,14 @@ pub fn order_best(mut b: Board, candidates: Vec<Candidate>, verdicts: Vec<Verdic
     }
     done
 }
+fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.clone() } else { Candidate { offer: arrtery.Offer { bytes, ..c.offer.clone() }, ..c.clone() } } }
+/// Whether what was opened is not the size that was offered, and that size will not do. A tenth more or less is only
+/// another way of counting.
+fn Board.is_other_size(b: Board, offered: Candidate, real: Candidate) -> bool {
+    let (said, is) = (offered.offer.bytes, real.offer.bytes)
+    if said > 0 && far_from(is, said) <= said / 10 { return false }
+    b.judge(0, real).no.any({ n => n is .TooSmall { .. } | .TooBig { .. } })
+}
 /// Why the disk it would go to cannot take it. `.None`: it can, or nobody could look.
 pub fn Board.no_room_for(b: Board, c: Candidate) -> Option<arrtery.Snag> { if b.space is .Some(s) { s.refuses(c.offer.bytes, whose_of(b.title.name.kind)) } else { .None } }
 /// True when a unit that was needed has arrived since the board was made.
@@ -141,7 +166,7 @@ fn Board.came(b: Board, u: UnitId, running: Vec<Order>) -> bool {
 fn shares_unit(o: Order, units: Vec<UnitId>) -> bool { o.units.any({ u => units.contains(u) }) }
 pub fn End.blames(e: End) -> bool {
     match e {
-        .Beaten | .Unplaced | .Filed => false
+        .Beaten | .Unplaced | .Excused | .Filed => false
         .Bad { .. } | .Stalled | .Removed | .Cancelled => true
     }
 }
@@ -201,14 +226,19 @@ pub fn hurry(b: Board) -> u64 needs { Ledger } fails { arrtery.Snag } {
 
 /// The owner picked this very post for these units. What arrtery thinks of it does not count, and neither does what
 /// became of it before. Whatever was on its way for them gives way, and no post is blamed for that.
-/// A `Fault`: its source says that it is no good.
-pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>) -> Placed needs { Ledger, Sources } fails { arrtery.Fault, arrtery.Snag } {
+/// `instead`: the files it takes the place of, as the owner saw them. A `Fault`: its source says that it is no good.
+pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>, instead: Vec<Old>) -> Placed needs { Ledger, Sources } fails { arrtery.Fault, arrtery.Snag } {
     let done = Placed {}
     if b.no_room_for(c) is .Some(full) {
         done.snags.push(full)
         return done
     }
     let parcel = Sources.fetch(c.source, c.offer.key)?
+    if c.offer.bytes > 0 && parcel.bytes / 2 > c.offer.bytes { fail arrtery.Fault { flaw: .Unfit, said: "It was offered with ${said_bytes(c.offer.bytes)}, and it is ${said_bytes(parcel.bytes)}." } }
+    if b.no_room_for(c.of_size(parcel.bytes)) is .Some(full) {
+        done.snags.push(full)
+        return done
+    }
     let known: Vec<str> = [offer_print(c.source, c.offer.key)]
     for p in parcel.prints { if !known.contains(p) { known.push(p.clone()) } }
     let running = Ledger.running(.None)?
@@ -220,7 +250,7 @@ pub fn order_this(b: Board, c: Candidate, units: Vec<UnitId>) -> Placed needs { 
         return done
     }
     let here = units.any({ u => b.copy_of(u).is_some() })
-    let order = Order { chosen: true, replaces: here, holds: std.num.max(c.read.units.len(), units.len()), ..b.order_of(c, parcel, known, units, desk.id) }
+    let order = Order { chosen: true, replaces: here, instead: instead.clone(), holds: std.num.max(c.read.units.len(), units.len()), ..b.order_of(c, parcel, known, units, desk.id) }
     order.urgency = .Now
     let beside = running.filter({ o => o.is_live() && shares_unit(o, units) }).map({ o => o.id })
     let .Some(id) = Ledger.open(order, parcel, beside, told_people(order, .Ordered, said_found(order), b.now))? else { return done }
@@ -284,6 +314,20 @@ pub fn add_password(id: OrderId, word: str, now: u64) -> bool needs { Ledger } f
     }?
     r.is_some()
 }
+/// The same for every copy of these units that is locked, because the owner is asked about one of them only.
+pub fn try_password(id: OrderId, word: str, now: u64) -> bool needs { Ledger } fails { arrtery.Snag } {
+    let .Some(o) = Ledger.get(id)? else { return false }
+    if !o.is_locked() || !add_password(id, word, now)? { return false }
+    for x in Ledger.running(.None)? {
+        if x.id == id || !x.is_live() || !x.is_locked() || !shares_unit(x, o.units) { continue }
+        let _ = change(x.id, .None, now) { mut o =>
+            if !o.passwords.contains(word) { o.passwords.push(word.clone()) }
+            o.untold = true
+            true
+        }?
+    }
+    true
+}
 /// The owner's answer when everything vanished at once. Not removed: it is asked for again, under the same number.
 pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs { Ledger } fails { arrtery.Snag } {
     let n: u64 = 0
@@ -323,6 +367,7 @@ pub fn forget_grabber(grabber: ConnectionId, now: u64) -> () needs { Ledger } fa
     Password { order: OrderId, post: str }                        // `add_password`
     Which { order: OrderId, file: str }                           // what it is. `Names` keeps the answer, and the next look reads it
 }
+/// Of several locked copies of the same thing the first is asked about, and the answer is tried on all of them.
 pub fn questions(running: Vec<Order>) -> Vec<Question> {
     let out: Vec<Question> = []
     let asked: Vec<ConnectionId> = []
@@ -331,8 +376,14 @@ pub fn questions(running: Vec<Order>) -> Vec<Question> {
             asked.push(o.grabber)
             out.push(.Vanished { grabber: o.grabber, orders: running.filter({ x => x.is_lost() && x.grabber == o.grabber }).map({ x => x.id }) })
         }
-        if o.is_live() && o.is_locked() && !o.untold { out.push(.Password { order: o.id, post: o.post.clone() }) }
+        if asks_for_password(o, running) == .Some(o.id) { out.push(.Password { order: o.id, post: o.post.clone() }) }
         if o.is_live() { for file in o.unsure { out.push(.Which { order: o.id, file: file.clone() }) } }
     }
     out
+}
+/// The order about whose password the owner is asked when this one is locked: itself, or another of the same units.
+pub fn asks_for_password(o: Order, running: Vec<Order>) -> Option<OrderId> {
+    if !o.is_live() || !o.is_locked() || o.untold { return .None }
+    for x in running { if x.is_live() && x.is_locked() && !x.untold && shares_unit(x, o.units) { return .Some(x.id) } }
+    .None
 }

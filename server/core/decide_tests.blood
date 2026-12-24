@@ -208,8 +208,12 @@ fn a_try(end: End, key: str, grabber: u64, at: u64) -> Tried {
 test "a post that failed is set aside; missing at one grabber, it may still be tried at another" {
     let b = a_board(1)
     let c = a_post("one", [u(101)])
-    b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, 5)]
+    b.tried = [a_try(.Bad { flaw: .Missing }, "one", 1, JAN - 27 * DAY)]
     assert only_no(b, c) == .SetAside { said: "Parts of it are gone for good." }
+    // Four weeks later they may be there after all.
+    b.now += DAY
+    assert decide(b, [c.clone()])[0].good()
+    b.now -= DAY
     b.desks.push(a_desk(2))
     assert decide(b, [c.clone()])[0].good()
     b.tried = [a_try(.Bad { flaw: .Damaged }, "one", 1, 5)]
@@ -308,7 +312,7 @@ fn any_board(mut t: std.Tape) -> Board {
     b.choice.look = match t.pick(3) { 0 => .P720, 1 => .P1080, _ => .K4 }
     b.choice.size = match t.pick(3) { 0 => .Small, 1 => .Standard, _ => .Best }
     for n in 101..=106 {
-        if !b.needed.contains(u(n)) && t.bool() { b.have.push(a_file(n, [u(n)], if t.bool() { .P720 } else { .P1080 })) }
+        if !b.needed.contains(u(n)) && t.bool() { b.have.push(a_file(n, [u(n)], match t.pick(3) { 0 => .Sd, 1 => .P720, _ => .P1080 })) }
     }
     for i in 0..t.pick(5) {
         let end: End = match t.pick(4) { 0 => .Bad { flaw: .Missing }, 1 => .Stalled, 2 => .Filed, _ => .Bad { flaw: .Damaged } }
@@ -370,4 +374,138 @@ test "the order in which offers arrive does not change what is chosen" {
         back.reverse()
         names(all, decide(b, all)) == names(back, decide(b, back))
     }
+}
+
+// ---- several versions, and never downwards -------------------------------------------------------
+
+/// A film with one unit, chosen in 1080p, and what is here of it.
+fn a_film_board(have: Vec<File>) -> Board {
+    let t = a_film(1)
+    let x = a_unit(t, 1, .Unknown)
+    Board { title: move t, units: [x], needed: [], have: have.map({ f => File { units: [u(1)], ..f.clone() } }), advanced: Advanced { replace_by_itself: true }, ..a_board(0) }
+}
+fn a_film_post(name: str, look: Look) -> Candidate { with_look(with_bytes(a_post(name, [u(1)]), if look == .K4 { 17 * GIG } else { 6 * GIG }), .Some(look)) }
+
+test "a better copy is judged by the sharpest there is, and nothing is ever traded downwards" {
+    let new = a_film_post("new", .P1080)
+    // Two versions, whichever came first: the 4K one is the measure, so there is nothing to suggest.
+    for looks in [[Look.P720, Look.K4], [Look.K4, Look.P720], [Look.K4, Look.K4]] {
+        assert only_no(a_film_board([a_file(1, [], looks[0]), a_file(2, [], looks[1])]), new) == .NotBetter
+    }
+    // One film in 4K, and 1080p is what was chosen, or less than that.
+    for chosen in [Look.P1080, Look.P720] {
+        let b = a_film_board([a_file(1, [], .K4)])
+        b.choice.look = chosen
+        assert decide(b, [new.clone(), a_film_post("small", .P720), a_film_post("same", .K4)]).all({ v => !v.good() })
+    }
+    let b = a_film_board([a_file(1, [], .P1080)])
+    b.choice.look = .P720
+    assert decide(b, [with_bytes(a_film_post("small", .P720), 2_500_000_000)]).all({ v => !v.good() })
+    // Upwards, as far as was chosen.
+    b.have[0].look = .Some(.P720)
+    b.choice.look = .P1080
+    assert decide(b, [new.clone()])[0].good() && !decide(b, [a_film_post("too sharp", .K4)])[0].good()
+    // A version nobody can see just now, or of which nobody knows how sharp it is, may be the better one.
+    b.have.push(File { id: FileId { n: 9 }, look: .None, ..b.have[0].clone() })
+    assert only_no(b, new) == .NotBetter
+    b.have[1].look = .Some(.K4)
+    b.have[1].absent = .Some(Absence { since: 5, looks: 1 })
+    assert only_no(b, new) == .NotBetter
+}
+test "an order names the files it takes the place of: the copy that people see, and no other version" {
+    let b = a_film_board([a_file(1, [], .Sd), a_file(2, [], .P720)])
+    assert b.instead_of([u(1)]).map({ o => o.file.n }) == [2]
+    // Another episode is in the old file, so it stays, and there is nothing to gain.
+    let s = a_board(2)
+    s.needed = []
+    s.advanced.replace_by_itself = true
+    s.have = [a_file(1, [u(101), u(102)], .P720)]
+    assert s.instead_of([u(101)]).is_empty() && s.instead_of([u(101), u(102)]).map({ o => o.file.n }) == [1]
+    assert only_no(s, a_post("one", [u(101)])) == .NotBetter && decide(s, [a_post("both", [u(101), u(102)])])[0].good()
+}
+test "what is picked by hand takes the place of the copy that is here, and of several of none that is sharper" {
+    let one = a_film_board([a_file(1, [], .K4)])
+    assert one.instead_of_picked([u(1)], .Some(.P720)).map({ o => o.file.n }) == [1]
+    let two = a_film_board([a_file(1, [], .K4), a_file(2, [], .P720)])
+    assert two.instead_of_picked([u(1)], .Some(.P1080)).map({ o => o.file.n }) == [2] && two.instead_of_picked([u(1)], .Some(.Sd)).is_empty() && two.instead_of_picked([u(1)], .Some(.K4)).map({ o => o.file.n }) == [1]
+}
+test "another copy is never a lesser one, and that is said" {
+    let b = a_film_board([a_file(1, [], .P1080)])
+    b.advanced.replace_by_itself = false
+    b.again = [u(1)]
+    let small = with_bytes(a_film_post("small", .Sd), 1_600_000_000)
+    assert only_no(b, small) == .Softer { look: .Some(.Sd), than: .P1080 } && No.Softer { look: .Some(.Sd), than: .P1080 }.said() == "It is only SD, and yours is 1080p."
+    let f = finding(b, [small.clone()], decide(b, [small]), u(1))
+    assert f.said == "It is only SD, and yours is 1080p." && !f.good
+    assert decide(b, [a_film_post("as sharp", .P1080)])[0].good()
+}
+
+// ---- saying what is in the way --------------------------------------------------------------------
+
+test "what will not do is told by the nearest one, with what was wanted, and one upload at two sites counts once" {
+    let b = a_board(8)
+    b.choice = Choice { look: .P720, size: .Small }
+    let pack = with_bytes(with_look(a_post("pack", b.needed), .Some(.P720)), 148 * GIG)
+    let near = with_bytes(with_look(a_post("near", [u(101)]), .Some(.P720)), 800_000_000)
+    let twin = Candidate { source: ConnectionId { n: 8 }, ..near.clone() }
+    let rough = with_look(a_post("rough", [u(101)]), .Some(.P720))
+    rough.read.rough = true
+    let all: Vec<Candidate> = [pack.clone(), rough.clone(), twin.clone(), near.clone()]
+    let v = decide(b, all)
+    assert v.map({ x => all[x.at].offer.title.clone() }) == ["near", "near", "pack", "rough"]
+    let f = finding(b, all, v, u(101))
+    assert (f.found, f.said.clone()) == (3, "The smallest is 800 MB, and you want at most 787 MB. With the size “Standard” it would do.")
+    let one: Vec<Candidate> = [near.clone(), twin]
+    assert finding(b, one, decide(b, one), u(101)).said == "It is 800 MB, and you want at most 787 MB. With the size “Standard” it would do."
+    // Of a pack each episode counts, and no size there is would do.
+    let only: Vec<Candidate> = [pack.clone()]
+    assert finding(b, only, decide(b, only), u(101)).said == "It is 18.5 GB an episode, and you want at most 787 MB."
+    let small: Vec<Candidate> = [with_bytes(near, 200_000_000), with_bytes(rough, 100_000_000)]
+    assert finding(b, small, decide(b, small), u(101)).said == "The largest is 200 MB, and you want at least 350 MB."
+}
+test "what was tried before is said first, and then how near the others are" {
+    let b = a_board(1)
+    let dead = a_post("dead", [u(101)])
+    let big = with_bytes(a_post("big", [u(101)]), 15 * GIG)
+    b.tried = [a_try(.Bad { flaw: .Missing }, "dead", 1, JAN - DAY)]
+    let all: Vec<Candidate> = [big.clone(), dead.clone()]
+    let v = decide(b, all)
+    assert v[0].at == 1 && finding(b, all, v, u(101)).said == "One of them was tried and came to nothing. Of the others the smallest is 15 GB, and you want at most 3.3 GB. With the size “Best” it would do."
+    let one: Vec<Candidate> = [dead]
+    assert finding(b, one, decide(b, one), u(101)).said == "It was tried, and came to nothing."
+}
+
+// ---- how large it really is ------------------------------------------------------------------------
+
+/// Opens the first of these, each of which comes to so many bytes, or says nothing when that is 0.
+fn order_real(mut b: Board, offers: Vec<Candidate>, bytes: Vec<u64>, mut p: Pages) -> Placed {
+    let shelf: Vec<(str, arrtery.Parcel)> = []
+    for i in 0..offers.len() { shelf.push((offers[i].offer.key.clone(), arrtery.Parcel { kind: HERE_KIND, body: [], prints: ["print-$i"], bytes: bytes[i] })) }
+    let pages = std.sync.Shared.new_mutex(std.mem.replace(mut p, move Pages {}))
+    let done = Placed {}
+    provide { Ledger.Memory(pages), Stall(shelf) } { done = order_best(mut b, offers, decide(b, offers)) ?? Placed {} }
+    p = std.sync.Shared.with_mutex(pages) { mut x => std.mem.replace(mut x, move Pages {}) }
+    std.sync.Shared.release_mutex(move pages)
+    done
+}
+test "a list that comes to something else than was offered is judged by what it comes to" {
+    // 400 GB behind an offer of 2; and one that said nothing, and is three times too large.
+    for offered in [2_250_000_000u64, 0] {
+        let b = a_board(1)
+        let p = Pages {}
+        let first = with_bytes(a_post("liar", [u(101)]), offered)
+        b.advanced.prefer = ["liar"]              // it goes first
+        let all: Vec<Candidate> = [first, a_post("honest", [u(101)])]
+        let done = order_real(mut b, all, [400 * GIG, 2_300_000_000], mut p)
+        assert done.orders.len() == 1 && p.orders[0].post == "honest"
+        assert p.notes.map({ n => n.prints[0].clone() }) == ["offer:9:liar"] && p.notes[0].end == .Bad { flaw: .Unfit }
+    }
+}
+test "nor does it go to a disk that has no room for what it comes to, and nobody is blamed for that" {
+    let b = a_board(1)
+    b.choice.size = .Best
+    b.space = .Some(Space { free: 60 * GIG, total: 1_000 * GIG })
+    let p = Pages {}
+    let done = order_real(mut b, [with_bytes(a_post("one", [u(101)]), 9 * GIG)], [70 * GIG], mut p)
+    assert done.orders.is_empty() && p.notes.is_empty() && done.snags[0].cause == .Storage && done.snags[0].said.contains("This one takes 70 GB.")
 }

@@ -11,7 +11,7 @@ fn law(name: str, kept: bool, saw: str) -> () fails { Unkept } {
 /// Its last print is `print`. The ones before it are nobody else's.
 fn law_order(title: u64, unit: u64, grabber: u64, print: str) -> Order {
     Order {
-        title: TitleId { n: title }, units: [UnitId { n: unit }], what: "Law $unit", replaces: true, goes_by: "theirs-$unit", grabber: ConnectionId { n: grabber },
+        title: TitleId { n: title }, units: [UnitId { n: unit }], what: "Law $unit", replaces: true, instead: [Old { file: FileId { n: 4 }, place: arrtery.Place { root: "tv", path: "a/é.mkv" }, bytes: 3, look: .Some(.P720) }], goes_by: "theirs-$unit", grabber: ConnectionId { n: grabber },
         source: ConnectionId { n: 9 }, post: "Law.$print “é”", prints: ["$print-$grabber-$unit", "offer:9:$print-$grabber-$unit", print.clone()], season: .Some(1),
         group: "law", bytes: std.u64.MAX, holds: 7, look: .Some(.K4), urgency: .Now, made: 5, untold: true, skip: ["s1", "s2"],
         passwords: ["one", "two"], taken: ["t1"], refused: [Refused { name: "r", fault: arrtery.Fault { flaw: .Locked, said: "no" } }],
@@ -56,7 +56,7 @@ pub fn ledger_laws() -> () needs { Ledger } fails { Unkept, arrtery.Snag } {
 
     // Two writers read the same order. The second must not undo what the first wrote.
     let mine = Order {
-        stage: .Held, begun: true, what: "", replaces: false, chosen: true, goes_by: "", units: [UnitId { n: 1 }, UnitId { n: 3 }], prints: ["a", "more"], season: .None, look: .None, urgency: .Whenever,
+        stage: .Held, begun: true, what: "", replaces: false, instead: [], chosen: true, goes_by: "", units: [UnitId { n: 1 }, UnitId { n: 3 }], prints: ["a", "more"], season: .None, look: .None, urgency: .Whenever,
         untold: false, skip: [], passwords: ["three"], taken: ["e1", "e2"], refused: [Refused { name: "x", fault: arrtery.Fault { flaw: .Damaged, said: "no" } }, Refused { name: "y", fault: arrtery.Fault { flaw: .Unfit, said: "" } }],
         unsure: [], filled: [UnitId { n: 3 }], absent: 0, together: false, looked: 61, moved: 71, still: 0, hitch: .None, bytes: 0, holds: 1, group: "",
         job: .Some(arrtery.Job { id: "k-2", title: "", state: .Failed { fault: arrtery.Fault { flaw: .Unclear, said: "?" } } }), ended: 0, ..o.clone()
@@ -86,7 +86,7 @@ pub fn ledger_laws() -> () needs { Ledger } fails { Unkept, arrtery.Snag } {
     let past = Ledger.tried(TitleId { n: 1 })?
     let ended = Tried {
         title: TitleId { n: 1 }, units: [UnitId { n: 1 }, UnitId { n: 3 }], filled: [UnitId { n: 1 }], prints: ["a", "more"], grabber: .Some(ConnectionId { n: 1 }),
-        season: .Some(1), group: "law", end: .Bad { flaw: .Missing }, at: 50,
+        season: .Some(1), group: "law", end: .Bad { flaw: .Missing }, at: 50, bytes: std.u64.MAX,
     }
     law("how it ended is remembered", past == [ended], "$past")?
     law("it is remembered for its own title", Ledger.tried(TitleId { n: 2 })?.len() == 0, "")?
@@ -122,4 +122,27 @@ pub fn ledger_laws() -> () needs { Ledger } fails { Unkept, arrtery.Snag } {
     law("numbers only go up", d.n > c.n, "${d.n}")?
     let ids = Ledger.running(.None)?.map({ r => r.id.n })
     law("the oldest comes first", ids == [b.n, c.n, d.n], "$ids")?
+
+    // On a bad day of its grabber nobody was to blame.
+    let ends = Ledger.ends(ConnectionId { n: 1 }, 9)?
+    law("how the last orders ended is remembered by grabber", ends == [Ended { id: a, title: TitleId { n: 1 }, end: .Bad { flaw: .Missing }, at: 50 }], "$ends")?
+    law("no more of them are told than were asked for", Ledger.ends(ConnectionId { n: 1 }, 0)?.is_empty(), "")?
+    Ledger.excuse([a, c], 70, quiet)?
+    law("one that is excused has ended so, just now", Ledger.ends(ConnectionId { n: 1 }, 9)? == [Ended { id: a, title: TitleId { n: 1 }, end: .Excused, at: 70 }], "")?
+    law("one that is still running cannot be excused", kept_order(c, "an order can be read")?.is_live(), "")?
+
+    // Its grabber was disconnected, and is here again.
+    let gone = kept_order(d, "an order can be read")?
+    gone.stage = .Closed { how: .Unplaced }
+    law("a change is kept", Ledger.save(gone, quiet)?, "false")?
+    law("what it came with is kept while its grabber may come back", Ledger.parcel(d)? == law_parcel("d"), "")?
+    law("an order that ended another way does not go on", !Ledger.take_up(a, ConnectionId { n: 7 }, 80)?, "it did")?
+    law("an order goes on where its grabber is again", Ledger.take_up(d, ConnectionId { n: 7 }, 80)?, "it did not")?
+    let on = kept_order(d, "an order can be read")?
+    law("an order that goes on is as it was, and held there", same_order(gone.going_on(ConnectionId { n: 7 }, 80), on) && on.is_live() && on.rev > gone.rev, "$on")?
+    law("an order goes on once", !Ledger.take_up(d, ConnectionId { n: 8 }, 81)?, "twice")?
+    on.stage = .Closed { how: .Unplaced }
+    law("a change is kept", Ledger.save(on, quiet)?, "false")?
+    let .Some(_) = Ledger.open(Order { made: 90, ..law_order(2, 4, 2, "e") }, law_parcel("e"), none, quiet)? else { fail Unkept { law: "another may be ordered meanwhile", saw: "nothing" } }
+    law("an order does not go on when somebody else is after the same", !Ledger.take_up(d, ConnectionId { n: 7 }, 91)?, "it did")?
 }

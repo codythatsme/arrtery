@@ -1,0 +1,45 @@
+/// Copies that came whole and were thrown away. Each costs all of its size, and the next one is only a press away. When
+/// one after the other is no good the reason may be ours: a wrong fact in a list, or something arrtery cannot read. So
+/// after a few it waits, longer each time, and the owner is asked.
+namespace core
+
+/// So many of one unit may follow each other at once.
+const IN_A_ROW: u64 = 3
+const RESTS: [u64; 5] = [12 * HOUR, DAY, 2 * DAY, 4 * DAY, 7 * DAY]
+/// What was fetched longer ago than this says nothing about the next one.
+const REMEMBERED: u64 = 30 * DAY
+
+/// Of everything together so much may be thrown away in a day, and never fewer than so many copies: one film can be as
+/// large as that by itself.
+const MOST_A_DAY: u64 = 100 * GIGA
+const LEAST_A_DAY: u64 = 4
+
+/// Whether it came, and was no good for this unit.
+fn Tried.wasted(t: Tried, unit: UnitId) -> bool {
+    if t.grabber is .None || !t.units.contains(unit) || t.filled.contains(unit) { return false }
+    match t.end {
+        .Bad { flaw } => flaw is .Damaged | .Unfit
+        // The rest of it was fine.
+        .Filed => true
+        _ => false
+    }
+}
+
+/// Nothing more is fetched for a unit until then, because so many copies of it were no good.
+@derive(Copy, Eq, Show) pub struct Rest { copies: u64, until: u64 }
+/// `from`: what was before does not count, because somebody asked for it since, or said to go on.
+pub fn rest_of(tried: Vec<Tried>, unit: UnitId, from: u64) -> Option<Rest> {
+    let since = from
+    for t in tried { if t.filled.contains(unit) { since = std.num.max(since, t.at) } }
+    let last: u64 = 0
+    for t in tried { if t.wasted(unit) && t.at > since { last = std.num.max(last, t.at) } }
+    let n = tried.count({ t => t.wasted(unit) && t.at > since && t.at + REMEMBERED > last })
+    if n < IN_A_ROW { return .None }
+    .Some(Rest { copies: n, until: last + RESTS[std.num.min(n - IN_A_ROW, 4)] })
+}
+pub fn Rest.said(r: Rest) -> str { "${r.copies} copies of it came, and none of them was any good. arrtery waits a while before it fetches another, unless you tell it to go on." }
+
+/// What all of it came to in one day. `last`: when the last of them was thrown away.
+@derive(Copy, Eq, Show) pub struct Thrown { copies: u64 = 0, bytes: u64 = 0, last: u64 = 0 }
+pub fn Thrown.too_much(t: Thrown) -> bool { t.copies >= LEAST_A_DAY && t.bytes >= MOST_A_DAY }
+pub fn Thrown.said(t: Thrown) -> str { "${t.copies} downloads of the last day were no good, ${said_bytes(t.bytes)} in all. That may be arrtery's own fault, so it fetches nothing more for a day, unless you tell it to go on." }

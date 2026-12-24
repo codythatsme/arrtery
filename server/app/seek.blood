@@ -67,7 +67,7 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
     if s.tonight {
         sort_new(now)?
         fresh = Finds.fresh()
-        next = std.num.min(next, now + take_picks(ab, now)?)
+        next = std.num.min(next, now + take_picks(ab, all, now)?)
     }
     s.let_go()?
     let sought = store.sought()?
@@ -172,6 +172,13 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
     // What came in by itself is sorted by whoever is here for tonight, for everything there is.
     let mine = p.only({ u => fresh || (u == .Now) == s.tonight })
     let next = next_moment(f, a, now)
+    if s.tonight { tell_of_rest(f, a, now)? }
+    // A video in its folder may be one of these, and only the owner can say which. The others are looked for.
+    let doubtful = held_for_videos(f, mine.units())?
+    if !doubtful.is_empty() {
+        store.keep_hunts(held(f, doubtful))?
+        mine = mine.among(mine.units().filter({ u => !doubtful.any({ d => d.0 == u }) }))
+    }
     if !mine.is_empty() && maybe_here(f, store.strangers(store.root_of(kind))?) is .Some(x) {
         store.keep_hunts(held_back(f, mine.units(), x))?
         return Considered { next: now + 600, held: .Some(x) }
@@ -229,10 +236,51 @@ fn maybe_here(f: store.Folio, strangers: Vec<store.Stranger>) -> Option<store.St
 }
 fn held_back(f: store.Folio, units: Vec<core.UnitId>, x: store.Stranger) -> Vec<core.Hunt> {
     let said = "“${x.called}” in your folder may be this. ${if x.asked { "Only you can say so, and nothing is fetched before that." } else { "arrtery looks at it first." }}"
+    held(f, units.map({ u => (u, said.clone()) }))
+}
+/// Units that a video in the folder of this title could be, which does not say what it is, and what to say of each.
+fn held_for_videos(f: store.Folio, units: Vec<core.UnitId>) -> Vec<(core.UnitId, str)> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<(core.UnitId, str)> = []
+    if units.is_empty() { return out }
+    let asked = store.unsure_names(f.title.id)?.filter({ x => x.name.contains("/") })
+    if asked.is_empty() { return out }
+    for u in f.units {
+        if !units.contains(u.id) { continue }
+        // What came out only after the video was found is not in it.
+        let mine = asked.filter({ x => x.could_be.contains(u.id) && core.real_from(u) <= x.at })
+        if mine.is_empty() { continue }
+        out.push((u.id, "${if mine.len() == 1 { "“${core.name_of(mine[0].name)}” in your folder" } else { "${mine.len()} videos in your folder" }} may be this. Only you can say so, on the page of the show, and nothing is fetched before that."))
+    }
+    out
+}
+/// These wait, and say for what.
+fn held(f: store.Folio, units: Vec<(core.UnitId, str)>) -> Vec<core.Hunt> {
     let out: Vec<core.Hunt> = []
-    for u in units {
+    for (u, said) in units {
         let was = f.around.hunts.find({ h => h.unit == u }) ?? core.Hunt { unit: u }
         if !was.turn || was.said != said { out.push(core.Hunt { turn: true, said: said.clone(), until: 0, ..was }) }
+    }
+    out
+}
+/// So many copies of something were no good that nothing more is fetched for a while. That is said once.
+fn tell_of_rest(f: store.Folio, a: core.Around, now: u64) needs { native.Db, Bell } fails { native.DbTrouble } {
+    if a.tried.is_empty() { return }
+    let r = rest_in(f, a, now)
+    let .Some(x) = r.longest else { return }
+    let what = if f.title.name.kind == .Film || r.units.len() > 1 { f.title.name.title.clone() } else if f.units.find({ u => u.id == r.units[0] }) is .Some(u) { core.said_unit(f.title, u) } else { f.title.name.title.clone() }
+    if store.tell_rest(f.title.id, x.until, core.News { at: now, what: .Question, said: "${x.copies} copies of $what came, and none of them was any good. Is arrtery to go on trying?", title: .Some(f.title.id) })? {
+        Bell.changed(["questions", "news", "orders", "title:${f.title.id.n}"])
+    }
+}
+/// The units of a title that are wanted and rest, and the one of them that does so longest.
+struct Resting { units: Vec<core.UnitId> = [], longest: Option<core.Rest> = .None }
+fn rest_in(f: store.Folio, a: core.Around, now: u64) -> Resting {
+    let out = Resting {}
+    for u in f.units {
+        let .Some(r) = core.resting(f.title, u, a, now) else { continue }
+        if core.wanted_since(f.title, u, a.wants) is .None || a.files.any({ x => x.units.contains(u.id) }) { continue }
+        out.units.push(u.id)
+        if !(out.longest is .Some(x) && x.until >= r.until) { out.longest = .Some(r) }
     }
     out
 }
@@ -274,7 +322,7 @@ fn purpose(f: store.Folio, a: core.Around, now: u64) -> Purpose {
     let p = Purpose { all: [] }
     for u in f.units {
         if needed.contains(u.id) { p.all.push(Wanted { unit: u.id, urgency: core.urgency(f.title, u, f.around.wants, u.season() == first, now), again: false }) }
-        else if a.again.contains(u.id) && core.needs_more(u.id, a.orders, a.desks, now) { p.all.push(Wanted { unit: u.id, urgency: .Now, again: true }) }
+        else if a.again.contains(u.id) && core.needs_more(u.id, a.orders, a.desks, now) && core.resting(f.title, u, a, now) is .None && !a.picks.any({ k => k.units.contains(u.id) }) { p.all.push(Wanted { unit: u.id, urgency: .Now, again: true }) }
     }
     p
 }
@@ -303,7 +351,7 @@ fn board_of(f: store.Folio, a: core.Around, all: Vec<store.Linked>, p: Purpose, 
     core.Board {
         title: f.title.clone(), units: f.units.clone(), needed: p.all.filter({ w => !w.again }).map({ w => w.unit }), again: p.all.filter({ w => w.again }).map({ w => w.unit }), early
         urgent: p.all.map({ w => core.Urgent { unit: w.unit, urgency: w.urgency } }), have: f.around.files.clone(), choice: store.quality()?.of(kind, f.title.choice), advanced: store.advanced()?
-        tried: f.around.tried.clone(), desks: a.desks.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
+        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), desks: a.desks.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
     }
 }
 /// What the names of posts mean for a title.
@@ -389,7 +437,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
         if !q.units.contains(u.id) { continue }
         let was = f.around.hunts.find({ h => h.unit == u.id }) ?? core.Hunt { unit: u.id }
         let since = core.hunted_since(f.title, u, f.around.wants) ?? was.looked
-        let x = core.finding(o.candidates, o.verdicts, u.id)
+        let x = core.finding(b, o.candidates, o.verdicts, u.id)
         let h = was.after(since, x.found, x.asks, core.look_done(f.around.tried, u.id, now))
         if o.units.contains(u.id) || !p.units().contains(u.id) { hunts.push(h); continue }
         if x.good { h = waiting_hunt(h, o.placed, a, u.id, now) } else {
@@ -411,7 +459,7 @@ fn has_enough(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, q: core.
     let b = board_of(f, a, all, purpose(f, a, now).among(q.units), now)?
     let candidates = candidates_in(Finds.of(q.title.n, now), lexicon_of(f)?)
     let verdicts = core.decide(b, candidates)
-    q.units.all({ u => core.finding(candidates, verdicts, u).good })
+    q.units.all({ u => core.finding(b, candidates, verdicts, u).good })
 }
 /// Something good is there and was not ordered. Why, and what happens next.
 fn waiting_hunt(h: core.Hunt, placed: core.Placed, a: core.Around, u: core.UnitId, now: u64) -> core.Hunt {
@@ -474,9 +522,10 @@ fn improve(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) n
     let a = ab.around(f.title.name.kind, f.around)
     let b = board_of(f, a, all, Purpose { all: [] }, now)?
     let by_itself = b.advanced.replace_by_itself
+    if by_itself && a.nowhere != "" { return }
     b.advanced.replace_by_itself = true
     let candidates = candidates_in(Finds.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) }), lexicon_of(f)?)
-    let good = core.decide(b, candidates).filter({ v => v.good() && v.replaces && v.units.all({ u => core.needs_more(u, a.orders, a.desks, now) }) })
+    let good = core.decide(b, candidates).filter({ v => v.good() && v.replaces && v.units.all({ u => core.needs_more(u, a.orders, a.desks, now) && !a.picks.any({ k => k.units.contains(u) }) }) })
     if good.is_empty() { return }
     if by_itself {
         b.most = room_in_line(f.title.id, false)?
@@ -488,13 +537,13 @@ fn improve(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) n
     let new = false
     for v in core.choose(good, []) {
         let c = candidates[v.at]
-        if store.suggest(store.Suggested { id: 0, title: f.title.id, units: v.units.clone(), source: c.source, offer: c.offer.clone(), look: c.read.look, why: why_better(f, v.units, c), made: now })? { new = true }
+        let instead = b.instead_of(v.units)
+        if store.suggest(store.Suggested { id: 0, title: f.title.id, units: v.units.clone(), source: c.source, offer: c.offer.clone(), look: c.read.look, why: why_better(instead, c), made: now, instead })? { new = true }
     }
     if new { Bell.changed(["suggestions"]) }
 }
-fn why_better(f: store.Folio, units: Vec<core.UnitId>, c: core.Candidate) -> str {
-    let old: Option<core.Look> = .None
-    for x in f.around.files { if x.units.any({ u => units.contains(u) }) { old = x.look } }
+fn why_better(instead: Vec<core.Old>, c: core.Candidate) -> str {
+    let old: Option<core.Look> = if instead.get_view(0) is .Some(x) { x.look } else { .None }
     if old == c.read.look { return "This is a repaired version of the copy you have." }
     let is = if old is .Some(l) { "Yours is ${l.text()}" } else { "Yours does not say how sharp it is" }
     if c.read.look is .Some(l) { "$is, and this one is ${l.text()}." } else { "$is." }
@@ -538,8 +587,12 @@ fn drop_idle_questions(sought: Vec<store.Sought>) needs { native.Db, Bell } fail
     if !idle.is_empty() { Bell.changed(["questions"]) }
 }
 
+/// How long a picked copy waits before its source is asked for it again, after each time that nobody was to blame.
+const PICK_GAPS: [u64; 7] = [60, 300, 900, 1_800, 3_600, 10_800, 21_600]
+const PICK_KEPT: u64 = 30 * 86_400
+
 /// Orders what the owner picked. Answers in how many seconds to come back for what has to wait.
-fn take_picks(ab: store.Abroad, now: u64) -> u64 needs { Seeking } fails { native.DbTrouble } {
+fn take_picks(ab: store.Abroad, all: Vec<store.Linked>, now: u64) -> u64 needs { Seeking } fails { native.DbTrouble } {
     let wait: u64 = 3_600
     for p in store.picks()? {
         // Nothing is ordered before a grabber was looked at once. Right after a start that is a matter of a moment, and one
@@ -548,27 +601,70 @@ fn take_picks(ab: store.Abroad, now: u64) -> u64 needs { Seeking } fails { nativ
             wait = if Desks.all().len() < ab.desks.len() || Desks.all().any({ t => !t.looked }) { 1 } else { 60 }
             continue
         }
+        if p.next > now && p.next < now + PICK_KEPT {
+            wait = std.num.min(wait, p.next - now)
+            continue
+        }
         let .Some(f) = store.folio(p.title)? else { store.drop_pick(p.id)?; continue }
         if f.removed { store.drop_pick(p.id)?; continue }
-        let a = ab.around(f.title.name.kind, f.around)
         let units = p.units.filter({ u => f.units.any({ x => x.id == u }) })
-        let b = board_of(f, a, [], Purpose { all: [] }, now)?
-        let c = core.Candidate { source: p.source, offer: p.offer.clone(), read: lexicon_of(f)?.read(p.offer.title, p.offer.posted) }
-        let trouble: str = if units.is_empty() { "It is not in the list any more." } else { try {
-            let done = core.order_this(b, c, units)?
-            for id in done.orders { if core.Ledger.get(id)? is .Some(o) { Calls.wake("grabber ${o.grabber.n}") } }
-            if done.snags.get_view(0) is .Some(s) { s.said.clone() } else { "" }
-        } catch {
-            arrtery.Fault { said, .. } => said
-            arrtery.Snag { said, .. } => said
-        } }
-        if is_stopping(trouble) { return wait }
-        store.drop_pick(p.id)?
-        if trouble != "" { store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” cannot be fetched. $trouble", title: .Some(p.title) }])? }
-        store.drop_suggestions(units)?
+        let r = if units.is_empty() { Taken { gone: "It is not in the list any more." } } else { take_pick(p, units, f, ab, all, now)? }
+        if is_stopping(r.gone) || is_stopping(r.waits) { return wait }
+        if r.waits != "" && now < p.at + PICK_KEPT {
+            // Trouble on our side never counts against it. What they chose is still what they want.
+            let next = std.num.max(now + PICK_GAPS[std.num.min(p.tries, 6)], std.num.min(r.until, now + 86_400))
+            store.pick_waits(p.id, r.waits, next)?
+            if p.tries == 0 { store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” cannot be fetched just now. ${r.waits} arrtery tries it again by itself.", title: .Some(p.title) }])? }
+            wait = std.num.min(wait, next - now)
+        } else {
+            store.drop_pick(p.id)?
+            let trouble = if r.waits != "" { "${r.waits} That has been so for a month, so arrtery gives it up." } else { r.gone }
+            if trouble != "" {
+                store.tell([core.News { at: now, what: .Trouble, said: "“${p.offer.title}” cannot be fetched. $trouble", title: .Some(p.title) }])?
+                store.look_soon(units)?
+            }
+            store.drop_suggestions(units)?
+        }
         ring_offers(units, ["orders", "titles", "title:${p.title.n}", "news", "suggestions"])
     }
     wait
+}
+/// `gone`: why it can never be had. `waits`: why not now, and `until`: when that is over. All empty: it is ordered.
+struct Taken { gone: str = "", waits: str = "", until: u64 = 0 }
+/// At the source it was found at, and then at any other that lists the very same upload.
+fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) -> Taken needs { Seeking } fails { native.DbTrouble } {
+    let a = ab.around(f.title.name.kind, f.around)
+    let b = board_of(f, a, [], Purpose { all: [] }, now)?
+    let read = lexicon_of(f)?.read(p.offer.title, p.offer.posted)
+    let places: Vec<Offered> = [Offered { source: p.source, offer: p.offer.clone(), at: now }]
+    for o in Finds.of(f.title.id.n, now) { if o.source != p.source && is_same_upload(o.offer, p.offer) { places.push(o.clone()) } }
+    places.retain({ o => all.any({ c => c.connection.id == o.source }) })
+    let r = Taken { gone: "The site it was found at is not connected any more." }
+    for o in places {
+        let c = core.Candidate { source: o.source, offer: o.offer.clone(), read: read.clone() }
+        let snag: Option<arrtery.Snag> = .None
+        try {
+            let done = core.order_this(b, c, units, p.instead)?
+            for id in done.orders { if core.Ledger.get(id)? is .Some(x) { Calls.wake("grabber ${x.grabber.n}") } }
+            snag = done.snags.get_cloned(0)
+        } catch {
+            arrtery.Fault { said, .. } => {
+                if r.waits == "" { r = Taken { gone: said } }
+                continue
+            }
+            arrtery.Snag { cause, said, until } => snag = .Some(arrtery.Snag { cause, said, until })
+        }
+        let .Some(s) = snag else { return Taken {} }
+        if r.waits == "" || s.until < r.until { r = Taken { waits: s.said.clone(), until: s.until } }
+        // What is in the way here is in the way wherever it comes from.
+        if s.cause is .Storage | .Setup { return r }
+    }
+    r
+}
+/// The same name, and the same size but for ways of counting.
+fn is_same_upload(a: arrtery.Offer, b: arrtery.Offer) -> bool {
+    let (small, large) = (std.num.min(a.bytes, b.bytes), std.num.max(a.bytes, b.bytes))
+    a.kind == b.kind && core.same_text(a.title, b.title) && (small == 0 || large - small <= large / 50)
 }
 
 // ---- a look that somebody watches

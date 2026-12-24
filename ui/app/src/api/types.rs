@@ -152,7 +152,8 @@ answers! {
     }
     /// Copies that would be better than the ones that are here.
     Suggestions { suggestions: Vec<Suggestion> }
-    Suggestion { id: u64, title: TitleRef, label: Option<String>, said: String, now: Copied, then: Copied, at: i64 }
+    /// `goes`: the files that are deleted when the other one is in their place.
+    Suggestion { id: u64, title: TitleRef, label: Option<String>, said: String, now: Copied, then: Copied, goes: Vec<String>, at: i64 }
     Copied { name: Option<String>, look: Look, bytes: u64 }
 
     /// What only the owner can say. `name` is what it is about: a video, an upload, a grabber or a folder. `files` are the

@@ -362,6 +362,12 @@ fn better(m: &Model, l: &Look) -> Option<El> {
             about = about.child(l.small(words::label(label)));
         }
         about = about.child(l.body(s.said.clone())).child(l.small(format!("{} now. {} instead.", copied(&s.now), copied(&s.then))));
+        // What is deleted is said before anybody presses.
+        about = about.child_if(match s.goes.as_slice() {
+            [] => None,
+            [one] => Some(l.small(format!("Then “{one}” is deleted.")).wrap_anywhere()),
+            all => Some(l.small(format!("Then the {} files you have now are deleted.", all.len()))),
+        });
         list = list.child(hair(l)).child(
             col()
                 .key(key.clone())

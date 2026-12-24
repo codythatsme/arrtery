@@ -1,0 +1,102 @@
+namespace core
+
+fn an_end(id: u64, title: u64, end: End, at: u64) -> Ended { Ended { id: OrderId { n: id }, title: TitleId { n: title }, end, at } }
+/// One for each letter, the last first: m is missing, u unclear, f filed, x whole and no good, c stopped by somebody.
+/// Each is another title, or all of them one.
+fn a_row(letters: str, one_title: bool) -> Vec<Ended> {
+    let out: Vec<Ended> = []
+    for i in 0..letters.len() {
+        let end: End = match letters.byte(i) { 'm' => .Bad { flaw: .Missing }, 'u' => .Bad { flaw: .Unclear }, 'f' => .Filed, 'x' => .Bad { flaw: .Unfit }, _ => .Cancelled }
+        out.push(an_end(100 - i, if one_title { 1 } else { i }, end, JAN - i * MINUTE))
+    }
+    out
+}
+test "five failures in a row of different titles are a bad day, and anything less is bad luck" {
+    for x in [("mmmmm", true), ("mumcum", true), ("mmmm", false), ("mmfmm", false), ("mmmxmmmm", false), ("", false)] { assert "${x.0} ${!spell_in(a_row(x.0, false)).posts.is_empty()}" == "${x.0} ${x.1}" }
+    // An old film of which nothing is left is no bad day.
+    assert spell_in(a_row("mmmmmmmmm", true)).posts.is_empty()
+    // Nor are five that failed in as many days.
+    let slow = a_row("mmmmm", false)
+    for i in 0..slow.len() { slow[i].at = JAN - i * 2 * DAY }
+    assert spell_in(slow).posts.is_empty()
+}
+test "it is over as soon as something comes through, good or not" {
+    for x in ["fmmmmm", "xmmmmm", "cfmmmmm"] { assert spell_in(a_row(x, false)).over && spell_in(a_row(x, false)).posts.len() == 5 }
+    assert !spell_in(a_row("mmmmmf", false)).over && spell_in(a_row("ffffff", false)).posts.is_empty()
+}
+test "the pauses grow with every one that fails, up to six hours" {
+    let pauses: Vec<u64> = []
+    let row = "mmmmm"
+    for _ in 0..6 {
+        pauses.push(spell_in(a_row(row, false)).until() - JAN)
+        row.push("m")
+    }
+    assert pauses == [30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR]
+}
+
+/// Six titles with an order each at the first grabber, none of which has all its parts there today.
+fn a_bad_day(b: Bench) -> Mind {
+    let m = a_mind("a1")
+    for i in 1u64..=6 { let _ = m.write_for(i, "dead-$i") }
+    for _ in 0..40 { b.turn(mut m) }
+    m
+}
+fn Mind.write_for(mut m: Mind, title: u64, post: str) -> u64 {
+    let o = Order { title: TitleId { n: title }, units: [u(title * 10)], made: m.now, ..a_plain_order(post, 0, HANDS) }
+    if m.pages.open(o, pretend.parcel(post), [], []) is .Some(x) { x.n } else { 0 }
+}
+test "on a bad day nothing more is handed over but one at a time, and when it is over the failed ones are not to blame" {
+    let b = Bench.new()
+    let m = a_bad_day(b)
+    let failed = m.pages.orders.filter({ o => o.tried() is .Some(t) && t.end == .Bad { flaw: .Missing } })
+    assert failed.len() >= 5 && m.hands.bad_day && m.hands.snag is .Some(s) && s.cause == .Offline && s.until > m.now && s.said.starts_with("The last ${failed.len()} downloads there failed")
+    // What is ordered now waits, and is tried when the pause is over.
+    let next = m.write_for(7, "good-7")
+    let (adds, other) = (b.adds(), m.write_for(8, "good-8"))
+    b.turn(mut m)
+    assert b.adds() == adds && m.order(next).stage == .Asked
+    m.now += 6 * HOUR
+    b.turn(mut m)
+    assert b.adds() == adds + 1 && (m.order(next).stage == .Held) != (m.order(other).stage == .Held)
+    for _ in 0..12 { b.turn(mut m) }
+    assert !m.hands.bad_day && m.hands.snag is .None && m.end(next) == .Some(.Filed) && m.end(other) == .Some(.Filed)
+    let tried = m.pages.tried(TitleId { n: 1 })
+    assert tried.len() == 1 && tried[0].end == .Excused && !tried[0].rules_out(["dead-1"], HANDS, [u(10)], m.now)
+    // So it is looked for at once.
+    assert failed_since(Hunt { unit: u(10), looked: JAN + 60 }, failed_at(tried, u(10)))
+    assert m.said(.Back) == ["Downloads come through again. ${failed.len()} that failed before were probably not to blame, so arrtery tries them again."]
+    // Once. What fails on another such day is more likely gone.
+    for i in 1u64..=6 { let _ = m.write_for(i, "dead-$i") }
+    m.now += 7 * DAY
+    for _ in 0..60 { m.now += HOUR; b.turn(mut m) }
+    let _ = m.write_for(9, "good-9")
+    for _ in 0..12 { m.now += HOUR; b.turn(mut m) }
+    b.end()
+    assert m.pages.tried(TitleId { n: 1 }).map({ t => t.end }) == [End.Excused, .Bad { flaw: .Missing }] && m.said(.Back).len() == 1
+}
+
+test "a grabber that is disconnected and connected again goes on with what it has, and nothing is fetched twice" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+    b.turn(mut m)
+    m.owner(.Disconnect)
+    assert m.end(1) == .Some(.Unplaced)
+    // The same client under another number.
+    let again = ConnectionId { n: 7 }
+    m.desks = [Desk { id: again, accepts: [pretend.KIND.clone()], met: false }]
+    assert b.chase(mut m, [u(1)], [hands("good-1")]).orders.is_empty()
+    for _ in 0..6 {
+        std.sync.Shared.with_mutex(b.client) { mut c => c.tick() }
+        m.now += 30
+        let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
+        provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { m.hands = tend(again, m.me, m.now) }
+        m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
+        std.sync.Shared.release_mutex(move pages)
+        m.desks[0].met = m.hands.met
+        let _ = b.chase(mut m, [u(1)], [hands("good-1")])
+    }
+    let (adds, left) = (b.adds(), b.left())
+    b.end()
+    assert adds == 1 && left == 0 && m.pages.orders.len() == 1 && m.end(1) == .Some(.Filed) && m.hands.strays.is_empty()
+}

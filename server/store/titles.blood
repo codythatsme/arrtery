@@ -34,6 +34,8 @@ pub struct Folio {
 @derive(sql.Row) struct WantRow { id: u64, title: u64, who: u64, part: str, season: Option<u32>, unit: Option<u64>, answer: str, at: u64, key: str, early: bool }
 @derive(sql.Row) struct HuntRow { unit: u64, title: u64, looked: u64, tries: u32, found: u32, asks: u32, said: str, until: u64, turn: bool }
 @derive(Copy, sql.Row) struct AgainRow { unit: u64, title: u64 }
+@derive(Copy, sql.Row) struct PardonRow { unit: u64, title: u64, at: u64 }
+@derive(sql.Row) struct PickedRow { title: u64, units: str, said: str, next: u64 }
 
 /// How much a catalogue's word counts: the one in charge, then any other catalogue, then what the disk says.
 fn rank_of_word(catalogue: str, lead: str) -> u64 { if catalogue == lead { 0 } else if catalogue != "" { 1 } else { 2 } }
@@ -196,6 +198,14 @@ fn read_around(mut tx: native.Tx, which: Which, at: Map<u64, u64>, mut out: Vec<
         let i = at.get_cloned(r.title) ?? continue
         out[i].around.again.push(core.UnitId { n: r.unit })
     }
+    for r in tx.rows<PardonRow>(sql"SELECT p.unit, u.title, p.at FROM pardon p JOIN unit u ON u.id = p.unit WHERE ${among(sql"u.title", which)}")? {
+        let i = at.get_cloned(r.title) ?? continue
+        out[i].around.pardons.push(core.Pardon { unit: core.UnitId { n: r.unit }, at: r.at })
+    }
+    for r in tx.rows<PickedRow>(sql"SELECT title, units, said, next FROM pick WHERE ${among(sql"title", which)} ORDER BY id")? {
+        let i = at.get_cloned(r.title) ?? continue
+        out[i].around.picks.push(core.Picked { units: unit_ids_in(r.units)?, said: r.said.clone(), next: r.next })
+    }
     for r in tx.rows<FilingRow>(sql"SELECT f.id, f.orders, f.parcel, f.to_root, f.to_path, f.done, f.rest FROM filing f JOIN orders o ON o.id = f.orders WHERE f.done = 0 AND o.stage <> 'closed' AND ${among(sql"o.title", which)}")? {
         if r.filing()?.file is .Some(f) {
             let i = at.get_cloned(f.title.n) ?? continue
@@ -299,7 +309,10 @@ fn want_in(mut tx: native.Tx, title: core.TitleId, ask: Ask, now: u64) -> bool n
             if ask != .All { tx.run(sql"UPDATE want SET answer = 'declined' WHERE title = ${title.n} AND answer <> 'declined'")? }
             // And yes to all of it is a yes to everybody who waits for that.
             if ask == .All { tx.run(sql"UPDATE want SET answer = 'approved', at = $at WHERE title = ${title.n} AND answer = 'asked'")? }
-            if ask == .Nothing { return true }
+            if ask == .Nothing {
+                tx.run(sql"DELETE FROM pick WHERE title = ${title.n}")?
+                return true
+            }
             let part = if ask == .All { "all" } else { "new" }
             tx.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${title.n}, $owner, $part, 'approved', ${if ask == .All { at } else { now }})")?
         }

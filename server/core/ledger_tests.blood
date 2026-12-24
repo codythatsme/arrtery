@@ -37,11 +37,12 @@ fn lose(mut o: Order, n: u64) -> () {
         25 => o.job = .None
         26 => o.hitch = .None
         27 => o.ended = 0
-        28 => if o.stage is .Leaving { .. } { o.stage = .Held }
+        28 => o.instead = []
+        29 => if o.stage is .Leaving { .. } { o.stage = .Held }
         _ => {}
     }
 }
-const LOSSES: u64 = 29
+const LOSSES: u64 = 30
 layer Leaky(p: std.sync.Shared<std.sync.Mutex<Pages>>, n: u64, later: bool): Ledger {
     fn open(order: Order, parcel: arrtery.Parcel, beside: Vec<OrderId>, news: Vec<News>) -> Option<OrderId> {
         let o = order.clone()
@@ -64,6 +65,9 @@ layer Leaky(p: std.sync.Shared<std.sync.Mutex<Pages>>, n: u64, later: bool): Led
     fn tried(title: TitleId) -> Vec<Tried> { std.sync.Shared.with_mutex(p) { mut p => p.tried(title) } }
     fn note(tried: Tried) -> () { std.sync.Shared.with_mutex(p) { mut p => p.notes.push(tried.clone()) } }
     fn skip_past(id: OrderId) -> () { std.sync.Shared.with_mutex(p) { mut p => p.last = std.num.max(p.last, id.n) } }
+    fn ends(grabber: ConnectionId, most: u64) -> Vec<Ended> { std.sync.Shared.with_mutex(p) { mut p => p.ends(grabber, most) } }
+    fn excuse(ids: Vec<OrderId>, now: u64, news: Vec<News>) -> () { std.sync.Shared.with_mutex(p) { mut p => p.excuse(ids, now, news) } }
+    fn take_up(id: OrderId, grabber: ConnectionId, now: u64) -> bool { std.sync.Shared.with_mutex(p) { mut p => p.take_up(id, grabber, now) } }
 }
 test "a store that forgets any one thing about an order breaks a law" {
     let unnoticed: Vec<(u64, bool)> = []
