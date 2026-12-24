@@ -423,7 +423,7 @@ pub fn weigh(
         .child(head)
         .child(l.small_strong("How sharp").a11y_hidden())
         .child(chips(
-            &format!("How sharp, for {}", words.to_lowercase()),
+            &format!("How sharp, {}", for_what(words)),
             looks
                 .into_iter()
                 .map(|look| {
@@ -433,7 +433,7 @@ pub fn weigh(
         ))
         .child(l.small_strong("How big").a11y_hidden())
         .child(chips(
-            &format!("How big, for {}", words.to_lowercase()),
+            &format!("How big, {}", for_what(words)),
             sizes
                 .into_iter()
                 .map(|size| {
@@ -447,6 +447,11 @@ pub fn weigh(
     }
 }
 type LookOf = crate::api::types::Look;
+/// "for shows", and "just for this one" as it is.
+fn for_what(words: &str) -> String {
+    let small = words.to_lowercase();
+    if small.contains("for ") { small } else { format!("for {small}") }
+}
 
 /// The languages to have subtitles in, any number of them.
 pub fn languages(m: &Model, l: &Look) -> El {

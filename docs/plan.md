@@ -89,3 +89,8 @@ Small, known, and nobody's milestone yet.
 - When the folder of a film is gone together with it, a media server is sent to a folder that is not there. Whether Plex then drops the film at once is not documented. If not, it does at its own next look.
 - While the history of years is read for the first time, which can take a minute, who is watching is not looked at.
 - A message has no link, because arrtery does not know under which address the owner reaches it.
+- A film whose list is wrong about its length by more than a third too much never comes by itself. Whoever knows better picks the same upload twice, or puts the file into the folder.
+- A finished download with nothing in its folder is given up after a while and another is fetched, but it stays in its grabber's list until somebody removes it there: the folder may only be away.
+- When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
+- What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
+- That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.

@@ -34,7 +34,7 @@ words! {
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
     /// What the owner is asked about.
-    Doubt { Downloads, Files, Password, Episode, Name }
+    Doubt { Downloads, Files, Password, Episode, Name, Spoilt }
     /// How much of a title somebody asked for.
     Extent { All, New, Season, Unit }
 }
@@ -136,7 +136,8 @@ answers! {
     VideoFile { look: Look, bytes: u64, path: String, tracks: Vec<Track> }
     Track { kind: TrackKind, language: String, inside: bool }
 
-    Orders { now: Vec<Order>, next: Vec<NextUp> }
+    /// `more`: how many titles are looked for beyond those in `next`.
+    Orders { now: Vec<Order>, next: Vec<NextUp>, more: u64 }
     /// `question`: what only the owner can say about it.
     Order {
         id: String, unit: u64, title: TitleRef, label: Option<String>, name: String, status: Status, said: String,
@@ -165,10 +166,10 @@ answers! {
     }
 
     Wants { wants: Vec<Want> }
-    /// `label` names the season or the episode, when it is not about all of it.
+    /// `label` names the season or the episode, when it is not about all of it. `much`: how long it is, or when it is out.
     Want {
-        id: u64, who: Person, title: TitleRef, part: Extent, label: Option<String>, about: String, about_bytes: Option<u64>, at: i64,
-        state: String,
+        id: u64, who: Person, title: TitleRef, part: Extent, label: Option<String>, about: String, much: Option<String>,
+        about_bytes: Option<u64>, at: i64, state: String,
     }
     Person { id: u64, name: String }
 
@@ -200,7 +201,8 @@ answers! {
     Day { day: String, minutes: u32, plays: u32 }
     /// `found`: it was in the folders already when arrtery came. `recent`: it came out in the last two weeks.
     Fresh { title: TitleRef, label: Option<String>, at: i64, found: bool, recent: bool }
-    Soon { title: TitleRef, label: Option<String>, day: String }
+    /// `day`: the one where it is shown. `at`: the moment, when that is known, which may be another day here.
+    Soon { title: TitleRef, label: Option<String>, day: String, at: Option<i64> }
 
     News { news: Vec<Item>, next: Option<String> }
     Item { id: u64, at: i64, kind: String, said: String, title: Option<u64> }

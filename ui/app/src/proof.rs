@@ -321,6 +321,38 @@ fn one_title() -> String {
     page["next"] = serde_json::Value::Null;
     page.to_string()
 }
+/// Two films of one name.
+fn twins() -> String {
+    let mut page = example("titles.json");
+    let mut other = page["titles"][0].clone();
+    (other["id"], other["year"], other["poster"]) = (999.into(), 1974.into(), serde_json::Value::Null);
+    page["titles"].as_array_mut().unwrap().insert(1, other);
+    page.to_string()
+}
+/// A show of which everything is here, and a season that nobody can have yet.
+fn between_seasons() -> String {
+    let mut show = example("title.json");
+    let mut next = show["seasons"][0].clone();
+    for s in show["seasons"].as_array_mut().unwrap() {
+        s["here"] = s["of"].clone();
+        for u in s["units"].as_array_mut().unwrap() {
+            (u["status"], u["said"], u["next_try"], u["got"]) =
+                ("here".into(), serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null);
+        }
+    }
+    let number = next["number"].as_u64().unwrap() + 1;
+    (next["number"], next["here"]) = (number.into(), 0.into());
+    for u in next["units"].as_array_mut().unwrap() {
+        let id = u["id"].as_u64().unwrap() + 5000;
+        (u["id"], u["status"], u["said"]) = (id.into(), "not_out".into(), "Comes out on 23 May 2027.".into());
+        (u["airs"], u["file"], u["next_try"], u["got"]) =
+            ("2027-05-23".into(), serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null);
+    }
+    show["seasons"].as_array_mut().unwrap().insert(0, next);
+    (show["status"], show["want"]) = ("here".into(), "new".into());
+    show["said"] = format!("Everything that is out is here. Season {number} begins on 23 May 2027.").into();
+    show.to_string()
+}
 /// Only this one of the questions there can be.
 fn one_question(n: usize) -> Says {
     let all = example("questions.json");
@@ -484,12 +516,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("home-first-day", Route::Home).with("GET /api/recognition", Says::File("recognition.first.json")).with("GET /api/health", Says::File("health.json")),
         Scene::new("home-quiet", Route::Home)
             .with("GET /api/overview", Says::Body(200, quiet()))
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
             .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
             .tall(1900.0, 1400.0),
         Scene::new("home-still", Route::Home)
             .with("GET /api/overview", Says::Body(200, still()))
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
             .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
             .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into()))
             .tall(1600.0, 1300.0),
@@ -515,11 +547,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("questions-none", Route::Questions),
         Scene::new("home-nothing", Route::Home)
             .with("GET /api/overview", Says::Body(200, r#"{"films":{"count":0,"bytes":0},"shows":{"count":0,"episodes":0,"bytes":0},"free_bytes":2140000000000,"days":[],"fresh":[],"soon":[]}"#.into()))
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
             .with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into()))
             .with("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
         Scene::new("library", Route::Library),
         Scene::new("library-scrolled", Route::Library).down(170.0),
+        Scene::new("library-twins", Route::Library).with("GET /api/titles", Says::Body(200, twins())),
         Scene::new("library-empty", Route::Library).with("GET /api/titles", Says::Body(200, NO_TITLES.into())),
         Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
         Scene::new("library-unnamed", Route::Library)
@@ -541,6 +574,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("title-show-scrolled", Route::Title(12)).down(260.0),
         Scene::new("title-show-whole", Route::Title(12)).tall(1560.0, 1200.0),
         Scene::new("title-daily", Route::Title(12)).with("GET /api/titles/12", Says::Body(200, daily())).tall(1500.0, 1200.0),
+        Scene::new("title-between-seasons", Route::Title(12)).with("GET /api/titles/12", Says::Body(200, between_seasons())).tall(1500.0, 1200.0),
         Scene::new("title-film", Route::Title(14)),
         Scene::new("title-wanted", Route::Title(31)).tall(1000.0, 800.0),
         Scene::new("title-episode-open", Route::Title(12)).act(|m, _| m.asking.unit = Some(1213)).tall(1760.0, 1300.0),
@@ -562,6 +596,13 @@ pub fn scenes() -> Vec<Scene> {
             .with("POST /api/wants/70", Says::Body(422, r#"{"error":{"code":"full","said":"There is no room for this one.","field":null}}"#.into()))
             .act(|m, tx| m.answer(70, true, tx))
             .tall(1100.0, 800.0),
+        Scene::new("requests-long", Route::Requests)
+            .with("GET /api/wants", Says::File("wants.long.json"))
+            .act(|m, _| m.hand.turn("want-69-quality"))
+            .act(|m, _| {
+                m.hand.only.insert(69, crate::api::asks::Only::Latest);
+            })
+            .tall(1400.0, 1000.0),
         Scene::new("requests-away", Route::Requests).with("GET /api/wants", Says::Nothing),
         Scene::new("requests-none", Route::Requests).with("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
         Scene::new("requests-later", Route::Requests).with("GET /api/wants", Says::Body(404, r#"{"error":{"code":"not_built","said":"This part of arrtery is not built yet.","field":null}}"#.into())),
@@ -572,12 +613,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("activity-whole", Route::Activity).tall(2400.0, 1500.0),
         Scene::new("activity-open", Route::Activity).act(|m, _| m.hand.turn("order-o7f3a")).act(|m, _| m.hand.turn("next-1800")).tall(1300.0, 900.0),
         Scene::new("activity-asks", Route::Activity).with("GET /api/questions", Says::File("questions.json")).with("GET /api/orders", Says::Body(200, locked_order())).tall(1200.0, 900.0),
-        Scene::new("activity-strays", Route::Activity).with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into())).with("GET /api/strays", Says::Body(200, many_strays())).tall(1500.0, 1100.0),
+        Scene::new("activity-strays", Route::Activity).with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())).with("GET /api/strays", Says::Body(200, many_strays())).tall(1500.0, 1100.0),
         Scene::new("activity-refused", Route::Activity)
             .with("DELETE /api/orders/o7f39", Says::Body(409, r#"{"error":{"code":"filing","said":"It is being put in its place already.","field":null}}"#.into()))
             .act(|m, tx| m.drop_order("o7f39", false, tx)),
         Scene::new("activity-nothing", Route::Activity)
-            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into()))
+            .with("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into()))
             .with("GET /api/strays", Says::Body(200, r#"{"strays":[]}"#.into()))
             .with("GET /api/suggestions", Says::Body(200, r#"{"suggestions":[]}"#.into()))
             .with("GET /api/news", Says::Body(200, r#"{"news":[],"next":null}"#.into())),
@@ -587,6 +628,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("questions-jobs", Route::Questions).with("GET /api/questions", one_question(2)),
         Scene::new("questions-files", Route::Questions).with("GET /api/questions", one_question(3)),
         Scene::new("questions-name", Route::Questions).with("GET /api/questions", one_question(4)),
+        Scene::new("questions-spoilt", Route::Questions).with("GET /api/questions", one_question(5)),
         Scene::new("questions-refused", Route::Questions)
             .with("GET /api/questions", one_question(2))
             .with("POST /api/questions/d3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))

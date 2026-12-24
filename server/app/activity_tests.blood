@@ -1,0 +1,43 @@
+namespace app
+
+/// A show of `seasons` seasons of three, all wanted, of which each episode has a reason of its own.
+fn a_long_folio(seasons: u32, said: |u64| -> str from { said }) -> store.Folio {
+    let t = core.Title { id: core.TitleId { n: 1 }, name: arrtery.Name { kind: .Show, title: "Harrow Lane", year: .Some(2008) }, minutes: 45 }
+    let f = store.Folio { title: t.clone(), units: [], around: core.Around { wants: [core.Want { id: core.WantId { n: 1 }, title: t.id, who: core.RequesterId { n: 1 }, of: .All, answer: .Approved, at: TODAY - 60 }] } }
+    let n = 0u64
+    for s in 1..=seasons { for e in 1u32..=3 {
+        n += 1
+        f.units.push(core.Unit { id: core.UnitId { n }, title: t.id, numbers: [core.Number { by: .Aired, season: s, episode: e }], out: .At { secs: TODAY - 400 * A_DAY } })
+        f.around.hunts.push(core.Hunt { unit: core.UnitId { n }, looked: TODAY - 60 + n, tries: 5, found: 9, said: said(n) })
+    } }
+    f
+}
+test "a show of years is three lines, whatever each of its episodes waits for" {
+    // The same reason with other numbers is the same reason.
+    let one = a_long_folio(1, { n => "The smallest is ${700 + n} MB, and you want at most 735 MB." })
+    let p = piles_of(one, one.around, TODAY)
+    assert p.len() == 1 && p[0].units.len() == 3 && p[0].said.contains("The smallest is 70")
+    let many = a_long_folio(19, { _ => "It is only SD." })
+    let q = piles_of(many, many.around, TODAY)
+    assert q.map({ x => x.units.len() }) == [3, 3, 51] && q[2].said == "Each for a reason of its own. The page of the show has them."
+    assert label_for(many, q[0].units) is .Some(l) && l.starts_with("Season ") && l.ends_with(", 3 episodes") && label_for(many, q[2].units) == .Some("51 episodes")
+}
+test "every title has a line before any has more than one, and what is due first is first" {
+    let titles: Vec<Vec<(u64, str)>> = [[(1u64, "a1"), (2, "a2"), (3, "a3")], [(9u64, "b1")], [(5u64, "c1"), (6, "c2")]]
+    assert fair_share(titles, 40).map({ x => x.1.clone() }) == ["a1", "a2", "a3", "c1", "c2", "b1"]
+    assert fair_share(titles, 4).map({ x => x.1.clone() }) == ["a1", "a2", "c1", "b1"]
+    assert fair_share(titles, 2).map({ x => x.1.clone() }) == ["a1", "c1"] && fair_share<str>([], 3).is_empty()
+}
+test "a request says how long a show is, or when a film is out at home" {
+    let f = a_long_folio(19, { _ => "" })
+    let all = f.around.wants[0].clone()
+    assert how_long(f, all, TODAY) == .Some("19 seasons, 57 episodes") && how_long(f, core.Want { of: .Season { season: 2 }, ..all.clone() }, TODAY) is .None
+    f.units[56].out = .At { secs: TODAY + A_DAY }
+    assert latest_season(f, TODAY) == 19
+    for i in 54..57u64 { f.units[i].out = .At { secs: TODAY + A_DAY } }
+    assert latest_season(f, TODAY) == 18
+    let film = store.Folio { title: core.Title { id: f.title.id, name: arrtery.Name { kind: .Film, title: "Moth Season" } }, units: [core.Unit { id: core.UnitId { n: 1 }, title: f.title.id, out: .Day { day: 20_455 + 800 } }], around: core.Around {} }
+    assert how_long(film, all, TODAY) is .Some(s) && s.starts_with("Out at home on ")
+    film.units[0].out = .Day { day: 20_000 }
+    assert how_long(film, all, TODAY) is .None
+}

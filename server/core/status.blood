@@ -86,12 +86,14 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     if best is .Some(b) { return b.clone() }
 
     if wanted_since(t, u, a.wants) is .None {
-        let said = if is_asked(t, u, a.wants) { "Waiting for a yes." } else if u.let_go.is_some() { "You let it go." } else { "Nobody asked for it." }
-        return Status { is: .Unwanted, said }
+        if is_asked(t, u, a.wants) { return Status { is: .Unwanted, said: "Waiting for a yes." } }
+        if u.let_go.is_some() { return Status { is: .Unwanted, said: "You let it go." } }
+        // Nobody can have it yet, so it is no gap that nobody asked for it.
+        if t.name.kind == .Show && !is_out(t, u, now) { return Status { is: .NotOut, said: u.out.when() } }
+        return Status { is: .Unwanted, said: "Nobody asked for it." }
     }
     if !(sought_from(t, u, a.wants) is .Some(at) && at <= now) {
-        let day = u.out.said()
-        return Status { is: .NotOut, said: if day == "" { "Nobody knows yet when it comes out." } else { "Comes out on $day." }, next_try: out_at(t, u) }
+        return Status { is: .NotOut, said: u.out.when(), next_try: out_at(t, u) }
     }
     let since = hunted_since(t, u, a.wants) ?? now
     let h = a.hunts.find({ h => h.unit == u.id }) ?? Hunt { unit: u.id }
@@ -207,11 +209,13 @@ pub fn needed(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Vec<UnitId> {
     not_out: u64 = 0
     suspect: u64 = 0
     next_try: Option<u64> = .None
+    coming_up: str = ""                   // what comes out next, in words
 }
 pub fn summary(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Summary {
     let s = Summary { is: .Unwanted, said: "" }
     let first: Option<Status> = .None
     let (fetching, filing) = (false, false)
+    let soonest: Option<Unit> = .None
     for u in units {
         let x = status(t, u, a, now)
         if x.is == .Unwanted && u.season() == .Some(0) { continue }
@@ -220,7 +224,10 @@ pub fn summary(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Summary {
             .Here => s.here += 1
             .Suspect => s.suspect += 1
             .Wanted => s.wanted += 1
-            .NotOut => s.not_out += 1
+            .NotOut => {
+                s.not_out += 1
+                if out_at(t, u) is .Some(at) && !(soonest is .Some(n) && (out_at(t, n) ?? 0) <= at) { soonest = .Some(u.clone()) }
+            }
             .Ordered => s.coming += 1
             .Fetching => {
                 s.coming += 1
@@ -241,6 +248,7 @@ pub fn summary(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Summary {
     }
     // What needs attention or is moving comes before what is merely so.
     s.is = if s.suspect > 0 { .Suspect } else if filing { .Filing } else if fetching { .Fetching } else if s.coming > 0 { .Ordered } else if s.wanted > 0 { .Wanted } else if s.here > 0 { .Here } else if s.not_out > 0 { .NotOut } else { .Unwanted }
+    if soonest is .Some(n) && n.number(.Aired) is .Some(k) { s.coming_up = if k.episode == 1 && k.season < BY_THE_YEAR { "Season ${k.season} begins on ${n.out.said()}." } else { "The next episode comes out on ${n.out.said()}." } }
     s.said = s.in_words()
     // Counting what is missing says nothing about why it stays so.
     if s.wanted > 0 && a.nowhere != "" { s.said = "${s.said} ${a.nowhere}" }
@@ -250,6 +258,7 @@ fn Summary.in_words(s: Summary) -> str {
     if s.units == 0 { return "No episodes are known yet." }
     let parts: Vec<str> = []
     if s.here == s.units { return if s.units == 1 { "The only episode is here." } else { "All ${s.units} episodes are here." } }
+    if s.here > 0 && s.here + s.not_out == s.units { return if s.coming_up == "" { "Everything that is out is here." } else { "Everything that is out is here. ${s.coming_up}" } }
     if s.here > 0 { parts.push("${s.here} of ${s.units} here") }
     if s.coming > 0 { parts.push("${s.coming} on the way") }
     if s.wanted > 0 { parts.push("${s.wanted} still to be found") }

@@ -160,18 +160,19 @@ class Contract(Theirs):
         self.eventually(lambda: "Looking for it now" not in self.units(lost)[""]["said"] and self.units(lost)[""]["status"] == "wanted", wait=90, every=0.3)
         self.world("sab", seconds=600)
         coming = self.ask_for("button-museum")
-        orders = self.eventually(lambda: any(o["title"]["id"] == coming and o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)
+        orders = self.eventually(lambda: any(o["title"]["id"] == coming for o in self.orders()["now"]) and any(o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)
         self.assertTrue([n for n in orders["next"] if n["title"]["id"] == lost])
         kinds = {q["kind"]: q for q in questions}
         real = {"/units/3100/": "/units/{}/".format(have["id"]), "/units/1213/": "/units/{}/".format(have["id"]), "3-SABnzbd_nzo_d4e5f6": strays[0]["id"], "3-SABnzbd_nzo_g7h8i9": strays[0]["id"], "/suggestions/4": "/suggestions/{}".format(suggested[0]["id"]),
-                "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["title"]["id"] == coming)}
+                "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["got"])}
         seen = []
         rows = [r for r in example("index.json") if r["ask"].split(" ")[1].startswith(("/api/orders", "/api/units", "/api/questions", "/api/strays", "/api/suggestions")) or "early" in (r.get("body") or {})]
         # What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
         for row in sorted(rows, key=lambda r: (not r["ask"].startswith("GET"), "/suggestions" not in r["ask"])):
             method, path = row["ask"].split(" ")
-            if path in ("/api/questions/d3", "/api/questions/n7"):
-                continue        # test_everything_gone_at_once_is_a_question and test_a_namesake_is_asked_about_once
+            if path in ("/api/questions/d3", "/api/questions/n7", "/api/questions/w22"):
+                # test_everything_gone_at_once_is_a_question, test_a_namesake_is_asked_about_once, test_forty_fakes_are_not_fetched_one_after_the_other
+                continue
             body = json.dumps(row.get("body"))
             for a, b in real.items():
                 path, body = path.replace(a, b), body.replace(a, b)

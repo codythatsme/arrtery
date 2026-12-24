@@ -16,6 +16,8 @@ pub struct Hand {
     pub open: BTreeSet<String>,
     /// A look and size other than usual for something somebody asked for, by the number of the want.
     pub quality: BTreeMap<u64, Choice>,
+    /// Less than all of a show that somebody asked for, by the number of the want.
+    pub only: BTreeMap<u64, asks::Only>,
     /// The password of a download.
     pub word: TextEdit,
     /// The question they came for goes first.

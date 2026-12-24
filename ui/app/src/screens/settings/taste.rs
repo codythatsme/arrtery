@@ -182,7 +182,7 @@ pub fn advanced(m: &Model, l: &Look) -> Page {
                     l,
                     "replace",
                     "Replace a copy when a better one turns up",
-                    "Otherwise arrtery asks you first.",
+                    "Better is only what is sharper, up to what you chose, or a repair of the same copy. Without this, arrtery asks you first.",
                     w.replace,
                     |m: &mut Model| {
                         if let Some(w) = &mut m.desk.advanced {

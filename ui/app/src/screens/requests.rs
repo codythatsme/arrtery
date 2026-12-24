@@ -6,10 +6,10 @@ use super::page::missing;
 use super::settings::people;
 use super::shell::scroller;
 use crate::api::Failure;
-use crate::api::asks;
+use crate::api::asks::{self, Only};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, calm, empty, hair, poster, sign};
+use crate::look::parts::{Button, Loud, calm, chip, chips, empty, hair, poster, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, Route};
 use crate::words;
@@ -26,15 +26,25 @@ impl Model {
         let usual = self.usual(want.title.kind);
         let quality = self.hand.quality.get(&id).copied().filter(|q| Some(*q) != usual);
         let what = words::in_full(&want.title, want.label.as_deref());
+        let only = self.hand.only.get(&id).copied().filter(|_| yes);
+        let part = match only {
+            Some(Only::New) => ": new episodes only",
+            Some(Only::Latest) => ": the latest season",
+            None => "",
+        };
         let said = match (yes, quality) {
-            (true, Some(q)) => format!("{what} is on the list, in {}.", look_and_size(q)),
-            (true, None) => format!("{what} is on the list."),
+            (true, Some(q)) => format!("{what} is on the list{part}, in {}.", look_and_size(q)),
+            (true, None) => format!("{what} is on the list{part}."),
             (false, _) => format!("Said no to {what}."),
         };
-        self.settle::<Wants>(want.key(), said, asks::answer_want(id, yes, quality), |_| {}, tx);
+        self.settle::<Wants>(want.key(), said, asks::answer_want(id, yes, quality, only), |_| {}, tx);
     }
     /// What it takes in the look and size it would get. The server says it for the usual ones.
     fn takes(&self, w: &Want) -> Option<u64> {
+        // The number is about all of it.
+        if self.hand.only.contains_key(&w.id) {
+            return None;
+        }
         let bytes = w.about_bytes?;
         let (Some(q), Some(usual)) = (&self.quality.value, self.usual(w.title.kind)) else { return Some(bytes) };
         let Some(own) = self.hand.quality.get(&w.id) else { return Some(bytes) };
@@ -134,6 +144,11 @@ fn sort_of(w: &Want) -> String {
     }
 }
 
+/// Of all of a show there is less to say yes to.
+fn all_of_a_show(w: &Want) -> bool {
+    w.title.kind == Kind::Show && w.part == Extent::All
+}
+
 /// A want in passing, on the front page.
 pub fn want(m: &Model, l: &Look, w: &Want) -> El {
     let id = w.id;
@@ -195,6 +210,8 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         .child(l.small(format!("{} asked {}", w.who.name, words::ago(w.at, m.clock, now))))
         .child(l.heading(w.title.title.clone()))
         .child(l.small(facts.join(" · ")))
+        // How much a yes to it means.
+        .child_if(w.much.clone().map(|much| l.small_strong(much)))
         .child(text(w.about.clone()).font(type_::BODY).color(l.c.soft).wrap_anywhere().max_lines(if l.wide { 3 } else { 4 }))
         .child_if(room(m, l, w));
 
@@ -206,6 +223,23 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
     let usual = m.usual(w.title.kind);
     if let (true, Some(q), Some(usual)) = (open, &m.quality.value, usual) {
         let now = m.hand.quality.get(&id).copied().unwrap_or(usual);
+        if all_of_a_show(w) {
+            let on = m.hand.only.get(&id).copied();
+            let choices = [
+                ("all", "Everything", None),
+                ("new", "Only new episodes", Some(Only::New)),
+                ("latest", "Only the latest season", Some(Only::Latest)),
+            ];
+            let some = choices.map(|(key, words, only)| {
+                chip(l, key, words, on == only, move |m: &mut Model| match only {
+                    Some(only) => drop(m.hand.only.insert(id, only)),
+                    None => drop(m.hand.only.remove(&id)),
+                })
+            });
+            under = under.child(
+                col().key("much").w_full().gap(10.0).pt(4.0).child(l.heading("How much of it")).child(chips("How much of it", some)),
+            );
+        }
         under = under.child(col().key("choice").w_full().pt(4.0).pb(8.0).transition(Transition::opacity()).child(weigh(
             l,
             q,
@@ -218,7 +252,10 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         )));
     }
     let own = m.hand.quality.get(&id).copied().filter(|q| Some(*q) != usual);
-    let yes = own.map_or_else(|| "Yes".to_owned(), |q| format!("Yes, in {}", look_and_size(q)));
+    let mut yes = vec!["Yes".to_owned()];
+    yes.extend(m.hand.only.get(&id).map(|only| if *only == Only::New { "only new episodes".into() } else { "the latest season".into() }));
+    yes.extend(own.map(|q| format!("in {}", look_and_size(q))));
+    let yes = yes.join(", ");
     let wide = |b: El| if l.wide { b } else { b.grow(1.0) };
     let say = |key: &'static str, words: String, loud: Loud, yes: bool| {
         let label = format!("{words} to {name}");
@@ -232,10 +269,8 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         false,
     ));
     let other = (usual.is_some() && !open).then(|| {
-        Button::new("other", "Smaller or sharper", Loud::Plain)
-            .small()
-            .label(format!("Smaller or sharper than usual: {name}"))
-            .go(l, move |m: &mut Model| m.hand.turn(&choice))
+        let words = if all_of_a_show(w) { "Less of it, smaller or sharper" } else { "Smaller or sharper" };
+        Button::new("other", words, Loud::Plain).small().label(format!("{words}: {name}")).go(l, move |m: &mut Model| m.hand.turn(&choice))
     });
     if l.wide {
         ways = ways.child_if(other);

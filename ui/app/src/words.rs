@@ -145,6 +145,12 @@ fn plain_date(year: i32, month: u32, day: u32, this_year: i32) -> String {
     }
 }
 
+/// The day here at some moment, as "2026-12-24".
+pub fn day_at(at: i64, clock: Clock) -> String {
+    let t = clock.local(at);
+    format!("{:04}-{:02}-{:02}", t.year, t.month, t.day)
+}
+
 /// A day still to come, or just past: "today", "tomorrow", "Saturday", "8 January".
 pub fn day(day: &str, clock: Clock, now: i64) -> String {
     let Some((y, m, d)) = date(day) else { return day.to_owned() };
@@ -489,6 +495,16 @@ mod tests {
         ] {
             assert_eq!(day(d, UTC, NOW), says, "{d}");
         }
+    }
+
+    #[test]
+    fn a_moment_is_on_the_readers_own_day() {
+        // 21:00 on a Thursday in New York.
+        let at = 1_798_164_000;
+        for (east, says) in [(-5 * 3600, "2026-12-24"), (0, "2026-12-25"), (11 * 3600, "2026-12-25")] {
+            assert_eq!(day_at(at, Clock::Held(NOW, east)), says);
+        }
+        assert_eq!(day_at(0, UTC), "1970-01-01");
     }
 
     #[test]
