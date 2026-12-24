@@ -5,33 +5,36 @@
 /// folder is what a disk leaves behind.
 namespace app
 
-/// Where the grabber that is being looked at leaves what is finished, as it said itself.
-pub shareable service Puts { fn folder() -> Option<arrtery.Place> }
+/// Where grabbers leave what is finished, as each of them says itself.
+pub shareable service Puts {
+    fn heard(grabber: u64, folder: arrtery.Place)
+    fn folders() -> Vec<arrtery.Place>
+}
+pub layer Puts.Remembered: Puts {
+    let all: std.sync.Mutex<Map<u64, arrtery.Place>> = nowhere_yet()
+    defer forget_where(move all)
+    fn heard(grabber: u64, folder: arrtery.Place) { all.with { mut a => a.insert(grabber, folder.clone()) } }
+    fn folders() -> Vec<arrtery.Place> { all.with { mut a => a.values() } }
+}
+fn nowhere_yet() -> std.sync.Mutex<Map<u64, arrtery.Place>> { std.sync.Mutex.new<Map<u64, arrtery.Place>>(Map.new()) }
+fn forget_where(move all: std.sync.Mutex<Map<u64, arrtery.Place>>) { let _ = std.sync.Mutex.into_inner(move all) }
 
 /// Listens to a grabber. Wherever it says it puts things, arrtery may take them from, and from nowhere else on this
 /// machine: only its own folder is trusted, whatever a job claims.
-pub layer Overheard: arrtery.Grabber, Puts needs { arrtery.Grabber } {
-    let last: std.sync.Mutex<Option<arrtery.Place>> = nowhere_yet()
-    defer forget_where(move last)
+pub layer Overheard(grabber: u64): arrtery.Grabber needs { arrtery.Grabber, Puts } {
     fn look() -> arrtery.View fails { arrtery.Snag } {
         let v = arrtery.Grabber.look()?
-        if v.puts.is_some() { last.with { mut l => { l = v.puts.clone() } } }
+        if v.puts is .Some(p) { Puts.heard(grabber, p) }
         v
     }
     fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { arrtery.Grabber.files(id)? }
     fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { arrtery.Grabber.put(order)? }
     fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { arrtery.Grabber.drop(id, when)? }
     fn work() -> () { arrtery.Grabber.work() }
-    fn folder() -> Option<arrtery.Place> { last.with { mut l => l.clone() } }
 }
-fn nowhere_yet() -> std.sync.Mutex<Option<arrtery.Place>> { std.sync.Mutex.new(Option<arrtery.Place>.None) }
-fn forget_where(move l: std.sync.Mutex<Option<arrtery.Place>>) { let _ = std.sync.Mutex.into_inner(move l) }
-
-/// Nobody hands anything over: only what is in the library.
-pub layer Puts.Nowhere: Puts { fn folder() -> Option<arrtery.Place> { .None } }
 
 /// What it takes to go about the disks.
-pub bundle Hands = { native.Db, native.Disk, Puts, Roots, Errands, std.sys.Fs, std.sys.Random }
+pub bundle Hands = { native.Db, native.Disk, Puts, Roots, std.sys.Fs, std.sys.Random }
 
 /// `pretend`: the world of docs/world.md hands over videos of 200 kB that play for two hours.
 pub layer Disk.Rooted(pretend: bool): core.Disk needs { Hands } {
@@ -61,12 +64,12 @@ fn above_of(path: str) -> str { std.path.parent(path) ?? "/" }
 fn spot(at: arrtery.Place) -> Spot needs { native.Db, Puts, std.sys.Random } fails { arrtery.Snag } {
     if !at.sound() { fail arrtery.Snag { cause: .Setup, said: "“${at.path}” is no place for a file." } }
     // What a grabber may put into one of our folders is still a grabber's.
-    if Puts.folder() is .Some(p) && p.root == at.root && at.path.starts_with("${p.path}/") {
-        return Spot { root: .None, top: joined(top_of_root(at.root)?, p.path), below: at.path[p.path.len() + 1..].clone(), whose: "downloads" }
+    for p in Puts.folders() {
+        if p.root == at.root && at.path.starts_with("${p.path}/") { return Spot { root: .None, top: joined(top_of_root(at.root)?, p.path), below: at.path[p.path.len() + 1..].clone(), whose: "downloads" } }
     }
     if at.root == arrtery.MACHINE {
-        // Some let nobody read where they put things. Then a folder with the number of one of our orders is ours.
-        if Puts.folder() is .None && own_folder_in(at.path) is .Some(n) { return Spot { root: .None, top: "/${arrtery.cut(at.path, 0, n)}", below: arrtery.cut(at.path, n, at.path.len()), whose: "downloads" } }
+        // Some let nobody read where they put things. A folder with the number of one of our orders is ours wherever it is.
+        if own_folder_in(at.path) is .Some(n) { return Spot { root: .None, top: "/${arrtery.cut(at.path, 0, n)}", below: arrtery.cut(at.path, n, at.path.len()), whose: "downloads" } }
         fail arrtery.Snag { cause: .Setup, said: "“/${at.path}” is not in the folder where the downloader says it puts things, so arrtery does not touch it. Check in the downloader where finished downloads go." }
     }
     let .Some(r) = root_called(at.root)? else { fail no_root(at.root) }
@@ -187,13 +190,13 @@ fn seen_at(path: str, links: bool, whose: str) -> Option<core.Entry> needs { std
     .Some(core.Entry { path: "", bytes: 0 })
 }
 
-fn same_at(a: Spot, b: Spot) -> bool needs { native.Disk, Errands, std.sys.Fs } fails { arrtery.Snag } {
+fn same_at(a: Spot, b: Spot) -> bool needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Snag } {
     a.straight()?
     b.straight()?
     let (x, y) = (std.sys.Fs.stat(a.path()) catch { std.sys.IoError { kind, .. } => fail gone(kind, a.path(), a.whose) }, std.sys.Fs.stat(b.path()) catch { std.sys.IoError { kind, .. } => fail gone(kind, b.path(), b.whose) })
     // Two names for one file, where the disk can do that.
     if x.dev == y.dev && x.file_id() == y.file_id() && x.inode != 0 { return true }
-    native.same_bytes(a.path(), b.path()) { _ => Errands.open() } catch { t => fail in_words(t, b.whose) }
+    native.same_bytes(a.path(), b.path()) { _ => Roots.open() } catch { t => fail in_words(t, b.whose) }
 }
 
 // ---- moving
@@ -212,7 +215,7 @@ fn half_name(me: str, from: str, to: str) -> str {
 
 /// In one step where one disk can do it, and otherwise as a copy that gets its name when it is whole and safe. At any
 /// moment `to` is what it was before, or all of `from`.
-fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hands } fails { arrtery.Snag } {
+priv fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hands } fails { arrtery.Snag } {
     let .Some(r) = to.root else { fail arrtery.Snag { cause: .Setup, said: "arrtery puts nothing into a downloader's folder." } }
     from.straight()?
     to.stands()?
@@ -240,7 +243,7 @@ fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hands } f
 }
 @derive(Copy, Eq) enum Done { Moved, Taken, Apart }
 
-fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> Done needs { native.Db, native.Disk, std.sys.Random } fails { native.DiskTrouble } {
+priv fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> Done needs { native.Db, native.Disk, std.sys.Random } fails { native.DiskTrouble } {
     try {
         if !keep { native.Disk.rename(there, here, over)? } else if !over { native.Disk.link(there, here)? } else {
             // A second name cannot take a name that is there already, and a rename can.
@@ -262,13 +265,13 @@ fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> Done 
     .Moved
 }
 
-fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: bool, keep: bool) -> bool needs { native.Db, native.Disk, Errands, std.sys.Random } fails { arrtery.Snag } {
+priv fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: bool, keep: bool) -> bool needs { native.Db, native.Disk, Roots, std.sys.Random } fails { arrtery.Snag } {
     let half = joined(folder, half_name(my_name(), there, here))
     try {
         // What was left of the last try. It counts as free room.
         let _ = native.Disk.remove(half)?
         if space_at(folder)?.refuses(bytes, whose) is .Some(s) { fail s.clone() }
-        native.copy(there, half) { _, _ => Errands.open() }?
+        native.copy(there, half) { _, _ => Roots.open() }?
         native.Disk.fit(half)?
         // Its bytes are on the disk, and now it gets its name.
         try { native.Disk.rename(half, here, over)? } catch {

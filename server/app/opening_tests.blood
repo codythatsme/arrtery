@@ -5,7 +5,7 @@ test "everything in the library is opened once, and what is inside counts for mo
         let t = std.r#test.TempDir.with_prefix("arrtery-open-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Errands.Handed, Now.Of("") } {
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of("") } {
             lay_out(top)?
             let film = reel.Reel { minutes: 100, width: 1280, height: 720, captions: ["dut"] }.file()
             lay("$top/films/A (2020)/A (2020) - 1080p.mkv", film)?
@@ -31,7 +31,7 @@ test "everything in the library is opened once, and what is inside counts for mo
     }
 }
 /// Opens whatever is due, one after the other, and says how many that were.
-fn open_all() -> u64 needs { native.Db, native.Disk, Roots, Errands, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn open_all() -> u64 needs { native.Db, native.Disk, Roots, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let n: u64 = 0
     while store.next_shut(["films", "tv"], [], Now.seconds(), 1)?.get_cloned(0) is .Some(s) {
         assert_open(open_one(s, true)?)
@@ -57,7 +57,7 @@ test "while a disk is away nothing is held against its videos" {
         let t = std.r#test.TempDir.with_prefix("arrtery-open-")?
         defer t.close()?
         let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Errands.Handed, Now.Of("") } {
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of("") } {
             lay_out(top)?
             let title = store.add_title(store.NewTitle { kind: .Film, lead: "list", name: "A" }, 1)?
             native.write { mut tx => store.put_file(mut tx, core.File { id: core.FileId { n: 0 }, title, units: [], place: at("films", "a.mkv"), bytes: 5, added: 1 })? }?
@@ -68,28 +68,6 @@ test "while a disk is away nothing is held against its videos" {
                 assert !open_one(s, true)?
             }
             assert store.next_shut(["films"], [], Now.seconds(), 9)?.len() == 1
-        }
-    }
-}
-
-test "what may still be ordered is what is free on the disk, less what is on its way there" {
-    provide { std.sys.Host, native.C } {
-        let t = std.r#test.TempDir.with_prefix("arrtery-open-")?
-        defer t.close()?
-        let top = t.path().clone()
-        provide { native.Disk.Pretend(top), native.Db.Memory, store.Books } {
-            assert (try space_for(.Film)) is .Err(_)
-            lay_out(top)?
-            let title = store.add_title(store.NewTitle { kind: .Show, lead: "list", name: "A" }, 1)?
-            let o = core.Order { title, units: [], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], bytes: 30_000_000_000 }
-            let _ = core.Ledger.open(o, arrtery.Parcel { kind: "x", body: [], prints: [] }, [], [])?
-            native.Drives.set_free("films", 100_000_000_000)
-            native.Drives.set_free("tv", 100_000_000_000)
-            assert space_for(.Film)? is .Some(f) && f.free == 100_000_000_000 && space_for(.Show)? is .Some(s) && s.free == 70_000_000_000
-            // Two folders on one disk fill the same one.
-            std.sys.Fs.create_dir_mode("$top/films/shows", 0o755)?
-            store.set_roots([store.Root { id: "films", path: "$top/films", mark: "" }, store.Root { id: "tv", path: "$top/films/shows", mark: "" }], false, 1)?
-            assert space_for(.Film)? is .Some(f) && f.free == 70_000_000_000
         }
     }
 }

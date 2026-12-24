@@ -63,7 +63,7 @@ fn put_down(at: str, l: Lies, seed: u8) needs { std.sys.Fs } fails { std.sys.IoE
 fn down(top: str, t: Tale) -> arrtery.Place { if t.one_disk { arrtery.Place { root: root_for(t), path: "down" } } else { arrtery.Place { root: arrtery.MACHINE, path: arrtery.cut("$top/down", 1, "$top/down".len()) } } }
 fn root_for(t: Tale) -> str { if t.film { "films" } else { "tv" } }
 
-fn lay_out(top: str, t: Tale) needs { native.Db, core.Ledger, std.sys.Fs, std.sys.Stdio } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError } {
+fn lay_out(top: str, t: Tale) needs { native.Db, core.Ledger, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError } {
     store.migrate("$top/before")?
     for id in app.ROOTS {
         std.sys.Fs.make_dir_all("$top/$id")?
@@ -106,10 +106,10 @@ fn lay_out(top: str, t: Tale) needs { native.Db, core.Ledger, std.sys.Fs, std.sy
 fn some_of(units: Vec<core.UnitId>, numbers: Vec<u64>) -> Vec<core.UnitId> { numbers.map({ n => units[n - 1] }) }
 
 /// What a server does that was started just now: it goes through its folders, and looks at its grabber again and again.
-fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core.Ledger, core.Names, app.Roots, app.Errands, app.Doings, app.Bell, app.Now, Steps } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError, std.Malformed } {
+fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core.Ledger, core.Names, app.Roots, app.Puts, app.Errands, app.Doings, app.Bell, app.Now, Steps } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError, std.Malformed } {
     let t = tale(std.sys.Fs.read_text("$top/tale")?)
     for r in store.roots()? { let _ = app.go_through(r)? }
-    provide { Finished(top, t.lends, down(top, t)) } { provide { app.Overheard, MortalDisk, MortalLibrary, MortalLedger } { provide { app.Disk.Rooted(true) } { provide { core.Shelf.Filing } {
+    provide { Finished(top, t.lends, down(top, t)) } { provide { app.Overheard(1), MortalDisk, MortalLibrary, MortalLedger } { provide { app.Disk.Rooted(true) } { provide { core.Shelf.Filing } {
         for _ in 0u64..12 {
             let r = core.tend(core.ConnectionId { n: 1 }, "k1", app.Now.seconds())
             if r.ours is .Some(s) { fail s.clone() }

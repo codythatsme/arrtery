@@ -1,0 +1,44 @@
+namespace app
+
+test "what may still be ordered is what is free on the disk, less what is on its way there" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, store.Books, Bell.Silent, Roots.Watched } {
+        store.migrate("/nowhere/aside")?
+        assert space_for(.Film)? is .None
+        store.set_roots(ROOTS[..].to_vec().map({ id => store.Root { id: id.clone(), path: "/media/$id", mark: "" } }), false, 1)?
+        let title = store.add_title(store.NewTitle { kind: .Show, lead: "list", name: "A" }, 1)?
+        let o = core.Order { title, units: [], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: ["p"], bytes: 30_000_000_000 }
+        let _ = core.Ledger.open(o, arrtery.Parcel { kind: "x", body: [], prints: [] }, [], [])?
+        // Nobody has looked, and one is away.
+        assert space_for(.Film)? is .None
+        let films = Seen { path: "/media/films", there: true, free: .Some(100_000_000_000), total: 500_000_000_000, disk: 1 }
+        let _ = Roots.put("films", .Some(films.clone()))
+        let _ = Roots.put("tv", .Some(Seen { path: "/media/tv", there: false }))
+        assert space_for(.Show)? is .None && space_for(.Film)? == .Some(core.Space { free: 100_000_000_000, total: 500_000_000_000 })
+        for disk in [2u64, 1] {
+            let _ = Roots.put("tv", .Some(Seen { path: "/media/tv", disk, ..films.clone() }))
+            assert space_for(.Show)? is .Some(s) && s.coming == 30_000_000_000
+            // Two folders on one disk fill the same one.
+            assert space_for(.Film)? is .Some(f) && f.coming == if disk == 1 { 30_000_000_000 } else { 0 }
+        }
+    } }
+}
+
+test "a disk that is nearly full is said to be, wherever folders are spoken of, and only for as long as it is" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-space-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of("") } {
+            lay_out(top)?
+            let m = Memory {}
+            for (free, full) in [(21_000_000_000u64, false), (19_000_000_000, true), (900_000_000_000, false)] {
+                native.Drives.set_free("films", free)
+                watch_once("films", mut m)?
+                let .Some(s) = Roots.seen("films", "$top/films") else { return }
+                assert s.there && s.full == full && s.said == if full { "The disk with your films has 19 GB free. arrtery leaves 20 GB of it alone. Make some room, and it goes on by itself." } else { "" }
+                let health = roots_health()?
+                assert health.find({ h => h.id == "films" }) is .Some(h) && h.there && if full { h.snag is .Some(x) && x.cause == "storage" && x.said == s.said } else { h.snag is .None }
+            }
+        }
+    }
+}

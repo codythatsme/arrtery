@@ -11,7 +11,8 @@ pub struct Ground {
     there: bool
     writable: bool = false
     free: Option<u64> = .None
-    full: str = ""                          // it has so little room left that arrtery puts nothing there, in words
+    total: u64 = 0                          // 0: the disk does not say how large it is
+    disk: u64 = 0                           // its number. Two folders with the same one fill the same disk
     empty: bool = false                     // nothing in it that anybody put there
     mark: str = ""                          // what our file at its top says. Empty: there is none
     snag: Option<arrtery.Snag> = .None      // why it is not there
@@ -39,14 +40,14 @@ fn look_closer(path: str, what: str) -> Ground needs { native.Disk, std.sys.Fs }
     if follow(path)?.kind != .Dir { fail std.sys.io(.NotDir, path) }
     let empty = true
     for e in std.sys.Fs.list(path)? { if !is_noise(e.name) { empty = false } }
-    let missing = unmounted(levels_to(path)?, empty, std.sys.Fs.read_text("/etc/fstab") ?? "")
+    let levels = levels_to(path)?
+    let missing = unmounted(levels, empty, std.sys.Fs.read_text("/etc/fstab") ?? "")
     if missing is .Some(m) && m.sure {
         return Ground { there: false, snag: .Some(arrtery.Snag { cause: .Storage, said: "The disk or share that belongs at ${m.at} is not connected. $WAITS" }) }
     }
-    let room = native.Disk.room(path) ?? native.Room { free: 0, total: 0 }
-    let free: Option<u64> = if room.total == 0 { .None } else { .Some(room.free) }
+    let (free, total): (Option<u64>, u64) = match (try native.Disk.room(path)) { .Ok(r) => (.Some(r.free), r.total), .Err(_) => (.None, 0) }
     Ground {
-        there: true, writable: native.Disk.may_write(path) ?? false, free, full: (core.Space { free: room.free, total: room.total }).warning(what), empty, mark: read_mark(path)
+        there: true, writable: native.Disk.may_write(path) ?? false, free, total, disk: levels[levels.len() - 1].disk, empty, mark: read_mark(path)
         doubt: if missing is .Some(m) { "Nothing seems to be connected at ${m.at}. If your $what are on another disk or machine, connect that first. Otherwise everything new goes onto the disk that arrtery itself runs from." } else { "" }
     }
 }

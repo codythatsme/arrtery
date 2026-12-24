@@ -60,7 +60,7 @@ Small, known, and nobody's milestone yet.
 - A crash in the middle of a question about one title is counted against the whole catalogue. After three in a row it is left alone, and with it all films or all shows.
 - In Settings the browser's Back leaves a folder or form that was opened there at once, and does not go one level up as in setup.
 - While the library is searched, what else there is comes only after the last title that matches is on screen.
-- `core.Sources` has no layer yet; `Ledger`, `Library`, `Names` and `Disk` have. No loop calls `app.look_after` yet.
+- `core.Sources` has no layer yet; `Ledger`, `Library`, `Names` and `Disk` have. No loop looks after a grabber yet.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
 - While a large file is copied to another disk its grabber is not looked at. Everything else goes on.

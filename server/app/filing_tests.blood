@@ -27,7 +27,7 @@ test "from the downloader to the library: a film and a season, moved from one di
             let about = std.json.Doc.parse(world.look(base, "")?)?
             let home = std.sys.Fs.resolve(arrtery.text(about.root(), "home"))?
             for d in ["films", "tv"] { std.sys.Fs.create_dir_mode("$home/$d", 0o755)? }
-            provide { native.Disk.Pretend(home), native.Db.Memory, Bell.Silent, Roots.Watched, Errands.Handed, Now.Of(""), store.Books } {
+            provide { native.Disk.Pretend(home), native.Db.Memory, Bell.Silent, Roots.Watched, Now.Of(""), Puts.Remembered, Disk.Rooted(true), store.Books, store.Shelves, Names.Read, core.Shelf.Filing } {
                 store.migrate("/nowhere/aside")?
                 for id in ROOTS { let _ = leave_mark("$home/$id", "mark-of-$id") }
                 store.set_roots(ROOTS[..].to_vec().map({ id => store.Root { id: id.clone(), path: "$home/$id", mark: "mark-of-$id" } }), false, 1)?
@@ -46,15 +46,15 @@ test "from the downloader to the library: a film and a season, moved from one di
                 settings.insert("key", "pretend-sabnzbd-key")
                 // As the server tells it: the two folders, and the whole machine.
                 let kit = arrtery.Kit { settings, home: "", roots: [arrtery.Root { id: "films", theirs: "$home/films" }, arrtery.Root { id: "tv", theirs: "$home/tv" }, arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
-                provide { sabnzbd.Sabnzbd(kit) } {
+                provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(1) } {
                     for _ in 0u64..60 {
-                        let r = look_after(core.ConnectionId { n: 1 }, true)
+                        let r = core.tend(core.ConnectionId { n: 1 }, my_name(), Now.seconds())
                         assert r.snag is .None && r.ours is .None
                         if core.Ledger.running(.None)?.is_empty() { break }
                         world.tell(base, "clock", "{\"advance\": 3}")?
                     }
                     assert core.Ledger.running(.None)?.is_empty() && arrtery.Grabber.look()?.jobs == []
-                }
+                } }
                 assert below("$home/films") == ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv"]
                 let tv = below("$home/tv")
                 assert tv.len() == 6 && tv[0] == "Kettle & Co (2009)/Season 02/Kettle & Co (2009) - S02E01.mkv"

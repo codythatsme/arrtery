@@ -7,6 +7,8 @@ namespace app
     there: bool
     writable: bool = false
     free: Option<u64> = .None
+    total: u64 = 0
+    disk: u64 = 0
     videos: u64 = 0
     counting: bool = false
     full: bool = false          // nothing more is put there until somebody makes room
@@ -30,11 +32,14 @@ pub shareable service Roots {
     fn put(id: str, seen: Option<Seen>) -> bool
     /// Waits for `look`, or for so long. False: arrtery is stopping.
     fn next(id: str, wait_s: u64) -> bool
+    /// False: arrtery is stopping, and whoever is busy with a disk should not begin anything long.
+    fn open() -> bool
     fn close()
 }
 
 /// In the order they are shown.
 pub const ROOTS: [str; 2] = ["tv", "films"]
+pub fn kind_in(id: str) -> arrtery.Kind { if id == "tv" { .Show } else { .Film } }
 pub fn what_is_in(id: str) -> str { if id == "tv" { "shows" } else { "films" } }
 
 /// Longer than this without a sign of life, and the disk does not answer.
@@ -128,6 +133,7 @@ pub layer Roots.Watched: Roots needs { std.sys.Clock, Bell } {
         let open = if id == "tv" { wait_for(tv, wait_s) } else { wait_for(films, wait_s) }
         open && !all.with { mut a => a.closed }
     }
+    fn open() -> bool { !all.with { mut a => a.closed } }
     fn close() {
         all.with { mut a => { a.closed = true } }
         tv.close()
@@ -193,8 +199,12 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, nativ
     // A path that was never counted begins at nothing. One that was shows the last number until there is a better one.
     let due = g.there && (m.counted != r.path || m.away || Now.running() >= m.at + DAY_S)
     let s = Seen {
-        path: r.path.clone(), there: g.there, writable: g.writable, free: g.free, videos: r.videos, counting: due, full: g.full != "" && g.writable && g.doubt.is_empty(), snag: g.snag.clone()
-        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { g.full.clone() }
+        path: r.path.clone(), there: g.there, writable: g.writable, free: g.free, total: g.total, disk: g.disk, videos: r.videos, counting: due, snag: g.snag.clone()
+        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { "" }
+    }
+    if s.there && s.said.is_empty() {
+        s.said = space_on(s, kind_in(id))?.warning(what)
+        s.full = !s.said.is_empty()
     }
     // What the last look through it said of a disk that was away is over. The next one begins in a moment.
     if g.there && (m.away || m.counted == "") { let _ = store.note_away(id, "", Now.seconds())? }
