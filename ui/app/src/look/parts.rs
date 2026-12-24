@@ -16,6 +16,12 @@ pub fn hair(l: &Look) -> El {
     el().w_full().h(1.0).fill(l.c.line).a11y_hidden()
 }
 
+/// What a question is about: a sign or picture and the words beside it, below a hairline. The answers bring one of their own.
+pub fn subject(l: &Look, art: El, lines: El) -> El {
+    let line = row().w_full().gap(16.0).py(16.0).items_start().child(art).child(lines.grow(1.0).shrink());
+    col().key("what").w_full().child(hair(l)).child(line)
+}
+
 /// How loud a button is. A screen has at most one `Main`.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Loud {

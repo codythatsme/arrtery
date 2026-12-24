@@ -354,6 +354,7 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     see(&rt, "6 to go");
     press(&mut rt, "button", "Ask me later");
     see(&rt, "Which episode is this?");
+    see(&rt, "5 to go");
     press(&mut rt, "button", "The Long Table. Season 1, episode 7. Not here yet");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/e38-f5120".into(), json!({"units": [2705]})));
     see(&rt, "Did you remove these?");

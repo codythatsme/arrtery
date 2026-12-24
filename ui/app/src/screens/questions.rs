@@ -9,7 +9,7 @@ use super::unclear;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Field, Loud, answer, answers, back, leads, poster, sign};
+use crate::look::parts::{Button, Field, Loud, answer, answers, back, leads, poster, sign, subject};
 use crate::look::{Look, icons, motion};
 use crate::model::{Model, Route, to_field};
 use crate::words;
@@ -216,7 +216,9 @@ pub fn view(m: &Model, l: &Look) -> El {
         return sheet(col().gap(18.0).child(way).child(l.voice(voice)).child(l.soft(more)).child(row().pt(8.0).child(home)));
     };
     let key = q.key();
-    let left = m.asked().iter().map(Asked::many).sum::<u64>() + m.recognition.value.as_ref().map_or(0, |r| r.more);
+    // Those that they put off are not in front of them any more.
+    let left = m.asked().iter().filter(|q| !m.hand.put_off.contains(&q.key())).map(Asked::many).sum::<u64>()
+        + m.recognition.value.as_ref().map_or(0, |r| r.more);
     let head = row().w_full().items_center().justify_between().child(way).child_if((left > 1).then(|| {
         let words = format!("{} to go", words::thousands(left as i64));
         l.small(words).w_fit().nowrap()
@@ -286,7 +288,7 @@ fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head:
         }
         lines = lines.child(list);
     }
-    row().key("what").w_full().gap(16.0).py(16.0).px(16.0).radius(16.0).fill(l.c.raised).items_start().child(art).child(lines)
+    subject(l, art, lines)
 }
 
 /// What the server keeps until somebody says.
