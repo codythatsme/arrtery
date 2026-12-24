@@ -160,10 +160,9 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         b.most = room
         let o = order_from(b, held, f)?
         if fresh { improve(f, ab, all, now)? }
+        store.keep_hunts(turns_after(f, mine.units(), o.placed.left))?
         // The book has changed, so everything is worked out anew.
         if !o.placed.orders.is_empty() { return Considered { next: now } }
-        // It was good, and is not any more: somebody was faster, or the source has it no longer.
-        store.keep_hunts(mine.units().filter({ u => f.around.hunts.any({ h => h.unit == u && h.turn }) && !o.placed.left.contains(u) }).map({ u => core.Hunt { unit: u } }))?
     }
     let due: Vec<core.Quarry> = []
     for u in f.units {
@@ -180,6 +179,16 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         due.push(core.Quarry { title: f.title.clone(), unit: u.clone(), hunt, since, failed_at, urgency: w.urgency })
     }
     Considered { next: if due.is_empty() { next } else { now }, due }
+}
+/// Whose turn is still to come after some of the line was filled. What was good and is not any more, because somebody was
+/// faster or its source has it no longer, is looked for as if nobody had looked before.
+fn turns_after(f: store.Folio, units: Vec<core.UnitId>, left: Vec<core.UnitId>) -> Vec<core.Hunt> {
+    let out: Vec<core.Hunt> = []
+    for u in units {
+        let was = f.around.hunts.find({ h => h.unit == u }) ?? core.Hunt { unit: u }
+        if left.contains(u) { if !was.turn { out.push(core.Hunt { turn: true, asks: 0, said: "", until: 0, ..was }) } } else if was.turn { out.push(core.Hunt { unit: u }) }
+    }
+    out
 }
 /// Whether something good for this unit is known without asking anybody: it waits for room, an order for it came to
 /// nothing a moment ago, or the owner has just said what a name means.
