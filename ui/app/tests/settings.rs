@@ -340,3 +340,19 @@ fn a_catalogue_stays_and_forgets_only_what_was_filled_in() {
     assert_eq!(sent(&stage, Method::Delete)[0].path, "/api/connections/8");
     see(&rt, "TMDB forgets it.");
 }
+
+/// Somebody who watches on one server and asks through another is one person, and only the owner knows it.
+#[test]
+fn two_names_can_be_one_person() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::People));
+    press(&mut rt, "button", "The same person as\u{2026} Imke");
+    see(&rt, "goes together, for good.");
+    assert!(sent(&stage, Method::Put).is_empty(), "nothing yet");
+    stage.say("PUT /api/requesters/5", no(409, "both_ask", "They are two people on one server."));
+    press(&mut rt, "button", "Imke is Sam");
+    see(&rt, "They are two people on one server.");
+    see(&rt, "Imke");
+    let put = sent(&stage, Method::Put).pop().unwrap();
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/requesters/5", serde_json::json!({"same_as": 2})));
+}

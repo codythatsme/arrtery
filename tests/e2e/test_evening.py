@@ -8,6 +8,7 @@ import urllib.request
 
 from harness import WEB
 from test_fetching import Fetching
+from test_wishing import Wishes
 
 
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
@@ -58,6 +59,29 @@ class Evening(Fetching):
         self.assertEqual(self.api("GET", "/api/strays"), {"strays": []})
 
 
-del Fetching
+@unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
+class Together(Wishes):
+    def test_a_yes_from_the_sofa_and_who_watches_what(self):
+        self.api("POST", "/api/setup/step", {"at": "done"})
+        plex = self.plex()
+        # What was watched before arrtery came, and on the evenings since.
+        for who, unit, at, times in (("imke", "kettle-and-co/s01e01", "2026-12-20T20:00:00Z", 1), ("teodor", "slow-thunder", "2026-12-21T19:00:00Z", 1)):
+            self.world("watched", who=who, unit=unit, at=at, times=times)
+        self.ready(plex)
+        self.world("watchlist", who="imke", title="moth-department")
+        self.world("watchlist", who="teodor", title="grandmother-moon")
+        self.lists()
+        self.eventually(lambda: len(self.wants()) == 2 and all(w["about_bytes"] and w["title"]["poster"] for w in self.wants()), what="both to be asked about")
+        self.world("watching", who="imke", unit="kettle-and-co/s02e03", at=120, player="Kitchen", product="TV App", captions="nl")
+        self.world("watching", who="teodor", unit="copperwing", at=600, away=True, delivery="convert", sound="convert", kbps=3000, player="Phone", paused=True)
+        self.shown(2)
+        self.play("evening-together")
+        self.assertEqual((self.names(), self.names("declined")), ([], [("imke.osei", "The Moth Department")]))
+        film = self.title("Grandmother Versus the Moon")
+        self.assertEqual((film["quality"]["look"], film["quality"]["own"]), ("4k", True))
+        self.assertEqual(self.asked_by("imke.osei")["approve"], "always")
+
+
+del Fetching, Wishes
 if __name__ == "__main__":
     unittest.main()

@@ -140,7 +140,7 @@ fn take_back(mut tx: native.Tx, key: str, now: u64, mut out: Heeded) needs { nat
     let .Some(r) = tx.first<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE key = $key")? else { return }
     tx.run(sql"UPDATE wish SET standing = 'gone', want = NULL, missed = 0 WHERE key = $key")?
     let .Some(want) = r.want else { return }
-    let .Some(w) = tx.first<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key FROM want WHERE id = $want")? else { return }
+    let .Some(w) = tx.first<WantRow>(sql"SELECT id, title, who, part, season, unit, answer, at, key, early FROM want WHERE id = $want")? else { return }
     if w.answer == "declined" { tx.run(sql"UPDATE wish SET verdict = 'declined' WHERE key = $key")? }
     if w.answer == "approved" && tx.value<u64>(sql"SELECT count(*) FROM file WHERE title = ${w.title}")? > 0 {
         // The key is free again, should they put it back on the list.
@@ -248,7 +248,7 @@ pub fn approve(want: u64, own: Option<core.Choice>, now: u64) -> Option<Card> ne
     }?
 }
 fn approve_in(mut tx: native.Tx, want: u64, now: u64) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
-    let .Some(w) = tx.first<WantRow>(sql"SELECT w.id, w.title, w.who, w.part, w.season, w.unit, w.answer, w.at, w.key FROM want w JOIN title t ON t.id = w.title WHERE w.id = $want AND t.removed IS NULL")? else { return .None }
+    let .Some(w) = tx.first<WantRow>(sql"SELECT w.id, w.title, w.who, w.part, w.season, w.unit, w.answer, w.at, w.key, w.early FROM want w JOIN title t ON t.id = w.title WHERE w.id = $want AND t.removed IS NULL")? else { return .None }
     if w.answer == "approved" { return .Some(w.title) }
     // It counts from now on: what was given up meanwhile is asked for again.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${w.title}")? + 1)

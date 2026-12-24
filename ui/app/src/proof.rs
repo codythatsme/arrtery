@@ -626,6 +626,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-languages", Route::Setting(Corner::Languages)).tall(1300.0, 1000.0),
         Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
         Scene::new("settings-people", Route::Setting(Corner::People)),
+        Scene::new("settings-people-same", Route::Setting(Corner::People)).act(|m, _| m.desk.sure = Some("same-5".into())).tall(1000.0, 800.0),
         Scene::new("settings-people-none", Route::Setting(Corner::People)).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())),
         Scene::new("settings-password", Route::Setting(Corner::Password)),
         Scene::new("settings-keys", Route::Setting(Corner::Keys)).act(|m, _| m.desk.sure = Some("key-2".into())),
