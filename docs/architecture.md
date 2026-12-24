@@ -61,7 +61,7 @@ Want ──approved──▶ wanted Units ──seek──▶ Offers ──decid
       Play ◀── Media Server ◀── "changed" ◀── File at a Place ◀──────────────┘
 ```
 
-- **Seek** runs for wanted units: at once when something is asked for or airs, then with growing gaps (minutes, hours, a day, a week). It never stops by itself and always shows when it will next try.
+- **Seek** runs for wanted units: at once when something is asked for or airs, then with growing gaps (minutes, hours, a day, a week). It never stops by itself and always shows when it will next try. A lesser look that may be taken after a while is remembered with that moment, and looked at again then.
 - **Newest** polls each source once for everybody and matches what is new against wanted units.
 - **Decide** is pure: offers, wants, history in; a ranked list with a reason for every rejection out. The same list is shown to the owner on "choose for me / let me choose".
 - **Tend** is one loop per grabber: look, reconcile, take finished files, put the next orders.
@@ -100,8 +100,30 @@ These are targets. A copy may be a third under to a half over; Best has no upper
 - Whole files are taken before a job is let go, however it ended.
 - One video for one ordered unit needs no name. In any other case a video that does not say which episode it is stays where it is for a week, and the owner is asked. Meanwhile another post is tried beside it. Whatever is thrown away in the end is named in the news.
 - A post counts as failed from the moment its order is settled, not only when its grabber has let it go. The ledger refuses it in the same step in which it would open an order.
+- Looks less than five seconds apart count as one when a job is missing. Somebody may press something at any moment, and clients take a job from one list to another in their own time. Of several jobs that are missed one after the other, and nothing is left, none is taken for removed by hand.
+- What the owner picks is ordered whatever deciding thinks of it, also when it failed before (`Order.chosen`). What was on its way for the same unit gives way, and its post is not blamed.
+- A finished job that somebody else began becomes an order when the owner wants it filed (`Order.goes_by`). Its files are copied, and its grabber is asked for nothing else.
 
 What the core needs from others is a handful of services: `Ledger` and `Library` (`store`), and `Disk`, `Names` and `Sources` (`app`, over `native`, `parse` and the extensions). `app.Disk.Rooted` is the disk, and wants to be told where grabbers put things: `app.Overheard` around each of them does that. `core.ledger_laws` says what a ledger must keep; run it against every one.
+
+## Looking and fetching
+
+`server/app/fetching.blood` starts a task for each connected source and grabber, and three more.
+
+- **A layer lives as long as its connection's settings.** The task that looks after a connection holds the layer of its part, because parts remember things between two looks. When the settings change it begins again, and a grabber counts as not met.
+- **One line in front of each source** (`Lines`). Everybody who wants to know something from a site stands in it, and gets an answer from the task that holds the layer. So a site is never asked two things at once, and what is asked for tonight goes before a back catalogue. That task asks what is new as well: every quarter of an hour while somebody waits for something, every three hours otherwise, and never with more than a third of what the site allows in a day.
+- **Two tasks seek**, by the same rules. One is for tonight: what was just asked for, and what has just come out. The other is for the rest. They wake when something around a title changes (whatever open pages are told, they hear), and otherwise sleep until something is due.
+- **What was offered is kept for six hours** (`Finds`), by title and only in memory. So the next upload follows a dead one without asking anybody, an answer about a name is used at once, and the page with all copies fills as the sources answer. What the names mean is read anew each time.
+- **The line in arrtery is short too.** Of one title no more than four orders wait for a grabber, and four of everything that is not for tonight. The rest is known to be there ("Found") and is ordered when there is room: a parcel that is fetched today for next week grows old, and every one is counted by its site.
+- **Nothing is looked for that could go nowhere**: without a source or a grabber, without a folder for its kind, or while the disk of that folder is away. Its status says which.
+- **What the owner picked is written down** (`pick`) before anybody is asked for it, and so is every yes to a suggestion.
+- **A film that is only in cinemas** waits until it can be watched at home, and an episode until it airs. `early` on a want lifts that, and then what was posted before it was out may be the thing itself.
+
+**Names that could mean two things.** When nothing certain is there for a unit and something unsure is, the owner is asked about one name. `core.Lexicon` knows what that answer says about others: whoever writes a namesake's title without a year means the same one next week (`habit`), and whoever counts episodes one way does so for the whole show. An answer to any other doubt is about that one name. A question goes away by itself when nobody waits for its units any more.
+
+**Better copies.** Whatever turns up for a title may be better than what is here. It becomes a suggestion, once, and is only ordered when the owner says yes, or has said for good that arrtery may replace copies by itself. A copy that does not say how sharp it is is never replaced on a guess. The old file goes when the new one is in its place.
+
+**While nothing happens** all of arrtery takes a tenth of a percent of one core, on a fast desktop processor with 75 titles, one source and one grabber, and asks the grabber once in fifty seconds.
 
 ## Files
 
@@ -287,7 +309,7 @@ Not built yet, and this is how. A download that takes the whole line makes a fil
 
 ## Processes, tasks and failure
 
-One process, supervised by launchd, systemd or Docker. Tasks: one `tend` per grabber, one `newest` per source, `seek`, `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `open_videos` (what is in the videos), `watch` (one per root: is it there), `mind` (is every connection well, for those that have no loop of their own). `keep_company` begins a loop for each media server (`watch_server`: every five seconds while somebody watches, every fifteen when nobody does), each list of wishes (`hear_wishes`: every five minutes) and each messenger (`keep_told`), when it is connected, and that ends by itself when it is disconnected or changed. The layer of an extension lives as long as its loop (`stay_with`), because it remembers things between two looks. Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
+One process, supervised by launchd, systemd or Docker. Tasks: `keep_grabber` (one per grabber: look, reconcile, take whole files, put the next orders), `keep_source` (one per source: answer who stands in its line, and ask what is new), `seek` twice (for tonight, and for the rest), `fill_pages` (the copies somebody is looking at), `keep_stock` (one per root: what is in it), `read_library` (what new videos are, and facts that are due), `paint_library` (posters), `find_things` (what somebody is looking for), `open_videos` (what is in the videos), `watch` (one per root: is it there), `mind` (is every connection well, for those that have no loop of their own). `keep_company` begins a loop for each media server (`watch_server`: every five seconds while somebody watches, every fifteen when nobody does), each list of wishes (`hear_wishes`: every five minutes) and each messenger (`keep_told`), when it is connected, and that ends by itself when it is disconnected or changed. The layer of an extension lives as long as its loop (`stay_with`), because it remembers things between two looks. Each task catches its own failures, turns them into a `Snag` on its connection, and carries on. A trap ends the process; the supervisor restarts it, and rule 2 makes that safe.
 
 **Somebody whose answers end arrtery** would end it again at every start, because everybody is asked once then. So for a day after an end that nobody asked for, it writes down whom it asks, before it does (`store.asking`). Whoever was being asked at three ends in a row is left alone, and Settings says so, until the owner saves it again or another version of arrtery comes. On an ordinary day nothing is written for this, because every write wakes the disk.
 
