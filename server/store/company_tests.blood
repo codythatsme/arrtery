@@ -55,9 +55,9 @@ test "a wish waits for a yes, once, and the owner's own does not" {
         // The library has only what somebody said yes to.
         assert cards(.None, "", .Name)?.map({ c => c.name.clone() }) == ["Moth Season"]
         let own = core.Choice { look: .K4, size: .Small }
-        assert approve(waiting[0].id, .Some(own), NOW + 100)? is .Some(c) && c.name == "Salt Water"
+        assert approve(waiting[0].id, .Some(own), .None, NOW + 100)? is .Some(c) && c.name == "Salt Water"
         assert cards(.None, "", .Name)?.len() == 2 && asked_for("asked")?.is_empty() && folio(core.TitleId { n: waiting[0].title })? is .Some(f) && f.title.choice == .Some(own)
-        assert approve(999, .None, NOW)? is .None && decline(999)? is .None
+        assert approve(999, .None, .None, NOW)? is .None && decline(999, NOW)? is .None
         assert askers_of([list])? == [Asker { id: waiting[0].who, name: "Noor", trusted: false, through: "$list", asked: 1 }]
     } }
 }
@@ -67,7 +67,7 @@ test "no is no for as long as it is the same wish, even after a change of mind" 
         let list = linked("plex.watchlist")?
         let all: Vec<arrtery.Wish> = [a_film_wish("1", somebody("n", "Noor"), "Moth Season", "31")]
         let _ = heed(list, "plex.watchlist", all, TV, NOW)?
-        assert decline(asked_for("asked")?[0].id)? is .Some(_)
+        assert decline(asked_for("asked")?[0].id, NOW)? is .Some(_)
         for i in 1u64..5 { assert heed(list, "plex.watchlist", all, TV, NOW + i * 1_800)? == Heeded {} }
         // Taken off the list and put on it again.
         for i in 5u64..12 { let _ = heed(list, "plex.watchlist", [], TV, NOW + i * 1_800)? }
@@ -75,8 +75,8 @@ test "no is no for as long as it is the same wish, even after a change of mind" 
         let h = heed(list, "plex.watchlist", all, TV, NOW + 40_000)?
         assert h.asked == 0 && answers()? == ["Moth Season declined"]
         // The owner may think better of it. Then it is a yes like any other.
-        assert approve(asked_for("declined")?[0].id, .None, NOW + 40_100)? is .Some(_)
-        assert answers()? == ["Moth Season approved"] && said()?.len() == 2
+        assert approve(asked_for("declined")?[0].id, .None, .None, NOW + 40_100)? is .Some(_)
+        assert answers()? == ["Moth Season approved"] && said()? == ["Noor asked for Moth Season.", "You said no to Moth Season.", "You said yes to Moth Season."]
     } }
 }
 test "what the owner took out does not come back by itself, and it is said once how it can" {
@@ -109,8 +109,8 @@ test "a wish taken back is not looked for any more, unless somebody else waits o
         let both: Vec<arrtery.Wish> = [a_film_wish("1", noor, "Moth Season", "31"), a_film_wish("1", sam, "Moth Season", "31"), a_film_wish("2", noor, "Salt Water", "32"), a_film_wish("3", sam, "Tin Orchard", "33")]
         let _ = heed(list, "plex.watchlist", both, TV, NOW)?
         // One yes is for everybody who waits for the same.
-        assert approve(asked_for("asked")?[3].id, .None, NOW)? is .Some(c) && c.name == "Moth Season" && asked_for("approved")?.len() == 2
-        for w in asked_for("asked")? { let _ = approve(w.id, .None, NOW)? }
+        assert approve(asked_for("asked")?[3].id, .None, .None, NOW)? is .Some(c) && c.name == "Moth Season" && asked_for("approved")?.len() == 2
+        for w in asked_for("asked")? { let _ = approve(w.id, .None, .None, NOW)? }
         let salt = title_by_ids(.Film, [arrtery.Pair { key: "tmdb", value: "32" }])? ?? return
         let _ = put(salt, native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = ${salt.n}")?, "Salt Water.mkv")?
         // Noor wants none of it now, and Sam only what is still to come.
@@ -164,7 +164,7 @@ test "somebody else's wish brings back what the owner deleted only after a yes" 
         // Somebody has a yes for all of it, and still.
         let h = heed(list, "plex.watchlist", [a_show_wish(somebody("n", "Noor"))], TV, NOW + 200)?
         assert h.asked == 1 && h.granted == 0 && wanted_now(show)? == "01"
-        assert approve(asked_for("asked")?[0].id, .None, NOW + 300)? is .Some(_) && wanted_now(show)? == "11"
+        assert approve(asked_for("asked")?[0].id, .None, .None, NOW + 300)? is .Some(_) && wanted_now(show)? == "11"
     } }
 }
 test "the owner's own list brings back a film that is gone, but not because the list was away for a day" {
@@ -226,7 +226,7 @@ test "a number that comes later, a number nobody has, and a list that was connec
         let found = arrtery.Name { ids: [arrtery.Pair { key: "tmdb", value: "32" }], ..left[0].name.clone() }
         assert name_wish(left[0].key, .Some(found), 0, TV, NOW + 90_000)?.asked == 1
         // Disconnected and connected again: the same wishes, and what was said to them.
-        let _ = decline(asked_for("asked")?[0].id)?
+        let _ = decline(asked_for("asked")?[0].id, NOW)?
         let lines = said()?.len()
         disconnect(list)?
         let anew = linked("plex.watchlist")?
@@ -319,14 +319,14 @@ test "a messenger hears of each thing once, and only from the day it was connect
         let _ = heed(list, "plex.watchlist", [a_film_wish("1", noor, "Before", "30")], TV, NOW)?
         // It was asked for, and came, while there was nobody to tell.
         native.run(sql"INSERT INTO root(id, path, known, came) VALUES ('tv', '/tv', '/tv', 0)")?
-        let before = approve(asked_for("asked")?[0].id, .None, NOW)? ?? return
+        let before = approve(asked_for("asked")?[0].id, .None, .None, NOW)? ?? return
         let _ = put(core.TitleId { n: before.id }, native.value<u64>(sql"SELECT min(id) FROM unit WHERE title = ${before.id}")?, "before.mkv")?
         assert untold(bell)?.is_empty() && !note_ready(NOW)? && untold(bell)?.is_empty()
         let _ = heed(list, "plex.watchlist", [a_film_wish("1", noor, "Before", "30"), a_film_wish("2", noor, "Moth Season", "31"), a_film_wish("3", noor, "Salt Water", "32")], TV, NOW + 10)?
         assert untold(bell)?.map({ n => (n.who.clone(), n.what.clone()) }) == [("Noor", "Moth Season"), ("Noor", "Salt Water")]
         // Answered before the message went out.
         let moth = asked_for("asked")?.find({ a => a.id == 2 }) ?? return
-        let _ = approve(moth.id, .None, NOW + 20)?
+        let _ = approve(moth.id, .None, .None, NOW + 20)?
         assert untold(bell)?.map({ n => n.what.clone() }) == ["Salt Water"]
         notified(bell, untold(bell)?[0].id)?
         assert untold(bell)?.is_empty()
@@ -381,5 +381,40 @@ test "what is found and what is ready of one show is one line a day, but a line 
         let film = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Ember" }, 10)?
         for u in 101u64..=102 { tell([core.News { at: NOW, what: .Ordered, said: "Ember was found.", title: .Some(film), units: [core.UnitId { n: u }] }])? }
         assert said()?.len() == 7
+    } }
+}
+
+test "a yes may be to less than all of it, and then nobody still waits for the rest" {
+    for (only, fits) in [(core.Of.New, "00"), (core.Of.Season { season: 1 }, "11")] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+            let list = linked_first()?
+            let show = add_title(new_show(), 10)?
+            let _ = keep_facts(show, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01 #11", "1x2 Salt 2020-01-08 #12"])?), false, 1_000)?
+            let _ = heed(list, "plex.watchlist", [a_show_wish(somebody("n", "Noor")), a_show_wish(somebody("s", "Sam"))], TV, NOW)?
+            assert approve(asked_for("asked")?[0].id, .None, .Some(only), NOW + 5)? is .Some(_) && asked_for("asked")?.is_empty() && wanted_units(show)? == fits
+        } }
+    }
+}
+test "a no, and a wish that is taken back before anybody answered it, are in the news" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let list = linked_first()?
+        let all: Vec<arrtery.Wish> = [a_film_wish("1", somebody("n", "Noor"), "Moth Season", "31"), a_film_wish("2", somebody("n", "Noor"), "Salt Water", "32")]
+        let _ = heed(list, "plex.watchlist", all, TV, NOW)?
+        for w in asked_for("asked")? { if w.title == 1 { let _ = decline(w.id, NOW + 5)? } }
+        for i in 1u64..8 { let _ = heed(list, "plex.watchlist", [all[0].clone()], TV, NOW + i * 1_800)? }
+        assert said()?.slice(2, 4) == ["You said no to Moth Season.", "Noor took Salt Water off the list again, so there is nothing left to say yes or no to."]
+    } }
+}
+test "what comes out soon has its moment, and yesterday's evening elsewhere may be tonight here" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        migrate("/nowhere/aside")?
+        for (name, airs) in [("Far", "2026-12-23T22:30:00-05:00"), ("Gone", "2026-12-23T09:00:00-05:00"), ("Day", "2026-12-24"), ("Old", "2026-12-23"), ("Late", "2027-02-24")] {
+            let t = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: name.clone() }, 10)?
+            let _ = keep_facts(t, "tvmaze", arrtery.Facts { name: arrtery.Name { kind: .Show, title: name.clone() }, episodes: [arrtery.Episode { season: 1, episode: 1, title: "One", airs: airs.clone() }] }, false, 1_000)?
+            assert want_title(t, .All, 1_000)?
+        }
+        // The morning of 24 December in Greenwich.
+        let soon = out_soon(1_798_070_400, "2026-12-23", "2026-12-24", "2027-01-24", 12)?
+        assert soon.map({ m => (m.title, m.day.clone(), m.at) }) == [(1u64, "2026-12-23", 1_798_083_000u64), (3, "2026-12-24", 0)]
     } }
 }

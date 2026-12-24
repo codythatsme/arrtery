@@ -163,14 +163,25 @@ pub fn arrived_last(most: u64) -> Vec<Moment> needs { native.Db } fails { native
         JOIN file_unit x ON x.file = l.id AND x.at = 0 LEFT JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = (SELECT lead FROM title WHERE id = l.title)
         WHERE l.nth = 1 ORDER BY l.added DESC, l.id DESC LIMIT $most")?
 }
-/// What comes out from `today` until before `end`, of titles somebody wants or has. The next one of each title.
-pub fn out_soon(today: str, end: str, most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<Moment>(sql"SELECT title, unit, season, episode, at, day, 0 AS found FROM (
-        SELECT u.title, u.id AS unit, n.season, n.episode, 0 AS at, substr(f.airs, 1, 10) AS day, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, n.season, n.episode) AS nth
+@derive(sql.Row) struct SoonRow { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, airs: str }
+/// What comes out from now until before the day `end`, of titles somebody wants or has. The next one of each title. `at` is
+/// the moment, where one is known, and `day` the one on the wall where it is shown, which may be yesterday here.
+/// `yesterday` and `today` are those of the people here.
+pub fn out_soon(now: u64, yesterday: str, today: str, end: str, most: u64) -> Vec<Moment> needs { native.Db } fails { native.DbTrouble } {
+    let rows = native.rows<SoonRow>(sql"SELECT title, unit, season, episode, airs FROM (
+        SELECT u.title, u.id AS unit, n.season, n.episode, f.airs, row_number() OVER (PARTITION BY u.title ORDER BY f.airs, n.season, n.episode) AS nth
         FROM unit_facts f JOIN unit u ON u.id = f.unit JOIN title t ON t.id = u.title AND t.lead = f.catalogue LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = f.catalogue
-        WHERE f.airs >= $today AND f.airs < $end AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)
+        WHERE f.airs >= $yesterday AND f.airs < $end AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)
           AND (EXISTS (SELECT 1 FROM file y WHERE y.title = t.id) OR EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved'))
-        ) WHERE nth = 1 ORDER BY day, title LIMIT $most")?
+        ) WHERE nth <= 9 ORDER BY airs, title")?
+    let out: Vec<Moment> = []
+    for r in rows {
+        let at = if core.Out.from_text(r.airs) is .At { secs } { secs } else { 0 }
+        if out.any({ m => m.title == r.title }) || (if at > 0 { at <= now } else { r.airs < today }) { continue }
+        out.push(Moment { title: r.title, unit: r.unit, season: r.season, episode: r.episode, at, day: arrtery.day_of(r.airs), found: false })
+    }
+    out.truncate(most)
+    out
 }
 
 @derive(Eq, Show, sql.Row) pub struct Line { id: u64, at: u64, what: str, said: str, title: Option<u64> }

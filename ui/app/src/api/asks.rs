@@ -327,8 +327,17 @@ pub fn wants() -> Ask<Wants> {
     get("/api/wants?state=asked")
 }
 /// `quality` only when it is not the usual one.
-pub fn answer_want(id: u64, yes: bool, quality: Option<Choice>) -> Ask<Done> {
+/// Less than all of a show that somebody asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Only {
+    New,
+    Latest,
+}
+pub fn answer_want(id: u64, yes: bool, quality: Option<Choice>, only: Option<Only>) -> Ask<Done> {
     let mut body = json!({"do": if yes { "approve" } else { "decline" }});
+    if let Some(only) = only.filter(|_| yes) {
+        body["only"] = json!(if only == Only::New { "new" } else { "latest" });
+    }
     if let Some(quality) = quality.filter(|_| yes) {
         body["look"] = json!(quality.look);
         body["size"] = json!(quality.size);
@@ -359,6 +368,8 @@ pub enum Answer {
     Password(String),
     /// What a video is: these units, or none of this title.
     Is(Vec<u64>),
+    /// Whether to go on, though so many copies were no good.
+    GoOn(bool),
 }
 pub fn settle_question(id: &str, answer: &Answer) -> Ask<Done> {
     let body = match answer {
@@ -366,6 +377,7 @@ pub fn settle_question(id: &str, answer: &Answer) -> Ask<Done> {
         Answer::Password(word) => json!({"password": word}),
         Answer::Is(units) if units.is_empty() => json!({"never": true}),
         Answer::Is(units) => json!({"units": units}),
+        Answer::GoOn(on) => json!({"go_on": on}),
     };
     post(format!("/api/questions/{}", escaped(id)), body)
 }

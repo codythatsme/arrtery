@@ -112,9 +112,11 @@ fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
             .child(row().child(forget("Remove it", Loud::Main)));
     } else {
         let have = if film {
-            format!("The film, {space}, stays")
+            format!("The film, {space}, stays where it is.")
+        } else if t.here == 1 {
+            format!("The one episode, {space}, stays where it is.")
         } else {
-            format!("{}, {space}, stay", words::count(i64::from(t.here), "episode"))
+            format!("{}, {space}, stay where they are.", words::count(i64::from(t.here), "episode"))
         };
         let way = |title: &str, said: String, button: El| {
             col().w_full().gap(8.0).child(l.heading(title.to_owned())).child(l.soft(said)).child(row().w_full().pt(6.0).child(button))
@@ -122,7 +124,7 @@ fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
         body = body
             .child(way(
                 "Keep the files",
-                format!("arrtery forgets it and stops looking after it. {have} where they are."),
+                format!("arrtery forgets it and stops looking after it. {have}"),
                 forget("Remove it, keep the files", Loud::Main),
             ))
             .child(hair(l));

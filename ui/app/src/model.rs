@@ -667,6 +667,10 @@ impl Model {
             }
             Route::Library => {
                 self.fetch_titles();
+                // Whether all that is in the folders is known by now.
+                if again || self.recognition.untouched() {
+                    self.load(asks::recognition(), |m| &mut m.recognition);
+                }
                 if again || self.finds.value.is_none() {
                     self.find();
                 }
@@ -700,6 +704,8 @@ impl Model {
             }
             Route::Activity => {
                 self.load(asks::orders(), |m| &mut m.orders);
+                // Folders nobody can name are asked about here as well.
+                self.load(asks::recognition(), |m| &mut m.recognition);
                 self.load(asks::questions(), |m| &mut m.questions);
                 self.load(asks::strays(), |m| &mut m.strays);
                 self.load(asks::suggestions(), |m| &mut m.suggestions);
@@ -966,7 +972,7 @@ impl Model {
         if has("requesters") && on == Route::Requests {
             self.load(asks::requesters(), |m| &mut m.requesters);
         }
-        if has("recognition") && matches!(on, Route::Home | Route::Questions) {
+        if has("recognition") && matches!(on, Route::Home | Route::Questions | Route::Activity | Route::Library) {
             self.load(asks::recognition(), |m| &mut m.recognition);
         }
         if has("news") && on == Route::Activity {

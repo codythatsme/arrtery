@@ -80,7 +80,7 @@ fn people_answers(route: u32, req: http.Request) -> Option<http.Response> needs 
 @derive(std.Json, Eq, Show) struct PeopleSaid { people: Vec<ViewerSaid> }
 @derive(std.Json, Eq, Show) struct ViewerSaid { id: u64, name: str, plays: u64, minutes: u64, last: u64 }
 @derive(std.Json, Eq, Show) struct WantsSaid { wants: Vec<WantSaid> }
-@derive(std.Json, Eq, Show) struct WantSaid { id: u64, who: PersonSaid, title: TitleRef, part: str, label: Option<str>, about: str, about_bytes: Option<u64>, at: u64, state: str }
+@derive(std.Json, Eq, Show) struct WantSaid { id: u64, who: PersonSaid, title: TitleRef, part: str, label: Option<str>, about: str, much: Option<str>, about_bytes: Option<u64>, at: u64, state: str }
 @derive(std.Json, Eq, Show) struct RequestersSaid { requesters: Vec<RequesterSaid> }
 @derive(std.Json, Eq, Show) struct RequesterSaid { id: u64, name: str, through: str, approve: str, asked: u64 }
 
@@ -200,19 +200,39 @@ fn wants(req: http.Request) -> http.Response needs { native.Db, Now } fails { na
         let .Some(f) = folios.find({ f => f.title.id.n == w.title }) else { continue }
         let .Some(own) = f.around.wants.find({ x => x.id.n == w.id }) else { continue }
         let bytes = core.likely_bytes(f.title, f.units.filter({ u => own.covers(f.title, u) }), f.around.files, quality.of(f.title.name.kind, f.title.choice), now)
-        out.push(WantSaid { id: w.id, who: PersonSaid { id: w.who, name: w.name.clone() }, title: ref_of(c), part: piece_said(w.part), label: piece_label(f, own), about: f.title.about.clone(), about_bytes: if bytes > 0 { .Some(bytes) } else { .None }, at: w.at, state: w.answer.clone() })
+        out.push(WantSaid { id: w.id, who: PersonSaid { id: w.who, name: w.name.clone() }, title: ref_of(c), part: piece_said(w.part), label: piece_label(f, own), about: f.title.about.clone(), much: how_long(f, own, now), about_bytes: if bytes > 0 { .Some(bytes) } else { .None }, at: w.at, state: w.answer.clone() })
     }
     answer(WantsSaid { wants: out })
 }
 
-@derive(std.Json) struct SaidToWant { @std.Json(rename: "do") what: str, look: Option<str>, size: Option<str> }
+/// What a yes comes to: "19 seasons, 456 episodes", or when a film can be watched at home, if it cannot yet.
+fn how_long(f: store.Folio, w: core.Want, now: u64) -> Option<str> {
+    if f.title.name.kind == .Film {
+        let .Some(u) = f.units.get_view(0) else { return .None }
+        return if core.is_out(f.title, u, now) || u.out.said() == "" { .None } else { .Some("Out at home on ${u.out.said()}") }
+    }
+    let mine = f.units.filter({ u => w.covers(f.title, core.Unit { let_go: .None, ..u.clone() }) && u.season() is .Some(s) && s > 0 })
+    if mine.is_empty() || !(w.of is .All) { return .None }
+    let seasons: Vec<u32> = []
+    for u in mine { if u.season() is .Some(s) && !seasons.contains(s) { seasons.push(s) } }
+    let (n, k) = (mine.len(), seasons.len())
+    .Some("${if k == 1 { "1 season" } else { "$k seasons" }}, ${if n == 1 { "1 episode" } else { "$n episodes" }}")
+}
+
+/// `only`: "new" for what comes out from now on, "latest" for the last season that is out. Without it, what was asked for.
+@derive(std.Json) struct SaidToWant { @std.Json(rename: "do") what: str, look: Option<str>, size: Option<str>, only: Option<str> }
+fn latest_season(f: store.Folio, now: u64) -> u32 {
+    let last: u32 = 1
+    for u in f.units { if u.season() is .Some(s) && s > last && core.is_out(f.title, u, now) { last = s } }
+    last
+}
 fn answer_want(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble, No } {
     let gone = No { status: 404, code: "nothing", said: "Nobody is waiting for that any more." }
     let id = number_from(req.param(0) ?? "") ?? { fail gone }
     let a = body_of<SaidToWant>(req)?
     let w = store.asked_for("")?.find({ w => w.id == id }) ?? { fail gone }
     if a.what == "decline" {
-        let _ = store.decline(id)? ?? { fail gone }
+        let _ = store.decline(id, Now.seconds())? ?? { fail gone }
     } else if a.what == "approve" {
         let own: Option<core.Choice> = .None
         if a.look is .Some(_) || a.size is .Some(_) {
@@ -221,7 +241,15 @@ fn answer_want(req: http.Request) -> http.Response needs { native.Db, Errands, B
             let usual = store.quality()?.of(f.title.name.kind, f.title.choice)
             own = .Some((ChoiceOf { look: a.look ?? look_said(.Some(usual.look)), size: a.size ?? usual.size.text() }).read("look")?)
         }
-        let _ = store.approve(id, own, Now.seconds())? ?? { fail gone }
+        let only: Option<core.Of> = match a.only {
+            .None => .None
+            .Some(x) => {
+                let f = store.folio(core.TitleId { n: w.title })? ?? { fail gone }
+                if f.title.name.kind == .Film || w.part != "all" { fail bad("only", "There is only one way to say yes to this.") }
+                match x { "new" => .Some(.New), "latest" => .Some(.Season { season: latest_season(f, Now.seconds()) }), _ => fail bad("only", "It is new or latest.") }
+            }
+        }
+        let _ = store.approve(id, own, only, Now.seconds())? ?? { fail gone }
         Errands.wake(.Reader)
     } else { fail bad("do", "It is approve or decline.") }
     Bell.changed(["wants", "requesters", "titles", "title:${w.title}", "overview", "news", "orders"])

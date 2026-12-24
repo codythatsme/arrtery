@@ -112,7 +112,7 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Waiting for you");
     // The other three are one line, and the one that stands here is not told twice.
-    press(&mut rt, "link", "Four things need a word from you. Everything Maud Buried needs a password.");
+    press(&mut rt, "link", "Five things need a word from you. Everything Maud Buried needs a password.");
     see(&rt, "What is the password?");
     press(&mut rt, "link", "Activity");
     press_starting(&mut rt, "button", "Say which episode it is");
@@ -269,7 +269,7 @@ fn a_password_is_tried_and_kept_when_it_did_not_get_there() {
     press(
         &mut rt,
         "link",
-        "Everything Maud Buried needs a password. It is here and locked, and nobody says how to open it. Sometimes the site it came from does. Meanwhile arrtery tries another copy.",
+        "Everything Maud Buried needs a password. It is locked, and nobody says how to open it. Sometimes the site it came from does. If there is another copy, arrtery tries that one meanwhile.",
     );
     press(&mut rt, "button", "Try it");
     assert!(sent(&stage, Method::Post).is_empty(), "nothing is no password");
@@ -298,7 +298,7 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     let stage =
         Stage::new(&[("GET /api/questions", Says::File("questions.json")), ("POST /api/questions/ffilms", Says::File("done.json"))]);
     let mut rt = open(&stage, Route::Questions);
-    see(&rt, "5 to go");
+    see(&rt, "6 to go");
     press(&mut rt, "button", "Ask me later");
     see(&rt, "Which episode is this?");
     press(&mut rt, "button", "The Long Table. Season 1, episode 7. Not here yet");
@@ -316,6 +316,11 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     see(&rt, "Is this Moth Season (2026)?");
     press_starting(&mut rt, "button", "No, it is something else");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/n7".into(), json!({"never": true})));
+    // So many copies were no good that only the owner can say whether to go on.
+    see(&rt, "Go on trying?");
+    see(&rt, "Little.Giants.of.Ferrow.2025.1080p.WEB.H264-NOBODY");
+    press_starting(&mut rt, "button", "Stop looking for it");
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/w22".into(), json!({"go_on": false})));
     // The one that was put off is still there for another time.
     see(&rt, "The rest can wait.");
     stage.say("GET /api/questions", question(0));
@@ -363,7 +368,7 @@ fn a_yes_can_be_smaller_or_sharper_than_usual() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Requests);
     see(&rt, "About 6.2 GB · 2.1 TB free");
-    press(&mut rt, "button", "Smaller or sharper than usual: Moth Season");
+    press(&mut rt, "button", "Smaller or sharper: Moth Season");
     press_in(&mut rt, "Just for this one", "radio", "Small");
     // Usual is the best 1080p, 14 GB an hour. Small takes 1.3.
     see(&rt, "About 576 MB · 2.1 TB free");
@@ -373,6 +378,20 @@ fn a_yes_can_be_smaller_or_sharper_than_usual() {
     press(&mut rt, "button", "No to The Night Gardeners, season 1");
     assert_eq!(body(&stage, Method::Post).1, json!({"do": "decline"}));
     see(&rt, "Nobody is waiting for an answer.");
+}
+
+#[test]
+fn a_yes_to_a_show_of_years_says_how_long_it_is_and_can_be_to_less_of_it() {
+    let stage = Stage::new(&[("GET /api/wants", Says::File("wants.long.json"))]);
+    let mut rt = open(&stage, Route::Requests);
+    see(&rt, "19 seasons, 456 episodes");
+    press(&mut rt, "button", "Less of it, smaller or sharper: The Night Gardeners");
+    see(&rt, "About 932 GB");
+    press_in(&mut rt, "much", "radio", "Only the latest season");
+    assert!(!sees(&rt, "About 932 GB"), "that is what all of it takes");
+    press(&mut rt, "button", "Yes, the latest season to The Night Gardeners");
+    assert_eq!(body(&stage, Method::Post), ("/api/wants/69".into(), json!({"do": "approve", "only": "latest"})));
+    see(&rt, "The Night Gardeners is on the list: the latest season.");
 }
 
 #[test]
@@ -419,7 +438,7 @@ fn who_is_watching_says_how_far_where_and_how_and_keeps_addresses_behind_a_press
 fn nothing_going_on_is_said_as_a_good_thing() {
     let stage = Stage::new(&[
         ("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
-        ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[]}"#.into())),
+        ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
         ("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
         ("GET /api/overview", with("overview.json", |o| o["fresh"] = json!([]))),
     ]);
@@ -619,4 +638,125 @@ fn by_keyboard_the_next_one_is_at_hand_when_one_is_answered() {
     key(&mut rt, Key::Enter);
     settle(&mut rt);
     assert_eq!(focus(&rt), "Open The Night Gardeners");
+}
+
+#[test]
+fn nobody_is_said_to_wait_only_when_nobody_does() {
+    let quiet = |questions: Says| {
+        Stage::new(&[
+            ("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
+            ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
+            ("GET /api/wants", Says::Body(200, r#"{"wants":[]}"#.into())),
+            ("GET /api/questions", questions),
+        ])
+    };
+    let sentence = "Nobody is watching, nothing is on its way, and nobody waits for an answer.";
+    see(&open(&quiet(Says::File("questions.none.json")), Route::Home), sentence);
+    let rt = open(&quiet(question(0)), Route::Home);
+    see(&rt, "Everything Maud Buried needs a password");
+    assert!(!sees(&rt, sentence));
+}
+
+#[test]
+fn what_comes_out_soon_is_on_the_readers_own_day() {
+    // An evening in New York, which is after midnight here. The page of the show goes on calling it by its own day.
+    let overview = with("overview.json", |o| {
+        o["soon"] = json!([o["soon"][0]]);
+        o["soon"][0]["day"] = "2026-12-24".into();
+        o["soon"][0]["at"] = 1_798_164_000.into();
+    });
+    let rt = open(&Stage::new(&[("GET /api/overview", overview)]), Route::Home);
+    see(&rt, "Tomorrow");
+}
+
+#[test]
+fn a_folder_without_a_name_is_asked_about_on_activity_and_goes_when_it_is_answered() {
+    let stage = Stage::new(&[("GET /api/recognition", with("recognition.first.json", |r| r["first"] = false.into()))]);
+    let mut rt = open(&stage, Route::Activity);
+    see(&rt, "need a word from you");
+    stage.say("GET /api/recognition", Says::File("recognition.json"));
+    rt.update(|m, _| m.heard(changed(r#""recognition""#)));
+    settle(&mut rt);
+    assert!(!sees(&rt, "need a word from you"));
+}
+
+#[test]
+fn what_would_be_deleted_for_a_better_copy_is_said_before_anybody_presses() {
+    let rt = open(&Stage::new(&[]), Route::Activity);
+    see(&rt, "Then \u{201c}Nine Quiet Miles (2023) - 720p.mkv\u{201d} is deleted.");
+}
+
+#[test]
+fn more_that_is_looked_for_is_said() {
+    let rt = open(&Stage::new(&[]), Route::Activity);
+    see(&rt, "And 3 more titles.");
+}
+
+// ---- the library
+
+fn titles(change: impl Fn(&mut Value)) -> Says {
+    with("titles.json", change)
+}
+#[test]
+fn a_folder_that_waits_for_a_word_says_nothing_about_other_words() {
+    let none = |unnamed: Value| {
+        titles(move |t| {
+            (t["titles"], t["total"], t["next"], t["unknown"]) = (json!([]), 0.into(), Value::Null, 1.into());
+            t["unnamed"] = unnamed.clone();
+        })
+    };
+    let look = |stage: &Stage| {
+        let mut rt = open(stage, Route::Library);
+        rt.update(|m, _| {
+            m.search = TextEdit::new("tidewater");
+            m.look_for();
+        });
+        settle(&mut rt);
+        rt
+    };
+    let rt = look(&Stage::new(&[("GET /api/titles", none(json!([])))]));
+    see(&rt, "\u{201c}tidewater\u{201d} is not in your library.");
+    assert!(!sees(&rt, "has not found out yet"));
+    // One that the words fit may be it.
+    let rt = look(&Stage::new(&[("GET /api/titles", none(json!(["Tidewater something"])))]));
+    see(&rt, "arrtery does not know all your films and shows yet.");
+    // And on the first day anything may be anywhere.
+    let first = ("GET /api/recognition", Says::File("recognition.first.json"));
+    see(&look(&Stage::new(&[("GET /api/titles", none(json!([]))), first])), "arrtery does not know all your films and shows yet.");
+}
+#[test]
+fn two_titles_of_one_name_have_their_years() {
+    let stage = Stage::new(&[(
+        "GET /api/titles",
+        titles(|t| {
+            let mut other = t["titles"][0].clone();
+            (other["id"], other["year"]) = (999.into(), 1974.into());
+            t["titles"].as_array_mut().unwrap().insert(1, other);
+        }),
+    )]);
+    let rt = open(&stage, Route::Library);
+    for words in ["The Lantern Keepers (2024)", "The Lantern Keepers (1974)", "Paper Harbour"] {
+        see(&rt, words);
+    }
+    assert!(!sees(&rt, "Paper Harbour (2022)"));
+}
+#[test]
+fn a_show_opens_at_the_last_season_that_somebody_can_have() {
+    let title = with("title.json", |t| {
+        let mut next = t["seasons"][0].clone();
+        next["number"] = 9.into();
+        for u in next["units"].as_array_mut().unwrap() {
+            u["status"] = "not_out".into();
+        }
+        for s in t["seasons"].as_array_mut().unwrap() {
+            for u in s["units"].as_array_mut().unwrap() {
+                u["status"] = "here".into();
+            }
+        }
+        t["seasons"].as_array_mut().unwrap().insert(0, next);
+    });
+    let rt = open(&Stage::new(&[("GET /api/titles/12", title)]), Route::Title(12));
+    see(&rt, "Season 9");
+    assert!(!sees(&rt, "Get season 9"));
+    assert!(sees(&rt, "A Ship Without Lights"));
 }

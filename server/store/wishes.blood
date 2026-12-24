@@ -163,6 +163,11 @@ fn take_back(mut tx: native.Tx, key: str, now: u64, mut out: Heeded) needs { nat
     let name = if card_in(mut tx, w.title)? is .Some(c) { c.name.clone() } else { r.name.clone() }
     tx.run(sql"DELETE FROM want WHERE id = $want")?
     if !out.titles.contains(w.title) { out.titles.push(w.title) }
+    // The owner was asked about it, and finds nothing there any more to say yes to.
+    if w.answer == "asked" {
+        let person = tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")?
+        add_news(mut tx, [core.News { at: now, what: .LetGo, said: "$person took $name off the list again, so there is nothing left to say yes or no to." }])?
+    }
     if w.answer == "approved" && tx.value<u64>(sql"SELECT count(*) FROM want WHERE title = ${w.title} AND answer = 'approved'")? == 0 {
         let who = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
         let person = if who.owner { "You" } else { tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")? }
@@ -177,7 +182,7 @@ fn say_how_back(mut tx: native.Tx, r: WishRow, now: u64) needs { native.Db } fai
     tx.run(sql"UPDATE wish SET said = 1 WHERE key = ${r.key}")?
     let who = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
     let list = if who.owner { "your own list" } else { "the list of ${tx.value<str>(sql"SELECT name FROM requester WHERE id = ${r.who}")?}" }
-    let how = if who.owner { "take it off the list and put it on again" } else { "wait until they put it on the list anew" }
+    let how = if who.owner { "take it off the list and put it on again some hours later" } else { "wait until they put it on the list anew" }
     add_news(mut tx, [core.News { at: now, what: .LetGo, said: "${r.name} is still on $list. You took it out, so it does not come back by itself. To have it again, ask for it in arrtery, or $how." }])?
 }
 
@@ -251,8 +256,13 @@ pub fn asked_stamp() -> u64 needs { native.Db } fails { native.DbTrouble } {
 }
 
 /// Says yes to one. Whoever else waits for the same gets it with it. Answers the title; `.None`: it is not there.
-pub fn approve(want: u64, own: Option<core.Choice>, now: u64) -> Option<Card> needs { native.Db } fails { native.DbTrouble } {
+/// `only`: less than all of it, for everybody who asked for all of it.
+pub fn approve(want: u64, own: Option<core.Choice>, only: Option<core.Of>, now: u64) -> Option<Card> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
+        if only is .Some(o) {
+            let (part, season): (str, Option<u32>) = match o { .Season { season } => ("season", .Some(season)), _ => ("new", .None) }
+            tx.run(sql"UPDATE want SET part = $part, season = $season WHERE part = 'all' AND answer = 'asked' AND title = (SELECT title FROM want WHERE id = $want)")?
+        }
         let .Some(title) = approve_in(mut tx, want, now)? else { return .None }
         if own is .Some(c) { tx.run(sql"UPDATE title SET look = ${c.look.text()}, size = ${c.size.text()}, changed = changed + 1 WHERE id = $title")? }
         let c = card_in(mut tx, title)?
@@ -265,7 +275,7 @@ fn approve_in(mut tx: native.Tx, want: u64, now: u64) -> Option<u64> needs { nat
     if w.answer == "approved" { return .Some(w.title) }
     // It counts from now on: what was given up meanwhile is asked for again.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${w.title}")? + 1)
-    tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE id = $want OR (title = ${w.title} AND answer = 'asked' AND ${w.part} = 'all')")?
+    tx.run(sql"UPDATE want SET answer = 'approved', at = $at, back = 1 WHERE id = $want OR (title = ${w.title} AND answer = 'asked' AND part = ${w.part} AND (${w.part} IN ('all', 'new') OR season IS ${w.season}))")?
     tx.run(sql"UPDATE wish SET verdict = '' WHERE want IN (SELECT id FROM want WHERE title = ${w.title} AND answer = 'approved')")?
     .Some(w.title)
 }
@@ -280,11 +290,12 @@ pub fn approve_here(now: u64) -> u64 needs { native.Db } fails { native.DbTroubl
     }?
 }
 /// Says no to one. They are not asked about again, for as long as it is the same wish. False: it is not there.
-pub fn decline(want: u64) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
+pub fn decline(want: u64, now: u64) -> Option<u64> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         let titles = tx.column<u64>(sql"SELECT title FROM want WHERE id = $want")?
-        tx.run(sql"UPDATE want SET answer = 'declined' WHERE id = $want AND answer <> 'declined'")?
+        let new = tx.run(sql"UPDATE want SET answer = 'declined' WHERE id = $want AND answer <> 'declined'")?.changed > 0
         tx.run(sql"UPDATE wish SET verdict = 'declined' WHERE want = $want")?
+        if new && titles.get_cloned(0) is .Some(t) && card_in(mut tx, t)? is .Some(c) { add_news(mut tx, [core.News { at: now, what: .Answered, said: core.ended("You said no to ${c.name}"), title: .Some(core.TitleId { n: t }) }])? }
         titles.get_cloned(0)
     }?
 }

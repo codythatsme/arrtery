@@ -156,7 +156,10 @@ fn facts(m: &Model, l: &Look) -> El {
         && m.orders.value.is_some()
         && m.moving().next().is_none()
         && m.wants.value.is_some()
-        && m.wanted().next().is_none();
+        && m.wanted().next().is_none()
+        // Something above this waits for a word, or for somebody to mend it.
+        && m.asked().is_empty()
+        && super::settings::trouble(m, l).is_none();
     let mut facts: Vec<String> = kinds.iter().filter(|(n, _)| *n > 0).map(|(n, one)| words::count(*n as i64, one)).collect();
     facts.extend(o.free_bytes.map(|b| format!("{} free", words::space(b))));
     let facts = l.soft(facts.join(" · "));
@@ -255,19 +258,21 @@ fn fresh(m: &Model, l: &Look, now: i64) -> Option<El> {
 
 fn soon(m: &Model, l: &Look, now: i64) -> Option<El> {
     let o = m.overview.value.as_ref()?;
-    let mut soon: Vec<&Soon> = o.soon.iter().collect();
-    soon.sort_by(|a, b| a.day.cmp(&b.day));
+    // An evening in New York is a morning in Sydney, so where the moment is known it is the reader's own day that counts.
+    let mut soon: Vec<(String, &Soon)> =
+        o.soon.iter().map(|s| (s.at.map_or_else(|| s.day.clone(), |at| words::day_at(at, m.clock)), s)).collect();
+    soon.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.at.cmp(&b.1.at)));
     if soon.is_empty() {
         return None;
     }
     let mut out = col().key("Coming up").w_full().gap(8.0).child(l.heading("Coming up"));
-    for (i, s) in soon.into_iter().enumerate() {
+    for (i, (day, s)) in soon.into_iter().enumerate() {
         let id = s.title.id;
         if i > 0 {
             out = out.child(hair(l));
         }
         // It is still to come, so a day that is over here is not over where it comes from.
-        let when = words::day(&s.day, m.clock, now);
+        let when = words::day(&day, m.clock, now);
         let when = if when == "yesterday" { "Today".to_owned() } else { words::capital(&when) };
         out = out.child(
             row()

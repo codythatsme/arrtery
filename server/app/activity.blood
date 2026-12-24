@@ -70,7 +70,7 @@ fn title_ref(f: store.Folio) -> TitleRef { TitleRef { id: f.title.id.n, kind: ki
 
 // ---- orders
 
-@derive(std.Json) struct OrdersSaid { now: Vec<OrderSaid>, next: Vec<NextSaid> }
+@derive(std.Json) struct OrdersSaid { now: Vec<OrderSaid>, next: Vec<NextSaid>, more: u64 }
 @derive(std.Json) struct OrderSaid { id: str, unit: u64, title: TitleRef, label: Option<str>, name: str, status: str, said: str, got: u64, bytes: u64, left_s: Option<u64>, grabber: str, snag: Option<SnagSaid>, since: u64, question: Option<str> }
 @derive(std.Json) struct NextSaid { unit: u64, title: TitleRef, label: Option<str>, status: str, said: str, next_try: Option<u64> }
 
@@ -93,7 +93,8 @@ fn orders() -> http.Response needs { Asking, store.Glances, core.Ledger } fails 
         let ahead = running.count({ x => x.grabber == o.grabber && place_in_line(x) < place_in_line(o) && !waits_for_somebody(x) })
         out.push(order_said(o, f, ab.around(f.title.name.kind, f.around), ahead, running))
     }
-    answer(OrdersSaid { now: out, next: still_looking(ab, now)? })
+    let looking = still_looking(ab, now)?
+    answer(OrdersSaid { now: out, next: looking.next, more: looking.more })
 }
 /// What moves comes first, then by how much it matters, then the oldest.
 fn place_in_line(o: core.Order) -> u64 {
@@ -141,28 +142,68 @@ fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> {
 }
 fn things_ahead(n: u64) -> str { if n == 0 { "It is next." } else if n == 1 { "One thing is ahead of it." } else { "$n things are ahead of it." } }
 
-/// What is being looked for, what is due first at the top. Episodes of one season about which the same is true are one line.
-fn still_looking(ab: store.Abroad, now: u64) -> Vec<NextSaid> needs { Asking, store.Glances } fails { native.DbTrouble } {
+/// What is being looked for, what is due first at the top. Episodes of one season about which the same is true are one
+/// line, and no title has more than a few, so that a show of years leaves room for the others. `more`: titles beyond these.
+struct Looking { next: Vec<NextSaid>, more: u64 }
+fn still_looking(ab: store.Abroad, now: u64) -> Looking needs { Asking, store.Glances } fails { native.DbTrouble } {
     let all = store.sought()?
     let known = store.Glances.of(all.map({ t => (t.id, t.changed) }), ab, now)?
     let some = all.filter({ t => known.get_view(t.id) is .Some(g) && g.wanted > 0 }).map({ t => t.id })
-    let out: Vec<(u64, NextSaid)> = []
+    let titles: Vec<Vec<(u64, NextSaid)>> = []
     for f in (if some.is_empty() { [] } else { store.folios(.These { ids: some.slice(0, std.num.min(some.len(), 200)) })? }) {
         let a = ab.around(f.title.name.kind, f.around)
-        let piles: Vec<(Option<u32>, core.Status, Vec<core.UnitId>)> = []
-        for u in f.units {
-            let s = core.status(f.title, u, a, now)
-            if s.is != .Wanted { continue }
-            if piles.find_index({ p => p.0 == u.season() && p.1.said == s.said }) is .Some(i) {
-                piles[i].2.push(u.id)
-                if s.next_try is .Some(at) && piles[i].1.next_try is .Some(b) && at < b { piles[i].1.next_try = .Some(at) }
-            } else { piles.push((u.season(), s, [u.id])) }
-        }
-        for p in piles { out.push((p.1.next_try ?? std.u64.MAX, NextSaid { unit: p.2[0].n, title: title_ref(f), label: label_for(f, p.2), status: "wanted", said: p.1.said.clone(), next_try: p.1.next_try })) }
+        let rows = piles_of(f, a, now).map({ p => (p.next_try ?? std.u64.MAX, NextSaid { unit: p.units[0].n, title: title_ref(f), label: label_for(f, p.units), status: "wanted", said: p.said.clone(), next_try: p.next_try }) })
+        if !rows.is_empty() { titles.push(rows) }
     }
-    out.sort_by({ (a: (u64, NextSaid), b: (u64, NextSaid)) -> Ordering => a.0.cmp(b.0) })
-    out.truncate(NEXT_AT_ONCE)
-    out.map({ x => x.1.clone() })
+    let shown = fair_share(titles, NEXT_AT_ONCE)
+    Looking { more: some.len() - std.num.min(some.len(), std.num.min(titles.len(), NEXT_AT_ONCE)), next: shown.map({ x => x.1.clone() }) }
+}
+/// Units of one title that are looked for, and what is true of all of them.
+struct Pile { season: Option<u32>, gist: str, said: str, next_try: Option<u64>, units: Vec<core.UnitId> }
+const PILES: u64 = 3
+fn piles_of(f: store.Folio, a: core.Around, now: u64) -> Vec<Pile> {
+    let piles: Vec<Pile> = []
+    for u in f.units {
+        let s = core.status(f.title, u, a, now)
+        if s.is != .Wanted { continue }
+        let gist = without_numbers(s.said)
+        let due = s.next_try ?? std.u64.MAX
+        let i = piles.find_index({ p => p.season == u.season() && p.gist == gist }) ?? {
+            piles.push(Pile { season: u.season(), gist, said: s.said.clone(), next_try: s.next_try, units: [] })
+            piles.len() - 1
+        }
+        piles[i].units.push(u.id)
+        // The numbers in it are those of the one that is looked for next.
+        if due < (piles[i].next_try ?? std.u64.MAX) {
+            piles[i].next_try = s.next_try
+            piles[i].said = s.said.clone()
+        }
+    }
+    piles.sort_by({ (a: Pile, b: Pile) -> Ordering => (a.next_try ?? std.u64.MAX).cmp(b.next_try ?? std.u64.MAX) })
+    if piles.len() <= PILES { return piles }
+    let rest = Pile { season: .None, gist: "", said: "Each for a reason of its own. The page of the show has them.", next_try: piles[PILES - 1].next_try, units: [] }
+    for p in piles.slice(PILES - 1, piles.len()) { rest.units.append_cloned(p.units) }
+    piles.truncate(PILES - 1)
+    piles.push(move rest)
+    piles
+}
+/// "At 754 MB it is bigger than you want" and the same of 812 MB are one reason.
+fn without_numbers(said: str) -> str {
+    let out = ""
+    for word in said.split(" ") { if !(word.len() > 0 && std.text.is_ascii_digit(word.byte(0))) { out.push(" $word") } }
+    out
+}
+/// Of every title its first line, and more of each only where there is room. Those that are due first come first.
+fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, T)> {
+    let (firsts, rest): (Vec<(u64, T)>, Vec<(u64, T)>) = ([], [])
+    for rows in titles { for i in 0..rows.len() { if i == 0 { firsts.push(rows[i].clone()) } else { rest.push(rows[i].clone()) } } }
+    firsts.sort_by({ (a: (u64, T), b: (u64, T)) -> Ordering => a.0.cmp(b.0) })
+    firsts.truncate(most)
+    rest.sort_by({ (a: (u64, T), b: (u64, T)) -> Ordering => a.0.cmp(b.0) })
+    rest.truncate(most - firsts.len())
+    firsts.append_cloned(rest)
+    firsts.sort_by({ (a: (u64, T), b: (u64, T)) -> Ordering => a.0.cmp(b.0) })
+    firsts
 }
 
 fn drop_order(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {

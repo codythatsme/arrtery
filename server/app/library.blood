@@ -348,6 +348,9 @@ fn take_out(req: http.Request) -> http.Response needs { native.Db, Roots, Errand
         for x in f.around.files { tidy_folders(paths.lookup(x.place.root) ?? "", core.folder_of(x.place.path)) }
     }
     let _ = store.remove_title(id, how == "keep", Now.seconds())?
+    let n = f.around.files.len()
+    let files = if n == 0 { "" } else if how == "delete" { " ${if n == 1 { "Its file was" } else { "Its $n files were" }} deleted." } else { " ${if n == 1 { "Its file stays where it is." } else { "Its $n files stay where they are." }}" }
+    store.tell([core.News { at: Now.seconds(), what: .LetGo, said: "${ended("You took ${f.title.name.title} out")}$files" }])?
     Errands.wake(.Reader)
     Bell.changed(["titles", "title:${id.n}", "overview", "recognition", "orders", "wants"])
     done()
@@ -570,7 +573,7 @@ fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.Db
         days.push(DaySaid { day: day_text(day), minutes: if p is .Some(x) { x.minutes } else { 0 }, plays: if p is .Some(x) { x.plays } else { 0 } })
     }
     let last = store.arrived_last(12)?
-    let soon = store.out_soon(day_text(today), day_text(today + 31), 12)?
+    let soon = store.out_soon(now, day_text(today - std.num.min(today, 1)), day_text(today), day_text(today + 31), 12)?
     let ids: Vec<u64> = []
     for m in last { if !ids.contains(m.title) { ids.push(m.title) } }
     for m in soon { if !ids.contains(m.title) { ids.push(m.title) } }
@@ -578,7 +581,7 @@ fn overview() -> http.Response needs { native.Db, Roots, Now } fails { native.Db
     let fresh: Vec<FreshSaid> = []
     for m in last { if cards.find({ c => c.id == m.title }) is .Some(c) { fresh.push(FreshSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), at: m.at, found: m.found, recent: m.day != "" && m.day >= day_text(today - std.num.min(today, RECENT)) }) } }
     let coming: Vec<SoonSaid> = []
-    for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), day: m.day.clone() }) } }
+    for m in soon { if cards.find({ c => c.id == m.title }) is .Some(c) { coming.push(SoonSaid { title: ref_of(c), label: label_said(m.season, m.episode, m.day), day: m.day.clone(), at: if m.at > 0 { .Some(m.at) } else { .None } }) } }
     answer(OverviewSaid { films: FilmsSaid { count: t.films, bytes: t.film_bytes }, shows: ShowsSaid { count: t.shows, episodes: t.episodes, bytes: t.show_bytes }, free_bytes: free_room()?, days, fresh, soon: coming })
 }
 /// Two roots are on one disk more often than not, and then its room is there once.

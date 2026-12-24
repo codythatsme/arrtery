@@ -427,7 +427,9 @@ fn film(m: &Model, l: &Look, t: &TitleDetail, unit: &Unit, now: i64) -> El {
 fn show(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
     // The season that has something going on, or the newest.
     let busy = t.seasons.iter().find(|s| s.units.iter().any(|u| matches!(u.status, Status::Fetching | Status::Filing | Status::Ordered)));
-    let newest = t.seasons.iter().max_by_key(|s| s.number);
+    // One that nobody can have yet is not where people go on.
+    let begun = |s: &&Season| s.number > 0 && s.units.iter().any(|u| u.status != Status::NotOut);
+    let newest = t.seasons.iter().filter(begun).max_by_key(|s| s.number).or_else(|| t.seasons.iter().max_by_key(|s| s.number));
     let Some(season) = m.season.and_then(|n| t.seasons.iter().find(|s| s.number == n)).or(busy).or(newest) else {
         return l.soft("No episodes are known yet.");
     };

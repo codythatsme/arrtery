@@ -108,7 +108,7 @@ What can be done with one thing in a list is behind a press on it, as with an ep
 
 ## What is going on
 
-Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. The news stands under its days, each line with its time.
+Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. What is still looked for has three lines for a show at most, and says how many titles are not shown. What would be deleted for a better copy is named before anybody says yes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. The news stands under its days, each line with its time.
 
 ## Questions
 
@@ -116,7 +116,7 @@ There is one place for everything arrtery asks, whatever it is and wherever it i
 
 ## Requests
 
-For a thumb: the poster, who asked and when, what it is, what it takes and what is free, and then *Yes* and *No* across the whole width. *Smaller or sharper* unfolds look and size, and the button then says what it gives: *Yes, in 1080p, small*. What does not fit is amber, and still the owner's to say. The people who ask stand below, because after the third yes to somebody one wants to say it once.
+For a thumb: the poster, who asked and when, what it is, what it takes and what is free, and then *Yes* and *No* across the whole width. *Smaller or sharper* unfolds look and size, and the button then says what it gives: *Yes, in 1080p, small*. What does not fit is amber, and still the owner's to say. Of a show it says how long it is, *19 seasons, 456 episodes*, and a yes can be to less of it: *Yes, the latest season*. The people who ask stand below, because after the third yes to somebody one wants to say it once.
 
 ## Who is watching
 
@@ -136,7 +136,7 @@ When a folder is full of the other kind, there is one question in place of all o
 
 ## Asking
 
-Something may lie in the folders that has no name yet. A search that would find it says so, and never that it is not there.
+Something may lie in the folders that has no name yet. A search that would find it says so, and never that it is not there. On the first day that may be anything; later only what the words fit. Two titles of one name have their years.
 
 The search in the library goes on below it: *Everything there is*. One we have says so and leads to its page. One we do not have shows what it is, how much of it there is to ask for, and what that will take: *In 1080p, standard, about 39 GB*. What does not fit on the disk is said above the button. There is one main button, and it says what it gets.
 
@@ -150,7 +150,7 @@ The app is five megabytes, and a phone far from home needs half a minute for the
 
 Our font has the Latin alphabets. Everything else is drawn with the fonts of the browser or the system, which costs nothing to download: Japanese, Korean, Chinese, Cyrillic, Greek, Arabic, Hebrew, Thai and Hindi are looked at in `library-letters` and in Chromium. Arabic and Hebrew begin at the right by themselves. A poster drawn from a title breaks those lines where that script may be broken.
 
-The words are English. Numbers, dates and the time of day are written as the reader's browser or system says (`words::Habits`): *1,284* or *1.284*, *24 December* or *December 24*, *23:40* or *11:40 PM*.
+The words are English. What comes out soon is on the reader's own day: an evening in New York is a morning in Sydney. Numbers, dates and the time of day are written as the reader's browser or system says (`words::Habits`): *1,284* or *1.284*, *24 December* or *December 24*, *23:40* or *11:40 PM*.
 
 ## Words
 

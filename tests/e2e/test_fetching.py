@@ -83,7 +83,7 @@ class Films(Fetching):
         self.assertIn("fetching", seen)
         o = seen["fetching"]
         self.assertEqual((o["title"]["title"], o["label"], o["grabber"], o["said"], o["snag"]), ("Copperwing", None, "SABnzbd", "Downloading", None))
-        self.assertEqual(self.orders(), {"now": [], "next": []})
+        self.assertEqual(self.orders(), {"now": [], "next": [], "more": 0})
         # Nothing is left behind, neither at the client nor in its folder.
         self.assertEqual(self.on_disk(os.path.join(self.world.home, "downloads", "complete")), [])
         self.eventually(lambda: not self.world("sab")["history"] and not self.world("sab")["queue"])

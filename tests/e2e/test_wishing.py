@@ -81,6 +81,17 @@ class Wishing(Wishes):
         self.assertEqual((self.names(), len(self.names("declined"))), ([], 1))
         self.assertEqual(self.title("Marrow & Tin")["asked_by"], ["imke.osei"])
 
+    def test_a_yes_to_less_of_a_long_show(self):
+        self.world("watchlist", who="imke", title="sable-junction")
+        self.lists()
+        w = self.waiting(("imke.osei", "Sable Junction"))[0]
+        self.eventually(lambda: self.wants()[0]["much"], what="how long it is")
+        self.assertRegex(self.wants()[0]["much"], r"^\d+ seasons, \d+ episodes$")
+        self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve", "only": "latest"})
+        t = self.api("GET", "/api/titles/{}".format(w["title"]["id"]))
+        # The third is the latest that has begun.
+        self.assertEqual({s["number"]: {u["status"] for u in s["units"]} for s in t["seasons"] if s["number"]}, {1: {"unwanted"}, 2: {"unwanted"}, 3: {"wanted"}, 4: {"not_out"}})
+
     def test_what_is_here_is_answered_at_once(self):
         """A film that is here, and a show that goes on, of which everything is here."""
         self.world("shelve", folder=self.tv, titles=["tidewater-office"], kind="show")
@@ -102,9 +113,11 @@ class Wishing(Wishes):
         for who, t in (("imke", "moth-department"), ("rowan", "marrow-and-tin")):
             self.world("watchlist?who={}&title={}".format(who, t), method="DELETE")
         self.looked()
-        # It may be a slip, so it is not believed at once.
+        # It may be a slip, so it is not believed for some hours.
+        self.world("clock", advance="1h")
+        self.looked()
         self.assertEqual(len(self.names()), 1)
-        self.world("clock", advance="10m")
+        self.world("clock", advance="3h")
         self.waiting()
         self.assertEqual(self.api.ask("GET", "/api/titles/{}".format(id)).status, 404)
         self.eventually(lambda: self.title("Marrow & Tin") is None)
@@ -120,11 +133,11 @@ class Wishing(Wishes):
         self.looked()
         self.assertIsNone(self.title("Marrow & Tin"))
         said = [n["said"] for n in self.api("GET", "/api/news")["news"] if "still on" in n["said"]]
-        self.assertEqual(said, ["Marrow & Tin is still on your own list. You took it out, so it does not come back by itself. To have it again, ask for it in arrtery, or take it off the list and put it on again."])
+        self.assertEqual(said, ["Marrow & Tin is still on your own list. You took it out, so it does not come back by itself. To have it again, ask for it in arrtery, or take it off the list and put it on again some hours later."])
         # Off the list and on again is asking for it.
         self.world("watchlist?who=rowan&title=marrow-and-tin", method="DELETE")
         self.looked()
-        self.world("clock", advance="10m")
+        self.world("clock", advance="3h")
         self.looked()
         self.world("watchlist", who="rowan", title="marrow-and-tin")
         self.eventually(lambda: self.title("Marrow & Tin"))
@@ -212,20 +225,21 @@ class Shapes(Wishes):
 
     def test_every_answer_about_people_fits_its_example(self):
         self.world("watchlist", who="imke", title="moth-department")
+        self.world("watchlist", who="imke", title="sable-junction")
         self.world("watched", who="teodor", unit="copperwing", at="2026-12-01T20:00:00Z")
         self.lists()
         self.ready(self.plex())
         self.world("watching", who="imke", unit="kettle-and-co/s02e03", at=60, delivery="convert", captions="nl")
         self.shown(1)
-        want = self.waiting(("imke.osei", "The Moth Department"))[0]
-        self.eventually(lambda: self.wants()[0]["about_bytes"] and self.wants()[0]["title"]["poster"])
+        want, show = sorted(self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Sable Junction")), key=lambda w: w["title"]["title"], reverse=True)
+        self.eventually(lambda: all(w["about_bytes"] and w["title"]["poster"] and w["much"] for w in self.wants()))
         seen = 0
         for row in json.loads((ROOT / "contract" / "index.json").read_text()):
             method, path = row["ask"].split(" ")
             if not path.startswith(("/api/now", "/api/plays", "/api/people", "/api/wants", "/api/requesters", "/api/overview")) or "same_as" in row.get("body", {}):
                 continue
             with self.subTest(row["ask"], when=row.get("when")):
-                a = self.api.ask(method, path.replace("/71", "/{}".format(want["id"])).replace("/requesters/3", "/requesters/{}".format(want["who"]["id"])), row.get("body"))
+                a = self.api.ask(method, path.replace("/71", "/{}".format(want["id"])).replace("/69", "/{}".format(show["id"])).replace("/requesters/3", "/requesters/{}".format(want["who"]["id"])), row.get("body"))
                 self.assertEqual(a.status, 200, a)
                 self.fits(a.json, json.loads((ROOT / "contract" / row["answer"]).read_text()), row["ask"])
                 seen += 1

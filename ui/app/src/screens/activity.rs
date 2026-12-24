@@ -122,6 +122,10 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         }))
         .child_if(list("Next in line", waiting.into_iter().map(|o| whole(m, l, o)).collect()))
         .child_if(list("Still looking", looking.into_iter().map(|n| next(m, l, n, now)).collect()))
+        .child_if(orders.map(|o| o.more).filter(|n| *n > 0).map(|n| {
+            l.small(if n == 1 { "And one more title.".to_owned() } else { format!("And {} more titles.", words::thousands(n as i64)) })
+                .key("more-looking")
+        }))
         .child_if(nothing.then(|| empty(l, "All caught up", "When you ask for something, you can follow it here.")))
         .child_if(better(m, l))
         .child_if(strays(m, l));
@@ -232,6 +236,7 @@ pub fn answer(m: &Model, l: &Look, o: &Order, what: &str) -> Option<El> {
     let q = m.question_about(o)?;
     let words = match q.kind {
         Doubt::Password => "Give the password",
+        Doubt::Spoilt => "Say whether to go on",
         Doubt::Downloads => return None,
         _ => "Say which episode it is",
     };

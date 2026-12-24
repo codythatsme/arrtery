@@ -207,7 +207,10 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, nativ
         s.full = !s.said.is_empty()
     }
     // What the last look through it said of a disk that was away is over. The next one begins in a moment.
-    if g.there && (m.away || m.counted == "") { let _ = store.note_away(id, "", Now.seconds())? }
+    if g.there && (m.away || m.counted == "") {
+        let was = store.looks()?.find({ l => l.id == id })
+        if store.note_away(id, "", Now.seconds())? && was is .Some(l) { tell_back(l.away, l.since)? }
+    }
     if Roots.put(id, .Some(s.clone())) { Bell.changed(["folders", "health"]) }
     if g.snag is .Some(x) { if !m.away { problem(x.said) } } else if m.away { note("The disk with your $what is back.") }
     m.away = !g.there

@@ -40,10 +40,13 @@ pub fn view(m: &Model, l: &Look) -> El {
     let nothing = m.titles.value.as_ref().is_some_and(|t| t.total == 0);
     let named = m.shelf.words.trim();
     let unknown = m.titles.value.as_ref().map_or(0, |t| t.unknown);
+    // One folder that waits for a word says nothing about other words. Only while the first look goes on may anything be there.
+    let beginning = m.recognition.value.as_ref().is_some_and(|r| r.first);
+    let may_be_it = unknown > 0 && (beginning || m.titles.value.as_ref().is_some_and(|t| !t.unnamed.is_empty()));
     let voice = count.unwrap_or_else(|| match (nothing, named.is_empty()) {
         (true, true) => "Your library is empty.".into(),
         // Something may well lie there and not have a name yet. Nobody should fetch it twice for that.
-        (true, false) if unknown > 0 => format!(
+        (true, false) if may_be_it => format!(
             "arrtery does not know all your {} yet.",
             match m.shelf.kind {
                 Some(Kind::Film) => "films",
@@ -138,7 +141,7 @@ pub fn view(m: &Model, l: &Look) -> El {
             }
         }
     }
-    if unknown > 0 && !named.is_empty() {
+    if may_be_it && !named.is_empty() {
         page = page.child_if(unnamed(m, l));
     }
     // Only when all of the library that matches is on screen: else nobody would ever see the end of it.
@@ -170,7 +173,10 @@ fn unnamed(m: &Model, l: &Look) -> Option<El> {
     };
     let said = match &to {
         Some((_, why)) => why.clone(),
-        None => "arrtery has not found out yet what that is. The front page says how far it is.".into(),
+        None if m.recognition.value.as_ref().is_some_and(|r| r.first) => {
+            "arrtery has not found out yet what that is. The front page says how far it is.".into()
+        }
+        None => "arrtery cannot tell what that is. Only you can.".into(),
     };
     Some(leads(l, "unnamed", &title, &said, to.map_or(Route::Home, |(route, _)| route)))
 }
@@ -182,8 +188,11 @@ fn card(m: &Model, l: &Look, c: &Card, w: f32) -> El {
     let art = poster(&m.posters, l, &c.title, w, w * 1.5, if l.wide { 10.0 } else { 8.0 });
     // What is not here yet stands back a little.
     let art = if here || moving { art } else { art.layer_opacity(0.45) };
-    let mut words_of =
-        col().w_full().child(text(c.title.title.clone()).font(type_::SMALL_STRONG).color(l.c.ink).wrap_anywhere().max_lines(2));
+    // Two films may have one name, and then the year is what tells them apart.
+    let twin = |t: &TitleRef| t.id != id && t.title.eq_ignore_ascii_case(&c.title.title);
+    let twins = m.titles.value.as_ref().is_some_and(|t| t.titles.iter().any(|x| twin(&x.title)));
+    let name = if twins { words::with_year(&c.title) } else { c.title.title.clone() };
+    let mut words_of = col().w_full().child(text(name).font(type_::SMALL_STRONG).color(l.c.ink).wrap_anywhere().max_lines(2));
     // Ready is what a library is for, so it goes without saying. Everything else says so.
     if !here {
         let mut line = row().w_full().gap(6.0).items_center();

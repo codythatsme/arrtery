@@ -185,3 +185,42 @@ test "whatever the facts are, a unit has one status and a reason, and what moves
         ok
     }
 }
+
+test "an episode that nobody can have yet is no gap, and a show that has everything so far says what comes next" {
+    let t = a_show(1)
+    let units: Vec<Unit> = [an_episode(t, 1, 1), an_episode(t, 1, 2), an_episode(t, 2, 1), an_episode(t, 2, 2)]
+    for i in 2..4u64 { units[i].out = .Day { day: 21_000 + i.to_i64() } }
+    // Nobody asked for any of it. The first season was there before arrtery.
+    let a = Around { files: [a_file(1, [units[0].id], .P1080), a_file(2, [units[1].id], .P1080)] }
+    let s = status(t, units[2], a, JAN)
+    assert s.is == .NotOut && s.said == "Comes out on ${units[2].out.said()}." && s.next_try is .None
+    let whole = summary(t, units, a, JAN)
+    assert whole.is == .Here && whole.said == "Everything that is out is here. Season 2 begins on ${units[2].out.said()}."
+    units[2].out = .At { secs: JAN - DAY }
+    assert status(t, units[2], a, JAN) == Status { is: .Unwanted, said: "Nobody asked for it." }
+    a.files.push(a_file(3, [units[2].id], .P1080))
+    assert summary(t, units, a, JAN).said == "Everything that is out is here. The next episode comes out on ${units[3].out.said()}."
+    // What somebody gave up stays that, and what waits for a yes as well.
+    units[3].let_go = .Some(JAN - 5)
+    assert status(t, units[3], a, JAN).said == "You let it go."
+    units[3].let_go = .None
+    a.wants = [Want { answer: .Asked, ..a_want(t, .All, JAN) }]
+    assert status(t, units[3], a, JAN).said == "Waiting for a yes."
+}
+test "a copy the owner chose is waited for, and nothing else is fetched in its place" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let a = Around { wants: [a_want(t, .All, JAN - DAY)], picks: [Picked { units: [e.id], said: "It has trouble of its own.", next: JAN + 60 }], ..around(t) }
+    assert status(t, e, a, JAN) == Status { is: .Wanted, said: "The copy you chose cannot be had just now: It has trouble of its own.", next_try: .Some(JAN + 60) }
+    assert needed(t, [e.clone()], a, JAN).is_empty()
+    a.files = [a_file(1, [e.id], .P720)]
+    assert status(t, e, a, JAN).said == "Here. The copy you chose cannot be had just now: It has trouble of its own."
+    a.picks[0].said = ""
+    assert status(t, e, a, JAN).said == "Here. The copy you chose is asked for now."
+}
+test "of looking for another copy it is said what came of it" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let a = Around { files: [a_file(1, [e.id], .P1080)], again: [e.id], hunts: [Hunt { unit: e.id, looked: JAN, found: 1, said: "It is only SD, and yours is 1080p." }] }
+    assert status(t, e, a, JAN).said == "Here. No other copy will do so far. It is only SD, and yours is 1080p. You can choose one yourself."
+}

@@ -51,7 +51,7 @@ impl Asked<'_> {
         match self {
             Asked::Waiting(q) => {
                 // Which episode it is for is what the question is about, except where it needs a password.
-                let label = q.label.as_deref().filter(|_| q.kind == Doubt::Password);
+                let label = q.label.as_deref().filter(|_| matches!(q.kind, Doubt::Password | Doubt::Spoilt));
                 let what = q.title.as_ref().map(|t| words::in_full(t, label)).unwrap_or_default();
                 let title = match q.kind {
                     Doubt::Password => format!("{what} needs a password"),
@@ -60,6 +60,8 @@ impl Asked<'_> {
                     Doubt::Name => format!("Which episode of {what} is this?"),
                     Doubt::Downloads => format!("Did you remove everything from {}?", q.name.as_deref().unwrap_or("your downloader")),
                     Doubt::Files => "Did you remove these files?".into(),
+                    Doubt::Spoilt if q.title.is_some() => format!("No copy of {what} was any good"),
+                    Doubt::Spoilt => "Too much came that was no good".into(),
                     Doubt::Other => "Something needs a word from you".into(),
                 };
                 (title, q.said.clone())
@@ -136,6 +138,8 @@ impl Model {
             Answer::Password(_) => "Trying it.",
             Answer::Is(units) if units.is_empty() => "Then arrtery leaves it alone.",
             Answer::Is(_) => "Good. arrtery remembers that.",
+            Answer::GoOn(true) => "Good. arrtery goes on.",
+            Answer::GoOn(false) => "Good. arrtery stops looking for it.",
         };
         let key = q.key();
         let typed = std::mem::take(&mut self.hand.word);
@@ -289,12 +293,13 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
     };
     let art = q.title.as_ref().map(|t| (m, t));
     let named = match (&q.title, q.kind) {
-        (Some(t), Doubt::Password) => words::in_full(t, q.label.as_deref()),
+        (Some(t), Doubt::Password | Doubt::Spoilt) => words::in_full(t, q.label.as_deref()),
+        (None, Doubt::Spoilt) => "Everything arrtery fetches".into(),
         (Some(t), _) => t.title.clone(),
         (None, _) => q.name.clone().unwrap_or_default(),
     };
     // With a title the name is something somebody else gave it. Without one it is the name of the place.
-    let names = if q.title.is_some() { q.name.as_slice() } else { &q.files };
+    let names = if q.title.is_some() && q.kind != Doubt::Spoilt { q.name.as_slice() } else { &q.files };
     let what = |glyph| about(l, art, glyph, &named, &q.said, names, q.count);
     let which = || {
         let id = id.clone();
@@ -365,6 +370,21 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
             )],
             never: None,
         },
+        Doubt::Spoilt => {
+            let next = Some("If that is no better, arrtery asks again after three more.");
+            let go = answer(l, "go", if q.title.is_some() { "Try the next one now" } else { "Go on" }, next, tell(Answer::GoOn(true)));
+            // Of everything together nobody can say no here. What is not wanted is stopped on its own page.
+            let stop = q.title.is_some().then(|| {
+                let said = Some("What is here stays. You can ask for it again whenever you like.");
+                answer(l, "stop", "Stop looking for it", said, tell(Answer::GoOn(false)))
+            });
+            Sheet {
+                ask: "Go on trying?".into(),
+                what: what(&icons::FETCH),
+                body: vec![answers(l, "Go on trying?", std::iter::once(go).chain(stop))],
+                never: None,
+            }
+        }
         // Whether an upload is this film has no more than two answers.
         Doubt::Name if q.is_film() => {
             let units: Vec<u64> = q.could_be.iter().map(|c| c.unit).collect();

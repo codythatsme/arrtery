@@ -24,9 +24,20 @@ fn hear(c: store.Linked, snag: Option<arrtery.Snag>, hints: Vec<str>) needs { Ho
     if snag is .Some(s) && is_stopping(s.said) { return }
     let id = c.connection.id.n
     Minding.asked(id, snag is .None, Now.running())
+    let was = if snag is .None { store.connection(id)? } else { Option<store.Linked>.None }
     let .Some(before) = store.heard(id, c.settings, snag, hints, Now.seconds())? else { return }
+    if was is .Some(w) && before != "" { tell_back(core.told_by(c.connection.name, before), w.connection.since)? }
     log_how(c.connection.name, snag, before)
     Bell.changed(["connections", "health", "titles"])
+}
+/// Something that was away for an hour or more is back. One line for both, because until then the page with everything that
+/// is connected says it, and a site that comes and goes all afternoon is no news.
+fn tell_back(what: str, since: u64) needs { native.Db, Now } fails { native.DbTrouble } {
+    let now = Now.seconds()
+    let lasted = (now - std.num.min(now, since)) / 3_600
+    if since == 0 || lasted == 0 { return }
+    let long = if lasted == 1 { "an hour" } else if lasted < 48 { "$lasted hours" } else { "${lasted / 24} days" }
+    store.tell([core.News { at: now, what: .Back, said: "After $long this is over: “$what”" }])?
 }
 /// `.None`: it is not the same connection any more, or none.
 fn still_there(c: store.Linked) -> Option<store.Linked> needs { native.Db } fails { native.DbTrouble } {
