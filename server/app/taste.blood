@@ -31,6 +31,8 @@ pub fn quality() -> http.Response needs { native.Db } fails { native.DbTrouble }
 pub fn set_quality(req: http.Request) -> http.Response needs { native.Db, Bell } fails { native.DbTrouble, No } {
     let b = body_of<QualityTyped>(req)?
     store.set_quality(core.Quality { shows: b.tv.read("tv")?, films: b.films.read("films")? })?
+    // What would not do before may do now. The same goes for everything else that decides between copies.
+    store.look_again_since(0)?
     Bell.changed(["quality"])
     quality()?
 }
@@ -51,6 +53,7 @@ pub fn set_languages(req: http.Request) -> http.Response needs { native.Db, Bell
     }
     let sound = match b.sound { .Some(s) => language_code(s) ?? { fail bad("sound", "\"$s\" is no language. They look like en or nl.") }, .None => "" }
     store.set_languages(list, sound)?
+    store.look_again_since(0)?
     Bell.changed(["languages"])
     languages()?
 }
@@ -86,6 +89,7 @@ pub fn set_advanced(req: http.Request) -> http.Response needs { native.Db, Bell 
     }
     let a = store.advanced()?
     store.set_advanced(core.Advanced { avoid: plain_words(b.avoid, "avoid")?, prefer: plain_words(b.prefer, "prefer")?, most_mb_per_hour: most, replace_by_itself: b.replace_by_itself, sound: a.sound })?
+    store.look_again_since(0)?
     Bell.changed(["quality"])
     advanced()?
 }

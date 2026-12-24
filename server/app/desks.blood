@@ -1,0 +1,95 @@
+/// What each connected grabber was like when it was last looked at. Only the task that looks after it writes here, and
+/// everybody else reads. After a start nobody has been looked at.
+namespace app
+
+pub struct Tended {
+    id: u64
+    met: bool = false                     // core.Round.met was true once since arrtery started
+    looked: bool = false                  // it was tried, whether or not it answered
+    snag: Option<arrtery.Snag> = .None
+    strays: Vec<arrtery.Job> = []         // finished jobs nobody ordered, and nobody has said anything about
+}
+/// How fast an order comes in.
+@derive(Copy) struct Pace { order: u64, got: u64, at: u64, rate: u64 = 0 }
+
+pub shareable service Desks {
+    fn all() -> Vec<Tended>
+    fn put(t: Tended)
+    fn gone(id: u64)
+    /// So much of an order is there now.
+    fn moved(order: u64, got: u64)
+    /// Bytes a second. 0: nobody can say yet.
+    fn rate(order: u64) -> u64
+}
+pub layer Desks.Kept: Desks needs { std.sys.Clock } {
+    let seen: std.sync.Mutex<Vec<Tended>> = nobody_tended()
+    defer drop_tended(move seen)
+    let paces: std.sync.Mutex<Vec<Pace>> = no_paces()
+    defer drop_paces(move paces)
+    fn all() -> Vec<Tended> { seen.with { mut s => s.clone() } }
+    fn put(t: Tended) { seen.with { mut s => { if s.find_index({ x => x.id == t.id }) is .Some(i) { s[i] = t.clone() } else { s.push(t.clone()) } } } }
+    fn gone(id: u64) { seen.with { mut s => s.retain({ x => x.id != id }) } }
+    fn moved(order: u64, got: u64) {
+        let now = std.sys.Clock.now() / 1_000_000
+        paces.with { mut p => note_pace(mut p, order, got, now) }
+    }
+    fn rate(order: u64) -> u64 { paces.with { mut p => if p.find({ x => x.order == order }) is .Some(x) { x.rate } else { 0 } } }
+}
+fn note_pace(mut all: Vec<Pace>, order: u64, got: u64, now: u64) {
+    let .Some(i) = all.find_index({ x => x.order == order }) else {
+        if all.len() >= 50 { let _ = all.try_remove(0) }
+        all.push(Pace { order, got, at: now })
+        return
+    }
+    let was = all[i]
+    if got < was.got { all[i] = Pace { order, got, at: now }; return }
+    // Less than a second says little.
+    if now < was.at + 900 || got == was.got { return }
+    let fresh = (got - was.got) / std.num.max((now - was.at) / 100, 1) * 10
+    // One slow moment should not make it look like an hour.
+    all[i] = Pace { order, got, at: now, rate: if was.rate == 0 { fresh } else { was.rate / 3 * 2 + fresh / 3 } }
+}
+fn nobody_tended() -> std.sync.Mutex<Vec<Tended>> { std.sync.Mutex.new([]) }
+fn drop_tended(move s: std.sync.Mutex<Vec<Tended>>) { let _ = std.sync.Mutex.into_inner(move s) }
+fn no_paces() -> std.sync.Mutex<Vec<Pace>> { std.sync.Mutex.new([]) }
+fn drop_paces(move s: std.sync.Mutex<Vec<Pace>>) { let _ = std.sync.Mutex.into_inner(move s) }
+
+// ---- what is true for every title
+
+fn is_grabber(c: store.Linked) -> bool { part_of(c.connection.part) is .Some(p) && p.role is .Grabber { .. } }
+fn is_source(c: store.Linked) -> bool { part_of(c.connection.part) is .Some(p) && p.role is .Source }
+
+/// The grabbers as deciding sees them, in the owner's order.
+fn desks_of(all: Vec<store.Linked>, seen: Vec<Tended>) -> Vec<core.Desk> {
+    let out: Vec<core.Desk> = []
+    for c in all {
+        let .Some(p) = part_of(c.connection.part) else { continue }
+        let .Grabber { accepts } = p.role else { continue }
+        let t = seen.find({ s => s.id == c.connection.id.n }) ?? Tended { id: c.connection.id.n }
+        out.push(core.Desk { id: c.connection.id, accepts: accepts.clone(), met: t.met, snag: if t.looked { t.snag.clone() } else { c.connection.snag.clone() } })
+    }
+    out
+}
+
+/// Everything outside of the database that bears on what is said of titles.
+fn abroad() -> store.Abroad needs { native.Db, Roots, Desks } fails { native.DbTrouble } {
+    let all = store.connections()?
+    let away = roots_away()?
+    let roots = store.roots()?.map({ r => r.id.clone() })
+    store.Abroad {
+        desks: desks_of(all, Desks.all()), names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
+        films: kept_from(.Film, all, roots, away), shows: kept_from(.Show, all, roots, away), away
+    }
+}
+/// Why nothing of a kind can be looked for, or would have nowhere to go. Empty: it can.
+fn kept_from(kind: arrtery.Kind, all: Vec<store.Linked>, roots: Vec<str>, away: Vec<str>) -> str {
+    let sources = all.filter({ c => is_source(c) })
+    let root = store.root_of(kind)
+    if sources.is_empty() { return "arrtery has nowhere to look yet. Connect a site that knows what exists, in Settings." }
+    if !all.any({ c => is_grabber(c) }) { return "There is nothing to download with yet. Connect a downloader in Settings." }
+    if !roots.contains(root) { return "There is no folder for ${what_is_in(root)} yet. Choose one in Settings." }
+    if away.contains(root) { return "The disk with your ${what_is_in(root)} is not there. Nothing is fetched until it is back." }
+    let well = sources.filter({ c => c.connection.snag is .None })
+    if !well.is_empty() { return "" }
+    if sources[0].connection.snag is .Some(s) { "Nobody can be asked right now. ${sources[0].connection.name}: ${s.said}" } else { "" }
+}

@@ -43,6 +43,9 @@ pub struct Round {
 @derive(Copy) struct Changed {}
 
 const GONE_AFTER: u32 = 3
+/// Looks closer together than this count as one. Clients take a job from one list to another in their own time, and a
+/// look may come at any moment, because somebody pressed something.
+const APART: u64 = 5
 /// The most time one look may add to `Order.still`. While arrtery was off, nobody was watching whether things moved.
 const STEP: u64 = 10 * MINUTE
 const LOCKED_FOR: u64 = 7 * DAY
@@ -109,7 +112,8 @@ pub fn rank_of(u: arrtery.Urgency) -> u64 {
 fn claim(mut r: Round, v: arrtery.View, mine: Vec<Order>, desk: ConnectionId, me: str) -> () needs { arrtery.Grabber, Ledger } fails { arrtery.Snag } {
     for j in v.jobs {
         let .Some(id) = OrderId.from_told(j.id, me) else {
-            r.strays.push(j.clone())
+            // One that the owner wanted filed has an order by now.
+            if !mine.any({ o => o.goes_by == j.id }) { r.strays.push(j.clone()) }
             continue
         }
         if mine.any({ o => o.id == id }) { continue }
@@ -134,6 +138,8 @@ fn vanished_together(mine: Vec<Order>, v: arrtery.View, me: str) -> bool {
     for o in mine {
         // One that is on its way out was there as well, and its going says as much.
         if o.stage == .Asked { continue }
+        // What somebody else began says nothing about ours.
+        if o.is_adopted() { continue }
         let told = o.id.told(me)
         if v.jobs.any({ j => j.id == told }) { return false }
         if o.absent == 0 { fresh += 1 }
@@ -173,7 +179,7 @@ fn hitch(mut o: Order, s: arrtery.Snag, now: u64) -> () needs { Ledger } fails {
 }
 
 fn step(mut o: Order, v: arrtery.View, mut room: u64, me: str, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
-    let told = o.id.told(me)
+    let told = o.called(me)
     if o.is_live() && !o.replaces {
         let here = Shelf.here(o.units)?
         if o.units.all({ u => here.any({ h => h.unit == u }) }) {
@@ -221,6 +227,8 @@ fn held(mut o: Order, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Cha
 
 /// Tells the grabber, whether for the first time or again. The order was written down long before.
 fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arrtery.Grabber, Ledger } fails { arrtery.Snag, Changed } {
+    // Somebody else's job is left as it is.
+    if o.is_adopted() { return held(mut o, now)? }
     let p = Ledger.parcel(o.id)?
     for w in o.passwords {
         if !p.passwords.contains(w) { p.passwords.push(w.clone()) }
@@ -246,10 +254,12 @@ fn hand_over(mut o: Order, told: str, mut room: u64, now: u64) -> () needs { arr
 
 /// Counts one more look without a sign of its job.
 fn miss(mut o: Order, v: arrtery.View, together: bool, me: str, now: u64) -> () needs { Ledger } fails { arrtery.Snag, Changed } {
-    let told = o.id.told(me)
+    let told = o.called(me)
     if o.stage != .Held || o.absent >= GONE_AFTER || v.jobs.any({ j => j.id == told }) { return }
-    if o.absent == 0 { o.together = together }
+    if o.absent > 0 && now < o.looked + APART && now >= o.looked { return }
+    if o.absent == 0 { o.together = together && !o.is_adopted() }
     o.absent += 1
+    o.looked = now
     let ask = o.together && o.absent == GONE_AFTER
     keep(mut o, if ask { told_people(o, .Question, "every download vanished at once. Did you remove them?", now) } else { quiet() })?
 }
@@ -303,7 +313,7 @@ fn gather(mut o: Order, told: str, now: u64) -> (u64, bool) needs { arrtery.Grab
         match f.hold {
             .Coming => coming = true
             .Lent { at } => take(mut o, f.name, files, at, false, now)?
-            .Yours { at } => take(mut o, f.name, files, at, at.belongs(told), now)?
+            .Yours { at } => take(mut o, f.name, files, at, at.belongs(told) && !o.is_adopted(), now)?
         }
     }
     (files.len(), coming)
@@ -434,7 +444,7 @@ fn close(mut o: Order, how: End, now: u64) -> () needs { Ledger } fails { arrter
     keep(mut o, news)?
 }
 fn let_go(mut o: Order, how: End, told: str, seen: bool, now: u64) -> () needs { arrtery.Grabber, Shelf, Ledger } fails { arrtery.Snag, Changed } {
-    if seen {
+    if seen && !o.is_adopted() {
         // It may have gone on since we gave it up. Nothing that is whole is ever thrown away.
         let (asked, brought) = (o.unsure.clone(), o.filled.len())
         if how is .Stalled | .Bad { .. } | .Filed { let _ = gather(mut o, told, now)? }
@@ -445,7 +455,7 @@ fn let_go(mut o: Order, how: End, told: str, seen: bool, now: u64) -> () needs {
             if f.hold is .Yours { at } && at.sound() && at.belongs(told) { Shelf.clear(at)? }
         }
     }
-    arrtery.Grabber.drop(told, .AfterUse)?
+    if !o.is_adopted() { arrtery.Grabber.drop(told, .AfterUse)? }
     // What came in the end after all is not held against its post.
     let all = !o.filled.is_empty() && o.units.all({ u => o.filled.contains(u) })
     close(mut o, if all && how != .Cancelled { .Filed } else { how }, now)?

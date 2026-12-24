@@ -29,6 +29,8 @@ namespace store
     still: u64
     job: Option<JobDoc>
     hitch: Option<SnagDoc>
+    chosen: Option<bool>                  // not in orders from before there was such a thing
+    goes_by: Option<str>
 }
 @derive(std.Json) struct ParcelDoc { kind: str, prints: Vec<str>, bytes: u64, passwords: Vec<str>, extras: Vec<PairDoc> }
 @derive(std.Json) struct FileDoc {
@@ -239,6 +241,7 @@ fn order_doc(o: core.Order) -> OrderDoc {
         units: o.units.map({ u => u.n }), what: o.what.clone(), replaces: o.replaces, prints: o.prints.clone(), holds: o.holds, untold: o.untold, skip: o.skip.clone(), passwords: o.passwords.clone(),
         taken: o.taken.clone(), refused: o.refused.map({ r => RefusedDoc { name: r.name.clone(), fault: fault_doc(r.fault) } }), unsure: o.unsure.clone(), filled: o.filled.map({ u => u.n }),
         absent: o.absent, together: o.together, looked: o.looked, moved: o.moved, still: o.still, job: if o.job is .Some(j) { .Some(job_doc(j)) } else { .None }, hitch: if o.hitch is .Some(h) { .Some(snag_doc(h)) } else { .None },
+        chosen: .Some(o.chosen), goes_by: if o.goes_by == "" { .None } else { .Some(o.goes_by.clone()) }
     }
 }
 @derive(sql.Row) struct OrderRow {
@@ -267,6 +270,7 @@ fn OrderRow.order(r: OrderRow) -> core.Order fails { native.DbTrouble } {
         urgency: urgency_of(r.urgency), made: unsigned(r.made), stage: stage_of(r.stage, r.how)?, untold: d.untold, skip: d.skip.clone(), passwords: d.passwords.clone(), taken: d.taken.clone(),
         refused: d.refused.map({ x => core.Refused { name: x.name.clone(), fault: x.fault.fault() } }), unsure: d.unsure.clone(), filled: unit_ids(d.filled), absent: d.absent, together: d.together,
         looked: d.looked, moved: d.moved, still: d.still, job: if d.job is .Some(j) { .Some(j.job()?) } else { .None }, hitch: if d.hitch is .Some(h) { .Some(h.snag()) } else { .None }, ended: unsigned(r.ended),
+        chosen: d.chosen ?? false, goes_by: text_or_none(d.goes_by)
     }
 }
 @derive(sql.Row) struct NotedRow { title: u64, grabber: Option<u64>, season: Option<u32>, crew: str, how: str, at: i64, prints: str, units: str, filled: str }

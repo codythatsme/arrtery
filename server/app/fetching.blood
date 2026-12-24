@@ -1,0 +1,102 @@
+/// Everything that looks for things and fetches them: one task for each connected source and grabber, and two that seek.
+/// docs/architecture.md, "Looking and fetching".
+namespace app
+
+const SEEK_NOW: str = "seek now"
+const SEEK_LATER: str = "seek later"
+const CREW: str = "crew"
+
+/// Whatever open pages are told about titles may be something to look for as well, so those who seek hear it with them.
+/// That an order got further, which begins with "orders", is none of their business.
+fn wake_seekers(what: [str]) needs { Calls } {
+    if what.len == 0 || what[0] == "orders" { return }
+    let all = false
+    let some = false
+    for w in what {
+        if w is "connections" | "folders" { all = true }
+        if w is "titles" | "quality" | "languages" || w.starts_with("title:") { some = true }
+    }
+    if all { return Calls.wake_all() }
+    if some {
+        Calls.wake(SEEK_NOW)
+        Calls.wake(SEEK_LATER)
+    }
+}
+
+/// Runs until `Calls.close`.
+pub fn fetch_things(home: str, development: bool) needs { native.Db, native.Disk, Outside, Fetching, Minding, Roots, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    // The one line that says which disk: see plain_disk.blood.
+    provide { PlainDisk, store.Books, store.Shelves, Names.Read, core.Shelf.Filing } {
+        scope {
+            let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            let known: Vec<u64> = []
+            let tonight = fork { provide { Sources.Lined(0) } { seek(true, development) } }
+            let later = fork { provide { Sources.Lined(2) } { seek(false, development) } }
+            let closer = fork { provide { Sources.Lined(0) } { fill_pages() } }
+            while Calls.open() {
+                let new = try { hire(known)? } catch {
+                    native.DbTrouble { said, .. } => { problem("Looking for connections: $said"); [] }
+                    arrtery.Snag { said, .. } => { problem("Looking for connections: $said"); [] }
+                }
+                for c in new {
+                    let (id, source) = (c.connection.id.n, is_source(c))
+                    known.push(id)
+                    let t: std.tasks.Task<(), std.tasks.NoError> = fork { if source { keep_source(id, home, development) } else { keep_grabber(id, home, development) } }
+                    all.push_linear(move t)
+                }
+                // Whoever connects something tells the crew. The rest is for what nobody told.
+                if !Calls.rest(CREW, 60_000) { break }
+            }
+            tonight.join_ok()
+            later.join_ok()
+            closer.join_ok()
+            for t in move all { std.tasks.Task.join_ok<()>(move t) }
+        }
+    }
+}
+/// Sources and grabbers that have nobody yet. Orders whose grabber is gone are ended: nobody is left to let them go.
+fn hire(known: Vec<u64>) -> Vec<store.Linked> needs { native.Db, core.Ledger, Now, Bell } fails { native.DbTrouble, arrtery.Snag } {
+    let all = store.connections()?
+    let left: Vec<u64> = []
+    for o in core.Ledger.running(.None)? { if !left.contains(o.grabber.n) && !all.any({ c => c.connection.id == o.grabber }) { left.push(o.grabber.n) } }
+    for id in left { core.forget_grabber(core.ConnectionId { n: id }, Now.seconds())? }
+    if !left.is_empty() { Bell.changed(["titles", "orders", "news", "overview"]) }
+    all.filter({ c => (is_source(c) || is_grabber(c)) && !known.contains(c.connection.id.n) })
+}
+
+/// Begins again whenever its settings change, and ends when it is not connected any more.
+fn keep_source(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, Minding, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let on = true
+    while on && Calls.open() {
+        try { on = keep_source_once(id, home, development)? } catch {
+            native.DbTrouble { said, .. } | No { said, .. } | arrtery.Snag { said, .. } => {
+                problem("A source cannot be asked: $said")
+                on = Calls.rest("source $id", 30_000)
+            }
+        }
+    }
+}
+fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, Minding, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
+    let .Some(c) = store.connection(id)? else { return false }
+    let kit = kit_for(c.connection.part, c.settings, home)?
+    provide { OnTheClock } { hold_source(c, kit, development)? }
+    true
+}
+fn keep_grabber(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, Minding, Bell, Now, core.Shelf, core.Ledger, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let on = true
+    while on && Calls.open() {
+        try { on = keep_grabber_once(id, home, development)? } catch {
+            native.DbTrouble { said, .. } | No { said, .. } | arrtery.Snag { said, .. } => {
+                problem("A downloader cannot be looked after: $said")
+                on = Calls.rest("grabber $id", 30_000)
+            }
+        }
+    }
+    Desks.gone(id)
+}
+fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, Minding, Bell, Now, core.Shelf, core.Ledger, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
+    let .Some(c) = store.connection(id)? else { return false }
+    let kit = kit_for(c.connection.part, c.settings, home)?
+    provide { OnTheClock } { hold_grabber(c, kit, development)? }
+    true
+}

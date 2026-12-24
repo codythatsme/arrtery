@@ -1,0 +1,250 @@
+/// The tasks that look after one connection each: a source is asked what others want to know and what is new, and a
+/// grabber is looked at and given orders. Each keeps the layer of its part for as long as the settings stay the same, so
+/// that what a part remembers between two looks is not lost.
+namespace app
+
+/// What they need besides what lies outside.
+pub bundle Holding = { native.Db, Fetching, Stopwatch, Minding, Bell, Now, std.sys.Stdio, std.sys.Clock }
+
+/// Limits how long a part may take for one thing, however many questions it asks for it.
+pub shareable service Stopwatch { fn start(seconds: u64) }
+pub layer OnTheClock: arrtery.Web, Stopwatch needs { arrtery.Web, std.sys.Clock } {
+    let until: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn start(seconds: u64) { until.store(std.sys.Clock.now() + seconds * 1_000_000_000, .SeqCst) }
+    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+        let (now, end) = (std.sys.Clock.now(), until.load(.SeqCst))
+        if now + 50_000_000 > end { fail arrtery.Snag { cause: .Offline, said: "That took too long, so arrtery gave up." } }
+        arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (end - now) / 1_000_000), ..ask.clone() })?
+    }
+}
+
+/// How it answered. What was wrong is on its connection from now on, and whoever minds connections need not ask as well.
+fn hear(c: store.Linked, snag: Option<arrtery.Snag>, hints: Vec<str>) needs { Holding } fails { native.DbTrouble } {
+    // Told to stop in the middle of it, every question fails, and that is nobody's fault.
+    if snag is .Some(s) && is_stopping(s.said) { return }
+    let id = c.connection.id.n
+    Minding.asked(id, snag is .None, Now.running())
+    if !store.heard(id, c.settings, snag, hints, Now.seconds())? { return }
+    if snag is .Some(s) { problem("${c.connection.name}: ${s.said}") } else { note("${c.connection.name} is well again.") }
+    Bell.changed(["connections", "health", "titles"])
+}
+/// `.None`: it is not the same connection any more, or none.
+fn still_there(c: store.Linked) -> Option<store.Linked> needs { native.Db } fails { native.DbTrouble } {
+    let now = store.connection(c.connection.id.n)?
+    if now is .Some(n) && n.settings == c.settings && n.connection.part == c.connection.part { now } else { .None }
+}
+
+// ---- a source
+
+/// What is new is asked for this often, once for everybody.
+const NEW_EVERY: u64 = 900
+/// A question may take this long, and reading what is new, which can be ten pages, so long.
+const QUESTION_S: u64 = 60
+const NEW_S: u64 = 150
+
+fn serve_source(c: store.Linked, hidden: Vec<str>, development: bool) needs { Holding, arrtery.Source } {
+    let id = c.connection.id.n
+    Lines.open(id, true)
+    while Calls.open() {
+        let wait: Option<u64> = try { serve_once(c, hidden)? } catch { native.DbTrouble { said, .. } => {
+            problem("Asking ${c.connection.name}: $said")
+            .Some(30)
+        } }
+        // A pretend world moves its clock without telling anybody.
+        let .Some(s) = wait else { break }
+        if s > 0 && !Calls.rest("source $id", if development { std.num.min(s, 1) * 1_000 } else { s * 1_000 }) { break }
+    }
+    Lines.open(id, false)
+}
+/// One thing for one source. Answers how many seconds there is nothing to do. `.None`: this is over.
+fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding, arrtery.Source } fails { native.DbTrouble } {
+    let id = c.connection.id.n
+    let .Some(now_is) = still_there(c)? else { return .None }
+    if Lines.next(id) is .Some(q) {
+        Lines.answer(q.0, put_to(c, hidden, q.1)?)
+        return .Some(0)
+    }
+    // Why it cannot be asked is known, and whoever minds connections finds out when it can again.
+    if now_is.connection.snag is .Some(_) { return .Some(60) }
+    let now = Now.seconds()
+    let s = store.source_state(id)?
+    let due = if s is .Some(x) && x.looked > 0 { x.looked + NEW_EVERY } else { 0 }
+    if now < due && due < now + 2 * NEW_EVERY { return .Some(std.num.min(due - now, 60)) }
+    if !store.may_ask(id, VERSION)? {
+        hear(c, .Some(too_dangerous(c.connection.name)), [])?
+        return .Some(60)
+    }
+    let first = !(s is .Some(x) && x.looked > 0)
+    Stopwatch.start(NEW_S)
+    store.asking(id, VERSION, now)?
+    let page = try arrtery.Source.find(arrtery.Query { want: .Newest }, if s is .Some(x) { x.mark.clone() } else { "" })
+    store.asked(id)?
+    match page {
+        .Ok(p) => {
+            store.keep_mark(id, p.more, now)?
+            store.spent(id, 1, p.spent, now)?
+            hear(c, .None, now_is.connection.hints)?
+            // It may have what nobody else had.
+            if first { store.look_again_since(0)? }
+            Finds.came(p.offers.map({ o => Offered { source: c.connection.id, offer: o.clone(), at: now } }))
+            Calls.wake(SEEK_NOW)
+            if first { Calls.wake(SEEK_LATER) }
+        }
+        .Err(x) => hear(c, .Some(hushed(x, hidden)), [])?
+    }
+    .Some(0)
+}
+/// Puts one question to it, for whoever stands in the line.
+fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbTrouble } {
+    let id = c.connection.id.n
+    if !store.may_ask(id, VERSION)? { return .Snag { snag: too_dangerous(c.connection.name) } }
+    Stopwatch.start(QUESTION_S)
+    store.asking(id, VERSION, Now.seconds())?
+    let spent: Option<arrtery.Spent> = .None
+    let a: FromSource = match q {
+        .Find { query, after } => match (try arrtery.Source.find(query, after)) {
+            .Ok(p) => {
+                spent = p.spent
+                .Page { page: p }
+            }
+            .Err(s) => .Snag { snag: hushed(s, hidden) }
+        }
+        .Fetch { key } => try { .Parcel { parcel: arrtery.Source.fetch(key)? } } catch {
+            arrtery.Fault { flaw, said } => .Fault { fault: arrtery.Fault { flaw, said: hush(said, hidden) } }
+            arrtery.Snag { cause, said, until } => .Snag { snag: hushed(arrtery.Snag { cause, said, until }, hidden) }
+        }
+    }
+    store.asked(id)?
+    if q is .Find { .. } { store.spent(id, 1, spent, Now.seconds())? }
+    hear(c, if a is .Snag { snag } { .Some(snag.clone()) } else { .None }, c.connection.hints)?
+    a
+}
+
+// ---- a grabber
+
+/// All that a grabber says goes through here, so that no secret of its owner ends up in the book, the news or the app.
+layer Discreet(hidden: Vec<str>): arrtery.Grabber needs { arrtery.Grabber } {
+    fn look() -> arrtery.View fails { arrtery.Snag } {
+        let v = arrtery.Grabber.look() catch { s => fail hushed(s, hidden) }
+        arrtery.View {
+            jobs: v.jobs.map({ j => arrtery.Job { state: discreet(j.state, hidden), ..j.clone() } }), room: v.room, snag: if v.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }
+            hints: v.hints.map({ h => hush(h, hidden) }), puts: v.puts.clone()
+        }
+    }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { arrtery.Grabber.files(id) catch { s => fail hushed(s, hidden) } }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+        try { arrtery.Grabber.put(order)? } catch {
+            arrtery.Fault { flaw, said } => fail arrtery.Fault { flaw, said: hush(said, hidden) }
+            arrtery.Snag { cause, said, until } => fail hushed(arrtery.Snag { cause, said, until }, hidden)
+        }
+    }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { arrtery.Grabber.drop(id, when) catch { s => fail hushed(s, hidden) } }
+}
+fn discreet(s: arrtery.State, hidden: Vec<str>) -> arrtery.State {
+    match s {
+        .Waiting { on } => .Waiting { on: hushed(on, hidden) }
+        .Failed { fault } => .Failed { fault: arrtery.Fault { flaw: fault.flaw, said: hush(fault.said, hidden) } }
+        .Working { doing } => .Working { doing: hush(doing, hidden) }
+        .Done => .Done
+    }
+}
+
+/// A look may take this long for all it asks. Bringing files to another disk is not counted.
+const ROUND_S: u64 = 300
+/// How long to wait before the next look: while something comes in, while everything waits for somebody, and when there is
+/// nothing at all, just under the minute after which whoever minds connections would ask.
+const BUSY_MS: u64 = 3_000
+const STUCK_MS: u64 = 20_000
+const IDLE_MS: u64 = 50_000
+
+/// What the task remembers between two looks: which orders there were, and how often each had been changed.
+struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "" }
+
+fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
+    let id = c.connection.id.n
+    // Another address may be another client, with other jobs under the same numbers.
+    let w = Watch { t: Tended { id } }
+    Desks.put(w.t)
+    while Calls.open() {
+        let wait: Option<u64> = try { provide { Discreet(hidden) } { tend_once(c, me, mut w)? } } catch {
+            native.DbTrouble { said, .. } => {
+                problem("Looking after ${c.connection.name}: $said")
+                .Some(30_000)
+            }
+            arrtery.Snag { said, .. } => {
+                problem("Looking after ${c.connection.name}: $said")
+                .Some(30_000)
+            }
+        }
+        let .Some(ms) = wait else { break }
+        if !Calls.rest("grabber $id", if development { std.num.min(ms / 6, 1_000) } else { ms }) { break }
+    }
+}
+fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
+    let id = c.connection.id.n
+    if still_there(c)? is .None { return .None }
+    if !store.may_ask(id, VERSION)? {
+        hear(c, .Some(too_dangerous(c.connection.name)), [])?
+        w.t.looked = true
+        w.t.snag = .Some(too_dangerous(c.connection.name))
+        Desks.put(w.t)
+        return .Some(IDLE_MS)
+    }
+    let now = Now.seconds()
+    Stopwatch.start(ROUND_S)
+    store.asking(id, VERSION, now)?
+    let r = core.tend(c.connection.id, me, now)
+    store.asked(id)?
+    if r.snag is .Some(s) && is_stopping(s.said) { return .None }
+    hear(c, r.snag, r.hints)?
+    if r.ours is .Some(s) && s.said != w.ours { problem("Looking after ${c.connection.name}: ${s.said}") }
+    w.ours = if r.ours is .Some(s) { s.said.clone() } else { "" }
+
+    let was = w.t.clone()
+    let settled = store.strays_settled(id)?
+    if r.met && !settled.is_empty() { store.tidy_strays(id, r.strays.map({ j => j.id.clone() }))? }
+    w.t = Tended { id, met: was.met || r.met, looked: true, snag: r.snag.clone(), strays: if r.met { r.strays.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.strays.clone() } }
+    Desks.put(w.t)
+
+    let mine = core.Ledger.running(.Some(c.connection.id))?
+    let news = w.note(mine)
+    let turned = !was.met && w.t.met || said_of(was.snag) != said_of(w.t.snag)
+    if w.t.strays.map({ j => j.id.clone() }) != was.strays.map({ j => j.id.clone() }) { Bell.changed(["strays"]) }
+    if news.over || turned {
+        let words: Vec<str> = ["titles", "orders", "overview", "news", "questions"]
+        words.append_cloned(news.titles)
+        Bell.changed(words)
+    } else if !news.titles.is_empty() {
+        let words: Vec<str> = ["orders"]
+        words.append_cloned(news.titles)
+        Bell.changed(words)
+    }
+    for o in mine { if o.job is .Some(j) { Desks.moved(o.id.n, j.got) } }
+    .Some(if mine.is_empty() { IDLE_MS } else if r.snag is .None && mine.any({ o => !waits_for_somebody(o) }) { BUSY_MS } else { STUCK_MS })
+}
+fn said_of(s: Option<arrtery.Snag>) -> str { if s is .Some(x) { x.said.clone() } else { "" } }
+/// Nothing will happen to it before a person does something.
+fn waits_for_somebody(o: core.Order) -> bool {
+    if !o.is_live() { return false }
+    o.is_lost() || o.is_locked() || o.is_asking() || (o.job is .Some(j) && j.state is .Waiting { on } && on.cause is .Paused | .Setup | .Login)
+}
+/// `over`: something was settled, taken or handed over, and not only got further.
+struct Turned { titles: Vec<str> = [], over: bool = false }
+/// What changed in the book since the last look.
+fn Watch.note(mut w: Watch, mine: Vec<core.Order>) -> Turned {
+    let t = Turned {}
+    let book: Vec<(u64, u64, u64)> = []
+    for o in mine {
+        // How far it is in ways that matter to more than its own line on the screen.
+        let step = (match o.stage { .Asked => 0u64, .Held => 1, .Leaving { .. } => 2, .Closed { .. } => 3 }) * 1_000_000 + (o.filled.len() + o.unsure.len() * 100 + o.refused.len() * 10_000) * 10 + (match o.job { .Some(j) => match j.state { .Waiting { .. } => 1, .Working { .. } => 2, .Done => 3, .Failed { .. } => 4 }, .None => 0 })
+        let old = w.book.find({ b => b.0 == o.id.n })
+        book.push((o.id.n, o.rev, step))
+        if old is .Some(b) && b.1 == o.rev { continue }
+        let word = "title:${o.title.n}"
+        if !t.titles.contains(word) && t.titles.len() < 30 { t.titles.push(word) }
+        if !(old is .Some(b) && b.2 == step) { t.over = true }
+    }
+    if w.book.any({ b => !book.any({ x => x.0 == b.0 }) }) { t.over = true }
+    w.book = book
+    t
+}
