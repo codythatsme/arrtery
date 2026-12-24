@@ -419,7 +419,7 @@ class Better(Fetching):
         old = os.stat(os.path.join(self.films, had[0])).st_ino
         name = [x["name"] for x in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if x["verdict"] == "here"][0]
         self.world("posts/new", name=name.replace(".1080p", ".REPACK2.1080p"), title="copperwing", group=name.split("-")[-1], bytes=6000000000)
-        self.world("clock", advance="20m")
+        self.world("clock", advance="4h")
         s = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"], wait=30)
         self.assertEqual((len(s), s[0]["title"]["id"], s[0]["now"]["look"], s[0]["then"]["look"]), (1, id, "1080p", "1080p"))
         self.assertIn("repaired", s[0]["said"])
@@ -438,7 +438,7 @@ class Better(Fetching):
         self.assertEqual(self.ready(id, wait=90)["file"]["look"], "720p")
         self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
         self.world("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", title="slow-thunder", group="NEW", bytes=6400000000)
-        self.world("clock", advance="20m")
+        self.world("clock", advance="4h")
         self.eventually(lambda: self.units(id)[""]["file"]["look"] == "1080p", wait=60)
         self.eventually(lambda: len(self.on_disk(self.films)) == 1)
         self.assertEqual(self.api("GET", "/api/suggestions")["suggestions"], [])

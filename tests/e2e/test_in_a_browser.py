@@ -82,7 +82,10 @@ class InABrowser(E2E):
         self.play("company")
         states = {w["title"]["title"]: w["state"] for w in self.api("GET", "/api/wants")["wants"]}
         self.assertEqual(states, {"Grandmother Versus the Moon": "approved", "The Moth Department": "declined"})
-        self.assertEqual([t["title"] for t in self.api("GET", "/api/titles?status=wanted")["titles"]], ["Grandmother Versus the Moon"])
+        # There is a site and a client here, so what got a yes may be further than wanted by now.
+        there = {t["title"]: t["status"] for t in self.api("GET", "/api/titles")["titles"]}
+        self.assertIn(there["Grandmother Versus the Moon"], ("wanted", "ordered", "fetching", "filing", "here"))
+        self.assertNotIn("The Moth Department", there)
         self.no_strangers()
 
 
