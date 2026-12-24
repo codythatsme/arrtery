@@ -223,7 +223,7 @@ test "a disk that is nearly full is left alone, and one that becomes full on the
             }
             // Somebody else fills it while arrtery is copying.
             native.Drives.set_free("films", 200_000)
-            provide { Boastful } { provide { Disk.Rooted(true) } {
+            provide { RoomOfTheWorld(900) } { provide { Disk.Rooted(true) } {
                 for keep in [true, false] {
                     let said = why(if keep { try core.Disk.duplicate(from, to, true) } else { try core.Disk.relocate(from, to, true) })
                     assert said.contains("became full on the way. Nothing is lost.")
@@ -235,25 +235,6 @@ test "a disk that is nearly full is left alone, and one that becomes full on the
         }
     }
 }
-/// A disk that says it has more room than it does.
-layer Boastful: native.Disk needs { native.Disk } {
-    fn room(path: str) -> native.Room fails { native.DiskTrouble } { native.Room { free: 900_000_000_000, total: 1_000_000_000_000 } }
-    fn may_write(path: str) -> bool fails { native.DiskTrouble } { native.Disk.may_write(path)? }
-    fn together(a: str, b: str) -> bool fails { native.DiskTrouble } { native.Disk.together(a, b)? }
-    fn link(from: str, to: str) fails { native.DiskTrouble } { native.Disk.link(from, to)? }
-    fn rename(from: str, to: str, over: bool) fails { native.DiskTrouble } { native.Disk.rename(from, to, over)? }
-    fn settle(path: str) fails { native.DiskTrouble } { native.Disk.settle(path)? }
-    fn folder(path: str) -> bool fails { native.DiskTrouble } { native.Disk.folder(path)? }
-    fn fit(path: str) fails { native.DiskTrouble } { native.Disk.fit(path)? }
-    fn remove(path: str) -> bool fails { native.DiskTrouble } { native.Disk.remove(path)? }
-    fn read_begin(path: str, follow: bool, pieces: bool) -> native.Reading fails { native.DiskTrouble } { native.Disk.read_begin(path, follow, pieces)? }
-    fn read_some(r: native.Reading, at: u64, n: u64) -> Vec<u8> fails { native.DiskTrouble } { native.Disk.read_some(r, at, n)? }
-    fn read_end(r: native.Reading) { native.Disk.read_end(r) }
-    fn copy_begin(from: str, to: str) -> native.Copying fails { native.DiskTrouble } { native.Disk.copy_begin(from, to)? }
-    fn copy_some(k: native.Copying, to: str, most: u64) -> u64 fails { native.DiskTrouble } { native.Disk.copy_some(k, to, most)? }
-    fn copy_end(k: native.Copying, to: str, keep: bool) fails { native.DiskTrouble } { native.Disk.copy_end(k, to, keep)? }
-}
-
 test "what a crash left half written is no video, and goes when nobody will finish it" {
     provide { std.sys.Host, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-disk-")?
