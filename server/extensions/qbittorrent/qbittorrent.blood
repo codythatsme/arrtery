@@ -1,0 +1,95 @@
+/// qBittorrent as a grabber. It downloads what it is given, shares it for as long as is fair, and tells nobody anything
+/// unless asked. What to do with an order is `torrents`' to say; this says it to qBittorrent.
+namespace qbittorrent
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "qbittorrent", name: "qBittorrent", role: .Grabber { accepts: [torrents.FILE.clone(), torrents.MAGNET.clone()] },
+        about: "Downloads torrents, and shares them for as long as is fair.",
+        settings: [
+            arrtery.Setting { key: "address", leads: true, label: "Address", help: "Where its web page answers, such as http://192.0.2.10:8080. It is switched on under Options, Web UI.", needed: true },
+            arrtery.Setting { key: "name", label: "Name", help: "The one for its web page. It is admin unless you changed it.", needed: true },
+            arrtery.Setting { key: "password", label: "Password or API key", help: "The password for its web page. qBittorrent 5.2 and newer also makes an API key, under Options, Web UI, and then the name does not matter.", input: .Secret, needed: true },
+            torrents.setting("qBittorrent"),
+            arrtery.Setting { key: "category", label: "Category", help: "The label its downloads get. Leave it empty for arrtery." },
+            torrents.folder_setting("qBittorrent"),
+            arrtery.Setting { key: "trust", leads: true, label: "Trust this certificate", help: "Only for a server of your own at an https address, when testing says that nobody vouches for it. The test names what to put here." },
+        ],
+    }]
+}
+
+pub layer Qbittorrent(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Web, std.sys.Clock } {
+    let client: Client = Client.of(kit)
+    let memory: std.sync.Mutex<Memory> = open_memory(kit)
+    defer close_memory(move memory)
+    fn look() -> arrtery.View fails { arrtery.Snag } { look(client, kit, memory)? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { files(client, kit, memory, id)? }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { put(client, kit, memory, order)? }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { drop(client, kit, memory, id, when)? }
+}
+
+/// Hears what is new, and sees to whatever only needs a push.
+fn survey(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> (Vec<torrents.Held>, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let s = setup_of(c, memory)?
+    listen(c, memory)?
+    let all = memory.with { mut m => m.held(s) }
+    let steps = torrents.to_tidy(all, kit.me)
+    let now = std.sys.Clock.now()
+    steps.append_cloned(memory.with { mut m => m.notes.to_start(all, kit.me, now) })
+    settle(c, kit, memory, all, now)?
+    if !steps.is_empty() {
+        for x in steps { carry_out(c, memory, s, x)? }
+        listen(c, memory)?
+        all = memory.with { mut m => m.held(s) }
+    }
+    (move all, move s)
+}
+/// What was still to be said of those that were handed over a moment ago and are listed now.
+fn settle(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, all: Vec<torrents.Held>, now: u64) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    for x in memory.with({ mut m => m.notes.coming.clone() }) {
+        let there = all.find({ h => h.hash == x.hash })
+        let done = if there is .Some(h) {
+            if !h.orders.contains(x.order) { tag(c, memory, h.hash, x.order)? }
+            see_to_files(c, memory, h, x.order, x.skip, kit.me)?
+        } else { x.is_late(now) }
+        if done { memory.with { mut m => m.notes.is_settled(x.order) } }
+    }
+}
+
+fn look(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>) -> arrtery.View needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let (all, s) = survey(c, kit, memory)?
+    let now = std.sys.Clock.now()
+    let (jobs, ours, stands) = memory.with { mut m => (m.notes.jobs(all, kit.me, "qBittorrent"), folder_of(m.category, m.categories.lookup(m.category) ?? "", s), m.stands_still(s)) }
+    jobs.append_cloned(memory.with { mut m => m.notes.missed(all, jobs, now) })
+    arrtery.View { jobs, room: torrents.room_left(all), snag: stands, hints: s.hints.clone(), puts: puts(kit, s, ours) }
+}
+
+/// A look asks for the files of each job right after it saw all of them, so nobody has to ask for the list again.
+const FRESH: u64 = 2_000_000_000
+fn files(c: Client, kit: arrtery.Kit, memory: std.sync.Mutex<Memory>, id: str) -> Vec<arrtery.File> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let s = setup_of(c, memory)?
+    let now = std.sys.Clock.now()
+    if memory.with({ mut m => now >= m.seen_at + FRESH }) { listen(c, memory)? }
+    let .Some(h) = torrents.held_for(memory.with({ mut m => m.held(s) }), id) else { return [] }
+    let .Some(t) = memory.with { mut m => m.all.get_cloned(h.hash) } else { return [] }
+    let parts = parts_of(c, memory, h.hash)?
+    if parts.is_empty() { return [] }
+    memory.with { mut m => m.notes.look_into(h, parts, kit.me) }
+    let at = if t.word.starts_with("checking") || t.word is "moving" | "missingFiles" { "" } else if h.whole || t.until_whole == "" { t.folder.clone() } else { t.until_whole.clone() }
+    torrents.files_of(h, parts, at, places_of(kit, s), kit.me)?
+}
+/// Empty while nobody has said what is in it.
+fn parts_of(c: Client, memory: std.sync.Mutex<Memory>, hash: str) -> Vec<torrents.Part> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let a = ask(c, memory, "GET", "torrents/files?hash=$hash", "", [])?
+    // It went in this very moment.
+    if a.status == 404 || a.status == 409 { return [] }
+    if a.status != 200 { fail c.trouble(a.status) }
+    if a.body.is_empty() { return [] }
+    let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => fail c.stranger() }
+    let out: Vec<torrents.Part> = []
+    let i = doc.root().elems()
+    while i.next(doc.root()) is .Some(f) {
+        out.push(torrents.Part { name: arrtery.text(f, "name"), bytes: arrtery.number(f, "size"), whole: (number_in(f, "progress") ?? 0.0) >= 1.0, wanted: arrtery.text(f, "priority") != "0" })
+    }
+    out
+}

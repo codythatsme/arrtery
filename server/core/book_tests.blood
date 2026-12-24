@@ -864,6 +864,24 @@ test "when no grabber can work, one order keeps its place; a second waits for on
     assert three.orders.len() == 1 && m.order(2).grabber == LENDS
     b.end()
 }
+test "in the first moments nobody gets what is the turn of somebody who was not looked at yet" {
+    let b = Bench.new()
+    let m = a_mind("a1")
+    m.desks[0].met = false
+    let offers: Vec<(str, arrtery.Parcel)> = [hands("good-1"), lends("swarm:ep", 1)]
+    let early = b.chase(mut m, [u(1)], offers)
+    assert early.orders.is_empty() && early.left == [u(1)]
+    m.desks[0].met = true
+    assert b.chase(mut m, [u(1)], offers).orders.len() == 1 && m.order(1).grabber == HANDS
+    b.end()
+    // One that does not answer is not waited for.
+    let c = Bench.new()
+    let n = a_mind("a1")
+    n.desks[0] = Desk { met: false, snag: .Some(arrtery.Snag { cause: .Offline, said: "no answer" }), ..n.desks[0].clone() }
+    assert c.chase(mut n, [u(1)], offers).orders.len() == 1 && n.order(1).grabber == LENDS
+    c.end()
+}
+
 test "what somebody asks for by name overtakes the line, and its grabber hears of it" {
     let b = Bench.new()
     let m = a_mind("a1")

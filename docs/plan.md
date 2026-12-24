@@ -49,7 +49,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 
 ## 5. Our own grabbers
 - [ ] A Usenet engine passes the grabber laws and replaces SABnzbd without a change to `core`
-- [ ] A torrent extension does the same
+- [x] Torrents come the same way: sites that speak Torznab, qBittorrent and Transmission are extensions, and pass the laws for sources and grabbers in every version they know (`laws_tests.blood` of each). Alone, after Usenet and beside it, shared for a week and cleaned up (`tests/e2e/test_torrents.py`). They fetch, share and clean up without a change to `core`. That the owner's order of downloaders also says which kind goes first needed one, in `decide`
 
 ## Later
 Importing an existing Sonarr and Radarr setup; a Mac app; long-running anime with split seasons; music.
@@ -78,6 +78,8 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Where the lists of OpenSubtitles and of arrtery count episodes differently, those of the wrong number are refused by the episode's name, but those of the right one are not looked for under their number there.
 - Every video is looked into once more after this version arrives, because until now it was not written down how fast it runs and which subtitles in it are drawn. Until that is done nobody looks for its subtitles.
 - Two people who are taken for one because they have one name cannot be told apart again, only the other way round, under Settings.
+- qBittorrent and Transmission were only met as pretend ones, written from their documentation. What a real one does differently shows when somebody connects it.
+- What a site says beside an offer, such as that a torrent is freeleech or which tracker it is from, is known (`Offer.notes`) and shown nowhere yet.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
 
@@ -89,6 +91,9 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - When the folder of a film is gone together with it, a media server is sent to a folder that is not there. Whether Plex then drops the film at once is not documented. If not, it does at its own next look.
 - Watchlists come from addresses that Plex does not document, except the feed of what friends want. When they change, only the watchlists stop, and say so.
 - Of the orders that TMDB has for a show beside its own only the one that counts through is used, not the one of the discs.
+- While a client keeps unfinished downloads in a folder of their own, two torrents with files of the same name share it. Finished ones each have their own.
+- A site that wants a ratio and a time, and not one of the two, gets it exactly only from qBittorrent 5.3 or Transmission. An older qBittorrent shares such a torrent until somebody stops it.
+- Transmission does not know torrents that have only the newer kind of hash, so those are left to others.
 - What was thrown away in a day is counted by what the posts said they come to, not by what really came in.
 - The offers a page shows are remembered in memory only. After a restart the page looks again, and what was pressed on an old one is a 409.
 - While a name is being looked up, a request keeps to its time limit only with libcurl 7.87 or newer. Ubuntu 22.04 has 7.81.

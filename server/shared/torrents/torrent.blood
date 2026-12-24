@@ -1,0 +1,175 @@
+/// What is in a .torrent: which one it is, and which files. Nothing of it is changed or kept.
+namespace torrents
+
+pub const FILE: str = "application/x-bittorrent"
+pub const MAGNET: str = "x-scheme-handler/magnet"
+
+/// One file of a torrent, with the folders it is in.
+@derive(Eq, Show) pub struct Piece { path: str, bytes: u64 }
+
+/// `v1` and `v2` are the info hashes, in small hexadecimal. A torrent has one of them or both. A magnet link says no more
+/// than those, a name and perhaps a size: `files` is empty until somebody hands over the rest.
+@derive(Eq, Show) pub struct Torrent {
+    v1: str = ""
+    v2: str = ""
+    name: str = ""
+    files: Vec<Piece> = []
+    bytes: u64 = 0
+    private: bool = false                 // its tracker wants nobody else to know who has it
+}
+
+/// More files than anybody has in one torrent. Whoever sends more wants something else.
+const MOST: u64 = 50_000
+
+/// `.None`: it is no torrent, or it stops in the middle.
+pub fn read(body: Vec<u8>) -> Option<Torrent> {
+    let b = body.view_of()
+    let all = value_at(b, 0)?
+    let info = under(b, all, "info")?
+    if !is_dictionary(b, info) { return .None }
+    let t = Torrent { name: said_in(b, info, "name"), private: number_in(b, under(b, info, "private")) == 1 }
+    if number_in(b, under(b, info, "meta version")) == 2 {
+        t.v2 = std.enc.hex_str(std.crypto.sha256(b[info.from..info.to]))
+        if under(b, info, "file tree") is .Some(tree) { files_in_tree(b, tree, mut t.files) }
+    }
+    // One that is both says everything twice, and the older way of saying it is the one that all programs read.
+    if under(b, info, "pieces") is .Some(_) {
+        t.v1 = std.enc.hex_str(std.crypto.sha1(b[info.from..info.to]))
+        t.files = files_in_list(b, info, t.name)
+    }
+    if t.v1 == "" && t.v2 == "" { return .None }
+    for f in t.files { t.bytes = std.u64.saturating_add(t.bytes, f.bytes) }
+    .Some(t)
+}
+/// Some write a name twice, and only the second time in letters everybody can read.
+fn said_in(b: [u8], s: Span, name: str) -> str {
+    let better = text_in(b, under(b, s, "$name.utf-8"))
+    if better == "" { text_in(b, under(b, s, name)) } else { better }
+}
+fn files_in_list(b: [u8], info: Span, name: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let .Some(files) = under(b, info, "files") else {
+        if under(b, info, "length") is .Some(n) { out.push(Piece { path: name.clone(), bytes: number_in(b, .Some(n)) }) }
+        return out
+    }
+    let w = files.inside()
+    while w.next(b) is .Some(f) {
+        // What only fills the gaps between two files is never written to a disk.
+        if text_in(b, under(b, f, "attr")).contains("p") { continue }
+        let better = under(b, f, "path.utf-8")
+        let .Some(path) = if better is .Some(_) { better } else { under(b, f, "path") } else { continue }
+        let (parts, p) = ([name.clone()].to_vec(), path.inside())
+        while p.next(b) is .Some(x) { parts.push(text_in(b, .Some(x))) }
+        out.push(Piece { path: std.text.join(parts, "/"), bytes: number_in(b, under(b, f, "length")) })
+        if out.len() >= MOST { break }
+    }
+    out
+}
+/// The newer way: folders in folders, and a file is a folder with a nameless thing in it.
+fn files_in_tree(b: [u8], tree: Span, mut out: Vec<Piece>) {
+    let todo: Vec<(Span, str)> = [(tree, "")]
+    let seen: u64 = 0
+    while todo.try_pop() is .Some((folder, path)) {
+        if !is_dictionary(b, folder) { continue }
+        let w = folder.inside()
+        while w.next(b) is .Some(key) {
+            let .Some(value) = w.next(b) else { break }
+            seen += 1
+            if seen > MOST { return }
+            let name = text_in(b, .Some(key))
+            if name == "" { out.push(Piece { path: path.clone(), bytes: number_in(b, under(b, value, "length")) }) } else { todo.push((value, if path == "" { name } else { "$path/$name" })) }
+        }
+    }
+}
+
+/// "magnet:?xt=urn:btih:…&dn=…". `.None`: it is none, or names no torrent.
+pub fn read_magnet(link: str) -> Option<Torrent> {
+    let text = link.trim()
+    if !std.text.lower(arrtery.cut(text, 0, 8)).starts_with("magnet:?") { return .None }
+    let t = Torrent {}
+    let asked: str = arrtery.cut(text, 8, text.len()).replace("&amp;", "&")
+    for pair in asked.split("&") {
+        let at = pair.find("=") catch { std.NotFound { .. } => continue }
+        let value = ""
+        std.enc.push_percent_decode_form_lossy(mut value, pair[at + 1..])
+        // Several of a kind are "xt.1" and "xt.2".
+        match std.text.lower(pair[..at]).split(".")[0] {
+            "xt" => {
+                let small = std.text.lower(value)
+                if small.starts_with("urn:btih:") { t.v1 = v1_of(small["urn:btih:".len()..]) }
+                if small.starts_with("urn:btmh:1220") && is_hash(small["urn:btmh:1220".len()..], 64) { t.v2 = small["urn:btmh:1220".len()..].clone() }
+            }
+            "dn" => if t.name == "" { t.name = value.trim() }
+            "xl" => t.bytes = std.num.parse_u64(value.trim()) ?? 0
+            _ => {}
+        }
+    }
+    if t.v1 == "" && t.v2 == "" { .None } else { .Some(t) }
+}
+/// Forty hexadecimal digits, or the same number in thirty-two letters, as older links have it. In small letters.
+pub fn v1_of(said: str) -> str {
+    let s = std.text.lower(said.trim())
+    if is_hash(s, 40) { return s }
+    if s.len() != 32 { return "" }
+    let bytes = std.enc.base32_decode_vec(std.bytes.of_str(std.text.upper(s)), .StandardNoPad) catch { std.Malformed { .. } => return "" }
+    std.enc.hex_str(bytes)
+}
+fn is_hash(s: str, digits: u64) -> bool { s.len() == digits && std.text.skip_bytes(s, 0, { b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) == digits }
+
+/// The torrent in a parcel, whichever way it came.
+pub fn in_parcel(p: arrtery.Parcel) -> Option<Torrent> {
+    if p.kind == FILE { read(p.body) } else if p.kind == MAGNET { read_magnet(std.text.from_utf8_lossy(p.body)) } else { .None }
+}
+
+/// Any of these in common is the same torrent, whoever lists it.
+pub fn Torrent.prints(t: Torrent) -> Vec<str> {
+    let out: Vec<str> = []
+    if t.v1 != "" { out.push("btih:${t.v1}") }
+    if t.v2 != "" { out.push("btmh:${t.v2}") }
+    out
+}
+/// What programs call it: the older hash, or the first forty digits of the newer one where there is only that.
+pub fn Torrent.id(t: Torrent) -> str { if t.v1 != "" { t.v1.clone() } else { arrtery.cut(t.v2, 0, 40) } }
+
+// ---- is it what it says -------------------------------------------------------------------------
+
+const VIDEOS: [str; 16] = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mts", "mov", "wmv", "webm", "mpg", "mpeg", "divx", "ogv", "flv", "vob"]
+const PACKED: [str; 7] = ["rar", "zip", "7z", "tar", "gz", "001", "r00"]
+const PROGRAMS: [str; 10] = ["exe", "bat", "cmd", "com", "scr", "msi", "lnk", "js", "apk", "dmg"]
+const DISCS: [str; 3] = ["iso", "img", "nrg"]
+
+fn ending(path: str) -> str {
+    let name = arrtery.last_of(path)
+    let at = name.rfind(".") ?? return ""
+    std.text.lower(name[at + 1..])
+}
+pub fn is_video(path: str) -> bool {
+    let e = ending(path)
+    VIDEOS.find_index({ v => v == e }) is .Some(_)
+}
+/// Why nobody should fetch this. `.None`: it holds a video of about the size that was promised, as far as a list of names
+/// and sizes can say. `promised`: 0 when nobody said.
+pub fn doubt(files: Vec<Piece>, promised: u64) -> Option<arrtery.Fault> {
+    if files.is_empty() { return .Some(arrtery.Fault { flaw: .Damaged, said: "There is no file in it." }) }
+    let (all, video): (u64, u64) = (0, 0)
+    let (packed, programs, discs) = (false, false, false)
+    for f in files {
+        all = std.u64.saturating_add(all, f.bytes)
+        let e = ending(f.path)
+        if is_video(f.path) { video = std.u64.saturating_add(video, f.bytes) }
+        if PACKED.find_index({ x => x == e }) is .Some(_) { packed = true }
+        if PROGRAMS.find_index({ x => x == e }) is .Some(_) { programs = true }
+        if DISCS.find_index({ x => x == e }) is .Some(_) { discs = true }
+    }
+    if video == 0 { return unfit(if packed { "It holds packed files, and nothing here unpacks them." } else if programs { "It holds a program and no video." } else if discs { "It is a copy of a disc, not a video." } else { "It holds no video." }) }
+    if video < all / 2 { return unfit("Most of it is no video: ${said_bytes(video)} of ${said_bytes(all)}.") }
+    if promised > 0 && video < promised / 3 { return unfit("It was offered with ${said_bytes(promised)}, and the video in it has ${said_bytes(video)}.") }
+    .None
+}
+fn unfit(said: str) -> Option<arrtery.Fault> { .Some(arrtery.Fault { flaw: .Unfit, said: said.clone() }) }
+/// As disks are sold: "4 GB", "4.2 GB" and "740 MB".
+pub fn said_bytes(n: u64) -> str {
+    if n >= 10_000_000_000 { return "${n / 1_000_000_000} GB" }
+    if n >= 1_000_000_000 { return if n / 100_000_000 % 10 == 0 { "${n / 1_000_000_000} GB" } else { "${n / 1_000_000_000}.${n / 100_000_000 % 10} GB" } }
+    if n >= 1_000_000 { "${n / 1_000_000} MB" } else { "${n / 1_000} kB" }
+}

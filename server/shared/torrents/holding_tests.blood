@@ -1,0 +1,119 @@
+namespace torrents
+
+const WORKS: arrtery.State = .Working { doing: "Downloading" }
+fn waits(cause: arrtery.Cause) -> arrtery.State { .Waiting { on: arrtery.Snag { cause, said: "x" } } }
+/// One that this arrtery began for order k3-1, and that is on its way.
+fn ours() -> Held { Held { hash: "aa", name: "Harbour Lights", folder: "/downloads/arrtery/Harbour Lights.[k3-1]", orders: ["k3-1"], state: WORKS } }
+fn over() -> Held { Held { enough: true, stopped: true, ..done(ours()) } }
+fn free() -> Held { Held { orders: [], ..over() } }
+fn theirs() -> Held { Held { hash: "bb", folder: "/downloads", ..done(ours()) } }
+fn done(h: Held) -> Held { Held { state: .Done, whole: true, ..h.clone() } }
+
+test "an order is known by its tag, and a folder by its name" {
+    assert orders_in(["[k3-17]", "films", " [k3-18] ", "[k3-17]", "[]", "[Not One]", "[é]"]) == ["k3-17", "k3-18"]
+    assert folder_name("Paper / Lanterns: S01E02?", "k3-17") == "Paper _ Lanterns_ S01E02_.[k3-17]" && folder_name("...", "a") == "arrtery.[a]" && folder_name(".hidden. .", "a") == "hidden.[a]"
+    // Never in the middle of a letter, and never too long for a disk.
+    let long = folder_name("é".repeat(400), "k3-17")
+    assert long.len() <= 170 && long.ends_with("é.[k3-17]")
+    assert is_own("/downloads/arrtery/X.[k3-17]", "k3") && is_own("C:\\downloads\\X.[k3-17]\\", "k3") && is_own("/a/X.[trial]", "")
+    for other in ["/downloads/arrtery", "/downloads/X.[k4-17]", "/downloads/X.[k3-17]/more", "/downloads/X.[k3-]", "/downloads/X.[k3-1a]", "/downloads/[k3-17]", ""] { assert !is_own(other, "k3") }
+}
+
+test "one torrent is there once, whoever wants it" {
+    assert to_put(.None, "k3-1", "k3") == [Step.Add]
+    // Asked again, nothing but the files is seen to.
+    assert to_put(.Some(ours()), "k3-1", "k3") == [Step.Want { hash: "aa" }] && ours().rights("k3-1", "k3") == .All
+    assert to_put(.Some(ours()), "k3-2", "k3") == [Step.Tag { hash: "aa" }, Step.Want { hash: "aa" }] && ours().rights("k3-2", "k3") == .More
+    // A person's own gets a tag and nothing else, however it stands there.
+    assert to_put(.Some(Held { orders: [], ..theirs() }), "k3-2", "k3") == [Step.Tag { hash: "bb" }] && theirs().rights("k3-2", "k3") == .Nothing
+    assert to_put(.Some(Held { state: waits(.Paused), ..ours() }), "k3-1", "k3") == [Step.Want { hash: "aa" }]
+    assert to_put(.Some(Held { state: waits(.Storage), may_go_on: true, ..ours() }), "k3-1", "k3") == [Step.Want { hash: "aa" }, Step.Start { hash: "aa" }]
+}
+test "what is let go is shared until it is enough, and only what arrtery began ever goes" {
+    let both = Held { orders: ["k3-1", "k3-2"], ..done(ours()) }
+    let gone: Vec<Step> = [.Remove { hash: "aa" }]
+    let kept: Vec<Step> = [.Untag { hash: "aa", order: "k3-1" }]
+    assert to_drop([done(ours())], "k3-1", .AfterUse, "k3") == kept && to_drop([done(ours())], "k3-1", .Now, "k3") == gone
+    // Half of it is of no use to anybody.
+    assert to_drop([ours()], "k3-1", .AfterUse, "k3") == gone && to_drop([over()], "k3-1", .AfterUse, "k3") == gone
+    assert to_drop([both], "k3-1", .Now, "k3") == kept
+    for when in [arrtery.When.Now, .AfterUse] { assert to_drop([theirs()], "k3-1", when, "k3") == [Step.Untag { hash: "bb", order: "k3-1" }] && to_drop([ours(), theirs()], "k3-9", when, "k3") == [] && to_drop([ours()], "", when, "k3") == [] }
+
+    assert to_tidy([free()], "k3") == gone && to_tidy([Held { stopped: false, ..free() }], "k3") == [Step.Stop { hash: "aa" }]
+    // It shares still, an order waits for it, a person has moved it, another arrtery began it, or it was let go too early.
+    for h in [Held { enough: false, ..free() }, over(), Held { folder: "/films", ..free() }, Held { folder: "/downloads/X.[k4-1]", ..free() }, Held { whole: false, ..free() }] { assert to_tidy([h.clone()], "k3") == [] }
+}
+test "a person's own is listed as theirs, and what is only shared for others is over" {
+    let all = [ours(), Held { orders: ["k3-2"], ..theirs() }, Held { hash: "cc", orders: [], ..done(ours()) }].to_vec()
+    assert jobs_of(all, "k3").map({ j => j.id.clone() }) == ["k3-1", "k3-2", "bb"]
+    assert held_for(all, "k3-2") is .Some(h) && h.hash == "bb" && held_for(all, "") is .None && held_for(all, "k3-3") is .None
+    // One that nobody has is in nobody's way.
+    assert room_left(all) == ROOM - 1 && room_left([Held { state: waits(.Supply), ..ours() }, Held { state: waits(.Turn), ..ours() }]) == ROOM - 1
+    assert room_left(Vec.filled(20, ours())) == 0
+}
+test "a file is lent while it is shared, and handed over when that is over" {
+    let settings = Map.new<str, str>()
+    settings.insert("folder", "/srv/downloads")
+    let places = Places { kit: arrtery.Kit { settings, roots: [arrtery.Root { id: "machine", theirs: "/" }], home: "" }, client: "Example", top: "/downloads" }
+    let parts: Vec<Part> = [Part { name: "Harbour Lights/e1.mkv", bytes: 5, whole: true }, Part { name: "Harbour Lights/e2.mkv", bytes: 6, whole: false }]
+    let at = arrtery.Place { root: "machine", path: "srv/downloads/arrtery/Harbour Lights.[k3-1]/Harbour Lights/e1.mkv" }
+    assert files_of(ours(), parts, ours().folder, places, "k3")?.map({ f => f.hold.clone() }) == [.Lent { at: at.clone() }, .Coming]
+    assert files_of(over(), parts, over().folder, places, "k3")?[0].hold == .Yours { at }
+    // Somebody else may still need it where it is.
+    assert files_of(Held { orders: ["k3-1", "k3-2"], ..over() }, parts, over().folder, places, "k3")?[0].hold is .Lent { .. }
+    // On its way from one folder to another it is nowhere.
+    assert files_of(ours(), parts, "", places, "k3")?[0].hold == .Coming
+    // A folder nobody knows is worth a word when everything is there, and not before.
+    let elsewhere = Places { kit: arrtery.Kit { settings: Map.new(), roots: [arrtery.Root { id: "films", theirs: "/films" }], home: "" }, client: "Example" }
+    assert files_of(ours(), parts, ours().folder, elsewhere, "k3")?[0].hold == .Coming
+    assert (try files_of(over(), parts, over().folder, elsewhere, "k3")) is .Err(s) && s.cause == .Setup && s.said.contains("/downloads/arrtery/Harbour Lights.[k3-1]")
+    assert places.folder("/downloads/arrtery/") == .Some(arrtery.Place { root: "machine", path: "srv/downloads/arrtery" }) && elsewhere.folder("/films") == .Some(arrtery.Place { root: "films", path: "" }) && places.folder("") is .None
+}
+test "somebody who promises and sends nothing does not make it look alive" {
+    let n = Notes {}
+    assert !n.gets_nowhere("aa", 40, false) && n.gets_nowhere("aa", 40, true) && n.gets_nowhere("aa", 40, false)
+    // One byte is something.
+    assert !n.gets_nowhere("aa", 41, false) && !n.gets_nowhere("aa", 41, false)
+}
+test "what stopped over a full disk is started again, at once and then every five minutes" {
+    let n = Notes {}
+    let minute: u64 = 60_000_000_000
+    let stopped = [Held { may_go_on: true, ..ours() }, Held { may_go_on: true, orders: ["k3-2"], ..theirs() }, Held { may_go_on: true, hash: "cc", orders: [], ..ours() }].to_vec()
+    assert n.to_start(stopped, "k3", minute) == [Step.Start { hash: "aa" }] && n.to_start(stopped, "k3", 5 * minute) == [] && n.to_start(stopped, "k3", 6 * minute) == [Step.Start { hash: "aa" }]
+}
+test "what is switched on and off depends on who else wants it" {
+    let parts: Vec<Part> = [Part { name: "a.mkv", bytes: 1, whole: false }, Part { name: "b.mkv", bytes: 1, whole: false, wanted: false }, Part { name: "c.mkv", bytes: 1, whole: false }]
+    assert to_switch(parts, ["c.mkv"], .All) == ([1], [2]) && to_switch(parts, ["c.mkv"], .More) == ([1], []) && to_switch(parts, ["c.mkv"], .Nothing) == ([], [])
+    assert is_cut_down(parts, ["c.mkv"]) && !is_cut_down(parts, ["b.mkv"])
+}
+test "one that is no good is remembered until it is gone" {
+    let n = Notes {}
+    let o = arrtery.Order { id: "k3-1", title: "X", parcel: arrtery.Parcel { kind: MAGNET, body: [], prints: [], bytes: 4_000_000_000 } }
+    n.handed_over(o, "aa", true, 0)
+    assert n.jobs([], "k3", "Example").map({ j => j.id.clone() }) == ["k3-1"] && n.jobs([ours()], "k3", "Example").len() == 1 && n.coming[0].is_late(61_000_000_000)
+    n.look_into(theirs(), [Part { name: "a.rar", bytes: 5, whole: false }], "k3")
+    assert n.judge("bb", WORKS) == WORKS
+    n.look_into(ours(), [Part { name: "a.mkv", bytes: 90_000_000, whole: false }], "k3")
+    assert n.judge("aa", WORKS) is .Failed { fault } && fault.said.contains("offered with 4 GB")
+    // It is still on its way into the list. After that the list says whether it is there.
+    n.keep([])
+    assert n.judge("aa", WORKS) != WORKS
+    n.is_settled("k3-1")
+    n.keep(["aa"])
+    assert n.judge("aa", WORKS) != WORKS && n.gets_nowhere("aa", 5, true)
+    n.keep(["bb"])
+    assert n.judge("aa", WORKS) == WORKS && n.stuck.is_empty()
+}
+test "what is not listed for a moment is not gone, and after a minute it is" {
+    let n = Notes {}
+    let second: u64 = 1_000_000_000
+    let two = [ours(), Held { hash: "cc", orders: ["k3-2"], ..ours() }, theirs()].to_vec()
+    let look = [ours()].to_vec()
+    assert n.missed(two, jobs_of(two, "k3"), second) == []
+    // The program was started anew, and has read half of its list. A person's own is not ours to miss.
+    assert n.missed(look, jobs_of(look, "k3"), 5 * second).map({ j => j.id.clone() }) == ["k3-2"] && n.misses("k3-2") && !n.misses("k3-1")
+    assert n.missed(look, jobs_of(look, "k3"), 60 * second).len() == 1 && n.missed(look, jobs_of(look, "k3"), 66 * second) == [] && !n.misses("k3-2")
+    // One that arrtery let go is not missed for a moment.
+    n.let_go("k3-1")
+    assert n.missed([], [], 70 * second) == []
+}

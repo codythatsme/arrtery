@@ -135,12 +135,33 @@ fn links_lead_where_they_say() {
 
 /// Where there is one way to do it, that is no question.
 #[test]
-fn a_site_is_added_without_choosing_what_kind_it_is() {
+fn an_account_is_added_without_choosing_where() {
     let stage = Stage::new(&[]);
-    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Source)));
-    see(&rt, "Connect your Newznab site.");
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Subtitles)));
+    see(&rt, "Your account at OpenSubtitles.");
     press(&mut rt, "button", "Back");
     see(&rt, "Everything works.");
+}
+
+/// Two kinds of site and three programs, each with a line that says what it is for.
+#[test]
+fn a_site_and_a_program_are_chosen_by_what_they_are_for() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Source)));
+    see(&rt, "Any Usenet search site.");
+    rt.click("torznab");
+    settle(&mut rt);
+    see(&rt, "Connect your Torznab site.");
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
+    see(&rt, "Downloads from Usenet.");
+    rt.click("qbittorrent");
+    settle(&mut rt);
+    see(&rt, "Connect your qBittorrent.");
+    assert!(!sees(&rt, "Sharing with others"), "a good default needs no question");
+    press(&mut rt, "button", "More choices");
+    // What an answer means stands beside it.
+    see(&rt, "Whoever downloads a torrent gives others some of it back.");
+    see(&rt, "Twice as much");
 }
 
 #[test]

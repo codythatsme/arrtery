@@ -155,7 +155,12 @@ test "redirects are followed a little way, and keys stay with whom they were mea
             assert snag_of(down).said.contains("without protection")
             let long_way = "http://localhost:${at.plain}/to?url=https://localhost:${at.good}/to%3Furl%3Dhttp://localhost:${at.plain}/echo"
             assert snag_of(arrtery.Ask { url: long_way }).said.contains("without protection")
-            assert snag_of(get(at.plain, "to?url=file:///etc/hosts")).said.contains("not a web address")
+            assert snag_of(get(at.plain, "to?url=http://")).said.contains("not a web address")
+            // Neither is opened. Who asked hears where it would have led.
+            for elsewhere in ["file:///etc/hosts", "magnet:?xt=urn:btih:a1", "MAGNET:?xt=urn:btih:a1"] {
+                let a = arrtery.Web.send(get(at.plain, "to?url=${elsewhere.replace("?", "%3F")}"))?
+                assert a.status == 302 && a.header("location") == .Some(elsewhere.clone()) && a.body == b"over there"
+            }
         }
     }
 }

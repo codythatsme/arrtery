@@ -1,0 +1,116 @@
+/// Asking Transmission. There are two ways of spelling every question. Here everything has the names of the newer one,
+/// and only this file knows how the older one writes them.
+namespace transmission
+
+/// Where it is, and what must never be said aloud.
+struct Client { rpc: str, host: str, name: str, secret: str, trust: arrtery.Trust }
+
+fn Client.of(kit: arrtery.Kit) -> Client {
+    let base = arrtery.address(kit.setting("address"), "/transmission")
+    let host = (base.split("://").get_cloned(1) ?? "").split("/")[0].split("@")
+    let print = kit.setting("trust").trim()
+    Client { rpc: if base == "" { "" } else { "$base/transmission/rpc" }, host: host[host.len() - 1].clone(), name: kit.setting("name").trim(), secret: kit.setting("password").trim(), trust: if print == "" { .Own } else { .Key { print } } }
+}
+
+/// A question: each value is JSON already.
+struct Given { key: str, value: str }
+fn text(key: str, value: str) -> Given { Given { key: key.clone(), value: std.json.encode(value) } }
+fn texts(key: str, all: Vec<str>) -> Given { Given { key: key.clone(), value: std.json.encode(all) } }
+fn plain(key: str, value: str) -> Given { Given { key: key.clone(), value: value.clone() } }
+
+/// "download_dir" as "download-dir".
+fn hyphened(name: str) -> str { name.replace("_", "-") }
+/// "download_dir" as "downloadDir".
+fn humped(name: str) -> str {
+    let out = ""
+    let up = false
+    for c in name.chars() {
+        let one = std.text.from_scalar(c)
+        if one == "_" { up = true; continue }
+        out.push(if up { std.text.upper(one) } else { one })
+        up = false
+    }
+    out
+}
+/// The older way writes what belongs to a torrent with humps, and everything else with hyphens.
+fn is_humped(key: str) -> bool { key.starts_with("seed_") || key == "download_limit" }
+fn body_of(newer: bool, method: str, all: Vec<Given>) -> str {
+    let given = std.text.join(all.map({ g => "\"${if newer { g.key } else if is_humped(g.key) { humped(g.key) } else { hyphened(g.key) }}\":${g.value}" }), ",")
+    if newer { "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":{$given}}" } else { "{\"method\":\"${hyphened(method)}\",\"arguments\":{$given}}" }
+}
+/// Which facts about torrents somebody wants to know.
+fn fields_of(newer: bool, all: Vec<str>) -> Given { texts("fields", if newer { all.clone() } else { all.map({ f => humped(f) }) }) }
+/// How something is spelled in an answer.
+fn way(n: std.json.DocNode, name: str) -> str {
+    for w in [humped(name), hyphened(name)] { if n.get(w) is .Some(_) { return w.clone() } }
+    name.clone()
+}
+fn said(n: std.json.DocNode, name: str) -> str { arrtery.text(n, way(n, name)) }
+fn number(n: std.json.DocNode, name: str) -> u64 { arrtery.number(n, way(n, name)) }
+fn yes(n: std.json.DocNode, name: str) -> bool { arrtery.yes(n, way(n, name)) }
+
+/// What it answered: the facts, or in its own words why there are none.
+struct Reply { body: Vec<u8>, no: str = "" }
+/// After a wrong password nobody tries again for so long. Some have it count wrong tries, and shut everybody out.
+const NOT_AGAIN: u64 = 900_000_000_000
+
+fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Reply needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    if c.rpc == "" { fail snag(.Setup, "The address of Transmission is missing.") }
+    let now = std.sys.Clock.now()
+    let refused = memory.with { mut m => m.still_refused(now) }
+    if refused is .Some(s) { fail s.clone() }
+    for _ in 0..3 {
+        let (session, newer) = memory.with { mut m => (m.session.clone(), m.newer) }
+        let headers: Vec<arrtery.Pair> = [say("Content-Type", "application/json")]
+        if session != "" { headers.push(say("X-Transmission-Session-Id", session)) }
+        if c.name != "" || c.secret != "" { headers.push(say("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("${c.name}:${c.secret}"), .Standard)}")) }
+        let a = c.send(arrtery.Ask { method: "POST", url: c.rpc.clone(), headers, body: std.bytes.of_str(body_of(newer, method, all)), most: 134_217_728, trust: c.trust.clone() })?
+        if a.status == 409 && a.header("X-Transmission-Session-Id") is .Some(id) {
+            // It says there how old it is, if it is new.
+            memory.with { mut m =>
+                m.session = id.trim()
+                m.newer = is_newer(a.header("X-Transmission-Rpc-Version") ?? "")
+            }
+            continue
+        }
+        if a.status == 401 || a.status == 403 {
+            let s = snag(.Login, if a.status == 403 { "Transmission does not let anybody in from this machine. Look at who may use it, in its settings under Remote. After too many wrong tries it has to be started anew." } else if c.secret == "" { "Transmission wants a name and a password." } else { "Transmission does not accept this name with this password." })
+            memory.with { mut m => m.refuse(s, now) }
+            fail s
+        }
+        if a.status == 421 { fail snag(.Setup, "Transmission turns arrtery away because of the name in the address, “${c.host}”. Add that name in its settings under rpc-host-whitelist, or use its number.") }
+        if a.status == 404 || a.status == 405 { fail c.stranger() }
+        if a.status != 200 { fail snag(.Offline, "Transmission has trouble of its own just now (error ${a.status}). It may be starting.") }
+        return Reply { no: refusal_in(a.body) ?? { fail c.stranger() }, body: a.body.clone() }
+    }
+    fail snag(.Unclear, "Transmission sends arrtery back at the door again and again.")
+}
+fn is_newer(version: str) -> bool { (std.num.parse_u64(version.trim().split(".")[0]) ?? 0) >= 6 }
+/// Why it did not do it, in its own words. Empty: it did. `.None`: that is no answer of Transmission's.
+fn refusal_in(body: Vec<u8>) -> Option<str> {
+    let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => return .None }
+    let n = doc.root()
+    if n.get("error") is .Some(e) {
+        let more = if e.get("data") is .Some(d) { arrtery.text(d, "error_string") } else { "" }
+        return .Some(if more == "" { arrtery.text(e, "message") } else { more })
+    }
+    let .Some(r) = n.get("result") else { return .None }
+    if r.is_object() { return .Some("") }
+    let .Some(word) = r.as_str() else { return .None }
+    .Some(if word == "success" { "" } else { word })
+}
+/// The facts alone, for whoever has no use for a no.
+fn ask_facts(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let r = ask(c, memory, method, all)?
+    if r.no != "" { fail snag(.Unclear, "Transmission says: “${r.no}”") }
+    r.body.clone()
+}
+fn Client.send(c: Client, ask: arrtery.Ask) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
+    try { arrtery.Web.send(ask)? } catch { arrtery.Snag { cause, said, until } => {
+        if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If this is your own Transmission, copy that into “Trust this certificate” here, all of it from sha256 to =", until } }
+        fail arrtery.Snag { cause, said, until }
+    } }
+}
+fn Client.stranger(c: Client) -> arrtery.Snag { snag(.Setup, "What answers at ${c.host} is not Transmission. The address is that of its own web page, such as http://192.0.2.10:9091.") }
+fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }

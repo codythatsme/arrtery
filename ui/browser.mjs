@@ -636,6 +636,7 @@ if (real) {
     await signIn(p);
     // A second site, with a wrong address first.
     await p.press('Add a site', 'link');
+    await choose(p, await part(p, 'newznab'));
     await p.see('Connect your Newznab site.');
     await p.type('API address', services.newznab2.address);
     await p.type('API key', 'not-the-key');

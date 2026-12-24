@@ -462,6 +462,7 @@ pub fn fields(l: &Look, form: &Form) -> El {
                         .w_full()
                         .gap(10.0)
                         .child(l.small_strong(setting.label.clone()).a11y_hidden())
+                        .child_if((!setting.help.is_empty()).then(|| l.small(setting.help.clone())))
                         .child(chips(&setting.label, answers.collect::<Vec<_>>())),
                 );
             }

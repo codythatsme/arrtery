@@ -1,0 +1,44 @@
+/// What is made of Transmission's numbers, and how it is asked.
+namespace transmission
+
+test "every question is spelled the way it wants it" {
+    let all: Vec<Given> = [texts("ids", ["a1"]), text("download_dir", "/a \"b\""), plain("seed_ratio_mode", "1")]
+    assert body_of(true, "torrent_set", all) == r#"{"jsonrpc":"2.0","id":1,"method":"torrent_set","params":{"ids":["a1"],"download_dir":"/a \"b\"","seed_ratio_mode":1}}"#
+    assert body_of(false, "torrent_set", all) == r#"{"method":"torrent-set","arguments":{"ids":["a1"],"download-dir":"/a \"b\"","seedRatioMode":1}}"#
+    assert fields_of(false, ["hash_string", "id"]).value == r#"["hashString","id"]"#
+    assert is_newer("6.0.0") && !is_newer("") && !is_newer("5.3.0")
+}
+test "what it says no to is told apart from what it is not" {
+    assert refusal_in(b"{\"result\": \"success\", \"arguments\": {}}") == .Some("") && refusal_in(b"{\"jsonrpc\": \"2.0\", \"result\": {}, \"id\": 1}") == .Some("")
+    assert refusal_in(b"{\"result\": \"no such field\"}") == .Some("no such field") && refusal_in(b"{\"error\": {\"code\": 7, \"message\": \"HTTP error\", \"data\": {\"error_string\": \"No Response (0)\"}}}") == .Some("No Response (0)")
+    for odd in ["", "<html>", "[]", "{}", "{\"result\": 5}"] { assert refusal_in(std.bytes.of_str(odd)) is .None }
+}
+fn heard(text: str) -> Torrent fails { std.json.Bad, std.NotFound } {
+    let doc = std.json.Doc.parse(text)?
+    Torrent.read(doc.root()) ?? { fail std.NotFound {} }
+}
+fn one(status: u64, left: u64, more: str) -> str { "{\"hashString\": \"A1\", \"name\": \"X\", \"status\": $status, \"labels\": [\"arrtery\", \"[k3-1]\"], \"downloadDir\": \"/d/X.[k3-1]\", \"metadataPercentComplete\": 1, \"leftUntilDone\": $left, \"sizeWhenDone\": 100$more}" }
+test "each number it has for a torrent means one thing here" {
+    let cases: Vec<(u64, u64, str, str)> = [
+        (0, 50, "", "Cause.Paused"), (1, 50, "", "Checking what is there"), (2, 0, "", "Checking what is there"), (3, 50, "", "Cause.Turn"), (4, 50, "", "Downloading"), (5, 0, "", "done"), (6, 0, "", "done"), (0, 0, "", "done")
+        // The word of a tracker is not about its files.
+        (4, 50, ", \"error\": 2, \"errorString\": \"unregistered\"", "Downloading"), (0, 50, ", \"error\": 3, \"errorString\": \"Permission denied\"", "Cause.Storage"), (0, 0, ", \"error\": 3", "Cause.Storage")
+        (4, 0, ", \"metadata_percent_complete\": 0, \"metadataPercentComplete\": 0.4", "Cause.Supply")
+    ]
+    for (status, left, more, means) in cases { assert cause(state_of(heard(one(status, left, more))?, false, .None)) == means }
+    let t = heard(one(4, 50, ""))?
+    assert t.hash == "a1" && t.got == 50 && cause(state_of(t, true, .None)) == "Cause.Supply" && cause(state_of(t, false, .Some(full()))) == "Cause.Storage" && held_of(t, .Done, false).orders == ["k3-1"]
+    // The newer way of spelling, and nonsense.
+    assert heard("{\"hash_string\": \"b2\", \"left_until_done\": -5, \"size_when_done\": \"many\", \"upload_ratio\": -1}")?.ratio == 0
+}
+test "how long to share is read back the way it was written, and a label that is gone never ends it" {
+    for u in [torrents.Until { ratio: .Some(1_050), seconds: .Some(90) }, torrents.Until { ratio: .Some(0), seconds: .Some(0) }, torrents.Until { ratio: .Some(2_000), seconds: .Some(5), both: true }, torrents.Until { seconds: .Some(7) }, torrents.Until { ratio: .Some(700) }, torrents.Until {}, torrents.Until { theirs: true }] {
+        let l = label_for(u)
+        assert until_in(["arrtery", l.clone()]) == .Some(u) && !l.contains(",")
+    }
+    assert until_in(["arrtery"]) is .None && until_in(["share until pigs fly"]) == .Some(torrents.Until {})
+    let shares = heard(one(0, 0, ", \"uploadRatio\": 5, \"secondsSeeding\": 9999999"))?
+    assert !held_of(shares, .Done, false).enough
+    shares.labels.push("share until 1.000 or 1209600 s")
+    assert held_of(shares, .Done, false).enough && held_of(shares, .Done, false).stopped
+}

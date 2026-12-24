@@ -1,0 +1,99 @@
+/// What is made of qBittorrent's words.
+namespace qbittorrent
+
+fn heard(mut m: Memory, text: str) fails { std.json.Bad } {
+    let doc = std.json.Doc.parse(text)?
+    m.hear(doc.root())
+}
+const A: str = "a1a1a1"
+fn one(more: str) -> str { "{\"rid\": 1, \"full_update\": true, \"torrents\": {\"A1A1A1\": {\"name\": \"Copperwing\", \"state\": \"downloading\", \"tags\": \"films, [k3-1]\", \"save_path\": \"/downloads/arrtery/X.[k3-1]\", \"size\": 100, \"amount_left\": 60, \"completed\": 40, \"total_size\": 100, \"ratio\": 0$more}}, \"categories\": {\"arrtery\": {\"name\": \"arrtery\", \"savePath\": \"\"}}, \"server_state\": {\"free_space_on_disk\": 5000000000, \"connection_status\": \"connected\"}}" }
+fn told(word: str) -> str { "{\"rid\": 2, \"torrents\": {\"a1a1a1\": {\"state\": \"$word\"}}}" }
+fn empty() -> Memory { Memory { category: "arrtery" } }
+
+test "it is told once what there is, and then what is new" {
+    let m = empty()
+    heard(mut m, one(""))?
+    let t = m.all.get(A)?
+    assert t.tags == ["films", "[k3-1]"] && t.got == 40 && t.left == 60 && m.free == .Some(5_000_000_000) && m.categories.get("arrtery")? == ""
+    heard(mut m, "{\"rid\": 2, \"torrents\": {\"a1a1a1\": {\"completed\": 100, \"amount_left\": 0, \"state\": \"uploading\", \"ratio\": 1.2345}, \"b2\": {\"name\": \"B\"}}, \"server_state\": {\"free_space_on_disk\": 1}}")?
+    let u = m.all.get(A)?
+    assert u.name == "Copperwing" && u.got == 100 && u.ratio == 1_235 && m.all.len() == 2 && m.free == .Some(1)
+    heard(mut m, "{\"rid\": 3, \"torrents_removed\": [\"b2\"], \"categories_removed\": [\"arrtery\"]}")?
+    assert m.all.len() == 1 && m.categories.is_empty()
+    // All of it anew: whatever is not mentioned is gone.
+    heard(mut m, "{\"rid\": 9, \"full_update\": true}")?
+    assert m.all.is_empty() && m.rid == 9
+    // Nobody keeps to a description.
+    for odd in ["{}", "[]", "{\"torrents\": [1, null]}", "{\"torrents\": {\"x\": null, \"y\": 5, \"z\": {\"size\": -1, \"ratio\": \"much\", \"tags\": 7, \"max_ratio\": -1, \"completed\": 1e300}}}", "{\"torrents_removed\": {\"a\": 1}}"] { heard(mut m, odd)? }
+    assert m.held(Setup {}).all({ h => h.bytes == 0 && !h.whole })
+}
+test "each word it has for a torrent means one thing here" {
+    let s = Setup { finds_others: true }
+    let cases: Vec<(str, str)> = [
+        ("downloading", "Downloading"), ("forcedDL", "Downloading"), ("stalledDL", "Cause.Supply"), ("metaDL", "Cause.Supply"), ("queuedDL", "Cause.Turn"), ("stoppedDL", "Cause.Paused"), ("pausedDL", "Cause.Paused"), ("checkingDL", "Checking what is there")
+        ("checkingResumeData", "Checking what is there"), ("moving", "Putting it in its folder"), ("error", "Cause.Storage"), ("missingFiles", "Cause.Storage"), ("uploading", "done"), ("stalledUP", "done"), ("queuedUP", "done"), ("forcedUP", "done"), ("stoppedUP", "done"), ("pausedUP", "done"), ("somethingNew", "Cause.Unclear")
+    ]
+    for (word, means) in cases {
+        let m = empty()
+        heard(mut m, one(""))?
+        heard(mut m, told(word))?
+        assert cause(m.held(s)[0].state) == means
+    }
+    // With a full disk, or with nobody at all to talk to, none of them is to blame.
+    let m = empty()
+    heard(mut m, one(""))?
+    heard(mut m, "{\"server_state\": {\"connection_status\": \"disconnected\"}}")?
+    assert cause(m.held(s)[0].state) == "Cause.Offline" && m.stands_still(s) is .Some(_) && m.stands_still(Setup {}) is .None
+    heard(mut m, "{\"server_state\": {\"free_space_on_disk\": 5000}}")?
+    assert cause(m.held(s)[0].state) == "Cause.Storage"
+}
+test "somebody who promises and sends nothing does not make it look alive" {
+    let m = empty()
+    heard(mut m, one(""))?
+    assert cause(m.held(Setup {})[0].state) == "Downloading"
+    heard(mut m, told("stalledDL"))?
+    let nobody = m.held(Setup {})[0].state.clone()
+    heard(mut m, told("downloading"))?
+    assert cause(nobody) == "Cause.Supply" && m.held(Setup {})[0].state == nobody
+    // One byte is something.
+    heard(mut m, "{\"torrents\": {\"a1a1a1\": {\"completed\": 41}}}")?
+    assert cause(m.held(Setup {})[0].state) == "Downloading"
+}
+test "it is enough when its own limits say so, and only then may its files go" {
+    let whole = ", \"max_ratio\": 1, \"max_seeding_time\": 60"
+    let cases: Vec<(str, bool)> = [
+        ("\"ratio\": 0.2, \"seeding_time\": 60", false), ("\"ratio\": 0.996, \"seeding_time\": 60", true), ("\"ratio\": 0, \"seeding_time\": 3545", true), ("\"ratio\": 0, \"seeding_time\": 3545, \"share_limits_mode\": \"MatchAll\"", false)
+        ("\"ratio\": 9, \"max_ratio\": -1, \"seeding_time\": 60", false)
+        // An old one that does not say how long it was.
+        ("\"ratio\": 0", true)
+    ]
+    for (more, enough) in cases {
+        let m = empty()
+        heard(mut m, one(whole))?
+        heard(mut m, "{\"torrents\": {\"a1a1a1\": {\"state\": \"pausedUP\", \"amount_left\": 0, \"completed\": 100, $more}}}")?
+        let h = m.held(Setup {})[0].clone()
+        assert h.whole && h.stopped && h.enough == enough
+    }
+}
+test "its limits are written the way it reads them, whatever its age" {
+    let both = torrents.Until { ratio: .Some(1_050), seconds: .Some(90), both: true }
+    assert limits_for(both, 2_016_002).map({ p => p.value.clone() }) == ["1.050", "2", "-1", "Stop", "MatchAll"]
+    assert limits_for(both, 2_011_004)[0].value == "-1" && limits_for(both, 2_011_004)[1].value == "-1"
+    assert version_of("2.11.4\n") == 2_011_004 && version_of("v5") == 0 && version_of("") == 0
+}
+test "settings that would hurt are said, and others are not" {
+    let hints = hints_in("{\"max_ratio_act\": 1, \"queueing_enabled\": true, \"max_active_downloads\": 3, \"dont_count_slow_torrents\": false}", 2_009_003)?
+    assert hints.len() == 2 && hints[0].contains("Seeding Limits") && hints[1].contains("no more than 3 at once")
+    assert hints_in("{\"max_ratio_act\": 1, \"queueing_enabled\": true, \"max_active_downloads\": 3, \"dont_count_slow_torrents\": true}", 2_015_001)? == [] && hints_in("{}", 2_009_003)? == []
+}
+fn hints_in(text: str, api: u64) -> Vec<str> fails { std.json.Bad } {
+    let doc = std.json.Doc.parse(text)?
+    hints_from(doc.root(), api)
+}
+test "a folder is written the way its machine does" {
+    let s = Setup { folder: "/downloads/" }
+    assert folder_of("arrtery", "", s) == "/downloads/arrtery" && folder_of("films", "/big/films", s) == "/big/films" && folder_of("films", "more", s) == "/downloads/more"
+    assert folder_of("arrtery", "", Setup { folder: "D:\\Downloads" }) == "D:\\Downloads\\arrtery" && folder_of("arrtery", "", Setup { folder: "D:/Downloads" }) == "D:/Downloads/arrtery"
+    let kit = with(arrtery.Kit { settings: Map.new(), roots: [arrtery.Root { id: "machine", theirs: "/" }], home: "" }, "folder", "/srv/torrents")
+    assert puts(kit, s, "/downloads/arrtery") == .Some(arrtery.Place { root: "machine", path: "srv/torrents" }) && puts(kit, s, "/big/films") == .Some(arrtery.Place { root: "machine", path: "big/films" })
+}
