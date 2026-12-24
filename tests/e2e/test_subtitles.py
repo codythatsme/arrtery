@@ -57,7 +57,9 @@ class Reading(Library):
         return {x["language"]: x["said"] for x in self.file(name)["lacks"]}
 
     def comes(self, name, *files, wait=40):
-        return self.eventually(lambda: self.beside(name) == sorted(files), wait=wait, what="{} beside {}, where there is {}".format(files, name, self.beside(name)))
+        self.eventually(lambda: self.beside(name) == sorted(files), wait=wait, what="{} beside {}, where there is {}".format(files, name, self.beside(name)))
+        # A file is on the disk a moment before the page knows of it.
+        self.eventually(lambda: len([t for t in self.file(name.rsplit(" (", 1)[0])["tracks"] if t["kind"] == "subtitles"]) >= len(files), what="the page to know of {}".format(files))
 
     def video(self, name):
         return next(p for p in glob.glob(os.path.join(glob.escape(self.films), glob.escape(name), "*.mkv")))
@@ -236,10 +238,9 @@ class Deciding(Reading):
         self.site()
         stem = COPPER + " 1080p"
         self.comes(COPPER, stem + ".en.srt")
+        track = lambda: self.eventually(lambda: [t["id"] for t in self.file("Copperwing")["tracks"] if t["ours"]], what="ours")[0]
         unit, all_ = self.texts()
         self.assertEqual([(f["verdict"], f["for_deaf"]) for f in all_["found"]], [("here", False), ("best", True), ("no", False)])
-        # The file is on the disk a moment before the page knows of it.
-        track = lambda: self.eventually(lambda: [t["id"] for t in self.file("Copperwing")["tracks"] if t["ours"]], what="ours")[0]
         self.api("POST", "/api/tracks/{}".format(track()), {"do": "wrong"})
         self.comes(COPPER, stem + ".en.sdh.srt")
         _, all_ = self.texts()
