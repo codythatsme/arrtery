@@ -45,7 +45,15 @@ class Fetching(Library):
 
     def ready(self, id, which="", wait=60):
         """Waits until this unit is here."""
-        return self.eventually(lambda: self.units(id)[which]["status"] == "here" and self.units(id)[which], wait=wait, every=0.3, what="{} to be here. It is: {}".format(which or "it", self.units(id).get(which)))
+        last = {}
+
+        def look():
+            last.update(self.units(id)[which])
+            return last["status"] == "here" and last
+        try:
+            return self.eventually(look, wait=wait, every=0.3)
+        except AssertionError:
+            self.fail("{} is not here after {} seconds. It is {}: {}\n{}\n{}".format(which or "it", wait, last.get("status"), last.get("said"), self.orders(), "\n".join(self.news())))
 
     def orders(self):
         return self.api("GET", "/api/orders")
@@ -94,12 +102,142 @@ class Films(Fetching):
         self.assertLess(first["at"] - began, 3)
 
     def test_an_upload_that_is_gone_is_followed_by_the_next(self):
-        for trouble in ("dead", "damaged", "fake"):
-            self.world("posts", title="copperwing", group="HARBR", trouble=trouble)
-            break
+        self.world("posts", title="copperwing", group="HARBR", trouble="dead")
         id = self.ask_for("copperwing")
         self.ready(id)
         self.assertTrue([n for n in self.news() if "gone for good" in n], self.news())
+
+    def test_so_are_a_broken_one_and_one_that_is_not_what_it_says(self):
+        """The first is broken, the second a clip of a minute and a half. What is left is good."""
+        first = self.world("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-FIRST", title="copperwing", group="FIRST", bytes=5900000000, posted="2026-06-01", trouble="damaged")
+        second = self.world("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-SECOND", title="copperwing", group="SECOND", bytes=5800000000, posted="2026-06-01", trouble="fake")
+        self.assertTrue(first and second)
+        for g in ("HARBR", "MOSSY", "CRUMB", "LANTRN", "KITE"):
+            for p in self.world("posts?title=copperwing&group=" + g):
+                self.world("posts/" + p["id"], trouble="dead")
+        good = self.world("posts/new", name="Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-THIRD", title="copperwing", group="THIRD", bytes=5000000000, posted="2026-06-01")
+        id = self.ask_for("copperwing")
+        self.ready(id, wait=90)
+        self.assertTrue(good)
+        news = "\n".join(self.news())
+        for words in ("does not open", "not what it says"):
+            self.assertIn(words, news)
+
+    def test_one_that_is_out_in_cinemas_only_is_not_looked_for(self):
+        id = self.ask_for("tomorrows-bread")
+        u = self.eventually(lambda: self.one(id)["about"] and self.units(id)[""])
+        self.assertEqual(u["status"], "not_out")
+        self.never(lambda: self.orders()["now"] or self.orders()["next"], wait=3)
+        self.assertFalse([r for r in self.world.asked("newznab") if "read" in str(r).lower() and "tomorrow" in str(r).lower()])
+        # Unless its owner says so. A recording from a cinema will not do even then.
+        self.world("posts/new", name="Tomorrows.Bread.2026.1080p.WEB-DL.DDP5.1.H.264-EARLY", title="tomorrows-bread", group="EARLY", bytes=5600000000)
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "all", "early": True})
+        self.ready(id)
+        self.assertEqual(len(self.on_disk(self.films)), 1)
+        self.assertEqual(self.units(id)[""]["file"]["look"], "1080p")
+
+    def test_nine_days_later_it_is(self):
+        id = self.ask_for("tomorrows-bread")
+        self.eventually(lambda: self.one(id)["about"])
+        self.world("clock", advance="10d")
+        self.ready(id)
+
+    def test_a_locked_one_waits_for_its_password_while_another_is_tried(self):
+        for p in self.world("posts?title=copperwing"):
+            self.world("posts/" + p["id"], trouble="dead" if p["group"] != "HARBR" else "locked", password="sesame")
+        id = self.ask_for("copperwing")
+        q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "password"], wait=30)[0]
+        self.assertEqual(q["title"]["id"], id)
+        self.assertIn("password", self.units(id)[""]["said"].lower() + self.orders()["now"][0]["said"].lower())
+        self.api("POST", "/api/questions/" + q["id"], {"password": "wrong"})
+        self.eventually(lambda: self.api("GET", "/api/questions")["questions"] == [], every=0.02)
+        self.eventually(lambda: self.api("GET", "/api/questions")["questions"], what="it to be asked again")
+        self.api("POST", "/api/questions/" + q["id"], {"password": "sesame"})
+        self.ready(id)
+        self.eventually(lambda: self.api("GET", "/api/questions")["questions"] == [])
+
+    def test_a_paused_client_is_no_fault_of_anybody(self):
+        self.world("sab", paused=True)
+        id = self.ask_for("copperwing")
+        o = self.eventually(lambda: self.orders()["now"])[0]
+        self.assertEqual(o["status"], "ordered")
+        self.assertEqual(self.eventually(lambda: self.orders()["now"][0]["snag"])["cause"], "paused")
+        self.assertIn("paused", self.units(id)[""]["said"])
+        self.assertIn("paused", self.one(id)["said"])
+        self.world("clock", advance="3d")
+        self.never(lambda: "set aside" in " ".join(self.news()), wait=3)
+        self.world("sab", paused=False)
+        self.ready(id)
+
+    def test_a_full_disk_waits_and_loses_nothing(self):
+        self.world("sab", full=True)
+        id = self.ask_for("copperwing")
+        o = self.eventually(lambda: self.orders()["now"] and self.orders()["now"][0]["snag"] and self.orders()["now"][0])
+        self.assertEqual(o["snag"]["cause"], "storage")
+        self.world("clock", advance="1d")
+        self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
+        self.world("sab", full=False, paused=False)
+        self.ready(id)
+
+    def test_a_key_that_is_refused_half_way(self):
+        self.world("sab", seconds=30)
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
+        self.world("trouble", service="all", how="refuse")
+        health = lambda s: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids[s])["snag"]
+        self.assertEqual(self.eventually(lambda: health("sabnzbd"))["cause"], "login")
+        self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
+        self.world("clock", advance="1d")
+        self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
+        self.world("trouble", method="DELETE")
+        self.ready(id)
+        self.eventually(lambda: health("sabnzbd") is None)
+        self.assertEqual(len(self.orders()["now"]), 0)
+
+
+class Shows(Fetching):
+    def test_a_season_comes_as_one(self):
+        id = self.ask_for("moth-department", want="season", season=2)
+        self.eventually(lambda: len([u for u in self.units(id).values() if u["status"] == "here"]) == 8, wait=60)
+        self.assertEqual({k: u["status"] for k, u in self.units(id).items() if k.startswith("1x")}, {"1x{:02d}".format(i): "unwanted" for i in range(1, 9)})
+        files = self.on_disk(self.tv)
+        self.assertEqual(len(files), 8)
+        self.assertTrue(files[0].startswith("The Moth Department (2025)/Season 02/The Moth Department (2025) - S02E01"), files[0])
+        self.assertEqual(len([n for n in self.news() if "found it" in n]), 1, self.news())
+
+    def test_an_episode_on_the_day_it_airs(self):
+        id = self.ask_for("tidewater-office", want="new")
+        self.eventually(lambda: self.units(id))
+        self.assertFalse([u for u in self.units(id).values() if u["status"] == "wanted"])
+        self.never(lambda: self.orders()["now"], wait=2)
+        coming = [k for k, u in self.units(id).items() if u["status"] == "not_out"][0]
+        # It airs in a quarter of an hour and runs for three. The first copy is there soon after, and it is a small one.
+        self.world("clock", advance="70m")
+        self.eventually(lambda: self.units(id)[coming]["status"] == "wanted")
+        u = self.eventually(lambda: "720p" in (self.units(id)[coming]["said"] or "") and self.units(id)[coming])
+        self.assertIn("if nothing better comes", u["said"])
+        self.world("clock", advance="25m")
+        u = self.ready(id, coming)
+        self.assertEqual(u["file"]["look"], "1080p")
+        self.assertEqual(len(self.on_disk(self.tv)), 1)
+
+    def test_a_whole_show_does_not_flood_the_line_and_something_new_goes_first(self):
+        self.world("sab", seconds=600)
+        show = self.ask_for("late-with-odalys")
+        self.eventually(lambda: len(self.orders()["now"]) >= 6, wait=40)
+        self.never(lambda: len(self.orders()["now"]) > 8, wait=5)
+        parcels = [r for r in self.world.asked("newznab") if (r.get("query") or {}).get("t") == "get"]
+        self.assertLess(len(parcels), 10)
+        self.assertGreater(len([u for u in self.units(show).values() if u["status"] == "wanted"]), 10)
+        next = self.orders()["next"]
+        self.assertTrue(next and "Found" in next[0]["said"], next)
+        # Somebody wants a film tonight.
+        film = self.ask_for("copperwing")
+        at = self.eventually(lambda: [i for i, o in enumerate(self.orders()["now"]) if o["title"]["id"] == film])[0]
+        self.assertLess(at, 8)
+        self.world("sab", seconds=0.2)
+        self.ready(film)
+        self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("wanted", "ordered", "fetching", "filing")], wait=120, every=0.5)
 
 
 if __name__ == "__main__":

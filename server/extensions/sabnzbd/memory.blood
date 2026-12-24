@@ -10,7 +10,9 @@ struct Memory {
     history: Vec<std.json.Value> = []     // and what was in it
     archived: Vec<std.json.Value> = []
     jobs: Vec<Known> = []
+    rested: Vec<Known> = []               // not seen for some looks. Should one turn up after all, it is known again
     leaving: Vec<str> = []                // let go while SABnzbd was still busy with them
+    seen_at: u64 = 0                      // when all of it was last looked at, on the clock that only runs
     setup: Option<Setup> = .None
     setup_at: u64 = 0
 }
@@ -29,6 +31,7 @@ fn Known.used(mut k: Known, word: str) {
     k.tried.push(word.clone())
 }
 const ABSENT: u32 = 3
+const RESTED: u64 = 20
 
 fn open_memory(kit: arrtery.Kit) -> std.sync.Mutex<Memory> {
     let own = (kit.settings.get("category") ?? "").trim()
@@ -36,16 +39,27 @@ fn open_memory(kit: arrtery.Kit) -> std.sync.Mutex<Memory> {
 }
 fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
 
+/// A look asks for the files of each job right after it saw all of them. Nothing shows before a job is finished, so for
+/// one that was still busy a moment ago SABnzbd need not be asked again.
+fn Memory.is_busy(m: Memory, order: str, now: u64) -> bool {
+    now < m.seen_at + 500_000_000 && m.find(order) is .Some(k) && k.absent == 0 && k.last is .Some(j) && j.state is .Working { .. } | .Waiting { .. }
+}
 fn Memory.find(m: Memory, order: str) -> Option<Known> { m.jobs.find({ k => k.order == order }) }
 /// Changes what is known of an order, beginning with nothing.
 fn Memory.know(mut m: Memory, order: str, how: |mut Known| -> ()) {
     let at = m.jobs.find_index({ k => k.order == order }) ?? m.jobs.len()
-    if at == m.jobs.len() { m.jobs.push(Known { order: order.clone(), nzo: "" }) }
+    if at == m.jobs.len() {
+        // The passwords that are still to be tried must outlive a client that takes its time between two lists.
+        let was = m.rested.find({ k => k.order == order }) ?? Known { order: order.clone(), nzo: "" }
+        m.rested.retain({ k => k.order != order })
+        m.jobs.push(Known { absent: 0, ..was })
+    }
     how(mut m.jobs[at])
 }
 fn Memory.forget(mut m: Memory, order: str) {
     let nzos = m.jobs.filter({ k => k.order == order }).map({ k => k.nzo.clone() })
     m.jobs.retain({ k => k.order != order })
+    m.rested.retain({ k => k.order != order })
     m.archived.retain({ s => read_name(text(s, "name")).1 != order && !nzos.contains(text(s, "nzo_id")) })
 }
 
@@ -61,6 +75,8 @@ fn Memory.missed(mut m: Memory, here: Vec<Entry>) -> Vec<arrtery.Job> {
         }
     }
     for k in mut m.jobs { if !here.any({ e => e.order == k.order }) { k.absent += 1 } }
+    m.rested.append_cloned(m.jobs.filter({ k => k.absent >= ABSENT }))
+    while m.rested.len() > RESTED { let _ = m.rested.try_remove(0) }
     m.jobs.retain({ k => k.absent < ABSENT })
     let out: Vec<arrtery.Job> = []
     for k in m.jobs { if k.absent > 0 && k.last is .Some(j) { out.push(j.clone()) } }
