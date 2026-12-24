@@ -338,8 +338,48 @@ test "a messenger hears of each thing once, and only from the day it was connect
             let _ = note_ready(NOW + 30)?
         }
         assert untold(bell)?.map({ n => (n.worth, n.what.clone(), n.who.clone()) }) == [(core.Topic.Ready, "Moth Season", "Noor")]
-        note_need("needs c1", "The downloader is full.", NOW + 40)?
-        note_need("needs c1", "The downloader is full.", NOW + 50)?
+        note_need("needs c1", .Needs, "The downloader is full.", NOW + 40)?
+        note_need("needs c1", .Needs, "The downloader is full.", NOW + 50)?
         assert untold(bell)?.len() == 2
+    } }
+}
+
+/// What a messenger would be told now, and from now on not any more.
+fn told_now(c: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    while note_ready(NOW)? {}
+    let all = untold(c)?
+    if all.get_view(0) is .Some(_) { notified(c, all[all.len() - 1].id)? }
+    all.map({ n => "${n.extent} ${n.part}" })
+}
+test "of a back catalogue a messenger hears of the first episode and of the last, and of a new episode each time" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let c = linked("webhook")?
+        assert untold(c)?.is_empty() && want_title(t, .Season { season: 1 }, NOW)?
+        let _ = set_roots([Root { id: "tv", path: "/tv", mark: "x" }], false, 1)?
+        let mine = folio(t)? ?? return
+        let first = mine.units.filter({ u => u.season() == .Some(1) }).map({ u => u.id.n })
+        for i in 0..first.len() {
+            let id = put(t, first[i], "$i.mkv")?
+            let _ = native.run(sql"UPDATE file SET brought_by = 1 WHERE id = $id")?
+            let said = told_now(c)?
+            assert "$i $said" == "$i ${if i == 0 { ["Extent.First season 1, episode 1"].to_vec() } else if i + 1 == first.len() { ["Extent.All all of season 1"].to_vec() } else { Vec<str>.new() }}"
+        }
+    } }
+}
+test "what is found and what is ready of one show is one line a day, but a line that names what was deleted stays" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        for u in 1u64..=4 { tell([core.News { at: NOW + u * 60, what: .Here, said: "It is ready.", title: .Some(t), units: [core.UnitId { n: u }] }])? }
+        assert said()? == ["4 episodes of Harbour Lights are ready to watch."]
+        // Of the next day, or of another copy of the same, it is a line of its own.
+        tell([core.News { at: NOW + 86_400, what: .Here, said: "Ready.", title: .Some(t), units: [core.UnitId { n: 5 }] }])?
+        tell([core.News { at: NOW + 86_460, what: .Here, said: "Ready again.", title: .Some(t), units: [core.UnitId { n: 5 }] }])?
+        tell([core.News { at: NOW + 86_520, what: .Here, said: "It took the place of “x.mkv”, which was deleted.", title: .Some(t), units: [core.UnitId { n: 6 }] }])?
+        tell([core.News { at: NOW + 86_580, what: .Here, said: "Ready.", title: .Some(t), units: [core.UnitId { n: 7 }] }])?
+        assert said()?.len() == 5
+        let film = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Ember" }, 10)?
+        for u in 101u64..=102 { tell([core.News { at: NOW, what: .Ordered, said: "Ember was found.", title: .Some(film), units: [core.UnitId { n: u }] }])? }
+        assert said()?.len() == 7
     } }
 }
