@@ -76,19 +76,22 @@ fn abroad() -> store.Abroad needs { native.Db, Roots, Desks } fails { native.DbT
     let all = store.connections()?
     let away = roots_away()?
     let roots = store.roots()?.map({ r => r.id.clone() })
+    let new = store.looks()?.filter({ l => l.swept == 0 }).map({ l => l.id.clone() })
     store.Abroad {
         desks: desks_of(all, Desks.all()), names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
-        films: kept_from(.Film, all, roots, away), shows: kept_from(.Show, all, roots, away), away, busy: store.orders_waiting()? >= LINE
+        films: kept_from(.Film, all, roots, away, new), shows: kept_from(.Show, all, roots, away, new), away, busy: store.orders_waiting()? >= LINE
     }
 }
-/// Why nothing of a kind can be looked for, or would have nowhere to go. Empty: it can.
-fn kept_from(kind: arrtery.Kind, all: Vec<store.Linked>, roots: Vec<str>, away: Vec<str>) -> str {
+/// Why nothing of a kind can be looked for, or would have nowhere to go. Empty: it can. `new`: roots that were never gone
+/// through to the end.
+fn kept_from(kind: arrtery.Kind, all: Vec<store.Linked>, roots: Vec<str>, away: Vec<str>, new: Vec<str>) -> str {
     let sources = all.filter({ c => is_source(c) })
     let root = store.root_of(kind)
     if sources.is_empty() { return "arrtery has nowhere to look yet. Connect a site that knows what exists, in Settings." }
     if !all.any({ c => is_grabber(c) }) { return "There is nothing to download with yet. Connect a downloader in Settings." }
     if !roots.contains(root) { return "There is no folder for ${what_is_in(root)} yet. Choose one in Settings." }
     if away.contains(root) { return "The disk with your ${what_is_in(root)} is not there. Nothing is fetched until it is back." }
+    if new.contains(root) { return "arrtery is still going through the folder with your ${what_is_in(root)}. What is in it already need not be fetched." }
     let well = sources.filter({ c => c.connection.snag is .None })
     if !well.is_empty() { return "" }
     if sources[0].connection.snag is .Some(s) { "Nobody can be asked right now. ${sources[0].connection.name}: ${s.said}" } else { "" }

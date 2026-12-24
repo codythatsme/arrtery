@@ -21,6 +21,38 @@ test "what is wanted and not here is sought, and so is another copy of what is h
         assert sought_ids()?.is_empty() && title_of(core.UnitId { n: 3 })? is .None
     } }
 }
+test "a stranger is one until somebody knows what it is, or was asked" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        for (folder, name) in [("Harbour Nine", ""), ("", "Ember.2019.mkv")] {
+            let id = native.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ('films', $folder, $name, 5) RETURNING id")?
+            let _ = native.run(sql"INSERT INTO newcomer_file(root, path, bytes, newcomer) VALUES ('films', ${if folder == "" { name } else { "$folder/a.mkv" }}, 7, $id)")?
+        }
+        let all = strangers("films")?
+        assert all.map({ s => s.called.clone() }) == ["Harbour Nine", "Ember.2019.mkv"] && strangers("tv")?.is_empty()
+        assert !all[0].asked && is_strange(all[0])? && is_strange(all[1])?
+        ask_newcomer(all[0].id, "Which one is it?", [], 6)?
+        assert !is_strange(all[0])? && strangers("films")?[0].asked
+        settle_newcomer(all[1].id, t, [], [], 7)?
+        assert !is_strange(all[1])? && strangers("films")?.len() == 1
+    } }
+}
+fn begun(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } { beginnings(.None, now)?.map({ d => d.title.n }) }
+test "what was just asked for is told from what is only due again" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let known = library()?
+        let bare = ask_for(NewTitle { kind: .Film, lead: "tmdb", name: "", ids: pairs(["tmdb 5"]) }, .All, .None, NOW)?
+        assert begun(NOW)? == [bare.n] && beginnings(.Some(known), NOW)?.is_empty()
+        // A name and a picture are only a beginning.
+        let _ = keep_facts(bare, "tmdb", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Ember", year: .Some(2019) } }, false, NOW)?
+        assert begun(NOW)?.is_empty()
+        ask_soon(bare)?
+        assert begun(NOW)? == [bare.n]
+        // Nobody answered. It is left in peace, but not by whoever has its video in hand.
+        ask_later(bare, NOW + 60)?
+        assert begun(NOW)?.is_empty() && beginnings(.Some(bare), NOW)?.len() == 1 && begun(NOW + 61)? == [bare.n]
+    } }
+}
 test "a hunt is kept whole, and forgotten when somebody new can be asked" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
