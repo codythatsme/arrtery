@@ -121,7 +121,7 @@ A finished file is opened before it moves. What is on the screen is the truth, a
 | | |
 |---|---|
 | **Damaged**: it is broken | it does not open, has no picture, does not say how long it is, or more than a hundredth of it should come behind its end and does not |
-| **Unfit**: it is whole, and something else than it said | it runs for less than half or more than two and a half times what the lists say, is less sharp than its name (a "1080p" that is 720p inside), is much smaller than its post, has no sound although it was made after 1930, is locked by whoever sold it, or is of a kind nobody can look into |
+| **Unfit**: it is whole, and something else than it said | it runs for less than half or more than two and a half times what the lists say, is less sharp than its name (a "1080p" that is 720p inside), is much smaller than its post, has no sound although it was made in 1930 or later, is locked by whoever sold it, or is of a kind nobody can look into |
 
 Either way that post is not tried again anywhere. A file that is sharper than it said is welcome, and is called what it is.
 
@@ -135,23 +135,23 @@ Either way that post is not tried again anywhere. A file that is sharper than it
 
 ### Moving files
 
-`app.Disk.Rooted` is `core.Disk` over the two roots and the folder of one grabber. It promises this:
+`app.Disk.Rooted` is `core.Disk` over the two roots and the folders of the grabbers. It promises this:
 
 - **At any moment a name in the library is what it was before, or all of the new file.** On one disk a file is renamed, or gets a second name when its grabber still uses it. Everywhere else it is copied to a hidden name beside its place, flushed, compared in size, given the rights of its new folder, and then renamed. The original goes last.
 - **Nothing is written over**, except the file an order was meant to replace, and that one only while it is still the file arrtery knows. The new one is proven and in its place before the old one goes. Hours can pass between choosing a place and using it, so the disk refuses in the same step as the move, and another place is chosen.
-- **What a crash leaves half written** is called `.arrtery-<which arrtery>-<hash>.part`. No walk takes it for a video and no media server looks at it. Whoever does the same copy again finds it by its name and begins anew. Any other goes when the root is gone through; that of another arrtery only after two days, because it may be writing.
+- **What a crash leaves half written** is called `.arrtery-<which arrtery>-<hash>.part`. It is hidden and its ending is no video's, so neither our own walks nor media servers take it for one. Whoever does the same copy again finds it by its name and begins anew. Any other goes when the root is gone through; that of another arrtery only after two days, because it may be writing.
 - **"Nothing is there" is only believed of a disk that is there.** What is at a place is believed at once, but before a "no" and before anything is written, our file at the top of the root is read again. In a grabber's folder it is enough that the folder is there and nothing should be mounted on it.
 - **A grabber is trusted in its own folder only**: the one it names itself (`View.puts`), as `app.Overheard` hears it, and any folder with the number of one of our orders in its name. `arrtery.MACHINE` is not a root for anything else. No link in there is followed, moved or copied. In the library links are the owner's, who may have spread it over several disks, and they lead where they led when it was gone through; only the link goes when one is taken away.
 - **Folders and files get the rights of the folder around them**, so whoever looks after the library can look after what is new in it. A file never loses a right it had.
 
 `server/app/kill/kill.py` proves it: it ends arrtery with `SIGKILL` before and after each step of eight downloads, twice in a row, and looks at every file each time.
 
-**Over a network** the same steps hold, for these reasons:
+**Over a network** the same steps should hold. This was reasoned through and not tried on a real share:
 
 | | |
 |---|---|
 | SMB has no hard links | a copy is made. The space is needed twice for as long as the grabber keeps its own |
-| SMB, NFS and exFAT cannot refuse a taken name in the same step as a rename | a second name is made and the first one removed, which can. Where there are no second names either, somebody looks right before. The gap is a moment, and only somebody using exactly that name in it would lose a file |
+| Not every disk can refuse a taken name in the same step as a rename: NFS, exFAT and some SMB servers | a second name is made and the first one removed, which can. Where there are no second names either, somebody looks right before. The gap is a moment, and only somebody using exactly that name in it would lose a file |
 | Times come in steps of a second or two | they are never compared between disks. Whether a file changed during a copy is asked of the same disk twice |
 | A file that is being played cannot be replaced or deleted | the disk says so, or says "not allowed" in a folder where arrtery may write. Both are taken for "in use", and it is tried again at every look |
 | Asking what a file is takes milliseconds | no list is made of a library to file something: a filing asks about its own few places |
