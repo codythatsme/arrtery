@@ -61,7 +61,8 @@ class Articles(Ours):
         self.servers(("news2", {"reserve": "true"}))
         self.only(lacks=5, server="news")
         self.ready(self.ask_for("copperwing"))
-        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (19, 5))
+        # Of what is there for repairs it reads the smallest file, which says what the others are called.
+        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (20, 5))
         self.assertEqual(self.blamed(), [])
 
     def test_a_reserve_is_not_asked_while_nothing_is_missing(self):

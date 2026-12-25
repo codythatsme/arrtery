@@ -57,9 +57,9 @@ pub layer DiskOfTheWorld(free_gb: u64): native.Disk needs { native.Disk, Strings
         Strings.passes("after disk.copy")
     }
 }
-/// The same for the bench of an engine. It finds the disk full when a test says so, and each step that a crash could tear
+/// The same for the bench of an engine, whose folder is `work`. It has the room that the disks above have. It finds the disk full when a test says so, and each step that a crash could tear
 /// apart has a name.
-pub layer BenchOfTheWorld(free_gb: u64): arrtery.Bench needs { arrtery.Bench, Strings } {
+pub layer BenchOfTheWorld(work: str): arrtery.Bench needs { arrtery.Bench, native.Disk, Strings } {
     fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
     fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
     fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
@@ -88,7 +88,9 @@ pub layer BenchOfTheWorld(free_gb: u64): arrtery.Bench needs { arrtery.Bench, St
     }
     fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
         let real = arrtery.Bench.room(shelf)?
-        if Strings.full() { arrtery.Room { free: 0, all: real.all } } else if free_gb == 0 { real } else { arrtery.Room { free: free_gb * 1_000_000_000, all: 4_000_000_000_000 } }
+        if Strings.full() { return arrtery.Room { free: 0, all: real.all } }
+        // The first answer says that the folder is there.
+        if shelf == .Work && (try native.Disk.room(work)) is .Ok(r) { arrtery.Room { free: r.free, all: r.total } } else { real }
     }
 }
 /// The world keeps films, shows and downloads in folders with these names.
