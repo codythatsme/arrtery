@@ -12,7 +12,9 @@ const MEMORY: u64 = 134_217_728
 /// How it ended.
 enum End {
     Whole { folder: str, size: u64 }
-    More { blocks: u64, each: u64 }       // so many more blocks are needed for repairs, and how large they are
+    /// So many more blocks are needed for repairs, how large they are, and which file they are for. `needed`: without them it
+    /// is no good. Otherwise it goes on as it is when nobody has any, and what is `torn` is left out.
+    More { blocks: u64, each: u64, of: str, needed: bool, torn: Vec<str> }
     Bad { fault: arrtery.Fault }
     Later { on: arrtery.Snag, ours: bool }   // something is in the way. `ours`: it is certain that the post is not to blame
     Stopped
@@ -20,6 +22,8 @@ enum End {
 /// Mending may take so long, and a second more for each megabyte. Whoever is slower than that by himself has a disk that is of no
 /// use, and somebody who wants to keep us busy for days with a few kilobytes cannot.
 const LONGEST_NS: u64 = 1_800_000_000_000
+/// `bytes` is what a list says, and that may be any number.
+fn longest_for(bytes: u64) -> u64 { LONGEST_NS + std.num.min(bytes, 1_000_000_000_000_000) / 1_000 * 1_000_000 }
 /// Time that nobody asked for in between is not counted: a laptop may have slept.
 const GLANCE_NS: u64 = 10_000_000_000
 
@@ -31,7 +35,7 @@ fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
         if next is .Some(k) {
             let key = board.with { mut b => if b.by_id(k.id) is .Some(i) { b.jobs[i].key } else { 0 } }
             if !dare(own, board, key) { ring(bell, 64); continue }
-            let end = try { provide { Watched(board, key, LONGEST_NS + k.bytes / 1_000 * 1_000_000), Written(own, board, key) } {
+            let end = try { provide { Watched(board, key, longest_for(k.bytes)), Written(own, board, key) } {
                 let end = mend_one(own, k, board, key)?
                 if end is .Stopped && Patience.lost() { End.Bad { fault: arrtery.Fault { flaw: .Unfit, said: "To put it together takes far longer than it should for anything of its size." } } } else { end }
             } } catch { e => .Later { on: e, ours: false } }
@@ -115,9 +119,11 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
         remember(own, board, key, now)?
     }
     if !now.mended {
-        let there = what_is_there(top.below(IN), board, key)?
-        let end = provide { Repairs(top.below(IN)) } { check(there, board, key)? }
-        if end is .Some(e) { return e }
+        let r = provide { Repairs(top.below(IN)) } { check(top.below(IN), board, key)? }
+        match r {
+            .Ends { end } => return end
+            .Right { torn } => now.torn = torn
+        }
         now.mended = true
         remember(own, board, key, now)?
     }
@@ -142,6 +148,7 @@ fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { a
     board.with { mut b => { if b.find(key) is .Some(i) {
         b.jobs[i].kept.touched = k.touched
         b.jobs[i].kept.mended = k.mended
+        b.jobs[i].kept.torn = k.torn.clone()
         b.jobs[i].kept.stage = k.stage.clone()
         b.jobs[i].kept.folder = k.folder.clone()
         b.jobs[i].kept.size = k.size
@@ -162,11 +169,13 @@ fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs {
     if gone { arrtery.Bench.remove(drawer(own, k.id))? }
 }
 
-/// Every file that lies there. Of those that came as they are, it is known which pieces are right.
+/// Every file that lies there. Of those that came as they are, it is known which pieces are right. That goes by their names, so
+/// it does not hold for those that somebody who mends may have given another one, in this life or in the one before.
 fn what_is_there(at: arrtery.Spot, board: std.sync.Mutex<Board>, key: u64) -> Vec<par2.There> needs { arrtery.Bench } fails { arrtery.Snag } {
     let known: std.BTreeMap<str, par2.There> = std.BTreeMap.new()
-    let pieces: Vec<par2.There> = board.with { mut b => b.on(key, []) { mut p => p.pieces() } }
-    for x in pieces { known.insert(x.name.clone(), x.clone()) }
+    let pieces: Vec<par2.There> = board.with { mut b => if b.find(key) is .Some(i) && b.jobs[i].anew { [] } else { b.on(key, []) { mut p => p.pieces() } } }
+    let stirred: Vec<str> = board.with { mut b => if b.find(key) is .Some(i) { b.jobs[i].stirred.clone() } else { [] } }
+    for x in pieces { if !stirred.contains(x.name) { known.insert(x.name.clone(), x.clone()) } }
     let out: Vec<par2.There> = []
     for o in all_below(at, "", 0)? {
         let x = known.remove(o.path) ?? par2.There { name: o.path.clone(), bytes: o.bytes }
@@ -185,56 +194,136 @@ fn Post.pieces(p: Post) -> Vec<par2.There> {
     out
 }
 
-/// Whether all of it is right, and makes it so when it can. `.None`: it is.
-fn check(there: Vec<par2.There>, board: std.sync.Mutex<Board>, key: u64) -> Option<End> needs { par2.Bytes, par2.Folder, par2.Watch, std.tasks.Tasks } fails { arrtery.Snag } {
-    let how = par2.How { memory: MEMORY }
-    let sets = par2.read_sets(there)?
-    let holes = board.with { mut b => b.on(key, true) { mut p => p.has_holes() } }
-    let clear = sets.filter({ s => s.is_clear() })
-    let mended = false
-    for s in clear {
-        let set = s.clone()
-        let end: Option<End> = try {
-            let look = par2.look(set, there, how)?
-            let (missing, spares) = (look.missing(), set.spares())
-            // It may be about something that has nothing to do with this post.
-            if clear.len() > 1 && look.files.all({ x => x is .Gone }) && !set.files.any({ f => is_garbled(f, look) }) { continue }
-            if missing > spares {
-                if is_missed(set, look, holes)? { Option<End>.Some(.More { blocks: missing - spares, each: set.block }) } else {
-                    par2.put_names_right(set, look)?
-                    .None
-                }
-            } else {
-                let done = par2.mend(mut set, mut look, how)?
-                for name in done.left { par2.Folder.remove(name)? }
-                for name in done.drawn { if !unpack.is_archive(name, par2.Bytes.piece(name, 0, 16)?) { par2.Folder.remove(name)? } }
-                .None
-            }
-        } catch {
-            par2.Unmendable.Lacking { missing, spare } => .Some(.More { blocks: missing - std.num.min(missing, spare), each: set.block })
-            par2.Unmendable.Unsound => .Some(.Bad { fault: arrtery.Fault { flaw: .Damaged, said: "What was posted to repair it with contradicts itself." } })
-            par2.Unmendable.TooMuch { missing } => .Some(.Bad { fault: arrtery.Fault { flaw: .Damaged, said: "$missing pieces of it are missing, and to work out as many takes more memory than arrtery takes for it." } })
-            par2.Stopped {} => .Some(.Stopped)
-            arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
-        }
-        if end is .Some(e) { return .Some(e) }
-        mended = true
+/// What the sets in order vouch for: the files they describe, by their names and by their sums, and what those were put
+/// together from.
+struct Vouched { names: Vec<str> = [], sums: Vec<par2.Mark> = [] }
+fn Vouched.for_file(v: Vouched, f: par2.File) -> bool { v.sums.contains(f.whole) || v.names.contains(std.text.lower(f.name)) }
+/// `all`: it is in order, or will be. Otherwise only those count that are right as they are.
+fn Vouched.add(mut v: Vouched, set: par2.Set, look: par2.Look, all: bool) {
+    for i in 0..set.files.len() {
+        if !all && !(look.files[i] is .Whole | .Named { .. }) { continue }
+        v.names.push(std.text.lower(set.files[i].name))
+        v.sums.push(set.files[i].whole)
+        if look.files[i] is .Named { name } { v.names.push(std.text.lower(name)) }
     }
+    if !all { return }
+    // Those that a set only names cannot be repaired, and whether they are right it says by itself.
+    let others: Vec<str> = [ set.others[i].name.clone() for i in 0..set.others.len() if !(look.others[i] is .Whole | .Named { .. }) ]
+    for name in drawn_on(look) { if !others.contains(name) { v.names.push(std.text.lower(name)) } }
+}
+/// The files that hold any of its blocks.
+fn drawn_on(look: par2.Look) -> Vec<str> {
+    let used: Vec<bool> = Vec.filled(look.sources.len(), false)
+    for s in look.spots { if s is .Some(spot) { used[spot.source] = true } }
+    let out: Vec<str> = []
+    for k in 0..used.len() { if used[k] { for p in look.sources[k].parts { out.push(p.name.clone()) } } }
+    out
+}
+
+/// What a check comes to.
+enum Checked { Ends { end: End }, Right { torn: Vec<str> } }
+/// A set that has too little to repair all that it describes, and what it would take.
+struct Short { set: par2.Set, look: par2.Look, end: End }
+
+/// Whether all of it is right, and makes it so when it can. Every set is looked at before more is asked for, because one that
+/// is too small may stand beside one that is not. What has a hole in it is right only when a set says so: a film with noughts
+/// in the middle says how long it is and opens like any other.
+fn check(at: arrtery.Spot, board: std.sync.Mutex<Board>, key: u64) -> Checked needs { arrtery.Bench, par2.Bytes, par2.Folder, par2.Watch, std.tasks.Tasks } fails { arrtery.Snag } {
+    let how = par2.How { memory: MEMORY }
+    let there = what_is_there(at, board, key)?
+    let left: Vec<par2.Set> = par2.read_sets(there)?.filter({ s => s.is_clear() })
+    let (alone, vouched, some, short) = (left.len() < 2, Vouched {}, false, Vec.new<Short>())
+    let again = true
+    // What one set puts right may be what another lacked.
+    while again && !left.is_empty() {
+        again = false
+        let todo = std.mem.take(mut left)
+        short.clear()
+        for s in todo {
+            let set = s.clone()
+            if set.files.all({ f => is_trifle(f.name) || vouched.for_file(f) }) && some { continue }
+            let r = try {
+                let look = par2.look(set, there, how)?
+                let (missing, spares) = (look.missing(), set.spares())
+                if missing > spares {
+                    // It may be about something that has nothing to do with this post.
+                    if !alone && look.files.all({ x => x is .Gone }) && !set.files.any({ f => is_garbled(f, look) }) { continue }
+                    vouched.add(set, look, false)
+                    left.push(set.clone())
+                    short.push(Short { end: .More { blocks: missing - spares, each: set.block, of: "", needed: true, torn: [] }, set, look })
+                } else {
+                    let calm = look.is_whole()
+                    if !calm { stir(board, key, set, look) }
+                    vouched.add(set, look, true)
+                    let done = par2.mend(mut set, mut look, how)?
+                    for name in done.left { par2.Folder.remove(name)? }
+                    for name in done.drawn { if !unpack.is_archive(name, par2.Bytes.piece(name, 0, 16)?) { par2.Folder.remove(name)? } }
+                    some = true
+                    if !calm { again = true; there = what_is_there(at, board, key)? }
+                }
+                Option<Checked>.None
+            } catch {
+                par2.Unmendable.Lacking { missing, spare } => .Some(.Ends { end: .More { blocks: missing - std.num.min(missing, spare), each: s.block, of: name_in(s), needed: true, torn: [] } })
+                par2.Unmendable.Unsound => .Some(.Ends { end: .Bad { fault: arrtery.Fault { flaw: .Damaged, said: "What was posted to repair it with contradicts itself." } } })
+                par2.Unmendable.TooMuch { missing } => .Some(.Ends { end: .Bad { fault: arrtery.Fault { flaw: .Damaged, said: "$missing pieces of it are missing, and to work out as many takes more memory than arrtery takes for it." } } })
+                par2.Stopped {} => .Some(.Ends { end: .Stopped })
+                arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+            }
+            if r is .Some(c) { return c }
+        }
+        if short.is_empty() { break }
+    }
+    let holes: Holes = board.with { mut b => b.on(key, Holes { blank: true }) { mut p => p.holes() } }
+    let torn: Vec<str> = holes.torn.filter({ n => there.any({ t => t.name == n }) && !vouched.names.contains(std.text.lower(n)) })
+    for x in short {
+        if x.set.files.all({ f => is_trifle(f.name) || vouched.for_file(f) }) && some { continue }
+        if missed_in(x.set, x.look, torn, holes.blank, vouched)? is .Some(name) {
+            if x.end is .More { blocks, each, .. } { return .Ends { end: .More { blocks, each, of: name, needed: true, torn } } }
+        }
+        stir(board, key, x.set, x.look)
+        par2.put_names_right(x.set, x.look)?
+    }
+    let only_words = torn.all({ n => is_in(WORDS, n) })
     // Whatever describes the files did not come well, or describes others. Any more of it may do better.
-    if holes && !mended { .Some(.More { blocks: 1, each: 0 }) } else { .None }
+    if !torn.is_empty() && !(only_words && some) { return .Ends { end: .More { blocks: 1, each: 0, of: torn[0].clone(), needed: !only_words, torn } } }
+    if !some && short.is_empty() && (holes.blank || holes.papers) { return .Ends { end: .More { blocks: 1, each: 0, of: "", needed: holes.blank, torn } } }
+    .Right { torn }
+}
+/// The first thing it describes, to know its volumes by.
+fn name_in(s: par2.Set) -> str { if s.files.is_empty() { "" } else { s.files[0].name.clone() } }
+/// What this set touches may have other names from now on, or something else in it. It is said before anything happens.
+fn stir(board: std.sync.Mutex<Board>, key: u64, set: par2.Set, look: par2.Look) {
+    let names = drawn_on(look)
+    for f in set.files { names.push(f.name.clone()) }
+    board.with { mut b => { if b.find(key) is .Some(i) { for n in names { if !b.jobs[i].stirred.contains(n) { b.jobs[i].stirred.push(n.clone()) } } } } }
 }
 /// There is not enough to repair everything that a set describes. That matters only when something is broken, or did not come,
-/// that is worth it. A set may also name a sample that was never posted, or the film inside of the archives.
-fn is_missed(set: par2.Set, look: par2.Look, holes: bool) -> bool needs { par2.Bytes } fails { arrtery.Snag } {
+/// that is worth it, and the file it is about is the answer. A set may also name a sample that was never posted, or the film
+/// inside of the archives. `torn`: files with holes in them that nobody vouches for. `blank`: of some nothing came at all.
+fn missed_in(set: par2.Set, look: par2.Look, torn: Vec<str>, blank: bool, vouched: Vouched) -> Option<str> needs { par2.Bytes } fails { arrtery.Snag } {
     for i in 0..set.files.len() {
         let f = set.files[i]
-        if is_trifle(f.name) || !(look.files[i] is .Broken | .Gone) { continue }
-        if holes { return true }
-        if look.files[i] is .Gone && is_garbled(f, look) { return true }
+        if is_trifle(f.name) || !(look.files[i] is .Broken | .Gone) || vouched.for_file(f) { continue }
+        // It is known by the name it was posted with, as its volumes are.
+        let from = parts_of(f, look)
+        let posted = if from.is_empty() { f.name.clone() } else { from[0].clone() }
+        if blank || from.any({ n => torn.contains(n) }) { return .Some(posted) }
+        if look.files[i] is .Gone && is_garbled(f, look) { return .Some(posted) }
         // All that is listed came whole, so this one was posted broken, unless what was found of it lies in an archive.
-        if look.files[i] is .Broken && (unpack.is_archive(f.name, []) || !is_packed(f, look)?) { return true }
+        if look.files[i] is .Broken && (unpack.is_archive(f.name, []) || !is_packed(f, look)?) { return .Some(posted) }
     }
-    false
+    .None
+}
+/// Where the blocks of this file were found.
+fn parts_of(f: par2.File, look: par2.Look) -> Vec<str> {
+    let (seen, out): (Vec<u64>, Vec<str>) = ([], [])
+    for b in f.first..f.first + f.blocks {
+        let .Some(spot) = look.spots[b] else { continue }
+        if seen.contains(spot.source) { continue }
+        seen.push(spot.source)
+        for p in look.sources[spot.source].parts { out.push(p.name.clone()) }
+    }
+    out
 }
 /// Not one block of it is right, and yet there is something that goes by its name, or is as long and nothing else.
 fn is_garbled(f: par2.File, look: par2.Look) -> bool {
@@ -244,13 +333,7 @@ fn is_garbled(f: par2.File, look: par2.Look) -> bool {
     false
 }
 fn is_packed(f: par2.File, look: par2.Look) -> bool needs { par2.Bytes } fails { arrtery.Snag } {
-    let seen: Vec<u64> = []
-    for b in f.first..f.first + f.blocks {
-        let .Some(spot) = look.spots[b] else { continue }
-        if seen.contains(spot.source) { continue }
-        seen.push(spot.source)
-        for p in look.sources[spot.source].parts { if !unpack.is_archive(p.name, par2.Bytes.piece(p.name, 0, 16)?) { return false } }
-    }
+    for name in parts_of(f, look) { if !unpack.is_archive(name, par2.Bytes.piece(name, 0, 16)?) { return false } }
     true
 }
 
@@ -338,7 +421,8 @@ fn keep_what_counts(k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench } f
     let taken: std.BTreeMap<str, bool> = std.BTreeMap.new()
     for o in all_below(to, "", 0)? { taken.insert(std.text.lower(o.path), true) }
     for o in all_below(from, "", 0)? {
-        if par2.volume_in(o.path) is .Some(_) || is_trifle(o.path) || packed.contains(o.path) { continue }
+        // Nor what has a hole in it that nobody could mend. A film with one does not get here.
+        if par2.volume_in(o.path) is .Some(_) || is_trifle(o.path) || packed.contains(o.path) || k.torn.contains(o.path) { continue }
         // What is there for repairs may have a riddle for a name as well.
         if kind_of(arrtery.last_of(o.path)) is .Riddle && begins(first_of(from.below(o.path))?, b"PAR2\0PKT") { continue }
         if !taken.contains(std.text.lower(o.path)) { arrtery.Bench.rename(from.below(o.path), to.below(o.path))? }

@@ -1,0 +1,185 @@
+/// What a news server says to somebody who comes too often, and what the engine makes of servers in trouble: all of it with
+/// the whole engine, from an order to what is handed over.
+namespace usenet
+
+test "a server that allows fewer connections than were typed is not asked again and again, however it says so" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
+        let bytes = film(600_000, 1)
+        let all: Vec<(str, str, u64)> = []
+        for no in ["481 Authentication failed\r\n", "482 Session limit reached\r\n", "400 Try again later\r\n", ""] { all.push((no.clone(), "8", 4)); all.push((no.clone(), "20", 5)) }
+        let outcomes = std.tasks.par_map_dynamic(all, 1) { x =>
+            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([("connections", x.1.clone())]), OLD, 30_000, { all => all.clone() }, { mut r => { r.full = x.0.clone(); r.limit = x.2; r.takes_ms = 100 } })
+        }
+        for i in 0..all.len() {
+            let (no, typed, _) = all[i].clone()
+            let o = outcomes[i]
+            assert "$no $typed ${o.said}: ${first_wrong(o.film, bytes)}" == "$no $typed done: nothing"
+            // As many as were on their way when the first of them was told, and nobody after that.
+            assert "$no $typed ${o.refused} refused, ${o.refused <= 6}" == "$no $typed ${o.refused} refused, true" && o.most == all[i].2
+        }
+    } }
+}
+test "a server that hangs up after each article is not signed in to for each of them at once" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+        let bytes = film(120_000, 1)
+        let began = std.sys.Clock.now()
+        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 60_000, { all => all.clone() }, { mut r => { r.each = 1 } })
+        let took = (std.sys.Clock.now() - began) / 1_000_000_000
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
+        // Three connections: eight at first, and then one in four seconds.
+        assert "${o.calls} in $took s, ${o.calls <= 8 + took / DIAL_S + 1}" == "${o.calls} in $took s, true"
+    } }
+}
+/// One order that comes to nothing because the server is away, and is let go of. Then the server is back, and another is asked for.
+fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> Vec<str> needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+    provide { Usenet(servers([]), "/work") } { scope {
+        let work = fork { arrtery.Grabber.work() }
+        let out: Vec<str> = []
+        try {
+            std.sync.Shared.with_mutex(room) { mut r => { r.down = ["one.example"] } }
+            arrtery.Grabber.put(order_for("k1-1", body))?
+            out.push(until_settled("k1-1", 400, "waiting Cause.Offline: one.example does not answer.")?)
+            arrtery.Grabber.drop("k1-1", .Now)?
+            std.sync.Shared.with_mutex(room) { mut r => { r.down = [] } }
+            // The core hands over nothing as long as the engine says that nothing can move.
+            for _ in 0..6_000 {
+                if arrtery.Grabber.look()?.snag is .None { break }
+                std.sys.Clock.sleep(std.time.millis(100))
+            }
+            out.push("${arrtery.Grabber.look()?.snag is .None}")
+            arrtery.Grabber.put(order_for("k1-2", body))?
+            out.push(until_settled("k1-2", 6_000)?)
+        } catch { arrtery.Snag { said, .. } => out.push(said.clone()), arrtery.Fault { said, .. } => out.push(said.clone()) }
+        std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+        out
+    } }
+}
+test "trouble that is over does not keep the next order away for ever" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(90_000, 1))], 3_000, OLD) }
+        let said = provide { News(room), arrtery.Bench.Pretend(disk) } { after_a_bad_evening(room, body) }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert said == ["waiting Cause.Offline: one.example does not answer.", "true", "done"]
+    } }
+}
+/// Two servers, the second only for what the first lacks, and something that happens to them after so many articles.
+fn held_back(more: Vec<(str, str)>) -> arrtery.Kit {
+    let all: Vec<(str, str)> = [("address.2", "two.example"), ("name.2", "b"), ("password.2", "x"), ("connections.2", "2"), ("reserve.2", "true")]
+    all.append_cloned(more)
+    servers(all)
+}
+fn later(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, after: u64, ms: i64, what: |mut Newsroom| -> () from {}, then: |mut Newsroom| -> () from {}) needs { std.sys.Clock } {
+    wait_for_served(room, after)
+    std.sync.Shared.with_mutex(room) { mut r => what(mut r) }
+    std.sys.Clock.sleep(std.time.millis(ms))
+    std.sync.Shared.with_mutex(room) { mut r => then(mut r) }
+}
+fn with_an_event(bytes: Vec<u8>, kit: arrtery.Kit, looks: u64, at_first: |mut Newsroom| -> () from {}, after: u64, ms: i64, what: |mut Newsroom| -> () from {}, then: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 60 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+    let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
+    std.sync.Shared.with_mutex(room) { mut r => at_first(mut r) }
+    let said = scope {
+        let hand = fork { later(room, after, ms, what, then) }
+        let said = a_life(kit, room, disk, "k1-1", body, looks)
+        hand.join_ok()
+        said
+    }
+    let o = outcome(room, disk, said)
+    std.sync.Shared.release_mutex(move room)
+    std.sync.Shared.release_mutex(move disk)
+    o
+}
+test "one refused sign-in of the second server costs a quarter of an hour, and no film" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
+        let bytes = film(120_000, 1)
+        let lacks: Vec<(str, str)> = [ ("one.example", "p.0.$k@news.example") for k in [3u64, 9, 30] ]
+        // It is well again a few seconds after it said no.
+        let o = with_an_event(bytes, held_back([]), 200_000, { mut r => { r.locked = ["two.example"]; r.full = "481 Authentication failed\r\n"; r.lacks = lacks.clone() } }, 30, 8_000, { mut _r => {} }, { mut r => { r.locked = [] } })
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.by.count({ h => h == "two.example" }) == 3
+        // One that stays locked is not waited for all day. Nobody says that the upload is bad because of it.
+        let p = with_an_event(bytes, held_back([]), 400_000, { mut r => { r.locked = ["two.example"]; r.full = "481 Authentication failed\r\n"; r.lacks = lacks.clone() } }, 30, 1, { mut _r => {} }, { mut _r => {} })
+        assert p.said.starts_with("failed Flaw.Unasked: 3 of its 40 pieces are gone") && p.said.contains("two.example does not know this name") && p.refused <= 4
+    } }
+}
+test "a server that is held back is not asked for what the first one has, even when that one dies in the middle" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(50) } {
+        let bytes = film(300_000, 1)
+        let o = with_an_event(bytes, held_back([]), 200_000, { mut r => r.lacks = [("one.example", "p.0.2@news.example")] }, 40, 900_000, { mut r => { r.down = ["one.example"] } }, { mut r => { r.down = [] } })
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
+        assert o.by.count({ h => h == "two.example" }) == 1
+    } }
+}
+test "a line at home that is dead for a while condemns nothing" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(50) } {
+        let bytes = film(300_000, 1)
+        let both: Vec<(str, str)> = [("one.example", "p.0.2@news.example"), ("one.example", "p.0.90@news.example"), ("two.example", "p.0.4@news.example"), ("two.example", "p.0.91@news.example")]
+        let o = with_an_event(bytes, two_servers("3", "3"), 200_000, { mut r => r.lacks = both.clone() }, 30, 390_000, { mut r => { r.down = ["one.example", "two.example"] } }, { mut r => { r.down = [] } })
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
+    } }
+}
+/// The disk goes for a moment in the middle, and soon after that the server refuses everything for some seconds.
+fn a_router_that_restarts(bytes: Vec<u8>, at: u64) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 150 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+    let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
+    let said = scope {
+        let hand = fork {
+            wait_for_served(room, at)
+            std.sync.Shared.with_mutex(disk) { mut d => d.pull_out(.Work) }
+            std.sys.Clock.sleep(std.time.millis(3_000))
+            std.sync.Shared.with_mutex(disk) { mut d => { d.away = .None } }
+            std.sys.Clock.sleep(std.time.millis(6_000))
+            std.sync.Shared.with_mutex(room) { mut r => { r.refuses = .Some("503 Timeout, try again\r\n") } }
+            std.sys.Clock.sleep(std.time.millis(12_000))
+            std.sync.Shared.with_mutex(room) { mut r => { r.refuses = .None } }
+        }
+        let said = a_life(servers([]), room, disk, "k1-1", body, 60_000)
+        hand.join_ok()
+        said
+    }
+    let o = outcome(room, disk, said)
+    std.sync.Shared.release_mutex(move room)
+    std.sync.Shared.release_mutex(move disk)
+    o
+}
+test "a disk that is away for a moment and a server that refuses soon after leave nothing hanging" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let bytes = film(300_000, 1)
+        let all = std.tasks.par_map_dynamic([20u64, 35, 50], 1) { at => a_router_that_restarts(bytes, at) }
+        for o in all { assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" }
+    } }
+}
+test "a second server that lets nobody in does not hold up the first look" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let bytes = film(300_000, 1)
+        // Nothing is missing at the first but one of those that are asked about, and that one is there when it is asked for.
+        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], two_servers("3", "2"), OLD, 30_000, { all => all.clone() }, { mut r => { r.locked = ["two.example"]; r.full = "481 no\r\n"; r.stat_lacks = "p.0.5@news.example" } })
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
+    } }
+}
+test "a server that does not like several questions at once is asked one at a time" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+        let bytes = film(90_000, 1)
+        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 60_000, { all => all.clone() }, { mut r => { r.single = true } })
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
+        // Each of three finds out once.
+        assert "${o.calls}, ${o.calls <= 8}" == "${o.calls}, true"
+    } }
+}
+test "what breaks off in the middle was paid for all the same" {
+    provide { std.sys.Clock.Test } {
+        let (board, disk) = (std.sync.Mutex.new(Board.of([Server { allowance: .Some(1_000_000), ..somebody() }])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        board.with { mut b => b.jobs.push(job_of("a", 1, [("a.rar", 1)], 1)) }
+        let some = "=ybegin part=1 line=128 size=9000 name=a.rar\r\n=ypart begin=1 end=9000\r\n${"x".repeat(700)}"
+        let said = going_on(board, disk, [.Hears { bytes: b"BODY <a.rar.1@x>\r\n" }, told("222 0\r\n$some"), .HangsUp])
+        let used = board.with { mut b => b.desks[0].used }
+        std.sync.Shared.release_mutex(move disk)
+        close_board(move board)
+        assert "$said, $used" == "Why.Lost, asked what was not expected: 0, ${some.len()}"
+    }
+}
+test "what was used of a bought amount counts until more was bought" {
+    let u = Used { key: "a@x", of: 500, used: 499 }
+    assert u.still_counts(500) == 499 && u.still_counts(1_000) == 499 && u.still_counts(100) == 0
+}

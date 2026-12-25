@@ -182,7 +182,7 @@ fn open_book(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fai
                 b.last = std.num.max(b.last, k.seq)
                 b.jobs.push(Job { key: k.seq, kept: k.clone(), stage: match k.stage { "done" => .Done, "failed" => .Failed { fault: arrtery.Fault { flaw: flaw_of(k.flaw), said: k.said.clone() } }, _ => .Waiting } })
             }
-            for d in mut b.desks { if used.find({ u => u.key == key_of(d.server) && u.of == (d.server.allowance ?? 0) }) is .Some(u) { d.used = u.used } }
+            for d in mut b.desks { if used.find({ u => u.key == key_of(d.server) }) is .Some(u) { d.used = u.still_counts(d.server.allowance ?? 0) } }
             b.loaded = true
         }
     } }
@@ -223,6 +223,9 @@ fn forget_taken(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } 
 // ---- what was bought by the gigabyte
 
 @derive(Eq, Show, std.Json) struct Used { key: str, of: u64, used: u64 }
+/// What was bought is all of it together, so what was used of it still counts when the number has grown, and when somebody saved
+/// the same one again. A smaller one is about something else: whoever types what they have just bought means that alone.
+fn Used.still_counts(u: Used, bought: u64) -> u64 { if bought >= u.of { u.used } else { 0 } }
 @derive(std.Json) struct AllUsed { all: Vec<Used> }
 fn key_of(s: Server) -> str { "${s.name}@${s.address}" }
 fn used_at(own: str) -> arrtery.Spot { arrtery.Spot { shelf: .Home, path: "$own-used" } }
@@ -274,7 +277,7 @@ fn clear_away(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
     for t in arrtery.Bench.list(top)? { if !all.contains(t.name) { arrtery.Bench.remove(top.below(t.name))? } }
 }
 fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
-    let desks: Vec<u64> = board.with { mut b => { b.closing = false; for i in 0..b.desks.len() { b.desks[i].hands = 0; b.desks[i].dialing = 0; b.desks[i].coming = 0; b.desks[i].deaf = false; b.desks[i].proving = false }; b.desks.map({ d => d.server.connections }) } }
+    let desks: Vec<u64> = board.with { mut b => { b.closing = false; for i in 0..b.desks.len() { b.desks[i].hands = 0; b.desks[i].dialing = 0; b.desks[i].coming = 0; b.desks[i].deaf = false; b.desks[i].proving = false; b.desks[i].sour = [] }; b.desks.map({ d => d.server.connections }) } }
     let places = who_goes_where(desks)
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -441,6 +444,7 @@ fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std
         board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Waiting {
             b.jobs[i].came = 0
             b.jobs[i].born_ns = now
+            b.jobs[i].anew = b.jobs[i].kept.touched
             b.jobs[i].unwritten = true
             if p is .Some(_) {
                 if std.mem.take(mut p) is .Some(post) { b.jobs[i].opened(post, servers) }
@@ -468,7 +472,7 @@ fn step(board: std.sync.Mutex<Board>) -> Vec<u64> needs { std.sys.Clock } {
         for s in 0..all.len() { if all[s].hopeless { b.without(s, all) } }
         for i in 0..b.jobs.len() {
             if b.jobs[i].short is .Some(_) && (now >= b.jobs[i].short_until || now + 60 < b.jobs[i].short_until) { b.jobs[i].short = .None }
-            if b.jobs[i].go_on(now, b.desks.map({ d => d.deaf })) { b.jobs[i].unwritten = true }
+            if b.go_on(i, now) { b.jobs[i].unwritten = true }
             if b.jobs[i].has_proven_itself(now_ns) { b.jobs[i].proves_itself() }
             if b.jobs[i].unwritten { out.push(b.jobs[i].key) }
         }

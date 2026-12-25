@@ -82,7 +82,7 @@ fn Post.of(move list: nzb.List, servers: u64) -> Post {
     for _ in 0..servers { p.waits.push(std.VecDeque.new()); p.later.push([]) }
     for f in p.list.files {
         let kind = kind_of(f.name)
-        p.files.push(Growing { said: f.name.clone(), kind, wanted: !(kind is .Volume { .. }), first: f.first, count: f.count, bytes: f.bytes, lost: f.lost, sized: p.list.of_file(f).to_vec().all({ a => a.bytes > 0 }) })
+        p.files.push(Growing { said: f.name.clone(), kind, wanted: !(kind is .Volume { .. }), first: f.first, count: f.count, bytes: f.bytes, lost: f.lost, sized: are_sizes([ a.bytes for a in p.list.of_file(f) ]) })
     }
     // Without a short one that only describes the rest, the shortest of the others has to do. All of them say it.
     if !p.files.any({ g => g.kind is .Index }) { if p.shortest({ g => g.kind is .Volume { .. } }) is .Some(i) { p.describe_by(i) } }
@@ -94,6 +94,13 @@ fn Post.of(move list: nzb.List, servers: u64) -> Post {
     } }
     for i in 0..p.files.len() { if p.files[i].kind is .Plain { p.run(i, 0) } }
     p
+}
+/// Whether these can be how large articles are. All of a file are the same but the last. Some lists have the size of one or two
+/// and nonsense for the others, and what those come to says nothing about how much of the file there is.
+fn are_sizes(all: Vec<u64>) -> bool {
+    let most = all.fold(0u64, { a, x => std.num.max(a, x) })
+    let small = all.count({ x => x < most / 2 })
+    most > 0 && all.all({ x => x > 0 }) && (small == 0 || (small == 1 && all[all.len() - 1] < most / 2))
 }
 /// Everything of a file, from its `nth` article on.
 fn Post.run(mut p: Post, file: u64, nth: u64) {
@@ -112,13 +119,15 @@ fn Post.fresh(mut p: Post) -> Option<u64> {
     while p.runs_at < p.runs.len() {
         let r = p.runs[p.runs_at]
         if r.next >= r.end || !p.files[r.file].wanted { p.runs_at += 1; continue }
-        if p.state[r.next] == FRESH && p.lacks[r.next] == 0 { return .Some(r.next) }
+        if p.state[r.next] == FRESH && p.lacks[r.next] == 0 && !p.is_put_off(r.next) { return .Some(r.next) }
         p.runs[p.runs_at].next += 1
     }
     p.runs.clear()
     p.runs_at = 0
     .None
 }
+/// It waits in the line of those that come after all others.
+fn Post.is_put_off(p: Post, a: u64) -> bool { p.sores.contains(a) && p.later.any({ l => l.contains(a) }) }
 fn Post.shortest(p: Post, fits: |Growing| -> bool from {}) -> Option<u64> {
     let best: Option<u64> = .None
     for i in 0..p.files.len() {
@@ -193,13 +202,13 @@ fn next_server(lacks: u16, all: [Standing]) -> Option<u64> {
 fn bit(s: u64) -> u16 { 1u16 << std.num.min(s, 15).to_u16() }
 
 /// The next article for a server, if there is one. It is out from then on. `now`: seconds. `seen`: how many articles this
-/// server has answered for so far.
-fn Post.next(mut p: Post, s: u64, all: [Standing], now: u64 = 0, seen: u64 = 0) -> Option<u64> {
-    if s < p.waits.len() { while p.waits[s].pop_front() is .Some(a) { if p.state[a] == FRESH { return .Some(p.sent_for(a)) } } }
+/// server has answered for so far. `proven`: it handed out something of another post.
+fn Post.next(mut p: Post, s: u64, all: [Standing], now: u64 = 0, seen: u64 = 0, proven: bool = false) -> Option<u64> {
+    if s < p.waits.len() { while p.waits[s].pop_front() is .Some(a) { if p.sent_for(a) is .Some(x) { return .Some(x) } } }
     if !is_held_back(all, s) {
         if p.fresh() is .Some(a) {
             p.runs[p.runs_at].next += 1
-            return .Some(p.sent_for(a))
+            return p.sent_for(a)
         }
         // What waits for somebody who is away right now, another may have as well.
         for o in 0..p.waits.len() {
@@ -207,15 +216,18 @@ fn Post.next(mut p: Post, s: u64, all: [Standing], now: u64 = 0, seen: u64 = 0) 
             for _ in 0..p.waits[o].len() {
                 let a = p.waits[o].pop_front() ?? break
                 if p.state[a] != FRESH { continue }
-                if p.lacks[a] & bit(s) == 0 { return .Some(p.sent_for(a)) }
+                if p.lacks[a] & bit(s) == 0 { return p.sent_for(a) }
                 p.waits[o].push_back(a)
             }
-            if p.later[o].find_index({ a => p.lacks[a] & bit(s) == 0 }) is .Some(i) && p.later[o].try_remove(i) is .Some(a) { return .Some(p.sent_for(a)) }
+            while p.later[o].find_index({ a => p.lacks[a] & bit(s) == 0 }) is .Some(i) && p.later[o].try_remove(i) is .Some(a) { if p.sent_for(a) is .Some(x) { return .Some(x) } }
         }
     }
-    if p.ripe(s, now) is .Some(i) && (p.sore_of(p.later[s][i]).seen != seen || p.near(p.later[s][i]) is .None) && p.later[s].try_remove(i) is .Some(a) { return .Some(p.sent_for(a)) }
+    while p.ripe(s, now) is .Some(i) && !p.wants_proof(p.later[s][i], seen, proven) && p.later[s].try_remove(i) is .Some(a) { if p.sent_for(a) is .Some(x) { return .Some(x) } }
     .None
 }
+/// Nothing came from there since it was refused last, and something could: then that has to happen first. `proven`: something
+/// of another post did come from there.
+fn Post.wants_proof(p: Post, a: u64, seen: u64, proven: bool) -> bool { p.sore_of(a).seen == seen && (proven || p.near(a) is .Some(_)) }
 /// Where in the line of those with which this server had trouble the first is that may be asked for again.
 fn Post.ripe(p: Post, s: u64, now: u64) -> Option<u64> {
     if s >= p.later.len() { return .None }
@@ -239,8 +251,45 @@ fn Post.proof(p: Post, s: u64, now: u64, seen: u64) -> Option<u64> {
     if p.sore_of(p.later[s][i]).seen != seen { return .None }
     p.near(p.later[s][i])
 }
-/// Whether `proof` will say something, now or in a while.
-fn Post.will_prove(p: Post, s: u64) -> bool { s < p.later.len() && p.later[s].any({ a => p.near(a) is .Some(_) }) }
+/// The same, when nothing of this post is there to ask for. Then it has to be something of another.
+fn Post.wants_any_proof(p: Post, s: u64, now: u64, seen: u64) -> bool { p.ripe(s, now) is .Some(i) && p.sore_of(p.later[s][i]).seen == seen }
+/// Whether somebody will be asked for a proof, now or in a while. `proven`: there is something of another post to ask for.
+fn Post.will_prove(p: Post, s: u64, proven: bool) -> bool { s < p.later.len() && p.later[s].any({ a => proven || p.near(a) is .Some(_) }) }
+/// The server hands out others, and nothing of this one. Whatever it was to bring is asked for elsewhere.
+fn Post.spurned_by(mut p: Post, s: u64, all: [Standing]) {
+    if s >= p.waits.len() { return }
+    let its: Vec<u64> = []
+    while p.waits[s].pop_front() is .Some(a) { its.push(a) }
+    its.append_move(std.mem.take(mut p.later[s]))
+    // What waits for another server stays there. The rest is new, and only runs lead to it.
+    let lined: Vec<bool> = Vec.filled(p.state.len(), false)
+    for o in 0..p.waits.len() {
+        for k in 0..p.waits[o].len() { if p.waits[o].get(k) is .Some(x) { lined[x.to_owned()] = true } }
+        for a in p.later[o] { lined[a] = true }
+    }
+    while p.fresh() is .Some(a) {
+        p.runs[p.runs_at].next += 1
+        if !lined[a] { its.push(a) }
+    }
+    for a in its {
+        if p.state[a] != FRESH { continue }
+        let _ = p.sores.remove(a)
+        p.lacks[a] = p.lacks[a] | bit(s)
+        p.send_on(a, all)
+    }
+}
+/// Something of it is gone, and nobody asked this server for that.
+fn Post.might_have(p: Post, s: u64) -> bool {
+    for a in 0..p.state.len() { if p.state[a] == GONE && p.lacks[a] & bit(s) == 0 && !is_trifle(p.files[p.file_of(a)].called()) { return true } }
+    false
+}
+/// Whether something waits for this very server, and whether there is something that nobody was asked for yet.
+fn Post.has_line(p: Post, s: u64) -> bool { s < p.waits.len() && (p.waits[s].len() > 0 || !p.later[s].is_empty()) }
+fn Post.has_new(p: Post) -> bool {
+    for i in p.runs_at..p.runs.len() { if p.runs[i].next < p.runs[i].end && p.files[p.runs[i].file].wanted { return true } }
+    false
+}
+fn Post.is_out(p: Post, a: u64) -> bool { a < p.state.len() && p.state[a] == OUT }
 /// Whether `next` or `proof` would have something for this server. A connection that is opened for nothing is closed again,
 /// and somebody who does that all the time loses the account.
 fn Post.has_some(mut p: Post, s: u64, all: [Standing], now: u64) -> bool {
@@ -258,11 +307,13 @@ fn Post.has_some(mut p: Post, s: u64, all: [Standing], now: u64) -> bool {
     }
     false
 }
-fn Post.sent_for(mut p: Post, a: u64) -> u64 {
+/// `.None`: somebody is on it already, or it is settled. Whoever counted it twice would wait for it for ever.
+fn Post.sent_for(mut p: Post, a: u64) -> Option<u64> {
+    if p.state[a] != FRESH { return .None }
     p.state[a] = OUT
     p.got[a] = Got {}
     p.out += 1
-    a
+    .Some(a)
 }
 /// Nobody is on it any more. False: it was settled already.
 fn Post.back(mut p: Post, a: u64) -> bool {
@@ -317,11 +368,18 @@ fn Post.broke(mut p: Post, a: u64, s: u64, sore: bool, all: [Standing], now: u64
     p.later[s].push(a)
     blamed
 }
-/// Nobody waits for this server any more.
+/// Nobody waits for this server any more. What no other said it lacks goes back to where everything new comes from: those that
+/// are held back are asked for what the others lack, and not for what they have and cannot bring just now.
 fn Post.without(mut p: Post, s: u64, all: [Standing]) {
     if s >= p.waits.len() { return }
-    while p.waits[s].pop_front() is .Some(a) { if p.state[a] == FRESH { p.send_on(a, all) } }
-    for a in std.mem.take(mut p.later[s]) { p.send_on(a, all) }
+    let left: Vec<u64> = []
+    while p.waits[s].pop_front() is .Some(a) { left.push(a) }
+    left.append_move(std.mem.take(mut p.later[s]))
+    for a in left {
+        if p.state[a] != FRESH { continue }
+        let _ = p.sores.remove(a)
+        if p.lacks[a] == 0 { p.runs.push(one_of(p.file_of(a), a)) } else { p.send_on(a, all) }
+    }
 }
 /// Nobody has it. When it was posted a second time, that one is asked for.
 fn Post.give_up(mut p: Post, a: u64) {
@@ -329,6 +387,7 @@ fn Post.give_up(mut p: Post, a: u64) {
     let turn = (p.turns.lookup(a) ?? 0) + 1
     if turn <= p.others(a) {
         p.turns.insert(a, turn)
+        let _ = p.sores.remove(a)
         p.lacks[a] = 0
         p.run_first(one_of(f, a))
         return
@@ -598,6 +657,21 @@ fn Post.index_ready(mut p: Post) -> Option<par2.There> {
 /// Something is missing that ought to be there.
 fn Post.has_holes(p: Post) -> bool { p.files.any({ g => g.wanted && (g.here < g.count || g.gap() > 0 || (g.count == 0 && g.lost > 0)) && !is_trifle(g.called()) }) }
 
+/// What nobody brought.
+struct Holes {
+    torn: Vec<str> = []                   // files that lack something, by their names on the disk
+    blank: bool = false                   // of some nothing came at all
+    papers: bool = false                  // what describes the others did not come whole
+}
+fn Post.holes(p: Post) -> Holes {
+    let out = Holes {}
+    for g in p.files {
+        if !g.wanted || is_trifle(g.called()) || !(g.here < g.count || g.gap() > 0 || (g.count == 0 && g.lost > 0)) { continue }
+        if !(g.kind is .Plain) { out.papers = true } else if g.name == "" { out.blank = true } else { out.torn.push(g.name.clone()) }
+    }
+    out
+}
+
 /// What was given up is asked for once more, because it may have come meanwhile.
 fn Post.ask_again(mut p: Post) {
     for i in 0..p.files.len() {
@@ -613,19 +687,35 @@ fn Post.ask_again(mut p: Post) {
         }
     }
 }
-/// Volumes that together have `need` blocks and little more, to be fetched as well. False: there are not as many.
-fn Post.want_blocks(mut p: Post, need: u64) -> bool {
+/// Volumes that together have `need` blocks and little more, to be fetched as well. False: there are not as many. `of`: the file
+/// that lacks something. Where each has a set of its own, the volumes of the others are of no use to it.
+fn Post.want_blocks(mut p: Post, need: u64, of: str = "") -> bool {
+    let volumes = [ i for i in 0..p.files.len() if p.files[i].kind is .Volume { .. } && p.files[i].count > 0 ]
+    let its = volumes.filter({ i => belongs(p.files[i].said, of) })
+    if !its.is_empty() && p.want_some_of(need, its) { return true }
+    let nobodys = volumes.filter({ i => !p.files.any({ g => g.kind is .Plain && (belongs(p.files[i].said, g.said) || belongs(p.files[i].said, g.name)) }) })
+    if p.want_some_of(need, nobodys) { return true }
+    // When it has some of its own, those of the others say nothing about it. Without, nobody knows.
+    its.is_empty() && p.want_some_of(need, volumes)
+}
+/// "s01e02.vol0+1.par2" is about "s01e02.mkv", and not about "s01e021.mkv".
+fn belongs(volume: str, file: str) -> bool {
+    let v = par2.volume_in(arrtery.last_of(volume)) ?? return false
+    let (stem, name) = (std.text.lower(v.of), std.text.lower(arrtery.last_of(file)))
+    stem != "" && name.starts_with(stem) && (name.len() == stem.len() || !std.text.is_ascii_alnum(name.byte(stem.len())))
+}
+fn Post.want_some_of(mut p: Post, need: u64, volumes: Vec<u64>) -> bool {
     let left = need
     let all: Vec<(u64, u64)> = []         // how many blocks, and whose
-    for i in 0..p.files.len() {
+    for i in volumes {
         let g = p.files[i]
-        if g.wanted || g.count == 0 || g.gone > 0 { continue }
+        if g.wanted || g.gone > 0 { continue }
         if g.kind is .Volume { blocks } { all.push((if blocks > 0 { blocks } else if p.block > 0 { std.num.max(g.bytes / std.u64.saturating_add(p.block, p.block / 50 + 1), 1) } else { 1 }, i)) }
     }
     if all.fold(0u64, { s, x => std.u64.saturating_add(s, x.0) }) < need {
         // All there is, whole or not: some blocks of a volume with a hole in it are good.
         let some = false
-        for i in 0..p.files.len() { if !p.files[i].wanted && p.files[i].kind is .Volume { .. } && p.files[i].count > 0 { p.fetch_too(i); some = true } }
+        for i in volumes { if !p.files[i].wanted { p.fetch_too(i); some = true } }
         return some
     }
     all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => b.0.cmp(a.0) })

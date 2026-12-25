@@ -28,7 +28,11 @@ fn read_reply(line: [u8]) -> Option<Reply> {
 }
 @derive(Eq, Show) struct Barrier { why: Why, said: str }
 
-const LIMIT: [str; 8] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous"]
+const LIMIT: [str; 16] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous", "session limit", "sessions exceeded", "maximum session", "max session", "maximum login", "max login", "logins exceeded", "rate limit"]
+/// "Too many" of these are no connections. Whoever tries again soon after that keeps an account locked.
+const TRIES: [str; 6] = ["failed", "attempts", "password", "tries", "authentication failures", "invalid"]
+/// It lets nobody stay for longer than so long, and has nothing against somebody who comes back.
+const ANEW: [str; 4] = ["reconnect", "session time", "session expired", "session timed out"]
 const OVER: [str; 20] = ["depleted", "no traffic", "traffic left", "limit reached", "no more data", "expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]
 const KEPT_OUT: [str; 6] = ["ip address", "blocked", "banned", "different ip", "account sharing", "multiple ip"]
 /// Some have one answer for everything that may be wrong with an account: "502 Account suspended / Wrong username/password".
@@ -42,8 +46,9 @@ fn says(text: str, any: [str]) -> bool {
 fn barrier_for(r: Reply, s: Server) -> Barrier {
     let text = std.text.lower(r.said)
     let at = s.address
-    let own = quoted(r.said, s)
-    let words = if own == "" { "" } else if own.ends_with(".") || own.ends_with("!") || own.ends_with("?") { " It says: “$own”" } else { " It says: “$own”." }
+    let words = its_words(r.said, s)
+    if says(text, ANEW) { return Barrier { why: .Lost, said: "$at ended the connection.$words" } }
+    if says(text, LIMIT) && says(text, TRIES) { return Barrier { why: .Refused, said: "$at has had too many tries with a wrong name or password, and lets nobody in for a while.$words" } }
     if says(text, LIMIT) { return Barrier { why: .Crowded, said: "All connections of your account at $at are in use. Another program or another machine may be using it.$words" } }
     if says(text, KEPT_OUT) { return Barrier { why: .Shut, said: "$at does not let arrtery in from this address.$words" } }
     if says(text, OVER) && says(text, NAMELY) { return Barrier { why: .Refused, said: "$at says that the name or the password is wrong, or that your account has ended.$words" } }
@@ -54,6 +59,10 @@ fn barrier_for(r: Reply, s: Server) -> Barrier {
         c if c is 400 | 403 || (c >= 500 && c < 600) => Barrier { why: .Away, said: "$at has trouble of its own.$words" }
         _ => Barrier { why: .Away, said: "$at gave an answer that arrtery does not understand.$words" }
     }
+}
+fn its_words(said: str, s: Server) -> str {
+    let own = quoted(said, s)
+    if own == "" { "" } else if own.ends_with(".") || own.ends_with("!") || own.ends_with("?") { " It says: “$own”" } else { " It says: “$own”." }
 }
 /// Its own words, as far as they fit on one line, and never with the name or the password in it.
 fn quoted(said: str, s: Server) -> str {

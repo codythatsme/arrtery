@@ -8,10 +8,17 @@ const ROOM: u64 = 4
 const YOUNG_S: u64 = 3 * 3_600
 /// How long to wait before they are asked for again.
 const AGAIN_S: u64 = 600
-/// After this nobody waits for a server any more, when another one has a word on what is missing.
-const HOPELESS_S: u64 = 300
-/// So long after a server let in fewer than were said it is asked whether it takes more.
+/// So long after a server let in fewer than were said it is asked whether it takes one more.
 const MORE_AGAIN_S: u64 = 600
+/// However often connections break or are refused, and whatever comes in between: a server is dialed as often as it takes to
+/// open all of them twice, and from then on once in so many seconds. Whoever hears hundreds of passwords a minute locks the
+/// account.
+const DIAL_S: u64 = 4
+/// A look at what is there ends when nobody has answered for so long.
+const LOOK_S: u64 = 120
+/// So many articles of a post have to be refused one after the other, with others coming from there in between, until the
+/// server is taken to refuse all of it.
+const SPURNS: u64 = 5
 /// Fewer articles than this are fetched without looking first whether they are there.
 const FEW: u64 = 40
 /// How many questions go out at once, and how many in the second look.
@@ -43,8 +50,12 @@ struct Job {
     got: u64 = 0
     all: u64 = 0
     came: u64 = 0                         // articles, since its list was opened
+    from: u16 = 0                         // and which servers brought any, a bit for each
+    heard_at: u64 = 0                     // when somebody said last whether some of it is there
     born_ns: u64 = 0                      // when that was
     unproven: bool = false                // and nothing has shown yet that it does not end us
+    stirred: Vec<str> = []                // files that repairing may have changed, or given another name
+    anew: bool = false                    // and another life may have done that with any of them
 }
 /// The first look at a post: a few articles from all over it, and whether anybody has them.
 struct Look {
@@ -57,6 +68,19 @@ struct Look {
     proof: Vec<u64> = []                  // it looks hopeless, so these of them are asked for themselves, before that is said
 }
 
+/// A server would not hand over an article of a post. As long as nothing else of it came from there, others go first, and it has
+/// to be seen that the server hands out anything before it is asked for more of this one.
+struct Sour {
+    key: u64
+    times: u64 = 0
+    seen: u64 = 0                         // how many articles the server had answered for by then
+    left: u64 = 0                         // so many may be asked for before the next proof
+    again: u64 = 0
+}
+/// Whether a server may be asked for something of a post: as always, only after all others, as one of which it refused some
+/// although it is well, only for something that did come before, or not now.
+@derive(Copy, Eq) enum Leave { Free, Last, Sour, Proof, None }
+
 /// One server, and how it is.
 struct Desk {
     server: Server
@@ -65,6 +89,8 @@ struct Desk {
     shuts: u64 = 0                        // and how often altogether since the shift began
     asked: u64 = 0                        // when it said so last
     since: u64 = 0                        // and when first
+    dials: u64 = 0                        // how often it was dialed, less those that are long ago
+    dials_at: u64 = 0                     // up to when they were taken off
     hands: u64 = 0                        // connections that are open
     most: u64                             // how many it lets us have
     most_at: u64 = 0                      // and since when, if that is less than was said
@@ -75,6 +101,8 @@ struct Desk {
     served: u64 = 0                       // articles it has answered for, whether it had them or not
     deaf: bool = false                    // asked whether it has something it gives no answer, or a wrong one
     proving: bool = false                 // somebody asks it for something that did come before
+    good: Option<(str, u64)> = .None      // the last article it handed out, whatever that was a piece of, and its size
+    sour: Vec<Sour> = []                  // posts of which it refused something
 }
 
 struct Board {
@@ -87,9 +115,10 @@ struct Board {
     closing: bool = false                 // everybody goes home
 }
 
-/// What somebody is sent for. `shuts`: how often the server had turned us away by then.
+/// What somebody is sent for. `shuts`: how often the server had turned us away by then. `sour`: it has refused others of the
+/// same post, and is known to be well.
 enum Errand {
-    Fetch { key: u64, article: u64, name: str, bytes: u64, shuts: u64 }
+    Fetch { key: u64, article: u64, name: str, bytes: u64, shuts: u64, sour: bool = false }
     Ask { key: u64, which: Vec<u64>, names: Vec<str> }
     Prove { name: str, bytes: u64, shuts: u64 }   // one that did come, to see whether the server still hands out anything
 }
@@ -122,7 +151,7 @@ fn Desk.may_try(d: Desk, now: u64) -> bool {
     now < d.asked || now >= d.asked + b.pause(d.nth - std.num.min(d.nth, 1))
 }
 fn Desk.trouble(d: Desk) -> Option<Barrier> {
-    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${size_said(d.server.allowance ?? 0)}. Type the new number when you have bought more." }) }
+    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${size_said(d.server.allowance ?? 0)}. When you have bought more, add it to that number in Settings." }) }
     d.barrier.clone()
 }
 fn size_said(bytes: u64) -> str {
@@ -131,26 +160,46 @@ fn size_said(bytes: u64) -> str {
     let tenths = bytes / 100_000_000
     if tenths % 10 == 0 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
 }
+/// So long after its first no a server has to say it again before nobody waits for it any more. One no may be a mistake, and
+/// whoever has all connections of an account just now is done with them at some time.
+fn Barrier.is_borne_for(b: Barrier) -> u64 { match b.why { .Refused | .Shut | .Spent => 900, .Crowded => 3_600, .Wrong => 60, .Away | .Lost => 300 } }
+/// Nobody waits for it when another one can be asked. That is said right after a try that came to nothing, and never by the
+/// clock alone: it may have been well for a while, and nobody tried. When its pause is over it gets another chance.
+fn Desk.is_hopeless(d: Desk, now: u64) -> bool {
+    if d.is_used_up() { return true }
+    if d.barrier is .Some(x) { d.asked >= d.since + x.is_borne_for() && !d.may_try(now) } else { false }
+}
 fn Board.standing(b: Board, now: u64) -> Vec<Standing> {
     let all_out = b.desks.all({ d => d.is_out(now) })
-    b.desks.map({ d => {
-        let out = d.is_out(now)
-        // As long as nobody can be asked, nothing can be said about what is missing.
-        let lasting = d.is_used_up() || (d.barrier is .Some(x) && ((d.hands == 0 && (x.why is .Refused | .Shut | .Spent | .Wrong)) || now > d.since + HOPELESS_S))
-        Standing { reserve: d.server.reserve, up: !out, hopeless: out && lasting && !all_out }
-    } })
+    // As long as nobody can be asked, nothing can be said about what is missing.
+    b.desks.map({ d => Standing { reserve: d.server.reserve, up: !d.is_out(now), hopeless: !all_out && d.is_hopeless(now) } })
+}
+/// Whether it was not dialed too often of late, whatever came of that.
+fn Desk.is_rested(mut d: Desk, now: u64) -> bool {
+    // Somebody with many connections opens many, and that is no reason to be slow.
+    let each = std.num.max(d.server.connections * DIAL_S / 60, 1)
+    if now < d.dials_at { d.dials_at = now }
+    let passed = (now - d.dials_at) / DIAL_S
+    d.dials -= std.num.min(d.dials, std.u64.saturating_mul(passed, each))
+    d.dials_at = if d.dials == 0 { now } else { d.dials_at + passed * DIAL_S }
+    d.dials < d.server.connections * 2 + 2
 }
 /// Whether somebody may dial, who then says `welcomed` or `not_let_in`. As long as nobody is in, one goes first and the
-/// others wait: a server that is down or turns us away should not hear that from fifty at once.
+/// others wait: a server that is down or turns us away should not hear that from fifty at once. After that no more go at a
+/// time than are in, so that one that takes fewer than were said is not asked by all the others in the same moment.
 fn Board.may_dial(mut b: Board, s: u64, now: u64) -> bool {
     if s >= b.desks.len() { return false }
-    // Whoever had the others may be done with them by now.
-    if b.desks[s].most < b.desks[s].server.connections && (now < b.desks[s].most_at || now > b.desks[s].most_at + MORE_AGAIN_S) { b.desks[s].most = b.desks[s].server.connections }
-    if !b.desks[s].may_try(now) { return false }
+    let d = b.desks[s]
+    // Whoever had the others may be done with them by now. Then one more goes, and the next when that one is in.
+    let over = d.most < d.server.connections && (now < d.most_at || now > d.most_at + MORE_AGAIN_S)
+    let most = if over { d.most + 1 } else { d.most }
+    if !d.may_try(now) { return false }
     // Nor while nobody knows whether it does more than let us in.
-    let free = if b.desks[s].hands == 0 || b.desks[s].barrier is .Some(_) { b.desks[s].hands + b.desks[s].dialing == 0 } else { b.desks[s].hands + b.desks[s].dialing < b.desks[s].most }
-    if free { b.desks[s].dialing += 1 }
-    free
+    let free = if d.hands == 0 || d.barrier is .Some(_) { d.hands + d.dialing == 0 } else { d.dialing < d.hands && d.hands + d.dialing < most }
+    if !free || !b.desks[s].is_rested(now) { return false }
+    b.desks[s].dialing += 1
+    b.desks[s].dials += 1
+    true
 }
 /// It let somebody in. That alone does not say that it is well: one that then refuses every question is not called again
 /// and again because of it.
@@ -162,27 +211,39 @@ fn Board.welcomed(mut b: Board, s: u64) {
 }
 /// It handed out an article, or said that it has it not. So whatever was wrong is over, unless it was asked before that began.
 /// True: something was.
-fn Board.served(mut b: Board, s: u64, shuts: u64) -> bool {
+fn Board.served(mut b: Board, s: u64, shuts: u64, now: u64) -> bool {
     b.desks[s].served += 1
     if b.desks[s].barrier is .None || shuts < b.desks[s].shuts { return false }
+    let nobody = b.desks.all({ d => d.is_out(now) })
     b.desks[s].barrier = .None
     b.desks[s].nth = 0
+    // When all of them were away it was our own line. The others are well too, or have to show anew that they are not.
+    if nobody { for o in 0..b.desks.len() {
+        if b.desks[o].barrier is .Some(x) {
+            b.desks[o].since = now
+            if x.why is .Away | .Lost {
+                b.desks[o].nth = 1
+                b.desks[o].asked = now - std.num.min(now, x.pause(0))
+            }
+        }
+    } }
     true
 }
-/// It did not. `alone`: nobody else was in or on the way when this one dialed. If somebody was, it was us who had all the
-/// connections, even when they are through with their work by the time this one is back.
-fn Board.not_let_in(mut b: Board, s: u64, x: Barrier, alone: bool, now: u64) {
+/// It did not. `among`: how many of us were in when this one dialed. If somebody was, it was us who had all the connections,
+/// whatever it says: each server has its own word for that, and some only hang up. That holds even when the others are
+/// through with their work by the time this one is back.
+fn Board.not_let_in(mut b: Board, s: u64, x: Barrier, among: u64, now: u64) {
     b.desks[s].dialing -= std.num.min(b.desks[s].dialing, 1)
-    if x.why == .Crowded && !alone { b.desks[s].enough(now) } else { b.turned_away(s, x, now) }
+    if among > 0 { b.desks[s].enough(among, now) } else { b.turned_away(s, x, now) }
 }
 /// So many it does allow. The rest of us stay at home.
-fn Desk.enough(mut d: Desk, now: u64) {
-    d.most = std.num.max(d.hands, 1)
+fn Desk.enough(mut d: Desk, among: u64, now: u64) {
+    d.most = std.num.max(d.hands, among)
     d.most_at = now
 }
 /// It wants none of us, or not now. `now` is on the clock on the wall.
 fn Board.turned_away(mut b: Board, s: u64, x: Barrier, now: u64) {
-    if x.why == .Crowded && b.desks[s].hands > 0 { b.desks[s].enough(now); return }
+    if x.why == .Crowded && b.desks[s].hands > 0 { b.desks[s].enough(1, now); return }
     // Those who were in at the same time all come back with the same news, and that is one time and not eight.
     let late = b.desks[s].barrier is .Some(_) && !b.desks[s].may_try(now)
     if b.desks[s].barrier is .None { b.desks[s].since = now }
@@ -195,13 +256,19 @@ fn Board.turned_away(mut b: Board, s: u64, x: Barrier, now: u64) {
     let all = b.standing(now)
     if all[s].hopeless { b.without(s, all) }
 }
-/// Nobody waits for this one any longer.
+/// Nobody waits for this one any longer, neither for articles nor for a word on whether they are there.
 fn Board.without(mut b: Board, s: u64, all: [Standing]) {
-    for i in 0..b.jobs.len() { if b.jobs[i].post is .Some(_) {
-        let p = std.mem.take(mut b.jobs[i].post) ?? continue
-        p.without(s, all)
-        b.jobs[i].post = .Some(p)
-    } }
+    for i in 0..b.jobs.len() {
+        if b.jobs[i].post is .Some(_) {
+            let p = std.mem.take(mut b.jobs[i].post) ?? continue
+            p.without(s, all)
+            b.jobs[i].post = .Some(p)
+        }
+        if std.mem.take(mut b.jobs[i].look) is .Some(l) {
+            l.without(s, all)
+            b.jobs[i].look = .Some(l)
+        }
+    }
 }
 
 // ---- who is sent for what
@@ -209,8 +276,11 @@ fn Board.without(mut b: Board, s: u64, all: [Standing]) {
 fn Board.claim(mut b: Board, s: u64, now: u64) -> Option<Errand> {
     if b.storage is .Some(_) || s >= b.desks.len() || b.desks[s].is_used_up() { return .None }
     let all = b.standing(now)
-    for i in b.line() {
+    // Those of which it refused something come after all others. What comes of those says whether the server is well.
+    for sour in [false, true] { for i in b.line() {
         if b.jobs[i].short is .Some(_) { continue }
+        let may = b.leave_for(s, b.jobs[i].key, now)
+        if (may == .Free) == sour || may == .None { continue }
         match b.jobs[i].stage {
             .Looking => if !b.jobs[i].is_proving() {
                 if !b.desks[s].deaf && b.jobs[i].question(s, all) is .Some(e) { return .Some(e) }
@@ -221,23 +291,79 @@ fn Board.claim(mut b: Board, s: u64, now: u64) -> Option<Errand> {
         }
         // What is on its way costs as much as what is here.
         if b.desks[s].has_no_more() { return .None }
-        let e = b.jobs[i].fetch(s, all, now, b.desks[s]) ?? continue
+        let e = b.errand_for(i, s, all, now, may) ?? continue
         match e {
             .Fetch { bytes, .. } => b.desks[s].coming = std.u64.saturating_add(b.desks[s].coming, bytes)
             .Prove { bytes, .. } => { b.desks[s].coming = std.u64.saturating_add(b.desks[s].coming, bytes); b.desks[s].proving = true }
             .Ask { .. } => {}
         }
         return .Some(e)
-    }
+    } }
     .None
+}
+fn Board.errand_for(mut b: Board, i: u64, s: u64, all: [Standing], now: u64, may: Leave) -> Option<Errand> {
+    let e: Option<Errand> = .None
+    if may == .Proof {
+        let p = std.mem.take(mut b.jobs[i].post) ?? return .None
+        // Only when there is something it could be asked for after that.
+        if p.has_some(s, all, now) && b.desks[s].good is .Some((name, bytes)) { e = .Some(.Prove { name: name.clone(), bytes, shuts: b.desks[s].shuts }) }
+        b.jobs[i].post = .Some(p)
+        return e
+    }
+    e = b.jobs[i].fetch(s, all, now, b.desks[s], may == .Sour)
+    if may == .Sour && e is .Some(.Fetch { .. }) { b.desks[s].sour_one(b.jobs[i].key) { mut x => x.left -= std.num.min(x.left, 1) } }
+    e
+}
+fn Desk.sour_one(mut d: Desk, key: u64, act: |mut Sour| -> () from { act }) {
+    let k = d.sour.find_index({ x => x.key == key }) ?? return
+    let x = d.sour[k]
+    act(mut x)
+    d.sour[k] = x
+}
+fn Desk.forgive(mut d: Desk, key: u64) { d.sour.retain({ x => x.key != key }) }
+fn Board.leave_for(mut b: Board, s: u64, key: u64, now: u64) -> Leave {
+    let k = b.desks[s].sour.find_index({ x => x.key == key }) ?? return .Free
+    // Nothing ever came from there, so nobody knows whether it is the server or the post.
+    if b.desks[s].good is .None { return .Last }
+    let (x, served) = (b.desks[s].sour[k].clone(), b.desks[s].served)
+    if now < x.again && now + 3_600 >= x.again { return .None }
+    if served != x.seen {
+        // It is well. When it refuses one after the other of a post, not each of them is worth another proof.
+        b.desks[s].sour[k].seen = served
+        b.desks[s].sour[k].left = 1 << std.num.min(x.times / SPURNS, 6)
+        return .Sour
+    }
+    if x.left > 0 { .Sour } else if b.desks[s].proving { .None } else { .Proof }
+}
+/// It would not hand over an article of this post. True: it is well otherwise, so that is about the post.
+fn Board.soured(mut b: Board, s: u64, key: u64, known: bool, now: u64) -> bool {
+    let i = b.find(key) ?? return known
+    if !b.desks[s].sour.any({ x => x.key == key }) { b.desks[s].sour.push(Sour { key, seen: b.desks[s].served }); return known }
+    if !known { return false }
+    let fresh = b.jobs[i].from & bit(s) == 0
+    let gone = false
+    b.desks[s].sour_one(key) { mut x => {
+        x.times += 1
+        // Of a post of which nothing ever came from there the next ones are asked for later each time.
+        if fresh { x.again = now + (SORE_S << std.num.min(x.times - 1, 4)); gone = x.times >= SPURNS }
+    } }
+    if gone {
+        let all = b.standing(now)
+        b.on(key, ()) { mut p => p.spurned_by(s, all) }
+        b.desks[s].forgive(key)
+    }
+    true
 }
 fn Desk.has_no_more(d: Desk) -> bool { if d.server.allowance is .Some(a) { std.u64.saturating_add(d.used, d.coming) >= a } else { false } }
 fn Job.is_proving(j: Job) -> bool { if j.look is .Some(l) { !l.proof.is_empty() } else { false } }
-fn Job.fetch(mut j: Job, s: u64, all: [Standing], now: u64, d: Desk) -> Option<Errand> {
+fn Job.fetch(mut j: Job, s: u64, all: [Standing], now: u64, d: Desk, sour: bool) -> Option<Errand> {
     let p = std.mem.take(mut j.post) ?? return .None
     let e: Option<Errand> = .None
-    if p.next(s, all, now, d.served) is .Some(n) { e = .Some(.Fetch { key: j.key, article: n, name: p.name_of(n), bytes: p.article(n).bytes, shuts: d.shuts }) }
-    else if !d.proving && p.proof(s, now, d.served) is .Some(n) { e = .Some(.Prove { name: p.name_of(n), bytes: p.article(n).bytes, shuts: d.shuts }) }
+    if p.next(s, all, now, d.served, d.good is .Some(_)) is .Some(n) { e = .Some(.Fetch { key: j.key, article: n, name: p.name_of(n), bytes: p.article(n).bytes, shuts: d.shuts, sour }) }
+    else if !d.proving && p.wants_any_proof(s, now, d.served) {
+        if p.proof(s, now, d.served) is .Some(n) { e = .Some(.Prove { name: p.name_of(n), bytes: p.article(n).bytes, shuts: d.shuts }) }
+        else if d.good is .Some((name, bytes)) { e = .Some(.Prove { name: name.clone(), bytes, shuts: d.shuts }) }
+    }
     j.post = .Some(p)
     e
 }
@@ -258,7 +384,7 @@ fn Board.has_work(mut b: Board, s: u64, now: u64) -> bool {
     if b.storage is .Some(_) || s >= b.desks.len() || b.desks[s].is_used_up() { return false }
     let all = b.standing(now)
     for i in 0..b.jobs.len() {
-        if b.jobs[i].short is .Some(_) { continue }
+        if b.jobs[i].short is .Some(_) || b.leave_for(s, b.jobs[i].key, now) == .None { continue }
         if b.jobs[i].stage is .Looking && !b.jobs[i].is_proving() {
             if !b.desks[s].deaf && b.jobs[i].look is .Some(l) && l.has_some(s, all) { return true }
             continue
@@ -289,9 +415,16 @@ fn Board.opened(mut b: Board, key: u64, a: u64, sheet: arrtery.Sheet) -> Option<
     first
 }
 fn Board.arrived(mut b: Board, key: u64, a: u64, s: u64, got: Got, head: Vec<u8>) {
-    b.on(key, ()) { mut p => p.arrived(a, got, head) }
+    let good: Option<(str, u64)> = b.on(key, .None) { mut p => {
+        let good: Option<(str, u64)> = if p.is_out(a) { .Some((p.name_of(a), p.article(a).bytes)) } else { .None }
+        p.arrived(a, got, head)
+        good
+    } }
+    if good is .Some(_) { b.desks[s].good = good }
+    b.desks[s].forgive(key)
     let i = b.find(key) ?? return
     b.jobs[i].came += 1
+    b.jobs[i].from = b.jobs[i].from | bit(s)
     // It said that it has it not, and it has. Nobody asks it that again.
     if b.jobs[i].look is .Some(l) && (l.lacks.lookup(a) ?? 0) & bit(s) != 0 { b.desks[s].deaf = true }
 }
@@ -356,6 +489,7 @@ fn Board.told(mut b: Board, key: u64, which: Vec<u64>, there: Vec<bool>, s: u64,
     let i = b.find(key) ?? return
     let l = std.mem.take(mut b.jobs[i].look) ?? return
     l.told(which, there, s, all)
+    if !there.is_empty() { b.jobs[i].heard_at = now }
     b.jobs[i].look = .Some(l)
 }
 /// Somebody was sent for it and comes back without. `sore`: the server said no when it was this one's turn, or the connection
@@ -363,16 +497,17 @@ fn Board.told(mut b: Board, key: u64, which: Vec<u64>, there: Vec<bool>, s: u64,
 fn Board.unserved(mut b: Board, e: Errand, s: u64, sore: bool, heard: Vec<bool>, now: u64) -> bool {
     b.over_with(s, e)
     match e {
-        .Fetch { key, article, .. } => {
+        .Fetch { key, article, sour, .. } => {
             let (all, seen) = (b.standing(now), b.desks[s].served)
-            b.on(key, false) { mut p => p.broke(article, s, sore, all, now, seen) }
+            let own = b.on(key, false) { mut p => p.broke(article, s, sore, all, now, seen) }
+            (sore && b.soured(s, key, sour, now)) || own
         }
         .Ask { key, which, .. } => { b.told(key, which, heard, s, now); false }
         .Prove { .. } => false
     }
 }
-/// Whether it will soon be seen that this server still hands out something.
-fn Board.will_prove(b: Board, s: u64) -> bool { b.jobs.any({ j => (j.stage is .Fetching || j.is_proving()) && j.short is .None && (if j.post is .Some(p) { p.will_prove(s) } else { false }) }) }
+/// Whether it will soon be seen that this server still hands out something. What it refused of one post, others tell about too.
+fn Board.will_prove(b: Board, s: u64) -> bool { b.jobs.any({ j => (j.stage is .Fetching || j.is_proving()) && j.short is .None && (if j.post is .Some(p) { p.will_prove(s, b.desks[s].good is .Some(_)) } else { false }) }) }
 
 // ---- the first look
 
@@ -414,6 +549,11 @@ fn Look.told(mut l: Look, which: Vec<u64>, there: Vec<bool>, s: u64, all: [Stand
         l.lacks.insert(a, lacks)
         if next_server(lacks, all) is .Some(n) && n < l.waits.len() { l.waits[n].push(a) } else { l.gone.push(a) }
     }
+}
+/// Nobody waits for the word of this one any more. The next one is asked.
+fn Look.without(mut l: Look, s: u64, all: [Standing]) {
+    if s >= l.waits.len() { return }
+    for a in std.mem.take(mut l.waits[s]) { if next_server(l.lacks.lookup(a) ?? 0, all) is .Some(n) && n < l.waits.len() && n != s { l.waits[n].push(a) } else { l.gone.push(a) } }
 }
 /// Whether there is a question for this server.
 fn Look.has_some(l: Look, s: u64, all: [Standing]) -> bool {
@@ -469,9 +609,28 @@ fn Job.fail_with(mut j: Job, flaw: arrtery.Flaw, said: str) {
     j.look = .None
     j.unproven = false
 }
-fn word_for(f: arrtery.Flaw) -> str { match f { .Missing => "missing", .Damaged => "damaged", .Locked => "locked", .Unfit => "unfit", .Unclear => "unclear" } }
-fn flaw_of(word: str) -> arrtery.Flaw { match word { "missing" => .Missing, "damaged" => .Damaged, "locked" => .Locked, "unfit" => .Unfit, _ => .Unclear } }
+fn word_for(f: arrtery.Flaw) -> str { match f { .Missing => "missing", .Damaged => "damaged", .Locked => "locked", .Unfit => "unfit", .Unasked => "unasked", .Unclear => "unclear" } }
+fn flaw_of(word: str) -> arrtery.Flaw { match word { "missing" => .Missing, "damaged" => .Damaged, "locked" => .Locked, "unfit" => .Unfit, "unasked" => .Unasked, _ => .Unclear } }
 
+/// Looks at one once more. What nobody could be asked for is not gone, and that is said.
+fn Board.go_on(mut b: Board, i: u64, now: u64) -> bool {
+    // Nobody can answer just now, and a look that has not begun does not end.
+    if b.jobs[i].heard_at == 0 || b.desks.all({ d => d.is_out(now) }) { b.jobs[i].heard_at = now }
+    let further = b.jobs[i].go_on(now, b.desks.map({ d => d.deaf }))
+    if further { b.excuse(i) }
+    further
+}
+/// Some of what a post was given up for may be at a server that nobody could ask. Then nobody knows whether it is any good.
+fn Board.excuse(mut b: Board, i: u64) {
+    let .Failed { fault } = b.jobs[i].stage.clone() else { return }
+    if fault.flaw != .Missing { return }
+    for s in 0..b.desks.len() {
+        let x = b.desks[s].trouble() ?? continue
+        if !(if b.jobs[i].post is .Some(p) { p.might_have(s) } else { false }) { continue }
+        b.jobs[i].fail_with(.Unasked, "${fault.said} One news server could not be asked for it. ${x.said}")
+        return
+    }
+}
 /// So many of those that seem to be gone are asked for themselves before a post is given up.
 const PROOFS: u64 = 3
 /// Looks at a job once more, now that something may have changed. True: it is somewhere else than before, and that has to
@@ -482,6 +641,11 @@ fn Job.go_on(mut j: Job, now: u64, deaf: [bool]) -> bool {
             let l = std.mem.take(mut j.look) ?? { j.stage = .Fetching; return false }
             let p = std.mem.take(mut j.post) ?? return false
             let r = p.looked_at(mut l, deaf)
+            // It would only have been nice to know. What seems to be missing is asked for first all the same.
+            if r is .None && l.proof.is_empty() && (now >= j.heard_at + LOOK_S || now + LOOK_S < j.heard_at) {
+                for a in l.gone { p.run_first(one_of(p.file_of(a), a)) }
+                r = .Some(.Alive)
+            }
             match r {
                 .None => j.look = .Some(l)
                 .Some(.Dead) if is_young(p.list.posted(), j.kept.asked, now) => j.stage = .Young { until: now + AGAIN_S }
@@ -593,9 +757,12 @@ fn Board.stuck(b: Board, now: u64) -> Option<arrtery.Snag> {
     // One that is held back does not get anything started.
     let first: Option<arrtery.Snag> = .None
     let all_held = b.desks.all({ d => d.server.reserve })
+    let idle = b.jobs.all({ j => j.stage.is_over() })
     for d in b.desks {
         if d.server.reserve && !all_held { continue }
         let .Some(x) = d.trouble() else { return .None }
+        // While nothing is ordered nobody dials, so nobody can say whether it is still so. The next order finds out.
+        if idle && d.may_try(now) { return .None }
         if first is .None { first = .Some(x.snag(d.asked + x.pause(d.nth))) }
     }
     first
@@ -610,9 +777,23 @@ fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) ->
             if j.short is .Some(s) { return .Waiting { on: s.clone() } }
             if j.stage is .Young { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "It was posted a short while ago, and not all of it has arrived at the news server. arrtery asks again every few minutes." } } }
             let on_it = (j.post is .Some(p) && p.out > 0) || (j.look is .Some(l) && l.out > 0)
+            if !on_it && b.held_up_by(j) is .Some(s) { return .Waiting { on: s } }
             if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Looking whether all of it is there" } } } else { .Waiting { on: arrtery.Snag { cause: .Turn, said: "Others go first." } } }
         }
     }
+}
+
+/// All that is left of it can come from one server only, or from a few, and those cannot be asked just now.
+fn Board.held_up_by(b: Board, j: Job) -> Option<arrtery.Snag> {
+    if !(j.stage is .Fetching) { return .None }
+    let .Some(p) = j.post else { return .None }
+    let first: Option<arrtery.Snag> = .None
+    for s in 0..b.desks.len() {
+        if !p.has_line(s) && !(p.has_new() && !b.desks[s].server.reserve) { continue }
+        let x = b.desks[s].trouble() ?? return .None
+        if first is .None { first = .Some(arrtery.Snag { said: "Some of it can only come from one news server just now. ${x.said}", ..x.snag(b.desks[s].asked + x.pause(b.desks[s].nth)) }) }
+    }
+    first
 }
 
 // ---- mending
@@ -656,16 +837,26 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
             b.jobs[i].kept.size = size
             b.jobs[i].kept.work = ""
         }
-        .More { blocks, each } => {
+        .More { blocks, each, of, needed, torn } => {
             let (more, posted, holes) = b.on(key, (false, 0u64, true)) { mut p => {
                 if each > 0 { p.block = each }
-                (p.want_blocks(blocks), p.list.posted(), p.has_holes())
+                (p.want_blocks(blocks, of), p.list.posted(), p.has_holes())
             } }
+            if !more && !needed {
+                // It would have been nice to have.
+                b.jobs[i].kept.mended = true
+                b.jobs[i].kept.torn = torn.clone()
+                b.jobs[i].unwritten = true
+                return
+            }
             b.jobs[i].kept.stage = "fetching"
             if more { b.jobs[i].stage = .Fetching } else if is_young(posted, b.jobs[i].kept.asked, now) { b.jobs[i].stage = .Young { until: now + AGAIN_S } } else {
                 // All of it is here, and it was broken before anybody posted it: then it is so for everybody and for good.
                 if !holes { b.jobs[i].fail_with(.Damaged, "It was broken when it was posted, and $blocks more pieces would be needed to repair it than there are.") }
-                else { b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." }) }
+                else {
+                    b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." })
+                    b.excuse(i)
+                }
             }
         }
         .Bad { fault } => b.jobs[i].fail_with(fault.flaw, fault.said)
