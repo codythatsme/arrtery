@@ -464,6 +464,19 @@ class E2E(unittest.TestCase):
                 self.fail("not within {} seconds{}. Last seen: {!r}".format(wait, ": " + what if what else "", last))
             time.sleep(every)
 
+    def settles(self, look, still=2, wait=40, every=0.2, what=""):
+        """Wait until `look()` has answered the same for so many seconds, for what comes to its end by itself: a slow machine
+        takes longer for that than any number somebody could write down."""
+        end, last, since = time.monotonic() + wait * SLOW, look(), time.monotonic()
+        while time.monotonic() - since < still:
+            time.sleep(every)
+            now = look()
+            if now != last:
+                last, since = now, time.monotonic()
+            if time.monotonic() > end:
+                self.fail("it goes on after {} seconds{}. Last seen: {!r}".format(wait, ": " + what if what else "", last))
+        return last
+
     def never(self, look, wait=2, every=0.1, what=""):
         """`look()` must stay false all that time."""
         end = time.monotonic() + wait

@@ -236,6 +236,28 @@ test "a post that a server refuses does not hold up the next one, and is asked f
     assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "The news server would not hand over 30 of its pieces, however often it was asked for an hour, and did not say that they are gone." }
     assert "${tries.len()} ${now > 23_791 && now < 25_600}" == "6 true"
 }
+test "a post that lacks too much without what was refused is gone, and nobody waits for an hour to say so" {
+    for (lacks, flaw) in [(20u64, arrtery.Flaw.Missing), (0, .Unasked)] {
+        let b = Board.of([at("one", false)])
+        // Three of a hundred are there for repairs.
+        b.jobs.push(job_of("a", 1, [("a.rar", 30), ("a.vol0+3.par2", 3)], 1))
+        let now = 20_000u64
+        while now < 27_000 && !b.jobs[0].stage.is_over() {
+            while b.claim(0, now) is .Some(e) {
+                match e {
+                    .Fetch { key, article, shuts, .. } => if article < lacks { b.over_with(0, e); b.lacking(key, article, 0, now); let _ = b.served(0, shuts, now) }
+                        else if article >= 25 && article < 30 { let _ = b.unserved(e, 0, true, [], now) }
+                        else { b.over_with(0, e); b.arrived(key, article, 0, Got {}, []); let _ = b.served(0, shuts, now) }
+                    .Prove { shuts, .. } => { b.over_with(0, e); let _ = b.served(0, shuts, now) }
+                    .Ask { .. } => {}
+                }
+            }
+            let _ = b.go_on(0, now)
+            now += 1
+        }
+        assert b.jobs[0].stage is .Failed { fault } && "$lacks ${fault.flaw} ${now < 20_200}" == "$lacks $flaw ${lacks > 0}"
+    }
+}
 test "a server that is in trouble with one post for a while costs that one nothing but time, also in the middle of it" {
     let b = Board.of([at("one", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 30)], 1))

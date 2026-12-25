@@ -632,20 +632,19 @@ fn Board.go_on(mut b: Board, i: u64, now: u64) -> bool {
     // Nobody can answer just now, and a look that has not begun does not end.
     if b.jobs[i].heard_at == 0 || b.desks.all({ d => d.is_out(now) }) { b.jobs[i].heard_at = now }
     if b.jobs[i].stage is .Refused { until } {
-        if now < until && now + BEG_FOR >= until { return false }
-        let all = b.standing(now)
-        b.on(b.jobs[i].key, ()) { mut p => p.beg(all) }
-        b.jobs[i].stage = .Fetching
+        if now >= until || now + BEG_FOR < until { b.jobs[i].stage = .Fetching }
         return false
     }
     b.jobs[i].go_on(now, b.desks.map({ d => d.deaf })) && b.is_final(i, now)
 }
-/// It was given up for what is missing. When that is only what somebody refused it is put aside for a while, and it is not over:
-/// false. Some of it may be at a server that nobody could ask. Then nobody knows whether it is any good.
+/// It was given up for what is missing. When it would do with what somebody only refused, it is put aside for a while and is not
+/// over: false. Some of it may be at a server that nobody could ask. Then nobody knows whether it is any good.
 fn Board.is_final(mut b: Board, i: u64, now: u64) -> bool {
     let .Failed { fault } = b.jobs[i].stage.clone() else { return true }
     let refused = if b.jobs[i].post is .Some(p) { p.refused() } else { 0 }
-    if refused > 0 && fault.flaw is .Missing | .Damaged {
+    let all = b.standing(now)
+    let hopes = refused > 0 && fault.flaw is .Missing | .Damaged && b.on(b.jobs[i].key, false, { mut p => { p.beg(all); !p.is_beyond() } })
+    if hopes {
         if b.jobs[i].begged == 0 || now < b.jobs[i].begged_since { b.jobs[i].begged_since = now }
         if now < b.jobs[i].begged_since + BEG_FOR {
             b.jobs[i].stage = .Refused { until: now + BEG_AFTER[std.num.min(b.jobs[i].begged, BEG_AFTER.len - 1)] }
