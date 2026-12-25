@@ -63,6 +63,7 @@ struct Desk {
     most_at: u64 = 0                      // and since when, if that is less than was said
     used: u64 = 0                         // bytes that came from there, for those who buy them
     counted: bool = true                  // and that is written down
+    coming: u64 = 0                       // and what was asked for and is not here yet
     dialing: u64 = 0                      // connections that nobody knows about yet
 }
 
@@ -78,7 +79,7 @@ struct Board {
 
 /// What somebody is sent for.
 enum Errand {
-    Fetch { key: u64, article: u64, name: str }
+    Fetch { key: u64, article: u64, name: str, bytes: u64 }
     Ask { key: u64, which: Vec<u64>, names: Vec<str> }
 }
 
@@ -191,7 +192,13 @@ fn Board.claim(mut b: Board, s: u64, now: u64) -> Option<Errand> {
         if b.jobs[i].short is .Some(_) { continue }
         match b.jobs[i].stage {
             .Looking => if b.jobs[i].question(s, all) is .Some(e) { return .Some(e) }
-            .Fetching => if b.jobs[i].fetch(s, all) is .Some(e) { return .Some(e) }
+            .Fetching => {
+                // What is on its way costs as much as what is here.
+                if b.desks[s].server.allowance is .Some(a) && std.u64.saturating_add(b.desks[s].used, b.desks[s].coming) >= a { return .None }
+                let e = b.jobs[i].fetch(s, all) ?? continue
+                if e is .Fetch { bytes, .. } { b.desks[s].coming = std.u64.saturating_add(b.desks[s].coming, bytes) }
+                return .Some(e)
+            }
             _ => {}
         }
     }
@@ -200,7 +207,7 @@ fn Board.claim(mut b: Board, s: u64, now: u64) -> Option<Errand> {
 fn Job.fetch(mut j: Job, s: u64, all: [Standing]) -> Option<Errand> {
     let p = std.mem.take(mut j.post) ?? return .None
     let a = p.next(s, all)
-    let e: Option<Errand> = if a is .Some(n) { .Some(.Fetch { key: j.key, article: n, name: p.list.name(p.list.articles[n]) }) } else { .None }
+    let e: Option<Errand> = if a is .Some(n) { .Some(.Fetch { key: j.key, article: n, name: p.list.name(p.list.articles[n]), bytes: p.list.articles[n].bytes }) } else { .None }
     j.post = .Some(p)
     e
 }
@@ -263,6 +270,10 @@ fn Board.counted(mut b: Board, s: u64, bytes: u64) {
     b.desks[s].used += bytes
     b.desks[s].counted = false
 }
+/// Nothing more comes of this one.
+fn Board.over_with(mut b: Board, s: u64, e: Errand) {
+    if e is .Fetch { bytes, .. } { b.desks[s].coming -= std.num.min(b.desks[s].coming, bytes) }
+}
 fn Board.told(mut b: Board, key: u64, which: Vec<u64>, there: Vec<bool>, s: u64, now: u64) {
     let all = b.standing(now)
     let i = b.find(key) ?? return
@@ -273,6 +284,7 @@ fn Board.told(mut b: Board, key: u64, which: Vec<u64>, there: Vec<bool>, s: u64,
 /// Somebody was sent for it and comes back without. `blamed`: the connection broke while it was this one's turn. `heard`:
 /// of several questions, the answers that did come.
 fn Board.unserved(mut b: Board, e: Errand, s: u64, blamed: bool, heard: Vec<bool>, now: u64) {
+    b.over_with(s, e)
     match e {
         .Fetch { key, article, .. } => {
             let all = b.standing(now)
