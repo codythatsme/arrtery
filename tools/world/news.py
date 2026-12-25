@@ -496,7 +496,9 @@ class Conversation:
             self.line.sendall(whole[:len(whole) // 2])
             self.cut()
             raise Gone
-        self.pour(whole, up.claims[at] / max(1, post.bytes) * (30 if post.trouble == "slow" else 1))
+        # The end comes after it was counted. Otherwise somebody has the article and asks how many there were, and it is not among them.
+        end = len(whole) - 3
+        self.pour(whole[:end], up.claims[at] / max(1, post.bytes) * (30 if post.trouble == "slow" else 1))
         self.served += 1
         with world.lock:
             server.sent += len(whole)
@@ -507,6 +509,7 @@ class Conversation:
                 given["again" if again else "articles"] += 1
                 given["visits"][self.visit] = given["visits"].get(self.visit, 0) + again
             given["which"].add(at)
+        self.line.sendall(whole[end:])
         if snare:
             world.spring(snare)
         if server.allowance is not None and server.sent >= server.allowance:
