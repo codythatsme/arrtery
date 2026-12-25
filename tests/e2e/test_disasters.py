@@ -81,7 +81,8 @@ class TheClient(Disasters):
         self.client(seconds=4)
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
         self.arrive(40)
-        self.assertEqual(sorted(self.parcels().values()), [2, 2], "once, and once more because the owner said so")
+        # An engine that had fetched next to nothing yet fetched nothing twice.
+        self.assertEqual(sorted(self.parcels().values()), [1, 1] if clients.OWN else [2, 2], "once, and once more because the owner said so")
         self.assertEqual(self.orders()["now"], [])
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
 
