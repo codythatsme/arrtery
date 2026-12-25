@@ -113,8 +113,17 @@ fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, C
 
 // ---- where it is enforced
 
-/// arrtery's own folder and whatever is below it. All of arrtery writes such paths the same way, with the folder in front.
-fn is_own(home: str, path: str) -> bool { path == home || (path.starts_with("$home/") && !path.split("/").contains("..")) }
+/// What arrtery has in its own folder: the database with its copies, and these. It is named one by one, because somebody may keep a
+/// whole library below the same folder, and that is not arrtery's. Whoever puts something new there adds it.
+const OWN_THINGS: [str; 5] = ["backups", "lock", "parts", "posters", OWN_PLACE]
+/// All of arrtery writes such paths the same way, with the folder in front.
+fn is_own(home: str, path: str) -> bool {
+    if path == home { return true }
+    if !path.starts_with("$home/") || path.split("/").contains("..") { return false }
+    let rest = path[home.len() + 1..].clone()
+    let first = rest.split("/")[0].clone()
+    first.starts_with("arrtery.db") || first.starts_with("arrtery-replaced-") || OWN_THINGS.any({ x => x == first })
+}
 
 /// Blood's own file calls. Reading goes through. A file that is open for writing was opened before the switch was turned, and
 /// whoever has it is told to stop.

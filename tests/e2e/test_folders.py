@@ -84,6 +84,8 @@ class Choosing(Folders):
         os.makedirs(os.path.join(self.tv, "inside"))
         link = os.path.join(self.folder, "link")
         os.symlink(self.tv, link)
+        in_ours = os.path.join(self.server.home, "media", "tv")
+        os.makedirs(in_ours)
         for tv, films, status, field in (
             (self.tv, self.tv, 422, "films"),
             (self.tv, self.tv + "/", 422, "films"),
@@ -93,6 +95,7 @@ class Choosing(Folders):
             (link, os.path.join(self.tv, "inside"), 422, "films"),
             ("/", None, 422, "tv"),                                         # arrtery's own things are somewhere below it
             (self.folder, None, 422, "tv"),
+            (in_ours, None, 422, "tv"),                                     # and nobody else's are among them
             (self.tv, self.films + "-nowhere", 422, "films"),
             (a_file, None, 422, "tv"),
             ("media/tv", None, 400, "tv"),
