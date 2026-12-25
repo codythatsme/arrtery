@@ -119,6 +119,30 @@ test "a file that comes back is back, and starts from nothing" {
     let moved = compare_root(a_sweep([a_seen("a.mkv", 10), a_seen("sub/b.mkv", 20)]), known)
     assert moved.back == [fid(2)] && moved.moved.len() == 1
 }
+test "copies that somebody traded for others are no loss, and nobody is asked about them" {
+    // A season of 22 in sharper copies under other names, as other programs do it, and one episode that somebody did delete.
+    let (known, seen): (Vec<File>, Vec<Entry>) = ([a_known(99, "Other/x.mkv", 5)], [a_seen("Other/x.mkv", 5)])
+    for n in 1..23u64 {
+        known.push(a_known(n, "Show/e$n 720p.mkv", 100 + n))
+        known.push(File { units: [u(n)], ..a_known(100 + n, "Show/e$n 1080p.mkv", 900 + n) })
+        seen.push(a_seen("Show/e$n 1080p.mkv", 900 + n))
+    }
+    known.push(a_known(50, "Show/deleted.mkv", 7))
+    let f = compare_root(a_sweep(seen), known)
+    assert f.replaced.len() == 22 && f.missed.map({ m => m.file }) == [fid(50)] && f.ask.is_empty() && f.gone.is_empty()
+    // Days later nobody has looked again in between: the one that is gone goes by itself, whatever else was traded.
+    for x in mut known { if x.id.n < 23 || x.id.n == 50 { x.absent = .Some(Absence { since: JAN - 5 * DAY, looks: 9 }) } }
+    let g = compare_root(a_sweep(seen), known)
+    assert g.replaced.len() == 22 && g.gone == [fid(50)] && g.ask.is_empty() && gone_for_good("tv", known).is_empty()
+    // While the disk is half away the other copy was not seen either, and then nothing is known.
+    let half = compare_root(Sweep { blind: ["Show"], ..a_sweep([a_seen("Other/x.mkv", 5)]) }, known)
+    assert half.replaced.is_empty() && half.missed.is_empty() && half.gone.is_empty()
+    let cut = compare_root(a_sweep(seen.slice(0, 5)), known)
+    assert cut.replaced.len() == 4 && cut.ask.len() == known.len() - 9
+    // Of a double episode both have to be there.
+    let two: Vec<File> = [File { units: [u(1), u(2)], ..a_known(1, "both.mkv", 5) }, a_known(2, "two.mkv", 6), a_known(3, "z.mkv", 7), a_known(4, "y.mkv", 8)]
+    assert compare_root(a_sweep([a_seen("two.mkv", 6), a_seen("z.mkv", 7), a_seen("y.mkv", 8)]), two).replaced.is_empty()
+}
 test "files of another root are passed over" {
     let other = a_known(9, "z.mkv", 1)
     other.place.root = "films"

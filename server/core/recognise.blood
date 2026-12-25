@@ -85,15 +85,19 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
         }
     }
     let said = mains.map({ v => guess_of(kind, name_of(v.path), false) })
-    // A file that names no title, or its folder's, is the folder's.
-    let names: Vec<Guess> = []
+    // A file that names no title, or its folder's, is the folder's. There may be ten thousand films in one folder, so nothing
+    // here compares each of them with all the others.
+    let names: Set<str> = Set.new()
     let ours: u64 = 0
-    for g in said {
-        if g.title == "" || (own.title != "" && same_name(g.title, own.title)) {
+    let mine = parse.plain_name(own.title)
+    for i in 0..said.len() {
+        let plain = parse.plain_name(said[i].title)
+        if said[i].title == "" || (plain != "" && plain == mine) {
             ours += 1
             continue
         }
-        if !names.any({ n => is_same_guess(kind, n, g) }) { names.push(g.clone()) }
+        // One of which nothing is left but signs is like no other.
+        let _ = names.insert(if plain == "" { "? $i" } else if kind == .Film && said[i].year is .Some(y) { "$plain $y" } else { plain })
     }
     let one = pile.folder != "" && (names.len() <= 1 || ours > 0 || (kind == .Film && (own.year.is_some() || !own.ids.is_empty())) || !own.ids.is_empty())
     if one {
@@ -109,16 +113,18 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
         return
     }
     let bands: Vec<Band> = []
+    let index: Map<str, u64> = Map.new()
     for i in 0..mains.len() {
         let g = said[i].clone()
         // Each film is asked about by itself. Of shows, videos that name no episode are one question for the folder.
         let lost = kind == .Show && pile.folder != "" && parse.read(name_of(mains[i].path)).says is .Nothing
         let key = if lost { "" } else if g.title == "" { name_of(mains[i].path) } else { named(kind, g) }
         if lost { g = own.clone() }
-        if bands.find_index({ b => b.name == key }) is .Some(at) {
+        if index.lookup(key) is .Some(at) {
             bands[at].videos.push(mains[i].clone())
             continue
         }
+        index.insert(key.clone(), bands.len())
         bands.push(Band { folder: pile.folder.clone(), name: key, guesses: if g.title == "" && g.ids.is_empty() { [] } else { [g] }, videos: [mains[i].clone()] })
     }
     // Whose sample it is does not matter: nobody is asked about it.
@@ -128,7 +134,6 @@ fn split_pile(kind: arrtery.Kind, pile: Band, mut out: Vec<Band>) -> () {
 }
 const MOST_GUESSES: u64 = 4
 
-fn is_same_guess(kind: arrtery.Kind, a: Guess, b: Guess) -> bool { same_name(a.title, b.title) && (kind == .Show || a.year == b.year) }
 fn named(kind: arrtery.Kind, g: Guess) -> str { if kind == .Film && g.year is .Some(y) { "${plain_words(g.title)} $y" } else { plain_words(g.title) } }
 
 /// "Harbour Lights" and "Harbour Lights (2021)" are one guess, and the fuller one goes first.
@@ -396,6 +401,42 @@ fn look_above(folders: Vec<str>) -> Option<Look> {
     .None
 }
 
+// ---- what cannot be looked into
+
+/// Which units of a title may be in a folder that cannot be read, or be the video itself that cannot, going by where that is and
+/// what it is called. `homes`: the folders in which this title has something. Empty: it is about something else.
+pub fn may_hide(t: Title, units: Vec<Unit>, homes: Vec<str>, blind: str) -> Vec<UnitId> {
+    let kind = t.name.kind
+    let steps = blind.split("/")
+    let names: Vec<str> = [t.name.title.clone()]
+    for a in t.aliases { names.push(a.title.clone()) }
+    // How many of the steps lead to the title.
+    let own: Option<u64> = .None
+    for h in homes { if h != "" && (blind == h || blind.starts_with("$h/")) { own = .Some(h.split("/").len()) } }
+    for i in 0..steps.len() {
+        if own is .Some(_) { break }
+        let g = guess_of(kind, steps[i], i + 1 < steps.len() || !is_video(steps[i]))
+        let apart = if g.year is .Some(a) && t.name.year is .Some(b) { if a > b { a - b } else { b - a } } else { 0 }
+        if apart <= 1 && names.any({ n => same_name(g.title, n) }) { own = .Some(i + 1) }
+    }
+    let from = own ?? { return [] }
+    let all = units.map({ u => u.id })
+    if kind == .Film { return if steps.slice(std.num.min(from, steps.len()), steps.len()).any({ s => is_companion(s) || is_subs(s) }) { [] } else { all } }
+    // Below the folder of a show it may be about one season of it, or about one episode. A video says so by itself.
+    for i in 0..steps.len() {
+        let k = steps.len() - 1 - i
+        if k + 1 < from { break }
+        if k >= from && (is_companion(steps[k]) || is_subs(steps[k])) { return [] }
+        let season: Option<(u32, u32)> = if std.text.lower(steps[k]) == "specials" { .Some((0, 0)) } else { match parse.read(steps[k]).says {
+            .Episodes { season, episodes } => return units.filter({ u => u.numbers.any({ n => n.season == season && episodes.contains(n.episode) }) }).map({ u => u.id })
+            .Seasons { first, last } => .Some((first, last))
+            _ => .None
+        } }
+        if season is .Some((first, last)) { return units.filter({ u => u.season() is .Some(s) && s >= first && s <= last }).map({ u => u.id }) }
+    }
+    all
+}
+
 // ---- subtitles beside a video
 
 /// Subtitles lying beside a video that is ours. `language` is empty when the name does not say it. `sure`: they can
@@ -407,12 +448,20 @@ pub fn is_captions(path: str) -> bool { sort_of(path) == .Captions }
 /// Which subtitles go with which video, by their names: "x.en.srt" beside "x.mkv", or "Subs/x/2_English.srt".
 /// `files` and `captions` are of one root.
 pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<Companion> {
-    let in_folder: Map<str, Vec<u64>> = Map.new()
+    let halls: Vec<Hall> = []
+    let index: Map<str, u64> = Map.new()
     for i in 0..files.len() {
         let folder = folder_of(files[i].place.path)
-        let have = in_folder.get_cloned(folder) ?? []
-        have.push(i)
-        in_folder.insert(folder, have)
+        let at = index.lookup(folder) ?? {
+            index.insert(folder, halls.len())
+            halls.push(Hall { stems: Map.new() })
+            halls.len() - 1
+        }
+        let stem = without_ending(name_of(files[i].place.path))
+        halls[at].many += 1
+        halls[at].last = i
+        // Of two that differ only in their ending the first one has them.
+        if !halls[at].stems.contains(stem) { halls[at].stems.insert(stem, i) }
     }
     let out: Vec<Companion> = []
     for c in captions {
@@ -423,25 +472,25 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<Companion> {
         let around: Vec<str> = [folder.clone()]
         if is_subs(inner) { around.push(folder_of(folder)) } else if is_subs(name_of(folder_of(folder))) { around.push(folder_of(folder_of(folder))) }
         let best: Option<u64> = .None
-        let longest: u64 = 0
         let sure = false
         for f in around {
-            let there = in_folder.get_cloned(f) ?? []
-            for i in there {
-                let stem = without_ending(name_of(files[i].place.path))
-                if stem.len() <= longest { continue }
+            let at = index.lookup(f) ?? continue
+            let alone = halls[at].many == 1
+            // The longest name that fits. What a video is called stands in front, or is what the folder is called.
+            for stem in names_in(name, inner) {
+                let i = halls[at].stems.lookup(stem) ?? continue
                 let rest = behind(name, stem)
                 let plain = (f != folder && inner == stem) || (rest is .Some(r) && is_about_subtitles(r, false))
                 // "Slow Thunder and other stories.srt" may be about something else that lies there too. Behind an
                 // episode anything may follow.
-                if !plain && !((rest is .Some(_) || inner == stem) && (there.len() == 1 || parse.read(stem).says is .Episodes { .. })) { continue }
-                longest = stem.len()
+                if !plain && !((rest is .Some(_) || inner == stem) && (alone || parse.read(stem).says is .Episodes { .. })) { continue }
                 best = .Some(i)
-                sure = plain || (there.len() == 1 && is_about_subtitles(name, true))
+                sure = plain || (alone && is_about_subtitles(name, true))
+                break
             }
             // "Subs/2_English.srt", and one video beside "Subs".
-            if best is .None && f != folder && there.len() == 1 {
-                best = .Some(there[0])
+            if best is .None && f != folder && alone {
+                best = .Some(halls[at].last)
                 sure = is_about_subtitles(name, true)
             }
             if best.is_some() { break }
@@ -453,6 +502,21 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<Companion> {
             file: files[i].id, path: c.clone(), language: language_behind(tail), for_deaf: has_word(tail, "sdh") || has_word(tail, "cc") || has_word(tail, "hi"), foreign_only: has_word(tail, "forced") || has_word(tail, "foreign"), sure,
         })
     }
+    out
+}
+/// The videos in one folder, by their names without the ending. All films of a household may lie in one, with as many
+/// subtitles beside them.
+struct Hall { stems: Map<str, u64>, many: u64 = 0, last: u64 = 0 }
+/// What a video may be called whose subtitles have this name and lie in this folder, the longest first: all of it, what stands
+/// before each sign in it, and the folder.
+fn names_in(name: str, folder: str) -> Vec<str> {
+    let out: Vec<str> = [name.clone()]
+    for i in 0..name.len() {
+        let at = name.len() - 1 - i
+        if at > 0 && name.byte(at) is '.' | '-' | '_' | ' ' | '[' | '(' { out.push(name[..at].clone()) }
+    }
+    if folder != "" && !out.contains(folder) { out.push(folder.clone()) }
+    out.sort_by({ (a: str, b: str) -> Ordering => b.len().cmp(a.len()) })
     out
 }
 fn is_subs(folder: str) -> bool { std.text.lower(folder) is "subs" | "sub" | "subtitles" }

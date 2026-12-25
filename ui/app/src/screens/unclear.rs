@@ -2,7 +2,7 @@
 
 use super::questions::Sheet;
 use super::shell::scroller;
-use crate::api::asks;
+use crate::api::asks::{self, Ruling};
 use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::parts::{Button, Loud, dots, notice, poster, progress, sign, subject};
@@ -15,14 +15,17 @@ use rune_kit::TextInput;
 impl Model {
     /// The owner says what it is, or that it is none of arrtery's business. The next question comes at once, and this
     /// one comes back if the server says no.
-    pub fn settle_unclear(&mut self, id: u64, is: Option<&Found>, tx: &mut Tx) {
+    pub fn settle_unclear(&mut self, id: u64, is: &Ruling, tx: &mut Tx) {
         let Some(known) = &mut self.recognition.value else { return };
-        let Some(at) = known.unclear.iter().position(|u| u.id == id) else { return };
-        let was = known.unclear.remove(at);
+        let Some(it) = known.unclear.iter().find(|u| u.id == id) else { return };
+        let (kind, folder) = (it.kind, it.folder.clone());
+        let was = known.unclear.clone();
         let words = match is {
-            Some(f) => format!("{} it is.", f.title),
-            None => "Then arrtery leaves it alone.".into(),
+            Ruling::It(f) => format!("{} it is.", f.title),
+            Ruling::Never => "Then arrtery leaves it alone.".into(),
+            Ruling::NeverTheFolder => format!("Then arrtery leaves all of {} alone.", folder.as_deref().unwrap_or("it")),
         };
+        known.unclear.retain(|u| u.id != id && !(*is == Ruling::NeverTheFolder && u.kind == kind && u.folder == folder));
         self.say(words, tx);
         self.look_up = TextEdit::default();
         self.finds.forget();
@@ -34,7 +37,7 @@ impl Model {
             },
             move |m| {
                 if let Some(known) = &mut m.recognition.value {
-                    known.unclear.insert(at.min(known.unclear.len()), was);
+                    known.unclear = was;
                 }
             },
         );
@@ -160,7 +163,7 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
         for line in list.chunks(columns) {
             grid = grid.child(row().w_full().gap(gap).items_start().children(line.iter().map(|f| {
                 let is = (*f).clone();
-                guess(m, l, f, w, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, Some(&is), tx))
+                guess(m, l, f, w, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, &Ruling::It(is.clone()), tx))
             })));
         }
         grid
@@ -197,7 +200,21 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
     let never = Button::new("never", "Leave it alone", Loud::Plain)
         .small()
         .label(format!("Leave {} alone, it is none of arrtery's business", it.name))
-        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, None, tx));
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, &Ruling::Never, tx));
+    // Three hundred videos of somebody's own would be three hundred questions.
+    let page = page.child_if(it.folder.as_ref().map(|folder| {
+        col()
+            .key("whole-folder")
+            .w_full()
+            .gap(8.0)
+            .items_start()
+            .child(
+                Button::new("never-folder", format!("Leave everything in \u{201c}{folder}\u{201d} alone"), Loud::Soft)
+                    .small()
+                    .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, &Ruling::NeverTheFolder, tx)),
+            )
+            .child(l.small("For a folder with videos of your own. arrtery asks about nothing in it any more, now or later."))
+    }));
     Sheet { ask: if film { "Which film is this?" } else { "Which show is this?" }.into(), what, body: vec![page], never: Some(never) }
 }
 

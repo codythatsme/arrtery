@@ -271,9 +271,22 @@ pub fn recognition() -> Ask<Recognition> {
 pub fn go_through(on: bool) -> Ask<Done> {
     post("/api/recognition", json!({"do": if on { "go" } else { "stop" }}))
 }
-/// What an unclear folder is, or, without a title, that arrtery should leave it alone.
-pub fn recognise(id: u64, is: Option<&Found>) -> Ask<Done> {
-    post(format!("/api/recognition/{id}"), is.map_or_else(|| json!({"never": true}), |f| json!({"kind": f.kind, "ids": f.ids})))
+/// What the owner says of an unclear folder.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ruling {
+    It(Found),
+    /// None of arrtery's business.
+    Never,
+    /// And neither is anything else in the same folder, now or later.
+    NeverTheFolder,
+}
+pub fn recognise(id: u64, is: &Ruling) -> Ask<Done> {
+    let body = match is {
+        Ruling::It(f) => json!({"kind": f.kind, "ids": f.ids}),
+        Ruling::Never => json!({"never": true}),
+        Ruling::NeverTheFolder => json!({"never": true, "folder": true}),
+    };
+    post(format!("/api/recognition/{id}"), body)
 }
 fn word(kind: Kind) -> &'static str {
     if kind == Kind::Film { "film" } else { "show" }

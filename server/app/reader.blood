@@ -128,8 +128,9 @@ fn finish_first(mut r: Reading) needs { native.Db, Now } fails { native.DbTroubl
     if store.setting(FIRST_DONE)? is .Some(_) { return }
     let looks = store.looks()?
     if looks.is_empty() || looks.any({ l => l.swept == 0 }) { return }
-    let (known, asked, things) = (0u64, 0u64, 0u64)
+    let (known, asked, things, blind) = (0u64, 0u64, 0u64, 0u64)
     for l in looks {
+        blind += l.blind
         let p = store.progress(l.id)?
         if p.waiting > 0 { return }
         known += p.files
@@ -138,10 +139,11 @@ fn finish_first(mut r: Reading) needs { native.Db, Now } fails { native.DbTroubl
     }
     let now = Now.seconds()
     store.set(FIRST_DONE, "$now")?
-    if known + asked == 0 { return }
+    if known + asked + blind == 0 { return }
     // As many as the app counts beside the way to them: a folder is one question, however many videos are in it.
     let rest = if things == 0 { "" } else if things == 1 { " One thing needs a word from you." } else { " $things things need a word from you." }
-    store.tell([core.News { at: now, what: .Here, said: "arrtery went through your folders and knows $known ${if known == 1 { "video" } else { "videos" }}.$rest" }])?
+    let dark = if blind == 0 { "" } else { " $blind ${if blind == 1 { "folder or video" } else { "folders or videos" }} could not be read: Settings says which." }
+    store.tell([core.News { at: now, what: .Here, said: "arrtery went through your folders and knows $known ${if known == 1 { "video" } else { "videos" }}.$rest$dark" }])?
     r.tell(["recognition", "news", "overview"])
 }
 

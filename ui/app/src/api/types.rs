@@ -122,7 +122,8 @@ answers! {
     /// `foreign`: also those only for what is said in another language. `only_new`: what was here before is left alone.
     Languages { subtitles: Vec<String>, sound: Option<String>, deaf: Deaf, foreign: bool, only_new: bool }
     /// What it would mean to want some languages. `files` lack one of them, `unseen` were not looked into yet.
-    Outlook { files: u64, unseen: u64, per_day: Option<u64>, said: String }
+    /// `texts`: how many subtitles those files lack altogether. Each language is one.
+    Outlook { files: u64, texts: u64, unseen: u64, per_day: Option<u64>, said: String }
     Advanced { avoid: Vec<String>, prefer: Vec<String>, most_gb_per_hour: Option<f64>, replace_by_itself: bool }
 
     /// Where links in messages lead. `seen`: the one they came by, as far as it is of any use.
@@ -259,7 +260,9 @@ answers! {
         episodes: Vec<Episodes>, odd: Vec<String>, snag: Option<Snag>,
     }
     /// A folder or file whose title only the owner can name.
-    Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, files: Vec<String>, said: String, guesses: Vec<Found> }
+    ///
+    /// `folder`: there are more questions about what lies in the same one, and it can be left alone as a whole.
+    Unclear { id: u64, kind: Kind, name: String, path: String, videos: u64, files: Vec<String>, folder: Option<String>, said: String, guesses: Vec<Found> }
 
     /// A film or show that exists, whether we have it (then it has an `id`) or not.
     Found {

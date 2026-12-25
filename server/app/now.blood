@@ -9,6 +9,8 @@ pub shareable service Now {
     fn running() -> u64
     /// How many seconds the clocks on the walls here are ahead of UTC just now.
     fn zone() -> i64
+    /// And how many it was at another moment. In summer it is another number than in winter.
+    fn zone_at(seconds: u64) -> i64
 }
 
 /// `file` is empty, or the pretend world's clock: `+3600` is an hour from now, `=1798135200` is exactly then. It is
@@ -18,7 +20,30 @@ pub layer Now.Of(file: str): Now needs { std.sys.Clock, std.sys.Fs } {
     let began: Began = begin(file)
     fn seconds() -> u64 { seconds_by(file) }
     fn running() -> u64 { since(began, std.sys.Clock.now(), ahead(file)) }
-    fn zone() -> i64 { std.sys.Clock.zone_offset(std.time.Timestamp { ns: seconds_by(file).to_i64() * 1_000_000_000 }) ?? 0 }
+    fn zone() -> i64 { offset_at(seconds_by(file)) }
+    fn zone_at(seconds: u64) -> i64 { offset_at(seconds) }
+}
+
+fn offset_at(seconds: u64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: std.num.min(seconds, 100_000_000_000).to_i64() * 1_000_000_000 }) ?? 0 }
+
+/// Days since 1970, as the people here count them.
+fn day_at(seconds: u64) -> u64 needs { Now } { std.num.max(seconds.to_i64() + Now.zone_at(seconds), 0).to_u64() / 86_400 }
+/// The moment at which such a day began. The clocks may have changed since.
+fn midnight_of(day: u64) -> u64 needs { Now } {
+    let near = std.num.max((day * 86_400).to_i64() - Now.zone(), 0).to_u64()
+    std.num.max((day * 86_400).to_i64() - Now.zone_at(near), 0).to_u64()
+}
+/// What was watched, by the day on which people went to sit down.
+fn by_day(all: Vec<store.Quarter>) -> Map<u64, DaySaid> needs { Now } {
+    let ms: Map<u64, (u64, u64)> = Map.new()
+    for w in all {
+        let day = day_at(w.at)
+        let had = ms.lookup(day) ?? (0, 0)
+        ms.insert(day, (had.0 + w.ms, had.1 + w.plays))
+    }
+    let out: Map<u64, DaySaid> = Map.new()
+    for day in ms.keys() { if ms.lookup(day) is .Some((m, n)) { out.insert(day, DaySaid { day: day_text(day), minutes: m / 60_000, plays: n }) } }
+    out
 }
 
 /// What a clock that only runs said at the start, and how far the pretend world was ahead of the real one then.

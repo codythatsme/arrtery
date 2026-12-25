@@ -105,7 +105,7 @@ fn set_title_languages(req: http.Request) -> http.Response needs { native.Db, Te
     done()
 }
 
-@derive(std.Json) struct OutlookSaid { files: u64, unseen: u64, per_day: Option<u64>, said: str }
+@derive(std.Json) struct OutlookSaid { files: u64, texts: u64, unseen: u64, per_day: Option<u64>, said: str }
 /// What it would mean to want these languages: how many files lack one, and how long that takes.
 fn outlook(req: http.Request) -> http.Response needs { native.Db, Roots, Now } fails { native.DbTrouble, No } {
     let q = asked_in(req)?
@@ -113,13 +113,14 @@ fn outlook(req: http.Request) -> http.Response needs { native.Db, Roots, Now } f
     if q.lookup("subtitles") is .Some(text) { r.languages = languages_in(text.split(",").filter({ t => t != "" }), "subtitles")? }
     if q.lookup("foreign") is .Some(text) { r.foreign = text == "true" }
     let now = Now.seconds()
-    let files = store.lacking(r, roots_there()?, now)?.len()
+    let short = store.lacking(r, roots_there()?, now)?
+    let (files, texts) = (short.len(), short.fold(0u64, { n, s => n + s.needs.len() }))
     let sites = subtitle_sites()?
     let per_day: Option<u64> = .None
     for c in sites { if store.allowance(c.id.n, now)? is .Some(a) { per_day = .Some((per_day ?? 0) + a.per_day) } }
     let o = store.opened_so_far()?
-    let said = if files == 0 { "" } else if sites.is_empty() { "Nothing is connected that has subtitles yet." } else { core.how_long(files, per_day ?? 0) }
-    answer(OutlookSaid { files, unseen: o.files - std.num.min(o.files, o.opened), per_day, said })
+    let said = if files == 0 { "" } else if sites.is_empty() { "Nothing is connected that has subtitles yet." } else { core.how_long(texts, per_day ?? 0) }
+    answer(OutlookSaid { files, texts, unseen: o.files - std.num.min(o.files, o.opened), per_day, said })
 }
 
 // ---- what there is to choose from
