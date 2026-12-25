@@ -1,0 +1,159 @@
+/// Deflate (RFC 1951), piece by piece, because what is in a zip may be larger than memory.
+namespace unpack
+
+const LENGTHS: [u16; 32] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0, 0]
+const LENGTH_BITS: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0]
+const MIXED: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// The tables in front of a block, and a little.
+const DEFLATE_AHEAD: u64 = 700
+
+struct Inflate {
+    words: Huff
+    back: Huff
+    skip: u64 = 0                     // bits of the first byte that were used already
+    raw: u64 = 0                      // so many bytes follow as they are
+    in_block: bool = false
+    last: bool = false
+    done: bool = false
+}
+
+fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+    let x = Window.new(32_768, 32_768, std.u64.MAX)?
+    let z = Inflate { words: Huff.new(), back: Huff.new() }
+    while !z.done {
+        if f.left() < DEFLATE_AHEAD { f.more()? }
+        let there = f.left()
+        let Some(used) = z.run(f.ahead(), 8 + (if f.ended { there } else { there - DEFLATE_AHEAD }), mut x) else { fail f.broken() }
+        // Whole bytes that wait among the bits were not used yet.
+        if used > there * 8 { fail f.broken() }
+        f.at += used / 8
+        z.skip = used % 8
+        x.send(mut d, mut w)?
+    }
+}
+/// How many bits it used, or none when they make no sense. Bits are fetched eight bytes at a time, so `stop` is told with those.
+@overflow(wrap) fn Inflate.run(mut z: Inflate, src: [u8], stop: u64, mut x: Window) -> Option<u64> {
+    let b = Tail { word: 0, have: 0, at: 0 }
+    b.fill(src)
+    let _ = b.take(z.skip)
+    let goal = x.goal()
+    while x.total < goal && b.at <= stop && !z.done {
+        if z.raw > 0 {
+            let at = b.used() / 8
+            let n = least(z.raw, src.len - least(src.len, at + PAD))
+            n = least(n, goal - x.total)
+            if n == 0 { return .None }
+            x.keep(src[at..at + n])
+            z.raw -= n
+            b = Tail { word: 0, have: 0, at: at + n }
+            b.fill(src)
+            continue
+        }
+        if z.in_block {
+            let Some(on) = z.block(src, stop, b, mut x, goal) else { return .None }
+            b = on
+            continue
+        }
+        if z.last {
+            z.done = true
+            break
+        }
+        b.fill(src)
+        z.last = b.take(1) == 1
+        match b.take(2) {
+            0 => {
+                let _ = b.take(b.have & 7)
+                b.fill(src)
+                let n = b.take(16)
+                if b.take(16) != (n ^ 0xFFFF) { return .None }
+                z.raw = n
+            }
+            1 => {
+                let sizes: Vec<u8> = [if i < 144 { 8u8 } else if i < 256 { 9u8 } else if i < 280 { 7u8 } else { 8u8 } for i in 0..288u64]
+                let _ = z.words.fill(sizes, true)
+                let _ = z.back.fill(Vec.filled(30, 5u8), true)
+                z.in_block = true
+            }
+            2 => {
+                let Some(on) = z.tables(src, b) else { return .None }
+                b = on
+                z.in_block = true
+            }
+            _ => return .None
+        }
+    }
+    .Some(b.used())
+}
+@overflow(wrap) fn Inflate.tables(mut z: Inflate, src: [u8], start: Tail) -> Option<Tail> {
+    let b = start
+    let (words, back, codes) = (b.take(5) + 257, b.take(5) + 1, b.take(4) + 4)
+    if words > 286 || back > 30 { return .None }
+    let sizes: [u8; 19] = [0; 19]
+    for i in 0..codes {
+        if b.at + 8 > src.len { return .None }
+        b.fill(src)
+        sizes[MIXED[i].to_u64()] = b.take(3).to_u8()
+    }
+    let small = Huff.new()
+    if !small.fill(sizes, true) { return .None }
+    let all: Vec<u8> = []
+    while all.len() < words + back {
+        if b.at + 8 > src.len { return .None }
+        b.fill(src)
+        let s = b.letter(small)
+        if s < 16 {
+            all.push(s.to_u8())
+            continue
+        }
+        if s > 18 || (s == 16 && all.is_empty()) { return .None }
+        let what: u8 = if s == 16 { all[all.len() - 1] } else { 0 }
+        let n = if s == 16 { 3 + b.take(2) } else if s == 17 { 3 + b.take(3) } else { 11 + b.take(7) }
+        for _ in 0..n { all.push(what) }
+    }
+    if all.len() != words + back || !z.words.fill(all.view_of()[0..words], true) || !z.back.fill(all.view_of()[words..], true) { return .None }
+    .Some(b)
+}
+@overflow(wrap) fn Inflate.block(mut z: Inflate, src: [u8], stop: u64, start: Tail, mut x: Window, goal: u64) -> Option<Tail> {
+    let b = start
+    let (at, total) = (x.at, x.total)
+    let buf = x.buf.view_of_mut()
+    let good = true
+    while total < goal && b.at <= stop {
+        b.fill(src)
+        let s = b.letter(z.words)
+        if s < 256 {
+            buf[at] = s.to_u8()
+            at += 1
+            if at == buf.len { at = 0 }
+            total += 1
+            continue
+        }
+        if s == 256 {
+            z.in_block = false
+            break
+        }
+        if s > 285 {
+            good = false
+            break
+        }
+        let n = LENGTHS[s - 257].to_u64() + b.take(LENGTH_BITS[s - 257].to_u64())
+        let k = b.letter(z.back)
+        if k > 29 {
+            good = false
+            break
+        }
+        let more = if k < 4 { 0 } else { k / 2 - 1 }
+        let far = (if k < 4 { k } else { (2 | k & 1) << more }) + 1 + b.take(more)
+        if far > total {
+            good = false
+            break
+        }
+        at = copied(mut buf, at, far, n)
+        if at >= buf.len { at = 0 }
+        total += n
+    }
+    x.at = at
+    x.total = total
+    if good { .Some(b) } else { .None }
+}

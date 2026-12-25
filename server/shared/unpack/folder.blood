@@ -1,0 +1,39 @@
+/// Where the bytes come from and go to. Whoever uses this package puts a disk behind it.
+namespace unpack
+
+/// One file: one of those that came, or one that was made here out of them.
+@derive(Eq, Show, std.Json) pub struct File { name: str, made: bool = false }
+
+pub shareable service Folder {
+    fn size(file: File) -> u64 fails { Trouble }
+    /// Puts `n` bytes from `at` on behind what is in `into`. Fewer only where the file ends. It may take its time: when the
+    /// file is still on its way, wait for it here, and unpacking goes along with fetching.
+    fn piece(file: File, at: u64, n: u64, mut into: std.bytes.Bytes) -> () fails { Trouble }
+    /// An empty file of that name for what comes out. `size` is what it will have, or 0 when nobody knows. One that is there
+    /// already is ours, from before we were stopped: it begins anew, unless `goes_on`. Never executable, whatever it is.
+    fn make(name: str, size: u64, goes_on: bool) -> () fails { Trouble }
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { Trouble }
+    /// Something that was made here and is needed no longer. It may be gone already.
+    fn remove(name: str) -> () fails { Trouble }
+    /// Called again and again, many times in a second. Whoever keeps `work` (and has flushed what was put) can go on from
+    /// there after a crash. This is also the place to let others have a turn, and to say `Stopped`.
+    fn note(work: Work) -> () fails { Trouble }
+}
+
+/// Why it does not go on. `file` is what it lies in, where that is known.
+@derive(Eq, Show) pub struct Trouble { what: What, said: str, file: str = "" }
+@derive(Copy, Eq, Show) pub enum What {
+    Missing     // a volume is not there
+    Damaged     // it is there and does not say what it should
+    Locked      // none of the passwords fits, or there are none
+    Foreign     // done in a way that this package does not know. Another program might
+    TooMuch     // more would come out than was agreed on, or more memory be needed
+    Unsafe      // made to do harm: it lies about where things are
+    Disk        // reading or writing failed. Not the archive's fault
+    Stopped     // somebody said so in `note`
+}
+
+fn damaged(said: str, file: str) -> Trouble { Trouble { what: .Damaged, said: said.clone(), file: file.clone() } }
+fn foreign(said: str) -> Trouble { Trouble { what: .Foreign, said: said.clone() } }
+fn unsafely(said: str) -> Trouble { Trouble { what: .Unsafe, said: said.clone() } }
+fn too_much(said: str) -> Trouble { Trouble { what: .TooMuch, said: said.clone() } }

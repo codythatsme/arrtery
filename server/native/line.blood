@@ -1,0 +1,134 @@
+/// `arrtery.Line` over libcurl. While it waits, others work: only what cannot wait is asked of C, and the waiting is
+/// Blood's, which ends at once when the task is cancelled.
+namespace native
+
+/// `reach` and `trust` as for `Curl`.
+pub layer Lines(reach: Reach, trust: str): arrtery.Line needs { C, std.sys.Poll, std.sys.Clock } {
+    let ears: std.sync.Mutex<Vec<Ear>> = no_ears()
+    defer hang_up_all(move ears)
+    fn open(to: arrtery.Dial) -> arrtery.Wire fails { arrtery.Snag } { open_line(ears, reach, trust, to)? }
+    fn send(w: arrtery.Wire, bytes: [u8], wait_ms: u64) -> () fails { arrtery.Snag } { send_on(ears, w, bytes, wait_ms)? }
+    fn receive(w: arrtery.Wire, mut into: [u8], wait_ms: u64) -> u64 fails { arrtery.Snag } { receive_on(ears, w, mut into, wait_ms)? }
+    fn close(w: arrtery.Wire) -> () { close_line(ears, w) }
+}
+
+/// What a wire waits with. The task it belongs to takes it out while it waits.
+struct Ear { n: u64, poll: Option<std.sys.Poller> }
+fn no_ears() -> std.sync.Mutex<Vec<Ear>> { std.sync.Mutex.new([]) }
+fn hang_up_all(move ears: std.sync.Mutex<Vec<Ear>>) needs { C, std.sys.Poll } { for e in move std.sync.Mutex.into_inner(move ears) { let_go(move e) } }
+fn let_go(move e: Ear) needs { C, std.sys.Poll } {
+    if e.poll is .Some(_) { if std.mem.take(mut e.poll) is .Some(p) { close_ear(move p) } }
+    C.line_close(e.n)
+}
+fn close_ear(move p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
+
+fn open_line(ears: std.sync.Mutex<Vec<Ear>>, reach: Reach, trust: str, to: arrtery.Dial) -> arrtery.Wire needs { C, std.sys.Clock } fails { arrtery.Snag } {
+    if !is_host(to.host) || to.port == 0 || to.port > 65_535 { fail unusable("That is not the name of a server. It should look like news.example.com, and the port like 563.") }
+    let (pin, ask_who) = match to.trust {
+        .Usual => ("", false)
+        .Own => ("", true)
+        .Key { print } => (print.clone(), true)
+    }
+    if to.trust is .Key { .. } && !is_print(pin) { fail unusable("That is not a fingerprint. It should begin with sha256// and end with =.") }
+    let wait_ms = std.num.clamp(to.wait_ms, 1, 600_000)
+    let n = provide { std.mem.Arena } {
+        // An address in the newer way of writing goes in brackets.
+        let name = if to.host.contains(":") && !to.host.starts_with("[") { "[${to.host}]" } else { to.host.clone() }
+        let host = std.ffi.CStr.from_str(name) catch { _ => fail unusable("That is not the name of a server.") }
+        let file = std.ffi.CStr.from_str(trust) catch { _ => fail unusable("That is not a file of certificates.") }
+        let key = std.ffi.CStr.from_str(pin) catch { _ => fail unusable("That is not a fingerprint.") }
+        C.line_open(host, to.port.to_i32(), if to.guarded { 1 } else { 0 }, if reach == .OnlyThisMachine { 1 } else { 0 }, file, key, wait_ms.to_i64())
+    }
+    if n == 0 { fail arrtery.Snag { cause: .Unclear, said: "This machine is out of memory, or arrtery has too many connections open." } }
+    let done = false
+    defer { if !done { C.line_close(n) } }
+    let end = std.sys.Clock.now() + wait_ms * 1_000_000
+    let pause: i64 = 1
+    loop {
+        let why = C.line_step(n)
+        if why == 0 { break }
+        if why > 0 {
+            if ask_who && why is 9 | 10 | 11 | 17 { C.line_ask_who(n) }
+            let s = trouble_with(why, C.line_code(n), line_text(n), wait_ms)
+            if print_of(line_part(n, 3)) is .Some(print) { s.said.push(" Its fingerprint is $print") }
+            fail s
+        }
+        if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
+        if std.sys.Clock.now() >= end { fail trouble_with(5, 0, line_text(n), wait_ms) }
+        // Looking up a name takes a few milliseconds, and so does each step of shaking hands. Nobody minds ten more.
+        std.sys.Clock.sleep(std.time.millis(pause))
+        pause = std.num.min(pause * 2, 10)
+    }
+    ears.with { mut e => e.push(Ear { n, poll: .None }) }
+    done = true
+    arrtery.Wire { n }
+}
+fn is_host(h: str) -> bool {
+    if h.is_empty() || h.len() > 253 { return false }
+    for b in std.bytes.of_str(h) { if b <= ' ' || b == 127 || "/?#@%\\\"<>^`{|}".contains(std.text.from_scalar(b.to_u32())) { return false } }
+    true
+}
+fn line_part(n: u64, which: i32) -> Vec<u8> needs { C } {
+    let none: Vec<u8> = []
+    let out: Vec<u8> = Vec.filled(C.line_part(n, which, mut none).to_u64(), 0)
+    let _ = C.line_part(n, which, mut out)
+    out
+}
+fn line_text(n: u64) -> str needs { C } { std.text.from_utf8_lossy(line_part(n, 2)) }
+fn hung_up(n: u64, why: i64) -> arrtery.Snag needs { C } {
+    let at = line_text(n)
+    if why == 15 { trouble_with(15, 0, at, 0) } else { arrtery.Snag { cause: .Offline, said: if at == "" { "That connection is closed." } else { "$at hung up." } } }
+}
+
+fn send_on(ears: std.sync.Mutex<Vec<Ear>>, w: arrtery.Wire, bytes: [u8], wait_ms: u64) needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Snag } {
+    let end = std.sys.Clock.now() + wait_ms * 1_000_000
+    let at = 0u64
+    while at < bytes.len {
+        let n = C.line_send(w.n, bytes[at..])
+        if n > 0 { at += n.to_u64(); continue }
+        if n != NOT_YET && n < 0 { fail hung_up(w.n, -n) }
+        if !wait_for_line(ears, w.n, .Writable, end)? { fail trouble_with(5, 0, line_text(w.n), wait_ms) }
+    }
+}
+fn receive_on(ears: std.sync.Mutex<Vec<Ear>>, w: arrtery.Wire, mut into: [u8], wait_ms: u64) -> u64 needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Snag } {
+    if into.len == 0 { return 0 }
+    let end = std.sys.Clock.now() + wait_ms * 1_000_000
+    loop {
+        let n = C.line_receive(w.n, mut into)
+        if n > 0 { return n.to_u64() }
+        if n != NOT_YET { fail hung_up(w.n, -n) }
+        if !wait_for_line(ears, w.n, .Readable, end)? { return 0 }
+    }
+}
+const NOT_YET: i64 = -1_000
+/// Nothing wakes a wait when arrtery is told to stop and nobody cancels it. TLS may also want something else than it seems.
+const LONGEST_WAIT: u64 = 1_000_000_000
+
+/// Waits until the socket may have something, or until `end`. False: time is up.
+fn wait_for_line(ears: std.sync.Mutex<Vec<Ear>>, n: u64, want: std.sys.InterestFlag, end: u64) -> bool needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Snag } {
+    let now = std.sys.Clock.now()
+    if now >= end { return false }
+    if std.tasks.scope_cancelled() { fail trouble_with(15, 0, "", 0) }
+    let fd = C.line_fd(n)
+    if fd < 0 { fail hung_up(n, 13) }
+    let held: Option<std.sys.Poller> = ears.with { mut all => if all.find_index({ e => e.n == n }) is .Some(i) { std.mem.take(mut all[i].poll) } else { .None } }
+    let (poll, new) = if move held is .Some(p) { (move p, false) } else { (std.sys.Poll.open() catch { e => fail no_poll(e) }, true) }
+    let (token, interest) = (std.sys.Token { raw: n }, std.sys.Interest.of(want))
+    let set = try { if new { std.sys.Poll.register(mut poll, fd, token, interest)? } else { std.sys.Poll.modify(mut poll, fd, token, interest)? } }
+    if set is .Err(e) {
+        close_ear(move poll)
+        fail no_poll(e)
+    }
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut poll, mut events, .Some(std.num.min(end - now, LONGEST_WAIT))) ?? 0
+    let spare: Option<std.sys.Poller> = .Some(poll)
+    ears.with { mut all => if all.find_index({ e => e.n == n }) is .Some(i) { all[i].poll = std.mem.take(mut spare) } }
+    if move spare is .Some(p) { close_ear(move p) }
+    true
+}
+fn no_poll(e: std.sys.IoError) -> arrtery.Snag { arrtery.Snag { cause: .Unclear, said: "This machine does not let arrtery wait for a connection: ${e.kind}." } }
+
+fn close_line(ears: std.sync.Mutex<Vec<Ear>>, w: arrtery.Wire) needs { C, std.sys.Poll } {
+    let mine: Option<Ear> = ears.with { mut all => if all.find_index({ e => e.n == w.n }) is .Some(i) { all.try_remove(i) } else { .None } }
+    if move mine is .Some(e) { let_go(move e) }
+}

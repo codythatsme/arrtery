@@ -1,0 +1,112 @@
+/// Against the website of web_tests.blood, which does not care that somebody speaks to it by hand.
+namespace native
+
+fn dial(port: u64, guarded: bool) -> arrtery.Dial { arrtery.Dial { host: "localhost", port: port.to_u32(), guarded, wait_ms: 10_000 } }
+/// Asks for a page and reads until `until` has come, or nothing more does.
+fn told(w: arrtery.Wire, path: str, until: str) -> str needs { arrtery.Line } fails { arrtery.Snag } {
+    arrtery.Line.send(w, std.bytes.of_str("GET /$path HTTP/1.1\r\nHost: localhost\r\n\r\n"), 5_000)?
+    let got = std.bytes.Bytes.new()
+    let some: Vec<u8> = Vec.filled(1_000, 0)
+    while std.bytes.find(got, 0, got.len(), std.bytes.of_str(until)) == got.len() {
+        let n = arrtery.Line.receive(w, mut some, 5_000)?
+        if n == 0 { break }
+        got.push_bytes(some.view_of()[..n])
+    }
+    std.text.from_utf8_lossy(got)
+}
+fn no_line(to: arrtery.Dial) -> arrtery.Snag needs { arrtery.Line } {
+    match (try arrtery.Line.open(to)) {
+        .Ok(w) => { arrtery.Line.close(w); arrtery.Snag { cause: .Unclear, said: "it worked" } }
+        .Err(s) => s.clone()
+    }
+}
+
+test "a line carries bytes in both directions and stays open, protected or not" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Lines(.OnlyThisMachine, at.trust) } { for (port, guarded) in [(at.plain, false), (at.good, true)] {
+            let w = arrtery.Line.open(dial(port, guarded))?
+            for _ in 0..3 { assert told(w, "hops?left=0", "arrived")?.contains("200 OK") }
+            // Much at once.
+            arrtery.Line.send(w, b"GET /huge?mb=9 HTTP/1.1\r\n\r\n", 5_000)?
+            let some: Vec<u8> = Vec.filled(100_000, 0)
+            let all = 0u64
+            let end = ""
+            loop { all += arrtery.Line.receive(w, mut some, 5_000) catch { s => { end = s.said; break } } }
+            assert all > 9 * 1_048_576 && all < 9 * 1_048_576 + 1_000 && end == "localhost:$port hung up."
+            // It is over, and says so for ever after.
+            assert (try arrtery.Line.receive(w, mut some, 10)) is .Err(_)
+            arrtery.Line.close(w)
+            arrtery.Line.close(w)
+            assert (try arrtery.Line.send(w, b"x", 10)) is .Err(arrtery.Snag { cause: .Offline, .. })
+        } }
+    }
+}
+test "whoever does not answer is not waited for longer than that" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Lines(.OnlyThisMachine, "") } {
+            let w = arrtery.Line.open(dial(at.plain, false))?
+            let some: Vec<u8> = Vec.filled(10, 0)
+            let from = std.sys.Clock.now()
+            assert arrtery.Line.receive(w, mut some, 300)? == 0 && arrtery.Line.receive(w, mut some, 0)? == 0
+            let took = (std.sys.Clock.now() - from) / 1_000_000
+            assert took >= 300 && took < 2_000
+            assert told(w, "hops?left=0", "arrived")?.contains("arrived")
+            arrtery.Line.close(w)
+        }
+    }
+}
+test "what goes wrong with a line has the words that a website has for it" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { Lines(.OnlyThisMachine, at.trust), Curl(.OnlyThisMachine, at.trust) } {
+            for port in [at.old, at.elsewhere, at.stranger, at.shut] {
+                let web = snag_of(arrtery.Ask { url: "https://localhost:$port/" })
+                assert no_line(dial(port, true)) == web
+            }
+            assert no_line(dial(at.shut, false)).said == "localhost:${at.shut} does not answer."
+            assert no_line(dial(at.gibberish, true)) == arrtery.Snag { cause: .Setup, said: "localhost:${at.gibberish} does not protect its connections, or not in a way that arrtery knows. Is the port right?" }
+            assert no_line(arrtery.Dial { host: "nobody.invalid", port: 563 }).said == "There is no nobody.invalid:563, or this machine cannot look up names right now."
+            assert no_line(arrtery.Dial { host: "192.0.2.1", port: 563 }).said.contains("development build")
+            for host in ["", "a b", "x/y", "me@there", "a?b", "a#b"] { assert no_line(arrtery.Dial { host: host.clone(), port: 563 }).cause == .Setup }
+            assert no_line(arrtery.Dial { host: "localhost", port: 0 }).cause == .Setup
+            // A server of one's own is known by its key.
+            let own = arrtery.Dial { trust: .Own, ..dial(at.stranger, true) }
+            assert no_line(own).said.ends_with(" Its fingerprint is ${at.print}")
+            let w = arrtery.Line.open(arrtery.Dial { trust: .Key { print: at.print.clone() }, ..own.clone() })?
+            assert told(w, "hops?left=0", "arrived")?.contains("arrived")
+            arrtery.Line.close(w)
+            let another = "sha256//${"A".repeat(43)}="
+            assert no_line(arrtery.Dial { trust: .Key { print: another }, ..own }).said.contains("does not have the key you trusted")
+        }
+    }
+}
+test "many who wait keep nobody from working, and end when they are told to" {
+    provide { std.sys.Host, C } {
+        let (site, at) = open_site()?
+        defer site.abort()
+        provide { std.tasks.PoolTasks, Lines(.OnlyThisMachine, "") } {
+            let from = std.sys.Clock.now()
+            scope {
+                let all: Vec<std.tasks.Task<bool, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
+                for _ in 0..80 { all.push_linear(fork { waits_in_vain(at.plain) }) }
+                std.sys.Clock.sleep(std.time.millis(700))
+                let before = std.sys.Clock.now()
+                let quick = fork { std.sys.Clock.now() }
+                assert (quick.join_ok() - before) / 1_000_000 < 500
+                for t in move all { std.tasks.Task.cancel<bool, std.tasks.NoError>(move t) }
+            }
+            assert (std.sys.Clock.now() - from) / 1_000_000 < 8_000
+        }
+    }
+}
+fn waits_in_vain(port: u64) -> bool needs { arrtery.Line } {
+    let w = arrtery.Line.open(dial(port, false)) catch { arrtery.Snag { .. } => return false }
+    defer arrtery.Line.close(w)
+    let some: Vec<u8> = Vec.filled(10, 0)
+    (try arrtery.Line.receive(w, mut some, 60_000)) is .Ok(_)
+}

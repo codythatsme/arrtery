@@ -1,0 +1,69 @@
+namespace par2
+
+/// Bytes that look like nothing in particular, and always the same for the same seed.
+fn noise(seed: u64, n: u64) -> Vec<u8> {
+    let rng = std.rand.seeded(seed)
+    let out: Vec<u8> = Vec.with_capacity(n + 8)
+    while out.len() < n { out.push_u64_le(rng.next()) }
+    out.truncate(n)
+    out
+}
+fn hex(m: Mark) -> str {
+    let b: Vec<u8> = []
+    b.push_u64_le(m.low)
+    b.push_u64_le(m.high)
+    std.enc.hex_str(b)
+}
+
+test "MD5, as RFC 1321 has it" {
+    for (said, is) in [("", "d41d8cd98f00b204e9800998ecf8427e"), ("a", "0cc175b9c0f1b6a831c399e269772661"), ("message digest", "f96b697d7cb7938d525a2f31aaf161d0"), ("12345678901234567890123456789012345678901234567890123456789012345678901234567890", "57edf4a22be3c955ac49da2e2107b67a")] {
+        assert hex(md5(std.bytes.of_str(said))) == is
+    }
+}
+test "MD5 is the same however the bytes come" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for n in [0u64, 1, 55, 56, 57, 63, 64, 65, 119, 120, 128, 1_000, 4_097] {
+        let all = noise(seed ^ n, n)
+        let known: [u8; 16] = std.crypto.md5(all)
+        assert md5(all) == Mark.of(known)
+        let h = Md5 {}
+        let at: u64 = 0
+        while at < n {
+            let some = std.num.min(n - at, rng.below(150))
+            h.add(all[at..at + some])
+            at += some
+        }
+        assert h.mark() == Mark.of(known) && h.mark() == h.mark()
+        let padded = all.clone()
+        for _ in 0..n * 3 { padded.push(0) }
+        h.add_zeros(n * 3)
+        assert h.mark() == md5(padded)
+    }
+}
+test "the CRC-32 of a whole comes from those of its pieces" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..50 {
+        let all = noise(rng.next(), rng.below(5_000))
+        let cut = rng.below(all.len() + 1)
+        let (a, b) = (std.hash.crc32(all[..cut]), std.hash.crc32(all[cut..]))
+        assert crc_join(a, b, crc_over(all.len() - cut)) == std.hash.crc32(all)
+        let more = all.clone()
+        let zeros = rng.below(3_000)
+        for _ in 0..zeros { more.push(0) }
+        assert crc_padded(std.hash.crc32(all), zeros) == std.hash.crc32(more)
+    }
+    // Longer than anything a test could write down: twice as far is the same as far and far again.
+    let far = 0x0123_4567_89AB_CDEFu64
+    assert crc_padded(crc_padded(7, far), far) == crc_padded(7, far * 2)
+}
+test "the CRC-32 of a window that slides over a file" (seed: u64) {
+    let all = noise(seed, 3_000)
+    for size in [1u64, 4, 100, 1_024] {
+        let s = Slide.new(size)
+        let now = s.seen(std.hash.crc32(all[..size]))
+        for at in 0..all.len() - size {
+            assert now == s.seen(std.hash.crc32(all[at..at + size]))
+            now = s.adds[((now ^ all[at + size].to_u32()) & 255).to_u64()] ^ now >> 8 ^ s.takes[all[at].to_u64()]
+        }
+    }
+}
