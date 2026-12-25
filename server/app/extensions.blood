@@ -145,9 +145,12 @@ fn hold_grabber(c: store.Linked, kit: arrtery.Kit, home: str, development: bool)
     }
 }
 
-/// A connection is no more. What a program had for it stays with that program. What arrtery itself had goes.
-fn clear_after(part: str, kit: arrtery.Kit) needs { native.C, std.sys.Fs } fails { arrtery.Snag } {
-    if part == "usenet" { provide { native.Benches(kit.home, kit.setting(WORKPLACE)) } { usenet.clear_after(kit)? } }
+/// A connection is no more. What a program had for it stays with that program. What arrtery itself had goes. `path`: where it
+/// worked.
+fn clear_after(id: u64, part: str, path: str, home: str) needs { native.C, std.sys.Fs } fails { arrtery.Snag } {
+    let kit = arrtery.Kit { settings: Map.new(), roots: [], home: folder_of_part(part, home), who: "$id" }
+    std.sys.Fs.make_dir_all(kit.home) ?? ()
+    if part == "usenet" { provide { native.Benches(kit.home, path) } { usenet.clear_after(kit)? } }
 }
 
 // ---- what can be done with a part of each kind
@@ -362,8 +365,9 @@ fn roots_for(role: arrtery.Role, settings: Map<str, str>, all: Vec<store.Root>) 
 }
 /// What a part is handed. Everything of one extension shares a folder.
 pub fn kit_for(part: str, settings: Map<str, str>, home: str) -> arrtery.Kit needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } { kit_as(part, settings, home, me()?)? }
+fn folder_of_part(part: str, home: str) -> str { "$home/parts/${part.split(".")[0]}" }
 fn kit_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.Kit needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
-    let own = "$home/parts/${part.split(".")[0]}"
+    let own = folder_of_part(part, home)
     // It can live without one, and says so itself when it cannot.
     std.sys.Fs.make_dir_all(own) ?? ()
     let all = store.roots()?

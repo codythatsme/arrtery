@@ -442,13 +442,13 @@ fn kept_now(id: u64) -> http.Response needs { native.Db, Bell, Minding } fails {
 }
 
 /// A catalogue stays, because without one nothing has a name. It forgets what was filled in.
-pub fn disconnect(req: http.Request) -> http.Response needs { native.Db, Now, Bell, Minding } fails { native.DbTrouble, No } {
+pub fn disconnect(req: http.Request, home: str) -> http.Response needs { native.Db, Now, Bell, Minding } fails { native.DbTrouble, No } {
     let id = number_in(req)?
     let c = store.connection(id)? ?? { fail No { status: 404, code: "nothing", said: "That is not connected any more." } }
     if part_of(c.connection.part) is .Some(p) && p.role is .Catalogue {
         store.reconnect(id, p.name, Map.new(), Now.seconds())?
         Minding.look(id)
-    } else { store.disconnect(id)? }
+    } else { store.disconnect(id, if fetches_itself(c.connection.part) { left_by(c, home)? } else { "" })? }
     Bell.changed(["connections", "health"])
     answer(Nothing {})
 }

@@ -33,6 +33,9 @@ pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, n
             let tonight = fork { provide { Sources.Lined(0), NamedSources } { seek(true, development) } }
             let later = fork { provide { Sources.Lined(2), NamedSources } { seek(false, development) } }
             let closer = fork { provide { Sources.Lined(0) } { fill_pages() } }
+            // Somebody was disconnected, and arrtery ended before all of it was cleared away.
+            let old: Vec<u64> = (store.left_behind() ?? []).map({ l => l.0 })
+            let tidying = fork { clear_up(old, home) }
             while Calls.open() {
                 let new = try { hire(known)? } catch {
                     native.DbTrouble { said, .. } => { problem("Looking for connections: $said"); [] }
@@ -56,6 +59,7 @@ pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, n
             tonight.join_ok()
             later.join_ok()
             closer.join_ok()
+            tidying.join_ok()
             for t in move all { std.tasks.Task.join_ok<()>(move t) }
         }
     }
@@ -99,14 +103,11 @@ fn keep_grabber(id: u64, home: str, development: bool) needs { native.C, native.
         }
     }
     Desks.gone(id)
+    clear_up([id], home)
 }
 fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
     let .Some(c) = store.connection(id)? else { return false }
     let kit = arrtery.Kit { who: "$id", ..kit_for(c.connection.part, c.settings, home)? }
     provide { OnTheClock } { hold_grabber(c, kit, home, development)? }
-    if store.connection(id)? is .None {
-        clear_after(c.connection.part, kit) catch { s => problem("Tidying up after ${c.connection.name}: ${s.said}") }
-        if fetches_itself(c.connection.part) { leave_workplace(c.settings.lookup(WORKPLACE) ?? "", home)? }
-    }
     true
 }
