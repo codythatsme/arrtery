@@ -51,6 +51,7 @@ struct Search {
     look: Look
     hands: u64
     enough: u64                                // so many may stay missing without looking any further
+    zeros: u64 = 4_294_967_296                 // so many more are counted behind the ends of files
     done: u64 = 0
     of: u64 = 0
 }
@@ -159,12 +160,12 @@ fn Search.check(mut s: Search, file: u64, source: u64, front: Option<Mark>) -> (
     let fits = front == .Some(f.front)
     // All of a small file is its beginning.
     if fits && bytes == f.bytes && bytes <= FRONT { s.all_there(file, source); return }
-    if f.sums.len() != f.blocks {
-        // Nobody knows what its blocks are, so it is either all of them or none.
+    let x = s.look.sources[source].clone()
+    if f.sums.len() != f.blocks || (f.blocks == 1 && bytes == f.bytes && x.crc() is .None) {
+        // Nobody knows what its blocks are, or there is just one: it is either all of it or nothing.
         if bytes == f.bytes && s.whole_md5(source)? == f.whole { s.all_there(file, source) }
         return
     }
-    let x = s.look.sources[source].clone()
     if x.bytes == f.bytes {
         if x.crc() is .Some(crc) {
             if crc_padded(crc, f.blocks * s.block - f.bytes) == s.crc_of(f) { s.all_there(file, source); return }
@@ -197,7 +198,9 @@ fn Search.whole_md5(mut s: Search, source: u64) -> Mark needs { Bytes, Watch, st
     let bytes = s.look.sources[source].bytes
     s.sum_up(source, 0, bytes, 0)?.md5
 }
-/// The sums of `n` bytes, with zeros behind them. It reads and counts at the same time.
+/// The sums of `n` bytes, with zeros behind them. It reads and counts at the same time. Without a block that has this
+/// CRC-32 the MD5 is of no use, and somebody could say that a block is a thousand times as long as his files: then there
+/// is no MD5.
 fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> Sum needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let x = s.look.sources[source].clone()
     let (h, crc, at) = (Md5 {}, 0u32, 0u64)
@@ -211,8 +214,13 @@ fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> S
         s.went(.Checking, held.len())?
         held = move next
     }
-    h.add_zeros(zeros)
-    Sum { md5: h.mark(), crc: crc_padded(crc, zeros) }
+    crc = crc_padded(crc, zeros)
+    if zeros > 0 {
+        if zeros > s.zeros || s.called(crc).is_empty() { return Sum { md5: Mark { low: 0, high: 0 }, crc } }
+        s.zeros -= zeros
+        h.add_zeros(zeros)
+    }
+    Sum { md5: h.mark(), crc }
 }
 fn added(h: Md5, crc: u32, more: Vec<u8>) -> (Md5, u32) {
     let out = h.clone()
@@ -228,26 +236,29 @@ fn Search.went(mut s: Search, step: Step, more: u64) -> () needs { Watch } fails
 fn Search.read_through(mut s: Search, source: u64, file: Option<u64>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let x = s.look.sources[source].clone()
     // Whoever has blocks of four bytes in his set does not get a long film looked at that way.
-    let n = std.num.min(blocks_in(x.bytes, s.block), MOST_BLOCKS * 2)
+    let n = std.num.min(x.bytes / s.block, MOST_BLOCKS * 2)
     let by = std.num.max(1, GULP / s.block)
     if s.block > GULP {
         for k in 0..n {
-            let at = k * s.block
-            let long = std.num.min(s.block, x.bytes - at)
-            let sum = s.sum_up(source, at, long, s.block - long)?
-            s.found(source, at, k, sum, file)
+            let sum = s.sum_up(source, k * s.block, s.block, 0)?
+            s.found(source, k * s.block, k, sum, file)
         }
     } else if n > 0 {
         let k: u64 = 0
-        let held = x.piece(0, std.num.min(by * s.block, x.bytes))?
+        let held = x.piece(0, std.num.min(by, n) * s.block)?
         while k < n {
-            let next_at = (k + by) * s.block
-            let (next, sums) = all { if k + by < n { x.piece(next_at, std.num.min(by * s.block, x.bytes - next_at))? } else { [] }, sums_in(held, s.block, s.hands) }
+            let next = std.num.min(k + by, n)
+            let (more, sums) = all { if next < n { x.piece(next * s.block, std.num.min(by, n - next) * s.block)? } else { [] }, sums_in(held, s.block, s.hands) }
             for i in 0..sums.len() { s.found(source, (k + i) * s.block, k + i, sums[i], file) }
             s.went(.Checking, held.len())?
-            held = move next
-            k += by
+            held = move more
+            k = next
         }
+    }
+    let rest = x.bytes % s.block
+    if rest > 0 && x.bytes / s.block == n {
+        let sum = s.sum_up(source, n * s.block, rest, s.block - rest)?
+        s.found(source, n * s.block, n, sum, file)
     }
     // Something was put behind the end of it.
     if file is .Some(i) {
@@ -344,7 +355,7 @@ fn Search.state_of_other(mut s: Search, f: File, pair: Option<u64>) -> State nee
     let .Some(i) = pair else { return .Gone }
     let x = s.look.sources[i].clone()
     if x.parts.len() > 1 || x.bytes != f.bytes { return .Broken }
-    let known = f.sums.len() == f.blocks && x.crc() is .Some(_)
+    let known = s.block > 0 && f.sums.len() == f.blocks && x.crc() is .Some(_)
     if known { if crc_padded(x.crc() ?? 0, f.blocks * s.block - f.bytes) != s.crc_of(f) { return .Broken } } else if s.whole_md5(i)? != f.whole { return .Broken }
     if x.parts[0].name == f.name { .Whole } else { .Named { name: x.parts[0].name.clone() } }
 }
