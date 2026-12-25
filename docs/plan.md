@@ -97,6 +97,8 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 
 **What happens rarely**
 
+- Archives that were packed in ways nobody uses for videos are not opened (docs/architecture.md, "Taking archives apart"), and neither is a RAR that wants more than 256 MB of memory for what it remembers.
+- A locked RAR 4 of one volume cannot say whether its password is wrong or its data damaged. When what comes out does not begin like a video either, it counts as locked.
 - Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
 - A finished download with nothing in its folder is given up after a while and another is fetched, but it stays in its grabber's list until somebody removes it there: the folder may only be away.
