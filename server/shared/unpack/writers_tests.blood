@@ -1,0 +1,94 @@
+/// Small writers, so that a test can say what is in an archive and what is wrong with it. Checksums are always right, or
+/// nothing behind them would ever be looked at.
+namespace unpack
+
+fn cat(all: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in all { out.append_cloned(b) }
+    out
+}
+fn txt(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+fn little(n: u64, wide: u64) -> Vec<u8> { [(n >> (i * 8) & 255).to_u8() for i in 0..wide] }
+fn vint(n: u64) -> Vec<u8> {
+    let (out, x): (Vec<u8>, u64) = ([], n)
+    while x > 127 {
+        out.push((x & 127 | 128).to_u8())
+        x = x >> 7
+    }
+    out.push(x.to_u8())
+    out
+}
+fn held(name: str, bytes: Vec<u8>) -> Held { Held { name: name.clone(), bytes: bytes.clone() } }
+
+// ---- RAR 5
+
+fn front5(flags: u64, more: Vec<u8>) -> Vec<u8> { cat([b"Rar!\x1A\x07\x01\x00", head5(1, 0, cat([vint(flags), more.clone()]), [], [])]) }
+fn head5(kind: u64, flags: u64, body: Vec<u8>, extra: Vec<u8>, data: Vec<u8>) -> Vec<u8> { head5_of(kind, flags, body, extra, if data.is_empty() { .None } else { .Some(data.len()) }, data) }
+/// `says` is how much follows, whatever really does.
+fn head5_of(kind: u64, flags: u64, body: Vec<u8>, extra: Vec<u8>, says: Option<u64>, data: Vec<u8>) -> Vec<u8> {
+    let how = flags | (if extra.is_empty() { 0 } else { 1 }) | (if says is .None { 0 } else { 2 })
+    let inside = cat([vint(kind), vint(how), if extra.is_empty() { [] } else { vint(extra.len()) }, if says is .Some(n) { vint(n) } else { [] }, body.clone(), extra.clone()])
+    let all = cat([vint(inside.len()), inside])
+    cat([little(crc(0, all).to_u64(), 4), all, data.clone()])
+}
+/// One file. `method` 0 is as it is, and `window` goes by powers of two from 128 KB.
+struct One { name: str, size: u64 = 0, sum: u32 = 0, method: u64 = 0, window: u64 = 0, solid: bool = false, about: u64 = 0x81A4, system: u64 = 1, extra: Vec<u8> = [], split: u64 = 0 }
+fn One.five(o: One, data: Vec<u8>) -> Vec<u8> {
+    head5(2, o.split, cat([vint(4), vint(o.size), vint(o.about), little(o.sum.to_u64(), 4), vint(o.method << 7 | o.window << 10 | (if o.solid { 64 } else { 0 })), vint(o.system), vint(o.name.len()), txt(o.name)]), o.extra, data)
+}
+fn end5(more: bool) -> Vec<u8> { head5(5, 0, vint(if more { 1 } else { 0 }), [], []) }
+fn as_it_is(name: str, data: Vec<u8>) -> One { One { name: name.clone(), size: data.len(), sum: crc(0, data) } }
+fn rar5(all: Vec<(str, Vec<u8>)>) -> Vec<u8> {
+    let out = front5(0, [])
+    for (name, data) in all { out.append_cloned(as_it_is(name, data).five(data)) }
+    out.append_cloned(end5(false))
+    out
+}
+
+// ---- RAR 4
+
+fn head4(kind: u64, flags: u64, body: Vec<u8>) -> Vec<u8> {
+    let all = cat([little(kind, 1), little(flags, 2), little(7 + body.len(), 2), body.clone()])
+    cat([little(crc(0, all).to_u64() & 0xFFFF, 2), all])
+}
+fn front4(flags: u64) -> Vec<u8> { cat([b"Rar!\x1A\x07\x00", head4(0x73, flags, little(0, 6))]) }
+fn One.four(o: One, data: Vec<u8>) -> Vec<u8> {
+    cat([head4(0x74, 0x8000 | o.split | (if o.solid { 0x10 } else { 0 }), cat([little(data.len(), 4), little(o.size, 4), little(3, 1), little(o.sum.to_u64(), 4), little(0, 4), little(29, 1), little(0x30 + o.method, 1), little(o.name.len(), 2), little(o.about, 4), txt(o.name)])), data.clone()])
+}
+fn end4(more: bool, number: u64) -> Vec<u8> { head4(0x7B, 0x4000 | 8 | (if more { 1 } else { 0 }), little(number, 2)) }
+
+// ---- zip
+
+struct Zipped1 { name: str, data: Vec<u8> = [], how: u64 = 0, size: u64 = 0, sum: u32 = 0, at: Option<u64> = .None, about: u64 = 0x81A4_0000 }
+fn stored(name: str, data: Vec<u8>) -> Zipped1 { Zipped1 { name: name.clone(), data: data.clone(), size: data.len(), sum: crc(0, data) } }
+fn zip(all: Vec<Zipped1>) -> Vec<u8> {
+    let (out, list): (Vec<u8>, Vec<u8>) = ([], [])
+    for z in all {
+        let about = cat([little(0x800, 2), little(z.how, 2), little(0, 4), little(z.sum.to_u64(), 4), little(z.data.len(), 4), little(z.size, 4), little(z.name.len(), 2), little(0, 2)])
+        list.append_cloned(cat([b"PK\x01\x02", little(0x31E, 2), little(20, 2), about.clone(), little(0, 6), little(z.about, 4), little(z.at ?? out.len(), 4), txt(z.name)]))
+        out.append_cloned(cat([b"PK\x03\x04", little(20, 2), about, txt(z.name), z.data.clone()]))
+    }
+    cat([out, list, b"PK\x05\x06", little(0, 4), little(all.len(), 2), little(all.len(), 2), little(list.len(), 4), little(out.len(), 4), little(0, 2)])
+}
+
+// ---- opening them
+
+struct Outcome { work: Work, shelf: Shelf, trouble: Option<Trouble> }
+fn Outcome.bytes(o: Outcome, name: str) -> Vec<u8> { if held_at(o.shelf.made, name) is .Some(i) { o.shelf.made[i].bytes.clone() } else { [] } }
+fn Outcome.names(o: Outcome) -> str { std.text.join(o.work.files().map({ m => m.name.clone() }), "|") }
+fn Outcome.why(o: Outcome) -> str { if o.trouble is .Some(x) { "${x.what}: ${x.said}${if x.file == "" { "" } else { " (${x.file})" }}" } else { "" } }
+
+fn terms(words: Vec<str>) -> Terms { Terms { bytes: 100_000_000, passwords: words.clone() } }
+fn open_with(shelf: Shelf, from: str, t: Terms) -> Outcome {
+    provide { Folder.InMemory(shelf) } {
+        let work = Work.read(from) ?? Work {}
+        let trouble: Option<Trouble> = .None
+        try {
+            if from == "" { work = plan(shelf.came.map({ h => h.name.clone() }))? }
+            work.run(t)?
+        } catch { x => trouble = .Some(x) }
+        Outcome { work, shelf: Memory.shelf(), trouble }
+    }
+}
+fn open_all(came: Vec<Held>, words: Vec<str>) -> Outcome { open_with(Shelf { came: came.clone() }, "", terms(words)) }
+fn open_one(name: str, data: Vec<u8>) -> Outcome { open_all([held(name, data.clone())], []) }

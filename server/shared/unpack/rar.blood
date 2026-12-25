@@ -19,15 +19,19 @@ struct Rar {
     size: u64 = 0                     // of the volume
     ahead: std.bytes.Bytes = std.bytes.Bytes.new()   // a little of it, from `from` on
     from: u64 = 0
-    name: Vec<u8> = []                // the file at hand
+    name: Vec<u8> = []                // the file at hand,
+    sum: Option<u32> = .None          // and its checksums, which stand where it ends
+    blake: Vec<u8> = []
+    hidden: bool = false
 }
-struct Lock { salt: Vec<u8>, rounds: u64 = 0, first: Vec<u8> = [], check: Vec<u8> = [], hidden: bool = false }
+struct Lock { salt: Vec<u8>, rounds: u64 = 0, first: Vec<u8> = [], check: Vec<u8> = [] }
 struct Entry {
     name: str
     raw: Vec<u8>
     size: Option<u64>
     sum: Option<u32> = .None
     blake: Vec<u8> = []
+    has_blake: bool = false
     folder: bool = false
     why: str = ""
     version: u64                      // of the way it is packed: 29 and 50 are known here
@@ -129,7 +133,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     }
     if h.short || size < 7 || size > 0x20_0100 || (r.five && size - h.at > 0x20_0000) { fail r.damage(chain is .Some(_)) }
     let whole = if r.locked { front + (size + 15) / 16 * 16 } else { size }
-    if at + whole > r.size { fail damaged("It ends too early.", r.here()) }
+    if at + whole > r.size { fail if chain is .Some(_) && !r.ring.fits { r.damage(true) } else { damaged("It ends too early.", r.here()) } }
     let all = r.read(at, whole)?
     if chain is .Some(c) {
         all = between(all, front, all.len()).to_vec()
@@ -191,6 +195,9 @@ fn Rar.entry(mut r: Rar) -> Option<Entry> needs { Folder } fails { Trouble } {
                 let e = if r.five { r.entry5(move x.clone())? } else { r.entry4(move x.clone())? }
                 r.spot.more = e.after
                 r.name = e.raw.clone()
+                r.sum = e.sum
+                r.blake = e.blake.clone()
+                r.hidden = e.piece.hidden
                 return .Some(e)
             }
             if x.kind != (if r.five { 5 } else { 0x7B }) { continue }
@@ -245,11 +252,14 @@ fn Rar.entry5(r: Rar, move h: Head) -> Entry fails { Trouble } {
                 let check = if how & 1 != 0 { one.take(8) } else { [] }
                 if one.short { fail r.broken() }
                 if way != 0 { fail foreign("It is locked in a way that arrtery does not know.") }
-                e.lock = .Some(Lock { salt, rounds, first, check, hidden: how & 2 != 0 })
+                e.lock = .Some(Lock { salt, rounds, first, check })
+                e.piece.hidden = how & 2 != 0
             }
-            2 => if one.vint() == 0 && !split {
-                e.blake = one.take(32)
+            2 => if one.vint() == 0 {
+                e.has_blake = true
+                let is_here = one.take(32)
                 if one.short { fail r.broken() }
+                if !split { e.blake = is_here }
             }
             5 => e.why = "It only points to another file."
             _ => {}
@@ -383,9 +393,7 @@ fn unrar(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
     let loaf: Option<Loaf> = .None
     while first is .Some(e) {
         if !e.before && !e.folder {
-            let sum: Sum = if e.lock is .Some(k) && k.hidden { if e.blake.is_empty() { if e.sum is .Some(s) { .HiddenCrc { want: s, tag: [] } } else { .Nothing } } else { .HiddenBlake { want: e.blake.clone(), tag: [] } } }
-                else if !e.blake.is_empty() { .Blake { want: e.blake.clone() } } else if e.sum is .Some(s) { .Crc { want: s } } else { .Nothing }
-            let to = plan.target(mut w, e.name, e.size, sum, e.why)
+            let to = plan.target(mut w, e.name, e.size, .Nothing, e.why)
             unrar_one(mut f, e, to, mut loaf, mut w, j, t)?
         }
         first = f.entry()?
@@ -416,6 +424,7 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
     if e.lock is .Some(_) && !f.ring().any() { fail no_password() }
     if packed && e.version != 29 && e.version != 50 { fail foreign(if e.version < 29 { "It was packed with a RAR from before 2002." } else { "It was packed in RAR's newest way." }) }
     let spot = if f.volumes is .Some(r) { r.spot } else { Spot { volume: 0, at: 0, more: false } }
+    let (began, vouched) = (f.ring().now, f.ring().fits)
     loop {
         let d = Drain.new(j, t)
         let r = try unrar_so(mut f, e, to, mut loaf, mut d, mut w, t)
@@ -427,26 +436,31 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
             }
             return
         }
-        if x.what != .Damaged || e.lock is .None || ring.fits || d.proven { fail x.clone() }
-        if !ring.next() { fail wrong_password() }
+        // It was the password, unless something shows that it is the file. Each file may have one of its own.
+        if x.what != .Damaged || e.lock is .None || f.certain || d.proven { fail x.clone() }
+        ring.now = (ring.now + 1) % ring.words.len()
+        if ring.now == began { fail if vouched { x.clone() } else { wrong_password() } }
+        ring.fits = false
         f.set_ring(ring)
         // From the beginning of it, with the next one.
         if std.mem.take(mut f.volumes) is .Some(v) {
             let on = v
+            let elsewhere = on.spot.volume != spot.volume
             on.spot = spot
             on.name = e.raw.clone()
-            if on.size > 0 {
-                on.size = Folder.size(on.files[spot.volume])?
-                on.ahead.clear()
-                on.from = 0
-            }
+            if elsewhere { on.turn_to(spot)? }
             f.volumes = .Some(on)
         }
         w.jobs[j].half = .None
     }
 }
-fn unrar_so(mut f: Feed, e: Entry, start: Target, mut loaf: Option<Loaf>, mut d: Drain, mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } {
-    let to = start.clone()
+/// Back to a volume that was opened before.
+fn Rar.turn_to(mut r: Rar, spot: Spot) -> () needs { Folder } fails { Trouble } {
+    r.spot = Spot { at: 0, ..spot }
+    r.open()?
+    r.spot = spot
+}
+fn unrar_so(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut d: Drain, mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } {
     let half = w.jobs[d.job].half
     let from = if half is .Some(h) && e.method == 0 && to.wanted { h.at } else { 0 }
     let ring = f.ring()
@@ -456,12 +470,8 @@ fn unrar_so(mut f: Feed, e: Entry, start: Target, mut loaf: Option<Loaf>, mut d:
         let secret = if !five { ring.secret(.Rar4, k.salt)? } else if k.check.is_empty() { ring.secret(.Rar5 { rounds: k.rounds }, k.salt)? } else { ring.checked(.Rar5 { rounds: k.rounds }, k.salt, k.check)? }
         f.set_ring(ring)
         f.chain = .Some(Chain.new(secret.key, if five { k.first } else { secret.first }))
-        if k.hidden { f.tag = secret.tag.clone() }
-        to.sum = match to.sum {
-            .HiddenCrc { want, .. } => .HiddenCrc { want, tag: secret.tag.clone() }
-            .HiddenBlake { want, .. } => .HiddenBlake { want: want.clone(), tag: secret.tag.clone() }
-            _ => to.sum.clone()
-        }
+        // Whether a checksum was made secret is said in each volume, and differs between them.
+        f.tag = secret.tag.clone()
         if from == 0 && e.method == 0 && !ring.fits {
             // Before gigabytes are copied: does it begin like what it is called?
             f.want(16)?
@@ -473,21 +483,19 @@ fn unrar_so(mut f: Feed, e: Entry, start: Target, mut loaf: Option<Loaf>, mut d:
             }
         }
     }
-    d.start([to])
+    // Which kind of checksum it will be is known now, and what it should be only where the file ends.
+    d.start([Target { sum: if e.has_blake { .Blake { want: [] } } else { .Nothing }, ..to.clone() }])
+    d.waits = true
     if e.method == 0 {
         d.plain = d.to[0].wanted
         if from > 0 {
             d.begin(mut w, half)?
             f.resume(from)?
         }
-        d.empty_ones(mut w)?
         unstore(mut f, mut d, mut w)?
-        return d.finish(mut w)?
+        return f.last_word(mut d, mut w)?
     }
     let solid = if f.volumes is .Some(r) { r.solid } else { false }
-    d.empty_ones(mut w)?
-    // An empty file may bring codes for the next one all the same.
-    if d.full() && !(solid && e.piece.n > 0) { return }
     if !e.solid || loaf is .None {
         if e.solid { fail damaged("It copies from what is not there.", f.name()) }
         // What is known to be small needs no large window. A filter may want four megabytes at once.
@@ -499,5 +507,16 @@ fn unrar_so(mut f: Feed, e: Entry, start: Target, mut loaf: Option<Loaf>, mut d:
     if e.window > on.window.size && e.solid { fail damaged("It copies from further back than there is.", f.name()) }
     if e.version == 50 { unrar5(mut f, mut on.five, mut on.window, mut d, mut w, solid)? } else { unrar4(mut f, mut on.four, mut on.window, mut d, mut w, e.solid, solid, t.memory)? }
     loaf = .Some(on)
+    f.last_word(mut d, mut w)?
+}
+/// Goes to where the file ends, and holds what came out against what is said there.
+fn Feed.last_word(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+    while f.another()? {}
+    if f.volumes is .Some(r) {
+        let tag: Vec<u8> = if r.hidden { f.tag.clone() } else { [] }
+        d.to[0].sum = if !r.blake.is_empty() { if tag.is_empty() { .Blake { want: r.blake.clone() } } else { .HiddenBlake { want: r.blake.clone(), tag } } }
+            else if r.sum is .Some(s) { if tag.is_empty() { .Crc { want: s } } else { .HiddenCrc { want: s, tag } } }
+            else { .Nothing }
+    }
     d.finish(mut w)?
 }

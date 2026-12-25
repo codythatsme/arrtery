@@ -6,8 +6,8 @@ const CHUNK: u64 = 1_048_576
 /// Decoders look a little ahead, also at the very end.
 const PAD: u64 = 32
 
-/// A run of packed bytes. `sum` is the checksum of just these, where the archive has one.
-@derive(Copy) struct Piece { file: u64, at: u64, n: u64, sum: Option<u32> = .None }
+/// A run of packed bytes. `sum` is the checksum of just these, where the archive has one, and it may be secret.
+@derive(Copy) struct Piece { file: u64, at: u64, n: u64, sum: Option<u32> = .None, hidden: bool = false }
 
 struct Feed {
     files: Vec<File>
@@ -26,6 +26,7 @@ struct Feed {
     at: u64 = 0                       // up to here it was used,
     end: u64 = 0                      // and up to here it is ready
     ended: bool = false
+    certain: bool = false             // what is packed is damaged itself, whatever the password
 }
 fn Feed.new(files: Vec<File>) -> Feed { Feed { files: files.clone() } }
 /// Begins with something else.
@@ -44,6 +45,7 @@ fn Feed.start(mut f: Feed, move pieces: Vec<Piece>) -> () {
     f.at = 0
     f.end = 0
     f.ended = false
+    f.certain = false
 }
 fn Feed.left(f: Feed) -> u64 { f.end - f.at }
 fn Feed.view(f: Feed) -> [u8] { f.buf.view_range(f.at, f.end) }
@@ -73,11 +75,17 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
         let n = least(p.n - f.read, goal - f.buf.len())
         let before = f.buf.len()
         Folder.piece(f.files[p.file], p.at + f.read, n, mut f.buf)?
-        if f.buf.len() != before + n { fail damaged("It ends too early.", f.files[p.file].name) }
+        if f.buf.len() != before + n {
+            f.certain = true
+            fail damaged("It ends too early.", f.files[p.file].name)
+        }
         f.sum = crc(f.sum, f.buf.view_range(before, before + n))
         f.read += n
         if f.read == p.n {
-            if f.sums && p.sum is .Some(want) && want != (if f.tag.is_empty() { f.sum } else { hidden_crc(f.tag, f.sum) }) { fail damaged("Its checksum is wrong.", f.files[p.file].name) }
+            if f.sums && p.sum is .Some(want) && want != (if !p.hidden { f.sum } else { hidden_crc(f.tag, f.sum) }) {
+                f.certain = true
+                fail damaged("Its checksum is wrong.", f.files[p.file].name)
+            }
             f.next()
         }
     }

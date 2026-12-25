@@ -1,4 +1,4 @@
-/// PPMd, variant H, with the range coder of RAR: after Ppmd7.c by Igor Pavlov, which is in the public domain, and the work of
+/// PPMd, variant H, with the range coders of RAR and of 7z: after Ppmd7.c by Igor Pavlov, which is in the public domain, and the work of
 /// Dmitry Shkarin that it is based on, which is too. It keeps a tree of what followed on what in one block of memory, and has
 /// to come to the very same tree as the one who packed, down to how that block is shared out.
 ///
@@ -37,12 +37,14 @@ struct Model {
     to_seen: Vec<u64>
     seen: Vec<Seen>
     one: Vec<u16>
-    masked: Vec<bool>
+    masked: Vec<u32>                  // letters that it is not have the number of this turn
+    turn: u32 = 0
     // the range coder
     code: u32 = 0
     range: u32 = 0
     bottom: u32 = 0
     at: u64 = 0
+    seven: bool = false               // 7z's range coder has no bottom, and one byte in front
 }
 const STEPS: u64 = 38
 const TOP: u32 = 0x0100_0000
@@ -67,7 +69,7 @@ fn Model.new(order: u64, size: u64) -> Model {
     }
     let x = Model {
         m: Vec.filled(4 + size + UNIT, 0), size, order, free: Vec.filled(STEPS, 0), to_units, to_step, to_seen
-        seen: [Seen { sum: 0, shift: 0, count: 0 } for _ in 0..400u64], one: Vec.filled(128 * 64, 0), masked: Vec.filled(256, false)
+        seen: [Seen { sum: 0, shift: 0, count: 0 } for _ in 0..400u64], one: Vec.filled(128 * 64, 0), masked: Vec.filled(256, 0)
     }
     x.restart()
     x
@@ -444,7 +446,7 @@ fn Model.next(mut x: Model) -> () {
 // ---- the range coder
 
 fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
-    x.at = at
+    x.at = if x.seven { at + 1 } else { at }
     x.bottom = 0
     x.range = 0xFFFF_FFFF
     x.code = 0
@@ -462,17 +464,32 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
     ((x.code - x.bottom) / x.range).to_u64()
 }
 @inline(always) @overflow(wrap) fn Model.took(mut x: Model, src: [u8], from: u64, n: u64) -> () {
-    x.bottom = x.bottom + from.to_u32() * x.range
+    if x.seven { x.code = x.code - from.to_u32() * x.range } else { x.bottom = x.bottom + from.to_u32() * x.range }
     x.range = x.range * n.to_u32()
+    x.settle(src)
+}
+@inline(always) @overflow(wrap) fn Model.settle(mut x: Model, src: [u8]) -> () {
     while x.range != 0 {
         if x.bottom ^ (x.bottom + x.range) >= TOP {
-            if x.range >= 0x8000 { break }
+            if x.seven || x.range >= 0x8000 { break }
             x.range = (0 - x.bottom) & 0x7FFF
         }
         x.code = x.code << 8 | x.read(src)
         x.range = x.range << 8
         x.bottom = x.bottom << 8
     }
+}
+
+/// How often those of `n` letters came that are still possible.
+fn Model.others(x: Model, first: u64, n: u64) -> u64 {
+    let m = x.m.view_of()[first..first + n * 6]
+    let (masked, turn) = (x.masked.view_of()[0..256], x.turn)
+    let (sum, i) = (0u64, 0u64)
+    while i + 6 <= m.len {
+        if masked[m[i].to_u64()] != turn { sum += m[i + 1].to_u64() }
+        i += 6
+    }
+    sum
 }
 
 /// The next letter. None when what is packed makes no sense.
@@ -496,30 +513,34 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
             return .Some(letter)
         }
         x.success = 0
-        for _ in 1..count {
+        let end = s + (count - 1) * 6
+        let f: u64 = 0
+        let m: [u8] = x.m
+        while s < end {
             s += 6
-            let f = x.byte(s + 1)
+            f = m[s + 1].to_u64()
             most += f
-            if most > is_at {
-                x.took(src, most - f, f)
-                x.found = s
-                let letter = x.byte(s)
-                x.set_two(x.min + 2, sum + 4)
-                x.set_byte(s + 1, f + 4)
-                if x.byte(s + 1) > x.byte(s - 5) {
-                    x.swap(s, s - 6)
-                    x.found = s - 6
-                    if x.byte(s - 5) > MOST_OFTEN { x.rescale() }
-                }
-                x.next()
-                return .Some(letter)
+            if most > is_at { break }
+        }
+        if most > is_at {
+            x.took(src, most - f, f)
+            x.found = s
+            let letter = x.byte(s)
+            x.set_two(x.min + 2, sum + 4)
+            x.set_byte(s + 1, f + 4)
+            if x.byte(s + 1) > x.byte(s - 5) {
+                x.swap(s, s - 6)
+                x.found = s - 6
+                if x.byte(s - 5) > MOST_OFTEN { x.rescale() }
             }
+            x.next()
+            return .Some(letter)
         }
         if is_at >= sum { return .None }
         x.high = if x.byte(x.found) >= 0x40 { 8 } else { 0 }
         x.took(src, most, sum - most)
-        for i in 0..256u64 { x.masked[i] = false }
-        for i in 0..count { x.masked[x.byte(s - i * 6)] = true }
+        x.turn += 1
+        for i in 0..count { x.masked[x.byte(s - i * 6)] = x.turn }
     } else {
         let (letter, often) = (x.byte(x.min + 2), x.byte(x.min + 3))
         let around = x.two(x.four(x.min + 8)) - 1
@@ -527,6 +548,7 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
         let i = (often - 1) * 64 + x.success + (if around == 0 { 0 } else if around == 1 { 2 } else if around < 11 { 4 } else { 6 }) + x.high
             + (if letter >= 0x40 { 16 } else { 0 }) + (if x.run < 0 { 32 } else { 0 })
         let p = x.one[i & 8_191].to_u64()
+        let whole = x.range
         if x.share(0x4000) < p {
             x.took(src, 0, p)
             x.one[i & 8_191] = (p + 128 - (p + 32 >> 7)).to_u16()
@@ -537,12 +559,18 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
             x.next()
             return .Some(letter)
         }
-        x.took(src, p, 0x4000 - p)
+        if x.seven {
+            // Here the second of the two gets what is left over as well.
+            let first = x.range * p.to_u32()
+            x.code = x.code - first
+            x.range = whole - first
+            x.settle(src)
+        } else { x.took(src, p, 0x4000 - p) }
         p -= p + 32 >> 7
         x.one[i & 8_191] = p.to_u16()
         x.escape = ESCAPES[p >> 10 & 15].to_u64()
-        for i in 0..256u64 { x.masked[i] = false }
-        x.masked[letter] = true
+        x.turn += 1
+        x.masked[letter] = x.turn
         x.success = 0
     }
     let gone = count
@@ -556,8 +584,7 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
         }
         let (n, first) = (x.two(x.min), x.four(x.min + 4))
         if n < gone { return .None }
-        let sum: u64 = 0
-        for i in 0..n { if !x.masked[x.byte(first + i * 6)] { sum += x.byte(first + i * 6 + 1) } }
+        let sum = x.others(first, n)
         // How likely it is that it is none of these either was learned from cases like this one.
         let (k, escape) = (400u64, 1u64)
         if n != 256 {
@@ -572,7 +599,7 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
         if is_at < sum {
             let (most, s) = (0u64, first)
             loop {
-                if !x.masked[x.byte(s)] {
+                if x.masked[x.byte(s)] != x.turn {
                     most += x.byte(s + 1)
                     if most > is_at { break }
                 }
@@ -600,7 +627,39 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
         if is_at >= all { return .None }
         x.took(src, sum, escape)
         if k < 400 { x.seen[k].sum = x.seen[k].sum + all.to_u32() & 0xFFFF }
-        for i in 0..n { x.masked[x.byte(first + i * 6)] = true }
+        for i in 0..n { x.masked[x.byte(first + i * 6)] = x.turn }
         gone = n
+    }
+}
+
+/// PPMd as 7z has it: nothing but letters.
+fn unmodel(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+    let (order, size) = (byte_at(about, 0), le(about, 1, 4))
+    if about.len < 5 || order < 2 || order > 64 || size < 2_048 || size > 0xFFFF_FFD0 { fail foreign("It is packed as PPMd in a way of its own.") }
+    if size > memory { fail too_much("It wants ${size >> 20} MB of memory.") }
+    let m = Model.new(order, size)
+    m.seven = true
+    f.want(5)?
+    if f.left() < 5 || f.view()[0] != 0 { fail f.broken() }
+    m.start(f.ahead(), 0)
+    f.at += 5
+    let (end, out, past) = (d.still(), std.bytes.Bytes.new(), 0u64)
+    let done: u64 = 0
+    while done < end {
+        if f.left() < 1_024 { f.more()? }
+        let there = f.left()
+        let stop = if f.ended { there } else { there - 1_024 }
+        m.at = 0
+        out.clear()
+        while done < end && m.at <= stop && out.len() < FLUSH {
+            let Some(c) = m.letter(f.ahead()) else { fail f.broken() }
+            out.push_byte(c.to_u8())
+            done += 1
+        }
+        let used = least(m.at, there)
+        past += m.at - used
+        if past > 16 { fail f.broken() }
+        f.at += used
+        d.take(mut w, out)?
     }
 }
