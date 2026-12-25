@@ -1,0 +1,163 @@
+/// Names out of an archive, made such that they can do no harm: they stay in the folder, and mean the same on every system.
+namespace unpack
+
+/// No longer than this, in bytes. Disks take 255, and other programs add an ending.
+const LONGEST_NAME: u64 = 200
+const DEEPEST_NAME: u64 = 8
+
+/// Names that Windows keeps for devices, whatever stands behind the dot.
+const DEVICES: str = " con prn aux nul com0 com1 com2 com3 com4 com5 com6 com7 com8 com9 lpt0 lpt1 lpt2 lpt3 lpt4 lpt5 lpt6 lpt7 lpt8 lpt9 conin$ conout$ clock$ "
+
+/// Letters that show nothing, or turn the ones around them the other way so that "gpj.exe" reads "exe.jpg".
+fn hides(c: u32) -> bool {
+    c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0xAD || c == 0x34F || c == 0x61C || c == 0x180E || (c >= 0x200B && c <= 0x200F)
+        || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0x115F || c == 0x1160 || c == 0x3164 || c == 0xFFA0
+        || (c >= 0xD800 && c < 0xE000) || (c >= 0xFFF0 && c <= 0xFFFD) || c == 0xFEFF || c >= 0xE0000
+}
+/// One step of a path, or nothing when there is nothing left of it.
+fn safe_step(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if hides(c) { continue }
+        std.text.push_scalar(mut out, if ":*?\"<>|\\/".contains(letter(c)) { 0x5F } else { c })
+    }
+    // Dots in front hide a file, and lead out of the folder when there are two. Windows drops those at the end.
+    let from: u64 = 0
+    while from < out.len() && out.byte(from) is '.' | ' ' { from += 1 }
+    let to = out.len()
+    while to > from && out.byte(to - 1) is '.' | ' ' { to -= 1 }
+    let middle = ""
+    middle.push(out[from..to])
+    let t = shortened(move middle)
+    let stem = t[0..first_dot(t)]
+    if stem != "" && DEVICES.contains(" ${lower(stem)} ") { return "_$t" }
+    t
+}
+fn letter(c: u32) -> str {
+    let s = ""
+    std.text.push_scalar(mut s, c)
+    s
+}
+fn first_dot(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() && s.byte(i) != '.' { i += 1 }
+    i
+}
+/// Where the ending begins, dot and all. The end of the name when it has none.
+fn ending_at(s: str) -> u64 {
+    let i = s.len()
+    while i > 0 && s.len() - i < 10 {
+        i -= 1
+        if s.byte(i) == '.' { return if i == 0 { s.len() } else { i } }
+        if s.byte(i) == '/' { break }
+    }
+    s.len()
+}
+fn shortened(move s: str) -> str {
+    if s.len() <= LONGEST_NAME { return s }
+    let dot = ending_at(s)
+    let keep = s.floor_char_boundary(LONGEST_NAME - (s.len() - dot))
+    "${s[0..keep]}${s[dot..]}"
+}
+/// Without capitals, as far as a disk may not tell them apart.
+fn lower(s: str) -> str {
+    let out = ""
+    for c in s.chars() { std.text.push_scalar(mut out, std.text.fold_char(c)) }
+    out
+}
+
+/// A whole name as it was in the archive. "" when there is nothing of it that could be a name.
+fn safe_name(raw: str) -> str {
+    let steps: Vec<str> = []
+    // Both ways to write a path, whichever system it is from. What was a drive or the top of a disk is a folder like any other.
+    for s in raw.replace("\\", "/").split("/") {
+        let t = safe_step(s)
+        if t != "" { steps.push(t) }
+    }
+    std.text.join(steps.slice(steps.len() - least(steps.len(), DEEPEST_NAME), steps.len()), "/")
+}
+/// The names that were given. Two that differ in capitals or accents only may be one on some disks, so those count as the same,
+/// and none may have the name of a folder that others lie in. A file has the next number for one like it here, a folder 0.
+struct Given { names: std.BTreeMap<str, u64> }
+fn Given.new() -> Given { Given { names: std.BTreeMap.new<str, u64>() } }
+fn Given.add(mut g: Given, name: str) -> () {
+    let b = bare(name)
+    for i in 0..b.len() { if b.byte(i) == '/' { g.names.insert(without_end(b, b.len() - i), 0) } }
+    g.names.insert(move b, 2)
+}
+/// Whether a file has the name of a folder that this one lies in.
+fn Given.blocks(g: Given, name: str) -> bool {
+    let b = bare(name)
+    for i in 0..b.len() { if b.byte(i) == '/' && (g.names.get_cloned(without_end(b, b.len() - i)) ?? 0) > 0 { return true } }
+    false
+}
+/// The name, or the nearest one that nobody has.
+fn Given.give(mut g: Given, name: str) -> str {
+    let first = if g.blocks(name) { name.replace("/", "_") } else { name.clone() }
+    let (out, dot) = (first.clone(), ending_at(first))
+    let n = std.num.max(g.names.get_cloned(bare(first)) ?? 2, 2)
+    while g.names.contains(bare(out)) {
+        out = "${first[0..dot]} ($n)${first[dot..]}"
+        n += 1
+        g.names.insert(bare(first), n)
+    }
+    g.add(out)
+    out
+}
+/// The name as a careless disk may see it: without capitals, and every Latin letter with an accent as one and the same,
+/// because some write those in two parts and some in one. Two names that differ in nothing but accents get a number they did
+/// not need, which does no harm.
+fn bare(s: str) -> str {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        if c >= 0x300 && c < 0x370 {
+            if !out.is_empty() { out[out.len() - 1] = 0xFFFD }
+        } else if (c >= 0xC0 && c < 0x250) || (c >= 0x1E00 && c < 0x1F00) { out.push(0xFFFD) } else {
+            let plain: u32 = std.text.fold_char(c)
+            out.push(plain)
+        }
+    }
+    let text = ""
+    for c in out { std.text.push_scalar(mut text, c) }
+    text
+}
+
+// ---- what it is
+
+const VIDEOS: str = " .mkv .mp4 .m4v .avi .ts .m2ts .mts .mpg .mpeg .mov .wmv .webm .vob .iso .img .divx .ogm .flv .asf "
+/// What some system would start when somebody opens it, by its name.
+const PROGRAMS: str = " .exe .com .scr .pif .bat .cmd .msi .msp .msix .appx .ps1 .psm1 .vbs .vbe .js .jse .wsf .wsh .hta .cpl .dll .sys .lnk .url .reg .inf .jar .app .dmg .pkg .command .sh .bash .zsh .csh .fish .py .pyw .pl .rb .php .apk .deb .rpm .run .elf .appimage .desktop .workflow .action .scpt .applescript .terminal .webloc .chm .gadget .xll .scf .library-ms .docm .xlsm .iqy .so .dylib .kext .service "
+
+fn sort_of(name: str, first: [u8]) -> Sort {
+    let end = " ${lower(name[ending_at(name)..])} "
+    if (end.len() > 2 && PROGRAMS.contains(end)) || runs(first) { return .Runs }
+    if kind_of(first) is .Some(_) { return .Archive }
+    if (end.len() > 2 && VIDEOS.contains(end)) || films(first) { return .Video }
+    .Plain
+}
+/// Whether something was opened with the right password, going by how it begins. None when nobody can tell.
+fn looks_right(name: str, b: [u8]) -> Option<bool> {
+    if b.len < 12 { return .None }
+    if kind_of(b) is .Some(_) || runs(b) || films(b) { return .Some(true) }
+    let end = " ${lower(name[ending_at(name)..])} "
+    if end.len() > 2 && " .mkv .webm .mp4 .m4v .mov .avi .vob .mpg .mpeg .wmv .asf .flv .rar .zip .7z ".contains(end) { return .Some(false) }
+    .None
+}
+fn runs(b: [u8]) -> bool {
+    begins(b, b"MZ") || begins(b, b"\x7FELF") || begins(b, b"#!") || (begins(b, b"\xCA\xFE\xBA\xBE"))
+        || begins(b, b"\xFE\xED\xFA\xCE") || begins(b, b"\xFE\xED\xFA\xCF") || begins(b, b"\xCE\xFA\xED\xFE") || begins(b, b"\xCF\xFA\xED\xFE")
+}
+/// Matroska, MP4 and its like, AVI, discs, Windows Media, Flash and Ogg. Names inside are scrambled now and then.
+fn films(b: [u8]) -> bool {
+    if b.len < 12 { return false }
+    let four = b[4..8]
+    begins(b, b"\x1A\x45\xDF\xA3") || begins(b, b"RIFF") && b[8..11] == b"AVI" || begins(b, b"\x00\x00\x01\xBA") || begins(b, b"\x00\x00\x01\xB3") || begins(b, b"\x30\x26\xB2\x75")
+        || begins(b, b"FLV\x01") || begins(b, b"OggS") || four == b"ftyp" || four == b"moov" || four == b"mdat" || four == b"wide"
+}
+/// Which archive begins like this.
+fn kind_of(b: [u8]) -> Option<Kind> {
+    if begins(b, b"Rar!\x1A\x07\x00") || begins(b, b"Rar!\x1A\x07\x01\x00") { return .Some(.Rar) }
+    if begins(b, b"7z\xBC\xAF\x27\x1C") { return .Some(.Seven) }
+    if begins(b, b"PK\x03\x04") || begins(b, b"PK\x05\x06") || begins(b, b"PK\x07\x08PK\x03\x04") { return .Some(.Zip) }
+    .None
+}

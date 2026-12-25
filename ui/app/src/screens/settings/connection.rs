@@ -26,9 +26,15 @@ fn job(role: Role) -> &'static str {
     }
 }
 
-/// What is lost with it, and what is not.
-fn without(role: Role, last: bool) -> &'static str {
+/// What is lost with it, and what is not. `own`: it is arrtery itself that fetches.
+fn without(role: Role, last: bool, own: bool) -> &'static str {
     match (role, last) {
+        (Role::Grabber, true) if own => {
+            "arrtery forgets your news servers and their passwords, and stops what it is fetching from them. Nothing new is fetched until you add another way. What you have stays."
+        }
+        (Role::Grabber, false) if own => {
+            "arrtery forgets your news servers and their passwords, and stops what it is fetching from them. Your other downloader gets it instead. What you have stays."
+        }
         (Role::Source, true) => {
             "arrtery forgets it and its key. It is the only place arrtery looks, so nothing new turns up until you add another. What you have stays."
         }
@@ -90,7 +96,7 @@ impl Model {
 pub fn add(m: &Model, l: &Look, role: Role) -> Page {
     let (ask, why) = match role {
         Role::Source => ("Where should arrtery look?", "It searches a site you have an account with. More than one finds more."),
-        Role::Grabber => ("What does the downloading?", "arrtery decides what to get. This is the program that fetches it."),
+        Role::Grabber => ("What does the downloading?", connecting::who_fetches(m)),
         Role::MediaServer => ("What do you watch with?", "arrtery tells it about new files, and learns what has been watched."),
         Role::Subtitles => ("Where do subtitles come from?", "Only for what has none inside already."),
         Role::Requests => (
@@ -105,7 +111,14 @@ pub fn add(m: &Model, l: &Look, role: Role) -> Page {
     match &m.form {
         Some(form) => {
             let done = Button::new("main", "Done", Loud::Main).full(true).go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Settings, tx));
-            connecting::page(l, form, done.default_button(), None)
+            let page = connecting::page(l, form, done.default_button(), None);
+            // Whoever adds a second downloader mostly means it to go first, and would not know that it goes last.
+            let all: Vec<&Connection> =
+                m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == Role::Grabber).collect();
+            match form.done.as_ref().and_then(|new| all.iter().find(|c| c.id == new.id)) {
+                Some(it) if all.len() > 1 => Page { body: col().w_full().gap(32.0).child(page.body).child(order(l, it, &all)), ..page },
+                _ => page,
+            }
         }
         None => {
             Page { key: format!("{role:?}"), ask: ask.into(), why: why.into(), body: connecting::list(m, l, role), main: None, skip: None }
@@ -182,12 +195,28 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     if stays && it.settings.is_empty() {
         return Page { key, ask: format!("{} {}", it.name, job(it.role)), why: String::new(), body, main, skip };
     }
+    let ask =
+        if it.part == connecting::OWN { "arrtery fetches from Usenet by itself.".into() } else { format!("{} {}", it.name, job(it.role)) };
+    let own = it.part == connecting::OWN;
+    let mut lost = without(it.role, same.len() == 1, own).to_owned();
+    // Whoever moves to another downloader need not lose what this one is half through with.
+    let there = m.moving().filter(|o| it.role == Role::Grabber && o.grabber == it.name).count();
+    if there > 0 && !own {
+        let still = match there {
+            1 => "One thing is still on its way there. Wait until it is here, and nothing has to be fetched twice.".to_owned(),
+            n => format!(
+                "{} things are still on their way there. Wait until they are here, and nothing has to be fetched twice.",
+                words::number(n)
+            ),
+        };
+        lost = format!("{still} {lost}");
+    }
     let remove = if stays { "Forget what I filled in".to_owned() } else { format!("Remove {}", it.name) };
     body = body.child(hair(l)).child(if m.desk.sure.as_ref() == Some(&key_of) {
         sure(
             l,
             &if stays { "Forget what you filled in?".to_owned() } else { format!("Remove {}?", it.name) },
-            without(it.role, same.len() == 1),
+            &lost,
             &remove,
             "Keep it",
             move |m, _| m.disconnect(id),
@@ -198,7 +227,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
             tx.focus_when_shown("no", false);
         }))
     });
-    Page { key, ask: format!("{} {}", it.name, job(it.role)), why: String::new(), body, main, skip }
+    Page { key, ask, why: String::new(), body, main, skip }
 }
 
 /// Asking it whether it works, and signing in again where that is how it is done.

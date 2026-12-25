@@ -1,0 +1,55 @@
+namespace usenet
+
+fn somebody() -> Server { Server { address: "news.example", port: 563, secret: true, name: "rowan", password: "sesame", connections: 8, reserve: false, allowance: .None } }
+fn no(code: u64, said: str) -> Barrier { barrier_for(Reply { code, said: said.clone() }, somebody()) }
+
+test "an answer begins with three digits, or it is none" {
+    assert read_reply(b"200 hello\r") == .Some(Reply { code: 200, said: "hello" }) && read_reply(b"281") == .Some(Reply { code: 281, said: "" })
+    for bad in ["", "20", "2x0 hello", "HTTP/1.1 400 Bad Request", "2000 x"] { assert read_reply(std.bytes.of_str(bad)) is .None }
+}
+test "the ways of saying no, and what each of them means" {
+    let all: Vec<(u64, str, Why)> = [
+        (481, "Authentication failed", .Refused), (482, "Authentication rejected", .Refused), (502, "Authentication Failed", .Refused), (452, "No access", .Refused), (480, "Authentication required", .Refused),
+        (502, "Too many connections", .Crowded), (482, "Connection limit exceeded", .Crowded), (481, "max number of simultaneous connections reached for user rowan", .Crowded), (400, "too many concurrent connections", .Crowded)
+        (502, "Your account has expired", .Spent), (481, "Download limit exceeded", .Spent), (502, "Block quota used up, 0 GB left", .Spent), (481, "account suspended", .Spent)
+        (502, "Access from your IP address is blocked", .Shut), (481, "Account sharing detected, multiple IP", .Shut)
+        (400, "back in five minutes", .Away), (503, "timeout", .Away), (483, "Encryption required", .Wrong), (299, "?", .Away)
+    ]
+    for (code, said, why) in all { assert "$code $said: ${no(code, said).why}" == "$code $said: $why" }
+}
+test "its words are passed on, and never a name or a password" {
+    let b = no(482, "rowan/sesame: wrong\u{7}\u{0}  password.")
+    assert b.said == "news.example does not know this name, or the password is wrong. It says: “…/…: wrong password.”"
+    assert no(481, "").said == "news.example does not know this name, or the password is wrong."
+    assert no(481, "x".repeat(5_000)).said.len() < 300
+}
+test "whoever says no is left alone for longer each time, and a wrong password longest" {
+    let b = no(481, "")
+    assert b.pause(0) == 900 && b.pause(1) == 1_800 && b.pause(50) == 21_600
+    assert Barrier { why: .Lost, said: "" }.pause(0) == 1 && Barrier { why: .Away, said: "" }.pause(60) == 300
+    assert b.snag(7) == arrtery.Snag { cause: .Login, said: b.said.clone() } && no(502, "expired").snag(7).until == 7
+}
+
+fn told(text: str) -> arrtery.Turn { .Says { bytes: std.bytes.of_str(text) } }
+fn signing_in(turns: Vec<arrtery.Turn>) -> str {
+    provide { std.sys.Clock.Test, arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns: turns.clone() }]) } {
+        match (try dial(somebody(), 9_000)) {
+            .Ok(c) => {
+                c.leave()
+                "in, ${arrtery.CannedLine.unmet().len()}"
+            }
+            .Err(b) => "${b.why}, ${arrtery.CannedLine.unmet().len()}"
+        }
+    }
+}
+test "signing in, and all that may come in between" {
+    let (user, pass, bye): (arrtery.Turn, arrtery.Turn, arrtery.Turn) = (.Hears { bytes: b"AUTHINFO USER rowan\r\n" }, .Hears { bytes: b"AUTHINFO PASS sesame\r\n" }, .Hears { bytes: b"QUIT\r\n" })
+    assert signing_in([told("200 hel"), told("lo\r\n"), user.clone(), told("381 more\r\n"), pass.clone(), told("281 welcome\r\n"), bye.clone()]) == "in, 0"
+    assert signing_in([told("201 no posting\n"), user.clone(), told("281 no password needed\r\n"), bye.clone()]) == "in, 0"
+    assert signing_in([told("200 hello\r\n"), user.clone(), told("381 more\r\n"), pass.clone(), told("481 no\r\n")]) == "Why.Refused, 0"
+    assert signing_in([told("502 too many connections\r\n")]) == "Why.Crowded, 0"
+    assert signing_in([.HangsUp]) == "Why.Lost, 0"
+    assert signing_in([.Rests]) == "Why.Lost, 0"
+    assert signing_in([told("HTTP/1.1 400 Bad Request\r\n")]) == "Why.Wrong, 0"
+    assert signing_in([told("x".repeat(9_000))]) == "Why.Wrong, 0"
+}

@@ -29,7 +29,7 @@ import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 BIN = os.environ.get("ARRTERY_BIN") or str(ROOT / "out" / "arrtery")
-KEPT = ROOT / "out" / "e2e"
+KEPT = ROOT / "out" / ("e2e-own" if os.environ.get("ARRTERY_USENET") == "own" else "e2e")
 WEB = ROOT / "out" / "web"
 
 

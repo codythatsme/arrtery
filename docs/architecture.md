@@ -27,17 +27,17 @@ arrtery is one server process and one app. The server is a small core that knows
 | `media` | What is in a video file: length, picture, languages. It asks for a few pieces of it. Bytes in, facts out. | nothing |
 | `captions` | What is in a file of subtitles: words and their times, whichever way they were written and saved. It cleans them, says which language they are in as far as words can, and writes them. Bytes in, text out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
-| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
+| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk`, `arrtery.Web`, and `arrtery.Line` and `arrtery.Bench` for engines ([below](#usenet-without-another-program)). | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
-| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read, and `torrents`, what is in a torrent and how long it is shared. They have no more access than an extension has. | `arrtery` |
-| `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents` |
+| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read; `torrents`, what is in a torrent and how long it is shared; `nzb`, what a post on Usenet is made of; `yenc`, how its articles carry files; `par2`, which tells whether files came whole and mends them; `unpack`, which takes archives apart (see [Taking archives apart](#taking-archives-apart)). They have no more access than an extension has. | `arrtery` |
+| `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents`, `nzb`, `yenc`, `par2`, `unpack` |
 | `app` | Wiring. The one package that names extensions. | all |
 
 Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and `trial/*`. An extension's tests may use `native` too: they meet the pretend world over the real `Curl`.
 
-`tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI.
+`tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI. `tools/apart` takes archives apart with `server/shared/unpack`, to hold what comes out against other programs, and says how fast it is.
 
 ## Rules that hold everywhere
 
@@ -129,6 +129,66 @@ Three extensions, and nothing in `core` knows what a torrent is: `torznab` finds
 - **A source looks into what it hands over.** A `.torrent` has to hold a video of about the size that was promised. A magnet link says nothing, so the same is asked as soon as somebody has told the program what is in it.
 - **A folder that was one order's own stays behind empty**, weeks after arrtery let go of what was in it. Once a day `app.clear_husks` removes those whose order has been over for a day. No grabber has to know of it.
 
+## Usenet, without another program
+
+`server/extensions/usenet` is a Grabber that fetches by itself. An extension like that is an **engine**, and gets three things that others do not need. All three know nothing of Usenet:
+
+| | |
+|---|---|
+| `arrtery.Line` | A connection to a host and a port that stays open, with or without TLS. It checks certificates, always ends, and has the same words for trouble as `Web`. |
+| `arrtery.Bench` | Two folders and nothing else of the disk: `Home`, small and safe, for what the engine has to remember, and `Work`, where files grow. It opens, writes at a place, settles, renames in one step, and follows no link. |
+| `Grabber.work` | Runs beside `look` and `put` for as long as the connection is there. When it is over its task is cancelled. |
+
+`native.Lines` and `native.Benches` are the real ones, and `Line.Canned` and `Bench.Pretend` those for tests. A call to C that waits keeps a processor from everybody else in arrtery, and two of those stop a small server. So neither of them waits in C.
+
+```
+put ─▶ drawer: list, order ─ look ─▶ fetch ───▶ check ─▶ mend ─▶ unpack ─▶ leave out ─▶ "Title.[k3-17]"
+                              STAT    ▲  │ BODY    │ par2: so many blocks more
+                                      │  ▼         │
+                                      └──log       └──▶ fetch just those
+```
+
+- **Nothing is running while nothing is ordered.** With the first order a shift begins: somebody for each connection (`hands.blood`), somebody who mends and unpacks (`mending.blood`), and one who keeps watch and writes (`shop.blood`). What is next, and for whom, is decided by rules over plain structs under one lock (`post.blood`, `board.blood`). Ten seconds after the last order they all go home. Idle connections are closed after fifteen seconds, with a word.
+- **The first look costs next to nothing.** A server is asked whether it has 64 articles from all over a post, and 600 more when some are missing. When there is no doubt that more is gone than is there for repairs, it is said at once, and nothing was fetched. What seems to be missing in the others is asked for first. While fetching, holes are counted in blocks as soon as it is known how large those are. Until three hours after it was posted nothing is gone for good: it waits with `Supply`.
+- **One article, straight to its place.** It is decoded while it comes, 256 KB at a time, and written where it says it belongs. Before that it has to say something that can be: within its file, the same size of file as the others said, and nowhere that another piece is. Afterwards its length and its sum have to be right. If not, it counts as missing at that server and the next one is asked. A connection needs half a megabyte of memory, whatever is fetched.
+- **Several servers are asked in order.** Those that are switched to *Only for what the others lack* are never asked for anything else, not even while the others are away. What is bought by the gigabyte is counted, and written down as soon as it is used up. A server that has been away for five minutes is not waited for when another one has a word on what is missing. When none can be asked, nothing is said about any post.
+- **How a server says no decides how long it is left alone** (`talk.blood`): a wrong password for a quarter of an hour and then longer, up to six, too many connections for half a minute, trouble of its own for seconds. As long as nobody is let in one goes first, and the others wait to hear. When a server lets in fewer than were wanted, that is how many there are, and after ten minutes it is asked for more.
+- **As many questions ahead as the way is long.** While one goes there and back others can come in, so a hand asks for so many that the line is never empty: two for a server nearby, up to twelve far away.
+- **Killed at any moment.** Of each order there is a small file that says how it stands, its list, and a log with a line for each article, written some 30 ms after it. What a kill costs is what was on its way. A power cut could take back more: so everything is settled now and then, the log says so, and what stands behind that is read again and held against its sum before anybody believes it. Before a file gets another name, which is when mending begins, all of it is settled. `newsroom_tests.blood` ends the engine after any change of its disk, with and without the power.
+- **Only a whole thing is ever handed over**, by one rename, as the last step. Samples, words about the post, `.par2` files and programs stay out. What has a riddle for a name gets its real one from the set for repairs, or its ending from how it begins, and a film that is alone the title that was ordered.
+- **Whoever is at an order says so first.** One that ended arrtery eight times in a row at the same place is left alone, because what is in a post is made by strangers.
+- **By hand.** A list that somebody puts into the folder `add`, beside what comes in, is fetched as well. It is theirs: copied, and forgotten when they take it away.
+
+**How fast.** `server/extensions/usenet/weigh` measures it, on a fast desktop processor. Decoding and summing take 4,700 MB/s of one processor, and with writing 1,800. From a server on the same machine over four connections with TLS 520 MB/s came in, and of a gigabyte that took 3.3 seconds of a processor: nearly all of that is TLS. A gigabit is 120 MB/s. So what limits it is the line, then TLS on processors that cannot do AES by themselves, then a disk that turns, which has to write everything twice when it was packed. An engine with nothing to do needs a thousandth of a percent.
+
+## Files that came damaged
+
+What is posted on Usenet loses pieces, so most posts bring `.par2` files: a few more blocks than there are, from which any that are missing can be worked out, whichever they are. `server/shared/par2` reads and uses them, by the [specification](https://parchive.github.io/doc/Parity%20Volume%20Set%20Specification%20v2.0.html) and without any other program's source. It touches no disk: whoever uses it hands it `Bytes`, a `Folder` to change, and a `Watch` that hears how far it is and may say stop.
+
+```
+read_sets(there) ─▶ Set ─ look(set, there) ─▶ Look ─ mend(set, look) ─▶ Mended
+                                                │                        │
+                 enough(volumes, look.missing())┘      Lacking { missing, spare }: fetch more, and go on from there
+```
+
+- **What is known is not read again.** Whoever fetched a file knows the checksum of each piece. Put together (`There.pieces`) they are the checksum of the file, and what did not come says which blocks are missing. So of a download without a flaw only the first 16 KB of each file are read, to know which is which, and of one with a hole in it everything is read once, while it is mended.
+- **Names mean little.** A file is known by its beginning, then by its name, then by its blocks. Files under other names, pieces of one that somebody cut up (`.001`, `.002`) and blocks that moved because bytes are missing or too many are found. That last one goes over every byte, so it is done only while there are not enough recovery blocks for what is missing.
+- **Proven, then placed.** Every block that is read is held against its CRC-32, and every block that was worked out against its MD5. As all the others went into it, that proves those too. Until then it is in memory or in a file of its own. Then it is written over what was damaged, which was of no use, and nothing else in the file is touched. A file that has to be put together is written beside and gets its name when it is whole. So it can be ended at any moment, and whoever looks again goes on from what is there.
+- **As much memory as it may have** (`How.memory`, 256 MB). When what is missing does not fit, the first stretch of every block is worked on, then the second. Nothing is read twice for that. And as many processors as it may have (`How.hands`, half of them), in portions of some milliseconds, so that everything else in arrtery gets its turn.
+- **Nothing in a set is believed because it says so.** A packet has to lie within its file and have its checksum, numbers are held against what can be before memory is asked for, a name cannot lead out of the folder, and checksums that are never right are looked into only so often.
+
+The work itself is counting in a field of 65,536 elements, and is done without special instructions: `planes.blood` says how. Measured with a film of 20 GB in blocks of 4 MB that was made up in memory (`server/shared/par2/weigh`, on a fast desktop processor):
+
+| blocks that are missing | with five processors | with one |
+|---|---|---|
+| 1 | 17,400 MB/s | 5,100 MB/s |
+| 10 | 8,000 MB/s | 2,000 MB/s |
+| 100 | 1,100 MB/s | 280 MB/s |
+| not known, so everything is read and checked | 3,300 MB/s | 860 MB/s |
+| bytes missing in the middle, for what lies behind until the next block is found | | 470 MB/s |
+
+`tools/world/par2.py` writes such sets for tests. It shares nothing with the code above, and its packets are the same, byte for byte, as those of a program that everybody uses.
+
 ## Looking and fetching
 
 `server/app/fetching.blood` starts a task for each connected source and grabber, and three more.
@@ -151,6 +211,29 @@ Three extensions, and nothing in `core` knows what a torrent is: `torznab` finds
 **Better copies.** Whatever turns up for a title may be better than what is here. While the only copy there is cannot be seen, no other one is fetched, whoever asked for it. Better is only what is sharper than the sharpest copy there is, up to the look that was chosen, or a repair of the very same one. What is sharper than was chosen stays. It becomes a suggestion that names the files it would replace, once, and is only ordered when the owner says yes, or has said for good that arrtery may replace copies by itself. A copy that does not say how sharp it is is never replaced on a guess. The old file goes when the new one is in its place.
 
 **While nothing happens** all of arrtery takes a tenth of a percent of one core, on a fast desktop processor with 75 titles, one source and one grabber, and asks the grabber once in fifty seconds.
+
+### Taking archives apart
+
+An engine that fetches posts by itself needs what is in them, and posts are archives: mostly a video that lies in fifty volumes of a RAR as it is, now and then one that is packed, locked, or an archive in an archive. `server/shared/unpack` does that, and touches nothing itself: it asks a `Folder` for pieces of what came and says which bytes go into which new file. `plan` puts files together by their names, or by what is in them where names were scrambled, and `Work.run` does the rest.
+
+| | |
+|---|---|
+| RAR 5, and RAR 4 since version 2.9 | in volumes with either kind of name, as it is or packed in any way RAR has, solid, with files or names locked |
+| 7z | as it is, LZMA, LZMA2, PPMd, Deflate, with the filters for x86 programs and for sound, files or names locked |
+| zip | as it is, Deflate, LZMA, with WinZip's lock and the one from 1990, cut by a zip program or not |
+| `name.001` | a file, or any of the above, cut in pieces |
+| archives inside | three deep. One that cannot be opened stays as it is, and what lies beside it is not lost |
+
+Whatever else there is ends as `Foreign`, with what it was packed with: a RAR from before 2002 or in the new way of RAR 7, and in 7z and zip BZip2, Zstandard, Deflate64 and what is only done to programs. None of that is met in posts of videos. So there is no runner for `7zz` or `unrar`: an extension may not start programs, and handing files of strangers to one more program is a risk that nothing here is worth.
+
+- **Nothing an archive says is believed.** Names lose their way out of the folder, what hides or turns letters, and what Windows keeps for devices, and get a number when a disk could take two for one. Links and devices stay inside and are listed (`Work.left`). Files that lie on top of each other, counts and sizes larger than what holds them, and locks that would take hours are refused, before much is done.
+- **There is an end to it** (`Terms`): so many bytes altogether, which is the less of what the order promised and what the disk has room for, so many files, so deep, and so much memory. Archives that are opened in turn do not count, but what is in them does, so for a while the disk holds both.
+- **Programs are told apart** (`Made.sort`), by their names and by how they begin. Nobody but the caller decides what that means, and nothing is ever made executable.
+- **A checksum is compared wherever there is one**, for each volume and for each file, and what is wrong or not there is named. A wrong password is not taken for damage: RAR 5 and zip can tell, and where a format cannot, it is seen by how the file begins, or by a checksum that is wrong although every volume is right. Each file may have a password of its own.
+- **It can be stopped at any piece**, and goes on from the last `Work` that was kept. A file that lies there as it is goes on in the middle. One that is packed begins anew, and so does all that was packed as one with it, but nothing is written twice.
+- **Volumes are opened one after the other**, only when they are needed. So it can begin while the last ones are still on their way, when `Folder.piece` waits for them.
+
+From memory, on a fast desktop processor, by what comes out: 3,400 MB in a second as it is; 330 behind a lock; 390 to 480 for RAR's packing, 450 for Deflate, 80 for LZMA2 and 10 for a RAR that was packed as text.
 
 ## Files
 
@@ -356,6 +439,8 @@ Every word between a title and its episode has to be explained: a year, a countr
 - **Where a grabber leaves what it has fetched** need not be in the library, so a grabber gets one root more than the others: the whole machine (`arrtery.MACHINE`). It says which folder it uses (`View.puts`), and arrtery looks whether that is here while somebody still sits at the form. A program in a container or on another machine has another name for that folder, and a setting for what it is called here. That is the extension's to translate, because only it knows how its paths look.
 - **A switch that nobody touched is off.** So its words ask for what is unusual.
 - **A setting that `leads`** decides where secrets are sent, or whom to believe there: an address, a feed, a certificate. Every part says so of its own (`Setting.leads`), and a test holds them to it.
+- **One connection may have several of one thing**, as a downloader has news servers (`Part.several`, `Setting.each`). They are one connection because they are one downloader: orders belong to it, whichever server an article comes from. In its settings those of the first are called by their key and those of the second `key.2`, so whoever keeps, sends or shows settings needs to know nothing about it. Each is tried by itself, as if it were the only one, so what is wrong is said under its own fields. A secret that is left out is looked for by where it goes and whose it is, and not by its number: two that change places keep theirs, and one that leads elsewhere has none.
+- **Where arrtery's own downloader works** (`workplace.blood`) is a hidden folder at the top of the films, or of the shows when there are none, unless the owner names another. It is on the disk where most of it goes, so a finished film only gets another name, and nothing that looks after a library looks into it. A folder that is in the library or around it is refused, because everything in there would be taken for a film. Linux says whether a disk turns; when it does and the library is on it too, that is worth a word at the form, and so is one with room for less than two large films.
 - **A part that is `not_yet`** of any use, because arrtery lacks something for it, says why. Setup does not offer it.
 - **At the wrong door.** A program that is not the one we look for says no in its own way, and that looks like a wrong key. Where a service says who it is to anybody, as Plex and Jellyfin do, that is asked before the key is blamed.
 - **Subtitles beside a video** are its own when what stands behind its name begins with a sign and is only about subtitles: a language, a number, "forced". Those go when it is deleted. "Upgrade.en.srt" is not about "Up", and a number may be the second film. What is less certain is shown at most, and never deleted.
@@ -482,6 +567,8 @@ TLS for people connecting to arrtery is done in front of it (Tailscale, Caddy, n
 
 ## Development without the outside world
 
-The [pretend world](world.md) plays two indexers, a SABnzbd, a Plex, a Jellyfin, a TMDB, a TVmaze and a subtitle site in one process, with a control API to move time and make things go wrong. `./dev run` and every end-to-end test use it.
+The [pretend world](world.md) plays two indexers, two news servers, a SABnzbd, a Plex, a Jellyfin, a TMDB, a TVmaze and a subtitle site in one process, with a control API to move time and make things go wrong. `./dev run` and every end-to-end test use it.
+
+What fetches from Usenet has two shapes, a program such as SABnzbd and arrtery itself, and nearly everything that has to be true of one has to be true of the other. So the tests of asking, fetching, choosing, mishaps, disasters and dying are written once and run with either: `tests/e2e/clients.py` is what they say to it, and `./dev e2e --own` the switch. `./dev verify` runs all of them with SABnzbd, and with the engine those that are about fetching itself, about disks and servers that go away, and about being killed.
 
 A development build is a program of its own, `app.dev.main`, so that no setting turns the real one into it. It listens to this machine only, and refuses to talk to anything but this machine unless `ARRTERY_ALLOW_REAL=1` is set. With `ARRTERY_WORLD` set it sends requests for public sites to the world instead, and with `ARRTERY_CLOCK_FILE` it takes the time from there. Both are described in [world.md](world.md), and the real build looks at neither. An extension that needs the time of day asks `std.sys.Clock`, and is given `app.InWorldTime`, which has the world's.

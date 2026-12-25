@@ -1,0 +1,227 @@
+/// Those who fetch: one task for each connection. Each asks the board what is next, asks the server for it, and writes what
+/// comes to its place on the disk. Several questions are on their way at once, so that a server far away has the next one
+/// before it has answered the last.
+namespace usenet
+
+/// What came and is not written yet. An article is mostly two or three times that.
+const PALM: u64 = 262_144
+/// After so long without anything to do a connection is closed. Somebody else may want it.
+const IDLE_NS: u64 = 15_000_000_000
+const REST_NS: u64 = 2_000_000_000
+/// More than any article has. Whoever sends on and on is hung up on.
+const ENDLESS: u64 = 67_108_864
+const MOST_AHEAD: u64 = 12
+
+/// One of those who fetch, and what it has learned about the way to its server.
+struct Hand {
+    own: str
+    s: u64                                // which server
+    server: Server
+    caller: Option<Caller> = .None
+    palm: Vec<u8> = []
+    way_ns: u64 = 0                       // how long a question takes there and back
+    each_ns: u64 = 0                      // and how long an article takes to come in
+    lone: bool = false                    // this server does not like several questions at once
+    good: u64 = 0                         // articles since this connection was opened
+    partly: Vec<bool> = []                // what was answered of several questions, when not all of them were
+}
+
+fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
+    let h = Hand { own: own.clone(), s, server: board.with { mut b => b.desks[s].server.clone() } }
+    let idle = std.sys.Clock.now()
+    let losses: u64 = 0
+    while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
+        if h.caller is .None {
+            let now = wall()
+            let (go, alone) = board.with { mut b => (b.has_work(s, now) && b.may_dial(s, now), b.desks[s].hands == 0) }
+            if !go { wait_for_bell(bell, REST_NS); continue }
+            match (try dial(h.server, GREETING_MS)) {
+                .Ok(c) => {
+                    h.caller = .Some(c)
+                    h.good = 0
+                    board.with { mut b => b.welcomed(s) }
+                    // Now all the others know that they may.
+                    ring(bell, h.server.connections)
+                }
+                .Err(x) => {
+                    let later = wall()
+                    board.with { mut b => b.not_let_in(s, x, alone, later) }
+                    continue
+                }
+            }
+            if h.palm.is_empty() { h.palm = Vec.filled(PALM, 0) }
+        }
+        let r = try h.serve(board, pen)
+        if h.good > 0 { losses = 0; idle = std.sys.Clock.now() }
+        match r {
+            .Ok(_) => {
+                if std.sys.Clock.now() > idle + IDLE_NS { h.hang_up(board, true) } else { wait_for_bell(bell, REST_NS) }
+            }
+            .Err(x) => {
+                h.hang_up(board, false)
+                losses += 1
+                // Connections break. That the next one breaks as well, before anything came, is no accident.
+                if x.why != .Lost { turned_away(board, s, x) } else if losses >= 2 { turned_away(board, s, Barrier { why: .Away, said: x.said.clone() }) }
+            }
+        }
+    }
+    h.hang_up(board, true)
+}
+fn turned_away(board: std.sync.Mutex<Board>, s: u64, x: Barrier) needs { std.sys.Clock } {
+    let now = wall()
+    board.with { mut b => b.turned_away(s, x, now) }
+}
+/// Seconds since 1970.
+fn wall() -> u64 needs { std.sys.Clock } { (std.num.max(std.sys.Clock.wall().ns, 0) / 1_000_000_000).to_u64() }
+fn wait_for_bell(bell: std.sync.Channel<bool>, ns: u64) { let _ = bell.recv_timeout(ns) }
+fn ring(bell: std.sync.Channel<bool>, n: u64) { for _ in 0..n { if bell.try_send(true) is .Err(_) { break } } }
+
+fn Hand.hang_up(mut h: Hand, board: std.sync.Mutex<Board>, politely: bool) needs { arrtery.Line } {
+    let c = std.mem.take(mut h.caller) ?? return
+    if politely { c.leave() } else { c.drop() }
+    let s = h.s
+    board.with { mut b => b.desks[s].hands -= std.num.min(b.desks[s].hands, 1) }
+}
+
+/// Fetches until there is nothing more to fetch, or something is wrong with the connection. Whatever it was sent for and did
+/// not bring goes back to the board.
+fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+    let ahead: Vec<Errand> = []
+    let c = std.mem.take(mut h.caller) ?? return
+    let r = try h.serve_with(mut c, mut ahead, board, pen)
+    h.caller = .Some(c)
+    let first = true
+    let (now, s) = (wall(), h.s)
+    if r is .Err(_) && h.good == 0 && ahead.len() > 1 { h.lone = true }
+    for e in ahead {
+        // Only when this connection brought nothing else before it broke. The next one is asked for the same article first.
+        let blamed = first && r is .Err(_) && h.good == 0
+        let heard: Vec<bool> = if first { std.mem.take(mut h.partly) } else { [] }
+        board.with { mut b => b.unserved(e, s, blamed, heard, now) }
+        first = false
+    }
+    r?
+}
+fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: std.sync.Mutex<Board>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+    let s = h.s
+    loop {
+        let most = if h.lone { 1 } else { how_far_ahead(h.way_ns, h.each_ns) }
+        let (asks, empty) = ("", ahead.is_empty())
+        if !std.tasks.scope_cancelled() {
+            let now = wall()
+            while ahead.len() < most {
+                let e = board.with({ mut b => if b.closing { Option<Errand>.None } else { b.claim(s, now) } }) ?? break
+                match e {
+                    .Fetch { name, .. } => asks.push("BODY <$name>\r\n")
+                    .Ask { names, .. } => for n in names { asks.push("STAT <$n>\r\n") }
+                }
+                ahead.push(e)
+            }
+        }
+        let sent = std.sys.Clock.now()
+        if asks != "" { c.say(asks)? }
+        if ahead.is_empty() { return }
+        let front = ahead[0].clone()
+        // Only with nothing else on the way does this say how long the way is.
+        let quiet = empty && !c.has_more() && front is .Fetch { .. }
+        if quiet { c.hear(SILENCE_MS, h.server.address)?; h.way_ns = blend(h.way_ns, std.sys.Clock.now() - sent) }
+        let began = std.sys.Clock.now()
+        match front {
+            .Ask { key, which, .. } => h.hear_answers(mut c, board, key, which)?
+            .Fetch { key, article, .. } => {
+                h.hear_article(mut c, board, key, article)?
+                h.each_ns = blend(h.each_ns, std.sys.Clock.now() - began)
+            }
+        }
+        if h.server.allowance is .Some(_) { board.with { mut b => b.over_with(s, front) } }
+        h.good += 1
+        ring(pen, 1)
+        let _ = ahead.try_remove(0)
+    }
+}
+/// The last few count most.
+fn blend(old: u64, new: u64) -> u64 { if old == 0 { new } else { old / 4 * 3 + new / 4 } }
+/// How many questions are on their way at once: as many as are answered while one goes there and back, and one more.
+fn how_far_ahead(way_ns: u64, each_ns: u64) -> u64 { if each_ns == 0 { 2 } else { std.num.min(way_ns / each_ns + 2, MOST_AHEAD) } }
+
+/// Whether some articles are there. What it was asked and did not answer counts as not asked.
+fn Hand.hear_answers(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, which: Vec<u64>) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+    h.partly = []
+    for _ in which {
+        let said = c.reply(SILENCE_MS, h.server)?
+        match heard(said.code) {
+            .There => h.partly.push(true)
+            .Lacking => h.partly.push(false)
+            _ => fail barrier_in(said, h.server)
+        }
+    }
+    let (s, now) = (h.s, wall())
+    let there = std.mem.take(mut h.partly)
+    board.with { mut b => b.told(key, which, there, s, now) }
+}
+/// An answer in the middle of things that is no answer to what was asked.
+fn barrier_in(r: Reply, s: Server) -> Barrier {
+    let small = std.text.lower(r.said)
+    // "400 idle timeout" is what some say before they hang up on somebody who was slow.
+    if r.code == 400 && (small.contains("idle") || small.contains("timeout") || small.contains("timed out")) { return Barrier { why: .Lost, said: "${s.address} hung up." } }
+    match heard(r.code) { .Nonsense => Barrier { why: .Lost, said: "${s.address} gave an answer that belongs to no question." }, _ => barrier_for(r, s) }
+}
+
+/// One article, from its first line to the dot.
+fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, a: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+    let (s, now) = (h.s, wall())
+    let said = c.reply(SILENCE_MS, h.server)?
+    match heard(said.code) {
+        .There => {}
+        .Lacking => { board.with { mut b => b.lacking(key, a, s, now) }; return }
+        _ => fail barrier_in(said, h.server)
+    }
+    let r = yenc.Reader.new()
+    let (to, refused, trouble): (Option<(arrtery.Sheet, yenc.Piece)>, bool, Option<arrtery.Snag>) = (.None, false, .None)
+    let (made, wrote, took, head) = (0u64, 0u64, 0u64, Vec.new<u8>())
+    while !r.is_over() {
+        if !c.has_more() { c.hear(SILENCE_MS, h.server.address)? }
+        let palm = h.palm.items.slice_mut(made, PALM)
+        let t = r.take(c.ear.view_of()[c.from..c.to], mut palm)
+        c.from += t.used
+        took += t.used
+        made += t.made
+        if took > ENDLESS { fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." } }
+        if to is .None && !refused && r.piece() is .Some(p) {
+            match (try place_for(h.own, board, key, a, p)) {
+                .Ok(.Some(sheet)) => to = .Some((sheet, p))
+                .Ok(.None) => refused = true
+                .Err(e) => { trouble = .Some(e.clone()); refused = true }
+            }
+        }
+        if made < PALM && !r.is_over() { continue }
+        if to is .Some((sheet, p)) && !refused {
+            // Not one byte behind its end, whatever else it has.
+            let n = std.num.min(made, p.bytes - std.num.min(p.bytes, wrote))
+            if wrote == 0 { head = h.palm.slice(0, std.num.min(n, 16)) }
+            if (try arrtery.Bench.write(sheet, p.at + wrote, h.palm.view_of()[..n])) is .Err(e) { trouble = .Some(e.clone()); refused = true }
+            wrote += n
+        }
+        made = 0
+    }
+    let good = !refused && r.trouble() is .None
+    let got = if to is .Some((_, p)) { Got { at: p.at, bytes: p.bytes.to_u32(), crc: r.sum() } } else { Got {} }
+    if got.at > 0 { head = [] }
+    if trouble is .Some(e) { trouble = .Some(plainly(e)) }
+    board.with { mut b => {
+        b.counted(s, took)
+        if trouble is .Some(e) { b.no_disk(key, a, s, e, now) } else if good { b.arrived(key, a, got, head) } else { b.spoiled(key, a, s, now) }
+    } }
+}
+/// The open file a piece goes into. `.None`: nobody wants it, or what it says about itself cannot be.
+fn place_for(own: str, board: std.sync.Mutex<Board>, key: u64, a: u64, p: yenc.Piece) -> Option<arrtery.Sheet> needs { arrtery.Bench } fails { arrtery.Snag } {
+    if p.bytes > ENDLESS { return .None }
+    let room: Room = board.with { mut b => b.begin(key, a, p) }
+    let .Goes { name, size, sheet, id } = room else { return .None }
+    if sheet is .Some(s) { return .Some(s) }
+    // Opening may take a moment, and nobody should wait for the board that long. Whoever comes second uses the first one's.
+    let mine = arrtery.Bench.open(coming(own, id).below(IN).below(name), size)?
+    let first: Option<arrtery.Sheet> = board.with { mut b => b.opened(key, a, mine) }
+    if first != .Some(mine) { arrtery.Bench.close(mine) }
+    first
+}

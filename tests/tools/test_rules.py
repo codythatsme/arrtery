@@ -58,6 +58,7 @@ class Rules(unittest.TestCase):
         self.write("server/extensions/newznab/a.blood", """
             // zone[1..3] in a comment
             let a = body.view_of()[0..4]
+            if v.len > 12 && v[4..8] == b"ftyp" { return std.text.from_utf8_lossy(line[3..]) }
             let b = if t.starts_with("tt") { t[2..].clone() } else { t }
             let c = t[at + 1..]
             for i in 0..9 { all[i] = [1, 2] }

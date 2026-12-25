@@ -1,0 +1,79 @@
+/// Reading what an archive says of itself. Every number in it may be a lie, so nothing here fails or traps on one: what
+/// is not there reads as nothing.
+namespace unpack
+
+fn plus(a: u64, b: u64) -> u64 { std.u64.saturating_add(a, b) }
+fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// A number of `n` bytes, the smallest digit first. 0 when they are not all there.
+fn le(b: [u8], at: u64, n: u64) -> u64 {
+    if n > 8 || plus(at, n) > b.len { return 0 }
+    let x: u64 = 0
+    for i in 0..n { x = x | b[at + i].to_u64() << (i * 8) }
+    x
+}
+fn byte_at(b: [u8], at: u64) -> u64 { if at < b.len { b[at].to_u64() } else { 0 } }
+/// What lies between two places, as far as it is there.
+fn between(b: [u8], from: u64, to: u64) -> [u8] {
+    let end = least(to, b.len)
+    b[least(from, end)..end]
+}
+fn begins(b: [u8], with: [u8]) -> bool { b.len >= with.len && b[0..with.len] == with }
+
+/// Goes through a header from front to back. Once something was not there, `short` stays on and all else reads as 0.
+struct Header { bytes: Vec<u8>, at: u64 = 0, short: bool = false }
+fn Header.of(b: [u8]) -> Header { Header { bytes: b.to_vec() } }
+fn Header.left(h: Header) -> u64 { h.bytes.len() - least(h.at, h.bytes.len()) }
+fn Header.num(mut h: Header, n: u64) -> u64 {
+    if h.left() < n {
+        h.short = true
+        return 0
+    }
+    let x = le(h.bytes, h.at, n)
+    h.at += n
+    x
+}
+fn Header.take(mut h: Header, n: u64) -> Vec<u8> {
+    if h.left() < n {
+        h.short = true
+        return []
+    }
+    let out = h.bytes.slice(h.at, h.at + n)
+    h.at += n
+    out
+}
+fn Header.skip(mut h: Header, n: u64) -> () {
+    if h.left() < n { h.short = true } else { h.at += n }
+}
+/// RAR 5's way to write a number: seven bits to a byte, the smallest first, and the top bit says that more follow.
+fn Header.vint(mut h: Header) -> u64 {
+    let x: u64 = 0
+    for i in 0..10u64 {
+        let b = h.num(1)
+        if h.short { return 0 }
+        if i == 9 && b > 1 { break }
+        x = x | (b & 127) << (i * 7)
+        if b < 128 { return x }
+    }
+    h.short = true
+    0
+}
+/// 7z's way: the ones at the top of the first byte say how many bytes follow, and what is left of it is the top digit.
+fn Header.big(mut h: Header) -> u64 {
+    let first = h.num(1)
+    let x: u64 = 0
+    let mask: u64 = 0x80
+    for i in 0..8u64 {
+        if first & mask == 0 { return x | (first & (mask - 1)) << (i * 8) }
+        x = x | h.num(1) << (i * 8)
+        mask = mask >> 1
+    }
+    x
+}
+
+/// A checksum of a few bytes, with whatever came before them.
+fn crc(so_far: u32, b: [u8]) -> u32 { std.hash.crc32_from(so_far, b) }
+/// Makes it exactly that long, with noughts at the end where there was nothing.
+fn fit(mut v: Vec<u8>, n: u64) -> () {
+    if v.len() > n { v.truncate(n) } else if v.len() < n { v.append_copy(Vec.filled(n - v.len(), 0)) }
+}

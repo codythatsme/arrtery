@@ -1,0 +1,563 @@
+/// Everything the engine is at: the orders in their line, the servers and how they are, and who is sent for what. It lives
+/// under one lock, and nothing here waits for anybody.
+namespace usenet
+
+/// So many orders at once: one that comes in, one that is mended, and two that fill the gaps.
+const ROOM: u64 = 4
+/// So long after it was posted the parts of something may still be on their way to a server.
+const YOUNG_S: u64 = 3 * 3_600
+/// How long to wait before they are asked for again.
+const AGAIN_S: u64 = 600
+/// After this nobody waits for a server any more, when another one has a word on what is missing.
+const HOPELESS_S: u64 = 300
+/// So long after a server let in fewer than were said it is asked whether it takes more.
+const MORE_AGAIN_S: u64 = 600
+/// Fewer articles than this are fetched without looking first whether they are there.
+const FEW: u64 = 40
+/// How many questions go out at once, and how many in the second look.
+const QUESTIONS: u64 = 100
+const FIRST_LOOK: u64 = 64
+const SECOND_LOOK: u64 = 600
+
+enum Stage {
+    Waiting                               // nobody has opened its list yet
+    Looking                               // whether enough of it is there at all
+    Fetching
+    Young { until: u64 }
+    Mending { doing: str }                // `doing` is for people
+    Done
+    Failed { fault: arrtery.Fault }
+}
+struct Job {
+    key: u64                              // no other job ever had this one, so that whoever comes back late finds nobody
+    kept: Kept
+    stage: Stage = .Waiting
+    post: Option<Post> = .None
+    look: Option<Look> = .None
+    short: Option<arrtery.Snag> = .None   // it alone cannot go on, and why
+    short_until: u64 = 0                  // when to try again
+    busy: bool = false                    // it is being mended
+    unwritten: bool = false               // `kept` is not on the disk as it is
+    got: u64 = 0
+    all: u64 = 0
+}
+/// The first look at a post: a few articles from all over it, and whether anybody has them.
+struct Look {
+    waits: Vec<Vec<u64>>                  // whom to ask for which
+    lacks: Map<u64, u16> = Map.new()
+    out: u64 = 0
+    here: u64 = 0
+    gone: Vec<u64> = []
+    wide: bool = false                    // the second one
+}
+
+/// One server, and how it is.
+struct Desk {
+    server: Server
+    barrier: Option<Barrier> = .None
+    nth: u64 = 0                          // so many times in a row
+    asked: u64 = 0                        // when it said so last
+    since: u64 = 0                        // and when first
+    hands: u64 = 0                        // connections that are open
+    most: u64                             // how many it lets us have
+    most_at: u64 = 0                      // and since when, if that is less than was said
+    used: u64 = 0                         // bytes that came from there, for those who buy them
+    counted: bool = true                  // and that is written down
+    coming: u64 = 0                       // and what was asked for and is not here yet
+    dialing: u64 = 0                      // connections that nobody knows about yet
+}
+
+struct Board {
+    jobs: Vec<Job> = []
+    desks: Vec<Desk> = []
+    storage: Option<arrtery.Snag> = .None // the disk is away or full: nothing is written
+    last: u64 = 0
+    loaded: bool = false
+    working: bool = false                 // `work` runs
+    closing: bool = false                 // everybody goes home
+}
+
+/// What somebody is sent for.
+enum Errand {
+    Fetch { key: u64, article: u64, name: str, bytes: u64 }
+    Ask { key: u64, which: Vec<u64>, names: Vec<str> }
+}
+
+fn Board.of(servers: Vec<Server>) -> Board {
+    let b = Board {}
+    // Those that are held back come last, whatever order they were typed in. Nobody has more than sixteen.
+    for held in [false, true] { for s in servers { if s.reserve == held && b.desks.len() < 16 { b.desks.push(Desk { most: s.connections, server: s.clone() }) } } }
+    b
+}
+fn Board.find(b: Board, key: u64) -> Option<u64> { b.jobs.find_index({ j => j.key == key }) }
+fn Board.by_id(b: Board, id: str) -> Option<u64> { b.jobs.find_index({ j => j.kept.id == id }) }
+/// Which job is served first: the urgent ones, and then the oldest.
+fn Board.line(b: Board) -> Vec<u64> {
+    let all: Vec<(u64, u64, u64)> = []
+    for i in 0..b.jobs.len() { all.push((b.jobs[i].kept.urgent, b.jobs[i].kept.seq, i)) }
+    all.sort_by({ (x: (u64, u64, u64), y: (u64, u64, u64)) -> std.Ordering => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } })
+    all.map({ x => x.2 })
+}
+fn Stage.is_over(s: Stage) -> bool { s is .Done | .Failed { .. } }
+
+// ---- the servers
+
+fn Desk.is_out(d: Desk, now: u64) -> bool { d.barrier is .Some(_) || d.is_used_up() }
+fn Desk.is_used_up(d: Desk) -> bool { if d.server.allowance is .Some(a) { d.used >= a } else { false } }
+/// It may be tried again. A clock that was set back makes nobody wait for longer.
+fn Desk.may_try(d: Desk, now: u64) -> bool {
+    if d.is_used_up() { return false }
+    let .Some(b) = d.barrier else { return true }
+    now < d.asked || now >= d.asked + b.pause(d.nth - std.num.min(d.nth, 1))
+}
+fn Desk.trouble(d: Desk) -> Option<Barrier> {
+    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${size_said(d.server.allowance ?? 0)}. Type the new number when you have bought more." }) }
+    d.barrier.clone()
+}
+fn size_said(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${bytes / 1_000} KB" }
+    if bytes < 1_000_000_000 { return "${bytes / 1_000_000} MB" }
+    let tenths = bytes / 100_000_000
+    if tenths % 10 == 0 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
+}
+fn Board.standing(b: Board, now: u64) -> Vec<Standing> {
+    let all_out = b.desks.all({ d => d.is_out(now) })
+    b.desks.map({ d => {
+        let out = d.is_out(now)
+        // As long as nobody can be asked, nothing can be said about what is missing.
+        let lasting = d.is_used_up() || (d.barrier is .Some(x) && (x.why is .Refused | .Shut | .Spent | .Wrong || now > d.since + HOPELESS_S))
+        Standing { reserve: d.server.reserve, up: !out, hopeless: out && lasting && !all_out }
+    } })
+}
+/// Whether somebody may dial, who then says `welcomed` or `not_let_in`. As long as nobody is in, one goes first and the
+/// others wait: a server that is down or turns us away should not hear that from fifty at once.
+fn Board.may_dial(mut b: Board, s: u64, now: u64) -> bool {
+    if s >= b.desks.len() { return false }
+    // Whoever had the others may be done with them by now.
+    if b.desks[s].most < b.desks[s].server.connections && (now < b.desks[s].most_at || now > b.desks[s].most_at + MORE_AGAIN_S) { b.desks[s].most = b.desks[s].server.connections }
+    if !b.desks[s].may_try(now) { return false }
+    let free = if b.desks[s].hands == 0 { b.desks[s].dialing == 0 } else { b.desks[s].hands + b.desks[s].dialing < b.desks[s].most }
+    if free { b.desks[s].dialing += 1 }
+    free
+}
+/// It let somebody in.
+fn Board.welcomed(mut b: Board, s: u64) {
+    b.desks[s].dialing -= std.num.min(b.desks[s].dialing, 1)
+    b.desks[s].hands += 1
+    // Others may have been turned away while this one was on its way in.
+    b.desks[s].most = std.num.max(b.desks[s].most, b.desks[s].hands)
+    b.desks[s].barrier = .None
+    b.desks[s].nth = 0
+}
+/// It did not. `alone`: nobody else was in or on the way when this one dialed. If somebody was, it was us who had all the
+/// connections, even when they are through with their work by the time this one is back.
+fn Board.not_let_in(mut b: Board, s: u64, x: Barrier, alone: bool, now: u64) {
+    b.desks[s].dialing -= std.num.min(b.desks[s].dialing, 1)
+    if x.why == .Crowded && !alone { b.desks[s].enough(now) } else { b.turned_away(s, x, now) }
+}
+/// So many it does allow. The rest of us stay at home.
+fn Desk.enough(mut d: Desk, now: u64) {
+    d.most = std.num.max(d.hands, 1)
+    d.most_at = now
+}
+/// It wants none of us, or not now. `now` is on the clock on the wall.
+fn Board.turned_away(mut b: Board, s: u64, x: Barrier, now: u64) {
+    if x.why == .Crowded && b.desks[s].hands > 0 { b.desks[s].enough(now); return }
+    // Those who were in at the same time all come back with the same news, and that is one time and not eight.
+    let late = b.desks[s].barrier is .Some(_) && !b.desks[s].may_try(now)
+    if b.desks[s].barrier is .None { b.desks[s].since = now }
+    b.desks[s].barrier = .Some(x.clone())
+    if !late {
+        b.desks[s].asked = now
+        b.desks[s].nth += 1
+    }
+    let all = b.standing(now)
+    if all[s].hopeless { b.without(s, all) }
+}
+/// Nobody waits for this one any longer.
+fn Board.without(mut b: Board, s: u64, all: [Standing]) {
+    for i in 0..b.jobs.len() { if b.jobs[i].post is .Some(_) {
+        let p = std.mem.take(mut b.jobs[i].post) ?? continue
+        p.without(s, all)
+        b.jobs[i].post = .Some(p)
+    } }
+}
+
+// ---- who is sent for what
+
+fn Board.claim(mut b: Board, s: u64, now: u64) -> Option<Errand> {
+    if b.storage is .Some(_) || s >= b.desks.len() || b.desks[s].is_used_up() { return .None }
+    let all = b.standing(now)
+    for i in b.line() {
+        if b.jobs[i].short is .Some(_) { continue }
+        match b.jobs[i].stage {
+            .Looking => if b.jobs[i].question(s, all) is .Some(e) { return .Some(e) }
+            .Fetching => {
+                // What is on its way costs as much as what is here.
+                if b.desks[s].server.allowance is .Some(a) && std.u64.saturating_add(b.desks[s].used, b.desks[s].coming) >= a { return .None }
+                let e = b.jobs[i].fetch(s, all) ?? continue
+                if e is .Fetch { bytes, .. } { b.desks[s].coming = std.u64.saturating_add(b.desks[s].coming, bytes) }
+                return .Some(e)
+            }
+            _ => {}
+        }
+    }
+    .None
+}
+fn Job.fetch(mut j: Job, s: u64, all: [Standing]) -> Option<Errand> {
+    let p = std.mem.take(mut j.post) ?? return .None
+    let a = p.next(s, all)
+    let e: Option<Errand> = if a is .Some(n) { .Some(.Fetch { key: j.key, article: n, name: p.list.name(p.list.articles[n]), bytes: p.list.articles[n].bytes }) } else { .None }
+    j.post = .Some(p)
+    e
+}
+/// Does something with the post of a job, when the job is still there and has one.
+fn Board.on<T: std.Clone>(mut b: Board, key: u64, otherwise: T, act: |mut Post| -> T from { act }) -> T {
+    let i = b.find(key) ?? return otherwise.clone()
+    let p = std.mem.take(mut b.jobs[i].post) ?? return otherwise.clone()
+    let r = act(mut p)
+    b.jobs[i].post = .Some(p)
+    r
+}
+
+// ---- what comes of it
+
+/// Something may be there for this server to do. One that is held back is not even called for anything else.
+fn Board.has_work(b: Board, s: u64, now: u64) -> bool {
+    if b.storage is .Some(_) { return false }
+    let held = is_held_back(b.standing(now), s)
+    for j in b.jobs {
+        if j.short is .Some(_) { continue }
+        if j.stage is .Looking && j.look is .Some(l) && (!held || (s < l.waits.len() && !l.waits[s].is_empty())) { return true }
+        if j.stage is .Fetching && j.post is .Some(p) && (if held { s < p.waits.len() && p.waits[s].len() > 0 } else { !p.is_done() }) { return true }
+    }
+    false
+}
+fn Board.begin(mut b: Board, key: u64, a: u64, piece: yenc.Piece) -> Room {
+    let i = b.find(key) ?? return .Refused { why: "Nobody waits for it." }
+    let p = std.mem.take(mut b.jobs[i].post) ?? return .Refused { why: "Nobody waits for it." }
+    let r = p.begin(a, piece)
+    b.jobs[i].post = .Some(p)
+    match r { .Goes { name, size, sheet, .. } => .Goes { name, size, sheet, id: b.jobs[i].kept.id.clone() }, .Refused { why } => .Refused { why } }
+}
+/// The file an article goes into is open now. Answers which one to use: the first that somebody opened.
+fn Board.opened(mut b: Board, key: u64, a: u64, sheet: arrtery.Sheet) -> Option<arrtery.Sheet> {
+    let i = b.find(key) ?? return .None
+    let p = std.mem.take(mut b.jobs[i].post) ?? return .None
+    let f = p.file_of(a)
+    if p.files[f].sheet is .None { p.files[f].sheet = .Some(sheet) }
+    let first = p.files[f].sheet
+    b.jobs[i].post = .Some(p)
+    first
+}
+fn Board.arrived(mut b: Board, key: u64, a: u64, got: Got, head: Vec<u8>) { b.on(key, ()) { mut p => p.arrived(a, got, head) } }
+fn Board.lacking(mut b: Board, key: u64, a: u64, s: u64, now: u64) {
+    let all = b.standing(now)
+    b.on(key, ()) { mut p => p.lacking(a, s, all) }
+}
+fn Board.spoiled(mut b: Board, key: u64, a: u64, s: u64, now: u64) {
+    let all = b.standing(now)
+    b.on(key, ()) { mut p => { p.spoiled += 1; p.lacking(a, s, all) } }
+}
+/// It could not be written, which is no article's fault.
+fn Board.no_disk(mut b: Board, key: u64, a: u64, s: u64, e: arrtery.Snag, now: u64) {
+    let all = b.standing(now)
+    b.on(key, ()) { mut p => p.broke(a, s, false, all) }
+    if e.cause is .Storage | .Setup && b.find(key) is .Some(_) { b.storage = .Some(e.clone()) }
+}
+fn Board.counted(mut b: Board, s: u64, bytes: u64) {
+    if b.desks[s].server.allowance is .None { return }
+    b.desks[s].used += bytes
+    b.desks[s].counted = false
+}
+/// Nothing more comes of this one.
+fn Board.over_with(mut b: Board, s: u64, e: Errand) {
+    if e is .Fetch { bytes, .. } { b.desks[s].coming -= std.num.min(b.desks[s].coming, bytes) }
+}
+fn Board.told(mut b: Board, key: u64, which: Vec<u64>, there: Vec<bool>, s: u64, now: u64) {
+    let all = b.standing(now)
+    let i = b.find(key) ?? return
+    let l = std.mem.take(mut b.jobs[i].look) ?? return
+    l.told(which, there, s, all)
+    b.jobs[i].look = .Some(l)
+}
+/// Somebody was sent for it and comes back without. `blamed`: the connection broke while it was this one's turn. `heard`:
+/// of several questions, the answers that did come.
+fn Board.unserved(mut b: Board, e: Errand, s: u64, blamed: bool, heard: Vec<bool>, now: u64) {
+    b.over_with(s, e)
+    match e {
+        .Fetch { key, article, .. } => {
+            let all = b.standing(now)
+            b.on(key, ()) { mut p => p.broke(article, s, blamed, all) }
+        }
+        .Ask { key, which, .. } => b.told(key, which, heard, s, now)
+    }
+}
+
+// ---- the first look
+
+fn Look.at(p: Post, n: u64, servers: u64, wide: bool) -> Look {
+    let l = Look { waits: [ [] for _ in 0..servers ], wide }
+    // What is there for repairs dies with the rest, so a few of those say as much as any.
+    let total = p.state.len()
+    let step = std.num.max(total / std.num.max(n, 1), 1)
+    // The second look falls between the first ones.
+    let a = if wide { step / 2 } else { 0 }
+    while a < total { if servers > 0 { l.waits[0].push(a) }; a += step }
+    if !wide && servers > 0 && total > 1 && (total - 1) % step != 0 { l.waits[0].push(total - 1) }
+    l
+}
+fn Job.question(mut j: Job, s: u64, all: [Standing]) -> Option<Errand> {
+    let l = std.mem.take(mut j.look) ?? return .None
+    let which: Vec<u64> = []
+    if s < l.waits.len() { while which.len() < QUESTIONS && l.waits[s].try_pop() is .Some(a) { which.push(a) } }
+    // Somebody who is away has nothing to say.
+    if which.is_empty() { for o in 0..l.waits.len() {
+        if o >= all.len || all[o].up || o == s { continue }
+        let rest: Vec<u64> = []
+        for a in std.mem.take(mut l.waits[o]) { if which.len() < QUESTIONS && (l.lacks.lookup(a) ?? 0) & bit(s) == 0 { which.push(a) } else { rest.push(a) } }
+        l.waits[o] = rest
+    } }
+    l.out += which.len()
+    let e: Option<Errand> = if j.post is .Some(p) && !which.is_empty() { .Some(.Ask { key: j.key, names: which.map({ a => p.list.name(p.list.articles[a]) }), which }) } else { .None }
+    j.look = .Some(l)
+    e
+}
+/// What a server said to a number of questions. `there` is as long as `which`, or shorter when the connection broke.
+fn Look.told(mut l: Look, which: Vec<u64>, there: Vec<bool>, s: u64, all: [Standing]) {
+    l.out -= std.num.min(l.out, which.len())
+    for i in 0..which.len() {
+        let a = which[i]
+        if i >= there.len() { l.waits[s].push(a); continue }
+        if there[i] { l.here += 1; continue }
+        let lacks = (l.lacks.lookup(a) ?? 0) | bit(s)
+        l.lacks.insert(a, lacks)
+        if next_server(lacks, all) is .Some(n) && n < l.waits.len() { l.waits[n].push(a) } else { l.gone.push(a) }
+    }
+}
+fn Look.is_over(l: Look) -> bool { l.out == 0 && !l.waits.any({ w => !w.is_empty() }) }
+
+/// What a look comes to.
+@derive(Copy, Eq, Show) enum Verdict { Alive, Closer, Dead }
+/// `spare`: how much there is for repairs, in thousandths of the rest. It is dead only when it is so with near certainty.
+fn verdict(here: u64, gone: u64, spare: u64, wide: bool) -> Verdict {
+    if gone == 0 { return .Alive }
+    let n = here + gone
+    let part = gone * 1_000 / n
+    // Three times what chance alone may be off by, which is right in 999 of a thousand cases.
+    let off = 3 * std.u64.isqrt(part * (1_000 - part) / n)
+    if gone >= 3 && part > off && part - off > spare { return .Dead }
+    if wide || n >= SECOND_LOOK { .Alive } else { .Closer }
+}
+/// How much of a post is there for repairs, in thousandths of what is not.
+fn Post.spare(p: Post) -> u64 {
+    let (spare, rest) = (0u64, 0u64)
+    for g in p.files { if g.kind is .Volume { .. } { spare = std.u64.saturating_add(spare, g.bytes) } else { rest = std.u64.saturating_add(rest, g.bytes) } }
+    // Of riddles nobody knows. Nobody posts more than a third of it for repairs either.
+    if p.files.any({ g => g.kind is .Riddle }) { return 333 }
+    if rest == 0 { 1_000 } else { spare / std.num.max(rest / 1_000, 1) }
+}
+
+// ---- how things go on
+
+/// Its list was opened. What comes first?
+fn Job.opened(mut j: Job, move p: Post, servers: u64) {
+    if p.state.len() >= FEW && p.lines == "" && p.log == 0 {
+        j.look = .Some(Look.at(p, FIRST_LOOK, servers, false))
+        j.stage = .Looking
+    } else { j.stage = .Fetching }
+    j.post = .Some(p)
+    j.count()
+}
+fn Job.count(mut j: Job) {
+    if j.post is .Some(p) {
+        let (got, all) = p.progress()
+        j.got = got
+        j.all = all
+    }
+}
+fn Job.fail_with(mut j: Job, flaw: arrtery.Flaw, said: str) {
+    j.stage = .Failed { fault: arrtery.Fault { flaw, said: said.clone() } }
+    j.kept.stage = "failed"
+    j.kept.flaw = word_for(flaw)
+    j.kept.said = said.clone()
+    j.look = .None
+}
+fn word_for(f: arrtery.Flaw) -> str { match f { .Missing => "missing", .Damaged => "damaged", .Locked => "locked", .Unfit => "unfit", .Unclear => "unclear" } }
+fn flaw_of(word: str) -> arrtery.Flaw { match word { "missing" => .Missing, "damaged" => .Damaged, "locked" => .Locked, "unfit" => .Unfit, _ => .Unclear } }
+
+/// Looks at a job once more, now that something may have changed. True: it is somewhere else than before, and that has to
+/// be written down.
+fn Job.go_on(mut j: Job, now: u64, servers: u64) -> bool {
+    match j.stage {
+        .Looking => {
+            if !(j.look is .Some(l) && l.is_over()) { return false }
+            let (here, gone, wide): (u64, Vec<u64>, bool) = if j.look is .Some(l) { (l.here, l.gone.clone(), l.wide) } else { (0, [], true) }
+            let p = std.mem.take(mut j.post) ?? return false
+            match verdict(here, gone.len(), p.spare(), wide) {
+                .Alive => {
+                    // What seems to be missing goes first. When it is, that is known before anything large came.
+                    for a in gone { p.runs.insert_copy(0, Run { file: p.file_of(a), next: a, end: a + 1 }) ?? () }
+                    j.stage = .Fetching
+                    j.look = .None
+                }
+                .Closer => {
+                    let l = Look.at(p, SECOND_LOOK, servers, true)
+                    l.here = here
+                    l.gone = gone
+                    j.look = .Some(l)
+                }
+                .Dead => {
+                    let posted = p.list.posted()
+                    j.look = .None
+                    if is_young(posted, now) { j.stage = .Young { until: now + AGAIN_S } } else {
+                        j.fail_with(.Missing, "${gone.len() * 100 / (here + gone.len())} in a hundred of its pieces are gone from the news server, and there is not enough to repair it with.")
+                        j.post = .Some(p)
+                        return true
+                    }
+                }
+            }
+            j.post = .Some(p)
+            false
+        }
+        .Young { until } => {
+            if now < until && now + AGAIN_S >= until { return false }
+            let p = std.mem.take(mut j.post) ?? return false
+            p.ask_again()
+            j.stage = .Fetching
+            j.post = .Some(p)
+            false
+        }
+        .Fetching => {
+            j.count()
+            let (beyond, done, posted) = if j.post is .Some(p) { (p.is_beyond(), p.is_done(), p.list.posted()) } else { return false }
+            if beyond && is_young(posted, now) {
+                // What did come stays, and the rest may be here in a few minutes.
+                if done { j.stage = .Young { until: now + AGAIN_S } }
+                return false
+            }
+            if beyond {
+                let (gone, all) = (0u64, 0u64)
+                if j.post is .Some(p) { all = p.state.len(); for g in p.files { gone += g.gone + g.lost } }
+                let spoiled = if j.post is .Some(p) { p.spoiled * 2 > gone } else { false }
+                j.fail_with(if spoiled { .Damaged } else { .Missing }, "$gone of its $all pieces are ${if spoiled { "broken" } else { "gone from the news server" }}, and there is not enough to repair it with.")
+                return true
+            }
+            if !done { return false }
+            j.stage = .Mending { doing: "Checking what came" }
+            j.kept.stage = "mending"
+            true
+        }
+        _ => false
+    }
+}
+/// Also when it was posted tomorrow, as far as we can tell: then it is our clock that is wrong, and nobody knows how old it is.
+fn is_young(posted: u64, now: u64) -> bool { posted > 0 && now < posted + YOUNG_S }
+
+// ---- what is said of it
+
+fn Board.view(b: Board, now: u64) -> (Vec<arrtery.Job>, u64, Option<arrtery.Snag>, Vec<str>) {
+    let stuck = b.stuck(now)
+    let jobs: Vec<arrtery.Job> = []
+    let (busy, first) = (0u64, true)
+    for i in b.line() {
+        let j = b.jobs[i]
+        if !j.stage.is_over() { busy += 1 }
+        let state = b.state_of(j, stuck, first)
+        if j.stage is .Looking | .Fetching | .Waiting && j.short is .None { first = false }
+        let bytes = if j.all > 0 { j.all } else { j.kept.bytes }
+        jobs.push(arrtery.Job { id: j.kept.id.clone(), title: j.kept.title.clone(), state, got: if j.stage is .Done | .Mending { .. } { bytes } else { std.num.min(j.got, bytes) }, bytes })
+    }
+    let hints: Vec<str> = []
+    if stuck is .None { for d in b.desks { if d.trouble() is .Some(x) && !(x.why is .Lost | .Away) { hints.push(x.said.clone()) } } }
+    (jobs, ROOM - std.num.min(ROOM, busy), stuck, hints)
+}
+/// Why nothing at all can move.
+fn Board.stuck(b: Board, now: u64) -> Option<arrtery.Snag> {
+    if b.storage is .Some(s) { return .Some(s.clone()) }
+    if b.desks.is_empty() { return .Some(arrtery.Snag { cause: .Setup, said: "There is no news server yet. Add one in Settings." }) }
+    // One that is held back does not get anything started.
+    let first: Option<arrtery.Snag> = .None
+    let all_held = b.desks.all({ d => d.server.reserve })
+    for d in b.desks {
+        if d.server.reserve && !all_held { continue }
+        let .Some(x) = d.trouble() else { return .None }
+        if first is .None { first = .Some(x.snag(d.asked + x.pause(d.nth))) }
+    }
+    first
+}
+fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) -> arrtery.State {
+    match j.stage {
+        .Done => .Done
+        .Failed { fault } => .Failed { fault: fault.clone() }
+        .Mending { doing } => if b.storage is .Some(s) { .Waiting { on: s.clone() } } else if j.short is .Some(s) { .Waiting { on: s.clone() } } else { .Working { doing: doing.clone() } }
+        _ => {
+            if stuck is .Some(s) { return .Waiting { on: s.clone() } }
+            if j.short is .Some(s) { return .Waiting { on: s.clone() } }
+            if j.stage is .Young { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "It was posted a short while ago, and not all of it has arrived at the news server. arrtery asks again every few minutes." } } }
+            let on_it = (j.post is .Some(p) && p.out > 0) || (j.look is .Some(l) && l.out > 0)
+            if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Looking whether all of it is there" } } } else { .Waiting { on: arrtery.Snag { cause: .Turn, said: "Others go first." } } }
+        }
+    }
+}
+
+// ---- mending
+
+/// Who has just got the file that says how the rest can be repaired.
+fn Board.to_learn(mut b: Board) -> Vec<(u64, str, par2.There)> {
+    let out: Vec<(u64, str, par2.There)> = []
+    for i in 0..b.jobs.len() {
+        if !(b.jobs[i].stage is .Fetching) { continue }
+        let p = std.mem.take(mut b.jobs[i].post) ?? continue
+        if p.index_ready() is .Some(t) { out.push((b.jobs[i].key, b.jobs[i].kept.id.clone(), t)) }
+        b.jobs[i].post = .Some(p)
+    }
+    out
+}
+/// The next one that is all here. It is in somebody's hands from then on.
+fn Board.to_mend(mut b: Board) -> Option<Kept> {
+    if b.storage is .Some(_) { return .None }
+    for i in b.line() {
+        if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && !b.jobs[i].unwritten && b.jobs[i].short is .None {
+            b.jobs[i].busy = true
+            return .Some(b.jobs[i].kept.clone())
+        }
+    }
+    .None
+}
+/// How that went.
+fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
+    let i = b.find(key) ?? return
+    b.jobs[i].busy = false
+    b.jobs[i].unwritten = true
+    // However it went, it did not end us.
+    b.jobs[i].kept.tries = 0
+    match end {
+        .Whole { folder, size } => {
+            b.jobs[i].stage = .Done
+            b.jobs[i].post = .None
+            b.jobs[i].kept.stage = "done"
+            b.jobs[i].kept.folder = folder.clone()
+            b.jobs[i].kept.size = size
+            b.jobs[i].kept.work = ""
+        }
+        .More { blocks, each } => {
+            let (more, posted, holes) = b.on(key, (false, 0u64, true)) { mut p => {
+                if each > 0 { p.block = each }
+                (p.want_blocks(blocks), p.list.posted(), p.has_holes())
+            } }
+            b.jobs[i].kept.stage = "fetching"
+            if more { b.jobs[i].stage = .Fetching } else if is_young(posted, now) { b.jobs[i].stage = .Young { until: now + AGAIN_S } } else {
+                // All of it is here, and it was broken before anybody posted it: then it is so for everybody and for good.
+                if !holes { b.jobs[i].fail_with(.Damaged, "It was broken when it was posted, and $blocks more pieces would be needed to repair it than there are.") }
+                else { b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." }) }
+            }
+        }
+        .Bad { fault } => b.jobs[i].fail_with(fault.flaw, fault.said)
+        .Later { on } => {
+            b.jobs[i].short = .Some(on.clone())
+            b.jobs[i].short_until = now + 30
+        }
+        .Stopped => {}
+    }
+}

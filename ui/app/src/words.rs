@@ -318,6 +318,18 @@ pub fn space(bytes: u64) -> String {
     }
 }
 
+/// "12 MB a second".
+pub fn speed(rate: u64) -> String {
+    let r = rate as f64;
+    if r >= 9.95e6 {
+        format!("{:.0} MB a second", r / 1e6)
+    } else if r >= 1e6 {
+        format!("{} MB a second", short(r / 1e6))
+    } else {
+        format!("{:.0} KB a second", (r / 1e3).max(1.0))
+    }
+}
+
 /// "about 3 GB an hour".
 pub fn an_hour(gb: f64) -> String {
     format!("about {} GB an hour", short(gb))

@@ -48,7 +48,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] On the page of a title: what is there, what is missing and why, look now, choose yourself, and "these are wrong" (in a real browser: `test_in_a_browser.py`)
 
 ## 5. Our own grabbers
-- [ ] A Usenet engine passes the grabber laws and replaces SABnzbd without a change to `core`
+- [x] A Usenet engine passes the grabber laws (`laws_tests.blood` in `server/extensions/usenet`) and replaces SABnzbd without a change to `core`. The tests of fetching, disks and servers that go away, and being killed at any moment run with either of them (`tests/e2e/clients.py`); what only an engine can meet is in `tests/e2e/test_usenet.py`: articles that are missing, wrong, too young or taken down, two servers, passwords, allowances, encrypted lines, and moving over from SABnzbd, in a real browser too
 - [x] Torrents come the same way: sites that speak Torznab, qBittorrent and Transmission are extensions, and pass the laws for sources and grabbers in every version they know (`laws_tests.blood` of each). Alone, after Usenet and beside it, shared for a week and cleaned up (`tests/e2e/test_torrents.py`). They fetch, share and clean up without a change to `core`. That the owner's order of downloaders also says which kind goes first needed one, in `decide`
 
 ## 6. Something a stranger can install
@@ -79,6 +79,9 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - A film whose list is wrong about its length by more than a third too much never comes by itself. Whoever knows better picks the same upload twice, or puts the file into the folder.
 - A downloader that ends, loses its list and is back between two looks, a few seconds apart, still looks like somebody who removed the one download it had. With two or more the owner is asked.
 - What a media server in a container calls our folders has to be typed in. arrtery could guess it from the folders of its libraries, and says so only when the first new file is not taken up.
+- arrtery's own way to Usenet has only ever met the pretend news servers, which were written from the RFCs as it was. What a real one does differently shows when somebody connects it, and so does how fast it is over a real line. How one words its no is guessed from what people report; what is not understood counts as trouble of the server's own, and blames no upload.
+- When the folder that the engine keeps its notes in is lost with downloads under way, the owner is asked whether they removed them, as with any downloader that forgot what it had.
+- Whether the folder for downloads is on a slow disk is only known on Linux, which says which disks turn. On a Mac nobody is warned.
 - While a large file is copied the page says that it is being checked, and not how far the copy is.
 - OpenSubtitles puts a word of its own into what people fetch who do not pay for it. arrtery leaves that in, because doing without it is what they sell. Their terms do not speak of it as far as we could read them; whoever registers arrtery there should ask.
 - Subtitles in Chinese, Japanese or Korean that were not saved as UTF-8 or UTF-16 are refused, and the next ones are tried: the tables for the old ways are large.
@@ -94,8 +97,16 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
 
+- It unpacks when all of a download is there, and not while it comes in. So a packed film needs its room twice, and a minute or two more on a disk that turns.
+- Whoever names another folder for downloads loses what is on its way, which is fetched anew, and has to clear away what is left in the old one.
+
 **What happens rarely**
 
+- Uploads from before 2001 that are not written in yEnc are refused.
+- arrtery opens sixty connections at most, however many an account allows. Somebody very far away from a news server might get more out of more.
+- The oldest kind of recovery files (`.par`, `.p01`), and the packed kind that the specification of `.par2` allows and nobody seems to write, are not read.
+- Archives that were packed in ways nobody uses for videos are not opened (docs/architecture.md, "Taking archives apart"), and neither is a RAR that wants more than 256 MB of memory for what it remembers.
+- A locked RAR 4 of one volume cannot say whether its password is wrong or its data damaged. When what comes out does not begin like a video either, it counts as locked.
 - Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
 - A finished download with nothing in its folder is given up after a while and another is fetched, but it stays in its grabber's list until somebody removes it there: the folder may only be away.

@@ -2,15 +2,16 @@
 import base64
 import json
 import os
+import random
 import subprocess
 
-from . import library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission
+from . import boxes, library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission
 from .catalogue import PEOPLE
 from .clock import iso, moment
 from .jellyfin import KEY as JELLYFIN_KEY, PASSWORD as JELLYFIN_PASSWORD
 from .plex import TOKEN
 from .opensubtitles import SPOILT
-from .posts import TROUBLES, Post
+from .posts import TROUBLES, Harm, Post
 from .sabnzbd import KEY as SAB_KEY
 from .serve import Reply, Trouble
 from .tmdb import KEY as TMDB_KEY
@@ -74,6 +75,7 @@ def overview(world, method, rest, ask):
     return {"now": iso(world.now()), "home": world.home, "people": [p["key"] for p in PEOPLE], "services": {
         "newznab": {"address": b + "/newznab", "key": newznab.KEYS["newznab"]},
         "newznab2": {"address": b + "/newznab2", "key": newznab.KEYS["newznab2"]},
+        **{k: {x: s.about()[x] for x in ("address", "port", "tls_port", "name", "password", "connections")} for k, s in world.news.items()},
         "sabnzbd": {"address": b + "/sabnzbd", "key": SAB_KEY},
         "torznab": {"address": b + "/torznab/1", "key": torznab.KEY},
         "torznab2": {"address": b + "/torznab/2", "key": torznab.KEY},
@@ -92,16 +94,19 @@ def overview(world, method, rest, ask):
 def clock(world, method, rest, ask):
     """set, advance (seconds, or 90m, 6h, 2d), pace (so many times as fast as real time), stop, run, and jump: somebody sets the clock, and no time passes by it"""
     if method == "POST":
+        # What passed until now did so at the pace there was.
+        world.tick()
         if "set" in ask:
             world.clock.set(moment(ask["set"]))
         if "advance" in ask:
             world.clock.advance(seconds(ask["advance"]))
         if "jump" in ask:
             # Downloads go on where they were.
-            world.tick()
             world.clock.jump(seconds(ask["jump"]))
             for s in [world.sabnzbd] + list(world.sharers.values()):
                 s.clock_set(seconds(ask["jump"]))
+            for s in world.news.values():
+                s.pace.jumped(seconds(ask["jump"]))
         if yes(ask.get("stop", False)):
             world.clock.stop()
         if yes(ask.get("run", False)):
@@ -132,7 +137,7 @@ def about_title(t):
 
 
 def posts(world, method, rest, ask):
-    """Find posts by title, unit, look, group or words; POST the same with `trouble`, `password`, `bytes` or `sites` to change them all."""
+    """Find posts by title, unit, look, group or words; POST the same with `trouble`, `password`, `tells`, `bytes` or `sites` to change them all."""
     if rest == "new" and method == "POST":
         t = title(world, ask.get("title", "").split("/")[0])
         units = [need(world.catalogue.unit(k), "no unit " + k) for k in ask.get("units", [])] or list(t.units[:1])
@@ -140,19 +145,17 @@ def posts(world, method, rest, ask):
         p = Post(ask["name"], t, units, int(ask.get("look", 1080)), ask.get("source", "WEB-DL"), ask.get("group", "HARBR"), moment(ask.get("posted", world.now())), bytes=ask.get("bytes"),
                  seed=ask.get("seed", ""), password=ask.get("password", ""), files=files, sites=tuple(ask.get("sites", ("newznab", "newznab2", "tide", "quay"))))
         p.seeds = int(ask.get("seeds", p.seeds))
+        p.whole = yes(ask.get("whole", False))
+        packed(p, ask)
         if world.post(p.id):
             raise Wrong("there is that very post already. Give another `seed`")
         p.trouble = wanted_trouble(ask)
         world.posts.append(p)
         return p.about(world.now())
-    found = [p for p in world.posts if (not rest or p.id == rest) and (not ask.get("title") or p.title.key == ask["title"]) and (not ask.get("unit") or ask["unit"] in [u.key for u in p.units])
-             and (not ask.get("look") or p.height == int(ask["look"])) and (not ask.get("group") or p.group == ask["group"]) and all(w in p.name.lower() for w in ask.get("words", "").lower().split())]
-    if rest and not found:
-        raise Wrong("no post " + rest)
+    found = which_posts(world, method, rest, ask)
     if method == "POST":
-        if not rest and not any(ask.get(k) for k in ("title", "unit", "look", "group", "words", "all")):
-            raise Wrong("which posts? Give an id, title, unit, look, group or words, or all=1")
         for p in found:
+            packed(p, ask)
             if "trouble" in ask:
                 p.trouble = wanted_trouble(ask)
             if "password" in ask:
@@ -167,6 +170,82 @@ def posts(world, method, rest, ask):
         video = next(data for name, data in found[0].files() if name.endswith(".mkv"))
         return [dict(found[0].about(world.now()), moviehash=world.hash(found[0]), video=base64.b64encode(video).decode())]
     return [p.about(world.now()) for p in found]
+
+
+def which_posts(world, method, rest, ask):
+    found = [p for p in world.posts if (not rest or p.id == rest) and (not ask.get("title") or p.title.key == ask["title"]) and (not ask.get("unit") or ask["unit"] in [u.key for u in p.units])
+             and (not ask.get("look") or p.height == int(ask["look"])) and (not ask.get("group") or p.group == ask["group"]) and all(w in p.name.lower() for w in ask.get("words", "").lower().split())]
+    if rest and not found:
+        raise Wrong("no post " + rest)
+    if method == "POST" and not rest and not any(ask.get(k) for k in ("title", "unit", "look", "group", "words", "all")):
+        raise Wrong("which posts? Give an id, title, unit, look, group or words, or all=1")
+    return found
+
+
+def packed(p, ask):
+    """How it is wrapped up, and who says the word that opens it."""
+    if ask.get("tells", "nzb") not in ("nzb", "site"):
+        raise Wrong("the nzb tells the password, or the site does")
+    if ask.get("box", "") not in ["", "plain"] + list(boxes.BOXES):
+        raise Wrong("a post can be plain or in one of these: {}".format(", ".join(boxes.BOXES)))
+    p.tells, p.box = ask.get("tells", p.tells), ask.get("box", p.box)
+
+
+def articles(world, method, rest, ask):
+    """What is wrong with single articles of some posts, found as in `posts`. `lacks`: so many of them are missing, or "30%", here and there or, with `row=1`, one after the other.
+    `spoil`: so many have wrong bytes in them, and with `crc=wrong` a checksum that says so. `gone_after`: when so many were fetched the rest is taken down. `young`: so long until all have arrived. `fine=1`: nothing.
+    The first two are so at one `server`, or at both"""
+    found = which_posts(world, method, rest, ask)
+    if method == "POST":
+        server, crc = ask.get("server", "all"), ask.get("crc", "right")
+        if server not in ["all"] + list(world.news) or crc not in ("right", "wrong"):
+            raise Wrong("the server is all, {}, and the checksum right or wrong".format(" or ".join(world.news)))
+        for p in found:
+            up, luck = p.upload(), random.Random(p.id)
+            some = [a for a in up.articles if yes(ask.get("repair", False)) or not up.files[a[0] - 1].repair]
+            many = lambda v: min(len(some), -(-len(some) * int(v[:-1]) // 100) if str(v).endswith("%") else int(v))
+
+            def chosen(n):
+                if not yes(ask.get("row", False)):
+                    return luck.sample(some, n)
+                at = luck.randrange(len(some) - n + 1)
+                return some[at:at + n]
+            if yes(ask.get("fine", False)):
+                p.harm = Harm()
+            if "lacks" in ask:
+                p.harm.lacks[server] = set(chosen(many(ask["lacks"])))
+            if "spoil" in ask:
+                p.harm.spoilt[server] = {a: crc for a in chosen(many(ask["spoil"]))}
+            if "gone_after" in ask:
+                p.harm.gone_after = None if ask["gone_after"] in (None, "none") else many(ask["gone_after"])
+            if "young" in ask:
+                p.harm.young = seconds(ask["young"])
+    # Of one that nobody has looked into yet nothing is known, and looking into all of them takes a minute.
+    return [{"id": p.id, "name": p.name, "harm": p.harm.about(), "given": fetched(world.given.get(p.id))} for p in found if rest or method == "POST" or p.id in world.given or any(p.harm.about().values())]
+
+
+def fetched(g):
+    """`anew`: how often four fifths of it were fetched once more without a pause. Whoever is killed loses a few articles each time,
+    and that adds up; who begins from nothing loses all of them at once."""
+    return g and {"of": g["of"], "articles": g["articles"], "again": g["again"], "anew": sum(n * 5 >= g["of"] * 4 for n in g["visits"].values())} or {}
+
+
+def newsroom(world, method, rest, ask):
+    """The news servers: `server` (news, news2, or both), `seconds` (how long a post takes, whatever its size; 0: as fast as it goes), `limit` (connections), `allowance` (bytes that are left), `cuts` (each connection breaks after so many articles),
+    `name`, `password`, `hang_up=1`"""
+    if method == "POST":
+        some = [world.news[k] for k in ([ask["server"]] if ask.get("server") else world.news)]
+        for s in some:
+            if "allowance" in ask:
+                s.sent = s.articles = 0
+            s.set(ask)
+            if yes(ask.get("hang_up", False)):
+                world.newsroom.hang_up(s)
+    out = {k: s.about() for k, s in world.news.items()}
+    if yes(ask.get("paper", False)):
+        out["paper"] = world.newsroom.authority()
+    out["given"] = {g["name"]: fetched(g) for g in world.given.values()}
+    return out
 
 
 def wanted_trouble(ask):
@@ -400,7 +479,7 @@ def releases(world, method, rest, ask):
     return all
 
 
-PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "sab": sab, "qbittorrent": sharer("qbittorrent"), "transmission": sharer("transmission"), "trouble": trouble, "limits": limits, "subtitles": subtitles, "watching": watching, "watched": watched, "watchlist": watchlist,
+PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "articles": articles, "news": newsroom, "sab": sab, "qbittorrent": sharer("qbittorrent"), "transmission": sharer("transmission"), "trouble": trouble, "limits": limits, "subtitles": subtitles, "watching": watching, "watched": watched, "watchlist": watchlist,
          "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard, "releases": releases}
 
 

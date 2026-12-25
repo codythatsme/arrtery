@@ -1,0 +1,101 @@
+/// Where a downloader that is a part of arrtery puts files while they come, and leaves what is finished: the folder that
+/// somebody named, or a hidden one at the top of the library. There a finished film only gets another name, which takes no
+/// time, and no media server looks into it.
+namespace app
+
+const OWN_PLACE: str = ".arrtery-downloads"
+/// Two films of the larger kind: one that comes, and one that is unpacked.
+const ROOMY: u64 = 40_000_000_000
+
+/// It is the same as long as nobody changes the folders, whatever is free where.
+fn workplace(named: str, home: str) -> str needs { native.Db } fails { native.DbTrouble } {
+    if named.trim() != "" { return plain_path(named.trim()) ?? named.trim() }
+    for id in ["films", "tv"] { if store.root(id)? is .Some(r) { return joined(r.path, OWN_PLACE) } }
+    "$home/$OWN_PLACE"
+}
+
+/// The same folder, there and ready to be worked in. One of our own is made when it is needed, but never while the disk it
+/// belongs on is away: what that was mounted on would fill up instead. One that the owner named is never made.
+fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
+    let path = workplace(named, home)?
+    if named.trim() != "" {
+        let g = look_at(path, "downloads")
+        if g.snag is .Some(s) { fail arrtery.Snag { cause: s.cause, said: "The folder where files are while they come, $path: ${s.said}" } }
+        return path
+    }
+    let top = above_of(path)
+    if store.roots()?.find({ r => r.path == top }) is .Some(r) {
+        let g = look_at(r.path, what_is_in(r.id))
+        if g.snag is .Some(s) { fail s.clone() }
+        if r.mark != "" && g.mark != r.mark { fail arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(r.id)} is not there, or it is another one. $WAITS" } }
+    }
+    let _ = native.Disk.folder(path) catch { t => fail in_words(t, "downloads") }
+    path
+}
+
+/// `no`: it cannot be used, and why. Empty: it can, and `hints` are worth knowing all the same.
+@derive(Eq, Show) struct Fitness { no: str, hints: Vec<str> = [] }
+
+/// Whether a folder will do, while somebody still sits at the form.
+fn fitness_of(named: str, home: str) -> Fitness needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
+    let path = workplace(named, home)?
+    let own = named.trim() == ""
+    if !own {
+        if !path.starts_with("/") { return Fitness { no: "That is not a whole path. It should look like /media/downloads." } }
+        for r in store.roots()? {
+            // Whatever lies in there is taken for something of the library, half downloads as well.
+            if is_within(path, r.path) || is_within(r.path, path) { return Fitness { no: "That is where your ${what_is_in(r.id)} are. Choose a folder beside it, or leave this empty." } }
+        }
+        if is_within(path, home) || is_within(home, path) { return Fitness { no: "That is where arrtery keeps what it knows. Choose another folder." } }
+    }
+    // One that arrtery makes itself is made when it is needed, and lies on the same disk as the folder around it.
+    let at = if own { above_of(path) } else { path.clone() }
+    let g = look_at(at, "downloads")
+    if g.snag is .Some(s) { return Fitness { no: if s.cause == .Storage && !own { "There is no folder $path on the machine arrtery runs on. Make it first, or leave this empty." } else { s.said.clone() } } }
+    if !g.writable { return Fitness { no: "arrtery may not write in $at. Give the user it runs as permission to." } }
+    let hints: Vec<str> = []
+    let left = core.Space { free: g.free ?? ROOMY * 9, total: g.total }.left()
+    if g.total > 0 && left < ROOMY { hints.push("There is room for ${left / 1_000_000_000} GB in $at. While something is unpacked it is there twice, so what is larger than half of that waits until there is more room.") }
+    if turns(g.disk) {
+        let mates = store.roots()?.filter({ r => (try follow(r.path)) is .Ok(s) && s.dev == g.disk }).map({ r => what_is_in(r.id) })
+        if !mates.is_empty() { hints.push("Files come in on the disk that your ${std.text.join(mates, " and ")} are on, and it is a turning one. That works. But while something is unpacked, a film that somebody watches from it may stutter. If you have a faster disk with enough room, name a folder on it under “Where files are while they come”.") }
+    }
+    Fitness { no: "", hints }
+}
+
+/// Whether a disk has parts that move, and has to go to and fro between what it reads and what it writes. Linux says so.
+/// Nobody else does, and then it is not claimed.
+fn turns(disk: u64) -> bool needs { std.sys.Fs } {
+    let at = "/sys/dev/block/${number_of_disk(disk)}"
+    // What a partition is part of has it, one step up.
+    for file in ["$at/queue/rotational", "$at/../queue/rotational"] { if (std.sys.Fs.read_text(file) ?? "").trim() == "1" { return true } }
+    false
+}
+/// "8:1", as Linux writes the number of a disk.
+fn number_of_disk(disk: u64) -> str { "${((disk >> 8) & 0xFFF) | ((disk >> 32) & 0xFFFF_F000)}:${(disk & 0xFF) | ((disk >> 12) & 0xFFFF_FF00)}" }
+
+/// The bench of an engine, on a disk that may come and go. Every few seconds the engine asks how much room there is, and
+/// then its folder is made ready, or it hears why it has to wait.
+layer WithItsDisk(named: str, home: str): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, std.sys.Fs } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
+    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
+    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
+    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
+    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.rename(from, to)? }
+    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
+    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
+        if shelf == .Work { be_ready(named, home)? }
+        arrtery.Bench.room(shelf)?
+    }
+}
+fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs } fails { arrtery.Snag } {
+    let _ = ready_workplace(named, home) catch {
+        native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
+        arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+    }
+}

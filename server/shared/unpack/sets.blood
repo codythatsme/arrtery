@@ -1,0 +1,129 @@
+/// Which files belong together, and in which order. Mostly their names say it. Where names were scrambled, what stands in the
+/// files does.
+namespace unpack
+
+/// One file of a set: whose, which kind of set, and the how manieth it is.
+struct Place { stem: str, kind: Kind, number: u64, first: u64 = 1 }
+
+/// The number that stands from there to the end. Byte by byte, because a letter may lie across any place.
+fn digits(s: str, from: u64) -> Option<u64> {
+    if from >= s.len() || s.len() - from > 6 { return .None }
+    let n: u64 = 0
+    for i in from..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    .Some(n)
+}
+fn without_end(s: str, end: u64) -> str {
+    let out = ""
+    out.push(s[0..s.len() - end])
+    out
+}
+/// What the name of a file says about where it belongs. `s` has no capitals.
+fn place_of(s: str) -> Option<Place> {
+    let dot = ending_at(s)
+    let end: view str = s[dot..]
+    if end.len() < 3 { return .None }
+    let stem = without_end(s, s.len() - dot)
+    if end == ".rar" {
+        // "name.part07.rar", or the old way: "name.rar", "name.r00", "name.r01".
+        let k = ending_at(stem)
+        if k < stem.len() && stem[k..].starts_with(".part") && digits(stem, k + 5) is .Some(n) { return .Some(Place { stem: "${stem[0..k]}.part", kind: .Rar, number: n }) }
+        return .Some(Place { stem, kind: .Rar, number: 0, first: 0 })
+    }
+    if end == ".7z" { return .Some(Place { stem: "$s!", kind: .Seven, number: 1 }) }
+    if end == ".zip" { return .Some(Place { stem, kind: .Zip, number: 1_000_000 }) }
+    let Some(n) = digits(s, dot + (if end.byte(1) >= '0' && end.byte(1) <= '9' { 1u64 } else { 2u64 })) else { return .None }
+    if end.len() == 4 && end.byte(1) >= 'r' && end.byte(1) <= 'y' { return .Some(Place { stem, kind: .Rar, number: 1 + (end.byte(1) - 'r').to_u64() * 100 + n, first: 0 }) }
+    if end.byte(1) == 'z' && end.len() >= 4 { return .Some(Place { stem, kind: .Zip, number: n }) }
+    if end.len() < 4 || end.byte(1) > '9' { return .None }
+    let kind: Kind = if stem.ends_with(".7z") { .Seven } else if stem.ends_with(".zip") { .Zip } else { .Pieces }
+    .Some(Place { stem: "$stem.", kind, number: n })
+}
+/// What a volume that is not there would be called, going by one that is and says its number.
+fn called(like: str, number: u64) -> str {
+    let dot = ending_at(like)
+    let end = lower(like[dot..])
+    if end.len() < 3 { return like.clone() }
+    let (from, to) = if end == ".rar" { (ending_at(without_end(like, 4)) + 5, dot) } else { (dot + (if end.byte(1) <= '9' { 1u64 } else { 2u64 }), like.len()) }
+    if from >= to { return like.clone() }
+    let n = if end != ".rar" && end.byte(1) >= 'r' && end.byte(1) <= 'y' { if number == 0 { return "${like[0..dot]}.rar" } else { (number - 1) % 100 } } else { number }
+    let digits = std.text.show(n)
+    while digits.len() < to - from { digits = "0$digits" }
+    "${like[0..from]}$digits${like[to..]}"
+}
+
+struct Set { stem: str, kind: Kind, first: u64, files: Vec<(u64, File)> }
+/// Puts files together. Those that are no archive, and belong to none, are in no set.
+fn sets_of(files: Vec<File>) -> Vec<Job> needs { Folder } fails { Trouble } {
+    let sets: Vec<Set> = []
+    let others: Vec<File> = []
+    for f in files {
+        let Some(p) = place_of(lower(f.name)) else {
+            others.push(f.clone())
+            continue
+        }
+        let i = sets.find_index({ s => s.stem == p.stem && s.kind == p.kind }) ?? sets.len()
+        if i == sets.len() { sets.push(Set { stem: p.stem.clone(), kind: p.kind, first: p.first, files: [] }) }
+        if sets[i].files.any({ x => x.0 == p.number }) { continue }
+        sets[i].files.push((p.number, f.clone()))
+    }
+    let out: Vec<Job> = []
+    for s in sets {
+        let all = s.files.clone()
+        all.sort_by({ (a: (u64, File), b: (u64, File)) -> std.Ordering => a.0.cmp(b.0) })
+        let lone = all.len() == 1
+        let first = head_of(all[0].1)?
+        let (kind, start) = (s.kind, s.first)
+        if s.kind == .Pieces {
+            // "name.001" may be anything cut in pieces, or the volumes of a RAR.
+            let what = kind_of(first)
+            // A year, or how sharp it is, is no number of a piece.
+            let scattered = all[0].0 > 1 && all[all.len() - 1].0 - all[0].0 >= all.len()
+            if what is .None && (lone || scattered) { continue }
+            kind = what ?? .Pieces
+            // A RAR may be cut in pieces like anything else. Then only the first begins like one.
+            if kind == .Rar && !lone && kind_of(head_of(all[1].1)?) != .Some(.Rar) { kind = .Pieces }
+            if all[0].0 == 0 { start = 0 }
+        } else if s.kind == .Rar && kind_of(first) != .Some(.Rar) && !lone && all[0].0 == start {
+            fail damaged("It does not begin like a RAR archive.", all[0].1.name)
+        } else if lone && kind_of(first) is .None { continue }
+        let want = if s.kind == .Zip && (lone || all[0].0 == 0) { all[0].0 } else { start }
+        for (n, f) in all {
+            // The last one of a zip has no number.
+            if n != want && n != 1_000_000 { fail Trouble { what: .Missing, said: "One of its files is not there.", file: called(f.name, want) } }
+            want += 1
+        }
+        out.push(Job { kind, files: all.map({ x => x.1.clone() }) })
+    }
+    out.append_cloned(unnamed(others)?)
+    out
+}
+fn head_of(f: File) -> Vec<u8> needs { Folder } fails { Trouble } {
+    let b = std.bytes.Bytes.new()
+    Folder.piece(f, 0, least(Folder.size(f)?, 64), mut b)?
+    b.into_vec()
+}
+/// Files whose names say nothing. The volumes of a RAR know their own numbers.
+fn unnamed(files: Vec<File>) -> Vec<Job> needs { Folder } fails { Trouble } {
+    let out: Vec<Job> = []
+    let loose: Vec<(u64, File)> = []
+    for f in files {
+        // A video that is called one is not an archive, and nobody has to read it.
+        let kind: Option<Kind> = if VIDEOS.contains(" ${lower(f.name[ending_at(f.name)..])} ") && ending_at(f.name) < f.name.len() { .None } else { kind_of(head_of(f)?) }
+        match kind {
+            .Some(.Rar) => loose.push((number_of(f)?, f.clone()))
+            .Some(k) => out.push(Job { kind: k, files: [f.clone()] })
+            .None => {}
+        }
+    }
+    loose.sort_by({ (a: (u64, File), b: (u64, File)) -> std.Ordering => if a.0 == b.0 { a.1.name.cmp(b.1.name) } else { a.0.cmp(b.0) } })
+    // Several that say they are first are archives of their own. Volumes behind them can only belong to the last of these.
+    for (n, f) in loose {
+        if n == 0 || out.is_empty() || out[out.len() - 1].kind != .Rar { out.push(Job { kind: .Rar, files: [f.clone()] }) }
+        else { out[out.len() - 1].files.push(f.clone()) }
+    }
+    out
+}

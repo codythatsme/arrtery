@@ -65,6 +65,10 @@ _Avoid_: indexer (fine on screen for a Newznab site)
 A Part that fetches a Post and hands over the files.
 _Avoid_: download client, downloader
 
+**Engine**:
+A Grabber that fetches by itself, without another program.
+_Avoid_: client, downloader
+
 **Offer**:
 What a Source says it has.
 _Avoid_: result, release
@@ -119,6 +123,7 @@ How some people write a Title, as the Owner said once: whom they mean by it, or 
 **Line**:
 Whoever waits their turn: Orders in front of a Grabber, or questions in front of a Source.
 _Avoid_: queue (fine for a grabber's own)
+In code, `arrtery.Line` is something else: a connection an Engine talks over.
 
 **Fault**:
 Something wrong with the Post. arrtery tries another one.

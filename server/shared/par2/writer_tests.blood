@@ -1,0 +1,114 @@
+/// Writes sets of .par2 files, word by word as the specification says it, so that tests have something to read. It has
+/// nothing in common with the code that mends but the field.
+namespace par2
+
+struct Made { files: Vec<(str, Vec<u8>)>, block: u64, packets: Vec<Vec<u8>>, spares: Vec<Vec<u8>>, id: Vec<u8> }
+
+fn bytes_of(m: Mark) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_u64_le(m.low)
+    b.push_u64_le(m.high)
+    b
+}
+fn packet(id: [u8], kind: str, body: [u8]) -> Vec<u8> {
+    let rest: Vec<u8> = id.to_vec()
+    rest.push_str("PAR 2.0\0")
+    let name = std.bytes.of_str(kind)
+    while name.len() < 8 { name.push(0) }
+    rest.push_bytes(name)
+    rest.push_bytes(body)
+    while rest.len() % 4 != 0 { rest.push(0) }
+    let out: Vec<u8> = std.bytes.of_str("PAR2\0PKT")
+    out.push_u64_le(rest.len() + 32)
+    out.push_bytes(bytes_of(md5(rest)))
+    out.push_bytes(rest)
+    out
+}
+fn padded(b: [u8], n: u64) -> Vec<u8> {
+    let out = b.to_vec()
+    while out.len() < n { out.push(0) }
+    out
+}
+
+/// A set over these files. `spares`: the exponents of its recovery blocks.
+fn write_set(f: Field, move files: Vec<(str, Vec<u8>)>, block: u64, spares: Vec<u16>) -> Made {
+    let told: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = []       // the file's id, what describes it, and all its blocks
+    for (name, all) in files {
+        let about = bytes_of(md5(all[..std.num.min(all.len(), FRONT)]))
+        about.push_u64_le(all.len())
+        let text = std.bytes.of_str(name)
+        let id = bytes_of(md5(joined([about.clone(), text.clone()])))
+        let body = id.clone()
+        body.push_bytes(bytes_of(md5(all)))
+        body.push_bytes(about)
+        body.push_bytes(text)
+        told.push((id, body, all.clone()))
+    }
+    // By number, and the last byte of these is the highest.
+    told.sort_by({ a, b => std.bytes.cmp(turned_round(a.0), turned_round(b.0)) })
+    let main: Vec<u8> = []
+    main.push_u64_le(block)
+    main.push_u32_le(told.len().to_u32())
+    for t in told { main.push_bytes(t.0) }
+    let id = bytes_of(md5(main))
+    let packets: Vec<Vec<u8>> = [packet(id, "Main", main)]
+    let blocks: Vec<Vec<u8>> = []
+    for (file, body, all) in told {
+        packets.push(packet(id, "FileDesc", body))
+        let sums = file.clone()
+        let at: u64 = 0
+        while at < all.len() {
+            let one = padded(all[at..std.num.min(all.len(), at + block)], block)
+            sums.push_bytes(bytes_of(md5(one)))
+            sums.push_u32_le(std.hash.crc32(one))
+            blocks.push(move one)
+            at += block
+        }
+        packets.push(packet(id, "IFSC", sums))
+    }
+    packets.push(packet(id, "Creator", std.bytes.of_str("a test")))
+    let by = constants(blocks.len())
+    let made: Vec<Vec<u8>> = []
+    for e in spares {
+        let body: Vec<u8> = []
+        body.push_u32_le(e.to_u32())
+        for w in 0..block / 2 {
+            let sum: u16 = 0
+            for i in 0..blocks.len() { sum = sum ^ f.times(word_at(blocks[i], w), f.share(by[i], e)) }
+            body.push_u16_le(sum)
+        }
+        made.push(packet(id, "RecvSlic", body))
+    }
+    Made { files, block, packets, spares: made, id }
+}
+fn turned_round(b: Vec<u8>) -> Vec<u8> {
+    let c = b.clone()
+    c.reverse()
+    c
+}
+fn joined(all: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in all { out.push_bytes(b) }
+    out
+}
+/// The small file without recovery blocks.
+fn Made.index(m: Made) -> Vec<u8> { joined(m.packets) }
+/// A volume with these of them, and all the rest around.
+fn Made.volume(m: Made, from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in from..to {
+        out.push_bytes(m.spares[i])
+        out.push_bytes(m.packets[(i - from) % m.packets.len()])
+    }
+    out.push_bytes(m.index())
+    out
+}
+
+layer Bytes.These(files: Vec<(str, Vec<u8>)>): Bytes {
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+        for (own, all) in files { if own == name { return all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len())) } }
+        fail arrtery.Snag { cause: .Storage, said: "There is no $name." }
+    }
+}
+fn listing(files: Vec<(str, Vec<u8>)>) -> Vec<There> { [There { name: f.0.clone(), bytes: f.1.len() } for f in files] }
+fn sets_in(files: Vec<(str, Vec<u8>)>) -> Vec<Set> { provide { Bytes.These(files) } { read_sets(listing(files)) catch { s => { assert s.said == ""; return [] } } } }

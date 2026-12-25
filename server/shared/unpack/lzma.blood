@@ -1,0 +1,301 @@
+/// LZMA and LZMA2, written from Igor Pavlov's lzma-specification.txt, which is in the public domain. What each probability is
+/// for is told there; here they lie behind one another.
+namespace unpack
+
+const IS_MATCH: u64 = 0
+const IS_REP: u64 = 192
+const IS_REP_0: u64 = 204
+const IS_REP_1: u64 = 216
+const IS_REP_2: u64 = 228
+const IS_REP_0_LONG: u64 = 240
+const SLOT: u64 = 432
+const NEAR: u64 = 687                 // the trees for the lower digits of a distance. Their first is never used
+const ALIGN: u64 = 802
+const LENGTH: u64 = 818
+const REP_LENGTH: u64 = 1_332
+const LITERAL: u64 = 1_846
+
+/// No symbol needs more bytes than this.
+const SYMBOL: u64 = 24
+
+struct Lzma {
+    probs: Vec<u16> = []
+    lc: u64 = 0
+    lp: u64 = 0
+    pb: u64 = 0
+    state: u64 = 0
+    rep0: u64 = 0
+    rep1: u64 = 0
+    rep2: u64 = 0
+    rep3: u64 = 0
+    range: u32 = 0
+    code: u32 = 0
+    ended: bool = false               // it said so itself
+    since: u64 = 0                    // where in the window the dictionary begins
+}
+
+/// One byte says how much of what was before counts for what comes. False when no program writes that.
+fn Lzma.shape(mut l: Lzma, b: u64, most: u64) -> bool {
+    if b >= 225 { return false }
+    l.lc = b % 9
+    l.lp = b / 9 % 5
+    l.pb = b / 45
+    l.lc + l.lp <= most
+}
+fn Lzma.reset(mut l: Lzma) -> () {
+    l.probs = Vec.filled(LITERAL + (0x300u64 << (l.lc + l.lp)), 1_024)
+    l.state = 0
+    l.rep0 = 0
+    l.rep1 = 0
+    l.rep2 = 0
+    l.rep3 = 0
+}
+fn Lzma.begin(mut l: Lzma, b: [u8]) -> bool {
+    if b.len < 5 || b[0] != 0 { return false }
+    l.range = 0xFFFF_FFFF
+    l.code = std.bytes.load_u32_be(b, 1)
+    l.code != 0xFFFF_FFFF
+}
+
+@derive(Copy) struct Range { range: u32, code: u32, at: u64 }
+
+@inline(always) @overflow(wrap) fn Range.bit(mut r: Range, src: [u8], mut probs: [u16], i: u64) -> u64 {
+    if r.range < 0x0100_0000 {
+        r.range = r.range << 8
+        r.code = r.code << 8 | src[r.at].to_u32()
+        r.at += 1
+    }
+    let p = probs[i].to_u32()
+    let bound = (r.range >> 11) * p
+    if r.code < bound {
+        r.range = bound
+        probs[i] = (p + (2_048 - p >> 5)).to_u16()
+        0
+    } else {
+        r.range = r.range - bound
+        r.code = r.code - bound
+        probs[i] = (p - (p >> 5)).to_u16()
+        1
+    }
+}
+@inline(always) @overflow(wrap) fn Range.tree(mut r: Range, src: [u8], mut probs: [u16], base: u64, bits: u64) -> u64 {
+    let m: u64 = 1
+    for _ in 0..bits { m = m << 1 | r.bit(src, mut probs, base + m) }
+    m - (1u64 << bits)
+}
+/// The same, the smallest digit first.
+@inline(always) @overflow(wrap) fn Range.tree_back(mut r: Range, src: [u8], mut probs: [u16], base: u64, bits: u64) -> u64 {
+    let (m, out) = (1u64, 0u64)
+    for i in 0..bits {
+        let b = r.bit(src, mut probs, base + m)
+        m = m << 1 | b
+        out = out | b << i
+    }
+    out
+}
+@overflow(wrap) fn Range.length(mut r: Range, src: [u8], mut probs: [u16], base: u64, pos: u64) -> u64 {
+    if r.bit(src, mut probs, base) == 0 { return r.tree(src, mut probs, base + 2 + pos * 8, 3) }
+    if r.bit(src, mut probs, base + 1) == 0 { return 8 + r.tree(src, mut probs, base + 130 + pos * 8, 3) }
+    16 + r.tree(src, mut probs, base + 258, 8)
+}
+@overflow(wrap) fn Range.distance(mut r: Range, src: [u8], mut probs: [u16], length: u64) -> u64 {
+    let slot = r.tree(src, mut probs, SLOT + least(length, 3) * 64, 6)
+    if slot < 4 { return slot }
+    let bits = (slot >> 1) - 1
+    let far = (2 | slot & 1) << bits
+    if slot < 14 { return far + r.tree_back(src, mut probs, NEAR + far - slot, bits) }
+    let some: u64 = 0
+    for _ in 0..bits - 4 {
+        if r.range < 0x0100_0000 {
+            r.range = r.range << 8
+            r.code = r.code << 8 | src[r.at].to_u32()
+            r.at += 1
+        }
+        r.range = r.range >> 1
+        some = some << 1
+        if r.code >= r.range {
+            r.code = r.code - r.range
+            some = some | 1
+        }
+    }
+    far + (some << 4) + r.tree_back(src, mut probs, ALIGN, 4)
+}
+
+/// Goes on until `goal` bytes were unpacked altogether or `stop` in `src` is passed, and answers how far it came in `src`,
+/// which has more behind `stop`. The last copy may go past the goal. None when it cannot be right.
+@overflow(wrap)
+fn Lzma.run(mut l: Lzma, src: [u8], stop: u64, mut w: Window, goal: u64) -> Option<u64> {
+    let r = Range { range: l.range, code: l.code, at: 0 }
+    let (state, rep0) = (l.state, l.rep0)
+    let (at, total, since, size) = (w.at, w.total, l.since, w.size)
+    let (lc, lp_mask, pb_mask) = (l.lc, (1u64 << l.lp) - 1, (1u64 << l.pb) - 1)
+    let probs = l.probs.view_of_mut()
+    let buf = w.buf.view_of_mut()
+    let good = true
+    let before: u64 = if total > since { buf[if at == 0 { buf.len - 1 } else { at - 1 }].to_u64() } else { 0 }
+    while total < goal && r.at <= stop {
+        let pos = total - since
+        let turn = pos & pb_mask
+        if r.bit(src, mut probs, IS_MATCH + state * 16 + turn) == 0 {
+            let base = LITERAL + (((pos & lp_mask) << lc) + (before >> (8 - lc))) * 0x300
+            let m: u64 = 1
+            if state >= 7 {
+                // Right after a copy, the byte that would have come next is a good guess at what does not come.
+                let guess = buf[if rep0 < at { at - rep0 - 1 } else { at + buf.len - rep0 - 1 }].to_u64()
+                while m < 0x100 {
+                    guess = guess << 1
+                    let g = guess & 0x100
+                    let b = r.bit(src, mut probs, base + 0x100 + g + m)
+                    m = m << 1 | b
+                    if g != b << 8 { break }
+                }
+            }
+            while m < 0x100 { m = m << 1 | r.bit(src, mut probs, base + m) }
+            before = m & 0xFF
+            buf[at] = before.to_u8()
+            at += 1
+            if at == buf.len { at = 0 }
+            total += 1
+            state = if state < 4 { 0 } else if state < 10 { state - 3 } else { state - 6 }
+            continue
+        }
+        let n: u64 = 0
+        if r.bit(src, mut probs, IS_REP + state) == 0 {
+            l.rep3 = l.rep2
+            l.rep2 = l.rep1
+            l.rep1 = rep0
+            n = r.length(src, mut probs, LENGTH, turn)
+            state = if state < 7 { 7 } else { 10 }
+            rep0 = r.distance(src, mut probs, n)
+            if rep0 == 0xFFFF_FFFF {
+                l.ended = true
+                break
+            }
+            n += 2
+        } else {
+            if r.bit(src, mut probs, IS_REP_0 + state) == 0 {
+                if r.bit(src, mut probs, IS_REP_0_LONG + state * 16 + turn) == 0 {
+                    state = if state < 7 { 9 } else { 11 }
+                    n = 1
+                }
+            } else {
+                let far = l.rep1
+                if r.bit(src, mut probs, IS_REP_1 + state) != 0 {
+                    far = l.rep2
+                    if r.bit(src, mut probs, IS_REP_2 + state) != 0 {
+                        far = l.rep3
+                        l.rep3 = l.rep2
+                    }
+                    l.rep2 = l.rep1
+                }
+                l.rep1 = rep0
+                rep0 = far
+            }
+            if n == 0 {
+                n = 2 + r.length(src, mut probs, REP_LENGTH, turn)
+                state = if state < 7 { 8 } else { 11 }
+            }
+        }
+        if rep0 >= pos || rep0 >= size {
+            good = false
+            break
+        }
+        at = copied(mut buf, at, rep0 + 1, n)
+        if at >= buf.len { at = 0 }
+        total += n
+        before = buf[if at == 0 { buf.len - 1 } else { at - 1 }].to_u64()
+    }
+    l.range = r.range
+    l.code = r.code
+    l.state = state
+    l.rep0 = rep0
+    w.at = at
+    w.total = total
+    if good { .Some(r.at) } else { .None }
+}
+
+// ---- as it lies in a file
+
+fn unlzma(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+    let l = Lzma {}
+    if about.len < 5 || !l.shape(about[0].to_u64(), 12) { fail foreign("It is packed with LZMA in a way of its own.") }
+    let x = Window.new(le(about, 1, 4), d.still(), memory)?
+    let end = d.still()
+    f.want(5)?
+    if !l.begin(f.view()) { fail f.broken() }
+    f.at += 5
+    l.reset()
+    while x.total < end && !l.ended {
+        if f.left() < SYMBOL { f.more()? }
+        let there = f.left()
+        let stop = if f.ended { there } else { there - least(there, SYMBOL) }
+        let Some(used) = l.run(f.ahead(), stop, mut x, least(x.goal(), end)) else { fail f.broken() }
+        if used > there { fail f.broken() }
+        f.at += used
+        if x.total > end { fail f.broken() }
+        x.send(mut d, mut w)?
+    }
+}
+
+fn unlzma2(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+    let n = byte_at(about, 0)
+    if n > 40 { fail foreign("It is packed with LZMA2 in a way of its own.") }
+    let x = Window.new(if n == 40 { 0xFFFF_FFFF } else { (2 | n & 1) << (n / 2 + 11) }, d.still(), memory)?
+    let l = Lzma {}
+    // A dictionary, then a shape, and then a state must come before anything that needs them.
+    let (dictionary, ready) = (false, false)
+    loop {
+        f.want(6)?
+        let b = f.view()
+        let how = byte_at(b, 0)
+        if b.len == 0 { fail f.broken() }
+        if how == 0 { break }
+        if how == 1 || how >= 0xE0 {
+            dictionary = true
+            l.since = x.total
+        }
+        if !dictionary { fail f.broken() }
+        if how < 0x80 {
+            if how > 2 || b.len < 3 { fail f.broken() }
+            let n = (byte_at(b, 1) << 8 | byte_at(b, 2)) + 1
+            f.at += 3
+            f.want(n)?
+            if f.left() < n { fail f.broken() }
+            x.keep(f.view()[0..n])
+            f.at += n
+            x.send(mut d, mut w)?
+            continue
+        }
+        if b.len < 6 { fail f.broken() }
+        let out = ((how & 0x1F) << 16 | byte_at(b, 1) << 8 | byte_at(b, 2)) + 1
+        let n = (byte_at(b, 3) << 8 | byte_at(b, 4)) + 1
+        let news = how >> 5 & 3
+        if news >= 2 {
+            if !l.shape(byte_at(b, 5), 4) { fail f.broken() }
+            f.at += 6
+            ready = true
+        } else { f.at += 5 }
+        if !ready { fail f.broken() }
+        if news >= 1 { l.reset() }
+        f.want(n + SYMBOL)?
+        if f.left() < n || !l.begin(f.view()[0..n]) { fail f.broken() }
+        let (used, end) = (5u64, x.total + out)
+        while x.total < end {
+            let Some(more) = l.run(f.ahead()[used..], n - used, mut x, least(x.goal(), end)) else { fail f.broken() }
+            used += more
+            if used > n || x.total > end || l.ended { fail f.broken() }
+            x.send(mut d, mut w)?
+        }
+        f.at += n
+    }
+}
+/// Bytes that were not packed belong to what may be copied later, too.
+fn Window.keep(mut x: Window, b: [u8]) -> () {
+    let n = least(b.len, x.buf.len() - x.at)
+    let buf = x.buf.view_of_mut()
+    for i in 0..n { buf[x.at + i] = b[i] }
+    for i in n..b.len { buf[i - n] = b[i] }
+    x.at += b.len
+    if x.at >= buf.len { x.at -= buf.len }
+    x.total += b.len
+}

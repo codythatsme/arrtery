@@ -24,7 +24,7 @@ fn wake_seekers(what: [str]) needs { Calls } {
 }
 
 /// Runs until `Calls.close`.
-pub fn fetch_things(home: str, development: bool) needs { native.Db, native.Disk, Outside, Fetching, Minding, Roots, Bell, Now, Strings, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Roots, Bell, Now, Strings, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     provide { Puts.Remembered, Disk.Rooted(development), WaryDisk, store.Books, store.Shelves, Names.Read, NamedLedger, NamedLibrary, core.Shelf.Filing } {
         scope {
             let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -88,7 +88,7 @@ fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { nativ
     provide { OnTheClock } { hold_source(c, kit, development)? }
     true
 }
-fn keep_grabber(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn keep_grabber(id: u64, home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let on = true
     while on && Calls.open() {
         try { on = keep_grabber_once(id, home, development)? } catch {
@@ -100,9 +100,10 @@ fn keep_grabber(id: u64, home: str, development: bool) needs { native.Db, Outsid
     }
     Desks.gone(id)
 }
-fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
+fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
     let .Some(c) = store.connection(id)? else { return false }
-    let kit = kit_for(c.connection.part, c.settings, home)?
-    provide { OnTheClock } { hold_grabber(c, kit, development)? }
+    let kit = arrtery.Kit { who: "$id", ..kit_for(c.connection.part, c.settings, home)? }
+    provide { OnTheClock } { hold_grabber(c, kit, home, development)? }
+    if store.connection(id)? is .None { clear_after(c.connection.part, kit) catch { s => problem("Tidying up after ${c.connection.name}: ${s.said}") } }
     true
 }

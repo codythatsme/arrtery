@@ -46,7 +46,7 @@ class Dying(Fetching):
         self.asked = []                 # (our id, how many of its units should come)
         self.deaths, self.proven, self.dead = [], set(), set()
         # What is not ours: beside our folders, in them, at the client and in the folder where it leaves its things.
-        self.complete = os.path.join(self.world.home, "downloads", "complete")
+        self.complete = self.usenet.folder
         self.strangers = {}
         for folder, path in ((self.films, "Holiday 2019/beach.mkv"), (self.films, "Copperwing (2025)/my notes.txt"), (self.films, "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.txt"),
                              (self.tv, "The Kettle/not a show.txt"), (self.complete, "Somebody.Elses.Download/theirs.mkv"), (self.complete, "movies/loose.mkv")):
@@ -106,12 +106,7 @@ class Dying(Fetching):
 
     def parcels(self):
         """The posts the client was given, each as often as it began one."""
-        out = {}
-        for r in self.world.asked("sabnzbd"):
-            body = r.get("body") or ""
-            if "addfile" in body and 'name="nzbname"' in body:
-                name = body.split('name="nzbname"')[1][:300].strip().split("\r\n")[0].strip()
-                out[name] = out.get(name, 0) + 1
+        out = self.usenet.given()
         if "qbittorrent" in self.grabbers:
             for name, n in self.world("qbittorrent")["given"].items():
                 out[name] = out.get(name, 0) + n
@@ -158,7 +153,7 @@ class Dying(Fetching):
         self.eventually(lambda: self.orders()["now"] == [], what="every order to end")
         self.truthful(everything=True)
         self.assertEqual({k: n for k, n in self.parcels().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
-        self.eventually(lambda: not self.world("sab")["queue"] and not self.world("sab")["history"], what="the client to be let go")
+        self.eventually(lambda: not self.usenet.queue() and not self.usenet.history(), what="the client to be let go")
         # A torrent goes on being shared, once, and arrtery is done with it.
         self.eventually(lambda: not any(t["tags"] for t in self.torrents()), what="the torrents to be let go")
         if self.texts:
@@ -179,7 +174,10 @@ class Dying(Fetching):
             self.assertEqual(folded(f), was, f)
         news = self.news()
         # What was just being opened when arrtery ended, three times in a row, is left alone. That is right, and here it is luck.
-        blamed = [n for n in news if ("came to nothing" in n or "vanished" in n) and "arrtery ended several times" not in n]
+        with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
+            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM orders WHERE rest LIKE '%arrtery ended several times%'")]
+        db.close()
+        blamed = [n for n in news if ("came to nothing" in n or "vanished" in n) and "arrtery ended several times" not in n and not any(what in n for what in spared)]
         self.assertEqual([n for n in blamed if "gone for good" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
         ready = [n for n in news if "ready to watch" in n]
         self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
@@ -213,8 +211,6 @@ class Dying(Fetching):
         self.server.pull(*self.always)
         self.server.restart()
         self.truthful()
-
-    always = []
 
     def places(self):
         return {p for p in self.server.passed() if not p.startswith("died ")}

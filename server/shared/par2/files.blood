@@ -1,0 +1,119 @@
+/// What this package is given to work with. Files go by their names in one folder, with `/` where there are folders in it.
+namespace par2
+
+/// Any bytes of any file.
+pub shareable service Bytes {
+    /// `n` bytes from `at` on. Fewer only where the file ends.
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag }
+}
+
+/// A file that is there. One of which nothing came is not: leave it out.
+@derive(Eq, Show) pub struct There {
+    name: str
+    bytes: u64
+    /// What whoever fetched it knows already: which pieces came, and that each was what its sender said. Empty: nothing.
+    /// A file about which this is known is not read again to find out whether it is whole.
+    pieces: Vec<Piece> = []
+}
+@derive(Copy, Eq, Show) pub struct Piece { at: u64, bytes: u64, crc: u32 }
+
+/// How far it is. Whoever waits for it may also say that it should stop.
+pub shareable service Watch {
+    /// `of` is a guess while it looks, and may be nothing at all.
+    fn went(step: Step, done: u64, of: u64) -> () fails { Stopped }
+}
+@derive(Copy, Eq, Show) pub enum Step {
+    Checking                                   // reading files whose checksums nobody knew
+    Searching                                  // looking for blocks that are not where they should be
+    Mending
+    Placing
+}
+@derive(Copy, Eq, Show) pub struct Stopped {}
+pub layer Watch.Nobody: Watch { fn went(step: Step, done: u64, of: u64) -> () {} }
+
+/// What it may take.
+@derive(Copy) pub struct How {
+    memory: u64 = 268_435_456                  // about as much is held at once. With less it goes through the files more often, and reads no more
+    hands: u64 = 0                             // processors at the same time. 0: half of them
+}
+fn How.many(h: How) -> u64 needs { std.tasks.Tasks } { if h.hands > 0 { h.hands } else { std.num.max(1, std.tasks.Tasks.width() / 2) } }
+
+/// A run of bytes that belong together: one file, or the pieces of one that somebody cut up, one after the other.
+pub struct Source { parts: Vec<There>, bytes: u64 }
+
+/// `n` bytes of it. What the disk does not have any more is nothing but zeros, and no checksum will take it for more.
+fn Source.piece(s: Source, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { arrtery.Snag } {
+    let out: Vec<u8> = []
+    let (from, to) = (at, at + n)
+    let begins: u64 = 0
+    for p in s.parts {
+        let ends = begins + p.bytes
+        if ends > from && begins < to {
+            let (a, b) = (std.num.max(from, begins), std.num.min(to, ends))
+            let some = Bytes.piece(p.name, a - begins, b - a)?
+            some.resize_u8(b - a, 0)
+            if out.is_empty() { out = move some } else { out.append_move(move some) }
+        }
+        begins = ends
+    }
+    out.resize_u8(n, 0)
+    out
+}
+/// Which stretches of it came as their sender sent them. None: nobody knows.
+fn Source.runs(s: Source) -> Option<Vec<(u64, u64)>> {
+    let out: Vec<(u64, u64)> = []
+    let begins: u64 = 0
+    for p in s.parts {
+        if p.pieces.is_empty() && p.bytes > 0 { return .None }
+        let sorted = p.pieces.clone()
+        sorted.sort_by({ a, b => a.at.cmp(b.at) })
+        for x in sorted {
+            let (from, to) = (begins + std.num.min(x.at, p.bytes), begins + std.num.min(std.u64.saturating_add(x.at, x.bytes), p.bytes))
+            let last = out.len()
+            if last > 0 && out[last - 1].1 >= from { out[last - 1].1 = std.num.max(out[last - 1].1, to) } else if to > from { out.push((from, to)) }
+        }
+        begins += p.bytes
+    }
+    .Some(out)
+}
+/// The CRC-32 of all of it, when every byte came and nobody has to read it for that.
+fn Source.crc(s: Source) -> Option<u32> {
+    let (crc, at, over, long) = (0u32, 0u64, 0u32, 0u64)
+    for p in s.parts {
+        let sorted = p.pieces.clone()
+        sorted.sort_by({ a, b => a.at.cmp(b.at) })
+        let here: u64 = 0
+        for x in sorted {
+            if x.at != here || x.bytes == 0 { return .None }
+            // Nearly all pieces are as long as the one before.
+            if x.bytes != long {
+                over = crc_over(x.bytes)
+                long = x.bytes
+            }
+            crc = crc_join(crc, x.crc, over)
+            here = std.u64.saturating_add(here, x.bytes)
+        }
+        if here != p.bytes { return .None }
+        at += here
+    }
+    if at == s.bytes { .Some(crc) } else { .None }
+}
+
+/// The folder, for whoever changes something in it.
+pub shareable service Folder {
+    /// A new file of so many bytes, nothing but zeros. There is none with that name.
+    fn create(name: str, bytes: u64) -> () fails { arrtery.Snag }
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Snag }
+    /// All that was put into it is on the disk when this comes back.
+    fn flush(name: str) -> () fails { arrtery.Snag }
+    /// In one step, and whatever had the new name before is gone. Folders in it are made.
+    fn rename(from: str, to: str) -> () fails { arrtery.Snag }
+    /// One that is not there is fine.
+    fn remove(name: str) -> () fails { arrtery.Snag }
+}
+
+/// It cannot be mended with what is there.
+@derive(Copy, Eq, Show) pub enum Unmendable {
+    Lacking { missing: u64, spare: u64 }       // so many blocks are missing, and so many good recovery blocks are there
+    Unsound                                    // the set contradicts itself: what came out is not what it says should
+}

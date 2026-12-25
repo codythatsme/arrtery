@@ -1,0 +1,471 @@
+/// One post while it is fetched: which articles are here, which nobody has, and which is next. Rules over plain structs, so
+/// that the tests can go through a whole download without a network or a disk.
+namespace usenet
+
+/// What a file is for, going by its name, or by its first bytes when its name is a riddle.
+@derive(Copy, Eq, Show) enum Kind {
+    Plain
+    Riddle                                // nobody knows before its first article is here
+    Index                                 // says what the others should be like
+    Volume { blocks: u64 }                // can stand in for so many blocks that are missing. 0: it does not say how many
+}
+
+/// What there is to know about an article: nobody is on it, somebody is, it is on the disk, nobody has it.
+const FRESH: u8 = 0
+const OUT: u8 = 1
+const HERE: u8 = 2
+const GONE: u8 = 3
+
+/// Where an article belongs in its file, and the CRC-32 of what was in it.
+@derive(Copy, Eq, Show) struct Got { at: u64 = 0, bytes: u32 = 0, crc: u32 = 0 }
+
+struct Growing {
+    said: str                             // what the list calls it
+    name: str = ""                        // what it is called on our disk, from its first article on
+    kind: Kind
+    wanted: bool                          // false: it is there for repairs, and nothing is broken yet
+    size: u64 = 0
+    first: u64
+    count: u64
+    bytes: u64                            // as posted
+    lost: u64                             // so many of its articles are not even listed
+    here: u64 = 0
+    gone: u64 = 0
+    sheet: Option<arrtery.Sheet> = .None
+}
+/// A stretch of one file that nobody was sent for yet. Counted in articles of the list.
+@derive(Copy) struct Run { file: u64, next: u64, end: u64 }
+
+struct Post {
+    list: nzb.List
+    files: Vec<Growing> = []
+    state: Vec<u8> = []                   // of each article of the list
+    lacks: Vec<u16> = []                  // which servers were asked in vain, a bit for each
+    got: Vec<Got> = []
+    runs: Vec<Run> = []
+    waits: Vec<std.VecDeque<u64>> = []    // for each server, articles it is asked for before anything new
+    breaks: Map<u64, u64> = Map.new()     // how often a connection broke while it waited for this one
+    out: u64 = 0
+    riddles: u64 = 0                      // whose first article is still to come
+    block: u64 = 0                        // how large the blocks for repairs are. 0: not known yet
+    asked_index: bool = false             // and whether anybody has looked
+    spoiled: u64 = 0                      // came, and was not what was posted
+    lines: str = ""                       // what is not in the log yet
+    log: u64 = 0                          // how long the log is
+    unsettled: u64 = 0                    // bytes written that a power cut could still take back
+    settled_at: u64 = 0                   // on the clock that only runs
+    shaken: bool = false                  // something went wrong with settling
+}
+
+/// What the servers are good for just now, in the owner's order.
+@derive(Copy, Eq, Show) struct Standing {
+    reserve: bool = false                 // only for what no other has
+    up: bool = true
+    hopeless: bool = false                // it has been out for so long that nobody waits for it any more
+}
+
+fn Post.of(move list: nzb.List, servers: u64) -> Post {
+    let p = Post { list: move list }
+    let n = p.list.articles.len()
+    p.state = Vec.filled(n, FRESH)
+    p.lacks = Vec.filled(n, 0u16)
+    p.got = Vec.filled(n, Got {})
+    for _ in 0..servers { p.waits.push(std.VecDeque.new()) }
+    for f in p.list.files {
+        let kind = kind_of(f.name)
+        p.files.push(Growing { said: f.name.clone(), kind, wanted: !(kind is .Volume { .. }), first: f.first, count: f.count, bytes: f.bytes, lost: f.lost })
+    }
+    // Without a short one that only describes the rest, the shortest of the others has to do. All of them say it.
+    if !p.files.any({ g => g.kind is .Index }) { if p.shortest({ g => g.kind is .Volume { .. } }) is .Some(i) { p.describe_by(i) } }
+    // What describes the rest first, then what a riddle is, and then one after the other.
+    for i in 0..p.files.len() { if p.files[i].kind is .Index { p.run(i, 0) } }
+    for i in 0..p.files.len() { if p.files[i].kind is .Riddle && p.files[i].count > 0 {
+        p.riddles += 1
+        p.runs.push(Run { file: i, next: p.files[i].first, end: p.files[i].first + 1 })
+    } }
+    for i in 0..p.files.len() { if p.files[i].kind is .Plain { p.run(i, 0) } }
+    p
+}
+/// Everything of a file, from its `nth` article on.
+fn Post.run(mut p: Post, file: u64, nth: u64) {
+    let g = p.files[file]
+    if nth < g.count { p.runs.push(Run { file, next: g.first + nth, end: g.first + g.count }) }
+}
+/// What was put last goes before everything else.
+fn Post.put_first(mut p: Post) {
+    let r = p.runs.pop() catch { std.NotFound { .. } => return }
+    p.runs.insert_copy(0, r) ?? ()
+}
+fn Post.shortest(p: Post, fits: |Growing| -> bool from {}) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..p.files.len() {
+        if !fits(p.files[i]) || p.files[i].count == 0 { continue }
+        if best is .Some(b) && p.files[b].bytes <= p.files[i].bytes { continue }
+        best = .Some(i)
+    }
+    best
+}
+fn Post.describe_by(mut p: Post, file: u64) {
+    p.files[file].kind = .Index
+    p.files[file].wanted = true
+}
+
+/// The endings that say what a file is. Whatever has another one may be anything.
+const KNOWN: str = " rar zip 7z tar gz mkv mp4 m4v avi ts m2ts mts mov wmv mpg mpeg vob iso img webm flv divx ogm mp3 flac aac ac3 dts mka nfo sfv srr srs md5 sha1 txt nzb srt sub idx ass ssa sup jpg jpeg png gif url htm html diz log cue exe par2 "
+fn kind_of(name: str) -> Kind {
+    let small = std.text.lower(name)
+    let end = nzb.ending(small)
+    if end == "par2" {
+        // "film.vol015+16.par2" has sixteen blocks, from the fifteenth on.
+        let at = small.rfind(".vol") ?? return .Index
+        let of: view str = small[at + 4..small.len() - 5]
+        let plus = of.find("+") ?? of.find("-") ?? return .Index
+        if std.text.skip_bytes(of, 0, { b => b >= '0' && b <= '9' }) != plus { return .Index }
+        return .Volume { blocks: std.num.parse_u64(of[plus + 1..]) ?? 0 }
+    }
+    if end != "" && (KNOWN.contains(" $end ") || is_numbered(end)) { return .Plain }
+    .Riddle
+}
+/// "r00", "s15", "001", "z01": one of many.
+fn is_numbered(end: str) -> bool {
+    let from: u64 = if end.byte(0) >= 'r' && end.byte(0) <= 'z' { 1 } else { 0 }
+    end.len() == 3 && std.text.skip_bytes(end, from, { b => b >= '0' && b <= '9' }) == 3
+}
+/// What nobody misses: words about the post, pictures, samples. A post is no worse without it.
+fn is_trifle(name: str) -> bool {
+    let small = std.text.lower(name)
+    " nfo sfv srr srs md5 sha1 txt nzb jpg jpeg png gif url htm html diz log cue ".contains(" ${nzb.ending(small)} ") || is_sample(small)
+}
+/// "film-sample.mkv", "sample.avi", "sample/film.mkv", and not "The.Sample.2019.mkv".
+fn is_sample(path: str) -> bool {
+    let small = std.text.lower(path)
+    let steps = small.split("/")
+    for i in 0..steps.len() { if i + 1 < steps.len() && steps[i] is "sample" | "samples" | "proof" { return true } }
+    let last: view str = steps[steps.len() - 1]
+    let at = last.find("sample") ?? return false
+    let end = at + 6
+    let before = at == 0 || (last.byte(at - 1) is '-' | '_')
+    let after = end >= last.len() || (last.byte(end) is '.' | '-' | '_')
+    before && after && (at > 0 || end >= last.len() || last.byte(end) == '.' && nzb.ending(last) != "" && last.len() - end <= 6)
+}
+
+// ---- who fetches what
+
+/// Whether this one is held back for what the others lack, also while they are away: somebody pays for it by the piece.
+fn is_held_back(all: [Standing], s: u64) -> bool {
+    if s >= all.len || !all[s].reserve { return false }
+    for x in all { if !x.reserve { return true } }
+    false
+}
+/// Who is asked next for something that these do not have: the first in order, and those held back last.
+fn next_server(lacks: u16, all: [Standing]) -> Option<u64> {
+    for held in [false, true] {
+        for s in 0..all.len { if all[s].reserve == held && !all[s].hopeless && lacks & bit(s) == 0 { return .Some(s) } }
+    }
+    .None
+}
+fn bit(s: u64) -> u16 { 1u16 << std.num.min(s, 15).to_u16() }
+
+/// The next article for a server, if there is one. It is out from then on.
+fn Post.next(mut p: Post, s: u64, all: [Standing]) -> Option<u64> {
+    if s < p.waits.len() && p.waits[s].pop_front() is .Some(a) { return .Some(p.sent_for(a)) }
+    if is_held_back(all, s) { return .None }
+    while !p.runs.is_empty() {
+        let r = p.runs[0]
+        if r.next >= r.end || !p.files[r.file].wanted {
+            let _ = p.runs.try_remove(0)
+            continue
+        }
+        p.runs[0].next += 1
+        if p.state[r.next] == FRESH && p.lacks[r.next] == 0 { return .Some(p.sent_for(r.next)) }
+    }
+    // What waits for somebody who is away right now, another may have as well.
+    for o in 0..p.waits.len() {
+        if o >= all.len || all[o].up || o == s { continue }
+        for _ in 0..p.waits[o].len() {
+            let a = p.waits[o].pop_front() ?? break
+            if p.lacks[a] & bit(s) == 0 { return .Some(p.sent_for(a)) }
+            p.waits[o].push_back(a)
+        }
+    }
+    .None
+}
+fn Post.sent_for(mut p: Post, a: u64) -> u64 {
+    p.state[a] = OUT
+    p.out += 1
+    a
+}
+/// Nobody is on it any more. False: it was settled already.
+fn Post.back(mut p: Post, a: u64) -> bool {
+    if a >= p.state.len() || p.state[a] != OUT { return false }
+    p.out -= 1
+    p.state[a] = FRESH
+    true
+}
+fn Post.file_of(p: Post, a: u64) -> u64 {
+    // The files lie one behind the other in the list.
+    let (lo, hi) = (0u64, p.files.len())
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if p.files[mid].first <= a { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// A server does not have it, or what it has is spoiled. Somebody else is asked, or nobody is left.
+fn Post.lacking(mut p: Post, a: u64, s: u64, all: [Standing]) {
+    if !p.back(a) { return }
+    p.lacks[a] = p.lacks[a] | bit(s)
+    p.send_on(a, all)
+}
+fn Post.send_on(mut p: Post, a: u64, all: [Standing]) {
+    if next_server(p.lacks[a], all) is .Some(n) && n < p.waits.len() { p.waits[n].push_back(a) } else { p.give_up(a) }
+}
+/// The connection broke. When it did three times while this very article was on its way, something is wrong with that.
+fn Post.broke(mut p: Post, a: u64, s: u64, waited_for: bool, all: [Standing]) {
+    if !p.back(a) { return }
+    if waited_for {
+        let n = (p.breaks.lookup(a) ?? 0) + 1
+        p.breaks.insert(a, n)
+        if n % 3 == 0 {
+            p.lacks[a] = p.lacks[a] | bit(s)
+            p.send_on(a, all)
+            return
+        }
+    }
+    if s < p.waits.len() { p.waits[s].push_front(a) }
+}
+/// Nobody waits for this server any more.
+fn Post.without(mut p: Post, s: u64, all: [Standing]) {
+    if s >= p.waits.len() { return }
+    while p.waits[s].pop_front() is .Some(a) { p.send_on(a, all) }
+}
+fn Post.give_up(mut p: Post, a: u64) {
+    p.state[a] = GONE
+    let f = p.file_of(a)
+    p.files[f].gone += 1
+    p.lines.push("x $a\n")
+    if p.files[f].kind is .Riddle && a == p.files[f].first { p.solve(f, .Plain) }
+}
+
+// ---- what comes
+
+/// Where it goes, or why it does not go anywhere.
+enum Room { Goes { name: str, size: u64, sheet: Option<arrtery.Sheet>, id: str }, Refused { why: str } }
+
+/// An article has begun, and says what it is a piece of. Nothing is written before this says so.
+fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
+    if a >= p.state.len() || p.state[a] != OUT { return .Refused { why: "Nobody waits for it." } }
+    let f = p.file_of(a)
+    if std.u64.saturating_add(piece.at, piece.bytes) > piece.size { return .Refused { why: "It says it belongs behind the end of its file." } }
+    if p.files[f].name == "" {
+        // The list may say nothing about sizes, but nobody posts articles of sixteen megabytes.
+        if piece.size > (p.files[f].count + p.files[f].lost) * 16_777_216 { return .Refused { why: "It says its file is larger than it can be." } }
+        p.files[f].size = piece.size
+        p.files[f].name = p.name_for(p.files[f].said, piece.name)
+        p.lines.push("f $f ${piece.size} ${p.files[f].name}\n")
+    }
+    if piece.size != p.files[f].size { return .Refused { why: "It says its file has another size than the others say." } }
+    if p.is_taken(f, a, piece.at, piece.at + piece.bytes) { return .Refused { why: "Another piece is where it says it belongs." } }
+    .Goes { name: p.files[f].name.clone(), size: p.files[f].size, sheet: p.files[f].sheet, id: "" }
+}
+/// Whether something of the file is there already. Nearly always they come in the order of their numbers, so that the
+/// nearest ones before and behind decide.
+fn Post.is_taken(p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
+    let (first, end) = (p.files[f].first, p.files[f].first + p.files[f].count)
+    let (before, behind) = (true, true)
+    let i = a
+    while i > first {
+        i -= 1
+        if p.state[i] == HERE { before = p.got[i].at + p.got[i].bytes.to_u64() <= from; break }
+    }
+    i = a + 1
+    while i < end {
+        if p.state[i] == HERE { behind = to <= p.got[i].at; break }
+        i += 1
+    }
+    if before && behind { return false }
+    // Somebody numbered them in another order. That is looked at properly, unless it would take for ever.
+    if end - first > 20_000 { return true }
+    for k in first..end { if k != a && p.state[k] == HERE && p.got[k].at < to && from < p.got[k].at + p.got[k].bytes.to_u64() { return true } }
+    false
+}
+/// It is on the disk. `head`: how its file begins, when this was the beginning.
+fn Post.arrived(mut p: Post, a: u64, got: Got, head: [u8]) {
+    if !p.back(a) { return }
+    let f = p.file_of(a)
+    p.state[a] = HERE
+    p.got[a] = got
+    p.files[f].here += 1
+    p.unsettled += got.bytes.to_u64()
+    p.lines.push("g $a ${got.at} ${got.bytes} ${got.crc}\n")
+    if p.files[f].kind is .Riddle && a == p.files[f].first { p.solve(f, if begins(head, b"PAR2\0PKT") { .Volume { blocks: 0 } } else { .Plain }) }
+}
+fn begins(b: [u8], with: [u8]) -> bool { b.len >= with.len && b[..with.len] == with }
+/// Now it is known what a riddle is.
+fn Post.solve(mut p: Post, f: u64, kind: Kind) {
+    p.lines.push("k $f ${if kind is .Plain { "p" } else { "v" }}\n")
+    p.files[f].kind = kind
+    p.files[f].wanted = kind is .Plain
+    p.riddles -= std.num.min(p.riddles, 1)
+    if kind is .Plain { p.run(f, 1) }
+    if p.riddles > 0 || p.files.any({ g => g.kind is .Index }) { return }
+    if p.shortest({ g => g.kind is .Volume { .. } }) is .Some(i) {
+        p.describe_by(i)
+        p.run(i, 1)
+        // It is wanted before everything else.
+        p.put_first()
+    }
+}
+
+/// A name for the disk: what the list says when that is a name, or else what the article says. No two are the same, also where
+/// a disk takes "A" and "a" for one.
+fn Post.name_for(p: Post, said: str, inside: str) -> str {
+    let (a, b) = (clean_name(said), clean_name(inside))
+    let name = if a != "" && !(kind_of(a) is .Riddle) { a } else if b != "" && !(kind_of(b) is .Riddle) { b } else if a != "" { a } else if b != "" { b } else { "unnamed" }
+    let out = name.clone()
+    let n = 2u64
+    while p.files.any({ g => std.text.lower(g.name) == std.text.lower(out) }) {
+        let end = nzb.ending(name)
+        out = if end == "" { "$name-$n" } else { "${name[..name.len() - end.len() - 1]}-$n.$end" }
+        n += 1
+    }
+    out
+}
+/// One step of a path, without anything that a disk refuses or a line cannot hold.
+fn clean_name(name: str) -> str {
+    let last = arrtery.last_of(name)
+    let out = ""
+    for c in last.chars() {
+        if out.len() >= 180 { break }
+        let one = std.text.from_scalar(c)
+        out.push(if c < 32 || c == 127 || c == 0xFFFD { "" } else if "\\/<>:\"|?*".contains(one) { "_" } else { one })
+    }
+    let s = out.trim()
+    while s.starts_with(".") { s = s[1..].trim() }
+    while s.ends_with(".") { s = s[..s.len() - 1].trim() }
+    // The ending says what a file is, and a long name must not lose it.
+    let end = nzb.ending(last)
+    if end != "" && nzb.ending(s) != end && s.len() >= 170 { "$s.$end" } else { s }
+}
+
+// ---- how it stands
+
+/// Nothing is left to fetch, and nobody is on the way.
+fn Post.is_done(p: Post) -> bool {
+    p.out == 0 && p.riddles == 0 && !p.waits.any({ w => w.len() > 0 }) && !p.runs.any({ r => r.next < r.end && p.files[r.file].wanted })
+}
+/// How much of what is wanted has come, and how much that is altogether, as posted.
+fn Post.progress(p: Post) -> (u64, u64) {
+    let (got, all) = (0u64, 0u64)
+    for g in p.files {
+        if !g.wanted && g.here == 0 { continue }
+        all = std.u64.saturating_add(all, g.bytes)
+        if g.count > 0 { got = std.u64.saturating_add(got, if g.here == g.count { g.bytes } else { g.bytes / g.count * g.here }) }
+    }
+    (got, all)
+}
+/// Whether more is gone for good than all that is there for repairs could stand in for. Going by what is certain: it never
+/// says so of something that might still be mended.
+fn Post.is_beyond(p: Post) -> bool {
+    let (gone, hit, spare, blocks, indexes, vague) = (0u64, 0u64, 0u64, 0u64, 0u64, false)
+    for g in p.files {
+        let each = if g.count > 0 { g.bytes / g.count } else { 0 }
+        match g.kind {
+            .Volume { blocks: n } => {
+                spare = std.u64.saturating_add(spare, each * (g.count - g.gone))
+                if n == 0 || g.count == 0 { vague = true } else { blocks += (n * (g.count - g.gone) + g.count - 1) / g.count }
+            }
+            // It describes the rest, and mostly has nothing for repairs in it. With two of them nobody knows which is for what.
+            .Index => {
+                spare = std.u64.saturating_add(spare, each * (g.count - g.gone))
+                indexes += 1
+                match kind_of(g.said) { .Volume { blocks: n } => blocks += n, .Index => {}, _ => vague = true }
+            }
+            .Riddle => { vague = true; spare = std.u64.saturating_add(spare, g.bytes) }
+            .Plain => {
+                if g.gone + g.lost == 0 || is_trifle(if g.name == "" { g.said } else { g.name }) { continue }
+                gone = std.u64.saturating_add(gone, std.num.max(each, 1) * (g.gone + g.lost))
+                hit += p.blocks_hit(g)
+            }
+        }
+    }
+    gone > spare || (p.block > 0 && !vague && indexes == 1 && hit > blocks)
+}
+/// How many blocks have a hole in them, going by where the articles that are gone would have been.
+fn Post.blocks_hit(p: Post, g: Growing) -> u64 {
+    // Where some are not even listed nobody knows which one would have been where.
+    if p.block == 0 || g.size == 0 || g.count == 0 || g.lost > 0 { return 0 }
+    // All articles of a file but the last are the same size.
+    let each: u64 = 0
+    for a in g.first..g.first + g.count { if p.state[a] == HERE { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
+    if each == 0 { return if g.here == 0 { (g.size + p.block - 1) / p.block } else { 0 } }
+    let (n, last): (u64, Option<u64>) = (0, .None)
+    for a in g.first..g.first + g.count {
+        if p.state[a] != GONE { continue }
+        let from = (a - g.first) * each
+        if from >= g.size { continue }
+        let (b, e) = (from / p.block, (std.num.min(from + each, g.size) - 1) / p.block)
+        let b = if last is .Some(l) && l >= b { l + 1 } else { b }
+        if e >= b { n += e - b + 1; last = .Some(e) }
+    }
+    n
+}
+/// The file that says how large the blocks are, as soon as all of it is here. Once.
+fn Post.index_ready(mut p: Post) -> Option<par2.There> {
+    if p.asked_index { return .None }
+    let g = p.files.find({ g => g.kind is .Index && g.name != "" && g.here == g.count })?
+    p.asked_index = true
+    .Some(par2.There { name: g.name.clone(), bytes: g.size })
+}
+/// Something is missing that ought to be there.
+fn Post.has_holes(p: Post) -> bool { p.files.any({ g => g.wanted && (g.here < g.count || g.lost > 0) && !is_trifle(if g.name == "" { g.said } else { g.name }) }) }
+
+/// What was given up is asked for once more, because it may have come meanwhile.
+fn Post.ask_again(mut p: Post) {
+    for i in 0..p.files.len() {
+        if p.files[i].gone == 0 { continue }
+        p.files[i].gone = 0
+        for a in p.files[i].first..p.files[i].first + p.files[i].count {
+            if p.state[a] != GONE { continue }
+            p.state[a] = FRESH
+            p.lacks[a] = 0
+            p.runs.push(Run { file: i, next: a, end: a + 1 })
+            p.lines.push("a $a\n")
+        }
+    }
+}
+/// Volumes that together have `need` blocks and little more, to be fetched as well. False: there are not as many.
+fn Post.want_blocks(mut p: Post, need: u64) -> bool {
+    let left = need
+    let all: Vec<(u64, u64)> = []         // how many blocks, and whose
+    for i in 0..p.files.len() {
+        let g = p.files[i]
+        if g.wanted || g.count == 0 || g.gone + g.lost > 0 { continue }
+        if g.kind is .Volume { blocks } { all.push((if blocks > 0 { blocks } else if p.block > 0 { std.num.max(g.bytes / (p.block + p.block / 50 + 1), 1) } else { 1 }, i)) }
+    }
+    if all.fold(0u64, { s, x => s + x.0 }) < need {
+        // All there is, whole or not: some blocks of a volume with a hole in it are good.
+        let some = false
+        for i in 0..p.files.len() { if !p.files[i].wanted && p.files[i].kind is .Volume { .. } && p.files[i].count > 0 { p.fetch_too(i); some = true } }
+        return some
+    }
+    all.sort_by({ (a: (u64, u64), b: (u64, u64)) -> std.Ordering => b.0.cmp(a.0) })
+    // From the largest down, each that is not too much; what is left then, the smallest that is enough.
+    let take: Vec<u64> = []
+    for x in all { if x.0 <= left && left > 0 { take.push(x.1); left -= x.0 } }
+    if left > 0 {
+        let k = all.len()
+        while k > 0 {
+            k -= 1
+            if !take.contains(all[k].1) && all[k].0 >= left { take.push(all[k].1); break }
+        }
+    }
+    for i in take { p.fetch_too(i) }
+    !take.is_empty()
+}
+fn Post.fetch_too(mut p: Post, file: u64) {
+    p.files[file].wanted = true
+    p.lines.push("w $file\n")
+    p.run(file, 0)
+}

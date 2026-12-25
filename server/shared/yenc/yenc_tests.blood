@@ -1,0 +1,113 @@
+namespace yenc
+
+fn noise(mut rng: std.rand.Rng, n: u64) -> Vec<u8> { [ rng.below(256).to_u8() for _ in 0..n ] }
+
+/// Reads an article that comes in pieces of these sizes, into room for so much at once.
+fn read_in(all: [u8], pieces: |u64| -> u64 from {}, room: u64) -> (Reader, Vec<u8>, u64) {
+    let r = Reader.new()
+    let got = std.bytes.Bytes.new()
+    let out: Vec<u8> = Vec.filled(room, 0)
+    let at = 0u64
+    while at < all.len && !r.is_over() {
+        let end = std.num.min(all.len, at + std.num.max(pieces(at), 1))
+        while at < end && !r.is_over() {
+            let t = r.take(all[at..end], mut out)
+            got.push_bytes(out.view_of()[..t.made])
+            at += t.used
+        }
+    }
+    (r, got.view_of().to_vec(), at)
+}
+fn whole(all: Vec<u8>) -> (Reader, Vec<u8>) {
+    let (r, got, _) = read_in(all, { _ => 1_000_000 }, 1_000_000)
+    (r, got)
+}
+fn wrong(text: str) -> str {
+    let (r, _) = whole(std.bytes.of_str(text.replace("\n", "\r\n")))
+    if r.trouble() is .Some(t) { t.said } else { "" }
+}
+
+test "whatever is posted comes back, however the network cuts it" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..40 {
+        let bytes = noise(mut rng, rng.below(3_000))
+        // A file with many dots and signs in it is the harder one.
+        if rng.below(2) == 0 { for i in 0..bytes.len() { if rng.below(3) == 0 { bytes[i] = [4u8, 19, 214, 227, 224, 246][rng.below(6)] } } }
+        let at = rng.below(10_000)
+        let p = Piece { name: "a = b.rar", size: at + bytes.len() + rng.below(10), number: 1 + rng.below(9), of: 9, at, bytes: bytes.len() }
+        let text = write(p, bytes, 1 + rng.below(200))
+        let end = text.len()
+        text.append_cloned(b"222 0 <next@example>\r\n")
+        let cuts = [1u64, 2, 17, 64, 500, 100_000][rng.below(6)]
+        let (r, got, used) = read_in(text, { _ => cuts }, 1 + rng.below(4_000))
+        assert r.trouble() == .None && r.is_sure()
+        assert got == bytes && used == end
+        assert r.piece() == .Some(p) && r.sum() == std.hash.crc32(bytes) && r.wrote() == bytes.len()
+    }
+}
+test "the sums of pieces make the sum of the whole" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let (sum, all) = (0u32, Vec.new<u8>())
+    for _ in 0..12 {
+        let some = noise(mut rng, rng.below(700))
+        sum = joined(sum, std.hash.crc32(some), some.len())
+        all.append_move(move some)
+        assert sum == std.hash.crc32(all)
+    }
+    let blank = rng.below(5_000)
+    for _ in 0..blank { all.push(0) }
+    assert filled_up(sum, blank) == std.hash.crc32(all)
+}
+test "an old file in one piece, and one with nothing in it" {
+    let (r, got) = whole(write(Piece { name: "x.nfo", size: 3, bytes: 3 }, [1, 2, 3], 128))
+    assert r.trouble() == .None && r.is_sure() && got == [1, 2, 3] && r.piece() == .Some(Piece { name: "x.nfo", size: 3, bytes: 3 })
+    let (e, none) = whole(write(Piece { name: "empty" }, [], 128))
+    assert e.trouble() == .None && none == []
+}
+test "what is wrong is said, and never believed" {
+    assert wrong(".\n") == "It is empty."
+    assert wrong("Sorry, no.\n.\n") == "There is no piece of a file in it."
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n") == "It stops in the middle."
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n.\n") == "Its end is missing."
+    assert wrong("=ybegin line=128 size=2 name=a\n+\n=yend size=2\n.\n") == "2 bytes should be in it, and 1 are."
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=1 crc32=00000000\n.\n") == "Its sum is not right."
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=7\n.\n") == "Its beginning and its end disagree about how large it is."
+    assert wrong("=ybegin line=128 name=a size=1\n+\n=yend size=1\n.\n") == "It does not say how large its file is."
+    assert wrong("=ybegin part=2 line=128 size=9 name=a\n+\n=yend size=1\n.\n") == "The line that says where it belongs is missing."
+    for place in ["begin=0 end=1", "begin=9 end=10", "begin=5 end=3", "end=1", "begin=99999999999999999999 end=1", "begin=2 end=999999999999999999"] {
+        assert wrong("=ybegin part=2 line=128 size=9 name=a\n=ypart $place\n+\n=yend size=1\n.\n") == "The place it says it belongs is not in its file."
+    }
+    assert wrong("=ybegin line=128 size=99999999999999999 name=a\n+\n=yend size=1\n.\n") == "It does not say how large its file is."
+    assert wrong("=ybegin line=128 size=1 name=a\n+\n=ybegin line=128 size=1 name=b\n.\n") == "There is something else in the middle of it."
+    let (r, _) = whole(b"begin 644 old.avi\r\nM1234\r\n.\r\n")
+    assert r.trouble() is .Some(t) && t.old
+}
+test "what people do differently is fine all the same" {
+    // Bare line feeds, a dot that was not doubled, sums with too many or too few digits, or none, words in front.
+    assert whole(b"hello\n\n=ybegin line=128 size=2 name=a\n.+\n=yend size=2\n.\n").1 == [4, 1]
+    let sum = std.hash.crc32([1u8])
+    let hex = std.bytes.Bytes.new()
+    hex.push_hex(sum.to_u64(), 8, .Upper)
+    let text = hex.to_str()?
+    for said in ["crc32=$text", "crc32=ffffffff$text", "part=1 pcrc32=$text crc32=00000000"] { assert wrong("=ybegin line=128 size=1 name=a\n+\n=yend size=1 $said\n.\n") == "" }
+    assert wrong("=ybegin part=1 total=2 line=128 size=9 name=a\n=ypart begin=9 end=9\n+\n=yend size=1 crc32=00000001\n.\n") == ""
+    // Whoever looks for a number in the name finds one.
+    let (r, _) = whole(b"=ybegin line=128 size=1 name= my part=7 size=9.rar \r\n+\r\n=yend size=1\r\n.\r\n")
+    assert r.piece() == .Some(Piece { name: "my part=7 size=9.rar", size: 1, bytes: 1 }) && !r.is_sure()
+}
+test "stirred articles never trap, and always end where the dot is" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let bits: Vec<str> = ["=ybegin ", "=ypart ", "=yend ", "part=1 ", "size=", "begin=", "end=", "total=", "name=", "line=128 ", "pcrc32=", "7", "0", "18446744073709551615", "\r\n", "\n", "\r", ".", "..", "=", "=y", "begin 644 x", "é", "\u{0}", "abcdefghijklmnopqrstuvwxyz"]
+    for _ in 0..300 {
+        let text = ""
+        for _ in 0..rng.below(60) { text.push(bits[rng.below(bits.len())]) }
+        let bytes = std.bytes.of_str(text)
+        for _ in 0..rng.below(4) { if !bytes.is_empty() { let at = rng.below(bytes.len()); bytes[at] = rng.below(256).to_u8() } }
+        let cuts = 1 + rng.below(50)
+        let (a, got, used) = read_in(bytes, { _ => cuts }, 1 + rng.below(30))
+        let (b, same) = whole(bytes)
+        assert got == same && a.trouble() == b.trouble() && a.piece() == b.piece()
+        if a.piece() is .Some(p) { assert std.u64.saturating_add(p.at, p.bytes) <= p.size }
+        if a.is_over() { assert used <= bytes.len() && bytes[used - 1] == '\n' }
+    }
+}

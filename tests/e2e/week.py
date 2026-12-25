@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """A household lives with arrtery for a week, in half an hour. `./dev week` runs this; no other command does.
 
-    ./dev week [--days 7] [--pace 330] [--seed 7]
+    ./dev week [--days 7] [--pace 330] [--seed 7] [--own]
 
-The pretend world's clock hurries. They have Usenet and torrents, and want subtitles in two languages. People watch, wish for
-things and are told yes or no, uploads turn out dead, services go away for some hours, somebody pauses the client, and arrtery
-is killed once a day. Every six hours of that time there is a line about how large it has become: its memory, its threads and
-files, its database, its log. It fails when something grew that should not, when an order is stuck, when a torrent was fetched
-twice, when something says it is wrong and is not, or the other way round.
+The pretend world's clock hurries. They have torrents and Usenet (through SABnzbd, or with `--own` by arrtery itself), and want
+subtitles in two languages. People watch, wish for things and are told yes or no, uploads turn out dead, services go away for
+some hours, somebody pauses the client, and arrtery is killed once a day. Every six hours of that time there is a line about
+how large it has become: its memory, its threads and files, its database, its log. It fails when something grew that should
+not, when an order is stuck, when a torrent was fetched twice, when something says it is wrong and is not, or the other way
+round.
 """
 import argparse
 import os
@@ -18,15 +19,19 @@ import sys
 import time
 import unittest
 
-import harness
-from test_watching import Sofa
-
 HOUR = 3600
 ASK = argparse.ArgumentParser()
 ASK.add_argument("--days", type=float, default=7)
 ASK.add_argument("--pace", type=float, default=330)
 ASK.add_argument("--seed", type=int, default=7)
+ASK.add_argument("--own", action="store_true")
 ARGS, REST = ASK.parse_known_args()
+if ARGS.own:
+    os.environ["ARRTERY_USENET"] = "own"        # before anybody looks: clients.py
+
+import harness
+from clients import client
+from test_watching import Sofa
 
 
 def say(line):
@@ -36,7 +41,13 @@ def say(line):
 class Week(Sofa):
     films_there = shows_there = ()
 
+    def setUp(self):
+        super().setUp()
+        self.usenet = client(self)
+
     def connect(self, part, service, **more):
+        if part == "sabnzbd":
+            return self.api("POST", "/api/connections", {"part": self.usenet.part, "settings": self.usenet.settings()})["id"]
         s = self.world.key(service)
         wants = {"qbittorrent": ("address", "name", "password"), "opensubtitles": ("name", "password")}.get(part, ("address", "key", "token"))
         given = {k: s[k] for k in wants if k in s}
@@ -86,7 +97,7 @@ class Week(Sofa):
         self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}})
         self.settled(240)
         say("the library is known: {} titles".format(len(self.titles())))
-        self.world("sab", seconds=900)
+        self.usenet.set(seconds=900)
         self.world("qbittorrent", seconds=3600, days=1)
         # What has only torrents, so that there are always some.
         for t in films[::3]:
@@ -125,12 +136,13 @@ class Week(Sofa):
             if luck.random() < 0.05:
                 self.world("posts", title=luck.choice(titles)["key"], group=luck.choice(["HARBR", "MOSSY", "KITE"]), trouble=luck.choice(["dead", "damaged", "fake"]))
             if luck.random() < 0.05:
-                s = luck.choice(["newznab", "newznab2", "sabnzbd", "plex", "jellyfin", "tmdb", "tvmaze", "plextv", "torznab", "qbittorrent", "opensubtitles"])
+                s = luck.choice(["newznab", "newznab2", self.usenet.service, "plex", "jellyfin", "tmdb", "tvmaze", "plextv", "torznab", "qbittorrent", "opensubtitles"])
                 trouble[s] = hour + luck.randrange(1, 8)
                 self.world("trouble", service=s, how=luck.choice(["away", "error", "busy"]))
+            # Nobody can pause arrtery's own engine, so its lines break instead.
             if luck.random() < 0.04:
-                self.world("sab", paused=True)
-            elif luck.random() < 0.5:
+                self.world("news", hang_up=1) if ARGS.own else self.world("sab", paused=True)
+            elif luck.random() < 0.5 and not ARGS.own:
                 self.world("sab", paused=False)
             if luck.random() < 0.1:
                 for q in self.api("GET", "/api/questions")["questions"]:
@@ -154,7 +166,8 @@ class Week(Sofa):
         # All is well again, and a day later nothing is left that should not be.
         self.world("trouble", method="DELETE")
         self.world("watching", method="DELETE")
-        self.world("sab", paused=False, seconds=60)
+        self.world("sab", paused=False)
+        self.usenet.set(seconds=60)
         self.world("qbittorrent", seconds=60)
         ended = self.world("clock")["now"]
         self.eventually(lambda: self.world("clock")["now"] > ended + 86_400, wait=86_400 / ARGS.pace + 60)
