@@ -1,0 +1,79 @@
+namespace par2
+
+/// The way it is written in the specification, one bit after the other.
+fn plain_times(a: u16, b: u16) -> u16 {
+    let (out, x) = (0u16, a)
+    for i in 0..16u16 {
+        if b >> i & 1 == 1 { out = out ^ x }
+        x = doubled(x)
+    }
+    out
+}
+fn word_at(b: [u8], i: u64) -> u16 { b[i * 2].to_u16() | b[i * 2 + 1].to_u16() << 8 }
+
+test "the field adds up" (seed: u64) {
+    let f = Field.new()
+    let rng = std.rand.seeded(seed)
+    for _ in 0..2_000 {
+        let (a, b) = (rng.below(65_536).to_u16(), rng.below(65_536).to_u16())
+        assert f.times(a, b) == plain_times(a, b)
+        assert a == 0 || f.times(a, f.over(a)) == 1
+    }
+    assert f.times(0, 7) == 0 && f.times(7, 0) == 0 && f.over(0) == 0 && f.over(1) == 1
+}
+test "the constants are those of the specification" {
+    let f = Field.new()
+    let all = constants(MOST_BLOCKS + 5)
+    assert all.len() == MOST_BLOCKS
+    assert [f.powers[x.to_u64()] for x in all[..11]] == [2, 4, 16, 128, 256, 2_048, 8_192, 16_384, 4_107, 32_856, 17_132]
+    let two = f.powers[all[5].to_u64()]
+    let by = 1u16
+    for e in 0..40u16 {
+        assert f.share(all[5], e) == by
+        by = f.times(by, two)
+    }
+}
+test "whole strips are multiplied as single words are" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let p = Picker.new()
+    for _ in 0..20 {
+        let strips = [noise(rng.next(), STRIP) for _ in 0..4]
+        let by: Vec<u16> = [rng.below(65_536).to_u16() for _ in 0..4]
+        if rng.below(3) == 0 { by[rng.below(4)] = rng.below(2).to_u16() }
+        let (sums, picks): (Vec<u8>, Vec<u16>) = (Vec.filled(SUMS * ABREAST, 0), Vec.filled(PICKS, 0))
+        for i in 0..4u64 {
+            let s = strips[i].clone()
+            turn(mut s)
+            sum_up(s, mut sums[i * SUMS..(i + 1) * SUMS])
+            turn(mut s)
+            assert s == strips[i]
+            p.pick(i, by[i], mut picks)
+        }
+        let before = noise(rng.next(), STRIP)
+        let out = before.clone()
+        turn(mut out)
+        add_up(sums, picks, mut out)
+        turn(mut out)
+        for w in 0..STRIP / 2 {
+            let is = word_at(before, w)
+            for i in 0..4u64 { is = is ^ plain_times(by[i], word_at(strips[i], w)) }
+            assert word_at(out, w) == is
+        }
+    }
+}
+test "single words are found in planes" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let words = noise(rng.next(), STRIP * 2)
+    let planes = words.clone()
+    for i in 0..2u64 { turn(mut planes[i * STRIP..(i + 1) * STRIP]) }
+    for i in 0..STRIP { assert word_in(planes, i) == word_at(words, i) }
+    for i in 0..40u64 {
+        let (at, is) = (rng.below(STRIP), rng.below(65_536).to_u16())
+        put_word(mut planes, at, is)
+        words[at * 2] = (is & 255).to_u8()
+        words[at * 2 + 1] = (is >> 8).to_u8()
+    }
+    for i in 0..2u64 { turn(mut planes[i * STRIP..(i + 1) * STRIP]) }
+    assert planes == words
+    for (n, is) in [(0u64, 0u64), (1, 1), (512, 1), (513, 2)] { assert strips(n) == is }
+}
