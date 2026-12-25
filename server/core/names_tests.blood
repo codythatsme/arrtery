@@ -8,14 +8,14 @@ test "the scheme" {
     let s = a_show(1)
     let e = an_episode(s, 1, 2)
     e.name = "Low Water"
-    assert stem_for(s, [e.clone()], .Some(.P1080), 1) == "Season 01/Harbour Lights (2021) - S01E02 - Low Water"
+    assert stem_for(s, [e.clone()], .Some(.P1080), 1) == "Harbour Lights (2021) - S01E02 - Low Water"
     e.name = ""
-    assert stem_for(s, [e.clone()], .None, 1) == "Season 01/Harbour Lights (2021) - S01E02"
-    assert stem_for(s, [an_episode(s, 1, 2), an_episode(s, 1, 3), an_episode(s, 1, 4)], .None, 1) == "Season 01/Harbour Lights (2021) - S01E02-E04 - Part 2 + Part 3 + Part 4"
+    assert stem_for(s, [e.clone()], .None, 1) == "Harbour Lights (2021) - S01E02"
+    assert stem_for(s, [an_episode(s, 1, 2), an_episode(s, 1, 3), an_episode(s, 1, 4)], .None, 1) == "Harbour Lights (2021) - S01E02-E04 - Part 2 + Part 3 + Part 4"
     let last = Unit { numbers: [Number { by: .Aired, season: 1, episode: std.u32.MAX }], ..an_episode(s, 1, 2) }
     assert labels([last.clone(), last.clone()]) == "S01E4294967295 S01E4294967295"
-    assert stem_for(s, [an_episode(s, 1, 2), an_episode(s, 1, 7)], .None, 1) == "Season 01/Harbour Lights (2021) - S01E02 S01E07 - Part 2 + Part 7"
-    assert stem_for(s, [an_episode(s, 0, 1)], .None, 1).starts_with("Season 00/")
+    assert stem_for(s, [an_episode(s, 1, 2), an_episode(s, 1, 7)], .None, 1) == "Harbour Lights (2021) - S01E02 S01E07 - Part 2 + Part 7"
+    assert stem_for(s, [an_episode(s, 0, 1)], .None, 1).starts_with("Harbour Lights (2021) - S00E01")
 }
 test "names that would hurt somewhere are made harmless" {
     let cases: Vec<(str, str)> = [
@@ -48,8 +48,41 @@ test "a year that is in the title is not said twice, and no year is no year" {
 }
 test "two titles never share a folder, even on a disk that cannot tell them apart" {
     let f = a_film(1)
-    assert home_for(f, "films", []).path == "Paper Lanterns (2024)"
-    assert home_for(f, "films", ["paper lanterns (2024)", "PAPER LANTERNS (2024) (2)"]).path == "Paper Lanterns (2024) (3)"
+    assert home_for(f, "films", "", []).path == "Paper Lanterns (2024)"
+    assert home_for(f, "films", "", ["paper lanterns (2024)", "PAPER LANTERNS (2024) (2)"]).path == "Paper Lanterns (2024) (3)"
+    assert home_for(f, "films", "Kids", ["Paper Lanterns (2024)", "kids/paper lanterns (2024)"]).path == "Kids/Paper Lanterns (2024) (2)"
+}
+fn so_many(a: str, n: u64, b: str, m: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in 0..n { out.push("$a/Season 01/$e.mkv") }
+    for e in 0..m { out.push("$b/Season 01/$e.mkv") }
+    out
+}
+test "the folder of a title is where most of it is, and it moves for nothing less" {
+    for (now, n, m, then) in [
+        // Nothing yet, and then another program was first.
+        ("", 0u64, 0u64, ""), ("", 0, 9, "theirs"), ("", 1, 9, "theirs"), ("ours", 0, 1, "theirs")
+        // One that has something is given up only for one with more than half of everything.
+        ("ours", 1, 1, "ours"), ("ours", 2, 1, "ours"), ("ours", 1, 2, "theirs"), ("theirs", 1, 2, "theirs"), ("ours", 0, 0, "ours")
+    ] { assert "$now $n $m: ${home_among(now, ["ours", "theirs"], so_many("ours", n, "theirs", m))}" == "$now $n $m: $then" }
+    // A folder within it is still it, and what lies in a drawer with others makes none of it.
+    assert home_among("Pens", ["Pens", "Pens/The First Arc"], ["Pens/The First Arc/1.mkv", "Pens/The First Arc/2.mkv", "Pens/3.mkv"]) == "Pens"
+    assert home_among("Pens (2021)", [], ["Kids/Pens.S01E01.mkv"]) == "Pens (2021)"
+    // Three folders, and none has more than half.
+    assert home_among("a", ["a", "b", "c"], ["a/1", "b/1", "b/2", "c/1"]) == "a"
+    assert may_be_home(.Show, "Harbour Lights (2021)") && may_be_home(.Show, "Drama/1883 (2021)") && may_be_home(.Film, "Harbour.Lights.2021.1080p-GRP")
+    assert !may_be_home(.Show, "Harbour.Lights.S01.1080p-GRP") && !may_be_home(.Show, "") && !may_be_home(.Show, "Season 1")
+}
+fn lies_at(path: str, u: u64) -> File { File { units: [UnitId { n: u }], ..a_file_at(u, path) } }
+test "an episode goes to the others of its season, whatever that folder is called" {
+    let show = a_show(1)
+    let units: Vec<Unit> = [an_episode(show, 1, 1), an_episode(show, 1, 2), an_episode(show, 2, 1)]
+    let files: Vec<File> = [lies_at("HL/Season 1/a.mkv", 101), lies_at("HL/Season 1/b.mkv", 102), lies_at("HL/Season 01/b.mkv", 102)]
+    assert season_folder("HL", 1, files, units) == "HL/Season 1" && season_folder("HL", 2, files, units) == "HL/Season 02"
+    // None at all.
+    assert season_folder("HL", 1, [lies_at("HL/a.mkv", 101)], units) == "HL"
+    // Another season, somebody else's folder, and one that is about a single episode.
+    assert season_folder("HL", 1, [lies_at("HL/Season 2/a.mkv", 201), lies_at("Other/Season 1/a.mkv", 101), lies_at("HL/Harbour.Lights.S01E01.720p-GRP/a.mkv", 101)], units) == "HL/Season 01"
 }
 test "endings" {
     assert ending("a/b.MKV") == "mkv" && ending("a.b/c") == "" && ending(".mkv") == "" && ending("Mr. Somebody") == "" && ending("x.") == "" && ending("x.m\u{212A}v") == ""
@@ -64,7 +97,7 @@ test "whatever a title is called, its files have a name every disk takes" {
         show.name.title = s.clone()
         let e = an_episode(show, 1, 2)
         e.name = s.clone()
-        let path = "${titled(show)}/${stem_for(show, [e.clone()], .None, if t.bool() { 2 } else { 1 })}"
+        let path = "${season_folder(titled(show), 1, [], [])}/${stem_for(show, [e.clone()], .None, if t.bool() { 2 } else { 1 })}"
         let ok = safe_name(safe_name(s)) == safe_name(s) && path == nfc(path)
         let parts = path.split("/")
         if parts.len() != 3 { ok = false }

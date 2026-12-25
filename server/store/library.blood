@@ -51,19 +51,61 @@ fn room_of(title: core.TitleId) -> core.Room needs { native.Db } fails { native.
 }
 pub fn root_of(kind: arrtery.Kind) -> str { if kind == .Film { "films" } else { "tv" } }
 
-/// The first time a title needs a folder it gets one, and keeps it.
+/// The first time a title needs a folder it gets one, and keeps it. When something of it is here, that is where most of it is.
 fn choose_home(t: core.Title) -> arrtery.Place needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         let root = root_of(t.name.kind)
-        // Folders of other titles, and folders that are there and belong to nobody we know.
-        let taken = tx.column<str>(sql"SELECT home_path FROM title WHERE home_root = $root AND id <> ${t.id.n} UNION SELECT folder FROM newcomer WHERE root = $root AND folder <> ''")?
-        for p in tx.column<str>(sql"SELECT DISTINCT substr(path, 1, instr(path, '/') - 1) FROM file WHERE root = $root AND title <> ${t.id.n} AND instr(path, '/') > 0")? { taken.push(p.clone()) }
-        let home = core.home_for(t, root, taken)
-        tx.run(sql"UPDATE title SET home_root = ${home.root}, home_path = ${home.path} WHERE id = ${t.id.n} AND home_root IS NULL")?
+        let r = rooms_of(mut tx, t.id.n, t.name.kind)?
+        let path = core.home_among("", r.own, r.files)
+        if path == "" {
+            // Folders of other titles, and folders that are there and belong to nobody we know.
+            let taken = tx.column<str>(sql"SELECT home_path FROM title WHERE home_root = $root AND id <> ${t.id.n} UNION SELECT folder FROM newcomer WHERE root = $root AND folder <> ''")?
+            for p in tx.column<str>(sql"SELECT DISTINCT substr(path, 1, instr(path, '/') - 1) FROM file WHERE root = $root AND title <> ${t.id.n} AND instr(path, '/') > 0")? { taken.push(p.clone()) }
+            if r.drawer != "" { for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root AND path >= ${"${r.drawer}/"} AND path < ${"${r.drawer}0"} AND title <> ${t.id.n}")? { taken.push(core.home_around(t.name.kind, p)) } }
+            path = core.home_for(t, root, r.drawer, taken).path
+        }
+        tx.run(sql"UPDATE title SET home_root = $root, home_path = $path WHERE id = ${t.id.n} AND home_root IS NULL")?
         let now = tx.first<PlaceRow>(sql"SELECT home_root AS root, home_path AS path FROM title WHERE id = ${t.id.n}")?
-        if now is .Some(p) { arrtery.Place { root: p.root.clone(), path: p.path.clone() } } else { home }
+        if now is .Some(p) { arrtery.Place { root: p.root.clone(), path: p.path.clone() } } else { arrtery.Place { root, path } }
     }?
 }
+/// Where the videos of a title are that can be seen, in the root for its kind.
+struct Rooms {
+    files: Vec<str>
+    own: Vec<str> = []                    // folders in which something of it is, and nothing of anybody else
+    drawer: str = ""                      // one that it shares with others. Most of what is in none of its own is there
+}
+fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> Rooms needs { native.Db } fails { native.DbTrouble } {
+    let root = root_of(kind)
+    let out = Rooms { files: tx.column<str>(sql"SELECT path FROM file WHERE title = $title AND root = $root AND absent_since IS NULL ORDER BY path")? }
+    let (seen, shared): (Vec<str>, Vec<(str, u64)>) = ([], [])
+    for p in out.files {
+        let hall = core.home_around(kind, p)
+        // A folder that is about one season lies in what the title may have for itself, or in a drawer.
+        if hall != "" && !core.may_be_home(kind, hall) { hall = core.folder_of(hall) }
+        if hall == "" { continue }
+        if shared.find_index({ s => s.0 == hall }) is .Some(i) { shared[i].1 += 1; continue }
+        if seen.contains(hall) { continue }
+        seen.push(hall.clone())
+        let (from, to) = ("$hall/", "${hall}0")      // "0" is what comes behind "/"
+        let others = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = $root AND path >= $from AND path < $to AND title <> $title) OR EXISTS (SELECT 1 FROM newcomer WHERE root = $root AND folder = $hall AND name <> '') OR EXISTS (SELECT 1 FROM title WHERE home_root = $root AND home_path = $hall AND id <> $title)")?
+        if others { shared.push((hall, 1)) } else { out.own.push(hall) }
+    }
+    let most: u64 = 0
+    for s in shared { if s.1 > most { out.drawer = s.0.clone(); most = s.1 } }
+    out
+}
+/// Something of these titles was found, moved or went, and not by our doing. Their folder may be another from now on.
+fn follow_homes(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {
+    for t in titles {
+        let .Some(h) = tx.first<HomeRow>(sql"SELECT kind, home_path FROM title WHERE id = $t")? else { continue }
+        let (kind, now) = (kind_of(h.kind), h.home_path ?? "")
+        let r = rooms_of(mut tx, t, kind)?
+        let home = core.home_among(now, r.own, r.files)
+        if home != "" && home != now { tx.run(sql"UPDATE title SET home_root = ${root_of(kind)}, home_path = $home WHERE id = $t")? }
+    }
+}
+@derive(sql.Row) struct HomeRow { kind: str, home_path: Option<str> }
 @derive(sql.Row) struct PlaceRow { root: str, path: str }
 
 @derive(Copy, sql.Row) struct ArrivedRow { unit: u64, brought_by: Option<u64> }

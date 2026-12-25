@@ -130,6 +130,44 @@ class Beside(Neighbours):
         self.assertEqual({f.split("/")[0] for f in self.on_disk(self.tv)}, {named})
         self.assertGreater(len(self.on_disk(self.tv)), len(had))
 
+    def nobody_has(self, title):
+        for p in self.world("posts?title=" + title):
+            self.world("posts/" + p["id"], sites="")
+
+    def test_a_show_that_another_program_files_stays_in_its_folder(self):
+        """arrtery was asked for it while no site had any, and the other program was faster with all but the last one."""
+        self.usenet.set(seconds=1)
+        self.nobody_has("sable-junction")
+        id = self.ask_for("sable-junction", want="season", season=1)
+        for e in range(1, 8):
+            self.put(self.tv, "Sable Junction (2022) {{tvdb-1}}/Season 1/Sable Junction - S01E{:02d} - x WEBDL-1080p.mkv".format(e), 100000 + e)
+        self.look_again()
+        self.eventually(lambda: self.units(id)["1x07"]["status"] == "here")
+        had = self.on_disk(self.tv)
+        self.world("posts/new", name="Sable.Junction.S01E08.1080p.WEB-DL.DDP5.1.H.264-LATE", title="sable-junction", units=["sable-junction/s01e08"], bytes=1900000000, posted="2026-06-01")
+        self.world("clock", advance="1h")
+        self.ready(id, "1x08")
+        new = [f for f in self.on_disk(self.tv) if f not in had]
+        self.assertEqual([os.path.dirname(f) for f in new], ["Sable Junction (2022) {tvdb-1}/Season 1"], new)
+
+    def test_a_show_moves_to_where_another_program_goes_on_with_it(self):
+        """arrtery brought the first one and has a folder for it. The other program does the rest in its own, and what comes after
+        that does not go into two."""
+        self.usenet.set(seconds=1)
+        id = self.ask_for("sable-junction", want="none")
+        units = self.eventually(lambda: self.units(id) and self.units(id).get("1x01") and self.units(id))
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": units["1x01"]["id"]})
+        self.ready(id, "1x01")
+        ours = self.on_disk(self.tv)
+        self.assertEqual([f.split("/")[0] for f in ours], ["Sable Junction (2022)"])
+        for e in range(2, 5):
+            self.put(self.tv, "Sable Junction (2022) {{tvdb-1}}/Season 01/Sable Junction - S01E{:02d} - x WEBDL-1080p.mkv".format(e), 100000 + e)
+        self.look_again()
+        self.eventually(lambda: self.units(id)["1x04"]["status"] == "here")
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": units["1x05"]["id"]})
+        self.ready(id, "1x05")
+        self.assertEqual([f.split("/")[0] for f in self.on_disk(self.tv) if "S01E05" in f], ["Sable Junction (2022) {tvdb-1}"])
+
 
 if __name__ == "__main__":
     unittest.main()

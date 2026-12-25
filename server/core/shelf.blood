@@ -232,7 +232,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
         let look = Look.from_picture(p.width, p.height)
         let replaces = going.map({ g => g.file.clone() })
         let (to, over) = free_place(room, all, units, look, ending(t.path), replaces)?
-        beside_nobody(o, room, t.units, folder_of(to.path))?
+        beside_nobody(o, room, t.units)?
         let file = File {
             id: FileId { n: 0 }, title: o.title, units: t.units.clone(), place: to.clone(), bytes: t.bytes, look, length_ms: p.length_ms,
             credits_ms: p.credits_ms, post: o.post.clone(), group: o.group.clone(), repack: parse.read(o.post).repack, order: .Some(o.id), added: now,
@@ -263,12 +263,13 @@ fn stay_at_home(room: Room) needs { Disk, Library } fails { arrtery.Snag } {
     fail arrtery.Snag { cause: .Storage, said: "The folder “${home.path}” is not where it was. Somebody may have given it another name, so arrtery looks where it went first." }
 }
 /// And another program may have put the very same thing there a moment ago. What it is, is found out before ours goes beside it.
-fn beside_nobody(o: Order, room: Room, units: Vec<UnitId>, folder: str) needs { Disk, Library, Names } fails { arrtery.Snag } {
-    let at = arrtery.Place { root: room.home.root.clone(), path: folder.clone() }
+/// Anywhere in the folder of the title: what we call "Season 01" may be "Season 1" for others.
+fn beside_nobody(o: Order, room: Room, units: Vec<UnitId>) needs { Disk, Library, Names } fails { arrtery.Snag } {
+    let at = room.home
     for e in Disk.list(at)? ?? [] {
         let there = inside(at, e.path)
         if !is_video(e.path) || room.files.any({ f => same_place(f.place, there) }) || !Library.is_new(there)? { continue }
-        let m = Names.read(o.title, "${name_of(folder)}/${e.path}")?
+        let m = Names.read(o.title, "${name_of(at.path)}/${e.path}")?
         if room.title.name.kind == .Show && !m.units.is_empty() && !m.units.any({ u => units.contains(u) }) { continue }
         Library.look_again(at.root)?
         fail arrtery.Snag { cause: .Storage, said: "“${name_of(e.path)}” came into the folder of ${room.title.name.title} meanwhile, and may be the same. arrtery looks at it first." }
@@ -310,8 +311,10 @@ fn inside(at: arrtery.Place, path: str) -> arrtery.Place {
 
 /// The first name nobody else has. The place of the file it replaces is as good as free, while that is what is there.
 fn free_place(room: Room, others: Vec<Filing>, units: Vec<Unit>, look: Option<Look>, e: str, replaces: Vec<File>) -> (arrtery.Place, bool) needs { Disk } fails { arrtery.Snag } {
+    let folder = room.home.path.clone()
+    if room.title.name.kind == .Show && units.len() > 0 { folder = season_folder(folder, units[0].season() ?? 0, room.files.filter({ f => f.place.root == room.home.root && !f.suspect() }), room.units) }
     for n in 1u64..=99 {
-        let to = arrtery.Place { root: room.home.root.clone(), path: "${room.home.path}/${stem_for(room.title, units, look, n)}.$e" }
+        let to = arrtery.Place { root: room.home.root.clone(), path: "$folder/${stem_for(room.title, units, look, n)}.$e" }
         if others.any({ f => same_place(f.to, to) }) { continue }
         let .Some(there) = Disk.stat(to)? else { return (to, false) }
         if replaces.any({ f => is_that(f, to, there) }) { return (to, true) }
