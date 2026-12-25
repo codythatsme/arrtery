@@ -7,6 +7,7 @@ import sqlite3
 import time
 import unittest
 
+import clients
 from test_dying import Dying
 
 
@@ -22,14 +23,14 @@ class Disasters(Dying):
         return self.units(id)[which]["said"] or ""
 
     def client(self, **change):
-        return self.world("sab", **change)
+        return self.usenet.set(**change)
 
     def waiting(self):
         """What the client has not finished."""
-        return self.client()["queue"]
+        return self.usenet.queue()
 
     def finished(self):
-        return [x for x in self.client()["history"] if x["status"] == "Completed"]
+        return [x for x in self.usenet.history() if x["status"] == "Completed"]
 
     def at_the_client(self, n, wait=30):
         self.eventually(lambda: len(self.waiting()) == n, wait=wait, what="{} downloads at the client".format(n))
@@ -60,7 +61,7 @@ class Disasters(Dying):
 
 
 class TheClient(Disasters):
-    service = "sabnzbd"
+    service = clients.client(None).service
     believed = 30           # so many seconds until it is sure that something is gone
 
     def test_it_comes_back_and_knows_of_nothing(self):
@@ -84,6 +85,7 @@ class TheClient(Disasters):
         self.assertEqual(self.orders()["now"], [])
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
 
+    @clients.a_program
     def test_it_comes_back_without_the_only_one_it_had(self):
         """One alone is mostly removed by somebody. But not while the client itself was gone."""
         self.client(seconds=100_000)
@@ -103,6 +105,7 @@ class TheClient(Disasters):
         self.arrive(40)
         self.assertEqual(list(self.parcels().values()), [2])
 
+    @clients.a_program
     def test_its_disk_goes_away_with_a_finished_film_on_it(self):
         self.client(seconds=20)
         a = self.ask("copperwing")
@@ -122,19 +125,20 @@ class TheClient(Disasters):
         self.back(self.complete)
         self.well()
 
+    @clients.a_program
     def test_its_disk_is_full_and_somebody_else_pauses_it(self):
-        self.world("sab", seconds=20)
+        self.usenet.set(seconds=20)
         a = self.ask("copperwing")
         self.at_the_client(1)
-        self.world("sab", full=True)
+        self.usenet.set(full=True)
         self.assertIn("full", self.eventually(lambda: "full" in self.said(a).lower() and self.said(a), wait=20).lower())
         self.world("clock", advance="2d")
         time.sleep(1)
-        self.world("sab", full=False, paused=True)
+        self.usenet.set(full=False, paused=True)
         self.assertIn("tell it to go on", self.eventually(lambda: "room again" in self.said(a) and self.said(a), wait=20))
         self.world("clock", advance="2d")
         time.sleep(1)
-        self.world("sab", paused=False)
+        self.usenet.set(paused=False)
         self.well()
 
 
@@ -207,7 +211,7 @@ class TheLibrary(Disasters):
 class TheRest(Disasters):
     def test_the_clock_jumps(self):
         # A download so slow that nobody sees it move.
-        self.world("sab", seconds=10**12)
+        self.usenet.set(seconds=10**12)
         a = self.ask("copperwing")
         self.at_the_client(1)
         time.sleep(1.5)
@@ -233,7 +237,7 @@ class TheRest(Disasters):
         self.assertEqual(self.api("GET", "/api/titles/{}".format(a))["title"], "Copperwing")
         self.world("clock", jump=now - 86_400)
         self.ask("marrow-and-tin")
-        self.world("sab", seconds=4)
+        self.usenet.set(seconds=4)
         self.well()
 
     def test_the_site_is_down_for_a_day(self):

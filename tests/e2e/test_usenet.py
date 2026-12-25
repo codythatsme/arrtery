@@ -1,0 +1,306 @@
+"""arrtery's own way to Usenet: what goes wrong between it and the news servers, several of them, and moving over from
+SABnzbd. What it has in common with any other client is in the tests that run with either of them: clients.py."""
+import os
+import shutil
+import time
+import unittest
+
+from clients import Ourselves, Sabnzbd
+from test_fetching import Fetching
+
+
+class Ours(Fetching):
+    kind = Ourselves
+    seconds = 2
+
+    def setUp(self):
+        super().setUp()
+        self.engine_is_there()
+
+    def engine_is_there(self):
+        why = next(p for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "usenet")["not_yet"]
+        if why:
+            self.skipTest(why)
+
+    def connect(self, part, service, **more):
+        # Before its engine is there nobody can be asked, and the test is skipped in a moment.
+        return super().connect(part, service, **more)
+
+    def snag(self):
+        return next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids["sabnzbd"])["snag"]
+
+    def servers(self, *more, **first):
+        """Changes what is connected: the first server's settings, and one more for each of `more`."""
+        settings = self.usenet.settings(**first)
+        for n, (server, own) in enumerate(more, 2):
+            theirs = self.usenet.settings(server, **own)
+            settings.update({"{}.{}".format(k, n): v for k, v in theirs.items() if k != "folder"})
+        return self.api("PUT", "/api/connections/{}".format(self.ids["sabnzbd"]), {"part": "usenet", "settings": settings})
+
+    def only(self, title="copperwing", **harm):
+        """There is one upload of it and no other, with this wrong with its articles."""
+        self.world("posts", title=title, sites=[])
+        p = self.world("posts/new", title=title, name="Copperwing.2025.1080p.WEB.H264-ONLY", group="ONLY", bytes=5_900_000_000, posted="2026-06-01", sites=["newznab"])
+        if harm:
+            self.world("articles/" + p["id"], **harm)
+        return p
+
+    def said(self, id):
+        return self.units(id)[""]["said"] or ""
+
+    def blamed(self):
+        return [n for n in self.news() if "came to nothing" in n]
+
+    def news_of(self, server="news"):
+        return self.world("news")[server]
+
+
+class Articles(Ours):
+    def test_what_one_server_lacks_comes_from_the_other_and_nothing_else(self):
+        self.servers(("news2", {"reserve": "true"}))
+        self.only(lacks=5, server="news")
+        self.ready(self.ask_for("copperwing"))
+        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (19, 5))
+        self.assertEqual(self.blamed(), [])
+
+    def test_a_reserve_is_not_asked_while_nothing_is_missing(self):
+        self.servers(("news2", {"reserve": "true"}))
+        self.only()
+        self.ready(self.ask_for("copperwing"))
+        self.assertEqual(self.news_of("news2")["articles"], 0)
+
+    def test_bytes_that_are_wrong_at_one_server_are_fetched_from_the_other(self):
+        self.servers(("news2", {}))
+        self.only(spoil=4, crc="wrong", server="news")
+        self.ready(self.ask_for("copperwing"))
+        self.assertEqual(self.blamed(), [])
+
+    def test_what_is_taken_down_in_the_middle_is_given_up_and_the_next_one_comes(self):
+        self.only(gone_after=9)
+        self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-NEXT", group="NEXT", bytes=5_800_000_000, posted="2026-06-01", sites=["newznab"])
+        self.ready(self.ask_for("copperwing"))
+        self.assertEqual(len(self.blamed()), 1, self.news())
+        self.assertIn("gone", self.blamed()[0])
+
+    def test_one_that_is_minutes_old_is_waited_for(self):
+        self.world("posts", title="copperwing", sites=[])
+        p = self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-FRESH", group="FRESH", bytes=5_900_000_000, sites=["newznab"])
+        self.world("articles/" + p["id"], young="20m")
+        id = self.ask_for("copperwing")
+        o = self.eventually(lambda: [o for o in self.orders()["now"] if o["snag"] and o["snag"]["cause"] == "supply"], wait=30)[0]
+        self.assertTrue(o["snag"]["said"])
+        for _ in range(4):
+            self.world("clock", advance="6m")
+            time.sleep(0.5)
+        self.ready(id)
+        self.assertEqual(self.blamed(), [])
+
+    def test_names_that_say_nothing_and_a_password_that_only_the_site_knows(self):
+        self.world("posts", title="slow-thunder", sites=[])
+        for p in self.world("posts", title="slow-thunder", group="MOSSY", sites=["newznab"], password="sesame & more", tells="site"):
+            self.assertEqual(p["tells"], "site")
+        self.ready(self.ask_for("slow-thunder"))
+        self.assertEqual(self.on_disk(self.films), ["Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
+
+
+class Servers(Ours):
+    def test_one_that_goes_away_or_says_nothing_blames_no_upload(self):
+        self.usenet.set(seconds=30)
+        self.only()
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.news_of()["articles"] > 2)
+        for how in ("away", "hang"):
+            self.world("trouble", service="news", how=how)
+            self.world("news", server="news", hang_up=1)
+            self.assertEqual(self.eventually(lambda: self.snag(), wait=60, what="it to be missed: " + how)["cause"], "offline")
+            self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
+            self.world("trouble", method="DELETE")
+            self.usenet.set(seconds=5)
+            self.eventually(lambda: self.snag() is None, wait=60, what="it to be well again: " + how)
+        self.ready(id)
+        self.assertEqual((self.blamed(), [n for n in self.usenet.given().values()]), ([], [1]))
+
+    def test_every_connection_breaks_again_and_again(self):
+        self.world("news", server="news", cuts=3)
+        self.only()
+        self.ready(self.ask_for("copperwing"))
+        self.assertEqual((self.blamed(), self.usenet.given()), ([], {"Copperwing.2025.1080p.WEB.H264-ONLY": 1}))
+
+    def test_it_makes_do_with_fewer_connections_than_it_was_told(self):
+        self.world("news", server="news", limit=2)
+        self.servers(connections="12")
+        self.only()
+        self.ready(self.ask_for("copperwing"))
+        self.assertLessEqual(self.news_of()["most_open"], 2)
+        self.assertEqual(self.blamed(), [])
+
+    def test_a_password_that_is_not_good_any_more(self):
+        self.usenet.set(seconds=30)
+        self.only()
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.news_of()["articles"] > 2)
+        self.world("news", server="news", password="another", hang_up=1)
+        self.assertEqual(self.eventually(lambda: self.snag(), wait=40)["cause"], "login")
+        self.world("clock", advance="1d")
+        self.never(lambda: self.blamed(), wait=2)
+        asked = self.news_of()["ever_open"]
+        # An account is closed soon when somebody tries a wrong password again and again.
+        time.sleep(3)
+        self.assertLessEqual(self.news_of()["ever_open"], asked + 2)
+        self.usenet.set(seconds=2)
+        self.servers()
+        self.ready(id)
+
+    def test_a_block_that_is_used_up(self):
+        self.world("news", server="news", allowance=100_000)
+        self.only()
+        id = self.ask_for("copperwing")
+        snag = self.eventually(lambda: self.snag(), wait=40)
+        self.assertIn("used up", snag["said"])
+        self.assertEqual(self.blamed(), [])
+        self.world("news", server="news", allowance=None)
+        self.world("clock", advance="1h")
+        self.ready(id)
+
+    def test_a_number_of_gigabytes_is_kept_to(self):
+        """What somebody bought, by our own count, which goes on after a restart."""
+        self.servers(allowance="0.0001")
+        self.only()
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.snag(), wait=40, what="it to stop")
+        sent = self.news_of()["sent"]
+        self.assertLess(sent, 200_000)
+        self.server.restart()
+        time.sleep(2)
+        self.assertEqual(self.news_of()["sent"], sent)
+        self.servers(allowance="1")
+        self.ready(id)
+
+    def test_what_is_there_is_not_fetched_again_after_the_end(self):
+        self.usenet.set(seconds=12)
+        self.only()
+        id = self.ask_for("copperwing")
+        for _ in range(4):
+            before = self.news_of()["articles"]
+            self.eventually(lambda: self.news_of()["articles"] >= min(before + 4, 24), every=0.02)
+            self.server.restart()
+        self.usenet.set(seconds=1)
+        self.ready(id)
+        given = self.world("news")["given"]["Copperwing.2025.1080p.WEB.H264-ONLY"]
+        self.assertEqual(given["articles"], 24)
+        self.assertLess(given["again"], 24, "of four ends each costs a few articles at most")
+
+    def test_how_it_goes_is_told(self):
+        """How fast and how long it takes, and what is done with it after that."""
+        self.usenet.set(seconds=8)
+        self.only()
+        self.ask_for("copperwing")
+        o = self.eventually(lambda: [o for o in self.orders()["now"] if o["rate"] and o["left_s"] is not None], wait=30)[0]
+        self.assertEqual((o["grabber"], o["said"], o["status"]), ("Usenet", "Downloading", "fetching"))
+        self.assertAlmostEqual(o["left_s"] * o["rate"], o["bytes"] - o["got"], delta=o["bytes"] / 5)
+
+
+class Forms(Ours):
+    """What is wrong is said under its field, while somebody still sits at the form."""
+    def tried(self, *more, **first):
+        settings = self.usenet.settings(**first)
+        for n, (server, own) in enumerate(more, 2):
+            settings.update({"{}.{}".format(k, n): v for k, v in self.usenet.settings(server, **own).items() if k != "folder"})
+        return self.api("POST", "/api/connections/try", {"part": "usenet", "settings": settings})
+
+    def test_what_works_and_what_does_not(self):
+        t = self.tried()
+        self.assertEqual((t["ok"], t["said"], t["field"]), (True, "arrtery can fetch from there.", None))
+        self.assertTrue(self.tried(("news2", {}))["ok"])
+        for change, field in ((dict(password="wrong"), "password"), (dict(port="9"), "address"), (dict(folder="/nowhere/at/all"), "folder"), (dict(folder=self.films), "folder"), (dict(plain="false"), "address")):
+            t = self.tried(**change)
+            self.assertEqual((t["ok"], t["field"]), (False, field), (change, t))
+            self.assertTrue(t["said"] and "wrong" not in t["said"], t)
+        t = self.tried(("news2", {"password": "wrong"}))
+        self.assertEqual((t["ok"], t["field"]), (False, "password.2"))
+
+    def test_a_site_or_a_web_page_is_no_news_server(self):
+        t = self.tried(port=str(self.world.port))
+        self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
+
+    def test_somebody_who_is_connected_already_can_try_it_all_the_same(self):
+        """The engine has all the connections there may be."""
+        self.world("news", server="news", limit=2)
+        self.servers(connections="2")
+        self.usenet.set(seconds=60)
+        self.only()
+        self.ask_for("copperwing")
+        self.eventually(lambda: self.news_of()["open"] == 2)
+        t = self.api("POST", "/api/connections/try", {"part": "usenet", "settings": self.usenet.settings(connections="2"), "id": self.ids["sabnzbd"]})
+        self.assertTrue(t["ok"], t)
+
+
+class MovingOver(Ours):
+    """Somebody has SABnzbd and lets arrtery do it from now on."""
+    kind = Sabnzbd
+    seconds = 6
+
+    def test_what_is_on_its_way_ends_where_it_is_and_the_next_comes_the_new_way(self):
+        a, b = self.ask_for("copperwing"), self.ask_for("slow-thunder")
+        self.eventually(lambda: len(self.usenet.queue()) == 2)
+        ours = Ourselves(self)
+        new = self.api("POST", "/api/connections", {"part": "usenet", "settings": ours.settings()})["id"]
+        # The new one goes last until somebody says otherwise.
+        self.usenet.set(seconds=1)
+        self.ready(a)
+        self.ready(b)
+        self.ready(self.ask_for("marrow-and-tin"))
+        self.assertEqual((len(self.usenet.given()), ours.given()), (3, {}))
+        self.usenet.set(seconds=30)
+        c = self.ask_for("two-moons")
+        self.eventually(lambda: len(self.usenet.queue()) == 1)
+        self.api("POST", "/api/connections/order", {"ids": [new, self.ids["sabnzbd"]]})
+        ours.set(seconds=1)
+        d = self.ask_for("button-museum")
+        self.ready(d)
+        self.assertEqual((len(self.usenet.given()), len(ours.given())), (4, 1), "it went the new way")
+        self.assertEqual(self.units(c)[""]["status"], "fetching")
+        self.usenet.set(seconds=1)
+        self.ready(c)
+        self.eventually(lambda: not self.usenet.history() and self.orders()["now"] == [])
+        # Nobody misses it, and nothing is fetched for the second time.
+        self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
+        self.ready(self.ask_for("seven-umbrellas"))
+        self.server.restart()
+        self.never(lambda: self.orders()["now"], wait=2)
+        self.assertEqual((len(self.usenet.given()), len(ours.given())), (4, 2))
+        self.assertEqual({n for n in list(self.usenet.given().values()) + list(ours.given().values())}, {1})
+        self.assertEqual(len(self.on_disk(self.films)), 6)
+
+    def test_whoever_takes_it_away_too_soon_loses_nothing_but_time(self):
+        self.usenet.set(seconds=600)
+        a = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(a)[""]["status"] == "fetching")
+        ours = Ourselves(self)
+        self.api("POST", "/api/connections", {"part": "usenet", "settings": ours.settings()})
+        self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
+        self.ready(a)
+        self.assertEqual((list(ours.given().values()), self.blamed()), ([1], []))
+
+
+class Lost(Ours):
+    def test_its_own_folder_is_lost_and_no_film_with_it(self):
+        self.usenet.set(seconds=600)
+        a = self.ask_for("copperwing")
+        self.eventually(lambda: self.news_of()["open"] > 0)
+        self.server.kill()
+        shutil.rmtree(os.path.join(self.server.home, "parts", "usenet"))
+        self.usenet.set(seconds=1)
+        self.server.start()
+        q = lambda: self.api("GET", "/api/questions")["questions"]
+        self.eventually(lambda: self.units(a)[""]["status"] == "here" or q(), wait=40)
+        if q():
+            self.api("POST", "/api/questions/" + q()[0]["id"], {"removed": False})
+        self.ready(a)
+        self.assertEqual(self.blamed(), [])
+
+
+del Fetching
+if __name__ == "__main__":
+    unittest.main()
