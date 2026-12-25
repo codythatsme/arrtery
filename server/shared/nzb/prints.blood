@@ -1,0 +1,50 @@
+/// How a post is known again, whoever lists it.
+namespace nzb
+
+/// Fingerprints of a post, made from the names of its articles, which are the same wherever it is listed.
+///
+/// Two sites seldom list exactly the same articles: one leaves out the files for repairing, another has them in another
+/// order, a third missed a few. So the articles are put in an order of our own, by a number made from each name, and
+/// the first few stand for all. Two lists of one post nearly always share one of them.
+///
+/// A whole season put together from the posts of its episodes shares articles with each of them and is another post
+/// all the same. So the size goes in as well, in steps of one and a half. It is written down on two scales, one half
+/// a step beside the other: of two sizes that are nearly the same, at least one scale says the same.
+pub fn List.prints(l: List) -> Vec<str> {
+    let first: Vec<(u64, Article)> = []       // the smallest, in order
+    for a in l.articles {
+        let n = shuffled(l.name_of(a))
+        if first.len() >= FIRST && n >= first[first.len() - 1].0 { continue }
+        if first.any({ x => x.0 == n && l.name_of(x.1) == l.name_of(a) }) { continue }
+        first.push((n, a))
+        first.sort_by({ (a: (u64, Article), b: (u64, Article)) -> std.Ordering => a.0.cmp(b.0) })
+        first.truncate(FIRST)
+    }
+    let (a, b) = (step(l.articles.len(), 1_000), step(l.articles.len(), 1_225))
+    let out: Vec<str> = []
+    for x in first {
+        out.push("article:a$a:${l.name(x.1)}")
+        out.push("article:b$b:${l.name(x.1)}")
+    }
+    out
+}
+const FIRST: u64 = 5
+
+/// On which step a size is, each one and a half times the last, beginning at `from` thousandths.
+fn step(size: u64, from: u64) -> u64 {
+    let (edge, n) = (from, 0u64)
+    while n < 60 && size.saturating_mul(1_000) >= edge {
+        edge = edge + edge / 2
+        n += 1
+    }
+    n
+}
+/// The same number for the same name, today and in ten years, because it is written down.
+@overflow(wrap)
+fn shuffled(id: [u8]) -> u64 {
+    let h: u64 = 0xCBF2_9CE4_8422_2325
+    for b in id { h = (h ^ b.to_u64()) * 0x0000_0100_0000_01B3 }
+    h = (h ^ (h >> 30)) * 0xBF58_476D_1CE4_E5B9
+    h = (h ^ (h >> 27)) * 0x94D0_49BB_1331_11EB
+    h ^ (h >> 31)
+}
