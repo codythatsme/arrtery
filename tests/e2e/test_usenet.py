@@ -46,6 +46,11 @@ class Ours(Fetching):
             self.world("articles/" + p["id"], **harm)
         return p
 
+    def pieces(self):
+        """Of how many articles the only upload is made, without those that are there for repairs."""
+        (one,) = self.world("news")["given"].values()
+        return one["of"]
+
     def said(self, id):
         return self.units(id)[""]["said"] or ""
 
@@ -62,7 +67,7 @@ class Articles(Ours):
         self.only(lacks=5, server="news")
         self.ready(self.ask_for("copperwing"))
         # Of what is there for repairs it reads the smallest file, which says what the others are called.
-        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (20, 5))
+        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (self.pieces() - 5 + 1, 5))
         self.assertEqual(self.blamed(), [])
 
     def test_a_reserve_is_not_asked_while_nothing_is_missing(self):
@@ -200,13 +205,13 @@ class Servers(Ours):
         id = self.ask_for("copperwing")
         for _ in range(4):
             before = self.news_of()["articles"]
-            self.eventually(lambda: self.news_of()["articles"] >= min(before + 4, 24), every=0.02)
+            self.eventually(lambda: self.news_of()["articles"] >= before + 4 or self.units(id)[""]["status"] != "fetching", every=0.02)
             self.server.restart()
         self.usenet.set(seconds=1)
         self.ready(id)
         given = self.world("news")["given"]["Copperwing.2025.1080p.WEB.H264-ONLY"]
-        self.assertEqual(given["articles"], 24)
-        self.assertLess(given["again"], 24, "of four ends each costs a few articles at most")
+        self.assertEqual(given["articles"], given["of"])
+        self.assertLess(given["again"], given["of"], "of four ends each costs a few articles at most")
 
     def test_how_it_goes_is_told(self):
         """How fast and how long it takes, and what is done with it after that."""

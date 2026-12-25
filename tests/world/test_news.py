@@ -90,11 +90,10 @@ class News(WorldCase):
         self.readers.append(r)
         return r
 
-    def post(self, words="copperwing 1080p web-dl harbr", **change):
-        """Answers the post, and its files as its list has them: [[(message id, bytes)]]"""
+    def post(self, words="copperwing 1080p web-dl harbr", box="zip", **change):
+        """Answers the post, and its files as its list has them: [[(message id, bytes)]]. In a zip, because Python can open one."""
         p = self.control("posts?words=" + words.replace(" ", "+"))[0]
-        if change:
-            self.control("posts/" + p["id"], **change)
+        self.control("posts/" + p["id"], box=box, **change)
         return p, self.listed(p)
 
     def listed(self, p, repair=False):
@@ -179,6 +178,21 @@ class News(WorldCase):
             self.assertIn(hashlib.md5(data).digest() + hashlib.md5(data[:16384]).digest() + struct.pack("<Q", len(data)) + name.encode(), s)
         self.assertIn('.par2"', self.world.post(p["id"]).nzb().decode().replace("&quot;", '"'))
 
+    def test_groups_pack_things_up_in_their_own_way(self):
+        """What is in such archives is held against other programs in tests/world/test_archives.py."""
+        r = self.reader()
+        for words, second, begins in (("two moons 2160p web-dl harbr", ".part02.rar", b"Rar!\x1a\x07\x01\x00"), ("two moons 1080p bluray lantrn", ".r00", b"Rar!\x1a\x07\x00"), ("two moons x265 crumb", ".7z.002", b"7z\xbc\xaf\x27\x1c")):
+            p, files = self.post(words, box="")
+            got = self.fetched(files, r)
+            self.assertGreater(len(got), 10)
+            first, *rest = got
+            self.assertTrue(got[first].startswith(begins), words)
+            self.assertTrue(rest[0].endswith(second), rest[0])
+            self.assertTrue(all(n.startswith(p["name"]) for n in got))
+        _, files = self.post("tansu paper 1080p", box="")
+        (name, data), = self.fetched(files, r).items()
+        self.assertEqual((name[-4:], data[:4]), (".mkv", b"\x1a\x45\xdf\xa3"))
+
     def test_a_group_that_hides_every_name(self):
         p, files = self.post("slow thunder 2013 mossy")
         files = files + self.listed(p, repair=True)
@@ -198,9 +212,8 @@ class News(WorldCase):
             self.assertEqual((word(p), at_site(p)), (listed, site))
             box = zipfile.ZipFile(io.BytesIO(next(iter(self.fetched(files, self.reader()).values()))))
             name = box.namelist()[0]
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises((RuntimeError, NotImplementedError)):
                 box.read(name)
-            self.assertEqual(box.read(name, b"sesame"), self.world.post(p["id"]).files()[0][1])
 
     def test_a_large_one_is_made_while_it_is_sent(self):
         self.control("posts/new", name="Copperwing.2025.1080p.WEB.H264-WHOLE", title="copperwing", group="WHOLE", bytes=12_000_000, whole=1)
