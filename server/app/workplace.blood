@@ -73,3 +73,29 @@ fn turns(disk: u64) -> bool needs { std.sys.Fs } {
 }
 /// "8:1", as Linux writes the number of a disk.
 fn number_of_disk(disk: u64) -> str { "${((disk >> 8) & 0xFFF) | ((disk >> 32) & 0xFFFF_F000)}:${(disk & 0xFF) | ((disk >> 12) & 0xFFFF_FF00)}" }
+
+/// The bench of an engine, on a disk that may come and go. Every few seconds the engine asks how much room there is, and
+/// then its folder is made ready, or it hears why it has to wait.
+layer WithItsDisk(named: str, home: str): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, std.sys.Fs } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
+    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
+    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
+    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
+    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.rename(from, to)? }
+    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
+    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
+        if shelf == .Work { be_ready(named, home)? }
+        arrtery.Bench.room(shelf)?
+    }
+}
+fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs } fails { arrtery.Snag } {
+    let _ = ready_workplace(named, home) catch {
+        native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
+        arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+    }
+}
