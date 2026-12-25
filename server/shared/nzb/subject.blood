@@ -1,0 +1,92 @@
+/// What a file is called, out of the line under which it was posted. There are habits and no rules.
+namespace nzb
+
+/// `[01/87] - "Paper.Lanterns.part01.rar" yEnc (1/123)`. Empty: it says nothing that could be a name.
+pub fn name_in(subject: str) -> str {
+    let quoted = ""
+    let parts = subject.split("\"")
+    // What stands between two of them, and the last one with an ending where there are several.
+    for i in 0..parts.len() {
+        if i % 2 == 0 || i + 1 == parts.len() { continue }
+        let p = parts[i].trim()
+        if p != "" && (quoted == "" || ending(p) != "") { quoted = p }
+    }
+    if quoted != "" { return last_part(quoted) }
+    let rest = without_counts(subject)
+    let best = ""
+    for w in std.text.split_whitespace(rest) {
+        let word = trimmed(w)
+        if ending(word) != "" && !word.contains("@") && !word.contains("://") { best = word }
+    }
+    if best != "" { return last_part(best) }
+    // One long word and nothing else is the name of somebody who does not want to be found.
+    let words = std.text.split_whitespace(rest)
+    if words.len() == 1 && words[0].len() >= 8 && !words[0].contains("@") { last_part(trimmed(words[0])) } else { "" }
+}
+/// How many articles its file has: "(1/123)" at the end. 0: it does not say.
+pub fn pieces_in(subject: str) -> u64 {
+    let at = subject.rfind("(") ?? return 0
+    let end = subject.find_from(")", at) ?? return 0
+    let inside: str = subject[at + 1..end].clone()
+    let pair = inside.split("/")
+    if pair.len() != 2 { return 0 }
+    let (n, of) = (std.num.parse_u64(pair[0].trim()) ?? 0, std.num.parse_u64(pair[1].trim()) ?? 0)
+    if n > of || of > MOST { 0 } else { of }
+}
+
+/// The letters behind the last dot, small, where they are such as an ending has.
+pub fn ending(name: str) -> str {
+    let at = name.rfind(".") ?? return ""
+    let e = std.text.lower(name[at + 1..])
+    if at == 0 || e.len() < 2 || e.len() > 5 { return "" }
+    for b in std.bytes.of_str(e) { if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) { return "" } }
+    e
+}
+
+/// Without "yEnc", "(1/123)", "[01/87]" and the dashes between.
+fn without_counts(subject: str) -> str {
+    let out = ""
+    let depth = 0u64
+    let held = ""
+    for c in subject.chars() {
+        let one = std.text.from_scalar(c)
+        if one is "(" | "[" {
+            if depth == 0 { held = "" }
+            depth += 1
+        }
+        if depth > 0 { held.push(one) } else { out.push(one) }
+        if one is ")" | "]" && depth > 0 {
+            depth -= 1
+            // Anything else in brackets may well be the name.
+            if depth == 0 && !is_count(held) { out.push(" ${held[1..held.len() - 1]} ") }
+        }
+    }
+    if depth > 0 { out.push(held) }
+    std.text.join(std.text.split_whitespace(out).filter({ w => std.text.lower(w) != "yenc" && w != "-" }), " ")
+}
+fn is_count(held: str) -> bool {
+    for b in std.bytes.of_str(held) { if !std.text.is_ascii_digit(b) && !(b is '(' | ')' | '[' | ']' | '/' | ' ' | '-') { return false } }
+    true
+}
+fn trimmed(word: str) -> str {
+    let w = word.trim()
+    for mark in ["'", "`", ",", ";", "-", "|", "<", ">"] {
+        while w.len() > 1 && w.starts_with(mark) { w = w[1..].trim() }
+        while w.len() > 1 && w.ends_with(mark) { w = w[..w.len() - 1].trim() }
+    }
+    w
+}
+fn last_part(path: str) -> str {
+    let p = path.replace("\\", "/")
+    let at = p.rfind("/") ?? return p.trim()
+    let last = p[at + 1..].trim()
+    if last == "" { p.replace("/", "").trim() } else { last }
+}
+
+/// "Harbour Lights{{sesame}}" and "Harbour Lights password=sesame": two ways to say how something is opened in what it is called.
+pub fn password_in(title: str) -> Option<str> {
+    if (try title.find("{{")) is .Ok(at) && (try title.find_from("}}", at)) is .Ok(end) && end > at + 2 { return .Some(title[at + 2..end].trim()) }
+    let at = std.text.ascii_lower_str(title).find("password=") ?? return .None
+    let rest = title[at + 9..].trim()
+    if rest == "" { .None } else { .Some(rest) }
+}

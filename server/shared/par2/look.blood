@@ -1,0 +1,364 @@
+/// What is there of a set, and where.
+///
+/// Whoever fetched the files knows which pieces of them came and their checksums. That says at once which files are whole
+/// and which blocks are missing, without reading a byte again. Anything else is read. Blocks are looked for in every file,
+/// whatever it is called, first where they would lie if nothing else was wrong, and byte by byte only while there are not
+/// enough recovery blocks for what is missing by then.
+namespace par2
+
+/// Where a block is.
+@derive(Copy, Eq, Show) pub struct Spot {
+    source: u64
+    at: u64
+    sure: bool                                 // it was read. Otherwise it came as its sender sent it, and is read when it is needed
+}
+@derive(Eq, Show) pub enum State {
+    Whole
+    Named { name: str }                        // whole, and called something else
+    Apart                                      // all of it is there, in pieces or among other things
+    Broken
+    Gone
+}
+pub struct Look {
+    sources: Vec<Source> = []
+    spots: Vec<Option<Spot>> = []              // for each block of the set
+    files: Vec<State> = []                     // for each of `Set.files`
+    others: Vec<State> = []                    // for each of `Set.others`. Those cannot be mended
+}
+/// How many recovery blocks it takes to mend everything.
+pub fn Look.missing(l: Look) -> u64 { l.spots.fold(0u64, { (n: u64, s: Option<Spot>) -> u64 => if s is .None { n + 1 } else { n } }) }
+/// Nothing is left to do.
+pub fn Look.is_whole(l: Look) -> bool { l.files.all({ s => s == .Whole }) }
+
+/// One block, as the set describes it.
+@derive(Copy) struct Block { file: u64, nth: u64, long: u64, sum: Sum, known: bool }
+fn blocks_of(s: Set) -> Vec<Block> {
+    let out: Vec<Block> = []
+    for i in 0..s.files.len() {
+        let f = s.files[i]
+        let known = f.sums.len() == f.blocks
+        for k in 0..f.blocks { out.push(Block { file: i, nth: k, long: std.num.min(s.block, f.bytes - k * s.block), sum: if known { f.sums[k] } else { Sum { md5: f.whole, crc: 0 } }, known }) }
+    }
+    out
+}
+
+/// Everything that is known while it looks.
+struct Search {
+    block: u64
+    files: Vec<File>
+    blocks: Vec<Block>
+    sorted: Vec<u64>                           // the CRC-32 of each block whose sums are known, with its number behind it
+    look: Look
+    hands: u64
+    gulp: u64                                  // so much is read at once, and the next lot meanwhile
+    enough: u64                                // so many may stay missing without looking any further
+    zeros: u64 = 4_294_967_296                 // so many more are counted behind files that are shorter than that
+    done: u64 = 0
+    of: u64 = 0
+}
+
+/// Finds out what is there. `there`: every file in the folder, of this set or not.
+pub fn look(set: Set, there: Vec<There>, how: How) -> Look needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    let blocks = blocks_of(set)
+    let s = Search { block: set.block, files: set.files.clone(), sorted: [], look: Look { spots: Vec.filled(blocks.len(), .None) }, hands: how.many(), gulp: std.num.clamp(how.memory / 4, 4_096, GULP), enough: set.spares(), blocks: move blocks }
+    for i in 0..s.blocks.len() { if s.blocks[i].known { s.sorted.push(s.blocks[i].sum.crc.to_u64() << 32 | i) } }
+    s.sorted.sort_unstable()
+    for t in there {
+        // The .par2 files are not looked into, unless somebody put them into the set.
+        if volume_in(t.name) is .None || set.files.any({ f => f.name == t.name }) { s.look.sources.push(Source { parts: [t.clone()], bytes: t.bytes }) }
+        s.of += t.bytes
+    }
+    s.look.sources.append_move(joined_up(s.look.sources, set.files))
+    let fronts = s.fronts()?
+    let pairs = paired(set.files, s.look.sources, fronts)
+    for i in 0..set.files.len() { if pairs[i] is .Some(source) { s.check(i, source, fronts[source])? } }
+    s.share()
+    if s.look.missing() > s.enough { s.read_strangers(pairs)? }
+    if s.look.missing() > s.enough { s.search_everywhere()? }
+    s.share()
+    for i in 0..set.files.len() { s.look.files.push(s.state_of(i)) }
+    let others = paired(set.others, s.look.sources, fronts)
+    for i in 0..set.others.len() { s.look.others.push(s.state_of_other(set.others[i], others[i])?) }
+    move s.look
+}
+
+/// "x.mkv.001", "x.mkv.002" and so on, for whoever knows only "x.mkv".
+fn joined_up(all: Vec<Source>, files: Vec<File>) -> Vec<Source> {
+    let cut: Vec<(str, u64, u64)> = []
+    for i in 0..all.len() {
+        let name = all[i].parts[0].name
+        if files.any({ f => f.name == name }) { continue }
+        if piece_in(name) is .Some((of, n)) { cut.push((of, n, i)) }
+    }
+    cut.sort_by({ a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) })
+    let out: Vec<Source> = []
+    let i: u64 = 0
+    while i < cut.len() {
+        let parts: Vec<There> = [all[cut[i].2].parts[0].clone()]
+        let (bytes, from) = (all[cut[i].2].bytes, i)
+        i += 1
+        while i < cut.len() && cut[i].0 == cut[from].0 && cut[i].1 == cut[i - 1].1 + 1 {
+            parts.push(all[cut[i].2].parts[0].clone())
+            bytes = std.u64.saturating_add(bytes, all[cut[i].2].bytes)
+            i += 1
+        }
+        if parts.len() > 1 && cut[from].1 <= 1 { out.push(Source { parts, bytes }) }
+    }
+    out
+}
+
+/// What each source begins with. None where that is not known to have come: then it says nothing.
+fn Search.fronts(s: Search) -> Vec<Option<Mark>> needs { Bytes } fails { arrtery.Snag } {
+    let out: Vec<Option<Mark>> = []
+    for x in s.look.sources {
+        let n = std.num.min(FRONT, x.bytes)
+        let came = match x.runs() { .Some(r) => n == 0 || (!r.is_empty() && r[0].0 == 0 && r[0].1 >= n), .None => true }
+        out.push(if came { .Some(md5(x.piece(0, n)?)) } else { .None })
+    }
+    out
+}
+
+/// Which source is most likely which file. What is inside goes before what it is called.
+fn paired(files: Vec<File>, sources: Vec<Source>, fronts: Vec<Option<Mark>>) -> Vec<Option<u64>> {
+    let named: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    let begins: std.BTreeMap<Mark, Vec<u64>> = std.BTreeMap.new()
+    for i in 0..sources.len() {
+        let x = sources[i]
+        let name = std.text.ascii_lower_str(if x.parts.len() == 1 { x.parts[0].name.clone() } else { (piece_in(x.parts[0].name) ?? ("", 0)).0 })
+        if !named.contains(name) { named.insert(name, i) }
+        if fronts[i] is .Some(m) {
+            let all = begins.get_cloned(m) ?? []
+            all.push(i)
+            begins.insert(m, all)
+        }
+    }
+    let out: Vec<Option<u64>> = Vec.filled(files.len(), .None)
+    let taken: Vec<bool> = Vec.filled(sources.len(), false)
+    // First those about which there is no doubt, so that nobody else takes them.
+    for round in 0..4u64 {
+        for i in 0..files.len() {
+            if out[i] is .Some(_) { continue }
+            let f = files[i]
+            let own = named.get_cloned(std.text.ascii_lower_str(f.name))
+            let found: Option<u64> = if round == 0 {
+                match own { .Some(x) if fronts[x] == .Some(f.front) && sources[x].bytes == f.bytes => own, _ => .None }
+            } else if round < 3 {
+                (begins.get_cloned(f.front) ?? []).find({ x => !taken[x] && (round == 2 || sources[x].bytes == f.bytes) })
+            } else { own }
+            let .Some(x) = found else { continue }
+            if taken[x] { continue }
+            taken[x] = true
+            out[i] = found
+        }
+    }
+    out
+}
+
+/// Which blocks of a file are in the source that most likely is that file.
+fn Search.check(mut s: Search, file: u64, source: u64, front: Option<Mark>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    let f = s.files[file]
+    let bytes = s.look.sources[source].bytes
+    let fits = front == .Some(f.front)
+    // All of a small file is its beginning.
+    if fits && bytes == f.bytes && bytes <= FRONT { s.all_there(file, source); return }
+    let x = s.look.sources[source].clone()
+    if f.sums.len() != f.blocks || (f.blocks == 1 && bytes == f.bytes && x.crc() is .None) {
+        // Nobody knows what its blocks are, or there is just one: it is either all of it or nothing.
+        if bytes == f.bytes && s.whole_md5(source)? == f.whole { s.all_there(file, source) }
+        return
+    }
+    if x.bytes == f.bytes {
+        if x.crc() is .Some(crc) {
+            if crc_padded(crc, f.blocks * s.block - f.bytes) == s.crc_of(f) { s.all_there(file, source); return }
+        } else if x.runs() is .Some(runs) && (fits || front is .None) {
+            let r: u64 = 0
+            for k in 0..f.blocks {
+                let (from, to) = (k * s.block, std.num.min(f.bytes, (k + 1) * s.block))
+                while r < runs.len() && runs[r].1 < to { r += 1 }
+                if r < runs.len() && runs[r].0 <= from { s.look.spots[f.first + k] = .Some(Spot { source, at: from, sure: false }) }
+            }
+            return
+        }
+    }
+    s.read_through(source, .Some(file))?
+}
+fn Search.all_there(mut s: Search, file: u64, source: u64) -> () {
+    let (first, n) = (s.files[file].first, s.files[file].blocks)
+    for k in 0..n { s.look.spots[first + k] = .Some(Spot { source, at: k * s.block, sure: true }) }
+}
+/// The CRC-32 that a whole file has, with zeros up to the end of its last block.
+fn Search.crc_of(s: Search, f: File) -> u32 {
+    let (out, over) = (0u32, crc_over(s.block))
+    for x in f.sums { out = crc_join(out, x.crc, over) }
+    out
+}
+
+/// However much memory there is, no more than this is read at once.
+const GULP: u64 = 33_554_432
+fn Search.whole_md5(mut s: Search, source: u64) -> Mark needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    let bytes = s.look.sources[source].bytes
+    s.sum_up(source, 0, bytes, 0)?.md5
+}
+/// The sums of `n` bytes, with zeros behind them. It reads and counts at the same time. Without a block that has this
+/// CRC-32 the MD5 is of no use, and somebody could say that a block is a thousand times as long as his files: then there
+/// is no MD5.
+fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> Sum needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    let x = s.look.sources[source].clone()
+    let (h, crc, at) = (Md5 {}, 0u32, 0u64)
+    let held: Vec<u8> = if n > 0 { x.piece(from, std.num.min(n, s.gulp / 4))? } else { [] }
+    while !held.is_empty() {
+        at += held.len()
+        let more = std.num.min(n - at, s.gulp / 4)
+        let (next, counted) = all { if more > 0 { x.piece(from + at, more)? } else { [] }, added(h, crc, held) }
+        h = counted.0
+        crc = counted.1
+        s.went(.Checking, held.len())?
+        held = move next
+    }
+    crc = crc_padded(crc, zeros)
+    if zeros > 0 {
+        if s.called(crc).is_empty() || (zeros > x.bytes && zeros > s.zeros) { return Sum { md5: Mark { low: 0, high: 0 }, crc } }
+        if zeros > x.bytes { s.zeros -= zeros }
+        h.add_zeros(zeros)
+    }
+    Sum { md5: h.mark(), crc }
+}
+fn added(h: Md5, crc: u32, more: Vec<u8>) -> (Md5, u32) {
+    let out = h.clone()
+    out.add(more)
+    (out, std.hash.crc32_from(crc, more))
+}
+fn Search.went(mut s: Search, step: Step, more: u64) -> () needs { Watch } fails { Stopped } {
+    s.done += more
+    Watch.went(step, std.num.min(s.done, s.of), s.of)?
+}
+
+/// Reads all of it a block at a time, from the beginning, and says which blocks those are. `file`: the one it most likely is.
+fn Search.read_through(mut s: Search, source: u64, file: Option<u64>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    let x = s.look.sources[source].clone()
+    // Whoever has blocks of four bytes in his set does not get a long film looked at that way.
+    let n = std.num.min(x.bytes / s.block, MOST_BLOCKS * 2)
+    let by = std.num.max(1, s.gulp / s.block)
+    if s.block > s.gulp {
+        for k in 0..n {
+            let sum = s.sum_up(source, k * s.block, s.block, 0)?
+            s.found(source, k * s.block, k, sum, file)
+        }
+    } else if n > 0 {
+        let k: u64 = 0
+        let held = x.piece(0, std.num.min(by, n) * s.block)?
+        while k < n {
+            let next = std.num.min(k + by, n)
+            let (more, sums) = all { if next < n { x.piece(next * s.block, std.num.min(by, n - next) * s.block)? } else { [] }, sums_in(held, s.block, s.hands) }
+            for i in 0..sums.len() { s.found(source, (k + i) * s.block, k + i, sums[i], file) }
+            s.went(.Checking, held.len())?
+            held = move more
+            k = next
+        }
+    }
+    let rest = x.bytes % s.block
+    if rest > 0 && x.bytes / s.block == n {
+        let sum = s.sum_up(source, n * s.block, rest, s.block - rest)?
+        s.found(source, n * s.block, n, sum, file)
+    }
+    // Something was put behind the end of it.
+    if file is .Some(i) {
+        let f = s.files[i]
+        let (first, last, tail) = (f.first, f.blocks, f.bytes % s.block)
+        if tail > 0 && x.bytes > f.bytes && s.look.spots[first + last - 1] is .None {
+            let at = (last - 1) * s.block
+            let sum = s.sum_up(source, at, tail, s.block - tail)?
+            s.found(source, at, last - 1, sum, file)
+        }
+    }
+}
+/// The sums of each block in these bytes. The last may be shorter, and is taken for one with zeros behind it.
+fn sums_in(held: Vec<u8>, block: u64, hands: u64) -> Vec<Sum> needs { std.tasks.Tasks } {
+    let starts: Vec<u64> = [i * block for i in 0..blocks_in(held.len(), block)]
+    provide { Hands(hands) } { std.tasks.par_map_dynamic(starts, std.num.max(1, 65_536 / block)) { at => sum_at(held, at, block) } }
+}
+fn sum_at(held: Vec<u8>, at: u64, block: u64) -> Sum {
+    let one: [u8] = held.view_of()[at..std.num.min(held.len(), at + block)]
+    let h = Md5 {}
+    h.add(one)
+    h.add_zeros(block - one.len)
+    Sum { md5: h.mark(), crc: crc_padded(std.hash.crc32(one), block - one.len) }
+}
+/// `nth`: which block of the file it would be if nothing was wrong.
+fn Search.found(mut s: Search, source: u64, at: u64, nth: u64, sum: Sum, file: Option<u64>) -> () {
+    let spot: Option<Spot> = .Some(Spot { source, at, sure: true })
+    if file is .Some(i) && nth < s.files[i].sums.len() && s.files[i].sums[nth] == sum { s.look.spots[s.files[i].first + nth] = spot }
+    for b in s.called(sum.crc) { if s.blocks[b].sum.md5 == sum.md5 && s.look.spots[b] is .None { s.look.spots[b] = spot } }
+}
+/// Every block with this CRC-32.
+fn Search.called(s: Search, crc: u32) -> Vec<u64> {
+    let (from, to) = (0u64, s.sorted.len())
+    while from < to {
+        let half = from + (to - from) / 2
+        if (s.sorted[half] >> 32).to_u32() < crc { from = half + 1 } else { to = half }
+    }
+    let out: Vec<u64> = []
+    while from < s.sorted.len() && (s.sorted[from] >> 32).to_u32() == crc {
+        out.push(s.sorted[from] & 0xFFFF_FFFF)
+        from += 1
+    }
+    out
+}
+/// Blocks that are the same are all there when one of them is.
+fn Search.share(mut s: Search) -> () {
+    let i: u64 = 0
+    while i < s.sorted.len() {
+        let end = i + 1
+        while end < s.sorted.len() && s.sorted[end] >> 32 == s.sorted[i] >> 32 { end += 1 }
+        let any = false
+        for a in i..end { if s.look.spots[s.sorted[a] & 0xFFFF_FFFF] is .Some(_) { any = true } }
+        for a in i..(if any && end - i > 1 { end } else { i }) {
+            let one = s.sorted[a] & 0xFFFF_FFFF
+            if s.look.spots[one] is .Some(_) { continue }
+            for b in i..end {
+                let other = s.sorted[b] & 0xFFFF_FFFF
+                if s.look.spots[other] is .Some(spot) && s.blocks[other].sum.md5 == s.blocks[one].sum.md5 {
+                    s.look.spots[one] = .Some(spot)
+                    break
+                }
+            }
+        }
+        i = end
+    }
+}
+
+/// Files that nobody could say anything about: perhaps the beginning is damaged and the name says nothing.
+fn Search.read_strangers(mut s: Search, pairs: Vec<Option<u64>>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    for i in 0..s.look.sources.len() {
+        let x = s.look.sources[i].clone()
+        if x.parts.len() > 1 || x.bytes == 0 || pairs.contains(.Some(i)) { continue }
+        // It has been read as a piece of another one.
+        let name = x.parts[0].name.clone()
+        if pairs.any({ p => p is .Some(j) && s.look.sources[j].parts.len() > 1 && s.look.sources[j].parts.any({ t => t.name == name }) }) { continue }
+        if starts_packet(x.piece(0, 8)?) { continue }
+        s.read_through(i, .None)?
+        if s.look.missing() <= s.enough { return }
+    }
+}
+
+fn Search.state_of(s: Search, file: u64) -> State {
+    let f = s.files[file]
+    if f.blocks == 0 { return if s.look.sources.any({ x => x.parts[0].name == f.name && x.bytes == 0 }) { .Whole } else { .Apart } }
+    let spots = s.look.spots.slice(f.first, f.first + f.blocks)
+    if spots.all({ x => x is .None }) { return .Gone }
+    if spots.any({ x => x is .None }) { return .Broken }
+    let .Some(first) = spots[0] else { return .Gone }
+    let x = s.look.sources[first.source]
+    for k in 0..spots.len() { if !(spots[k] is .Some(p) && p.source == first.source && p.at == k * s.block) { return .Apart } }
+    if x.parts.len() > 1 || x.bytes != f.bytes { return .Apart }
+    if x.parts[0].name == f.name { .Whole } else { .Named { name: x.parts[0].name.clone() } }
+}
+/// One that no recovery block knows of: there is only its own MD5.
+fn Search.state_of_other(mut s: Search, f: File, pair: Option<u64>) -> State needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+    let .Some(i) = pair else { return .Gone }
+    let x = s.look.sources[i].clone()
+    if x.parts.len() > 1 || x.bytes != f.bytes { return .Broken }
+    let known = s.block > 0 && f.sums.len() == f.blocks && x.crc() is .Some(_)
+    if known { if crc_padded(x.crc() ?? 0, f.blocks * s.block - f.bytes) != s.crc_of(f) { return .Broken } } else if s.whole_md5(i)? != f.whole { return .Broken }
+    if x.parts[0].name == f.name { .Whole } else { .Named { name: x.parts[0].name.clone() } }
+}

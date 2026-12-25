@@ -616,7 +616,7 @@ if (real) {
     if (!found) throw new Error(`the server has no ${id}, only ${parts.map((it) => it.id).join(', ')}`);
     return found;
   };
-  const choose = async (p, it) => p.press(`${it.name} ${it.about}`.trim(), 'button');
+  const choose = async (p, it) => p.press(`${it.id === 'usenet' ? 'arrtery, from ' : ''}${it.name} ${it.about}`.trim(), 'button');
   /** Fills in what a part needs with what the world says it is, and connects. */
   const connect = async (p, it, given) => {
     for (const s of it.settings.filter((s) => s.needed && ['text', 'secret', 'number'].includes(s.input))) {
@@ -701,6 +701,82 @@ if (real) {
     await p.until('the word about it to go', async () => !(await p.words()).includes('Your password is changed'));
     await p.press('Sign out', 'button');
     await p.see('Good to see you.');
+  });
+
+  // Somebody has SABnzbd and wants to be rid of it: arrtery fetches by itself from now on. A film is on its way meanwhile. See
+  // tests/e2e/test_usenet.py.
+  plays['moving-over'] = () => visit({ size: [390, 844], touch: true, at: '#/settings' }, async (p) => {
+    const { services } = await told('');
+    const news = services.news;
+    await signIn(p);
+    await p.press('Add a downloader', 'link');
+    await p.see('What does the downloading?');
+    await p.picture('usenet-1-which');
+    const it = await part(p, 'usenet');
+    await choose(p, it);
+    await p.see('Your account at a news server.');
+    await p.picture('usenet-2-form');
+    const label = (key) => it.settings.find((s) => s.key === key).label;
+    await p.type(label('address'), news.address);
+    await p.type(label('name'), news.name);
+    await p.type(label('password'), 'not this one');
+    await p.drag(560, 160);
+    await p.press('More choices', 'button');
+    await p.type(label('port'), String(news.port));
+    await p.press(await named(p, label('plain'), 'switch'), 'switch');
+    await p.press('Connect', 'button');
+    // Said under the field that is wrong, and nothing is kept.
+    await p.until('it to say that the password is wrong', async () => (await p.focus()) !== '' && !(await p.words()).includes('Asking Usenet') && !(await p.words()).includes('by itself.'));
+    await p.picture('usenet-3-wrong');
+    await replace(p, label('password'), news.password);
+    await p.press('Connect', 'button');
+    await p.see('arrtery fetches from Usenet by itself.');
+    // It goes last, until somebody says otherwise.
+    await p.see('Which one goes first');
+    await p.press('Earlier: Usenet', 'button');
+    const grabbers = async () => (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.filter((c) => c.role === 'grabber').map((c) => c.part);
+    await p.until('the server to have it so', async () => (await grabbers())[0] === 'usenet');
+    await p.picture('usenet-4-first');
+    // A second account, for what the first one lacks.
+    await p.press('Change it', 'button');
+    await p.press('Add another news server', 'button');
+    await p.type(label('address'), services.news2.address);
+    await p.type(label('name'), services.news2.name);
+    await p.type(label('password'), services.news2.password);
+    await p.type(label('port'), String(services.news2.port));
+    await p.press(await named(p, label('plain'), 'switch'), 'switch');
+    await p.press(await named(p, label('reserve'), 'switch'), 'switch');
+    await p.press('Connect', 'button');
+    await p.see('arrtery can fetch from there.');
+    await p.press('Done', 'button');
+    // The old one still has something on its way, and says so to whoever takes it away.
+    await p.press(await named(p, 'SABnzbd. '), 'link');
+    await p.press('Remove SABnzbd', 'button');
+    await p.see('One thing is still on its way there.');
+    await p.picture('usenet-5-wait');
+    await p.press('Keep it', 'button');
+    await told('sab', { seconds: 1 });
+    await p.press('Activity', 'link');
+    await p.see('Nothing is on its way right now.');
+    await p.press('Settings', 'link');
+    await p.press(await named(p, 'SABnzbd. '), 'link');
+    await p.press('Remove SABnzbd', 'button');
+    await p.until('it to be nothing to wait for', async () => !(await p.words()).includes('still on its way there'));
+    await p.sleep(500);
+    await p.press('Remove SABnzbd', 'button');
+    await p.see('SABnzbd is removed.');
+    // And what is asked for now comes without it.
+    await p.press('Library', 'link');
+    await p.type('Search for a film or show', 'two moons');
+    await p.press('Two Moons over Kessel, 2022, Film. Not in your library', 'link');
+    await p.press('Get this film', 'button');
+    await p.press('Activity', 'link');
+    await p.until('how fast it comes', async () => /left, [^]* of [^]* a second/.test(await p.words()), 30000);
+    await p.picture('usenet-6-coming');
+    await told('news', { seconds: 1 });
+    await p.until('it to arrive', async () => /Nothing is on its way right now/.test(await p.words()), 60000);
+    await p.press('Home', 'link');
+    await p.see('is ready to watch.');
   });
 
   // The front page while the folders are gone through, and a folder only the owner can name.

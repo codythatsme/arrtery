@@ -1,0 +1,22 @@
+namespace unpack
+
+fn undone(how: Shift, lanes: u64, second: u64) -> u32 {
+    let b: Vec<u8> = [(if i % 9 == 0 { [0xE8u64, 0xE9, 0xEB][i / 9 % 3] } else if i % 9 > 3 { 0 } else { i * 2_654_435_761 >> 13 & 255 }).to_u8() for i in 0..9_000u64]
+    let x = Filter { how, from: 0, n: b.len(), lanes, second }
+    crc(0, x.undo(move b, 1_000) ?? [])
+}
+test "pictures, sound and programs are turned back" {
+    // What these come to was written down when hundreds of blocks of each kind, packed by RAR 6.24, had come out right.
+    assert [undone(.Delta, 3, 0), undone(.Picture, 300, 1), undone(.Sound, 2, 0), undone(.Calls, 0, 0), undone(.CallsAndJumps, 0, 0), undone(.Arm, 0, 0)] == [3437901884, 3427638049, 1585371792, 4057136421, 3482970099, 3606043610]
+    // Numbers that make no sense.
+    assert undone(.Delta, 0, 0) == 0 && undone(.Picture, 2, 0) == 0 && undone(.Picture, 9_001, 0) == 0 && undone(.Picture, 300, 3) == 0
+}
+test "calls of a program, one after the other" {
+    // E8 and an address counted from the beginning of the file: here it is 1,005 behind it, and says 2,005.
+    let x = Filter { how: .Calls, from: 0, n: 10, lanes: 0 }
+    assert x.undo([1, 2, 3, 4, 0xE8, 0xD5, 7, 0, 0, 9], 1_000) == .Some([1, 2, 3, 4, 0xE8, 0xE8, 3, 0, 0, 9])
+    let y = Branch.new(.X86)
+    y.turn([0x90, 0xE8, 0x10, 0x20, 0, 0, 0x90, 0x90, 0x90, 0x90])
+    // An address counts from behind the call: 0x2010 less six.
+    assert y.ready >= 6 && y.buf.view_range(0, 6) == [0x90, 0xE8, 0x0A, 0x20, 0, 0]
+}

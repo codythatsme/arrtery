@@ -60,6 +60,7 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 - **A `Part`** is what people see: arrtery draws the form in setup and Settings from it, checks it, stores it, and tries it before it is kept. You write no screen.
 - **A setting that is `needed`** stands in the form at once. All others are folded away behind *More choices*, so whatever it does not work without has to be marked, a key above all.
 - **A setting that `leads`** decides where secrets are sent. When it changes, arrtery wants the secrets typed again, so that nobody can have them sent elsewhere.
+- **Several of one thing**, such as two doorbells that ring together: name it in the part, `several: "Doorbell"`, and mark the settings that are asked of `each`. `kit.how_many("address")` says how many there are, and `kit.setting_of("address", 2)` is the second one's.
 - **`Kit`** has what was typed, and a folder of your own (`kit.home`) for what may get lost.
 - **`arrtery.Web`** is the only way out. It checks certificates, ends in time, and never puts a secret into what it reports.
 - **When something goes wrong** there are two things to say. A `Snag` is trouble on our side: `cause` decides whether arrtery waits, asks the owner or tries again later, and `said` is shown as it is, so write it for somebody who has never run a server. A `Fault` is about one upload that is no good. Only what fetches or hands over uploads has that one.
@@ -75,6 +76,8 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 | `Catalogue` | knows names, episodes, dates and posters | [`tvmaze`](../server/extensions/tvmaze/) |
 
 What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/).
+
+A Grabber that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Grabber.work`: [architecture.md](architecture.md#usenet-without-another-program).
 
 ## 3. Tests, without the real thing
 

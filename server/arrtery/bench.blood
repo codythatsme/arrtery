@@ -1,0 +1,48 @@
+/// For engines: where files grow until they are whole. An engine sees two folders and nothing else of the disk.
+namespace arrtery
+
+/// `Home` is the engine's own, small and safe, for what it has to remember. `Work` is where there is room.
+@derive(Copy, Eq, Show) pub enum Shelf { Home, Work }
+/// Somewhere below one of the two, as in "k3-17/film.mkv". An empty path is the folder itself.
+@derive(Eq, Show) pub struct Spot { shelf: Shelf, path: str }
+/// A file that is open. Several tasks may use it at once.
+@derive(Copy, Eq, Show) pub struct Sheet { n: u64 }
+@derive(Eq, Show) pub struct Thing { name: str, bytes: u64, folder: bool = false }
+@derive(Copy, Eq, Show) pub struct Room { free: u64, all: u64 }
+
+/// A path that leads out of its folder, through a link as well, is a `Setup` snag, and so is whatever the disk does not
+/// allow. All else that goes wrong with a disk is `Storage`.
+pub shareable service Bench {
+    /// Opens a file to read and write. It is made when it is not there, with the folders it is in, and is `bytes` long at
+    /// least: what nobody has written reads as noughts, and takes no room where the disk can do that.
+    fn open(at: Spot, bytes: u64) -> Sheet fails { Snag }
+    /// Opens a file to read it. `.None`: there is none.
+    fn find(at: Spot) -> Option<Sheet> fails { Snag }
+    fn size(s: Sheet) -> u64 fails { Snag }
+    fn write(s: Sheet, at: u64, bytes: [u8]) -> () fails { Snag }
+    /// Puts `n` bytes from `at` on behind what is in `into`, and says how many: fewer only where the file ends.
+    fn read(s: Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { Snag }
+    /// Makes it as long as that, whether it was longer or shorter.
+    fn cut(s: Sheet, bytes: u64) -> () fails { Snag }
+    /// After this a power cut takes nothing back that was written to it.
+    fn settle(s: Sheet) -> () fails { Snag }
+    /// Never fails. May be said twice, and while somebody still writes: it closes when they are done.
+    fn close(s: Sheet) -> ()
+    /// What is in a folder, by name. Nothing, when it is not there.
+    fn list(at: Spot) -> Vec<Thing> fails { Snag }
+    /// Another name for a file or a folder, in one step, with the folders it goes in. What had that name is gone when it
+    /// was a file, and in the way when it was a folder.
+    fn rename(from: Spot, to: Spot) -> () fails { Snag }
+    /// A file, or a folder with all that is in it. That it is not there is fine.
+    fn remove(at: Spot) -> () fails { Snag }
+    fn room(shelf: Shelf) -> Room fails { Snag }
+}
+
+/// Every step of it a name, and none that leads up or anywhere else.
+pub fn Spot.sound(s: Spot) -> bool {
+    if s.path == "" { return true }
+    if s.path.contains("\0") { return false }
+    Place { root: "", path: s.path.clone() }.sound()
+}
+/// Something in there.
+pub fn Spot.below(s: Spot, name: str) -> Spot { Spot { shelf: s.shelf, path: if s.path == "" { name.clone() } else { "${s.path}/$name" } } }

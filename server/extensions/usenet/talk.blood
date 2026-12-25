@@ -1,0 +1,95 @@
+/// What a news server says, and what it means for us. Three digits decide (RFC 3977, 3.2, and RFC 4643, 2.3), but servers
+/// use the same ones for very different things, so their words are looked at too.
+namespace usenet
+
+const DIGITS: u64 = 3
+@derive(Eq, Show) struct Reply { code: u64, said: str }
+/// `.None`: that is no answer, so whatever this is, it is no news server.
+fn read_reply(line: [u8]) -> Option<Reply> {
+    if line.len < 3 { return .None }
+    let code = 0u64
+    for i in 0..DIGITS {
+        if line[i] < '0' || line[i] > '9' { return .None }
+        code = code * 10 + (line[i] - '0').to_u64()
+    }
+    if line.len > 3 && line[3] != ' ' && line[3] != '\t' { return .None }
+    .Some(Reply { code, said: std.text.from_utf8_lossy(line[DIGITS..]).trim() })
+}
+
+/// Why a server is of no use just now.
+@derive(Copy, Eq, Show) enum Why {
+    Refused                               // it does not know this name, or this password
+    Crowded                               // the account has as many connections as it may
+    Spent                                 // the account is over, or what was bought is used up
+    Shut                                  // it does not want to hear from this address
+    Away                                  // it cannot be reached, or has trouble of its own
+    Wrong                                 // something about the settings: no TLS there, a certificate nobody vouches for
+    Lost                                  // the connection broke. Another one may do
+}
+@derive(Eq, Show) struct Barrier { why: Why, said: str }
+
+const LIMIT: [str; 8] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous"]
+const OVER: [str; 15] = ["expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]
+const KEPT_OUT: [str; 6] = ["ip address", "blocked", "banned", "different ip", "account sharing", "multiple ip"]
+fn says(text: str, any: [str]) -> bool {
+    for w in any { if text.contains(w) { return true } }
+    false
+}
+
+/// An answer that is a no, to whatever was asked while signing in.
+fn barrier_for(r: Reply, s: Server) -> Barrier {
+    let text = std.text.lower(r.said)
+    let at = s.address
+    let words = if quoted(r.said, s) == "" { "" } else { " It says: “${quoted(r.said, s)}”" }
+    if says(text, LIMIT) { return Barrier { why: .Crowded, said: "All connections of your account at $at are in use. Another program or another machine may be using it.$words" } }
+    if says(text, KEPT_OUT) { return Barrier { why: .Shut, said: "$at does not let arrtery in from this address.$words" } }
+    if says(text, OVER) { return Barrier { why: .Spent, said: "Your account at $at has ended, or is used up.$words" } }
+    match r.code {
+        480 | 481 | 482 | 452 | 502 => Barrier { why: .Refused, said: "$at does not know this name, or the password is wrong.$words" }
+        483 => Barrier { why: .Wrong, said: "$at wants to be asked with encryption only.$words" }
+        c if c is 400 | 403 || (c >= 500 && c < 600) => Barrier { why: .Away, said: "$at has trouble of its own.$words" }
+        _ => Barrier { why: .Away, said: "$at gave an answer that arrtery does not understand.$words" }
+    }
+}
+/// Its own words, as far as they fit on one line, and never with the name or the password in it.
+fn quoted(said: str, s: Server) -> str {
+    let out = ""
+    for c in arrtery.without(arrtery.without(said, s.password), s.name).chars() {
+        if out.len() > 160 { out.push("…"); break }
+        if c >= 32 && c != 127 && c != 0xFFFD { std.text.push_scalar(mut out, c) } else { out.push(" ") }
+    }
+    std.text.join(std.text.split_whitespace(out), " ")
+}
+/// No connection at all, or one that broke.
+fn barrier_of(s: arrtery.Snag) -> Barrier { Barrier { why: match s.cause { .Setup | .Login => .Wrong, _ => .Away }, said: s.said.clone() } }
+
+/// For the core. `until`: when it is asked again.
+fn Barrier.snag(b: Barrier, until: u64) -> arrtery.Snag {
+    let cause: arrtery.Cause = match b.why { .Refused | .Shut => .Login, .Wrong => .Setup, .Crowded | .Spent | .Away | .Lost => .Offline }
+    arrtery.Snag { cause, said: b.said.clone(), until: if b.why == .Spent { until } else { 0 } }
+}
+/// How many seconds to leave it alone after the `nth` time in a row. Asking again and again with a wrong password gets an
+/// account locked, and asking a server that is overwhelmed makes it worse.
+fn Barrier.pause(b: Barrier, nth: u64) -> u64 {
+    let (first, most): (u64, u64) = match b.why {
+        .Refused | .Shut | .Spent => (900, 21_600)
+        .Wrong => (60, 900)
+        .Crowded => (30, 600)
+        .Away => (5, 300)
+        .Lost => (1, 60)
+    }
+    std.num.min(first << std.num.min(nth, 12), most)
+}
+
+/// What an answer to "BODY" or "STAT" means for the article that was asked for.
+@derive(Copy, Eq, Show) enum Heard { There, Lacking, SignIn, Busy, Nonsense }
+fn heard(code: u64) -> Heard {
+    match code {
+        220 | 222 | 223 => .There
+        // It has it not, never had it, or was told to forget it. 451 is what some say of what a rights holder had taken down.
+        420 | 423 | 430 | 451 => .Lacking
+        480 | 481 | 482 | 483 => .SignIn
+        c if c is 400 | 403 || (c >= 500 && c < 600) => .Busy
+        _ => .Nonsense
+    }
+}

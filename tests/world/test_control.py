@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 
 from case import WorldCase
 
@@ -77,6 +78,13 @@ class Control(WorldCase):
         self.assertLess(self.control("clock")["now"] - at - passed, 1)
         self.control("clock", stop=True)
         self.control("clock", set="2026-12-24T18:00:00Z")
+
+    def test_somebody_who_takes_the_question_and_says_nothing(self):
+        self.control("trouble", service="tvmaze", how="hang")
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(self.world.base + "/at/api.tvmaze.com/shows/900001", timeout=0.3)
+        self.ask("/world/trouble", method="DELETE")
+        self.assertEqual(self.ask("/at/api.tvmaze.com/shows/900001").status, 200)
 
     def test_trouble_can_wait_and_be_picky(self):
         shows = lambda path="/shows/900001": self.ask("/at/api.tvmaze.com" + path).status

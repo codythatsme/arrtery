@@ -4,7 +4,7 @@ import shutil
 import signal
 import threading
 
-from . import control, posts, video
+from . import control, news, posts, video
 from .catalogue import PEOPLE, Catalogue
 from .clock import Clock, iso
 from .github import Github
@@ -47,14 +47,17 @@ class World:
         self.posts = posts.make(self.catalogue)
         self.far = {}                   # how many seconds each answer of a service takes, when it is far away
         self.troubles, self.snares, self.asked, self.count = {}, [], [], 0
-        self._hashes, self.guarded = {}, []
+        self._hashes, self._by_id, self.guarded = {}, {}, []
         self.plextv = PlexTv(self)
         self.plex, self.jellyfin, self.sabnzbd = Plex(self), Jellyfin(self), Sabnzbd(self)
         self.opensubtitles = OpenSubtitles(self)
         self.swarm = Swarm(self)
+        self.given = {}                 # by post: what the news servers have handed out of it
+        self.news = news.make(self)
+        self.newsroom = news.Room(self, list(self.news.values()))
         self.sharers = {"qbittorrent": Qbittorrent(self), "transmission": Transmission(self)}
         self.services = {"newznab": Indexer(self, "newznab"), "newznab2": Indexer(self, "newznab2"), "sabnzbd": self.sabnzbd, "plex": self.plex, "plextv": self.plextv,
-                         "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook(), "github": Github(self), "torznab": Torznab(self), **self.sharers}
+                         "jellyfin": self.jellyfin, "tmdb": Tmdb(self), "tvmaze": Tvmaze(self), "opensubtitles": self.opensubtitles, "hook": Hook(), "github": Github(self), "torznab": Torznab(self), **self.sharers, **self.news}
         self.closed = threading.Event()
         threading.Thread(target=self._live, daemon=True).start()
 
@@ -74,6 +77,8 @@ class World:
         self.sabnzbd.tick()
         for s in self.sharers.values():
             s.tick()
+        for s in self.news.values():
+            s.pace.tick()
         self.plex.library.tick()
         self.jellyfin.library.tick()
 
@@ -152,7 +157,9 @@ class World:
     # Looking things up -------------------------------------------------------------------------------------
 
     def post(self, ident):
-        return next((p for p in self.posts if p.id == ident), None)
+        if self._by_id.get(ident) is None:
+            self._by_id.update({p.id: p for p in self.posts})
+        return self._by_id.get(ident)
 
     def post_at(self, url):
         """The post behind an indexer's download link, if it is one of ours."""
@@ -193,6 +200,7 @@ class World:
 
     def stop(self):
         self.closed.set()
+        self.newsroom.stop()
 
     def tidy(self):
         """Our friend was killed and could not clean up. See `guard`."""

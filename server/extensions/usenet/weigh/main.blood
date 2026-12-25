@@ -1,0 +1,123 @@
+/// `weigh-usenet memory [megabytes]`: articles out of memory, decoded and summed; and written to a disk as well.
+/// `weigh-usenet fetch <port> <list> <folder> [connections] [certificate]`: all of the engine, from a server on this machine
+/// to a folder. With a certificate it speaks TLS.
+///
+/// `weigh-usenet idle <seconds> <folder>`: nothing at all, to see with `time` what that costs.
+///
+/// `fetch` needs a server that is faster than what is to be weighed: server.py beside this. No more than a gigabyte
+/// over ten connections on a machine that others use.
+namespace usenet.weigh
+
+/// As large as most are today.
+const ARTICLE: u64 = 716_800
+fn rate(bytes: u64, ns: u64) -> str { "${bytes * 1_000 / std.num.max(ns, 1)} MB/s" }
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+fn text_of(raw: Vec<u8>) -> Vec<u8> { yenc.write(yenc.Piece { name: "film.part01.rar", size: raw.len(), number: 1, of: 1, bytes: raw.len() }, raw, 128) }
+/// Reads one article as it comes off a line, and hands on what is in it. Answers how much that was.
+fn read_one(text: Vec<u8>, mut palm: Vec<u8>, sheet: Option<arrtery.Sheet>, at: u64) -> u64 needs { arrtery.Bench } fails { arrtery.Snag } {
+    let r = yenc.Reader.new()
+    let (from, made, wrote) = (0u64, 0u64, 0u64)
+    while from < text.len() && !r.is_over() {
+        let end = std.num.min(text.len(), from + 65_536)
+        while from < end && !r.is_over() {
+            let room = palm.items.slice_mut(made, palm.len())
+            let t = r.take(text.view_of()[from..end], mut room)
+            from += t.used
+            made += t.made
+            if made == palm.len() || r.is_over() {
+                if sheet is .Some(s) { arrtery.Bench.write(s, at + wrote, palm.view_of()[..made])? }
+                wrote += made
+                made = 0
+            }
+        }
+    }
+    if r.trouble() is .Some(t) { fail arrtery.Snag { cause: .Unclear, said: t.said.clone() } }
+    wrote
+}
+fn some_of(text: Vec<u8>, sheet: Option<arrtery.Sheet>, first: u64, n: u64) -> u64 needs { arrtery.Bench } fails { arrtery.Snag } {
+    let palm: Vec<u8> = Vec.filled(262_144, 0)
+    let all = 0u64
+    for i in 0..n { all += read_one(text, mut palm, sheet, (first + i) * ARTICLE)? }
+    all
+}
+fn memory(mb: u64) needs { std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, arrtery.Bench } fails { arrtery.Snag } {
+    let text = text_of(std.sys.Random.bytes(ARTICLE) ?? [])
+    let n = std.num.max(mb * 1_000_000 / ARTICLE, 4)
+    let spot = arrtery.Spot { shelf: .Work, path: "weighed" }
+    for hands in [1u64, 2, 4] {
+        for writes in [false, true] {
+            let sheet: Option<arrtery.Sheet> = if writes { .Some(arrtery.Bench.open(spot, n * ARTICLE)?) } else { .None }
+            let began = std.sys.Clock.now()
+            let each = n / hands
+            let all = std.tasks.par_map([ i for i in 0..hands ], { h => (try some_of(text, sheet, h * each, each)).ok() ?? 0 })
+            let took = std.sys.Clock.now() - began
+            say("$hands at once, ${if writes { "decoded, summed and written" } else { "decoded and summed" }}: ${rate(all.fold(0u64, { a, x => a + x }), took)}")
+            if sheet is .Some(s) { arrtery.Bench.close(s); arrtery.Bench.remove(spot)? }
+        }
+    }
+}
+
+fn fetch(folder: str) -> str needs { arrtery.Grabber, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio } {
+    scope {
+        let work = fork { arrtery.Grabber.work() }
+        let r: str = try {
+            let body = std.sys.Fs.read("$folder/list.nzb")?
+            let bytes = nzb.read(body).bytes()
+            let began = std.sys.Clock.now()
+            arrtery.Grabber.put(arrtery.Order { id: "w1-1", title: "Weighed", parcel: arrtery.Parcel { kind: nzb.KIND.clone(), body, prints: [], bytes } })?
+            let (last, came) = ("", 0u64)
+            while last != "Done" && !last.starts_with("failed") {
+                std.sys.Clock.sleep(std.time.millis(20))
+                let v = arrtery.Grabber.look()?
+                let j = v.jobs.find({ j => j.id == "w1-1" }) ?? continue
+                let now = match j.state { .Done => "Done", .Failed { fault } => "failed: ${fault.said}", .Working { doing } => doing.clone(), .Waiting { on } => "waits: ${on.said}" }
+                if now != last { say("${(std.sys.Clock.now() - began) / 1_000_000} ms: $now, ${j.got / 1_000_000} of ${j.bytes / 1_000_000} MB") }
+                if came == 0 && last == "Downloading" && now != last { came = std.sys.Clock.now() - began }
+                last = now
+            }
+            "came in at ${rate(bytes, came)}, handed over after ${(std.sys.Clock.now() - began) / 1_000_000} ms"
+        } catch {
+            arrtery.Snag { said, .. } | arrtery.Fault { said, .. } => said.clone()
+            std.sys.IoError { .. } => "The list cannot be read."
+        }
+        std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+        r
+    }
+}
+
+fn nothing(seconds: u64) needs { arrtery.Grabber, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let work = fork { arrtery.Grabber.work() }
+        // The core looks every fifty seconds when there is nothing to look for.
+        for i in 0..seconds { if i % 50 == 0 { let _: Option<arrtery.View> = try arrtery.Grabber.look() }; std.sys.Clock.sleep(std.time.seconds(1)) }
+        std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let a = std.os.args()
+    if a.is_empty() { return 2 }
+    provide { native.C, std.tasks.PoolTasks } {
+        if a[0] == "memory" {
+            let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+            provide { native.Benches(folder, folder) } { try { memory(std.num.parse_u64(a.get(1) ?? "500") ?? 500)? } catch { arrtery.Snag { said, .. } => { say(said); return 1 } } }
+            return 0
+        }
+        if a[0] == "idle" && a.len() > 2 {
+            let kit = arrtery.Kit { settings: Map.new(), roots: [], home: a[2].clone(), who: "1" }
+            provide { native.Lines(.OnlyThisMachine, ""), native.Benches(a[2], a[2]) } { provide { usenet.Usenet(kit, a[2]) } { nothing(std.num.parse_u64(a[1]) ?? 20) } }
+            return 0
+        }
+        if a[0] != "fetch" || a.len() < 4 { return 2 }
+        let settings: Map<str, str> = Map.new()
+        for (k, v) in [("address", "localhost"), ("port", a[1].clone()), ("plain", if a.len() > 5 { "false" } else { "true" }), ("name", "a"), ("password", "b"), ("connections", a.get(4) ?? "8")] { settings.insert(k.clone(), v.clone()) }
+        let kit = arrtery.Kit { settings, roots: [arrtery.Root { id: arrtery.MACHINE, theirs: "/" }], home: a[3].clone(), who: "1" }
+        std.sys.Fs.make_dir_all("${a[3]}/work") ?? ()
+        if (try std.sys.Fs.copy_file_with(a[2], "${a[3]}/list.nzb", .{})) is .Err(_) { return 1 }
+        provide { native.Lines(.OnlyThisMachine, a.get(5) ?? ""), native.Benches(a[3], "${a[3]}/work") } {
+            provide { usenet.Usenet(kit, "${a[3]}/work") } { say(fetch(a[3])) }
+        }
+        0
+    }
+}

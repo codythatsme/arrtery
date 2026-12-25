@@ -1,0 +1,93 @@
+/// Takes everything apart that came, and what comes out of it, as deep as was agreed on.
+namespace unpack
+
+/// More than this no post has. Further ones inside stay closed.
+const MOST_ARCHIVES: u64 = 200
+
+/// Looks at what came, by name, and says what is to be done. Files that belong to no archive are not in it.
+pub fn plan(names: Vec<str>) -> Work needs { Folder } fails { Trouble } {
+    Work { jobs: sets_of(names.map({ n => File { name: n.clone() } }))? }
+}
+
+/// Does all of it, or goes on where it was. When it fails, what `work.open` names is only half there.
+pub fn Work.run(mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } {
+    for m in w.made { if m.opened { Folder.remove(m.name)? } }
+    let j: u64 = 0
+    while j < w.jobs.len() {
+        if !w.jobs[j].done {
+            let r = try w.open_job(j, t)
+            if r is .Err(x) {
+                // What is wrong with an archive inside is no reason to do without the rest. It stays as it is.
+                if w.jobs[j].depth == 0 || !(x.what is .Missing | .Damaged | .Locked | .Foreign) { fail x.clone() }
+                w.keep_shut(j, x.said)?
+            }
+            w.jobs[j].done = true
+            w.jobs[j].half = .None
+            if r.is_ok() { w.look_inside(j, t)? }
+            Folder.note(w)?
+            for m in w.made { if m.opened && w.jobs[j].files.any({ f => f.made && f.name == m.name }) { Folder.remove(m.name)? } }
+        }
+        j += 1
+    }
+}
+fn Work.open_job(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+    let ring = Ring.new(t.passwords, w.jobs[j].password)
+    match w.jobs[j].kind {
+        .Seven => unseven(mut w, j, t, mut ring)?
+        .Zip => unzip(mut w, j, t, mut ring)?
+        .Rar => unrar(mut w, j, t, mut ring)?
+        .Pieces => join(mut w, j, t)?
+    }
+    if ring.fits { w.jobs[j].password = .Some(ring.now) }
+}
+/// Archives among what came out are next. They do not count as something that came out, because they will be gone.
+fn Work.look_inside(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+    let depth = w.jobs[j].depth + 1
+    for i in 0..w.made.len() { if w.jobs[j].files.any({ f => f.made && f.name == w.made[i].name }) { w.made[i].opened = true } }
+    if depth >= t.depth { return }
+    let new = w.made.filter({ m => m.job == j && m.sort != .Runs && m.sort != .Video }).map({ m => File { name: m.name.clone(), made: true } })
+    let sets = sets_of(new) catch { x => {
+        if x.what is .Disk | .Stopped { fail x }
+        w.left.push(Left { name: x.file.clone(), why: x.said.clone() })
+        return
+    } }
+    for s in sets { if w.jobs.len() < MOST_ARCHIVES { w.jobs.push(Job { kind: s.kind, files: s.files.clone(), depth }) } }
+    w.count()
+}
+/// What came out and is there to stay. Archives that are still to be opened do not count: what is in them will.
+fn Work.count(mut w: Work) -> () {
+    let n: u64 = 0
+    for m in w.made { if !m.opened && !w.jobs.any({ k => !k.done && k.files.any({ f => f.made && f.name == m.name }) }) { n = plus(n, m.bytes) } }
+    w.bytes = n
+}
+/// An archive inside that cannot be opened is a file like any other, and nothing of what came out of it stays.
+fn Work.keep_shut(mut w: Work, j: u64, why: str) -> () needs { Folder } fails { Trouble } {
+    let out = w.made.filter({ m => m.job == j }).map({ m => m.name.clone() })
+    if w.open != "" { out.push(std.mem.take(mut w.open)) }
+    for name in out { Folder.remove(name)? }
+    w.made.retain({ m => m.job != j })
+    w.left.push(Left { name: w.jobs[j].files[0].name.clone(), why: why.clone() })
+    w.jobs[j].done = true
+    w.count()
+}
+
+/// A file that was cut in pieces, put together again.
+fn join(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+    let files = w.jobs[j].files.clone()
+    let all = joined(files)?
+    let plan = Plan.new(w, j)
+    let name = files[0].name
+    let whole = plan.target(mut w, without_end(name, name.len() - ending_at(name)), .Some(all.size), .Nothing, "")
+    if !whole.wanted { return }
+    let f = Feed.new(files)
+    f.start(all.pieces(0, all.size))
+    let d = Drain.new(j, t)
+    d.start([whole])
+    d.plain = true
+    if w.jobs[j].half is .Some(h) {
+        d.begin(mut w, .Some(h))?
+        f.resume(h.at)?
+    }
+    unstore(mut f, mut d, mut w)?
+    d.finish(mut w)?
+}

@@ -1,0 +1,131 @@
+/// The one long pass over everything that is there. Each block that is read goes into each block that is missing, so all
+/// of them are read once, whether one is missing or a hundred, and what they add up to is worked out meanwhile.
+///
+/// What is worked on lies in tiles: a stretch of every missing block beside each other, small enough for a processor to
+/// keep close. Each hand takes one, puts in what was read, and takes the next. When not everything fits into the memory
+/// there is, only the first stretch of every block is read, then the second of every block, and so on.
+namespace par2
+
+/// Something that is read. A block that is there goes in by its constant, and a recovery block as the recipe says.
+@derive(Copy) struct Input { source: u64, at: u64, long: u64, goes: Goes }
+@derive(Copy, Eq) enum Goes { Block { number: u64, constant: u16 }, Spare { nth: u64 } }
+
+/// What was read at once, and where in it each input lies.
+struct Batch { gulps: Vec<Vec<u8>> = [], lies: Vec<(u64, u64, u64)> = [], crcs: Vec<u32> = [], bytes: u64 = 0 }
+
+/// How a pass is cut up.
+@derive(Copy, Eq, Show) struct Cut {
+    stretch: u64                               // of each block, at once
+    abreast: u64                               // so many inputs are read together
+}
+/// How many strips of each missing block are in a tile.
+const TILE: u64 = 32
+
+/// `reach`: how much of each block matters. Half of the memory is for what is read, because the next lot comes in while the
+/// last is worked on, and as much goes to what comes out.
+fn Cut.of(memory: u64, missing: u64, reach: u64) -> Cut {
+    let gulp = std.num.clamp(memory / 8, STRIP, GULP * 2)
+    let room = std.num.max(STRIP, (memory - std.num.min(memory, gulp * 3)) / missing)
+    let whole = strips((reach + 1) / 2) * STRIP
+    let stretch = std.num.max(STRIP, std.num.min(whole, std.num.min(gulp, room) / STRIP * STRIP))
+    // The table that says what goes where grows with both, and must not become larger than what is read.
+    let abreast = std.num.clamp(std.num.min(gulp / stretch, gulp / (missing * PICKS / 2)), 1, 4_096)
+    Cut { stretch, abreast }
+}
+
+/// What the recipe makes of each input, for all the missing blocks.
+struct Mixer {
+    picker: Picker
+    powers: Vec<u16>                           // of two, twice over, and then nothing for as long again
+    parts: Vec<Vec<u32>>                       // the recipe in logarithms, with that nothing for nothing
+    exponents: Vec<u16>                        // of the recovery blocks in it
+}
+fn Mixer.new(f: Field, r: Recipe, exponents: Vec<u16>) -> Mixer {
+    let powers = f.powers.clone()
+    powers.append_move(Vec.filled(ELEMENTS, 0))
+    Mixer { picker: Picker.new(), powers, parts: [[if x == 0 { (ELEMENTS * 2).to_u32() } else { f.logs[x.to_u64()].to_u32() } for x in row] for row in r.parts], exponents: [exponents[t] for t in r.takes] }
+}
+/// How much of this input goes into each missing block.
+fn Mixer.shares(m: Mixer, i: Input) -> Vec<u16> {
+    match i.goes {
+        .Spare { nth } => [m.powers[row[nth].to_u64()] for row in m.parts]
+        .Block { constant, .. } => {
+            let by: Vec<u32> = [(constant.to_u64() * e.to_u64() % ELEMENTS).to_u32() for e in m.exponents]
+            [summed(m.powers, row, by) for row in m.parts]
+        }
+    }
+}
+fn summed(powers: [u16], row: [u32], by: [u32]) -> u16 {
+    let out: u16 = 0
+    for k in 0..std.num.min(row.len, by.len) { out = out ^ powers[(row[k] + by[k]).to_u64()] }
+    out
+}
+/// The picks for four inputs that go abreast, one missing block after the other.
+fn Mixer.picks(m: Mixer, four: [Input]) -> Vec<u16> {
+    let out: Vec<u16> = Vec.filled(m.parts.len() * PICKS, 0)
+    for nth in 0..ABREAST {
+        let shares = if nth < four.len { m.shares(four[nth]) } else { Vec.filled(m.parts.len(), 0) }
+        for j in 0..shares.len() { m.picker.pick(nth, shares[j], mut out[j * PICKS..(j + 1) * PICKS]) }
+    }
+    out
+}
+
+/// Puts a batch into one tile: `first` is where its first strip stands in the stretch.
+fn stir(b: Batch, picks: Vec<Vec<u16>>, first: u64, missing: u64, mut tile: Vec<u8>) -> () {
+    let sums: Vec<u8> = Vec.filled(SUMS * ABREAST, 0)
+    for s in 0..tile.len() / (missing * STRIP) {
+        for four in 0..picks.len() {
+            let any = false
+            for nth in 0..ABREAST {
+                let strip: [u8; 1_024] = [0; 1_024]
+                let to = nth * SUMS
+                if lay_down(b, four * ABREAST + nth, (first + s) * STRIP, mut strip) {
+                    any = true
+                    turn(mut strip)
+                }
+                sum_up(strip, mut sums[to..to + SUMS])
+            }
+            if !any { continue }
+            for j in 0..missing {
+                let at = (s * missing + j) * STRIP
+                add_up(sums, picks[four].view_of()[j * PICKS..(j + 1) * PICKS], mut tile[at..at + STRIP])
+            }
+        }
+    }
+}
+/// A strip of what was read, with zeros behind its end. Whether there is any.
+fn lay_down(b: Batch, input: u64, at: u64, mut strip: [u8]) -> bool {
+    if input >= b.lies.len() { return false }
+    let (gulp, from, long) = b.lies[input]
+    if at >= long { return false }
+    let n = std.num.min(STRIP, long - at)
+    let some: [u8] = b.gulps[gulp].view_of()[from + at..from + at + n]
+    let _ = std.slice.copy_bytes(mut strip, some)
+    true
+}
+
+/// Reads the stretch from `at` on of all these. What lies behind each other in one file is read in one go.
+fn read_batch(sources: Vec<Source>, some: [Input], at: u64, stretch: u64, crcs: [u32]) -> Batch needs { Bytes } fails { arrtery.Snag } {
+    let out = Batch {}
+    let (source, from, long) = (0u64, 0u64, 0u64)          // what is to be read next
+    for i in some {
+        let n = if at < i.long { std.num.min(stretch, i.long - at) } else { 0 }
+        if long > 0 && (i.source != source || i.at + at != from + long || n == 0 || long + n > GULP) {
+            out.gulps.push(sources[source].piece(from, long)?)
+            long = 0
+        }
+        if long == 0 {
+            source = i.source
+            from = i.at + at
+        }
+        out.lies.push((out.gulps.len(), long, n))
+        long += n
+        out.bytes += n
+    }
+    if long > 0 { out.gulps.push(sources[source].piece(from, long)?) }
+    for k in 0..some.len {
+        let (gulp, begins, n) = out.lies[k]
+        out.crcs.push(if n == 0 { crcs[k] } else { std.hash.crc32_from(crcs[k], out.gulps[gulp].view_of()[begins..begins + n]) })
+    }
+    out
+}

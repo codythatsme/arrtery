@@ -1,0 +1,33 @@
+namespace par2
+
+test "names stay in their folder" {
+    for (name, is) in [
+        ("Harbour Lights S01E02.mkv", "Harbour Lights S01E02.mkv"), ("subs/en.srt", "subs/en.srt"), ("/etc/passwd", "etc/passwd"), ("../../x", "x"), ("a/../../b", "a/b")
+        ("C:\\Users\\x.nfo", "Users/x.nfo"), ("..", "unnamed"), ("", "unnamed"), (" / . /", "unnamed"), ("a\nb\u{0}c", "a_b_c"), ("Zażółć 字幕.srt", "Zażółć 字幕.srt"), ("a//b/", "a/b")
+    ] { assert tidy(name) == is }
+    let long = tidy("${"é".repeat(400)}.mkv")
+    assert long.len() <= LONGEST && long.ends_with("é.mkv") && long.len() > LONGEST - 3
+    assert tidy("x".repeat(500)).len() == LONGEST && tidy("${"x".repeat(300)}.${"y".repeat(300)}").len() == LONGEST
+}
+test "names in whatever letters they were written" {
+    assert name_in(b"caf\xC3\xA9.nfo\0\0") == "café.nfo" && name_in(b"caf\xE9.nfo") == "café.nfo" && name_in(b"") == "" && name_in(b"\0\0\0\0") == ""
+    assert name_in_wide(b"\x57\x5B\x55\x5E.\0a\0\0\0") == "字幕.a" && name_in_wide(b"\x00\xD8") == "\u{FFFD}"
+}
+test "what the name of a volume promises" {
+    for (name, is) in [
+        ("Tide.par2", Option.Some(Volume { of: "Tide" })), ("Tide.vol007+08.PAR2", .Some(Volume { of: "Tide", first: 7, blocks: 8 })), ("Tide.vol07-14.par2", .Some(Volume { of: "Tide", first: 7, blocks: 8 }))
+        ("Tide.vol.par2", .Some(Volume { of: "Tide.vol" })), ("Tide.vol9-2.par2", .Some(Volume { of: "Tide.vol9-2" })), ("Tide.vol1+99999999999999999999.par2", .Some(Volume { of: "Tide.vol1+99999999999999999999" }))
+        ("Tide.vol1+é.par2", .Some(Volume { of: "Tide.vol1+é" })), ("Tide.mkv", .None), (".par2", .Some(Volume { of: "" }))
+    ] { assert volume_in(name) == is }
+}
+test "pieces of a file" {
+    for (name, is) in [("Tide.mkv.003", Option.Some(("Tide.mkv", 3u64))), ("Tide.r03", .None), ("Tide.mkv", .None), ("Tide.7z.0012", .Some(("Tide.7z", 12))), (".001", .None), ("Tide.21", .None), ("", .None)] { assert piece_in(name) == is }
+}
+test "no more recovery blocks are fetched than it takes" {
+    let usual: Vec<u64> = [0, 1, 2, 4, 8, 16, 32]
+    for (need, is) in [(0u64, 0u64), (1, 1), (5, 5), (8, 8), (31, 31), (33, 33), (63, 63), (64, 63), (5_000_000_000, 63)] {
+        let took = enough(usual, need)
+        assert took.fold(0u64, { (n: u64, i: u64) -> u64 => n + usual[i] }) == is && !took.contains(0)
+    }
+    assert enough(usual, 8) == [4] && enough([10, 10, 10], 11) == [0, 1] && enough([500, 100, 300], 7) == [1] && enough([], 3).is_empty() && enough([3, 9, 9], 12) == [0, 1]
+}

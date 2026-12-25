@@ -1,0 +1,85 @@
+namespace native
+
+fn at(path: str) -> arrtery.Spot { arrtery.Spot { shelf: .Work, path: path.clone() } }
+fn read_back(s: arrtery.Sheet, from: u64, n: u64) -> Vec<u8> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let b = std.bytes.Bytes.new()
+    let _ = arrtery.Bench.read(s, from, n, mut b)?
+    b.view_of().to_vec()
+}
+fn why(r: Result<arrtery.Sheet, arrtery.Snag>) -> str { match r { .Ok(_) => "it worked", .Err(s) => "${s.cause}: ${s.said}" } }
+
+test "files grow in any order, by several hands, and are known again" {
+    provide { std.sys.Host, C, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("bench")?
+        defer t.close()?
+        let top = t.path().clone()
+        std.sys.Fs.make_dir_all("$top/home")?
+        std.sys.Fs.make_dir_all("$top/work")?
+        provide { Benches("$top/home", "$top/work") } {
+            let s = arrtery.Bench.open(at("k3-1/film.mkv"), 100_000)?
+            assert arrtery.Bench.size(s)? == 100_000 && read_back(s, 99_990, 100)? == Vec.filled(10u64, 0u8)
+            scope {
+                let one = fork { try arrtery.Bench.write(s, 50_000, b"later") }
+                let two = fork { try arrtery.Bench.write(s, 0, b"first") }
+                let (a, b) = (one.join_ok(), two.join_ok())
+                assert a.is_ok() && b.is_ok()
+            }
+            assert read_back(s, 0, 5)? == b"first" && read_back(s, 49_999, 7)? == b"\0later\0"
+            // Opened again it is not made smaller.
+            let again = arrtery.Bench.open(at("k3-1/film.mkv"), 10)?
+            assert arrtery.Bench.size(again)? == 100_000
+            arrtery.Bench.cut(again, 5)?
+            arrtery.Bench.settle(again)?
+            assert arrtery.Bench.size(s)? == 5
+            arrtery.Bench.close(again)
+            arrtery.Bench.close(again)
+            assert (try arrtery.Bench.write(again, 0, b"x")) is .Err(_)
+            assert read_back(s, 0, 9)? == b"first"
+            arrtery.Bench.close(s)
+
+            assert arrtery.Bench.find(at("k3-1/none"))? is .None && arrtery.Bench.find(at("none/none"))? is .None
+            let .Some(r) = arrtery.Bench.find(at("k3-1/film.mkv"))? else { fail std.NotFound {} }
+            assert (try arrtery.Bench.write(r, 0, b"x")) is .Err(_)
+            arrtery.Bench.close(r)
+
+            arrtery.Bench.rename(at("k3-1"), at("done/Film.[k3-1]"))?
+            assert arrtery.Bench.list(at(""))? == [arrtery.Thing { name: "done", bytes: 0, folder: true }]
+            assert arrtery.Bench.list(at("done/Film.[k3-1]"))? == [arrtery.Thing { name: "film.mkv", bytes: 5 }] && arrtery.Bench.list(at("k3-1"))?.is_empty()
+            arrtery.Bench.remove(at("done"))?
+            arrtery.Bench.remove(at("done"))?
+            assert arrtery.Bench.list(at(""))?.is_empty() && arrtery.Bench.list(arrtery.Spot { shelf: .Home, path: "" })?.is_empty()
+            let room = arrtery.Bench.room(.Work)?
+            assert room.free > 0 && room.free <= room.all
+        }
+    }
+}
+test "nothing leads out of the two folders, and none of them is made where a disk is missing" {
+    provide { std.sys.Host, C } {
+        let t = std.r#test.TempDir.with_prefix("bench")?
+        defer t.close()?
+        let top = t.path().clone()
+        std.sys.Fs.make_dir_all("$top/home")?
+        std.sys.Fs.make_dir_all("$top/work/in")?
+        std.sys.Fs.make_dir_all("$top/other")?
+        std.sys.write_text("$top/other/theirs", "theirs")?
+        std.sys.Fs.symlink("$top/other", "$top/work/out")?
+        std.sys.Fs.symlink("$top/other/theirs", "$top/work/in/file")?
+        provide { Benches("$top/home", "$top/work") } {
+            for path in ["../other/theirs", "/etc/passwd", "a//b", "a/./b", "a/..", "out/theirs", "in/file", "out/new"] {
+                assert why(try arrtery.Bench.open(at(path), 0)).starts_with("Cause.Setup:")
+                assert (try arrtery.Bench.find(at(path))) is .Err(_)
+                assert (try arrtery.Bench.rename(at(path), at("x"))) is .Err(_)
+            }
+            assert (try arrtery.Bench.remove(at("out/theirs"))) is .Err(_) && (try arrtery.Bench.remove(at(""))) is .Err(_) && (try arrtery.Bench.list(at("out"))) is .Err(_)
+            assert std.sys.Fs.read_text("$top/other/theirs")? == "theirs"
+            // A folder with a link in it goes, and what the link leads to stays.
+            arrtery.Bench.remove(at("in"))?
+            assert std.sys.Fs.read_text("$top/other/theirs")? == "theirs"
+
+            std.sys.Fs.remove_tree("$top/work")?
+            assert why(try arrtery.Bench.open(at("k/a"), 0)) == "Cause.Storage: $top/work is not there."
+            assert (try arrtery.Bench.list(at("k"))) is .Err(arrtery.Snag { cause: .Storage, .. }) && (try arrtery.Bench.room(.Work)) is .Err(_)
+            assert !std.sys.Fs.exists("$top/work")?
+        }
+    }
+}

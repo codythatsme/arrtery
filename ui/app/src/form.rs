@@ -3,7 +3,7 @@
 use crate::api::Failure;
 use crate::api::asks::{self, NewConnection};
 use crate::api::types::*;
-use crate::look::parts::{Button, Field, Loud, answer, answers, chip, chips, notice, sign};
+use crate::look::parts::{Button, Field, Loud, answer, answers, chip, chips, hair, notice, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::{Model, to_field};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -40,6 +40,8 @@ pub struct Form {
     pub shown: bool,
     /// The settings nobody has to touch are unfolded.
     pub more: bool,
+    /// Of several things in one connection the one that is unfolded, from 1. 0: none.
+    pub open: usize,
     pub busy: bool,
     pub tried: Option<Tried>,
     pub failed: Option<Failure>,
@@ -71,6 +73,7 @@ impl Form {
             shown: false,
             // Folding everything away would leave a page with nothing on it.
             more: !part.settings.iter().any(|s| s.needed),
+            open: 1,
             busy: false,
             tried: None,
             failed: None,
@@ -85,20 +88,85 @@ impl Form {
             was: NewConnection::default(),
             part,
         };
-        for setting in &form.part.settings {
-            let key = setting.key.clone();
-            match setting.input {
-                Input::Switch => drop(form.switch.insert(key, false)),
-                Input::Choice => drop(form.choice.insert(key, setting.of.first().cloned().unwrap_or_default())),
-                _ => drop(form.text.insert(key, TextEdit::default())),
-            }
-        }
+        form.lay_out(1);
         if let Some(was) = was {
+            // One more for as long as there is anything in it.
+            for n in 2.. {
+                if !form.part.settings.iter().any(|s| s.each && was.settings.contains_key(&nth(&s.key, n))) {
+                    break;
+                }
+                form.lay_out(n);
+                form.open = 0;
+            }
             form.fill(&was.settings);
         }
         form.was = form.connection();
         form
     }
+    /// Empty fields for the `n`th of several, and for the first one all that is asked once as well.
+    fn lay_out(&mut self, n: usize) {
+        for setting in self.part.settings.iter().filter(|s| n == 1 || s.each) {
+            let key = nth(&setting.key, n);
+            match setting.input {
+                Input::Switch => drop(self.switch.insert(key, false)),
+                Input::Choice => drop(self.choice.insert(key, setting.of.first().cloned().unwrap_or_default())),
+                _ => drop(self.text.insert(key, TextEdit::default())),
+            }
+        }
+    }
+    /// How many of them there are. 1 for whatever cannot have several.
+    pub fn count(&self) -> usize {
+        let Some(first) = self.part.settings.iter().find(|s| s.each && s.needed) else { return 1 };
+        (2..).find(|n| !self.text.contains_key(&nth(&first.key, *n))).unwrap_or(2) - 1
+    }
+    /// Every field there is: its key, what it is, and which of several it belongs to.
+    fn fields(&self) -> Vec<(String, &Setting, usize)> {
+        let each = |n: usize| self.part.settings.iter().filter(move |s| n == 1 || s.each).map(move |s| (nth(&s.key, n), s, n));
+        (1..=self.count()).flat_map(each).collect()
+    }
+    /// One more of them, still empty.
+    pub fn add_one(&mut self) {
+        let n = self.count() + 1;
+        self.lay_out(n);
+        self.open = n;
+        self.tried = None;
+        self.failed = None;
+        self.done = None;
+    }
+    /// These two change places, with all that was typed and what the server has of each.
+    fn swap(&mut self, a: usize, b: usize) {
+        let keys: Vec<(String, String)> = self.part.settings.iter().filter(|s| s.each).map(|s| (nth(&s.key, a), nth(&s.key, b))).collect();
+        for (x, y) in keys {
+            trade(&mut self.text, &x, &y);
+            trade(&mut self.switch, &x, &y);
+            trade(&mut self.choice, &x, &y);
+            let (had, has) = (self.kept.remove(&x), self.kept.remove(&y));
+            self.kept.extend(had.then(|| y.clone()));
+            self.kept.extend(has.then_some(x));
+        }
+        self.open = if self.open == a {
+            b
+        } else if self.open == b {
+            a
+        } else {
+            self.open
+        };
+    }
+    fn drop_one(&mut self, n: usize) {
+        let last = self.count();
+        for i in n..last {
+            self.swap(i, i + 1);
+        }
+        for key in self.part.settings.iter().filter(|s| s.each).map(|s| nth(&s.key, last)).collect::<Vec<_>>() {
+            self.text.remove(&key);
+            self.switch.remove(&key);
+            self.choice.remove(&key);
+            self.kept.remove(&key);
+        }
+        // One alone has nothing to unfold.
+        self.open = usize::from(last == 2);
+    }
+
     /// Somebody put something else in it.
     pub fn changed(&self) -> bool {
         self.connection() != self.was
@@ -141,12 +209,13 @@ impl Form {
         matches!(self.part.role, Role::Source | Role::Grabber | Role::MediaServer | Role::Notifier)
     }
 
-    /// The first thing still missing.
-    fn missing(&self) -> Option<&Setting> {
-        self.part
-            .settings
-            .iter()
-            .find(|s| s.needed && !self.kept.contains(&s.key) && self.text.get(&s.key).is_some_and(|e| e.text.trim().is_empty()))
+    /// The first thing still missing: its key, and what it is called.
+    fn missing(&self) -> Option<(String, String)> {
+        let empty = |key: &str| self.text.get(key).is_some_and(|e| e.text.trim().is_empty());
+        self.fields()
+            .into_iter()
+            .find(|(key, s, _)| s.needed && !self.kept.contains(key) && empty(key))
+            .map(|(key, s, _)| (key, s.label.clone()))
     }
 
     /// What to say under one field.
@@ -161,6 +230,20 @@ impl Form {
     pub fn asks_door(&self) -> bool {
         self.part.sign_in && !self.by_hand && self.ticket.is_none()
     }
+}
+
+/// What the `n`th of several is called where the first is called `key`.
+pub fn nth(key: &str, n: usize) -> String {
+    if n < 2 { key.to_owned() } else { format!("{key}.{n}") }
+}
+/// Which of several a key is about.
+fn which(key: &str) -> usize {
+    key.rsplit_once('.').and_then(|(_, n)| n.parse().ok()).unwrap_or(1)
+}
+fn trade<T>(all: &mut BTreeMap<String, T>, a: &str, b: &str) {
+    let (x, y) = (all.remove(a), all.remove(b));
+    all.extend(x.map(|x| (b.to_owned(), x)));
+    all.extend(y.map(|y| (a.to_owned(), y)));
 }
 
 /// Something in the form changed, so what we heard about it no longer counts.
@@ -188,8 +271,8 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
     }
     form.tried = None;
     form.done = None;
-    if let Some(missing) = form.missing() {
-        let (key, label) = (missing.key.clone(), missing.label.clone());
+    if let Some((key, label)) = form.missing() {
+        form.open = which(&key);
         form.failed = Some(Failure::No { code: "empty".into(), said: format!("{label} is still empty."), field: Some(key.clone()) });
         to_field(&key, tx);
         return;
@@ -219,6 +302,7 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
             Ok(tried) => {
                 form.busy = false;
                 if let Some(key) = &tried.field {
+                    form.open = which(key);
                     to_field(key, tx);
                 }
                 form.tried = Some(tried);
@@ -290,12 +374,16 @@ fn keep(m: &mut Model, new: NewConnection) {
                 form.name = TextEdit::new(connection.name.clone());
                 form.done = Some(connection);
                 // Secrets are with the server now, and the next change starts from here.
-                for setting in form.part.settings.iter().filter(|s| s.input == Input::Secret) {
-                    if form.text.get(&setting.key).is_some_and(|e| !e.text.is_empty()) || form.ticket.is_some() {
-                        form.kept.insert(setting.key.clone());
-                        form.text.insert(setting.key.clone(), TextEdit::default());
+                let secrets: Vec<String> =
+                    form.fields().into_iter().filter(|(_, s, _)| s.input == Input::Secret).map(|(key, ..)| key).collect();
+                for key in secrets {
+                    if form.text.get(&key).is_some_and(|e| !e.text.is_empty()) || form.ticket.is_some() {
+                        form.kept.insert(key.clone());
+                        form.text.insert(key, TextEdit::default());
                     }
                 }
+                // Of several nobody is changing one any more.
+                form.open = usize::from(form.count() == 1);
                 form.ticket = None;
                 form.by_hand = true;
                 form.was = form.connection();
@@ -431,70 +519,41 @@ pub fn fields(l: &Look, form: &Form) -> El {
         return out.child(pick(l, form));
     }
     // Something wrong in a folded part would be a riddle, so that unfolds it.
-    let more = form.more || form.part.settings.iter().any(|s| !s.needed && form.wrong_with(&s.key).is_some());
+    let more = form.more || form.fields().iter().any(|(key, s, _)| !s.needed && form.wrong_with(key).is_some());
+    let count = form.count();
     let mut folded = false;
-    for setting in &form.part.settings {
-        let key = setting.key.clone();
-        if !setting.needed && !more {
-            folded = true;
-            continue;
-        }
-        // Signing in took care of it, and there is nothing a person could type.
-        if form.ticket.is_some() && setting.input == Input::Secret {
-            continue;
-        }
-        match setting.input {
-            Input::Switch => {
-                let on = form.switch.get(&key).copied().unwrap_or(false);
-                out = out.child(switch(l, &key, &setting.label, &setting.help, on, {
-                    let key = key.clone();
-                    move |m: &mut Model| {
-                        touched(m);
-                        if let Some(on) = m.form.as_mut().and_then(|f| f.switch.get_mut(&key)) {
-                            *on = !*on;
-                        }
-                    }
-                }));
-            }
-            Input::Choice => {
-                let now = form.choice.get(&key).cloned().unwrap_or_default();
-                let answers = setting.of.iter().map(|answer| {
-                    let (key, value) = (key.clone(), answer.clone());
-                    chip(l, format!("{key}-{answer}"), answer.clone(), *answer == now, move |m: &mut Model| {
-                        touched(m);
-                        if let Some(choice) = m.form.as_mut().and_then(|f| f.choice.get_mut(&key)) {
-                            choice.clone_from(&value);
-                        }
-                    })
-                });
-                out = out.child(
-                    col()
-                        .key(key.clone())
-                        .w_full()
-                        .gap(10.0)
-                        .child(l.small_strong(setting.label.clone()).a11y_hidden())
-                        .child_if((!setting.help.is_empty()).then(|| l.small(setting.help.clone())))
-                        .child(chips(&setting.label, answers.collect::<Vec<_>>())),
-                );
-            }
-            _ => {
-                let Some(edit) = form.text.get(&key) else { continue };
-                let label = setting.label.clone();
-                let mut field = Field::new(key.clone(), label, edit).help(setting.help.clone()).wrong(form.wrong_with(&key)).address();
-                let secret = setting.input == Input::Secret;
-                if secret {
-                    field = field.secret(form.shown);
-                    if form.kept.contains(&key) {
-                        field = field.placeholder("Unchanged");
-                    }
+    let several = form.part.several.clone().unwrap_or_default();
+    let mut list = col().key("several").role("list").label(format!("{several}s")).w_full().gap(20.0);
+    for n in 1..=count {
+        let mut some = form.part.settings.iter().filter(|s| s.each != several.is_empty());
+        if count > 1 {
+            let mut one = col().key(format!("one-{n}")).role("listitem").w_full().gap(22.0).child(hair(l)).child(head(l, form, n));
+            if form.open == n {
+                for setting in some.by_ref() {
+                    one = one.child_if(asked(l, form, setting, n, more, &mut folded));
                 }
-                let eye: Option<fn(&mut Model)> = secret.then_some(|m: &mut Model| {
-                    if let Some(form) = &mut m.form {
-                        form.shown = !form.shown;
-                    }
-                });
-                out = out.child(field.build(l, move |m: &mut Model| m.form.as_mut().and_then(|f| f.text.get_mut(&key)), connect, eye));
+                one = one.child(ways(l, form, n, count));
             }
+            list = list.child(one);
+        } else {
+            for setting in some {
+                out = out.child_if(asked(l, form, setting, n, more, &mut folded));
+            }
+        }
+    }
+    if count > 1 {
+        out = out.child(list.child(hair(l)));
+    }
+    if !several.is_empty() {
+        // Whoever connects the first one has enough to fill in.
+        if form.id.is_some() && count < MOST_OF_ONE {
+            let words = format!("Add another {}", lower(&several));
+            out = out.child(row().child(
+                Button::new("add-one", words, Loud::Soft).small().glyph(&icons::PLUS).go(l, |m: &mut Model, tx: &mut Tx| add_one(m, tx)),
+            ));
+        }
+        for setting in form.part.settings.iter().filter(|s| !s.each) {
+            out = out.child_if(asked(l, form, setting, 1, more, &mut folded));
         }
     }
     if form.has_a_name() {
@@ -543,6 +602,148 @@ pub fn fields(l: &Look, form: &Form) -> El {
         })));
     }
     out.child_if(good(l, form)).child_if(form.part.credit.as_ref().map(|c| credit(l, c)))
+}
+
+/// One field of the form, unless it is folded away.
+fn asked(l: &Look, form: &Form, setting: &Setting, n: usize, more: bool, folded: &mut bool) -> Option<El> {
+    let key = nth(&setting.key, n);
+    if !setting.needed && !more {
+        *folded = true;
+        return None;
+    }
+    // Signing in took care of it, and there is nothing a person could type.
+    if form.ticket.is_some() && setting.input == Input::Secret {
+        return None;
+    }
+    match setting.input {
+        Input::Switch => {
+            let on = form.switch.get(&key).copied().unwrap_or(false);
+            Some(switch(l, &key, &setting.label, &setting.help, on, {
+                let key = key.clone();
+                move |m: &mut Model| {
+                    touched(m);
+                    if let Some(on) = m.form.as_mut().and_then(|f| f.switch.get_mut(&key)) {
+                        *on = !*on;
+                    }
+                }
+            }))
+        }
+        Input::Choice => {
+            let now = form.choice.get(&key).cloned().unwrap_or_default();
+            let answers = setting.of.iter().map(|answer| {
+                let (key, value) = (key.clone(), answer.clone());
+                chip(l, format!("{key}-{answer}"), answer.clone(), *answer == now, move |m: &mut Model| {
+                    touched(m);
+                    if let Some(choice) = m.form.as_mut().and_then(|f| f.choice.get_mut(&key)) {
+                        choice.clone_from(&value);
+                    }
+                })
+            });
+            Some(
+                col()
+                    .key(key.clone())
+                    .w_full()
+                    .gap(10.0)
+                    .child(l.small_strong(setting.label.clone()).a11y_hidden())
+                    .child_if((!setting.help.is_empty()).then(|| l.small(setting.help.clone())))
+                    .child(chips(&setting.label, answers.collect::<Vec<_>>())),
+            )
+        }
+        _ => {
+            let edit = form.text.get(&key)?;
+            let label = setting.label.clone();
+            let mut field = Field::new(key.clone(), label, edit).help(setting.help.clone()).wrong(form.wrong_with(&key)).address();
+            let secret = setting.input == Input::Secret;
+            if secret {
+                field = field.secret(form.shown);
+                if form.kept.contains(&key) {
+                    field = field.placeholder("Unchanged");
+                }
+            }
+            let eye: Option<fn(&mut Model)> = secret.then_some(|m: &mut Model| {
+                if let Some(form) = &mut m.form {
+                    form.shown = !form.shown;
+                }
+            });
+            Some(field.build(l, move |m: &mut Model| m.form.as_mut().and_then(|f| f.text.get_mut(&key)), connect, eye))
+        }
+    }
+}
+
+/// "News server" in the middle of a sentence.
+fn lower(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect())
+}
+
+const MOST_OF_ONE: usize = 9;
+
+/// One more of what there may be several of.
+pub fn add_one(m: &mut Model, tx: &mut Tx) {
+    m.draft.back = false;
+    let Some(form) = &mut m.form else { return };
+    form.add_one();
+    if let Some(first) = form.part.settings.iter().find(|s| s.each && s.needed) {
+        to_field(&nth(&first.key, form.open), tx);
+    }
+}
+
+/// What one of several is called, and a press that unfolds it.
+fn head(l: &Look, form: &Form, n: usize) -> El {
+    let several = form.part.several.as_deref().unwrap_or_default();
+    let first = form.part.settings.iter().find(|s| s.each && s.needed).map(|s| nth(&s.key, n));
+    let named = first.and_then(|key| form.text.get(&key)).map(|e| e.text.trim().to_owned()).filter(|t| !t.is_empty());
+    let name = named.unwrap_or_else(|| format!("A new {}", lower(several)));
+    // A switch that is on says best what is different about it.
+    let on = form.part.settings.iter().find(|s| s.each && s.input == Input::Switch && form.switch.get(&nth(&s.key, n)) == Some(&true));
+    const PLACES: [&str; MOST_OF_ONE] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"];
+    let place = PLACES.get(n - 1).map_or_else(String::new, |place| format!("The {place} choice"));
+    let about = on.map_or(place, |s| s.label.clone());
+    let open = form.open == n;
+    row()
+        .key("head")
+        .role("button")
+        .expanded(open)
+        .label(format!("{name}. {about}"))
+        .w_full()
+        .min_h(44.0)
+        .gap(14.0)
+        .items_center()
+        .radius(12.0)
+        .hover_fill(l.c.line.alpha(0.6))
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |m: &mut Model| {
+            if let Some(form) = &mut m.form {
+                form.open = if form.open == n { 0 } else { n };
+            }
+        })
+        .child(col().grow(1.0).shrink().gap(2.0).child(l.strong(name)).child(l.small(about)))
+        .child(
+            sign(&icons::ONWARD, 16.0, l.c.soft)
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .motion(crate::look::motion::TOUCH),
+        )
+}
+
+/// What can be done with one of several.
+fn ways(l: &Look, form: &Form, n: usize, count: usize) -> El {
+    let button = |key: &str, words: &str, turn: fn(&mut Form, usize)| {
+        Button::new(key, words, Loud::Soft).small().go(l, move |m: &mut Model| {
+            touched(m);
+            if let Some(form) = &mut m.form {
+                turn(form, n);
+            }
+        })
+    };
+    let several = lower(form.part.several.as_deref().unwrap_or_default());
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(8.0)
+        .child_if((n > 1).then(|| button("earlier", "Ask it earlier", |f, n| f.swap(n - 1, n))))
+        .child_if((n < count).then(|| button("later", "Ask it later", |f, n| f.swap(n, n + 1))))
+        .child(button("drop-one", &format!("Take this {several} out"), |f, n| f.drop_one(n)))
 }
 
 /// Their words, and the way to them.

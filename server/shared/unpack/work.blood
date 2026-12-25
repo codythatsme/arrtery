@@ -1,0 +1,55 @@
+/// What is to be done, how far it is, and what came of it: all that has to be remembered to go on after a crash.
+namespace unpack
+
+/// What was agreed on before anything is opened.
+pub struct Terms {
+    bytes: u64                        // the most that may come out altogether: what the order promised, or what the disk has room for
+    files: u64 = 10_000
+    depth: u64 = 3                    // archives in archives in archives. What lies deeper stays as it is
+    memory: u64 = 268_435_456         // the most that one archive may want for itself
+    passwords: Vec<str> = []          // tried in turn
+}
+
+@derive(Eq, Show, std.Json) pub struct Work {
+    jobs: Vec<Job> = []
+    made: Vec<Made> = []
+    left: Vec<Left> = []
+    bytes: u64 = 0                    // that came out so far. Archives that are opened in turn do not count
+    open: str = ""                    // the file that is being written, and is not whole,
+    at: u64 = 0                       // how much of it is there,
+    size: u64 = 0                     // and how much it will be. 0 when nobody knows
+}
+/// One archive, however many files it lies in.
+@derive(Eq, Show, std.Json) pub struct Job {
+    kind: Kind
+    files: Vec<File>
+    depth: u64 = 0
+    passed: u64 = 0                   // how many of the things in it are dealt with
+    half: Option<Half> = .None
+    done: bool = false
+    password: Option<u64> = .None     // which of them fits
+}
+@derive(Copy, Eq, Show, std.Json) pub enum Kind { Rar, Seven, Zip, Pieces }
+/// A file that lay there as it is and was partly copied. Only these can go on in the middle.
+@derive(Copy, Eq, Show, std.Json) pub struct Half { at: u64, sum: u32 }
+
+/// A file that came out whole, with its checksum right where it had one.
+@derive(Eq, Show, std.Json) pub struct Made {
+    name: str                         // safe, and no other has it. With "/" where it lay in a folder
+    bytes: u64
+    sort: Sort
+    job: u64                          // out of which of the jobs
+    opened: bool = false              // it was an archive, and is gone: what was in it is here instead
+}
+/// What a file is, by its name and its first bytes. What `Runs` has no business in a post with a video.
+@derive(Copy, Eq, Show, std.Json) pub enum Sort { Plain, Video, Archive, Runs }
+
+/// Something that was in an archive and stayed there.
+@derive(Eq, Show, std.Json) pub struct Left { name: str, why: str }
+
+/// So that it can be written down in one line.
+pub fn Work.write(w: Work) -> str { std.json.encode(w) }
+pub fn Work.read(s: str) -> Option<Work> { (try std.json.decode<Work>(s)).ok() }
+
+/// What came out and is still there.
+pub fn Work.files(w: Work) -> Vec<Made> { w.made.filter({ m => !m.opened }) }

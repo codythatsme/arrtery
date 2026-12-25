@@ -49,6 +49,8 @@ impl Model {
             Corner::Connection(_) | Corner::Connect(_) => {
                 self.fetch_parts();
                 self.load(asks::connections(), |m| &mut m.connections);
+                // What is still on its way there matters to whoever takes it away.
+                self.load(asks::orders(), |m| &mut m.orders);
             }
             Corner::Folders => self.load(asks::folders(), |m| &mut m.folders),
             Corner::Quality => {
@@ -333,8 +335,8 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
             glyph: &icons::FETCH,
             name: "Download",
             lines: who(Role::Grabber, "Fetches what was chosen"),
-            without: Some("Without a program for it, nothing is fetched."),
-            add: Some(("Add a program", Role::Grabber)),
+            without: Some("Without a downloader, nothing is fetched."),
+            add: Some(("Add a downloader", Role::Grabber)),
         },
         Step { glyph: &icons::FOLDER, name: "File", lines: roots.collect(), without: None, add: None },
         Step {

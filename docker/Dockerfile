@@ -2,7 +2,7 @@
 #
 #   docker build -t arrtery -f docker/Dockerfile --build-context docker=docker out/arrtery-0.1.0-linux-x86_64
 #
-# docs/install.md says how it is used, and docker/compose.yaml shows it with a media server and a downloader.
+# docs/install.md says how it is used, and docker/compose.yaml shows it with a media server.
 FROM debian:13-slim
 
 RUN apt-get update \

@@ -6,6 +6,7 @@ usage() {
 ./dev check                types, lints, and the rules in tools/rules.py
 ./dev test [name]          unit tests. A part (blood, rust, tools, world), or any piece of a test's name
 ./dev e2e [-k name]        the real server against the pretend world
+./dev e2e --own [-k name]  the same, and arrtery fetches from Usenet by itself in place of SABnzbd
 ./dev ui                   the app, headless: pictures and element trees in out/ui/
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
@@ -16,6 +17,7 @@ usage() {
 ./dev machine              the image, the service and old processors. CI runs it: it wants a Linux machine of its own
 ./dev slot COMMAND…        wait for a free build slot on this machine, then run COMMAND
 ./dev week [--days 7]      a household lives with it for a week, in half an hour: does anything grow, or get stuck?
+                           `--own`: and arrtery fetches from Usenet by itself
 
 Whole logs are in out/logs/.
 TEXT
@@ -200,7 +202,7 @@ ready_server() {
 begun=""
 e2e_parts() {
   # The longest first, so that none of them is left over in the end.
-  local name long="fetching recognition in_a_browser careful first_run watching wishing choosing shared_disasters evening one_product subtitles counting disasters torrents"
+  local name long="fetching usenet recognition in_a_browser careful first_run watching wishing choosing shared_disasters evening one_product subtitles counting disasters torrents"
   for name in $long $(ls tests/e2e | sed -n 's/^test_\(.*\)\.py$/\1/p'); do e2e_part "$name" "$@"; done
 }
 e2e_part() {
@@ -210,6 +212,15 @@ e2e_part() {
   [ -f "$file" ] || return 0
   begun="$begun $name"
   part "e2e-$name" "$py" tools/unit.py "$file" "$@"
+}
+# What fetches from Usenet has two shapes, SABnzbd and arrtery itself, and the same tests are true of both: tests/e2e/clients.py.
+# All of them with both would take twice as long, so ./dev verify runs with arrtery's own engine what only that can break.
+own_all="fetching disasters dying choosing mishaps evening"
+own_verified="fetching disasters dying"
+own_parts() {
+  local name some=$1
+  shift
+  for name in $some; do [ -f "tests/e2e/test_$name.py" ] && part "own-$name" env ARRTERY_USENET=own "$py" tools/unit.py "tests/e2e/test_$name.py" "$@"; done
 }
 
 machine_parts() {
@@ -244,7 +255,12 @@ case $command in
   setup) "$py" tools/fetch.py "$@" || exit 1 ;;
   check) check_parts; finish ;;
   test) test_parts "$@"; finish; found_any "$@" ;;
-  e2e) ready_server && { ran=0; e2e_parts "$@"; }; finish; found_any "$@" ;;
+  e2e)
+    ready_server && {
+      ran=0
+      if [ "${1:-}" = --own ]; then shift; own_parts "$own_all" "$@"; else e2e_parts "$@"; fi
+    }
+    finish; found_any "$@" ;;
   ui) part ui make_pictures; finish ;;
   week)
     ready_server || exit 1
@@ -282,7 +298,7 @@ case $command in
     if [ -x out/arrtery ]; then for name in fetching recognition careful; do e2e_part "$name"; done; fi
     test_parts blood
     part ui-played play_pictures
-    if [ -x out/arrtery ]; then e2e_parts; else skip e2e "the server did not build"; fi
+    if [ -x out/arrtery ]; then own_parts "$own_verified"; e2e_parts; else skip e2e "the server did not build"; fi
     test_parts rust
     part ui-drawn draw_pictures
     wait_for build-release

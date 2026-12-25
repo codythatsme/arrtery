@@ -13,6 +13,8 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
     all.append_move(move jellyfin.parts())
     all.append_move(move newznab.parts())
     all.append_move(move torznab.parts())
+    // Whoever has nothing yet needs no other program.
+    all.append_move(move usenet.parts())
     all.append_move(move sabnzbd.parts())
     all.append_move(move qbittorrent.parts())
     all.append_move(move transmission.parts())
@@ -33,8 +35,9 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
 }
 
 /// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
-/// OpenSubtitles counts how often somebody signs in.
-pub bundle Outside = { arrtery.Web, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock }
+/// OpenSubtitles counts how often somebody signs in. `Line` and `Tasks` are for engines, which speak
+/// something else than HTTP, over several connections at once.
+pub bundle Outside = { arrtery.Web, arrtery.Line, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock, std.tasks.Tasks }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
@@ -42,6 +45,8 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
     match part {
         "newznab" => provide { newznab.Newznab(kit) } { as_source(job)? }
         "torznab" => provide { torznab.Torznab(kit) } { as_source(job)? }
+        // Only somebody at the form asks this. It is about the news servers, and no work is begun.
+        "usenet" => provide { usenet.OnTrial(kit) } { as_grabber(job)? }
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { as_grabber(job)? }
         "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { as_grabber(job)? }
         "transmission" => provide { transmission.Transmission(kit) } { as_grabber(job)? }
@@ -55,6 +60,11 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
         _ => fail unknown(part)
     }
 }
+
+/// Parts that fetch by themselves, and are no way to talk to a program that does. arrtery says where they may put things.
+fn fetches_itself(part: str) -> bool { part == "usenet" }
+/// What the folder they may use is called in their settings.
+const WORKPLACE: str = "folder"
 
 /// The same for a loop that stays with one connection. The layer lives as long as the loop does, because extensions
 /// remember things between two looks. It returns when the loop does.
@@ -117,14 +127,25 @@ fn hold_source(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs
     }
 }
 /// The same for a grabber. `me`: what it knows this arrtery by.
-fn hold_grabber(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs { Outside, Holding, Puts, Strings, std.tasks.Tasks, core.Shelf, core.Ledger } fails { arrtery.Snag } {
+fn hold_grabber(c: store.Linked, kit: arrtery.Kit, home: str, development: bool) -> () needs { Outside, Holding, Puts, Strings, std.tasks.Tasks, core.Shelf, core.Ledger, native.C, native.Db, native.Disk, std.sys.Fs } fails { arrtery.Snag } {
     let hidden = secrets_in(c.connection.part, kit)
     match c.connection.part {
+        "usenet" => {
+            let work = kit.setting(WORKPLACE)
+            provide { native.Benches(kit.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), BenchOfTheWorld(work) } {
+                provide { usenet.Usenet(kit, work) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
+            } }
+        }
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         "transmission" => provide { transmission.Transmission(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         _ => fail unknown(c.connection.name)
     }
+}
+
+/// A connection is no more. What a program had for it stays with that program. What arrtery itself had goes.
+fn clear_after(part: str, kit: arrtery.Kit) needs { native.C, std.sys.Fs } fails { arrtery.Snag } {
+    if part == "usenet" { provide { native.Benches(kit.home, kit.setting(WORKPLACE)) } { usenet.clear_after(kit)? } }
 }
 
 // ---- what can be done with a part of each kind
@@ -227,6 +248,19 @@ pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } 
     }
 }
 
+/// The same for whoever talks over a line of his own.
+pub layer HurriedLine(until: u64): arrtery.Line needs { arrtery.Line, std.sys.Clock } {
+    fn open(to: arrtery.Dial) -> arrtery.Wire fails { arrtery.Snag } { arrtery.Line.open(arrtery.Dial { wait_ms: left_until(until, to.wait_ms)?, ..to.clone() })? }
+    fn send(w: arrtery.Wire, bytes: [u8], wait_ms: u64) -> () fails { arrtery.Snag } { arrtery.Line.send(w, bytes, left_until(until, wait_ms)?)? }
+    fn receive(w: arrtery.Wire, mut into: [u8], wait_ms: u64) -> u64 fails { arrtery.Snag } { arrtery.Line.receive(w, mut into, left_until(until, wait_ms)?)? }
+    fn close(w: arrtery.Wire) -> () { arrtery.Line.close(w) }
+}
+fn left_until(until: u64, wait_ms: u64) -> u64 needs { std.sys.Clock } fails { arrtery.Snag } {
+    let now = std.sys.Clock.now()
+    if now + 50_000_000 > until { fail arrtery.Snag { cause: .Offline, said: "That took too long, so arrtery gave up." } }
+    std.num.min(wait_ms, (until - now) / 1_000_000)
+}
+
 /// The same for a layer that lives on: whoever uses it says anew before each question how long that may take.
 pub shareable service Deadline { fn have(seconds: u64) }
 pub layer Deadline.Given: Deadline, arrtery.Web needs { arrtery.Web, std.sys.Clock } {
@@ -246,7 +280,7 @@ fn end_deadline(move until: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_i
 pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails { arrtery.Snag } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, kit)
-    let w = try { provide { Hurried(until), tvmaze.Pace.Within(until) } { do_job(part, kit, job)? } } catch { s => fail hushed(s, hidden) }
+    let w = try { provide { Hurried(until), HurriedLine(until), tvmaze.Pace.Within(until) } { do_job(part, kit, job)? } } catch { s => fail hushed(s, hidden) }
     Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), list: w.list, title: hush(w.title, hidden) }
 }
 /// The same for looking something up while somebody waits for it.
@@ -263,10 +297,10 @@ pub fn consult_within(seconds: u64, part: str, kit: arrtery.Kit, q: Question) ->
 fn secrets_in(part: str, kit: arrtery.Kit) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(p) = part_of(part) else { return out }
-    for s in p.settings {
-        let v = kit.setting(s.key)
+    for b in blanks(p, kit.settings.keys()) {
+        let v = kit.setting(b.key)
         if v == "" { continue }
-        if s.input is .Secret { out.push(v.clone()) }
+        if b.of.input is .Secret { out.push(v.clone()) }
         if password_in(v) is .Some(at) { out.push(arrtery.cut(v, at.0, at.1)) }
     }
     out
@@ -332,7 +366,10 @@ fn kit_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.Kit
     std.sys.Fs.make_dir_all(own) ?? ()
     let all = store.roots()?
     let roots = if part_of(part) is .Some(p) { roots_for(p.role, settings, all) } else { [] }
-    arrtery.Kit { settings: settings.clone(), roots, home: own, me: me.clone() }
+    let settings = settings.clone()
+    // Where somebody left it to arrtery, what arrtery thinks is as good as said.
+    if fetches_itself(part) { settings.insert(WORKPLACE.clone(), workplace(settings.lookup(WORKPLACE) ?? "", home)?) }
+    arrtery.Kit { settings, roots, home: own, me: me.clone() }
 }
 
 /// What others know this arrtery by. It is short because it travels in the name of every download.

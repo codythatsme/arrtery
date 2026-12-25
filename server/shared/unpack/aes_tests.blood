@@ -1,0 +1,60 @@
+namespace unpack
+
+fn hex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let half: Option<u64> = .None
+    for c in s.chars() {
+        let x = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { continue }
+        if half is .Some(h) {
+            out.push((h << 4 | x.to_u64()).to_u8())
+            half = .None
+        } else { half = .Some(x.to_u64()) }
+    }
+    out
+}
+/// Locks whole blocks as an archive would have them.
+fn chained(key: [u8], first: [u8], plain: [u8]) -> Vec<u8> {
+    let k = Key.to_lock(key)
+    let before = block_at(first, 0)
+    let out = plain.to_vec()
+    for i in 0..plain.len / 16 {
+        let x = block_at(plain, i * 16)
+        before = locked(k, Block { a: x.a ^ before.a, b: x.b ^ before.b, c: x.c ^ before.c, d: x.d ^ before.d })
+        std.bytes.store_u32_le_slice(mut out, i * 16, before.a)
+        std.bytes.store_u32_le_slice(mut out, i * 16 + 4, before.b)
+        std.bytes.store_u32_le_slice(mut out, i * 16 + 8, before.c)
+        std.bytes.store_u32_le_slice(mut out, i * 16 + 12, before.d)
+    }
+    out
+}
+
+test "AES as FIPS 197 has it, in both directions" {
+    let plain = hex("00112233445566778899aabbccddeeff")  // check: invented
+    let zero: Vec<u8> = Vec.filled(16, 0)
+    let known: Vec<(str, str)> = [
+        ("000102030405060708090a0b0c0d0e0f", "69c4e0d86a7b0430d8cdb78070b4c55a"),  // check: invented
+        ("000102030405060708090a0b0c0d0e0f1011121314151617", "dda97ca4864cdfe06eaf70a0ec0d7191"),  // check: invented
+        ("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "8ea2b7ca516745bfeafc49904b496089")  // check: invented
+    ]
+    for (key, want) in known {
+        let there = chained(hex(key), zero, plain)
+        assert there == hex(want)
+        let c = Chain.new(hex(key), zero)
+        c.open(mut there)
+        assert there == plain
+    }
+}
+test "a chain goes on where it was, however it is cut" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let key: Vec<u8> = [rng.below(256).to_u8() for _ in 0..32]
+    let first: Vec<u8> = [rng.below(256).to_u8() for _ in 0..16]
+    let plain: Vec<u8> = [rng.below(256).to_u8() for _ in 0..640]
+    let there = chained(key, first, plain)
+    let c = Chain.new(key, first)
+    let cut = rng.below(41) * 16
+    let (a, b) = (there.slice(0, cut), there.slice(cut, 640))
+    c.open(mut a)
+    c.open(mut b)
+    a.append_cloned(b)
+    assert a == plain
+}

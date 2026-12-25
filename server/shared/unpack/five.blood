@@ -1,0 +1,226 @@
+/// How RAR 5 packs, after the reader in libarchive by Grzegorz Antoniak (see LICENSE.libarchive). Letters, and copies of what
+/// was before them, in blocks of which each may bring codes of its own.
+namespace unpack
+
+const FIVE_LETTERS: u64 = 306
+const FIVE_FAR: u64 = 64
+const FIVE_LOW: u64 = 16
+const FIVE_AGAIN: u64 = 44
+
+struct Five {
+    letters: Huff
+    far: Huff
+    low: Huff
+    again: Huff
+    ready: bool = false
+    old: [u64; 4]                     // the last distances
+    length: u64 = 0                   // and the last length
+    filters: Vec<Filter> = []
+}
+fn Five.new() -> Five { Five { letters: Huff.new(), far: Huff.new(), low: Huff.new(), again: Huff.new(), old: [0; 4] } }
+
+/// No turn of the loop takes more bytes than this, tables aside.
+const FIVE_AHEAD: u64 = 32
+/// No tables take more than this.
+const FIVE_TABLES: u64 = 1_200
+
+fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, more: bool) -> () needs { Folder } fails { Trouble } {
+    let start = x.total
+    let end = plus(start, d.still())
+    let last = false
+    // What comes after the last letter may still hold codes for the next file.
+    while !last && (x.total < end || more) {
+        f.want(8)?
+        let b = f.view()
+        let (flags, n) = (byte_at(b, 0), byte_at(b, 0) >> 3 & 3)
+        let size = le(b, 2, n + 1)
+        if b.len == 0 && x.total == end { break }
+        if b.len < 3 + n || n == 3 || (0x5A ^ flags ^ size ^ size >> 8 ^ size >> 16) & 255 != byte_at(b, 1) { fail f.broken() }
+        f.at += 3 + n
+        last = flags & 0x40 != 0
+        if size == 0 { continue }
+        // In bits, from the first of them: how far it is, and where it ends.
+        let (used, whole) = (0u64, (size - 1) * 8 + (flags & 7) + 1)
+        if flags & 0x80 != 0 {
+            f.want(least(size, FIVE_TABLES) + PAD)?
+            let Some(k) = z.tables(f.ahead()) else { fail f.broken() }
+            used = k
+            if used > f.left() * 8 { fail f.broken() }
+        }
+        if !z.ready { fail f.broken() }
+        while used < whole && x.total < end {
+            f.at += used / 8
+            whole -= used / 8 * 8
+            used = used % 8
+            if f.left() < FIVE_AHEAD * 2 { f.more()? }
+            let there = f.left()
+            if there == 0 { fail f.broken() }
+            let stop = if f.ended { there } else { there - FIVE_AHEAD }
+            let Some(k) = z.run(f.ahead(), used, whole, stop + 8, mut x, least(filtered_goal(x, z.filters), end), start) else { fail f.broken() }
+            used = k
+            if used > there * 8 || used > whole { fail f.broken() }
+            send_filtered(mut x, mut z.filters, start, mut d, mut w, false, f.name())?
+        }
+        f.at += (used + 7) / 8
+        // What is left of the block is nothing but bits that fill it up.
+        if x.total < end && whole > (used + 7) / 8 * 8 { fail f.broken() }
+    }
+    if x.total > end { fail f.broken() }
+    send_filtered(mut x, mut z.filters, start, mut d, mut w, true, f.name())?
+}
+/// The codes for a block, themselves packed. How many bits they took.
+@overflow(wrap) fn Five.tables(mut z: Five, src: [u8]) -> Option<u64> {
+    let b = Bits.new(0)
+    let small = Huff.new()
+    let Some(first) = small_sizes(src, mut b) else { return .None }
+    if !small.fill(first, false) { return .None }
+    let sizes: Vec<u8> = []
+    let all = FIVE_LETTERS + FIVE_FAR + FIVE_LOW + FIVE_AGAIN
+    while sizes.len() < all {
+        if b.at + 8 > src.len { return .None }
+        b.fill(src)
+        let s = b.letter(small)
+        if s < 16 {
+            sizes.push(s.to_u8())
+            continue
+        }
+        if s > 19 || (s < 18 && sizes.is_empty()) { return .None }
+        let n = if s is 16 | 18 { 3 + b.take(3) } else { 11 + b.take(7) }
+        let what: u8 = if s < 18 { sizes[sizes.len() - 1] } else { 0 }
+        for _ in 0..n { if sizes.len() < all { sizes.push(what) } }
+    }
+    let v = sizes.view_of()
+    let (i, k, l) = (FIVE_LETTERS, FIVE_LETTERS + FIVE_FAR, FIVE_LETTERS + FIVE_FAR + FIVE_LOW)
+    if !z.letters.fill(v[0..i], false) || !z.far.fill(v[i..k], false) || !z.low.fill(v[k..l], false) || !z.again.fill(v[l..], false) { return .None }
+    z.ready = true
+    .Some(b.used())
+}
+/// The sizes of the twenty codes for the sizes of the others: four bits each, where 15 is followed by how many noughts there
+/// are, and a nought there means that it was 15.
+@overflow(wrap) fn small_sizes(src: [u8], mut b: Bits) -> Option<Vec<u8>> {
+    let sizes: Vec<u8> = []
+    while sizes.len() < 20 {
+        if b.at + 8 > src.len { return .None }
+        b.fill(src)
+        let n = b.take(4)
+        let zeros = if n == 15 { b.take(4) } else { 0 }
+        if zeros == 0 { sizes.push(n.to_u8()) } else { for _ in 0..zeros + 2 { if sizes.len() < 20 { sizes.push(0) } } }
+    }
+    .Some(sizes)
+}
+
+/// Unpacks from bit `from` on until one of the ends is met, and answers at which bit. None when it cannot be right.
+@overflow(wrap) fn Five.run(mut z: Five, src: [u8], from: u64, whole: u64, stop: u64, mut x: Window, goal: u64, start: u64) -> Option<u64> {
+    let b = Bits.new(0)
+    b.fill(src)
+    if from > 0 { let _ = b.take(from) }
+    let (at, total, size) = (x.at, x.total, x.size)
+    let (old0, old1, old2, old3, length) = (z.old[0], z.old[1], z.old[2], z.old[3], z.length)
+    let buf = x.buf.view_of_mut()
+    let good = true
+    while total < goal && b.used() < whole && b.at <= stop {
+        b.fill(src)
+        let s = b.letter(z.letters)
+        if s < 256 {
+            buf[at] = s.to_u8()
+            at += 1
+            if at == buf.len { at = 0 }
+            total += 1
+            continue
+        }
+        if s >= 262 {
+            if s >= FIVE_LETTERS {
+                good = false
+                break
+            }
+            length = b.length(s - 262)
+            let k = b.letter(z.far)
+            if k > 63 {
+                good = false
+                break
+            }
+            let far = k + 1
+            if k >= 4 {
+                let more = k / 2 - 1
+                far = ((2 | k & 1) << more) + 1
+                b.fill(src)
+                if more >= 4 {
+                    if more > 4 { far += b.take(more - 4) << 4 }
+                    let l = b.letter(z.low)
+                    if l > 15 {
+                        good = false
+                        break
+                    }
+                    far += l
+                } else { far += b.take(more) }
+            }
+            if far > 0x100 {
+                length += 1
+                if far > 0x2000 {
+                    length += 1
+                    if far > 0x4_0000 { length += 1 }
+                }
+            }
+            old3 = old2
+            old2 = old1
+            old1 = old0
+            old0 = far
+        } else if s == 256 {
+            // Something was done to what comes next, for it to become smaller.
+            b.fill(src)
+            let (ahead, n) = (b.number(src), 0u64)
+            b.fill(src)
+            n = b.number(src)
+            b.fill(src)
+            let how = b.take(3)
+            let lanes = if how == 0 { b.take(5) + 1 } else { 0 }
+            let new = Filter { how: match how { 0 => .Delta, 1 => .Calls, 2 => .CallsAndJumps, _ => .Arm }, from: total + ahead, n, lanes }
+            let sorted = if z.filters.is_empty() { true } else { z.filters[z.filters.len() - 1].from <= new.from }
+            if how > 3 || n < 4 || n > 0x40_0000 || n > size || !sorted || z.filters.len() >= 8_192 {
+                good = false
+                break
+            }
+            z.filters.push(new)
+            // How far to go has to be asked anew.
+            break
+        } else {
+            if s > 257 {
+                let far = if s == 258 { old0 } else if s == 259 { old1 } else if s == 260 { old2 } else { old3 }
+                if s > 260 { old3 = old2 }
+                if s > 259 { old2 = old1 }
+                if s > 258 { old1 = old0 }
+                old0 = far
+                let k = b.letter(z.again)
+                if k >= FIVE_AGAIN {
+                    good = false
+                    break
+                }
+                length = b.length(k)
+            } else if length == 0 { continue }
+        }
+        if old0 > total || old0 > size || old0 == 0 {
+            good = false
+            break
+        }
+        at = copied(mut buf, at, old0, length)
+        if at >= buf.len { at = 0 }
+        total += length
+    }
+    x.at = at
+    x.total = total
+    z.old = [old0, old1, old2, old3]
+    z.length = length
+    if good { .Some(b.used()) } else { .None }
+}
+@inline(always) @overflow(wrap) fn Bits.length(mut b: Bits, k: u64) -> u64 {
+    if k < 8 { return k + 2 }
+    let more = (k >> 2) - 1
+    ((4 | k & 3) << more) + 2 + b.take(more)
+}
+/// One to four bytes, the smallest first, behind two bits that say how many.
+@overflow(wrap) fn Bits.number(mut b: Bits, src: [u8]) -> u64 {
+    let n = b.take(2) + 1
+    let out: u64 = 0
+    for i in 0..n { out = out | b.take(8) << (i * 8) }
+    out
+}

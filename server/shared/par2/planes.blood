@@ -1,0 +1,135 @@
+/// Multiplying whole blocks by a constant, which is nearly all the work there is in mending.
+///
+/// To multiply by a constant is to add up some of the bits of a word for each bit of the answer. So 512 words are turned
+/// first: all their lowest bits stand together in the first 64 bytes, then all the next ones, in sixteen planes. Then a bit
+/// of 512 answers is a handful of exclusive ors of 64 bytes each. Which planes those are changes with the constant, but
+/// there are only sixteen ways to put four planes together. They are worked out once for each block that is read, whatever
+/// the number of blocks that are missing, and every four planes of it cost one look-up instead of two additions.
+///
+/// It needs nothing but exclusive ors and shifts of 16 bytes at a time, which every processor of the last twenty years has.
+namespace par2
+
+/// How much is turned at once.
+const STRIP: u64 = 1_024
+const PLANE: u64 = 64
+/// Sixteen sums for each four of the sixteen planes.
+const SUMS: u64 = 4_096
+/// Blocks that are added up in one go, so that what comes out is loaded and stored less often.
+const ABREAST: u64 = 4
+const PICKS: u64 = 256
+
+/// Words into planes, and planes into words: it is its own way back.
+fn turn(mut strip: [u8]) -> () {
+    for lane in 0..4u64 {
+        let v: [simd<u32, 4>; 16] = [std.simd.u32x4.splat(0); 16]
+        for i in 0..16u64 { v[i] = std.simd.u32x4.load(strip, lane * 16 + i * PLANE) }
+        swap_halves(mut v, 8, 0x00FF_00FF)
+        swap_halves(mut v, 4, 0x0F0F_0F0F)
+        swap_halves(mut v, 2, 0x3333_3333)
+        swap_halves(mut v, 1, 0x5555_5555)
+        for i in 0..16u64 { std.simd.u32x4.store(v[i], mut strip, lane * 16 + i * PLANE) }
+    }
+}
+@inline(always)
+fn swap_halves(mut v: [simd<u32, 4>; 16], half: u64, mask: u32) -> () {
+    let m = std.simd.u32x4.splat(mask)
+    let by = std.simd.u32x4.splat(half.to_u32())
+    for i in 0..16u64 {
+        if i & half == 0 {
+            let t = (v[i] >> by ^ v[i + half]) & m
+            v[i + half] = v[i + half] ^ t
+            v[i] = v[i] ^ t << by
+        }
+    }
+}
+
+/// Every sum of the first four planes, of the next four, and so on.
+fn sum_up(planes: [u8], mut sums: [u8]) -> () {
+    for four in 0..4u64 {
+        for lane in 0..4u64 {
+            let from = four * 4 * PLANE + lane * 16
+            let a = std.simd.u32x4.load(planes, from)
+            let b = std.simd.u32x4.load(planes, from + PLANE)
+            let c = std.simd.u32x4.load(planes, from + PLANE * 2)
+            let d = std.simd.u32x4.load(planes, from + PLANE * 3)
+            let (ab, cd) = (a ^ b, c ^ d)
+            let all: [simd<u32, 4>; 16] = [std.simd.u32x4.splat(0), a, b, ab, c, a ^ c, b ^ c, ab ^ c, d, a ^ d, b ^ d, ab ^ d, cd, a ^ cd, b ^ cd, ab ^ cd]
+            for i in 0..16u64 { std.simd.u32x4.store(all[i], mut sums, (four * 16 + i) * PLANE + lane * 16) }
+        }
+    }
+}
+
+/// Which sums make up a product with each constant.
+struct Picker { low: Vec<[u16; 16]>, high: Vec<[u16; 16]> }
+fn Picker.new() -> Picker { Picker { low: [bits_wanted(x.to_u16()) for x in 0..256], high: [bits_wanted(x.to_u16() << 8) for x in 0..256] } }
+/// For each bit of the product, the bits of the other factor that go into it.
+fn bits_wanted(by: u16) -> [u16; 16] {
+    let out: [u16; 16] = [0; 16]
+    let x = by
+    for i in 0..16u64 {
+        for j in 0..16u64 { if x >> j.to_u16() & 1 == 1 { out[j] = out[j] | 1u16 << i.to_u16() } }
+        x = doubled(x)
+    }
+    out
+}
+/// For the `nth` of the blocks that go abreast: where in all their sums the ones lie that this constant wants.
+fn Picker.pick(p: Picker, nth: u64, by: u16, mut picks: [u16]) -> () {
+    let (low, high) = (p.low[(by & 255).to_u64()], p.high[(by >> 8).to_u64()])
+    for bit in 0..16u64 {
+        let wanted = low[bit] ^ high[bit]
+        for four in 0..4u64 { picks[bit * 16 + nth * 4 + four] = ((nth * 4 + four) * 16 + (wanted >> (four * 4).to_u16() & 15).to_u64()).to_u16() * 64 }
+    }
+}
+
+/// Adds the products of four strips to what is there. A strip that is not there has the constant nothing.
+fn add_up(sums: [u8], picks: [u16], mut out: [u8]) -> () { add_first(sums, picks, mut out, 16) }
+/// The same with the first of the four alone.
+fn add_one(sums: [u8], picks: [u16], mut out: [u8]) -> () { add_first(sums, picks, mut out, 4) }
+@inline(always)
+fn add_first(sums: [u8], picks: [u16], mut out: [u8], fours: u64) -> () {
+    let from: [u8] = sums[0..SUMS * fours / 4]
+    let which: [u16] = picks[0..PICKS]
+    for bit in 0..16u64 {
+        let at = bit * PLANE
+        let a = std.simd.u32x4.load(out, at)
+        let b = std.simd.u32x4.load(out, at + 16)
+        let c = std.simd.u32x4.load(out, at + 32)
+        let d = std.simd.u32x4.load(out, at + 48)
+        for i in 0..fours {
+            let p = which[bit * 16 + i].to_u64() & (SUMS * fours / 4 - PLANE)
+            a = a ^ std.simd.u32x4.load(from, p)
+            b = b ^ std.simd.u32x4.load(from, p + 16)
+            c = c ^ std.simd.u32x4.load(from, p + 32)
+            d = d ^ std.simd.u32x4.load(from, p + 48)
+        }
+        std.simd.u32x4.store(a, mut out, at)
+        std.simd.u32x4.store(b, mut out, at + 16)
+        std.simd.u32x4.store(c, mut out, at + 32)
+        std.simd.u32x4.store(d, mut out, at + 48)
+    }
+}
+
+/// How many strips so many words fill.
+fn strips(words: u64) -> u64 { words / (STRIP / 2) + (if words % (STRIP / 2) > 0 { 1 } else { 0 }) }
+/// Where the lowest bit of a word went when its strip was turned: the byte, and the bit in it.
+@inline(always)
+fn found_at(i: u64) -> (u64, u64) {
+    let w = i % (STRIP / 2)
+    // Sixteen words that stood below each other became one: the row says which bit, and the place in the row which word.
+    let (row, column) = (w / 32, w % 32)
+    (i / (STRIP / 2) * STRIP + column * 2 + row / 8, row % 8)
+}
+/// One word out of planes, and into them.
+fn word_in(planes: [u8], i: u64) -> u16 {
+    let (at, bit) = found_at(i)
+    let out: u16 = 0
+    for b in 0..16u64 { out = out | (planes[at + b * PLANE].to_u16() >> bit.to_u16() & 1) << b.to_u16() }
+    out
+}
+fn put_word(mut planes: [u8], i: u64, is: u16) -> () {
+    let (at, bit) = found_at(i)
+    for b in 0..16u64 {
+        let here = at + b * PLANE
+        planes[here] = planes[here] & ~(1u8 << bit.to_u8()) | ((is >> b.to_u16() & 1).to_u8() << bit.to_u8())
+    }
+}
