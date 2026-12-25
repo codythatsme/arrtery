@@ -69,40 +69,30 @@ fn Search.search_everywhere(mut s: Search) -> () needs { Bytes, Watch, std.tasks
 }
 fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let x = s.look.sources[source].clone()
-    let (at, sieve, wasted) = (from, s.sieve(by), 0u64)
-    // A window at a time, until one of them is a block. Then the next begins behind it.
+    // Somebody could write checksums that are never right, to keep us reading for ever.
+    let (at, sieve, patience) = (from, s.sieve(by), (to - from) / s.block + 64)
+    // A window goes on until it is a block. Then the next begins behind that.
     while to - at >= s.block && s.look.missing() > s.enough {
         let now = by.seen(s.crc_there(x, at)?)
-        loop {
-            let hits = s.missing_called(now ^ by.around)
-            if !hits.is_empty() {
-                let sum = s.sum_quietly(x, at, s.block)?
-                let right = hits.filter({ b => s.blocks[b].sum.md5 == sum })
-                if !right.is_empty() {
-                    s.found(source, at, 0, Sum { md5: sum, crc: now ^ by.around }, .None)
-                    at += s.block
-                    sieve = s.sieve(by)
-                    at += s.short_one(x, source, right, at, to)?
-                    break
-                }
-                // Somebody could write checksums that are never right, to keep us reading for ever.
-                wasted += s.block
-                if wasted > (to - from) + 64 * s.block { return }
-            }
-            let left = to - at - s.block
-            if left == 0 { at = to; break }
-            let n = std.num.min(left, std.num.clamp(s.block, 65_536, 1_048_576))
+        let found = s.is_block(x, at, now ^ by.around, mut patience)?
+        while found.is_empty() && patience > 0 && to - at > s.block {
+            let n = std.num.min(to - at - s.block, std.num.clamp(s.block, 65_536, 1_048_576))
             let (goes, comes) = (x.piece(at, n)?, x.piece(at + s.block, n)?)
             let gone: u64 = 0
-            while gone < n {
+            while gone < n && found.is_empty() && patience > 0 {
                 let (steps, then) = walk(by, sieve, now, goes.view_of()[gone..], comes.view_of()[gone..])
                 gone += steps
                 now = then
-                if !s.missing_called(now ^ by.around).is_empty() { break }
+                found = s.is_block(x, at + gone, now ^ by.around, mut patience)?
             }
             at += gone
             s.went(.Searching, gone)?
         }
+        if found.is_empty() { break }
+        for b in found { s.look.spots[b] = .Some(Spot { source, at, sure: true }) }
+        at += s.block
+        sieve = s.sieve(by)
+        at += s.short_one(source, found, at, to)?
     }
     // The last block of a file is shorter, so it stands at the end of whatever it is in.
     if to != x.bytes { return }
@@ -115,8 +105,23 @@ fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> ()
         s.found(source, to - one.long, 0, sum, .None)
     }
 }
+/// The missing blocks that this window is, if its CRC-32 is that of any.
+fn Search.is_block(s: Search, x: Source, at: u64, crc: u32, mut patience: u64) -> Vec<u64> needs { Bytes } fails { arrtery.Snag } {
+    let hits = s.called(crc).filter({ b => s.look.spots[b] is .None && s.blocks[b].long == s.block })
+    if hits.is_empty() { return [] }
+    let (h, done) = (Md5 {}, 0u64)
+    while done < s.block {
+        let some = std.num.min(s.block - done, s.gulp / 4)
+        h.add(x.piece(at + done, some)?)
+        done += some
+    }
+    let sum = h.mark()
+    let right = hits.filter({ b => s.blocks[b].sum.md5 == sum })
+    if right.is_empty() { patience -= 1 }
+    right
+}
 /// Behind one of these stands the last block of their file. How long it is.
-fn Search.short_one(mut s: Search, x: Source, source: u64, found: Vec<u64>, at: u64, to: u64) -> u64 needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u64) -> u64 needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     for b in found {
         let next = s.blocks.get_cloned(b + 1) ?? continue
         if next.file != s.blocks[b].file || next.long == s.block || !next.known || s.look.spots[b + 1] is .Some(_) || next.long > to - at { continue }
@@ -128,7 +133,6 @@ fn Search.short_one(mut s: Search, x: Source, source: u64, found: Vec<u64>, at: 
     }
     0
 }
-fn Search.missing_called(s: Search, crc: u32) -> Vec<u64> { s.called(crc).filter({ b => s.look.spots[b] is .None && s.blocks[b].long == s.block }) }
 fn Search.crc_there(s: Search, x: Source, at: u64) -> u32 needs { Bytes } fails { arrtery.Snag } {
     let (crc, done) = (0u32, 0u64)
     while done < s.block {
@@ -137,13 +141,4 @@ fn Search.crc_there(s: Search, x: Source, at: u64) -> u32 needs { Bytes } fails 
         done += n
     }
     crc
-}
-fn Search.sum_quietly(s: Search, x: Source, at: u64, n: u64) -> Mark needs { Bytes } fails { arrtery.Snag } {
-    let (h, done) = (Md5 {}, 0u64)
-    while done < n {
-        let some = std.num.min(n - done, s.gulp / 4)
-        h.add(x.piece(at + done, some)?)
-        done += some
-    }
-    h.mark()
 }

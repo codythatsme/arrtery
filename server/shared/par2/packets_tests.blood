@@ -121,3 +121,22 @@ test "a name in the wider letters goes first" {
     both.push_bytes(packet(m.id, "UniFileN", body))
     assert sets_in([("x.par2", both)])[0].files[0].name == "字幕.srt"
 }
+test "a recovery block that says it is longer than it is hides nothing behind it" {
+    let m = some_set()
+    let a = m.volume(0, 1)
+    let long = std.bytes.load_u64_le(a, 8)
+    for more in [4u64, 500, a.len() - long - 4] {
+        let hurt = a.clone()
+        hurt.put_u64_le(8, long + more)
+        let s = sets_in([("x.par2", hurt)])[0].clone()
+        assert is_whole(s) && s.spares() == 0
+    }
+}
+test "a packet is found wherever it begins" {
+    let m = some_set()
+    for before in [1u64, 7, 65_528, 65_529, 65_530, 65_532, 65_535, 65_536, 65_537, 131_066] {
+        let b = noise(4, before)
+        b.push_bytes(m.index())
+        assert is_whole(sets_in([("x.par2", b)])[0])
+    }
+}
