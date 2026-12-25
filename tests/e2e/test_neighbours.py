@@ -114,6 +114,20 @@ class Beside(Neighbours):
         self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
         self.assertEqual(len([f for f in self.on_disk(self.tv) if "S02E05" in f]), 1)
 
+    def test_nor_what_it_put_into_a_drawer(self):
+        """Some sort their films, and arrtery knows how from those that are there: in folders of their own, or loose."""
+        self.world("shelve", folder=os.path.join(self.films, "Drama", "New"), titles=["slow-thunder"], kind="film")
+        for f in ("Kids/Gravelmouth (2016).mkv", "Kids/Marrow & Tin (2023).mkv"):
+            self.put(self.films, f, 100000)
+        self.look_again()
+        self.eventually(lambda: self.recognition()["known"] == 3 and not self.recognition()["busy"])
+        self.put(self.films, "Drama/Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100000)
+        self.put(self.films, "Kids/Two Moons over Kessel (2022).mkv", 100000)
+        for key in ("copperwing", "two-moons"):
+            self.ready(self.ask_for(key))
+        self.assertEqual(self.added(), {})
+        self.assertEqual(len(self.on_disk(self.films)), 5)
+
     def test_what_comes_while_ours_is_on_its_way_is_not_put_beside_it(self):
         self.usenet.set(seconds=6)
         id = self.ask_for("copperwing")

@@ -371,6 +371,20 @@ const BANDS_AT_ONCE: u64 = 500
 fn top_of(path: str) -> str { path.split("/")[0].clone() }
 fn kind_of_root(root: str) -> arrtery.Kind { if root == "films" { .Film } else { .Show } }
 
+/// Folders of a root that hold titles and are about none: "Kids" for "Kids/Slow Thunder (2013)", or for videos of several titles
+/// that lie loose in it. No more than anybody wants to have listed.
+pub fn drawers(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let out = native.column<str>(sql"SELECT substr(path, 1, instr(path, '/') - 1) AS hall FROM file WHERE root = $root AND instr(path, '/') > 0 AND instr(substr(path, instr(path, '/') + 1), '/') = 0 GROUP BY hall HAVING count(DISTINCT title) > 1 LIMIT $MOST_DRAWERS")?
+    for h in native.column<str>(sql"SELECT DISTINCT home_path FROM title WHERE home_root = $root AND instr(home_path, '/') > 0")? {
+        let up = core.folder_of(h)
+        while up != "" && out.len() < MOST_DRAWERS {
+            if !out.contains(up) { out.push(up.clone()) }
+            up = core.folder_of(up)
+        }
+    }
+    out
+}
+const MOST_DRAWERS: u64 = 100
 /// Whether some title has this folder for itself.
 pub fn is_home(root: str, folder: str) -> bool needs { native.Db } fails { native.DbTrouble } { native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM title WHERE home_root = $root AND home_path = $folder)")? }
 /// Whose folder this is, when everything we know in it is one title's.
