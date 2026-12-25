@@ -316,20 +316,19 @@ fn stem_of(path: str) -> str {
     let end = nzb.ending(path)
     if end == "" { path.clone() } else { path[..path.len() - end.len() - 1].clone() }
 }
-/// "a8f3e2d190bc.mkv": one long word of letters and digits, which nobody calls a film. "abc.xyz.a8f3e2.mkv" is one as well.
+/// "a8f3e2d190bc.mkv", or "abc.xyz.7f3e2d190bc4a8f3e2.mkv": letters and digits in no order, which nobody calls a film.
 fn is_scrambled(path: str) -> bool {
     let s = arrtery.last_of(stem_of(path))
-    if s.contains(" ") || s.len() < 10 { return false }
-    let (digits, letters, turns, last) = (0u64, 0u64, 0u64, 0u8)
-    for b in std.bytes.of_str(s) {
-        let sort: u8 = if b >= '0' && b <= '9' { 1 } else if std.text.is_ascii_alpha(b) { 2 } else { 0 }
-        if sort == 1 { digits += 1 }
-        if sort == 2 { letters += 1 }
-        if sort != 0 && last != 0 && sort != last { turns += 1 }
-        last = sort
+    let (longest, word) = ("", "")
+    for c in "$s ".chars() {
+        if c < 128 && std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if word.len() > longest.len() { longest = word.clone() }
+        word = ""
     }
-    if s.contains(".") || s.contains("-") || s.contains("_") { return digits * 5 > s.len() && turns * 4 > s.len() }
-    digits > 0 && (turns >= 3 || digits + letters == s.len() && s.len() >= 20)
+    let turns = 0u64
+    for i in 1..longest.len() { if std.text.is_ascii_digit(longest.byte(i)) != std.text.is_ascii_digit(longest.byte(i - 1)) { turns += 1 } }
+    // Alone it may be shorter. Among others, which may well be a name, it has to be most of it.
+    if longest.len() == s.len() { s.len() >= 10 && turns >= 3 || s.len() >= 24 } else { longest.len() >= 16 && turns >= 3 && longest.len() * 2 > s.len() }
 }
 
 /// What the folder is called that is handed over. SABnzbd's habit, so that a person finds the way in either.
