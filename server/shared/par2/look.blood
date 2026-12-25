@@ -50,6 +50,7 @@ struct Search {
     sorted: Vec<u64>                           // the CRC-32 of each block whose sums are known, with its number behind it
     look: Look
     hands: u64
+    gulp: u64                                  // so much is read at once, and the next lot meanwhile
     enough: u64                                // so many may stay missing without looking any further
     zeros: u64 = 4_294_967_296                 // so many more are counted behind the ends of files
     done: u64 = 0
@@ -59,7 +60,7 @@ struct Search {
 /// Finds out what is there. `there`: every file in the folder, of this set or not.
 pub fn look(set: Set, there: Vec<There>, how: How) -> Look needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let blocks = blocks_of(set)
-    let s = Search { block: set.block, files: set.files.clone(), sorted: [], look: Look { spots: Vec.filled(blocks.len(), .None) }, hands: how.many(), enough: set.spares(), blocks: move blocks }
+    let s = Search { block: set.block, files: set.files.clone(), sorted: [], look: Look { spots: Vec.filled(blocks.len(), .None) }, hands: how.many(), gulp: std.num.clamp(how.memory / 4, 4_096, GULP), enough: set.spares(), blocks: move blocks }
     for i in 0..s.blocks.len() { if s.blocks[i].known { s.sorted.push(s.blocks[i].sum.crc.to_u64() << 32 | i) } }
     s.sorted.sort_unstable()
     for t in there {
@@ -192,7 +193,7 @@ fn Search.crc_of(s: Search, f: File) -> u32 {
     out
 }
 
-/// How much is read at once.
+/// However much memory there is, no more than this is read at once.
 const GULP: u64 = 33_554_432
 fn Search.whole_md5(mut s: Search, source: u64) -> Mark needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let bytes = s.look.sources[source].bytes
@@ -204,10 +205,10 @@ fn Search.whole_md5(mut s: Search, source: u64) -> Mark needs { Bytes, Watch, st
 fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> Sum needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let x = s.look.sources[source].clone()
     let (h, crc, at) = (Md5 {}, 0u32, 0u64)
-    let held: Vec<u8> = if n > 0 { x.piece(from, std.num.min(n, GULP / 4))? } else { [] }
+    let held: Vec<u8> = if n > 0 { x.piece(from, std.num.min(n, s.gulp / 4))? } else { [] }
     while !held.is_empty() {
         at += held.len()
-        let more = std.num.min(n - at, GULP / 4)
+        let more = std.num.min(n - at, s.gulp / 4)
         let (next, counted) = all { if more > 0 { x.piece(from + at, more)? } else { [] }, added(h, crc, held) }
         h = counted.0
         crc = counted.1
@@ -237,8 +238,8 @@ fn Search.read_through(mut s: Search, source: u64, file: Option<u64>) -> () need
     let x = s.look.sources[source].clone()
     // Whoever has blocks of four bytes in his set does not get a long film looked at that way.
     let n = std.num.min(x.bytes / s.block, MOST_BLOCKS * 2)
-    let by = std.num.max(1, GULP / s.block)
-    if s.block > GULP {
+    let by = std.num.max(1, s.gulp / s.block)
+    if s.block > s.gulp {
         for k in 0..n {
             let sum = s.sum_up(source, k * s.block, s.block, 0)?
             s.found(source, k * s.block, k, sum, file)

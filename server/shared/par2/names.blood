@@ -67,6 +67,36 @@ pub fn volume_in(name: str) -> Option<Volume> {
     }
     .Some(Volume { of })
 }
+/// Which of these to fetch for so many recovery blocks: no more blocks than it takes, and then the fewest files. All of
+/// them when even that is not enough. `volumes`: how many blocks each has.
+pub fn enough(volumes: Vec<u64>, need: u64) -> Vec<u64> {
+    if need == 0 { return [] }
+    let all = volumes.fold(0u64, { (n: u64, v: u64) -> u64 => std.u64.saturating_add(n, v) })
+    if all <= need { return [i for i in 0..volumes.len() if volumes[i] > 0] }
+    // For each number of blocks up to twice what is needed: how few files make exactly that, and which was the last.
+    let most = std.num.min(need, MOST_BLOCKS) * 2
+    let few: Vec<u64> = Vec.filled(most + 1, std.u64.MAX)
+    let last: Vec<Vec<u64>> = Vec.filled(most + 1, [])
+    few[0] = 0
+    for i in 0..volumes.len() {
+        if volumes[i] == 0 || volumes[i] > most { continue }
+        let sum = most
+        while sum >= volumes[i] {
+            let before = sum - volumes[i]
+            if few[before] != std.u64.MAX && few[before] + 1 < few[sum] {
+                few[sum] = few[before] + 1
+                last[sum] = last[before].clone()
+                last[sum].push(i)
+            }
+            sum -= 1
+        }
+    }
+    for sum in need..=most { if few[sum] != std.u64.MAX { return last[sum].clone() } }
+    // Every one is larger than twice of that: the smallest.
+    let best: Option<u64> = .None
+    for i in 0..volumes.len() { if volumes[i] >= need && !(best is .Some(b) && volumes[b] <= volumes[i]) { best = .Some(i) } }
+    if best is .Some(b) { [b] } else { [i for i in 0..volumes.len() if volumes[i] > 0] }
+}
 fn digits(s: str) -> Option<u64> {
     if s.is_empty() || s.len() > 9 || std.text.skip_bytes(s, 0, { b => b >= '0' && b <= '9' }) != s.len() { return .None }
     .Some(std.num.parse_u64(s) ?? return .None)
