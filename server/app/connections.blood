@@ -299,6 +299,11 @@ const TRY_S: u64 = 20
 pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     let t = read_typed(req, .None)?
     let (word, hints): (Word, Vec<str>) = (Word {}, [])
+    if fetches_itself(t.part.id) {
+        let f = fitness_of(t.settings.lookup("folder") ?? "", home)?
+        if f.no != "" { return answer(Tried { ok: false, said: f.no.clone(), hints: [], field: .Some("folder"), list: .None }) }
+        hints.append_cloned(f.hints)
+    }
     let all = one_by_one(t, if t.id is .Some(id) && store.connection(id)? is .Some(c) { c.settings.clone() } else { Map.new() })
     for (n, settings) in all {
         let kit = kit_for(t.part.id, settings, home)?
@@ -339,7 +344,7 @@ fn it_works(p: arrtery.Part) -> str {
         .Subtitles => "arrtery can look for subtitles there."
         .Notifier => "A message is on its way to you. Look whether it arrives."
         .Catalogue => "arrtery can look things up at ${p.name}."
-        .Grabber { .. } | .MediaServer => "arrtery can talk to ${p.name}."
+        .Grabber { .. } | .MediaServer => if fetches_itself(p.id) { "arrtery can fetch from there." } else { "arrtery can talk to ${p.name}." }
     }
 }
 
