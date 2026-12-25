@@ -190,10 +190,13 @@ fn servers(more: Vec<(str, str)>) -> arrtery.Kit {
 }
 fn order_for(id: str, body: Vec<u8>) -> arrtery.Order { arrtery.Order { id: id.clone(), title: "Paper Lanterns", parcel: arrtery.Parcel { kind: nzb.KIND.clone(), body: body.clone(), prints: [] } } }
 
-/// The engine at work until it says that this order is settled, or `want`, or for so many looks. Answers what it said last.
-fn until_settled(id: str, looks: u64, want: str = "") -> str needs { arrtery.Grabber, std.sys.Clock } fails { arrtery.Snag } {
+/// The engine at work until it says that this order is settled, or `want`, or for so many looks. Answers what it said last. A slow
+/// machine looks as often and has longer for it. `within`: so many ms by the engine's own clock, for what is about a time.
+fn until_settled(id: str, looks: u64, want: str = "", within: u64 = std.u64.MAX) -> str needs { arrtery.Grabber, std.sys.Clock } fails { arrtery.Snag } {
     let last = ""
+    let began = std.sys.Clock.now()
     for _ in 0..looks {
+        if (std.sys.Clock.now() - began) / 1_000_000 >= within { break }
         std.sys.Clock.sleep(std.time.millis(10))
         let v = arrtery.Grabber.look()?
         if v.jobs.find({ j => j.id == id }) is .Some(j) { last = match j.state { .Done => "done", .Failed { fault } => "failed ${fault.flaw}: ${fault.said}", .Waiting { on } => "waiting ${on.cause}: ${on.said}", .Working { doing } => "working: $doing" } }
@@ -203,20 +206,20 @@ fn until_settled(id: str, looks: u64, want: str = "") -> str needs { arrtery.Gra
     last
 }
 /// One life of the engine with this order in it.
-fn a_life(kit: arrtery.Kit, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64, want: str = "") -> str needs { std.sys.Clock, std.tasks.Tasks } {
-    provide { News(room) } { a_life_among(kit, disk, id, body, looks, want) }
+fn a_life(kit: arrtery.Kit, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64, want: str = "", within: u64 = std.u64.MAX) -> str needs { std.sys.Clock, std.tasks.Tasks } {
+    provide { News(room) } { a_life_among(kit, disk, id, body, looks, want, within) }
 }
 /// The same, with whatever news servers there are.
-fn a_life_among(kit: arrtery.Kit, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64, want: str = "") -> str needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
-    provide { arrtery.Bench.Pretend(disk) } { a_life_on(kit, id, body, looks, want) }
+fn a_life_among(kit: arrtery.Kit, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64, want: str = "", within: u64 = std.u64.MAX) -> str needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
+    provide { arrtery.Bench.Pretend(disk) } { a_life_on(kit, id, body, looks, want, within) }
 }
 /// And with whatever disk there is.
-fn a_life_on(kit: arrtery.Kit, id: str, body: Vec<u8>, looks: u64, want: str = "") -> str needs { arrtery.Bench, arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
+fn a_life_on(kit: arrtery.Kit, id: str, body: Vec<u8>, looks: u64, want: str = "", within: u64 = std.u64.MAX) -> str needs { arrtery.Bench, arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
     provide { Usenet(kit, "/work") } { scope {
         let work = fork { arrtery.Grabber.work() }
         let r: str = try {
             if !body.is_empty() { arrtery.Grabber.put(order_for(id, body))? }
-            until_settled(id, looks, want)?
+            until_settled(id, looks, want, within)?
         } catch {
             arrtery.Snag { cause, said, .. } => "snag $cause: $said"
             arrtery.Fault { flaw, said } => "fault $flaw: $said"
@@ -226,19 +229,20 @@ fn a_life_on(kit: arrtery.Kit, id: str, body: Vec<u8>, looks: u64, want: str = "
     } }
 }
 
-/// A life that ends as soon as so many articles were handed out, however long that takes. Answers how many there were by then.
-fn a_life_of(served: u64, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>) -> u64 needs { std.sys.Clock, std.tasks.Tasks } {
-    provide { News(room) } { provide { arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
+/// A life that ends as soon as `over` says so, however long that takes. False: it never did.
+fn a_life_until(kit: arrtery.Kit, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, over: || -> bool from {}) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+    provide { News(room) } { provide { arrtery.Bench.Pretend(disk) } { provide { Usenet(kit, "/work") } { scope {
         let work = fork { arrtery.Grabber.work() }
-        let taken: Option<()> = try arrtery.Grabber.put(order_for(id, body))
-        let had = 0u64
+        let taken: Option<()> = if body.is_empty() { .Some(()) } else { try arrtery.Grabber.put(order_for(id, body)) }
+        let was = false
         for _ in 0..30_000 {
-            had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
-            if had >= served { break }
+            if taken is .None { break }
+            was = over()
+            if was { break }
             std.sys.Clock.sleep(std.time.millis(2))
         }
         std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
-        if taken is .None { 0 } else { had }
+        was
     } } } }
 }
 
@@ -246,13 +250,13 @@ fn a_life_of(served: u64, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk:
 struct Outcome { took: u64 = 0, said: str, names: Vec<str>, film: Vec<u8>, given: u64, twice: u64, most: u64, asked: u64, by: Vec<str>, calls: u64, alone: u64, refused: u64, broken: u64 }
 /// Uploads, lets the engine fetch it, and looks. `spoil` does something to the servers first.
 fn fetched(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } { fetched_as(files, kit, posted, 2_000, { all => all.clone() }, spoil) }
-/// `looks`: for how many hundredths of a second it may go on, unless it says `want` before. `list`: does something to the list.
-fn fetched_as(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, looks: u64, list: |str| -> str from {}, spoil: |mut Newsroom| -> () from {}, want: str = "") -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+/// `looks`, `want`, `within`: as in `until_settled`. `list`: does something to the list.
+fn fetched_as(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, looks: u64, list: |str| -> str from {}, spoil: |mut Newsroom| -> () from {}, want: str = "", within: u64 = std.u64.MAX) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", files, 3_000, posted) }
     std.sync.Shared.with_mutex(room) { mut r => spoil(mut r) }
     let began = std.sys.Clock.now()
-    let said = a_life(kit, room, disk, "k1-1", std.bytes.of_str(list(std.text.from_utf8_lossy(body))), looks, want)
+    let said = a_life(kit, room, disk, "k1-1", std.bytes.of_str(list(std.text.from_utf8_lossy(body))), looks, want, within)
     let o = Outcome { took: (std.sys.Clock.now() - began) / 1_000_000_000, ..outcome(room, disk, said) }
     std.sync.Shared.release_mutex(move room)
     std.sync.Shared.release_mutex(move disk)
@@ -501,10 +505,9 @@ fn pulled(bytes: Vec<u8>, at: u64, ends: bool) -> Outcome needs { std.sys.Clock,
         }
         let said = ""
         if ends {
-            said = a_life(servers([]), room, disk, "k1-1", body, 60)
-            while (std.sync.Shared.with_mutex(disk) { mut d => d.away is .None }) { std.sys.Clock.sleep(std.time.millis(2)) }
+            let _ = a_life_until(servers([]), room, disk, "k1-1", body) { => std.sync.Shared.with_mutex(disk) { mut d => d.away is .Some(_) } }
         }
-        said = a_life(servers([]), room, disk, "k1-1", if ends { [] } else { body }, 900)
+        said = a_life(servers([]), room, disk, "k1-1", if ends { [] } else { body }, 6_000)
         hand.join_ok()
         said
     }
@@ -528,7 +531,8 @@ test "arrtery that begins before its disk is there waits for it, and fetches not
         let bytes = film(300_000, 1)
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
-        let had = a_life_of(12, room, disk, "k1-1", body)
+        let _ = a_life_until(servers([]), room, disk, "k1-1", body) { => std.sync.Shared.with_mutex(room) { mut r => r.served.len() >= 12 } }
+        let had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
         std.sync.Shared.with_mutex(disk) { mut d => { d.away = .Some(.Work) } }
         // It ended there a few times already, and that this does not work now is not one more.
         let noted: Result<(), arrtery.Snag> = try { provide { arrtery.Bench.Pretend(disk) } { for k in read_kept("c1")? { write_kept("c1", Kept { tries: MOST_TRIES - 2, ..k.clone() })? } } }
@@ -553,7 +557,7 @@ test "a server that lets us in and then refuses is left alone, and no upload is 
         let all: Vec<(str, u64, u64)> = []
         for no in ["502 You have exceeded your quota\r\n", "400 Service temporarily unavailable\r\n", "503 Timeout, try again\r\n", "480 Authentication required\r\n", "502 Your block is used up, goodbye\r\n", ""] { all.push((no.clone(), 90_000, 0)); all.push((no.clone(), 300_000, 50)) }
         let outcomes = std.tasks.par_map_dynamic(all, 1) { x =>
-            fetched_as([("paper.lanterns.mkv", film(x.1, 1))], servers([("connections", "8")]), OLD, 2_500, { all => all.clone() }, { mut r => { r.refuses = .Some(x.0.clone()); r.after = x.2; r.takes_ms = 5 } })
+            fetched_as([("paper.lanterns.mkv", film(x.1, 1))], servers([("connections", "8")]), OLD, 2_500, { all => all.clone() }, { mut r => { r.refuses = .Some(x.0.clone()); r.after = x.2; r.takes_ms = 5 } }, "", 25_000)
         }
         for i in 0..all.len() {
             let (no, after) = (all[i].0.clone(), all[i].2)
