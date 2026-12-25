@@ -129,7 +129,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     }
     if h.short || size < 7 || size > 0x20_0100 || (r.five && size - h.at > 0x20_0000) { fail r.damage(chain is .Some(_)) }
     let whole = if r.locked { front + (size + 15) / 16 * 16 } else { size }
-    if at + whole > r.size { fail damaged("It ends too early.", r.here()) }
+    if at + whole > r.size { fail if chain is .Some(_) && !r.ring.fits { r.damage(true) } else { damaged("It ends too early.", r.here()) } }
     let all = r.read(at, whole)?
     if chain is .Some(c) {
         all = between(all, front, all.len()).to_vec()
@@ -416,6 +416,7 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
     if e.lock is .Some(_) && !f.ring().any() { fail no_password() }
     if packed && e.version != 29 && e.version != 50 { fail foreign(if e.version < 29 { "It was packed with a RAR from before 2002." } else { "It was packed in RAR's newest way." }) }
     let spot = if f.volumes is .Some(r) { r.spot } else { Spot { volume: 0, at: 0, more: false } }
+    let (began, vouched) = (f.ring().now, f.ring().fits)
     loop {
         let d = Drain.new(j, t)
         let r = try unrar_so(mut f, e, to, mut loaf, mut d, mut w, t)
@@ -427,23 +428,29 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
             }
             return
         }
-        if x.what != .Damaged || e.lock is .None || ring.fits || d.proven { fail x.clone() }
-        if !ring.next() { fail wrong_password() }
+        // It was the password, unless something shows that it is the file. Each file may have one of its own.
+        if x.what != .Damaged || e.lock is .None || f.certain || d.proven { fail x.clone() }
+        ring.now = (ring.now + 1) % ring.words.len()
+        if ring.now == began { fail if vouched { x.clone() } else { wrong_password() } }
+        ring.fits = false
         f.set_ring(ring)
         // From the beginning of it, with the next one.
         if std.mem.take(mut f.volumes) is .Some(v) {
             let on = v
+            let elsewhere = on.spot.volume != spot.volume
             on.spot = spot
             on.name = e.raw.clone()
-            if on.size > 0 {
-                on.size = Folder.size(on.files[spot.volume])?
-                on.ahead.clear()
-                on.from = 0
-            }
+            if elsewhere { on.turn_to(spot)? }
             f.volumes = .Some(on)
         }
         w.jobs[j].half = .None
     }
+}
+/// Back to a volume that was opened before.
+fn Rar.turn_to(mut r: Rar, spot: Spot) -> () needs { Folder } fails { Trouble } {
+    r.spot = Spot { at: 0, ..spot }
+    r.open()?
+    r.spot = spot
 }
 fn unrar_so(mut f: Feed, e: Entry, start: Target, mut loaf: Option<Loaf>, mut d: Drain, mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } {
     let to = start.clone()
