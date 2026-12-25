@@ -21,9 +21,11 @@ test "it only looks until somebody has read what the owner said, and for good wh
     }
 }
 
-test "what is arrtery's own begins with its folder, and leads nowhere else" {
-    for (path, own) in [("/a/home", true), ("/a/home/x", true), ("/a/home/x/y.db", true), ("/a/homely", false), ("/a", false), ("/a/home/../films/x", false), ("/a/home/x/../../films", false), ("", false)] {
-        assert is_own("/a/home", path) == own
+test "what is arrtery's own is known by its name, and a library in the same folder is not" {
+    for (path, own) in [("/a/home", true), ("/a/home/arrtery.db", true), ("/a/home/arrtery.db-wal", true), ("/a/home/arrtery.db.before.3", true), ("/a/home/arrtery.db.restoring", true), ("/a/home/lock", true), ("/a/home/backups/x.db", true), ("/a/home/parts/usenet/c1/log", true)
+        ("/a/home/posters/1.jpg", true), ("/a/home/.arrtery-downloads/coming", true), ("/a/home/media/films/.arrtery-folder", false), ("/a/home/films", false), ("/a/home/.arrtery-folder", false), ("/a/home/lockers/x", false)
+        ("/a/homely", false), ("/a", false), ("/a/home/../films/x", false), ("/a/home/parts/../../films", false), ("", false)] {
+        assert "$path ${is_own("/a/home", path)}" == "$path $own"
     }
 }
 
@@ -42,12 +44,13 @@ test "while it only looks no call changes a file outside its folder, and every o
         let t = std.r#test.TempDir.with_prefix("arrtery-looking-")?
         defer t.close()?
         let top = std.sys.Fs.resolve(t.path())?
-        let (home, films) = ("$top/home", "$top/films")
-        for d in ["$films/a", "$home/a"] { std.sys.Fs.make_dir_all(d)? }
-        for d in [home.clone(), films.clone()] { std.sys.Fs.write("$d/a/one", b"1".to_vec())?; std.sys.Fs.write("$d/two", b"2".to_vec())? }
+        // The library lies in the very folder of arrtery, which it does for some.
+        let (home, films) = ("$top/home", "$top/home/media/films")
+        for d in ["$films/a", "$home/parts/a"] { std.sys.Fs.make_dir_all(d)? }
+        for d in ["$home/parts", films.clone()] { std.sys.Fs.write("$d/a/one", b"1".to_vec())?; std.sys.Fs.write("$d/two", b"2".to_vec())? }
         let before = picture_of(films)?
         provide { native.Disk.Real, Looking.Said(false), HandsOff(home), HandsOffDisk(home) } {
-            for (at, may) in [(films.clone(), false), (home.clone(), true)] {
+            for (at, may) in [(films.clone(), false), ("$home/parts", true)] {
                 let worked: Vec<bool> = [
                     (try std.sys.Fs.write("$at/new", b"x".to_vec())).is_ok()
                     (try std.sys.Fs.write_atomic("$at/whole", "x")).is_ok()
