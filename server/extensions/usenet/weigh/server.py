@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """A news server that only knows one post and hands it out as fast as this machine can: something to weigh the engine with.
 
-    server.py MEGABYTES FILE.nzb      prints its port and writes the list. It ends when its input does.
+    server.py MEGABYTES FILE.nzb [CERTIFICATE.pem]
+
+It prints its port and writes the list, and ends when its input does. With a third name it speaks TLS, and leaves a
+certificate for this machine there.
 
 All articles have the same bytes in them, so that nothing has to be made while somebody waits.
 """
 import re
 import socket
+import ssl
+import subprocess
 import sys
 import threading
 import zlib
@@ -70,13 +75,20 @@ def main():
                 elif word == b"QUIT":
                     return
 
+    guard = None
+    if len(sys.argv) > 3:
+        pem = sys.argv[3]
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", pem + ".key", "-out", pem, "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], check=True, stderr=subprocess.DEVNULL)
+        guard = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        guard.load_cert_chain(pem, pem + ".key")
     door = socket.create_server(("127.0.0.1", 0), backlog=64)
     print(door.getsockname()[1], flush=True)
 
     def answer():
         while True:
             guest, _ = door.accept()
-            threading.Thread(target=lambda g: (serve(g), g.close()), args=(guest,), daemon=True).start()
+            threading.Thread(target=lambda g: serve(guard.wrap_socket(g, server_side=True) if guard else g), args=(guest,), daemon=True).start()
     threading.Thread(target=answer, daemon=True).start()
     sys.stdin.read()
 
