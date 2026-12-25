@@ -242,6 +242,8 @@ class News(WorldCase):
             r = self.reader()
             checks = [opened(r.body(i))[4] for f in files for i, _ in f]
             self.assertEqual(checks.count(False), 0 if crc == "right" else 3)
+            self.control("articles/" + p["id"], fine=1, spoil=3, crc=crc, server="news2")
+            self.assertTrue(all(opened(r.body(i))[4] for f in files for i, _ in f), "the other one has them as they were")
             self.control("articles/" + p["id"], fine=1)
         # One that cannot be repaired looks well until it is opened.
         _, files = self.post(trouble="damaged")
