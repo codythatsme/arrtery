@@ -32,6 +32,16 @@ fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { s
             let o = open_with(Shelf { came: came.clone(), made: first.shelf.made.clone() }, first.shelf.last, terms(words))
             if listed(o) != want { return "$kind, stopped at $stop: ${listed(o)}" }
         }
+        // One bit that is not what it was, in what lies in the last of the files. Pieces have no checksum of their own.
+        if kind != "pieces" && kind != "inside" {
+            let hurt = came.clone()
+            let last = hurt.len() - 1
+            let at = hurt[last].bytes.len() * 2 / 5
+            hurt[last].bytes[at] = hurt[last].bytes[at] ^ 16
+            let o = open_all(hurt, words)
+            let fine = if o.trouble is .Some(x) { x.what == .Damaged || (kind == "zip-old-lock" && x.what == .Locked) } else { false }
+            if !fine { return "$kind, damaged: ${o.why()}" }
+        }
         if t.password != "" && open_all(came, ["not this"]).why() != "What.Locked: It is locked, and none of the passwords fits." { return "$kind opens with any password" }
     }
     ""
