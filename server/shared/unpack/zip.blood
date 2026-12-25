@@ -127,7 +127,7 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
     let f = Feed.new(files)
     let plan = Plan.new(w, j)
     for z in list {
-        if z.name.ends_with("/") || (z.name.ends_with("\\") && z.size == 0) { continue }
+        if z.name.ends_with("/") || (z.size == 0 && (z.name.ends_with("\\") || z.about & 16 != 0)) { continue }
         let kind = z.about >> 28
         let why = if !z.unix || kind is 0 | 8 { "" } else if kind == 0xA { "It is a link." } else if kind == 4 { continue } else { "It is a device, not a file." }
         let to = plan.target(mut w, z.name, .Some(z.size), if z.checked { .Crc { want: z.sum } } else { .Nothing }, why)
@@ -137,7 +137,7 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
         loop {
             let d = Drain.new(j, t)
             d.start([to.clone()])
-            let r = try unzip_one(mut f, all, z, mut d, mut w, mut ring)
+            let r = try unzip_one(mut f, all, z, mut d, mut w, mut ring, t.memory)
             let .Err(x) = r else { break }
             if x.what != .Damaged || !locked || ring.fits { fail x.clone() }
             if !ring.next() { fail wrong_password() }
@@ -146,7 +146,7 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
         if locked { ring.fits = true }
     }
 }
-fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut ring: Ring) -> () needs { Folder } fails { Trouble } {
+fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut ring: Ring, memory: u64) -> () needs { Folder } fails { Trouble } {
     let name = f.files[f.files.len() - 1].name.clone()
     if plus(z.at, 30) > all.size { fail cut_off(f.files) }
     let here = all.read(f.files, z.at, 30)?
@@ -165,7 +165,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
                 f.resume(h.at)?
             }
         }
-        return unzip_how(mut f, z, mut d, mut w)?
+        return unzip_how(mut f, z, mut d, mut w, memory)?
     }
     if !ring.any() { fail no_password() }
     if z.strong == 0 {
@@ -181,7 +181,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
             if !ring.next() { fail wrong_password() }
         }
         f.at += 12
-        return unzip_how(mut f, z, mut d, mut w)?
+        return unzip_how(mut f, z, mut d, mut w, memory)?
     }
     let size = 8 + z.strong * 8
     if z.packed < size / 2 + 12 { fail damaged("It ends too early.", name) }
@@ -192,7 +192,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
     f.seal = .Some(Seal.new(secret.tag))
     // The seal at the end is over all of it, so nothing is called whole before that was read.
     d.waits = true
-    unzip_how(mut f, z, mut d, mut w)?
+    unzip_how(mut f, z, mut d, mut w, memory)?
     while !f.ended {
         f.at = f.end
         f.more()?
@@ -201,7 +201,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
     if f.seal is .Some(s) && s.says() != end { fail damaged("The checksum of ${z.name} is wrong.", name) }
     d.finish(mut w)?
 }
-fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
     d.empty_ones(mut w)?
     if d.full() { return }
     match z.how {
@@ -209,7 +209,14 @@ fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work) -> () needs { Fo
         8 => inflate(mut f, mut d, mut w)?
         9 => fail foreign("It is packed as Deflate64.")
         12 => fail foreign("It is packed as BZip2.")
-        14 => fail foreign("It is packed as LZMA in a zip.")
+        14 => {
+            // Two bytes say which program did it and two how much follows: what LZMA has to know.
+            f.want(9)?
+            let front = between(f.view(), 0, 9).to_vec()
+            if le(front, 2, 2) != 5 || front.len() < 9 { fail f.broken() }
+            f.at += 9
+            unlzma(mut f, front.view_of()[4..], mut d, mut w, memory)?
+        }
         93 => fail foreign("It is packed as Zstandard.")
         98 => fail foreign("It is packed as PPMd.")
         _ => fail foreign("It is packed in a way that arrtery does not know.")
