@@ -17,8 +17,11 @@ namespace app
 }
 
 pub shareable service Roots {
-    /// What was at this path the last time. `.None`: nobody has looked yet.
+    /// What was at this path the last time. `.None`: nobody has looked yet. Tasks ask this all the time, so it touches no disk
+    /// and makes nobody look: a look reads a file, and a share that is asked every few seconds never sleeps.
     fn seen(id: str, path: str) -> Option<Seen>
+    /// The same for somebody who sits in front of a page and wants to see it change. When it is old somebody looks again.
+    fn watched(id: str, path: str) -> Option<Seen>
     /// Look again now, and not only when it is time.
     fn look(id: str)
     /// Waits until it was looked at and counted, but no longer than this.
@@ -60,19 +63,13 @@ pub layer Roots.Watched: Roots needs { std.sys.Clock, Bell } {
     let films: std.sync.Channel<bool> = wake_up()
     defer throw_away(move films)
 
-    fn seen(id: str, path: str) -> Option<Seen> {
+    fn watched(id: str, path: str) -> Option<Seen> {
         let w = all.with { mut a => a.of(id) }
         let now = std.sys.Clock.now()
-        if w.busy && now > w.beat + HANGS_NS {
-            let snag = gone(.TimedOut, path, what_is_in(id))
-            return .Some(Seen { path: path.clone(), there: false, videos: if w.seen is .Some(s) { s.videos } else { 0 }, said: snag.said.clone(), snag: .Some(snag) })
-        }
-        let .Some(s) = w.seen else { return .None }
-        if s.path != path { return .None }
-        // While somebody is looking at the page it should not be a minute behind.
         if !w.busy && now > w.beat + OLD_NS { if id == "tv" { nudge(tv) } else { nudge(films) } }
-        .Some(s)
+        last_seen(w, now, id, path)
     }
+    fn seen(id: str, path: str) -> Option<Seen> { last_seen(all.with { mut a => a.of(id) }, std.sys.Clock.now(), id, path) }
     fn look(id: str) {
         all.with { mut a =>
             let w = a.of(id)
@@ -141,6 +138,14 @@ pub layer Roots.Watched: Roots needs { std.sys.Clock, Bell } {
     }
 }
 
+fn last_seen(w: Watched, now: u64, id: str, path: str) -> Option<Seen> {
+    if w.busy && now > w.beat + HANGS_NS {
+        let snag = gone(.TimedOut, path, what_is_in(id))
+        return .Some(Seen { path: path.clone(), there: false, videos: if w.seen is .Some(s) { s.videos } else { 0 }, said: snag.said.clone(), snag: .Some(snag) })
+    }
+    let .Some(s) = w.seen else { return .None }
+    if s.path == path { .Some(s.clone()) } else { .None }
+}
 /// How much room there is changes all the time, and nobody waits for it.
 fn without_room(s: Option<Seen>) -> Option<Seen> { match s { .Some(x) => .Some(Seen { free: .None, ..x.clone() }), .None => .None } }
 fn nothing_seen() -> std.sync.Mutex<Watching> { std.sync.Mutex.new(Watching {}) }
@@ -155,6 +160,8 @@ fn throw_away(move c: std.sync.Channel<bool>) { std.sync.Channel.release(move c)
 
 const DAY_S: u64 = 86_400
 const EVERY_S: u64 = 60
+/// One that is away cannot be kept awake, and somebody waits for it.
+const AWAY_S: u64 = 10
 
 /// What the task remembers between two looks.
 struct Memory { counted: str = "", at: u64 = 0, away: bool = false, judged: Option<u64> = .None }
@@ -164,7 +171,7 @@ pub fn watch(id: str) needs { Roots, Bell, Now, native.Db, native.Disk, std.sys.
     let m = Memory {}
     loop {
         try { watch_once(id, mut m)? } catch { native.DbTrouble { said, .. } => problem("Looking at the folder with your ${what_is_in(id)}: $said") }
-        if !Roots.next(id, EVERY_S) { return }
+        if !Roots.next(id, if m.away { AWAY_S } else { EVERY_S }) { return }
     }
 }
 

@@ -1,0 +1,135 @@
+"""Folders that arrtery is not alone in. Another program puts films there, trades them for sharper ones, gives folders other
+names, and leaves some that nobody else may read. What is there is never fetched again, and nobody is asked about what others do
+every day."""
+import os
+import shutil
+import unittest
+
+from test_fetching import Fetching
+
+KETTLE = "Kettle & Co (2009)"
+
+
+class Neighbours(Fetching):
+    def health(self, root):
+        return next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == root)
+
+    def shut(self, *path):
+        """A folder that another program made under another user."""
+        there = os.path.join(*path)
+        os.chmod(there, 0)
+        self.addCleanup(lambda: os.path.isdir(there) and os.chmod(there, 0o755))
+        return there
+
+    def look_again(self):
+        """Somebody presses "Look again", which is what happens by itself every six hours."""
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.settled()
+
+    def a_later_look(self):
+        """Six hours pass."""
+        self.world("clock", advance=22200)
+        self.look_again()
+
+    def added(self):
+        return self.usenet.given()
+
+
+@unittest.skipIf(os.geteuid() == 0, "nothing is closed to root")
+class Unreadable(Neighbours):
+    def test_what_cannot_be_read_is_said_and_not_fetched_again(self):
+        self.world("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth"], kind="film")
+        self.world("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
+        show = next(d for d in os.listdir(self.tv) if d.startswith("Sable"))
+        film = next(d for d in os.listdir(self.films) if d.startswith("Slow"))
+        closed = [self.shut(self.films, film), self.shut(self.tv, show, "Season 02")]
+        self.look_again()
+        # Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
+        for root, name in (("films", film), ("tv", show + "/Season 02")):
+            said = self.eventually(lambda: self.health(root)["snag"], what="a word about " + name)["said"]
+            self.assertIn("could not be read, so arrtery does not know what is in it: “{}”".format(name), said)
+        self.eventually(lambda: [n for n in self.news() if "went through your folders" in n and "2 folders or videos could not be read" in n])
+        # Somebody asks for them, and for something else.
+        ids = [self.ask_for("slow-thunder"), self.ask_for("sable-junction")]
+        self.ready(self.ask_for("copperwing"))
+        for id, which, name in ((ids[0], "", film), (ids[1], "2x01", show + "/Season 02")):
+            self.eventually(lambda: "It may be in “{}” in your folder".format(name) in (self.units(id)[which]["said"] or ""), what=name)
+        self.never(lambda: [o for o in self.orders()["now"] if o["title"]["id"] in ids], wait=4)
+        self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
+        # Whoever looks after the folders lets arrtery read them. It finds out by itself, long before six hours have passed.
+        for d in closed:
+            os.chmod(d, 0o755)
+        self.world("clock", advance="2m")
+        self.eventually(lambda: self.units(ids[0])[""]["status"] == "here" and self.units(ids[1])["2x01"]["status"] == "here", wait=40)
+        self.eventually(lambda: not self.health("films")["snag"] and not self.health("tv")["snag"])
+        self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
+
+
+class Beside(Neighbours):
+    def test_what_another_program_has_just_put_there_is_not_fetched(self):
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        show = next(d for d in os.listdir(self.tv) if d.startswith("Kettle"))
+        five = next(os.path.join(self.tv, show, "Season 02", f) for f in os.listdir(os.path.join(self.tv, show, "Season 02")) if "S02E05" in f)
+        size = os.path.getsize(five)
+        os.remove(five)
+        self.look_again()
+        self.eventually(lambda: self.recognition()["known"] > 5 and not self.recognition()["busy"])
+        # An hour later the other program has found both, and calls them what it likes.
+        self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100000)
+        self.put(self.tv, show + "/Season 02/Kettle & Co. - S02E05 - Name WEBDL-1080p.mkv", size)
+        film, series = self.ask_for("copperwing"), self.ask_for("kettle-and-co", want="season", season=2)
+        self.ready(film)
+        self.ready(series, "2x05")
+        self.assertEqual(self.added(), {})
+        self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
+        self.assertEqual(len([f for f in self.on_disk(self.tv) if "S02E05" in f]), 1)
+
+    def test_what_comes_while_ours_is_on_its_way_is_not_put_beside_it(self):
+        self.usenet.set(seconds=6)
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.orders()["now"] and self.orders()["now"][0]["status"] == "fetching")
+        self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100000)
+        self.eventually(lambda: self.orders()["now"] == [] and self.units(id)[""]["status"] == "here", wait=60)
+        self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
+        # And what was fetched for nothing does not stay behind.
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
+
+    def test_copies_that_somebody_trades_are_no_question(self):
+        """A season in sharper copies under other names, and one film that was really deleted."""
+        self.world("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth", "copperwing"], kind="film")
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        self.look_again()
+        show = next(d for d in os.listdir(self.tv) if d.startswith("Kettle"))
+        old = [f for f in self.on_disk(self.tv) if "Season 02" in f]
+        self.assertGreater(len(old), 5)
+        for i, f in enumerate(old):
+            code = f.split(" - ")[1]
+            os.remove(os.path.join(self.tv, f))
+            self.put(self.tv, "{}/Season 02/Kettle & Co. - {} - x Bluray-1080p Proper.mkv".format(show, code), 200000 + i)
+        gone = next(f for f in self.on_disk(self.films) if f.startswith("Slow"))
+        shutil.rmtree(os.path.dirname(os.path.join(self.films, gone)))
+        for _ in range(12):
+            self.a_later_look()
+        self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "files"], [])
+        self.assertTrue([n for n in self.news() if n == "{} videos in the folder with shows gave way to other copies of the same.".format(len(old))], self.news())
+        self.assertEqual([n for n in self.news() if "was removed from its folder" in n], ["“{}” was removed from its folder. It is not fetched again unless somebody asks.".format(os.path.basename(gone))])
+
+    def test_a_show_whose_folder_got_another_name_is_not_torn_in_two(self):
+        self.usenet.set(seconds=1)
+        id = self.ask_for("kettle-and-co", want="season", season=1)
+        self.ready(id, "1x01")
+        self.eventually(lambda: self.orders()["now"] == [], wait=60)
+        had = self.on_disk(self.tv)
+        self.assertTrue(all(f.startswith(KETTLE + "/") for f in had), had)
+        self.look_again()
+        named = KETTLE + " {tvdb-900020}"
+        os.rename(os.path.join(self.tv, KETTLE), os.path.join(self.tv, named))
+        self.api("POST", "/api/titles/{}/want".format(id), {"want": "season", "season": 2})
+        self.ready(id, "2x01")
+        self.eventually(lambda: self.orders()["now"] == [], wait=60)
+        self.assertEqual({f.split("/")[0] for f in self.on_disk(self.tv)}, {named})
+        self.assertGreater(len(self.on_disk(self.tv)), len(had))
+
+
+if __name__ == "__main__":
+    unittest.main()

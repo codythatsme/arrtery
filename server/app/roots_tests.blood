@@ -17,3 +17,28 @@ test "an answer waits for a look that began, and not only for one that was asked
         assert std.sys.Clock.now() == then && Roots.seen("films", "/media/films") is .Some(s) && s.there
     } }
 }
+
+/// How long whoever looks at the disk slept, in ms, when somebody has asked how the folder is after a while. It would sleep for a second.
+fn slept(watching: bool) -> u64 needs { Roots, std.sys.Clock } {
+    Roots.begin("films")
+    let _ = Roots.put("films", .Some(Seen { path: "/media/films", there: true }))
+    std.sys.Clock.sleep(std.time.millis(20))
+    for _ in 0..5 { let _ = if watching { Roots.watched("films", "/media/films") } else { Roots.seen("films", "/media/films") } }
+    let at = std.perf.now_ns()
+    let _ = nap()
+    (std.perf.now_ns() - at) / 1_000_000
+}
+fn nap() -> bool needs { Roots } { Roots.next("films", 1) }
+/// Ten minutes pass in it for each second.
+layer Hasty: std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() * 600 }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+test "a disk is looked at more often than usual only while somebody watches the page" {
+    provide { std.sys.Clock.Live, Bell.Silent } { provide { Hasty } { provide { Roots.Watched } {
+        let (task, page) = (slept(false), slept(true))
+        assert "$task ${task >= 900}, $page ${page < 500}" == "$task true, $page true"
+    } } }
+}

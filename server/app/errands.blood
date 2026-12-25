@@ -6,6 +6,8 @@ namespace app
 pub shareable service Errands {
     /// There is something to do for this one now.
     fn wake(who: Hand)
+    /// It should look up, and nothing says that it has everything to do again.
+    fn nudge(who: Hand)
     /// Waits for `wake`, or for so long. False: arrtery is stopping.
     fn rest(who: Hand, ms: u64) -> bool
     /// Whether somebody woke this one since it was last asked.
@@ -40,16 +42,9 @@ pub layer Errands.Handed: Errands {
     }
     fn wake(who: Hand) {
         woken.with { mut w => { if !w.contains(who) { w.push(who) } } }
-        match who {
-            .Shows => nudge(shows)
-            .Films => nudge(films)
-            .Reader => nudge(reader)
-            .Painter => nudge(painter)
-            .Finder => nudge(finder)
-            .Opener => nudge(opener)
-            .Texts => nudge(texts)
-        }
+        ring_for(who, shows, films, reader, painter, finder, opener, texts)
     }
+    fn nudge(who: Hand) { ring_for(who, shows, films, reader, painter, finder, opener, texts) }
     fn rest(who: Hand, ms: u64) -> bool {
         match who {
             .Shows => wait_ms(shows, ms)
@@ -70,6 +65,17 @@ pub layer Errands.Handed: Errands {
         finder.close()
         opener.close()
         texts.close()
+    }
+}
+fn ring_for(who: Hand, shows: std.sync.Channel<bool>, films: std.sync.Channel<bool>, reader: std.sync.Channel<bool>, painter: std.sync.Channel<bool>, finder: std.sync.Channel<bool>, opener: std.sync.Channel<bool>, texts: std.sync.Channel<bool>) {
+    match who {
+        .Shows => nudge(shows)
+        .Films => nudge(films)
+        .Reader => nudge(reader)
+        .Painter => nudge(painter)
+        .Finder => nudge(finder)
+        .Opener => nudge(opener)
+        .Texts => nudge(texts)
     }
 }
 fn nobody_woken() -> std.sync.Mutex<Vec<Hand>> { std.sync.Mutex.new([]) }

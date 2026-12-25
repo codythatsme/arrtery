@@ -43,3 +43,26 @@ test "how far a clock was set forward is what did not pass" {
     assert w.jumped(day + 3_603, 3_703) == 0 && w.jumped(day + 90_006, 3_706) == 86_400
     assert w.jumped(day, 3_709) == 0 && w.jumped(day + 500, 3_712) == 0
 }
+
+/// Like Amsterdam: two hours ahead of UTC in summer, from 01:00 UTC on 28 March 2027, and one hour before that.
+layer InTheNetherlands(now: u64): Now {
+    fn seconds() -> u64 { now }
+    fn running() -> u64 { 0 }
+    fn zone() -> i64 { if now >= SUMMER { 7_200 } else { 3_600 } }
+    fn zone_at(seconds: u64) -> i64 { if seconds >= SUMMER { 7_200 } else { 3_600 } }
+}
+const SUMMER: u64 = 1_806_195_600
+test "a film late on Saturday stays on Saturday when the clocks are changed that night" {
+    // It began at 23:20 on Saturday 27 March, which is 22:20 UTC.
+    let at = SUMMER - 9_600
+    for now in [SUMMER - 3_600, SUMMER + 2 * 86_400, SUMMER + 200 * 86_400] {
+        provide { InTheNetherlands(now) } {
+            let days = by_day([store.Quarter { at, ms: 5_400_000, plays: 1 }, store.Quarter { at: at + 7_200, ms: 600_000, plays: 2 }])
+            let day = day_at(at)
+            assert day_text(day) == "2027-03-27" && days.get_cloned(day) is .Some(d) && d.minutes == 90 && d.plays == 1
+            assert days.get_cloned(day + 1) is .Some(e) && e.minutes == 10 && e.plays == 2
+            // Saturday began at 23:00 UTC, and Monday at 22:00.
+            assert midnight_of(day) == day * 86_400 - 3_600 && midnight_of(day + 2) == (day + 2) * 86_400 - 7_200
+        }
+    }
+}

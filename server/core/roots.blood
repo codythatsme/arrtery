@@ -33,6 +33,7 @@ pub struct Findings {
     resized: Vec<Resized> = []       // another file in the same place
     missed: Vec<Missed> = []              // to be kept as `File.absent`. None of them is treated as deleted
     gone: Vec<FileId> = []                // these records end
+    replaced: Vec<FileId> = []            // so do these: another copy of the same is here, which this very look has seen
     ask: Vec<FileId> = []                 // "Did you remove these?" Nothing happens to them until somebody says so
     left_behind: Vec<FileId> = []         // in the folder that was there before. The owner chose another one, so these records end
 }
@@ -66,12 +67,27 @@ pub fn compare_root(s: Sweep, believed: Vec<File>) -> Findings {
     for i in unclear { if !f.claim(s, believed[i], index, false, mut claimed) { missing.push(i) } }
 
     let blind = s.blind.map({ b => nfc(b) })
-    missing.retain({ i => !is_below(nfc(believed[i].place.path), blind) })
+    // Not seen, and nobody could have.
+    let (lost, left): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in missing { if is_below(nfc(believed[i].place.path), blind) { lost.push(i) } else { left.push(i) } }
+    missing = left
     let fresh: Vec<u64> = []
     for x in index { if !claimed[x.1] { fresh.push(x.1) } }
     find_moves(mut f, s, believed, mut missing, mut fresh)
     f.fresh = fresh.map({ i => s.seen[i].clone() })
 
+    // Whoever looks after the same folder with another program trades copies for sharper ones every day. Nothing is lost then,
+    // however many it is at once, and nobody is asked about it.
+    if !s.first {
+        let away: Set<u64> = Set.new()
+        for i in lost { let _ = away.insert(i) }
+        for i in missing { let _ = away.insert(i) }
+        let here: Set<u64> = Set.new()
+        for i in ours { if !away.contains(i) { for u in believed[i].units { let _ = here.insert(u.n) } } }
+        let rest: Vec<u64> = []
+        for i in missing { if !believed[i].units.is_empty() && believed[i].units.all({ u => here.contains(u.n) }) { f.replaced.push(believed[i].id) } else { rest.push(i) } }
+        missing = rest
+    }
     for i in missing {
         let absent = match believed[i].absent {
             .Some(a) => Absence { since: a.since, looks: std.num.min(a.looks, 1_000) + 1 }
@@ -102,7 +118,7 @@ fn is_alone(missing: u64, of: u64) -> bool { missing <= ALONE && missing < of }
 /// Yes: the records end, and the units are let go, for somebody who deletes ten files does not want them back.
 pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
     let ours = believed.filter({ f => f.place.root == root })
-    let missing = ours.filter({ f => f.suspect() })
+    let missing = ours.filter({ f => f.suspect() && !(f.units.len() > 0 && f.units.all({ u => ours.any({ x => !x.suspect() && x.units.contains(u) }) })) })
     if is_alone(missing.len(), ours.len()) || !missing.any({ f => f.absent is .Some(a) && a.looks >= SURE_AFTER_LOOKS }) { return [] }
     missing.map({ f => f.id })
 }

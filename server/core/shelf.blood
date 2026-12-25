@@ -81,6 +81,11 @@ pub shareable service Library {
     fn is_welcome(order: OrderId) -> bool fails { arrtery.Snag }
     /// Whether a video at this place is on the books: ours, or left to its owner when its title was taken out.
     fn knows(at: arrtery.Place) -> bool fails { arrtery.Snag }
+    /// Whether nobody has looked yet at what the video at this place is: it came there since the root was gone through last, or
+    /// is waiting to be recognised. One that only the owner can name is not new.
+    fn is_new(at: arrtery.Place) -> bool fails { arrtery.Snag }
+    /// Something changed in this root that we did not do. It is gone through as soon as that is possible.
+    fn look_again(root: str) -> () fails { arrtery.Snag }
     /// It never got there and never will.
     fn give_up(filing: Filing) -> () fails { arrtery.Snag }
     /// A copy was not believed because of its length alone. It is remembered for the next one: `Room.measured`.
@@ -157,6 +162,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
         fail arrtery.Snag { cause: .Supply, said: "the downloader says that it is done, and nothing is in the folder where it should be. If your downloads are on a disk of their own, check that the disk is there." }
     }
     let room = Library.room(o.title)?
+    stay_at_home(room)?
     let pieces: Vec<Piece> = []
     let waiting: Vec<(str, u64, str)> = []             // path, size, and what it is called with its folder
     let siblings = siblings_of(name, job)
@@ -226,6 +232,7 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
         let look = Look.from_picture(p.width, p.height)
         let replaces = going.map({ g => g.file.clone() })
         let (to, over) = free_place(room, all, units, look, ending(t.path), replaces)?
+        beside_nobody(o, room, t.units, folder_of(to.path))?
         let file = File {
             id: FileId { n: 0 }, title: o.title, units: t.units.clone(), place: to.clone(), bytes: t.bytes, look, length_ms: p.length_ms,
             credits_ms: p.credits_ms, post: o.post.clone(), group: o.group.clone(), repack: parse.read(o.post).repack, order: .Some(o.id), added: now,
@@ -244,6 +251,28 @@ fn plan_filing(o: Order, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
     }
     if all.len() > 0 { Library.begin(all, [])? }
     all
+}
+/// Another program may have given the folder of this title another name since it was gone through last. Then nothing is put into
+/// a new one that has the old name, or the title lies in two from then on. The next look finds out where it went. When its files
+/// were missed by one already they are gone, and the folder is made again.
+fn stay_at_home(room: Room) needs { Disk, Library } fails { arrtery.Snag } {
+    let home = room.home
+    if !room.files.any({ f => f.place.root == home.root && !f.suspect() && f.place.path.starts_with("${home.path}/") }) { return }
+    if Disk.stat(home)? is .Some(_) { return }
+    Library.look_again(home.root)?
+    fail arrtery.Snag { cause: .Storage, said: "The folder “${home.path}” is not where it was. Somebody may have given it another name, so arrtery looks where it went first." }
+}
+/// And another program may have put the very same thing there a moment ago. What it is, is found out before ours goes beside it.
+fn beside_nobody(o: Order, room: Room, units: Vec<UnitId>, folder: str) needs { Disk, Library, Names } fails { arrtery.Snag } {
+    let at = arrtery.Place { root: room.home.root.clone(), path: folder.clone() }
+    for e in Disk.list(at)? ?? [] {
+        let there = inside(at, e.path)
+        if !is_video(e.path) || room.files.any({ f => same_place(f.place, there) }) || !Library.is_new(there)? { continue }
+        let m = Names.read(o.title, "${name_of(folder)}/${e.path}")?
+        if room.title.name.kind == .Show && !m.units.is_empty() && !m.units.any({ u => units.contains(u) }) { continue }
+        Library.look_again(at.root)?
+        fail arrtery.Snag { cause: .Storage, said: "“${name_of(e.path)}” came into the folder of ${room.title.name.title} meanwhile, and may be the same. arrtery looks at it first." }
+    }
 }
 /// Which files go for one that brings these units: those the order was made to take the place of, and what came from an order
 /// that gave way to it. None that turns out to be sharper than the new one goes, unless the owner saw how sharp it is and

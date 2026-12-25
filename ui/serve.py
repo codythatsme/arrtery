@@ -301,7 +301,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({})
         if bits[0] == "recognition":
             if way == "POST":
-                w.unclear = [u for u in w.unclear if str(u["id"]) != bits[1]]
+                whole = [u["folder"] for u in w.unclear if str(u["id"]) == bits[1] and ask.get("folder")]
+                w.unclear = [u for u in w.unclear if str(u["id"]) != bits[1] and u["folder"] not in whole]
                 return self.json({})
             return self.json(w.recognition())
         if bits == ["find"]:
@@ -386,7 +387,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json(dict(page, unit=int(bits[1]), language=query.get("language", page["language"])))
         if bits == ["languages", "outlook"]:
             known = query.get("subtitles", "").split(",")
-            return self.json(example("outlook.json") if set(known) - {"en", ""} else {"files": 0, "unseen": 0, "per_day": 20, "said": ""})
+            return self.json(example("outlook.json") if set(known) - {"en", ""} else {"files": 0, "texts": 0, "unseen": 0, "per_day": 20, "said": ""})
         if bits[0] == "tracks":
             return self.json({})
         if bits[0] == "units":

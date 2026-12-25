@@ -110,7 +110,9 @@ fn some_of(units: Vec<core.UnitId>, numbers: Vec<u64>) -> Vec<core.UnitId> { num
 /// What a server does that was started just now: it goes through its folders, and looks at its grabber again and again.
 fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core.Ledger, core.Names, app.Roots, app.Puts, app.Errands, app.Doings, app.Bell, app.Now, Steps } fails { native.DbTrouble, arrtery.Snag, std.sys.IoError, std.Malformed } {
     let t = tale(std.sys.Fs.read_text("$top/tale")?)
-    for r in store.roots()? { let _ = app.go_through(r)? }
+    for r in store.roots()? { let _ = app.go_through(r) { => "" }? }
+    // Whoever reads names has asked about what lies there already, and nobody has answered.
+    let _ = native.run(sql"UPDATE newcomer SET asked = 5 WHERE asked IS NULL")?
     provide { Finished(top, t.lends, down(top, t)) } { provide { app.Overheard(1), MortalDisk, MortalLibrary, MortalLedger } { provide { app.Disk.Rooted(true) } { provide { core.Shelf.Filing } {
         for _ in 0u64..12 {
             let r = core.tend(core.ConnectionId { n: 1 }, "k1", app.Now.seconds())
@@ -118,7 +120,7 @@ fn go(top: str) needs { std.sys.Host, native.Db, native.Disk, core.Library, core
             if core.Ledger.running(.None)?.is_empty() { break }
         }
     } } } }
-    for r in store.roots()? { let _ = app.go_through(r)? }
+    for r in store.roots()? { let _ = app.go_through(r) { => "" }? }
     for o in core.Ledger.running(.None)? { say("it is not over: ${if o.hitch is .Some(h) { h.said.clone() } else { "nobody says why" }}")? }
     say("steps ${Steps.taken()}")?
 }

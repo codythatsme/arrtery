@@ -5,12 +5,20 @@ namespace app
 /// Gone through this often when nobody asks for it. More often would keep a disk from ever going to sleep, and what
 /// arrtery puts there itself it knows already.
 const GONE_THROUGH_EVERY: u64 = 6 * 3_600
+/// What could not be read is tried again after so long, and then with everything else. Mostly somebody was just copying, or a
+/// share was slow once. When any of it can be read, all of the root is gone through.
+const BLIND_AGAIN: [u64; 3] = [60, 600, 3_600]
+
+pub bundle Stocking = { native.Db, native.Disk, Roots, Errands, Doings, Peeks, Finds, Calls, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
 
 /// One of these for each root, so that a disk that hangs keeps nobody from the other.
-pub fn keep_stock(id: str) needs { native.Db, native.Disk, Roots, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+pub fn keep_stock(id: str) needs { Stocking } {
     let hand: Hand = if id == "tv" { .Shows } else { .Films }
     let last: Option<(str, u64)> = .None              // which path, and when by the clock that only runs
     let wait: u64 = 200
+    // How often in a row what could not be read was tried again, and when that was.
+    let (tries, tried) = (0u64, 0u64)
+    let top = TopOf {}
     while Errands.rest(hand, wait) {
         wait = 2_000
         try {
@@ -22,20 +30,48 @@ pub fn keep_stock(id: str) needs { native.Db, native.Disk, Roots, Errands, Doing
                 last = .None
                 continue
             }
+            serve_peeks(r, mut top)?
+            let .Some(look) = store.looks()?.find({ l => l.id == id }) else { continue }
             // One that was chosen a moment ago was not gone through, whatever was at that path before.
-            let new = store.looks()?.any({ l => l.id == id && l.swept == 0 })
-            let due = Errands.was_woken(hand) || new || match last {
+            let new = look.swept == 0
+            let again = look.blind > 0 && last is .Some(l) && tries < BLIND_AGAIN.len && Now.running() >= std.num.max(tried, l.1) + BLIND_AGAIN[tries]
+            if again {
+                tries += 1
+                tried = Now.running()
+                again = can_be_read(r, store.blinds(id)?)
+            }
+            let due = Errands.was_woken(hand) || new || look.again || again || match last {
                 .Some(l) => l.0 != r.path || Now.running() >= l.1 + GONE_THROUGH_EVERY
                 .None => true
             }
             if !due { continue }
-            if !go_through(r)? { continue }
+            // Whatever changes from here on is for the next time.
+            store.gone_through(id)?
+            let whole = go_through(r) { =>
+                try {
+                    serve_peeks(r, mut top)?
+                    ""
+                } catch { native.DbTrouble { said, .. } => said }
+            }?
+            if !whole { continue }
+            Peeks.swept(id)
             last = .Some((r.path.clone(), Now.running()))
+            if !again { tries = 0 }
         } catch { native.DbTrouble { said, .. } => {
             problem("Going through the folder with your ${what_is_in(id)}: $said")
             wait = 30_000
         } }
     }
+}
+
+/// Whether anything can be read that could not be when the root was gone through.
+fn can_be_read(r: store.Root, blind: Vec<str>) -> bool needs { std.sys.Fs } {
+    for b in blind {
+        let path = joined(r.path, b)
+        let s = follow(path) ?? continue
+        if s.kind != .Dir || (try std.sys.Fs.list_lossless(path)) is .Ok(_) { return true }
+    }
+    false
 }
 
 /// Whether the owner put shows where films belong. It is said before anybody is asked about each of them.
@@ -44,8 +80,9 @@ fn look_twice(r: store.Root, seen: Vec<core.Entry>) needs { native.Db, Bell } fa
     if store.root_looks_odd(r.id, r.path, odd)? { Bell.changed(["recognition", "folders"]) }
 }
 
-/// False: it was stopped before the end, or the disk is not the one we know after all.
-fn go_through(r: store.Root) -> bool needs { native.Db, native.Disk, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+/// False: it was stopped before the end, or the disk is not the one we know after all. `meanwhile` is called again and again, and
+/// says what is wrong, if anything is.
+fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { native.Db, native.Disk, Errands, Doings, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let id = r.id.clone()
     // What is on the books now is what this look can judge. Whatever is added while it goes on is not.
     let believed = store.files_in_root(id)?
@@ -68,6 +105,8 @@ fn go_through(r: store.Root) -> bool needs { native.Db, native.Disk, Errands, Do
                 try { stock_some(r, std.mem.take(mut pile))? } catch { native.DbTrouble { said, .. } => trouble = said }
             }
         }
+        // Going through a large share takes minutes, and somebody may want to order something meanwhile.
+        if trouble == "" { trouble = meanwhile() }
         Errands.open() && trouble == ""
     }
     if trouble != "" { fail native.DbTrouble { why: .Broken, said: trouble } }
@@ -78,7 +117,7 @@ fn go_through(r: store.Root) -> bool needs { native.Db, native.Disk, Errands, Do
     let now = Now.seconds()
     let snag: Option<arrtery.Snag> = if w.blind.contains("") { .Some(arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(id)} does not answer. $WAITS" }) } else { .None }
     if !w.videos.is_empty() { look_twice(r, w.videos)? }
-    let s = store.take_stock(core.Sweep { root: id, at: now, seen: w.videos.clone(), blind: w.blind.clone(), mark, snag }, w.captions, believed)?
+    let s = store.take_stock(core.Sweep { root: id.clone(), at: now, seen: w.videos.clone(), blind: w.blind.clone(), mark, snag }, w.captions, believed)?
     if s.away != "" { return false }
     let cleared = clear_halves(r, w.halves)?
     if cleared > 0 { note("$cleared half-written copies in ${r.path} were left from when arrtery was stopped, and are gone.") }
@@ -88,9 +127,11 @@ fn go_through(r: store.Root) -> bool needs { native.Db, native.Disk, Errands, Do
         for t in s.titles { if words.len() < 40 { words.push("title:$t") } }
         Bell.changed(words)
     }
+    if s.blind { Bell.changed(["folders", "health", "recognition"]) }
     if s.fresh > 0 || never { Errands.wake(.Reader) }
     if s.left_behind > 0 { note("${s.left_behind} videos were in the folder that you had before ${r.path}, and are forgotten.") }
-    if s.moved + s.gone + s.missed + s.back > 0 { note("In ${r.path}: ${s.moved} moved, ${s.missed} not seen, ${s.back} back, ${s.gone} gone.") }
+    if s.moved + s.gone + s.missed + s.back + s.traded > 0 { note("In ${r.path}: ${s.moved} moved, ${s.missed} not seen, ${s.back} back, ${s.gone} gone, ${s.traded} replaced by others.") }
+    if !w.blind.is_empty() && s.blind { problem(blind_said(id, w.blind)) }
     true
 }
 fn stock_some(r: store.Root, some: Vec<core.Entry>) needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble } {

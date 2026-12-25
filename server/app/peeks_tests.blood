@@ -1,0 +1,49 @@
+namespace app
+
+fn peeked(root: str, title: u64, now: u64) -> str needs { Peeks } { "${Peeks.ask(root, title, now)}".replace("Peek.", "") }
+
+test "somebody is sent once for a title, and what they found holds for a while" {
+    provide { Errands.Handed } { provide { Peeks.Kept } {
+        assert peeked("tv", 1, 100) == "Waiting" && peeked("tv", 1, 101) == "Waiting" && peeked("films", 1, 101) == "Waiting"
+        // Nothing says that all of the root has to be gone through.
+        assert !Errands.was_woken(.Shows)
+        assert Peeks.next("tv") == .Some(1)
+        Peeks.told("tv", 1, .Fine, 102)
+        assert Peeks.next("tv") is .None && Peeks.next("films") == .Some(1)
+        assert peeked("tv", 1, 102 + PEEK_GOOD - 1) == "Fine" && peeked("tv", 1, 102 + PEEK_GOOD) == "Waiting"
+        // What is strange stays so until the root was gone through.
+        Peeks.told("tv", 1, .Strange, 500)
+        assert peeked("tv", 1, 99_999) == "Strange" && Peeks.next("tv") is .None
+        Peeks.swept("films")
+        assert peeked("tv", 1, 99_999) == "Strange"
+        Peeks.swept("tv")
+        assert peeked("tv", 1, 99_999) == "Waiting"
+    } }
+}
+
+/// Whether something is in the folders of a title that arrtery does not know, with these files on the disk.
+fn strange_with(t: core.TitleId, top: str, paths: Vec<str>) -> bool needs { native.Db, Now, std.sys.Fs } fails { native.DbTrouble, std.sys.IoError } {
+    for p in paths { put_file(top, p, 9)? }
+    let r = store.root("films")? ?? return false
+    let was = TopOf {}
+    is_strange_there(r, t, mut was)?
+}
+test "before a film is ordered it is seen that another program has just put it there, whatever it calls the folder" {
+    for (path, strange) in [
+        ("Paper Lanterns (2020)/Paper Lanterns (2020) 1080p.mkv", true), ("Paper.Lanterns.2020.1080p.WEB-GRP/x.mkv", true), ("paper lanterns/film.mkv", true), ("Paper.Lanterns.2020.1080p.mkv", true)
+        ("Paper Lanterns (1999)/x.mkv", false), ("Paper Boats (2020)/x.mkv", false), ("Paper Lanterns (2020)/cover.jpg", false)
+    ] {
+        provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Now.At(TODAY) } {
+            let t = std.r#test.TempDir.with_prefix("arrtery-peek-")?
+            defer t.close()?
+            store.migrate("/nowhere/aside")?
+            store.set_roots([store.Root { id: "films", path: "${t.path()}", mark: "" }], false, 1)?
+            let film = a_film_called("Paper Lanterns", "1")?
+            assert "$path ${strange_with(film, "${t.path()}", [path.clone()])?}" == "$path $strange"
+            // Once it is on the books it is no news.
+            let w = walk("${t.path()}") { _ => true }
+            let _ = store.take_stock(core.Sweep { root: "films", at: 50, seen: w.videos.clone(), mark: .There }, [], [])?
+            assert !strange_with(film, "${t.path()}", [])?
+        } }
+    }
+}

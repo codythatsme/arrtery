@@ -1,0 +1,116 @@
+/// A last look into the folder of a title before anything is fetched for it. arrtery goes through a root every six hours, and
+/// other programs put things there at any time. Only the task of that root touches its disk: whoever wants to order something
+/// asks here, and is called when it is known.
+namespace app
+
+@derive(Copy, Eq, Show) pub enum Peek {
+    Waiting       // nobody has looked yet
+    Strange       // something is there that arrtery does not know. All of the root is gone through before anything is fetched
+    Fine
+}
+struct Peeked { root: str, title: u64, how: Peek, at: u64 }
+
+pub shareable service Peeks {
+    /// How it is in the folder of this title. Nobody has looked of late: somebody is sent there. `now`: the clock that only runs.
+    fn ask(root: str, title: u64, now: u64) -> Peek
+    /// For the task of a root: the next title somebody wants to know about.
+    fn next(root: str) -> Option<u64>
+    fn told(root: str, title: u64, how: Peek, now: u64)
+    /// All of the root was gone through. What was strange there is known now, or was asked about.
+    fn swept(root: str)
+}
+
+/// So long nobody looks again, in seconds. A season is ordered in one go, and not a disk asked for each episode.
+const PEEK_GOOD: u64 = 300
+
+pub layer Peeks.Kept: Peeks needs { Errands } {
+    let all: std.sync.Mutex<Vec<Peeked>> = no_peeks()
+    defer drop_peeks(move all)
+    fn ask(root: str, title: u64, now: u64) -> Peek {
+        let (how, send): (Peek, bool) = all.with { mut a => {
+            a.retain({ p => p.how == .Waiting || p.how == .Strange || (now >= p.at && now < p.at + PEEK_GOOD) })
+            if a.find({ p => p.root == root && p.title == title }) is .Some(p) { return (p.how, p.how == .Waiting) }
+            a.push(Peeked { root: root.clone(), title, how: .Waiting, at: now })
+            (Peek.Waiting, true)
+        } }
+        if send { Errands.nudge(if root == "tv" { .Shows } else { .Films }) }
+        how
+    }
+    fn next(root: str) -> Option<u64> { all.with { mut a => if a.find({ p => p.root == root && p.how == .Waiting }) is .Some(p) { .Some(p.title) } else { .None } } }
+    fn told(root: str, title: u64, how: Peek, now: u64) {
+        all.with { mut a => { if a.find_index({ p => p.root == root && p.title == title }) is .Some(i) { a[i].how = how; a[i].at = now } } }
+    }
+    fn swept(root: str) { all.with { mut a => a.retain({ p => p.root != root || p.how != .Strange }) } }
+}
+fn no_peeks() -> std.sync.Mutex<Vec<Peeked>> { std.sync.Mutex.new([]) }
+fn drop_peeks(move a: std.sync.Mutex<Vec<Peeked>>) { let _ = std.sync.Mutex.into_inner(move a) }
+
+// ---- the look itself
+
+/// The names at the top of a root, for as long as they are asked for again and again.
+struct TopOf { path: str = "", at: u64 = 0, names: Vec<str> = [] }
+const TOP_GOOD: u64 = 20
+
+/// Whoever waits for a word about a title of this root gets it. It takes one listing of the top, and one of each folder that is
+/// the title's.
+fn serve_peeks(r: store.Root, mut top: TopOf) needs { native.Db, Peeks, Finds, Calls, Now, std.sys.Fs } fails { native.DbTrouble } {
+    while Peeks.next(r.id) is .Some(t) {
+        let strange = is_strange_there(r, core.TitleId { n: t }, mut top)?
+        if strange { store.go_through_again(r.id)? }
+        Peeks.told(r.id, t, if strange { .Strange } else { .Fine }, Now.running())
+        Finds.freshen(t)
+        Calls.wake(SEEK_NOW)
+    }
+}
+fn is_strange_there(r: store.Root, t: core.TitleId, mut top: TopOf) -> bool needs { native.Db, Now, std.sys.Fs } fails { native.DbTrouble } {
+    let .Some(f) = store.folio(t)? else { return false }
+    let now = Now.running()
+    if top.path != r.path || now < top.at || now >= top.at + TOP_GOOD {
+        // A disk that is away is somebody else's to say.
+        let l = std.sys.Fs.list_lossless(r.path) catch { std.sys.IoError { .. } => return false }
+        top = TopOf { path: r.path.clone(), at: now, names: l.entries.filter({ e => !is_noise(e.name) }).map({ e => e.name.clone() }) }
+    }
+    let halls = homes_in(f, r.id)
+    // Nobody knows yet where another program would put it, but it is called what it is called.
+    for n in top.names { if !halls.contains(n) && is_about(f, n) { halls.push(n.clone()) } }
+    for h in halls {
+        let books: Map<str, u64> = Map.new()
+        for b in store.on_the_books(r.id, h)? { books.insert(core.nfc(b.path), b.bytes) }
+        for (path, bytes) in videos_at(r.path, h) {
+            let known = books.lookup(core.nfc(path)) ?? { return true }
+            // Another copy in the same place.
+            if known != 0 && known != bytes { return true }
+        }
+    }
+    false
+}
+/// The folders in a root in which a title has something, and the one it was given. A video that lies at the top has none.
+fn homes_in(f: store.Folio, root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if f.title.home is .Some(h) && h.root == root { out.push(h.path.clone()) }
+    for x in f.around.files {
+        if x.place.root != root { continue }
+        let h = core.home_around(f.title.name.kind, x.place.path)
+        if h != "" && !out.contains(h) { out.push(h) }
+    }
+    out
+}
+fn is_about(f: store.Folio, name: str) -> bool {
+    let names: Vec<str> = [f.title.name.title.clone()]
+    for a in f.title.aliases { names.push(a.title.clone()) }
+    for folder in [true, false] {
+        let g = core.guess_of(f.title.name.kind, name, folder)
+        let apart = if g.year is .Some(a) && f.title.name.year is .Some(b) { if a > b { a - b } else { b - a } } else { 0 }
+        if apart <= 1 && names.any({ n => core.same_name(g.title, n) }) { return true }
+    }
+    false
+}
+/// Every video in a folder of a root, or the one that lies there under that very name.
+fn videos_at(root: str, hall: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
+    let path = joined(root, hall)
+    match (try follow(path)) {
+        .Ok(s) => if s.kind == .File { return if core.is_video(hall) { [(hall.clone(), s.len)] } else { [] } }
+        .Err(_) => return []
+    }
+    walk(path) { _ => true }.videos.map({ v => ("$hall/${v.path}", v.bytes) })
+}

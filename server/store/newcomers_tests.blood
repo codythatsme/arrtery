@@ -247,10 +247,10 @@ test "what is in a folder that cannot be read just now stays as it was" {
             let _ = take_stock(core.Sweep { root: "tv", at: 10 + day * D, seen: seen(["x.mkv"]), blind: ["Harbour Lights", "Odd"], mark: .There }, ["x.en.srt"], files_in_root("tv")?)?
         }
         assert paths("tv")? == ["Harbour Lights/S01E01.mkv"] && files_in_root("tv")?.all({ f => !f.suspect() }) && tracks_of(t.n)?.len() == 1 && waiting("tv")? == ["Odd/what.mkv", "x.mkv"]
-        assert looks()?.any({ l => l.id == "tv" && l.blind == "Harbour Lights" })
+        assert looks()?.any({ l => l.id == "tv" && l.blind == 2 }) && blinds("tv")? == ["Harbour Lights", "Odd"]
         // Once it can be read again and is empty, what was in it is missing after all.
         let _ = take_stock(core.Sweep { root: "tv", at: 20 * D, seen: seen(["x.mkv"]), mark: .There }, ["x.en.srt"], files_in_root("tv")?)?
-        assert files_in_root("tv")?.all({ f => f.suspect() }) && tracks_of(t.n)?.is_empty() && waiting("tv")? == ["x.mkv"] && looks()?.all({ l => l.blind == "" })
+        assert files_in_root("tv")?.all({ f => f.suspect() }) && tracks_of(t.n)?.is_empty() && waiting("tv")? == ["x.mkv"] && looks()?.all({ l => l.blind == 0 })
     } }
 }
 test "another folder forgets what was in the old one, and the same library in a new place does not" {
@@ -375,10 +375,12 @@ test "whatever happens to a disk, no record of a file is lost or made up" (seed:
                 continue
             }
             // A record ends only by the rule, and by it alone. Everything else is still there, moved or not.
-            assert after.len() + r.gone == count && r.gone <= 1
+            assert after.len() + r.gone + r.traded == count && r.gone <= 1
             for f in before {
                 let still = after.any({ a => a.id == f.id && a.units == f.units })
-                assert still || (r.gone == 1 && f.absent is .Some(_) && !disk_has(disk, f.place.path))
+                // Another copy of the same, seen by the very same look, says that it was traded.
+                let traded = f.units.all({ u => after.any({ a => a.units.contains(u) && there.any({ e => e.path == a.place.path }) }) })
+                assert still || (!disk_has(disk, f.place.path) && ((r.gone == 1 && f.absent is .Some(_)) || (r.traded > 0 && traded)))
             }
             // Every video that could be seen is known, once: as ours or as a newcomer. Nobody else is.
             for e in there {
@@ -419,5 +421,90 @@ test "a folder nobody can name is asked about, answered, and looked at again" {
         assert tell_newcomer(n.id, guess)? && !tell_newcomer(99, guess)?
         let .Some(again) = get_newcomer(n.id)? else { return }
         assert again.asked is .None && again.told == .Some(guess) && again.tries == 0
+    } }
+}
+
+// ---- beside other programs
+
+test "a season that another program traded for sharper copies ends quietly, and is one line a day" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let old: Vec<core.Entry> = [ core.Entry { path: "Harbour Lights/S01E0$e.720p.mkv", bytes: 700 + e } for e in 1..6u64 ]
+        let _ = look_at("tv", 10, old)?
+        recognise_all(t, 11)?
+        // The first look finds the new ones, and the next that the old ones have been traded.
+        let new: Vec<core.Entry> = [ core.Entry { path: "Harbour Lights/S01E0$e.1080p.mkv", bytes: 900 + e } for e in 1..5u64 ]
+        let first = look_at("tv", 10 + 6 * H, new)?
+        recognise_all(t, 11 + 6 * H)?
+        assert first.missed == 5 && first.traded == 0
+        let second = look_at("tv", 10 + 12 * H, new)?
+        assert second.traded == 4 && !second.asked && files_in_root("tv")?.count({ f => f.suspect() }) == 1
+        // And one more the same day, which makes it five in one line.
+        new[0] = core.Entry { path: "Harbour Lights/S01E01.2160p.mkv", bytes: 5_000 }
+        let _ = look_at("tv", 10 + 18 * H, new)?
+        recognise_all(t, 11 + 18 * H)?
+        let third = look_at("tv", 10 + 24 * H, new)?
+        assert third.traded == 1 && !third.asked && vanished("tv")?.is_empty()
+        assert native.column<str>(sql"SELECT said FROM news WHERE said LIKE '%gave way%'")? == ["5 videos in the folder with shows gave way to other copies of the same."]
+        // The fifth was deleted by somebody, and nobody has to say so.
+        let fourth = look_at("tv", 10 + 3 * D + 12 * H, new)?
+        assert fourth.gone == 1 && !fourth.asked && files_in_root("tv")?.len() == 4
+        assert native.column<u64>(sql"SELECT id FROM unit WHERE let_go IS NOT NULL")? == [5]
+    } }
+}
+test "the folder of a show is where most of it went, also when we put one into the old one meanwhile" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let there: Vec<core.Entry> = [ core.Entry { path: "Harbour Lights/S01E0$e.mkv", bytes: 700 + e } for e in 1..5u64 ]
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 11)?
+        native.run(sql"UPDATE title SET home_root = 'tv', home_path = 'Harbour Lights' WHERE id = ${t.n}")?
+        for e in mut there { e.path = e.path.replace("Harbour Lights/", "Harbour Lights {tvdb-1}/") }
+        native.write { mut tx => put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: [core.UnitId { n: 5 }], place: arrtery.Place { root: "tv", path: "Harbour Lights/S01E05.mkv" }, bytes: 9, added: 12 })? }?
+        there.push(core.Entry { path: "Harbour Lights/S01E05.mkv", bytes: 9 })
+        assert look_at("tv", 20, there)?.moved == 4
+        assert native.value<str>(sql"SELECT home_path FROM title WHERE id = ${t.n}")? == "Harbour Lights {tvdb-1}"
+    } }
+}
+test "what cannot be read is remembered whether or not anything of ours was in it, and said once" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        assert take_stock(core.Sweep { root: "tv", at: 10, seen: [], blind: ["Kettle", "Moth/Season 02"], mark: .There }, [], [])?.blind && blinds("tv")? == ["Kettle", "Moth/Season 02"]
+        let sign = blind_sign()?
+        assert !take_stock(core.Sweep { root: "tv", at: 20, seen: [], blind: ["Moth/Season 02", "Kettle"], mark: .There }, [], [])?.blind && blind_sign()? == sign
+        assert take_stock(core.Sweep { root: "tv", at: 30, seen: [], blind: ["Kettle"], mark: .There }, [], [])?.blind && blinds("tv")? == ["Kettle"] && blinds("films")?.is_empty() && blind_sign()? != sign
+        // It counts as looked into when somebody chooses another folder.
+        set_roots([Root { id: "tv", path: "/elsewhere", mark: "" }], false, 40)?
+        assert blinds("tv")?.is_empty()
+    } }
+}
+test "somebody can ask for a root to be gone through, and it is remembered until that was done" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        go_through_again("tv")?
+        assert looks()?.map({ l => "${l.id} ${l.again}" }) == ["films false", "tv true"]
+        gone_through("tv")?
+        assert !looks()?.any({ l => l.again })
+        // What is on the books below a folder, whatever it is there, and what is new.
+        let _ = look_at("tv", 10, seen(["A/S01E01.mkv|5", "A/Sample/x.mkv|1", "A/odd.mkv|7", "AB/S01E02.mkv|5"]))?
+        let .Some(n) = next_newcomer("tv", 10)? else { return }
+        settle_newcomer(n.id, t, [Placed { path: "A/S01E01.mkv", units: [core.UnitId { n: 1 }] }], [], 11)?
+        let books = on_the_books("tv", "A")?.map({ b => "${b.path} ${b.bytes}" })
+        books.sort()
+        assert books == ["A/S01E01.mkv 5", "A/Sample/x.mkv 1", "A/odd.mkv 7"]
+        assert !is_new_there(arrtery.Place { root: "tv", path: "A/S01E01.mkv" })? && !is_new_there(arrtery.Place { root: "tv", path: "A/Sample/x.mkv" })? && is_new_there(arrtery.Place { root: "tv", path: "AB/S01E02.mkv" })? && is_new_there(arrtery.Place { root: "tv", path: "A/never seen.mkv" })?
+    } }
+}
+test "ten thousand loose films keep nobody else from writing for long" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let there: Vec<core.Entry> = [ core.Entry { path: "Film Number $i (${1950 + i % 70}).mkv", bytes: 1_000 + i } for i in 0..10_000u64 ]
+        let texts: Vec<str> = [ "Film Number $i (${1950 + i % 70}).en.srt" for i in 0..10_000u64 ]
+        let at = std.perf.now_ns()
+        assert stock_early("films", there, 10)? == 10_000
+        let r = take_stock(core.Sweep { root: "films", at: 20, seen: there.clone(), mark: .There }, texts, [])?
+        let ms = (std.perf.now_ns() - at) / 1_000_000
+        // Each name held against all the others took minutes, with the database locked.
+        assert r.fresh == 0 && "$ms ms, ${ms < 20_000}" == "$ms ms, true" && native.value<u64>(sql"SELECT count(*) FROM newcomer")? == 10_000
     } }
 }

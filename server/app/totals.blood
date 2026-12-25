@@ -24,18 +24,17 @@ fn play_totals(req: http.Request) -> http.Response needs { native.Db, Now } fail
     let many = number_asked(q, "days")? ?? DAYS_USUALLY
     if many == 0 || many > DAYS_AT_MOST { fail bad("days", "That is 1 to $DAYS_AT_MOST days.") }
     // An evening belongs to the day that the people here call it by.
-    let zone = Now.zone()
-    let today = std.num.max(Now.seconds().to_i64() + zone, 0).to_u64() / 86_400
+    let today = day_at(Now.seconds())
     let first = today - std.num.min(today, many - 1)
-    let a = store.added_up(std.num.max((first * 86_400).to_i64() - zone, 0).to_u64(), zone, number_asked(q, "who")?, TOTALS_AT_ONCE)?
+    let a = store.added_up(midnight_of(first), number_asked(q, "who")?, TOTALS_AT_ONCE)?
+    let watched = by_day(a.days)
     let days: Vec<DaySaid> = []
     let (minutes, plays): (u64, u64) = (0, 0)
     for day in first..today + 1 {
-        let p = a.days.find({ p => p.day == day })
-        let (m, n): (u64, u64) = if p is .Some(x) { (x.minutes, x.plays) } else { (0, 0) }
-        minutes += m
-        plays += n
-        days.push(DaySaid { day: day_text(day), minutes: m, plays: n })
+        let d = watched.get_cloned(day) ?? DaySaid { day: day_text(day), minutes: 0, plays: 0 }
+        minutes += d.minutes
+        plays += d.plays
+        days.push(d)
     }
     let ids: Vec<u64> = []
     for t in a.titles { if t.title is .Some(id) { ids.push(id) } }

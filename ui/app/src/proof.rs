@@ -662,6 +662,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("unclear-files", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
             m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.name != "holiday 2019").map(|u| format!("folder-{}", u.id)).collect();
         }),
+        Scene::new("unclear-in-a-folder", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
+            m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.folder.is_none()).map(|u| format!("folder-{}", u.id)).collect();
+        }),
         Scene::new("questions-none", Route::Questions),
         Scene::new("naming", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())),
         Scene::new("naming-episode", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {

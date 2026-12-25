@@ -145,11 +145,12 @@ pub fn totals() -> Totals needs { native.Db } fails { native.DbTrouble } {
         (SELECT count(DISTINCT x.unit) FROM file_unit x JOIN file f ON f.id = x.file JOIN title t ON t.id = f.title WHERE t.kind = 'show' AND t.removed IS NULL) AS episodes,
         (SELECT coalesce(sum(f.bytes), 0) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'show' AND t.removed IS NULL) AS show_bytes")?
 }
-@derive(Copy, Eq, Show, sql.Row) pub struct PlayedDay { day: u64, minutes: u64, plays: u64 }
-/// Days on which something was watched, as days since 1970 on the clock of a place that is `zone` seconds ahead of UTC.
+/// What was begun in one quarter of an hour. Which day that is on depends on the clocks on the wall at that moment, and no clock
+/// is ever set by less than this.
+@derive(Copy, Eq, Show, sql.Row) pub struct Quarter { at: u64, ms: u64, plays: u64 }
 /// What was only told by a media server counts as long as the thing is.
-pub fn played_days(since: u64, zone: i64) -> Vec<PlayedDay> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<PlayedDay>(sql"SELECT max(p.began + $zone, 0) / 86400 AS day, sum(${watched_for()}) / 60000 AS minutes, count(*) AS plays FROM play p WHERE p.began >= $since GROUP BY 1 ORDER BY 1")?
+pub fn watched_since(since: u64) -> Vec<Quarter> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Quarter>(sql"SELECT p.began / 900 * 900 AS at, sum(${watched_for()}) AS ms, count(*) AS plays FROM play p WHERE p.began >= $since GROUP BY 1 ORDER BY 1")?
 }
 /// A unit that arrived, or is about to.
 @derive(Eq, Show, sql.Row) pub struct Moment { title: u64, unit: u64, season: Option<u32>, episode: Option<u32>, at: u64, day: str, found: bool }

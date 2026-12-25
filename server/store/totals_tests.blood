@@ -14,14 +14,12 @@ test "what was watched is added up by day, by person and by title" {
             a_play(plex, "4", film, 101 * day + 7_200), a_play(plex, "4", show, 90 * day)
         ])?
         assert tie_loose()? == 3
-        let a = added_up(100 * day, 0, .None, 9)?
-        assert a.days.map({ d => (d.day, d.minutes, d.plays) }) == [(100, 20, 2), (101, 20, 2)]
+        let a = added_up(100 * day, .None, 9)?
+        assert a.days.map({ d => (d.at, d.ms, d.plays) }) == [(100 * day + 3_600, 600_000, 1), (100 * day + 9_000, 600_000, 1), (101 * day, 600_000, 1), (101 * day + 7_200, 600_000, 1)]
         assert a.people.map({ p => (p.name.clone(), p.minutes, p.plays) }) == [("P4", 30, 3), ("P5", 10, 1)]
         assert a.titles.map({ x => (x.title, x.name.clone(), x.minutes, x.plays) }) == [(.None, "A Film", 20, 2), (.Some(t.n), "Harbour Lights", 20, 2)]
-        // An hour further west it was still the day before.
-        assert added_up(100 * day, -7_200, .None, 9)?.days[0].day == 99
-        let one = added_up(100 * day, 0, .Some(a.people[1].id), 9)?
+        let one = added_up(100 * day, .Some(a.people[1].id), 9)?
         assert one.days.len() == 1 && one.people.len() == 1 && one.titles.map({ x => x.name.clone() }) == ["A Film"]
-        assert added_up(100 * day, 0, .None, 1)?.titles.len() == 1 && added_up(200 * day, 0, .None, 9)?.days.is_empty()
+        assert added_up(100 * day, .None, 1)?.titles.len() == 1 && added_up(200 * day, .None, 9)?.days.is_empty()
     } }
 }

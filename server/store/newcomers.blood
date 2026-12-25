@@ -3,10 +3,36 @@ namespace store
 
 // ---- roots
 
-/// What the last look at a root found. `away`: why it could not be seen. "": it could. `blind`: something in it that
-/// leads nowhere, with videos of ours behind it. `odd`: what is in it looks like the other kind.
-@derive(Eq, Show, sql.Row) pub struct Look { id: str, path: str, swept: u64, away: str, since: u64, blind: str, odd: bool }
-pub fn looks() -> Vec<Look> needs { native.Db } fails { native.DbTrouble } { native.rows<Look>(sql"SELECT id, path, swept, away, since, blind, odd FROM root ORDER BY id")? }
+/// What the last look at a root found. `away`: why it could not be seen. "": it could. `blind`: how much in it could not be
+/// looked into. `odd`: what is in it looks like the other kind. `again`: something in it changed that we did not do.
+@derive(Eq, Show, sql.Row) pub struct Look { id: str, path: str, swept: u64, away: str, since: u64, blind: u64, odd: bool, again: bool }
+pub fn looks() -> Vec<Look> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<Look>(sql"SELECT id, path, swept, away, since, (SELECT count(*) FROM blind b WHERE b.root = root.id) AS blind, odd, again FROM root ORDER BY id")?
+}
+/// Folders that could not be read, links that lead nowhere and videos that are listed and cannot be asked about. Nobody knows
+/// what is in them, whether or not we ever had something there. A look at a root that finds them again keeps their number small.
+const BLINDS: str = "
+    CREATE TABLE blind(root TEXT NOT NULL, path TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (root, path)) STRICT, WITHOUT ROWID;
+    ALTER TABLE root ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
+"
+pub fn blinds(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT path FROM blind WHERE root = $root ORDER BY path")? }
+/// How things stand with them, for whoever only wants to know whether that has changed.
+pub fn blind_sign() -> str needs { native.Db } fails { native.DbTrouble } { native.value<str>(sql"SELECT coalesce(count(*) || ' ' || max(since), '') FROM blind")? }
+/// The root is gone through as soon as that is possible.
+pub fn go_through_again(root: str) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE root SET again = 1 WHERE id = $root AND again = 0")? }
+pub fn gone_through(root: str) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE root SET again = 0 WHERE id = $root AND again = 1")? }
+
+/// A video that arrtery has written down anything about: a file, one nobody has put to a title yet, a sample, or one of ours on
+/// its way there. With the size it had, or none.
+@derive(sql.Row) pub struct OnTheBooks { path: str, bytes: u64 }
+pub fn on_the_books(root: str, folder: str) -> Vec<OnTheBooks> needs { native.Db } fails { native.DbTrouble } {
+    let (from, to) = ("$folder/", "${folder}0")
+    native.rows<OnTheBooks>(sql"SELECT path, bytes FROM (SELECT path, bytes FROM file WHERE root = $root UNION ALL SELECT path, bytes FROM newcomer_file WHERE root = $root UNION ALL SELECT path, bytes FROM aside WHERE root = $root UNION ALL SELECT to_path AS path, 0 AS bytes FROM filing WHERE to_root = $root AND done = 0 UNION ALL SELECT path, 0 AS bytes FROM blind WHERE root = $root) WHERE path = $folder OR (path >= $from AND path < $to)")?
+}
+fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.value<bool>(sql"SELECT NOT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM aside WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0)
+        AND NOT EXISTS (SELECT 1 FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE f.root = ${at.root} AND f.path = ${at.path} AND (n.asked IS NOT NULL OR n.left IS NOT NULL))")?
+}
 
 /// Whether it looks as if shows and films changed places. True when that is news. The owner's word outweighs it.
 pub fn root_looks_odd(id: str, path: str, odd: bool) -> bool needs { native.Db } fails { native.DbTrouble } {
@@ -35,8 +61,10 @@ fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db 
     back: u64 = 0
     missed: u64 = 0
     gone: u64 = 0
+    traded: u64 = 0                       // another copy of the same is in their place
     asked: bool = false                   // many are missing, and only the owner can say whether that was meant
     left_behind: u64 = 0                  // in the folder the owner had before, and forgotten
+    blind: bool = false                   // what cannot be looked into is not the same as before
     titles: Vec<u64> = []                 // these have changed
 }
 
@@ -54,6 +82,8 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         return out
     }
     let lost = f.gone.clone()
+    // Reading thousands of names takes a while, and nobody else can write while this does.
+    let bands = bands_around(s.root, s.seen, f.fresh)
     native.write { mut tx =>
         let was: Map<u64, core.File> = Map.new()
         for b in believed { if b.place.root == s.root { was.insert(b.id.n, b.clone()) } }
@@ -96,6 +126,15 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
             out.gone += 1
             touch(mut out.titles, now, id)
         }
+        let traded = 0u64
+        for id in f.replaced {
+            if !unchanged(was, now, id) { continue }
+            touch(mut out.titles, now, id)
+            tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
+            traded += 1
+        }
+        if traded > 0 { tell_traded(mut tx, s.root, traded, s.at)? }
+        out.traded = traded
         for id in f.left_behind {
             if !unchanged(was, now, id) { continue }
             if !replaced { let_go(mut tx, id, s.at)? }
@@ -112,9 +151,10 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
             }
         }
         follow_homes(mut tx, s.root, moves, now)?
-        out.fresh = keep_fresh(mut tx, s, f.fresh)?
+        out.fresh = keep_fresh(mut tx, s, f.fresh, bands)?
         keep_captions(mut tx, s, captions, out.moved > 0 || out.gone > 0)?
-        tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '', came = CASE WHEN known <> path THEN ${s.at} ELSE came END, known = path, blind = ${behind_blind(mut tx, s)?} WHERE id = ${s.root}")?
+        tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '', came = CASE WHEN known <> path THEN ${s.at} ELSE came END, known = path WHERE id = ${s.root}")?
+        out.blind = keep_blind(mut tx, s)?
     }?
     out
 }
@@ -145,6 +185,18 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” was removed from its folder. It is not fetched again unless somebody asks.", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
 }
 
+/// One line a day for all copies that somebody else traded, because some programs do that all the time.
+fn tell_traded(mut tx: native.Tx, root: str, n: u64, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let behind = " in ${folder_word(root)} gave way to other copies of the same."
+    let before = tx.first<LineRow>(sql"SELECT id, said FROM news WHERE at > ${now - std.num.min(now, 86_400)} AND at <= $now AND said LIKE ${"%$behind"} ORDER BY id DESC LIMIT 1")?
+    let all = n
+    if before is .Some(b) {
+        all += std.num.parse_u64(b.said.split(" ")[0]) ?? 0
+        tx.run(sql"DELETE FROM news WHERE id = ${b.id}")?
+    }
+    add_news(mut tx, [core.News { at: now, what: .Here, said: "$all ${if all == 1 { "video" } else { "videos" }}$behind" }])?
+}
+@derive(sql.Row) struct LineRow { id: u64, said: str }
 /// What was in a folder that the owner gave up for another is not fetched again.
 fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file)")?
@@ -157,12 +209,22 @@ fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { n
         tx.run(sql"DELETE FROM title WHERE id = $t AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = $t) AND NOT EXISTS (SELECT 1 FROM want w WHERE w.title = $t) AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.title = $t)")?
     }
 }
-/// The first thing that leads nowhere and has something of ours behind it, for the owner to know.
-fn behind_blind(mut tx: native.Tx, s: core.Sweep) -> str needs { native.Db } fails { native.DbTrouble } {
-    for b in s.blind {
-        if tx.value<u64>(sql"SELECT count(*) FROM (SELECT path FROM file WHERE root = ${s.root} UNION ALL SELECT path FROM newcomer_file WHERE root = ${s.root}) WHERE path = $b OR (path >= ${"$b/"} AND path < ${"${b}0"})")? > 0 { return b.clone() }
+/// What could not be looked into this time. True when that is news.
+fn keep_blind(mut tx: native.Tx, s: core.Sweep) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let now: Set<str> = Set.new()
+    for p in s.blind { let _ = now.insert(p.clone()) }
+    let (had, news): (Set<str>, bool) = (Set.new(), false)
+    for p in tx.column<str>(sql"SELECT path FROM blind WHERE root = ${s.root}")? {
+        if now.contains(p) { let _ = had.insert(p.clone()); continue }
+        tx.run(sql"DELETE FROM blind WHERE root = ${s.root} AND path = $p")?
+        news = true
     }
-    ""
+    for p in s.blind {
+        if had.contains(p) { continue }
+        tx.run(sql"INSERT OR IGNORE INTO blind(root, path, since) VALUES (${s.root}, $p, ${s.at})")?
+        news = true
+    }
+    news
 }
 
 /// The owner says what became of files that vanished together. True: they are gone. False: they will be back.
@@ -182,7 +244,8 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
     all.filter({ f => missing.contains(f.id) })
 }
 
-/// When all of a title's videos went to another folder, that is its folder from now on: what comes next goes there too.
+/// When most of a title's videos went to another folder, that is its folder from now on: what comes next goes there too. Not
+/// all of them have to be there, because arrtery may have put one into the old folder in the meantime.
 fn follow_homes(mut tx: native.Tx, root: str, moves: Vec<core.Moved>, now: Map<u64, core.File>) needs { native.Db } fails { native.DbTrouble } {
     let done: Set<u64> = Set.new()
     for m in moves {
@@ -190,8 +253,9 @@ fn follow_homes(mut tx: native.Tx, root: str, moves: Vec<core.Moved>, now: Map<u
         if !done.insert(f.title.n) { continue }
         let home = core.home_around(kind_of_root(root), m.to.path)
         if home == "" { continue }
-        let all = tx.rows<PlaceRow>(sql"SELECT root, path FROM file WHERE title = ${f.title.n}")?
-        if all.all({ p => p.root == root && p.path.starts_with("$home/") }) {
+        let all = tx.rows<PlaceRow>(sql"SELECT root, path FROM file WHERE title = ${f.title.n} AND absent_since IS NULL")?
+        let there = all.count({ p => p.root == root && p.path.starts_with("$home/") })
+        if there * 2 > all.len() {
             tx.run(sql"UPDATE title SET home_root = $root, home_path = $home WHERE id = ${f.title.n} AND home_path IS NOT NULL")?
         }
     }
@@ -206,7 +270,7 @@ fn follow_homes(mut tx: native.Tx, root: str, moves: Vec<core.Moved>, now: Map<u
 /// Puts videos that no file explains with the others of their folder. Those that are not there any more are laid aside
 /// with what is known of them, as with files: a disk that comes back is not asked about again. They are forgotten after
 /// some looks and days, but never when the owner has said something about them.
-fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>) -> u64 needs { native.Db } fails { native.DbTrouble } {
+fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>, bands: Vec<core.Band>) -> u64 needs { native.Db } fails { native.DbTrouble } {
     let still: Map<str, u64> = Map.new()
     for e in fresh { still.insert(e.path.clone(), e.bytes) }
     for p in tx.column<str>(sql"SELECT path FROM aside WHERE root = ${s.root}")? {
@@ -228,28 +292,33 @@ fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>) -> u64 n
         tx.run(sql"DELETE FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
     }
     tx.run(sql"DELETE FROM newcomer_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at - std.num.min(s.at, SURE_AFTER)} AND newcomer IN (SELECT id FROM newcomer WHERE left IS NULL AND told = '')")?
-    let count = add_fresh(mut tx, s.root, s.seen, fresh, s.at)?
+    let count = add_fresh(mut tx, s.root, bands, fresh, s.at)?
     tidy_newcomers(mut tx)?
     count
 }
-/// `seen`: everything in the same folders, because one file among others is not what it would be alone.
-fn add_fresh(mut tx: native.Tx, root: str, seen: Vec<core.Entry>, fresh: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
+/// What belongs together in the folders at the top that these are in. `seen`: everything in the same folders, because one file
+/// among others is not what it would be alone.
+fn bands_around(root: str, seen: Vec<core.Entry>, fresh: Vec<core.Entry>) -> Vec<core.Band> {
+    if fresh.is_empty() { return [] }
+    let tops: Set<str> = Set.new()
+    for e in fresh { let _ = tops.insert(top_of(e.path)) }
+    core.bands_of(kind_of_root(root), seen.filter({ e => tops.contains(top_of(e.path)) }))
+}
+fn add_fresh(mut tx: native.Tx, root: str, bands: Vec<core.Band>, fresh: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
     // Ours already, on its way to where it was seen, or a sample that was looked at before.
     let dealt: Map<str, u64> = Map.new()
     for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root UNION ALL SELECT f.to_path FROM filing f JOIN orders o ON o.id = f.orders WHERE f.to_root = $root AND f.done = 0 AND o.stage <> 'closed'")? { dealt.insert(p.clone(), std.u64.MAX) }
     for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM aside WHERE root = $root")? { dealt.insert(r.path.clone(), r.bytes) }
     let waiting: Map<str, u64> = Map.new()
-    let tops: Set<str> = Set.new()
     for e in fresh {
         if dealt.get_cloned(e.path) is .Some(bytes) && (bytes == std.u64.MAX || bytes == e.bytes) { continue }
         waiting.insert(e.path.clone(), e.bytes)
-        let _ = tops.insert(top_of(e.path))
     }
     if waiting.len() == 0 { return 0 }
     let known: Map<str, u64> = Map.new()
     for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM newcomer_file WHERE root = $root")? { known.insert(r.path.clone(), r.bytes) }
     let count: u64 = 0
-    for b in core.bands_of(kind_of_root(root), seen.filter({ e => tops.contains(top_of(e.path)) })) {
+    for b in bands {
         // Nobody is asked about a sample or a trailer, and it does not count.
         for e in b.beside {
             if !waiting.contains(e.path) { continue }
@@ -275,11 +344,21 @@ fn add_fresh(mut tx: native.Tx, root: str, seen: Vec<core.Entry>, fresh: Vec<cor
 /// folders of it. Only for a root that was never gone through and has no files on the books, because elsewhere a new
 /// name may be an old file's.
 pub fn stock_early(root: str, seen: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
-    native.write { mut tx =>
-        if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = $root AND swept > 0")? > 0 { return 0 }
-        add_fresh(mut tx, root, seen, seen, at)?
-    }?
+    let (bands, count) = (bands_around(root, seen, seen), 0u64)
+    // All of them may lie loose in one folder. Whoever else has something to write gets a turn in between.
+    let from = 0u64
+    while from < bands.len() {
+        let some = bands.slice(from, std.num.min(from + BANDS_AT_ONCE, bands.len()))
+        from += BANDS_AT_ONCE
+        let theirs: Vec<core.Entry> = []
+        for b in some { theirs.append_cloned(b.videos); theirs.append_cloned(b.beside) }
+        count += native.write { mut tx =>
+            if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = $root AND swept > 0")? > 0 { 0 } else { add_fresh(mut tx, root, some, theirs, at)? }
+        }?
+    }
+    count
 }
+const BANDS_AT_ONCE: u64 = 500
 fn top_of(path: str) -> str { path.split("/")[0].clone() }
 fn kind_of_root(root: str) -> arrtery.Kind { if root == "films" { .Film } else { .Show } }
 
@@ -375,6 +454,10 @@ pub fn asked_newcomers(after: u64, most: u64) -> Vec<Newcomer> needs { native.Db
     native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()} ORDER BY (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
 }
 
+/// How many questions there are about what lies in one folder. Whoever keeps videos of their own there answers them in one go.
+pub fn asked_in(root: str, folder: str) -> u64 needs { native.Db } fails { native.DbTrouble } {
+    if folder == "" { 0 } else { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE root = $root AND folder = $folder AND asked IS NOT NULL AND left IS NULL AND title IS NULL")? }
+}
 pub fn count_asked() -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()}")? }
 
 /// Titles with videos that do not say which episode they are.
@@ -515,8 +598,10 @@ fn keep_captions(mut tx: native.Tx, s: core.Sweep, seen: Vec<str>, again: bool) 
     let mine = core.captions_beside(videos, all)
     mine.retain({ c => c.file.n != 0 })
     let kept: Set<str> = Set.new()
+    let whose: Map<str, u64> = Map.new()
+    for c in mine { whose.insert(c.path.clone(), c.file.n) }
     for r in tx.rows<BesideRow>(sql"SELECT id, file, path FROM track WHERE root = ${s.root} AND path IS NOT NULL")? {
-        if mine.any({ c => c.path == r.path && c.file.n == r.file }) { let _ = kept.insert(r.path.clone()) } else { tx.run(sql"DELETE FROM track WHERE id = ${r.id}")? }
+        if whose.lookup(r.path) == .Some(r.file) { let _ = kept.insert(r.path.clone()) } else { tx.run(sql"DELETE FROM track WHERE id = ${r.id}")? }
     }
     for c in mine { if !kept.contains(c.path) { put_companion(mut tx, s.root, c)? } }
 }

@@ -4,7 +4,7 @@
 /// everything else, so that a back catalogue at a slow site keeps nobody waiting.
 namespace app
 
-pub bundle Seeking = { native.Db, Fetching, Roots, Bell, Now, core.Ledger, core.Sources, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock }
+pub bundle Seeking = { native.Db, Fetching, Peeks, Roots, Bell, Now, core.Ledger, core.Sources, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock }
 
 /// What is remembered of a title for as long as nothing around it changes: when there is something to do about it.
 @derive(Copy) struct Due { changed: u64, next: u64 }
@@ -57,7 +57,7 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
     // Whether there is room for more says when something is asked about, and not whether.
     let full = ab.busy
     ab.busy = false
-    let sign = sign_of(ab)
+    let sign = "${sign_of(ab)}|${store.blind_sign()?}"
     if sign != s.sign {
         s.dues = Map.new()
         s.sign = sign
@@ -183,6 +183,12 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         store.keep_hunts(held_back(f, mine.units(), x))?
         return Considered { next: now + 600, held: .Some(x) }
     }
+    // And nothing that may be where nobody can look.
+    let dark = hidden(f, store.blinds(store.root_of(kind))?)
+    if !dark.is_empty() && !mine.is_empty() {
+        store.keep_hunts(held(f, dark.filter({ d => mine.of(d.0) is .Some(_) })))?
+        mine = mine.among(mine.units().filter({ u => !dark.any({ d => d.0 == u }) }))
+    }
     if mine.is_empty() {
         if fresh { improve(f, ab, all, now)? }
         return Considered { next }
@@ -232,6 +238,16 @@ fn maybe_here(f: store.Folio, strangers: Vec<store.Stranger>) -> Option<store.St
         }
     }
     .None
+}
+/// Units that may be in a folder that cannot be read, and what to say of each.
+fn hidden(f: store.Folio, blinds: Vec<str>) -> Vec<(core.UnitId, str)> {
+    let out: Vec<(core.UnitId, str)> = []
+    if blinds.is_empty() { return out }
+    let homes = homes_in(f, store.root_of(f.title.name.kind))
+    for b in blinds { for u in core.may_hide(f.title, f.units, homes, b) {
+        if !out.any({ x => x.0 == u }) { out.push((u, "It may be in “$b” in your folder, which arrtery cannot read. Nothing is fetched before it can.")) }
+    } }
+    out
 }
 fn held_back(f: store.Folio, units: Vec<core.UnitId>, x: store.Stranger) -> Vec<core.Hunt> {
     let said = "“${x.called}” in your folder may be this. ${if x.asked { "Only you can say so, and nothing is fetched before that." } else { "arrtery looks at it first." }}"
@@ -392,6 +408,11 @@ fn order_from(b: core.Board, held: Vec<Offered>, f: store.Folio) -> Ordered need
     let known = held.filter({ o => b.sources.contains(o.source) })
     let candidates = candidates_in(known, lexicon_of(f)?)
     let verdicts = core.decide(b, candidates)
+    // Something good is there. Before it is ordered somebody looks whether it came into the folder in another way meanwhile. That
+    // takes a moment, and whoever does it calls us.
+    let good: Vec<core.UnitId> = []
+    for v in verdicts { if v.good() && !v.replaces { for u in v.units { if (b.needed.contains(u) || b.again.contains(u)) && !good.contains(u) { good.push(u) } } } }
+    if !good.is_empty() && Peeks.ask(store.root_of(f.title.name.kind), f.title.id.n, Now.running()) != .Fine { return Ordered { placed: core.Placed { left: good }, verdicts, candidates } }
     let work = b.clone()
     let placed = core.order_best(mut work, candidates, verdicts)?
     let units: Vec<core.UnitId> = []

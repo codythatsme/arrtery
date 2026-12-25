@@ -95,6 +95,33 @@ test "subtitles of something else are not taken for a film with a short name" {
         ("Show/Show.S01E02.720p.HDTV-GRP.en.srt", "5?"), ("Show/Show.S01E02.en.hi.srt", "5"), ("Show/Subs/Show.S01E03/2_eng.srt", "6"), ("Show/Show.S01E021.srt", "-")
     ] { assert "$path: ${whose_are(films, path)}" == "$path: $whose" }
 }
+test "ten thousand films in one folder, each with subtitles, are no more work than in folders of their own" {
+    let (films, texts): (Vec<File>, Vec<str>) = ([], [])
+    for i in 0..10_000u64 {
+        films.push(a_file_at(i + 1, "All/Film Number $i (${1950 + i % 70}).mkv"))
+        texts.push("All/Film Number $i (${1950 + i % 70}).en.srt")
+    }
+    let at = std.perf.now_ns()
+    let found = captions_beside(films, texts)
+    assert found.len() == 10_000 && found.all({ c => c.sure }) && found[7].file.n == 8
+    let bands = bands_of(.Film, films.map({ f => Entry { path: f.place.path.clone(), bytes: 1_000 } }))
+    let ms = (std.perf.now_ns() - at) / 1_000_000
+    // Each with all the others would be a hundred million comparisons, and minutes.
+    assert bands.len() == 10_000 && "$ms ms, ${ms < 10_000}" == "$ms ms, true"
+}
+test "what may be in a folder that cannot be read" {
+    let film = a_film(1)
+    let units: Vec<Unit> = [a_unit(film, 1, .Unknown)]
+    for (blind, hides) in [("Paper Lanterns (2024)", true), ("Drama/Paper.Lanterns.2024.1080p-GRP", true), ("Paper Lanterns (2024)/Paper Lanterns.mkv", true), ("Paper Lanterns.mkv", true), ("Paper Lanterns (2001)", false), ("Paper", false), ("Drama", false), ("Paper Lanterns (2024)/Extras", false), ("Paper Lanterns (2024)/Subs/2_nl.srt", false)] {
+        assert "$blind ${!may_hide(film, units, [], blind).is_empty()}" == "$blind $hides"
+    }
+    let show = a_show(1)
+    let all: Vec<Unit> = [an_episode(show, 1, 1), an_episode(show, 1, 2), an_episode(show, 2, 1)]
+    for (blind, homes, hides) in [
+        ("Harbour Lights (2021)", [""].to_vec(), "101 102 201"), ("Harbour Lights (2021)/Season 02", [""], "201"), ("Harbour Lights (2021)/Season 1", [""], "101 102"), ("Harbour Lights (2021)/S01E02.mkv", [""], "102"), ("Harbour Lights (2021)/Season 01/x.mkv", [""], "101 102")
+        ("Harbour Lights (2021)/Specials", [""], ""), ("Harbour Lights (2021)/Season 01/Subs", [""], ""), ("Harbour.Lights.S02.1080p-GRP", [""], "201"), ("Other Show/Season 02", [""], ""), ("hl/s2", ["hl"], "201"), ("hl/Season 2", ["hl"], "201"), ("hl2/Season 2", ["hl"], "")
+    ] { assert "$blind: ${std.text.join(may_hide(show, all, homes, blind).map({ u => "${u.n}" }), " ")}" == "$blind: $hides" }
+}
 /// "1", "1?" when it is only likely, or "-" for nobody's.
 fn whose_are(films: Vec<File>, captions: str) -> str {
     let found = captions_beside(films, [captions.clone()])
