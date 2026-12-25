@@ -237,6 +237,32 @@ class Servers(Ours):
         self.world("clock", advance="1h")
         self.ready(id)
 
+    def test_one_that_lets_us_in_and_then_refuses_blames_no_upload(self):
+        """It takes the password, and says each time it is asked for something that there is nothing more, or that it is not well."""
+        for title, says, cause in (("copperwing", "502 Download limit reached", "offline"), ("slow-thunder", "400 Service temporarily unavailable", "offline"), ("two-moons", "503 Timeout, try again", "offline")):
+            with self.subTest(says):
+                self.world("news", server="news", body=says)
+                before = self.news_of()["ever_open"]
+                id = self.ask_for(title)
+                self.assertEqual(self.eventually(lambda: self.snag(), wait=40)["cause"], cause)
+                self.never(lambda: self.blamed(), wait=3)
+                self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
+                # Each of its connections finds out, and after that one at a time.
+                self.assertLessEqual(self.news_of()["ever_open"], before + 24)
+                self.world("news", server="news", body="none")
+                self.eventually(lambda: self.snag() is None or not self.world("clock", advance="5m"), wait=60, every=1, what="it to be well again")
+                self.ready(id)
+        self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1, 1]))
+
+    def test_one_that_cannot_say_what_it_has_or_says_the_wrong_thing_is_sent_for_it(self):
+        """Some old ones do not know the question, and some say that they lack what they have."""
+        for title, says in (("copperwing", "500 Unknown command"), ("slow-thunder", "430 no such article")):
+            with self.subTest(says):
+                self.world("news", server="news", stat=says)
+                p = self.show(title)
+                self.is_what_was_posted(self.ready(self.ask_for(title))["file"]["path"], p["id"])
+        self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1]))
+
     def test_a_number_of_gigabytes_is_kept_to(self):
         """What somebody bought, by our own count, which goes on after a restart."""
         self.servers(allowance="0.0001")

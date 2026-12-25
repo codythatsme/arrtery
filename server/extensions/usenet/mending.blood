@@ -68,17 +68,33 @@ fn dare(own: str, board: std.sync.Mutex<Board>, key: u64) -> bool needs { arrter
     let fine = board.with { mut b => b.dared(key) }
     // Without having written it down nobody begins. The disk is in trouble then, and it is tried again.
     let written = (try write_down(own, board, key, "mending")) is .Ok(_)
-    if fine && !written { board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].busy = false; b.jobs[i].kept.tries -= 1; b.jobs[i].unwritten = true } } } }
+    if fine && !written { board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].busy = false; b.jobs[i].not_this_time() } } } }
     fine && written
 }
 fn Board.dared(mut b: Board, key: u64) -> bool {
     let i = b.find(key) ?? return false
-    b.jobs[i].kept.tries += 1
+    // One that was being mended when its list was opened counts once and not twice.
+    if !b.jobs[i].unproven { b.jobs[i].kept.tries += 1 }
+    b.jobs[i].unproven = true
     if b.jobs[i].kept.tries <= MOST_TRIES { return true }
     b.jobs[i].busy = false
+    b.jobs[i].unproven = false
     b.jobs[i].unwritten = true
     b.jobs[i].fail_with(.Unfit, "arrtery ended several times while it was at it, so it leaves it alone.")
     false
+}
+/// Nothing came of it, and that was not its fault.
+fn Job.not_this_time(mut j: Job) {
+    if !j.unproven { return }
+    j.unproven = false
+    j.kept.tries -= std.num.min(j.kept.tries, 1)
+    j.unwritten = true
+}
+/// It got somewhere, and did not end us.
+fn Job.proves_itself(mut j: Job) {
+    j.unproven = false
+    j.kept.tries = 0
+    j.unwritten = true
 }
 fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs { arrtery.Bench, std.sys.Clock } {
     let now = wall()

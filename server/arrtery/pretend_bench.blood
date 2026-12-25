@@ -6,6 +6,7 @@ pub struct PretendDisk {
     files: Map<str, PretendFile> = Map.new()      // by "Work/k3-1/film.mkv"
     away: Option<Shelf> = .None
     free: u64 = 1_000_000_000_000
+    quota: Option<u64> = .None                    // no more than that is taken, whatever is said to be free
     changes: Option<u64> = .None                  // after so many more nothing changes any more, as when somebody is killed right then
     priv open: Vec<(u64, str)> = []
     priv last: u64 = 0
@@ -109,6 +110,11 @@ priv fn PretendDisk.put(mut d: PretendDisk, s: Sheet, at: u64, bytes: [u8]) fail
     d.change()?
     if bytes.len > d.free { fail Snag { cause: .Storage, said: "There is no space left." } }
     let f = d.files.get_cloned(k) ?? PretendFile {}
+    if d.quota is .Some(most) {
+        // What nobody wrote takes no room, and a pretend film has no nought in it for long.
+        let held = d.files.values().fold(0u64, { (n: u64, f: PretendFile) -> u64 => n + f.bytes.count({ b => b != 0 }) })
+        if held + bytes.len > most { fail Snag { cause: .Storage, said: "There is no space left." } }
+    }
     f.grow(at + bytes.len)
     for i in 0..bytes.len { f.bytes[at + i] = bytes[i] }
     d.written += bytes.len

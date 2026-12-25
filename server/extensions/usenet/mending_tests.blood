@@ -11,3 +11,47 @@ test "a folder's name has the order's number, and nothing that a disk refuses" {
     assert folder_for("Paper: Lanterns / 2024?", "k3-17") == "Paper_ Lanterns _ 2024_.[k3-17]" && folder_for("..", "k3-17") == "arrtery.[k3-17]" && folder_for("[grp] x", "a") == "_grp_ x.[a]"
     assert folder_for("ü".repeat(300), "k3-17").len() < 200
 }
+
+/// An order of which all has come, and nothing is settled yet. It is mended, and the power goes after so many changes of the
+/// disk. Answers whether anybody had written down that its files may have other names by now, and whether the film is still there.
+fn half_mended(changes: u64) -> (bool, bool) needs { std.sys.Clock, std.tasks.Tasks } {
+    let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+    let board = std.sync.Mutex.new(Board.of([]))
+    board.with { mut b => {
+        b.jobs.push(job_of("k1-1", 1, [("a.mkv", 3)], 1))
+        let p = std.mem.take(mut b.jobs[0].post) ?? return
+        while p.next(0, ONE) is .Some(a) { comes(mut p, a, "") }
+        b.jobs[0].post = .Some(p)
+        b.jobs[0].stage = .Mending { doing: "" }
+    } }
+    let film = film(2_700, 1)
+    let r = try { provide { arrtery.Bench.Pretend(disk) } {
+        write_kept("c1", Kept { id: "k1-1", title: "x", seq: 1, stage: "mending" })?
+        let s = arrtery.Bench.open(coming("c1", "k1-1").below(IN).below("a.mkv"), 2_700)?
+        arrtery.Bench.write(s, 0, film)?
+        arrtery.Bench.close(s)
+        std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(changes) } }
+        let k: Option<Kept> = board.with { mut b => .Some(b.jobs[0].kept.clone()) }
+        if k is .Some(k) { let _ = try mend_it(k, board) }
+        std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .None; d.power_cut() } }
+        read_kept("c1")?.any({ k => k.touched })
+    } }
+    let there = std.sync.Shared.with_mutex(disk) { mut d => d.names().any({ n => n.starts_with("Work/") && d.read(arrtery.Spot { shelf: .Work, path: n["Work/".len()..].clone() }) == film }) }
+    std.sync.Shared.release_mutex(move disk)
+    close_board(move board)
+    (r.ok() ?? false, there)
+}
+fn mend_it(k: Kept, board: std.sync.Mutex<Board>) -> End needs { arrtery.Bench, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } {
+    provide { Watched(board, 1, LONGEST_NS), Written("c1", board, 1) } { mend_one("c1", k, board, 1)? }
+}
+test "before any file gets another name all of them are on the disk for good" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (before, after) = (0u64, 0u64)
+        for n in 0..40u64 {
+            let (touched, there) = half_mended(n)
+            assert "$n $touched ${there || !touched}" == "$n $touched true"
+            if touched { after += 1 } else { before += 1 }
+        }
+        assert before > 2 && after > 10
+    }
+}
