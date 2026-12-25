@@ -477,6 +477,24 @@ class Keeping(Library):
     def later(self, much="7h"):
         self.world("clock", advance=much)
 
+    def test_videos_of_somebodys_own_are_one_answer(self):
+        """A folder with clips among the films. Each is a question, and one word settles all of them, also for what comes later."""
+        clips = ["the boat.mp4", "uncle falls in.mp4", "beach day.mp4", "grandma sings.mov", "snow on the shed.mp4", "first steps.mp4", "garden party.avi", "the long drive home.mp4"]
+        for i, c in enumerate(clips):
+            self.put(self.films, "Home videos/" + c, 1000 + i)
+        self.put(self.films, "Nobody Knows This One (1931).mkv")
+        self.choose()
+        r = self.eventually(lambda: (lambda r: r if len(r["unclear"]) + r["more"] == 9 else None)(self.recognition()), wait=60)
+        clip = next(u for u in r["unclear"] if u["name"] in clips)
+        self.assertEqual((clip["folder"], clip["path"]), ("Home videos", os.path.join(self.films, "Home videos", clip["name"])))
+        self.assertEqual({u["folder"] for u in r["unclear"] if u["name"] not in clips}, {None} if any(u["name"] not in clips for u in r["unclear"]) else set())
+        self.api("POST", "/api/recognition/{}".format(clip["id"]), {"never": True, "folder": True})
+        self.assertEqual([u["name"] for u in self.recognition()["unclear"]], ["Nobody Knows This One (1931).mkv"])
+        self.put(self.films, "Home videos/the wedding.mp4", 5)
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.settled()
+        self.assertEqual(len(self.recognition()["unclear"]), 1)
+
     def test_moved_new_and_gone(self):
         k = self.title("Kettle & Co.")
         units = {u["id"]: u["status"] for s in k["seasons"] for u in s["units"]}

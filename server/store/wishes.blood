@@ -31,6 +31,7 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
     let wishes = all.map({ w => arrtery.Wish { key: "$part ${w.key}", ..w.clone() } })
     // A look that brings nothing new writes nothing. It is only a look, every few minutes, and a disk may be asleep.
     if !brings_news(connection, wishes, now)? { return Heeded {} }
+    let large = is_large(connection, wishes, now)?
     native.write { mut tx =>
         let out = Heeded { changed: true }
         let lines: Vec<Outcome> = []
@@ -44,7 +45,7 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
         let others = elsewhere(mut tx, connection)?
         let h = core.hear(known, wishes, now)
         let state = list_state_in(mut tx, connection)?
-        add_new(mut tx, connection, wishes, h.new, others, state, leads, now, mut out, mut lines)?
+        add_new(mut tx, connection, wishes, h.new, others, state, large, leads, now, mut out, mut lines)?
         if state.how == .All { take_up_passed(mut tx, connection, wishes, leads, now, mut out, mut lines)? }
         for i in h.again {
             let w = wishes[i]
@@ -60,13 +61,13 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.Wish>, leads: Leads, no
             let ids = std.json.encode(pair_docs(w.name.ids))
             tx.run(sql"UPDATE wish SET standing = 'nameless', passed = 0, want = NULL, heard = $now, missed = 0, tries = 0, next = 0, said = 0, name = ${w.name.title}, year = ${w.name.year}, ids = CASE WHEN $ids = '[]' THEN ids ELSE $ids END WHERE key = ${w.key}")?
             let name = if w.name.ids.is_empty() && rows.get_view(w.key) is .Some(r) { r.label()? } else { w.name.clone() }
-            if !name.ids.is_empty() { settle_wish(mut tx, w.key, name, leads, now, mut out, mut lines)? }
+            if !name.ids.is_empty() { settle_wish(mut tx, w.key, name, leads, false, now, mut out, mut lines)? }
         }
         for i in h.named {
             let w = wishes[i]
             if w.name.ids.is_empty() { continue }
             tx.run(sql"UPDATE wish SET ids = ${std.json.encode(pair_docs(w.name.ids))}, name = ${w.name.title}, year = ${w.name.year} WHERE key = ${w.key}")?
-            settle_wish(mut tx, w.key, w.name, leads, now, mut out, mut lines)?
+            settle_wish(mut tx, w.key, w.name, leads, state.how == .All, now, mut out, mut lines)?
         }
         for k in h.back { tx.run(sql"UPDATE wish SET missed = 0 WHERE key = $k")? }
         for k in h.missed { tx.run(sql"UPDATE wish SET since = CASE WHEN missed = 0 THEN $now ELSE since END, missed = missed + 1 WHERE key = $k")? }
@@ -87,7 +88,7 @@ struct ListState { how: core.Beginning, began: u64 }
 @derive(sql.Row) struct ListStateRow { how: str, began: u64 }
 fn list_state_in(mut tx: native.Tx, connection: u64) -> ListState needs { native.Db } fails { native.DbTrouble } {
     let r = tx.first<ListStateRow>(sql"SELECT how, began FROM list_state WHERE connection = $connection")? ?? ListStateRow { how: "", began: 0 }
-    ListState { how: core.Beginning.from_text(r.how) ?? .Usual, began: r.began }
+    ListState { how: core.Beginning.from_text(r.how) ?? .Careful, began: r.began }
 }
 /// What the owner says about what was on a list before arrtery looked at it. Said later, it holds from the next look on.
 pub fn begin_list(connection: u64, how: core.Beginning) needs { native.Db } fails { native.DbTrouble } {
@@ -98,7 +99,7 @@ pub fn begin_list(connection: u64, how: core.Beginning) needs { native.Db } fail
 @derive(sql.Row) struct BegunRow { connection: u64, how: str, passed: u64 }
 pub fn lists_begun() -> Vec<ListBegun> needs { native.Db } fails { native.DbTrouble } {
     native.rows<BegunRow>(sql"SELECT s.connection, s.how, (SELECT count(*) FROM wish w WHERE w.connection = s.connection AND w.passed = 1 AND w.standing <> 'gone') AS passed FROM list_state s ORDER BY s.connection")?
-        .map({ r => ListBegun { connection: r.connection, how: core.Beginning.from_text(r.how) ?? .Usual, passed: r.passed } })
+        .map({ r => ListBegun { connection: r.connection, how: core.Beginning.from_text(r.how) ?? .Careful, passed: r.passed } })
 }
 /// The owner wants them after all.
 fn take_up_passed(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
@@ -107,13 +108,13 @@ fn take_up_passed(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>,
         // By now others may have a number for it.
         let name = if w.name.ids.is_empty() { r.label()? } else { w.name.clone() }
         tx.run(sql"UPDATE wish SET passed = 0, standing = 'nameless', heard = $now, tries = 0, next = 0, ids = ${std.json.encode(pair_docs(name.ids))} WHERE key = ${r.key}")?
-        if !name.ids.is_empty() { settle_wish(mut tx, r.key, name, leads, now, mut out, mut lines)? }
+        if !name.ids.is_empty() { settle_wish(mut tx, r.key, name, leads, true, now, mut out, mut lines)? }
     }
 }
 
 /// Those nobody has heard of before: they are settled, or left alone when they were there before arrtery. `new`: their places
 /// in `wishes`.
-fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>, heard: Vec<u64>, others: Set<str>, state: ListState, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
+fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>, heard: Vec<u64>, others: Set<str>, state: ListState, large: bool, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
     let new = heard.filter({ i => !others.contains(wishes[i].key) })
     let first = state.began == 0
     if first { tx.run(sql"INSERT INTO list_state(connection, began) SELECT id, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET began = excluded.began")? }
@@ -128,11 +129,29 @@ fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>, heard:
         let w = wishes[i]
         let who = person_in(mut tx, connection, w.who, true)?
         let own = tx.value<bool>(sql"SELECT owner FROM requester WHERE id = $who")?
-        let passed = state.how.passes(own, first, new.len(), strangers.contains(w.who.id), theirs.lookup(w.who.id) ?? 0)
+        let passed = state.how.passes(own, first, new.len(), large, strangers.contains(w.who.id), theirs.lookup(w.who.id) ?? 0)
         let standing = if passed { "at_hand" } else { "nameless" }
         tx.run(sql"INSERT INTO wish(key, connection, who, kind, name, year, ids, fleeting, standing, heard, passed) VALUES (${w.key}, $connection, $who, ${kind_word(w.name.kind)}, ${w.name.title}, ${w.name.year}, ${std.json.encode(pair_docs(w.name.ids))}, ${w.fleeting}, $standing, $now, $passed)")?
-        if passed { out.passed += 1 } else if !w.name.ids.is_empty() { settle_wish(mut tx, w.key, w.name, leads, now, mut out, mut lines)? }
+        if passed { out.passed += 1 } else if !w.name.ids.is_empty() { settle_wish(mut tx, w.key, w.name, leads, first && state.how == .All, now, mut out, mut lines)? }
     }
+}
+
+/// Whether what is on a list that nobody has looked at yet takes more room than a few films, or has a show on it of which some is
+/// here. Of what is not in the library nobody knows how much there is, so it counts as what such things usually are.
+fn is_large(connection: u64, wishes: Vec<arrtery.Wish>, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let state = native.read { mut tx => list_state_in(mut tx, connection)? }?
+    if state.began > 0 || state.how != .Careful { return false }
+    let (q, sum) = (quality()?, 0u64)
+    for w in wishes {
+        if !w.who.own { continue }
+        let kind = w.name.kind
+        let ours: Option<Folio> = if titled(kind, w.name.ids)? is .Some(t) { folio(t)? } else { .None }
+        if ours is .Some(f) && !f.removed && !f.units.is_empty() {
+            if kind == .Show && !f.around.files.is_empty() && !core.is_all_here(f.title, f.units, f.around.files, now) { return true }
+            sum = std.u64.saturating_add(sum, core.likely_bytes(f.title, f.units, f.around.files, q.of(kind, f.title.choice), now))
+        } else { sum = std.u64.saturating_add(sum, core.rough_bytes(kind, if kind == .Film { 1 } else { core.EPISODES_USUALLY }, 0, q.of(kind, .None))) }
+    }
+    sum > core.A_FEW_BYTES
 }
 
 /// Whether there is anything to write down: the same questions as in `heed`, without a pen.
@@ -169,11 +188,14 @@ fn adopt(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Wish>) needs { 
 }
 
 /// Something to be said about a wish, once all of them are through.
-/// `kept_away`: what the owner had let go of does not come back because of it.
-struct Outcome { who: u64, title: u64, name: str, ruling: core.Ruling, want: u64, kept_away: bool = false }
+/// `kept_away`: what the owner had let go of does not come back because of it. `from_now`: some of the show is here, so it is
+/// about what comes out from now on.
+struct Outcome { who: u64, title: u64, name: str, ruling: core.Ruling, want: u64, kept_away: bool = false, from_now: bool = false }
 
-/// It is known which title somebody means. Gives it to them, asks the owner, or does nothing because it is here.
-fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
+/// It is known which title somebody means. Gives it to them, asks the owner, or does nothing because it is here. `whole`: the
+/// owner said that they want everything on the list. Otherwise a show of which some is here is on it because somebody watches
+/// it, and most people keep only the last season of those: then the wish is about what comes out from now on.
+fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, whole: bool, now: u64, mut out: Heeded, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = tx.first<WishRow>(sql"SELECT ${wish_columns()} FROM wish WHERE key = $key")? else { return }
     let had = titled_by(mut tx, name.kind, name.ids)?
     // One that is only waiting to be thrown away was not there.
@@ -205,12 +227,13 @@ fn settle_wish(mut tx: native.Tx, key: str, name: arrtery.Name, leads: Leads, no
     // whoever still has some of it has it on the list for the rest. Then only a word in arrtery brings back what was let go.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${id.n}")? + 1)
     let back = !let_go || (f.around.files.is_empty() && !(r.off > 0 && now < r.off + core.SLIP_FOR))
-    let want = tx.value<u64>(sql"INSERT INTO want(title, who, part, answer, at, key, back) VALUES (${id.n}, ${r.who}, 'all', ${answer_word(answer)}, $at, $key, $back) RETURNING id")?
+    let from_now = ruling == .Yes && !whole && name.kind == .Show && !f.around.files.is_empty()
+    let want = tx.value<u64>(sql"INSERT INTO want(title, who, part, answer, at, key, back) VALUES (${id.n}, ${r.who}, ${if from_now { "new" } else { "all" }}, ${answer_word(answer)}, $at, $key, $back) RETURNING id")?
     tx.run(sql"UPDATE wish SET standing = 'taken', want = $want, made = $made, verdict = CASE WHEN verdict = 'removed' THEN '' ELSE verdict END WHERE key = $key")?
     if !out.titles.contains(id.n) { out.titles.push(id.n) }
     if ruling == .Yes { out.granted += 1 }
     if ruling == .Ask { out.asked += 1 }
-    if ruling != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want, kept_away: ruling == .Yes && !back }) }
+    if ruling != .No { lines.push(Outcome { who: r.who, title: id.n, name: f.title.name.title.clone(), ruling, want, kept_away: ruling == .Yes && !back, from_now }) }
 }
 @derive(Copy, sql.Row) struct PersonRow { owner: bool, trusted: bool }
 
@@ -275,7 +298,7 @@ fn tell_of(mut tx: native.Tx, lines: Vec<Outcome>, now: u64) needs { native.Db }
             add_news(mut tx, [core.News { at: now, what: .Asked, said: "$person asked for ${mine.len()} films and shows.$rest" }])?
             continue
         }
-        for l in mine { add_news(mut tx, [core.News { at: now, what: .Asked, said: if l.ruling == .AtHand { "${core.ended("$person asked for ${l.name}")} It is here already." } else if l.kept_away { "${core.ended("$person asked for ${l.name}")} What you let go of it stays away, unless you ask for it in arrtery." } else { core.ended("$person asked for ${l.name}") }, title: .Some(core.TitleId { n: l.title }) }])? }
+        for l in mine { add_news(mut tx, [core.News { at: now, what: .Asked, said: if l.ruling == .AtHand { "${core.ended("$person asked for ${l.name}")} It is here already." } else if l.from_now { "${core.ended("$person asked for ${l.name}")} Some of it is here, so arrtery fetches what comes out from now on. For the rest, ask on the page of the show." } else if l.kept_away { "${core.ended("$person asked for ${l.name}")} What you let go of it stays away, unless you ask for it in arrtery." } else { core.ended("$person asked for ${l.name}") }, title: .Some(core.TitleId { n: l.title }) }])? }
     }
 }
 
@@ -330,7 +353,7 @@ pub fn name_wish(key: str, name: Option<arrtery.Name>, next: u64, leads: Leads, 
         }
         tx.run(sql"UPDATE wish SET ids = ${std.json.encode(pair_docs(n.ids))}, year = ${n.year} WHERE key = $key")?
         let lines: Vec<Outcome> = []
-        settle_wish(mut tx, key, n, leads, now, mut out, mut lines)?
+        settle_wish(mut tx, key, n, leads, false, now, mut out, mut lines)?
         tell_of(mut tx, lines, now)?
         out
     }?

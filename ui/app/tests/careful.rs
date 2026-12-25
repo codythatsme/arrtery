@@ -388,7 +388,7 @@ fn back_in_the_browser_leaves_one_thing_at_a_time_in_settings() {
 
 #[test]
 fn what_is_there_without_a_name_is_not_said_to_be_missing() {
-    let titles = json!({"titles": [], "total": 0, "next": null, "unknown": 62, "unnamed": ["Slow Thunder (2013)"]}).to_string();
+    let titles = json!({"titles": [], "total": 0, "here": 0, "next": null, "unknown": 62, "unnamed": ["Slow Thunder (2013)"]}).to_string();
     let why = "arrtery cannot look up films without a key for TMDB.";
     let ill = json!({"connections": [{"id": 8, "part": "tmdb", "name": "TMDB", "role": "catalogue", "snag": {"cause": "setup", "said": why, "until": null}}], "roots": [], "backups": {"last": null, "snag": null}});
     let finds = json!({"looking": false, "found": [], "snag": {"cause": "setup", "said": why, "until": null}});

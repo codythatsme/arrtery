@@ -6,6 +6,7 @@ use crate::api::types::*;
 use crate::look::parts::{Button, Field, Loud, answer, answers, chip, chips, hair, notice, sign};
 use crate::look::{Look, icons, type_};
 use crate::model::{Model, show_field, to_field};
+use crate::words;
 use rune::{El, TextEdit, Tx, col, row, text};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,6 +52,8 @@ pub struct Form {
     pub asks: Option<OnList>,
     /// And what they said.
     pub begin: Option<String>,
+    /// Much would begin to come in as soon as this is connected, in words. They have not said yet that it may.
+    pub waits: Option<String>,
     /// So many titles were on the list before, and are left alone.
     passed: u64,
     /// What it said when it was opened.
@@ -79,6 +82,7 @@ impl Form {
             failed: None,
             done: None,
             asks: None,
+            waits: None,
             passed: was.and_then(|c| c.list.as_ref()).map_or(0, |l| l.passed),
             begin: was.and_then(|c| c.list.as_ref()).map(|l| match l.begin.as_str() {
                 "usual" if l.passed > 0 => "new".into(),
@@ -297,10 +301,17 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
             Ok(tried) if tried.ok => {
                 // Of several sites behind one address this is what tells them apart.
                 new.name = new.name.take().or_else(|| tried.name.clone());
-                let much = tried.list.filter(|l| l.count > A_FEW && form.id.is_none() && form.begin.is_none());
+                let first = form.id.is_none();
+                let much = tried.list.filter(|l| l.ask && first && form.begin.is_none());
+                let waits = tried.waits.clone().filter(|_| first);
+                // It was looked at how much that is, and it is what somebody expects.
+                if tried.list.is_some() && first && form.begin.is_none() {
+                    new.begin = Some("usual".into());
+                }
                 form.tried = Some(tried);
-                if and_keep && much.is_some() {
+                if and_keep && (much.is_some() || waits.is_some()) {
                     form.asks = much;
+                    form.waits = waits;
                     form.busy = false;
                 } else if and_keep {
                     keep(m, new);
@@ -324,9 +335,6 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
     });
 }
 
-/// This many titles are what somebody put on a list this month, and nobody has to be asked about them.
-const A_FEW: u64 = 10;
-
 /// They said what counts of what is on their list. Nothing else was missing.
 fn begins(m: &mut Model, how: &str) {
     let Some(form) = &mut m.form else { return };
@@ -337,18 +345,50 @@ fn begins(m: &mut Model, how: &str) {
     keep(m, new);
 }
 
-/// Somebody has a list of years. All of it at once is rarely what they mean, so the first answer is what happens when nobody
-/// says anything.
+/// What has waited for a downloader may be a hundred episodes, asked for days ago.
+pub fn whether_to_begin(l: &Look) -> El {
+    let begin = answer(l, "begin", "Connect it, and begin", None, |m: &mut Model, _: &mut Tx| {
+        let Some(form) = &mut m.form else { return };
+        form.waits = None;
+        form.busy = true;
+        let new = form.connection();
+        keep(m, new);
+    });
+    let not_yet = answer(
+        l,
+        "not-yet",
+        "Not yet",
+        Some("You can take titles out first, or ask for less of them, on their pages."),
+        |m: &mut Model, _: &mut Tx| {
+            if let Some(form) = &mut m.form {
+                form.waits = None;
+            }
+        },
+    );
+    answers(l, "Whether to begin", [begin, not_yet])
+}
+
+/// "124 episodes and 3 films".
+fn how_many(on: &OnList) -> String {
+    let some = [(on.episodes, "episode"), (on.films, "film")];
+    words::listed(&some.iter().filter(|(n, _)| *n > 0).map(|(n, one)| words::count(*n as i64, one)).collect::<Vec<_>>())
+}
+
+/// Somebody has a list of years, or a short one with long shows on it. All of it at once is rarely what they mean, so the first
+/// answer is what happens when nobody says anything.
 pub fn beginning(l: &Look, on: OnList) -> El {
     let others = on.count - on.yours.min(on.count);
+    let much = if on.episodes + on.films == 0 {
+        String::new()
+    } else {
+        format!("What is not here yet is {}, about {}. ", how_many(&on), words::space(on.about_bytes))
+    };
     let all = match (on.yours, others) {
         (0, _) => "Each of them waits for your yes.".to_owned(),
-        (_, 0) => "arrtery looks for all of them at once.".to_owned(),
-        (yours, others) => format!(
-            "arrtery looks for your {} at once. The {} of others wait for your yes.",
-            crate::words::thousands(yours as i64),
-            crate::words::thousands(others as i64)
-        ),
+        (_, 0) => format!("{much}arrtery looks for all of it at once."),
+        (_, others) => {
+            format!("{much}arrtery looks for all of yours at once. The {} of others wait for your yes.", words::thousands(others as i64))
+        }
     };
     let new = answer(
         l,

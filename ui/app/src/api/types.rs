@@ -105,10 +105,12 @@ answers! {
     /// are left alone because they were there before.
     ListOf { begin: String, passed: u64 }
     /// `name`: what a site calls itself.
-    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList>, name: Option<String> }
-    /// How much is on a list of wishes now, and how much of that the owner put there.
+    /// `waits`: what begins to come in as soon as this first downloader is connected, when that is much.
+    Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList>, waits: Option<String>, name: Option<String> }
+    /// How much is on a list of wishes now, how much of that the owner put there, and what of theirs is not here yet.
+    /// `ask`: it is more than somebody expects to be fetched tonight.
     #[derive(Copy)]
-    OnList { count: u64, yours: u64 }
+    OnList { count: u64, yours: u64, films: u64, episodes: u64, about_bytes: u64, ask: bool }
     Door { url: String, ticket: String }
     /// `choices` when there is something to pick, such as which of their servers. `settings` is the best of them.
     Passed { passed: bool, settings: Option<Settings>, choices: Vec<Earned> }
@@ -147,7 +149,7 @@ answers! {
     /// A title as every list shows it.
     TitleRef { id: u64, kind: Kind, title: String, year: Option<u32>, poster: Option<String> }
     /// `unknown`: videos that have no name yet. `unnamed`: what those of them are called that the words fit.
-    Titles { titles: Vec<Card>, total: u64, next: Option<String>, unknown: u64, unnamed: Vec<String> }
+    Titles { titles: Vec<Card>, total: u64, here: u64, next: Option<String>, unknown: u64, unnamed: Vec<String> }
     Card { #[serde(flatten)] title: TitleRef, status: Status, said: Option<String>, here: u32, of: u32, added: i64 }
     TitleDetail {
         #[serde(flatten)] title: TitleRef,

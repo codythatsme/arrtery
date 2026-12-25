@@ -234,6 +234,8 @@ fn every_question_is_asked_as_agreed() {
         asks::advanced().raw,
         asks::set_advanced(&advanced).raw,
         asks::titles(&Default::default()).raw,
+        asks::titles(&asks::Shelf { view: asks::View::Newest, ..Default::default() }).raw,
+        asks::titles(&asks::Shelf { view: asks::View::Missing, ..Default::default() }).raw,
         asks::title(12).raw,
         asks::title(14).raw,
         asks::orders().raw,

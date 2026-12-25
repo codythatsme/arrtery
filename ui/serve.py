@@ -355,8 +355,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             page["titles"] = [t for t in page["titles"] if query.get("kind") in (None, t["kind"]) and words in t["title"].lower()]
             if "after" in query:
                 page["titles"] = []
-            if words or "kind" in query or "after" in query:
-                page.update(total=len(page["titles"]), next=None)
+            if query.get("status") == "missing":
+                page["titles"] = [t for t in page["titles"] if t["status"] in ("wanted", "ordered", "fetching", "filing")]
+            if "sort" in query:
+                page["titles"].sort(key=lambda t: -t[query["sort"]] if query["sort"] == "added" else t["year"])
+            if words or "kind" in query or "after" in query or "status" in query:
+                page.update(total=len(page["titles"]), here=sum(t["here"] > 0 for t in page["titles"]), next=None)
             return self.json(page)
         if bits[0] == "titles" and way == "DELETE":
             w.cards["titles"] = [c for c in w.cards["titles"] if str(c["id"]) != bits[1]]
@@ -448,7 +452,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if any("wrong" in str(v) for v in given.values()):
                 return self.json(example("try.failed.json"))
             part = next(p for p in example("parts.json")["parts"] if p["id"] == ask["part"])
-            return self.json({"ok": True, "said": f"arrtery can talk to {part['name']}.", "hints": [], "field": None, "list": None, "name": "Example Index" if part["role"] == "source" else None})
+            return self.json({"ok": True, "said": f"arrtery can talk to {part['name']}.", "hints": [], "field": None, "list": None, "waits": None, "name": "Example Index" if part["role"] == "source" else None})
         if bits == ["door"]:
             w.knocks = 0
             return self.json(example("door.json"))

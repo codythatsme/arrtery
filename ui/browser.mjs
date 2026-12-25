@@ -549,8 +549,8 @@ const plays = {
     for (let i = 0; i < 3; i++) walk.push(await p.tab());
     equal(walk, ['arrtery, home', 'Home', 'Library'], 'the first three stops');
     await p.key('Enter');
-    await p.see('318 titles are in your library.');
-    await p.until('the library to have the keyboard', async () => (await p.focus()) === '318 titles are in your library.');
+    await p.see('301 titles are in your library. 17 more were asked for.');
+    await p.until('the library to have the keyboard', async () => (await p.focus()) === '301 titles are in your library. 17 more were asked for.');
     equal(await p.run('document.title'), 'Library · arrtery', 'the tab');
     for (let i = 0; !(await p.focus()).startsWith('The Lantern Keepers'); i++) { if (i > 12) throw new Error('the first title is far away'); await p.tab(); }
     await p.key('Enter');
@@ -1296,7 +1296,7 @@ if (real) {
     await p.press('Settings', 'link');
     await p.press(await named(p, 'Languages', 'link'), 'link');
     await p.press('Dutch', 'checkbox');
-    await p.until('what it would take', async () => /lack one of these\. Your account may fetch 20 a day/.test(await p.words()));
+    await p.until('what it would take', async () => /lack (one|some) of these.*Your account may fetch 20 a day/.test(await p.words()));
     await p.picture('subtitles-3-settings');
     await p.press('Save', 'button');
     await p.see('Saved.');

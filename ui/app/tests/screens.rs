@@ -531,7 +531,7 @@ fn the_library_goes_on_until_there_is_no_more() {
         Says::Body(
             200,
             format!(
-                r#"{{"titles":[{{"id":{id},"kind":"film","title":"Another","year":2020,"poster":null,"status":"here","said":null,"here":1,"of":1,"added":0}}],"total":318,"next":{next},"unknown":0,"unnamed":[]}}"#
+                r#"{{"titles":[{{"id":{id},"kind":"film","title":"Another","year":2020,"poster":null,"status":"here","said":null,"here":1,"of":1,"added":0}}],"total":318,"here":318,"next":{next},"unknown":0,"unnamed":[]}}"#
             ),
         )
     };

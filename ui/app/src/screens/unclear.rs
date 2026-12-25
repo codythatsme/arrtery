@@ -206,14 +206,17 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
         col()
             .key("whole-folder")
             .w_full()
-            .gap(8.0)
+            .gap(10.0)
             .items_start()
+            .child(l.small(format!(
+                "There is more like this in \u{201c}{folder}\u{201d}. If it holds videos of your own, arrtery need not ask about any of them, now or later."
+            )))
             .child(
-                Button::new("never-folder", format!("Leave everything in \u{201c}{folder}\u{201d} alone"), Loud::Soft)
+                Button::new("never-folder", "Leave the whole folder alone", Loud::Soft)
                     .small()
+                    .label(format!("Leave the whole folder alone: {folder}"))
                     .go(l, move |m: &mut Model, tx: &mut Tx| m.settle_unclear(id, &Ruling::NeverTheFolder, tx)),
             )
-            .child(l.small("For a folder with videos of your own. arrtery asks about nothing in it any more, now or later."))
     }));
     Sheet { ask: if film { "Which film is this?" } else { "Which show is this?" }.into(), what, body: vec![page], never: Some(never) }
 }

@@ -73,12 +73,13 @@ pub fn hear(known: Vec<Wished>, all: Vec<arrtery.Wish>, now: u64) -> Hearing {
 /// What to do with what is on a list already when it is looked at for the first time. Somebody's list of years is not what
 /// they want to see tonight, and two hundred films at once fill a disk.
 @derive(Copy, Eq, Show) pub enum Beginning {
-    Usual       // nobody said: all of it when it is a few things, and otherwise what is added from now on
+    Careful     // nobody said: all of it when it is a few things that take little room, and otherwise what is added from now on
+    Usual       // the same, and whoever connected it knows how much room it takes
     All
     New         // only what is added from now on
     NotMine     // nothing of the owner's own list, now or later. What others add is asked about as always
 }
-const BEGINNINGS: [(str, Beginning); 4] = [("usual", .Usual), ("all", .All), ("new", .New), ("none", .NotMine)]
+const BEGINNINGS: [(str, Beginning); 5] = [("careful", .Careful), ("usual", .Usual), ("all", .All), ("new", .New), ("none", .NotMine)]
 pub fn Beginning.from_text(s: str) -> Option<Beginning> {
     for (word, b) in BEGINNINGS { if word == s { return .Some(b) } }
     .None
@@ -89,12 +90,16 @@ pub fn Beginning.text(b: Beginning) -> str {
 }
 /// More than this is not what somebody put there this week.
 pub const A_FEW: u64 = 10
+/// Nor is this. Ten titles can be ten films, or ten shows with twenty seasons each.
+pub const A_FEW_BYTES: u64 = 50 * GIGA
+/// What a show comes to, as far as anybody can say who has no list of its episodes yet.
+pub const EPISODES_USUALLY: u64 = 40
 /// Whether a wish that nobody has heard of before is left alone. `first`: the list was never looked at. `all`: how many are on
-/// it then. `stranger`: the first that is heard of this person there, and `theirs` how many they have.
-pub fn Beginning.passes(b: Beginning, own: bool, first: bool, all: u64, stranger: bool, theirs: u64) -> bool {
+/// it then, and `large`: they take more room than anybody expects. `stranger`: the first that is heard of this person there, and `theirs` how many they have.
+pub fn Beginning.passes(b: Beginning, own: bool, first: bool, all: u64, large: bool, stranger: bool, theirs: u64) -> bool {
     if b == .All { return false }
     if own && b == .NotMine { return true }
-    if first { return b == .New || all > A_FEW }
+    if first { return b == .New || all > A_FEW || (b == .Careful && large) }
     // The owner's list was empty before, so they have just filled it.
     !own && stranger && theirs > A_FEW
 }
@@ -130,12 +135,16 @@ pub fn is_all_here(t: Title, units: Vec<Unit>, files: Vec<File>, now: u64) -> bo
 
 /// About how much room it would take to have all that is out and not here.
 pub fn likely_bytes(t: Title, units: Vec<Unit>, files: Vec<File>, c: Choice, now: u64) -> u64 {
-    let sum: u64 = 0
-    for u in units {
-        if u.season() == .Some(0) || !(t.name.kind == .Film || is_out(t, u, now)) || files.any({ f => f.units.contains(u.id) }) { continue }
-        sum = std.u64.saturating_add(sum, window(c.look, c.size, u.long(t), .None).aim)
-    }
-    sum
+    missing_units(t, units, files, now).fold(0u64, { sum, u => std.u64.saturating_add(sum, window(c.look, c.size, u.long(t), .None).aim) })
+}
+/// All that is out and not here, specials aside.
+pub fn missing_units(t: Title, units: Vec<Unit>, files: Vec<File>, now: u64) -> Vec<Unit> {
+    units.filter({ u => u.season() != .Some(0) && (t.name.kind == .Film || is_out(t, u, now)) && !files.any({ f => f.units.contains(u.id) }) })
+}
+
+/// The same for something of which only this is known: so many units, each so many minutes long. 0: as long as usual.
+pub fn rough_bytes(kind: arrtery.Kind, units: u64, minutes: u32, c: Choice) -> u64 {
+    std.u64.saturating_mul(window(c.look, c.size, if minutes > 0 { Minutes.exactly(minutes.to_u64()) } else { Minutes.usual(kind) }, .None).aim, units)
 }
 
 // ---- people

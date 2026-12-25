@@ -137,6 +137,12 @@ fn in_order(ids: Vec<u64>, all: Vec<Card>) -> Vec<Card> {
 
 @derive(Copy, Eq, Show, sql.Row) pub struct Totals { films: u64, film_bytes: u64, shows: u64, episodes: u64, show_bytes: u64 }
 /// What is here, by its files.
+/// Every title of which anything is here. The others were only asked for.
+pub fn titles_here() -> Set<u64> needs { native.Db } fails { native.DbTrouble } {
+    let out: Set<u64> = Set.new()
+    for t in native.column<u64>(sql"SELECT DISTINCT title FROM file")? { let _ = out.insert(t) }
+    out
+}
 pub fn totals() -> Totals needs { native.Db } fails { native.DbTrouble } {
     native.one<Totals>(sql"SELECT
         (SELECT count(DISTINCT f.title) FROM file f JOIN title t ON t.id = f.title WHERE t.kind = 'film' AND t.removed IS NULL) AS films,

@@ -1,6 +1,7 @@
 """What people put on their watchlists: who is asked, what comes of it, and who hears about it."""
 import json
 import os
+import shutil
 import sqlite3
 import unittest
 
@@ -75,7 +76,8 @@ class Wishing(Wishes):
         list = {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}}
         # Whoever connects it hears how much that is before anything is kept.
         t = self.api("POST", "/api/connections/try", list)
-        self.assertEqual((t["ok"], t["list"]), (True, {"count": 18, "yours": 15}))
+        self.assertEqual((t["ok"], {k: v for k, v in t["list"].items() if k != "about_bytes"}), (True, {"count": 18, "yours": 15, "films": 15, "episodes": 0, "ask": True}))
+        self.assertTrue(5e10 < t["list"]["about_bytes"] < 3e11, t["list"])
         id = self.lists()
         def mine():
             return next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]
@@ -88,6 +90,38 @@ class Wishing(Wishes):
         self.assertEqual(self.api("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="all"))["list"]["begin"], "all")
         self.eventually(lambda: len(self.titles()) == len(had) + 16 and mine()["passed"] == 0, wait=40)
         self.assertEqual(self.api.ask("PUT", "/api/connections/{}".format(id), dict(list, settings={}, begin="soon")).status, 400)
+        self.no_strangers()
+
+    def test_three_shows_are_a_short_list_and_a_long_evening(self):
+        """Of one the household has kept the last season, as people do who delete what they have seen. The others are not here."""
+        self.world("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
+        show = next(d for d in os.listdir(self.tv) if d.startswith("Sable"))
+        for s in ("Season 01", "Season 02"):
+            shutil.rmtree(os.path.join(self.tv, show, s))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.title("Sable Junction") and self.title("Sable Junction")["here"] > 3)
+        for t in ("sable-junction", "kettle-and-co", "copperwing"):
+            self.world("watchlist", who="rowan", title=t)
+        t = self.api("POST", "/api/connections/try", {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}})["list"]
+        # The list of episodes of the one that is not here was looked up for this.
+        self.assertEqual((t["count"], t["ask"], t["films"]), (3, True, 0 if self.title("Copperwing") else 1))
+        self.assertTrue(15 < t["episodes"] < 60 and t["about_bytes"] > 5e10, t)
+        # Nobody said what to do with it, so it is left alone, and that is said.
+        id = self.lists()
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]["passed"] == 3)
+        self.assertEqual(self.title("Sable Junction")["want"], "none")
+        # Put on the list later it is about what comes next: nobody watches a show from the beginning that they are in the middle of.
+        self.world("watchlist?who=rowan&title=sable-junction", method="DELETE")
+        self.looked()
+        self.world("clock", advance="3h")
+        self.looked()
+        self.world("watchlist", who="rowan", title="sable-junction")
+        self.eventually(lambda: self.title("Sable Junction")["want"] == "new", wait=40)
+        self.assertIn("You asked for Sable Junction. Some of it is here, so arrtery fetches what comes out from now on. For the rest, ask on the page of the show.", [n["said"] for n in self.api("GET", "/api/news")["news"]])
+        self.assertEqual({u["status"] for s in self.title("Sable Junction")["seasons"] if s["number"] in (1, 2) for u in s["units"]}, {"unwanted"})
+        # And whoever wants all of it says so.
+        self.api("PUT", "/api/connections/{}".format(id), {"part": "plex.watchlist", "settings": {}, "begin": "all"})
+        self.eventually(lambda: self.title("Kettle & Co.") and self.title("Kettle & Co.")["want"] == "all", wait=40)
         self.no_strangers()
 
     def test_no_is_not_asked_again_and_always_is_not_asked_at_all(self):

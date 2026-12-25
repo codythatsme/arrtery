@@ -99,11 +99,64 @@ fn a_list_of_years_is_asked_about_before_anything_is_kept() {
     press(&mut rt, "button", "Connect");
     see(&rt, "214 titles are on the list already.");
     see(&rt, "180 of them are yours");
+    see(&rt, "What is not here yet is 2,310 episodes and 52 films, about 5.5 TB.");
     assert!(sent(&stage, Method::Post).iter().all(|a| a.path == "/api/connections/try"), "nothing is kept before they say so");
     press_starting(&mut rt, "button", "Only what is added from now on");
     let kept = sent(&stage, Method::Post).pop().unwrap();
     assert_eq!((kept.path.as_str(), &kept.body.as_ref().unwrap()["begin"]), ("/api/connections", &"new".into()));
     see(&rt, "arrtery hears what people would like.");
+}
+
+/// A list of three may be all the seasons of three shows, and one of three films is nothing to ask about.
+#[test]
+fn a_short_list_is_asked_about_when_it_takes_much_room() {
+    for (ask, begin) in [(true, "new"), (false, "usual")] {
+        let stage = Stage::new(&[]);
+        let list = format!(r#"{{"count":3,"yours":3,"films":0,"episodes":124,"about_bytes":210000000000,"ask":{ask}}}"#);
+        stage.say(
+            "POST /api/connections/try",
+            Says::Body(200, format!(r#"{{"ok":true,"said":"","hints":[],"field":null,"list":{list},"waits":null,"name":null}}"#)),
+        );
+        let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Requests)));
+        rt.update(|m, _| {
+            let form = m.form.as_mut().unwrap();
+            form.by_hand = true;
+            *form.text.get_mut("token").unwrap() = TextEdit::new("example-token");
+        });
+        settle(&mut rt);
+        press(&mut rt, "button", "Connect");
+        if ask {
+            see(&rt, "What is not here yet is 124 episodes, about 210 GB. arrtery looks for all of it at once.");
+            press_starting(&mut rt, "button", "Only what is added from now on");
+        }
+        assert_eq!(sent(&stage, Method::Post).pop().unwrap().body.unwrap()["begin"], begin);
+    }
+}
+
+/// Somebody asked for much before there was anything to fetch it with. The moment it is connected is the moment it begins.
+#[test]
+fn what_has_waited_for_a_downloader_is_said_before_it_begins() {
+    let stage = Stage::new(&[]);
+    let waits = "3 films and 124 episodes wait for a downloader, about 210 GB in all.";
+    stage.say(
+        "POST /api/connections/try",
+        Says::Body(200, format!(r#"{{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"{waits}","name":null}}"#)),
+    );
+    let mut rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
+    press_starting(&mut rt, "button", "SABnzbd");
+    rt.update(|m, _| {
+        let form = m.form.as_mut().unwrap();
+        *form.text.get_mut("address").unwrap() = TextEdit::new("http://sab.example:8080");
+        *form.text.get_mut("key").unwrap() = TextEdit::new("example-key");
+    });
+    settle(&mut rt);
+    press(&mut rt, "button", "Connect");
+    see(&rt, waits);
+    press_starting(&mut rt, "button", "Not yet");
+    assert!(sent(&stage, Method::Post).iter().all(|a| a.path == "/api/connections/try"));
+    press(&mut rt, "button", "Connect");
+    press_starting(&mut rt, "button", "Connect it, and begin");
+    assert_eq!(sent(&stage, Method::Post).last().unwrap().path, "/api/connections");
 }
 
 /// And later they may have the rest of it.
