@@ -23,7 +23,9 @@ fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
         if next is .None { std.sys.Clock.sleep(std.time.millis(200)); continue }
         if next is .Some(k) {
             let key = board.with { mut b => if b.by_id(k.id) is .Some(i) { b.jobs[i].key } else { 0 } }
+            if !dare(own, board, key) { ring(bell, 64); continue }
             let end = try { provide { Watched(board, key), Written(own, board, key) } { mend_one(own, k, board, key)? } } catch { e => .Later { on: e } }
+            if end is .Later { on } { end = .Later { on: plainly(on) } }
             settle_end(own, board, key, end)
             ring(bell, 64)
         }
@@ -36,11 +38,29 @@ layer Watched(board: std.sync.Mutex<Board>, key: u64): Patience {
 }
 layer Written(own: str, board: std.sync.Mutex<Board>, key: u64): Notebook needs { arrtery.Bench } {
     fn write(work: str) -> () fails { arrtery.Snag } {
-        board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept.work = work.clone() } } }
+        // It got further, so whatever ended it before did not lie here.
+        board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept.work = work.clone(); b.jobs[i].kept.tries = 1 } } }
         write_down(own, board, key, "mending")?
     }
 }
 
+/// Written down before anybody touches it, so that the next life knows who was the last one at it.
+fn dare(own: str, board: std.sync.Mutex<Board>, key: u64) -> bool needs { arrtery.Bench } {
+    let fine = board.with { mut b => b.dared(key) }
+    // Without having written it down nobody begins. The disk is in trouble then, and it is tried again.
+    let written = (try write_down(own, board, key, "mending")) is .Ok(_)
+    if fine && !written { board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].busy = false; b.jobs[i].kept.tries -= 1; b.jobs[i].unwritten = true } } } }
+    fine && written
+}
+fn Board.dared(mut b: Board, key: u64) -> bool {
+    let i = b.find(key) ?? return false
+    b.jobs[i].kept.tries += 1
+    if b.jobs[i].kept.tries <= MOST_TRIES { return true }
+    b.jobs[i].busy = false
+    b.jobs[i].unwritten = true
+    b.jobs[i].fail_with(.Unfit, "arrtery ended several times while it was at it, so it leaves it alone.")
+    false
+}
 fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs { arrtery.Bench, std.sys.Clock } {
     let now = wall()
     board.with { mut b => b.mended(key, end, now) }

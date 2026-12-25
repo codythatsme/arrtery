@@ -27,7 +27,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `media` | What is in a video file: length, picture, languages. It asks for a few pieces of it. Bytes in, facts out. | nothing |
 | `captions` | What is in a file of subtitles: words and their times, whichever way they were written and saved. It cleans them, says which language they are in as far as words can, and writes them. Bytes in, text out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
-| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk`, `arrtery.Web`, and `arrtery.Line` and `arrtery.Bench` for engines. | `arrtery`, C, Blood's `sql` |
+| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk`, `arrtery.Web`, and `arrtery.Line` and `arrtery.Bench` for engines ([below](#usenet-without-another-program)). | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
@@ -128,6 +128,38 @@ Three extensions, and nothing in `core` knows what a torrent is: `torznab` finds
 - **One that nobody has** waits with `Supply`, whatever its site said about how many share it. Somebody who promises and sends nothing does not make it look alive (`Notes.gets_nowhere`). After ten minutes another is tried beside it, and after six hours it is given up, a day or three for what matters less.
 - **A source looks into what it hands over.** A `.torrent` has to hold a video of about the size that was promised. A magnet link says nothing, so the same is asked as soon as somebody has told the program what is in it.
 - **A folder that was one order's own stays behind empty**, weeks after arrtery let go of what was in it. Once a day `app.clear_husks` removes those whose order has been over for a day. No grabber has to know of it.
+
+## Usenet, without another program
+
+`server/extensions/usenet` is a Grabber that fetches by itself. An extension like that is an **engine**, and gets three things that others do not need. All three know nothing of Usenet:
+
+| | |
+|---|---|
+| `arrtery.Line` | A connection to a host and a port that stays open, with or without TLS. It checks certificates, always ends, and has the same words for trouble as `Web`. |
+| `arrtery.Bench` | Two folders and nothing else of the disk: `Home`, small and safe, for what the engine has to remember, and `Work`, where files grow. It opens, writes at a place, settles, renames in one step, and follows no link. |
+| `Grabber.work` | Runs beside `look` and `put` for as long as the connection is there. When it is over its task is cancelled. |
+
+`native.Lines` and `native.Benches` are the real ones, and `Line.Canned` and `Bench.Pretend` those for tests. A call to C that waits keeps a processor from everybody else in arrtery, and two of those stop a small server. So neither of them waits in C.
+
+```
+put ─▶ drawer: list, order ─ look ─▶ fetch ───▶ check ─▶ mend ─▶ unpack ─▶ leave out ─▶ "Title.[k3-17]"
+                              STAT    ▲  │ BODY    │ par2: so many blocks more
+                                      │  ▼         │
+                                      └──log       └──▶ fetch just those
+```
+
+- **Nothing is running while nothing is ordered.** With the first order a shift begins: somebody for each connection (`hands.blood`), somebody who mends and unpacks (`mending.blood`), and one who keeps watch and writes (`shop.blood`). What is next, and for whom, is decided by rules over plain structs under one lock (`post.blood`, `board.blood`). Ten seconds after the last order they all go home. Idle connections are closed after fifteen seconds, with a word.
+- **The first look costs next to nothing.** A server is asked whether it has 64 articles from all over a post, and 600 more when some are missing. When there is no doubt that more is gone than is there for repairs, it is said at once, and nothing was fetched. What seems to be missing in the others is asked for first. While fetching, holes are counted in blocks as soon as it is known how large those are. Until three hours after it was posted nothing is gone for good: it waits with `Supply`.
+- **One article, straight to its place.** It is decoded while it comes, 256 KB at a time, and written where it says it belongs. Before that it has to say something that can be: within its file, the same size of file as the others said, and nowhere that another piece is. Afterwards its length and its sum have to be right. If not, it counts as missing at that server and the next one is asked. A connection needs half a megabyte of memory, whatever is fetched.
+- **Several servers are asked in order.** Those that are switched to *Only for what the others lack* are never asked for anything else, not even while the others are away. What is bought by the gigabyte is counted, and written down as soon as it is used up. A server that has been away for five minutes is not waited for when another one has a word on what is missing. When none can be asked, nothing is said about any post.
+- **How a server says no decides how long it is left alone** (`talk.blood`): a wrong password for a quarter of an hour and then longer, up to six, too many connections for half a minute, trouble of its own for seconds. As long as nobody is let in one goes first, and the others wait to hear. When a server lets in fewer than were wanted, that is how many there are.
+- **As many questions ahead as the way is long.** While one goes there and back others can come in, so a hand asks for so many that the line is never empty: two for a server nearby, up to twelve far away.
+- **Killed at any moment.** Of each order there is a small file that says how it stands, its list, and a log with a line for each article, written some 30 ms after it. What a kill costs is what was on its way. A power cut could take back more: so everything is settled now and then, the log says so, and what stands behind that is read again and held against its sum before anybody believes it. Before a file gets another name, which is when mending begins, all of it is settled. `newsroom_tests.blood` ends the engine after any change of its disk, with and without the power.
+- **Only a whole thing is ever handed over**, by one rename, as the last step. Samples, words about the post, `.par2` files and programs stay out. What has a riddle for a name gets its real one from the set for repairs, or its ending from how it begins, and a film that is alone the title that was ordered.
+- **Whoever is at an order says so first.** One that ended arrtery four times at the same place is left alone, because what is in a post is made by strangers.
+- **By hand.** A list that somebody puts into the folder `add`, beside what comes in, is fetched as well. It is theirs: copied, and forgotten when they take it away.
+
+**How fast.** `server/extensions/usenet/weigh` measures it, on a fast desktop processor. Decoding and summing take 4,700 MB/s of one processor, and with writing 1,800. From a server on the same machine over four connections with TLS 520 MB/s came in, and of a gigabyte that took 3.3 seconds of a processor: nearly all of that is TLS. A gigabit is 120 MB/s. So what limits it is the line, then TLS on processors that cannot do AES by themselves, then a disk that turns, which has to write everything twice when it was packed. An engine with nothing to do needs a thousandth of a percent.
 
 ## Files that came damaged
 

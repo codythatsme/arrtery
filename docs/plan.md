@@ -98,8 +98,14 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
 
+- arrtery's own way to Usenet was only met by pretend news servers, written from the RFCs. How a real one words its no is guessed from what people report, and shows when somebody connects one. What is not understood counts as trouble of the server's own, and blames no upload.
+- It unpacks when all of a download is there, and not while it comes in. So a packed film needs its room twice, and a minute or two more on a disk that turns.
+- Whoever names another folder for downloads loses what is on its way, which is fetched anew, and has to clear away what is left in the old one.
+
 **What happens rarely**
 
+- Uploads from before 2001 that are not written in yEnc are refused.
+- arrtery opens sixty connections at most, however many an account allows. Somebody very far away from a news server might get more out of more.
 - The oldest kind of recovery files (`.par`, `.p01`), and the packed kind that the specification of `.par2` allows and nobody seems to write, are not read.
 - Archives that were packed in ways nobody uses for videos are not opened (docs/architecture.md, "Taking archives apart"), and neither is a RAR that wants more than 256 MB of memory for what it remembers.
 - A locked RAR 4 of one volume cannot say whether its password is wrong or its data damaged. When what comes out does not begin like a video either, it counts as locked.

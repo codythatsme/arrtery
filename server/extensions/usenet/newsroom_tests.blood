@@ -300,6 +300,23 @@ test "articles that lie do no harm" {
         }
     }
 }
+test "an order that ended the program again and again is left alone" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
+        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+            let k = Kept { id: "k1-1", title: "Paper Lanterns", seq: 1, tries: MOST_TRIES }
+            write_small(drawer("c1", k.id).below(LIST), std.text.from_utf8_lossy(body))?
+            write_kept("c1", k)?
+        } }
+        let said = a_life(servers([]), room, disk, "k1-1", [], 100)
+        let given = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        r?
+        assert said.starts_with("failed Flaw.Unfit: arrtery ended several times") && given == 0
+    }
+}
 /// A life takes a third of a second. More: `blood test -k "ended at any" --seeds 8:40`.
 test "ended at any moment, nothing is lost and hardly anything is fetched twice" (seed: u64) {
     if seed > 0 && seed < 8 { return }
