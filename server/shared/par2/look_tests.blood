@@ -1,0 +1,197 @@
+namespace par2
+
+/// The same files, and how many bytes were asked for.
+layer Bytes.Counted(files: Vec<(str, Vec<u8>)>, read: std.sync.Shared<std.sync.Atomic<u64>>): Bytes {
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+        for (own, all) in files {
+            if own != name { continue }
+            let out = all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len()))
+            let _ = read.with({ a => a.fetch_add(out.len(), .AcqRel) })
+            return out
+        }
+        fail arrtery.Snag { cause: .Storage, said: "There is no $name." }
+    }
+}
+fn nothing(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
+/// What it makes of a folder, and how many bytes it read for that.
+fn seen(set: Set, files: Vec<(str, Vec<u8>)>, there: Vec<There>) -> (Look, u64) needs { std.tasks.Tasks } {
+    let read = std.sync.Shared.new_atomic(0u64)
+    let l = provide { Watch.Nobody, Bytes.Counted(files, read) } { look(set, there, How { hands: 3 }) catch { arrtery.Snag { .. } | Stopped {} => Look {} } }
+    let n = read.with({ a => a.load(.Acquire) })
+    std.sync.Shared.release_atomic(move read)
+    (l, n)
+}
+fn at_once(set: Set, files: Vec<(str, Vec<u8>)>) -> Look needs { std.tasks.Tasks } { seen(set, files, listing(files)).0 }
+/// The bytes that a look says are there are the right ones.
+fn honest(m: Made, set: Set, files: Vec<(str, Vec<u8>)>, l: Look) -> bool {
+    let blocks = blocks_of(set)
+    provide { Bytes.These(files) } {
+        for i in 0..blocks.len() {
+            let .Some(p) = l.spots[i] else { continue }
+            let b = blocks[i]
+            let own = (m.files.find({ f => f.0 == set.files[b.file].name }) ?? ("", [])).1
+            let is = l.sources[p.source].piece(p.at, b.long) ?? []
+            if is.view_of() != own.view_of()[b.nth * set.block..b.nth * set.block + b.long] { return false }
+        }
+    }
+    l.files.len() == set.files.len()
+}
+fn state(set: Set, l: Look, name: str) -> State { l.files[set.files.find_index({ f => f.name == name }) ?? 99].clone() }
+/// Pieces as somebody fetched them, `long` bytes each, without those that did not come.
+fn fetched(name: str, all: Vec<u8>, long: u64, lost: Vec<u64>) -> There {
+    let pieces: Vec<Piece> = []
+    for i in 0..blocks_in(all.len(), long) {
+        let one = all.slice(i * long, std.num.min(all.len(), (i + 1) * long))
+        if !lost.contains(i) { pieces.push(Piece { at: i * long, bytes: one.len(), crc: std.hash.crc32(one) }) }
+    }
+    There { name: name.clone(), bytes: all.len(), pieces }
+}
+fn set_of(m: Made, spares: bool) -> Set { sets_in([("x.par2", if spares { m.volume(0, m.spares.len()) } else { m.index() })])[0].clone() }
+
+test "everything is there, under its name" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let l = at_once(s, m.files)
+        assert l.is_whole() && l.missing() == 0 && honest(m, s, m.files, l) && l.spots.all({ p => p is .Some(x) && x.sure })
+    }
+}
+test "who knows the checksums of the pieces need not read them again" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let there = [fetched(f.0, f.1, 700, []) for f in m.files]
+        let (l, read) = seen(s, m.files, there)
+        // The beginnings, to be sure which file is which.
+        assert l.is_whole() && honest(m, s, m.files, l) && read == 16_384 + 1_001 + 4_096
+        // One of 58 pieces did not come: it touches one block or two.
+        for (lost, missing) in [(0u64, 1u64), (1, 2), (30, 2), (3, 1), (57, 2)] {
+            let some = [fetched(f.0, f.1, 700, if f.0 == "Tide/one.bin" { [lost] } else { [] }) for f in m.files]
+            let (l, read) = seen(s, m.files, some)
+            assert l.missing() == missing && state(s, l, "Tide/one.bin") == .Broken && state(s, l, "two.bin") == .Whole && honest(m, s, m.files, l) && read < 60_000
+        }
+    }
+}
+test "pieces that came well and are not what the set describes are not believed" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let files = m.files.clone()
+        files[0].1[20_000] = files[0].1[20_000] ^ 1
+        let l = seen(s, files, [fetched(f.0, f.1, 700, []) for f in files]).0
+        assert l.missing() == 1 && l.spots.filter({ p => p is .Some(x) && x.sure }).len() == 44 && honest(m, s, files, l)
+    }
+}
+test "files that are called something else are recognised" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let files = m.files.clone()
+        files[0].0 = "3f9c.bin"
+        files[1].0 = "three.bin"
+        files[3].0 = "two.bin"
+        for told in [false, true] {
+            let there = if told { [fetched(f.0, f.1, 700, []) for f in files] } else { listing(files) }
+            let l = seen(s, files, there).0
+            assert l.missing() == 0 && !l.is_whole() && honest(m, s, files, l)
+            assert state(s, l, "Tide/one.bin") == .Named { name: "3f9c.bin" } && state(s, l, "two.bin") == .Named { name: "three.bin" } && state(s, l, "three.bin") == .Named { name: "two.bin" } && state(s, l, "empty.nfo") == .Whole
+        }
+    }
+}
+test "a file with another name and a damaged beginning is still found" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let files = m.files.clone()
+        files[0].0 = "3f9c.bin"
+        for i in 0..500u64 { files[0].1[i] = 0 }
+        let l = at_once(s, files)
+        assert l.missing() == 1 && state(s, l, "Tide/one.bin") == .Broken && honest(m, s, files, l)
+    }
+}
+test "bytes that are missing or too many cost the block they are in, and no more" (seed: u64) {
+    provide { std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(seed)
+        let m = some_set()
+        let s = set_of(m, false)
+        for more in [false, true] {
+            let files = m.files.clone()
+            let own = files[0].1.clone()
+            let at = rng.below(38_000)
+            let n = 1 + rng.below(900)
+            let hurt = own.slice(0, at)
+            if more { hurt.push_bytes(noise(seed, n)) }
+            hurt.push_bytes(own.view_of()[if more { at } else { at + n }..])
+            files[0].1 = move hurt
+            let l = at_once(s, files)
+            assert l.missing() <= (if more { 1 } else { 2 }) && honest(m, s, files, l) && state(s, l, "Tide/one.bin") != .Whole
+            // What came behind it is there, as is the end that is shorter than a block.
+            let last = s.files[s.files.find_index({ f => f.name == "Tide/one.bin" }) ?? 9]
+            assert l.spots[last.first + last.blocks - 1] is .Some(_)
+        }
+    }
+}
+test "a file that somebody cut up is one again" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let own = m.files[0].1.clone()
+        let files: Vec<(str, Vec<u8>)> = [("Tide/one.bin.003", own.slice(30_001, 40_000)), ("Tide/one.bin.001", own.slice(0, 15_000)), ("Tide/one.bin.002", own.slice(15_000, 30_001)), m.files[1].clone(), m.files[2].clone(), m.files[3].clone()]
+        for told in [false, true] {
+            let there = if told { [fetched(f.0, f.1, 700, []) for f in files] } else { listing(files) }
+            let l = seen(s, files, there).0
+            assert l.missing() == 0 && state(s, l, "Tide/one.bin") == .Apart && honest(m, s, files, l)
+        }
+        // One of the pieces is gone. What is in the others is found wherever it stands.
+        let l = at_once(s, [files[0].clone(), files[1].clone(), files[3].clone(), files[4].clone(), files[5].clone()])
+        assert l.missing() == 16 && state(s, l, "Tide/one.bin") == .Broken && honest(m, s, files, l)
+    }
+}
+test "it looks no further than it has to" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let files = m.files.clone()
+        files[0].0 = "3f9c.bin"
+        files[0].1[0] = files[0].1[0] ^ 1
+        files.push(("other.bin", noise(77, 100_000)))
+        let (l, _) = seen(set_of(m, false), files, listing(files))
+        assert l.missing() == 1
+        // Two files are gone, with two blocks: there are as many recovery blocks as that, so nobody goes through the rest.
+        let few: Vec<(str, Vec<u8>)> = [m.files[0].clone(), ("other.bin", noise(77, 100_000)), m.files[2].clone(), m.files[3].clone()]
+        let (l, read) = seen(set_of(m, true), few, listing(few))
+        assert l.missing() == 1 && read < 90_000 && l.files.contains(.Gone)
+    }
+}
+test "blocks that are the same stand for each other" {
+    provide { std.tasks.PoolTasks } {
+        let same = noise(5, 1_024)
+        let twice = joined([same.clone(), noise(6, 1_024), same.clone(), nothing(2_048)])
+        let m = write_set(Field.new(), [("a.bin", twice), ("b.bin", joined([same.clone(), noise(8, 100)]))], 1_024, [])
+        let s = set_of(m, false)
+        let l = at_once(s, [("a.bin", joined([same, noise(7, 2_048), nothing(2_048)]))])
+        assert l.missing() == 2 && honest(m, s, [("a.bin", joined([noise(5, 1_024), noise(7, 2_048), nothing(2_048)]))], l)
+    }
+}
+test "a set without checksums of the blocks still knows its files" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let left: Vec<u8> = []
+        for p in m.packets { if p.view_of()[56..60] != b"IFSC" { left.push_bytes(p) } }
+        let s = sets_in([("x.par2", left)])[0].clone()
+        let files = m.files.clone()
+        files[1].1[3] = 0
+        let l = at_once(s, files)
+        assert s.is_clear() && l.missing() == 1 && state(s, l, "Tide/one.bin") == .Whole && state(s, l, "two.bin") == .Gone && honest(m, s, files, l)
+    }
+}
+test "checksums that are never right do not keep it reading for ever" {
+    provide { std.tasks.PoolTasks } {
+        // Every window of zeros has the CRC-32 of this block, and none its MD5.
+        let m = write_set(Field.new(), [("a.bin", noise(1, 4_096))], 1_024, [])
+        let s = set_of(m, false)
+        s.files[0].sums[2] = Sum { md5: Mark { low: 1, high: 2 }, crc: std.hash.crc32(nothing(1_024)) }
+        let files: Vec<(str, Vec<u8>)> = [("a.bin", joined([noise(9, 100), nothing(200_000)]))]
+        let (l, read) = seen(s, files, listing(files))
+        assert l.missing() == 4 && read < 30_000_000
+    }
+}

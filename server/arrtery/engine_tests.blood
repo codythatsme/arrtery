@@ -1,0 +1,48 @@
+namespace arrtery
+
+test "a place on the bench is below its folder, or it is none" {
+    for path in ["", "a", "a/b.c", "Größe/x"] { assert Spot { shelf: .Work, path: path.clone() }.sound() }
+    for path in ["/a", "a/", "..", "a/../b", "a//b", ".", "a\0"] { assert !Spot { shelf: .Work, path: path.clone() }.sound() }
+    assert Spot { shelf: .Home, path: "" }.below("x").below("y") == Spot { shelf: .Home, path: "x/y" }
+}
+test "a pretend line says and hears what was written down" {
+    provide { Line.Canned([
+        Talk { host: "a.example", turns: [.Says { bytes: b"200 hello" }, .Rests, .Hears { bytes: b"one\r\ntwo\r\n" }, .Says { bytes: b"1" }, .Hears { bytes: b"QUIT" }, .HangsUp] }
+        Talk { host: "a.example", snag: .Some(Snag { cause: .Offline, said: "gone" }) }
+        Talk { host: "b.example" }
+    ]) } {
+        let w = Line.open(Dial { host: "a.example", port: 563 })?
+        let some: Vec<u8> = Vec.filled(5, 0)
+        assert Line.receive(w, mut some, 0)? == 5 && some == b"200 h" && Line.receive(w, mut some, 0)? == 4 && Line.receive(w, mut some, 0)? == 0
+        Line.send(w, b"one\r\n", 0)?
+        assert Line.receive(w, mut some, 0)? == 0
+        Line.send(w, b"two\r\nQUI", 0)?
+        assert Line.receive(w, mut some, 0)? == 1 && CannedLine.unmet() == ["never called: a.example", "never called: b.example", "never closed: a.example", "never heard: T"]
+        Line.send(w, b"T", 0)?
+        assert (try Line.receive(w, mut some, 0)) is .Err(_) && (try Line.send(w, b"more", 0)) is .Err(_)
+        Line.close(w)
+        assert (try Line.open(Dial { host: "a.example", port: 119 })) is .Err(Snag { cause: .Offline, .. }) && (try Line.open(Dial { host: "c.example", port: 119 })) is .Err(_)
+        assert CannedLine.unmet() == ["not expected: more", "not expected: a call to c.example", "never called: b.example"] && CannedLine.dialled() == ["a.example:563", "a.example:119", "c.example:119"]
+    }
+}
+test "a pretend disk keeps what was settled, and nothing else, when its power goes" {
+    let disk = std.sync.Shared.new_mutex(PretendDisk.new())
+    let r = try { provide { Bench.Pretend(disk) } {
+        let at = Spot { shelf: .Work, path: "k/a" }
+        let s = Bench.open(at, 4)?
+        Bench.write(s, 2, b"abc")?
+        Bench.settle(s)?
+        Bench.write(s, 0, b"x")?
+        Bench.rename(Spot { shelf: .Work, path: "k" }, Spot { shelf: .Work, path: "m" })?
+        assert Bench.size(s)? == 5 && Bench.list(Spot { shelf: .Work, path: "" })? == [Thing { name: "m", bytes: 0, folder: true }]
+        std.sync.Shared.with_mutex(disk) { mut d => d.power_cut() }
+        assert (try Bench.size(s)) is .Err(_)
+        let .Some(again) = Bench.find(Spot { shelf: .Work, path: "m/a" })? else { fail Snag { cause: .Unclear, said: "it is gone" } }
+        let b = std.bytes.Bytes.new()
+        assert Bench.read(again, 1, 9, mut b)? == 4 && b.view_of().to_vec() == b"\0abc"
+        std.sync.Shared.with_mutex(disk) { mut d => { d.away = .Some(.Work) } }
+        assert (try Bench.read(again, 0, 1, mut b)) is .Err(Snag { cause: .Storage, .. }) && (try Bench.room(.Work)) is .Err(_) && Bench.room(.Home)?.free > 0
+    } }
+    std.sync.Shared.release_mutex(move disk)
+    r?
+}

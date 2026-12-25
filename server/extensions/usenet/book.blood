@@ -1,0 +1,212 @@
+/// What is remembered of each order: a small file that says how it stands, the list it came with, and a log of what is on the
+/// disk. All of it lies in the engine's own folder. Losing it means to fetch again, and nothing worse.
+///
+/// The log is a line for each article, written a moment after the article itself. A program that is killed loses neither. A
+/// power cut may take what was written last, so now and then everything is settled and the log says so with an "s". What
+/// stands behind the last "s" is read again and held against its sum before anybody believes it.
+namespace usenet
+
+@derive(Eq, Show, std.Json) struct Kept {
+    id: str
+    title: str
+    seq: u64                              // in which order they came
+    urgent: u64 = 1                       // 0 goes first
+    passwords: Vec<str> = []
+    bytes: u64 = 0                        // what the parcel said it comes to
+    asked: u64 = 0                        // when it was ordered
+    stage: str = "fetching"               // "fetching", "mending", "placing", "done" or "failed"
+    flaw: str = ""                        // when it failed: why
+    said: str = ""
+    folder: str = ""                      // when it is done, or nearly: what its folder is called
+    size: u64 = 0                         // and how much is in it
+    work: str = ""                        // how far unpacking is, in words of its own
+    tried: u64 = 0                        // how often mending ended this program
+}
+
+const LIST: str = "list"
+const LOG: str = "log"
+const ORDER: str = "order"
+
+/// The folder of one order. Whatever its id is made of, this is one step and none that leads anywhere.
+fn drawer(own: str, id: str) -> arrtery.Spot { arrtery.Spot { shelf: .Home, path: "$own/${key_for(id)}" } }
+fn key_for(id: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(id) { if std.text.is_ascii_alnum(b) || b is '-' | '_' { out.push(std.text.from_scalar(b.to_u32())) } }
+    // Two that differ only in what was left out are still two.
+    if out == id && id != "" && id.len() < 100 { out } else { "${arrtery.cut(out, 0, std.num.min(out.len(), 40))}_${std.hash.crc32(std.bytes.of_str(id))}" }
+}
+
+/// Writes a small file such that at any moment it is what it was, or all of the new one.
+fn write_small(at: arrtery.Spot, text: str) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let new = arrtery.Spot { shelf: at.shelf, path: "${at.path}.new" }
+    {
+        let s = arrtery.Bench.open(new, 0)?
+        defer arrtery.Bench.close(s)
+        arrtery.Bench.cut(s, 0)?
+        arrtery.Bench.write(s, 0, std.bytes.of_str(text))?
+        arrtery.Bench.settle(s)?
+    }
+    arrtery.Bench.rename(new, at)?
+}
+/// `.None`: it is not there.
+fn read_whole(at: arrtery.Spot) -> Option<Vec<u8>> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let .Some(s) = arrtery.Bench.find(at)? else { return .None }
+    defer arrtery.Bench.close(s)
+    let b = std.bytes.Bytes.new()
+    let n = arrtery.Bench.size(s)?
+    if n > MOST_LIST { return .None }
+    let _ = arrtery.Bench.read(s, 0, n, mut b)?
+    .Some(std.bytes.Bytes.into_vec(move b))
+}
+/// Half a gigabyte of list would be a post of a hundred terabytes.
+const MOST_LIST: u64 = 536_870_912
+
+fn write_kept(own: str, k: Kept) needs { arrtery.Bench } fails { arrtery.Snag } { write_small(drawer(own, k.id).below(ORDER), std.json.encode(k))? }
+/// Every order there is, the oldest first. What cannot be read is thrown away: the core will order it again.
+fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let all: Vec<Kept> = []
+    let top = arrtery.Spot { shelf: .Home, path: own.clone() }
+    for t in arrtery.Bench.list(top)? {
+        if !t.folder { continue }
+        let raw = read_whole(top.below(t.name).below(ORDER))?
+        let k: Option<Kept> = match raw { .Some(b) => (try std.json.decode_bytes<Kept>(b)).ok(), .None => .None }
+        match k {
+            .Some(k) if key_for(k.id) == t.name => all.push(k.clone())
+            _ => arrtery.Bench.remove(top.below(t.name))?
+        }
+    }
+    all.sort_by({ (a: Kept, b: Kept) -> std.Ordering => a.seq.cmp(b.seq) })
+    all
+}
+
+// ---- the log
+
+/// Goes through a log again. Answers how much of it makes sense, and which articles nobody can be sure of yet.
+fn Post.replay(mut p: Post, log: [u8]) -> (u64, Vec<u64>) {
+    let (at, unsure) = (0u64, Vec.new<u64>())
+    while at < log.len {
+        let end = std.bytes.find_byte(log, at, log.len, '\n')
+        // One that stops in the middle was being written when the end came.
+        if end == log.len || !p.replay_line(std.text.from_utf8_lossy(log[at..end]), mut unsure) { break }
+        at = end + 1
+    }
+    p.lines = ""
+    p.log = at
+    // The end may have come between a first article and what it made of its file.
+    for f in 0..p.files.len() {
+        if !(p.files[f].kind is .Riddle) || p.files[f].count == 0 { continue }
+        let a = p.files[f].first
+        if p.state[a] == HERE { p.lose(a) }
+        if p.state[a] == GONE { p.solve(f, .Plain) }
+    }
+    (at, unsure)
+}
+fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
+    let w = line.split(" ")
+    if w[0] == "s" { unsure.clear(); return w.len() == 1 }
+    if w.len() < 2 { return false }
+    let n = std.num.parse_u64(w[1]) ?? return false
+    match w[0] {
+        "f" => {
+            if w.len() < 4 || n >= p.files.len() || p.files[n].name != "" { return false }
+            let name = std.text.join(w.slice(3, w.len()), " ")
+            if clean_name(name) != name { return false }
+            p.files[n].size = std.num.parse_u64(w[2]) ?? return false
+            p.files[n].name = name
+        }
+        "g" => {
+            if w.len() != 5 || n >= p.state.len() || p.state[n] == HERE { return false }
+            let g = Got { at: std.num.parse_u64(w[2]) ?? return false, bytes: small(w[3]) ?? return false, crc: small(w[4]) ?? return false }
+            let f = p.file_of(n)
+            if p.files[f].name == "" || std.u64.saturating_add(g.at, g.bytes.to_u64()) > p.files[f].size { return false }
+            if p.state[n] == GONE { p.files[f].gone -= 1 }
+            p.state[n] = HERE
+            p.got[n] = g
+            p.files[f].here += 1
+            unsure.push(n)
+        }
+        "x" | "a" | "l" => {
+            if n >= p.state.len() { return false }
+            let f = p.file_of(n)
+            if p.state[n] == GONE { p.files[f].gone -= 1 }
+            if p.state[n] == HERE { p.files[f].here -= 1 }
+            p.state[n] = if w[0] == "x" { GONE } else { FRESH }
+            if w[0] == "x" { p.files[f].gone += 1 } else {
+                p.lacks[n] = 0
+                p.got[n] = Got {}
+                p.runs.push(Run { file: f, next: n, end: n + 1 })
+            }
+            unsure.retain({ u => u != n })
+        }
+        "k" => {
+            if w.len() != 3 || n >= p.files.len() || !(p.files[n].kind is .Riddle) { return false }
+            p.solve(n, if w[2] == "v" { .Volume { blocks: 0 } } else { .Plain })
+        }
+        "w" => {
+            if n >= p.files.len() { return false }
+            p.fetch_too(n)
+        }
+        _ => return false
+    }
+    true
+}
+fn small(text: str) -> Option<u32> {
+    let n = std.num.parse_u64(text) ?? return .None
+    if n > std.u32.MAX.to_u64() { .None } else { .Some(n.to_u32()) }
+}
+/// It turned out not to be on the disk after all.
+fn Post.lose(mut p: Post, a: u64) {
+    if a >= p.state.len() || p.state[a] != HERE { return }
+    let f = p.file_of(a)
+    p.files[f].here -= 1
+    p.files[f].kept = false
+    p.state[a] = FRESH
+    p.got[a] = Got {}
+    p.lacks[a] = 0
+    p.runs.push(Run { file: f, next: a, end: a + 1 })
+    p.lines.push("l $a\n")
+}
+
+/// Everything of an order as it was, looked at again where that is needed. `.None`: it has no list any more.
+fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let at = drawer(own, k.id)
+    let body = read_whole(at.below(LIST))? ?? return .None
+    let p = Post.of(nzb.read(body), servers)
+    let log = read_whole(at.below(LOG))? ?? []
+    let (sound, unsure) = p.replay(log)
+    if sound < log.len() {
+        // What comes next is written behind what makes sense.
+        let s = arrtery.Bench.open(at.below(LOG), 0)?
+        defer arrtery.Bench.close(s)
+        arrtery.Bench.cut(s, sound)?
+    }
+    // A file that is not there any more, or not as long as it was, is nothing to build on.
+    for f in 0..p.files.len() {
+        if p.files[f].here == 0 { continue }
+        let is_there = match arrtery.Bench.find(coming(k.id).below(IN).below(p.files[f].name))? {
+            .Some(s) => {
+                defer arrtery.Bench.close(s)
+                arrtery.Bench.size(s)? >= p.files[f].size
+            }
+            .None => false
+        }
+        if !is_there { for a in p.files[f].first..p.files[f].first + p.files[f].count { p.lose(a) } }
+    }
+    let b = std.bytes.Bytes.new()
+    for a in unsure {
+        if p.state[a] != HERE { continue }
+        let g = p.got[a]
+        let .Some(s) = arrtery.Bench.find(coming(k.id).below(IN).below(p.files[p.file_of(a)].name))? else { continue }
+        defer arrtery.Bench.close(s)
+        b.clear()
+        let n = arrtery.Bench.read(s, g.at, g.bytes.to_u64(), mut b)?
+        if n != g.bytes.to_u64() || std.hash.crc32(b) != g.crc { p.lose(a) }
+    }
+    .Some(move p)
+}
+
+/// Where the files of an order grow: "coming/k3-17/in" while they come, and "…/out" for what is unpacked.
+fn coming(id: str) -> arrtery.Spot { arrtery.Spot { shelf: .Work, path: "$COMING/${key_for(id)}" } }
+const COMING: str = "coming"
+const FINISHED: str = "finished"
+const IN: str = "in"

@@ -1,0 +1,106 @@
+/// A pretend `Line` for an engine's own tests: what the other side says, and what it wants to hear.
+///
+///     provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns: [
+///         .Says { bytes: b"200 hello\r\n" }, .Hears { bytes: b"QUIT\r\n" }, .HangsUp
+///     ] }]) } {
+///         …
+///         assert arrtery.CannedLine.unmet() == []
+///     }
+namespace arrtery
+
+@derive(Eq, Show) pub enum Turn {
+    Says { bytes: Vec<u8> }
+    Hears { bytes: Vec<u8> }
+    Rests                         // nothing comes until whoever listens has waited in vain once
+    HangsUp
+}
+/// One connection from beginning to end. With a `snag` there is none.
+pub struct Talk { host: str, turns: Vec<Turn> = [], snag: Option<Snag> = .None }
+
+pub shareable service CannedLine {
+    /// What was dialled, in order, as "news.example:563".
+    fn dialled() -> Vec<str>
+    /// What was expected and did not come, and what came and was not expected. Empty when all went as written.
+    fn unmet() -> Vec<str>
+}
+
+/// Each talk happens once: the first one left for that host.
+pub layer Line.Canned(talks: Vec<Talk>): Line, CannedLine {
+    let desk: std.sync.Mutex<Switchboard> = open_switchboard(talks)
+    defer close_switchboard(move desk)
+    fn open(to: Dial) -> Wire fails { Snag } { desk.with { mut d => d.connect(to)? } }
+    fn send(w: Wire, bytes: [u8], wait_ms: u64) -> () fails { Snag } { desk.with { mut d => d.hear(w, bytes.to_vec())? } }
+    fn receive(w: Wire, mut into: [u8], wait_ms: u64) -> u64 fails { Snag } {
+        let some = desk.with { mut d => d.say(w, into.len)? }
+        for i in 0..some.len() { into[i] = some[i] }
+        some.len()
+    }
+    fn close(w: Wire) -> () { desk.with { mut d => { if d.calls.find_index({ c => c.n == w.n }) is .Some(i) { d.calls[i].closed = true } } } }
+    fn dialled() -> Vec<str> { desk.with { mut d => d.dialled.clone() } }
+    fn unmet() -> Vec<str> { desk.with { mut d => d.unmet() } }
+}
+
+priv struct Connected { n: u64, host: str, turns: Vec<Turn>, closed: bool = false }
+priv struct Switchboard { left: Vec<Talk>, calls: Vec<Connected> = [], dialled: Vec<str> = [], strange: Vec<str> = [] }
+priv fn open_switchboard(talks: Vec<Talk>) -> std.sync.Mutex<Switchboard> { std.sync.Mutex.new(Switchboard { left: talks.clone() }) }
+priv fn close_switchboard(move d: std.sync.Mutex<Switchboard>) { let _ = std.sync.Mutex.into_inner(move d) }
+
+priv fn Switchboard.connect(mut d: Switchboard, to: Dial) -> Wire fails { Snag } {
+    d.dialled.push("${to.host}:${to.port}")
+    let .Some(i) = d.left.find_index({ t => t.host == to.host }) else {
+        d.strange.push("not expected: a call to ${to.host}")
+        fail Snag { cause: .Unclear, said: "This test did not expect a call to ${to.host}." }
+    }
+    let .Some(t) = d.left.try_remove(i) else { fail Snag { cause: .Unclear, said: "" } }
+    if t.snag is .Some(s) { fail s.clone() }
+    let n = d.calls.len() + 1
+    d.calls.push(Connected { n, host: t.host.clone(), turns: t.turns.clone() })
+    Wire { n }
+}
+priv fn Switchboard.at(d: Switchboard, w: Wire) -> Option<u64> { d.calls.find_index({ c => c.n == w.n && !c.closed }) }
+priv fn over() -> Snag { Snag { cause: .Offline, said: "It hung up." } }
+
+/// What is sent may be more or less than one turn.
+priv fn Switchboard.hear(mut d: Switchboard, w: Wire, bytes: Vec<u8>) -> () fails { Snag } {
+    let .Some(i) = d.at(w) else { fail over() }
+    let left = bytes.clone()
+    while !left.is_empty() {
+        // It may still have more to say, and hears all the same.
+        let .Some(k) = d.calls[i].turns.find_index({ t => t is .Hears { .. } }) else {
+            d.strange.push("not expected: ${std.text.from_utf8_lossy(left).trim()}")
+            fail over()
+        }
+        let .Hears { bytes: want } = d.calls[i].turns[k].clone() else { break }
+        let n = std.num.min(want.len(), left.len())
+        if left.slice(0, n) != want.slice(0, n) {
+            d.strange.push("“${std.text.from_utf8_lossy(want).trim()}” was expected, and “${std.text.from_utf8_lossy(left).trim()}” came")
+            fail over()
+        }
+        if n == want.len() { let _ = d.calls[i].turns.try_remove(k) } else { d.calls[i].turns[k] = .Hears { bytes: want.slice(n, want.len()) } }
+        left = left.slice(n, left.len())
+    }
+}
+priv fn Switchboard.say(mut d: Switchboard, w: Wire, most: u64) -> Vec<u8> fails { Snag } {
+    let .Some(i) = d.at(w) else { fail over() }
+    if d.calls[i].turns.is_empty() { fail over() }
+    match d.calls[i].turns[0].clone() {
+        .HangsUp => fail over()
+        // It waits for something, and so does whoever listens.
+        .Hears { .. } => []
+        .Rests => { let _ = d.calls[i].turns.try_remove(0); [] }
+        .Says { bytes } => {
+            let n = std.num.min(most, bytes.len())
+            if n == bytes.len() { let _ = d.calls[i].turns.try_remove(0) } else { d.calls[i].turns[0] = .Says { bytes: bytes.slice(n, bytes.len()) } }
+            bytes.slice(0, n)
+        }
+    }
+}
+priv fn Switchboard.unmet(d: Switchboard) -> Vec<str> {
+    let all = d.strange.clone()
+    for t in d.left { all.push("never called: ${t.host}") }
+    for c in d.calls {
+        if !c.closed { all.push("never closed: ${c.host}") }
+        for t in c.turns { if t is .Hears { bytes } { all.push("never heard: ${std.text.from_utf8_lossy(bytes).trim()}") } }
+    }
+    all
+}

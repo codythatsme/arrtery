@@ -77,20 +77,20 @@ fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrte
     s.check(a, sites.now_seconds())?
     // Down for repairs is not the post's doing.
     if sites.is_page(a.body) { fail arrtery.Snag { cause: .Offline, said: "${s.host} sent a web page instead of the download. It may be down for a while." } }
-    let o = open_nzb(a.body)
+    let o = nzb.read(a.body)
     if o.root == "error" {
         let no = sites.read_feed(a.body).refused ?? sites.Refusal { code: 0, said: "" }
         if no.code / 100 == 3 { fail arrtery.Fault { flaw: .Missing, said: "${s.host} does not have it any more." } }
         fail s.snag_for(no, sites.now_seconds())
     }
     if o.root != "nzb" { fail arrtery.Fault { flaw: .Damaged, said: if a.body.is_empty() { "What ${s.host} sent for it is empty." } else { "What ${s.host} sent for it is not a list of articles." } } }
-    if o.ids.is_empty() { fail arrtery.Fault { flaw: .Damaged, said: "The list that ${s.host} sent for it names no articles." } }
+    if o.articles.is_empty() { fail arrtery.Fault { flaw: .Damaged, said: "The list that ${s.host} sent for it names no articles." } }
     if !o.whole { fail arrtery.Fault { flaw: .Damaged, said: "The list that ${s.host} sent for it stops in the middle." } }
     let passwords = o.passwords.clone()
     let told = (sites.recall(memory, key) ?? []).filter({ p => p.key == PASSWORD }).map({ p => p.value.clone() })
     if a.header("X-DNZB-Password") is .Some(p) { told.push(p.trim()) }
     for p in told { if !p.is_empty() && !passwords.contains(p) { passwords.push(p.clone()) } }
-    let marks = prints(o.ids)
+    let marks = o.prints()
     marks.push("guid:${s.host}:$key")
-    arrtery.Parcel { kind: KIND.clone(), body: a.body.clone(), prints: marks, bytes: o.bytes, passwords }
+    arrtery.Parcel { kind: KIND.clone(), body: a.body.clone(), prints: marks, bytes: o.bytes(), passwords }
 }

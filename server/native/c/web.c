@@ -1,6 +1,6 @@
-/* One HTTP request over libcurl, start to end, on the calling thread. What went wrong is a number from the list below,
+/* One HTTP request over libcurl, start to end, on the calling thread. What went wrong is a number from the list in web.h,
    which web.blood turns into words. No word of an address beyond its host and port ever leaves this file. */
-#include <curl/curl.h>
+#include "web.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -18,22 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum {
-    FINE, BAD_ADDRESS, NOT_HERE, NO_SUCH_NAME, NOBODY, SLOW, TOO_BIG, IN_CIRCLES, UNPROTECTED, CERT_OLD, CERT_UNKNOWN,
-    CERT_OTHER_NAME, NO_TLS, HUNG_UP, NONSENSE, STOPPING, NO_TRUST, CERT_CHANGED, INSIDE, OTHER
-};
-enum { HOPS = 5, HEAD_MOST = 262144, CONNECT_MS = 10000, SPARE = 8 };
-
-typedef struct { uint8_t *p; size_t len, cap, most; } pile;
-
-typedef struct {
-    int why, code; /* from the list, and libcurl's own */
-    long status;
-    pile head, body, cert; /* cert: what was shown by a server that was not believed, as PEM */
-    char where[320];
-    int here_only, refused, big;
-    int near, outsider; /* the first one asked is in a network of our own; or it is not, and wants to send us on */
-} call;
+enum { HOPS = 5, HEAD_MOST = 262144, SPARE = 8 };
 
 static call *A(uint64_t h) { return (call *)(uintptr_t)h; }
 
@@ -103,7 +88,7 @@ static atomic_int far_port;
 void nwb_far_port(int32_t port) { atomic_store(&far_port, port); }
 
 /* The one place every connection goes through, with the address it will really be made to. */
-static curl_socket_t on_socket(void *of, curlsocktype purpose, struct curl_sockaddr *a) {
+curl_socket_t nwb_on_socket(void *of, curlsocktype purpose, struct curl_sockaddr *a) {
     call *c = of;
     (void)purpose;
     if (c->here_only && !loopback(&a->addr)) {
@@ -121,7 +106,7 @@ static curl_socket_t on_socket(void *of, curlsocktype purpose, struct curl_socka
 }
 
 static atomic_int stopping;
-static int on_progress(void *u, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
+int nwb_on_progress(void *u, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
     (void)u, (void)a, (void)b, (void)c, (void)d;
     return atomic_load(&stopping);
 }
@@ -180,6 +165,7 @@ int64_t nwb_send_some(int32_t fd, const uint8_t *p, size_t n) {
 }
 
 void nwb_stop(int32_t yes) { atomic_store(&stopping, yes); }
+int nwb_is_stopping(void) { return atomic_load(&stopping); }
 
 /* ---- handles that keep their connections for next time. Only ever in one call at once. A connection was checked when
    it was opened, so one opened without the check must not come back to a call that wants it. */
@@ -196,6 +182,7 @@ static void start(void) {
     if (!sigaction(SIGPIPE, 0, &old) && old.sa_handler == SIG_DFL) signal(SIGPIPE, SIG_IGN);
     curl_global_init(CURL_GLOBAL_DEFAULT);
 }
+void nwb_start_once(void) { pthread_once(&once, start); }
 
 static CURL *take(const char *where, int here_only) {
     pthread_mutex_lock(&spare_lock);
@@ -237,16 +224,14 @@ static void put_back(CURL *curl, const char *where, int here_only) {
 
 /* ---- one request */
 
-static int64_t now_ms(void) {
+int64_t nwb_now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-typedef struct { int https; char where[320]; } origin;
-
 /* Whose address this is. 0 when it is not a plain web address. */
-static int read_origin(const char *url, origin *o) {
+int nwb_read_origin(const char *url, origin *o) {
     CURLU *u = curl_url();
     char *scheme = 0, *host = 0, *port = 0;
     int ok = u && !curl_url_set(u, CURLUPART_URL, url, 0) && !curl_url_get(u, CURLUPART_SCHEME, &scheme, 0) &&
@@ -301,7 +286,7 @@ static struct curl_slist *headers_for(const char *lines, size_t n, int stranger,
     return out;
 }
 
-static int why_not(CURL *curl, CURLcode rc, call *c) {
+int nwb_why_not(CURL *curl, CURLcode rc, call *c) {
     long verdict = 0;
     if (c->big) return TOO_BIG;
     switch (rc) {
@@ -327,7 +312,7 @@ static int why_not(CURL *curl, CURLcode rc, call *c) {
 }
 
 /* Shakes hands with a server that was not believed, says nothing to it, and keeps the certificate it shows. */
-static void who_is_it(call *c, const char *url, int64_t left_ms) {
+void nwb_who_is_it(call *c, const char *url, int64_t left_ms) {
     CURL *curl = curl_easy_init();
     struct curl_certinfo *all = 0;
     if (!curl) return;
@@ -339,9 +324,9 @@ static void who_is_it(call *c, const char *url, int64_t left_ms) {
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_CERTINFO, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)(left_ms < 1 ? 1 : left_ms < CONNECT_MS ? left_ms : CONNECT_MS));
-    curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, on_socket);
+    curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, c);
-    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, on_progress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, nwb_on_progress);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     if (!curl_easy_perform(curl) && !curl_easy_getinfo(curl, CURLINFO_CERTINFO, &all) && all && all->num_of_certs > 0)
         for (struct curl_slist *s = all->certinfo[0]; s; s = s->next)
@@ -390,13 +375,13 @@ static char *one_hop(call *c, const char *method, const char *url, struct curl_s
     SET(CURLOPT_HTTPHEADER, headers);
     /* One that is open already was opened for somebody else, who may have been allowed to. */
     if (c->outsider) SET(CURLOPT_FRESH_CONNECT, 1L);
-    SET(CURLOPT_OPENSOCKETFUNCTION, on_socket);
+    SET(CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
     SET(CURLOPT_OPENSOCKETDATA, c);
     SET(CURLOPT_HEADERFUNCTION, on_head);
     SET(CURLOPT_HEADERDATA, c);
     SET(CURLOPT_WRITEFUNCTION, on_body);
     SET(CURLOPT_WRITEDATA, c);
-    SET(CURLOPT_XFERINFOFUNCTION, on_progress);
+    SET(CURLOPT_XFERINFOFUNCTION, nwb_on_progress);
     SET(CURLOPT_NOPROGRESS, 0L);
     if (with_body) {
         SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)size);
@@ -407,7 +392,7 @@ static char *one_hop(call *c, const char *method, const char *url, struct curl_s
 #undef SET
     if (!rc) rc = curl_easy_perform(curl); /* a libcurl that cannot compare keys must not go on without */
     c->code = rc;
-    c->why = why_not(curl, rc, c);
+    c->why = nwb_why_not(curl, rc, c);
     c->status = 0;
     if (!c->why) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &c->status);
@@ -446,22 +431,22 @@ static int leads_off_the_web(const call *c) {
 uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, size_t lines_len, const uint8_t *body,
                   size_t size, int64_t wait_ms, uint64_t most, int32_t here_only, const char *trust, const char *pin,
                   int32_t ask_who) {
-    pthread_once(&once, start);
+    nwb_start_once();
     call *c = calloc(1, sizeof *c);
     if (!c) return 0;
     c->here_only = here_only;
     c->head.most = HEAD_MOST;
     c->body.most = most;
     c->cert.most = 65536;
-    int64_t until = now_ms() + wait_ms;
+    int64_t until = nwb_now_ms() + wait_ms;
     int with_body = size || !strcmp(method, "POST") || !strcmp(method, "PUT") || !strcmp(method, "PATCH");
     int stranger = 0;
     origin at, to;
     char *going = strdup(url);
-    if (!going || !read_origin(going, &at)) { c->why = BAD_ADDRESS; free(going); return (uint64_t)(uintptr_t)c; }
+    if (!going || !nwb_read_origin(going, &at)) { c->why = BAD_ADDRESS; free(going); return (uint64_t)(uintptr_t)c; }
     for (int hop = 0;; hop++) {
         strcpy(c->where, at.where);
-        int64_t left = until - now_ms();
+        int64_t left = until - nwb_now_ms();
         if (left < 1) { c->why = SLOW; break; }
         struct curl_slist *headers = headers_for((const char *)lines, lines_len, stranger, with_body);
         char *next = one_hop(c, method, going, headers, body, size, with_body, left, trust, stranger ? "" : pin);
@@ -474,7 +459,7 @@ uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, siz
         free(going);
         going = next;
         if (hop == HOPS) { c->why = IN_CIRCLES; break; }
-        if (!read_origin(going, &to)) { c->why = BAD_ADDRESS; break; }
+        if (!nwb_read_origin(going, &to)) { c->why = BAD_ADDRESS; break; }
         if (at.https && !to.https) { c->why = UNPROTECTED; break; }
         /* The same name moving up to https is still who we came to see. */
         if (strcmp(at.where, to.where)) stranger = 1;
@@ -488,7 +473,7 @@ uint64_t nwb_send(const char *method, const char *url, const uint8_t *lines, siz
     }
     if (c->why) c->status = 0;
     if (ask_who && !stranger && (c->why == CERT_OLD || c->why == CERT_UNKNOWN || c->why == CERT_OTHER_NAME || c->why == CERT_CHANGED))
-        who_is_it(c, going, until - now_ms());
+        nwb_who_is_it(c, going, until - nwb_now_ms());
     free(going);
     return (uint64_t)(uintptr_t)c;
 }

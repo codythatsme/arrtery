@@ -1,0 +1,606 @@
+/// PPMd, variant H, with the range coder of RAR: after Ppmd7.c by Igor Pavlov, which is in the public domain, and the work of
+/// Dmitry Shkarin that it is based on, which is too. It keeps a tree of what followed on what in one block of memory, and has
+/// to come to the very same tree as the one who packed, down to how that block is shared out.
+///
+/// All places are offsets into `m`, and 0 is none. In the first bytes of
+///   a context: how many letters follow (2), their sum (2), where they are (4), the context that is one letter shorter (4)
+///   a letter:  which (1), how often (1), where it leads (4). A context with a single letter has it in place of sum and list.
+///   a free block: the next one (4). While they are joined: a mark (2), units (2), next (4), previous (4)
+namespace unpack
+
+const UNIT: u64 = 12
+const MOST_OFTEN: u64 = 124
+
+struct Seen { sum: u32, shift: u32, count: u32 }
+
+struct Model {
+    m: Vec<u8>
+    size: u64
+    order: u64
+    min: u64 = 0                      // the context at hand,
+    max: u64 = 0                      // and the longest
+    found: u64 = 0                    // the letter that was found last
+    fall: u64 = 0
+    escape: u64 = 0
+    success: u64 = 0
+    high: u64 = 0
+    run: i64 = 0
+    run_start: i64 = 0
+    text: u64 = 0
+    low: u64 = 0                      // free memory lies between these two,
+    top: u64 = 0
+    units: u64 = 0                    // and between text and this
+    glue: u64 = 0
+    free: Vec<u64>
+    to_units: Vec<u64>                // sizes come in 38 steps
+    to_step: Vec<u64>
+    to_seen: Vec<u64>
+    seen: Vec<Seen>
+    one: Vec<u16>
+    masked: Vec<bool>
+    // the range coder
+    code: u32 = 0
+    range: u32 = 0
+    bottom: u32 = 0
+    at: u64 = 0
+}
+const STEPS: u64 = 38
+const TOP: u32 = 0x0100_0000
+const FIRST_ESCAPES: [u64; 8] = [0x3CDD, 0x1F3F, 0x59BF, 0x48F3, 0x64A1, 0x5ABC, 0x6632, 0x6051]
+const ESCAPES: [u8; 16] = [25, 14, 9, 7, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2]
+
+fn Model.new(order: u64, size: u64) -> Model {
+    let (to_units, to_step): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..STEPS {
+        for _ in 0..(if i >= 12 { 4 } else { i / 4 + 1 }) { to_step.push(i) }
+        to_units.push(to_step.len())
+    }
+    let to_seen: Vec<u64> = [0, 1, 2]
+    let (m, k) = (3u64, 1u64)
+    while to_seen.len() < 256 {
+        to_seen.push(m)
+        k -= 1
+        if k == 0 {
+            m += 1
+            k = m - 2
+        }
+    }
+    let x = Model {
+        m: Vec.filled(4 + size + UNIT, 0), size, order, free: Vec.filled(STEPS, 0), to_units, to_step, to_seen
+        seen: [Seen { sum: 0, shift: 0, count: 0 } for _ in 0..400u64], one: Vec.filled(128 * 64, 0), masked: Vec.filled(256, false)
+    }
+    x.restart()
+    x
+}
+@inline(always) fn Model.two(x: Model, at: u64) -> u64 { std.bytes.load_u16_le(x.m, at).to_u64() }
+@inline(always) fn Model.four(x: Model, at: u64) -> u64 { std.bytes.load_u32_le(x.m, at).to_u64() }
+@inline(always) fn Model.set_two(mut x: Model, at: u64, n: u64) -> () { std.bytes.store_u16_le_slice(mut x.m, at, (n & 0xFFFF).to_u16()) }
+@inline(always) fn Model.set_four(mut x: Model, at: u64, n: u64) -> () { std.bytes.store_u32_le_slice(mut x.m, at, (n & 0xFFFF_FFFF).to_u32()) }
+@inline(always) fn Model.byte(x: Model, at: u64) -> u64 { x.m[at].to_u64() }
+@inline(always) fn Model.set_byte(mut x: Model, at: u64, n: u64) -> () { x.m[at] = (n & 255).to_u8() }
+/// One letter with all that is known of it, from one place to another.
+fn Model.move_letter(mut x: Model, to: u64, from: u64) -> () { for i in 0..6u64 { x.m[to + i] = x.m[from + i] } }
+fn Model.swap(mut x: Model, a: u64, b: u64) -> () {
+    for i in 0..6u64 {
+        let t = x.m[a + i]
+        x.m[a + i] = x.m[b + i]
+        x.m[b + i] = t
+    }
+}
+
+// ---- memory
+
+fn Model.insert(mut x: Model, at: u64, step: u64) -> () {
+    x.set_four(at, x.free[step])
+    x.free[step] = at
+}
+fn Model.remove(mut x: Model, step: u64) -> u64 {
+    let at = x.free[step]
+    x.free[step] = x.four(at)
+    at
+}
+fn Model.split(mut x: Model, at: u64, old: u64, new: u64) -> () {
+    let n = x.to_units[old] - x.to_units[new]
+    let p = at + x.to_units[new] * UNIT
+    let i = x.to_step[n - 1]
+    if x.to_units[i] != n {
+        i -= 1
+        let k = x.to_units[i]
+        x.insert(p + k * UNIT, n - k - 1)
+    }
+    x.insert(p, i)
+}
+/// Joins free blocks that lie beside each other.
+@overflow(wrap) fn Model.join(mut x: Model) -> () {
+    let head = x.first() + x.size
+    let n = head
+    x.glue = 255
+    for i in 0..STEPS {
+        let next = x.free[i]
+        x.free[i] = 0
+        while next != 0 {
+            let at = next
+            x.set_four(at + 4, n)
+            x.set_four(n + 8, at)
+            n = at
+            next = x.four(at)
+            x.set_two(at, 0)
+            x.set_two(at + 2, x.to_units[i])
+        }
+    }
+    x.set_two(head, 1)
+    x.set_four(head + 4, n)
+    x.set_four(n + 8, head)
+    if x.low != x.top { x.set_two(x.low, 1) }
+    while n != head {
+        let units = x.two(n + 2)
+        loop {
+            let other = n + units * UNIT
+            units += x.two(other + 2)
+            if x.two(other) != 0 || units >= 0x10000 { break }
+            let (next, before) = (x.four(other + 4), x.four(other + 8))
+            x.set_four(before + 4, next)
+            x.set_four(next + 8, before)
+            x.set_two(n + 2, units)
+        }
+        n = x.four(n + 4)
+    }
+    n = x.four(head + 4)
+    while n != head {
+        let (at, next, units) = (n, x.four(n + 4), x.two(n + 2))
+        while units > 128 {
+            x.insert(at, STEPS - 1)
+            units -= 128
+            at += 128 * UNIT
+        }
+        let i = x.to_step[units - 1]
+        if x.to_units[i] != units {
+            i -= 1
+            let k = x.to_units[i]
+            x.insert(at + k * UNIT, units - k - 1)
+        }
+        x.insert(at, i)
+        n = next
+    }
+}
+/// 0 when there is no room left.
+fn Model.rare(mut x: Model, step: u64) -> u64 {
+    if x.glue == 0 {
+        x.join()
+        if x.free[step] != 0 { return x.remove(step) }
+    }
+    let i = step
+    loop {
+        i += 1
+        if i == STEPS {
+            let n = x.to_units[step] * UNIT
+            x.glue -= 1
+            if x.units - x.text <= n { return 0 }
+            x.units -= n
+            return x.units
+        }
+        if x.free[i] != 0 { break }
+    }
+    let at = x.remove(i)
+    x.split(at, i, step)
+    at
+}
+fn Model.room(mut x: Model, step: u64) -> u64 {
+    if x.free[step] != 0 { return x.remove(step) }
+    let n = x.to_units[step] * UNIT
+    if n <= x.top - x.low {
+        x.low += n
+        return x.low - n
+    }
+    x.rare(step)
+}
+fn Model.copy_units(mut x: Model, to: u64, from: u64, units: u64) -> () { x.m.copy_within(to, from, units * UNIT) }
+
+// ---- the tree
+
+fn Model.first(x: Model) -> u64 { 4 - (x.size & 3) }
+fn Model.restart(mut x: Model) -> () {
+    for i in 0..STEPS { x.free[i] = 0 }
+    x.text = x.first()
+    x.top = x.text + x.size
+    x.low = x.top - x.size / 8 / UNIT * 7 * UNIT
+    x.units = x.low
+    x.glue = 0
+    x.fall = x.order
+    x.run_start = 0 - least(x.order, 12).to_i64() - 1
+    x.run = x.run_start
+    x.success = 0
+    x.top -= UNIT
+    x.min = x.top
+    x.max = x.top
+    x.set_four(x.min + 8, 0)
+    x.set_two(x.min, 256)
+    x.set_two(x.min + 2, 257)
+    x.found = x.low
+    x.low += 128 * UNIT
+    x.set_four(x.min + 4, x.found)
+    for i in 0..256u64 {
+        x.set_byte(x.found + i * 6, i)
+        x.set_byte(x.found + i * 6 + 1, 1)
+        x.set_four(x.found + i * 6 + 2, 0)
+    }
+    for i in 0..128u64 {
+        for k in 0..64u64 { x.one[i * 64 + k] = (0x4000 - FIRST_ESCAPES[k & 7] / (i + 2)).to_u16() }
+    }
+    for i in 0..25u64 {
+        for k in 0..16u64 { x.seen[i * 16 + k] = Seen { sum: (5 * i + 10).to_u32() << 3, shift: 3, count: 4 } }
+    }
+}
+/// The letter in this context that is the one that was found.
+@inline fn Model.same(x: Model, context: u64, letter: u64) -> u64 {
+    let s = x.four(context + 4)
+    while x.byte(s) != letter { s += 6 }
+    s
+}
+@overflow(wrap) fn Model.successors(mut x: Model, skip: bool) -> u64 {
+    let c = x.min
+    let branch = x.four(x.found + 2)
+    let letter = x.byte(x.found)
+    let todo: Vec<u64> = []
+    if !skip { todo.push(x.found) }
+    while x.four(c + 8) != 0 {
+        c = x.four(c + 8)
+        let s = if x.two(c) != 1 { x.same(c, letter) } else { c + 2 }
+        let next = x.four(s + 2)
+        if next != branch {
+            c = next
+            if todo.is_empty() { return c }
+            break
+        }
+        todo.push(s)
+    }
+    let new = x.byte(branch)
+    let often = if x.two(c) == 1 { x.byte(c + 3) } else {
+        let cf = x.byte(x.same(c, new) + 1) - 1
+        let s0 = x.two(c + 2) - x.two(c) - cf
+        1 + (if 2 * cf <= s0 { if 5 * cf > s0 { 1u64 } else { 0u64 } } else { (2 * cf + 3 * s0 - 1) / (2 * s0) })
+    }
+    while !todo.is_empty() {
+        let c1 = if x.top != x.low {
+            x.top -= UNIT
+            x.top
+        } else if x.free[0] != 0 { x.remove(0) } else { x.rare(0) }
+        if c1 == 0 { return 0 }
+        x.set_two(c1, 1)
+        x.set_byte(c1 + 2, new)
+        x.set_byte(c1 + 3, often)
+        x.set_four(c1 + 4, branch + 1)
+        x.set_four(c1 + 8, c)
+        x.set_four(todo[todo.len() - 1] + 2, c1)
+        todo.truncate(todo.len() - 1)
+        c = c1
+    }
+    c
+}
+@overflow(wrap) fn Model.update(mut x: Model) -> () {
+    let letter = x.byte(x.found)
+    let often = x.byte(x.found + 1)
+    let next = x.four(x.found + 2)
+    if often < MOST_OFTEN / 4 && x.four(x.min + 8) != 0 {
+        let c = x.four(x.min + 8)
+        if x.two(c) == 1 {
+            if x.byte(c + 3) < 32 { x.set_byte(c + 3, x.byte(c + 3) + 1) }
+        } else {
+            let s = x.same(c, letter)
+            if s != x.four(c + 4) && x.byte(s + 1) >= x.byte(s - 5) {
+                x.swap(s, s - 6)
+                s -= 6
+            }
+            if x.byte(s + 1) < MOST_OFTEN - 9 {
+                x.set_byte(s + 1, x.byte(s + 1) + 2)
+                x.set_two(c + 2, x.two(c + 2) + 2)
+            }
+        }
+    }
+    if x.fall == 0 {
+        x.min = x.successors(true)
+        x.max = x.min
+        if x.min == 0 { return x.restart() }
+        x.set_four(x.found + 2, x.min)
+        return
+    }
+    x.set_byte(x.text, letter)
+    x.text += 1
+    let leads = x.text
+    if x.text >= x.units { return x.restart() }
+    if next != 0 {
+        if next <= leads {
+            next = x.successors(false)
+            if next == 0 { return x.restart() }
+        }
+        x.fall -= 1
+        if x.fall == 0 {
+            leads = next
+            if x.max != x.min { x.text -= 1 }
+        }
+    } else {
+        x.set_four(x.found + 2, leads)
+        next = x.min
+    }
+    let ns = x.two(x.min)
+    let s0 = x.two(x.min + 2) - ns - (x.byte(x.found + 1) - 1)
+    let c = x.max
+    while c != x.min {
+        let n = x.two(c)
+        if n != 1 {
+            if n & 1 == 0 {
+                let old = n / 2
+                let i = x.to_step[old - 1]
+                if i != x.to_step[old] {
+                    let at = x.room(i + 1)
+                    if at == 0 { return x.restart() }
+                    let was = x.four(c + 4)
+                    x.copy_units(at, was, old)
+                    x.insert(was, i)
+                    x.set_four(c + 4, at)
+                }
+            }
+            let sum = x.two(c + 2)
+            x.set_two(c + 2, sum + (if 2 * n < ns { 1 } else { 0 }) + (if 4 * n <= ns && sum <= 8 * n { 2 } else { 0 }))
+        } else {
+            let s = x.room(0)
+            if s == 0 { return x.restart() }
+            x.move_letter(s, c + 2)
+            x.set_four(c + 4, s)
+            let f = x.byte(s + 1)
+            f = if f < MOST_OFTEN / 4 - 1 { f * 2 } else { MOST_OFTEN - 4 }
+            x.set_byte(s + 1, f)
+            x.set_two(c + 2, f + x.escape + (if ns > 3 { 1 } else { 0 }))
+        }
+        let sum = x.two(c + 2)
+        let cf = 2 * x.byte(x.found + 1) * (sum + 6)
+        let sf = s0 + sum
+        if cf < 6 * sf {
+            cf = 1 + (if cf > sf { 1 } else { 0 }) + (if cf >= 4 * sf { 1 } else { 0 })
+            x.set_two(c + 2, sum + 3)
+        } else {
+            cf = 4 + (if cf >= 9 * sf { 1 } else { 0 }) + (if cf >= 12 * sf { 1 } else { 0 }) + (if cf >= 15 * sf { 1 } else { 0 })
+            x.set_two(c + 2, sum + cf)
+        }
+        let s = x.four(c + 4) + n * 6
+        x.set_byte(s, letter)
+        x.set_byte(s + 1, cf)
+        x.set_four(s + 2, leads)
+        x.set_two(c, n + 1)
+        c = x.four(c + 8)
+    }
+    x.max = next
+    x.min = next
+}
+/// Halves all counts of a context, and puts its letters in order again.
+@overflow(wrap) fn Model.rescale(mut x: Model) -> () {
+    let stats = x.four(x.min + 4)
+    let s = x.found
+    while s != stats {
+        x.swap(s, s - 6)
+        s -= 6
+    }
+    let escape = x.two(x.min + 2) - x.byte(s + 1)
+    let add = if x.fall != 0 { 1u64 } else { 0u64 }
+    x.set_byte(s + 1, x.byte(s + 1) + 4 + add >> 1)
+    let sum = x.byte(s + 1)
+    for _ in 1..x.two(x.min) {
+        s += 6
+        escape -= x.byte(s + 1)
+        x.set_byte(s + 1, x.byte(s + 1) + add >> 1)
+        sum += x.byte(s + 1)
+        let k = s
+        while k != stats && x.byte(k + 1) > x.byte(k - 5) {
+            x.swap(k, k - 6)
+            k -= 6
+        }
+    }
+    if x.byte(s + 1) == 0 {
+        let (had, none) = (x.two(x.min), 0u64)
+        while x.byte(s + 1) == 0 {
+            none += 1
+            s -= 6
+        }
+        escape += none
+        x.set_two(x.min, had - none)
+        if had - none == 1 {
+            let (letter, often, next) = (x.byte(stats), x.byte(stats + 1), x.four(stats + 2))
+            loop {
+                often -= often >> 1
+                escape = escape >> 1
+                if escape <= 1 { break }
+            }
+            x.insert(stats, x.to_step[(had + 1 >> 1) - 1])
+            x.found = x.min + 2
+            x.set_byte(x.found, letter)
+            x.set_byte(x.found + 1, often)
+            x.set_four(x.found + 2, next)
+            return
+        }
+        let (n0, n1) = (had + 1 >> 1, had - none + 1 >> 1)
+        if n0 != n1 {
+            let (i0, i1) = (x.to_step[n0 - 1], x.to_step[n1 - 1])
+            if i0 != i1 {
+                if x.free[i1] != 0 {
+                    let at = x.remove(i1)
+                    x.copy_units(at, stats, n1)
+                    x.insert(stats, i0)
+                    x.set_four(x.min + 4, at)
+                } else { x.split(stats, i0, i1) }
+            }
+        }
+    }
+    x.set_two(x.min + 2, sum + escape - (escape >> 1))
+    x.found = x.four(x.min + 4)
+}
+fn Model.next(mut x: Model) -> () {
+    let c = x.four(x.found + 2)
+    if x.fall == 0 && c > x.text {
+        x.min = c
+        x.max = c
+    } else { x.update() }
+}
+
+// ---- the range coder
+
+fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
+    x.at = at
+    x.bottom = 0
+    x.range = 0xFFFF_FFFF
+    x.code = 0
+    for _ in 0..4 { x.code = x.code << 8 | x.read(src) }
+}
+/// Behind the end there are noughts. Whoever reads far beyond it is told so afterwards.
+@inline(always) fn Model.read(mut x: Model, src: [u8]) -> u32 {
+    let b: u32 = if x.at < src.len { src[x.at].to_u32() } else { 0 }
+    x.at += 1
+    b
+}
+@inline(always) @overflow(wrap) fn Model.share(mut x: Model, total: u64) -> u64 {
+    x.range = x.range / std.num.max(total.to_u32(), 1)
+    if x.range == 0 { return total }
+    ((x.code - x.bottom) / x.range).to_u64()
+}
+@inline(always) @overflow(wrap) fn Model.took(mut x: Model, src: [u8], from: u64, n: u64) -> () {
+    x.bottom = x.bottom + from.to_u32() * x.range
+    x.range = x.range * n.to_u32()
+    while x.range != 0 {
+        if x.bottom ^ (x.bottom + x.range) >= TOP {
+            if x.range >= 0x8000 { break }
+            x.range = (0 - x.bottom) & 0x7FFF
+        }
+        x.code = x.code << 8 | x.read(src)
+        x.range = x.range << 8
+        x.bottom = x.bottom << 8
+    }
+}
+
+/// The next letter. None when what is packed makes no sense.
+@overflow(wrap) fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
+    let count = x.two(x.min)
+    if count != 1 {
+        let s = x.four(x.min + 4)
+        let sum = x.two(x.min + 2)
+        let is_at = x.share(sum)
+        let most = x.byte(s + 1)
+        if is_at < most {
+            x.took(src, 0, most)
+            x.found = s
+            let letter = x.byte(s)
+            x.success = if 2 * most > sum { 1 } else { 0 }
+            x.run += x.success.to_i64()
+            x.set_two(x.min + 2, sum + 4)
+            x.set_byte(s + 1, most + 4)
+            if most + 4 > MOST_OFTEN { x.rescale() }
+            x.next()
+            return .Some(letter)
+        }
+        x.success = 0
+        for _ in 1..count {
+            s += 6
+            let f = x.byte(s + 1)
+            most += f
+            if most > is_at {
+                x.took(src, most - f, f)
+                x.found = s
+                let letter = x.byte(s)
+                x.set_two(x.min + 2, sum + 4)
+                x.set_byte(s + 1, f + 4)
+                if x.byte(s + 1) > x.byte(s - 5) {
+                    x.swap(s, s - 6)
+                    x.found = s - 6
+                    if x.byte(s - 5) > MOST_OFTEN { x.rescale() }
+                }
+                x.next()
+                return .Some(letter)
+            }
+        }
+        if is_at >= sum { return .None }
+        x.high = if x.byte(x.found) >= 0x40 { 8 } else { 0 }
+        x.took(src, most, sum - most)
+        for i in 0..256u64 { x.masked[i] = false }
+        for i in 0..count { x.masked[x.byte(s - i * 6)] = true }
+    } else {
+        let (letter, often) = (x.byte(x.min + 2), x.byte(x.min + 3))
+        let around = x.two(x.four(x.min + 8)) - 1
+        x.high = if x.byte(x.found) >= 0x40 { 8 } else { 0 }
+        let i = (often - 1) * 64 + x.success + (if around == 0 { 0 } else if around == 1 { 2 } else if around < 11 { 4 } else { 6 }) + x.high
+            + (if letter >= 0x40 { 16 } else { 0 }) + (if x.run < 0 { 32 } else { 0 })
+        let p = x.one[i & 8_191].to_u64()
+        if x.share(0x4000) < p {
+            x.took(src, 0, p)
+            x.one[i & 8_191] = (p + 128 - (p + 32 >> 7)).to_u16()
+            x.found = x.min + 2
+            x.set_byte(x.min + 3, often + (if often < 128 { 1 } else { 0 }))
+            x.success = 1
+            x.run += 1
+            x.next()
+            return .Some(letter)
+        }
+        x.took(src, p, 0x4000 - p)
+        p -= p + 32 >> 7
+        x.one[i & 8_191] = p.to_u16()
+        x.escape = ESCAPES[p >> 10 & 15].to_u64()
+        for i in 0..256u64 { x.masked[i] = false }
+        x.masked[letter] = true
+        x.success = 0
+    }
+    let gone = count
+    loop {
+        // It was none of those. On to a context that knows more letters.
+        loop {
+            x.fall += 1
+            x.min = x.four(x.min + 8)
+            if x.min == 0 { return .None }
+            if x.two(x.min) != gone { break }
+        }
+        let (n, first) = (x.two(x.min), x.four(x.min + 4))
+        if n < gone { return .None }
+        let sum: u64 = 0
+        for i in 0..n { if !x.masked[x.byte(first + i * 6)] { sum += x.byte(first + i * 6 + 1) } }
+        // How likely it is that it is none of these either was learned from cases like this one.
+        let (k, escape) = (400u64, 1u64)
+        if n != 256 {
+            let new = n - gone
+            k = x.to_seen[new - 1] * 16 + (if new < x.two(x.four(x.min + 8)) - n { 1 } else { 0 }) + (if x.two(x.min + 2) < 11 * n { 2 } else { 0 }) + (if gone > new { 4 } else { 0 }) + x.high
+            let r = x.seen[k].sum >> x.seen[k].shift
+            x.seen[k].sum = x.seen[k].sum - r & 0xFFFF
+            escape = if r == 0 { 1 } else { r.to_u64() }
+        }
+        let all = sum + escape
+        let is_at = x.share(all)
+        if is_at < sum {
+            let (most, s) = (0u64, first)
+            loop {
+                if !x.masked[x.byte(s)] {
+                    most += x.byte(s + 1)
+                    if most > is_at { break }
+                }
+                s += 6
+            }
+            let f = x.byte(s + 1)
+            x.took(src, most - f, f)
+            if k < 400 && x.seen[k].shift < 7 {
+                x.seen[k].count -= 1
+                if x.seen[k].count == 0 {
+                    x.seen[k].sum = x.seen[k].sum << 1 & 0xFFFF
+                    x.seen[k].count = 3u32 << x.seen[k].shift & 255
+                    x.seen[k].shift += 1
+                }
+            }
+            x.found = s
+            let letter = x.byte(s)
+            x.set_two(x.min + 2, x.two(x.min + 2) + 4)
+            x.set_byte(s + 1, f + 4)
+            if f + 4 > MOST_OFTEN { x.rescale() }
+            x.run = x.run_start
+            x.update()
+            return .Some(letter)
+        }
+        if is_at >= all { return .None }
+        x.took(src, sum, escape)
+        if k < 400 { x.seen[k].sum = x.seen[k].sum + all.to_u32() & 0xFFFF }
+        for i in 0..n { x.masked[x.byte(first + i * 6)] = true }
+        gone = n
+    }
+}

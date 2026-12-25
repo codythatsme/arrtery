@@ -1,0 +1,189 @@
+/// What is packed, in order: it may lie in many pieces of many volumes, and behind a lock.
+namespace unpack
+
+/// So much is asked for at a time. A disk far away takes as long for a little as for this.
+const CHUNK: u64 = 1_048_576
+/// Decoders look a little ahead, also at the very end.
+const PAD: u64 = 32
+
+/// A run of packed bytes. `sum` is the checksum of just these, where the archive has one.
+@derive(Copy) struct Piece { file: u64, at: u64, n: u64, sum: Option<u32> = .None }
+
+struct Feed {
+    files: Vec<File>
+    volumes: Option<Rar> = .None      // knows where something goes on in the next volume
+    pieces: Vec<Piece> = []
+    now: u64 = 0                      // which piece, and how much of it was read
+    read: u64 = 0
+    sum: u32 = 0
+    sums: bool = true                 // false once something was passed over
+    tag: Vec<u8> = []                 // by which checksums are kept secret
+    chain: Option<Chain> = .None
+    old: Option<Old> = .None
+    counter: Option<Counter> = .None
+    seal: Option<Seal> = .None        // over what is packed, before it is opened
+    buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    at: u64 = 0                       // up to here it was used,
+    end: u64 = 0                      // and up to here it is ready
+    ended: bool = false
+}
+fn Feed.new(files: Vec<File>) -> Feed { Feed { files: files.clone() } }
+/// Begins with something else.
+fn Feed.start(mut f: Feed, move pieces: Vec<Piece>) -> () {
+    f.pieces = pieces
+    f.now = 0
+    f.read = 0
+    f.sum = 0
+    f.sums = true
+    f.tag = []
+    f.chain = .None
+    f.old = .None
+    f.counter = .None
+    f.seal = .None
+    f.buf.clear()
+    f.at = 0
+    f.end = 0
+    f.ended = false
+}
+fn Feed.left(f: Feed) -> u64 { f.end - f.at }
+fn Feed.view(f: Feed) -> [u8] { f.buf.view_range(f.at, f.end) }
+/// The same, with noughts behind the end, for whoever looks ahead.
+fn Feed.ahead(f: Feed) -> [u8] { f.buf.view_range(f.at, f.buf.len()) }
+/// In which file we are.
+fn Feed.name(f: Feed) -> str {
+    let p = f.pieces.get_view(least(f.now, if f.pieces.is_empty() { 0 } else { f.pieces.len() - 1 }))
+    if p is .Some(x) && f.files.get_view(x.file) is .Some(y) { y.name.clone() } else { "" }
+}
+fn Feed.broken(f: Feed) -> Trouble { damaged("What is packed in it cannot be read.", f.name()) }
+
+/// Fetches more. What was not used yet stays in front of it.
+fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
+    if f.ended { return }
+    f.buf.consume(f.at)
+    f.end -= f.at
+    f.at = 0
+    let goal = f.end + CHUNK
+    let before_all = f.buf.len()
+    while f.buf.len() < goal {
+        if f.now >= f.pieces.len() && !f.another()? {
+            f.ended = true
+            break
+        }
+        let p = f.pieces[f.now]
+        let n = least(p.n - f.read, goal - f.buf.len())
+        let before = f.buf.len()
+        Folder.piece(f.files[p.file], p.at + f.read, n, mut f.buf)?
+        if f.buf.len() != before + n { fail damaged("It ends too early.", f.files[p.file].name) }
+        f.sum = crc(f.sum, f.buf.view_range(before, before + n))
+        f.read += n
+        if f.read == p.n {
+            if f.sums && p.sum is .Some(want) && want != (if f.tag.is_empty() { f.sum } else { hidden_crc(f.tag, f.sum) }) { fail damaged("Its checksum is wrong.", f.files[p.file].name) }
+            f.next()
+        }
+    }
+    let ready = f.buf.len()
+    if std.mem.take(mut f.seal) is .Some(s) {
+        let on = s
+        on.sum.update(f.buf.view_range(before_all, ready))
+        f.seal = .Some(on)
+    }
+    if f.chain is .Some(c) {
+        ready = f.end + (ready - f.end) / 16 * 16
+        let on = c
+        on.open(mut f.buf.slice_mut(f.end, ready))
+        f.chain = .Some(on)
+    } else if f.old is .Some(o) {
+        let on = o
+        on.open(mut f.buf.slice_mut(f.end, ready))
+        f.old = .Some(on)
+    } else if f.counter is .Some(c) {
+        if !f.ended { ready = f.end + (ready - f.end) / 16 * 16 }
+        let on = c
+        on.turn(mut f.buf.slice_mut(f.end, ready))
+        f.counter = .Some(on)
+    }
+    f.end = ready
+    if f.ended {
+        f.buf.truncate(ready)
+        f.buf.resize(ready + PAD, 0)
+    }
+}
+fn Feed.next(mut f: Feed) -> () {
+    f.now += 1
+    f.read = 0
+    f.sum = 0
+    f.sums = true
+}
+/// Where it goes on in the next volume, if it does.
+fn Feed.another(mut f: Feed) -> bool needs { Folder } fails { Trouble } {
+    let Some(r) = std.mem.take(mut f.volumes) else { return false }
+    let rar = r
+    let p = rar.goes_on()?
+    f.volumes = .Some(rar)
+    let Some(x) = p else { return false }
+    f.pieces.push(x)
+    true
+}
+/// Leaves out the next `n` bytes without looking at them.
+fn Feed.pass(mut f: Feed, n: u64) -> () needs { Folder } fails { Trouble } {
+    let still = n
+    while still > 0 {
+        if f.now >= f.pieces.len() && !f.another()? { fail f.broken() }
+        let some = least(still, f.pieces[f.now].n - f.read)
+        f.read += some
+        still -= some
+        f.sums = false
+        if f.read == f.pieces[f.now].n { f.next() }
+    }
+}
+/// Goes on in the middle of something that is only locked, `at` bytes from its beginning.
+fn Feed.resume(mut f: Feed, at: u64) -> () needs { Folder } fails { Trouble } {
+    if at == 0 { return }
+    if f.chain is .None { return f.pass(at)? }
+    // Each block is opened with the one before it.
+    f.pass(at / 16 * 16 - 16)?
+    f.more()?
+    f.at = least(16 + at % 16, f.end)
+}
+/// Makes sure that `n` bytes are there, unless it ends before.
+fn Feed.want(mut f: Feed, n: u64) -> () needs { Folder } fails { Trouble } {
+    while f.left() < n && !f.ended { f.more()? }
+}
+
+// ---- files that are one archive together, end to end
+
+struct Joined { sizes: Vec<u64>, size: u64 }
+fn joined(files: Vec<File>) -> Joined needs { Folder } fails { Trouble } {
+    let sizes: Vec<u64> = []
+    let size: u64 = 0
+    for f in files {
+        let n = Folder.size(f)?
+        sizes.push(n)
+        size = plus(size, n)
+    }
+    Joined { sizes, size }
+}
+/// Where `n` bytes lie that begin at `at`. Empty when they are not all there.
+fn Joined.pieces(j: Joined, at: u64, n: u64) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    if at > j.size || n > j.size - at { return out }
+    let (from, still, start) = (at, n, 0u64)
+    for i in 0..j.sizes.len() {
+        if still == 0 { break }
+        let end = start + j.sizes[i]
+        if from < end {
+            let some = least(still, end - from)
+            out.push(Piece { file: i, at: from - start, n: some })
+            from += some
+            still -= some
+        }
+        start = end
+    }
+    out
+}
+fn Joined.read(j: Joined, files: Vec<File>, at: u64, n: u64) -> Vec<u8> needs { Folder } fails { Trouble } {
+    let out = std.bytes.Bytes.new()
+    for p in j.pieces(at, n) { Folder.piece(files[p.file], p.at, p.n, mut out)? }
+    if out.len() != n { fail damaged("It ends too early.", if files.is_empty() { "" } else { files[files.len() - 1].name }) }
+    out.into_vec()
+}
