@@ -6,6 +6,7 @@ import unittest
 import urllib.parse
 
 import test_connections
+from clients import a_program
 from harness import ROOT, call, with_real
 from test_fetching import Fetching
 
@@ -13,12 +14,12 @@ from test_fetching import Fetching
 class Killed(Fetching):
     def added(self):
         """The posts that were handed to the client, each as often as that happened."""
-        return sorted(r["body"].split('name="nzbname"')[1][:200].strip().split(".[")[0] for r in self.world.asked("sabnzbd") if "addfile" in (r.get("body") or ""))
+        return sorted(post.split(".[")[0] for post, times in self.usenet.given().items() for _ in range(times))
 
     def test_at_the_worst_moments_nothing_is_lost_or_fetched_twice(self):
-        for service, what, when in (("newznab", "t=get", "after"), ("sabnzbd", "addfile", "before"), ("sabnzbd", "addfile", "after"), ("sabnzbd", "addfile", "sent")):
+        for service, what, when in [("newznab", "t=get", "after")] + self.usenet.worst:
             with self.subTest(service=service, what=what, when=when):
-                key = {"after": "copperwing", "before": "slow-thunder", "sent": "seven-umbrellas"}[when] if service == "sabnzbd" else "button-museum"
+                key = {"after": "copperwing", "before": "slow-thunder", "sent": "seven-umbrellas"}[when] if service == self.usenet.service else "button-museum"
                 before = len(self.added())
                 self.server.die_when(service, what, when)
                 id = self.ask_for(key)
@@ -28,10 +29,10 @@ class Killed(Fetching):
                 new = len(self.added()) - before
                 self.assertLessEqual(new, 1 if when != "before" else 2, self.added())
         self.assertEqual(len(self.on_disk(self.films)), 4)
-        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [], what="what came along to be tidied up")
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [], what="what came along to be tidied up")
 
     def test_again_and_again_while_a_season_comes_in(self):
-        self.world("sab", seconds=2)
+        self.usenet.set(seconds=2)
         id = self.ask_for("moth-department", want="season", season=2)
         film = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id) and self.one(film)["about"])
@@ -43,7 +44,7 @@ class Killed(Fetching):
         self.ready(film)
         self.assertEqual((len(self.on_disk(self.tv)), len(self.on_disk(self.films))), (8, 1))
         self.assertEqual(self.added(), sorted(set(self.added())))
-        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [])
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
 
 
 class Theirs(Fetching):
@@ -62,6 +63,7 @@ class Theirs(Fetching):
     def strays(self):
         return self.api("GET", "/api/strays")["strays"]
 
+    @a_program
     def test_what_nobody_ordered_can_be_filed_or_forgotten(self):
         self.by_hand("Copperwing.2025.1080p.WEB-DL.H.264-THEIRS")
         self.by_hand("Slow.Thunder.2013.1080p.WEB-DL.H.264-THEIRS", title="slow-thunder")
@@ -77,15 +79,16 @@ class Theirs(Fetching):
         self.assertEqual(self.ready(id)["file"]["look"], "1080p")
         self.assertEqual(self.strays(), [])
         # It was copied. What is theirs stays where it is.
-        self.assertEqual(len([f for f in self.on_disk(os.path.join(self.world.home, "downloads", "complete")) if f.endswith(".mkv")]), 2)
-        self.assertEqual(len(self.world("sab")["history"]), 2)
+        self.assertEqual(len([f for f in self.on_disk(self.usenet.folder) if f.endswith(".mkv")]), 2)
+        self.assertEqual(len(self.usenet.history()), 2)
         self.server.restart()
         self.never(self.strays, wait=3)
         self.assertEqual(self.api.ask("POST", "/api/strays/" + ours["id"], {"do": "file"}).status, 404)
 
+    @a_program
     def test_what_has_no_name_is_given_one(self):
         """Somebody fetched these by hand, and called them anything."""
-        self.world("sab", seconds=1)
+        self.usenet.set(seconds=1)
         self.by_hand("holiday video final", title="slow-thunder")
         self.by_hand("Kettle.Things.720p", title="kettle-and-co", units=["kettle-and-co/s02e03"], bytes=700000000)
         s = self.eventually(lambda: len(self.strays()) == 2 and self.strays(), wait=40)
@@ -103,18 +106,19 @@ class Theirs(Fetching):
         self.assertEqual(len(self.on_disk(self.tv)), 1)
         self.never(lambda: self.orders()["now"] or self.strays(), wait=3)
 
+    @a_program
     def test_everything_gone_at_once_is_a_question(self):
-        self.world("sab", seconds=600)
+        self.usenet.set(seconds=600)
         a, b = self.ask_for("copperwing"), self.ask_for("slow-thunder")
-        self.eventually(lambda: len(self.world("sab")["queue"]) == 2)
+        self.eventually(lambda: len(self.usenet.queue()) == 2)
         c = self.world.key("sabnzbd")
         call(self.world.port, "POST", "/sabnzbd/api", urllib.parse.urlencode({"mode": "queue", "name": "delete", "value": "all", "output": "json", "apikey": c["key"]}).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
         # They are missed one after the other, and asked about as one.
         q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["count"] == 2], wait=60)
         self.assertEqual([(x["kind"], x["count"], x["name"]) for x in q], [("downloads", 2, "SABnzbd")])
         self.assertIn("vanished", self.units(a)[""]["said"])
-        self.assertEqual(self.world("sab")["queue"], [], "nothing is fetched in their place before somebody says so")
-        self.world("sab", seconds=1)
+        self.assertEqual(self.usenet.queue(), [], "nothing is fetched in their place before somebody says so")
+        self.usenet.set(seconds=1)
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
         self.ready(a)
         self.ready(b)
@@ -138,13 +142,13 @@ class Theirs(Fetching):
         self.assertEqual(self.api.ask("POST", "/api/questions/" + q[0]["id"], {"removed": True}).status, 404)
 
     def test_a_client_that_is_disconnected_leaves_nothing_hanging(self):
-        self.world("sab", seconds=600)
+        self.usenet.set(seconds=600)
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
         self.eventually(lambda: self.orders()["now"] == [])
         self.assertIn("Connect a downloader", self.eventually(lambda: self.units(id)[""]["status"] == "wanted" and self.units(id)[""]["said"]))
-        self.world("sab", seconds=1)
+        self.usenet.set(seconds=1)
         self.connect("sabnzbd", "sabnzbd")
         self.ready(id)
 
@@ -155,6 +159,7 @@ class Contract(Theirs):
     test_what_nobody_ordered_can_be_filed_or_forgotten = test_everything_gone_at_once_is_a_question = None
     test_videos_gone_at_once_are_one_too = test_a_client_that_is_disconnected_leaves_nothing_hanging = test_what_has_no_name_is_given_one = None
 
+    @a_program
     def test_every_answer_fits_its_example(self):
         example = lambda name: json.loads((ROOT / "contract" / name).read_text())
         # Something to say for every address: a locked upload, one that is on its way, one that nobody has, a season with a
@@ -178,7 +183,7 @@ class Contract(Theirs):
         suggested = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"])
         # Every upload of one of them is dead, and each has its turn.
         self.eventually(lambda: "Looking for it now" not in self.units(lost)[""]["said"] and self.units(lost)[""]["status"] == "wanted", wait=90, every=0.3)
-        self.world("sab", seconds=600)
+        self.usenet.set(seconds=600)
         coming = self.ask_for("button-museum")
         orders = self.eventually(lambda: any(o["title"]["id"] == coming for o in self.orders()["now"]) and any(o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)
         self.assertTrue([n for n in orders["next"] if n["title"]["id"] == lost])

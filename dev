@@ -6,6 +6,7 @@ usage() {
 ./dev check                types, lints, and the rules in tools/rules.py
 ./dev test [name]          unit tests. A part (blood, rust, tools, world), or any piece of a test's name
 ./dev e2e [-k name]        the real server against the pretend world
+./dev e2e --own [-k name]  the same, and arrtery fetches from Usenet by itself in place of SABnzbd
 ./dev ui                   the app, headless: pictures and element trees in out/ui/
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
@@ -211,6 +212,14 @@ e2e_part() {
   begun="$begun $name"
   part "e2e-$name" "$py" tools/unit.py "$file" "$@"
 }
+# What fetches from Usenet has two shapes, SABnzbd and arrtery itself, and the same tests are true of both: tests/e2e/clients.py.
+# All of them with both would take twice as long, so ./dev verify runs with arrtery's own engine what only that can break.
+own_all="fetching disasters dying choosing mishaps evening"
+own_verified="fetching disasters dying"
+own_parts() {
+  local name
+  for name in $own_all; do [ -f "tests/e2e/test_$name.py" ] && part "own-$name" env ARRTERY_USENET=own "$py" tools/unit.py "tests/e2e/test_$name.py" "$@"; done
+}
 
 machine_parts() {
   local file name
@@ -244,7 +253,12 @@ case $command in
   setup) "$py" tools/fetch.py "$@" || exit 1 ;;
   check) check_parts; finish ;;
   test) test_parts "$@"; finish; found_any "$@" ;;
-  e2e) ready_server && { ran=0; e2e_parts "$@"; }; finish; found_any "$@" ;;
+  e2e)
+    ready_server && {
+      ran=0
+      if [ "${1:-}" = --own ]; then shift; own_parts "$@"; else e2e_parts "$@"; fi
+    }
+    finish; found_any "$@" ;;
   ui) part ui make_pictures; finish ;;
   week)
     ready_server || exit 1

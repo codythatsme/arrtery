@@ -3,12 +3,16 @@ import os
 import re
 import unittest
 
+from clients import a_program, client
 from test_recognition import Library
 
 
 class Fetching(Library):
-    """A household with folders, one site and one client, and nothing in them. The client needs a second for a download."""
+    """A household with folders, one site and one client, and nothing in them. The client needs a second for a download. What
+    these tests call "sabnzbd" is whatever fetches from Usenet: see clients.py."""
     seconds = 1
+    kind = None             # one of clients.py, for a test that is about that one
+    always = []             # strings that stay pulled: see Server.pull
     sites = ("newznab",)
     grabbers = ("sabnzbd",)
     # What somebody fills in, by what the world calls them.
@@ -16,13 +20,16 @@ class Fetching(Library):
 
     def setUp(self):
         super().setUp()
-        self.world("sab", seconds=self.seconds)
+        self.usenet = (self.kind or client)(self)
+        self.usenet.set(seconds=self.seconds)
         self.choose()
         self.ids = {}
         for s in self.sites + self.grabbers:
             self.ids[s] = self.connect(self.FORMS.get(s, ("newznab",))[0], s)
 
     def connect(self, part, service, **more):
+        if service == "sabnzbd":
+            return self.api("POST", "/api/connections", {"part": self.usenet.part, "settings": dict(self.usenet.settings(), **more)})["id"]
         s = self.world.key(service)
         return self.api("POST", "/api/connections", {"part": part, "settings": dict({k: s[k] for k in self.FORMS.get(service, (part, "address", "key"))[1:]}, **more)})["id"]
 
@@ -85,12 +92,12 @@ class Films(Fetching):
         self.assertEqual(self.one(id)["status"], "here")
         self.assertIn("fetching", seen)
         o = seen["fetching"]
-        self.assertEqual((o["title"]["title"], o["label"], o["grabber"], o["said"], o["snag"]), ("Copperwing", None, "SABnzbd", "Downloading", None))
+        self.assertEqual((o["title"]["title"], o["label"], o["grabber"], o["said"], o["snag"]), ("Copperwing", None, self.usenet.called, "Downloading", None))
         # The film is here some twenty milliseconds before its order is closed.
         self.eventually(lambda: self.orders() == {"now": [], "next": [], "more": 0}, what="its order to end")
         # Nothing is left behind, neither at the client nor in its folder.
-        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [], what="its folder to go")
-        self.eventually(lambda: not self.world("sab")["history"] and not self.world("sab")["queue"])
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [], what="its folder to go")
+        self.eventually(lambda: not self.usenet.history() and not self.usenet.queue())
         self.no_strangers()
 
     def test_it_is_looked_for_within_a_second_or_two(self):
@@ -156,8 +163,9 @@ class Films(Fetching):
         self.ready(id)
         self.eventually(lambda: self.api("GET", "/api/questions")["questions"] == [])
 
+    @a_program
     def test_a_paused_client_is_no_fault_of_anybody(self):
-        self.world("sab", paused=True)
+        self.usenet.set(paused=True)
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: self.orders()["now"])[0]
         self.assertEqual(o["status"], "ordered")
@@ -166,7 +174,7 @@ class Films(Fetching):
         self.assertIn("paused", self.one(id)["said"])
         self.world("clock", advance="3d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=3)
-        self.world("sab", paused=False)
+        self.usenet.set(paused=False)
         self.ready(id)
 
     def test_a_long_copy_holds_up_nothing_else(self):
@@ -190,26 +198,26 @@ class Films(Fetching):
         orders = self.eventually(finished, wait=15, every=0.1, what="the client to finish the other")
         first = orders["Season 1, episode 1"]
         self.assertEqual((first["status"], first["snag"], self.on_disk(self.tv)), ("filing", None, []))
-        self.assertEqual(len(self.world("sab")["history"]), 2)
+        self.assertEqual(len(self.usenet.history()), 2)
         self.server.pull("apart")
         self.ready(id, "1x01")
         self.ready(id, "1x02")
-        self.eventually(lambda: not self.world("sab")["history"], what="the client to be told that it may forget them")
+        self.eventually(lambda: not self.usenet.history(), what="the client to be told that it may forget them")
         self.assertEqual([re.search(r"S\d+E\d+", f).group() for f in self.on_disk(self.tv)], ["S01E01", "S01E02"])
-        self.eventually(lambda: self.on_disk(os.path.join(self.world.home, "downloads", "complete")) == [], what="its folder to go")
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [], what="its folder to go")
 
     def test_a_full_disk_waits_and_loses_nothing(self):
-        self.world("sab", full=True)
+        self.usenet.set(full=True)
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: self.orders()["now"] and self.orders()["now"][0]["snag"] and self.orders()["now"][0])
         self.assertEqual(o["snag"]["cause"], "storage")
         self.world("clock", advance="1d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
-        self.world("sab", full=False, paused=False)
+        self.usenet.set(full=False, paused=False)
         self.ready(id)
 
     def test_a_key_that_is_refused_half_way(self):
-        self.world("sab", seconds=30)
+        self.usenet.set(seconds=30)
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.world("trouble", service="all", how="refuse")
@@ -225,7 +233,7 @@ class Films(Fetching):
 
 
     def test_a_disk_that_goes_away_stops_only_what_belongs_on_it(self):
-        self.world("sab", seconds=4)
+        self.usenet.set(seconds=4)
         for f, name in ((self.films, "x.txt"), (self.tv, "x.txt")):
             self.put(f, name, 5)
         film = self.ask_for("copperwing")
@@ -277,7 +285,7 @@ class Shows(Fetching):
         self.assertEqual(len(self.on_disk(self.tv)), 1)
 
     def test_a_whole_show_does_not_flood_the_line_and_something_new_goes_first(self):
-        self.world("sab", seconds=600)
+        self.usenet.set(seconds=600)
         show = self.ask_for("late-with-odalys")
         self.eventually(lambda: len(self.orders()["now"]) >= 6, wait=40)
         self.never(lambda: len(self.orders()["now"]) > 8, wait=5)
@@ -293,7 +301,7 @@ class Shows(Fetching):
         film = self.ask_for("copperwing")
         at = self.eventually(lambda: [i for i, o in enumerate(self.orders()["now"]) if o["title"]["id"] == film])[0]
         self.assertLess(at, 8)
-        self.world("sab", seconds=0.2)
+        self.usenet.set(seconds=0.2)
         self.ready(film)
         # Of last night's there may be only a small copy so far, depending on the time of day at which this runs.
         self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("ordered", "fetching", "filing") or (u["status"] == "wanted" and "Something better may still come" not in u["said"])], wait=120, every=0.5)
