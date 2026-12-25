@@ -148,7 +148,11 @@ fn open_sheet(held: std.sync.Mutex<Holding>, top: str, at: arrtery.Spot, bytes: 
 fn find_sheet(held: std.sync.Mutex<Holding>, top: str, at: arrtery.Spot) -> Option<arrtery.Sheet> needs { std.sys.Fs } fails { arrtery.Snag } {
     let path = path_of(top, at)?
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
-        std.sys.IoError { kind: .NotFound | .NotDir, .. } => return .None
+        std.sys.IoError { kind: .NotFound | .NotDir, .. } => {
+            // When the disk is not there nobody knows.
+            if !(std.sys.Fs.exists(top) ?? false) { fail io_trouble(std.sys.io(.NotFound, ""), top).snag() }
+            return .None
+        }
         e => fail io_trouble(e, path).snag()
     }
     if !((try std.sys.Fs.stat_fd(fd)) is .Ok(s) && s.kind == .File) {

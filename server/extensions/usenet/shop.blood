@@ -306,9 +306,11 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
         let r = try {
             if now >= room_at {
                 room_at = now + ROOM_NS
-                let t = disk_trouble()
-                board.with { mut b => b.storage = t.clone() }
-                if t is .None { share_room(board)? }
+                if disk_trouble() is .Some(t) { board.with { mut b => b.in_trouble(t) } } else {
+                    look_again(own, board)?
+                    board.with { mut b => b.storage = .None }
+                    share_room(board)?
+                }
             }
             if now >= step_at {
                 step_at = now + WATCH_NS
@@ -324,7 +326,7 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
         }
         if r is .Err(e) {
             let t = plainly(e)
-            board.with { mut b => b.storage = .Some(t.clone()) }
+            board.with { mut b => b.in_trouble(t) }
         }
         if now > busy_at + LINGER_NS { return }
         std.sys.Clock.sleep(std.time.millis(PEN_MS))
@@ -337,7 +339,7 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
 fn disk_trouble() -> Option<arrtery.Snag> needs { arrtery.Bench } {
     match (try arrtery.Bench.room(.Work)) {
         .Err(e) => .Some(e.clone())
-        .Ok(r) => if r.free < std.num.min(SPARE_ROOM, r.all / 20) { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. arrtery leaves the last bit of it alone." }) } else { .None }
+        .Ok(r) => if left_on(r) == 0 { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. arrtery leaves the last bit of it alone." }) } else { .None }
     }
 }
 /// A disk that is away makes trouble in many places, each with words of its own. Whoever asks hears the same ones as long as
@@ -348,7 +350,7 @@ fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock
     let r = arrtery.Bench.room(.Work)?
     let now = wall()
     board.with { mut b => {
-        let left = r.free - std.num.min(r.free, std.num.min(SPARE_ROOM, r.all / 20))
+        let left = left_on(r)
         for i in b.line() {
             if !(b.jobs[i].stage is .Looking | .Fetching) { continue }
             let need = b.jobs[i].all - std.num.min(b.jobs[i].all, b.jobs[i].got)
@@ -359,13 +361,30 @@ fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock
     } }
 }
 
+/// The disk was in trouble and is well. What is open there may lead nowhere by now, and what was written last may never have
+/// got there.
+fn look_again(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let all: Vec<Shaken> = board.with { mut b => b.shaken() }
+    for x in all { for s in x.close { arrtery.Bench.close(s) } }
+    for x in all {
+        if x.lines == "" { continue }
+        let log = arrtery.Bench.open(drawer(own, x.id).below(LOG), 0)?
+        defer arrtery.Bench.close(log)
+        arrtery.Bench.write(log, x.at, std.bytes.of_str(x.lines))?
+    }
+}
 /// Opens the lists of what is new, or was there before a restart.
 fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
-    let new: Vec<(u64, Kept)> = board.with { mut b => b.jobs.filter({ j => j.stage is .Waiting }).map({ j => (j.key, j.kept.clone()) }) }
+    // What lies on a disk that is not there cannot be looked at.
+    let new: Vec<(u64, Kept)> = board.with { mut b => if b.storage is .Some(_) { [] } else { b.jobs.filter({ j => j.stage is .Waiting }).map({ j => (j.key, j.kept.clone()) }) } }
     let servers = board.with { mut b => b.desks.len() }
     for (key, k) in new {
         if !dare(own, board, key) { continue }
-        let p = take_up(own, k, servers)?
+        let p = take_up(own, k, servers) catch { e => {
+            // It did not end us, whatever else is wrong.
+            board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept.tries = 0; b.jobs[i].unwritten = true } } }
+            fail e
+        } }
         board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Waiting {
             b.jobs[i].kept.tries = 0
             b.jobs[i].unwritten = true

@@ -353,3 +353,61 @@ test "ended at any moment, nothing is lost and hardly anything is fetched twice"
         }
     }
 }
+
+/// What becomes of a film when the disk is pulled out in the middle of it and put back a moment later. `ends`: arrtery ends as
+/// well, and begins again while the disk is still away.
+fn pulled(bytes: Vec<u8>, at: u64, ends: bool) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 4 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+    let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
+    let said = scope {
+        let hand = fork {
+            while (std.sync.Shared.with_mutex(room) { mut r => r.served.len() }) < at { std.sys.Clock.sleep(std.time.millis(2)) }
+            std.sync.Shared.with_mutex(disk) { mut d => d.pull_out(.Work) }
+            std.sys.Clock.sleep(std.time.millis(1_500))
+            std.sync.Shared.with_mutex(disk) { mut d => { d.away = .None } }
+        }
+        let said = ""
+        if ends {
+            said = a_life(servers([]), room, disk, "k1-1", body, 60)
+            while (std.sync.Shared.with_mutex(disk) { mut d => d.away is .None }) { std.sys.Clock.sleep(std.time.millis(2)) }
+        }
+        said = a_life(servers([]), room, disk, "k1-1", if ends { [] } else { body }, 900)
+        hand.join_ok()
+        said
+    }
+    let o = outcome(room, disk, said)
+    std.sync.Shared.release_mutex(move room)
+    std.sync.Shared.release_mutex(move disk)
+    o
+}
+test "a disk that is pulled out and put back costs what had not got there yet, and nothing else" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let bytes = film(300_000, 1)
+        // In the middle of fetching, and with the last article, when somebody is about to check it.
+        for (at, ends) in [(40u64, false), (99, false), (40, true)] {
+            let o = pulled(bytes, at, ends)
+            assert "$at $ends ${o.said}: ${first_wrong(o.film, bytes)}" == "$at $ends done: nothing"
+        }
+    }
+}
+test "arrtery that begins before its disk is there waits for it, and fetches nothing twice" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let bytes = film(300_000, 1)
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 8 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
+        let first = a_life(servers([]), room, disk, "k1-1", body, 25)
+        let had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+        std.sync.Shared.with_mutex(disk) { mut d => { d.away = .Some(.Work) } }
+        // It ended there a few times already, and that this does not work now is not one more.
+        let noted: Result<(), arrtery.Snag> = try { provide { arrtery.Bench.Pretend(disk) } { for k in read_kept("c1")? { write_kept("c1", Kept { tries: MOST_TRIES - 2, ..k.clone() })? } } }
+        let away = a_life(servers([]), room, disk, "k1-1", [], 250)
+        std.sync.Shared.with_mutex(disk) { mut d => { d.away = .None } }
+        let o = outcome(room, disk, a_life(servers([]), room, disk, "k1-1", [], 600))
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        noted?
+        assert first.starts_with("working") && had > 10 && had < 100
+        assert away.contains("The disk is not there.")
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.twice <= 3
+    }
+}

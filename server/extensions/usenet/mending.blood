@@ -4,6 +4,8 @@ namespace usenet
 
 /// So much of a disk is left alone, whatever happens.
 const SPARE_ROOM: u64 = 1_000_000_000
+/// How much there may be written to it. Of a small one a twentieth is left.
+fn left_on(r: arrtery.Room) -> u64 { r.free - std.num.min(r.free, std.num.min(SPARE_ROOM, r.all / 20)) }
 /// What repairing may hold in memory at once.
 const MEMORY: u64 = 134_217_728
 
@@ -189,8 +191,7 @@ fn take_apart(k: Kept, top: arrtery.Spot) -> Option<End> needs { arrtery.Bench, 
         let w = unpack.Work.read(k.work) ?? unpack.plan(came.map({ t => t.name.clone() }))?
         if w.jobs.is_empty() || w.jobs.all({ j => j.done }) { return .None }
         let packed = came.filter({ t => w.jobs.any({ j => j.files.any({ f => !f.made && f.name == t.name }) }) }).fold(0u64, { (n: u64, t: arrtery.Thing) -> u64 => std.u64.saturating_add(n, t.bytes) })
-        let room = arrtery.Bench.room(.Work)?
-        let free = room.free - std.num.min(room.free, SPARE_ROOM) + w.bytes
+        let free = left_on(arrtery.Bench.room(.Work)?) + w.bytes
         if free < packed { return .Some(.Later { on: no_room(packed - free) }) }
         // A film does not get larger by being unpacked. What does is made to fill a disk.
         let most = std.u64.saturating_add(std.u64.saturating_mul(packed, 3), 20_000_000_000)
