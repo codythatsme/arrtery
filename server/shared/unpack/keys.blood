@@ -29,7 +29,7 @@ fn secret_of_rar4(password: str, salt: [u8]) -> Secret {
     let seed = wide(password)
     seed.append_copy(salt.to_vec())
     // RAR's own SHA-1 worked in place, so it spoiled what it was given wherever a whole block came in one piece. Only
-    // passwords of more than 28 letters are long enough for that. Found out by the authors of rarfile and others.
+    // passwords of more than 28 letters are long enough for that. After rarfile by Marko Kreen (see LICENSE.rarfile).
     let long = seed.len() > 64
     let h = std.crypto.Sha1.new()
     let (first, done): (Vec<u8>, u64) = ([], 0)
@@ -74,7 +74,7 @@ fn secret_of_rar4(password: str, salt: [u8]) -> Secret {
 // ---- RAR 5
 
 /// More than this many rounds, as a power of two, no program asks for: RAR takes 15, 7-Zip 19.
-const MOST_ROUNDS: u64 = 22
+const MOST_ROUNDS: u64 = 20
 
 /// PBKDF2 with SHA-256. What it is after 16 rounds more makes checksums secret, and after 16 more again it is the check.
 fn secret_of_rar5(password: str, salt: [u8], rounds: u64) -> Secret {
@@ -180,11 +180,10 @@ fn Old.new(password: str) -> Old {
     o
 }
 @overflow(wrap) fn Old.open(mut o: Old, mut b: [u8]) -> () {
-    for i in 0..b.len {
+    for x in mut b {
         let t = o.c | 2
-        let x = b[i] ^ ((t & 0xFFFF) * (t & 0xFFFF ^ 1) >> 8 & 255).to_u8()
+        x = x ^ ((t & 0xFFFF) * (t & 0xFFFF ^ 1) >> 8 & 255).to_u8()
         o.stir(x)
-        b[i] = x
     }
 }
 

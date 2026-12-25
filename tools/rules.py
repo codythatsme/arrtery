@@ -128,7 +128,8 @@ def words(root):
 
 # cuts ------------------------------------------------------------------------------------------------------------
 
-# `text[1..3]`, `text[..10]`, and `text[1..]`, whose beginning is only sure behind a `starts_with` on the same line.
+# `text[1..3]`, `text[..10]`, and `text[1..]`, whose beginning is only sure behind a `starts_with` on the same line. Bytes may
+# be cut anywhere, and that they are bytes shows when they are compared with some, or made into text by `from_utf8_lossy`.
 FIXED = re.compile(r"(?<![\w.])([\w.]+(?:\(\))?)\[\s*(?:(?:\d[\d_]*)?\s*\.\.=?\s*\d[\d_]*|([1-9][\d_]*)\s*\.\.[^\]\n]*)\s*\]")
 
 
@@ -142,7 +143,8 @@ def cuts(root):
                 continue
             for n, line in enumerate(uncomment(file.read_text()).splitlines(), 1):
                 for m in FIXED.finditer(line):
-                    if m.group(1).endswith(".view_of()") or (m.group(2) and "starts_with(" in line):
+                    bytes_of = m.group(1).endswith(".view_of()") or line[:m.start()].endswith("from_utf8_lossy(") or line[m.end():].startswith(' == b"')
+                    if bytes_of or (m.group(2) and "starts_with(" in line):
                         continue
                     yield "{}:{}: {} may end in the middle of a letter, and that ends arrtery. arrtery.cut() gives nothing then".format(file.relative_to(root), n, m.group())
 

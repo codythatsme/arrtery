@@ -94,13 +94,14 @@ def overview(world, method, rest, ask):
 def clock(world, method, rest, ask):
     """set, advance (seconds, or 90m, 6h, 2d), pace (so many times as fast as real time), stop, run, and jump: somebody sets the clock, and no time passes by it"""
     if method == "POST":
+        # What passed until now did so at the pace there was.
+        world.tick()
         if "set" in ask:
             world.clock.set(moment(ask["set"]))
         if "advance" in ask:
             world.clock.advance(seconds(ask["advance"]))
         if "jump" in ask:
             # Downloads go on where they were.
-            world.tick()
             world.clock.jump(seconds(ask["jump"]))
             for s in [world.sabnzbd] + list(world.sharers.values()):
                 s.clock_set(seconds(ask["jump"]))
@@ -185,7 +186,7 @@ def packed(p, ask):
     """How it is wrapped up, and who says the word that opens it."""
     if ask.get("tells", "nzb") not in ("nzb", "site"):
         raise Wrong("the nzb tells the password, or the site does")
-    if ask.get("box", "plain") not in ["plain"] + list(boxes.BOXES):
+    if ask.get("box", "") not in ["", "plain"] + list(boxes.BOXES):
         raise Wrong("a post can be plain or in one of these: {}".format(", ".join(boxes.BOXES)))
     p.tells, p.box = ask.get("tells", p.tells), ask.get("box", p.box)
 

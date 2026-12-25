@@ -201,7 +201,7 @@ ready_server() {
 begun=""
 e2e_parts() {
   # The longest first, so that none of them is left over in the end.
-  local name long="fetching recognition in_a_browser careful first_run watching wishing choosing shared_disasters evening one_product subtitles counting disasters torrents"
+  local name long="fetching usenet recognition in_a_browser careful first_run watching wishing choosing shared_disasters evening one_product subtitles counting disasters torrents"
   for name in $long $(ls tests/e2e | sed -n 's/^test_\(.*\)\.py$/\1/p'); do e2e_part "$name" "$@"; done
 }
 e2e_part() {
@@ -217,8 +217,9 @@ e2e_part() {
 own_all="fetching disasters dying choosing mishaps evening"
 own_verified="fetching disasters dying"
 own_parts() {
-  local name
-  for name in $own_all; do [ -f "tests/e2e/test_$name.py" ] && part "own-$name" env ARRTERY_USENET=own "$py" tools/unit.py "tests/e2e/test_$name.py" "$@"; done
+  local name some=$1
+  shift
+  for name in $some; do [ -f "tests/e2e/test_$name.py" ] && part "own-$name" env ARRTERY_USENET=own "$py" tools/unit.py "tests/e2e/test_$name.py" "$@"; done
 }
 
 machine_parts() {
@@ -256,7 +257,7 @@ case $command in
   e2e)
     ready_server && {
       ran=0
-      if [ "${1:-}" = --own ]; then shift; own_parts "$@"; else e2e_parts "$@"; fi
+      if [ "${1:-}" = --own ]; then shift; own_parts "$own_all" "$@"; else e2e_parts "$@"; fi
     }
     finish; found_any "$@" ;;
   ui) part ui make_pictures; finish ;;
@@ -296,7 +297,7 @@ case $command in
     if [ -x out/arrtery ]; then for name in fetching recognition careful; do e2e_part "$name"; done; fi
     test_parts blood
     part ui-played play_pictures
-    if [ -x out/arrtery ]; then e2e_parts; else skip e2e "the server did not build"; fi
+    if [ -x out/arrtery ]; then e2e_parts; own_parts "$own_verified"; else skip e2e "the server did not build"; fi
     test_parts rust
     part ui-drawn draw_pictures
     wait_for build-release

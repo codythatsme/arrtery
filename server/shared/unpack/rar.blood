@@ -99,10 +99,10 @@ fn Rar.open(mut r: Rar) -> () needs { Folder } fails { Trouble } {
     }
 }
 fn Rar.broken(r: Rar) -> Trouble { damaged("What it says of itself makes no sense.", r.here()) }
-/// The name of the volume behind the last one there is.
+/// The name of the volume behind the last one there is, or "" when names say nothing.
 fn following(files: Vec<File>) -> str {
     let last = files[files.len() - 1].name
-    let p = place_of(lower(last)) ?? Place { stem: "", kind: .Rar, number: files.len() }
+    let Some(p) = place_of(lower(last)) else { return "" }
     let next = called(last, p.number + 1)
     // "name.rar" is followed by "name.r00".
     if next == last && lower(last).ends_with(".rar") { "${without_end(last, 4)}.r00" } else { next }
@@ -127,7 +127,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     }
     let h = Header.of(some)
     let sum = h.num(if r.five { 4 } else { 2 })
-    let size = if r.five { h.vint() + h.at } else {
+    let size = if r.five { plus(h.vint(), h.at) } else {
         h.skip(3)
         h.num(2)
     }
@@ -167,10 +167,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
         }
     }
     out.body = body
-    if out.packed > r.size - out.data {
-        if out.kind != (if r.five { 2 } else { 0x74 }) { fail damaged("It ends too early.", r.here()) }
-        fail damaged("It ends too early.", r.here())
-    }
+    if out.packed > r.size - out.data { fail damaged("It ends too early.", r.here()) }
     r.spot.at = out.data + out.packed
     if r.locked { r.ring.fits = true }
     .Some(out)
@@ -348,7 +345,10 @@ fn number_of(f: File) -> u64 needs { Folder } fails { Trouble } {
     r.size = size
     r.five = byte_at(r.read(0, 8)?, 6) == 1
     r.spot.at = if r.five { 8 } else { 7 }
-    let first = r.head() catch { _ => return UNKNOWN }
+    let first = r.head() catch { x => {
+        if x.what is .Disk | .Stopped { fail x }
+        .None
+    } }
     let Some(h) = first else { return UNKNOWN }
     if r.five {
         let b = h.body.clone()
@@ -425,6 +425,8 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
     if packed && e.version != 29 && e.version != 50 { fail foreign(if e.version < 29 { "It was packed with a RAR from before 2002." } else { "It was packed in RAR's newest way." }) }
     let spot = if f.volumes is .Some(r) { r.spot } else { Spot { volume: 0, at: 0, more: false } }
     let (began, vouched) = (f.ring().now, f.ring().fits)
+    // RAR 5 says whether a password fits, and so does a header that it opened. Then it is not to blame for what comes after.
+    let sure = (if e.lock is .Some(k) { !k.check.is_empty() } else { true }) || (if f.volumes is .Some(r) { r.locked } else { false })
     loop {
         let d = Drain.new(j, t)
         let r = try unrar_so(mut f, e, to, mut loaf, mut d, mut w, t)
@@ -437,7 +439,7 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
             return
         }
         // It was the password, unless something shows that it is the file. Each file may have one of its own.
-        if x.what != .Damaged || e.lock is .None || f.certain || d.proven { fail x.clone() }
+        if x.what != .Damaged || sure || f.certain || d.proven { fail x.clone() }
         ring.now = (ring.now + 1) % ring.words.len()
         if ring.now == began { fail if vouched { x.clone() } else { wrong_password() } }
         ring.fits = false
