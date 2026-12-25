@@ -350,7 +350,7 @@ const plays = {
     const before = await known();
     await p.until('more to be recognised', async () => (await known()) > before + 100);
     await p.picture('first-day');
-    await p.press('Six things need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
+    await p.press('Seven things need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
     await p.see('Which film is this?');
     await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
     await p.see('Which show is this?');
@@ -373,7 +373,7 @@ const plays = {
     await p.press('Yes to Moth Season', 'button');
     await p.see('Moth Season is on the list.');
     await p.press('Library', 'link');
-    await p.see('318 titles');
+    await p.see('301 titles are in your library');
     equal(await p.run('location.hash'), '#/library', 'the address');
     await p.picture('library');
     await p.type('Search for a film or show', 'lantern');
@@ -408,7 +408,7 @@ const plays = {
 
   // Something that is not there yet: found, asked for, a copy chosen by hand, and let go again.
   asking: () => visit({ size: [390, 844], touch: true, dark: true, at: '#/library' }, async (p) => {
-    await p.see('318 titles');
+    await p.see('301 titles are in your library');
     await p.type('Search for a film or show', 'moth dep');
     await p.see('“moth dep” is not in your library.');
     await p.press('The Moth Department, 2025, Show. Not in your library', 'link');
@@ -420,7 +420,7 @@ const plays = {
     await p.see('The Moth Department is on the list.');
     await p.press('Remove it from the library. It has no files yet', 'link');
     await p.press('Remove it', 'button');
-    await p.see('318 titles');
+    await p.see('301 titles are in your library');
     await p.run(`location.hash = '#/title/31'`);
     await p.press('Choose a copy myself: Moth Season', 'button');
     await p.see('Filmed in a cinema. You asked arrtery to avoid those.');

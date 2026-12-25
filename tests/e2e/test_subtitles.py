@@ -419,7 +419,8 @@ class Tonight(Fetching):
         self.begin("nl")
         id = self.ask_for("copperwing")
         self.ready(id)
-        self.eventually(lambda: self.mine(id) == ["nl"], what="its subtitles")
+        # The site is asked about this very file, and for that the pretend one first makes every upload there is of it.
+        self.eventually(lambda: self.mine(id) == ["nl"], wait=90, what="its subtitles")
         there = ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv", "Copperwing (2025)/Copperwing (2025) - 1080p.nl.srt"]
         self.assertEqual(self.on_disk(self.films), there)
         # The site knows this very file, whatever it is called.
@@ -443,7 +444,7 @@ class Tonight(Fetching):
         id = self.ask_for("copperwing")
         self.ready(id)
         lack = lambda: self.units(id)[""]["file"]["lacks"][0]
-        x = self.eventually(lambda: lack() if lack()["next_try"] else None, what="a first look")
+        x = self.eventually(lambda: lack() if lack()["next_try"] else None, wait=90, what="a first look")
         now = self.world("clock")["now"]
         self.assertEqual(x["said"], "OpenSubtitles has none yet.")
         # Somebody is making them just now, so it is worth looking again tonight.
