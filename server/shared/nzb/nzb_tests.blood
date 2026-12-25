@@ -1,0 +1,70 @@
+namespace nzb
+
+fn of(text: str) -> List { read(std.bytes.of_str(text)) }
+
+test "a list says what a post is made of" {
+    let l = of("<?xml version=\"1.0\"?>\n<!DOCTYPE nzb PUBLIC \"-//newzBin//DTD NZB 1.1//EN\" \"http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd\">
+<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\"><head><meta type=\"title\">Harbour Lights</meta><meta type=\"password\"> a &amp; b </meta><meta type=\"password\">a &amp; b</meta></head>
+<!-- hello --><file poster=\"x\" date=\"1766000000\" subject=\"[1/2] - &quot;harbour.r00&quot; yEnc (1/3)\"><groups><group>alt.binaries.one</group><group>alt.binaries.two</group></groups>
+<segments><segment bytes=\"200\" number=\"2\">two@x.example</segment><segment bytes=\"100\" number=\"1\"> &lt;one&amp;1@x.example&gt; </segment><segment bytes=\"200\" number=\"2\">again@x.example</segment></segments></file>
+<file date=\"1766000060\" subject=\"&quot;harbour.vol0+1.PAR2&quot; yEnc (1/1)\"><segments><segment bytes=\"50\" number=\"1\"><![CDATA[three@x.example]]></segment></segments></file></nzb>")
+    assert l.whole && l.root == "nzb" && l.title == "Harbour Lights" && l.passwords == ["a & b"] && l.posted() == 1_766_000_060
+    assert l.files.len() == 2 && l.bytes() == 300
+    let f = l.files[0]
+    assert f.name == "harbour.r00" && f.groups == ["alt.binaries.one", "alt.binaries.two"] && f.bytes == 300 && f.count == 2 && f.lost == 1 && f.posted == 1_766_000_000
+    assert l.of_file(f).to_vec().map({ a => "${a.number} ${a.bytes} ${l.name(a)}" }) == ["1 100 one&1@x.example", "2 200 two@x.example"]
+    assert l.files[1].name == "harbour.vol0+1.PAR2" && l.name(l.of_file(l.files[1])[0]) == "three@x.example"
+}
+test "what could be more than a name never gets as far as a server" {
+    let long = "x".repeat(251)
+    for bad in ["a@x\r\nQUIT", "a b@x", "", "a@x&#13;&#10;POST", long, "é@x", "a>b@x"] {
+        let l = of("<nzb><file subject=\"a\"><segments><segment bytes=\"1\" number=\"1\">$bad</segment><segment bytes=\"1\" number=\"2\">fine@x</segment></segments></file></nzb>")
+        assert l.articles.len() == 1 && l.name(l.articles[0]) == "fine@x"
+    }
+    let l = of("<nzb><file date=\"99999999999\" subject=\"a (1/99999999)\"><segments><segment bytes=\"99999999999999999999\" number=\"-1\">a@x</segment><segment bytes=\"18446744073709551615\" number=\"18446744073709551615\">b@x</segment></segments></file></nzb>")
+    assert l.files.len() == 1 && l.files[0].lost == 0 && l.posted() == 0 && l.bytes() <= LARGEST * 2
+}
+test "what is no list, or stops in the middle, is known for it" {
+    assert !of("").whole && of("").root == ""
+    assert of("<html><body>no</body></html>").root == "html"
+    assert !of("<nzb><file subject=\"a\"><segments><segment number=\"1\">a@x</segment>").whole
+    let e = of("<nzb></nzb>")
+    assert e.whole && e.files.is_empty()
+    // Nobody knows what is in it, but a file all of whose articles are missing in the list was there.
+    let gone = of("<nzb><file subject=\"&quot;a.rar&quot; yEnc (1/5)\"><segments></segments></file></nzb>")
+    assert gone.files.len() == 1 && gone.files[0].lost == 5 && gone.files[0].count == 0
+}
+test "a file's name is found in the habits people have" {
+    let all: Vec<(str, str)> = [
+        ("[01/87] - \"Paper.Lanterns.part01.rar\" yEnc (1/123)", "Paper.Lanterns.part01.rar"),
+        ("(Harbour \"Lights\") [03/10] \"harbour lights.r00\" yEnc (01/50)", "harbour lights.r00"),
+        ("Paper.Lanterns.2024.nfo yEnc (1/1)", "Paper.Lanterns.2024.nfo"),
+        ("[12/40] paper.vol003+04.par2 (1/9)", "paper.vol003+04.par2"),
+        ("\"C:\\posts\\paper.r01\" yEnc (1/9)", "paper.r01"),
+        ("\"../../etc/passwd.txt\" yEnc (1/9)", "passwd.txt"),
+        ("[PRiVATE]-[#a.b]-[Paper.Lanterns]-[1/9] - \"0f3a9c.mkv\" yEnc (1/9)", "0f3a9c.mkv"),
+        ("8a7d6f5e4c3b2a19 (1/77)", "8a7d6f5e4c3b2a19"),
+        ("[8a7d6f5e4c3b2a19] yEnc (1/77)", "8a7d6f5e4c3b2a19"),
+        ("hello everybody (1/2)", ""), ("", ""), ("\"", ""), ("\"\"", ""), ("(((", ""), ("somebody@example.com", ""),
+        ("\"no ending\" (1/2)", "no ending"), ("\"Größe.r00\" yEnc (1/2)", "Größe.r00"),
+    ]
+    for (subject, name) in all { assert "$subject: ${name_in(subject)}" == "$subject: $name" }
+    assert pieces_in("a (3/12) b (1/123)") == 123 && pieces_in("a (1/x)") == 0 && pieces_in("a (9/2)") == 0 && pieces_in(")(") == 0 && pieces_in("a [1/2]") == 0
+    assert ending("a.part01.RAR") == "rar" && ending(".profile") == "" && ending("a.b c") == "" && ending("a.r00") == "r00" && ending("noend") == ""
+}
+test "stirred lists never trap" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let bits: Vec<str> = ["<nzb>", "</nzb>", "<file subject=\"", "\" date=\"1766000000\">", "\">", "</file>", "<segments>", "<segment bytes=\"7\" number=\"1\">", "<segment number=\"", "</segment>", "a@x", "<group>", "</group>", "<meta type=\"password\">", "</meta>", "&quot;", "&amp;", "&#0;", "&#x110000;", "&", "<", ">", "(1/2)", "[", "]", "(", ")", "\"", "é", "\u{0}", "<![CDATA[", "]]>", "<!--", "-->", "<!DOCTYPE x [<!ENTITY a \"b\">]>", "&a;", " ", "\\", "/", ".rar"]
+    for _ in 0..200 {
+        let text = if rng.below(2) == 0 { "<nzb>" } else { "" }
+        for _ in 0..rng.below(50) { text.push(bits[rng.below(bits.len())]) }
+        let bytes = std.bytes.of_str(text)
+        for _ in 0..rng.below(4) { if !bytes.is_empty() { let at = rng.below(bytes.len()); bytes[at] = rng.below(256).to_u8() } }
+        let l = read(bytes)
+        for f in l.files { for a in l.of_file(f) { assert l.name(a) != "" && !l.name(a).contains("\n") } }
+        let _ = l.prints()
+        let some = ""
+        for _ in 0..rng.below(8) { some.push(bits[rng.below(bits.len())]) }
+        let _ = (name_in(some), pieces_in(some), ending(some))
+    }
+}

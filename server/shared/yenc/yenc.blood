@@ -1,0 +1,346 @@
+/// One article after the other, out of whatever pieces the network hands over. Nothing in an article can be trusted: every
+/// number in it may be a lie, and it may end anywhere.
+namespace yenc
+
+/// What an article says about the piece of a file in it.
+@derive(Eq, Show) pub struct Piece {
+    name: str = ""
+    size: u64 = 0                         // of the whole file
+    number: u64 = 0                       // which piece, the first is 1. 0: the file came in one
+    of: u64 = 0                           // how many there are. 0: it does not say
+    at: u64 = 0                           // where it belongs in the file
+    bytes: u64 = 0
+}
+
+@derive(Copy, Eq, Show) enum Stage {
+    Before                                // no "=ybegin" yet
+    Second                                // "=ybegin" said that a "=ypart" follows
+    Data
+    End                                   // a line that begins with "=y", which data never does
+    Behind                                // it was "=yend"
+    Over                                  // and the dot that ends an article
+}
+/// Where the data stopped between two pieces of what came.
+@derive(Copy, Eq, Show) enum Spot {
+    Within                                // somewhere in a line
+    Start                                 // a line begins
+    Dot                                   // it began with a dot
+    DotEnd                                // and a carriage return
+    Sign                                  // it began with "="
+    Escape                                // "=" stood somewhere else
+}
+
+pub struct Reader {
+    priv stage: Stage = .Before
+    priv spot: Spot = .Start
+    priv piece: Piece = Piece {}
+    priv line: std.bytes.Bytes = std.bytes.Bytes.new()               // one that is not data, as far as it has come
+    priv bad: str = ""                    // the first thing that was wrong with it
+    priv old: bool = false
+    priv any: bool = false                // there was something in it at all
+    priv begun: bool = false
+    priv crc: u32 = 0
+    priv got: u64 = 0
+    priv said: Option<u32> = .None        // the sum that "=yend" gives for this piece
+    priv ended: bool = false
+}
+/// How much was read, and how much was written.
+@derive(Copy, Eq, Show) pub struct Took { used: u64, made: u64 }
+
+/// Longer than any line that says something about a file.
+const LONGEST: u64 = 4_096
+/// More than any file there is. Whoever says more wants a sum to go wrong.
+const LARGEST: u64 = 1 << 50
+
+pub fn Reader.new() -> Reader { Reader {} }
+
+/// Reads on in an article, from after the line with the server's answer. What it holds of the file goes into `out`, from
+/// the front. Call it again with what it did not use: it stops when `out` is full, and at the end of the article.
+pub fn Reader.take(mut r: Reader, src: [u8], mut out: [u8]) -> Took {
+    let (used, made) = (0u64, 0u64)
+    while used < src.len && r.stage != .Over {
+        if r.stage == .Data {
+            if made == out.len { break }
+            let t = r.data(src, used, mut out, made)
+            used = t.used
+            made = t.made
+            continue
+        }
+        let end = std.bytes.find_byte(src, used, src.len, '\n')
+        if end == src.len {
+            r.keep(src[used..end])
+            used = src.len
+            break
+        }
+        r.keep(src[used..end])
+        used = end + 1
+        let line = std.mem.take(mut r.line)
+        r.said_in(line)
+    }
+    r.crc = std.hash.crc32_from(r.crc, out[..made])
+    r.got = std.u64.saturating_add(r.got, made)
+    Took { used, made }
+}
+/// The article has ended. What follows is the next answer.
+pub fn Reader.is_over(r: Reader) -> bool { r.stage == .Over }
+/// What it is a piece of, as soon as that is known. Nothing it says goes over the end of the file.
+pub fn Reader.piece(r: Reader) -> Option<Piece> { if r.stage is .Data | .Behind || (r.stage == .Over && r.ended) { .Some(r.piece.clone()) } else { .None } }
+/// The CRC-32 of what was written so far.
+pub fn Reader.sum(r: Reader) -> u32 { r.crc }
+pub fn Reader.wrote(r: Reader) -> u64 { r.got }
+
+/// What is wrong with an article that has ended. `.None`: all of it came, and it is what was posted.
+@derive(Eq, Show) pub struct Spoiled { said: str, old: bool = false }
+pub fn Reader.trouble(r: Reader) -> Option<Spoiled> {
+    if r.old { return .Some(Spoiled { said: "It is written the way of before 2001, which arrtery does not read.", old: true }) }
+    if r.bad != "" { return .Some(Spoiled { said: r.bad.clone() }) }
+    if r.stage != .Over { return .Some(Spoiled { said: "It stops in the middle." }) }
+    if !r.begun { return .Some(Spoiled { said: if r.any { "There is no piece of a file in it." } else { "It is empty." } }) }
+    if !r.ended { return .Some(Spoiled { said: "Its end is missing." }) }
+    if r.got != r.piece.bytes { return .Some(Spoiled { said: "${r.piece.bytes} bytes should be in it, and ${r.got} are." }) }
+    if r.said is .Some(sum) && sum != r.crc { return .Some(Spoiled { said: "Its sum is not right." }) }
+    .None
+}
+/// Whether it said a sum to hold it against. Without one only its length is certain.
+pub fn Reader.is_sure(r: Reader) -> bool { r.said is .Some(_) }
+
+fn Reader.keep(mut r: Reader, some: [u8]) {
+    let room = LONGEST - std.num.min(LONGEST, r.line.len())
+    r.line.push_bytes(some[..std.num.min(some.len, room)])
+}
+
+// ---- the lines around the data
+
+fn Reader.said_in(mut r: Reader, whole: std.bytes.Bytes) {
+    let line = whole.view_of()
+    if line.len > 0 && line[line.len - 1] == '\r' { line = line[..line.len - 1] }
+    if line.len == 1 && line[0] == '.' {
+        r.stage = .Over
+        return
+    }
+    if line.len > 1 && line[0] == '.' && line[1] == '.' { line = line[1..] }
+    if line.len > 0 { r.any = true }
+    match r.stage {
+        .Before => if begins(line, "=ybegin ") { r.begin(line) } else if begins(line, "begin ") && is_mode(line) { r.old = true }
+        .Second => if begins(line, "=ypart ") { r.second(line) } else {
+            r.spoil("The line that says where it belongs is missing.")
+            // Something is wrong with it, and it is read to its end all the same: the next article comes behind it.
+            r.stage = .Behind
+        }
+        .End => if begins(line, "=yend ") { r.end(line) } else {
+            r.spoil("There is something else in the middle of it.")
+            r.stage = .Behind
+        }
+        .Data | .Behind | .Over => {}
+    }
+}
+fn Reader.spoil(mut r: Reader, why: str) { if r.bad == "" { r.bad = why.clone() } }
+
+fn Reader.begin(mut r: Reader, line: [u8]) {
+    let size = number(line, "size")
+    let part = number(line, "part")
+    r.begun = true
+    r.piece = Piece { name: name_in(line), size: size ?? 0, number: part ?? 0, of: number(line, "total") ?? 0, at: 0, bytes: size ?? 0 }
+    if size is .None || r.piece.size > LARGEST { r.spoil("It does not say how large its file is.") }
+    r.stage = if part is .Some(_) { .Second } else { .Data }
+    if r.bad != "" { r.stage = .Behind }
+    r.spot = .Start
+}
+fn Reader.second(mut r: Reader, line: [u8]) {
+    let (from, to) = (number(line, "begin") ?? 0, number(line, "end") ?? 0)
+    // An empty file has nothing at 1 either.
+    if from == 0 || to + 1 < from || to > r.piece.size {
+        r.spoil("The place it says it belongs is not in its file.")
+        r.stage = .Behind
+        return
+    }
+    r.piece.at = from - 1
+    r.piece.bytes = to + 1 - from
+    r.stage = .Data
+    r.spot = .Start
+}
+fn Reader.end(mut r: Reader, line: [u8]) {
+    r.ended = true
+    r.stage = .Behind
+    let sum = hex(line, "pcrc32")
+    // Of a file in many pieces, "crc32" is the sum of the whole.
+    if sum is .None && r.piece.number == 0 { sum = hex(line, "crc32") }
+    r.said = sum
+    if number(line, "size") is .Some(n) && n != r.piece.bytes && n != r.piece.size { r.spoil("Its beginning and its end disagree about how large it is.") }
+}
+
+fn begins(line: [u8], with: str) -> bool { line.len >= with.len() && line[..with.len()] == std.bytes.of_str(with).view_of() }
+/// "begin 644 name"
+fn is_mode(line: [u8]) -> bool { line.len > 10 && digit(line[6]) && digit(line[7]) && digit(line[8]) && (line[9] == ' ' || digit(line[9])) }
+fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Where the value of `key` stands, up to the next space. The name goes last and may hold anything, so nobody looks into it.
+fn value(line: [u8], key: str) -> Option<[u8]> {
+    let k = std.bytes.of_str(" $key=")
+    let stop = std.bytes.find(line, 0, line.len, b" name=")
+    let at = std.bytes.find(line, 0, stop, k)
+    if at == stop { return .None }
+    let from = at + k.len()
+    .Some(line[from..std.bytes.find_byte(line, from, stop, ' ')])
+}
+fn number(line: [u8], key: str) -> Option<u64> {
+    let v = value(line, key)?
+    if v.len == 0 || v.len > 18 { return .None }
+    let n = 0u64
+    for b in v {
+        if !digit(b) { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    .Some(n)
+}
+/// Some write sixteen digits, and the first eight say nothing. Some leave out noughts at the front.
+fn hex(line: [u8], key: str) -> Option<u32> {
+    let v = value(line, key)?
+    if v.len == 0 || v.len > 16 { return .None }
+    let n = 0u64
+    for b in v {
+        let d = if digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        n = (n << 4 | d.to_u64()) & 0xFFFF_FFFF
+    }
+    .Some(n.to_u32())
+}
+fn name_in(line: [u8]) -> str {
+    let at = std.bytes.find(line, 0, line.len, b" name=")
+    if at == line.len { return "" }
+    std.text.from_utf8_lossy(line[at + 6..]).trim()
+}
+
+// ---- the data
+
+/// The data as far as there is some and as there is room, from `used` and to `made`. Answers how far it got with both.
+@overflow(wrap)
+fn Reader.data(mut r: Reader, src: [u8], used: u64, mut out: [u8], made: u64) -> Took {
+    let (i, o, n, m) = (used, made, src.len, out.len)
+    while i < n && o < m {
+        match r.spot {
+            .Within => {
+                let t = run(src, i, mut out, o)
+                i = t.used
+                o = t.made
+                r.spot = t.spot
+            }
+            .Start => match src[i] {
+                '.' => { r.spot = .Dot; i += 1 }
+                '=' => { r.spot = .Sign; i += 1 }
+                _ => r.spot = .Within
+            }
+            .Dot => match src[i] {
+                '\r' => { r.spot = .DotEnd; i += 1 }
+                '\n' => { r.stage = .Over; return Took { used: i + 1, made: o } }
+                // Two dots are one. A server that forgot to double it meant the same.
+                '.' => { out[o] = '.' - 42; o += 1; i += 1; r.spot = .Within }
+                _ => { out[o] = '.' - 42; o += 1; r.spot = .Within }
+            }
+            .DotEnd => {
+                if src[i] == '\n' { r.stage = .Over; return Took { used: i + 1, made: o } }
+                out[o] = '.' - 42
+                o += 1
+                r.spot = .Within
+            }
+            .Sign => {
+                if src[i] == 'y' {
+                    r.stage = .End
+                    r.line.push_byte('=')
+                    return Took { used: i, made: o }
+                }
+                r.spot = .Escape
+            }
+            .Escape => { out[o] = src[i] - 106; o += 1; i += 1; r.spot = .Within }
+        }
+    }
+    Took { used: i, made: o }
+}
+
+@derive(Copy) struct Ran { used: u64, made: u64, spot: Spot }
+
+/// Data within lines, sixteen bytes at a time, until a line begins with something that may not be data, or one of the two
+/// ends. Of a hundred and thirty bytes about four are not simply 42 more than what they stand for.
+@overflow(wrap)
+fn run(src: [u8], used: u64, mut out: [u8], made: u64) -> Ran {
+    let (i, o, n, m) = (used, made, src.len, out.len)
+    let sign = std.simd.u8x16.splat('=')
+    let cr = std.simd.u8x16.splat('\r')
+    let lf = std.simd.u8x16.splat('\n')
+    let off = std.simd.u8x16.splat(42)
+    // One byte more than a block, because what follows a sign is looked at with it.
+    while i + 17 <= n && o + 16 <= m {
+        let v = std.simd.u8x16.load_slice(src, i)
+        let hits = (v == sign) | (v == cr) | (v == lf)
+        std.simd.u8x16.store_slice(std.simd.u8x16.wrapping_sub(v, off), mut out, o)
+        let mask = std.simd.boolx16.bitmask(hits)
+        if mask == 0 {
+            i += 16
+            o += 16
+            continue
+        }
+        let k = std.u32.trailing_zeros(mask).to_u64()
+        i += k
+        o += k
+        let c = src[i]
+        if c == '=' {
+            out[o] = src[i + 1] - 106
+            o += 1
+            i += 2
+            continue
+        }
+        if c == '\r' {
+            i += 1
+            if src[i] != '\n' { continue }
+        }
+        i += 1
+        if i == n || src[i] == '.' || src[i] == '=' { return Ran { used: i, made: o, spot: .Start } }
+    }
+    while i < n && o < m {
+        let c = src[i]
+        i += 1
+        match c {
+            '=' => return Ran { used: i, made: o, spot: .Escape }
+            '\r' => {}
+            '\n' => return Ran { used: i, made: o, spot: .Start }
+            _ => { out[o] = c - 42; o += 1 }
+        }
+    }
+    Ran { used: i, made: o, spot: .Within }
+}
+
+// ---- writing
+
+/// One piece as an article carries it, dots doubled, with the dot at its end. For tests, and for whoever pretends to be a
+/// server. `long`: how many signs a line has.
+@overflow(wrap)
+pub fn write(p: Piece, bytes: [u8], long: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(bytes.len + bytes.len / 32 + 512)
+    if p.number > 0 {
+        out.push_str("=ybegin part=${p.number} total=${p.of} line=$long size=${p.size} name=${p.name}\r\n")
+        out.push_str("=ypart begin=${p.at + 1} end=${p.at + bytes.len}\r\n")
+    } else { out.push_str("=ybegin line=$long size=${p.size} name=${p.name}\r\n") }
+    let col = 0u64
+    for b in bytes {
+        let c = b + 42
+        if col == 0 && c == '.' { out.push_byte('.') }
+        // Spaces and tabs at the ends of lines get lost here and there.
+        if c == 0 || c == '\n' || c == '\r' || c == '=' || ((c == ' ' || c == '\t') && (col == 0 || col + 1 >= long)) {
+            out.push_byte('=')
+            out.push_byte(c + 64)
+            col += 2
+        } else {
+            out.push_byte(c)
+            col += 1
+        }
+        if col >= long {
+            out.push_str("\r\n")
+            col = 0
+        }
+    }
+    if col > 0 { out.push_str("\r\n") }
+    out.push_str("=yend size=${bytes.len}")
+    out.push_str(if p.number > 0 { " part=${p.number} pcrc32=" } else { " crc32=" })
+    out.push_hex(std.hash.crc32(bytes).to_u64(), 8, .Lower)
+    out.push_str("\r\n.\r\n")
+    std.bytes.Bytes.into_vec(move out)
+}

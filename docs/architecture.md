@@ -31,8 +31,8 @@ arrtery is one server process and one app. The server is a small core that knows
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
-| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read, and `torrents`, what is in a torrent and how long it is shared. They have no more access than an extension has. | `arrtery` |
-| `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents` |
+| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read; `torrents`, what is in a torrent and how long it is shared; `nzb`, what a post on Usenet is made of; `yenc`, how its articles carry files. They have no more access than an extension has. | `arrtery` |
+| `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents`, `nzb`, `yenc`, `par2`, `unpack` |
 | `app` | Wiring. The one package that names extensions. | all |
 
 Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and `trial/*`. An extension's tests may use `native` too: they meet the pretend world over the real `Curl`.
