@@ -57,6 +57,40 @@ pub layer DiskOfTheWorld(free_gb: u64): native.Disk needs { native.Disk, Strings
         Strings.passes("after disk.copy")
     }
 }
+/// The same for the bench of an engine. It finds the disk full when a test says so, and each step that a crash could tear
+/// apart has a name.
+pub layer BenchOfTheWorld(free_gb: u64): arrtery.Bench needs { arrtery.Bench, Strings } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
+    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } {
+        if Strings.full() { fail arrtery.Snag { cause: .Storage, said: "The disk is full." } }
+        arrtery.Bench.write(s, at, bytes)?
+    }
+    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
+    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } {
+        Strings.passes("before bench.settle")
+        arrtery.Bench.settle(s)?
+        Strings.passes("after bench.settle")
+    }
+    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } {
+        Strings.passes("before bench.rename")
+        arrtery.Bench.rename(from, to)?
+        Strings.passes("after bench.rename")
+    }
+    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } {
+        Strings.passes("before bench.remove")
+        arrtery.Bench.remove(at)?
+        Strings.passes("after bench.remove")
+    }
+    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
+        let real = arrtery.Bench.room(shelf)?
+        if Strings.full() { arrtery.Room { free: 0, all: real.all } } else if free_gb == 0 { real } else { arrtery.Room { free: free_gb * 1_000_000_000, all: 4_000_000_000_000 } }
+    }
+}
 /// The world keeps films, shows and downloads in folders with these names.
 fn drive_in_world(path: str) -> str {
     for d in ["/downloads/", "/media/films", "/media/tv"] { if path.contains(d) { return d.clone() } }
