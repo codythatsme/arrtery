@@ -159,8 +159,10 @@ fn about(l: &Look, o: &Order, whole: bool, asks: bool) -> El {
         (None, Some(left)) => words::left(left),
         (None, None) => o.said.clone(),
     };
-    if whole && o.status == Status::Fetching && o.snag.is_none() && o.bytes > 0 {
+    // Once all of it is here it is checked, repaired and unpacked, and the words say which.
+    if whole && o.status == Status::Fetching && o.snag.is_none() && o.got < o.bytes {
         said = format!("{said}, {} of {}", words::space(o.got), words::space(o.bytes));
+        said.extend(o.rate.map(|rate| format!(", {}", words::speed(rate))));
     }
     let trouble = asks || o.snag.as_ref().is_some_and(|s| s.cause != Cause::Turn);
     let mut out = col().grow(1.0).shrink().gap(3.0).child(text(o.title.title.clone()).font(type_::STRONG).color(l.c.ink).truncate());
@@ -273,7 +275,7 @@ fn whole(m: &Model, l: &Look, o: &Order) -> El {
                 .go(l, move |m: &mut Model, tx: &mut Tx| m.drop_order(&id, next, tx))
         };
         out = out.child(
-            under(l).child(l.small(format!("It went to {} {since}.", o.grabber)).child_quiet(l, &o.name)).child(
+            under(l).child(l.small(went(m, o, &since)).child_quiet(l, &o.name)).child(
                 row()
                     .w_full()
                     .flex_wrap()
@@ -286,6 +288,12 @@ fn whole(m: &Model, l: &Look, o: &Order) -> El {
         );
     }
     out
+}
+
+/// Who fetches it, and since when.
+fn went(m: &Model, o: &Order, since: &str) -> String {
+    let own = m.health.value.iter().flat_map(|h| &h.connections).any(|c| c.name == o.grabber && c.part == super::connecting::OWN);
+    if own { format!("arrtery began with it {since}.") } else { format!("It went to {} {since}.", o.grabber) }
 }
 
 trait Quiet {

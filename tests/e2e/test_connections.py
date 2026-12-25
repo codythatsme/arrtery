@@ -51,7 +51,7 @@ class Connecting(E2E):
 class Trying(Connecting):
     def test_everything_that_can_be_connected(self):
         parts = {p["id"]: p for p in self.api("GET", "/api/parts")["parts"]}
-        self.assertEqual(set(parts), {"plex", "plex.watchlist", "jellyfin", "newznab", "torznab", "sabnzbd", "qbittorrent", "transmission", "opensubtitles", "webhook", "tmdb", "tvmaze"})
+        self.assertEqual(set(parts), {"plex", "plex.watchlist", "jellyfin", "newznab", "torznab", "usenet", "sabnzbd", "qbittorrent", "transmission", "opensubtitles", "webhook", "tmdb", "tvmaze"})
         self.assertEqual(parts["plex"]["role"], "media_server")
         self.assertTrue(parts["plex"]["sign_in"])
         self.assertEqual([(s["key"], s["input"], s["needed"]) for s in parts["newznab"]["settings"]], [("address", "text", True), ("key", "secret", True)])
@@ -337,22 +337,23 @@ class Secrets(Connecting):
         checked = set()
         for p in parts:
             secrets = [s["key"] for s in p["settings"] if s["input"] == "secret"]
-            leads = [s["key"] for s in p["settings"] if s["key"] in ("address", "feed", "trust")]
+            elsewhere = {"address": "http://127.0.0.1:10/two", "feed": "http://127.0.0.1:10/two", "trust": "sha256//" + "B" * 43 + "=", "port": "8444", "plain": "true"}
+            leads = [s["key"] for s in p["settings"] if s["key"] in elsewhere]
             if not leads or not secrets or p["role"] == "catalogue":
                 continue
-            values = {"address": "http://127.0.0.1:9/one", "feed": "http://127.0.0.1:9/feed", "trust": "sha256//" + "A" * 43 + "="}
+            values = {"address": "http://127.0.0.1:9/one", "feed": "http://127.0.0.1:9/feed", "trust": "sha256//" + "A" * 43 + "=", "port": "8443"}
             full = {s["key"]: values.get(s["key"]) or (s["of"][0] if s["of"] else "false" if s["input"] == "switch" else "1" if s["input"] == "number" else "kept-" + s["key"]) for s in p["settings"]}
             c = self.connect({"part": p["id"], "settings": full})
             for lead in leads:
                 asks = {k: v for k, v in full.items() if k not in secrets}
-                asks[lead] = "sha256//" + "B" * 43 + "=" if lead == "trust" else "http://127.0.0.1:10/two"
+                asks[lead] = elsewhere[lead]
                 for method, path, more in (("POST", "/api/connections/try", {"id": c["id"]}), ("PUT", "/api/connections/{}".format(c["id"]), {})):
                     if set(secrets) == {lead}:
                         continue        # the address is all there is to hide
                     a = self.api(method, path, dict({"part": p["id"], "settings": asks}, **more), status=400)
                     self.assertEqual(a["error"]["code"], "say_again", (p["id"], lead))
                     checked.add((p["id"], lead))
-        self.assertEqual(checked, {(p, k) for p in ("plex", "jellyfin", "sabnzbd", "qbittorrent", "transmission") for k in ("address", "trust")} | {("newznab", "address"), ("torznab", "address"), ("webhook", "address"), ("plex.watchlist", "feed")})
+        self.assertEqual(checked, {(p, k) for p in ("plex", "jellyfin", "sabnzbd", "qbittorrent", "transmission") for k in ("address", "trust")} | {("newznab", "address"), ("torznab", "address"), ("webhook", "address"), ("plex.watchlist", "feed")} | {("usenet", k) for k in ("address", "port", "plain")})
 
     def test_a_site_that_repeats_the_key_does_not_give_it_away(self):
         """It is sent in the address, where some of its signs are spelled another way."""

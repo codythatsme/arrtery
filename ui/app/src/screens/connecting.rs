@@ -9,6 +9,9 @@ use crate::model::Model;
 use crate::words;
 use rune::{El, col, row, text};
 
+/// The one that is no way to talk to another program: arrtery fetches by itself.
+pub const OWN: &str = "usenet";
+
 impl Model {
     pub fn choose_part(&mut self, id: &str) {
         self.draft.back = false;
@@ -24,6 +27,8 @@ pub fn list(m: &Model, l: &Look, role: Role) -> El {
     let mut list = col().w_full().child(hair(l));
     for part in m.parts_for(role) {
         let id = part.id.clone();
+        // Beside the names of programs nobody would guess what this is.
+        let name = if part.id == OWN { format!("arrtery, from {}", part.name) } else { part.name.clone() };
         list = list
             .child(
                 row()
@@ -43,7 +48,7 @@ pub fn list(m: &Model, l: &Look, role: Role) -> El {
                             .grow(1.0)
                             .shrink()
                             .gap(2.0)
-                            .child(text(part.name.clone()).font(type_::HEADING).color(l.c.ink))
+                            .child(text(name).font(type_::HEADING).color(l.c.ink))
                             .child(l.soft(part.about.clone())),
                     )
                     .child(sign(&icons::ONWARD, 22.0, l.c.soft)),
@@ -58,6 +63,7 @@ pub fn list(m: &Model, l: &Look, role: Role) -> El {
 fn sentences(part: &Part) -> (String, String) {
     let name = &part.name;
     match part.role {
+        _ if part.id == OWN => ("Your account at a news server.".into(), format!("arrtery fetches from {name} by itself.")),
         Role::Notifier => ("Where should messages go?".into(), "arrtery can send you messages.".into()),
         Role::Subtitles => (format!("Your account at {name}."), format!("Your account at {name} is connected.")),
         Role::Requests => ("Hear what people would like.".into(), "arrtery hears what people would like.".into()),
@@ -65,6 +71,23 @@ fn sentences(part: &Part) -> (String, String) {
         // "Your" fits before the rest of them: a program, or "Newznab site".
         _ => (format!("Connect your {name}."), format!("Your {name} is connected.")),
     }
+}
+
+/// Why somebody is asked what downloads.
+pub fn who_fetches(m: &Model) -> &'static str {
+    if m.parts_for(Role::Grabber).iter().any(|p| p.id == OWN) {
+        "arrtery decides what to get. It can fetch from Usenet by itself, or leave that to a program you have."
+    } else {
+        "arrtery decides what to get. This is the program that fetches it."
+    }
+}
+
+/// What somebody should know who sees this form for the first time.
+fn why(part: &Part) -> String {
+    if part.id == OWN {
+        return "A news server is where everything on Usenet lies. You rent a way in, by the month or by the gigabyte, and get an address, a name and a password for it. It is another one than the site that you search.".into();
+    }
+    part.about.clone()
 }
 
 /// The main button, with why it did not work right above it.
@@ -97,7 +120,7 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
         // Nobody should have to sign in somewhere without knowing what for.
         (format!("Sign in to {}.", house(&form.part)), if form.picks.is_empty() { form.part.about.clone() } else { String::new() })
     } else {
-        (sentences(&form.part).0, form.part.about.clone())
+        (sentences(&form.part).0, why(&form.part))
     };
     // Once it works, the form has nothing left to ask.
     let body = if done && form.tried.is_none() { col().w_full().child(l.soft("Carry on, or change it.")) } else { form::view(l, form) };

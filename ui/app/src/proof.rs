@@ -460,6 +460,40 @@ fn two_grabbers() -> String {
     all["connections"].as_array_mut().unwrap().push(second);
     all.to_string()
 }
+const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"The news server does not accept this name and password.","hints":["In the same mail, or on the page of your account there."],"field":"password","list":null,"name":null}"#;
+const THERE_IT_IS: &str = r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"name":null}"#;
+fn news_server(m: &mut Model, _: &mut Tx) {
+    let form = m.form.as_mut().unwrap();
+    for (key, words) in [("address", "news.example.com"), ("name", "robin"), ("password", "tide 42")] {
+        *form.text.get_mut(key).unwrap() = TextEdit::new(words);
+    }
+}
+fn ours_alone() -> String {
+    let all: serde_json::Value = serde_json::from_str(&two_ways_to_usenet()).unwrap();
+    all["connections"].as_array().unwrap().last().unwrap().to_string()
+}
+/// Everything that can be connected, and arrtery's own way to Usenet among it, whether or not this version has it.
+pub fn parts_with_ours() -> String {
+    let mut all = example("parts.json");
+    for part in all["parts"].as_array_mut().unwrap() {
+        if part["id"] == "usenet" {
+            part["not_yet"] = serde_json::Value::Null;
+        }
+    }
+    all.to_string()
+}
+/// SABnzbd, and arrtery itself with an account by the month and one by the gigabyte.
+pub fn two_ways_to_usenet() -> String {
+    let mut all = example("connections.json");
+    all["connections"].as_array_mut().unwrap().push(serde_json::json!({
+        "id": 32, "part": "usenet", "name": "Usenet", "role": "grabber", "snag": null, "list": null,
+        "settings": {
+            "address": "news.example.com", "name": "robin", "password": {"set": true}, "connections": "30", "plain": "false", "reserve": "false",
+            "address.2": "block.example.net", "name.2": "robin", "password.2": {"set": true}, "allowance.2": "500", "reserve.2": "true", "plain.2": "false",
+        },
+    }));
+    all.to_string()
+}
 fn two_sources() -> String {
     let mut all = example("connections.json");
     let mut more = all["connections"][1].clone();
@@ -480,6 +514,7 @@ pub fn scenes() -> Vec<Scene> {
             "plex" => |m, _| m.choose_part("plex"),
             "newznab" => |m, _| m.choose_part("newznab"),
             "sabnzbd" => |m, _| m.choose_part("sabnzbd"),
+            "usenet" => |m, _| m.choose_part("usenet"),
             "torznab" => |m, _| m.choose_part("torznab"),
             "qbittorrent" => |m, _| m.choose_part("qbittorrent"),
             _ => |m, _| m.choose_part("opensubtitles"),
@@ -547,6 +582,27 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| typed(m, "key", "example-key"))
             .act(form::connect),
         setup("setup-5-grabbers", Step::Grabber),
+        setup("setup-5-grabbers-ours", Step::Grabber).with("GET /api/parts", Says::Body(200, parts_with_ours())),
+        setup("setup-5-usenet", Step::Grabber).with("GET /api/parts", Says::Body(200, parts_with_ours())).act(choose("usenet")),
+        setup("setup-5-usenet-more", Step::Grabber)
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .act(choose("usenet"))
+            .act(|m, _| m.form.as_mut().unwrap().more = true)
+            .tall(2000.0, 1800.0),
+        setup("setup-5-usenet-wrong", Step::Grabber)
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("POST /api/connections/try", Says::Body(200, NOT_THIS_PASSWORD.into()))
+            .act(choose("usenet"))
+            .act(news_server)
+            .act(form::connect)
+            .tall(1000.0, 900.0),
+        setup("setup-5-usenet-done", Step::Grabber)
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("POST /api/connections/try", Says::Body(200, THERE_IT_IS.into()))
+            .with("POST /api/connections", Says::Body(200, ours_alone()))
+            .act(choose("usenet"))
+            .act(news_server)
+            .act(form::connect),
         setup("setup-5-grabber", Step::Grabber).act(choose("sabnzbd")),
         setup("setup-5-grabber-torrents", Step::Grabber).act(choose("qbittorrent")),
         setup("setup-5-grabber-torrents-more", Step::Grabber).act(choose("qbittorrent")).act(|m, _| m.form.as_mut().unwrap().more = true).tall(1500.0, 1300.0),
@@ -734,6 +790,27 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
         Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
         Scene::new("settings-order-grabbers", Route::Setting(Corner::Connection(3))).with("GET /api/connections", Says::Body(200, two_grabbers())).tall(1000.0, 800.0),
+        Scene::new("settings-usenet", Route::Setting(Corner::Connection(32)))
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
+            .tall(1100.0, 900.0),
+        Scene::new("settings-usenet-second", Route::Setting(Corner::Connection(32)))
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
+            .act(|m, _| {
+                let form = m.form.as_mut().unwrap();
+                (form.open, form.more) = (2, true);
+            })
+            .tall(2400.0, 2000.0),
+        Scene::new("settings-usenet-added", Route::Setting(Corner::Connect(Role::Grabber)))
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
+            .with("POST /api/connections/try", Says::Body(200, THERE_IT_IS.into()))
+            .with("POST /api/connections", Says::Body(200, ours_alone()))
+            .act(|m, _| m.choose_part("usenet"))
+            .act(news_server)
+            .act(form::connect)
+            .tall(900.0, 800.0),
         Scene::new("settings-connect", Route::Setting(Corner::Connect(Role::MediaServer))),
         Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
         Scene::new("settings-folders", Route::Setting(Corner::Folders)),

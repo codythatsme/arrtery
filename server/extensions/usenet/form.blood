@@ -1,0 +1,69 @@
+/// What arrtery has to know before it can fetch from Usenet by itself. Whoever fills this in may never have seen a news
+/// server: the first three fields are what is in the mail they got from whoever they pay, and all others are folded away.
+namespace usenet
+
+const KIND: str = "application/x-nzb"
+/// Enough for most lines, and fewer than any account allows.
+const USUAL_CONNECTIONS: u64 = 8
+const SECRET_PORT: u64 = 563
+const PLAIN_PORT: u64 = 119
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "usenet", name: "Usenet", role: .Grabber { accepts: [KIND.clone()] }
+        about: "You need an account at a news server, and no other program."
+        several: "News server"
+        not_yet: "arrtery cannot fetch from Usenet by itself yet. That is being built."
+        settings: [
+            arrtery.Setting { key: "address", label: "Address of the news server", needed: true, leads: true, each: true
+                help: "Such as news.example.com. It is in the mail you got when you took out the account." }
+            arrtery.Setting { key: "name", label: "User name", needed: true, each: true, help: "It may be another one than for their website." }
+            arrtery.Setting { key: "password", label: "Password", input: .Secret, needed: true, each: true, help: "In the same mail, or on the page of your account there." }
+            arrtery.Setting { key: "connections", label: "Connections at the same time", input: .Number, each: true, help: "Your account says how many it allows. Left empty, arrtery opens $USUAL_CONNECTIONS, which is enough for most lines. More are only faster when you are far away from the server." }
+            arrtery.Setting { key: "reserve", label: "Only for what the others lack", input: .Switch, each: true, help: "For a second account, mostly one that you pay by the gigabyte: arrtery asks there only for the pieces that no other news server of yours has." }
+            arrtery.Setting { key: "allowance", label: "How many GB you have bought", input: .Number, each: true, help: "For an account by the gigabyte. arrtery counts what it fetches there, and stops when it is used up. Type the new number when you have bought more. Left empty, it fetches as much as it likes." }
+            arrtery.Setting { key: "port", label: "Port", input: .Number, leads: true, each: true, help: "Left empty, it is $SECRET_PORT, where every news server has its encrypted door." }
+            arrtery.Setting { key: "plain", label: "Without encryption", input: .Switch, leads: true, each: true, help: "Only for a server that has no encrypted door. Whoever is on the way can then see your password and what you fetch. The port is $PLAIN_PORT unless you say another." }
+            arrtery.Setting { key: "folder", label: "Where files are while they come", help: "Left empty, it is a hidden folder on the disk with your films or shows, and what is finished is in its place at once. A folder on a fast disk of its own is better when somebody watches from the same disk while something is unpacked. It wants room for two of the largest things you ask for." }
+        ]
+    }]
+}
+
+/// One news server, as it was filled in.
+@derive(Eq) pub struct Server {
+    address: str
+    port: u64
+    secret: bool                  // encrypted
+    name: str
+    password: str
+    connections: u64
+    reserve: bool                 // asked only for what no other one has
+    allowance: Option<u64>        // bytes that may be fetched there in all
+}
+
+/// All of them, the first choice first. What was typed was looked at already, so a number is a number, but it may be any.
+pub fn servers_in(kit: arrtery.Kit) -> Vec<Server> {
+    let out: Vec<Server> = []
+    for n in 1..kit.how_many("address") + 1 {
+        let secret = kit.setting_of("plain", n) != "true"
+        let port = whole(kit.setting_of("port", n))
+        out.push(Server {
+            address: host_of(kit.setting_of("address", n)), secret, name: kit.setting_of("name", n), password: kit.setting_of("password", n)
+            port: if port > 0 && port < 65_536 { port } else if secret { SECRET_PORT } else { PLAIN_PORT }
+            connections: match whole(kit.setting_of("connections", n)) { 0 => USUAL_CONNECTIONS, c => std.num.min(c, 100) }
+            reserve: kit.setting_of("reserve", n) == "true"
+            allowance: match std.num.parse_f64(kit.setting_of("allowance", n)) ?? 0.0 { g if g > 0.0 && g < 1_000_000.0 => .Some((g * 1_000_000_000.0).to_u64()), _ => .None }
+        })
+    }
+    out
+}
+fn whole(text: str) -> u64 { std.num.parse_u64(text.split(".")[0]) ?? 0 }
+/// People copy it with what is around it: "nntps://news.example.com:563/".
+fn host_of(address: str) -> str {
+    let text = address.trim()
+    let from: u64 = if (try text.find("://")) is .Ok(at) { at + 3 } else { 0 }
+    let rest = arrtery.cut(text, from, text.len()).split("/")[0].clone()
+    let parts = rest.split(":")
+    // One with more colons is an IPv6 address, and belongs together.
+    if parts.len() == 2 { parts[0].clone() } else { rest }
+}
