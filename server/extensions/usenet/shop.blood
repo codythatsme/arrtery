@@ -318,7 +318,10 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
             // That something is used up is written down at once, or the next life would fetch a little more.
             if now >= used_at + ROOM_NS || board.with({ mut b => b.desks.any({ d => !d.counted && d.is_used_up() }) }) { used_at = now; write_used(own, board)? }
         }
-        if r is .Err(e) { board.with { mut b => b.storage = .Some(e.clone()) } }
+        if r is .Err(e) {
+            let t = plainly(e)
+            board.with { mut b => b.storage = .Some(t.clone()) }
+        }
         if now > busy_at + LINGER_NS { return }
         std.sys.Clock.sleep(std.time.millis(PEN_MS))
         wait_for_bell(pen, WATCH_NS)
@@ -331,6 +334,9 @@ fn disk_trouble() -> Option<arrtery.Snag> needs { arrtery.Bench } {
         .Ok(r) => if r.free < std.num.min(SPARE_ROOM, r.all / 20) { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. There are ${r.free / 1_000_000} MB left on it." }) } else { .None }
     }
 }
+/// A disk that is away makes trouble in many places, each with words of its own. Whoever asks hears the same ones as long as
+/// it is the same trouble.
+fn plainly(e: arrtery.Snag) -> arrtery.Snag needs { arrtery.Bench } { if e.cause == .Storage { disk_trouble() ?? e.clone() } else { e.clone() } }
 /// Who still has room for all that is to come. Whoever has not waits, and the next one may fit.
 fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
     let r = arrtery.Bench.room(.Work)?
@@ -352,8 +358,11 @@ fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
     let new: Vec<(u64, Kept)> = board.with { mut b => b.jobs.filter({ j => j.stage is .Waiting }).map({ j => (j.key, j.kept.clone()) }) }
     let servers = board.with { mut b => b.desks.len() }
     for (key, k) in new {
+        if !dare(own, board, key) { continue }
         let p = take_up(own, k, servers)?
         board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Waiting {
+            b.jobs[i].kept.tries = 0
+            b.jobs[i].unwritten = true
             if p is .Some(_) {
                 if std.mem.take(mut p) is .Some(post) { b.jobs[i].opened(post, servers) }
                 // One that nobody has touched yet may lack something again after a power cut, and is looked at like any other.
