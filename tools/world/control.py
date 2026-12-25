@@ -155,7 +155,6 @@ def posts(world, method, rest, ask):
         for p in found:
             if "trouble" in ask:
                 p.trouble = wanted_trouble(ask)
-                world._hashes.pop(p.id, None)
             if "password" in ask:
                 p.password = ask["password"]
             if "bytes" in ask:

@@ -92,6 +92,11 @@ class World:
     def answer(self, name, request, refuse=False):
         if name == "stranger":
             return Reply(502, "The pretend world does not play {}.\n".format(request.host))
+        # What takes long and changes nothing comes before the lock. Otherwise all of the world stands still meanwhile, and on a
+        # crowded machine that was half a minute.
+        prepare = getattr(self.services.get(name), "prepare", None)
+        if prepare:
+            prepare(request)
         with self.lock:
             self.tick()
             if name in ("world", ""):
@@ -162,10 +167,12 @@ class World:
 
     def hashes(self, post):
         """Of its video as `posts/<id>` hands it over, and as it is on the disk of whoever downloaded it."""
-        if post.id not in self._hashes:
+        # With what is wrong with it, because then it is another video.
+        key = (post.id, post.trouble)
+        if key not in self._hashes:
             name, data = next((n, d) for n, d in post.files() if n.endswith(".mkv"))
-            self._hashes[post.id] = (video.moviehash(data), video.moviehash(data, post.sizes().get(name, 0)))
-        return self._hashes[post.id]
+            self._hashes[key] = (video.moviehash(data), video.moviehash(data, post.sizes().get(name, 0)))
+        return self._hashes[key]
 
     def person(self, key):
         return next((p for p in PEOPLE if key in (p["key"], p["username"], p["name"])), None)
