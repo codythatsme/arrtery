@@ -1,0 +1,218 @@
+/// What comes out: into files with safe names, no more than was agreed on, and its checksums compared.
+namespace unpack
+
+@derive(Eq, Show) enum Sum { Nothing, Crc { want: u32 }, HiddenCrc { want: u32, tag: Vec<u8> }, Blake { want: Vec<u8> }, HiddenBlake { want: Vec<u8>, tag: Vec<u8> } }
+
+/// No honest archive needs more words for what is in it.
+const MOST_SAID: u64 = 33_554_432
+
+struct Target {
+    name: str
+    size: Option<u64>
+    sum: Sum = .Nothing
+    wanted: bool = true               // false: it is here already, and is only gone through for what comes behind it
+}
+
+struct Drain {
+    job: u64
+    most: u64                         // so much may come out altogether,
+    files: u64                        // in so many files
+    to: Vec<Target> = []
+    now: u64 = 0
+    open: bool = false
+    at: u64 = 0
+    sum: u32 = 0
+    blake: Option<Blake> = .None
+    first: Vec<u8> = []               // the first bytes say what it is
+    plain: bool = false               // it lies there as it is, so it can go on in the middle
+    branch: Option<Branch> = .None
+    held: Option<std.bytes.Bytes> = .None   // it is kept here and goes to no file: what an archive says of itself
+    proven: bool = false              // a checksum of something was right, so the password is as well
+}
+fn Drain.new(job: u64, t: Terms) -> Drain { Drain { job, most: t.bytes, files: t.files } }
+fn Drain.start(mut d: Drain, move to: Vec<Target>) -> () {
+    d.to = to
+    d.now = 0
+    d.open = false
+    d.at = 0
+    d.branch = .None
+    d.plain = false
+}
+fn Drain.full(d: Drain) -> bool { d.now >= d.to.len() }
+/// How much is still to come, where that is known.
+fn Drain.still(d: Drain) -> u64 {
+    let n: u64 = 0
+    for i in d.now..d.to.len() { n = plus(n, d.to[i].size ?? std.u64.MAX) }
+    n - least(n, if d.open { d.at } else { 0 })
+}
+
+fn Drain.begin(mut d: Drain, mut w: Work, half: Option<Half>) -> () needs { Folder } fails { Trouble } {
+    let t = d.to[d.now].clone()
+    let from = if half is .Some(h) { h } else { Half { at: 0, sum: 0 } }
+    d.at = from.at
+    d.sum = from.sum
+    d.open = true
+    d.first.clear()
+    d.blake = if t.sum is .Blake { .. } | .HiddenBlake { .. } { .Some(Blake.new()) } else { .None }
+    if !t.wanted { return }
+    if w.made.len() >= d.files { fail too_much("There are more than ${d.files} files in it.") }
+    if t.size is .Some(n) && plus(w.bytes, n) > d.most { fail d.beyond() }
+    w.open = t.name.clone()
+    Folder.make(t.name, t.size ?? 0, half is .Some(_))?
+}
+fn Drain.beyond(d: Drain) -> Trouble { too_much("More would come out of it than the ${(d.most + 999_999) / 1_000_000} MB that were agreed on.") }
+
+fn Drain.take(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails { Trouble } {
+    let Some(x) = std.mem.take(mut d.branch) else { return d.keep(mut w, b)? }
+    let branch = x
+    branch.turn(b)
+    let n = branch.ready
+    d.keep(mut w, branch.buf.view_range(0, n))?
+    branch.sent()
+    d.branch = .Some(branch)
+}
+fn Drain.keep(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails { Trouble } {
+    if std.mem.take(mut d.held) is .Some(h) {
+        let on = h
+        if on.len() + b.len > MOST_SAID { fail unsafely("It says far too much of itself.") }
+        on.push_bytes(b)
+        d.held = .Some(on)
+        return
+    }
+    let at: u64 = 0
+    while at < b.len {
+        if d.full() { fail damaged("There is more in it than it says.", "") }
+        if !d.open { d.begin(mut w, .None)? }
+        let size = d.to[d.now].size ?? std.u64.MAX
+        let some = b[at..at + least(b.len - at, size - least(size, d.at))]
+        if some.len > 0 {
+            if d.first.len() < 16 { d.first.append_copy(some[0..least(16 - d.first.len(), some.len)].to_vec()) }
+            if d.to[d.now].wanted {
+                if plus(w.bytes, d.at + some.len) > d.most { fail d.beyond() }
+                Folder.put(d.to[d.now].name, d.at, some)?
+            }
+            if std.mem.take(mut d.blake) is .Some(h) {
+                let on = h
+                on.update(some)
+                d.blake = .Some(on)
+            } else { d.sum = crc(d.sum, some) }
+            d.at += some.len
+            at += some.len
+        }
+        if d.at == size { d.end(mut w)? }
+    }
+    if d.plain && d.open && d.blake is .None { w.jobs[d.job].half = .Some(Half { at: d.at, sum: d.sum }) }
+    Folder.note(w)?
+}
+/// Nothing more comes for this one.
+fn Drain.end(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+    let t = d.to[d.now].clone()
+    if t.size is .Some(n) && n != d.at { fail damaged("Some of ${t.name} is not there.", "") }
+    let right = match t.sum {
+        .Nothing => true
+        .Crc { want } => {
+            d.proven = d.proven || want == d.sum
+            want == d.sum
+        }
+        .HiddenCrc { want, tag } => want == hidden_crc(tag, d.sum)
+        .Blake { want } => want == d.hashed()
+        .HiddenBlake { want, tag } => want == std.crypto.hmac_sha256(tag, d.hashed())[0..32].to_vec()
+    }
+    if !right { fail damaged("The checksum of ${t.name} is wrong.", "") }
+    d.open = false
+    d.now += 1
+    if !t.wanted { return }
+    w.bytes += d.at
+    w.made.push(Made { name: t.name.clone(), bytes: d.at, sort: sort_of(t.name, d.first), job: d.job })
+    w.open = ""
+    w.jobs[d.job].half = .None
+    w.jobs[d.job].passed += 1
+    Folder.note(w)?
+}
+fn Drain.hashed(mut d: Drain) -> Vec<u8> {
+    let Some(h) = std.mem.take(mut d.blake) else { return [] }
+    let last = h
+    last.finish()
+}
+/// Files with nothing in them come and go without a byte. Call it before something begins, and after.
+fn Drain.empty_ones(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+    while !d.full() && !d.open && d.to[d.now].size == .Some(0) {
+        d.begin(mut w, .None)?
+        d.end(mut w)?
+    }
+}
+/// All that was packed has gone through. What is not there now is missing.
+fn Drain.finish(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+    if d.branch is .Some(x) {
+        let last = x.buf.view_of().to_vec()
+        d.branch = .None
+        d.keep(mut w, last)?
+    }
+    d.empty_ones(mut w)?
+    if !d.full() && d.to[d.now].size is .None {
+        if !d.open { d.begin(mut w, .None)? }
+        d.end(mut w)?
+    }
+    if !d.full() { fail damaged("Some of ${d.to[d.now].name} is not there.", "") }
+}
+
+// ---- what was unpacked last, because what comes may be a copy of it
+
+struct Window {
+    buf: Vec<u8>
+    size: u64                         // how far back anything may point
+    at: u64 = 0                       // where the next byte goes
+    total: u64 = 0                    // how many there were,
+    sent: u64 = 0                     // and how many of them were passed on
+}
+/// The longest copy any format makes, and what is written past its end for speed.
+const SLACK: u64 = 0x1200
+/// So much is unpacked before it is passed on.
+const FLUSH: u64 = 1_048_576
+
+/// `size` as the archive says, but never more than could be used.
+fn Window.new(size: u64, uses: u64, memory: u64) -> Window fails { Trouble } {
+    let n = std.num.max(least(size, uses), 65_536)
+    if n > memory { fail too_much("It wants ${n / 1_048_576} MB of memory.") }
+    Window { buf: Vec.filled(n + SLACK, 0), size: n }
+}
+/// How far to go before `send`.
+fn Window.goal(w: Window) -> u64 { w.sent + least(w.size, FLUSH) }
+fn Window.send(mut x: Window, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+    let n = x.total - x.sent
+    if n == 0 { return }
+    let first = if x.at >= n { x.at - n } else { x.at + x.buf.len() - n }
+    if x.at >= n { d.take(mut w, x.buf.view_of()[first..x.at])? }
+    else {
+        d.take(mut w, x.buf.view_of()[first..])?
+        d.take(mut w, x.buf.view_of()[0..x.at])?
+    }
+    x.sent = x.total
+}
+/// Copies `n` bytes from `back` bytes before `at`, one after the other: they may be the ones just written. Answers where it
+/// ended. `back` is less than what the buffer holds, and `n` at most 0x1100.
+@inline(always) @overflow(wrap)
+fn copied(mut b: [u8], at: u64, back: u64, n: u64) -> u64 {
+    if back <= at && back >= 16 && at + n + 16 <= b.len {
+        let (to, from, end) = (at, at - back, at + n)
+        while to < end {
+            std.simd.u8x16.store_slice(std.simd.u8x16.load_slice(b, from), mut b, to)
+            to += 16
+            from += 16
+        }
+        return end
+    }
+    copied_slowly(mut b, at, back, n)
+}
+@inline(never)
+fn copied_slowly(mut b: [u8], at: u64, back: u64, n: u64) -> u64 {
+    let (to, from) = (at, if back <= at { at - back } else { at + b.len - back })
+    for _ in 0..n {
+        b[to] = b[from]
+        to += 1
+        from += 1
+        if to == b.len { to = 0 }
+        if from == b.len { from = 0 }
+    }
+    to
+}

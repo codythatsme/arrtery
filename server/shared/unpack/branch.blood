@@ -1,0 +1,85 @@
+/// What 7z does to programs and sound before it packs them, turned back. It lies behind the unpacking.
+namespace unpack
+
+@derive(Copy) enum Turn { X86, Delta { apart: u64 } }
+
+struct Branch {
+    how: Turn
+    seen: u64 = 0                     // where in the stream `buf` begins
+    mask: u32 = 0                     // x86: which of the last bytes may have been part of an address
+    last: Vec<u8> = []                // Delta: the last byte of each lane
+    buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    ready: u64 = 0
+}
+fn Branch.new(how: Turn) -> Branch { Branch { how, last: Vec.filled(256, 0) } }
+
+fn Branch.turn(mut x: Branch, b: [u8]) -> () {
+    x.buf.push_bytes(b)
+    let n = x.buf.len()
+    x.ready = match x.how {
+        .X86 => x.x86()
+        .Delta { apart } => {
+            let buf = x.buf.slice_mut(0, n)
+            for i in 0..n {
+                let k = (x.seen + i) % apart
+                x.last[k] = ((x.last[k].to_u64() + buf[i].to_u64()) & 255).to_u8()
+                buf[i] = x.last[k]
+            }
+            n
+        }
+    }
+}
+fn Branch.sent(mut x: Branch) -> () {
+    x.seen += x.ready
+    x.buf.consume(x.ready)
+    x.ready = 0
+}
+
+fn high(b: u8) -> bool { b == 0 || b == 0xFF }
+/// Calls and jumps of an x86. Whether the four bytes behind an E8 are an address is guessed from what stands before them, in
+/// the very same way as when it was packed. After Bra86.c of the LZMA SDK by Igor Pavlov, which is in the public domain.
+@overflow(wrap) fn Branch.x86(mut x: Branch) -> u64 {
+    let n = x.buf.len()
+    if n < 5 { return 0 }
+    let buf = x.buf.slice_mut(0, n)
+    let here = (x.seen & 0xFFFF_FFFF).to_u32() + 5
+    // One more than where the last E8 or E9 was, so that nought is right before the beginning.
+    let (at, before, mask) = (0u64, 0u64, x.mask)
+    loop {
+        while at + 4 < n && buf[at] & 0xFE != 0xE8 { at += 1 }
+        if at + 4 >= n { break }
+        let far = at + 1 - before
+        before = at + 1
+        if far > 3 { mask = 0 } else {
+            mask = mask << (far - 1).to_u32() & 7
+            if mask != 0 {
+                let near = buf[at + 4 - back_of(mask)]
+                if mask is 3 | 5 | 6 | 7 || high(near) {
+                    mask = mask << 1 & 7 | 1
+                    at += 1
+                    continue
+                }
+            }
+        }
+        if high(buf[at + 4]) {
+            let from = std.bytes.load_u32_le(buf, at + 1)
+            let to: u32 = 0
+            loop {
+                to = from - (here + (at & 0xFFFF_FFFF).to_u32())
+                if mask == 0 { break }
+                let bits = (back_of(mask) * 8).to_u32()
+                if !high((to >> (24 - bits) & 255).to_u8()) { break }
+                from = to ^ (1u32 << (32 - bits)) - 1
+            }
+            std.bytes.store_u32_le_slice(mut buf, at + 1, to & 0xFF_FFFF | (if to >> 24 & 1 != 0 { 0xFF00_0000 } else { 0 }))
+            at += 5
+        } else {
+            mask = mask << 1 & 7 | 1
+            at += 1
+        }
+    }
+    let far = at + 1 - before
+    x.mask = if far > 3 { 0 } else { mask << (far - 1).to_u32() & 7 }
+    at
+}
+fn back_of(mask: u32) -> u64 { if mask == 0 { 0 } else if mask == 1 { 1 } else if mask < 4 { 2 } else { 3 } }

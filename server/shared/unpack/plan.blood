@@ -1,0 +1,20 @@
+/// Which name each thing gets that comes out of an archive, and which of them are here already.
+namespace unpack
+
+struct Plan { job: u64, mine: Vec<str>, seen: u64 = 0, to: Vec<Target> = [] }
+fn Plan.new(w: Work, j: u64) -> Plan { Plan { job: j, mine: w.made.filter({ m => m.job == j }).map({ m => m.name.clone() }) } }
+/// `why` it is not taken out, or "".
+fn Plan.target(mut p: Plan, mut w: Work, raw: str, size: Option<u64>, move sum: Sum, why: str) -> Target {
+    if why != "" {
+        let left = Left { name: raw.clone(), why: why.clone() }
+        if !w.left.contains(left) { w.left.push(left) }
+        return Target { name: "", size, wanted: false }
+    }
+    p.seen += 1
+    // They come in the same order each time, so those that are here are the first ones.
+    if p.mine.get_view(p.seen - 1) is .Some(name) { return Target { name: name.to_owned(), size, sum, wanted: false } }
+    let safe = safe_name(raw)
+    let name = unlike(if safe == "" { "unnamed" } else { safe }, w.made, p.to)
+    p.to.push(Target { name: name.clone(), size: .None })
+    Target { name, size, sum }
+}
