@@ -60,6 +60,8 @@ fn Drain.begin(mut d: Drain, mut w: Work, half: Option<Half>) -> () needs { Fold
     if w.made.len() >= d.files { fail too_much("There are more than ${d.files} files in it.") }
     if t.size is .Some(n) && plus(w.bytes, n) > d.most { fail d.beyond() }
     w.open = t.name.clone()
+    w.at = d.at
+    w.size = t.size ?? 0
     Folder.make(t.name, t.size ?? 0, half is .Some(_))?
 }
 fn Drain.beyond(d: Drain) -> Trouble { too_much("More would come out of it than the ${(d.most + 999_999) / 1_000_000} MB that were agreed on.") }
@@ -104,6 +106,7 @@ fn Drain.keep(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails {
         if d.at == size && !d.waits { d.end(mut w)? }
         if d.at == size && d.waits && at < b.len { fail damaged("There is more in it than it says.", "") }
     }
+    if d.open && d.to[d.now].wanted { w.at = d.at }
     if d.plain && d.open && d.blake is .None { w.jobs[d.job].half = .Some(Half { at: d.at, sum: d.sum }) }
     Folder.note(w)?
 }
@@ -128,6 +131,8 @@ fn Drain.end(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble }
     w.bytes += d.at
     w.made.push(Made { name: t.name.clone(), bytes: d.at, sort: sort_of(t.name, d.first), job: d.job })
     w.open = ""
+    w.at = 0
+    w.size = 0
     w.jobs[d.job].half = .None
     w.jobs[d.job].passed += 1
     Folder.note(w)?
