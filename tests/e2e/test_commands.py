@@ -278,6 +278,32 @@ class Backups(Commands):
         self.sign_in()
         self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Later"])
 
+    def test_one_from_before_does_not_end_only_looking(self):
+        """Whoever turned that on since wants nothing touched, whatever arrtery did when the backup was made."""
+        self.owner()
+        early, late = os.path.join(self.folder, "early.db"), os.path.join(self.folder, "late.db")
+        self.told("backup", early)
+        only = lambda: (self.sign_in(), self.api("GET", "/api/looking")["only"])[1]
+        for end in (self.server.stop, self.server.kill):        # all of it in one file, and some of it still in the log beside it
+            self.api("PUT", "/api/looking", {"only": True})
+            self.told("backup", late) if not os.path.exists(late) else None
+            end()
+            self.assertIn("arrtery goes on to only look", self.told("restore", early))
+            self.assertEqual([f for f in os.listdir(self.server.home) if f.endswith(("-wal", "-shm")) and "replaced" not in f], [])
+            self.server.start()
+            self.assertIs(only(), True)
+            # Turned off again it stays off, and a restore says nothing of it.
+            self.api("PUT", "/api/looking", {"only": False})
+            self.server.stop()
+            self.assertNotIn("only look", self.told("restore", early))
+            self.server.start()
+            self.assertIs(only(), False)
+        # The other way round it only looks again, and that is said as well.
+        self.server.stop()
+        self.assertIn("arrtery only looked when this was made", self.told("restore", late))
+        self.server.start()
+        self.assertIs(only(), True)
+
     def test_one_can_be_put_in_place_of_a_damaged_one(self):
         self.owner()
         good = os.path.join(self.folder, "good.db")
@@ -287,7 +313,7 @@ class Backups(Commands):
         for f in (db, db + "-wal"):
             with open(f, "wb") as d:
                 d.write(b"nothing of this makes any sense" * 400)
-        self.told("restore", good)
+        self.assertIn("start it with --only-look first", self.told("restore", good))
         self.server.start()
         self.sign_in()
         aside = next(f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db"))
