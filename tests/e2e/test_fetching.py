@@ -306,8 +306,14 @@ class Shows(Fetching):
         self.assertLess(at, self.usenet.room + 5)
         self.usenet.set(seconds=0.2)
         self.ready(film)
-        # Of last night's there may be only a small copy so far, depending on the time of day at which this runs.
-        self.eventually(lambda: not [u for u in self.units(show).values() if u["status"] in ("ordered", "fetching", "filing") or (u["status"] == "wanted" and "Something better may still come" not in u["said"])], wait=120, every=0.5)
+        # Of last night's there may be only a small copy so far, or none while it is still on, depending on the time of day at
+        # which this runs.
+        def unsettled():
+            all = self.units(show)
+            last = max(k for k, u in all.items() if u["status"] != "not_out")
+            may_wait = lambda k, u: u["status"] == "wanted" and (k == last or "Something better may still come" in u["said"])
+            return [k for k, u in all.items() if u["status"] in ("wanted", "ordered", "fetching", "filing") and not may_wait(k, u)]
+        self.eventually(lambda: not unsettled(), wait=120, every=0.5)
 
 
     def test_one_episode_that_nobody_has_can_be_left_out(self):
