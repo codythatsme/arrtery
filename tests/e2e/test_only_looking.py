@@ -186,7 +186,8 @@ class OnlyLooking(Watched):
         film, other = self.ask_for("copperwing"), self.ask_for("moth-department", want="season", season=1)
         self.eventually(lambda: any(o["status"] == "filing" for o in self.orders()["now"]) and self.orders()["now"], wait=60, what="something to be copied")
         self.only(True)
-        time.sleep(5)               # whoever was in the middle of something has let go
+        # Whoever was in the middle of something lets go of it.
+        self.settles(lambda: (len(self.acted()), len(self.server.changed())), still=4, what="everybody to let go")
         since, seen, before = self.world.asked()[-1]["n"], len(self.server.changed()), self.picture()
         self.usenet.set(seconds=1)
         self.world("clock", advance="3h")
