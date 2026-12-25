@@ -1,0 +1,391 @@
+/// How RAR 4 packs (its version 2.9), after the reader in libarchive by Tim Kientzle, Andres Mejia and others (see
+/// LICENSE.libarchive). Like RAR 5, or as a model that guesses each letter from the ones before it (see model.blood). What was
+/// done to data beforehand is told by small programs. RAR itself has only ever written five of them, so they are known by
+/// their checksums and none is run.
+namespace unpack
+
+const FOUR_LETTERS: u64 = 299
+const FOUR_FAR: u64 = 60
+const FOUR_LOW: u64 = 17
+const FOUR_AGAIN: u64 = 28
+const FOUR_ALL: u64 = 404
+
+const FOUR_LENGTHS: [u8; 28] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224]
+const FOUR_LENGTH_BITS: [u8; 28] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
+const SHORT: [u8; 8] = [0, 4, 8, 16, 32, 64, 128, 192]
+const SHORT_BITS: [u8; 8] = [2, 2, 3, 4, 5, 6, 6, 6]
+fn far_bits(k: u64) -> u64 { if k < 4 { 0 } else if k < 34 { k / 2 - 1 } else if k < 48 { 16 } else { 18 } }
+fn far_from(k: u64) -> u64 {
+    if k < 4 { k } else if k < 34 { (2 | k & 1) << (k / 2 - 1) } else if k < 48 { (k - 34 + 4) << 16 } else { (k - 48 + 4) << 18 }
+}
+
+/// One of those programs: which it is, and what it was last used for.
+struct Known { how: Shift, n: u64 = 0 }
+
+struct Four {
+    letters: Huff
+    far: Huff
+    low: Huff
+    again: Huff
+    sizes: Vec<u8>                    // of all codes. New ones are told by what is different
+    anew: bool = true                 // tables come first
+    old: [u64; 4]
+    last: u64 = 0                     // the last distance and length, whichever way they came
+    length: u64 = 0
+    low_last: u64 = 0
+    low_again: u64 = 0
+    filters: Vec<Filter> = []
+    known: Vec<Known> = []
+    known_last: u64 = 0
+    model: Option<Model> = .None
+    modelled: bool = false            // this block is
+    escape: u64 = 2
+    foreign: bool = false             // a program that is not among the five
+}
+fn Four.new() -> Four { Four { letters: Huff.new(), far: Huff.new(), low: Huff.new(), again: Huff.new(), sizes: Vec.filled(FOUR_ALL, 0), old: [0; 4] } }
+
+const FOUR_AHEAD: u64 = 1_200
+
+fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, solid: bool, memory: u64) -> () needs { Folder } fails { Trouble } {
+    let start = x.total
+    let end = plus(start, d.still())
+    if !solid { z.anew = true }
+    let (used, past, over) = (0u64, 0u64, false)
+    while x.total < end && !over {
+        let whole = least(used / 8, f.left())
+        // A model reads a little ahead of what it says. More than that is not there.
+        past += used / 8 - whole
+        if past > 16 { fail f.broken() }
+        f.at += whole
+        used = used % 8
+        if f.left() < FOUR_AHEAD * 2 { f.more()? }
+        let there = f.left()
+        let stop = if f.ended { there } else { there - FOUR_AHEAD }
+        let goal = least(filtered_goal(x, z.filters), end)
+        let k = if z.anew { z.tables(f.ahead(), used, memory)? } else if z.modelled { z.guess(f.ahead(), stop, mut x, goal, mut over) } else { z.run(f.ahead(), used, stop + 8, mut x, goal, mut over) }
+        if z.foreign { fail foreign("What is in it was changed by a program that comes with it.") }
+        let Some(n) = k else { fail f.broken() }
+        used = n
+        send_filtered(mut x, mut z.filters, start, mut d, mut w, false, f.name())?
+    }
+    if x.total > end { fail f.broken() }
+    send_filtered(mut x, mut z.filters, start, mut d, mut w, true, f.name())?
+}
+
+/// What stands in front of a block: a model, or the codes for it. Answers how many bits that took.
+@overflow(wrap) fn Four.tables(mut z: Four, src: [u8], used: u64, memory: u64) -> Option<u64> fails { Trouble } {
+    let at = (used + 7) / 8
+    let b = Bits.new(at)
+    b.fill(src)
+    if b.take(1) == 1 {
+        let flags = b.take(7)
+        at += 1
+        let size: u64 = 0
+        if flags & 0x20 != 0 {
+            size = byte_at(src, at) + 1 << 20
+            at += 1
+        }
+        z.escape = 2
+        if flags & 0x40 != 0 {
+            z.escape = byte_at(src, at)
+            at += 1
+        }
+        if size > 0 {
+            let order = (flags & 31) + 1
+            if order == 1 { return .None }
+            if size > memory { fail too_much("It wants ${size >> 20} MB of memory.") }
+            z.model = .Some(Model.new(if order > 16 { 16 + (order - 16) * 3 } else { order }, size))
+        }
+        let Some(m) = std.mem.take(mut z.model) else { return .None }
+        let on = m
+        if flags & 0x40 != 0 { on.escape = z.escape }
+        on.start(src, at)
+        at = on.at
+        z.model = .Some(on)
+        z.modelled = true
+        z.anew = false
+        return .Some(at * 8)
+    }
+    if b.take(1) == 0 { z.sizes = Vec.filled(FOUR_ALL, 0) }
+    let Some(first) = small_sizes(src, mut b) else { return .None }
+    let small = Huff.new()
+    if !small.fill(first, false) { return .None }
+    let i: u64 = 0
+    while i < FOUR_ALL {
+        if b.at + 8 > src.len { return .None }
+        b.fill(src)
+        let s = b.letter(small)
+        if s < 16 {
+            z.sizes[i] = (z.sizes[i].to_u64() + s & 15).to_u8()
+            i += 1
+            continue
+        }
+        if s > 19 || (s < 18 && i == 0) { return .None }
+        let n = if s is 16 | 18 { 3 + b.take(3) } else { 11 + b.take(7) }
+        let what: u8 = if s < 18 { z.sizes[i - 1] } else { 0 }
+        for _ in 0..n {
+            if i < FOUR_ALL {
+                z.sizes[i] = what
+                i += 1
+            }
+        }
+    }
+    let v = z.sizes.view_of()
+    let (j, k, l) = (FOUR_LETTERS, FOUR_LETTERS + FOUR_FAR, FOUR_LETTERS + FOUR_FAR + FOUR_LOW)
+    if !z.letters.fill(v[0..j], false) || !z.far.fill(v[j..k], false) || !z.low.fill(v[k..l], false) || !z.again.fill(v[l..], false) { return .None }
+    z.low_last = 0
+    z.low_again = 0
+    z.modelled = false
+    z.anew = false
+    .Some(b.used())
+}
+
+@overflow(wrap) fn Four.run(mut z: Four, src: [u8], from: u64, stop: u64, mut x: Window, goal: u64, mut over: bool) -> Option<u64> {
+    let b = Bits.new(0)
+    b.fill(src)
+    if from > 0 { let _ = b.take(from) }
+    let (at, total, size) = (x.at, x.total, x.size)
+    let (last, length) = (z.last, z.length)
+    let buf = x.buf.view_of_mut()
+    let good = true
+    while total < goal && b.at <= stop {
+        b.fill(src)
+        let s = b.letter(z.letters)
+        if s < 256 {
+            buf[at] = s.to_u8()
+            at += 1
+            if at == buf.len { at = 0 }
+            total += 1
+            continue
+        }
+        if s >= 271 {
+            if s >= FOUR_LETTERS {
+                good = false
+                break
+            }
+            length = FOUR_LENGTHS[s - 271].to_u64() + 3
+            if s >= 279 { length += b.take(FOUR_LENGTH_BITS[s - 271].to_u64()) }
+            let k = b.letter(z.far)
+            if k >= FOUR_FAR {
+                good = false
+                break
+            }
+            last = far_from(k) + 1
+            b.fill(src)
+            let more = far_bits(k)
+            if k > 9 {
+                if more > 4 { last += b.take(more - 4) << 4 }
+                if z.low_again > 0 {
+                    z.low_again -= 1
+                    last += z.low_last
+                } else {
+                    let l = b.letter(z.low)
+                    if l > 16 {
+                        good = false
+                        break
+                    }
+                    if l == 16 {
+                        z.low_again = 15
+                        last += z.low_last
+                    } else {
+                        z.low_last = l
+                        last += l
+                    }
+                }
+            } else if more > 0 { last += b.take(more) }
+            if last >= 0x4_0000 { length += 1 }
+            if last >= 0x2000 { length += 1 }
+            z.remember(last, 3)
+        } else if s == 256 {
+            // The block ends. Either new codes follow, or it is the end of the file, and the next bit is about the next one.
+            if b.take(1) == 1 { z.anew = true } else {
+                over = true
+                z.anew = b.take(1) == 1
+            }
+            break
+        } else if s == 257 {
+            let code: Vec<u8> = []
+            let flags = b.take(8)
+            let n = (flags & 7) + 1
+            if n == 7 { n = b.take(8) + 7 } else if n == 8 { n = b.take(16) }
+            for _ in 0..n {
+                if b.at + 8 > src.len { return .None }
+                b.fill(src)
+                code.push(b.take(8).to_u8())
+            }
+            good = z.program(flags, code, total, size)
+            break
+        } else if s == 258 {
+            if length == 0 { continue }
+        } else if s <= 262 {
+            let i = s - 259
+            last = z.old[i]
+            let k = b.letter(z.again)
+            if k >= FOUR_AGAIN {
+                good = false
+                break
+            }
+            length = FOUR_LENGTHS[k].to_u64() + 2
+            if k >= 8 { length += b.take(FOUR_LENGTH_BITS[k].to_u64()) }
+            z.remember(last, i)
+        } else {
+            last = SHORT[s - 263].to_u64() + 1 + b.take(SHORT_BITS[s - 263].to_u64())
+            length = 2
+            z.remember(last, 3)
+        }
+        if last > total || last > size || last == 0 {
+            good = false
+            break
+        }
+        at = copied(mut buf, at, last, length)
+        if at >= buf.len { at = 0 }
+        total += length
+    }
+    x.at = at
+    x.total = total
+    z.last = last
+    z.length = length
+    if good { .Some(b.used()) } else { .None }
+}
+/// Puts a distance in front of the others. `i` is where it was, or the last place when it is new.
+@inline(always) fn Four.remember(mut z: Four, far: u64, i: u64) -> () {
+    if i > 2 { z.old[3] = z.old[2] }
+    if i > 1 { z.old[2] = z.old[1] }
+    if i > 0 { z.old[1] = z.old[0] }
+    z.old[0] = far
+}
+
+/// The same with a model in place of codes. `src` begins where the model is.
+@overflow(wrap) fn Four.guess(mut z: Four, src: [u8], stop: u64, mut x: Window, goal: u64, mut over: bool) -> Option<u64> {
+    let Some(m) = std.mem.take(mut z.model) else { return .None }
+    let on = m
+    on.at = 0
+    let good = true
+    while x.total < goal && on.at <= stop {
+        let Some(c) = on.letter(src) else {
+            good = false
+            break
+        }
+        let (far, n) = (0u64, 0u64)
+        if c == z.escape {
+            let how = on.letter(src) ?? 99
+            if how == 0 {
+                z.anew = true
+                break
+            }
+            if how == 2 {
+                over = true
+                break
+            }
+            if how == 3 {
+                let flags = on.letter(src) ?? 0
+                let n = (flags & 7) + 1
+                if n == 7 { n = (on.letter(src) ?? 0) + 7 } else if n == 8 { n = (on.letter(src) ?? 0) << 8 | (on.letter(src) ?? 0) }
+                let code: Vec<u8> = [(on.letter(src) ?? 0).to_u8() for _ in 0..n]
+                good = z.program(flags, code, x.total, x.size)
+                break
+            }
+            if how == 4 {
+                for _ in 0..3 { far = far << 8 | (on.letter(src) ?? 0) }
+                far += 2
+                n = (on.letter(src) ?? 0) + 32
+            } else if how == 5 {
+                far = 1
+                n = (on.letter(src) ?? 0) + 4
+            } else if how > 255 {
+                good = false
+                break
+            }
+        }
+        if n == 0 {
+            x.buf[x.at] = c.to_u8()
+            x.at += 1
+            if x.at == x.buf.len() { x.at = 0 }
+            x.total += 1
+            continue
+        }
+        if far > x.total || far > x.size {
+            good = false
+            break
+        }
+        x.at = copied(mut x.buf, x.at, far, n)
+        if x.at >= x.buf.len() { x.at = 0 }
+        x.total += n
+    }
+    let used = on.at * 8
+    z.model = .Some(on)
+    if good { .Some(used) } else { .None }
+}
+
+/// The few bytes that say which program is used, on what.
+struct Few { b: Vec<u8>, at: u64 = 0, over: bool = false }
+fn Few.bits(mut f: Few, n: u64) -> u64 {
+    if f.at + n > f.b.len() * 8 {
+        f.over = true
+        return 0
+    }
+    let x: u64 = 0
+    for _ in 0..n {
+        x = x << 1 | (f.b[f.at / 8] >> (7 - f.at % 8).to_u8() & 1).to_u64()
+        f.at += 1
+    }
+    x
+}
+fn Few.number(mut f: Few) -> u64 {
+    match f.bits(2) {
+        0 => f.bits(4)
+        1 => {
+            let n = f.bits(8)
+            if n >= 16 { n } else { 0xFFFF_FF00 | n << 4 | f.bits(4) }
+        }
+        2 => f.bits(16)
+        _ => f.bits(32)
+    }
+}
+fn Four.program(mut z: Four, flags: u64, move code: Vec<u8>, total: u64, size: u64) -> bool {
+    let f = Few { b: code }
+    let i = z.known_last
+    if flags & 0x80 != 0 {
+        i = f.number()
+        if i == 0 {
+            z.filters.clear()
+            z.known.clear()
+        } else { i -= 1 }
+    }
+    if i > z.known.len() || i > 1_024 { return false }
+    z.known_last = i
+    let old = i < z.known.len()
+    let from = total + f.number() + (if flags & 0x40 != 0 { 258u64 } else { 0u64 })
+    let n = if flags & 0x20 != 0 { f.number() } else if old { z.known[i].n } else { 0 }
+    let set: [u64; 7] = [0, 0, 0, 0, n, 0, 0]
+    if flags & 0x10 != 0 {
+        let which = f.bits(7)
+        for k in 0..7u64 { if which >> k & 1 != 0 { set[k] = f.number() } }
+    }
+    if !old {
+        let long = f.number()
+        if long == 0 || long > 0x1_0000 { return false }
+        let b: Vec<u8> = []
+        for _ in 0..long {
+            if f.over { return false }
+            b.push(f.bits(8).to_u8())
+        }
+        let how: Shift = match crc(0, b).to_u64() | long << 32 {
+            0x1D_0E06_077D => .Delta
+            0x35_AD57_6887 => .Calls
+            0x39_3CD7_E57E => .CallsAndJumps
+            0x95_1C2C_5DC8 => .Picture
+            0xD8_BC85_E701 => .Sound
+            _ => {
+                z.foreign = true
+                return false
+            }
+        }
+        z.known.push(Known { how })
+    }
+    z.known[i].n = n
+    if f.over || n > size || set[4] != n { return false }
+    if z.filters.len() >= 8_192 || (!z.filters.is_empty() && z.filters[z.filters.len() - 1].from > from) { return false }
+    if n > 0 { z.filters.push(Filter { how: z.known[i].how, from, n, lanes: set[0], second: set[1] }) }
+    true
+}

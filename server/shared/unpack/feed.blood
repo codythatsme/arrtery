@@ -17,6 +17,7 @@ struct Feed {
     read: u64 = 0
     sum: u32 = 0
     sums: bool = true                 // false once something was passed over
+    tag: Vec<u8> = []                 // by which checksums are kept secret
     chain: Option<Chain> = .None
     old: Option<Old> = .None
     counter: Option<Counter> = .None
@@ -34,6 +35,7 @@ fn Feed.start(mut f: Feed, move pieces: Vec<Piece>) -> () {
     f.read = 0
     f.sum = 0
     f.sums = true
+    f.tag = []
     f.chain = .None
     f.old = .None
     f.counter = .None
@@ -75,7 +77,7 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
         f.sum = crc(f.sum, f.buf.view_range(before, before + n))
         f.read += n
         if f.read == p.n {
-            if f.sums && p.sum is .Some(want) && want != f.sum { fail damaged("Its checksum is wrong.", f.files[p.file].name) }
+            if f.sums && p.sum is .Some(want) && want != (if f.tag.is_empty() { f.sum } else { hidden_crc(f.tag, f.sum) }) { fail damaged("Its checksum is wrong.", f.files[p.file].name) }
             f.next()
         }
     }
@@ -116,7 +118,7 @@ fn Feed.next(mut f: Feed) -> () {
 fn Feed.another(mut f: Feed) -> bool needs { Folder } fails { Trouble } {
     let Some(r) = std.mem.take(mut f.volumes) else { return false }
     let rar = r
-    let p = rar.goes_on(f.files)?
+    let p = rar.goes_on()?
     f.volumes = .Some(rar)
     let Some(x) = p else { return false }
     f.pieces.push(x)
