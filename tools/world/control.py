@@ -191,8 +191,9 @@ def packed(p, ask):
 
 
 def articles(world, method, rest, ask):
-    """What is wrong with single articles of some posts, found as in `posts`. `lacks`: so many of them are missing, or "30%", here and there or, with `row=1`, one after the other, at one `server` or at all.
-    `spoil`: so many have wrong bytes in them, and with `crc=wrong` a checksum that says so. `gone_after`: when so many were fetched the rest is taken down. `young`: so long until all have arrived. `fine=1`: nothing"""
+    """What is wrong with single articles of some posts, found as in `posts`. `lacks`: so many of them are missing, or "30%", here and there or, with `row=1`, one after the other.
+    `spoil`: so many have wrong bytes in them, and with `crc=wrong` a checksum that says so. `gone_after`: when so many were fetched the rest is taken down. `young`: so long until all have arrived. `fine=1`: nothing.
+    The first two are so at one `server`, or at both"""
     found = which_posts(world, method, rest, ask)
     if method == "POST":
         server, crc = ask.get("server", "all"), ask.get("crc", "right")
@@ -213,7 +214,7 @@ def articles(world, method, rest, ask):
             if "lacks" in ask:
                 p.harm.lacks[server] = set(chosen(many(ask["lacks"])))
             if "spoil" in ask:
-                p.harm.spoilt = {a: crc for a in chosen(many(ask["spoil"]))}
+                p.harm.spoilt[server] = {a: crc for a in chosen(many(ask["spoil"]))}
             if "gone_after" in ask:
                 p.harm.gone_after = None if ask["gone_after"] in (None, "none") else many(ask["gone_after"])
             if "young" in ask:

@@ -504,13 +504,15 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) -> Option<Kept> {
             b.jobs[i].kept.work = ""
         }
         .More { blocks, each } => {
-            let (more, posted) = b.on(key, (false, 0u64)) { mut p => {
+            let (more, posted, holes) = b.on(key, (false, 0u64, true)) { mut p => {
                 if each > 0 { p.block = each }
-                (p.want_blocks(blocks), p.list.posted())
+                (p.want_blocks(blocks), p.list.posted(), p.has_holes())
             } }
             b.jobs[i].kept.stage = "fetching"
             if more { b.jobs[i].stage = .Fetching } else if is_young(posted, now) { b.jobs[i].stage = .Young { until: now + AGAIN_S } } else {
-                b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." })
+                // All of it is here, and it was broken before anybody posted it: then it is so for everybody and for good.
+                if !holes { b.jobs[i].fail_with(.Damaged, "It was broken when it was posted, and $blocks more pieces would be needed to repair it than there are.") }
+                else { b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." }) }
             }
         }
         .Bad { fault } => b.jobs[i].fail_with(fault.flaw, fault.said)
