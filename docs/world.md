@@ -116,7 +116,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 ## Where it differs from the real thing
 
 - What is downloaded is as large as the post says, and takes about 200 KB of the disk all the same: the rest of the file is a hole. It is valid Matroska with the right running time, picture size and languages. Moving it costs nothing, and so does copying where the disk can clone. Copied byte by byte it fills the disk. Files in a finished collection (`shelve`, `mess`) are 200 KB long.
-- What the news servers send is as small as what is in it, about 250 KB for a film in 24 articles, while the NZB and the sites say what the post claims. A video says in its head how large it is meant to be (`as large as 5900000000`), where a video says who made it. A post that is `whole` is as large as it says, in articles of 700 KB.
+- What the news servers send is as small as what is in it, about 250 KB for a film in 24 articles, while the NZB and the sites say what the post claims. So what arrives that way is small as well, and a development build takes it all the same, because it says who made it. A post that is `whole` is as large as it says, in articles of 700 KB.
 - The news servers send as fast as Python can: 300 MB a second over four plain connections, on a fast desktop processor. That is enough not to be what a test waits for, and too little to measure an engine with.
 - Every poster size is the same picture. There are no backdrops.
 - Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.

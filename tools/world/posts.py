@@ -59,8 +59,7 @@ class Post:
             name = self.name if len(groups) == 1 else self.each(units)
             if self.group == "MOSSY":
                 name = hashlib.md5((self.id + str(i)).encode()).hexdigest()
-            grown = 0 if self.whole else self.bytes // len(groups)
-            out.append((name + ".mkv", video.matroska(self.id + str(i), sum(u.minutes for u in units), self.height, sound, captions, name, grown=grown)))
+            out.append((name + ".mkv", video.matroska(self.id + str(i), sum(u.minutes for u in units), self.height, sound, captions, name)))
         if self.group in ("HARBR", "LANTRN"):
             out.append((self.name.lower() + ".nfo", "{}\n\nposted by nobody, for nobody\n".format(self.name).encode()))
         if self.group == "LANTRN" and self.title.kind == "film":

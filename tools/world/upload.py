@@ -1,9 +1,9 @@
 """A post as it lies on a news server: files, each cut into articles, and the list of them that an indexer hands out.
 
 What is inside is about 200 KB for each video, whatever the post says it comes to: the list and the indexers say the large
-number, and the articles are as small as what is in them. A video says in its own head how large it is meant to be
-(`video.grown_to`), and a development build of arrtery makes it that long once it has it. A post that is `whole` is really
-as large as it says: its noise is made while it is sent, a piece at a time.
+number, and the articles are as small as what is in them. A development build of arrtery takes such a video for the real one,
+because it says who made it. A post that is `whole` is really as large as it says: its noise is made while it is sent, a piece
+at a time.
 
 People have habits here as well. MOSSY hides every name: neither the list nor an article says what anything is called.
 """

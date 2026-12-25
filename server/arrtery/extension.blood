@@ -12,6 +12,7 @@ pub struct Part {
     about: str = ""               // one line for the person choosing
     credit: Option<Credit> = .None
     not_yet: str = ""             // why nobody can use it with this arrtery. It is not offered until that is over
+    several: str = ""             // what there may be more than one of in one connection, as a heading: "News server". Empty: nothing
 }
 
 /// What a service wants said wherever its facts are used. The app shows it, word for word, with the link.
@@ -23,7 +24,8 @@ pub enum Role { Source, Grabber { accepts: Vec<str> }, MediaServer, Requests, Su
 /// One field of the settings form. The core draws it, checks it and stores it, and never asks what it is for.
 /// `leads`: it decides where secrets are sent, or whom to believe there, as an address or a certificate does. When it
 /// changes, whoever changes it has to know the secrets: arrtery sends none that it kept to somewhere new.
-pub struct Setting { key: str, label: str, help: str = "", input: Input = .Text, needed: bool = false, leads: bool = false }
+/// `each`: it is asked of every one of `Part.several`. That of the first is called by its key, that of the second "key.2".
+pub struct Setting { key: str, label: str, help: str = "", input: Input = .Text, needed: bool = false, leads: bool = false, each: bool = false }
 /// A switch that nobody touched is off, so ask for what is unusual.
 pub enum Input { Text, Secret, Number, Switch, Choice { of: Vec<str> } }
 
@@ -37,6 +39,18 @@ pub struct Kit {
 
 /// What was typed, or nothing.
 pub fn Kit.setting(k: Kit, key: str) -> str { k.settings.lookup(key) ?? "" }
+
+/// The same of one of several, from 1: `Part.several`.
+pub fn Kit.setting_of(k: Kit, key: str, n: u64) -> str { k.setting(nth_key(key, n)) }
+/// How many of them there are, going by a setting that each of them has to have.
+pub fn Kit.how_many(k: Kit, key: str) -> u64 {
+    let n: u64 = 0
+    while n < MOST_OF_ONE && k.setting_of(key, n + 1) != "" { n += 1 }
+    n
+}
+pub fn nth_key(key: str, n: u64) -> str { if n <= 1 { key.clone() } else { "$key.$n" } }
+/// Nobody has more news servers than this, or whatever else there may be several of.
+pub const MOST_OF_ONE: u64 = 9
 
 /// The root that is this whole machine. Only grabbers get it.
 pub const MACHINE: str = "machine"
