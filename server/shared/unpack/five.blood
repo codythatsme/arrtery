@@ -24,15 +24,17 @@ const FIVE_AHEAD: u64 = 32
 /// No tables take more than this.
 const FIVE_TABLES: u64 = 1_200
 
-fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+fn unrar5(mut f: Feed, mut z: Five, mut x: Window, mut d: Drain, mut w: Work, more: bool) -> () needs { Folder } fails { Trouble } {
     let start = x.total
     let end = plus(start, d.still())
     let last = false
-    while !last && x.total < end {
+    // What comes after the last letter may still hold codes for the next file.
+    while !last && (x.total < end || more) {
         f.want(8)?
         let b = f.view()
         let (flags, n) = (byte_at(b, 0), byte_at(b, 0) >> 3 & 3)
         let size = le(b, 2, n + 1)
+        if b.len == 0 && x.total == end { break }
         if b.len < 3 + n || n == 3 || (0x5A ^ flags ^ size ^ size >> 8 ^ size >> 16) & 255 != byte_at(b, 1) { fail f.broken() }
         f.at += 3 + n
         last = flags & 0x40 != 0
