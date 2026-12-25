@@ -42,6 +42,8 @@ pub struct Desk {
     pub key: TextEdit,
     /// The new key may look and change nothing.
     pub only_looks: bool,
+    /// When arrtery is let go to work, what is here already gets no subtitles by itself.
+    pub only_new: bool,
     pub made: Option<NewKey>,
 }
 

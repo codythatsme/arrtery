@@ -9,6 +9,8 @@ from clients import Ourselves
 from test_fetching import Fetching
 from test_recognition import Library
 
+NOTHING_BEGINS = {"only": False, "fixed": False, "begins": None, "subtitles": False}
+
 
 def only_asks(r):
     """Whether a request leaves everything over there as it is. What this does not know counts as a change."""
@@ -98,8 +100,8 @@ class Watched(Library):
 
 class OnlyLooking(Watched):
     def test_nothing_is_changed_anywhere_and_it_is_said_what_would_be(self):
-        self.assertEqual(self.api("GET", "/api/looking"), {"only": False, "fixed": False, "begins": None})
-        self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None})
+        self.assertEqual(self.api("GET", "/api/looking"), NOTHING_BEGINS)
+        self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None, "subtitles": False})
         self.assertIs(self.api("GET", "/api/state")["only_look"], True)
         before = self.picture()
         self.everything()
@@ -139,8 +141,8 @@ class OnlyLooking(Watched):
             self.assertIsNone(c["snag"], c)
         # The switch says what begins when it is turned, and then that begins.
         begins = self.api("GET", "/api/looking")["begins"]
-        self.assertRegex(begins, r"^arrtery begins to fetch \d+ films? and \d+ episodes?, about .* in all\.$")
-        self.assertEqual(self.only(False), {"only": False, "fixed": False, "begins": None})
+        self.assertRegex(begins, r"^arrtery begins to fetch \d+ films? and \d+ episodes?, about .* in all\. It also begins to put subtitles beside \d+ videos that are here already, \d+ in all\. .* What is here is traded for sharper copies by itself")
+        self.assertEqual(self.only(False), NOTHING_BEGINS)
         self.ready(film)
         self.ready(self.title("Marrow & Tin")["id"])
         self.ready(show, "1x01")
@@ -150,6 +152,30 @@ class OnlyLooking(Watched):
         # What was there is as it was.
         after = self.picture()
         self.assertEqual({p: v for p, v in after.items() if p in before and os.path.isfile(p)}, {p: v for p, v in before.items() if os.path.isfile(p)})
+
+    def texts(self):
+        return [p for p in self.picture() if p.endswith(".srt")]
+
+    def test_what_is_here_gets_subtitles_only_when_somebody_has_read_that(self):
+        """Nothing was asked for, so subtitles are all that begins. Whoever does not want them for years of videos says so there."""
+        self.only(True)
+        self.everything()
+        self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": False})
+        self.settled()
+        had = self.texts()
+        videos = len([p for p in self.picture() if p.endswith((".mkv", ".mp4", ".avi"))])
+        looking = self.eventually(lambda: (lambda s: s["begins"] and "others yet" not in s["begins"] and "still to look" not in s["begins"] and s)(self.api("GET", "/api/looking")), wait=90, what="every video to be looked into")
+        self.assertRegex(looking["begins"], r"^arrtery begins to put subtitles beside {} videos that are here already, \d+ in all\. ".format(videos))
+        self.assertIs(looking["subtitles"], True)
+        self.assertEqual(self.api("PUT", "/api/looking", {"only": False, "only_new": True}), NOTHING_BEGINS)
+        self.assertIs(self.api("GET", "/api/languages")["only_new"], True)
+        # What comes from now on has them, and that is some time in which the others would have got theirs.
+        film = self.ask_for("copperwing")
+        self.ready(film)
+        self.eventually(lambda: [p for p in self.texts() if "Copperwing" in p], wait=60, what="subtitles for the new one")
+        self.world("clock", advance="7h")
+        time.sleep(3)
+        self.assertEqual([p for p in self.texts() if "Copperwing" not in p], had)
 
     def test_it_stops_in_the_middle_of_everything(self):
         self.only(False)
@@ -184,7 +210,7 @@ class StartedSo(Watched):
     env = {"ARRTERY_ONLY_LOOK": "true"}
 
     def test_no_page_can_change_it(self):
-        self.assertEqual(self.api("GET", "/api/looking"), {"only": True, "fixed": True, "begins": None})
+        self.assertEqual(self.api("GET", "/api/looking"), {"only": True, "fixed": True, "begins": None, "subtitles": False})
         self.usenet.settings()          # the owner has made a folder for what comes
         before = self.picture()
         self.everything()
@@ -200,7 +226,7 @@ class StartedSo(Watched):
         self.server.stop()
         del self.server.env["ARRTERY_ONLY_LOOK"]
         self.server.start()
-        self.assertEqual(self.api("GET", "/api/looking"), {"only": False, "fixed": False, "begins": None})
+        self.assertEqual(self.api("GET", "/api/looking"), NOTHING_BEGINS)
         self.ready(self.title("Copperwing")["id"])
 
 

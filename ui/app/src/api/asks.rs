@@ -241,8 +241,9 @@ pub fn wrong_subtitles(track: u64) -> Ask<Done> {
 pub fn looking() -> Ask<OnlyLook> {
     get("/api/looking")
 }
-pub fn only_look(only: bool) -> Ask<OnlyLook> {
-    put("/api/looking", json!({"only": only}))
+/// `only_new`: from then on subtitles only for what is new.
+pub fn only_look(only: bool, only_new: bool) -> Ask<OnlyLook> {
+    put("/api/looking", if only_new { json!({"only": only, "only_new": true}) } else { json!({"only": only}) })
 }
 pub fn advanced() -> Ask<Advanced> {
     get("/api/advanced")

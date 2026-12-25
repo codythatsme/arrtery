@@ -45,24 +45,58 @@ fn may_act() needs { Looking } fails { No } {
 // ---- in Settings
 
 /// `fixed`: it was started that way, and only starting it otherwise changes that. `begins`: what arrtery begins to do as soon as it
-/// may do more, for whoever is about to say so.
-@derive(std.Json) struct LookingSaid { only: bool, fixed: bool, begins: Option<str> }
-@derive(std.Json) struct LookingTyped { only: bool }
+/// may do more, for whoever is about to say so. `subtitles`: some of that is for videos that are here already.
+@derive(std.Json) struct LookingSaid { only: bool, fixed: bool, begins: Option<str>, subtitles: bool }
+/// `only_new`: subtitles only for what is new from now on, said in the same step.
+@derive(std.Json) struct LookingTyped { only: bool, only_new: Option<bool> }
 
-fn looking() -> http.Response needs { native.Db, Looking, Now } fails { native.DbTrouble } {
-    let begins: Option<str> = if Looking.only() && !Looking.fixed() { what_begins()? } else { .None }
-    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins })
+fn looking() -> http.Response needs { native.Db, Looking, Roots, Now } fails { native.DbTrouble } {
+    let b = if Looking.only() { what_begins()? } else { Begins {} }
+    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins: some_text(std.text.join(b.said, " ")), subtitles: b.subtitles })
 }
-fn what_begins() -> Option<str> needs { native.Db, Now } fails { native.DbTrouble } {
-    let w = all_wanted()?
-    let all = how_many(w.films, w.episodes)
-    if all == "" || !store.connections()?.any({ c => is_grabber(c) }) { return .None }
-    .Some("arrtery begins to fetch $all, about ${core.said_bytes(w.bytes)} in all.")
+/// All that changes something and that nobody presses a button for: what is wanted is fetched, what is here gets subtitles, and is
+/// traded for sharper copies. It is said before it begins, because a library that was there before is large.
+struct Begins { said: Vec<str> = [], subtitles: bool = false }
+fn what_begins() -> Begins needs { native.Db, Roots, Now } fails { native.DbTrouble } {
+    let out = Begins {}
+    let grabs = store.connections()?.any({ c => is_grabber(c) })
+    if grabs {
+        let w = all_wanted()?
+        let all = how_many(w.films, w.episodes)
+        if all != "" { out.said.push("arrtery begins to fetch $all, about ${core.said_bytes(w.bytes)} in all.") }
+    }
+    let sites = subtitle_sites()?
+    let r = store.reading()?
+    if !sites.is_empty() && r.only_from == 0 {
+        let now = Now.seconds()
+        let short = store.lacking(r.reads, roots_there()?, now)?
+        let o = store.opened_so_far()?
+        // Of those nobody can say yet whether they lack any.
+        let unseen = if r.reads.languages.is_empty() { 0 } else { o.files - std.num.min(o.files, o.opened) }
+        let and = if out.said.is_empty() { "arrtery begins" } else { "It also begins" }
+        if !short.is_empty() {
+            let texts = short.fold(0u64, { n, s => n + s.needs.len() })
+            let per_day = 0u64
+            for c in sites { if store.allowance(c.id.n, now)? is .Some(a) { per_day += a.per_day } }
+            let videos = if short.len() == 1 { "one video that is here already" } else { "${short.len()} videos that are here already, $texts in all" }
+            out.said.push("$and to put subtitles beside $videos. ${core.how_long(texts, per_day)}${if unseen > 0 { " It has not looked into $unseen others yet." } else { "" }}")
+        } else if unseen > 0 { out.said.push("$and to put subtitles beside videos that are here already and have none. It has still to look into $unseen of them.") }
+        out.subtitles = !short.is_empty() || unseen > 0
+    }
+    if grabs && store.advanced()?.replace_by_itself { out.said.push("What is here is traded for sharper copies by itself when some turn up, as you chose in Settings.") }
+    out
 }
 fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, Calls, Roots, Errands, Texts, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble, No } {
-    let only = body_of<LookingTyped>(req)?.only
+    let typed = body_of<LookingTyped>(req)?
+    let only = typed.only
     if Looking.fixed() && !only { fail No { status: 409, code: "fixed", said: "arrtery was started with --only-look. Start it without that, and it does more." } }
     if only == Looking.only() { return looking()? }
+    if !only && typed.only_new == .Some(true) {
+        let r = store.reading()?
+        if r.only_from == 0 { r.only_from = Now.seconds() }
+        store.set_reading(r, store.advanced()?.sound)?
+        Bell.changed(["languages"])
+    }
     // First written down: after a power cut it is what the owner said last.
     if only { store.set(ONLY_LOOK, "yes")? } else { store.unset(ONLY_LOOK)? }
     Looking.set(only)
