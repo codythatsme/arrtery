@@ -76,22 +76,33 @@ fn safe_name(raw: str) -> str {
     }
     std.text.join(steps.slice(steps.len() - least(steps.len(), DEEPEST_NAME), steps.len()), "/")
 }
-/// The same with a number, when another file has it already. Two names that differ in capitals or accents only may be one
-/// on some disks, so those count as the same.
-fn unlike(name: str, others: Vec<Made>, more: Vec<Target>) -> str {
-    let out = name.clone()
-    let n: u64 = 2
-    while others.any({ m => alike(m.name, out) }) || more.any({ t => alike(t.name, out) }) {
-        let dot = ending_at(name)
-        out = "${name[0..dot]} ($n)${name[dot..]}"
-        n += 1
-    }
-    out
+/// The names that were given. Two that differ in capitals or accents only may be one on some disks, so those count as the same,
+/// and none may have the name of a folder that others lie in. A file has the next number for one like it here, a folder 0.
+struct Given { names: std.BTreeMap<str, u64> }
+fn Given.new() -> Given { Given { names: std.BTreeMap.new<str, u64>() } }
+fn Given.add(mut g: Given, name: str) -> () {
+    let b = bare(name)
+    for i in 0..b.len() { if b.byte(i) == '/' { g.names.insert(without_end(b, b.len() - i), 0) } }
+    g.names.insert(move b, 2)
 }
-/// Also when one of them would have to be a folder for the other.
-fn alike(a: str, b: str) -> bool {
-    let (x, y) = (bare(a), bare(b))
-    x == y || x.starts_with("$y/") || y.starts_with("$x/")
+/// Whether a file has the name of a folder that this one lies in.
+fn Given.blocks(g: Given, name: str) -> bool {
+    let b = bare(name)
+    for i in 0..b.len() { if b.byte(i) == '/' && (g.names.get_cloned(without_end(b, b.len() - i)) ?? 0) > 0 { return true } }
+    false
+}
+/// The name, or the nearest one that nobody has.
+fn Given.give(mut g: Given, name: str) -> str {
+    let first = if g.blocks(name) { name.replace("/", "_") } else { name.clone() }
+    let (out, dot) = (first.clone(), ending_at(first))
+    let n = std.num.max(g.names.get_cloned(bare(first)) ?? 2, 2)
+    while g.names.contains(bare(out)) {
+        out = "${first[0..dot]} ($n)${first[dot..]}"
+        n += 1
+        g.names.insert(bare(first), n)
+    }
+    g.add(out)
+    out
 }
 /// Its letters alone: accents that stand by themselves are left out, and letters with one count as whatever they are.
 fn bare(s: str) -> str {
