@@ -221,7 +221,13 @@ def articles(world, method, rest, ask):
             if "young" in ask:
                 p.harm.young = seconds(ask["young"])
     # Of one that nobody has looked into yet nothing is known, and looking into all of them takes a minute.
-    return [{"id": p.id, "name": p.name, "harm": p.harm.about(), "given": {k: v for k, v in world.given.get(p.id, {}).items() if k != "which"}} for p in found if rest or method == "POST" or p.id in world.given or any(p.harm.about().values())]
+    return [{"id": p.id, "name": p.name, "harm": p.harm.about(), "given": fetched(world.given.get(p.id))} for p in found if rest or method == "POST" or p.id in world.given or any(p.harm.about().values())]
+
+
+def fetched(g):
+    """`anew`: how often four fifths of it were fetched once more without a pause. Whoever is killed loses a few articles each time,
+    and that adds up; who begins from nothing loses all of them at once."""
+    return g and {"of": g["of"], "articles": g["articles"], "again": g["again"], "anew": sum(n * 5 >= g["of"] * 4 for n in g["visits"].values())} or {}
 
 
 def newsroom(world, method, rest, ask):
@@ -238,7 +244,7 @@ def newsroom(world, method, rest, ask):
     out = {k: s.about() for k, s in world.news.items()}
     if yes(ask.get("paper", False)):
         out["paper"] = world.newsroom.authority()
-    out["given"] = {g["name"]: {k: g[k] for k in ("of", "articles", "again")} for g in world.given.values()}
+    out["given"] = {g["name"]: fetched(g) for g in world.given.values()}
     return out
 
 

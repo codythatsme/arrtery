@@ -175,6 +175,7 @@ class Room:
     def __init__(self, world, servers):
         self.world, self.servers, self.doors, self.conversations = world, servers, selectors.DefaultSelector(), set()
         self.shut, self.papers, self.paper = threading.Event(), threading.Lock(), None
+        self.visit = 0              # goes up when somebody comes after everybody had left, as after a restart
 
     def open(self, address="127.0.0.1"):
         """The same doors as the last time, when they are still free: whoever connected once finds them again."""
@@ -225,7 +226,9 @@ class Room:
             key.fileobj.close()
 
     def serve(self, line, server, secret):
-        c = Conversation(self.world, server, line)
+        if not self.conversations:
+            self.visit += 1
+        c = Conversation(self.world, server, line, self.visit)
         self.conversations.add(c)
         try:
             line.setblocking(True)
@@ -273,8 +276,8 @@ class Gone(Exception):
 
 
 class Conversation:
-    def __init__(self, world, server, line):
-        self.world, self.server, self.line = world, server, line
+    def __init__(self, world, server, line, visit):
+        self.world, self.server, self.line, self.visit = world, server, line, visit
         self.lines, self.rest, self.said = collections.deque(), b"", []
         self.user, self.let_in, self.served, self.last = None, False, 0, None
 
@@ -454,7 +457,7 @@ class Conversation:
         fresh, self.last = (word, m.group(1)) != self.last, (word, m.group(1))
         if fresh and order is not None:
             with world.lock:
-                world.given.setdefault(post.id, {"name": post.name, "of": up.needed, "articles": 0, "again": 0, "which": set()})
+                world.given.setdefault(post.id, {"name": post.name, "of": up.needed, "articles": 0, "again": 0, "visits": {}, "which": set()})
         snare = world.caught(server.key, "{} {}".format(word, rest)) if world.snares else None
         if snare and snare["when"] == "before":
             world.spring(snare)
@@ -492,7 +495,9 @@ class Conversation:
             server.articles += 1
             given = world.given[post.id]
             if not up.files[at[0] - 1].repair:
-                given["again" if at in given["which"] else "articles"] += 1
+                again = at in given["which"]
+                given["again" if again else "articles"] += 1
+                given["visits"][self.visit] = given["visits"].get(self.visit, 0) + again
             given["which"].add(at)
         if snare:
             world.spring(snare)
