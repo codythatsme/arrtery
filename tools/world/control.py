@@ -229,7 +229,7 @@ def newsroom(world, method, rest, ask):
         some = [world.news[k] for k in ([ask["server"]] if ask.get("server") else world.news)]
         for s in some:
             if "allowance" in ask:
-                s.sent = 0
+                s.sent = s.articles = 0
             s.set(ask)
             if yes(ask.get("hang_up", False)):
                 world.newsroom.hang_up(s)

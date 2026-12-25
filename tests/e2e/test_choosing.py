@@ -76,7 +76,7 @@ class There(Fetching):
         self.eventually(lambda: self.recognition()["unclear"])
         self.eventually(lambda: "Only you can say so" in (self.units(other)[""]["said"] or ""))
         self.never(lambda: self.orders()["now"], wait=3)
-        self.assertFalse([r for r in self.world.asked("sabnzbd") if "addfile" in (r.get("body") or "")])
+        self.assertEqual(self.usenet.given(), {})
         # It is the older one of that name. So this one is not here.
         old = self.named("harbour-nine-2017")
         self.api("POST", "/api/recognition/{}".format(self.recognition()["unclear"][0]["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(old["tmdb"])}]})
@@ -94,8 +94,8 @@ class Two(Fetching):
         self.world("posts/new", name="Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-TWICE", title="slow-thunder", group="TWICE", bytes=6400000000, posted="2026-06-01", trouble="dead")
         id = self.ask_for("slow-thunder")
         self.eventually(lambda: "none of them will do" in (self.units(id)[""]["said"] or ""), wait=60)
-        added = [r["body"].split('name="nzbname"')[1][:120].strip() for r in self.world.asked("sabnzbd") if "addfile" in (r.get("body") or "")]
-        self.assertEqual(len([a for a in added if "TWICE" in a]), 1, added)
+        added = self.usenet.given()
+        self.assertEqual([times for post, times in added.items() if "TWICE" in post], [1], added)
         # Both had it, and both were asked for it: only opened does it show that they are the same.
         self.assertEqual(len([o for o in self.api("GET", "/api/units/{}/offers".format(self.units(id)[""]["id"]))["offers"] if "TWICE" in o["name"] and "tried before" in o["said"]]), 2)
 
@@ -150,7 +150,7 @@ class Choosing(Fetching):
         self.never(lambda: self.orders()["now"], wait=3)
 
     def test_not_this_one_the_next(self):
-        self.world("sab", seconds=300)
+        self.usenet.set(seconds=300)
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: self.orders()["now"])[0]
         self.api("DELETE", "/api/orders/{}?then=next".format(o["id"]))
@@ -161,7 +161,7 @@ class Choosing(Fetching):
         self.api("DELETE", "/api/orders/{}?then=stop".format(two["id"]))
         self.never(lambda: self.orders()["now"], wait=3)
         self.assertEqual((self.units(id)[""]["status"], self.units(id)[""]["said"]), ("unwanted", "You let it go."))
-        self.eventually(lambda: not self.world("sab")["queue"])
+        self.eventually(lambda: not self.usenet.queue())
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "all"})
         self.assertEqual(self.eventually(lambda: self.orders()["now"])[0]["title"]["id"], id)
 

@@ -105,7 +105,7 @@ class News:
         self.world, self.key, self.title, self.limit, self.allowance = world, key, title, limit, allowance
         self.name, self.password = "reader", "pretend-{}-password".format(key)
         self.pace, self.lock = Pace(world), threading.Lock()
-        self.signed_in, self.most, self.ever, self.sent = set(), 0, 0, 0
+        self.signed_in, self.most, self.ever, self.sent, self.articles = set(), 0, 0, 0, 0
         self.cuts = None            # every connection breaks in the middle of an article after so many whole ones
         self.port = self.tls_port = 0
         self.library = None
@@ -126,7 +126,7 @@ class News:
 
     def about(self):
         return {"title": self.title, "address": "127.0.0.1", "port": self.port, "tls_port": self.tls_port, "name": self.name, "password": self.password, "connections": self.limit,
-                "seconds": self.pace.seconds, "allowance": self.allowance, "cuts": self.cuts, "open": len(self.signed_in), "most_open": self.most, "ever_open": self.ever, "sent": self.sent}
+                "seconds": self.pace.seconds, "allowance": self.allowance, "cuts": self.cuts, "open": len(self.signed_in), "most_open": self.most, "ever_open": self.ever, "sent": self.sent, "articles": self.articles}
 
     def lacks(self, post, article, order):
         """Whether this one does not have it. `order`: which of all its articles it is, from 0."""
@@ -141,7 +141,8 @@ class News:
             return True
         if h.young and self.world.now() < post.posted + h.young * (order + 1) / many * (2 if self.key == "news2" else 1):
             return True
-        return h.gone_after is not None and self.world.given.get(post.id, {}).get("articles", 0) >= h.gone_after and article not in self.world.given[post.id]["which"]
+        which = self.world.given.get(post.id, {}).get("which", ())
+        return h.gone_after is not None and len(which) >= h.gone_after and article not in which
 
 
 class Room:
@@ -426,6 +427,9 @@ class Conversation:
         up = post and post.upload()
         order = up.order.get(at) if up else None
         fresh, self.last = (word, m.group(1)) != self.last, (word, m.group(1))
+        if fresh and order is not None:
+            with world.lock:
+                world.given.setdefault(post.id, {"name": post.name, "of": sum(not f.repair for i, _ in up.articles for f in [up.files[i - 1]]), "articles": 0, "again": 0, "which": set()})
         snare = world.caught(server.key, "{} {}".format(word, rest)) if world.snares else None
         if snare and snare["when"] == "before":
             world.spring(snare)
@@ -459,8 +463,10 @@ class Conversation:
         self.served += 1
         with world.lock:
             server.sent += len(whole)
-            given = world.given.setdefault(post.id, {"name": post.name, "of": len(up.articles), "articles": 0, "again": 0, "which": set()})
-            given["again" if at in given["which"] else "articles"] += 1
+            server.articles += 1
+            given = world.given[post.id]
+            if not up.files[at[0] - 1].repair:
+                given["again" if at in given["which"] else "articles"] += 1
             given["which"].add(at)
         if snare:
             world.spring(snare)
