@@ -106,12 +106,14 @@ fn Desk.may_try(d: Desk, now: u64) -> bool {
     now < d.asked || now >= d.asked + b.pause(d.nth - std.num.min(d.nth, 1))
 }
 fn Desk.trouble(d: Desk) -> Option<Barrier> {
-    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${gigabytes(d.server.allowance ?? 0)} GB. Type the new number when you have bought more." }) }
+    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${size_said(d.server.allowance ?? 0)}. Type the new number when you have bought more." }) }
     d.barrier.clone()
 }
-fn gigabytes(bytes: u64) -> str {
+fn size_said(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${bytes / 1_000} KB" }
+    if bytes < 1_000_000_000 { return "${bytes / 1_000_000} MB" }
     let tenths = bytes / 100_000_000
-    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+    if tenths % 10 == 0 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
 }
 fn Board.standing(b: Board, now: u64) -> Vec<Standing> {
     let all_out = b.desks.all({ d => d.is_out(now) })
@@ -245,15 +247,15 @@ fn Board.told(mut b: Board, key: u64, which: Vec<u64>, there: Vec<bool>, s: u64,
     l.told(which, there, s, all)
     b.jobs[i].look = .Some(l)
 }
-/// Somebody was sent for it and comes back without. `blamed`: the connection broke while it was this one's turn.
-fn Board.unserved(mut b: Board, e: Errand, s: u64, blamed: bool, now: u64) {
+/// Somebody was sent for it and comes back without. `blamed`: the connection broke while it was this one's turn. `heard`:
+/// of several questions, the answers that did come.
+fn Board.unserved(mut b: Board, e: Errand, s: u64, blamed: bool, heard: Vec<bool>, now: u64) {
     match e {
         .Fetch { key, article, .. } => {
             let all = b.standing(now)
             b.on(key, ()) { mut p => p.broke(article, s, blamed, all) }
         }
-        // Those that were answered have been told already, and are not asked again.
-        .Ask { key, which, .. } => if !blamed { b.told(key, which, [], s, now) }
+        .Ask { key, which, .. } => b.told(key, which, heard, s, now)
     }
 }
 
