@@ -21,6 +21,7 @@ namespace usenet
     size: u64 = 0                         // and how much is in it
     touched: bool = false                 // it was being mended, so what is on the disk may have other names by now
     mended: bool = false                  // nothing is broken any more
+    torn: Vec<str> = []                   // files with a hole that nobody can mend, and that are not worth all the rest
     work: str = ""                        // how far unpacking is, in words of its own
     tries: u64 = 0                        // how often somebody began with it and never said how that went
 }
@@ -141,10 +142,10 @@ fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
             if p.state[n] == GONE { p.files[f].gone -= 1 }
             if p.state[n] == HERE { p.files[f].here -= 1; p.files[f].have -= p.got[n].bytes.to_u64() }
             p.state[n] = if w[0] == "x" { GONE } else { FRESH }
+            // Nobody was sent for anything yet, so the run of its file still gets to it.
             if w[0] == "x" { p.files[f].gone += 1 } else {
                 p.lacks[n] = 0
                 p.got[n] = Got {}
-                p.runs.push(one_of(f, n))
             }
             unsure.retain({ u => u != n })
         }
@@ -164,7 +165,8 @@ fn small(text: str) -> Option<u32> {
     let n = std.num.parse_u64(text) ?? return .None
     if n > std.u32.MAX.to_u64() { .None } else { .Some(n.to_u32()) }
 }
-/// It turned out not to be on the disk after all.
+/// It turned out not to be on the disk after all. That is found out before anybody is sent for anything, so the run of its file
+/// still gets to it, and it must not be in there twice.
 fn Post.lose(mut p: Post, a: u64) {
     if a >= p.state.len() || p.state[a] != HERE { return }
     let f = p.file_of(a)
@@ -173,7 +175,6 @@ fn Post.lose(mut p: Post, a: u64) {
     p.state[a] = FRESH
     p.got[a] = Got {}
     p.lacks[a] = 0
-    p.runs.push(one_of(f, a))
     p.lines.push("l $a\n")
 }
 

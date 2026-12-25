@@ -8,6 +8,8 @@ pub struct PretendDisk {
     free: u64 = 1_000_000_000_000
     quota: Option<u64> = .None                    // no more than that is taken, whatever is said to be free
     changes: Option<u64> = .None                  // after so many more nothing changes any more, as when somebody is killed right then
+    refuses: Vec<(str, u64)> = []                 // so many more writes to files with this in their name are refused, and the disk is well
+    fills: Vec<(str, u64)> = []                   // the same, and from then on it is full, until somebody makes room
     priv open: Vec<(u64, str)> = []
     priv last: u64 = 0
     written: u64 = 0                              // how much ever was
@@ -40,6 +42,8 @@ pub fn PretendDisk.pull_out(mut d: PretendDisk, shelf: Shelf) {
 }
 /// What is in a file, to look at. Empty when it is not there.
 pub fn PretendDisk.read(d: PretendDisk, at: Spot) -> Vec<u8> { (d.files.get_cloned(key_of(at)) ?? PretendFile {}).bytes.clone() }
+/// How many files somebody holds open.
+pub fn PretendDisk.held(d: PretendDisk) -> u64 { d.open.len() }
 /// Every file, in order.
 pub fn PretendDisk.names(d: PretendDisk) -> Vec<str> {
     let all = d.files.keys()
@@ -105,9 +109,16 @@ priv fn PretendDisk.look_up(mut d: PretendDisk, at: Spot) -> Option<Sheet> fails
     let k = d.there(at)?
     if d.files.contains(k) { .Some(d.hold(k)) } else { .None }
 }
+priv fn one_less(mut all: Vec<(str, u64)>, key: str) -> bool {
+    let i = all.find_index({ x => x.1 > 0 && key.contains(x.0) }) ?? return false
+    all[i].1 -= 1
+    true
+}
 priv fn PretendDisk.put(mut d: PretendDisk, s: Sheet, at: u64, bytes: [u8]) fails { Snag } {
     let k = d.key(s)?
     d.change()?
+    if one_less(mut d.fills, k) { d.free = 0 }
+    if one_less(mut d.refuses, k) { fail Snag { cause: .Storage, said: "The disk refused it." } }
     if bytes.len > d.free { fail Snag { cause: .Storage, said: "There is no space left." } }
     let f = d.files.get_cloned(k) ?? PretendFile {}
     if d.quota is .Some(most) {

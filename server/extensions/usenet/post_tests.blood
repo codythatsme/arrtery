@@ -206,6 +206,42 @@ test "what an article brings is held against how long its file is, whatever the 
     }
     assert s.is_done() && !s.has_holes()
 }
+test "sizes that cannot be right for all of a file say nothing about how long it is" {
+    for (sizes, are) in [([1_000u64, 1_000, 1_000, 7].to_vec(), true), ([1_000, 900, 1_000], true), ([5], true), ([1_000, 1, 1, 1], false), ([1_000, 1, 1_000, 1], false), ([7, 1_000, 1_000], false), ([1_000, 0], false), ([], false)] { assert "$sizes ${are_sizes(sizes)}" == "$sizes $are" }
+    // All of it is there, whatever its list says.
+    for odd in [2u64, 100] {
+        let body = "<nzb><file date=\"1766000000\" subject=\"&quot;film.mkv&quot; yEnc (1/100)\"><segments>"
+        for i in 0..100u64 { let size: u64 = if i % odd == 0 { 1_000 } else { 1 }; body.push("<segment bytes=\"$size\" number=\"${i + 1}\">$i@x</segment>") }
+        let p = Post.of(nzb.read(std.bytes.of_str("$body</segments></file></nzb>")), 1)
+        while p.next(0, ONE) is .Some(a) { comes(mut p, a, ""); assert !p.is_beyond() }
+        assert p.is_done() && !p.has_holes()
+    }
+}
+test "what one episode lacks comes from its own volumes, and not from those of the others" {
+    let p = Post.of(listed([("s01e01.mkv", 3), ("s01e01.mkv.vol0+4.par2", 4), ("s01e02.mkv", 3), ("s01e02.vol0+2.par2", 2), ("s01e02.vol2+4.par2", 4), ("s01e021.mkv", 3), ("s01e021.vol0+9.par2", 9), ("extra.vol0+1.par2", 1), ("extra.par2", 1)]), 1)
+    let _ = order_of(mut p, ONE)
+    assert p.want_blocks(1, "s01e02.mkv") && p.want_blocks(3, "S01E02.mkv")
+    assert order_of(mut p, ONE) == "s01e02.vol0+2.par2:1 s01e02.vol0+2.par2:2 s01e02.vol2+4.par2:1 s01e02.vol2+4.par2:2 s01e02.vol2+4.par2:3 s01e02.vol2+4.par2:4"
+    // One that is nobody's may be for all of them. Then there is nothing left that could help.
+    assert p.want_blocks(1, "s01e02.mkv") && order_of(mut p, ONE) == "extra.vol0+1.par2:1" && !p.want_blocks(1, "s01e02.mkv")
+    // When no volume goes by its name nobody knows whose they are.
+    let q = Post.of(listed([("a.mkv", 1), ("a.vol0+1.par2", 1), ("b.vol0+1.par2", 1), ("b.par2", 1)]), 1)
+    let _ = order_of(mut q, ONE)
+    assert q.want_blocks(1, "film.mkv") && q.want_blocks(1, "film.mkv") && !q.want_blocks(1, "film.mkv")
+}
+test "nobody is sent twice for what came back, and what waits behind the others does not come by two ways" {
+    let p = Post.of(listed([("a.rar", 4)]), 1)
+    let _ = p.replay(std.bytes.of_str("f 0 3600 a.rar\ng 0 0 900 7\ng 1 900 900 7\n"))
+    p.lose(0)
+    assert p.next(0, ONE, 1) == .Some(0)
+    p.broke(0, 0, true, ONE, 1)
+    assert p.next(0, ONE, 1, 1) == .Some(2) && p.next(0, ONE, 1, 1) == .Some(3) && p.next(0, ONE, 1, 1) is .None
+    assert p.next(0, ONE, 99, 1) == .Some(0) && p.next(0, ONE, 99, 1) is .None && p.out == 3
+    // And should it ever be in two lines all the same, it is still one.
+    p.later[0].push(0)
+    p.waits[0].push_back(0)
+    assert p.next(0, ONE, 99, 9) is .None && p.out == 3
+}
 test "a subject that counts something else than articles makes nobody miss any" {
     let body = "<nzb><file date=\"1766000000\" subject=\"&quot;film.mkv&quot; yEnc (1/3)\"><segments><segment bytes=\"1000\" number=\"1\">1@x</segment><segment bytes=\"1000\" number=\"2\">2@x</segment></segments></file></nzb>"
     let p = Post.of(nzb.read(std.bytes.of_str(body)), 1)
@@ -329,12 +365,21 @@ test "whatever servers do, everything is settled in the end, once" (seed: u64) {
         let n = 1 + rng.below(3)
         let all: Vec<Standing> = [ Standing { reserve: rng.below(3) == 0 } for _ in 0..n ]
         let p = Post.of(listed(files), n)
+        // In another life some of it was here, and is not any more.
+        let (log, seq) = (std.bytes.Bytes.new(), Post.of(listed(files), n))
+        while seq.next(0, [Standing {}]) is .Some(a) { comes(mut seq, a, "Rar!") }
+        if rng.below(2) == 0 {
+            log.push_str(seq.lines)
+            let _ = p.replay(log)
+            for a in 0..p.state.len() { if rng.below(3) == 0 { p.lose(a) } }
+        }
         let out: Vec<(u64, u64)> = []
         let turns = 0u64
         let seen: Vec<u64> = Vec.filled(n, 0)
         while !(p.is_done() && out.is_empty()) {
             turns += 1
-            assert turns < 20_000 && p.out == out.len()
+            // Whoever is counted twice comes back once, and then it waits for nobody and for ever.
+            assert turns < 20_000 && p.out == out.len() && p.out == p.state.count({ x => x == OUT })
             if rng.below(300) == 0 { let s = rng.below(n); all[s].hopeless = true; all[s].up = false; p.without(s, all) }
             if rng.below(2) == 0 {
                 let s = rng.below(n)

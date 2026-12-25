@@ -20,6 +20,9 @@ FILM = "a.film.mkv"
 ROOM = {"more than there is room for": 1_000_500_000}
 
 
+NOTHING_SAYS = "failed Flaw.Missing: Some of it is missing, and nothing says how to repair it."
+
+
 def film(seed, n=40_000):
     return b"\x1aE\xdf\xa3" + b"".join(hashlib.sha256(b"%d %d" % (seed, i)).digest() for i in range(n // 32))
 
@@ -44,6 +47,14 @@ def oddities():
     all_wrong = set_of([(FILM, much)], base="much", block=4)
     main = all_wrong[0][1]
     all_wrong.append(("much.vol0+9100.par2", main + b"".join(par2.packet(main[32:48], b"RecvSlic", i.to_bytes(4, "little") + b"none") for i in range(9_100))))
+    words = text * 200
+    season = [("s01e01.mkv", a), ("s01e02.mkv", b), ("s01e03.mkv", much)]
+    ones = set_of([("s01e01.mkv", a)], 9, base="s01e01")
+    # Each episode with a set of its own, first the film, then what describes it, then its volumes.
+    each = [season[0], (ones[0]), season[1]] + set_of([season[1]], 9, base="s01e02") + ones[1:] + [season[2]] + set_of([season[2]], 9, base="s01e03")
+    first, second = rar([("e1.mkv", a)], "s01e01"), rar([("e2.mkv", b)], "s01e02")
+    packed = second + set_of(second, 9, base="s01e02") + first + set_of(first, 9, base="s01e01")
+    twice = lambda n, m: [(FILM, a)] + set_of([(FILM, a)], n) + set_of([(FILM, a), ("a.film.nfo", text)], m, base="y")
     out = {
         # Whoever posts a folder has it in the names.
         "folders": ([(FILM, a), ("a.film.en.srt", text)] + set_of(folders), [], *done(*folders)),
@@ -78,6 +89,22 @@ def oddities():
         "subtitles behind a lock": (volumes + rar([("a.film.srt", text)], "x.subs", 0, password="lantern"), [], *done((FILM, a))),
         "subtitles behind a lock, and the film as it is": ([(FILM, a)] + rar([("a.film.srt", text)], "x.subs", 0, password="lantern"), [], *done((FILM, a))),
         "a film behind a lock": (rar([(FILM, a)], password="lantern"), [], "failed Flaw.Locked: It is locked, and nobody said with which password.", {}),
+        # A hole that no set speaks of. Whoever plays it finds noughts in it, and it says how long it is all the same.
+        "an episode with a hole, and the index of its set is gone": (each, ["2.4", "3.0"], *done(*season)),
+        "archives of an episode with a hole, and the index of its set is gone": (packed, ["1.1", "{}.0".format(len(second) + 0)], *done(("e1.mkv", a), ("e2.mkv", b))),
+        "an episode with a hole, and only the others have a set": ([("s01e01.mkv", a)] + set_of([("s01e01.mkv", a)], 9, base="s01e01") + [("s01e02.mkv", b)], ["{}.4".format(len(ones) + 1)], NOTHING_SAYS, {}),
+        "a film with a hole beside archives that have a set": (volumes + set_of(volumes, 9) + [("b.film.mkv", b)], ["{}.4".format(len(volumes) + len(set_of(volumes, 9)))], NOTHING_SAYS, {}),
+        "a film with a hole, and a set about its subtitles": ([(FILM, a), ("a.film.srt", words)] + set_of([("a.film.srt", words)], 9, base="a.film.srt"), ["0.4"], NOTHING_SAYS, {}),
+        "subtitles with a hole beside a film that is whole": ([(FILM, a), ("a.film.srt", words)] + set_of([(FILM, a)], 9), ["1.1"], *done((FILM, a))),
+        "a film with a hole, too little to repair it, and enough for its subtitles": ([(FILM, a), ("a.film.srt", words)] + set_of([(FILM, a)], 1) + set_of([("a.film.srt", words)], 9, base="a.film.srt"), ["0.4"], "failed Flaw.Missing: 1 more pieces would be needed to repair it, and nobody has them.", {}),
+        "a set of the film inside, enough of it, and a hole in an archive": (volumes + set_of([(FILM, a)], 9, cut=[(0, 9)]), ["1.1"], NOTHING_SAYS, {}),
+        # The subject is a riddle that ends like an archive, and nothing at all came of one of them.
+        "a volume that is gone, and only its set knows its name": ([("0c81f3e2d190bc.part{}.rar".format(i + 1), d) for i, (_, d) in enumerate(volumes)] + set_of(volumes, 9), ["2.{}".format(i) for i in range(4)], *done((FILM, a))),
+        # Two sets for one film. Whichever is looked at first, one of them has enough.
+        "a set with too little, and one with enough": (twice(1, 9), ["0.1", "0.7"], *done((FILM, a))),
+        "a set with enough, and one with too little": (twice(9, 1), ["0.1", "0.7"], *done((FILM, a))),
+        # Nothing is wrong with the film.
+        "a film that is whole, and the only file that describes it is not": ([(FILM, a)] + set_of([(FILM, a)]), ["1.0"], *done((FILM, a))),
         "programs beside a film": ([(FILM, a), ("codec.exe", b"MZ" + bytes(500)), ("play me.lnk", bytes(80))], [], *done((FILM, a))),
         "a program and no film": ([("a.film.exe", b"MZ" + bytes(500))], [], "failed Flaw.Unfit: There is a program in it, and no video.", {}),
     }

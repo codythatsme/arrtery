@@ -33,6 +33,7 @@ struct Hand {
     busy_ns: u64 = 0                      // when it last had something to do
     no: Option<Barrier> = .None           // what the server said to the last question, when that was a no and nothing came since
     partly: Vec<bool> = []                // what was answered of several questions, when not all of them were
+    took: u64 = 0                         // bytes of the article that is just coming in, as far as they were read
 }
 
 fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
@@ -41,7 +42,7 @@ fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel
     while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
         if h.caller is .None {
             let now = wall()
-            let (go, alone) = board.with { mut b => (b.has_work(s, now) && b.may_dial(s, now), b.desks[s].hands == 0) }
+            let (go, among) = board.with { mut b => (b.has_work(s, now) && b.may_dial(s, now), b.desks[s].hands) }
             if !go { wait_for_bell(bell, REST_NS); continue }
             match (try dial(h.server, GREETING_MS)) {
                 .Ok(c) => {
@@ -55,7 +56,7 @@ fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel
                 }
                 .Err(x) => {
                     let later = wall()
-                    board.with { mut b => b.not_let_in(s, x, alone, later) }
+                    board.with { mut b => b.not_let_in(s, x, among, later) }
                     continue
                 }
             }
@@ -153,12 +154,19 @@ fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: st
         let quiet = empty && !c.has_more() && front is .Fetch { .. }
         if quiet { c.hear(SILENCE_MS, h.server.address)?; h.way_ns = blend(h.way_ns, std.sys.Clock.now() - sent) }
         let began = std.sys.Clock.now()
-        let no: Option<Barrier> = match front {
-            .Ask { key, which, .. } => { h.hear_answers(mut c, board, key, which)?; .None }
-            .Fetch { key, article, bytes, .. } => h.hear_article(mut c, board, key, article, bytes)?
-            // Nobody waits for it, so it is thrown away.
-            .Prove { bytes, .. } => h.hear_article(mut c, board, 0, 0, bytes)?
-        }
+        let no: Option<Barrier> = try {
+            match front {
+                .Ask { key, which, .. } => { h.hear_answers(mut c, board, key, which)?; .None }
+                .Fetch { key, article, bytes, .. } => h.hear_article(mut c, board, key, article, bytes)?
+                // Nobody waits for it, so it is thrown away.
+                .Prove { bytes, .. } => h.hear_article(mut c, board, 0, 0, bytes)?
+            }
+        } catch { x => {
+            // What was sent was sent, and whoever sells it by the gigabyte counts it.
+            let took = std.mem.take(mut h.took) + (c.to - c.from)
+            board.with { mut b => b.counted(s, took) }
+            fail x.clone()
+        } }
         h.busy_ns = std.sys.Clock.now()
         if front is .Fetch { .. } && no is .None { h.each_ns = blend(h.each_ns, h.busy_ns - began) }
         let _ = ahead.try_remove(0)
@@ -174,7 +182,8 @@ fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: st
         let shuts: Option<u64> = match front { .Fetch { shuts, .. } => .Some(shuts), .Prove { shuts, .. } => .Some(shuts), .Ask { .. } => .None }
         if shuts is .Some(n) {
             h.no = .None
-            if board.with({ mut b => b.served(s, n) }) { ring(bell, h.server.connections) }
+            let now = wall()
+            if board.with({ mut b => b.served(s, n, now) }) { ring(bell, h.server.connections) }
         }
         if !(front is .Prove { .. }) { h.good += 1 }
         ring(pen, 1)
@@ -215,7 +224,11 @@ fn barrier_in(r: Reply, s: Server) -> Barrier {
     let small = std.text.lower(r.said)
     // "400 idle timeout" is what some say before they hang up on somebody who was slow.
     if r.code == 400 && (small.contains("idle") || small.contains("timeout") || small.contains("timed out")) { return Barrier { why: .Lost, said: "${s.address} hung up." } }
-    match heard(r.code) { .Nonsense => Barrier { why: .Lost, said: "${s.address} gave an answer that belongs to no question." }, _ => barrier_for(r, s) }
+    if heard(r.code) == .Nonsense { return Barrier { why: .Lost, said: "${s.address} gave an answer that belongs to no question." } }
+    let b = barrier_for(r, s)
+    // It let us in with this name and this password, so neither is wrong.
+    if b.why == .Refused && s.name != "" { return Barrier { why: .Away, said: "${s.address} lets arrtery in and then hands out nothing.${its_words(r.said, s)}" } }
+    b
 }
 
 /// One article, from its first line to the dot. An answer is what the server said in its place.
@@ -235,15 +248,16 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
     c.within(ANSWER_NS + std.num.min(bytes, MOST_ARTICLE) * 1_000_000_000 / CRAWL)
     let r = yenc.Reader.new()
     let (to, refused, trouble): (Option<(arrtery.Sheet, yenc.Piece)>, bool, Option<arrtery.Snag>) = (.None, false, .None)
-    let (made, wrote, took, head) = (0u64, 0u64, 0u64, Vec.new<u8>())
+    let (made, wrote, head) = (0u64, 0u64, Vec.new<u8>())
+    h.took = 0
     while !r.is_over() {
         if !c.has_more() { c.hear(SILENCE_MS, h.server.address)? }
         let palm = h.palm.items.slice_mut(made, PALM)
         let t = r.take(c.ear.view_of()[c.from..c.to], mut palm)
         c.from += t.used
-        took += t.used
+        h.took += t.used
         made += t.made
-        if took > ENDLESS { fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." } }
+        if h.took > ENDLESS { fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." } }
         if to is .None && !refused && r.piece() is .Some(p) {
             match (try place_for(h.own, board, key, a, p)) {
                 .Ok(.Some(sheet)) => to = .Some((sheet, p))
@@ -265,6 +279,7 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
     let got = if to is .Some((_, p)) { Got { at: p.at, bytes: p.bytes.to_u32(), crc: r.sum() } } else { Got {} }
     if got.at > 0 { head = [] }
     if trouble is .Some(e) { trouble = .Some(plainly(e)) }
+    let took = std.mem.take(mut h.took)
     board.with { mut b => {
         b.counted(s, took)
         if trouble is .Some(e) { b.no_disk(key, a, s, e, now) } else if good { b.arrived(key, a, s, got, head) } else { b.spoiled(key, a, s, now) }
