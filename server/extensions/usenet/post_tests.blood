@@ -163,6 +163,29 @@ test "it is said as soon as too much is gone, and never too early" {
     q.ask_again()
     assert !q.is_done() && !q.is_beyond() && order_of(mut q, ONE) == "a.rar:6 a.rar:26 a.rar:46 a.rar:66 a.rar:86" && q.is_done()
 }
+test "one that is gone costs its own blocks, and not those of all that is still on its way" {
+    // One article is gone, and the next one has just begun to come: so it is known how large the file is, and nothing of it
+    // is here. There is one block for repairs.
+    let p = Post.of(listed([("a.rar", 40), ("a.vol0+1.par2", 5), ("a.par2", 1)]), 1)
+    p.block = 1_800
+    while p.next(0, ONE) is .Some(a) {
+        if p.files[p.file_of(a)].said == "a.par2" { comes(mut p, a, ""); continue }
+        if a == 0 { p.lacking(a, 0, ONE); continue }
+        if a == 1 { assert p.begin(a, piece_of(p, a)) is .Goes { .. } }
+        assert "$a ${p.is_beyond()}" == "$a false"
+    }
+    // The last one is shorter than the others, and says all the same how long those are.
+    let short = Post.of(listed([("a.rar", 4), ("a.vol0+1.par2", 5), ("a.par2", 1)]), 1)
+    short.block = 1_800
+    while short.next(0, ONE) is .Some(a) {
+        if short.files[short.file_of(a)].said == "a.par2" { comes(mut short, a, "") } else if a == 2 { short.lacking(a, 0, ONE) } else if a == 3 {
+            assert short.begin(a, yenc.Piece { size: 2_800, bytes: 100, ..piece_of(short, a) }) is .Goes { .. }
+            short.arrived(a, Got { at: 2_700, bytes: 100, crc: 7 }, [])
+        }
+    }
+    // The third 900 of them are all in the second block.
+    assert short.blocks_hit(short.files[0]) == 1 && !short.is_beyond()
+}
 test "whatever servers do, everything is settled in the end, once" (seed: u64) {
     let rng = std.rand.seeded(seed)
     for _ in 0..30 {

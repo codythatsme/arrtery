@@ -396,10 +396,14 @@ fn Post.is_beyond(p: Post) -> bool {
 fn Post.blocks_hit(p: Post, g: Growing) -> u64 {
     // Where some are not even listed nobody knows which one would have been where.
     if p.block == 0 || g.size == 0 || g.count == 0 || g.lost > 0 { return 0 }
-    // All articles of a file but the last are the same size.
+    if g.gone == g.count { return (g.size + p.block - 1) / p.block }
+    // All articles of a file but the last are the same size, and that one says where they end. While none is here nobody
+    // knows, and the rest of it may be on its way.
     let each: u64 = 0
-    for a in g.first..g.first + g.count { if p.state[a] == HERE { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
-    if each == 0 { return if g.here == 0 { (g.size + p.block - 1) / p.block } else { 0 } }
+    let end = g.first + g.count - 1
+    for a in g.first..end { if p.state[a] == HERE { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
+    if each == 0 && p.state[end] == HERE && g.count > 1 { each = p.got[end].at / (g.count - 1) }
+    if each == 0 { return 0 }
     let (n, last): (u64, Option<u64>) = (0, .None)
     for a in g.first..g.first + g.count {
         if p.state[a] != GONE { continue }
