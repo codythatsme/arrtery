@@ -222,7 +222,7 @@ fn behind(name: str, stem: str) -> Option<str> {
 fn is_about_subtitles(rest: str, counted: bool) -> bool {
     let word = ""
     let may = counted
-    let first = short_tongue(rest)
+    let first = short_tongue(rest).1
     for c in "${std.text.lower(rest)} ".chars() {
         if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
         if word == "" { continue }
@@ -246,27 +246,30 @@ const SAID_OF_THEM: [str; 35] = [
 /// Two-letter code, then every way it is written in file names.
 const LANGUAGES: [str; 37] = [
     "en eng english", "es spa spanish", "fr fre fra french", "de ger deu german", "it ita italian", "pt por portuguese",
-    "nl dut nld dutch", "sv swe swedish", "no nor nob norwegian", "da dan danish", "fi fin finnish", "is ice isl icelandic",
+    "nl dut nld dutch", "sv swe swedish", "no nor nob nb nno nn bokmål nynorsk norwegian", "da dan danish", "fi fin finnish", "is ice isl icelandic",
     "pl pol polish", "cs cze ces czech", "sk slo slk slovak", "hu hun hungarian", "ro rum ron romanian", "bg bul bulgarian",
     "el gre ell greek", "tr tur turkish", "ru rus russian", "uk ukr ukrainian", "ar ara arabic", "he heb hebrew",
     "ja jpn japanese", "ko kor korean", "zh chi zho chinese", "vi vie vietnamese", "th tha thai", "id ind indonesian",
     "hr hrv croatian", "sr srp serbian", "sl slv slovenian", "lv lav latvian", "lt lit lithuanian", "fa per fas farsi persian", "bn ben bengali",
 ]
-/// These have codes that are words, or names of films, so they only count right behind the name of a video: ".et.srt".
-const SHORT_ONES: [(str, str); 15] = [
-    ("ta", "Tamil"), ("te", "Telugu"), ("ms", "Malay"), ("ca", "Catalan"), ("et", "Estonian"), ("ml", "Malayalam"), ("mk", "Macedonian"), ("sq", "Albanian"), ("bs", "Bosnian"), ("eu", "Basque")
-    ("gl", "Galician"), ("ka", "Georgian"), ("hy", "Armenian"), ("ur", "Urdu"), ("be", "Belarusian")
+/// These have codes that are words, or names of films, so they only count right behind the name of a video: ".et.srt". The code
+/// that they are known by here, the name, and every code that people write. "hi" alone is mostly "for the hearing impaired".
+const SHORT_ONES: [(str, str, str); 16] = [
+    ("ta", "Tamil", "ta tam"), ("te", "Telugu", "te tel"), ("ms", "Malay", "ms msa may"), ("ca", "Catalan", "ca cat"), ("et", "Estonian", "et est"), ("ml", "Malayalam", "ml mal"), ("mk", "Macedonian", "mk mkd mac"), ("sq", "Albanian", "sq sqi alb")
+    ("bs", "Bosnian", "bs bos"), ("eu", "Basque", "eu eus baq"), ("gl", "Galician", "gl glg"), ("ka", "Georgian", "ka kat geo"), ("hy", "Armenian", "hy hye arm"), ("ur", "Urdu", "ur urd"), ("be", "Belarusian", "be bel"), ("hi", "Hindi", "hin")
 ]
-fn short_tongue(tail: str) -> str {
-    if !tail.starts_with(".") { return "" }
+/// The language that stands right behind the name of a video, and the word for it there.
+fn short_tongue(tail: str) -> (str, str) {
+    if !tail.starts_with(".") { return ("", "") }
     let bits = std.text.lower(tail).split(".")
     let code = bits[1].split("-")[0].clone()
-    if SHORT_ONES.find_index({ l => l.0 == code }) is .Some(_) { code } else { "" }
+    for l in SHORT_ONES { if l.2.split(" ").contains(code) || code == std.text.lower(l.1) { return (l.0.clone(), code) } }
+    ("", "")
 }
 /// The language that the end of a name says, behind that of its video.
 fn language_behind(tail: str) -> str {
     let l = language_in(tail)
-    if l != "" { l } else { short_tongue(tail) }
+    if l != "" { l } else { short_tongue(tail).0 }
 }
 /// The last language named wins: "Italian.Job.en.srt" is in English.
 fn language_in(tail: str) -> str {
