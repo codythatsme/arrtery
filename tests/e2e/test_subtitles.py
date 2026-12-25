@@ -7,7 +7,7 @@ import time
 import unittest
 
 import test_connections
-from harness import ROOT
+from harness import ROOT, with_real
 from test_fetching import Fetching
 from test_recognition import Library
 
@@ -489,8 +489,7 @@ class Contract(Reading):
             if not ("/subtitles" in path or path.startswith("/api/tracks")):
                 continue
             body = json.dumps(row.get("body"))
-            for a, b in real.items():
-                path, body = path.replace(a, b), body.replace(a, b)
+            path, body = with_real(path, real), with_real(body, real)
             with self.subTest(row["ask"], when=row.get("when")):
                 a = self.api.ask(method, path, json.loads(body))
                 self.assertEqual(a.status, 200, a)

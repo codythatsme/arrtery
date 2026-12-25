@@ -6,7 +6,7 @@ import unittest
 import urllib.parse
 
 import test_connections
-from harness import ROOT, call
+from harness import ROOT, call, with_real
 from test_fetching import Fetching
 
 
@@ -195,8 +195,7 @@ class Contract(Theirs):
                 # and test_subtitles.py
                 continue
             body = json.dumps(row.get("body"))
-            for a, b in real.items():
-                path, body = path.replace(a, b), body.replace(a, b)
+            path, body = with_real(path, real), with_real(body, real)
             body = json.loads(body)
             if row["ask"] == "POST /api/orders":
                 o = self.eventually(lambda: [x for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "no"])
