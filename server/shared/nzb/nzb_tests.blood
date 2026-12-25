@@ -13,6 +13,8 @@ test "a list says what a post is made of" {
     let f = l.files[0]
     assert f.name == "harbour.r00" && f.groups == ["alt.binaries.one", "alt.binaries.two"] && f.bytes == 300 && f.count == 2 && f.lost == 1 && f.posted == 1_766_000_000
     assert l.of_file(f).to_vec().map({ a => "${a.number} ${a.bytes} ${l.name(a)}" }) == ["1 100 one&1@x.example", "2 200 two@x.example"]
+    // What was posted again under the same number is there for when the first one is gone.
+    assert l.others.keys() == [1] && (l.others.get_cloned(1) ?? []).map({ a => l.name(a) }) == ["again@x.example"]
     assert l.files[1].name == "harbour.vol0+1.PAR2" && l.name(l.of_file(l.files[1])[0]) == "three@x.example"
 }
 test "what could be more than a name never gets as far as a server" {
@@ -50,6 +52,8 @@ test "a file's name is found in the habits people have" {
     ]
     for (subject, name) in all { assert "$subject: ${name_in(subject)}" == "$subject: $name" }
     assert pieces_in("a (3/12) b (1/123)") == 123 && pieces_in("a (1/x)") == 0 && pieces_in("a (9/2)") == 0 && pieces_in(")(") == 0 && pieces_in("a [1/2]") == 0
+    // Files are counted in front of the name, and articles behind it.
+    assert pieces_in("(01/95) \"Paper.Harbour.2021.mkv\" yEnc") == 0 && pieces_in("(01/95) Paper.Harbour.mkv yEnc") == 0 && pieces_in("(01/95) \"Paper.Harbour.mkv\" yEnc (1/36)") == 36 && pieces_in("(01/95) \"Paper.Harbour.mkv\" (1/36)") == 36
     assert ending("a.part01.RAR") == "rar" && ending(".profile") == "" && ending("a.b c") == "" && ending("a.r00") == "r00" && ending("noend") == ""
 }
 test "a title may say how it is opened" {
