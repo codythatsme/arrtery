@@ -6,8 +6,8 @@ const CHUNK: u64 = 1_048_576
 /// Decoders look a little ahead, also at the very end.
 const PAD: u64 = 32
 
-/// A run of packed bytes. `sum` is the checksum of just these, where the archive has one.
-@derive(Copy) struct Piece { file: u64, at: u64, n: u64, sum: Option<u32> = .None }
+/// A run of packed bytes. `sum` is the checksum of just these, where the archive has one, and it may be secret.
+@derive(Copy) struct Piece { file: u64, at: u64, n: u64, sum: Option<u32> = .None, hidden: bool = false }
 
 struct Feed {
     files: Vec<File>
@@ -82,7 +82,7 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
         f.sum = crc(f.sum, f.buf.view_range(before, before + n))
         f.read += n
         if f.read == p.n {
-            if f.sums && p.sum is .Some(want) && want != (if f.tag.is_empty() { f.sum } else { hidden_crc(f.tag, f.sum) }) {
+            if f.sums && p.sum is .Some(want) && want != (if !p.hidden { f.sum } else { hidden_crc(f.tag, f.sum) }) {
                 f.certain = true
                 fail damaged("Its checksum is wrong.", f.files[p.file].name)
             }
