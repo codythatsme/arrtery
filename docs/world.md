@@ -153,3 +153,5 @@ Put it in `tests/e2e/test_<what>.py`; [`harness.py`](../tests/e2e/harness.py) ha
 An extension's own tests, in Blood, start a world for themselves with [`server/trial/world`](../server/trial/world/world.blood), and it can play the stage for the laws in [`server/trial`](../server/trial/stage.blood).
 
 Changing the world? Its shapes are pinned in [`tests/world/`](../tests/world/), from each service's public documentation. Correct the test only when the documentation says so. A new title may want a poster: see [`tools/world/posters/make.py`](../tools/world/posters/make.py).
+
+Archives as posts have them, RAR in volumes, 7z and zip, locked or not, come from [`tools/world/archives.py`](../tools/world/archives.py). A pretend film of 8 GB in 200 volumes takes no room there. What it writes was opened with the real programs, and `server/shared/unpack` is tested with it.
