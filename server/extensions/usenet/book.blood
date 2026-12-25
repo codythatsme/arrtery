@@ -37,9 +37,10 @@ fn key_for(id: str) -> str {
     if out == id && id != "" && id.len() < 100 { out } else { "${arrtery.cut(out, 0, std.num.min(out.len(), 40))}_${std.hash.crc32(std.bytes.of_str(id))}" }
 }
 
-/// Writes a small file such that at any moment it is what it was, or all of the new one.
-fn write_small(at: arrtery.Spot, text: str) needs { arrtery.Bench } fails { arrtery.Snag } {
-    let new = arrtery.Spot { shelf: at.shelf, path: "${at.path}.new" }
+/// Writes a small file such that at any moment it is what it was, or all of the new one. `by`: two who may write it at the
+/// same time do not use the same name for what is not finished.
+fn write_small(at: arrtery.Spot, text: str, by: str = "new") needs { arrtery.Bench } fails { arrtery.Snag } {
+    let new = arrtery.Spot { shelf: at.shelf, path: "${at.path}.$by" }
     {
         let s = arrtery.Bench.open(new, 0)?
         defer arrtery.Bench.close(s)
@@ -62,7 +63,7 @@ fn read_whole(at: arrtery.Spot) -> Option<Vec<u8>> needs { arrtery.Bench } fails
 /// Half a gigabyte of list would be a post of a hundred terabytes.
 const MOST_LIST: u64 = 536_870_912
 
-fn write_kept(own: str, k: Kept) needs { arrtery.Bench } fails { arrtery.Snag } { write_small(drawer(own, k.id).below(ORDER), std.json.encode(k))? }
+fn write_kept(own: str, k: Kept, by: str = "new") needs { arrtery.Bench } fails { arrtery.Snag } { write_small(drawer(own, k.id).below(ORDER), std.json.encode(k), by)? }
 /// Every order there is, the oldest first. What cannot be read is thrown away: the core will order it again.
 fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Bench } fails { arrtery.Snag } {
     let all: Vec<Kept> = []
