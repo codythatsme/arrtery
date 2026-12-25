@@ -52,7 +52,7 @@ struct Search {
     hands: u64
     gulp: u64                                  // so much is read at once, and the next lot meanwhile
     enough: u64                                // so many may stay missing without looking any further
-    zeros: u64 = 4_294_967_296                 // so many more are counted behind the ends of files
+    zeros: u64 = 4_294_967_296                 // so many more are counted behind files that are shorter than that
     done: u64 = 0
     of: u64 = 0
 }
@@ -217,8 +217,8 @@ fn Search.sum_up(mut s: Search, source: u64, from: u64, n: u64, zeros: u64) -> S
     }
     crc = crc_padded(crc, zeros)
     if zeros > 0 {
-        if zeros > s.zeros || s.called(crc).is_empty() { return Sum { md5: Mark { low: 0, high: 0 }, crc } }
-        s.zeros -= zeros
+        if s.called(crc).is_empty() || (zeros > x.bytes && zeros > s.zeros) { return Sum { md5: Mark { low: 0, high: 0 }, crc } }
+        if zeros > x.bytes { s.zeros -= zeros }
         h.add_zeros(zeros)
     }
     Sum { md5: h.mark(), crc }
@@ -310,7 +310,9 @@ fn Search.share(mut s: Search) -> () {
     while i < s.sorted.len() {
         let end = i + 1
         while end < s.sorted.len() && s.sorted[end] >> 32 == s.sorted[i] >> 32 { end += 1 }
-        for a in i..(if end - i > 1 { end } else { i }) {
+        let any = false
+        for a in i..end { if s.look.spots[s.sorted[a] & 0xFFFF_FFFF] is .Some(_) { any = true } }
+        for a in i..(if any && end - i > 1 { end } else { i }) {
             let one = s.sorted[a] & 0xFFFF_FFFF
             if s.look.spots[one] is .Some(_) { continue }
             for b in i..end {
