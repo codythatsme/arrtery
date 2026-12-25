@@ -16,6 +16,9 @@ class TheSharingClient(TheClient):
     def setUp(self):
         super().setUp()
         self.complete = os.path.join(self.world.home, "torrents", "qbittorrent")
+        # That minute is a real one. With ten minutes passing in it, what is not listed yet would count as stuck before it counts as
+        # gone, and another copy would be on its way.
+        self.world("clock", pace=3)
 
     def client(self, **change):
         return self.world("qbittorrent", **change)
