@@ -38,6 +38,7 @@ struct Job {
     short_until: u64 = 0                  // when to try again
     busy: bool = false                    // it is being mended
     unwritten: bool = false               // `kept` is not on the disk as it is
+    doubt: bool = false                   // the disk was in trouble, so nobody knows what of it got there
     got: u64 = 0
     all: u64 = 0
 }
@@ -263,7 +264,35 @@ fn Board.spoiled(mut b: Board, key: u64, a: u64, s: u64, now: u64) {
 fn Board.no_disk(mut b: Board, key: u64, a: u64, s: u64, e: arrtery.Snag, now: u64) {
     let all = b.standing(now)
     b.on(key, ()) { mut p => p.broke(a, s, false, all) }
-    if e.cause is .Storage | .Setup && b.find(key) is .Some(_) { b.storage = .Some(e.clone()) }
+    if e.cause is .Storage | .Setup && b.find(key) is .Some(_) { b.in_trouble(e) }
+}
+/// Something is wrong with the disk. Until it is well nobody writes, and after that all of it is looked at again.
+fn Board.in_trouble(mut b: Board, e: arrtery.Snag) {
+    b.storage = .Some(e.clone())
+    for i in 0..b.jobs.len() { b.jobs[i].doubt = true }
+}
+/// What was open when the disk was in trouble: what is not in its log yet, and which files to close.
+struct Shaken { id: str, lines: str, at: u64, close: Vec<arrtery.Sheet> }
+/// Every order that was being fetched then begins anew from what was written down about it, as after a crash. Whoever is
+/// still on the way with something of it finds nobody who waits for that. One that is being mended comes when that is over.
+fn Board.shaken(mut b: Board) -> Vec<Shaken> {
+    let out: Vec<Shaken> = []
+    for i in 0..b.jobs.len() {
+        if !b.jobs[i].doubt || b.jobs[i].busy { continue }
+        b.jobs[i].doubt = false
+        // Once it was touched all of it had been settled, and nobody goes by the log any more.
+        if b.jobs[i].stage.is_over() || b.jobs[i].kept.touched { continue }
+        let p = std.mem.take(mut b.jobs[i].post) ?? continue
+        b.last += 1
+        b.jobs[i].key = b.last
+        b.jobs[i].stage = .Waiting
+        b.jobs[i].look = .None
+        b.jobs[i].short = .None
+        let x = Shaken { id: b.jobs[i].kept.id.clone(), lines: p.lines.clone(), at: p.log, close: [] }
+        for g in p.files { if g.sheet is .Some(s) { x.close.push(s) } }
+        out.push(x)
+    }
+    out
 }
 fn Board.counted(mut b: Board, s: u64, bytes: u64) {
     if b.desks[s].server.allowance is .None { return }
@@ -518,7 +547,7 @@ fn Board.to_learn(mut b: Board) -> Vec<(u64, str, par2.There)> {
 fn Board.to_mend(mut b: Board) -> Option<Kept> {
     if b.storage is .Some(_) { return .None }
     for i in b.line() {
-        if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && !b.jobs[i].unwritten && b.jobs[i].short is .None {
+        if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && !b.jobs[i].doubt && !b.jobs[i].unwritten && b.jobs[i].short is .None {
             b.jobs[i].busy = true
             return .Some(b.jobs[i].kept.clone())
         }

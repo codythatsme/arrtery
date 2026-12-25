@@ -22,6 +22,21 @@ pub fn PretendDisk.power_cut(mut d: PretendDisk) {
         d.files.insert(k.clone(), PretendFile { bytes: f.settled.clone(), settled: f.settled.clone() })
     }
 }
+/// The disk is pulled out: nothing on this shelf answers any more, no file that was open there ever will again, and what was
+/// not settled never got there.
+pub fn PretendDisk.pull_out(mut d: PretendDisk, shelf: Shelf) {
+    d.away = .Some(shelf)
+    let mine = "${shelf_name(shelf)}/"
+    for o in mut d.open { if o.1.starts_with(mine) { o.1 = "" } }
+    for k in d.files.keys() {
+        if !k.starts_with(mine) { continue }
+        let f = d.files.get_cloned(k) ?? PretendFile {}
+        // Its length is known to the disk sooner than what is in it.
+        let left = f.settled.clone()
+        while left.len() < f.bytes.len() { left.push(0) }
+        d.files.insert(k.clone(), PretendFile { bytes: left, settled: f.settled.clone() })
+    }
+}
 /// What is in a file, to look at. Empty when it is not there.
 pub fn PretendDisk.read(d: PretendDisk, at: Spot) -> Vec<u8> { (d.files.get_cloned(key_of(at)) ?? PretendFile {}).bytes.clone() }
 /// Every file, in order.
@@ -72,6 +87,7 @@ priv fn PretendDisk.hold(mut d: PretendDisk, key: str) -> Sheet {
 }
 priv fn PretendDisk.key(d: PretendDisk, s: Sheet) -> str fails { Snag } {
     let .Some(o) = d.open.find({ o => o.0 == s.n }) else { fail Snag { cause: .Unclear, said: "That file is closed." } }
+    if o.1 == "" { fail Snag { cause: .Storage, said: "The disk does not answer." } }
     if d.away is .Some(a) && o.1.starts_with(shelf_name(a)) { fail Snag { cause: .Storage, said: "The disk is not there." } }
     o.1.clone()
 }
