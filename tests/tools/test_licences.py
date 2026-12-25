@@ -49,7 +49,7 @@ class Licences(unittest.TestCase):
     def test_the_real_ones(self):
         with mock.patch.dict(os.environ):
             text = licences.text()
-        for name in ("SQLite 3.", "libcurl", "Blood " + licences.pins.BLOOD, "Bricolage Grotesque", "rune 0.0.1 (MIT)", "wasm-bindgen 0.2", "SIL OPEN FONT LICENSE", "UNICODE LICENSE V3", "Copyright (c) 2026 Anomaly"):
+        for name in ("SQLite 3.", "libcurl", "Blood " + licences.pins.BLOOD, "Bricolage Grotesque", "rune 0.0.1 (MIT)", "wasm-bindgen 0.2", "SIL OPEN FONT LICENSE", "UNICODE LICENSE V3", "libarchive distribution", "Marko Kreen", "Copyright (c) 2026 Anomaly"):
             self.assertIn(name.lower(), text.lower())
         self.assertNotIn(str(pathlib.Path.home()), text)
 
