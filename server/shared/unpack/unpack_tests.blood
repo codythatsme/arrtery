@@ -60,7 +60,7 @@ test "names that lead somewhere else" {
     let known: Vec<(str, str)> = [
         ("../../etc/passwd", "etc/passwd"), ("/abs/olute.mkv", "abs/olute.mkv"), ("C:\\Windows\\a.mkv", "C_/Windows/a.mkv"), ("..\\..\\a.mkv", "a.mkv")
         ("a/../../b", "a/b"), ("....//x", "x"), ("..", ""), ("", ""), ("a\u{0}b/c", "ab/c"), ("evil\u{202E}vkm.exe", "evilvkm.exe"), ("con.txt", "_con.txt"), ("a/NUL", "a/_NUL")
-        (".bashrc", "bashrc"), ("a. ", "a"), ("Räksmörgås 字幕.srt", "Räksmörgås 字幕.srt"), ("a:b*c?.mkv", "a_b_c_.mkv"), ("a\nb", "ab"), ("\u{200B}", ""), ("1/2/3/4/5/6/7/8/9/a.mkv", "3/4/5/6/7/8/9/a.mkv")
+        ("${"${"x".repeat(199)}/".repeat(7)}a.mkv", "${"x".repeat(199)}/${"x".repeat(199)}/a.mkv"), (".bashrc", "bashrc"), ("a. ", "a"), ("Räksmörgås 字幕.srt", "Räksmörgås 字幕.srt"), ("a:b*c?.mkv", "a_b_c_.mkv"), ("a\nb", "ab"), ("\u{200B}", ""), ("1/2/3/4/5/6/7/8/9/a.mkv", "3/4/5/6/7/8/9/a.mkv")
     ]
     for (raw, want) in known { assert safe_name(raw) == want }
     let long = safe_name("${"ø".repeat(400)}.mkv")
@@ -91,6 +91,9 @@ test "no more comes out than was agreed on" {
     assert o.why().starts_with("What.TooMuch") && o.shelf.put == 0
     o = open_with(Shelf { came: [held("x.rar", rar5(two))] }, "", Terms { bytes: 100_000 })
     assert o.why().starts_with("What.TooMuch") && o.shelf.put == 60_000
+    // What is said to be too large is not even begun.
+    o = open_with(Shelf { came: [held("x.rar", rar5([("a", Vec.filled(2_500_000, 1))]))] }, "", Terms { bytes: 1_500_000 })
+    assert o.why().starts_with("What.TooMuch") && o.shelf.put == 0 && o.shelf.made.is_empty()
     o = open_with(Shelf { came: [held("x.rar", rar5(two))] }, "", Terms { bytes: 200_000, files: 1 })
     assert o.why().starts_with("What.TooMuch") && o.work.made.len() == 1
     // One that says it is small and is not.
@@ -170,4 +173,57 @@ test "it can be stopped anywhere, and goes on from there" {
             assert o.shelf.put + rest.shelf.put <= want.shelf.put + 2_600_000
         }
     }
+}
+/// A file in a RAR 5 behind a lock with a salt of its own, and so many rounds, as a power of two. Nothing says which password.
+fn locked5(n: u64, rounds: u64) -> Vec<u8> {
+    let lock = cat([vint(1), vint(0), vint(0), little(rounds, 1), little(n, 8), little(n, 8), little(0, 8), little(0, 8)])
+    One { extra: cat([vint(lock.len()), lock]), ..as_it_is("$n.txt", Vec.filled(16, 0)) }.five(Vec.filled(16, (n % 200 + 1).to_u8()))
+}
+test "a small archive that does not open is no reason to do without the film beside it" {
+    let whole = volumes(crc(0, film()))
+    let shut = cat([front5(0, []), locked5(1, 4), end5(false)])
+    let hurt = rar5([("a.srt", txt("Hello."))])
+    hurt[hurt.len() - 12] = hurt[hurt.len() - 12] ^ 1
+    let odd: Vec<Vec<Held>> = [[held("a.subs.rar", shut)], [held("z.subs.rar", hurt)], [held("a.part2.rar", rar5([("a.srt", txt("Hello."))]))]]
+    for small in odd {
+        let all = small.clone()
+        all.append_cloned(whole)
+        let o = open_all(all, ["not this"])
+        assert o.why() == "" && o.names() == "f/film.mkv" && o.bytes("f/film.mkv") == film() && o.work.left.len() == 1
+        // It is there as it is, and so is a film that nobody packed.
+        let beside = open_with(Shelf { came: small.clone() }, "", Terms { beside: 100_000, ..terms(["not this"]) })
+        assert beside.why() == "" && beside.names() == "" && beside.work.left.len() == 1
+        // Without a film it is what all of it was about.
+        assert open_all(small, ["not this"]).why() != ""
+        let text = small.clone()
+        text.push(held("notes.rar", rar5([("notes.txt", Vec.filled(50_000, 7))])))
+        assert open_all(text, ["not this"]).why() != ""
+    }
+    // One of two that are as large is missed.
+    let two = whole.clone()
+    two.push(held("b.rar", rar5([("b.mkv", film())])))
+    two[2].bytes[40_000] = 1
+    assert open_all(two, []).why().starts_with("What.Damaged")
+    // Stopped anywhere, it comes to the same.
+    let odd: Vec<Vec<Held>> = [[held("a.subs.rar", hurt), whole[0].clone(), whole[1].clone()], [held("a.subs.rar", hurt), held("b.rar", rar5([("b.txt", film())]))]]
+    for came in odd {
+        let want = open_all(came, [])
+        for k in 1..=want.shelf.notes {
+            let o = open_with(Shelf { came: came.clone(), stop: k }, "", terms([]))
+            let rest = open_with(Shelf { came: came.clone(), made: o.shelf.made.clone() }, o.shelf.last, terms([]))
+            assert "$k ${rest.why()} ${rest.names()} ${came.len()}" == "$k ${want.why()} ${want.names()} ${came.len()}" && rest.names() == want.names()
+        }
+    }
+}
+test "locks of one post take minutes to open, and not days" {
+    let out = front5(0, [])
+    for n in 0..2_000u64 { out.append_cloned(locked5(n, 14)) }
+    out.append_cloned(end5(false))
+    let words = [ "word $i" for i in 0..50u64 ]
+    // Each file wants fifty keys of its own, 1.6 thousand million rounds in all.
+    let o = open_with(Shelf { came: [held("x.rar", out)], rounds: 200_000 }, "", terms(words))
+    assert o.why() == "What.Unsafe: Its locks would take hours to open."
+    // The same key is only made once.
+    let same = cat([front5(0, []), locked5(1, 14), locked5(1, 14), locked5(1, 14), end5(false)])
+    assert open_with(Shelf { came: [held("x.rar", same)], rounds: 50 << 14 }, "", terms(words)).why().starts_with("What.Locked")
 }

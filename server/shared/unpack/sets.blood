@@ -56,7 +56,8 @@ fn called(like: str, number: u64) -> str {
 }
 
 struct Set { stem: str, kind: Kind, first: u64, files: Vec<(u64, File)> }
-/// Puts files together. Those that are no archive, and belong to none, are in no set.
+/// Puts files together. Those that are no archive, and belong to none, are in no set. One of which files are missing has its
+/// trouble with it.
 fn sets_of(files: Vec<File>) -> Vec<Job> needs { Folder } fails { Trouble } {
     let sets: Vec<Set> = []
     let others: Vec<File> = []
@@ -76,7 +77,7 @@ fn sets_of(files: Vec<File>) -> Vec<Job> needs { Folder } fails { Trouble } {
         all.sort_by({ (a: (u64, File), b: (u64, File)) -> std.Ordering => a.0.cmp(b.0) })
         let lone = all.len() == 1
         let first = head_of(all[0].1)?
-        let (kind, start) = (s.kind, s.first)
+        let (kind, start, trouble): (Kind, u64, Option<Trouble>) = (s.kind, s.first, .None)
         if s.kind == .Pieces {
             // "name.001" may be anything cut in pieces, or the volumes of a RAR.
             let what = kind_of(first)
@@ -88,15 +89,18 @@ fn sets_of(files: Vec<File>) -> Vec<Job> needs { Folder } fails { Trouble } {
             if kind == .Rar && !lone && kind_of(head_of(all[1].1)?) != .Some(.Rar) { kind = .Pieces }
             if all[0].0 == 0 { start = 0 }
         } else if s.kind == .Rar && kind_of(first) != .Some(.Rar) && !lone && all[0].0 == start {
-            fail damaged("It does not begin like a RAR archive.", all[0].1.name)
+            trouble = .Some(damaged("It does not begin like a RAR archive.", all[0].1.name))
         } else if lone && kind_of(first) is .None { continue }
         let want = if s.kind == .Zip && (lone || all[0].0 == 0) { all[0].0 } else { start }
         for (n, f) in all {
             // The last one of a zip has no number.
-            if n != want && n != 1_000_000 { fail Trouble { what: .Missing, said: "One of its files is not there.", file: called(f.name, want) } }
+            if n != want && n != 1_000_000 {
+                if trouble is .None { trouble = .Some(Trouble { what: .Missing, said: "One of its files is not there.", file: called(f.name, want) }) }
+                break
+            }
             want += 1
         }
-        out.push(Job { kind, files: all.map({ x => x.1.clone() }) })
+        out.push(Job { kind, files: all.map({ x => x.1.clone() }), trouble })
     }
     out.append_cloned(unnamed(others)?)
     out

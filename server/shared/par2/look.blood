@@ -47,7 +47,9 @@ struct Search {
     block: u64
     files: Vec<File>
     blocks: Vec<Block>
-    sorted: Vec<u64>                           // the CRC-32 of each block whose sums are known, with its number behind it
+    sorted: Vec<u64>                           // the CRC-32 of each block whose sums are known, with its number behind it. Those that are the same stand together
+    runs: Vec<u64>                             // for the first of those that are the same: where the next one begins. 0: not a first one
+    done_with: Vec<bool>                       // for a first one: all of them are found
     look: Look
     hands: u64
     gulp: u64                                  // so much is read at once, and the next lot meanwhile
@@ -60,9 +62,9 @@ struct Search {
 /// Finds out what is there. `there`: every file in the folder, of this set or not.
 pub fn look(set: Set, there: Vec<There>, how: How) -> Look needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     let blocks = blocks_of(set)
-    let s = Search { block: set.block, files: set.files.clone(), sorted: [], look: Look { spots: Vec.filled(blocks.len(), .None) }, hands: how.many(), gulp: std.num.clamp(how.memory / 4, 4_096, GULP), enough: set.spares(), blocks: move blocks }
+    let s = Search { block: set.block, files: set.files.clone(), sorted: [], runs: [], done_with: [], look: Look { spots: Vec.filled(blocks.len(), .None) }, hands: how.many(), gulp: std.num.clamp(how.memory / 4, 4_096, GULP), enough: set.spares(), blocks: move blocks }
     for i in 0..s.blocks.len() { if s.blocks[i].known { s.sorted.push(s.blocks[i].sum.crc.to_u64() << 32 | i) } }
-    s.sorted.sort_unstable()
+    s.sort_blocks()
     for t in there {
         // The .par2 files are not looked into, unless somebody put them into the set.
         if volume_in(t.name) is .None || set.files.any({ f => f.name == t.name }) { s.look.sources.push(Source { parts: [t.clone()], bytes: t.bytes }) }
@@ -290,11 +292,33 @@ fn sum_at(held: Vec<u8>, at: u64, block: u64) -> Sum {
 }
 /// `nth`: which block of the file it would be if nothing was wrong.
 fn Search.found(mut s: Search, source: u64, at: u64, nth: u64, sum: Sum, file: Option<u64>) -> () {
-    let spot: Option<Spot> = .Some(Spot { source, at, sure: true })
-    if file is .Some(i) && nth < s.files[i].sums.len() && s.files[i].sums[nth] == sum { s.look.spots[s.files[i].first + nth] = spot }
-    for b in s.called(sum.crc) { if s.blocks[b].sum.md5 == sum.md5 && s.look.spots[b] is .None { s.look.spots[b] = spot } }
+    let spot = Spot { source, at, sure: true }
+    if file is .Some(i) && nth < s.files[i].sums.len() && s.files[i].sums[nth] == sum { s.look.spots[s.files[i].first + nth] = .Some(spot) }
+    let _ = s.fill(s.called(sum.crc), sum.md5, spot)
 }
-/// Every block with this CRC-32.
+fn Search.sort_blocks(mut s: Search) -> () {
+    let all = std.mem.take(mut s.sorted)
+    all.sort_by({ (a: u64, b: u64) -> std.Ordering => {
+        let (x, y) = (s.blocks[a & 0xFFFF_FFFF].sum, s.blocks[b & 0xFFFF_FFFF].sum)
+        // The last one of a file is shorter, and with noughts behind it the same as a whole one now and then. Whole ones go first.
+        x.crc.cmp(y.crc).then(x.md5.low.cmp(y.md5.low)).then(x.md5.high.cmp(y.md5.high)).then(s.blocks[b & 0xFFFF_FFFF].long.cmp(s.blocks[a & 0xFFFF_FFFF].long)).then(a.cmp(b))
+    } })
+    s.sorted = move all
+    s.runs = Vec.filled(s.sorted.len(), 0)
+    s.done_with = Vec.filled(s.sorted.len(), false)
+    let i: u64 = 0
+    while i < s.sorted.len() {
+        let end = i + 1
+        while end < s.sorted.len() && s.at(end).sum == s.at(i).sum { end += 1 }
+        s.runs[i] = end
+        i = end
+    }
+}
+fn Search.at(s: Search, k: u64) -> Block { s.blocks[s.sorted[k] & 0xFFFF_FFFF] }
+/// Chance gives two different blocks one CRC-32 once in a while, and never as many as that. Somebody who has written a set in
+/// which thousands have the same one wants every byte to be compared with all of them.
+const MOST_ALIKE: u64 = 16
+/// The blocks with this CRC-32, as places in `sorted`: of those that are the same only the first.
 fn Search.called(s: Search, crc: u32) -> Vec<u64> {
     let (from, to) = (0u64, s.sorted.len())
     while from < to {
@@ -302,9 +326,22 @@ fn Search.called(s: Search, crc: u32) -> Vec<u64> {
         if (s.sorted[half] >> 32).to_u32() < crc { from = half + 1 } else { to = half }
     }
     let out: Vec<u64> = []
-    while from < s.sorted.len() && (s.sorted[from] >> 32).to_u32() == crc {
-        out.push(s.sorted[from] & 0xFFFF_FFFF)
-        from += 1
+    while from < s.sorted.len() && (s.sorted[from] >> 32).to_u32() == crc && out.len() < MOST_ALIKE {
+        out.push(from)
+        from = s.runs[from]
+    }
+    out
+}
+/// Those among them with this MD5 are there now. Answers which of them were not before.
+fn Search.fill(mut s: Search, called: Vec<u64>, md5: Mark, spot: Spot) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in called {
+        if s.done_with[k] || s.at(k).sum.md5 != md5 { continue }
+        for i in k..s.runs[k] {
+            let b = s.sorted[i] & 0xFFFF_FFFF
+            if s.look.spots[b] is .None { s.look.spots[b] = .Some(spot); out.push(b) }
+        }
+        s.done_with[k] = true
     }
     out
 }
@@ -312,22 +349,10 @@ fn Search.called(s: Search, crc: u32) -> Vec<u64> {
 fn Search.share(mut s: Search) -> () {
     let i: u64 = 0
     while i < s.sorted.len() {
-        let end = i + 1
-        while end < s.sorted.len() && s.sorted[end] >> 32 == s.sorted[i] >> 32 { end += 1 }
-        let any = false
-        for a in i..end { if s.look.spots[s.sorted[a] & 0xFFFF_FFFF] is .Some(_) { any = true } }
-        for a in i..(if any && end - i > 1 { end } else { i }) {
-            let one = s.sorted[a] & 0xFFFF_FFFF
-            if s.look.spots[one] is .Some(_) { continue }
-            for b in i..end {
-                let other = s.sorted[b] & 0xFFFF_FFFF
-                if s.look.spots[other] is .Some(spot) && s.blocks[other].sum.md5 == s.blocks[one].sum.md5 {
-                    s.look.spots[one] = .Some(spot)
-                    break
-                }
-            }
-        }
-        i = end
+        let there: Option<Spot> = .None
+        for k in i..s.runs[i] { if s.look.spots[s.sorted[k] & 0xFFFF_FFFF] is .Some(spot) { there = .Some(spot); break } }
+        if there is .Some(spot) { let _ = s.fill([i], s.at(i).sum.md5, spot) }
+        i = s.runs[i]
     }
 }
 

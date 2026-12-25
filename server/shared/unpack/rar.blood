@@ -175,7 +175,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
 const WRONG: str = "wrong"
 /// What a header that makes no sense means: with a password nothing vouches for yet, that it is the wrong one.
 fn Rar.damage(r: Rar, locked: bool) -> Trouble { if locked && !r.ring.fits { Trouble { what: .Locked, said: WRONG } } else { r.broken() } }
-fn Rar.chain(mut r: Rar, front: [u8]) -> Chain fails { Trouble } {
+fn Rar.chain(mut r: Rar, front: [u8]) -> Chain needs { Folder } fails { Trouble } {
     if r.five { return Chain.new(r.key, front) }
     let s = r.ring.secret(.Rar4, front)?
     Chain.new(s.key, s.first)
@@ -424,7 +424,8 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
     if e.lock is .Some(_) && !f.ring().any() { fail no_password() }
     if packed && e.version != 29 && e.version != 50 { fail foreign(if e.version < 29 { "It was packed with a RAR from before 2002." } else { "It was packed in RAR's newest way." }) }
     let spot = if f.volumes is .Some(r) { r.spot } else { Spot { volume: 0, at: 0, more: false } }
-    let (began, vouched) = (f.ring().now, f.ring().fits)
+    // What is wrong with the file, when the password was right.
+    let (began, proper): (u64, Option<Trouble>) = (f.ring().now, .None)
     // RAR 5 says whether a password fits, and so does a header that it opened. Then it is not to blame for what comes after.
     let sure = (if e.lock is .Some(k) { !k.check.is_empty() } else { true }) || (if f.volumes is .Some(r) { r.locked } else { false })
     loop {
@@ -440,8 +441,10 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
         }
         // It was the password, unless something shows that it is the file. Each file may have one of its own.
         if x.what != .Damaged || sure || f.certain || d.proven { fail x.clone() }
+        // It may have shown only now that it fits, by how the file begins.
+        if ring.fits && proper is .None { proper = .Some(x.clone()) }
         ring.now = (ring.now + 1) % ring.words.len()
-        if ring.now == began { fail if vouched { x.clone() } else { wrong_password() } }
+        if ring.now == began { fail if proper is .Some(p) { p.clone() } else { wrong_password() } }
         ring.fits = false
         f.set_ring(ring)
         // From the beginning of it, with the next one.

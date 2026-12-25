@@ -37,6 +37,7 @@ struct Job {
     short: Option<arrtery.Snag> = .None   // it alone cannot go on, and why
     short_until: u64 = 0                  // when to try again
     busy: bool = false                    // it is being mended
+    stumbles: u64 = 0                     // so often in a row that came to nothing, and the disk was well
     unwritten: bool = false               // `kept` is not on the disk as it is
     doubt: bool = false                   // the disk was in trouble, so nobody knows what of it got there
     got: u64 = 0
@@ -554,6 +555,8 @@ fn Board.to_mend(mut b: Board) -> Option<Kept> {
     }
     .None
 }
+/// After half a minute, one, two and four.
+const MOST_STUMBLES: u64 = 5
 /// How that went.
 fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
     let i = b.find(key) ?? return
@@ -583,9 +586,12 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
             }
         }
         .Bad { fault } => b.jobs[i].fail_with(fault.flaw, fault.said)
-        .Later { on } => {
+        .Later { on, ours } => {
+            b.jobs[i].stumbles = if ours { 0 } else { b.jobs[i].stumbles + 1 }
+            // The disk is well and has room, and this is refused each time. So it is what somebody posted that it cannot take.
+            if b.jobs[i].stumbles >= MOST_STUMBLES { b.jobs[i].fail_with(.Unfit, "It cannot be put together here, however often arrtery tries. ${on.said}"); return }
             b.jobs[i].short = .Some(on.clone())
-            b.jobs[i].short_until = now + 30
+            b.jobs[i].short_until = now + (30 << std.num.min(std.num.max(b.jobs[i].stumbles, 1) - 1, 5))
         }
         .Stopped => {}
     }

@@ -16,7 +16,11 @@ fn name_in_wide(b: [u8]) -> str {
 
 /// No disk takes a longer name, and what we call a file while it is not finished has to fit as well.
 const LONGEST: u64 = 240
-/// A name that stays where it is meant to: below the folder it is given in, and one that a disk takes. Folders in it stay.
+/// Nobody has more folders in each other, and a Mac takes no path of more than 1,024 bytes, with all that stands in front.
+const DEEPEST: u64 = 8
+const LONGEST_PATH: u64 = 480
+/// A name that stays where it is meant to: below the folder it is given in, and one that a disk takes. Folders in it stay, the
+/// last few of them where there are too many.
 pub fn tidy(name: str) -> str {
     let out: Vec<str> = []
     for piece in name.replace("\\", "/").split("/") {
@@ -27,7 +31,13 @@ pub fn tidy(name: str) -> str {
         if one.is_empty() || one == "." || one == ".." || (one.len() == 2 && one.ends_with(":")) { continue }
         out.push(shorter(one))
     }
-    if out.is_empty() { "unnamed" } else { std.text.join(out, "/") }
+    if out.is_empty() { return "unnamed" }
+    let (from, long) = (out.len(), 0u64)
+    while from > 0 && out.len() - from < DEEPEST && long + out[from - 1].len() < LONGEST_PATH {
+        from -= 1
+        long += out[from].len() + 1
+    }
+    std.text.join(out.slice(from, out.len()), "/")
 }
 /// As much of a name as fits, with its ending.
 fn shorter(name: str) -> str {

@@ -46,12 +46,15 @@ fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.Spot, from: u64, n: u64, mut 
 /// Whoever waits for the end of it: whether to go on, and how far it is.
 shareable service Patience {
     fn stop() -> bool
+    /// It stops because this has taken far longer than anything of its size should.
+    fn lost() -> bool
     /// Words for people.
     fn doing(said: str)
 }
 
 layer Patience.Endless: Patience {
     fn stop() -> bool { false }
+    fn lost() -> bool { false }
     fn doing(said: str) {}
 }
 
@@ -88,7 +91,7 @@ layer Repairs(top: arrtery.Spot): par2.Bytes, par2.Folder, par2.Watch needs { ar
 
 /// Where unpacking can go on after a crash is written down this often. Everything that came out is settled before.
 const NOTE_NS: u64 = 5_000_000_000
-struct Outputs { made: Vec<str> = [], noted: u64 }
+struct Outputs { made: Vec<str> = [], noted: u64, toil: u64 = unpack.MOST_TOIL }
 
 /// For unpack. What came is in `from`, and what comes out goes into `to`. `keep` writes down how far it is.
 layer Unpacking(from: arrtery.Spot, to: arrtery.Spot): unpack.Folder needs { arrtery.Bench, Patience, Notebook, std.sys.Clock } {
@@ -110,6 +113,11 @@ layer Unpacking(from: arrtery.Spot, to: arrtery.Spot): unpack.Folder needs { arr
     fn put(name: str, at: u64, bytes: [u8]) -> () fails { unpack.Trouble } {
         try { arrtery.Bench.write(sheet_at(open, to.below(name), .Some(0))?, at, bytes)? } catch { e => fail no_disk(e) }
         since.with { mut o => if !o.made.contains(name) { o.made.push(name.clone()) } }
+    }
+    fn toil(rounds: u64) -> () fails { unpack.Trouble } {
+        if Patience.stop() { fail unpack.Trouble { what: .Stopped, said: "" } }
+        let fine: bool = since.with { mut o => { let fine = o.toil >= rounds; if fine { o.toil -= rounds }; fine } }
+        if !fine { fail unpack.worn_out() }
     }
     fn remove(name: str) -> () fails { unpack.Trouble } {
         put_away(open, to.below(name))

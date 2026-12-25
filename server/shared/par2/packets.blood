@@ -191,22 +191,30 @@ fn Draft.learn(mut d: Draft, kind: [u8], body: [u8]) -> () {
 /// How many blocks so many bytes fill.
 fn blocks_in(bytes: u64, block: u64) -> u64 { bytes / block + (if bytes % block > 0 { 1 } else { 0 }) }
 
-/// The name that the sender gave it, or the same with a number when two files would lie in one place. Most disks take
-/// "A" and "a" for one name.
-fn Draft.name_for(d: Draft, f: File, mut taken: std.BTreeMap<str, bool>) -> str {
+/// The name that the sender gave it, or the same with a number when two files would lie in one place, or a file where another
+/// one has a folder. Most disks take "A" and "a" for one name. `taken`: for each name the next number, and 0 for a folder.
+fn Draft.name_for(d: Draft, f: File, mut taken: std.BTreeMap<str, u64>) -> str {
     let name = d.names.get_cloned(f.id) ?? f.name.clone()
-    let one = name.clone()
-    let n: u64 = 1
-    while taken.contains(std.text.ascii_lower_str(one)) {
-        n += 1
+    let key = std.text.lower(name)
+    let (one, n) = (name.clone(), std.num.max(taken.get_cloned(key) ?? 2, 2))
+    while taken.contains(std.text.lower(one)) || folders_of(std.text.lower(one)).any({ o => (taken.get_cloned(o) ?? 0) > 0 }) {
         one = "$n $name"
+        n += 1
     }
-    taken.insert(std.text.ascii_lower_str(one), true)
+    let small = std.text.lower(one)
+    if taken.get_cloned(key) is .Some(was) && was > 0 { taken.insert(key, n) }
+    for o in folders_of(small) { taken.insert(o.clone(), 0) }
+    taken.insert(small, 2)
     one
+}
+/// "a" and "a/b", for "a/b/c".
+fn folders_of(name: str) -> Vec<str> {
+    let steps = name.split("/")
+    [std.text.join(steps.slice(0, i), "/") for i in 1..steps.len()]
 }
 fn finished(d: Draft) -> Set {
     let s = Set { id: d.id, made_by: d.made_by.clone() }
-    let taken: std.BTreeMap<str, bool> = std.BTreeMap.new()
+    let taken: std.BTreeMap<str, u64> = std.BTreeMap.new()
     let (block, protected, ids) = d.listed()
     if block == 0 {
         // Without that packet there is no telling which block is which. The files have names all the same.

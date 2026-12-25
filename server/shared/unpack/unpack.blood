@@ -15,10 +15,12 @@ pub fn Work.run(mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } 
     let j: u64 = 0
     while j < w.jobs.len() {
         if !w.jobs[j].done {
-            let r = try w.open_job(j, t)
+            let r: Result<(), Trouble> = if w.jobs[j].trouble is .Some(x) { .Err(x.clone()) } else { try w.open_job(j, t) }
             if r is .Err(x) {
-                // What is wrong with an archive inside is no reason to do without the rest. It stays as it is.
-                if w.jobs[j].depth == 0 || !(x.what is .Missing | .Damaged | .Locked | .Foreign) { fail x.clone() }
+                // What is wrong with an archive inside is no reason to do without the rest, and neither is a small one beside a
+                // film. It stays as it is.
+                if !(x.what is .Missing | .Damaged | .Locked | .Foreign) || (w.jobs[j].depth == 0 && !w.is_small(j, t)?) { fail x.clone() }
+                w.jobs[j].trouble = .Some(x.clone())
                 w.keep_shut(j, x.said)?
             }
             w.jobs[j].done = true
@@ -29,6 +31,19 @@ pub fn Work.run(mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } 
         }
         j += 1
     }
+    // Whatever did not open was only small beside a film that is there.
+    if t.beside > 0 || w.made.any({ m => m.sort == .Video && !m.opened }) { return }
+    for k in w.jobs { if k.depth == 0 && k.trouble is .Some(x) { fail x.clone() } }
+}
+/// So many times larger is what else came, at least, for an archive that does not open to be something nobody needs.
+const SMALL: u64 = 10
+fn Work.is_small(w: Work, j: u64, t: Terms) -> bool needs { Folder } fails { Trouble } {
+    let (own, others) = (0u64, t.beside)
+    for i in 0..w.jobs.len() {
+        if w.jobs[i].depth > 0 || (i != j && w.jobs[i].trouble is .Some(_)) { continue }
+        for f in w.jobs[i].files { let n = Folder.size(f)?; if i == j { own = plus(own, n) } else { others = plus(others, n) } }
+    }
+    own < others / SMALL
 }
 fn Work.open_job(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
     let ring = Ring.new(t.passwords, w.jobs[j].password)
@@ -46,12 +61,10 @@ fn Work.look_inside(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails 
     for i in 0..w.made.len() { if w.jobs[j].files.any({ f => f.made && f.name == w.made[i].name }) { w.made[i].opened = true } }
     if depth >= t.depth { return }
     let new = w.made.filter({ m => m.job == j && m.sort != .Runs && m.sort != .Video }).map({ m => File { name: m.name.clone(), made: true } })
-    let sets = sets_of(new) catch { x => {
-        if x.what is .Disk | .Stopped { fail x }
-        w.left.push(Left { name: x.file.clone(), why: x.said.clone() })
-        return
-    } }
-    for s in sets { if w.jobs.len() < MOST_ARCHIVES { w.jobs.push(Job { kind: s.kind, files: s.files.clone(), depth }) } }
+    for s in sets_of(new)? {
+        if s.trouble is .Some(x) { w.left.push(Left { name: x.file.clone(), why: x.said.clone() }) }
+        else if w.jobs.len() < MOST_ARCHIVES { w.jobs.push(Job { kind: s.kind, files: s.files.clone(), depth }) }
+    }
     w.count()
 }
 /// What came out and is there to stay. Archives that are still to be opened do not count: what is in them will.

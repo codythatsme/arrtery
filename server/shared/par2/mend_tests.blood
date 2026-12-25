@@ -65,7 +65,7 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
 }
 
 /// How it ended, and what is in the folder then.
-@derive(Eq, Show) enum End { Fine { mended: Mended }, Lacking { missing: u64, spare: u64 }, Unsound, Broke, Stopped }
+@derive(Eq, Show) enum End { Fine { mended: Mended }, Lacking { missing: u64, spare: u64 }, Unsound, TooMuch { missing: u64 }, Broke, Stopped }
 struct After { end: End, files: Vec<(str, Vec<u8>)>, said: Vec<str>, touched: u64, asked: u64 }
 fn After.has(a: After, files: Vec<(str, Vec<u8>)>) -> bool { files.all({ f => a.files.any({ x => x.0 == f.0 && x.1 == f.1 }) }) }
 
@@ -89,6 +89,7 @@ fn put_right_when(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, br
         } catch {
             Unmendable.Lacking { missing, spare } => end = .Lacking { missing, spare }
             Unmendable.Unsound => end = .Unsound
+            Unmendable.TooMuch { missing } => end = .TooMuch { missing }
             arrtery.Snag { .. } => end = .Broke
             Stopped {} => end = .Stopped
         }
@@ -253,6 +254,37 @@ test "a file that was cut up is put together, and its pieces are left to whoever
         assert count(a) == 2 && a.has(m.files)
     }
 }
+test "an archive that a file of the set lies in is no copy of it, whatever was taken out of it" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let own = m.files[0].1.clone()
+        // The film as it is in two volumes, each with something in front and behind.
+        let (a, b): (Vec<u8>, Vec<u8>) = (std.bytes.of_str("Rar! and some more"), std.bytes.of_str("Rar! the next"))
+        a.push_bytes(own.view_of()[..20_000])
+        a.push_str("the end")
+        b.push_bytes(own.view_of()[20_000..])
+        let r = mended(m, [("x.part1.rar", a.clone()), ("x.part2.rar", b.clone()), m.files[1].clone(), m.files[2].clone(), m.files[3].clone()], 2, 1_000_000)
+        assert r.has(m.files) && r.has([("x.part1.rar", a), ("x.part2.rar", b)])
+        let .Fine { mended: got } = r.end else { fail std.NotFound {} }
+        assert got.left.is_empty() && got.drawn == ["x.part1.rar", "x.part2.rar"]
+    }
+}
+test "more than there is memory for is the set's fault, and said as that" {
+    provide { std.tasks.PoolTasks } {
+        // The table has two bytes for each two that are missing, and may always have a megabyte.
+        let f = Field.new()
+        let m = write_set(f, [("x.bin", [ (i % 251).to_u8() for i in 0..4_000u64 ])], 4, [])
+        let end: End = .Broke
+        let s = std.sync.Shared.new_mutex(Shed { files: std.BTreeMap.new() })
+        provide { Bytes.Shed(s), Folder.Shed(s), Watch.Nobody } { try {
+            let set = sets_in([("x.par2", m.index())])[0].clone()
+            let l = look(set, [], How {})?
+            let _ = mend(mut set, mut l, How { memory: 0 })?
+        } catch { Unmendable.TooMuch { missing } => end = .TooMuch { missing }, _ => {} } }
+        std.sync.Shared.release_mutex(move s)
+        assert end == .TooMuch { missing: 1_000 }
+    }
+}
 test "bytes that are missing in the middle are put back" (seed: u64) {
     let rng = std.rand.seeded(seed)
     provide { std.tasks.PoolTasks } {
@@ -365,7 +397,7 @@ test "it stops when it is told to, and leaves nothing behind" {
                 let set = read_sets(there)?[0].clone()
                 let l = look(set, there, how)?
                 let _ = mend(mut set, mut l, how)?
-            } catch { Stopped {} => stopped = true, arrtery.Snag { .. } | Unmendable.Lacking { .. } | Unmendable.Unsound => stopped = false }
+            } catch { Stopped {} => stopped = true, arrtery.Snag { .. } | Unmendable.Lacking { .. } | Unmendable.Unsound | Unmendable.TooMuch { .. } => stopped = false }
         }
         let n = std.sync.Shared.with_mutex(s) { mut s => s.files.len() }
         std.sync.Shared.release_mutex(move s)
