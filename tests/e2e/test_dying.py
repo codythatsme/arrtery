@@ -138,10 +138,10 @@ class Dying(Fetching):
             self.world("clock", advance="61m")
 
     def arrive(self, wait=20):
-        """Until everything that was asked for is here."""
+        """Until everything that was asked for is here. That somebody is left alone may be known only a moment after a start."""
         self.let_an_hour_pass()
         try:
-            self.eventually(lambda: not self.coming() and not self.missing(), wait=wait, every=0.5)
+            self.eventually(lambda: not self.coming() and not self.missing() or self.let_an_hour_pass(), wait=wait, every=0.5)
         except AssertionError:
             self.fail("not here after {} seconds, after dying at {}:\n{}\n{}\n{}".format(wait, self.deaths, "\n".join(self.missing()), self.orders(), "\n".join(self.news()[:30])))
 

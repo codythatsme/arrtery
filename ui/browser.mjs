@@ -62,7 +62,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
     const socket = new WebSocket(await firstLine(browser.stderr, /ws:\/\/\S+/));
     await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
     let id = 0;
-    const waiting = new Map(), trouble = [];
+    const waiting = new Map(), trouble = [], pressed = [];
     socket.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
@@ -125,7 +125,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
       async until(what, test, ms = 15000) {
         for (const end = Date.now() + ms * PATIENCE; Date.now() < end; await sleep(50)) if (await test()) return;
         await page.picture('failed').catch(() => {});
-        throw new Error(`waited too long for ${what}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
+        throw new Error(`waited too long for ${what}. Pressed last: ${pressed.slice(-4).join(', ')}. At ${await page.run('location.hash')}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
       },
       see: (words) => page.until(JSON.stringify(words), async () => (await page.words()).replace(/\s+/g, ' ').includes(words)),
       /** All of what begins with these words is in the window, and nobody has to scroll to read it. */
@@ -191,6 +191,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
           // What stands still at the bottom is within reach already.
           if (y === before) break;
         }
+        pressed.push(`${JSON.stringify(name.slice(0, 40))} at ${Math.round(x)} ${Math.round(y)}`);
         if (touch) {
           await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
           await sleep(40);

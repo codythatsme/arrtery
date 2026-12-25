@@ -65,9 +65,9 @@ fn the_app_talks_to_a_real_server() {
     server.dev("changed", r#"["titles"]"#);
     until(&mut rt, "the library to be fetched again", |_| asked(&server) > before);
 
-    rt.update(|m, tx| {
-        m.turn_to(Route::Requests);
-        m.answer(71, true, tx);
-    });
+    // On a slow machine that may still be on its way, and nobody can say yes to what is not on the screen.
+    rt.update(|m, _| m.turn_to(Route::Requests));
+    until(&mut rt, "what waits for a yes", |rt| rt.state.wanted().any(|w| w.id == 71));
+    rt.update(|m, tx| m.answer(71, true, tx));
     until(&mut rt, "the yes to arrive", |_| server.dev("asked", "").contains("POST /api/wants/71"));
 }
