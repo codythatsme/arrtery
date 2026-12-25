@@ -15,6 +15,7 @@ import sys
 import time
 import unittest
 
+import clients
 import harness
 from test_fetching import Fetching
 
@@ -153,6 +154,10 @@ class Dying(Fetching):
         self.eventually(lambda: self.orders()["now"] == [], what="every order to end")
         self.truthful(everything=True)
         self.assertEqual({k: n for k, n in self.parcels().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
+        if clients.OWN:
+            # What was on its way when it died comes once more: two or three articles each time, and never as many as this.
+            again = sum(g["again"] for g in self.world("news")["given"].values())
+            self.assertLess(again, 10 * len(self.deaths) + 10, "articles that came twice, after dying at {}".format(self.deaths))
         self.eventually(lambda: not self.usenet.queue() and not self.usenet.history(), what="the client to be let go")
         # A torrent goes on being shared, once, and arrtery is done with it.
         self.eventually(lambda: not any(t["tags"] for t in self.torrents()), what="the torrents to be let go")
@@ -304,6 +309,10 @@ class AtAnyMoment(Everything):
         for t in films[0::4]:
             self.world("posts", title=t, group="HARBR", trouble="dead")
             self.dead.add(self.world("titles/" + t)["title"])
+        if clients.OWN:
+            # Whoever fetches by itself also has to repair: of every other film an article is gone.
+            for t in films[0::2]:
+                self.world("articles", title=t, lacks=1)
         self.films_left = luck.sample(films, len(films)) if LONG else luck.sample(films, 16)
         self.asked.append((self.ask_for("moth-department", want="season", season=2), 8))
 
@@ -315,7 +324,8 @@ class AtAnyMoment(Everything):
                 if self.coming() < 3:
                     more()
                 if self.films_left and luck.random() < 0.7:
-                    self.die("any {}".format(luck.randrange(1, 40)), more)
+                    # An engine comes by many more places for each film.
+                    self.die("any {}".format(luck.randrange(1, 160 if clients.OWN else 40)), more)
                 else:
                     time.sleep(luck.random() * 1.5)
                     self.deaths.append("a moment")

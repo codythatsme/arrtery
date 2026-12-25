@@ -1,5 +1,7 @@
 """arrtery's own way to Usenet: what goes wrong between it and the news servers, several of them, and moving over from
 SABnzbd. What it has in common with any other client is in the tests that run with either of them: clients.py."""
+import base64
+import hashlib
 import os
 import shutil
 import time
@@ -45,6 +47,21 @@ class Ours(Fetching):
         if harm:
             self.world("articles/" + p["id"], **harm)
         return p
+
+    def show(self, title, group="HARBR", **change):
+        """Of what there is of a title one upload is left, changed like that."""
+        self.world("posts", title=title, sites=[])
+        there = self.world("posts?title={}&look=1080".format(title))
+        p = next((p for p in there if p["group"] == group), there[0])
+        return self.world("posts/" + p["id"], sites=["newznab"], **change)[0]
+
+    def is_what_was_posted(self, path, post):
+        """To the last byte."""
+        with open(path, "rb") as f:
+            here = f.read()
+        (p,) = self.world("posts/{}?video=1".format(post))
+        there = base64.b64decode(p["video"])
+        self.assertEqual((len(here), hashlib.sha1(here).hexdigest()), (len(there), hashlib.sha1(there).hexdigest()), path)
 
     def pieces(self):
         """Of how many articles the only upload is made, without those that are there for repairs."""
