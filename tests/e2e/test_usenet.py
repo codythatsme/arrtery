@@ -158,6 +158,9 @@ class NothingSaid(Ours):
         self.assertTrue(self.ready(id)["file"]["path"].startswith(self.films + "/Copperwing"))
         self.eventually(lambda: not [f for _, _, files in os.walk(hidden) for f in files], what="nothing to be left there")
         self.assertEqual([d for d in os.listdir(self.films) if not d.startswith(".")], ["Copperwing (2025)"])
+        # When it is taken away, that folder goes as well.
+        self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
+        self.eventually(lambda: not os.path.exists(hidden), what="the hidden folder to go")
 
 
 class InSecret(Ours):

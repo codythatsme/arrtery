@@ -42,6 +42,20 @@ class Choosing(Folders):
     def test_none_to_begin_with(self):
         self.assertEqual(self.api("GET", "/api/folders"), {"tv": None, "films": None})
 
+    def test_one_that_is_given_up_has_nothing_of_ours_in_it(self):
+        self.fill(self.films, 2)
+        self.put()
+        other = os.path.join(self.world.home, "media", "other films")
+        self.fill(other, 1)
+        self.put(films=other)
+        self.assertEqual((os.listdir(self.films), sorted(os.listdir(other))), (["Copperwing (2021)"], [MARK, "Copperwing (2021)"]))
+        # Somebody else's file is left alone, whatever it is called.
+        with open(os.path.join(other, MARK), "w") as f:
+            f.write("folder of-another-arrtery\n")
+        self.put()
+        self.assertTrue(os.path.exists(os.path.join(other, MARK)))
+        self.assertTrue(os.path.exists(os.path.join(self.films, MARK)))
+
     def test_what_is_found_in_them(self):
         self.fill(self.films, 3)
         self.fill(self.tv, 2, "Paper Comets/Season 01")
