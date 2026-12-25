@@ -29,6 +29,8 @@ fn order_columns() -> sql.Query { sql"id, rev, title, grabber, source, stage, ho
 fn open_order(o: core.Order, parcel: arrtery.Parcel, beside: Vec<core.OrderId>, news: Vec<core.News>) -> Option<core.OrderId> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
         if !core.may_open(running_in(mut tx, .None)?, tried_in(mut tx, o.title)?, o, beside) { return .None }
+        // Whoever looked for it began before the owner said that nobody should.
+        if !o.chosen && was_let_go(mut tx, o)? { return .None }
         let id = tx.value<u64>(sql"INSERT INTO counter(name, last) VALUES ('orders', 1) ON CONFLICT(name) DO UPDATE SET last = last + 1 RETURNING last")?
         let (stage, how) = stage_words(o.stage)
         tx.run(sql"INSERT INTO orders(${order_columns()}) VALUES ($id, 1, ${o.title.n}, ${o.grabber.n}, ${o.source.n}, $stage, $how, ${o.post}, ${o.season}, ${o.group}, ${look_word(o.look)}, ${urgency_word(o.urgency)}, ${signed(o.bytes)}, ${signed(o.made)}, ${signed(o.ended)}, ${std.json.encode(order_doc(o))})")?
@@ -78,18 +80,18 @@ fn take_order_up(id: core.OrderId, grabber: core.ConnectionId, now: u64) -> bool
     native.write { mut tx =>
         let .Some(r) = tx.first<OrderRow>(sql"SELECT ${order_columns()} FROM orders o WHERE id = ${id.n} AND EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL)")? else { return false }
         let o = r.order()?
-        if !core.may_go_on(running_in(mut tx, .None)?, o, grabber) || !is_wanted_still(mut tx, o)? { return false }
+        if !core.may_go_on(running_in(mut tx, .None)?, o, grabber) || was_let_go(mut tx, o)? { return false }
         let x = o.going_on(grabber, now)
         tx.run(sql"UPDATE orders SET rev = rev + 1, grabber = ${grabber.n}, stage = 'held', how = '', ended = 0, rest = ${std.json.encode(order_doc(x))} WHERE id = ${id.n}")?
         true
     }?
 }
 /// Whether the owner has let go of all that an order was still to bring, since it was made.
-fn is_wanted_still(mut tx: native.Tx, o: core.Order) -> bool needs { native.Db } fails { native.DbTrouble } {
+fn was_let_go(mut tx: native.Tx, o: core.Order) -> bool needs { native.Db } fails { native.DbTrouble } {
     let all = folios_in(mut tx, .These { ids: [o.title.n] })?
     let .Some(f) = all.get_view(0) else { return false }
     let open = f.units.filter({ u => o.units.contains(u.id) && !o.filled.contains(u.id) })
-    open.is_empty() || open.any({ u => !(u.let_go is .Some(at) && at >= o.made) || core.wanted_since(f.title, u, f.around.wants) is .Some(_) })
+    !open.is_empty() && open.all({ u => u.let_go is .Some(at) && at >= o.made && core.wanted_since(f.title, u, f.around.wants) is .None })
 }
 /// How many orders have something to hope for from this grabber.
 pub fn waits_for(grabber: u64) -> u64 needs { native.Db } fails { native.DbTrouble } { native.value<u64>(sql"SELECT count(*) FROM orders WHERE stage <> 'closed' AND stage IN ('asked', 'held') AND grabber = $grabber")? }
