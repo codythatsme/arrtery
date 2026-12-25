@@ -7,12 +7,14 @@ SQLite, libcurl and a few disk calls, each behind a service. No other package of
 | [`db.blood`](db.blood) | `native.Db` | `Db.Open(path, …)`, and `Db.Memory` for tests |
 | [`web.blood`](web.blood) | `arrtery.Web` | `Curl(reach, trust)`. Extensions test against `arrtery.Web.Canned([…])` |
 | [`disk.blood`](disk.blood) | `native.Disk` | `Disk.Real`, and `Disk.Pretend(folder)` for tests |
+| [`line.blood`](line.blood) | `arrtery.Line` | `Lines(reach, trust)`. Engines test against `arrtery.Line.Canned([…])` |
+| [`bench.blood`](bench.blood) | `arrtery.Bench` | `Benches(home, work)`. Engines test against `arrtery.Bench.Pretend(disk)` |
 
 ## Using it
 
 ```blood
 // package.blood
-Dep { name: "native", caps: [.Clock], allow_ffi: true }
+Dep { name: "native", caps: [.Clock, .Fs], allow_ffi: true }
 Dep { name: "sql", source: .Blood, caps: [.Clock] }       // for sql"…" and @derive(sql.Row)
 ```
 
@@ -52,6 +54,12 @@ let id = native.write { mut tx =>
 ## Requests
 
 `Reach.OnlyThisMachine` is for development builds: `Reach.of(development, allowed)` with `ARRTERY_ALLOW_REAL` decides. It is checked against the address each connection is really made to. A call blocks its thread for up to `wait_ms`; `native.hang_up()` ends them all when arrtery stops. With a libcurl older than 7.87, and of the systems below only Ubuntu 22.04 has one, neither holds while a name is being looked up: the call then waits for as long as the system goes on asking its name server, half a minute or so. A server of one's own, whose certificate nobody vouches for, can be known by its key instead: `trust: .Own` has the snag say its fingerprint, and `.Key { print }` then believes whoever holds that key and nobody else. The key is compared before anything is said. The caller may not set `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Accept-Encoding` or `Expect`; they are dropped. A body has no `Content-Type` unless one is given.
+
+## Lines and the bench
+
+For engines, which fetch by themselves (docs/architecture.md, "Engines"). A `Line` is one connection that stays open, protected by TLS or not. It goes through libcurl as well, so certificates, `Reach`, `Trust` and `hang_up` mean the same as for a request, and a snag has the same words. A call to C that waits keeps a processor from everybody else, and two of those are enough to stop a small server. So nothing in `c/line.c` waits: `line.blood` asks it for what is there and waits with Blood's own `Poll`, which lends its place to others and ends when the task is cancelled. For the same reason the bench uses Blood's file calls and not `c/disk.c`.
+
+A Mac allows 256 open files, and a connection takes up to four. The first line raises that to 1024.
 
 ## Building
 
