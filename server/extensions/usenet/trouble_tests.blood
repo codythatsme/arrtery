@@ -281,23 +281,27 @@ test "whoever ends arrtery in good order is not counted as an end of the post" {
 test "files of an order that is over are closed" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
-        // Of a hundred and twenty some are gone, so it fails in the middle, with files open.
+        // Most of the first file is gone, so it fails while the others are half here. And another order goes on for long after, so
+        // that nobody goes home and closes everything behind them.
         let files: Vec<(str, Vec<u8>)> = [ ("a.part0$i.rar", film(60_000, i)) for i in 1..7u64 ]
         let body = std.sync.Shared.with_mutex(room) { mut r => {
             r.takes_ms = 5
             r.stat = .Some("500 what?\r\n")
-            for i in 0..6u64 { r.lacks.push(("", "p.$i.4@news.example")) }
+            for i in 2..20u64 { r.lacks.push(("", "p.0.$i@news.example")) }
             r.upload("p", files, 3_000, OLD)
         } }
+        let more = std.sync.Shared.with_mutex(room) { mut r => r.upload("q", [("b.mkv", film(3_000_000, 9))], 1_000, OLD) }
         let (said, held): (str, u64) = provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
             let work = fork { arrtery.Grabber.work() }
             let r: (str, u64) = try {
                 arrtery.Grabber.put(order_for("k1-1", body))?
+                arrtery.Grabber.put(order_for("k1-2", more))?
                 let said = until_settled("k1-1", 2_000)?
                 let held = 99u64
-                for _ in 0..300 {
-                    held = std.sync.Shared.with_mutex(disk) { mut d => d.held() }
-                    if held == 0 { break }
+                // The one that is open then is the other order's.
+                for _ in 0..400 {
+                    held = std.sync.Shared.with_mutex(disk) { mut d => if d.names().any({ n => n.contains("b.mkv") }) { d.held() } else { 99 } }
+                    if held <= 1 { break }
                     std.sys.Clock.sleep(std.time.millis(10))
                 }
                 (said, held)
@@ -307,7 +311,7 @@ test "files of an order that is over are closed" {
         } } }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
-        assert said.starts_with("failed Flaw.Missing") && held == 0
+        assert said.starts_with("failed Flaw.Missing") && held <= 1
     }
 }
 test "how much was used of a bought amount is on the disk within seconds" {

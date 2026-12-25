@@ -83,8 +83,9 @@ class TheClient(Disasters):
         self.arrive(40)
         # An engine that had fetched next to nothing yet fetched nothing twice.
         self.assertEqual(sorted(self.parcels().values()), [1, 1] if clients.OWN else [2, 2], "once, and once more because the owner said so")
-        self.assertEqual(self.orders()["now"], [])
-        self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
+        # The film is here a moment before its order is closed.
+        self.eventually(lambda: self.orders()["now"] == [], what="its order to end")
+        self.eventually(lambda: self.api("GET", "/api/questions")["questions"] == [], what="the question to be settled")
 
     @clients.a_program
     def test_it_comes_back_without_the_only_one_it_had(self):
