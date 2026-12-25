@@ -1260,6 +1260,11 @@ impl Model {
 pub fn to_field(name: &str, tx: &mut Tx) {
     tx.focus_when_shown_in(name, "box", true);
 }
+/// The same, and the field comes into the window with what is said about it: on a phone the button may be three screens away.
+pub fn show_field(name: &str, tx: &mut Tx) {
+    to_field(name, tx);
+    tx.scroll_center(name);
+}
 
 #[cfg(test)]
 mod tests {

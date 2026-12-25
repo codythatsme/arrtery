@@ -52,6 +52,12 @@ class Licences(unittest.TestCase):
         for name in ("SQLite 3.", "libcurl", "Blood " + licences.pins.BLOOD, "Bricolage Grotesque", "rune 0.0.1 (MIT)", "wasm-bindgen 0.2", "SIL OPEN FONT LICENSE", "UNICODE LICENSE V3", "libarchive distribution", "Marko Kreen", "Copyright (c) 2026 Anomaly"):
             self.assertIn(name.lower(), text.lower())
         self.assertNotIn(str(pathlib.Path.home()), text)
+        # Whoever ported something keeps the notice that stood above it, in what people get and in the source.
+        for file, notices in (("five", ["Copyright (c) 2018 Grzegorz Antoniak (http://antoniak.org)"]), ("four", ["Copyright (c) 2003-2007 Tim Kientzle", "Copyright (c) 2011 Andres Mejia"])):
+            head = (licences.UNPACK / (file + ".blood")).read_text(encoding="utf-8")
+            for notice in notices:
+                self.assertIn(notice, text)
+                self.assertIn(notice, head)
 
 
 if __name__ == "__main__":

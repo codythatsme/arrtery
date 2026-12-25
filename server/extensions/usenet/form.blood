@@ -17,7 +17,7 @@ pub fn parts() -> Vec<arrtery.Part> {
             arrtery.Setting { key: "address", label: "Address of the news server", needed: true, leads: true, each: true
                 help: "Such as news.example.com. It is in the mail you got when you took out the account." }
             arrtery.Setting { key: "name", label: "User name", needed: true, each: true, help: "It may be another one than for their website." }
-            arrtery.Setting { key: "password", label: "Password", input: .Secret, needed: true, each: true, help: "In the same mail, or on the page of your account there." }
+            arrtery.Setting { key: "password", label: "Password", input: .Secret, needed: true, each: true, help: "The password is in the mail you got when you took out the account, or on the page of your account there." }
             arrtery.Setting { key: "connections", label: "Connections at the same time", input: .Number, each: true, help: "Your account says how many it allows. Left empty, arrtery opens $USUAL_CONNECTIONS, which is enough for most lines. More are only faster when you are far away from the server." }
             arrtery.Setting { key: "reserve", label: "Only for what the others lack", input: .Switch, each: true, help: "For a second account, mostly one that you pay by the gigabyte: arrtery asks there only for the pieces that no other news server of yours has." }
             arrtery.Setting { key: "allowance", label: "How many GB you have bought", input: .Number, each: true, help: "For an account by the gigabyte. arrtery counts what it fetches there, and stops when it is used up. Type the new number when you have bought more. Left empty, it fetches as much as it likes." }
@@ -45,9 +45,13 @@ pub fn servers_in(kit: arrtery.Kit) -> Vec<Server> {
     let out: Vec<Server> = []
     for n in 1..kit.how_many("address") + 1 {
         let secret = kit.setting_of("plain", n) != "true"
+        let (host, there) = host_of(kit.setting_of("address", n))
+        // What stands behind the address counts when nothing was typed as the port. Many copy the port without encryption with
+        // it, and that one cannot be encrypted.
         let port = whole(kit.setting_of("port", n))
+        if port == 0 { port = if secret && there == PLAIN_PORT { SECRET_PORT } else { there } }
         out.push(Server {
-            address: host_of(kit.setting_of("address", n)), secret, name: kit.setting_of("name", n), password: kit.setting_of("password", n)
+            address: host, secret, name: kit.setting_of("name", n), password: kit.setting_of("password", n)
             port: if port > 0 && port < 65_536 { port } else if secret { SECRET_PORT } else { PLAIN_PORT }
             connections: match whole(kit.setting_of("connections", n)) { 0 => USUAL_CONNECTIONS, c => std.num.min(c, 100) }
             reserve: kit.setting_of("reserve", n) == "true"
@@ -57,12 +61,17 @@ pub fn servers_in(kit: arrtery.Kit) -> Vec<Server> {
     out
 }
 fn whole(text: str) -> u64 { std.num.parse_u64(text.split(".")[0]) ?? 0 }
-/// People copy it with what is around it: "nntps://news.example.com:563/".
-fn host_of(address: str) -> str {
+/// People copy it with what is around it: "nntps://news.example.com:563/". The host, and the port or 0.
+fn host_of(address: str) -> (str, u64) {
     let text = address.trim()
     let from: u64 = if (try text.find("://")) is .Ok(at) { at + 3 } else { 0 }
     let rest = arrtery.cut(text, from, text.len()).split("/")[0].clone()
     let parts = rest.split(":")
-    // One with more colons is an IPv6 address, and belongs together.
-    if parts.len() == 2 { parts[0].clone() } else { rest }
+    if parts.len() == 2 { return (parts[0].clone(), whole(parts[1])) }
+    // One with more colons is an IPv6 address, and belongs together. With a port it stands in brackets.
+    if rest.starts_with("[") && rest.contains("]") {
+        let end = rest.split("]")
+        return (end[0][1..].clone(), if end[1].starts_with(":") { whole(end[1][1..]) } else { 0 })
+    }
+    (rest, 0)
 }

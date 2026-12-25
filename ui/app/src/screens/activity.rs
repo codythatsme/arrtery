@@ -156,7 +156,7 @@ fn about(l: &Look, o: &Order, whole: bool, asks: bool) -> El {
     // What is in the way matters more than how long it would take without it.
     let mut said = match (&o.snag, o.left_s) {
         (Some(s), _) => s.said.clone(),
-        (None, Some(left)) => words::left(left),
+        (None, Some(left)) => words::capital(&words::left(left)),
         (None, None) => o.said.clone(),
     };
     // Once all of it is here it is checked, repaired and unpacked, and the words say which.

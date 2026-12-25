@@ -134,23 +134,30 @@ fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
             } else {
                 format!("{} would be gone for good.", words::count(i64::from(t.here), "episode"))
             };
-            col().w_full().gap(12.0).child(notice(l, "warning", Some("Delete the files?"), &format!("{gone} There is no way back."))).child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .child(
-                        Button::new("yes", format!("Delete {space}"), Loud::Main)
-                            .small()
-                            .busy(busy)
-                            .go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, true, tx)),
-                    )
-                    .child(Button::new("no", "Keep them", Loud::Soft).small().go(l, |m: &mut Model| m.asking.sure = false)),
-            )
+            col()
+                .key("sure")
+                .w_full()
+                .gap(12.0)
+                .pb(16.0)
+                .child(notice(l, "warning", Some("Delete the files?"), &format!("{gone} There is no way back.")))
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(8.0)
+                        .child(
+                            Button::new("yes", format!("Delete {space}"), Loud::Main)
+                                .small()
+                                .busy(busy)
+                                .go(l, move |m: &mut Model, tx: &mut Tx| m.remove_title(id, true, tx)),
+                        )
+                        .child(Button::new("no", "Keep them", Loud::Soft).small().go(l, |m: &mut Model| m.asking.sure = false)),
+                )
         } else {
             let ask = Button::new("delete", "Delete the files too", Loud::Soft).full(!l.wide).go(l, |m: &mut Model, tx: &mut Tx| {
                 m.asking.sure = true;
                 tx.focus_when_shown("no", false);
+                tx.scroll_into_view("sure");
             });
             way("Delete the files too", format!("This frees {space}. There is no way back."), ask)
         });

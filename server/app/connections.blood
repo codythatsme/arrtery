@@ -185,6 +185,7 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
             .Choice { of } => of.contains(text)
         }
         if !fits_input { fail bad(b.key, "${s.label} is not filled in as it should be.") }
+        if s.key == "port" && s.input is .Number && !(whole_number(text) >= 1 && whole_number(text) <= 65_535) { fail bad(b.key, "A port is a number from 1 to 65535.") }
         out.insert(b.key.clone(), text)
     }
     if kept is .Some(k) { for b in held {
@@ -195,6 +196,12 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
         }
     } }
     out
+}
+/// 0: it is none.
+fn whole_number(text: str) -> u64 {
+    let parts = text.split(".")
+    if parts.len() > 2 || (parts.len() == 2 && std.text.skip_bytes(parts[1], 0, { b => b == '0' }) != parts[1].len()) { return 0 }
+    std.num.parse_u64(parts[0]) ?? 0
 }
 /// A secret as it was, when all that decides where it goes is as it was. One of several may have changed places with
 /// another, or the one before it is gone: then it is found by where it goes, and best of all by whose it is.

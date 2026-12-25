@@ -2,7 +2,7 @@
 
 use super::super::connecting;
 use super::super::page::{Page, missing};
-use super::sure;
+use super::{ask_first, sure};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{self, Form, Maybe};
@@ -87,7 +87,8 @@ impl Model {
         all.connections.swap(at, other);
         let ids: Vec<u64> = all.connections.iter().filter(|c| c.role == role).map(|c| c.id).collect();
         let place = ids.iter().position(|i| *i == id).unwrap_or(0) + 1;
-        tx.announce(format!("{} is number {place} now.", all.connections[other].name), rune::LiveRegion::Polite);
+        let moved = &all.connections[other];
+        tx.announce(format!("{} is number {place} now.", connecting::called(&moved.part, &moved.name)), rune::LiveRegion::Polite);
         self.tell(asks::order_connections(&ids), |_, _, _| {}, |m| m.load(asks::connections(), |m| &mut m.connections));
     }
 }
@@ -223,8 +224,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
         )
     } else {
         row().w_full().child(Button::new("remove", remove, Loud::Soft).small().go(l, move |m: &mut Model, tx: &mut Tx| {
-            m.desk.sure = Some(key_of.clone());
-            tx.focus_when_shown("no", false);
+            ask_first(m, &key_of, tx);
         }))
     });
     Page { key, ask, why: String::new(), body, main, skip }
@@ -265,12 +265,13 @@ fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
     let mut list = col().role("list").label(title).w_full();
     for (i, c) in same.iter().enumerate() {
         let id = c.id;
+        let name = connecting::called(&c.part, &c.name);
         let step = |earlier: bool, off: bool| {
             let (key, glyph, words) = if earlier { ("up", &icons::UP, "Earlier") } else { ("down", &icons::DOWN, "Later") };
             let face = row()
                 .key(key)
                 .role("button")
-                .label(format!("{words}: {}", c.name))
+                .label(format!("{words}: {name}"))
                 .size(40.0, 40.0)
                 .radius(20.0)
                 .center()
@@ -294,7 +295,7 @@ fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
                 .items_center()
                 .motion(motion::MOVE)
                 .child(text((i + 1).to_string()).font(type_::BODY).color(l.c.soft).w(16.0))
-                .child(if c.id == it.id { l.strong(c.name.clone()) } else { l.body(c.name.clone()) }.grow(1.0).shrink())
+                .child(if c.id == it.id { l.strong(name.clone()) } else { l.body(name.clone()) }.grow(1.0).shrink())
                 .child(step(true, i == 0))
                 .child(step(false, i + 1 == same.len())),
         );

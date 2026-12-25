@@ -163,7 +163,10 @@ fn same(m: &Model, l: &Look, person: &Requester) -> Option<El> {
         let ask = Button::new("same", "The same person as\u{2026}", Loud::Plain)
             .small()
             .label(format!("The same person as\u{2026} {}", person.name));
-        return Some(row().w_full().child(ask.go(l, move |m: &mut Model| m.desk.sure = Some(key.clone()))));
+        return Some(row().w_full().child(ask.go(l, move |m: &mut Model, tx: &mut Tx| {
+            m.desk.sure = Some(key.clone());
+            tx.scroll_into_view("same");
+        })));
     }
     let name = |o: &Person| {
         let other = o.id;

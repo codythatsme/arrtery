@@ -460,7 +460,7 @@ fn two_grabbers() -> String {
     all["connections"].as_array_mut().unwrap().push(second);
     all.to_string()
 }
-const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"The news server does not accept this name and password.","hints":["In the same mail, or on the page of your account there."],"field":"password","list":null,"name":null}"#;
+const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"news.example.com does not know this name, or the password is wrong. It says: “Authentication failed”.","hints":["The password is in the mail you got when you took out the account, or on the page of your account there."],"field":"password","list":null,"name":null}"#;
 const THERE_IT_IS: &str = r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"name":null}"#;
 fn news_server(m: &mut Model, _: &mut Tx) {
     let form = m.form.as_mut().unwrap();

@@ -128,6 +128,13 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
         throw new Error(`waited too long for ${what}. On screen: ${(await page.words()).replace(/\s+/g, ' ').slice(0, 500)} ${trouble.slice(0, 3).join(' | ')}`);
       },
       see: (words) => page.until(JSON.stringify(words), async () => (await page.words()).replace(/\s+/g, ' ').includes(words)),
+      /** All of what begins with these words is in the window, and nobody has to scroll to read it. */
+      shows: (start) => page.until(`${JSON.stringify(start)} to be in the window`, () => page.run(`(() => {
+        window.dispatchEvent(new Event('beforeprint'));
+        const all = [...document.querySelectorAll('[data-rune-a11y] *')].filter((e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim().startsWith(${JSON.stringify(start)}));
+        const rects = all.map((e) => e.getBoundingClientRect()).filter((r) => r.width && r.height).sort((a, b) => a.width * a.height - b.width * b.height);
+        return rects.length > 0 && rects[0].top >= 0 && rects[0].bottom <= innerHeight;
+      })()`)),
       /** The middle of the thing with this name, as a screen reader would find it. What a screen reader is told follows the
           picture by a quarter of a second, and by up to a whole one while something moves. So when a line comes in above, a
           button is said to be where it was, and a press there hits what is there now. Asked to print, the page tells at once. */
@@ -727,13 +734,15 @@ if (real) {
     await p.press('Connect', 'button');
     // Said under the field that is wrong, and nothing is kept.
     await p.until('it to say that the password is wrong', async () => (await p.focus()) !== '' && !(await p.words()).includes('Asking Usenet') && !(await p.words()).includes('by itself.'));
+    // They are at the end of a long form by now, and it is about a field near its beginning.
+    await p.shows(`${news.address} does not know this name, or the password is wrong.`);
     await p.picture('usenet-3-wrong');
     await replace(p, label('password'), news.password);
     await p.press('Connect', 'button');
     await p.see('arrtery fetches from Usenet by itself.');
     // It goes last, until somebody says otherwise.
     await p.see('Which one goes first');
-    await p.press('Earlier: Usenet', 'button');
+    await p.press('Earlier: arrtery, from Usenet', 'button');
     const grabbers = async () => (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.filter((c) => c.role === 'grabber').map((c) => c.part);
     await p.until('the server to have it so', async () => (await grabbers())[0] === 'usenet');
     await p.picture('usenet-4-first');
@@ -753,6 +762,8 @@ if (real) {
     await p.press(await named(p, 'SABnzbd. '), 'link');
     await p.press('Remove SABnzbd', 'button');
     await p.see('One thing is still on its way there.');
+    // All of the question, and both answers.
+    for (const words of ['Remove SABnzbd?', 'Keep it', 'One thing is still on its way there.']) await p.shows(words);
     await p.picture('usenet-5-wait');
     await p.press('Keep it', 'button');
     await told('sab', { seconds: 1 });

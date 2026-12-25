@@ -12,6 +12,9 @@ test "the ways of saying no, and what each of them means" {
         (481, "Authentication failed", .Refused), (482, "Authentication rejected", .Refused), (502, "Authentication Failed", .Refused), (452, "No access", .Refused), (480, "Authentication required", .Refused),
         (502, "Too many connections", .Crowded), (482, "Connection limit exceeded", .Crowded), (481, "max number of simultaneous connections reached for user rowan", .Crowded), (400, "too many concurrent connections", .Crowded)
         (502, "Your account has expired", .Spent), (481, "Download limit exceeded", .Spent), (502, "Block quota used up, 0 GB left", .Spent), (481, "account suspended", .Spent)
+        (482, "Account expired", .Spent), (482, "Account reached download limit", .Spent), (502, "Block account depleted", .Spent), (482, "no traffic left on this block account", .Spent), (502, "Download limit reached", .Spent)
+        // One answer for everything. Whoever mistyped the password has to look there first.
+        (502, "Account suspended / Wrong username/password", .Refused), (481, "Invalid password or account expired", .Refused)
         (502, "Access from your IP address is blocked", .Shut), (481, "Account sharing detected, multiple IP", .Shut)
         (400, "back in five minutes", .Away), (503, "timeout", .Away), (483, "Encryption required", .Wrong), (299, "?", .Away)
     ]
@@ -25,6 +28,13 @@ test "its words are passed on, and never a name or a password" {
     assert b.said == "news.example does not know this name, or the password is wrong. It says: “…/…: wrong password.”"
     assert no(481, "").said == "news.example does not know this name, or the password is wrong."
     assert no(481, "x".repeat(5_000)).said.len() < 300
+}
+test "at the form it is said where to look" {
+    let both = no(502, "Account suspended / Wrong username/password").at_the_form()
+    assert both.cause == .Login && both.said == "news.example says that the name or the password is wrong, or that your account has ended. It says: “Account suspended / Wrong username/password”."
+    // No field is wrong, and nobody has to look at the address again.
+    for (code, said) in [(482u64, "Account expired"), (502, "Access from your IP address is blocked")] { assert no(code, said).at_the_form().cause == .Unclear && no(code, said).snag(0).cause != .Unclear }
+    assert no(481, "no").at_the_form().cause == .Login && no(400, "x").at_the_form().cause == .Offline && no(483, "x").at_the_form().cause == .Setup
 }
 test "whoever says no is left alone for longer each time, and a wrong password longest" {
     let b = no(481, "")

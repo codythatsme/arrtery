@@ -12,6 +12,12 @@ use rune::{El, col, row, text};
 /// The one that is no way to talk to another program: arrtery fetches by itself.
 pub const OWN: &str = "usenet";
 
+/// What a connection is called beside others. arrtery's own way to Usenet is called after that unless somebody gives it a name,
+/// and next to SABnzbd, which fetches from there too, nobody would guess what it is.
+pub fn called(part: &str, name: &str) -> String {
+    if part == OWN && name == "Usenet" { format!("arrtery, from {name}") } else { name.to_owned() }
+}
+
 impl Model {
     pub fn choose_part(&mut self, id: &str) {
         self.draft.back = false;
@@ -28,7 +34,7 @@ pub fn list(m: &Model, l: &Look, role: Role) -> El {
     for part in m.parts_for(role) {
         let id = part.id.clone();
         // Beside the names of programs nobody would guess what this is.
-        let name = if part.id == OWN { format!("arrtery, from {}", part.name) } else { part.name.clone() };
+        let name = called(&part.id, &part.name);
         list = list
             .child(
                 row()

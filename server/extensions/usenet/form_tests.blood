@@ -20,6 +20,12 @@ test "several, each with what was said about it" {
     assert all.map({ s => "${s.address} ${s.port} ${s.secret} ${s.connections} ${s.reserve}" }) == ["news.example.com 563 true 50 false", "block.example 119 false 100 true", "2001:db8::7 8080 true 8 false"]
     assert all[1].allowance == .Some(1_500_000_000) && all[2].allowance is .None
 }
+test "a port that was typed with the address is the port" {
+    for (address, port, plain, is) in [("127.0.0.1:54867", "", "", "127.0.0.1 54867"), ("nntps://news.example.com:443/", "", "", "news.example.com 443"), ("news.example.com:443", "8080", "", "news.example.com 8080"), ("news.example.com:119", "", "", "news.example.com 563"), ("news.example.com:119", "", "true", "news.example.com 119"), ("[2001:db8::7]:443", "", "", "2001:db8::7 443"), ("[2001:db8::7]", "", "", "2001:db8::7 563"), ("news.example.com:99999", "", "", "news.example.com 563"), ("a:b", "", "", "a 563")] {
+        let all = servers_in(kit([("address", address.clone()), ("port", port.clone()), ("plain", plain.clone())]))
+        assert "${all[0].address} ${all[0].port}" == is
+    }
+}
 test "a number that makes no sense is as good as none" {
     for bad in ["0", "99999", "-1", "1e9", "x"] { assert servers_in(kit([("address", "news.example.com"), ("port", bad.clone()), ("connections", "0")])).map({ s => (s.port, s.connections) }) == [(563u64, 8u64)] }
 }

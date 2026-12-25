@@ -697,7 +697,7 @@ fn done(m: &Model, l: &Look) -> Page {
 /// How the pieces fit together, with the one we are talking about lit. It is the whole idea of arrtery on
 /// one line: found, chosen, fetched, filed, subtitled, watched.
 fn picture(m: &Model, l: &Look, at: Step) -> El {
-    let has = |role| m.connected(role).map(|c| c.name.clone());
+    let has = |role| m.connected(role).map(|c| connecting::called(&c.part, &c.name));
     let folders = m.folders.value.as_ref().and_then(|f| f.tv.as_ref().or(f.films.as_ref())).map(|f| f.path.clone());
     let ours = m.parts_for(Role::Grabber).iter().any(|p| p.id == connecting::OWN);
     let quality = m.draft.quality.is_some() || at.place() > Step::Quality.place();

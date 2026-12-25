@@ -68,14 +68,15 @@ pub layer OnTrial(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Line, std.s
 }
 fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.Clock } fails { arrtery.Snag } {
     if servers.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of the news server is missing." } }
+    let hints: Vec<str> = []
     for s in servers {
         match (try dial(s, GREETING_MS)) {
             .Ok(c) => c.leave()
             // Every connection taken shows that it knows us.
-            .Err(b) => if b.why != .Crowded { fail b.snag(0) }
+            .Err(b) => if b.why == .Crowded { hints.push("${s.address} knows you, and all connections of your account are in use just now. arrtery fetches as soon as one is free.") } else { fail b.at_the_form() }
         }
     }
-    arrtery.View { jobs: [], room: ROOM }
+    arrtery.View { jobs: [], room: ROOM, hints }
 }
 
 fn files(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, id: str) -> Vec<arrtery.File> needs { arrtery.Bench } fails { arrtery.Snag } {
