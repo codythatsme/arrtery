@@ -25,6 +25,7 @@ struct Drain {
     blake: Option<Blake> = .None
     first: Vec<u8> = []               // the first bytes say what it is
     plain: bool = false               // it lies there as it is, so it can go on in the middle
+    waits: bool = false               // something else has to be right before the last file is called whole
     branch: Option<Branch> = .None
     held: Option<std.bytes.Bytes> = .None   // it is kept here and goes to no file: what an archive says of itself
     proven: bool = false              // a checksum of something was right, so the password is as well
@@ -37,6 +38,7 @@ fn Drain.start(mut d: Drain, move to: Vec<Target>) -> () {
     d.at = 0
     d.branch = .None
     d.plain = false
+    d.waits = false
 }
 fn Drain.full(d: Drain) -> bool { d.now >= d.to.len() }
 /// How much is still to come, where that is known.
@@ -99,7 +101,8 @@ fn Drain.keep(mut d: Drain, mut w: Work, b: [u8]) -> () needs { Folder } fails {
             d.at += some.len
             at += some.len
         }
-        if d.at == size { d.end(mut w)? }
+        if d.at == size && !d.waits { d.end(mut w)? }
+        if d.at == size && d.waits && at < b.len { fail damaged("There is more in it than it says.", "") }
     }
     if d.plain && d.open && d.blake is .None { w.jobs[d.job].half = .Some(Half { at: d.at, sum: d.sum }) }
     Folder.note(w)?
@@ -149,7 +152,7 @@ fn Drain.finish(mut d: Drain, mut w: Work) -> () needs { Folder } fails { Troubl
         d.keep(mut w, last)?
     }
     d.empty_ones(mut w)?
-    if !d.full() && d.to[d.now].size is .None {
+    if !d.full() && (d.open || d.to[d.now].size is .None) {
         if !d.open { d.begin(mut w, .None)? }
         d.end(mut w)?
     }

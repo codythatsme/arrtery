@@ -187,3 +187,24 @@ fn Old.new(password: str) -> Old {
         b[i] = x
     }
 }
+
+/// HMAC with SHA-1 (RFC 2104), over more than fits in memory. The key is no longer than a block.
+struct Seal { sum: std.crypto.Sha1, key: Vec<u8> }
+fn Seal.new(key: [u8]) -> Seal {
+    let k = key.to_vec()
+    fit(mut k, 64)
+    let inner: Vec<u8> = [x ^ 0x36 for x in k]
+    let s = Seal { sum: std.crypto.Sha1.new(), key: k }
+    s.sum.update(inner)
+    s
+}
+/// The ten bytes of it that zip keeps.
+fn Seal.says(s: Seal) -> Vec<u8> {
+    let inner: [u8; 20] = [0; 20]
+    s.sum.finish_into(mut inner)
+    let outer: Vec<u8> = [x ^ 0x5C for x in s.key]
+    let h = std.crypto.Sha1.new()
+    h.update(outer)
+    h.update(inner)
+    h.finish()[0..10].to_vec()
+}

@@ -19,6 +19,8 @@ struct Feed {
     sums: bool = true                 // false once something was passed over
     chain: Option<Chain> = .None
     old: Option<Old> = .None
+    counter: Option<Counter> = .None
+    seal: Option<Seal> = .None        // over what is packed, before it is opened
     buf: std.bytes.Bytes = std.bytes.Bytes.new()
     at: u64 = 0                       // up to here it was used,
     end: u64 = 0                      // and up to here it is ready
@@ -34,6 +36,8 @@ fn Feed.start(mut f: Feed, move pieces: Vec<Piece>) -> () {
     f.sums = true
     f.chain = .None
     f.old = .None
+    f.counter = .None
+    f.seal = .None
     f.buf.clear()
     f.at = 0
     f.end = 0
@@ -57,6 +61,7 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
     f.end -= f.at
     f.at = 0
     let goal = f.end + CHUNK
+    let before_all = f.buf.len()
     while f.buf.len() < goal {
         if f.now >= f.pieces.len() && !f.another()? {
             f.ended = true
@@ -75,6 +80,11 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
         }
     }
     let ready = f.buf.len()
+    if std.mem.take(mut f.seal) is .Some(s) {
+        let on = s
+        on.sum.update(f.buf.view_range(before_all, ready))
+        f.seal = .Some(on)
+    }
     if f.chain is .Some(c) {
         ready = f.end + (ready - f.end) / 16 * 16
         let on = c
@@ -84,6 +94,11 @@ fn Feed.more(mut f: Feed) -> () needs { Folder } fails { Trouble } {
         let on = o
         on.open(mut f.buf.slice_mut(f.end, ready))
         f.old = .Some(on)
+    } else if f.counter is .Some(c) {
+        if !f.ended { ready = f.end + (ready - f.end) / 16 * 16 }
+        let on = c
+        on.turn(mut f.buf.slice_mut(f.end, ready))
+        f.counter = .Some(on)
     }
     f.end = ready
     if f.ended {
