@@ -26,7 +26,7 @@ struct Hand {
     good: u64 = 0                         // articles since this connection was opened
 }
 
-fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, s: u64, nth: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
+fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64, nth: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
     let h = Hand { own: own.clone(), s, nth, server: board.with { mut b => b.desks[s].server.clone() } }
     let idle = std.sys.Clock.now()
     let losses: u64 = 0
@@ -46,7 +46,7 @@ fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel
             }
             if h.palm.is_empty() { h.palm = Vec.filled(PALM, 0) }
         }
-        let r = try h.serve(board)
+        let r = try h.serve(board, pen)
         if h.good > 0 { losses = 0; idle = std.sys.Clock.now() }
         match r {
             .Ok(_) => {
@@ -80,10 +80,10 @@ fn Hand.hang_up(mut h: Hand, board: std.sync.Mutex<Board>, politely: bool) needs
 
 /// Fetches until there is nothing more to fetch, or something is wrong with the connection. Whatever it was sent for and did
 /// not bring goes back to the board.
-fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
     let ahead: Vec<Errand> = []
     let c = std.mem.take(mut h.caller) ?? return
-    let r = try h.serve_with(mut c, mut ahead, board)
+    let r = try h.serve_with(mut c, mut ahead, board, pen)
     h.caller = .Some(c)
     let first = true
     let (now, s) = (wall(), h.s)
@@ -95,7 +95,7 @@ fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>) needs { arrtery.Line, a
     }
     r?
 }
-fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: std.sync.Mutex<Board>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
+fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: std.sync.Mutex<Board>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
     let s = h.s
     loop {
         let most = if h.lone { 1 } else { how_far_ahead(h.way_ns, h.each_ns) }
@@ -127,6 +127,7 @@ fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: st
             }
         }
         h.good += 1
+        ring(pen, 1)
         let _ = ahead.try_remove(0)
     }
 }

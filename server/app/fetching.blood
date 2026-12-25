@@ -100,16 +100,10 @@ fn keep_grabber(id: u64, home: str, development: bool) needs { native.C, native.
     }
     Desks.gone(id)
 }
-/// Where one that is a part of arrtery works is made ready first. When its disk is away it says so itself, and goes on when
-/// that is back.
-fn make_ready(c: store.Linked, home: str) needs { native.Db, native.Disk, std.sys.Fs } {
-    if fetches_itself(c.connection.part) { let _: Option<str> = try ready_workplace(c.settings.lookup(WORKPLACE) ?? "", home) }
-}
 fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
     let .Some(c) = store.connection(id)? else { return false }
-    make_ready(c, home)
     let kit = arrtery.Kit { who: "$id", ..kit_for(c.connection.part, c.settings, home)? }
-    provide { OnTheClock } { hold_grabber(c, kit, development)? }
+    provide { OnTheClock } { hold_grabber(c, kit, home, development)? }
     if store.connection(id)? is .None { clear_after(c.connection.part, kit) catch { s => problem("Tidying up after ${c.connection.name}: ${s.said}") } }
     true
 }

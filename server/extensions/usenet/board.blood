@@ -106,8 +106,12 @@ fn Desk.may_try(d: Desk, now: u64) -> bool {
     now < d.asked || now >= d.asked + b.pause(d.nth - std.num.min(d.nth, 1))
 }
 fn Desk.trouble(d: Desk) -> Option<Barrier> {
-    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "The ${(d.server.allowance ?? 0) / 1_000_000_000} GB you have at ${d.server.address} are used up. Type the new number when you have bought more." }) }
+    if d.is_used_up() { return .Some(Barrier { why: .Spent, said: "What you have bought at ${d.server.address} is used up: ${gigabytes(d.server.allowance ?? 0)} GB. Type the new number when you have bought more." }) }
     d.barrier.clone()
+}
+fn gigabytes(bytes: u64) -> str {
+    let tenths = bytes / 100_000_000
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
 }
 fn Board.standing(b: Board, now: u64) -> Vec<Standing> {
     let all_out = b.desks.all({ d => d.is_out(now) })
@@ -142,10 +146,14 @@ fn Board.turned_away(mut b: Board, s: u64, x: Barrier, now: u64) {
         b.desks[s].most = b.desks[s].hands
         return
     }
+    // Those who were in at the same time all come back with the same news, and that is one time and not eight.
+    let late = b.desks[s].barrier is .Some(_) && !b.desks[s].may_try(now)
     if b.desks[s].barrier is .None { b.desks[s].since = now }
     b.desks[s].barrier = .Some(x.clone())
-    b.desks[s].asked = now
-    b.desks[s].nth += 1
+    if !late {
+        b.desks[s].asked = now
+        b.desks[s].nth += 1
+    }
     let all = b.standing(now)
     if all[s].hopeless { b.without(s, all) }
 }
@@ -394,7 +402,8 @@ fn Job.go_on(mut j: Job, now: u64, servers: u64) -> bool {
             if beyond {
                 let (gone, all) = (0u64, 0u64)
                 if j.post is .Some(p) { all = p.state.len(); for g in p.files { gone += g.gone + g.lost } }
-                j.fail_with(.Missing, "$gone of its $all pieces are gone from the news server, and there is not enough to repair it with.")
+                let spoiled = if j.post is .Some(p) { p.spoiled * 2 > gone } else { false }
+                j.fail_with(if spoiled { .Damaged } else { .Missing }, "$gone of its $all pieces are ${if spoiled { "broken" } else { "gone from the news server" }}, and there is not enough to repair it with.")
                 return true
             }
             if !done { return false }
