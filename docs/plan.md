@@ -135,7 +135,6 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 **What only we notice**
 
 - Blood should tell ENOBUFS from a dead connection, and `server/app/modest.blood` can go when it does. It must not simply send again: `nwb_send_some` in `server/native/c/web.c` says why.
-- Once, on an ARM machine of GitHub's, a press on *Earlier* beside a downloader that had just been connected led to Settings, as *Done* does, and the order stayed as it was (`moving-over` in `ui/browser.mjs`). It could not be made to happen again, not at a twentieth of the speed either. When a play waits in vain it now says what was pressed last, and where.
 - Two checkouts that build the app in the very same moment can swap their `.wasm`: Cargo gives both one name in the folder they share.
 - The picture beside setup is plain next to the rest of the app.
 - Three shows of the pretend world (The Winter Timetable, The Great Marrow Contest, Captain Umbrella) have no poster, so in pictures they are drawn from their titles.
