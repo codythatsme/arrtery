@@ -16,6 +16,9 @@ import harness
 from test_dying import FILMS
 from test_usenet import Ours
 
+# Moments that are soon over are looked for often, with a pause in between, and a slow machine needs long for each.
+harness.MOST_CALLS = 4_000
+
 
 class Archives(Ours):
     KINDS = ["plain", "rar", "rar-shut", "rar4", "7z", "7z-packed", "zip"]
@@ -56,7 +59,7 @@ class TheDisk(Ours):
         p = self.show(title)
         self.world("articles/" + p["id"], lacks=1)
         id = self.ask_for(title)
-        self.eventually(when(id), wait=40, every=0.02)
+        self.eventually(when(id), wait=40, every=0.05)
         self.pull_out(leaves)
         if ends:
             self.server.restart()
@@ -89,7 +92,34 @@ class TheDisk(Ours):
     def test_while_it_is_repaired_and_unpacked(self):
         for n, (words, leaves, ends) in enumerate([("Repairing it", True, False), ("Unpacking it", True, False), ("Unpacking it", False, True)]):
             with self.subTest(words, leaves=leaves, ends=ends):
-                self.pulled(FILMS[n], leaves, ends, lambda id: lambda: words in str(self.orders()["now"]), drag="drag 60")
+                self.pulled(FILMS[n], leaves, ends, lambda id: lambda: words in str(self.orders()["now"]), drag="drag 100")
+
+
+    def test_with_a_finished_film_on_it_that_nobody_could_take_yet(self):
+        """The disk with the films went first, so the film has to wait where it came in. Then that one goes too."""
+        self.put(self.films, "x.txt", 5)
+        self.usenet.set(seconds=4)
+        p = self.show("copperwing")
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
+        os.rename(self.films, self.films + ".away")
+        os.makedirs(self.films)
+        self.world("clock", advance="2m")
+        self.eventually(lambda: self.units(id)[""]["status"] == "filing", wait=40)
+        self.pull_out(True)
+        self.server.restart()
+        for _ in range(3):
+            self.world("clock", advance="2h")
+            time.sleep(1)
+        self.assertIn(self.units(id)[""]["status"], ("filing", "fetching"))
+        self.assertEqual((self.blamed(), self.on_disk(self.films)), ([], []))
+        self.put_back(True)
+        os.rmdir(self.films)
+        os.rename(self.films + ".away", self.films)
+        self.world("clock", advance="2m")
+        self.is_what_was_posted(self.ready(id)["file"]["path"], p["id"])
+        self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1]))
+        self.eventually(lambda: self.on_disk(self.usenet.folder) == [], what="nothing to be left behind")
 
 
 class Ending(Ours):
@@ -104,15 +134,14 @@ class Ending(Ours):
         return took
 
     def test_it_stops_within_five_seconds_whatever_it_is_at(self):
-        slow = ["drag 60"]
         asked = []
         for n, words in enumerate(self.MOMENTS):
             with self.subTest(words):
-                self.server.pull(*slow)
+                self.server.pull("drag 100")
                 p = self.show(FILMS[n])
                 self.world("articles/" + p["id"], lacks=1)
                 asked.append((self.ask_for(FILMS[n]), p["id"]))
-                self.eventually(lambda: words in str(self.orders()["now"]), wait=40, every=0.02)
+                self.eventually(lambda: words in str(self.orders()["now"]), wait=40, every=0.05)
                 self.stop()
                 self.server.start()
         self.server.pull()
@@ -162,7 +191,7 @@ class Large(Ours):
         seed = int(os.environ.get("ARRTERY_SEED") or random.randrange(1_000_000))
         print("\nARRTERY_SEED={}".format(seed), file=sys.__stdout__, flush=True)
         luck = random.Random(seed)
-        (p,) = [self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-LARGE", group="LARGE", bytes=60_000_000, posted="2026-06-01", sites=[], whole=1, box="rar")]
+        p = self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-LARGE", group="LARGE", bytes=60_000_000, posted="2026-06-01", sites=[], whole=1, box="rar")
         self.world("articles/" + p["id"], lacks=1, spoil=1, crc="right")
         (post,) = self.world("posts/{}?nzb=1".format(p["id"]))
         self.usenet.set(seconds=2)
