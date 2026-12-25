@@ -111,10 +111,8 @@ class Articles(Ours):
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: [o for o in self.orders()["now"] if o["snag"] and o["snag"]["cause"] == "supply"], wait=30)[0]
         self.assertTrue(o["snag"]["said"])
-        for _ in range(4):
-            self.world("clock", advance="6m")
-            time.sleep(0.5)
-        self.ready(id)
+        # It asks again every ten minutes, and each time a part of it may still be missing.
+        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.world("clock", advance="5m"), wait=60, every=1, what="it to arrive")
         self.assertEqual(self.blamed(), [])
 
     def test_names_that_say_nothing_and_a_password_that_only_the_site_knows(self):
