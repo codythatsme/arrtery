@@ -363,3 +363,17 @@ test "a server that said it lacks what it has is not asked what it has any more"
     b.jobs[0].stage = .Done
     assert b.claim(0, 1) is .None && b.go_on(1, 1) == false && b.jobs[1].stage is .Fetching
 }
+
+test "how often a line broke does not count when a password is refused" {
+    let b = Board.of([somebody()])
+    let now = 1_000u64
+    for _ in 0..4 {
+        b.turned_away(0, Barrier { why: .Away, said: "away" }, now)
+        now += 400
+    }
+    b.turned_away(0, no(481, "No"), now)
+    assert !b.desks[0].may_try(now + 899) && b.desks[0].may_try(now + 900)
+    // The second time in a row it is left alone for twice as long, and a line that breaks in between changes nothing about that.
+    b.turned_away(0, no(481, "No"), now + 900)
+    assert !b.desks[0].may_try(now + 900 + 1_799) && b.desks[0].may_try(now + 900 + 1_800)
+}
