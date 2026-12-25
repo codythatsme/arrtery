@@ -132,7 +132,9 @@ class Image(Machine):
         self.assertIn("PUID and PGID are numbers", run("docker", "run", "--rm", "-e", "PUID=rowan", IMAGE, "version", ends=1))
 
     def test_the_example_is_one_that_docker_understands(self):
-        out = as_json(run("docker", "compose", "-f", ROOT / "docker" / "compose.yaml", "config", "--format", "json"))
+        example = lambda *more: as_json(run("docker", "compose", "-f", ROOT / "docker" / "compose.yaml", *more, "config", "--format", "json"))
+        self.assertEqual(set(example()["services"]), {"arrtery", "jellyfin"}, "arrtery fetches by itself")
+        out = example("--profile", "sabnzbd")
         self.assertEqual(set(out["services"]), {"arrtery", "jellyfin", "sabnzbd"})
         media = {n: [v["target"] for v in s["volumes"] if v["source"] == "/srv/media"] for n, s in out["services"].items()}
         self.assertEqual(media, {n: ["/media"] for n in media})
@@ -142,15 +144,16 @@ class Image(Machine):
         here, media = os.path.join(self.top, "example"), os.path.join(self.top, "srv")
         os.makedirs(here)
         text = (ROOT / "docker" / "compose.yaml").read_text()
-        first = re.findall(r"(?m)^#   (sudo .+)$", text)
-        self.assertEqual([line.split()[1] for line in first], ["mkdir", "chown"])
+        # And what it says to do for SABnzbd, which is further down.
+        first = re.findall(r"(?m)^(?:  )?#   (sudo .+)$", text)
+        self.assertEqual([line.split()[1] for line in first], ["mkdir", "chown"] * 2)
         # Ours is the one that was just built. Nothing gets out, and so no port has to be free here either.
         text = text.replace("ghcr.io/codythatsme/arrtery:latest", IMAGE).replace("/srv/media", media)
         text = re.sub(r'    ports:\n(      - .*\n)+', "", text) + "\nnetworks:\n  default:\n    internal: true\n"
         pathlib.Path(here, "compose.yaml").write_text(text)
         for line in first:
             run("sh", "-c", line.replace("/srv/media", media), cwd=here)
-        compose = ["docker", "compose", "-p", "arrtery-example", "-f", os.path.join(here, "compose.yaml")]
+        compose = ["docker", "compose", "-p", "arrtery-example", "-f", os.path.join(here, "compose.yaml"), "--profile", "sabnzbd"]
         self.addCleanup(run, *compose, "down", "-v", ends=None)
         for left in (2, 1, 0):      # they come from two registries, and either has a bad minute now and then
             try:
