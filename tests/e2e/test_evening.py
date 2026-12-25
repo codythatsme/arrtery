@@ -6,6 +6,7 @@ import unittest
 import urllib.parse
 import urllib.request
 
+from clients import a_program
 from harness import WEB
 from test_fetching import Fetching
 from test_wishing import Wishes
@@ -44,22 +45,23 @@ class Evening(Fetching):
         self.no_strangers()
 
     def test_a_copy_is_chosen_by_hand_and_stopped(self):
-        self.world("sab", seconds=600)
+        self.usenet.set(seconds=600)
         self.play("evening-choosing")
         self.assertEqual(self.orders()["now"], [])
-        self.eventually(lambda: not self.world("sab")["queue"], what="the client to let it go")
+        self.eventually(lambda: not self.usenet.queue(), what="the client to let it go")
         self.no_strangers()
 
+    @a_program
     def test_what_somebody_did_at_the_client_is_seen_and_asked_about(self):
         # A title we know and nobody asked for, downloaded by hand.
         self.ask_for("marrow-and-tin", want="none")
         self.by_hand("marrow-and-tin")
         self.eventually(lambda: self.api("GET", "/api/strays")["strays"], wait=90, every=0.5, what="the one downloaded by hand")
         # And two that arrtery waits for, while somebody empties the client.
-        self.world("sab", seconds=600)
+        self.usenet.set(seconds=600)
         for key in ("copperwing", "whale-post-office"):
             self.ask_for(key)
-        self.eventually(lambda: len(self.world("sab")["queue"]) == 2, what="both to be at the client")
+        self.eventually(lambda: len(self.usenet.queue()) == 2, what="both to be at the client")
         self.play("evening-by-hand")
         self.assertEqual(self.titles()["Marrow & Tin"]["status"], "here")
         # What was put into the library is not offered for that again, though it is still at the client.
