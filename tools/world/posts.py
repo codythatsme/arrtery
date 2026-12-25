@@ -12,7 +12,7 @@ import hashlib
 import random
 import re
 
-from . import video
+from . import upload, video
 from .catalogue import DAY
 
 GB = 1_000_000_000
@@ -36,6 +36,10 @@ class Post:
         self.parts = luck.randint(30, 90)
         self.seeds = random.Random("seeds" + self.id).randint(4, 300)       # who shares it, where it is a torrent
         self.trouble = None         # one of TROUBLES, set by whoever runs the world
+        self.tells = "nzb"          # who says the password: the list itself, or only the "site"
+        self.box = ""               # the kind of archive, when not that of its group. "plain": none
+        self.whole = False          # it is really as large as it says
+        self.harm = Harm()          # what is wrong with single articles
         self._files = files
 
     def files(self):
@@ -74,28 +78,29 @@ class Post:
             return self.name
         return self.pack(units)
 
+    def upload(self):
+        """What lies on the news servers."""
+        return upload.UPLOADS.of(self)
+
     def nzb(self):
-        """The message ids are what makes two posts the same post, whoever lists them."""
-        esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
-        meta = '  <meta type="title">{}</meta>\n'.format(esc(self.name))
-        if self.password and self.trouble != "locked":      # a locked one is locked because nobody says how to open it
-            meta += '  <meta type="password">{}</meta>\n'.format(esc(self.password))
-        out, left = [], self.bytes
-        count = min(12, self.parts)
-        for i in range(1, count + 1):
-            size = left if i == count else self.bytes // count
-            left -= size
-            subject = '[{}/{}] - "{}.part{:02d}.rar" yEnc (1/2) {}'.format(i, count, esc(self.name), i, size)
-            segments = "".join('      <segment bytes="{}" number="{}">{}.{:02d}.{}@world.example</segment>\n'.format(size // 2, n, self.id, i, n) for n in (1, 2))
-            out.append('  <file poster="nobody &lt;nobody@example.com&gt;" date="{}" subject="{}">\n    <groups>\n      <group>alt.binaries.example</group>\n'
-                       '    </groups>\n    <segments>\n{}    </segments>\n  </file>\n'.format(int(self.posted), subject.replace('"', "&quot;"), segments))
-        return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">\n'
-                '<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">\n <head>\n{} </head>\n{}</nzb>\n'.format(meta, "".join(out))).encode()
+        return self.upload().nzb()
 
     def about(self, now):
         return {"id": self.id, "name": self.name, "title": self.title.key, "units": [u.key for u in self.units], "look": self.height,
                 "source": self.source, "group": self.group, "bytes": self.bytes, "posted": int(self.posted), "out": self.posted <= now,
-                "trouble": self.trouble, "password": self.password, "seeds": self.seeds, "sites": list(self.sites)}
+                "trouble": self.trouble, "password": self.password, "tells": self.tells, "seeds": self.seeds, "sites": list(self.sites), "whole": self.whole, "harm": self.harm.about()}
+
+
+class Harm:
+    """What is wrong with single articles, for whoever fetches them one by one. An article is (file, part), counted from 1."""
+    def __init__(self):
+        self.lacks = {}             # by server, or "all": the articles it does not have
+        self.spoilt = {}            # article: "right" or "wrong", what its checksum is then
+        self.gone_after = None      # so many of them were handed out, and then somebody had the rest taken down
+        self.young = 0              # so many seconds until all of them have arrived everywhere
+
+    def about(self):
+        return {"lacks": {k: len(v) for k, v in self.lacks.items()}, "spoilt": len(self.spoilt), "gone_after": self.gone_after, "young": self.young}
 
 
 SCENE = str.maketrans({"ø": "oe", "ö": "o", "å": "aa", "ä": "ae", "ü": "ue", "é": "e", "è": "e", "ñ": "n", "æ": "ae", "ß": "ss",

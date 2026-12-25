@@ -63,6 +63,53 @@ test "nor is it told to anybody who is only believed now" {
     assert checked(client(), typed("{$at, \"trust\": \"sha256//two\", \"key\": \"new\"}"), .Some(kept), [])?.lookup("trust") == .Some("sha256//two")
 }
 
+fn engine() -> arrtery.Part {
+    arrtery.Part { id: "engine", name: "Engine", role: .Grabber { accepts: [] }, several: "Server", settings: [
+        arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, each: true }
+        arrtery.Setting { key: "name", label: "Name", needed: true, each: true }
+        arrtery.Setting { key: "password", label: "Password", help: "It is in their mail.", input: .Secret, needed: true, each: true }
+        arrtery.Setting { key: "port", label: "Port", input: .Number, leads: true, each: true }
+        arrtery.Setting { key: "folder", label: "Folder" }
+    ] }
+}
+fn checked_as(json: str, kept: Option<Map<str, str>>) -> str {
+    match (try checked(engine(), typed(json), kept, [])) { .Err(n) => "${n.code} ${n.field}", .Ok(m) => std.text.join([1u64, 2, 3].to_vec().map({ n => "${m.lookup(arrtery.nth_key("name", n)) ?? "-"}:${m.lookup(arrtery.nth_key("password", n)) ?? "-"}" }), " ") }
+}
+const ONE: str = "\"address\": \"news.example\", \"name\": \"a\""
+
+test "of what there may be several of each has fields of its own" {
+    assert checked_as("{$ONE, \"password\": \"1\", \"folder\": \"/x\"}", .None) == "a:1 -:- -:-"
+    assert checked_as("{$ONE, \"password\": \"1\", \"address.2\": \"other.example\", \"name.2\": \"b\", \"password.2\": \"2\"}", .None) == "a:1 b:2 -:-"
+    for (more, wrong) in [
+        ("\"address.2\": \"other.example\"", "bad_input name.2"), ("\"address.3\": \"other.example\"", "bad_input address.2"), ("\"folder.2\": \"/x\"", "bad_input folder.2")
+        ("\"address.1\": \"x\"", "bad_input address.1"), ("\"address.02\": \"x\"", "bad_input address.02"), ("\"address.10\": \"x\"", "bad_input address.10"), ("\"address.é\": \"x\"", "bad_input address.é")
+    ] { assert checked_as("{$ONE, \"password\": \"1\", $more}", .None) == wrong }
+}
+test "each of several keeps its own secret, wherever it stands now, and it goes nowhere new" {
+    let kept = plain([("address", "news.example"), ("name", "a"), ("password", "1"), ("address.2", "other.example"), ("name.2", "b"), ("password.2", "2"), ("port.2", "119"), ("address.3", "news.example"), ("name.3", "c"), ("password.3", "3")])
+    // As they were, the second one gone, two that changed places, and one account of two at the same address.
+    assert checked_as("{$ONE, \"address.2\": \"other.example\", \"port.2\": 119, \"name.2\": \"b\"}", .Some(kept.clone())) == "a:1 b:2 -:-"
+    assert checked_as("{$ONE, \"address.2\": \"news.example\", \"name.2\": \"c\"}", .Some(kept.clone())) == "a:1 c:3 -:-"
+    assert checked_as("{\"address\": \"other.example\", \"port\": 119, \"name\": \"b\", \"address.2\": \"news.example\", \"name.2\": \"a\"}", .Some(kept.clone())) == "b:2 a:1 -:-"
+    assert checked_as("{\"address\": \"news.example\", \"name\": \"c\"}", .Some(kept.clone())) == "c:3 -:- -:-"
+    // Another address, or another door of the same, and a new one that never had any.
+    assert checked_as("{$ONE, \"address.2\": \"evil.example\", \"port.2\": 119, \"name.2\": \"b\"}", .Some(kept.clone())) == "say_again password.2"
+    assert checked_as("{$ONE, \"address.2\": \"other.example\", \"name.2\": \"b\"}", .Some(kept.clone())) == "say_again password.2"
+    assert checked_as("{$ONE, \"address.2\": \"evil.example\", \"name.2\": \"b\"}", .Some(plain([("address", "news.example"), ("name", "a"), ("password", "1")]))) == "bad_input password.2"
+    assert std.json.encode(shown(engine(), kept)).contains("\"password.3\":{\"set\":true}")
+}
+test "of several only what is new is tried, each as if it were alone" {
+    let one = [("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x")]
+    let two = Typed { part: engine(), name: "", settings: plain([("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x"), ("address.2", "other.example"), ("name.2", "b"), ("password.2", "2")]), id: .None, earned_name: "" }
+    assert one_by_one(two, Map.new()).map({ x => x.0 }) == [1, 2]
+    assert one_by_one(two, plain(one)) == [(2u64, plain([("address", "other.example"), ("name", "b"), ("password", "2"), ("folder", "/x")]))]
+    assert one_by_one(two, two.settings).map({ x => x.0 }) == [1, 2]
+    let wrong = did_not_work(engine(), plain(one), arrtery.Snag { cause: .Login, said: "No." }, 2)
+    assert wrong.field == .Some("password.2") && wrong.hints == ["It is in their mail."]
+    let kit = arrtery.Kit { settings: two.settings.clone(), roots: [], home: "" }
+    assert blanks(engine(), kit.settings.keys()).filter({ b => b.of.input is .Secret }).map({ b => kit.setting(b.key) }) == ["1", "2"]
+}
+
 test "an address that is a secret itself leads somewhere too" {
     let bell = arrtery.Part { id: "bell", name: "Bell", role: .Notifier, settings: [arrtery.Setting { key: "address", label: "Address", input: .Secret, needed: true, leads: true }, arrtery.Setting { key: "key", label: "Key", input: .Secret }] }
     let kept = plain([("address", "https://bell.example/hook/7"), ("key", "old")])
@@ -73,7 +120,7 @@ test "an address that is a secret itself leads somewhere too" {
 
 test "every part says which of its settings decide where secrets go" {
     for p in every_part() { for s in p.settings {
-        let where = s.key is "address" | "feed" | "trust"
+        let where = s.key is "address" | "feed" | "trust" | "port" | "plain"
         assert "${p.id} ${s.key} ${s.leads}" == "${p.id} ${s.key} $where"
     } }
 }
