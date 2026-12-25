@@ -174,7 +174,10 @@ class Dying(Fetching):
             self.assertEqual(folded(f), was, f)
         news = self.news()
         # What was just being opened when arrtery ended, three times in a row, is left alone. That is right, and here it is luck.
-        blamed = [n for n in news if ("came to nothing" in n or "vanished" in n) and "arrtery ended several times" not in n]
+        with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
+            spared = [what for what, in db.execute("SELECT rest ->> 'what' FROM orders WHERE rest LIKE '%arrtery ended several times%'")]
+        db.close()
+        blamed = [n for n in news if ("came to nothing" in n or "vanished" in n) and "arrtery ended several times" not in n and not any(what in n for what in spared)]
         self.assertEqual([n for n in blamed if "gone for good" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
         ready = [n for n in news if "ready to watch" in n]
         self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
