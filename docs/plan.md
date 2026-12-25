@@ -58,6 +58,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] A backup every day, in a folder of the owner's choice, and back into an empty one
 - [x] The database of an old version comes along, with a way back (`test_updating.py`)
 - [x] A plain page when the app cannot load (`test_plain.py`)
+- [x] Beside other programs: told to only look, arrtery changes nothing anywhere and says what it would do, and every change on disk and every request is held against that (`test_only_looking.py`)
 - [x] Nothing but the archive, and no compiler near it: a first run, a restart, a backup, another machine, a forgotten password, and a database from milestone 1 (`Unpacked` in `test_release.py`)
 - [x] The image, the example for Docker with everything in it, the unit with a film fetched inside of it, processors from 2006 and of a Raspberry Pi 3, and the examples for Caddy, nginx and HAProxy, on Linux x86-64 and arm64 (`./dev machine`, in CI when something of theirs changed)
 - [ ] A release from a tag: archives for three systems that run on other distributions, and a draft (`release.yml`). Written, and not run yet. Until it was, that an archive runs on Debian 12, Ubuntu 22.04, Fedora and Rocky Linux is what it is built for and nothing that was seen
