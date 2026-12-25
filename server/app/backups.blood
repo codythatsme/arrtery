@@ -192,6 +192,10 @@ fn quoted(path: str) -> str {
     path.clone()
 }
 
+/// Whether arrtery only looks, going by this database. `.None`: it cannot be read.
+fn only_looks_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
+    provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { .Some(store.setting(ONLY_LOOK)? is .Some(_)) } catch { native.DbTrouble { .. } => .None }
+}
 /// Puts one back. Everything is made ready and proven beside the old database before anything of that is touched, and what
 /// was there stays under another name.
 fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
@@ -202,6 +206,9 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     let (db, fresh) = ("$home/arrtery.db", "$home/arrtery.db.restoring")
     if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail Hitch { said: "That is the database arrtery uses already." } }
     let older = false
+    // Whoever wanted nothing touched still wants that. It is no fact that an older database knows better.
+    let there = std.sys.Fs.exists(db) ?? true
+    let looked: Option<bool> = if there { only_looks_in(db) } else { .Some(false) }
     let aside = provide { native.Disk.Real, Now.Of("") } {
         // What an earlier attempt left behind would be taken for a part of this one.
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
@@ -218,9 +225,16 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         let held = provide { native.Db.Open(fresh, .{}) } {
             let keys = store.settle_restored(pictures)?
             let h = store.holds()?
+            let looked_then = store.setting(ONLY_LOOK)? is .Some(_)
+            if looked == .Some(true) && !looked_then { store.set(ONLY_LOOK, "yes")? }
             say("In $file are ${h.titles} titles, ${h.files} videos that were in your folders, and ${h.connections} connections.")
             if store.owner()? is .Some(o) { say("You sign in as ${o.name}, with the password you had then. Every browser is signed out, also those that were signed in then.") }
             if !keys.is_empty() { say("These keys of other programs work again, also if you had ended one of them since: ${std.text.join(keys, ", ")}. Settings has them.") }
+            match looked {
+                .Some(true) => if !looked_then { say("arrtery goes on to only look, as it did until now, though it did more when this was made. Settings has the switch for it.") }
+                .Some(false) => if looked_then { say("arrtery only looked when this was made, so it does again and changes nothing. Settings has the switch for it.") }
+                .None => if !looked_then { say("Whether arrtery only looked until now could not be read. If it did, start it with --only-look first: otherwise it begins to do its work.") }
+            }
             h
         }
         if std.sys.Fs.exists("$fresh-wal") ?? true { fail Hitch { said: "The copy could not be finished. Nothing was changed. Is the disk full?" } }
