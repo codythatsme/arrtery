@@ -39,7 +39,10 @@ fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { s
 test "every kind of archive the world writes" {
     provide { std.sys.Host } {
         let folder = std.r#test.TempDir.with_prefix("arrtery-unpack")?
-        let said = all_kinds(folder.path()) catch { _ => "the archives could not be written or read" }
+        let said = all_kinds(folder.path()) catch {
+            std.sys.IoError { path, .. } => "$path cannot be read"
+            std.Malformed { .. } | std.json.Bad { .. } => "told.json makes no sense"
+        }
         folder.close()?
         assert said == ""
     }
