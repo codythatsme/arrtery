@@ -16,7 +16,7 @@ const SHORT: [u8; 8] = [0, 4, 8, 16, 32, 64, 128, 192]
 const SHORT_BITS: [u8; 8] = [2, 2, 3, 4, 5, 6, 6, 6]
 fn far_bits(k: u64) -> u64 { if k < 4 { 0 } else if k < 34 { k / 2 - 1 } else if k < 48 { 16 } else { 18 } }
 fn far_from(k: u64) -> u64 {
-    if k < 4 { k } else if k < 34 { (2 | k & 1) << (k / 2 - 1) } else if k < 48 { (k - 34 + 4) << 16 } else { (k - 48 + 4) << 18 }
+    if k < 4 { k } else if k < 34 { (2 | k & 1) << (k / 2 - 1) } else if k < 48 { (k - 34 + 2) << 16 } else { (k - 48 + 4) << 18 }
 }
 
 /// One of those programs: which it is, and what it was last used for.
@@ -46,27 +46,39 @@ fn Four.new() -> Four { Four { letters: Huff.new(), far: Huff.new(), low: Huff.n
 
 const FOUR_AHEAD: u64 = 1_200
 
-fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, solid: bool, memory: u64) -> () needs { Folder } fails { Trouble } {
+/// `solid`: it goes on from the file before it. `more`: others may go on from this one, so its end has to be read as well.
+fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, solid: bool, more: bool, memory: u64) -> () needs { Folder } fails { Trouble } {
     let start = x.total
     let end = plus(start, d.still())
     if !solid { z.anew = true }
     let (used, past, over) = (0u64, 0u64, false)
-    while x.total < end && !over {
+    while !over && (x.total < end || more) {
         let whole = least(used / 8, f.left())
         // A model reads a little ahead of what it says. More than that is not there.
         past += used / 8 - whole
-        if past > 16 { fail f.broken() }
+        let closing = x.total == end
+        if past > 16 {
+            if closing { break }
+            fail f.broken()
+        }
         f.at += whole
         used = used % 8
         if f.left() < FOUR_AHEAD * 2 { f.more()? }
         let there = f.left()
         let stop = if f.ended { there } else { there - FOUR_AHEAD }
-        let goal = least(filtered_goal(x, z.filters), end)
+        let (at, goal) = (x.at, if closing { end + 1 } else { least(filtered_goal(x, z.filters), end) })
         let k = if z.anew { z.tables(f.ahead(), used, memory)? } else if z.modelled { z.guess(f.ahead(), stop, mut x, goal, mut over) } else { z.run(f.ahead(), used, stop + 8, mut x, goal, mut over) }
         if z.foreign { fail foreign("What is in it was changed by a program that comes with it.") }
+        if closing && (k is .None || x.total > end) {
+            // It does not say that it ends here. The next one will show whether that matters.
+            x.total = end
+            x.at = at
+            z.anew = true
+            break
+        }
         let Some(n) = k else { fail f.broken() }
         used = n
-        send_filtered(mut x, mut z.filters, start, mut d, mut w, false, f.name())?
+        if !closing { send_filtered(mut x, mut z.filters, start, mut d, mut w, false, f.name())? }
     }
     if x.total > end { fail f.broken() }
     send_filtered(mut x, mut z.filters, start, mut d, mut w, true, f.name())?
@@ -85,7 +97,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
             size = byte_at(src, at) + 1 << 20
             at += 1
         }
-        z.escape = 2
+        // Without a new one it stays what it was, also from one file to the next.
         if flags & 0x40 != 0 {
             z.escape = byte_at(src, at)
             at += 1
@@ -275,6 +287,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
             }
             if how == 2 {
                 over = true
+                z.anew = true
                 break
             }
             if how == 3 {
