@@ -6,6 +6,7 @@ pub struct PretendDisk {
     files: Map<str, PretendFile> = Map.new()      // by "Work/k3-1/film.mkv"
     away: Option<Shelf> = .None
     free: u64 = 1_000_000_000_000
+    changes: Option<u64> = .None                  // after so many more nothing changes any more, as when somebody is killed right then
     priv open: Vec<(u64, str)> = []
     priv last: u64 = 0
     written: u64 = 0                              // how much ever was
@@ -57,6 +58,13 @@ priv fn PretendDisk.there(d: PretendDisk, at: Spot) -> str fails { Snag } {
     if !at.sound() { fail Snag { cause: .Setup, said: "“${at.path}” is no place." } }
     key_of(at)
 }
+/// One more change, when there may be one.
+priv fn PretendDisk.change(mut d: PretendDisk) fails { Snag } {
+    if d.changes is .Some(n) {
+        if n == 0 { fail Snag { cause: .Storage, said: "Nobody writes any more." } }
+        d.changes = .Some(n - 1)
+    }
+}
 priv fn PretendDisk.hold(mut d: PretendDisk, key: str) -> Sheet {
     d.last += 1
     d.open.push((d.last, key.clone()))
@@ -70,6 +78,7 @@ priv fn PretendDisk.key(d: PretendDisk, s: Sheet) -> str fails { Snag } {
 priv fn PretendDisk.file(d: PretendDisk, s: Sheet) -> PretendFile fails { Snag } { d.files.get_cloned(d.key(s)?) ?? PretendFile {} }
 priv fn PretendDisk.start(mut d: PretendDisk, at: Spot, bytes: u64) -> Sheet fails { Snag } {
     let k = d.there(at)?
+    if !d.files.contains(k) || bytes > 0 { d.change()? }
     let f = d.files.get_cloned(k) ?? PretendFile {}
     f.grow(bytes)
     d.files.insert(k.clone(), f)
@@ -81,6 +90,7 @@ priv fn PretendDisk.look_up(mut d: PretendDisk, at: Spot) -> Option<Sheet> fails
 }
 priv fn PretendDisk.put(mut d: PretendDisk, s: Sheet, at: u64, bytes: [u8]) fails { Snag } {
     let k = d.key(s)?
+    d.change()?
     if bytes.len > d.free { fail Snag { cause: .Storage, said: "There is no space left." } }
     let f = d.files.get_cloned(k) ?? PretendFile {}
     f.grow(at + bytes.len)
@@ -95,6 +105,7 @@ priv fn PretendDisk.some(d: PretendDisk, s: Sheet, at: u64, n: u64) -> Vec<u8> f
 }
 priv fn PretendDisk.cut(mut d: PretendDisk, s: Sheet, bytes: u64) fails { Snag } {
     let k = d.key(s)?
+    d.change()?
     let f = d.files.get_cloned(k) ?? PretendFile {}
     f.bytes.truncate(bytes)
     f.grow(bytes)
@@ -102,6 +113,7 @@ priv fn PretendDisk.cut(mut d: PretendDisk, s: Sheet, bytes: u64) fails { Snag }
 }
 priv fn PretendDisk.settle(mut d: PretendDisk, s: Sheet) fails { Snag } {
     let k = d.key(s)?
+    d.change()?
     let f = d.files.get_cloned(k) ?? PretendFile {}
     f.settled = f.bytes.clone()
     d.files.insert(k, f)
@@ -119,6 +131,7 @@ priv fn PretendDisk.list(d: PretendDisk, at: Spot) -> Vec<Thing> fails { Snag } 
 }
 priv fn PretendDisk.rename(mut d: PretendDisk, from: Spot, to: Spot) fails { Snag } {
     let (a, b) = (d.there(from)?, d.there(to)?)
+    d.change()?
     let mine = d.names().filter({ n => n == a || n.starts_with("$a/") })
     if mine.is_empty() { fail Snag { cause: .Storage, said: "${from.path} is not there." } }
     if d.names().any({ n => n.starts_with("$b/") }) { fail Snag { cause: .Storage, said: "There is something at ${to.path} already." } }
@@ -131,6 +144,7 @@ priv fn PretendDisk.rename(mut d: PretendDisk, from: Spot, to: Spot) fails { Sna
 }
 priv fn PretendDisk.remove(mut d: PretendDisk, at: Spot) fails { Snag } {
     let k = d.there(at)?
+    d.change()?
     for n in d.names() { if n == k || n.starts_with("$k/") { let _ = d.files.remove(n) } }
 }
 priv fn PretendDisk.room(d: PretendDisk, shelf: Shelf) -> Room fails { Snag } {
