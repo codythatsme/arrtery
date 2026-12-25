@@ -48,6 +48,7 @@ struct Post {
     out: u64 = 0
     riddles: u64 = 0                      // whose first article is still to come
     block: u64 = 0                        // how large the blocks for repairs are. 0: not known yet
+    asked_index: bool = false             // and whether anybody has looked
     spoiled: u64 = 0                      // came, and was not what was posted
     lines: str = ""                       // what is not in the log yet
     log: u64 = 0                          // how long the log is
@@ -367,7 +368,7 @@ fn Post.progress(p: Post) -> (u64, u64) {
 /// Whether more is gone for good than all that is there for repairs could stand in for. Going by what is certain: it never
 /// says so of something that might still be mended.
 fn Post.is_beyond(p: Post) -> bool {
-    let (gone, hit, spare, blocks, vague) = (0u64, 0u64, 0u64, 0u64, false)
+    let (gone, hit, spare, blocks, indexes, vague) = (0u64, 0u64, 0u64, 0u64, 0u64, false)
     for g in p.files {
         let each = if g.count > 0 { g.bytes / g.count } else { 0 }
         match g.kind {
@@ -375,8 +376,12 @@ fn Post.is_beyond(p: Post) -> bool {
                 spare = std.u64.saturating_add(spare, each * (g.count - g.gone))
                 if n == 0 || g.count == 0 { vague = true } else { blocks += (n * (g.count - g.gone) + g.count - 1) / g.count }
             }
-            // It describes the rest, and mostly has nothing for repairs in it.
-            .Index => spare = std.u64.saturating_add(spare, each * (g.count - g.gone))
+            // It describes the rest, and mostly has nothing for repairs in it. With two of them nobody knows which is for what.
+            .Index => {
+                spare = std.u64.saturating_add(spare, each * (g.count - g.gone))
+                indexes += 1
+                match kind_of(g.said) { .Volume { blocks: n } => blocks += n, .Index => {}, _ => vague = true }
+            }
             .Riddle => { vague = true; spare = std.u64.saturating_add(spare, g.bytes) }
             .Plain => {
                 if g.gone + g.lost == 0 || is_trifle(if g.name == "" { g.said } else { g.name }) { continue }
@@ -385,11 +390,12 @@ fn Post.is_beyond(p: Post) -> bool {
             }
         }
     }
-    gone > spare || (p.block > 0 && !vague && hit > blocks)
+    gone > spare || (p.block > 0 && !vague && indexes == 1 && hit > blocks)
 }
 /// How many blocks have a hole in them, going by where the articles that are gone would have been.
 fn Post.blocks_hit(p: Post, g: Growing) -> u64 {
-    if p.block == 0 || g.size == 0 || g.count == 0 { return 0 }
+    // Where some are not even listed nobody knows which one would have been where.
+    if p.block == 0 || g.size == 0 || g.count == 0 || g.lost > 0 { return 0 }
     // All articles of a file but the last are the same size.
     let each: u64 = 0
     for a in g.first..g.first + g.count { if p.state[a] == HERE { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
@@ -404,6 +410,13 @@ fn Post.blocks_hit(p: Post, g: Growing) -> u64 {
         if e >= b { n += e - b + 1; last = .Some(e) }
     }
     n
+}
+/// The file that says how large the blocks are, as soon as all of it is here. Once.
+fn Post.index_ready(mut p: Post) -> Option<par2.There> {
+    if p.asked_index { return .None }
+    let g = p.files.find({ g => g.kind is .Index && g.name != "" && g.here == g.count })?
+    p.asked_index = true
+    .Some(par2.There { name: g.name.clone(), bytes: g.size })
 }
 /// Something is missing that ought to be there.
 fn Post.has_holes(p: Post) -> bool { p.files.any({ g => g.wanted && g.gone + g.lost > 0 && !is_trifle(if g.name == "" { g.said } else { g.name }) }) }
