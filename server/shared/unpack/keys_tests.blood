@@ -1,0 +1,51 @@
+namespace unpack
+
+test "keys as other programs make them" {
+    // What Python's hashlib says of the same.
+    let s = secret_of_rar5("password", hex("000102030405060708090a0b0c0d0e0f"), 4)
+    assert s.key == hex("42972fbb08bb7d5c0c05b3d261eb85106b36f702c5b02f4c3605213180f63792")
+    assert s.tag == hex("d5b02b7fecb03357dcee1f17f3a1e5415f1301f4a3d7b26a6973a00966a6ec60")
+    assert s.check == hex("feec6fdc3ff25cb6")
+    let a = secret_of_zip("password", hex("000102030405060708090a0b0c0d0e0f"), 32)
+    assert a.key == hex("0309e2fe4e0bdfe7d0fe4828d41c234416e2d9bfb61cdd8f643a11cfbfdfc119")
+    assert a.tag == hex("e78b0eb3d9243415743b2fe4f5e67c6689bd2c3e512d0fda622dd7d1b0565b83")
+    assert a.check == hex("256b")
+    let z = secret_of_7z("ab", [], 2)
+    assert z.key == hex("c588d31e3eb7322fe0ad5637c91f243d5424711cd29cca99742ee4614f5aa70b")
+    assert wide("a\u{1F600}") == hex("61003dd800de")
+}
+test "BLAKE2sp, whatever pieces it comes in" (seed: u64) {
+    // The first two of the vectors that belong to BLAKE2 (CC0).
+    let h = Blake.new()
+    assert h.finish() == hex("dd0e891776933f43c7d032b08a917e25741f8aa9a12c12e1cac8801500f2ca4f")
+    h = Blake.new()
+    h.update([0])
+    assert h.finish() == hex("a6b9eecc25227ad788c99d3f236debc8da408849e9a5178978727a81457f7239")
+    let known: Vec<(u64, str)> = [
+        (511, "275134666a972673d5b8a883398b9b2e762c4f3ada77c859327ca22edbd27c8f"),
+        (512, "b8b77dc57c1f8da6642f8b45690c4c19fc7a5bf068c2d5f977deeb2d753fd8ca"),
+        (513, "03510d9a8b3ce4ce4e721792c37c97539f00da015370c9c5e380988084692465"),
+        (1024, "ec116948e344fde3dcafb128c32a13346d6a5ca04faa569f53906804f6760d02"),
+        (1025, "be7d0d21581004b486a5e09506d83dc3129296b098656f2520d92972c46e38c8"),
+        (4000, "554196c3c8f73849e65fc3a21c2a9a49f0f43f2e54a8751cdb5af9319045a173")
+    ]
+    for (n, want) in known {
+        let b: Vec<u8> = [(i * 7 + i / 256 & 255).to_u8() for i in 0..n]
+        let h = Blake.new()
+        h.update(b)
+        assert h.finish() == hex(want)
+    }
+    let rng = std.rand.seeded(seed)
+    let all: Vec<u8> = []
+    for i in 0..rng.below(5_000) { all.push((i * 7 + i / 256 & 255).to_u8()) }
+    let whole = Blake.new()
+    whole.update(all)
+    let pieces = Blake.new()
+    let at: u64 = 0
+    while at < all.len() {
+        let n = least(all.len() - at, rng.below(1_500))
+        pieces.update(all.view_of()[at..at + n])
+        at += n
+    }
+    assert whole.finish() == pieces.finish()
+}
