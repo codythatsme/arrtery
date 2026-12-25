@@ -648,9 +648,12 @@ fn only_looking_is_one_switch_and_is_said_everywhere() {
     press(&mut rt, "button", "Not yet");
     assert!(!sees(&rt, "Let it begin"));
     press_starting(&mut rt, "switch", "Only look for now");
+    // A large library that was there before need not get subtitles for years.
+    see(&rt, "It also begins to put subtitles beside 212 videos that are here already");
+    press_starting(&mut rt, "switch", "Subtitles only for what is new");
     press(&mut rt, "button", "Let it begin");
     let put = sent(&stage, Method::Put).remove(0);
-    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/looking", json!({"only": false})));
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/looking", json!({"only": false, "only_new": true})));
     see(&rt, "arrtery does its work.");
     assert!(!sees(&rt, "changes nothing."));
 

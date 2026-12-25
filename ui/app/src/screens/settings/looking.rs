@@ -23,10 +23,11 @@ impl Model {
 fn turn(m: &mut Model) {
     let only = !m.only_looks();
     m.desk.sure = None;
+    let only_new = std::mem::take(&mut m.desk.only_new) && !only;
     let Some(server) = &mut m.server.value else { return };
     let was = server.only_look.replace(only);
     m.tell(
-        asks::only_look(only),
+        asks::only_look(only, only_new),
         |m, new, _| m.looking.value = Some(new),
         move |m| {
             if let Some(s) = &mut m.server.value {
@@ -52,18 +53,34 @@ pub fn first(m: &Model, l: &Look) -> El {
 pub fn view(m: &Model, l: &Look) -> Page {
     let body = match &m.looking.value {
         None => missing(l, m.looking.failed.as_ref()),
-        Some(s) if s.fixed => notice(l, "fixed", None, "It was started with --only-look. To have it do more, start it without that."),
+        Some(s) if s.fixed => {
+            let how = "It was started with --only-look. To have it do more, start it without that.";
+            let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then it begins at once"), begins));
+            col().w_full().gap(20.0).child(notice(l, "fixed", None, how)).child_if(begins)
+        }
         Some(s) => {
             let asked = m.desk.sure.as_deref() == Some(SURE);
             let sure = s.begins.as_ref().filter(|_| m.only_looks() && asked).map(|begins| {
-                col().key("sure").w_full().gap(14.0).child(notice(l, "begins", Some("Then it begins at once"), begins)).child(
-                    row()
-                        .w_full()
-                        .gap(10.0)
-                        .wrap()
-                        .child(Button::new("begin", "Let it begin", Loud::Main).small().go(l, turn))
-                        .child(Button::new("not-yet", "Not yet", Loud::Soft).small().go(l, |m: &mut Model| m.desk.sure = None)),
-                )
+                let only_new = m.desk.only_new;
+                let texts = s.subtitles.then(|| {
+                    let help = "What is here already gets none by itself. You can ask for them on its page.";
+                    let turn = move |m: &mut Model| m.desk.only_new = !only_new;
+                    switch(l, "only-new", "Subtitles only for what is new", help, only_new, turn)
+                });
+                col()
+                    .key("sure")
+                    .w_full()
+                    .gap(14.0)
+                    .child(notice(l, "begins", Some("Then it begins at once"), begins))
+                    .child_if(texts)
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(10.0)
+                            .wrap()
+                            .child(Button::new("begin", "Let it begin", Loud::Main).small().go(l, turn))
+                            .child(Button::new("not-yet", "Not yet", Loud::Soft).small().go(l, |m: &mut Model| m.desk.sure = None)),
+                    )
             });
             col().w_full().gap(20.0).child(switch(l, "only-look", WHAT, MEANS, m.only_looks(), turn_with_care)).child_if(sure)
         }
