@@ -31,7 +31,8 @@ fn Header.sums(mut h: Header, n: u64) -> Vec<Option<u32>> {
     [if x { Option.Some(h.num(4).to_u32()) } else { Option.None } for x in there]
 }
 
-fn blocks_in(mut h: Header) -> Vec<Batch> fails { Trouble } {
+/// `most` files there may be, and hardly more batches than that: a long row of nothing takes no room where it is packed.
+fn blocks_in(mut h: Header, most: u64) -> Vec<Batch> fails { Trouble } {
     let out: Vec<Batch> = []
     let (at, sizes): (u64, Vec<u64>) = (0, [])
     let told = false
@@ -55,6 +56,7 @@ fn blocks_in(mut h: Header) -> Vec<Batch> fails { Trouble } {
                 if h.num(1) != 11 { fail bad_header() }
                 let n = h.big()
                 if h.num(1) != 0 || n > h.left() { fail bad_header() }
+                if n > plus(most, most) { fail too_much("There are more than $most files in it.") }
                 let next: u64 = 0
                 for _ in 0..n {
                     let b = block_in(mut h)?
@@ -167,6 +169,7 @@ fn parts_in(mut h: Header, mut out: Vec<Batch>) -> () fails { Trouble } {
             if k + 1 < many[i] {
                 if kind != 9 { fail bad_header() }
                 n = h.big()
+                if h.short { fail bad_header() }
                 if n > still { fail unsafely("It says that more is in it than there is room for.") }
             }
             still -= n
@@ -203,7 +206,7 @@ fn list_in(mut h: Header, most: u64) -> List fails { Trouble } {
                 let n = h.big()
                 h.skip(n)
             }
-            4 => out.blocks = blocks_in(mut h)?
+            4 => out.blocks = blocks_in(mut h, most)?
             5 => {
                 let n = h.big()
                 if n > h.left() { fail bad_header() }
@@ -391,7 +394,7 @@ fn unseven(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder }
     let h = Header.of(said)
     while h.num(1) == 0x17 {
         depth += 1
-        let blocks = blocks_in(mut h)?
+        let blocks = blocks_in(mut h, t.files)?
         if depth > 4 || blocks.len() != 1 || blocks[0].size > MOST_SAID { fail unsafely("It says far too much of itself.") }
         h = Header.of(each_password(mut f, all, blocks[0], mut ring, mut w, j, t)?)
     }

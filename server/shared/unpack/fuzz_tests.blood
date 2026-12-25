@@ -132,6 +132,30 @@ test "stirred zips and packed bytes" (seed: u64) {
         assert sane(fuzzed([held("x.zip", whole)])) == ""
     }
 }
+/// A 7z whose list is `said`, with all its checksums right.
+fn seven(body: Vec<u8>, said: Vec<u8>) -> Vec<u8> {
+    let start = cat([little(body.len(), 8), little(said.len(), 8), little(crc(0, said).to_u64(), 4)])
+    cat([b"7z\xBC\xAF\x27\x1C\x00\x04", little(crc(0, start).to_u64(), 4), start, body.clone(), said.clone()])
+}
+/// Two files, "a" and "bc", and an empty one, "d", as they are.
+fn list7() -> Vec<u8> {
+    cat([
+        [1, 4, 6, 0, 1, 9, 3, 0, 7, 11, 1, 0, 1, 1, 0, 12, 3, 0, 8, 13, 2, 9, 1, 10, 1], little(crc(0, txt("a")).to_u64(), 4), little(crc(0, txt("bc")).to_u64(), 4), [0, 0]
+        [5, 3, 14, 1, 0x20, 15, 1, 0x80, 17, 15, 0], txt("a\u{0}\u{0}\u{0}b\u{0}c\u{0}\u{0}\u{0}d\u{0}\u{0}\u{0}"), [0, 0]
+    ])
+}
+test "stirred lists of a 7z" (seed: u64) {
+    let whole = fuzzed([held("x.7z", seven(txt("abc"), list7()))])
+    assert whole.why() == "" && whole.names() == "a|bc|d"
+    let rng = std.rand.seeded(seed)
+    for _ in 0..300 {
+        let said = list7()
+        stir(mut rng, mut said)
+        if rng.below(4) == 0 { said.insert_copy(least(rng.below(40), said.len()), 0xFF) ?? () }
+        assert sane(fuzzed([held("x.7z", seven(txt("abc"), said))])) == ""
+    }
+}
+
 /// Feeds bytes to one way of unpacking, and says what is wrong with how it took them.
 fn pour(data: Vec<u8>, how: u64, about: Vec<u8>, size: u64) -> str {
     provide { Folder.InMemory(Shelf { came: [held("x", data)] }) } {
