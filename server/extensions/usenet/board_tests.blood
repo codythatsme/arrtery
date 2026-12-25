@@ -23,9 +23,12 @@ test "a look at a few articles says that a post is dead only when it is" {
 }
 test "a server is left alone for longer each time, and eight who come back with one story are one" {
     let b = Board.of([at("one", false), at("two", false)])
-    assert b.may_dial(0, 0, 100) && !b.may_dial(0, 1, 100) && b.may_dial(1, 1, 100)
+    assert b.may_dial(0, 100) && !b.may_dial(0, 100) && b.may_dial(1, 100)
     b.welcomed(0)
-    assert b.may_dial(0, 1, 100) && !b.may_dial(0, 8, 100)
+    // As many as were said, counted with those who are still on their way.
+    let more = b.desks[0].server.connections - 1
+    for _ in 0..more { assert b.may_dial(0, 100) }
+    assert !b.may_dial(0, 100)
     let away = Barrier { why: .Away, said: "gone" }
     for _ in 0..8 { b.turned_away(0, away, 100) }
     assert b.desks[0].nth == 1 && !b.desks[0].may_try(104) && b.desks[0].may_try(105) && b.desks[0].may_try(5)
@@ -38,9 +41,29 @@ test "a server is left alone for longer each time, and eight who come back with 
 }
 test "so many as a server lets in, and after a while it is asked for more" {
     let b = Board.of([at("one", false)])
+    let crowded = Barrier { why: .Crowded, said: "too many" }
     for _ in 0..3 { b.welcomed(0) }
-    b.turned_away(0, Barrier { why: .Crowded, said: "too many" }, 100)
-    assert b.desks[0].barrier is .None && !b.may_dial(0, 3, 100) && !b.may_dial(0, 3, 600) && b.may_dial(0, 3, 701)
+    b.turned_away(0, crowded, 100)
+    assert b.desks[0].barrier is .None && !b.may_dial(0, 100) && !b.may_dial(0, 600) && b.may_dial(0, 701)
+}
+test "whoever is turned away because we have all the connections ourselves makes nobody wait" {
+    let b = Board.of([at("one", false)])
+    let crowded = Barrier { why: .Crowded, said: "too many" }
+    assert b.may_dial(0, 100)
+    b.welcomed(0)
+    for _ in 0..3 { assert b.may_dial(0, 100) }
+    // The second of us is in, and the news of the third is here before that of the second.
+    b.not_let_in(0, crowded, false, 100)
+    assert b.desks[0].most == 1 && !b.may_dial(0, 100)
+    b.welcomed(0)
+    assert b.desks[0].most == 2 && !b.may_dial(0, 100)
+    // Both are through and have left when the last one comes back.
+    b.desks[0].hands = 0
+    b.not_let_in(0, crowded, false, 100)
+    assert b.desks[0].barrier is .None && b.desks[0].dialing == 0 && b.may_dial(0, 100)
+    // Nobody of us was in this time.
+    b.not_let_in(0, crowded, true, 100)
+    assert b.desks[0].barrier is .Some(_) && !b.may_dial(0, 101)
 }
 test "the block account is not even called while nothing is missing" {
     let b = Board.of([at("block", true), at("one", false)])
