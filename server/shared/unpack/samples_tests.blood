@@ -1,0 +1,58 @@
+/// Archives that RAR, 7-Zip and WinZip made (see samples/README.md), and what 7-Zip finds in them. Links that some of them
+/// hold are left out here, as they are by us.
+namespace unpack
+
+const SAMPLES: str = "server/shared/unpack/samples/"
+
+struct Sample { files: str, word: str = "", inside: Vec<(str, u64, u32)> }
+fn letters_a_to_d() -> Vec<(str, u64, u32)> { [("a.txt", 18, 3_998_903_893), ("b.txt", 18, 2_851_738_757), ("c.txt", 18, 2_493_136_181), ("d.txt", 18, 649_781_541)] }
+fn html() -> Vec<(str, u64, u32)> { [("LibarchiveAddingTest.html", 20_111, 1_577_428_579), ("testdir/LibarchiveAddingTest.html", 20_111, 1_577_428_579), ("testdir/test.txt", 20, 3_200_819_778)] }
+
+fn samples() -> Vec<Sample> {
+    [
+        // RAR 4, packed with codes, with a model, with filters, in more than its window, solid and locked.
+        Sample { files: "rar_compress_best.rar", inside: html() }
+        Sample { files: "rar_compress_normal.rar", inside: html() }
+        Sample { files: "rar_multi_lzss_blocks.rar", inside: [("multi_lzss_blocks_test.txt", 20_131_111, 1_805_784_432)] }
+        Sample { files: "rar_filter.rar", inside: [("bsdcat.exe", 204_288, 1_303_446_345)] }
+        Sample { files: "rar_unicode.rar", inside: [("abcdefghijklmnopqrsテスト.txt", 16, 364_302_341), ("表だよ/漢字長いファイル名long-filename-in-漢字.txt", 5, 1_114_611_164), ("表だよ/新しいフォルダ/新規テキスト ドキュメント.txt", 0, 0)] }
+        Sample { files: "rar4_solid_encrypted_filenames.rar", word: "password", inside: letters_a_to_d() }
+        Sample { files: "rar_encryption_header.rar", word: "12345678", inside: [("bar.txt", 16, 3_448_824_510), ("foo.txt", 16, 2_796_389_980)] }
+        // RAR 5, with filters, BLAKE2, a lock, and solid over four volumes.
+        Sample { files: "rar5_compressed.rar", inside: [("test.bin", 1_200, 2_093_641_933)] }
+        Sample { files: "rar5_blake2.rar", inside: [("cebula.txt", 814, 2_120_139_934)] }
+        Sample { files: "rar5_arm.rar", inside: [("elf-Linux-ARMv7-ls", 90_808, 2_289_013_227)] }
+        Sample { files: "rar5_solid_encrypted_filenames.rar", word: "password", inside: letters_a_to_d() }
+        Sample { files: "rar5_hardlink.rar", inside: [("file.txt", 5, 2_106_791_713)] }
+        Sample { files: "rar5_multiarchive_solid.part01.rar rar5_multiarchive_solid.part02.rar rar5_multiarchive_solid.part03.rar rar5_multiarchive_solid.part04.rar", inside: [
+            ("cebula.txt", 814, 2_120_139_934), ("test.bin", 1_200, 2_093_641_933), ("test1.bin", 4_096, 2_115_220_166), ("test2.bin", 4_096, 4_050_038_731), ("test3.bin", 4_096, 2_679_186_393)
+            ("test4.bin", 4_096, 281_296_596), ("test5.bin", 4_096, 3_117_503_986), ("test6.bin", 4_096, 916_736_255), ("elf-Linux-ARMv7-ls", 90_808, 2_289_013_227)
+        ] }
+        Sample { files: "7zip_ppmd.7z", inside: [("ppmd_test.txt", 102_400, 256_451_575)] }
+        Sample { files: "7zip_lzma1_lzma2.7z", inside: [("file2", 26, 900_808_225), ("file3", 39, 2_406_047_283), ("file4", 52, 1_323_031_684), ("zfile2", 26, 900_808_225), ("zfile3", 39, 2_406_047_283), ("zfile4", 52, 1_323_031_684), ("dir1/file1", 13, 2_336_698_768), ("dir1/zfile1", 13, 2_336_698_768)] }
+        Sample { files: "7zip_bcj_lzma1.7z", inside: [("x86exe", 27_328, 2_509_405_501)] }
+        Sample { files: "7zip_delta_lzma2.7z", inside: [("file1", 27_627, 937_876_246)] }
+        Sample { files: "zip_winzip_aes256.zip", word: "password", inside: [("README", 6_818, 2_253_230_267)] }
+    ]
+}
+fn Sample.came(s: Sample) -> Vec<Held> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Held> = []
+    for name in s.files.split(" ") { out.push(held(name, std.sys.Fs.read("$SAMPLES$name")?)) }
+    out
+}
+
+test "what real programs packed comes out right" {
+    provide { std.sys.Host } {
+        for s in samples() {
+            let o = open_all(s.came()?, if s.word == "" { [] } else { ["wrong", s.word.clone(), "neither"] })
+            let got = o.work.files().map({ m => "${m.name} ${m.bytes} ${crc(0, o.bytes(m.name))}" })
+            let want = s.inside.map({ x => "${x.0} ${x.1} ${x.2}" })
+            got.sort()
+            want.sort()
+            assert "${s.files} ${o.why()} ${std.text.join(got, "|")}" == "${s.files}  ${std.text.join(want, "|")}"
+            if s.word == "" { continue }
+            assert open_all(s.came()?, ["wrong"]).why() == "What.Locked: It is locked, and none of the passwords fits."
+            assert open_all(s.came()?, []).why() == "What.Locked: It is locked, and there is no password for it."
+        }
+    }
+}
