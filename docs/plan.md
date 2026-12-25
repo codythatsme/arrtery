@@ -70,7 +70,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 
 **What people would notice**
 
-- arrtery brings no key for TMDB yet (it goes into `OURS` in `server/extensions/tmdb/tmdb.blood`). Until then setup asks for one.
+- The names and posters of films need a free TMDB key, which everybody makes for themselves. Setup asks for it. That is a decision, not an oversight.
 - A show is counted more than one way only when there is a key for TMDB. Without one, the four signs that a show is odd (docs/architecture.md, "Numbering") are a guess from what is known in public about such shows, and never met a real collection. An upload of a show without any of them is taken for the number in its name.
 - A film in a language that nobody asked for is not refused when only the inside says so and there is no copy yet that somebody understands, though it is known then. Files that say nothing about their language count as English, so refusing by that would throw out good copies of anything that is not.
 - A video in the library whose own headers say that its voices are in a language they are not is believed.
@@ -80,7 +80,6 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - A downloader that ends, loses its list and is back between two looks, a few seconds apart, still looks like somebody who removed the one download it had. With two or more the owner is asked.
 - What a media server in a container calls our folders has to be typed in. arrtery could guess it from the folders of its libraries, and says so only when the first new file is not taken up.
 - While a large file is copied the page says that it is being checked, and not how far the copy is.
-- arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
 - OpenSubtitles puts a word of its own into what people fetch who do not pay for it. arrtery leaves that in, because doing without it is what they sell. Their terms do not speak of it as far as we could read them; whoever registers arrtery there should ask.
 - Subtitles in Chinese, Japanese or Korean that were not saved as UTF-8 or UTF-16 are refused, and the next ones are tried: the tables for the old ways are large.
 - Subtitles that are a few seconds too early or late throughout are not noticed. One would have to listen to the sound, or compare them with others known to be right.

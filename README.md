@@ -8,7 +8,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 ![The front page: a new film is ready, two friends would like something, and somebody is watching in the living room](assets/screens/home.webp)
 
-> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. Subtitles from the real OpenSubtitles wait for [a key of arrtery's own](docs/plan.md#known-gaps) there. Do not let it look after the only copy of anything yet.
+> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. The real OpenSubtitles accepts arrtery's key, but no subtitles were fetched from it yet. Do not let it look after the only copy of anything yet.
 
 ## What it is good at
 
