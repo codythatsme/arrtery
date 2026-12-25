@@ -66,7 +66,23 @@ class Week(Sofa):
         db = sum(os.path.getsize(self.server.home + "/arrtery.db" + x) for x in ("", "-wal") if os.path.exists(self.server.home + "/arrtery.db" + x))
         with open(self.server.log, "rb") as f:
             lines = f.read().count(b"\n")
-        return dict(mb=int(rss) / 1024, threads=threads, files=files, db_mb=db / 1e6, log_lines=lines, cpu_s=spent)
+        return dict(mb=int(rss) / 1024, threads=threads, files=files, db_mb=db / 1e6, log_lines=lines, cpu_s=spent, notes_kb=self.lies_in(self.notes) / 1000, work_mb=self.lies_in(self.usenet.folder) / 1e6)
+
+    @property
+    def notes(self):
+        """What the engine remembers of its orders."""
+        return os.path.join(self.server.home, "parts", "usenet")
+
+    def lies_in(self, folder):
+        """Bytes of the disk, whatever the files say they are."""
+        total = 0
+        for d, _, files in os.walk(folder):
+            for f in files:
+                try:
+                    total += os.lstat(os.path.join(d, f)).st_blocks * 512
+                except OSError:
+                    pass            # it went just now
+        return total
 
     def orders(self):
         return self.api("GET", "/api/orders")
@@ -108,12 +124,15 @@ class Week(Sofa):
         began = self.world("clock")["now"]
         self.world("clock", pace=ARGS.pace)
         trouble, hour, rows, killed, slowest = {}, 0, [], 0, 0.0
-        say("{:>5} {:>7} {:>7} {:>5} {:>7} {:>6} {:>7}  {}".format("day", "MB", "threads", "files", "db MB", "log", "cpu s", "on its way, still looking, here"))
+        most = {self.notes: 0, self.usenet.folder: 0}       # how much ever lay there: that is seldom seen every six hours
+        say("{:>5} {:>7} {:>7} {:>5} {:>7} {:>6} {:>7} {:>9} {:>8}  {}".format("day", "MB", "threads", "files", "db MB", "log", "cpu s", "notes KB", "work MB", "on its way, still looking, here"))
         while True:
             now = self.world("clock")["now"]
             if now >= began + ARGS.days * 86_400:
                 break
             if now < began + hour * HOUR:
+                for folder in most:
+                    most[folder] = max(most[folder], self.lies_in(folder))
                 time.sleep(0.2)
                 continue
             hour += 1
@@ -162,7 +181,7 @@ class Week(Sofa):
             if hour % 6 == 0:
                 s = self.size()
                 rows.append(s)
-                say("{:>5.2f} {mb:>7.1f} {threads:>7} {files:>5} {db_mb:>7.1f} {log_lines:>6} {cpu_s:>7.1f}  {}, {}, {}".format(hour / 24, len(o["now"]), len(o["next"]), len(self.titles("?status=here")), **s))
+                say("{:>5.2f} {mb:>7.1f} {threads:>7} {files:>5} {db_mb:>7.1f} {log_lines:>6} {cpu_s:>7.1f} {notes_kb:>9.0f} {work_mb:>8.1f}  {}, {}, {}".format(hour / 24, len(o["now"]), len(o["next"]), len(self.titles("?status=here")), **s))
         # All is well again, and a day later nothing is left that should not be.
         self.world("trouble", method="DELETE")
         self.world("watching", method="DELETE")
@@ -175,7 +194,7 @@ class Week(Sofa):
         time.sleep(5)
         say("a day of peace later:")
         s = self.size()
-        say("      {mb:>7.1f} {threads:>7} {files:>5} {db_mb:>7.1f} {log_lines:>6} {cpu_s:>7.1f}".format(**s))
+        say("      {mb:>7.1f} {threads:>7} {files:>5} {db_mb:>7.1f} {log_lines:>6} {cpu_s:>7.1f} {notes_kb:>9.0f} {work_mb:>8.1f}".format(**s))
         stuck = [(x["title"]["title"], x["label"], x["said"], x["since"]) for x in self.orders()["now"] if x["since"] < ended - 86_400 and not x["question"]]
         self.assertEqual(stuck, [], "orders that go nowhere")
         self.assertEqual(self.health(), [], "nobody is in trouble any more")
@@ -198,6 +217,17 @@ class Week(Sofa):
         self.assertLessEqual(s["threads"], first["threads"] + 4)
         self.assertLessEqual(s["files"], first["files"] + 20)
         self.assertLess(len(log), 400 * ARGS.days, "the log is chatty")
+        if ARGS.own:
+            given = self.world("news")["given"]
+            say("the engine fetched {} uploads, {} articles, and {} of them twice".format(len(given), sum(g["articles"] for g in given.values()), sum(g["again"] for g in given.values())))
+            say("its notes never took more than {:.0f} KB, and where it works never lay more than {:.1f} MB".format(most[self.notes] / 1000, most[self.usenet.folder] / 1e6))
+            self.assertEqual({n: g for n, g in given.items() if g["anew"]}, {}, "uploads that were fetched twice")
+            # What is over has left nothing behind, neither in its notes nor where it works.
+            running = len(self.orders()["now"])
+            kept = [d for c in os.listdir(self.notes) if os.path.isdir(os.path.join(self.notes, c)) for d in os.listdir(os.path.join(self.notes, c))]
+            self.assertLessEqual(len(kept), running, kept)
+            there = [f for _, _, files in os.walk(self.usenet.folder) for f in files if not f.startswith(".")]
+            self.assertTrue(running or not there, there)
         self.no_strangers()
 
 
