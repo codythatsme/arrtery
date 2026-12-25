@@ -24,6 +24,7 @@ struct Hand {
     each_ns: u64 = 0                      // and how long an article takes to come in
     lone: bool = false                    // this server does not like several questions at once
     good: u64 = 0                         // articles since this connection was opened
+    partly: Vec<bool> = []                // what was answered of several questions, when not all of them were
 }
 
 fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64, nth: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
@@ -89,8 +90,10 @@ fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, pen: std.sync.Channel<b
     let (now, s) = (wall(), h.s)
     if r is .Err(_) && h.good == 0 && ahead.len() > 1 { h.lone = true }
     for e in ahead {
-        let blamed = first && r is .Err(_)
-        board.with { mut b => b.unserved(e, s, blamed, now) }
+        // Only when this connection brought nothing else before it broke. The next one is asked for the same article first.
+        let blamed = first && r is .Err(_) && h.good == 0
+        let heard: Vec<bool> = if first { std.mem.take(mut h.partly) } else { [] }
+        board.with { mut b => b.unserved(e, s, blamed, heard, now) }
         first = false
     }
     r?
@@ -137,21 +140,19 @@ fn blend(old: u64, new: u64) -> u64 { if old == 0 { new } else { old / 4 * 3 + n
 fn how_far_ahead(way_ns: u64, each_ns: u64) -> u64 { if each_ns == 0 { 2 } else { std.num.min(way_ns / each_ns + 2, MOST_AHEAD) } }
 
 /// Whether some articles are there. What it was asked and did not answer counts as not asked.
-fn Hand.hear_answers(h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, which: Vec<u64>) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
-    let there: Vec<bool> = []
-    let r = try {
-        for _ in which {
-            let said = c.reply(SILENCE_MS, h.server)?
-            match heard(said.code) {
-                .There => there.push(true)
-                .Lacking => there.push(false)
-                _ => fail barrier_in(said, h.server)
-            }
+fn Hand.hear_answers(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, key: u64, which: Vec<u64>) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+    h.partly = []
+    for _ in which {
+        let said = c.reply(SILENCE_MS, h.server)?
+        match heard(said.code) {
+            .There => h.partly.push(true)
+            .Lacking => h.partly.push(false)
+            _ => fail barrier_in(said, h.server)
         }
     }
     let (s, now) = (h.s, wall())
+    let there = std.mem.take(mut h.partly)
     board.with { mut b => b.told(key, which, there, s, now) }
-    r?
 }
 /// An answer in the middle of things that is no answer to what was asked.
 fn barrier_in(r: Reply, s: Server) -> Barrier {

@@ -283,10 +283,11 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
                 step_at = now + WATCH_NS
                 open_lists(own, board)?
                 for k in step(board) { write_kept(own, k)? }
-                if now >= used_at + ROOM_NS || board.with({ mut b => b.desks.any({ d => d.is_used_up() }) }) { used_at = now; write_used(own, board)? }
                 if board.with({ mut b => b.jobs.any({ j => !j.stage.is_over() }) }) { busy_at = now; ring(bell, 1) }
             }
             save(own, board, false)?
+            // That something is used up is written down at once, or the next life would fetch a little more.
+            if now >= used_at + ROOM_NS || board.with({ mut b => b.desks.any({ d => !d.counted && d.is_used_up() }) }) { used_at = now; write_used(own, board)? }
         }
         if r is .Err(e) { board.with { mut b => b.storage = .Some(e.clone()) } }
         if now > busy_at + LINGER_NS { return }
