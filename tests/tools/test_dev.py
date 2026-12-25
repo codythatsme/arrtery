@@ -72,12 +72,12 @@ class Dev(unittest.TestCase):
 
     def test_what_fetches_is_tested_with_both_downloaders(self):
         for name in ("fetching", "evening"):
-            self.write("tests/e2e/test_{}.py".format(name), "import os, unittest\nclass X(unittest.TestCase):\n    def test_it(self): print('with', os.environ.get('ARRTERY_USENET'))\n")
+            self.write("tests/e2e/test_{}.py".format(name), "import os, unittest\nclass X(unittest.TestCase):\n    def test_it(self): open('{0}-with-' + os.environ.get('ARRTERY_USENET', 'neither'), 'w').close()\n".format(name))
         code, said = self.dev("verify", **self.toolchains())
         self.assertEqual(code, 0, said)
         self.assertRegex(said, r"(?m)^ok    e2e-fetching ")
         self.assertRegex(said, r"(?m)^ok    own-fetching ")
-        self.assertIn("with own", (self.root / "out/logs/own-fetching.log").read_text())
+        self.assertEqual(sorted(p.name for p in self.root.glob("*-with-*")), ["evening-with-neither", "fetching-with-neither", "fetching-with-own"])
         self.assertNotIn("own-evening", said, "that one is for ./dev e2e --own")
         self.assertRegex(self.dev("e2e", "--own", **self.toolchains())[1], r"(?m)^ok    own-evening ")
 

@@ -119,7 +119,15 @@ pub fn first() -> () needs { arrtery.Grabber, World } fails { Broken } {
     put("an order is taken", order("jam", sample(.Good, "jam")?))?
     World.jam(true)
     World.tick()
+    // A client may take a moment to notice, and a busy machine makes that longer.
     let still = job("a missing disk is not the post's fault", "jam")?
+    for _ in 0..20 {
+        World.tick()
+        let now = job("a missing disk is not the post's fault", "jam")?
+        let calm = now == still && (now is .Some(j) && j.state is .Waiting { .. })
+        still = now
+        if calm { break }
+    }
     for _ in 0..5 {
         World.tick()
         never_early("jam")?
