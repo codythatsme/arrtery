@@ -217,9 +217,12 @@ fn drop_order(req: http.Request) -> http.Response needs { Asking, core.Ledger } 
     let then = asked_in(req)?.lookup("then") ?? "next"
     if then != "next" && then != "stop" { fail bad("then", "It is next or stop.") }
     let o = core.Ledger.get(id)? ?? { fail nobody }
-    if !o.is_live() || !core.cancel(id, Now.seconds())? { fail nobody }
+    if !o.is_live() { fail nobody }
     let open = o.units.filter({ u => !o.filled.contains(u) })
-    if then == "stop" { store.give_up_units(open, Now.seconds())? } else { store.look_soon(open)? }
+    // First, because whoever looks for these would order the next one the moment this one is over.
+    if then == "stop" { store.give_up_units(open, Now.seconds())? }
+    if !core.cancel(id, Now.seconds())? { fail nobody }
+    if then == "next" { store.look_soon(open)? }
     Calls.wake("grabber ${o.grabber.n}")
     Bell.changed(["titles", "orders", "title:${o.title.n}", "news", "overview"])
     done()

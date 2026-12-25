@@ -118,6 +118,18 @@ test "an order goes on where its grabber is again only when somebody still wants
         } }
     }
 }
+test "nothing is ordered that the owner let go of while somebody was still looking for it, unless they picked it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+        let t = library()?
+        assert want_title(t, .All, 4)?
+        let o = core.Order { title: t, made: 7, ..an_order(1, "p") }
+        give_up_units([core.UnitId { n: 1 }], 7)?
+        assert core.Ledger.open(o, a_parcel("p"), [], [])? is .None
+        let .Some(both) = core.Ledger.open(core.Order { units: [core.UnitId { n: 1 }, core.UnitId { n: 2 }], ..o.clone() }, a_parcel("p"), [], [])? else { return assert false }
+        assert core.cancel(both, 8)?
+        assert core.Ledger.open(core.Order { chosen: true, made: 9, prints: ["q"], ..o.clone() }, a_parcel("q"), [both], [])? is .Some(_)
+    } }
+}
 test "whoever took a title out by mistake and asks for it again may have the same upload" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
         let t = library()?
