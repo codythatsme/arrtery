@@ -124,6 +124,25 @@ class Articles(Ours):
         self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
 
 
+class NothingSaid(Ours):
+    """Nobody said where files should be while they come: beside the films, where nobody looks."""
+    def test_it_works_out_of_sight_beside_the_films(self):
+        settings = {k: v for k, v in self.usenet.settings().items() if k != "folder"}
+        self.assertTrue(self.api("POST", "/api/connections/try", {"part": "usenet", "settings": settings})["ok"])
+        self.api("PUT", "/api/connections/{}".format(self.ids["sabnzbd"]), {"part": "usenet", "settings": settings})
+        hidden = os.path.join(self.films, ".arrtery-downloads")
+        self.usenet.set(seconds=6)
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: os.path.isdir(hidden) and os.listdir(hidden))
+        # A look at the library in the middle of it finds no film that somebody would have to name.
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.settled()
+        self.assertEqual((self.recognition()["unclear"], len(self.api("GET", "/api/titles")["titles"])), ([], 1))
+        self.assertTrue(self.ready(id)["file"]["path"].startswith(self.films + "/Copperwing"))
+        self.eventually(lambda: not [f for _, _, files in os.walk(hidden) for f in files], what="nothing to be left there")
+        self.assertEqual([d for d in os.listdir(self.films) if not d.startswith(".")], ["Copperwing (2025)"])
+
+
 class InSecret(Ours):
     """As nearly everybody has it: nobody on the way reads what is fetched, or the password."""
     def test_a_film_comes_over_an_encrypted_line_and_no_stranger_is_believed(self):
