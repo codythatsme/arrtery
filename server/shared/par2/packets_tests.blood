@@ -140,3 +140,17 @@ test "a packet is found wherever it begins" {
         assert is_whole(sets_in([("x.par2", b)])[0])
     }
 }
+
+test "no two files of a set lie in one place, and none where another one has a folder" {
+    let f = Field.new()
+    let all: Vec<(str, Vec<u8>)> = []
+    for name in ["x", "x/b.mkv", "X/B.mkv", "é.nfo", "É.nfo", "y/z", "y"] { all.push((name.clone(), std.bytes.of_str(name))) }
+    let s = sets_in([("x.par2", write_set(f, all, 4, []).index())])[0].clone()
+    let names = s.files.map({ f => std.text.lower(f.name) })
+    for i in 0..names.len() { for k in 0..names.len() { if i != k { assert names[i] != names[k] && !names[i].starts_with("${names[k]}/") } } }
+    // Tens of thousands with one name are no work.
+    let (d, taken): (Draft, std.BTreeMap<str, u64>) = (Draft { id: Mark { low: 0, high: 0 }, files: std.BTreeMap.new(), sums: std.BTreeMap.new(), names: std.BTreeMap.new() }, std.BTreeMap.new())
+    let same = File { id: Mark { low: 0, high: 0 }, name: "x", bytes: 0, whole: Mark { low: 0, high: 0 }, front: Mark { low: 0, high: 0 } }
+    for _ in 0..20_000 { let _ = d.name_for(same, mut taken) }
+    assert taken.len() == 20_000
+}

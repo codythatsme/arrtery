@@ -20,20 +20,18 @@ fn Ring.next(mut r: Ring) -> bool {
     r.now += 1
     true
 }
-fn Ring.secret(mut r: Ring, way: Way, salt: [u8]) -> Secret fails { Trouble } {
+fn Ring.secret(mut r: Ring, way: Way, salt: [u8]) -> Secret needs { Folder } fails { Trouble } {
     if !r.any() { fail no_password() }
     for c in r.cut { if c.of == r.now && c.way == way && c.salt.view_of() == salt { return c.secret.clone() } }
     let word = r.words[r.now].clone()
+    let rounds = match way { .Rar4 => 18, .Rar5 { rounds } => rounds, .Seven { rounds } => if rounds == 0x3F { 0 } else { rounds }, .Zip { .. } => 12 }
+    if rounds > MOST_ROUNDS { fail unsafely("Its lock would take hours to open.") }
+    // Each file may have a lock of its own, and each password has to be tried at it.
+    Folder.toil(1 << rounds)?
     let secret = match way {
         .Rar4 => secret_of_rar4(word, salt)
-        .Rar5 { rounds } => {
-            if rounds > MOST_ROUNDS { fail unsafely("Its lock would take hours to open.") }
-            secret_of_rar5(word, salt, rounds)
-        }
-        .Seven { rounds } => {
-            if rounds > MOST_ROUNDS && rounds != 0x3F { fail unsafely("Its lock would take hours to open.") }
-            secret_of_7z(word, salt, rounds)
-        }
+        .Rar5 { rounds } => secret_of_rar5(word, salt, rounds)
+        .Seven { rounds } => secret_of_7z(word, salt, rounds)
         .Zip { size } => secret_of_zip(word, salt, size)
     }
     if r.cut.len() >= 64 { r.cut.clear() }
@@ -41,7 +39,7 @@ fn Ring.secret(mut r: Ring, way: Way, salt: [u8]) -> Secret fails { Trouble } {
     secret
 }
 /// The key with which `check` agrees. None of them does: `Locked`.
-fn Ring.checked(mut r: Ring, way: Way, salt: [u8], check: [u8]) -> Secret fails { Trouble } {
+fn Ring.checked(mut r: Ring, way: Way, salt: [u8], check: [u8]) -> Secret needs { Folder } fails { Trouble } {
     loop {
         let s = r.secret(way, salt)?
         if s.check.view_of() == check {

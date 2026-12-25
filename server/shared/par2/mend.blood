@@ -10,6 +10,8 @@ namespace par2
     blocks: u64 = 0                            // so many were worked out
     files: Vec<str> = []                       // those that were not right before
     left: Vec<str> = []                        // files that nobody needs any more, such as the pieces of one that was cut up
+    drawn: Vec<str> = []                       // others that blocks were taken out of. They may be more than a copy of a file: an
+                                               // archive that a file of the set lies in has all of its blocks
 }
 
 /// Makes all of it whole. `look`: what `par2.look` said of the same set. When this fails for want of recovery blocks, it
@@ -69,7 +71,7 @@ fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found
         let n = missing.len()
         if !set.is_clear() { fail Unmendable.Lacking { missing: n, spare: 0 } }
         // The table that says how to do it grows with the square of them.
-        if n * n * 2 > std.num.max(how.memory, 1_048_576) { fail arrtery.Snag { cause: .Setup, said: "So much is missing that mending it takes more memory than it may have." } }
+        if n * n * 2 > std.num.max(how.memory, 1_048_576) { fail Unmendable.TooMuch { missing: n } }
         let c = choose(mut set, f, [by[i] for i in missing], hands)?
         let job = Job { missing, spares: [set.spare[i].clone() for i in c.spares], mixer: Mixer.new(f, c.recipe, c.exponents), hands, memory: how.memory }
         if job.run(set, mut look, blocks, by, mut made)? is .Some(found) { return found }
@@ -338,12 +340,22 @@ fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs
     for s in look.spots { if s is .Some(p) { taken[p.source] = true } }
     for i in 0..look.sources.len() {
         if !taken[i] { continue }
+        let x = look.sources[i]
         // Pieces of ours, and copies under other names, that something else has taken the place of.
-        for p in look.sources[i].parts {
-            if !set.files.any({ f => f.name == p.name }) && !set.others.any({ f => f.name == p.name }) && !names.any({ n => n.0 == p.name }) && !out.left.contains(p.name) { out.left.push(p.name.clone()) }
+        let copy = set.files.any({ f => f.bytes == x.bytes || (x.parts.len() > 1 && std.text.eq_ignore_ascii_case((piece_in(x.parts[0].name) ?? ("", 0)).0, f.name)) })
+        for p in x.parts {
+            if set.files.any({ f => f.name == p.name }) || set.others.any({ f => f.name == p.name }) || names.any({ n => n.0 == p.name }) || out.left.contains(p.name) || out.drawn.contains(p.name) { continue }
+            if copy { out.left.push(p.name.clone()) } else { out.drawn.push(p.name.clone()) }
         }
     }
     out
+}
+/// Gives whole files the names that the set has for them, when there is not enough to mend the others.
+pub fn put_names_right(set: Set, look: Look) -> () needs { Folder } fails { arrtery.Snag } {
+    let names: Vec<(str, str)> = []
+    for i in 0..set.files.len() { if look.files[i] is .Named { name } { names.push((name.clone(), set.files[i].name.clone())) } }
+    let made: Vec<str> = []
+    rename_all(names, look, mut made)?
 }
 /// For each file the one that only needs a few blocks put into it, or another name, or nothing.
 fn homes_of(set: Set, look: Look, blocks: Vec<Block>, nth: Vec<Option<u64>>) -> Vec<Option<u64>> {

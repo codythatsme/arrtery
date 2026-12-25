@@ -566,6 +566,8 @@ def samples():
         "rar4-volumes": (rar4(files, volume=v), "", files),
         "rar4-old-names": (rar4(files, volume=v, old=True), "", files),
         "rar4-locked": (rar4(files, volume=v, password="lantern"), "lantern", files),
+        # The last volume has nothing in it but the end of the film.
+        "rar4-locked-film": (rar4([("film.mkv", film)], volume=v, password="lantern"), "lantern", [("film.mkv", film)]),
         "rar4-locked-names": (rar4(files, volume=v, password=LONG, names=True), LONG, files),
         "7z-copy": (seven(files, how="copy", volume=v), "", files),
         "7z-lzma": (seven(big, how="lzma"), "", big),

@@ -49,3 +49,12 @@ test "BLAKE2sp, whatever pieces it comes in" (seed: u64) {
     }
     assert whole.finish() == pieces.finish()
 }
+
+test "a lock with more rounds than any program makes is not tried" {
+    provide { Folder.InMemory(Shelf {}) } {
+        for (way, fine) in [(Way.Rar5 { rounds: 12 }, true), (Way.Rar5 { rounds: 21 }, false), (Way.Rar5 { rounds: 255 }, false), (Way.Seven { rounds: 12 }, true), (Way.Seven { rounds: 21 }, false), (Way.Seven { rounds: 62 }, false), (Way.Seven { rounds: 0x3F }, true)] {
+            let r = Ring.new(["x"], .None)
+            assert (try r.secret(way, b"salt")).is_ok() == fine
+        }
+    }
+}

@@ -9,6 +9,7 @@ pub struct Shelf {
     keep: bool = true                 // false: what comes out is counted and thrown away
     stop: u64 = 1_000_000_000         // `Stopped` at this `note`
     room: u64 = 1_000_000_000_000     // the disk is full after so many bytes
+    rounds: u64 = MOST_TOIL           // so many are made to open locks, and no more
     notes: u64 = 0
     put: u64 = 0
     last: str = ""                    // the last work that was noted, when `keep`
@@ -35,6 +36,14 @@ pub layer Folder.InMemory(shelf: Shelf): Folder, Memory {
     fn put(name: str, at: u64, bytes: [u8]) -> () fails { Trouble } {
         let fine = all.with { mut s => s.write(name, at, bytes) }
         if !fine { fail Trouble { what: .Disk, said: "The disk is full." } }
+    }
+    fn toil(rounds: u64) -> () fails { Trouble } {
+        let fine = all.with { mut s =>
+            let fine = s.rounds >= rounds
+            if fine { s.rounds -= rounds }
+            fine
+        }
+        if !fine { fail worn_out() }
     }
     fn remove(name: str) -> () { all.with { mut s => s.made.retain({ h => h.name != name }) } }
     fn note(work: Work) -> () fails { Trouble } {

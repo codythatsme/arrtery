@@ -13,6 +13,9 @@ pub shareable service Folder {
     /// already is ours, from before we were stopped: it begins anew, unless `goes_on`. Never executable, whatever it is.
     fn make(name: str, size: u64, goes_on: bool) -> () fails { Trouble }
     fn put(name: str, at: u64, bytes: [u8]) -> () fails { Trouble }
+    /// Said before a key is made of a password, which takes so many rounds. A post may have ten thousand locks, and fifty
+    /// passwords to try at each. Whoever has had enough of it fails with `Unsafe`.
+    fn toil(rounds: u64) -> () fails { Trouble }
     /// Something that was made here and is needed no longer. It may be gone already.
     fn remove(name: str) -> () fails { Trouble }
     /// Called behind every piece, many times in a second. Whoever keeps `work`, and has flushed what was put, can go on from
@@ -21,8 +24,8 @@ pub shareable service Folder {
 }
 
 /// Why it does not go on. `file` is what it lies in, where that is known.
-@derive(Eq, Show) pub struct Trouble { what: What, said: str, file: str = "" }
-@derive(Copy, Eq, Show) pub enum What {
+@derive(Eq, Show, std.Json) pub struct Trouble { what: What, said: str, file: str = "" }
+@derive(Copy, Eq, Show, std.Json) pub enum What {
     Missing     // a volume is not there
     Damaged     // it is there and does not say what it should
     Locked      // none of the passwords fits, or there are none
@@ -33,6 +36,9 @@ pub shareable service Folder {
     Stopped     // somebody said so in `note`
 }
 
+/// So many rounds are a minute or two of one processor, and more than any honest post takes.
+pub const MOST_TOIL: u64 = 268_435_456
+pub fn worn_out() -> Trouble { unsafely("Its locks would take hours to open.") }
 fn damaged(said: str, file: str) -> Trouble { Trouble { what: .Damaged, said: said.clone(), file: file.clone() } }
 fn foreign(said: str) -> Trouble { Trouble { what: .Foreign, said: said.clone() } }
 fn unsafely(said: str) -> Trouble { Trouble { what: .Unsafe, said: said.clone() } }

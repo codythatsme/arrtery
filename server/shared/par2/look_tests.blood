@@ -242,3 +242,21 @@ test "nobody goes over every byte of a file that only has another name and a dam
         provide { Bytes.These(files), Watch.Hurried } { assert (look(set_of(m, false), listing(files), How {})?).missing() == 1 }
     }
 }
+
+/// A set of one file of noughts, with these sums.
+fn of_noughts(blocks: u64, sums: Vec<Sum>) -> Set {
+    let none = Mark { low: 0, high: 0 }
+    Set { id: none, block: 16, blocks, files: [File { id: none, name: "x.bin", bytes: blocks * 16, whole: none, front: none, blocks, sums: sums.clone() }] }
+}
+test "thousands of blocks with one CRC-32 are no work, whether they are the same or only say so" {
+    provide { std.tasks.PoolTasks } {
+        let n = 32_768u64
+        let one = sum_at(nothing(16), 0, 16)
+        let there: Vec<(str, Vec<u8>)> = [("y.bin", nothing(n * 16 + 3)), ("z.bin", nothing(n * 16 + 5))]
+        let all = at_once(of_noughts(n, Vec.filled(n, one)), there)
+        assert all.missing() == 0
+        // Somebody made them up, so that every byte would have to be compared with each of them.
+        let none = at_once(of_noughts(n, [ Sum { md5: Mark { low: i, high: 7 }, crc: one.crc } for i in 0..n ]), there)
+        assert none.missing() == n
+    }
+}
