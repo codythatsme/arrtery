@@ -31,7 +31,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
-| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read; `torrents`, what is in a torrent and how long it is shared; `nzb`, what a post on Usenet is made of; `yenc`, how its articles carry files. They have no more access than an extension has. | `arrtery` |
+| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read; `torrents`, what is in a torrent and how long it is shared; `nzb`, what a post on Usenet is made of; `yenc`, how its articles carry files; `par2`, which tells whether files came whole and mends them; `unpack`, which takes archives apart. They have no more access than an extension has. | `arrtery` |
 | `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents`, `nzb`, `yenc`, `par2`, `unpack` |
 | `app` | Wiring. The one package that names extensions. | all |
 
@@ -128,6 +128,34 @@ Three extensions, and nothing in `core` knows what a torrent is: `torznab` finds
 - **One that nobody has** waits with `Supply`, whatever its site said about how many share it. Somebody who promises and sends nothing does not make it look alive (`Notes.gets_nowhere`). After ten minutes another is tried beside it, and after six hours it is given up, a day or three for what matters less.
 - **A source looks into what it hands over.** A `.torrent` has to hold a video of about the size that was promised. A magnet link says nothing, so the same is asked as soon as somebody has told the program what is in it.
 - **A folder that was one order's own stays behind empty**, weeks after arrtery let go of what was in it. Once a day `app.clear_husks` removes those whose order has been over for a day. No grabber has to know of it.
+
+## Files that came damaged
+
+What is posted on Usenet loses pieces, so most posts bring `.par2` files: a few more blocks than there are, from which any that are missing can be worked out, whichever they are. `server/shared/par2` reads and uses them, by the [specification](https://parchive.github.io/doc/Parity%20Volume%20Set%20Specification%20v2.0.html) and without any other program's source. It touches no disk: whoever uses it hands it `Bytes`, a `Folder` to change, and a `Watch` that hears how far it is and may say stop.
+
+```
+read_sets(there) ─▶ Set ─ look(set, there) ─▶ Look ─ mend(set, look) ─▶ Mended
+                                                │                        │
+                 enough(volumes, look.missing())┘      Lacking { missing, spare }: fetch more, and go on from there
+```
+
+- **What is known is not read again.** Whoever fetched a file knows the checksum of each piece. Put together (`There.pieces`) they are the checksum of the file, and what did not come says which blocks are missing. So of a download without a flaw only the first 16 KB of each file are read, to know which is which, and of one with a hole in it everything is read once, while it is mended.
+- **Names mean little.** A file is known by its beginning, then by its name, then by its blocks. Files under other names, pieces of one that somebody cut up (`.001`, `.002`) and blocks that moved because bytes are missing or too many are found. That last one goes over every byte, so it is done only while there are not enough recovery blocks for what is missing.
+- **Proven, then placed.** Every block that is read is held against its CRC-32, and every block that was worked out against its MD5. As all the others went into it, that proves those too. Until then it is in memory or in a file of its own. Then it is written over what was damaged, which was of no use, and nothing else in the file is touched. A file that has to be put together is written beside and gets its name when it is whole. So it can be ended at any moment, and whoever looks again goes on from what is there.
+- **As much memory as it may have** (`How.memory`, 256 MB). When what is missing does not fit, the first stretch of every block is worked on, then the second. Nothing is read twice for that. And as many processors as it may have (`How.hands`, half of them), in portions of some milliseconds, so that everything else in arrtery gets its turn.
+- **Nothing in a set is believed because it says so.** A packet has to lie within its file and have its checksum, numbers are held against what can be before memory is asked for, a name cannot lead out of the folder, and checksums that are never right are looked into only so often.
+
+The work itself is counting in a field of 65,536 elements, and is done without special instructions: `planes.blood` says how. Measured with a film of 20 GB in blocks of 4 MB that was made up in memory (`server/shared/par2/weigh`, on a fast desktop processor):
+
+| blocks that are missing | with five processors | with one |
+|---|---|---|
+| 1 | 17,400 MB/s | 5,100 MB/s |
+| 10 | 8,000 MB/s | 2,000 MB/s |
+| 100 | 1,100 MB/s | 280 MB/s |
+| not known, so everything is read and checked | 3,300 MB/s | 860 MB/s |
+| bytes missing in the middle, for what lies behind until the next block is found | | 470 MB/s |
+
+`tools/world/par2.py` writes such sets for tests. It shares nothing with the code above, and its packets are the same, byte for byte, as those of a program that everybody uses.
 
 ## Looking and fetching
 

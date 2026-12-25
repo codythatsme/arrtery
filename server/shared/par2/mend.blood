@@ -16,7 +16,7 @@ namespace par2
 /// goes on from there with more of them: `set` and `look` know by then what was no good.
 pub fn mend(mut set: Set, mut look: Look, how: How) -> Mended needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Snag, Stopped } {
     let made: Vec<str> = []                    // files that are not finished
-    errdefer { for name in made.clone() { Folder.remove(name) catch { arrtery.Snag { .. } => {} } } }
+    errdefer { for name in made.clone() { Folder.remove(name) ?? {} } }
     let found = work_out(mut set, mut look, how, mut made)?
     place(set, look, found, mut made)?
 }
@@ -99,12 +99,12 @@ fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs
             }
             Watch.went(.Mending, 0, 1)?
         }
-        if good.len() < n { fail Unmendable.Lacking { missing: n, spare: good.len() } }
+        if good.len() < n { fail Unmendable.Lacking { missing: missing.len(), spare: std.num.min(good.len(), missing.len() - 1) } }
         let exponents = [set.spare[i].exponent for i in good]
         if solve(f, missing, exponents, hands) is .Some(r) { return Chosen { recipe: r, spares: [good[t] for t in r.takes], exponents } }
         // They say the same thing twice.
-        n += 1
         if next >= set.spare.len() { fail Unmendable.Lacking { missing: missing.len(), spare: missing.len() - 1 } }
+        n += 1
     }
 }
 struct Chosen { recipe: Recipe, spares: Vec<u64>, exponents: Vec<u16> }
