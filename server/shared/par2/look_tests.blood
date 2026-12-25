@@ -187,11 +187,42 @@ test "a set without checksums of the blocks still knows its files" {
 test "checksums that are never right do not keep it reading for ever" {
     provide { std.tasks.PoolTasks } {
         // Every window of zeros has the CRC-32 of this block, and none its MD5.
-        let m = write_set(Field.new(), [("a.bin", noise(1, 4_096))], 1_024, [])
+        let m = write_set(Field.new(), [("a.bin", noise(1, 65_536))], 1_024, [])
         let s = set_of(m, false)
         s.files[0].sums[2] = Sum { md5: Mark { low: 1, high: 2 }, crc: std.hash.crc32(nothing(1_024)) }
         let files: Vec<(str, Vec<u8>)> = [("a.bin", joined([noise(9, 100), nothing(200_000)]))]
         let (l, read) = seen(s, files, listing(files))
-        assert l.missing() == 4 && read < 30_000_000
+        assert l.missing() == 64 && read < 2_000_000
+    }
+}
+test "a file of the right name and length that begins otherwise is not taken for what it is called" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let files = m.files.clone()
+        files[0].1 = noise(50, 40_000)
+        let there = listing(files)
+        there[0] = fetched("Tide/one.bin", files[0].1, 700, [50])
+        assert seen(s, files, there).0.missing() == 40
+    }
+}
+test "two files behind each other in one" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let s = set_of(m, false)
+        let files: Vec<(str, Vec<u8>)> = [("both.bin", joined([noise(1, 77), m.files[0].1.clone(), m.files[1].1.clone(), m.files[3].1.clone()])), ("empty.nfo", [])]
+        let l = at_once(s, files)
+        // A file that is shorter than a block has nothing to be found by when it stands in the middle.
+        assert l.missing() == 1 && honest(m, s, files, l) && state(s, l, "Tide/one.bin") == .Apart && state(s, l, "three.bin") == .Apart && state(s, l, "two.bin") == .Gone
+    }
+}
+layer Watch.Hurried: Watch { fn went(step: Step, done: u64, of: u64) -> () fails { Stopped } { if step == .Searching { fail Stopped {} } } }
+test "nobody goes over every byte of a file that only has another name and a damaged beginning" {
+    provide { std.tasks.PoolTasks } {
+        let m = some_set()
+        let files = m.files.clone()
+        files[0].0 = "3f9c.bin"
+        files[0].1[0] = files[0].1[0] ^ 1
+        provide { Bytes.These(files), Watch.Hurried } { assert (look(set_of(m, false), listing(files), How {})?).missing() == 1 }
     }
 }

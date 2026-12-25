@@ -1,7 +1,7 @@
 namespace par2
 
 /// A folder in memory. It may break when somebody has written so often.
-struct Shed { files: std.BTreeMap<str, Vec<u8>>, breaks: u64 = 0, touched: u64 = 0, said: Vec<str> = [] }
+struct Shed { files: std.BTreeMap<str, Vec<u8>>, breaks: u64 = 0, touched: u64 = 0, said: Vec<str> = [], loose: Vec<str> = [] }   // loose: written, and not on the disk yet
 fn broken() -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "The disk is full." } }
 fn Shed.touch(mut s: Shed) -> bool {
     s.touched += 1
@@ -19,6 +19,7 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
             if s.files.contains(name) { s.said.push("$name was there already") }
             let no = s.touch()
             if !no { s.files.insert(name.clone(), Vec.filled(bytes, 0)) }
+            if !s.loose.contains(name) { s.loose.push(name.clone()) }
             no
         }
         if no { fail broken() }
@@ -31,21 +32,33 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
                 while all.len() < at + bytes.len { all.push(0) }
                 for i in 0..bytes.len { all[at + i] = bytes[i] }
                 s.files.insert(name.clone(), all)
+                if !s.loose.contains(name) { s.loose.push(name.clone()) }
             }
             no
         }
         if no { fail broken() }
     }
-    fn flush(name: str) -> () fails { arrtery.Snag } { if std.sync.Shared.with_mutex(s, { mut s => s.touch() }) { fail broken() } }
+    fn flush(name: str) -> () fails { arrtery.Snag } {
+        let no = std.sync.Shared.with_mutex(s) { mut s =>
+            let no = s.touch()
+            if !no { s.loose.retain({ l => l != name }) }
+            no
+        }
+        if no { fail broken() }
+    }
     fn rename(from: str, to: str) -> () fails { arrtery.Snag } {
         let no = std.sync.Shared.with_mutex(s) { mut s =>
             let no = s.touch()
+            if s.loose.contains(from) { s.said.push("$from got its name before it was on the disk") }
             if !no { if s.files.remove(from) is .Some(all) { s.files.insert(to.clone(), all) } else { s.said.push("$from is not there") } }
             no
         }
         if no { fail broken() }
     }
-    fn remove(name: str) -> () { std.sync.Shared.with_mutex(s) { mut s => let _ = s.files.remove(name) } }
+    fn remove(name: str) -> () { std.sync.Shared.with_mutex(s) { mut s =>
+            let _ = s.files.remove(name)
+            s.loose.retain({ l => l != name })
+        } }
 }
 
 /// How it ended, and what is in the folder then.
@@ -76,6 +89,7 @@ fn put_right(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, breaks:
         }
     }
     let out = std.sync.Shared.with_mutex(s) { mut s => After { end: .Broke, files: s.files.entries_cloned(), said: s.said.clone(), touched: s.touched } }
+    if end is .Fine { .. } { std.sync.Shared.with_mutex(s) { mut s => for l in s.loose { out.said.push("$l is not on the disk") } } }
     out.end = move end
     std.sync.Shared.release_mutex(move s)
     out
@@ -259,7 +273,7 @@ test "a file that only lacks the zeros at its end gets them" {
 }
 test "when the disk breaks at any moment nothing is worse than it was, and the next time it works" {
     provide { std.tasks.PoolTasks } {
-        let m = some_set()
+        let m = write_set(Field.new(), three_files(), 4_096, [0, 1])
         let files = m.files.clone()
         files[0].1[5_000] = files[0].1[5_000] ^ 0x80
         files[0].1[9_000] = files[0].1[9_000] ^ 0x80
@@ -268,10 +282,11 @@ test "when the disk breaks at any moment nothing is worse than it was, and the n
         let _ = files.remove(2)?
         let all = with_volumes(m, files, 2)
         let whole = put_right(all, listing(all), 4_096, 0)
-        assert count(whole) == 2 && whole.touched > 7
+        assert count(whole) == 2 && whole.said.is_empty() && whole.touched > 14 && !whole.files.any({ f => f.0.contains("mending") })
         for breaks in 1..=whole.touched {
             let a = put_right(all, listing(all), 4_096, breaks)
-            assert a.end == .Broke && !a.files.any({ f => f.0.starts_with(".par2") })
+            // Something of its own is left only when that is all of a file, on the way from one name to another.
+            assert a.end == .Broke && a.files.all({ f => !f.0.contains("mending") || m.files.any({ w => w.1 == f.1 }) })
             let again = put_right(a.files, listing(a.files), 1_000_000, 0)
             assert again.has(m.files) && again.said.is_empty()
         }
