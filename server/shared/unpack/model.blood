@@ -1,4 +1,4 @@
-/// PPMd, variant H, with the range coder of RAR: after Ppmd7.c by Igor Pavlov, which is in the public domain, and the work of
+/// PPMd, variant H, with the range coders of RAR and of 7z: after Ppmd7.c by Igor Pavlov, which is in the public domain, and the work of
 /// Dmitry Shkarin that it is based on, which is too. It keeps a tree of what followed on what in one block of memory, and has
 /// to come to the very same tree as the one who packed, down to how that block is shared out.
 ///
@@ -43,6 +43,7 @@ struct Model {
     range: u32 = 0
     bottom: u32 = 0
     at: u64 = 0
+    seven: bool = false               // 7z's range coder has no bottom, and one byte in front
 }
 const STEPS: u64 = 38
 const TOP: u32 = 0x0100_0000
@@ -444,7 +445,7 @@ fn Model.next(mut x: Model) -> () {
 // ---- the range coder
 
 fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
-    x.at = at
+    x.at = if x.seven { at + 1 } else { at }
     x.bottom = 0
     x.range = 0xFFFF_FFFF
     x.code = 0
@@ -462,11 +463,14 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
     ((x.code - x.bottom) / x.range).to_u64()
 }
 @inline(always) @overflow(wrap) fn Model.took(mut x: Model, src: [u8], from: u64, n: u64) -> () {
-    x.bottom = x.bottom + from.to_u32() * x.range
+    if x.seven { x.code = x.code - from.to_u32() * x.range } else { x.bottom = x.bottom + from.to_u32() * x.range }
     x.range = x.range * n.to_u32()
+    x.settle(src)
+}
+@inline(always) @overflow(wrap) fn Model.settle(mut x: Model, src: [u8]) -> () {
     while x.range != 0 {
         if x.bottom ^ (x.bottom + x.range) >= TOP {
-            if x.range >= 0x8000 { break }
+            if x.seven || x.range >= 0x8000 { break }
             x.range = (0 - x.bottom) & 0x7FFF
         }
         x.code = x.code << 8 | x.read(src)
@@ -527,6 +531,7 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
         let i = (often - 1) * 64 + x.success + (if around == 0 { 0 } else if around == 1 { 2 } else if around < 11 { 4 } else { 6 }) + x.high
             + (if letter >= 0x40 { 16 } else { 0 }) + (if x.run < 0 { 32 } else { 0 })
         let p = x.one[i & 8_191].to_u64()
+        let whole = x.range
         if x.share(0x4000) < p {
             x.took(src, 0, p)
             x.one[i & 8_191] = (p + 128 - (p + 32 >> 7)).to_u16()
@@ -537,7 +542,13 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
             x.next()
             return .Some(letter)
         }
-        x.took(src, p, 0x4000 - p)
+        if x.seven {
+            // Here the second of the two gets what is left over as well.
+            let first = x.range * p.to_u32()
+            x.code = x.code - first
+            x.range = whole - first
+            x.settle(src)
+        } else { x.took(src, p, 0x4000 - p) }
         p -= p + 32 >> 7
         x.one[i & 8_191] = p.to_u16()
         x.escape = ESCAPES[p >> 10 & 15].to_u64()
@@ -602,5 +613,37 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
         if k < 400 { x.seen[k].sum = x.seen[k].sum + all.to_u32() & 0xFFFF }
         for i in 0..n { x.masked[x.byte(first + i * 6)] = true }
         gone = n
+    }
+}
+
+/// PPMd as 7z has it: nothing but letters.
+fn unmodel(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+    let (order, size) = (byte_at(about, 0), le(about, 1, 4))
+    if about.len < 5 || order < 2 || order > 64 || size < 2_048 || size > 0xFFFF_FFD0 { fail foreign("It is packed as PPMd in a way of its own.") }
+    if size > memory { fail too_much("It wants ${size >> 20} MB of memory.") }
+    let m = Model.new(order, size)
+    m.seven = true
+    f.want(5)?
+    if f.left() < 5 || f.view()[0] != 0 { fail f.broken() }
+    m.start(f.ahead(), 0)
+    f.at += 5
+    let (end, out, past) = (d.still(), std.bytes.Bytes.new(), 0u64)
+    let done: u64 = 0
+    while done < end {
+        if f.left() < 1_024 { f.more()? }
+        let there = f.left()
+        let stop = if f.ended { there } else { there - 1_024 }
+        m.at = 0
+        out.clear()
+        while done < end && m.at <= stop && out.len() < FLUSH {
+            let Some(c) = m.letter(f.ahead()) else { fail f.broken() }
+            out.push_byte(c.to_u8())
+            done += 1
+        }
+        let used = least(m.at, there)
+        past += m.at - used
+        if past > 16 { fail f.broken() }
+        f.at += used
+        d.take(mut w, out)?
     }
 }
