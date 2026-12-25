@@ -1,0 +1,127 @@
+/// The bench as those who mend and those who unpack want to see it: one folder with files that go by their names. Files stay
+/// open for a while, because both go to and fro between many of them.
+namespace usenet
+
+/// How many stay open at once.
+const OPEN_FILES: u64 = 48
+
+struct Drawer { all: Vec<(arrtery.Spot, arrtery.Sheet)> = [] }
+fn empty_drawer() -> std.sync.Mutex<Drawer> { std.sync.Mutex.new(Drawer {}) }
+fn shut_drawer(move d: std.sync.Mutex<Drawer>) needs { arrtery.Bench } { for x in std.sync.Mutex.into_inner(move d).all { arrtery.Bench.close(x.1) } }
+
+/// `size`: it is made when it is not there, and so long at least. `.None`: it has to be there.
+fn sheet_at(d: std.sync.Mutex<Drawer>, at: arrtery.Spot, size: Option<u64>) -> arrtery.Sheet needs { arrtery.Bench } fails { arrtery.Snag } {
+    let held: Option<arrtery.Sheet> = d.with { mut d => if d.all.find({ x => x.0 == at }) is .Some(x) { .Some(x.1) } else { .None } }
+    if held is .Some(s) { return s }
+    let s = match size {
+        .Some(n) => arrtery.Bench.open(at, n)?
+        .None => arrtery.Bench.find(at)? ?? { fail arrtery.Snag { cause: .Storage, said: "${arrtery.last_of(at.path)} is not there any more." } }
+    }
+    let (use_this, shut): (arrtery.Sheet, Option<arrtery.Sheet>) = d.with { mut d => {
+        if d.all.find({ x => x.0 == at }) is .Some(x) { (x.1, .Some(s)) } else {
+            d.all.push((at.clone(), s))
+            (s, if d.all.len() > OPEN_FILES && d.all.try_remove(0) is .Some(old) { .Some(old.1) } else { .None })
+        }
+    } }
+    if shut is .Some(x) { arrtery.Bench.close(x) }
+    use_this
+}
+/// It gets another name, goes, or is made anew.
+fn put_away(d: std.sync.Mutex<Drawer>, at: arrtery.Spot) needs { arrtery.Bench } {
+    let gone: Vec<arrtery.Sheet> = d.with { mut d => {
+        let out = d.all.filter({ x => x.0 == at }).map({ x => x.1 })
+        d.all.retain({ x => x.0 != at })
+        out
+    } }
+    for s in gone { arrtery.Bench.close(s) }
+}
+fn piece_at(d: std.sync.Mutex<Drawer>, at: arrtery.Spot, from: u64, n: u64, mut into: std.bytes.Bytes) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let _ = arrtery.Bench.read(sheet_at(d, at, .None)?, from, n, mut into)?
+}
+
+/// Whoever waits for the end of it: whether to go on, and how far it is.
+shareable service Patience {
+    fn stop() -> bool
+    /// Words for people.
+    fn doing(said: str)
+}
+
+/// For par2. All names are below `top`.
+layer Repairs(top: arrtery.Spot): par2.Bytes, par2.Folder, par2.Watch needs { arrtery.Bench, Patience } {
+    let open: std.sync.Mutex<Drawer> = empty_drawer()
+    defer shut_drawer(move open)
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+        let b = std.bytes.Bytes.with_capacity(n)
+        piece_at(open, top.below(name), at, n, mut b)?
+        std.bytes.Bytes.into_vec(move b)
+    }
+    fn create(name: str, bytes: u64) -> () fails { arrtery.Snag } {
+        put_away(open, top.below(name))
+        arrtery.Bench.remove(top.below(name))?
+        let _ = sheet_at(open, top.below(name), .Some(bytes))?
+    }
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(sheet_at(open, top.below(name), .Some(0))?, at, bytes)? }
+    fn flush(name: str) -> () fails { arrtery.Snag } { arrtery.Bench.settle(sheet_at(open, top.below(name), .Some(0))?)? }
+    fn rename(from: str, to: str) -> () fails { arrtery.Snag } {
+        put_away(open, top.below(from))
+        put_away(open, top.below(to))
+        arrtery.Bench.rename(top.below(from), top.below(to))?
+    }
+    fn remove(name: str) -> () fails { arrtery.Snag } {
+        put_away(open, top.below(name))
+        arrtery.Bench.remove(top.below(name))?
+    }
+    fn went(step: par2.Step, done: u64, of: u64) -> () fails { par2.Stopped } {
+        if Patience.stop() { fail par2.Stopped {} }
+        Patience.doing(match step { .Checking | .Searching => "Checking what came", .Mending | .Placing => "Repairing it" })
+    }
+}
+
+/// Where unpacking can go on after a crash is written down this often. Everything that came out is settled before.
+const NOTE_NS: u64 = 5_000_000_000
+struct Outputs { made: Vec<str> = [], noted: u64 }
+
+/// For unpack. What came is in `from`, and what comes out goes into `to`. `keep` writes down how far it is.
+layer Unpacking(from: arrtery.Spot, to: arrtery.Spot): unpack.Folder needs { arrtery.Bench, Patience, Notebook, std.sys.Clock } {
+    let open: std.sync.Mutex<Drawer> = empty_drawer()
+    defer shut_drawer(move open)
+    let since: std.sync.Mutex<Outputs> = no_outputs()
+    defer forget_outputs(move since)
+    fn size(file: unpack.File) -> u64 fails { unpack.Trouble } { try { arrtery.Bench.size(sheet_at(open, place_of(from, to, file), .None)?)? } catch { e => fail no_disk(e) } }
+    fn piece(file: unpack.File, at: u64, n: u64, mut into: std.bytes.Bytes) -> () fails { unpack.Trouble } { piece_at(open, place_of(from, to, file), at, n, mut into) catch { e => fail no_disk(e) } }
+    fn make(name: str, size: u64, goes_on: bool) -> () fails { unpack.Trouble } {
+        try {
+            if !goes_on {
+                put_away(open, to.below(name))
+                arrtery.Bench.remove(to.below(name))?
+            }
+            let _ = sheet_at(open, to.below(name), .Some(0))?
+        } catch { e => fail no_disk(e) }
+    }
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { unpack.Trouble } {
+        try { arrtery.Bench.write(sheet_at(open, to.below(name), .Some(0))?, at, bytes)? } catch { e => fail no_disk(e) }
+        since.with { mut o => if !o.made.contains(name) { o.made.push(name.clone()) } }
+    }
+    fn remove(name: str) -> () fails { unpack.Trouble } {
+        put_away(open, to.below(name))
+        arrtery.Bench.remove(to.below(name)) catch { e => fail no_disk(e) }
+        since.with { mut o => o.made.retain({ m => m != name }) }
+    }
+    fn note(work: unpack.Work) -> () fails { unpack.Trouble } {
+        if Patience.stop() { fail unpack.Trouble { what: .Stopped, said: "" } }
+        let now = std.sys.Clock.now()
+        let due: Vec<str> = since.with { mut o => if now < o.noted + NOTE_NS { [] } else { o.noted = now; std.mem.take(mut o.made) } }
+        if due.is_empty() { return }
+        try {
+            for name in due { arrtery.Bench.settle(sheet_at(open, to.below(name), .Some(0))?)? }
+            Notebook.write(work.write())?
+        } catch { e => fail no_disk(e) }
+    }
+}
+/// Where it is written down how far unpacking is.
+shareable service Notebook { fn write(work: str) -> () fails { arrtery.Snag } }
+
+fn no_outputs() -> std.sync.Mutex<Outputs> needs { std.sys.Clock } { std.sync.Mutex.new(Outputs { noted: std.sys.Clock.now() }) }
+fn forget_outputs(move o: std.sync.Mutex<Outputs>) { let _ = std.sync.Mutex.into_inner(move o) }
+fn place_of(from: arrtery.Spot, to: arrtery.Spot, f: unpack.File) -> arrtery.Spot { if f.made { to.below(f.name) } else { from.below(f.name) } }
+fn no_disk(e: arrtery.Snag) -> unpack.Trouble { unpack.Trouble { what: .Disk, said: e.said.clone() } }

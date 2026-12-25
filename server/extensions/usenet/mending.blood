@@ -1,0 +1,312 @@
+/// From the last article to a folder that is handed over: is all of it right, mend what is not, take it apart, leave out what
+/// nobody wants, and give it to the core in one step. One post after the other, beside whatever is fetched meanwhile.
+namespace usenet
+
+/// So much of a disk is left alone, whatever happens.
+const SPARE_ROOM: u64 = 1_000_000_000
+/// What repairing may hold in memory at once.
+const MEMORY: u64 = 134_217_728
+
+/// How it ended.
+enum End {
+    Whole { folder: str, size: u64 }
+    More { blocks: u64, each: u64 }       // so many more blocks are needed for repairs, and how large they are
+    Bad { fault: arrtery.Fault }
+    Later { on: arrtery.Snag }            // something on our side is in the way
+    Stopped
+}
+
+/// Mends and unpacks whatever is ready for it, for as long as there is a shift.
+fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+    while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
+        let next: Option<Kept> = board.with { mut b => b.to_mend() }
+        if next is .None { std.sys.Clock.sleep(std.time.millis(200)); continue }
+        if next is .Some(k) {
+            let key = board.with { mut b => if b.by_id(k.id) is .Some(i) { b.jobs[i].key } else { 0 } }
+            let end = try { provide { Watched(board, key), Written(own, board, key) } { mend_one(own, k, board, key)? } } catch { e => .Later { on: e } }
+            settle_end(own, board, key, end)
+            ring(bell, 64)
+        }
+    }
+}
+/// It goes on while the job is there and nobody told us to stop.
+layer Watched(board: std.sync.Mutex<Board>, key: u64): Patience {
+    fn stop() -> bool { std.tasks.scope_cancelled() || board.with({ mut b => b.closing || b.find(key) is .None }) }
+    fn doing(said: str) { board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Mending { .. } { b.jobs[i].stage = .Mending { doing: said.clone() } } } } }
+}
+layer Written(own: str, board: std.sync.Mutex<Board>, key: u64): Notebook needs { arrtery.Bench } {
+    fn write(work: str) -> () fails { arrtery.Snag } {
+        let k: Option<Kept> = board.with { mut b => if b.find(key) is .Some(i) { b.jobs[i].kept.work = work.clone(); .Some(b.jobs[i].kept.clone()) } else { .None } }
+        if k is .Some(k) { write_kept(own, k)? }
+    }
+}
+
+fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs { arrtery.Bench, std.sys.Clock } {
+    let now = wall()
+    let changed: Option<Kept> = board.with { mut b => b.mended(key, end, now) }
+    // When this cannot be written it is mended once more after the next start, which finds it whole.
+    if changed is .Some(k) { write_kept(own, k) ?? () }
+}
+
+fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { arrtery.Bench, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } {
+    let top = coming(own, k.id)
+    if k.stage == "placing" { return put_in_place(own, k, top)? }
+    let now: Kept = k.clone()
+    if !now.touched {
+        now.touched = true
+        remember(own, board, key, now)?
+    }
+    if !now.mended {
+        let there = what_is_there(top.below(IN), board, key)?
+        let end = provide { Repairs(top.below(IN)) } { check(there, board, key)? }
+        if end is .Some(e) { return e }
+        now.mended = true
+        remember(own, board, key, now)?
+    }
+    if Patience.stop() { return .Stopped }
+    let end = provide { Unpacking(top.below(IN), top.below(UNPACKED)) } { take_apart(now, top)? }
+    if end is .Some(e) { return e }
+    if Patience.stop() { return .Stopped }
+    let kept = keep_what_counts(now, top)?
+    if kept is .Bad { .. } { return kept }
+    if kept is .Whole { folder, size } {
+        now.folder = folder
+        now.size = size
+        now.stage = "placing"
+        remember(own, board, key, now)?
+    }
+    put_in_place(own, now, top)?
+}
+/// Written down first, and then done.
+fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { arrtery.Bench } fails { arrtery.Snag } {
+    write_kept(own, k)?
+    board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept = k.clone() } } }
+}
+
+/// Every file that lies there. Of those that came as they are, it is known which pieces are right.
+fn what_is_there(at: arrtery.Spot, board: std.sync.Mutex<Board>, key: u64) -> Vec<par2.There> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let known: Vec<par2.There> = board.with { mut b => b.on(key, []) { mut p => p.pieces() } }
+    let out: Vec<par2.There> = []
+    for t in arrtery.Bench.list(at)? {
+        if t.folder { continue }
+        out.push(known.find({ x => x.name == t.name && x.bytes == t.bytes }) ?? par2.There { name: t.name.clone(), bytes: t.bytes })
+    }
+    out
+}
+fn Post.pieces(p: Post) -> Vec<par2.There> {
+    let out: Vec<par2.There> = []
+    for g in p.files {
+        if g.name == "" { continue }
+        let t = par2.There { name: g.name.clone(), bytes: g.size }
+        for a in g.first..g.first + g.count { if p.state[a] == HERE { t.pieces.push(par2.Piece { at: p.got[a].at, bytes: p.got[a].bytes.to_u64(), crc: p.got[a].crc }) } }
+        out.push(t)
+    }
+    out
+}
+
+/// Whether all of it is right, and makes it so when it can. `.None`: it is.
+fn check(there: Vec<par2.There>, board: std.sync.Mutex<Board>, key: u64) -> Option<End> needs { par2.Bytes, par2.Folder, par2.Watch, std.tasks.Tasks } fails { arrtery.Snag } {
+    let how = par2.How { memory: MEMORY }
+    let sets = par2.read_sets(there)?
+    let holes = board.with { mut b => b.on(key, true) { mut p => p.has_holes() } }
+    let clear = sets.filter({ s => s.is_clear() })
+    if clear.is_empty() {
+        if !holes { return .None }
+        // Whatever describes the files did not come well. Any of the others does as well.
+        return .Some(.More { blocks: 1, each: 0 })
+    }
+    for s in clear {
+        let set = s.clone()
+        let end: Option<End> = try {
+            let look = par2.look(set, there, how)?
+            let (missing, spares) = (look.missing(), set.spares())
+            if missing > spares { Option<End>.Some(.More { blocks: missing - spares, each: set.block }) } else {
+                let done = par2.mend(mut set, mut look, how)?
+                for name in done.left { par2.Folder.remove(name)? }
+                .None
+            }
+        } catch {
+            par2.Unmendable.Lacking { missing, spare } => .Some(.More { blocks: missing - std.num.min(missing, spare), each: set.block })
+            par2.Unmendable.Unsound => .Some(.Bad { fault: arrtery.Fault { flaw: .Damaged, said: "What was posted to repair it with contradicts itself." } })
+            par2.Stopped {} => .Some(.Stopped)
+            arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+        }
+        if end is .Some(e) { return .Some(e) }
+    }
+    .None
+}
+
+/// Takes every archive apart, or goes on where it was. `.None`: all of it is out, or there was none.
+fn take_apart(k: Kept, top: arrtery.Spot) -> Option<End> needs { arrtery.Bench, unpack.Folder, Patience, Notebook } fails { arrtery.Snag } {
+    Patience.doing("Unpacking it")
+    let tight = false
+    let came = arrtery.Bench.list(top.below(IN))?.filter({ t => !t.folder && par2.volume_in(t.name) is .None })
+    try {
+        let w = unpack.Work.read(k.work) ?? unpack.plan(came.map({ t => t.name.clone() }))?
+        if w.jobs.is_empty() || w.jobs.all({ j => j.done }) { return .None }
+        let packed = came.filter({ t => w.jobs.any({ j => j.files.any({ f => !f.made && f.name == t.name }) }) }).fold(0u64, { (n: u64, t: arrtery.Thing) -> u64 => std.u64.saturating_add(n, t.bytes) })
+        let room = arrtery.Bench.room(.Work)?
+        let free = room.free - std.num.min(room.free, SPARE_ROOM) + w.bytes
+        if free < packed { return .Some(.Later { on: no_room(packed - free) }) }
+        // A film does not get larger by being unpacked. What does is made to fill a disk.
+        let most = std.u64.saturating_add(std.u64.saturating_mul(packed, 3), 20_000_000_000)
+        tight = free < most
+        w.run(unpack.Terms { bytes: std.num.min(free, most), passwords: k.passwords.clone(), memory: MEMORY * 2 })?
+        Notebook.write(w.write())?
+        .None
+    } catch {
+        unpack.Trouble { what, said, file } => .Some(if what == .TooMuch && tight { .Later { on: no_room(0) } } else { end_of(k, what, said, file) })
+        arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+    }
+}
+fn end_of(k: Kept, what: unpack.What, said: str, file: str) -> End {
+    let where_ = if file == "" { said.clone() } else { "$said It is $file." }
+    let (flaw, words): (arrtery.Flaw, str) = match what {
+        .Stopped => return .Stopped
+        .Disk => return .Later { on: arrtery.Snag { cause: .Storage, said: said.clone() } }
+        .Locked => (.Locked, if k.passwords.is_empty() { "It is locked, and nobody said with which password." } else { "It is locked, and none of the passwords that are known opens it." })
+        .Missing => (.Missing, "Not all of it was posted. $where_")
+        .Damaged => (.Damaged, "It came as it was posted, and does not open. $where_")
+        .TooMuch => (.Unfit, "Far more would come out of it than can be right. $where_")
+        .Unsafe => (.Unfit, "It is made to do harm. $where_")
+        .Foreign => (.Unfit, "It is packed in a way that arrtery does not know. $where_")
+    }
+    .Bad { fault: arrtery.Fault { flaw, said: words } }
+}
+fn no_room(more: u64) -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "There is not enough room to unpack it. ${more / 1_000_000_000 + 1} GB more are needed where downloads are kept." } }
+
+// ---- what is handed over
+
+struct Out { path: str, bytes: u64 }
+/// Everything in a folder and the folders in it.
+fn all_below(at: arrtery.Spot, inside: str, deep: u64) -> Vec<Out> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let out: Vec<Out> = []
+    for t in arrtery.Bench.list(if inside == "" { at.clone() } else { at.below(inside) })? {
+        let path = if inside == "" { t.name.clone() } else { "$inside/${t.name}" }
+        if !t.folder { out.push(Out { path, bytes: t.bytes }) } else if deep < 12 { out.append_move(all_below(at, path, deep + 1)?) }
+    }
+    out
+}
+
+const VIDEO: str = " mkv mp4 m4v avi ts m2ts mts mov wmv mpg mpeg vob iso img webm flv divx ogm "
+const WORDS: str = " srt sub idx ass ssa sup smi vtt "
+/// What a system would start. It has no business beside a film.
+const STARTS: str = " exe com scr bat cmd msi ps1 vbs js jse wsf hta lnk url dll sh command app dmg pkg jar apk py "
+fn is_in(all: str, name: str) -> bool { all.contains(" ${nzb.ending(std.text.lower(name))} ") }
+
+/// Puts what came unpacked beside what was unpacked, and throws away what nobody wants. All that is left is on the disk
+/// for good when this comes back.
+fn keep_what_counts(k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench } fails { arrtery.Snag } {
+    let (from, to) = (top.below(IN), top.below(UNPACKED))
+    let w = unpack.Work.read(k.work) ?? unpack.Work {}
+    for t in arrtery.Bench.list(from)? {
+        if t.folder || par2.volume_in(t.name) is .Some(_) || is_trifle(t.name) || w.jobs.any({ j => j.files.any({ f => !f.made && f.name == t.name }) }) { continue }
+        if !arrtery.Bench.list(to)?.any({ x => std.text.lower(x.name) == std.text.lower(t.name) }) { arrtery.Bench.rename(from.below(t.name), to.below(t.name))? }
+    }
+    let all: Vec<Out> = []
+    for o in move all_below(to, "", 0)? {
+        if kind_of(arrtery.last_of(o.path)) is .Riddle {
+            // Nothing says what it is but the file itself.
+            let end = true_ending(first_of(to.below(o.path))?)
+            if end != "" {
+                arrtery.Bench.rename(to.below(o.path), to.below("${o.path}.$end"))?
+                o.path = "${o.path}.$end"
+            }
+        }
+        all.push(o)
+    }
+    let films = all.filter({ o => is_in(VIDEO, o.path) && !is_sample(o.path) })
+    let (starts, rest) = (false, Vec.new<Out>())
+    for o in all {
+        let sample = is_sample(o.path) && !films.is_empty()
+        if is_in(STARTS, o.path) { starts = true }
+        if sample || is_trifle(o.path) && !is_sample(o.path) || is_in(STARTS, o.path) { arrtery.Bench.remove(to.below(o.path))? } else { rest.push(Out { path: o.path.clone(), bytes: o.bytes }) }
+    }
+    if rest.is_empty() || (starts && films.is_empty()) { return .Bad { fault: arrtery.Fault { flaw: .Unfit, said: if starts { "There is a program in it, and no video." } else { "There is nothing in it but words about it." } } } }
+    // One film with a riddle for a name is what was ordered.
+    if films.len() == 1 && is_scrambled(films[0].path) {
+        let stem = stem_of(films[0].path)
+        for o in mut rest {
+            if stem_of(o.path) != stem { continue }
+            let new = "${clean_title(k.title)}${o.path[stem.len()..]}"
+            arrtery.Bench.rename(to.below(o.path), to.below(new))?
+            o.path = new
+        }
+    }
+    let size = 0u64
+    for o in rest {
+        size = std.u64.saturating_add(size, o.bytes)
+        let s = arrtery.Bench.find(to.below(o.path))? ?? continue
+        defer arrtery.Bench.close(s)
+        arrtery.Bench.settle(s)?
+    }
+    .Whole { folder: folder_for(k.title, k.id), size }
+}
+fn first_of(at: arrtery.Spot) -> Vec<u8> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let s = arrtery.Bench.find(at)? ?? return []
+    defer arrtery.Bench.close(s)
+    let b = std.bytes.Bytes.new()
+    let _ = arrtery.Bench.read(s, 0, 512, mut b)?
+    std.bytes.Bytes.into_vec(move b)
+}
+/// What a video is called at its end, going by how it begins.
+fn true_ending(b: Vec<u8>) -> str {
+    let v = b.view_of()
+    if begins(v, b"\x1A\x45\xDF\xA3") { return "mkv" }
+    if v.len > 12 && v[4..8] == b"ftyp" { return "mp4" }
+    if v.len > 12 && begins(v, b"RIFF") && v[8..11] == b"AVI" { return "avi" }
+    if v.len > 376 && v[0] == 0x47 && v[188] == 0x47 && v[376] == 0x47 { return "ts" }
+    if begins(v, b"\x00\x00\x01\xBA") { return "mpg" }
+    if begins(v, b"\x30\x26\xB2\x75") { return "wmv" }
+    ""
+}
+/// Without its ending, and with the folder it is in.
+fn stem_of(path: str) -> str {
+    let end = nzb.ending(path)
+    if end == "" { path.clone() } else { path[..path.len() - end.len() - 1].clone() }
+}
+/// "a8f3e2d190bc.mkv": one long word of letters and digits, which nobody calls a film. "abc.xyz.a8f3e2.mkv" is one as well.
+fn is_scrambled(path: str) -> bool {
+    let s = arrtery.last_of(stem_of(path))
+    if s.contains(" ") || s.len() < 10 { return false }
+    let (digits, letters, turns, last) = (0u64, 0u64, 0u64, 0u8)
+    for b in std.bytes.of_str(s) {
+        let sort: u8 = if b >= '0' && b <= '9' { 1 } else if std.text.is_ascii_alpha(b) { 2 } else { 0 }
+        if sort == 1 { digits += 1 }
+        if sort == 2 { letters += 1 }
+        if sort != 0 && last != 0 && sort != last { turns += 1 }
+        last = sort
+    }
+    if s.contains(".") || s.contains("-") || s.contains("_") { return digits * 5 > s.len() && turns * 4 > s.len() }
+    digits > 0 && (turns >= 3 || digits + letters == s.len() && s.len() >= 20)
+}
+
+/// What the folder is called that is handed over. SABnzbd's habit, so that a person finds the way in either.
+fn folder_for(title: str, id: str) -> str { "${clean_title(title)}.[$id]" }
+fn clean_title(title: str) -> str {
+    let out = ""
+    for c in title.chars() {
+        if out.len() >= 160 { break }
+        let one = std.text.from_scalar(c)
+        out.push(if c < 32 || c == 127 { " " } else if "\\/<>?*|\":[]".contains(one) { "_" } else { one })
+    }
+    let s = std.text.join(std.text.split_whitespace(out), " ")
+    while s.ends_with(".") || s.ends_with(" ") { s = s[..s.len() - 1].clone() }
+    while s.starts_with(".") { s = s[1..].trim() }
+    if s == "" { "arrtery" } else { s }
+}
+
+/// The last step is one rename, so at any moment there is a whole folder in its place or none.
+fn put_in_place(own: str, k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench } fails { arrtery.Snag } {
+    let target = arrtery.Spot { shelf: .Work, path: k.folder.clone() }
+    if arrtery.Bench.list(top.below(UNPACKED))?.is_empty() {
+        // That was done already, and nobody had time to write it down.
+        if arrtery.Bench.list(target)?.is_empty() { return .Bad { fault: arrtery.Fault { flaw: .Unclear, said: "It was finished, and is gone from the disk." } } }
+    } else {
+        arrtery.Bench.remove(target)?
+        arrtery.Bench.rename(top.below(UNPACKED), target)?
+    }
+    // What stays behind is cleared away sooner or later, and no reason to wait.
+    arrtery.Bench.remove(top) ?? ()
+    .Whole { folder: k.folder.clone(), size: k.size }
+}
