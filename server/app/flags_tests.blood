@@ -41,10 +41,18 @@ test "nothing in the environment turns the real one into a development build" {
     assert s.reach == .Anywhere && !s.development && !s.keyless
 }
 
-test "arrtery brings keys in the pretend world only, and there only until it is told to be as it is today" {
-    let today = OwnKeys { tmdb: tmdb.OURS, opensubtitles: opensubtitles.OURS }
-    assert keys_for("", false) == today && keys_for("http://127.0.0.1:4748", true) == today
-    assert !keys_for("http://127.0.0.1:4748", false).tmdb.is_empty()
-    assert part_said("tmdb", today) != part_said("tmdb", keys_for("http://127.0.0.1:4748", false)) || !tmdb.OURS.is_empty()
+test "arrtery has a key of its own at OpenSubtitles, and people bring theirs for TMDB" {
+    let real = keys_for("", false)
+    // Not `==`: a failing test would print the key.
+    assert (real.opensubtitles == opensubtitles.OURS) && !real.opensubtitles.is_empty()
+    assert real.tmdb.is_empty()
+}
+test "the pretend world never sees a real key" {
+    let world = "http://127.0.0.1:4748"
+    let all = keys_for(world, false)
+    let none = keys_for(world, true)
+    assert all.tmdb.starts_with("pretend-") && all.opensubtitles.starts_with("pretend-")
+    assert none.tmdb.is_empty() && none.opensubtitles.is_empty()
+    assert part_said("tmdb", none) != part_said("tmdb", all)
 }
 fn part_said(id: str, keys: OwnKeys) -> str { if parts_with(keys).find({ p => p.id == id }) is .Some(p) { p.settings[0].help.clone() } else { "" } }
