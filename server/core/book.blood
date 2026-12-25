@@ -531,12 +531,20 @@ fn leave_saying(mut o: Order, how: End, news: Vec<News>, now: u64) -> () needs {
     all.append_cloned(news_of(o, how, now))
     keep(mut o, all)?
 }
+/// What its grabber said of it when it gave up.
+fn said_there(o: Order) -> str {
+    let .Some(j) = o.job else { return "" }
+    match j.state { .Failed { fault } => fault.said.clone(), _ => "" }
+}
 fn news_of(o: Order, how: End, now: u64) -> Vec<News> {
     match how {
         .Bad { .. } | .Stalled | .Removed => {
             // What exactly was wrong with it, so that somebody can tell a fake from a mistake of ours.
             let why = if how is .Bad { .. } && o.refused.get_view(0) is .Some(r) { " ${r.fault.said}" } else { "" }
-            told_people(o, .SetAside, "A copy of {it} came to nothing. ${how.said()}$why It is set aside, and arrtery looks for another.", now)
+            // Where whoever fetched it could not use it, only they know why.
+            let theirs = match how { .Bad { flaw: .Unfit } if why == "" => said_there(o), _ => "" }
+            let said = if theirs == "" { how.said() } else { theirs }
+            told_people(o, .SetAside, "A copy of {it} came to nothing. $said$why It is set aside, and arrtery looks for another.", now)
         }
         .Filed | .Beaten | .Cancelled | .Unplaced | .Excused => quiet()
     }
