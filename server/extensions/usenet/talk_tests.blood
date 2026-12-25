@@ -66,3 +66,33 @@ test "signing in, and all that may come in between" {
     assert signing_in([told("HTTP/1.1 400 Bad Request\r\n")]) == "Why.Wrong, 0"
     assert signing_in([told("x".repeat(9_000))]) == "Why.Wrong, 0"
 }
+
+/// A connection that has fetched something already, and what comes of it when there is more to fetch. `after`: what the server
+/// said or did meanwhile.
+fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, after: Vec<arrtery.Turn>) -> str needs { std.sys.Clock } {
+    let turns: Vec<arrtery.Turn> = [told("200 hello\r\n"), .Hears { bytes: b"AUTHINFO USER rowan\r\n" }, told("281 welcome\r\n")]
+    turns.append_cloned(after)
+    let (bell, pen) = (hang_bell(8), hang_bell(8))
+    let said: str = provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns }]), arrtery.Bench.Pretend(disk) } {
+        let h = Hand { own: "c1", s: 0, server: somebody(), good: 1, lone: true, palm: Vec.filled(PALM, 0) }
+        if (try dial(somebody(), 9_000)) is .Ok(c) { h.caller = .Some(c) }
+        let r = try h.serve(board, bell, pen)
+        "${if r is .Err(b) { "${b.why}" } else { "fine" }}, asked what was not expected: ${arrtery.CannedLine.unmet().filter({ u => u.starts_with("not expected") }).len()}"
+    }
+    take_down_bell(move bell)
+    take_down_bell(move pen)
+    said
+}
+test "what a server said while nobody asked for anything is no answer to what it is asked later" {
+    provide { std.sys.Clock.Test } {
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        board.with { mut b => b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1)) }
+        let used_up = told("502 Your block is used up\r\n")
+        let all: Vec<str> = [going_on(board, disk, [used_up.clone(), .HangsUp]), going_on(board, disk, [used_up]), going_on(board, disk, [.HangsUp])]
+        // Nobody is blamed for it, and nothing was asked for. The next connection does that.
+        let (out, fine): (u64, bool) = board.with { mut b => (if b.jobs[0].post is .Some(p) { p.out } else { 99 }, b.desks[0].barrier is .None) }
+        std.sync.Shared.release_mutex(move disk)
+        close_board(move board)
+        assert all == ["Why.Lost, asked what was not expected: 0", "Why.Lost, asked what was not expected: 0", "Why.Lost, asked what was not expected: 0"] && out == 0 && fine
+    }
+}

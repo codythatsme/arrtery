@@ -234,7 +234,8 @@ class Servers(Ours):
         self.assertIn("used up", snag["said"])
         self.assertEqual(self.blamed(), [])
         self.world("news", server="news", allowance=None)
-        self.world("clock", advance="1h")
+        # The last of its connections may hear that it is used up while the clock moves, and then it waits from there on.
+        self.eventually(lambda: self.snag() is None or not self.world("clock", advance="1h"), wait=60, every=1, what="it to be asked again")
         self.ready(id)
 
     def test_one_that_lets_us_in_and_then_refuses_blames_no_upload(self):
