@@ -27,7 +27,7 @@ arrtery is one server process and one app. The server is a small core that knows
 | `media` | What is in a video file: length, picture, languages. It asks for a few pieces of it. Bytes in, facts out. | nothing |
 | `captions` | What is in a file of subtitles: words and their times, whichever way they were written and saved. It cleans them, says which language they are in as far as words can, and writes them. Bytes in, text out. | nothing |
 | `core` | Titles, wants, deciding, orders, filing, plays. Rules are pure functions; effects go through services. | `arrtery`, `parse` |
-| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk` and `arrtery.Web`. | `arrtery`, C, Blood's `sql` |
+| `native` | SQLite, libcurl and the disk and network calls Blood lacks, through C. Gives `Db`, `Disk`, `arrtery.Web`, and `arrtery.Line` and `arrtery.Bench` for engines. | `arrtery`, C, Blood's `sql` |
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
