@@ -17,6 +17,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -30,6 +31,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 BIN = os.environ.get("ARRTERY_BIN") or str(ROOT / "out" / "arrtery")
 KEPT = ROOT / "out" / "e2e"
 WEB = ROOT / "out" / "web"
+
+
+def with_real(text, real):
+    """An example from contract/ with what is there in place of what it invents. All at once: what was put in is long and
+    random now and then, and one of the short numbers of the examples may well be in it."""
+    return re.sub("|".join(re.escape(k) for k in sorted(real, key=len, reverse=True)), lambda m: real[m.group()], text)
 
 
 def free_port():

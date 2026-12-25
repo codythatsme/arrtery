@@ -8,7 +8,7 @@ import time
 import unittest
 
 import harness
-from harness import E2E, KEPT, Client, call
+from harness import E2E, KEPT, Client, call, with_real
 
 STAND_IN = str(pathlib.Path(__file__).with_name("stand_in.py"))
 
@@ -47,6 +47,12 @@ class OnAStandIn(E2E):
         self.world("clock", stop=True)
         self.world("clock", set="2031-01-01T00:00:00Z")
         self.assertEqual(self.api("GET", "/api/clock")["now"], 1924992000)
+
+    def test_what_was_put_into_an_example_stays_as_it_is(self):
+        """A question is called by twenty digits, and one time in three hundred they have the number of an episode in them."""
+        real = {"e38-f5120": "e3-f1884121559755799050", "1215": "1", "/units/1215/": "/units/7/"}
+        self.assertEqual(with_real("/api/questions/e38-f5120", real), "/api/questions/e3-f1884121559755799050")
+        self.assertEqual(with_real('/units/1215/ {"units": [1215]}', real), '/units/7/ {"units": [1]}')
 
     def test_a_restart_keeps_the_folder_and_the_port(self):
         self.owner()

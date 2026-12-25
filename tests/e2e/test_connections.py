@@ -8,7 +8,7 @@ import threading
 import time
 import unittest
 
-from harness import E2E, ROOT, Client
+from harness import E2E, ROOT, Client, with_real
 
 
 class Connecting(E2E):
@@ -666,9 +666,7 @@ class Contract(Connecting):
             if not path.startswith(mine) or path == "/api/setup/owner" or (method, path) == ("DELETE", "/api/session") or "door" in str(row.get("when")) or "elsewhere" in str(row.get("when")):
                 continue
             body = json.dumps(row.get("body")) if "body" in row else None
-            for a, b in real.items():
-                path = path.replace(a, b)
-                body = body and body.replace(a, b)
+            path, body = with_real(path, real), body and with_real(body, real)
             body = body and json.loads(body)
             if body and "id" in body:
                 body["id"] = site["id"]

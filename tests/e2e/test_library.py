@@ -5,7 +5,7 @@ import unittest
 from urllib.parse import quote
 
 import test_connections
-from harness import ROOT
+from harness import ROOT, with_real
 from test_recognition import Library
 
 
@@ -219,8 +219,7 @@ class Contract(Asking):
             if not path.startswith(("/api/titles", "/api/find", "/api/recognition", "/api/news", "/api/overview")) or path.startswith("/api/titles/31") or method == "DELETE":
                 continue
             body = json.dumps(row.get("body"))
-            for a, b in real.items():
-                path, body = path.replace(a, b), body.replace(a, b)
+            path, body = with_real(path, real), with_real(body, real)
             with self.subTest(row["ask"], when=row.get("when")):
                 a = self.api.ask(method, path, json.loads(body))
                 self.assertEqual(a.status, 200, a)
