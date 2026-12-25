@@ -1,0 +1,122 @@
+/// Codes of different lengths, as RAR and Deflate have them, and reading bits one way and the other.
+namespace unpack
+
+/// Up to this many bits are looked up at once. Longer ones, which are rare, are found by where they lie.
+const QUICK: u64 = 10
+
+/// `sizes` says how many bits each letter has. Codes are counted up from the shortest, letters in their order.
+struct Huff {
+    quick: [u16; 1024]                // letter << 4 | bits, by the next ten bits. 0 where it takes more
+    ends: [u32; 17]                   // the first 16 bits that are more than a code of that length, and the next length's
+    first: [u32; 17]                  // where the letters of that length begin
+    letters: [u16; 512]
+}
+fn Huff.new() -> Huff { Huff { quick: [0; 1024], ends: [0; 17], first: [0; 17], letters: [0; 512] } }
+
+/// False when there are more codes than can be told apart. `back` where bits are read from the small end.
+fn Huff.fill(mut h: Huff, sizes: [u8], back: bool) -> bool {
+    let many: [u32; 17] = [0; 17]
+    for s in sizes { if s > 0 { many[s.to_u64() & 15] += 1 } }
+    let (end, first) = (0u32, 0u32)
+    let next: [u32; 17] = [0; 17]
+    for n in 1..16u64 {
+        next[n] = first
+        h.first[n] = first
+        first += many[n]
+        end += many[n] << (16 - n).to_u32()
+        if end > 65_536 { return false }
+        h.ends[n] = end
+    }
+    h.quick = [0; 1024]
+    for i in 0..sizes.len {
+        let n = sizes[i].to_u64() & 15
+        if n == 0 { continue }
+        let at = next[n]
+        next[n] = at + 1
+        h.letters[at.to_u64() & 511] = i.to_u16()
+        if n > QUICK { continue }
+        let code = (h.ends[n - 1] >> (16 - n).to_u32()) + (at - h.first[n])
+        let word = i.to_u16() << 4 | n.to_u16()
+        let room = 1u64 << (QUICK - n)
+        if back {
+            let k = turned(code.to_u64(), n)
+            for x in 0..room { h.quick[k | x << n] = word }
+        } else {
+            let k = code.to_u64() << (QUICK - n)
+            for x in 0..room { h.quick[k + x] = word }
+        }
+    }
+    true
+}
+fn turned(code: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out = out << 1 | code >> i & 1 }
+    out
+}
+/// The letter for the next 16 bits, and how many of them it took. 0 bits when there is none.
+@inline(never) fn Huff.far(h: Huff, bits: u32) -> u32 {
+    for n in (QUICK + 1)..16u64 {
+        if bits < h.ends[n] {
+            let i = h.first[n] + (bits - h.ends[n - 1] >> (16 - n).to_u32())
+            return h.letters[i.to_u64() & 511].to_u32() << 4 | n.to_u32()
+        }
+    }
+    0
+}
+
+/// Bits from the large end of each byte, as RAR has them. `src` needs eight bytes more than are read.
+@derive(Copy) struct Bits { word: u64, have: u64, at: u64 }
+fn Bits.new(at: u64) -> Bits { Bits { word: 0, have: 0, at } }
+/// At least 56 of them.
+@inline(always) @overflow(wrap) fn Bits.fill(mut b: Bits, src: [u8]) -> () {
+    b.word = b.word | std.bytes.load_u64_be(src, b.at) >> b.have
+    b.at += 63 - b.have >> 3
+    b.have = b.have | 56
+}
+/// The next `n`, 1 to 32 of them.
+@inline(always) @overflow(wrap) fn Bits.take(mut b: Bits, n: u64) -> u64 {
+    let x = b.word >> (64 - n)
+    b.word = b.word << n
+    b.have -= n
+    x
+}
+/// The next letter, or 0xFFF when that is none.
+@inline(always) @overflow(wrap) fn Bits.letter(mut b: Bits, h: Huff) -> u64 {
+    let q = h.quick[b.word >> 54].to_u32()
+    if q == 0 {
+        q = h.far((b.word >> 48).to_u32())
+        if q == 0 { return 0xFFF }
+    }
+    let n = (q & 15).to_u64()
+    b.word = b.word << n
+    b.have -= n
+    (q >> 4).to_u64()
+}
+/// How many bits were used since `at` was 0.
+@overflow(wrap) fn Bits.used(b: Bits) -> u64 { b.at * 8 - b.have }
+
+/// Bits from the small end, as Deflate has them.
+@derive(Copy) struct Tail { word: u64, have: u64, at: u64 }
+@inline(always) @overflow(wrap) fn Tail.fill(mut b: Tail, src: [u8]) -> () {
+    b.word = b.word | std.bytes.load_u64_le(src, b.at) << b.have
+    b.at += 63 - b.have >> 3
+    b.have = b.have | 56
+}
+@inline(always) @overflow(wrap) fn Tail.take(mut b: Tail, n: u64) -> u64 {
+    let x = b.word & (1u64 << n) - 1
+    b.word = b.word >> n
+    b.have -= n
+    x
+}
+@inline(always) @overflow(wrap) fn Tail.letter(mut b: Tail, h: Huff) -> u64 {
+    let q = h.quick[b.word & 1_023].to_u32()
+    if q == 0 {
+        q = h.far(turned(b.word & 0xFFFF, 16).to_u32())
+        if q == 0 { return 0xFFF }
+    }
+    let n = (q & 15).to_u64()
+    b.word = b.word >> n
+    b.have -= n
+    (q >> 4).to_u64()
+}
+@overflow(wrap) fn Tail.used(b: Tail) -> u64 { b.at * 8 - b.have }
