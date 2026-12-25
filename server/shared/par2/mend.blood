@@ -356,8 +356,12 @@ fn homes_of(set: Set, look: Look, blocks: Vec<Block>, nth: Vec<Option<u64>>) -> 
             if p.at != k * set.block || (home is .Some(h) && h != p.source) { good = false }
             home = .Some(p.source)
         }
-        // With more behind its end it is too long, and there is no way to make a file shorter.
-        out.push(if good && home is .Some(h) && look.sources[h].parts.len() == 1 && look.sources[h].bytes <= f.bytes && !out.contains(home) { home } else { .None })
+        if home is .Some(h) {
+            // Nothing makes a file shorter, and only what is put behind its end makes it longer.
+            let long = look.sources[h].bytes
+            if look.sources[h].parts.len() > 1 || out.contains(home) || !(long == f.bytes || (long < f.bytes && nth[f.first + f.blocks - 1] is .Some(_))) { good = false }
+        }
+        out.push(if good { home } else { .None })
     }
     out
 }

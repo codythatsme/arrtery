@@ -46,6 +46,8 @@ const HEAD: u64 = 64
 const MOST_PACKET: u64 = HEAD + 16 + 20 * MOST_BLOCKS
 const MOST_SETS: u64 = 64
 const MOST_FILES: u64 = MOST_BLOCKS * 2
+/// No file and no block is longer. It keeps sums of a few of them within what a number can hold.
+const MOST_BYTES: u64 = 1_125_899_906_842_624
 const AHEAD: u64 = 65_536
 fn magic() -> [u8; 8] { b"PAR2\0PKT" }
 
@@ -169,7 +171,7 @@ fn Draft.learn(mut d: Draft, kind: [u8], body: [u8]) -> () {
     if kind == b"Main\0\0\0\0" {
         if body.len >= 12 { d.main = body.to_vec() }
     } else if kind == b"FileDesc" {
-        if body.len < 56 || body.len > 4_096 || d.files.len() >= MOST_FILES { return }
+        if body.len < 56 || body.len > 4_096 || d.files.len() >= MOST_FILES || std.bytes.load_u64_le(body, 48) > MOST_BYTES { return }
         let id = Mark.of(body)
         d.files.insert(id, File { id, name: tidy(name_in(body[56..])), whole: Mark.of(body[16..]), front: Mark.of(body[32..]), bytes: std.bytes.load_u64_le(body, 48) })
     } else if kind == b"IFSC\0\0\0\0" {
@@ -245,6 +247,6 @@ fn Draft.listed(d: Draft) -> (u64, u64, Vec<Mark>) {
     sorted.sort()
     let n = sorted.len()
     sorted.dedup()
-    if block == 0 || block % 4 != 0 || protected > n || protected > MOST_BLOCKS || sorted.len() < n { return none }
+    if block == 0 || block % 4 != 0 || block > MOST_BYTES || protected > n || protected > MOST_BLOCKS || sorted.len() < n { return none }
     (block, protected, ids)
 }
