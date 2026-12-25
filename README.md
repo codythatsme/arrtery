@@ -8,7 +8,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 ![The front page: a new film is ready, two friends would like something, and somebody is watching in the living room](assets/screens/home.webp)
 
-> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. Subtitles from the real OpenSubtitles wait for [a key of arrtery's own](docs/plan.md#known-gaps) there. Do not let it look after the only copy of anything yet.
+> **Not released yet.** Asking, downloading, filing, subtitles, watching and requests work, and are tested against a pretend world with everything that can go wrong in it. No real news server, SABnzbd, qBittorrent, Transmission, Prowlarr, Jackett, Plex or Jellyfin has been tried yet. Subtitles from the real OpenSubtitles wait for [a key of arrtery's own](docs/plan.md#known-gaps) there. Do not let it look after the only copy of anything yet.
 
 ## What it is good at
 
@@ -16,7 +16,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 **It understands what you have.** Folders that grew over ten years, with names of every kind: arrtery works out what each video is, and asks you about the few that nobody could know. Nothing is moved or renamed for that.
 
-**One program for all of it.** People often run five or six that each know a part and disagree about the rest. arrtery keeps one account of what was asked for, what is on its way, what is on the disk and what was watched.
+**One program for all of it.** People often run five or six that each know a part and disagree about the rest. arrtery even does the downloading from Usenet, and keeps one account of what was asked for, what is on its way, what is on the disk and what was watched.
 
 **Two questions about quality.** How sharp, and how big. It says what each costs in gigabytes an hour.
 
@@ -30,7 +30,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 
 - A computer that stays on: Linux on nearly anything, a Raspberry Pi 3 included, a Mac with Apple silicon, or whatever runs Docker.
 - A media server, **Plex** or **Jellyfin**. It works without one, but then nobody knows what was watched.
-- Something that downloads, and a site to search: **SABnzbd** with any **Newznab** site for Usenet, **qBittorrent** or **Transmission** with any **Torznab** site for torrents, or both, in the order you like. Each of them is an [extension](docs/extensions.md), and more can be written.
+- A site to search, and a way to fetch what it finds. From Usenet that is an account at a news server and any **Newznab** site: arrtery downloads, repairs and unpacks by itself. If you have **SABnzbd** already, it can go on doing that. For torrents it is **qBittorrent** or **Transmission** with any **Torznab** site. Or both, in the order you like. Each of them is an [extension](docs/extensions.md), and more can be written.
 - For the names and posters of films, a key from [TMDB](https://www.themoviedb.org/settings/api). It is free, takes an account there, and arrtery asks for it at the start. Shows need none.
 - For friends to ask, Plex: what they put on their watchlist there arrives here as a wish. Jellyfin has no such list, so with it only you ask.
 
@@ -44,7 +44,7 @@ When it is released, this is all of it, on Linux and macOS:
 curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
 ```
 
-or with Docker, from [an example](docker/compose.yaml) that has a media server and a downloader in it. Then open <http://localhost:4747>. [Installing arrtery](docs/install.md) has every step, and what to do when something is wrong.
+or with Docker, from [an example](docker/compose.yaml) that has a media server in it. Then open <http://localhost:4747>. [Installing arrtery](docs/install.md) has every step, and what to do when something is wrong.
 
 - [One shared folder](docs/folders.md): the one thing to get right with Docker
 - [https](docs/https.md): for phones, and from outside
