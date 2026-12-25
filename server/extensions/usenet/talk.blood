@@ -29,6 +29,25 @@ fn read_reply(line: [u8]) -> Option<Reply> {
 @derive(Eq, Show) struct Barrier { why: Why, said: str }
 
 const LIMIT: [str; 16] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous", "session limit", "sessions exceeded", "maximum session", "max session", "maximum login", "max login", "logins exceeded", "rate limit"]
+/// It is these that are too many, whatever else the answer says: "481 Authentication failed (too many connections)". But "too
+/// many failed logins, closing connection" is about something else.
+const COUNTED: [str; 5] = ["connection", "session", "thread", "concurrent", "simultaneous"]
+const NOT_BEFORE: [str; 6] = ["closing ", "closing the ", "closing your ", "dropping ", "this ", "failed "]
+const NOT_BEHIND: [str; 9] = ["time", "attempt", "refused", "closed", "rejected", "terminated", "dropped", "reset", "failure"]
+fn is_about_connections(text: str) -> bool {
+    for w in COUNTED {
+        let at = 0u64
+        loop {
+            let i = text.find_from(w, at) catch { _ => break }
+            at = i + w.len()
+            let (before, behind): (view str, str) = (text[..i], text[at..].clone())
+            if behind.starts_with("s") { behind = behind[1..].clone() }
+            behind = std.text.trim(behind)
+            if !NOT_BEFORE.any({ x => before.ends_with(x) }) && !NOT_BEHIND.any({ x => behind.starts_with(x) }) { return true }
+        }
+    }
+    false
+}
 /// "Too many" of these are no connections. Whoever tries again soon after that keeps an account locked.
 const TRIES: [str; 6] = ["failed", "attempts", "password", "tries", "authentication failures", "invalid"]
 /// It lets nobody stay for longer than so long, and has nothing against somebody who comes back.
@@ -47,9 +66,11 @@ fn barrier_for(r: Reply, s: Server) -> Barrier {
     let text = std.text.lower(r.said)
     let at = s.address
     let words = its_words(r.said, s)
+    let crowded = Barrier { why: .Crowded, said: "All connections of your account at $at are in use. Another program or another machine may be using it.$words" }
+    if says(text, LIMIT) && is_about_connections(text) { return crowded }
     if says(text, ANEW) { return Barrier { why: .Lost, said: "$at ended the connection.$words" } }
     if says(text, LIMIT) && says(text, TRIES) { return Barrier { why: .Refused, said: "$at has had too many tries with a wrong name or password, and lets nobody in for a while.$words" } }
-    if says(text, LIMIT) { return Barrier { why: .Crowded, said: "All connections of your account at $at are in use. Another program or another machine may be using it.$words" } }
+    if says(text, LIMIT) { return crowded }
     if says(text, KEPT_OUT) { return Barrier { why: .Shut, said: "$at does not let arrtery in from this address.$words" } }
     if says(text, OVER) && says(text, NAMELY) { return Barrier { why: .Refused, said: "$at says that the name or the password is wrong, or that your account has ended.$words" } }
     if says(text, OVER) { return Barrier { why: .Spent, said: "Your account at $at has ended, or is used up.$words" } }
