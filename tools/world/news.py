@@ -47,7 +47,7 @@ class Pace:
     """The line of one server. Whoever is served has an equal part of it."""
     def __init__(self, world):
         self.world, self.seconds, self.lock = world, 20.0, threading.Lock()
-        self.busy, self.at, self.real, self.saved, self.saved_at = [], world.now(), time.monotonic(), 0.0, 0.0
+        self.busy, self.at, self.real, self.saved, self.saved_at = [], world.now(), time.monotonic(), 0.0, -9.0
 
     def jumped(self, by):
         """Somebody set the clock, and no time has passed."""
@@ -71,9 +71,12 @@ class Pace:
             for s in busy:
                 s.left = 0.0 if s.left * len(busy) <= step else s.left - step / len(busy)
             left -= step
-        # An hour that passed at once is good for what they ask for next as well. One in which nobody asked for anything is not.
-        if left > 0 and (leapt > 0 or real - self.saved_at < 1):
-            self.saved, self.saved_at = min(left, leapt) if leapt > 0 else left, real
+        # An hour that passed at once is good for what they ask for within a second as well. One in which nobody asked for
+        # anything is not.
+        if leapt > 0:
+            self.saved_at = real
+        if real - self.saved_at < 1:
+            self.saved = left
 
     def tick(self):
         """Now and then, whether or not anybody is served: how fast the clock runs may be another thing a moment later."""
