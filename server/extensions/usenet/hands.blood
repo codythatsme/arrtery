@@ -14,6 +14,7 @@ const MOST_AHEAD: u64 = 12
 
 /// One of those who fetch, and what it has learned about the way to its server.
 struct Hand {
+    own: str
     s: u64                                // which server
     nth: u64                              // the how manieth of those who fetch there
     server: Server
@@ -25,8 +26,8 @@ struct Hand {
     good: u64 = 0                         // articles since this connection was opened
 }
 
-fn fetch_for_ever(board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, s: u64, nth: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
-    let h = Hand { s, nth, server: board.with { mut b => b.desks[s].server.clone() } }
+fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, s: u64, nth: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
+    let h = Hand { own: own.clone(), s, nth, server: board.with { mut b => b.desks[s].server.clone() } }
     let idle = std.sys.Clock.now()
     let losses: u64 = 0
     while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
@@ -180,7 +181,7 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
         made += t.made
         if took > ENDLESS { fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." } }
         if to is .None && !refused && r.piece() is .Some(p) {
-            match (try place_for(board, key, a, p)) {
+            match (try place_for(h.own, board, key, a, p)) {
                 .Ok(.Some(sheet)) => to = .Some((sheet, p))
                 .Ok(.None) => refused = true
                 .Err(e) => { trouble = .Some(e.clone()); refused = true }
@@ -205,13 +206,13 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
     } }
 }
 /// The open file a piece goes into. `.None`: nobody wants it, or what it says about itself cannot be.
-fn place_for(board: std.sync.Mutex<Board>, key: u64, a: u64, p: yenc.Piece) -> Option<arrtery.Sheet> needs { arrtery.Bench } fails { arrtery.Snag } {
+fn place_for(own: str, board: std.sync.Mutex<Board>, key: u64, a: u64, p: yenc.Piece) -> Option<arrtery.Sheet> needs { arrtery.Bench } fails { arrtery.Snag } {
     if p.bytes > ENDLESS { return .None }
     let room: Room = board.with { mut b => b.begin(key, a, p) }
     let .Goes { name, size, sheet, id } = room else { return .None }
     if sheet is .Some(s) { return .Some(s) }
     // Opening may take a moment, and nobody should wait for the board that long. Whoever comes second uses the first one's.
-    let mine = arrtery.Bench.open(coming(id).below(IN).below(name), size)?
+    let mine = arrtery.Bench.open(coming(own, id).below(IN).below(name), size)?
     let first: Option<arrtery.Sheet> = board.with { mut b => b.opened(key, a, mine) }
     if first != .Some(mine) { arrtery.Bench.close(mine) }
     first
