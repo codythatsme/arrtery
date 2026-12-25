@@ -14,13 +14,14 @@ struct Caller {
     ear: Vec<u8>
     from: u64 = 0                         // what came and was not read yet is `ear[from..to]`
     to: u64 = 0
+    until: u64 = 0                        // all of the answer has to be here by then
 }
 
 /// Dials, and signs in, within so much time. Whatever goes wrong, nothing stays open.
 fn dial(s: Server, wait_ms: u64) -> Caller needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
     let end = std.sys.Clock.now() + wait_ms * 1_000_000
     let wire = arrtery.Line.open(arrtery.Dial { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms }) catch { e => fail barrier_of(e) }
-    let c = Caller { wire, ear: Vec.filled(EAR, 0) }
+    let c = Caller { wire, ear: Vec.filled(EAR, 0), until: end }
     let r: Result<(), Barrier> = try c.sign_in(s, end)
     if r is .Err(b) {
         arrtery.Line.close(wire)
@@ -45,8 +46,11 @@ fn Caller.say(c: Caller, text: str) needs { arrtery.Line } fails { Barrier } { a
 /// It was open, and is not any more.
 fn lost(e: arrtery.Snag) -> Barrier { Barrier { why: .Lost, said: e.said.clone() } }
 
+/// What comes next has so much time altogether.
+fn Caller.within(mut c: Caller, ns: u64) needs { std.sys.Clock } { c.until = std.sys.Clock.now() + ns }
 /// Waits for more, and puts it behind what is there.
-fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line } fails { Barrier } {
+fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+    if std.sys.Clock.now() >= c.until { fail Barrier { why: .Away, said: "$who sends so little that nothing gets here." } }
     if c.from == c.to { c.from = 0; c.to = 0 }
     if c.to == EAR && c.from > 0 {
         c.ear.copy_within(0, c.from, c.to - c.from)
@@ -54,12 +58,20 @@ fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line } fai
         c.from = 0
     }
     let room = c.ear.items.slice_mut(c.to, EAR)
-    let n = arrtery.Line.receive(c.wire, mut room, wait_ms) catch { e => fail lost(e) }
+    let n = arrtery.Line.receive(c.wire, mut room, std.num.min(wait_ms, left_ms(c.until))) catch { e => fail lost(e) }
     if n == 0 { fail Barrier { why: .Lost, said: "$who took a question and said nothing for ${wait_ms / 1_000} seconds." } }
     c.to += n
 }
+/// Nothing is expected of it just now. Whether it hangs up all the same.
+fn Caller.hangs_up(mut c: Caller, wait_ms: u64) -> bool needs { arrtery.Line } {
+    if c.to == EAR { return false }
+    let room = c.ear.items.slice_mut(c.to, EAR)
+    let r = try arrtery.Line.receive(c.wire, mut room, wait_ms)
+    if r is .Ok(n) { c.to += n }
+    r is .Err(_)
+}
 /// The next line, which has to be an answer.
-fn Caller.reply(mut c: Caller, wait_ms: u64, s: Server) -> Reply needs { arrtery.Line } fails { Barrier } {
+fn Caller.reply(mut c: Caller, wait_ms: u64, s: Server) -> Reply needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
     loop {
         let end = std.bytes.find_byte(c.ear, c.from, c.to, '\n')
         if end < c.to {

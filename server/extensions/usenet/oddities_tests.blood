@@ -1,0 +1,53 @@
+/// Posts that are put together in a way nobody thinks of first (tools/world/oddities.py), all the way from the list to the
+/// folder that is handed over.
+namespace usenet
+
+@derive(std.Json) struct Oddity { what: str, files: Vec<str>, gone: Vec<str>, said: str, there: Option<Vec<str>>, room: u64 }
+
+/// What came of it, as `said` and `there` have it. `free`: so much room there is on the disk.
+fn made_of(files: Vec<(str, Vec<u8>)>, gone: Vec<str>, free: u64) -> (str, Vec<str>) needs { std.sys.Clock, std.tasks.Tasks } {
+    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+    if free > 0 { std.sync.Shared.with_mutex(disk) { mut d => { d.free = free } } }
+    let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", files, 3_000, OLD) }
+    std.sync.Shared.with_mutex(room) { mut r => for g in gone { r.lacks.push(("", "p.$g@news.example")) } }
+    let said = a_life(servers([]), room, disk, "k1-1", body, 3_000)
+    let there: Vec<str> = std.sync.Shared.with_mutex(disk) { mut d => handed_over(d) }
+    std.sync.Shared.release_mutex(move room)
+    std.sync.Shared.release_mutex(move disk)
+    there.sort()
+    (said, there)
+}
+fn handed_over(d: arrtery.PretendDisk) -> Vec<str> {
+    let (out, top): (Vec<str>, str) = ([], "Work/Paper Lanterns.[k1-1]/")
+    for n in d.names() {
+        if !n.starts_with(top) { continue }
+        let b = d.read(arrtery.Spot { shelf: .Work, path: n["Work/".len()..].clone() })
+        out.push("${n[top.len()..]} ${b.len()} ${std.hash.crc32(b)}")
+    }
+    out
+}
+test "posts that nobody thinks of first come out as they should" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let folder = std.r#test.TempDir.with_prefix("arrtery-oddities")?
+        defer folder.close()?
+        let python = std.sys.command("python3")
+        python.args = ["tools/world/oddities.py", "${folder.path()}"]
+        let _ = std.sys.run_batch([move python], 1)?
+        let all = std.json.decode<Vec<Oddity>>(std.sys.Fs.read_text("${folder.path()}/told.json")?)?
+        let posts: Vec<(Vec<(str, Vec<u8>)>, Vec<str>, u64)> = []
+        for i in 0..all.len() {
+            let files: Vec<(str, Vec<u8>)> = []
+            for k in 0..all[i].files.len() { files.push((all[i].files[k].clone(), std.sys.Fs.read("${folder.path()}/$i/$k")?)) }
+            posts.push((files, all[i].gone.clone(), all[i].room))
+        }
+        // Whatever cannot be placed is tried a few times, with minutes in between.
+        let came = provide { Swift(20) } { std.tasks.par_map_dynamic(posts, 1) { p => made_of(p.0, p.1, p.2) } }
+        assert all.len() > 20
+        let wrong: Vec<str> = []
+        for i in 0..all.len() {
+            if came[i].0 != all[i].said { wrong.push("${all[i].what}: ${came[i].0}") }
+            else if all[i].there is .Some(want) && came[i].1 != want { wrong.push("${all[i].what}: ${std.text.join(came[i].1, ", ")}") }
+        }
+        assert std.text.join(wrong, "\n") == ""
+    }
+}

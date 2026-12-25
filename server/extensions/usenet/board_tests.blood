@@ -119,6 +119,31 @@ test "one server of two in trouble is a hint and no more" {
     b.lacking(1, 0, 0, 1)
     assert b.jobs[0].post is .Some(p) && p.files[0].gone == 1
 }
+test "one that lets us in and does not do any more is not well yet" {
+    let b = Board.of([at("one", false)])
+    b.jobs.push(job_of("a", 1, [("a.rar", 9)], 1))
+    assert b.may_dial(0, 100)
+    b.welcomed(0)
+    let .Some(.Fetch { shuts: first, .. }) = b.claim(0, 100) else { fail std.NotFound {} }
+    let quota = Barrier { why: .Spent, said: "used up" }
+    b.turned_away(0, quota, 100)
+    // The next one waits, and goes alone. That it is let in changes nothing.
+    assert !b.may_dial(0, 101) && !b.standing(101)[0].up
+    b.desks[0].hands = 0
+    assert b.may_dial(0, 1_001) && !b.may_dial(0, 1_001)
+    b.welcomed(0)
+    assert b.desks[0].barrier is .Some(_) && !b.may_dial(0, 1_001)
+    let .Some(.Fetch { shuts: second, .. }) = b.claim(0, 1_001) else { fail std.NotFound {} }
+    // What was asked for before all that says nothing, and what was asked for since says that all is well.
+    assert !b.served(0, first) && b.desks[0].nth == 1 && b.served(0, second) && b.desks[0].nth == 0 && b.standing(1_001)[0].up && b.may_dial(0, 1_001)
+}
+test "a post from the future is young from when it was ordered" {
+    let day = 86_400u64
+    assert is_young(1_000_000, 0, 1_000_000 + YOUNG_S - 1) == false && is_young(1_000_000, 1_000_000, 1_000_000 + YOUNG_S - 1) && !is_young(1_000_000, 1_000_000, 1_000_000 + YOUNG_S)
+    // Our clock may be a few hours off.
+    assert is_young(1_000_000 + day, 1_000_000, 1_000_000 + day)
+    assert is_young(4_070_908_800, 1_000_000, 1_000_000) && !is_young(4_070_908_800, 1_000_000, 1_000_000 + YOUNG_S) && !is_young(0, 5, 5)
+}
 test "a job goes from one step to the next by what is there" {
     let b = Board.of([at("one", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 60)], 1))
@@ -126,13 +151,13 @@ test "a job goes from one step to the next by what is there" {
     let .Some(.Ask { which, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
     // The connection broke after ten answers. The others are asked again.
     b.told(1, which, [ true for _ in 0..10 ], 0, 1)
-    assert !b.jobs[0].go_on(1, 1) && b.jobs[0].stage is .Looking
+    assert !b.jobs[0].go_on(1, [false]) && b.jobs[0].stage is .Looking
     let .Some(.Ask { which: rest, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
     assert rest.len() == which.len() - 10
     b.told(1, rest, rest.map({ _ => true }), 0, 1)
-    assert !b.jobs[0].go_on(1, 1) && b.jobs[0].stage is .Fetching
+    assert !b.jobs[0].go_on(1, [false]) && b.jobs[0].stage is .Fetching
     while b.claim(0, 1) is .Some(.Fetch { article, .. }) { b.on(1, ()) { mut p => comes(mut p, article, "") } }
-    assert b.to_mend() is .None && b.jobs[0].go_on(1, 1) && b.jobs[0].kept.stage == "mending"
+    assert b.to_mend() is .None && b.jobs[0].go_on(1, [false]) && b.jobs[0].kept.stage == "mending"
     assert b.to_mend() is .Some(_) && b.to_mend() is .None
     b.mended(1, .Whole { folder: "x", size: 7 }, 1)
     assert word(b, 1) == "a done; room 4"

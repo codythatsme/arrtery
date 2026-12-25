@@ -118,8 +118,9 @@ fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
         "f" => {
             if w.len() < 4 || n >= p.files.len() || p.files[n].name != "" { return false }
             let name = std.text.join(w.slice(3, w.len()), " ")
-            if clean_name(name) != name { return false }
+            if clean_name(name) != name || p.taken.contains(std.text.lower(name)) { return false }
             p.files[n].size = std.num.parse_u64(w[2]) ?? return false
+            p.taken.insert(std.text.lower(name), 2)
             p.files[n].name = name
         }
         "g" => {
@@ -131,18 +132,19 @@ fn Post.replay_line(mut p: Post, line: str, mut unsure: Vec<u64>) -> bool {
             p.state[n] = HERE
             p.got[n] = g
             p.files[f].here += 1
+            p.files[f].have += g.bytes.to_u64()
             unsure.push(n)
         }
         "x" | "a" | "l" => {
             if n >= p.state.len() { return false }
             let f = p.file_of(n)
             if p.state[n] == GONE { p.files[f].gone -= 1 }
-            if p.state[n] == HERE { p.files[f].here -= 1 }
+            if p.state[n] == HERE { p.files[f].here -= 1; p.files[f].have -= p.got[n].bytes.to_u64() }
             p.state[n] = if w[0] == "x" { GONE } else { FRESH }
             if w[0] == "x" { p.files[f].gone += 1 } else {
                 p.lacks[n] = 0
                 p.got[n] = Got {}
-                p.runs.push(Run { file: f, next: n, end: n + 1 })
+                p.runs.push(one_of(f, n))
             }
             unsure.retain({ u => u != n })
         }
@@ -167,10 +169,11 @@ fn Post.lose(mut p: Post, a: u64) {
     if a >= p.state.len() || p.state[a] != HERE { return }
     let f = p.file_of(a)
     p.files[f].here -= 1
+    p.files[f].have -= p.got[a].bytes.to_u64()
     p.state[a] = FRESH
     p.got[a] = Got {}
     p.lacks[a] = 0
-    p.runs.push(Run { file: f, next: a, end: a + 1 })
+    p.runs.push(one_of(f, a))
     p.lines.push("l $a\n")
 }
 

@@ -1,0 +1,209 @@
+/// What is on our own side: a disk that is full, or takes only so much, or refuses one thing each time, and somebody who changes
+/// their mind in the middle.
+namespace usenet
+
+/// The same disk, and something about it that is odd. `refuses`: no file with this in its name can be made. `huge`: files are as
+/// large as it says.
+layer Odd(refuses: str, huge: u64): arrtery.Bench needs { arrtery.Bench } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } {
+        if refuses != "" && at.path.contains(refuses) { fail arrtery.Snag { cause: .Setup, said: "The disk refused it." } }
+        arrtery.Bench.open(at, bytes)?
+    }
+    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { if huge > 0 { huge } else { arrtery.Bench.size(s)? } }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.rename(from, to)? }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
+    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
+    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
+    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
+    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
+    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } { arrtery.Bench.room(shelf)? }
+}
+/// Somebody lets go of this order while it is written down.
+layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Bench needs { arrtery.Bench } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
+    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } {
+        board.with { mut b => { let _ = b.let_go(id) } }
+        arrtery.Bench.rename(from, to)?
+    }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
+    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
+    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
+    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
+    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
+    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } { arrtery.Bench.room(shelf)? }
+}
+fn write_down_while_let_go(board: std.sync.Mutex<Board>, id: str) needs { arrtery.Bench } fails { arrtery.Snag } { provide { Impatient(board, id) } { write_down("c1", board, 1, "watch")? } }
+
+/// What the rooms and disks do meanwhile, in another task.
+@derive(Copy) enum Mishap { Quota, Full }
+fn happens(what: Mishap, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>) needs { std.sys.Clock } {
+    match what {
+        .Quota => {
+            // Thirty-three fit. In a minute some more may be fetched to find out, and not one after the other.
+            wait_for_served(room, 34)
+            std.sys.Clock.sleep(std.time.millis(60_000))
+            std.sync.Shared.with_mutex(room) { mut r => { r.asked = r.served.len() } }
+            std.sync.Shared.with_mutex(disk) { mut d => { d.quota = .None } }
+        }
+        .Full => {
+            wait_for_served(room, 30)
+            // A gigabyte is left alone, and this is half of it.
+            std.sync.Shared.with_mutex(disk) { mut d => { d.free = 500_000_000 } }
+            std.sys.Clock.sleep(std.time.millis(6_000))
+            let n = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+            std.sys.Clock.sleep(std.time.millis(20_000))
+            std.sync.Shared.with_mutex(room) { mut r => { r.asked = r.served.len() - n } }
+            std.sync.Shared.with_mutex(disk) { mut d => { d.free = 1_000_000_000_000 } }
+        }
+    }
+}
+/// What became of a film for which that happens.
+fn meanwhile(what: Mishap, quota: Option<u64>, looks: u64) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+    std.sync.Shared.with_mutex(disk) { mut d => { d.quota = quota } }
+    let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
+    let said = scope {
+        let by = fork { happens(what, room, disk) }
+        let said = a_life(servers([]), room, disk, "k1-1", body, looks)
+        by.join_ok()
+        said
+    }
+    let o = outcome(room, disk, said)
+    std.sync.Shared.release_mutex(move room)
+    std.sync.Shared.release_mutex(move disk)
+    o
+}
+/// Until so many articles were handed out.
+fn wait_for_served(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, n: u64) needs { std.sys.Clock } {
+    for _ in 0..30_000 {
+        if (std.sync.Shared.with_mutex(room) { mut r => r.served.len() }) >= n { return }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+test "a disk that takes only so much, and says that there is room, is not filled again and again for nothing" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+        let o = meanwhile(.Quota, .Some(100_000), 12_000)
+        assert "${o.asked} at the end of it, ${o.asked < 45}" == "${o.asked} at the end of it, true"
+        assert "${o.said}: ${first_wrong(o.film, film(300_000, 1))}" == "done: nothing"
+    } }
+}
+test "a disk that says it is full is waited for" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
+        let o = meanwhile(.Full, .None, 6_000)
+        assert o.asked == 0 && "${o.said}: ${first_wrong(o.film, film(300_000, 1))}" == "done: nothing"
+    } }
+}
+test "the last gigabyte of a disk is left alone, and a twentieth of a small one" {
+    let gb = 1_000_000_000u64
+    for (free, all, left) in [(1_500_000_000u64, 4_000 * gb, 500_000_000u64), (gb, 4_000 * gb, 0), (0, 4_000 * gb, 0), (1_500_000_000, 10 * gb, gb), (100_000_000, 10 * gb, 0)] { assert left_on(arrtery.Room { free, all }) == left }
+}
+test "what is refused each time although the disk is well is the post's own fault, after a few minutes" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("a.mkv.001", film(9_000, 1)), ("a.mkv.002", film(9_000, 2))], 3_000, OLD) }
+        let said = provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Odd("out/a.mkv", 0) } { a_life_on(servers([]), "k1-1", body, 60_000) } }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert said == "failed Flaw.Unfit: It cannot be put together here, however often arrtery tries. The disk refused it."
+    } }
+}
+/// Whether it goes on when it is asked again after so many seconds each time, and whether it was given up as lost.
+fn watched(board: std.sync.Mutex<Board>, after: Vec<i64>) -> (Vec<bool>, bool) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    provide { Watched(board, 1, 25_000_000_000) } {
+        let on: Vec<bool> = [!Patience.stop()]
+        for s in after { std.sys.Clock.Test.advance(std.time.seconds(s)); on.push(!Patience.stop()) }
+        (on, Patience.lost())
+    }
+}
+test "a few kilobytes keep nobody busy for days" {
+    provide { std.sys.Clock.Test } {
+        let board = std.sync.Mutex.new(Board.of([]))
+        board.with { mut b => b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1)) }
+        // A laptop that slept for a day in between counts as ten seconds.
+        let (slept, busy) = (watched(board, [86_400, 9, 5]), watched(board, [9, 9, 9]))
+        // And whoever is let go is not worked at any more.
+        let _ = board.with { mut b => b.let_go("a") }
+        let gone = watched(board, [1])
+        close_board(move board)
+        assert slept == ([true, true, true, true], false) && busy == ([true, true, true, false], true) && gone == ([false, false], false)
+    }
+}
+fn begun_and_let_go(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> str needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+    provide { Usenet(servers([]), "/work") } { scope {
+        let work = fork { arrtery.Grabber.work() }
+        let trouble: str = try {
+            arrtery.Grabber.put(order_for("k1-1", body))?
+            wait_for_served(room, 20)
+            arrtery.Grabber.drop("k1-1", .Now)?
+            std.sys.Clock.sleep(std.time.millis(300))
+            ""
+        } catch { arrtery.Snag { said, .. } => said.clone(), arrtery.Fault { said, .. } => said.clone() }
+        std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+        trouble
+    } }
+}
+test "what somebody lets go of leaves nothing behind, whenever that is" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 10 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
+        let trouble = ""
+        try { provide { News(room), arrtery.Bench.Pretend(disk) } {
+            // Something that an order left behind that nobody knows any more, from another life.
+            arrtery.Bench.close(arrtery.Bench.open(coming("c1", "k9-9").below(IN).below("old.rar"), 500)?)
+            trouble = begun_and_let_go(room, body)
+            // While it is written down how it stands.
+            let board = std.sync.Mutex.new(Board.of([]))
+            defer close_board(move board)
+            board.with { mut b => b.jobs.push(Job { key: 1, kept: Kept { id: "k2-2", title: "x", seq: 1 } }) }
+            write_down_while_let_go(board, "k2-2")?
+        } } catch { arrtery.Snag { said, .. } => trouble = said.clone() }
+        let left = std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert "$trouble$left" == ""
+    }
+}
+test "a list as large as no post has is not read" {
+    provide { std.sys.Clock.Live } {
+        let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+        let r: Result<(bool, bool), arrtery.Snag> = try { provide { arrtery.Bench.Pretend(disk) } {
+            write_small(drawer("c1", "a"), "<nzb></nzb>")?
+            let fits = provide { Odd("", 12) } { read_whole(drawer("c1", "a"))?.is_some() }
+            (fits, provide { Odd("", MOST_LIST + 1) } { read_whole(drawer("c1", "a"))?.is_some() })
+        } }
+        std.sync.Shared.release_mutex(move disk)
+        assert r? == (true, false)
+    }
+}
+fn killed_after(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, n: u64) needs { std.sys.Clock } {
+    wait_for_served(room, n)
+    std.sys.Clock.sleep(std.time.millis(700))
+    std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(0) } }
+}
+test "what is bought and used up is written down at once" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 5 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
+        let kit = servers([("allowance", "0.0001")])
+        let (first, second) = scope {
+            // It is killed half a second after the last one that was paid for.
+            let end = fork { killed_after(room, disk, 29) }
+            let _ = a_life(kit, room, disk, "k1-1", body, 120)
+            end.join_ok()
+            std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .None } }
+            let first = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+            let _ = a_life(kit, room, disk, "k1-1", [], 60)
+            (first, std.sync.Shared.with_mutex(room) { mut r => r.served.len() })
+        }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert "$first articles, then ${second - first}" == "$first articles, then 0" && first >= 29
+    }
+}

@@ -15,6 +15,8 @@ const LINGER_NS: u64 = 10_000_000_000
 const SETTLE_BYTES: u64 = 268_435_456
 const SETTLE_NS: u64 = 15_000_000_000
 const ROOM_NS: u64 = 3_000_000_000
+/// A disk that has taken things for so long after it was in trouble is well.
+const WELL_NS: u64 = 60_000_000_000
 /// Where a person may put a list by hand.
 const BY_HAND: str = "add"
 
@@ -271,7 +273,7 @@ fn clear_away(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
     for t in arrtery.Bench.list(top)? { if !all.contains(t.name) { arrtery.Bench.remove(top.below(t.name))? } }
 }
 fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
-    let desks: Vec<u64> = board.with { mut b => { b.closing = false; for i in 0..b.desks.len() { b.desks[i].hands = 0; b.desks[i].dialing = 0; b.desks[i].coming = 0 }; b.desks.map({ d => d.server.connections }) } }
+    let desks: Vec<u64> = board.with { mut b => { b.closing = false; for i in 0..b.desks.len() { b.desks[i].hands = 0; b.desks[i].dialing = 0; b.desks[i].coming = 0; b.desks[i].deaf = false; b.desks[i].proving = false }; b.desks.map({ d => d.server.connections }) } }
     let places = who_goes_where(desks)
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -283,7 +285,9 @@ fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, p
         for t in move all { std.tasks.Task.join_ok<()>(move t) }
         mender.join_ok()
     }
-    // What they brought at the very end.
+    // What they brought at the very end. Whoever goes home was not ended by anybody.
+    let left: Vec<u64> = board.with { mut b => { for j in mut b.jobs { j.not_this_time() }; b.jobs.filter({ j => j.unwritten }).map({ j => j.key }) } }
+    for key in left { write_down(own, board, key, "watch") ?? () }
     save(own, board, true) ?? ()
     write_used(own, board) ?? ()
     let open: Vec<arrtery.Sheet> = board.with { mut b => b.shut_all() }
@@ -301,14 +305,27 @@ fn Board.shut_all(mut b: Board) -> Vec<arrtery.Sheet> {
 
 fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Bench, std.sys.Clock } {
     let (busy_at, room_at, step_at, used_at) = (std.sys.Clock.now(), 0u64, 0u64, std.sys.Clock.now())
+    // Whether the disk is in trouble, when it was well again last, and how often in a row that was not for long.
+    let (ill, well_at, slips) = (false, 0u64, 0u64)
     while !std.tasks.scope_cancelled() {
         let (now, wall_now) = (std.sys.Clock.now(), wall())
+        if !ill && board.with({ mut b => b.storage is .Some(_) }) {
+            ill = true
+            slips = if well_at > 0 && now < well_at + WELL_NS { std.num.min(slips + 1, 6) } else { 0 }
+            room_at = now + (ROOM_NS << slips)
+        }
         let r = try {
             if now >= room_at {
-                room_at = now + ROOM_NS
-                if disk_trouble() is .Some(t) { board.with { mut b => b.in_trouble(t) } } else {
+                room_at = now + (ROOM_NS << slips)
+                let trouble = disk_trouble()
+                // There may be a limit to what we may write there, whatever is free. Everything that is fetched meanwhile is
+                // fetched in vain, and somebody pays for it.
+                if trouble is .None && ill && (try try_disk(own)) is .Err(e) { trouble = .Some(e.clone()) }
+                if trouble is .Some(t) { board.with { mut b => b.in_trouble(t) } } else {
                     look_again(own, board)?
                     board.with { mut b => b.storage = .None }
+                    if ill { ill = false; well_at = now }
+                    room_at = now + ROOM_NS
                     share_room(board)?
                 }
             }
@@ -342,6 +359,17 @@ fn disk_trouble() -> Option<arrtery.Snag> needs { arrtery.Bench } {
         .Ok(r) => if left_on(r) == 0 { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. arrtery leaves the last bit of it alone." }) } else { .None }
     }
 }
+/// Whether it takes a megabyte.
+fn try_disk(own: str) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let at = arrtery.Spot { shelf: .Work, path: "$COMING/$own/trying" }
+    defer arrtery.Bench.remove(at) ?? ()
+    let s = arrtery.Bench.open(at, 0)?
+    defer arrtery.Bench.close(s)
+    // Not all the same, or some disks take it for nothing.
+    let some: Vec<u8> = [ (i * 7 % 251 + 1).to_u8() for i in 0..1_048_576u64 ]
+    arrtery.Bench.write(s, 0, some)?
+    arrtery.Bench.settle(s)?
+}
 /// A disk that is away makes trouble in many places, each with words of its own. Whoever asks hears the same ones as long as
 /// it is the same trouble.
 fn plainly(e: arrtery.Snag) -> arrtery.Snag needs { arrtery.Bench } { if e.cause == .Storage { disk_trouble() ?? e.clone() } else { e.clone() } }
@@ -373,20 +401,45 @@ fn look_again(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
         arrtery.Bench.write(log, x.at, std.bytes.of_str(x.lines))?
     }
 }
-/// Opens the lists of what is new, or was there before a restart.
-fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+/// After so many ends an order is suspected.
+const SUSPECT: u64 = 3
+/// So long somebody has to live with an order that nothing comes of until it is not suspected any more.
+const LIVES_NS: u64 = 60_000_000_000
+/// Whose lists are opened now. When arrtery ended again and again it was because of one of them, and all would be blamed. So
+/// one that is suspected is opened by itself, and nobody else begins until it has got somewhere.
+fn Board.to_open(b: Board) -> Vec<(u64, Kept)> {
     // What lies on a disk that is not there cannot be looked at.
-    let new: Vec<(u64, Kept)> = board.with { mut b => if b.storage is .Some(_) { [] } else { b.jobs.filter({ j => j.stage is .Waiting }).map({ j => (j.key, j.kept.clone()) }) } }
+    if b.storage is .Some(_) || b.jobs.any({ j => j.unproven && j.kept.tries > SUSPECT }) { return [] }
+    let (new, bad): (Vec<(u64, Kept)>, Vec<(u64, Kept)>) = ([], [])
+    for i in b.line() {
+        if !(b.jobs[i].stage is .Waiting) { continue }
+        let one = (b.jobs[i].key, b.jobs[i].kept.clone())
+        if b.jobs[i].kept.tries < SUSPECT { new.push(one) } else { bad.push(one) }
+    }
+    if !new.is_empty() { return new }
+    if bad.is_empty() || b.jobs.any({ j => j.unproven }) { [] } else { bad.slice(0, 1) }
+}
+/// Whether something shows that this order does not end us: a part of it came, or enough time went by.
+fn Job.has_proven_itself(j: Job, now_ns: u64) -> bool {
+    if !j.unproven || j.stage is .Mending { .. } { return false }
+    let all = if j.post is .Some(p) { p.state.len() } else { 0 }
+    j.stage is .Young { .. } || (j.came > 0 && j.came * 100 >= all) || now_ns > j.born_ns + LIVES_NS
+}
+/// Opens the lists of what is new, or was there before a restart.
+fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
+    let new = board.with { mut b => b.to_open() }
     let servers = board.with { mut b => b.desks.len() }
     for (key, k) in new {
         if !dare(own, board, key) { continue }
         let p = take_up(own, k, servers) catch { e => {
             // It did not end us, whatever else is wrong.
-            board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept.tries = 0; b.jobs[i].unwritten = true } } }
+            board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].not_this_time() } } }
             fail e
         } }
+        let now = std.sys.Clock.now()
         board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Waiting {
-            b.jobs[i].kept.tries = 0
+            b.jobs[i].came = 0
+            b.jobs[i].born_ns = now
             b.jobs[i].unwritten = true
             if p is .Some(_) {
                 if std.mem.take(mut p) is .Some(post) { b.jobs[i].opened(post, servers) }
@@ -406,16 +459,16 @@ fn learn_blocks(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } 
 }
 /// Everybody one step further. Answers whose papers have to be written.
 fn step(board: std.sync.Mutex<Board>) -> Vec<u64> needs { std.sys.Clock } {
-    let now = wall()
+    let (now, now_ns) = (wall(), std.sys.Clock.now())
     board.with { mut b => {
         let out: Vec<u64> = []
-        let servers = b.desks.len()
         // Whoever has been away for too long is not waited for any more.
         let all = b.standing(now)
         for s in 0..all.len() { if all[s].hopeless { b.without(s, all) } }
         for i in 0..b.jobs.len() {
             if b.jobs[i].short is .Some(_) && (now >= b.jobs[i].short_until || now + 60 < b.jobs[i].short_until) { b.jobs[i].short = .None }
-            if b.jobs[i].go_on(now, servers) { b.jobs[i].unwritten = true }
+            if b.jobs[i].go_on(now, b.desks.map({ d => d.deaf })) { b.jobs[i].unwritten = true }
+            if b.jobs[i].has_proven_itself(now_ns) { b.jobs[i].proves_itself() }
             if b.jobs[i].unwritten { out.push(b.jobs[i].key) }
         }
         out

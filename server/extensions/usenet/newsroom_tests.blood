@@ -16,8 +16,19 @@ struct Newsroom {
     served: Vec<str> = []                             // by which server, one for each article
     asked: u64 = 0                                    // how often anybody asked whether something is there
     most: u64 = 0
+    refuses: Option<str> = .None                      // what "BODY" is answered with instead. "": it hangs up without a word
+    after: u64 = 0                                    // when so many articles were handed out
+    stat: Option<str> = .None                         // and the same for "STAT"
+    odd: Vec<(str, str)> = []                         // articles that are answered like that, and what is said
+    held: Vec<(str, i64)> = []                        // articles that take so many ms more
+    slow: Vec<(str, i64)> = []                        // and servers of which all do
+    drips: Vec<str> = []                              // these send one byte every five seconds
+    endless: str = ""                                 // an article that goes on for ever
+    poured: u64 = 0                                   // and how many bytes of it were sent
+    alone: u64 = 0                                    // how many connections were open when the last one that took long was there
 }
-struct Talking { n: u64, host: str, heard: str = "", says: Vec<u8>, given: u64 = 0, over: bool = false, in: bool = false }
+/// `naps`: so many bytes further on it stops for so many ms.
+struct Talking { n: u64, host: str, heard: str = "", says: Vec<u8>, given: u64 = 0, over: bool = false, in: bool = false, naps: Vec<(u64, i64)> = [], drips: bool = false, endless: bool = false }
 
 fn Newsroom.has(r: Newsroom, host: str, name: str) -> bool { r.bodies.contains(name) && !r.lacks.any({ l => l.1 == name && (l.0 == "" || l.0 == host) }) }
 fn Newsroom.connect(mut r: Newsroom, host: str) -> Option<u64> {
@@ -32,19 +43,30 @@ fn Newsroom.hear(mut r: Newsroom, n: u64, text: str) -> bool {
     let lines = all.split("\r\n")
     r.calls[i].heard = lines[lines.len() - 1].clone()
     let host = r.calls[i].host.clone()
-    if r.mute.contains(host) { return true }
+    if r.mute.contains(host) || r.calls[i].endless { return true }
     for k in 0..lines.len() - 1 {
         let w = lines[k].split(" ")
         let name = if w.len() > 1 { w[1].replace("<", "").replace(">", "") } else { "" }
         let say: str = match w[0] {
             "AUTHINFO" => if name == "USER" { "381 go on\r\n" } else if r.calls.count({ c => c.host == host && c.in && !c.over }) >= r.limit { "502 too many connections\r\n" } else { r.calls[i].in = true; "281 welcome\r\n" }
-            "STAT" => { r.asked += 1; if r.has(host, name) { "223 0 <$name>\r\n" } else { "430 no such article\r\n" } }
-            "BODY" => if r.has(host, name) { "222 0 <$name>\r\n" } else { "430 no such article\r\n" }
+            "STAT" => { r.asked += 1; if r.stat is .Some(no) { no.clone() } else if r.has(host, name) { "223 0 <$name>\r\n" } else { "430 no such article\r\n" } }
+            "BODY" => if r.odd.find({ o => o.0 == name }) is .Some(o) { o.1.clone() } else if r.refuses is .Some(no) && r.served.len() >= r.after { no.clone() } else if r.has(host, name) { "222 0 <$name>\r\n" } else { "430 no such article\r\n" }
             "QUIT" => { r.calls[i].over = true; "" }
             _ => "500 what?\r\n"
         }
+        if say == "" && w[0] != "QUIT" { r.calls[i].over = true; break }
+        // Many say why, and hang up.
+        if say.contains("goodbye") { r.calls[i].says.append_cloned(std.bytes.of_str(say)); r.calls[i].over = true; break }
         r.calls[i].says.append_cloned(std.bytes.of_str(say))
-        if w[0] == "BODY" && r.has(host, name) {
+        if say.starts_with("222") {
+            let nap = (r.held.find({ h => h.0 == name }) ?? ("", 0)).1 + (r.slow.find({ h => h.0 == host }) ?? ("", 0)).1
+            if nap > 0 { r.calls[i].naps.push((r.calls[i].says.len(), nap)) }
+            if r.drips.contains(host) { r.calls[i].drips = true }
+            if r.endless == name {
+                r.calls[i].says.append_cloned(std.bytes.of_str("=ybegin line=128 size=99000 name=x\r\n"))
+                r.calls[i].endless = true
+                break
+            }
             r.given.insert(name.clone(), (r.given.lookup(name) ?? 0) + 1)
             r.calls[i].given += 1
             r.served.push(host.clone())
@@ -76,17 +98,26 @@ fn Newsroom.stirred(mut r: Newsroom, move says: Vec<u8>) -> Vec<u8> {
     r.noise = .Some(rng)
     says
 }
-/// What it has to say, as much as fits. `.None`: it hung up.
-fn Newsroom.say(mut r: Newsroom, n: u64, most: u64) -> Option<Vec<u8>> {
+/// What it has to say, as much as fits, and how many ms later. `.None`: it hung up.
+fn Newsroom.say(mut r: Newsroom, n: u64, most: u64) -> Option<(Vec<u8>, i64)> {
     let i = r.calls.find_index({ c => c.n == n }) ?? return .None
     if r.down.contains(r.calls[i].host) { return .None }
-    if r.calls[i].says.is_empty() { return if r.calls[i].over { .None } else { .Some([]) } }
+    if r.calls[i].says.is_empty() && r.calls[i].endless {
+        r.poured += most
+        return .Some((Vec.filled(most, 'x'), 0))
+    }
+    if r.calls[i].says.is_empty() { return if r.calls[i].over { .None } else { .Some(([], 3)) } }
+    let (wait, most): (i64, u64) = if r.calls[i].drips { (5_000, 1) } else { (0, most) }
     // One article at a time, as a thin line has it.
     let all = r.calls[i].says.view_of()
     let end = std.bytes.find(all, 0, all.len, b"\r\n.\r\n")
     let some = r.calls[i].says.slice(0, std.num.min(most, if end < all.len { end + 5 } else { all.len }))
     r.calls[i].says = r.calls[i].says.slice(some.len(), r.calls[i].says.len())
-    .Some(some)
+    if some.len() > 1_000 { wait += r.takes_ms }
+    let left: Vec<(u64, i64)> = []
+    for x in r.calls[i].naps { if x.0 <= some.len() { wait += x.1 } else { left.push((x.0 - some.len(), x.1)) } }
+    r.calls[i].naps = left
+    .Some((some, wait))
 }
 layer News(room: std.sync.Shared<std.sync.Mutex<Newsroom>>): arrtery.Line needs { std.sys.Clock } {
     fn open(to: arrtery.Dial) -> arrtery.Wire fails { arrtery.Snag } {
@@ -98,14 +129,23 @@ layer News(room: std.sync.Shared<std.sync.Mutex<Newsroom>>): arrtery.Line needs 
         if !heard { fail arrtery.Snag { cause: .Offline, said: "It hung up." } }
     }
     fn receive(w: arrtery.Wire, mut into: [u8], wait_ms: u64) -> u64 fails { arrtery.Snag } {
-        let some = std.sync.Shared.with_mutex(room) { mut r => r.say(w.n, into.len) } ?? { fail arrtery.Snag { cause: .Offline, said: "It hung up." } }
-        // Nothing comes by itself here, so nobody has to wait for all of it.
-        if some.is_empty() { std.sys.Clock.sleep(std.time.millis(3)) }
-        if some.len() > 1_000 { std.sys.Clock.sleep(std.time.millis(std.sync.Shared.with_mutex(room) { mut r => r.takes_ms })) }
+        let (some, wait) = std.sync.Shared.with_mutex(room) { mut r => r.say(w.n, into.len) } ?? { fail arrtery.Snag { cause: .Offline, said: "It hung up." } }
+        // Nothing comes by itself here, so where there is nothing nobody has to wait for as long as they would.
+        std.sys.Clock.sleep(std.time.millis(wait))
+        if wait >= 5_000 { std.sync.Shared.with_mutex(room) { mut r => { r.alone = r.calls.count({ c => c.in && !c.over }) } } }
         for i in 0..some.len() { into[i] = some[i] }
         some.len()
     }
     fn close(w: arrtery.Wire) -> () { std.sync.Shared.with_mutex(room) { mut r => r.calls.retain({ c => c.n != w.n }) } }
+}
+
+/// A clock that runs so many times as fast, for whatever takes minutes.
+layer Swift(times: u64): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() * times }
+    // Some day in 2027, and the same one until the machine is started again.
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_800_000_000_000_000_000 + (std.sys.Clock.now() * times).to_i64() } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(std.time.Duration { ns: d.ns / times.to_i64() }) }
 }
 
 /// Uploads files in articles of so many bytes, and answers the list of them. The names of the articles begin with `mark`.
@@ -158,7 +198,11 @@ fn a_life(kit: arrtery.Kit, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, dis
 }
 /// The same, with whatever news servers there are.
 fn a_life_among(kit: arrtery.Kit, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64) -> str needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
-    provide { arrtery.Bench.Pretend(disk) } { provide { Usenet(kit, "/work") } { scope {
+    provide { arrtery.Bench.Pretend(disk) } { a_life_on(kit, id, body, looks) }
+}
+/// And with whatever disk there is.
+fn a_life_on(kit: arrtery.Kit, id: str, body: Vec<u8>, looks: u64) -> str needs { arrtery.Bench, arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
+    provide { Usenet(kit, "/work") } { scope {
         let work = fork { arrtery.Grabber.work() }
         let r: str = try {
             if !body.is_empty() { arrtery.Grabber.put(order_for(id, body))? }
@@ -169,17 +213,19 @@ fn a_life_among(kit: arrtery.Kit, disk: std.sync.Shared<std.sync.Mutex<arrtery.P
         }
         std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
         r
-    } } }
+    } }
 }
 
 /// Everything a test begins with, and what it wants to know afterwards.
-struct Outcome { said: str, names: Vec<str>, film: Vec<u8>, given: u64, twice: u64, most: u64, asked: u64, by: Vec<str> }
+struct Outcome { said: str, names: Vec<str>, film: Vec<u8>, given: u64, twice: u64, most: u64, asked: u64, by: Vec<str>, calls: u64, alone: u64 }
 /// Uploads, lets the engine fetch it, and looks. `spoil` does something to the servers first.
-fn fetched(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+fn fetched(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } { fetched_as(files, kit, posted, 400, { all => all.clone() }, spoil) }
+/// `looks`: for how many hundredths of a second it may go on. `list`: does something to the list.
+fn fetched_as(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, looks: u64, list: |str| -> str from {}, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", files, 3_000, posted) }
     std.sync.Shared.with_mutex(room) { mut r => spoil(mut r) }
-    let said = a_life(kit, room, disk, "k1-1", body, 400)
+    let said = a_life(kit, room, disk, "k1-1", std.bytes.of_str(list(std.text.from_utf8_lossy(body))), looks)
     let o = outcome(room, disk, said)
     std.sync.Shared.release_mutex(move room)
     std.sync.Shared.release_mutex(move disk)
@@ -189,7 +235,7 @@ fn outcome(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Share
     let (names, film) = std.sync.Shared.with_mutex(disk) { mut d => (d.names().filter({ n => n.starts_with("Work/") }), d.read(arrtery.Spot { shelf: .Work, path: "Paper Lanterns.[k1-1]/paper.lanterns.mkv" })) }
     std.sync.Shared.with_mutex(room) { mut r => {
         let n = r.given.values()
-        Outcome { said: said.clone(), names, film, given: n.fold(0u64, { a, x => a + x }), twice: n.fold(0u64, { a, x => a + x - 1 }), most: r.most, asked: r.asked, by: r.served.clone() }
+        Outcome { said: said.clone(), names, film, given: n.fold(0u64, { a, x => a + x }), twice: n.fold(0u64, { a, x => a + x - 1 }), most: r.most, asked: r.asked, by: r.served.clone(), calls: r.last, alone: r.alone }
     } }
 }
 /// Where two that should be the same are not.
@@ -251,11 +297,11 @@ test "a server that hangs, breaks off, allows less than was said, or is away for
     }
 }
 test "whatever a server says, what comes out is what was posted or nothing" (seed: u64) {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
         let bytes = film(60_000, seed)
-        let o = fetched([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, { mut r => { r.noise = .Some(std.rand.seeded(seed)) } })
+        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 6_000, { all => all.clone() }, { mut r => { r.noise = .Some(std.rand.seeded(seed)) } })
         if o.names.contains(WHERE_IT_GOES) { assert o.film == bytes && o.said == "done" } else { assert o.said.starts_with("failed") || o.said.starts_with("waiting") || o.said.starts_with("working") }
-    }
+    } }
 }
 test "there are never more connections than help, and every server has some" {
     for (allowed, get) in [([8u64].to_vec(), [8u64].to_vec()), ([100], [60]), ([50, 50, 1], [50, 8, 1]), ([100, 100, 100], [56, 2, 2]), ([], [])] {
@@ -304,6 +350,18 @@ test "articles that lie do no harm" {
         }
     }
 }
+test "an article without end is not listened to without end" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { endless: "p.0.3@news.example" }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(30_000, 1))], 3_000, OLD) }
+        let said = a_life(servers([]), room, disk, "k1-1", body, 20_000)
+        let poured = std.sync.Shared.with_mutex(room) { mut r => r.poured }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        // It is tried a few times, and each time there is an end to it.
+        assert said.starts_with("failed Flaw.") && "$poured, ${poured <= 8 * ENDLESS}" == "$poured, true"
+    } }
+}
 test "an order that ended the program again and again is left alone" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
@@ -320,6 +378,49 @@ test "an order that ended the program again and again is left alone" {
         r?
         assert said.starts_with("failed Flaw.Unfit: arrtery ended several times") && given == 0
     }
+}
+/// One life of arrtery that ends as soon as it has opened the list of "bad", whatever else is open by then. `mends`: it ends
+/// when it begins to mend that one. Answers what was opened, step by step.
+fn ended_by_bad(mends: bool) -> str needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
+    let board = std.sync.Mutex.new(Board.of([at("one", false)]))
+    defer close_board(move board)
+    open_book("c1", board)?
+    let steps: Vec<str> = []
+    for _ in 0..3 {
+        open_lists("c1", board)?
+        let open: Vec<str> = board.with { mut b => b.jobs.filter({ j => j.unproven }).map({ j => j.kept.id.clone() }) }
+        steps.push(std.text.join(open, " "))
+        if open.contains("bad") {
+            if mends { let _ = dare("c1", board, 2) }
+            break
+        }
+        // The others get somewhere, and that is written down.
+        let now = std.sys.Clock.now()
+        board.with { mut b => for j in mut b.jobs { if j.unproven { j.came = 1; if j.has_proven_itself(now) { j.proves_itself() } } } }
+        for key in board.with({ mut b => b.jobs.map({ j => j.key }) }) { write_down("c1", board, key, "watch")? }
+    }
+    std.text.join(steps, ", then ")
+}
+test "an order that ends arrtery each time is found out, and those beside it are not blamed" {
+    provide { std.sys.Clock.Live } { for mends in [false, true] {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
+        let (lives, left): (Vec<str>, Vec<str>) = ([], [])
+        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+            for (n, name) in [(1u64, "good"), (2, "bad")] {
+                write_small(drawer("c1", name).below(LIST), std.text.from_utf8_lossy(body))?
+                write_kept("c1", Kept { id: name.clone(), title: name.clone(), seq: n, touched: mends && n == 2, stage: if mends && n == 2 { "mending" } else { "fetching" } })?
+            }
+            for _ in 0..10 { lives.push(ended_by_bad(mends)?) }
+            left = read_kept("c1")?.map({ k => "${k.id} ${k.stage} ${k.tries}" })
+        } }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        r?
+        // Three times nobody knows which of them it was, and then each of them is looked at by itself.
+        assert std.text.join(lives, "; ") == "good bad; good bad; good bad; good, then bad; good, then bad; good, then bad; good, then bad; good, then bad; good, then , then ; good, then , then "
+        assert std.text.join(left, ", ") == "good fetching 0, bad failed 9"
+    } }
 }
 /// A life takes a third of a second. More: `blood test -k "ended at any" --seeds 8:40`.
 test "ended at any moment, nothing is lost and hardly anything is fetched twice" (seed: u64) {
@@ -413,5 +514,131 @@ test "arrtery that begins before its disk is there waits for it, and fetches not
         assert first.starts_with("working") && had > 10 && had < 100
         assert away.contains("The disk is not there.")
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.twice <= 3
+    }
+}
+
+// ---- servers that are well enough to let us in
+
+fn two_servers(first: str, second: str) -> arrtery.Kit { servers([("connections", first.clone()), ("address.2", "two.example"), ("name.2", "b"), ("password.2", "x"), ("connections.2", second.clone())]) }
+test "a server that lets us in and then refuses is left alone, and no upload is blamed for it" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(8) } {
+        // Right from the beginning, and in the middle of it. The larger one is looked at first.
+        let all: Vec<(str, u64, u64)> = []
+        for no in ["502 You have exceeded your quota\r\n", "400 Service temporarily unavailable\r\n", "503 Timeout, try again\r\n", "480 Authentication required\r\n", "502 Your block is used up, goodbye\r\n", ""] { all.push((no.clone(), 90_000, 0)); all.push((no.clone(), 300_000, 50)) }
+        let outcomes = std.tasks.par_map_dynamic(all, 1) { x =>
+            fetched_as([("paper.lanterns.mkv", film(x.1, 1))], servers([("connections", "8")]), OLD, 2_500, { all => all.clone() }, { mut r => { r.refuses = .Some(x.0.clone()); r.after = x.2; r.takes_ms = 5 } })
+        }
+        for i in 0..all.len() {
+            let (no, after) = (all[i].0.clone(), all[i].2)
+            let o = outcomes[i]
+            assert o.given == after && "$no $after: ${o.said}".contains(": waiting Cause.")
+            // Each of eight finds out, and after that one at a time, and later each time.
+            assert "$no $after: ${o.calls}, ${o.calls <= 26}" == "$no $after: ${o.calls}, true"
+        }
+    } }
+}
+test "what a server refused before is fetched as soon as it is well again" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { refuses: .Some("503 Timeout, try again\r\n"), after: 40, takes_ms: 5 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let bytes = film(300_000, 1)
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
+        let said = scope {
+            let doctor = fork {
+                std.sys.Clock.sleep(std.time.millis(12_000))
+                std.sync.Shared.with_mutex(room) { mut r => { r.refuses = .None } }
+            }
+            let said = a_life(servers([("connections", "8")]), room, disk, "k1-1", body, 6_000)
+            doctor.join_ok()
+            said
+        }
+        let o = outcome(room, disk, said)
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.twice == 0
+    } }
+}
+test "one article that a server will not hand over costs that one, and neither the others nor the server" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let bytes = film(90_000, 1)
+        let all: Vec<(str, str)> = []
+        for no in ["503 Program fault\r\n", "502 Not for you\r\n", "400 Something\r\n", ""] { for which in ["p.0.0@news.example", "p.0.14@news.example", "p.0.29@news.example"] { all.push((no.clone(), which.clone())) } }
+        let outcomes = std.tasks.par_map_dynamic(all, 1) { x =>
+            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 20_000, { all => all.clone() }, { mut r => r.odd.push((x.1.clone(), x.0.clone())) })
+        }
+        for i in 0..all.len() {
+            let (no, which) = all[i].clone()
+            let o = outcomes[i]
+            // Nobody else has it, so it is gone.
+            assert "$no $which ${o.said}" == "$no $which failed Flaw.Missing: 1 of its 30 pieces are gone from the news server, and there is not enough to repair it with."
+            assert "$no $which ${o.calls}, ${o.calls <= (if no == "" { 20 } else { 8 })}" == "$no $which ${o.calls}, true"
+        }
+    } }
+}
+test "a server that cannot be asked what it has is sent for the articles themselves" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
+        let bytes = film(300_000, 1)
+        for no in ["500 Unknown command\r\n", "501 newsgroup\r\n", "503 Not now\r\n", "502 Not for you\r\n", "430 no such article\r\n", ""] {
+            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 2_000, { all => all.clone() }, { mut r => { r.stat = .Some(no.clone()) } })
+            assert "$no ${o.said}: ${first_wrong(o.film, bytes)}" == "$no done: nothing" && o.twice == 0
+            // One that says it lacks everything is asked twice, and no more.
+            assert "$no ${o.calls}, ${o.calls <= 10} ${o.asked < 700}" == "$no ${o.calls}, true true"
+        }
+    } }
+}
+test "connections with nothing to do are closed, and not opened again until there is something" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+        let bytes = film(120_000, 1)
+        // The first server lacks a few, and the second takes its time. And one article that takes longer than all others.
+        let (two, one) = all {
+            fetched_as([("paper.lanterns.mkv", bytes.clone())], two_servers("8", "2"), OLD, 30_000, { all => all.clone() }, { mut r => { r.slow = [("two.example", 9_000)]; for k in 0..12u64 { r.lacks.push(("one.example", "p.0.${k * 3}@news.example")) } } })
+            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([("connections", "8")]), OLD, 30_000, { all => all.clone() }, { mut r => { r.held = [("p.0.39@news.example", 50_000)] } })
+        }
+        assert "${two.said}: ${first_wrong(two.film, bytes)}" == "done: nothing" && "${one.said}: ${first_wrong(one.film, bytes)}" == "done: nothing"
+        assert "${two.calls} calls, ${two.calls <= 14}" == "${two.calls} calls, true" && two.alone <= 3
+        assert "${one.calls} calls, ${one.calls <= 9}" == "${one.calls} calls, true" && one.alone == 1
+    } }
+}
+test "a server that drips keeps nothing from one that has it" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let bytes = film(60_000, 1)
+        let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], two_servers("2", "2"), OLD, 40_000, { all => all.clone() }, { mut r => { r.drips = ["one.example"] } })
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
+    } }
+}
+
+// ---- lists that say something else than what was posted
+
+/// Without the articles whose number is `from` or higher.
+fn cut_after(list: str, from: u64) -> str {
+    let out = ""
+    for part in list.split("<segment ") {
+        if out == "" { out = part.clone(); continue }
+        let n = std.num.parse_u64((part.split("number=\"")[1]).split("\"")[0]) ?? 0
+        if n < from { out.push("<segment $part") } else if part.contains("</segments>") { out.push("</segments>${part.split("</segments>")[1]}") }
+    }
+    out
+}
+test "a film of which a part was never listed is not handed over" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let bytes = film(300_000, 1)
+        // The subject says how many there should be, or a number that nobody believes, or nothing.
+        for (left, says) in [(90u64, "(1/100)"), (28, "(1/100)"), (28, "(1/286)"), (90, "")] {
+            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 400, { all => cut_after(all, left + 1).replace("(1/100)", says) }, { mut _r => {} })
+            assert "$left $says ${o.said}" == "$left $says failed Flaw.Missing: ${100 - left} of its 100 pieces are not in its list, and there is not enough to repair it with."
+        }
+        // And one of which all is there, whatever its subject counts.
+        for says in ["(01/95)", "(1/101)", ""] {
+            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 400, { all => if says == "(01/95)" { all.replace("yEnc (1/100)", "yEnc").replace("subject=\"", "subject=\"(01/95) ") } else { all.replace("(1/100)", says) } }, { mut _r => {} })
+            assert "$says ${o.said}: ${first_wrong(o.film, bytes)}" == "$says done: nothing"
+        }
+    }
+}
+test "a list that is made to end us fails, and does not end us" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let most = "18446744073709551615"
+        for n in [3_000u64, 150_000] {
+            let o = fetched([("x.mkv", film(n, 1)), ("x.vol0+$most.par2", b"PAR2\0PKT"), ("x.vol1+$most.par2", b"PAR2\0PKT"), ("x.par2", b"PAR2\0PKT")], servers([]), OLD, { mut r => r.lacks.push(("", "p.0.0@news.example")) })
+            assert o.said.starts_with("failed Flaw.Missing")
+        }
     }
 }
