@@ -121,7 +121,7 @@ For a screen on the wall, or a home that dims the lights when a film begins. Mak
 | `/api/health` | whether everything works |
 | `/api/events` `/api/state` | |
 
-Where a file or a folder is, it does not hear: a `path` in these answers is only the last name of it.
+Where a file or a folder is, it does not hear: a `path` in these answers is only the last name of it, and so is any that is mentioned in a sentence.
 
 **`/api/now`, `/api/health` and `/api/events` are kept stable from now on**: what is in their answers stays there and means the same. More may be added, so pass over what you do not know.
 

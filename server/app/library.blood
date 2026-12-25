@@ -57,10 +57,10 @@ fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn library_answers(route: u32, req: http.Request, home: str, outside: bool) -> Option<http.Response> needs { native.Db, Looking, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Finds, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, Looking, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Finds, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     match route {
         TITLES => .Some(titles(req)?)
-        TITLE => .Some(title(id_in(req)?, outside)?)
+        TITLE => .Some(title(id_in(req)?)?)
         ASK_FOR => .Some(ask_for(req)?)
         WANT => .Some(want(req)?)
         CHOOSE => .Some(choose(req)?)
@@ -161,8 +161,7 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
 
 // ---- one title
 
-/// `outside`: for a key that may only look. It hears what a file is called, and not where it is.
-fn title(id: core.TitleId, outside: bool) -> http.Response needs { native.Db, Looking, Roots, Desks, Now } fails { native.DbTrouble, No } {
+fn title(id: core.TitleId) -> http.Response needs { native.Db, Looking, Roots, Desks, Now } fails { native.DbTrouble, No } {
     let f = store.folio(id)? ?? { fail no_title() }
     if f.removed { fail no_title() }
     let now = Now.seconds()
@@ -171,7 +170,7 @@ fn title(id: core.TitleId, outside: bool) -> http.Response needs { native.Db, Lo
     let tracks = store.tracks_of(id.n)?
     let short = shortcomings(id)?
     let seen_by = store.watchers(id.n)?
-    let roots: Vec<store.Root> = if outside { [] } else { store.roots()? }
+    let roots = store.roots()?
     let units: Vec<UnitSaid> = []
     for u in f.units { units.push(unit_said(f.title, u, around, tracks, short, seen_by, roots, now)) }
     let unsure: Vec<UnsureSaid> = []

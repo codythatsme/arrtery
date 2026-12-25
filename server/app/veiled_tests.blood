@@ -1,0 +1,26 @@
+namespace app
+
+test "of a place on the disk the last name is said, whoever wrote the sentence" {
+    for (said, then) in [
+        ("There is no folder /mnt/films.", "There is no folder films."), ("/media/tv", "tv"), ("/films", "films"), ("SABnzbd puts what is finished into /srv/My Downloads/complete, and there is no such folder on the machine arrtery runs on.", "SABnzbd puts what is finished into complete, and there is no such folder on the machine arrtery runs on.")
+        ("“/a, b/c d/Slow Thunder (2013).mkv” is not here", "“Slow Thunder (2013).mkv” is not here"), ("/media/films is away, and /media/tv/ as well", "films is away, and tv/ as well"), ("The disk with /a/b (/c/d) does not answer", "The disk with b (d) does not answer")
+        ("It says: D:\\\\Downloads\\\\complete is full", "It says: complete is full"), ("\\\\\\\\nas\\\\share\\\\films", "films"), ("folder=/var/lib/x", "folder=x"), ("/Volumes/Disk Zwei/Filme/Kürbis/Übung.mkv", "Übung.mkv")
+        ("/a/Slow Thunder (2013)/Slow Thunder (2013) - 720p.mkv", "Slow Thunder (2013) - 720p.mkv")
+        // Nothing of this is a place.
+        ("50 / 50", "50 / 50"), ("Kids/Slow Thunder", "Kids/Slow Thunder"), ("Fate/Zero and AC/DC", "Fate/Zero and AC/DC"), ("http://one.example:80/a/b answers", "http://one.example:80/a/b answers"), ("/", "/"), ("", ""), ("“/a/b\\\"c/d” x", "“d” x"), ("“/a/bbbc/d”", "“d”"), ("“/a/b”", "“b”"), ("/a/b\\\"c/d", "d"), ("a \\\"b\\\" c", "a \\\"b\\\" c")
+    ] { assert "$said: ${without_folders(said)}" == "$said: $then" }
+}
+test "an answer keeps its shape and our own addresses" {
+    assert veil("{\"path\":\"/media/tv\",\"poster\":\"/api/posters/7\",\"n\":[1,2.0,null],\"said\":\"“/a/b\\\"c/d” \\\\ /x/y\"}") == "{\"path\":\"tv\",\"poster\":\"/api/posters/7\",\"n\":[1,2.0,null],\"said\":\"“d” \\\\ y\"}"
+    for odd in ["", "{}", "\"", "\"a", "\"a\\", "\"\\\""] { assert veil(odd) == odd }
+}
+test "whatever an answer has in it, it comes out as an answer, and no path in it" {
+    let bits: Vec<str> = ["/", "/a", "/Ü b", " ", "“", "”", "\\\\", "\\\"", ", ", ". ", "C:\\\\", "x", "(", ")", "é", "=", "/api/"]
+    verify.property(seed: 5, trials: 3_000) { mut t =>
+        let s = ""
+        for _ in 0..t.pick(14) { s.push(bits[t.pick(bits.len())]) }
+        let out = veil("{\"said\":\"$s\"}")
+        // Twice is as good as once.
+        (try std.json.decode<std.json.Value>(out)).is_ok() && veil(out).len() <= out.len()
+    }
+}
