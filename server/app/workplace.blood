@@ -54,3 +54,37 @@ fn turns(disk: u64) -> bool needs { std.sys.Fs } {
 }
 /// "8:1", as Linux writes the number of a disk.
 fn number_of_disk(disk: u64) -> str { "${((disk >> 8) & 0xFFF) | ((disk >> 32) & 0xFFFF_F000)}:${(disk & 0xFF) | ((disk >> 12) & 0xFFFF_FF00)}" }
+
+/// The bench of an engine, on a disk that may come and go. The hidden folder is made when it is needed, and only while the
+/// library it belongs to is there. A folder that somebody named is never made: when it is missing, or nothing is mounted
+/// where something should be, the engine hears that the disk is away and waits.
+layer WithItsDisk(work: str, hidden: bool): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, Roots, std.sys.Fs } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
+    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
+    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
+    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
+    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.rename(from, to)? }
+    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
+    /// What an engine asks every few seconds.
+    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
+        if shelf == .Work { be_there(work, hidden)? }
+        arrtery.Bench.room(shelf)?
+    }
+}
+fn be_there(work: str, hidden: bool) needs { native.Disk, native.Db, Roots, std.sys.Fs } fails { arrtery.Snag } {
+    if hidden {
+        for r in store.roots() catch { t => fail t.snag() } {
+            if work != joined(r.path, OWN_PLACE) { continue }
+            if (roots_away() catch { t => fail t.snag() }).contains(r.id) { fail arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(r.id)} is not there. Downloads are kept on it, so they wait for it to come back." } }
+        }
+        if !(std.sys.Fs.exists(work) ?? false) { let _ = native.Disk.folder(work) catch { t => fail t.snag() } }
+        return
+    }
+    let missing = try { unmounted(levels_to(work)?, std.sys.Fs.list(work)?.is_empty(), std.sys.Fs.read_text("/etc/fstab") ?? "") } catch { std.sys.IoError { .. } => return }
+    if missing is .Some(m) && m.sure { fail arrtery.Snag { cause: .Storage, said: "The disk or share that belongs at ${m.at} is not connected. Downloads are kept on it, so they wait for it to come back." } }
+}
