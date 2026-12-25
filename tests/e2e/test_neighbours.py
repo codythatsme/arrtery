@@ -1,10 +1,12 @@
 """Folders that arrtery is not alone in. Another program puts films there, trades them for sharper ones, gives folders other
 names, and leaves some that nobody else may read. What is there is never fetched again, and nobody is asked about what others do
 every day."""
+import json
 import os
 import shutil
 import unittest
 
+from harness import ROOT
 from test_fetching import Fetching
 
 KETTLE = "Kettle & Co (2009)"
@@ -73,7 +75,8 @@ class Unreadable(Neighbours):
         self.assertIn("Nothing that may be in it is fetched", self.eventually(lambda: self.health("films")["snag"])["said"])
         id = self.ask_for("slow-thunder")
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], what="a question")[0]
-        self.assertEqual((q["files"], q["count"]), (["Kids"], 1))
+        self.assertEqual((q["files"], q["count"], q["id"]), (["Kids"], 1, "bfilms"))
+        self.assertEqual(set(q), set(next(x for x in json.loads((ROOT / "contract" / "questions.json").read_text())["questions"] if x["kind"] == "unread")))
         self.assertIn("whether Slow Thunder is in there already", q["said"])
         self.assertIn("It may be in “Kids” in your folder", self.units(id)[""]["said"])
         self.assertEqual(len([n for n in self.news() if "cannot read “Kids”" in n]), 1)
