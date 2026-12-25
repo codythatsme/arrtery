@@ -150,7 +150,7 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
                 add_news(mut tx, [core.News { at: s.at, what: .Question, said: "${f.ask.len()} files are missing from ${folder_word(s.root)} at once. Did you remove them? Nothing happens to them until you say so." }])?
             }
         }
-        follow_homes(mut tx, s.root, moves, now)?
+        follow_homes(mut tx, out.titles)?
         out.fresh = keep_fresh(mut tx, s, f.fresh, bands)?
         keep_captions(mut tx, s, captions, out.moved > 0 || out.gone > 0)?
         tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '', came = CASE WHEN known <> path THEN ${s.at} ELSE came END, known = path WHERE id = ${s.root}")?
@@ -242,23 +242,6 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
     let all = files_in_root(root)?
     let missing = core.gone_for_good(root, all)
     all.filter({ f => missing.contains(f.id) })
-}
-
-/// When most of a title's videos went to another folder, that is its folder from now on: what comes next goes there too. Not
-/// all of them have to be there, because arrtery may have put one into the old folder in the meantime.
-fn follow_homes(mut tx: native.Tx, root: str, moves: Vec<core.Moved>, now: Map<u64, core.File>) needs { native.Db } fails { native.DbTrouble } {
-    let done: Set<u64> = Set.new()
-    for m in moves {
-        let .Some(f) = now.get_view(m.file.n) else { continue }
-        if !done.insert(f.title.n) { continue }
-        let home = core.home_around(kind_of_root(root), m.to.path)
-        if home == "" { continue }
-        let all = tx.rows<PlaceRow>(sql"SELECT root, path FROM file WHERE title = ${f.title.n} AND absent_since IS NULL")?
-        let there = all.count({ p => p.root == root && p.path.starts_with("$home/") })
-        if there * 2 > all.len() {
-            tx.run(sql"UPDATE title SET home_root = $root, home_path = $home WHERE id = ${f.title.n} AND home_path IS NOT NULL")?
-        }
-    }
 }
 
 // ---- videos nobody knows yet
@@ -522,6 +505,8 @@ fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed
         if !folders.contains(folder) { folders.push(folder) }
     }
     for f in folders { match_captions(mut tx, root, f)? }
+    // What was asked for before anything of it was found has no folder yet, or one with nothing in it.
+    if !folders.is_empty() { follow_homes(mut tx, [title.n])? }
     for u in unsure { put_unsure(mut tx, title.n, u, now)? }
     tx.run(sql"UPDATE newcomer SET title = ${title.n}, asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(unsure)}, tries = 0 WHERE id = $id")?
     tidy_newcomers(mut tx)?

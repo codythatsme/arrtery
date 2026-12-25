@@ -75,32 +75,67 @@ pub fn titled(t: Title) -> str {
 }
 
 /// Where a title's files will live. `taken` are the folders other titles have there. Asked once: the answer is
-/// kept as `Title.home`, so that a title that gets a new name does not leave half its files behind.
-pub fn home_for(t: Title, root: str, taken: Vec<str>) -> arrtery.Place {
+/// kept as `Title.home`, so that a title that gets a new name does not leave half its files behind. `within`: the drawer in
+/// which it has something already, so that what comes for a film among the children's stays among them.
+pub fn home_for(t: Title, root: str, within: str, taken: Vec<str>) -> arrtery.Place {
     let name = titled(t)
+    if within != "" { name = "$within/$name" }
     let others = taken.map({ x => std.text.lower(nfc(x)) })
     let path = name.clone()
     let n: u64 = 2
-    while others.contains(std.text.lower(path)) {
+    while others.contains(std.text.lower(nfc(path))) {
         path = "$name ($n)"
         n += 1
     }
     arrtery.Place { root: root.clone(), path }
 }
+/// The folder of a title from now on, going by where its videos are: the one with most of them. Other programs put things
+/// there as well, and a title should not lie in two folders for good. `now`: the one it has, or "". It is only given up for
+/// another when nothing is in it, or when more than half of everything is in the other. `own`: the folders in which something
+/// of it is and nothing else. `files`: where all of them are that can be seen.
+pub fn home_among(now: str, own: Vec<str>, files: Vec<str>) -> str {
+    let (best, most): (str, u64) = ("", 0)
+    for h in own {
+        let n = files.count({ f => f.starts_with("$h/") })
+        if n > most { best = h.clone(); most = n }
+    }
+    let here = if now == "" { 0 } else { files.count({ f => f.starts_with("$now/") }) }
+    if here == 0 { return if most > 0 { best } else { now.clone() } }
+    if most > here && most * 2 > files.len() { best } else { now.clone() }
+}
+/// Whether a folder can be the one of a title. That of one season cannot, which is what uploads are called: "Harbour.Lights.S01".
+pub fn may_be_home(kind: arrtery.Kind, folder: str) -> bool {
+    folder != "" && (kind == .Film || !(parse.read(name_of(folder)).says is .Seasons { .. } | .Episodes { .. } | .Days(_)))
+}
+/// Where in the folder of a show the next episode of a season goes: to the others of that season, or else into "Season 01".
+/// Some people have "Season 1" and some have none, and nobody wants one season in two folders. `files`: those that can be seen.
+pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>) -> str {
+    let halls: Vec<(str, u64)> = []
+    for f in files {
+        let folder = folder_of(f.place.path)
+        if folder != home && !folder.starts_with("$home/") { continue }
+        if f.units.is_empty() || !f.units.all({ u => units.any({ x => x.id == u && x.season() == .Some(season) }) }) { continue }
+        // Not into a folder that some episode has for itself.
+        if folder != home && season_above([name_of(folder)]) != .Some(season) { continue }
+        if halls.find_index({ h => h.0 == folder }) is .Some(i) { halls[i].1 += 1 } else { halls.push((folder, 1)) }
+    }
+    let (best, most): (str, u64) = ("$home/Season ${two(season)}", 0)
+    for h in halls { if h.1 > most { best = h.0.clone(); most = h.1 } }
+    best
+}
 
-/// The path below its home of a file holding these units, without its ending. `copy`: 2 for a second file of the same name.
+/// What a file holding these units is called, without its ending. `copy`: 2 for a second file of the same name.
 pub fn stem_for(t: Title, units: Vec<Unit>, look: Option<Look>, copy: u64) -> str {
     let again = if copy > 1 { " ($copy)" } else { "" }
     if t.name.kind == .Film || units.is_empty() {
         let l = if look is .Some(l) { " - ${l.text()}" } else { "" }
         return "${titled(t)}$l$again"
     }
-    let season = units[0].season() ?? 0
     let name = "${titled(t)} - ${labels(units)}"
     let words = std.text.join(units.map({ x => x.name.clone() }).filter({ x => x != "" }), " + ")
     let room = LONGEST - std.num.min(LONGEST, name.len() + again.len() + 3)
     if words != "" && room > 12 { name = "$name - ${safe_within(words, room)}" }
-    "Season ${two(season)}/$name$again"
+    "$name$again"
 }
 /// "S01E02", "S01E02-E04" for a run, "S01E02 S01E07" for anything else.
 fn labels(units: Vec<Unit>) -> str {

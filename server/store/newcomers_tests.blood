@@ -466,6 +466,56 @@ test "the folder of a show is where most of it went, also when we put one into t
         assert native.value<str>(sql"SELECT home_path FROM title WHERE id = ${t.n}")? == "Harbour Lights {tvdb-1}"
     } }
 }
+fn home_of(t: core.TitleId) -> str needs { native.Db } fails { native.DbTrouble } { native.value<str>(sql"SELECT coalesce(home_path, '-') FROM title WHERE id = ${t.n}")? }
+fn nights(folder: str, from: u64, to: u64) -> Vec<core.Entry> { [ core.Entry { path: "$folder/S01E0$e.mkv", bytes: 700 + e } for e in from..=to ] }
+test "a show that somebody asked for before another program had any of it lives where that program put it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Shelves } {
+        let t = library()?
+        assert home_of(t)? == "-"
+        let there = nights("Harbour Lights {tvdb-1}/Season 1", 1, 8)
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 11)?
+        assert home_of(t)? == "Harbour Lights {tvdb-1}" && core.Library.room(t)?.home.path == "Harbour Lights {tvdb-1}"
+        // A database from before that was so.
+        native.run(sql"UPDATE title SET home_root = NULL, home_path = NULL")?
+        assert core.Library.room(t)?.home.path == "Harbour Lights {tvdb-1}"
+    } }
+}
+test "a folder in which nothing of a title is, or less than elsewhere, is not its folder for long" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Shelves } {
+        let t = library()?
+        // It was chosen for something that never came.
+        assert core.Library.room(t)?.home.path == "Harbour Lights (2021)"
+        let theirs = nights("Harbour Lights {tvdb-1}", 1, 1)
+        let _ = look_at("tv", 10, theirs)?
+        recognise_all(t, 11)?
+        assert home_of(t)? == "Harbour Lights {tvdb-1}"
+        // Ours was first, and the other program goes on in its own.
+        native.run(sql"UPDATE title SET home_path = 'Harbour Lights (2021)'")?
+        native.write { mut tx => put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: [core.UnitId { n: 9 }], place: arrtery.Place { root: "tv", path: "Harbour Lights (2021)/S01E09.mkv" }, bytes: 9, added: 12 })? }?
+        let ours = core.Entry { path: "Harbour Lights (2021)/S01E09.mkv", bytes: 9 }
+        theirs.push(ours.clone())
+        let _ = look_at("tv", 20, theirs)?
+        assert home_of(t)? == "Harbour Lights (2021)"
+        let more = nights("Harbour Lights {tvdb-1}", 1, 5)
+        more.push(ours)
+        let _ = look_at("tv", 30, more)?
+        recognise_all(t, 31)?
+        assert home_of(t)? == "Harbour Lights {tvdb-1}"
+        // Folders that uploads are called by, and those with others in them, are nobody's.
+        native.run(sql"DELETE FROM file")?
+        native.run(sql"UPDATE title SET home_root = NULL, home_path = NULL")?
+        let loose = nights("Kids", 1, 2)
+        loose.push(core.Entry { path: "Kids/Tin.Orchard.S01E01.mkv", bytes: 5 })
+        loose.push(core.Entry { path: "Harbour.Lights.S01.1080p-GRP/S01E03.mkv", bytes: 703 })
+        let _ = look_at("tv", 40, loose)?
+        recognise_all(t, 41)?
+        let other = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: "Tin Orchard" }, 1)?
+        native.run(sql"UPDATE file SET title = ${other.n} WHERE path LIKE 'Kids/Tin%'")?
+        native.run(sql"UPDATE title SET home_root = NULL, home_path = NULL")?
+        assert core.Library.room(t)?.home.path == "Kids/Harbour Lights (2021)"
+    } }
+}
 test "what cannot be read is remembered whether or not anything of ours was in it, and said once" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let _ = library()?
