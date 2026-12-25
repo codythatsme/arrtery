@@ -1,4 +1,5 @@
 """The news servers: RFC 3977 and 4643, articles that hold together, and everything that goes wrong with them."""
+import hashlib
 import io
 import re
 import socket
@@ -96,9 +97,11 @@ class News(WorldCase):
             self.control("posts/" + p["id"], **change)
         return p, self.listed(p)
 
-    def listed(self, p):
+    def listed(self, p, repair=False):
+        """Without what is there to mend it, or only that."""
         nzb = ET.fromstring(self.world.post(p["id"]).nzb())
-        return [[(s.text, int(s.get("bytes"))) for s in f.iter(NZB + "segment")] for f in nzb.iter(NZB + "file")]
+        up = self.world.post(p["id"]).upload()
+        return [[(s.text, int(s.get("bytes"))) for s in f.iter(NZB + "segment")] for f, ours in zip(nzb.iter(NZB + "file"), up.files) if ours.repair == repair]
 
     def fetched(self, files, reader):
         """{name: bytes} of the whole post."""
@@ -163,13 +166,28 @@ class News(WorldCase):
         self.assertEqual([(n, box.read(n)) for n in box.namelist()], ours.files())
         self.assertEqual(self.control("news")["given"][p["name"]], {"of": 24, "articles": 24, "again": 0})
 
+    def test_what_is_there_to_mend_it_fits(self):
+        """arrtery's own reader is held against these sets in server/shared/par2. Here: they are about these very files."""
+        p, files = self.post("two moons 1080p web-dl harbr")
+        mend = self.listed(p, repair=True)
+        self.assertEqual(len(mend), 5)
+        r = self.reader()
+        got, sets = self.fetched(files, r), self.fetched(mend, r)
+        (name, data), = got.items()
+        self.assertEqual(sorted(sets), sorted(["{}{}".format(name[:-4], e) for e in (".par2", ".vol000+01.par2", ".vol001+02.par2", ".vol003+04.par2", ".vol007+02.par2")]))
+        for s in sets.values():
+            self.assertIn(hashlib.md5(data).digest() + hashlib.md5(data[:16384]).digest() + struct.pack("<Q", len(data)) + name.encode(), s)
+        self.assertIn('.par2"', self.world.post(p["id"]).nzb().decode().replace("&quot;", '"'))
+
     def test_a_group_that_hides_every_name(self):
         p, files = self.post("slow thunder 2013 mossy")
+        files = files + self.listed(p, repair=True)
+        self.assertEqual(sum(b for f in files for _, b in f), p["bytes"], "nobody can tell which are for repairs")
         listed = self.world.post(p["id"]).nzb().decode().split("<file", 1)[1]
         got = self.fetched(files, self.reader())
         for said in [listed] + list(got):
-            self.assertNotIn("Thunder", said)
-            self.assertNotIn(".zip", said)
+            for word in ("Thunder", ".zip", "par2"):
+                self.assertNotIn(word, said)
         self.assertEqual(next(iter(got.values()))[:4], b"PK\x03\x04")
 
     def test_who_says_the_password(self):
@@ -245,7 +263,7 @@ class News(WorldCase):
         p, files = self.post("copperwing fresh")
         self.control("articles/" + p["id"], young="10m")
         try:
-            for minutes, here, other in ((0, 0, 0), (5, 12, 6), (5, 24, 12), (10, 24, 24)):
+            for minutes, here, other in ((0, 0, 0), (5, 16, 8), (5, 24, 16), (10, 24, 24)):
                 self.later(minutes * 60)
                 self.assertEqual((self.there(files).count(True), self.there(files, "news2").count(True)), (here, other))
         finally:
