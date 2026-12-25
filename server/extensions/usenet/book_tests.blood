@@ -1,0 +1,78 @@
+namespace usenet
+
+fn said_of(x: Post) -> str { std.text.join(x.files.map({ f => "${f.said} ${f.name} ${f.size} ${f.here} ${f.gone} ${f.wanted} ${f.kind}" }), "\n") }
+fn logged(i: u64, text: str) -> str { "g $i ${i * 3} 3 ${std.hash.crc32(std.bytes.of_str(text))}\n" }
+
+test "a log says everything again, up to where it stops making sense" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let list: [(str, u64); 5] = [("a.rar", 6), ("f00f1234", 3), ("beef5678", 3), ("a.vol0+3.par2", 2), ("a.par2", 1)]
+    let p = Post.of(listed(list), 2)
+    let all = [Standing {}, Standing { reserve: true }]
+    let log = ""
+    let turns = rng.below(60)
+    for _ in 0..turns {
+        let s = rng.below(2)
+        if p.next(s, all) is .Some(a) {
+            match rng.below(5) { 0 | 1 => p.lacking(a, s, all), 2 => p.broke(a, s, false, all), _ => comes(mut p, a, if p.files[p.file_of(a)].said == "beef5678" { "PAR2\0PKT" } else { "Rar!" }) }
+        }
+        match rng.below(30) { 0 => p.ask_again(), 1 => { let _ = p.want_blocks(1) }, 2 => p.lose(rng.below(15)), _ => {} }
+        log.push(p.lines)
+        p.lines = ""
+        if rng.below(5) == 0 { log.push("s\n") }
+    }
+    let q = Post.of(listed(list), 2)
+    let bytes = std.bytes.of_str(log)
+    for b in b"g 3 0 9" { bytes.push(b) }
+    let (sound, unsure) = q.replay(bytes)
+    assert sound == log.len() && unsure.len() <= p.files.fold(0u64, { n, f => n + f.here })
+    assert said_of(q) == said_of(p) && q.riddles == p.riddles
+    for i in 0..p.state.len() { assert q.state[i] == (if p.state[i] == OUT { FRESH } else { p.state[i] }) && q.got[i] == p.got[i] }
+    // And it can be brought to an end from there.
+    while q.next(0, all) is .Some(a) { comes(mut q, a, if q.files[q.file_of(a)].said == "beef5678" { "PAR2\0PKT" } else { "Rar!" }) }
+    while q.next(1, all) is .Some(a) { comes(mut q, a, "Rar!") }
+    assert q.is_done()
+}
+test "a mangled log never traps" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let bits: Vec<str> = ["f ", "g ", "x ", "a ", "k ", "w ", "l ", "s", "\n", "0", "1", "3", " ", "900", "a.rar", "../x", "p", "v", "18446744073709551615", "é", "\u{0}"]
+    for _ in 0..200 {
+        let text = ""
+        for _ in 0..rng.below(40) { text.push(bits[rng.below(bits.len())]) }
+        let p = Post.of(listed([("a.rar", 3), ("f00f1234", 2), ("a.vol0+1.par2", 1)]), 1)
+        let (sound, _) = p.replay(std.bytes.of_str(text))
+        assert sound <= text.len()
+        while p.next(0, ONE) is .Some(a) { p.lacking(a, 0, ONE) }
+        assert p.is_done()
+    }
+}
+test "an id is one step, whatever it is made of" {
+    assert key_for("k3-17") == "k3-17" && key_for("a/b") != key_for("ab") && !key_for("../../x").contains("/") && key_for("") != "" && key_for("é") != key_for("è") && key_for("x".repeat(500)).len() < 100
+    assert drawer("c1", "..").sound()
+}
+
+test "after a power cut what was not settled is held against its sum" {
+    let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+    let r = try { provide { arrtery.Bench.Pretend(disk) } {
+
+        let body = "<nzb><file subject=\"&quot;a.rar&quot; yEnc (1/3)\"><segments><segment bytes=\"9\" number=\"1\">1@x</segment><segment bytes=\"9\" number=\"2\">2@x</segment><segment bytes=\"9\" number=\"3\">3@x</segment></segments></file></nzb>"
+        let k = Kept { id: "k1-1", title: "A", seq: 1 }
+        let at = drawer("c1", k.id)
+        write_kept("c1", k)?
+        write_small(at.below(LIST), body)?
+        let s = arrtery.Bench.open(coming("k1-1").below(IN).below("a.rar"), 9)?
+        for (from, text) in [(0u64, "one"), (3, "two"), (6, "thr")] { arrtery.Bench.write(s, from, std.bytes.of_str(text))? }
+        write_small(at.below(LOG), "f 0 9 a.rar\n${logged(0, "one")}s\n${logged(1, "two")}${logged(2, "XXX")}g 2")?
+        let .Some(p) = take_up("c1", k, 1)? else { fail arrtery.Snag { cause: .Unclear, said: "nothing" } }
+        assert p.state == [HERE, HERE, FRESH] && p.files[0].here == 2 && p.next(0, ONE) == .Some(2)
+        assert read_kept("c1")? == [k.clone()]
+        // The power goes, and of the file nothing was settled.
+        std.sync.Shared.with_mutex(disk) { mut d => d.power_cut() }
+        let .Some(q) = take_up("c1", k, 1)? else { fail arrtery.Snag { cause: .Unclear, said: "nothing" } }
+        assert q.state == [FRESH, FRESH, FRESH] && q.files[0].here == 0
+        // An order that cannot be read is no order.
+        write_small(at.below(ORDER), "{\"id\": ")?
+        assert read_kept("c1")?.is_empty() && arrtery.Bench.list(at)?.is_empty()
+    } }
+    std.sync.Shared.release_mutex(move disk)
+    r?
+}
