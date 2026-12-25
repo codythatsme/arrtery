@@ -94,7 +94,7 @@ From outside your home, or on a phone, it needs [https in front](https.md).
 
 You have a library already, and other programs that look after it? Then let arrtery only look at first. The switch is in the first step of setup, above the folders: *Only look for now*. arrtery then learns what you have, looks for what you ask for, and says what it would do: “arrtery would have asked SABnzbd for this copy”. It changes no file, orders nothing, and tells nobody anything. What it does ask is what any program asks: sites are searched, which some count, and signing in to Plex adds arrtery to the devices in your account.
 
-When you like what you see, turn it off in Settings, under *Only look*. That page says how much arrtery begins to fetch.
+When you like what you see, turn it off in Settings, under *Only look*. That page says before what begins then: how much is fetched, and how many of the videos you have get subtitles. You can keep those as they are with one more switch there.
 
 Whoever would rather not trust a switch starts it with `--only-look`, or in Docker with `ARRTERY_ONLY_LOOK: "true"` and the library as `:ro`.
 
