@@ -1,4 +1,5 @@
 /// `weigh-par2 <megabytes> <kilobytes in a block> [hands]`: mends a file of that size that lacks 1, 10 and 100 blocks.
+/// `weigh-par2 mend <folder> [megabytes of memory]`: mends what is in a folder, and says in a line how that went.
 ///
 /// All blocks of it are the same but for their first eight bytes, which are their number. So any part of it, and what
 /// a recovery block has to be, is known without writing it down.
@@ -7,6 +8,11 @@ namespace par2.weigh
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     if args.len() < 2 { return 2 }
+    if args[0] == "mend" {
+        let memory = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 256 } else { 256 }
+        std.sys.Stdio.eprintln(provide { std.tasks.PoolTasks } { mend_folder(args[1], par2.How { memory: memory * 1_048_576 }) })
+        return 0
+    }
     let (long, block, hands) = ((std.num.parse_u64(args[0]) ?? 0) * 1_000_000, (std.num.parse_u64(args[1]) ?? 0) * 1_024, if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 0 })
     if long == 0 || block == 0 || long / block > par2.MOST_BLOCKS { return 2 }
     provide { std.tasks.PoolTasks } {

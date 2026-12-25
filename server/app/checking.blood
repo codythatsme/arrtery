@@ -20,11 +20,11 @@ fn finding(grade: Grade, said: str, mut wrong: u64) needs { std.sys.Stdio } {
 /// Less room than this for arrtery's own folder, and its database may soon have nowhere to grow.
 const LITTLE_ROOM: u64 = 500_000_000
 
-fn check(s: Settings) -> u8 needs { std.sys.Host, native.C } {
+fn check(s: Settings) -> u8 needs { std.sys.Host, std.tasks.Tasks, native.C } {
     let home = s.home.clone()
     let wrong = 0u64
     say("arrtery $VERSION, with its things in $home")
-    provide { native.Disk.Real, native.Curl(s.reach, ""), native.Lines(s.reach, "") } {
+    provide { native.Disk.Real, native.Curl(s.reach, ""), native.Lines(s.reach, s.paper) } {
         provide { IntoWorld(s.world), Now.Of(s.clock_file) } {
             check_folder(s, mut wrong)
             match running_at(s) {
@@ -89,7 +89,7 @@ fn answers(s: Settings) -> u8 needs { native.C, std.sys.Stdio } {
     } }
 }
 
-fn check_database(s: Settings, mut wrong: u64) needs { std.sys.Host, native.C, native.Disk, arrtery.Web, arrtery.Line, Now } {
+fn check_database(s: Settings, mut wrong: u64) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Disk, arrtery.Web, arrtery.Line, Now } {
     let file = "${s.home}/arrtery.db"
     try { provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
         if store.from_newer()? is .Some(by) {
@@ -138,7 +138,7 @@ fn check_backups(home: str, mut wrong: u64) needs { native.Db, Now, std.sys.Stdi
 const CHECK_S: u64 = 20
 
 /// Asks each of them the question that Settings asks when somebody connects it.
-fn check_connections(s: Settings, mut wrong: u64) needs { native.Db, native.Disk, arrtery.Web, arrtery.Line, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn check_connections(s: Settings, mut wrong: u64) needs { native.Db, native.Disk, arrtery.Web, arrtery.Line, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let keys = keys_for(s.world, s.keyless)
     provide { Brought.These(keys), tvmaze.Pace.Shared, opensubtitles.Desk.Shared(keys.opensubtitles) } {
         for c in store.connections()? {

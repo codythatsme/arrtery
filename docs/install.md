@@ -4,17 +4,17 @@ arrtery is one program that you open in a browser. It runs on the machine your f
 
 | | Take this when |
 |---|---|
-| [Docker](#docker) | your media server or downloader already runs in Docker, or your machine is a NAS |
+| [Docker](#docker) | your media server already runs in Docker, or your machine is a NAS |
 | [Linux, without Docker](#linux-without-docker) | you have a Linux machine and like things plain |
 | [A Mac](#a-mac) | your films hang on a Mac with Apple silicon |
 
-You need: little memory (about 100 MB, most of it for a moment while you sign in), a folder with room for films, and something that can search and download, which arrtery asks for when it starts. For the names of films it also wants a key from TMDB, which is free and takes [an account there](https://www.themoviedb.org/settings/api). It brings nothing to watch.
+You need: little memory (about 100 MB, most of it for a moment while you sign in), a folder with room for films, a site to search, and an account at a news server. With torrents, or when you have SABnzbd already, it is a program that downloads in place of that account. arrtery asks for all of it when it starts. For the names of films it also wants a key from TMDB, which is free and takes [an account there](https://www.themoviedb.org/settings/api). It brings nothing to watch.
 
 > Until the first release, build from source. Run `./dev setup` and `./dev build` to create the archive in `out/`, then install it with `./install.sh --from out`.
 
 ## Docker
 
-Take [docker/compose.yaml](../docker/compose.yaml). It has arrtery, a media server and a downloader, and marks the lines to change. Or arrtery alone:
+Take [docker/compose.yaml](../docker/compose.yaml). It has arrtery and a media server, and marks the lines to change. SABnzbd is in there as well, for whoever wants it, and does not start by itself. Or arrtery alone:
 
 ```yaml
 services:
@@ -28,14 +28,14 @@ services:
       TZ: Europe/Amsterdam
     volumes:
       - ./arrtery:/config       # everything arrtery knows
-      - /srv/media:/media       # films, shows and downloads, all below one folder
+      - /srv/media:/media       # films and shows, both below one folder
 ```
 
 Make the folders first. Docker makes one that is missing as root, and then nobody else can write there:
 
 ```sh
-sudo mkdir -p /srv/media/films /srv/media/tv /srv/media/downloads
-sudo chown 1000:1000 /srv/media /srv/media/films /srv/media/tv /srv/media/downloads     # PUID and PGID
+sudo mkdir -p /srv/media/films /srv/media/tv
+sudo chown 1000:1000 /srv/media /srv/media/films /srv/media/tv     # PUID and PGID
 docker compose up -d
 ```
 
@@ -89,6 +89,22 @@ curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh
 Open <http://localhost:4747>, or the address of the machine with `:4747` behind it, **within an hour** after it starts, and choose a name and a password. After that hour nobody can make it theirs, and it has to be started again. Then it asks one thing at a time: folders, media server, where to search, what downloads, how good it should look, subtitles.
 
 From outside your home, or on a phone, it needs [https in front](https.md).
+
+## Downloading
+
+**From Usenet arrtery needs no other program.** Choose *arrtery, from Usenet*, and fill in what the news server's mail to you says: its address, your name there, and the password. arrtery tries it before it keeps it. Everything else is behind *More choices*, and can stay as it is:
+
+- **Several news servers.** What one lacks comes from the next, so a second account at another company, mostly a small one that is paid by the gigabyte, makes up for uploads with holes in them. Switch on *Only for what the others lack* for that one, and say how many gigabytes you have bought.
+- **Connections at the same time.** Your account says how many it allows.
+- **Where files are while they come.** A hidden folder, `.arrtery-downloads`, on the disk with your films, so that a finished one is in its place at once. When that is a turning disk and you have a faster one with room for two large films, name a folder on that. A finished film is copied over then.
+
+**You have SABnzbd and want to be rid of it.** Nothing has to stop for that:
+
+1. In Settings, under *Download*, choose *Add a downloader* and then *arrtery, from Usenet*. The account is the one that SABnzbd uses: its settings have the address and the name.
+2. Move *Usenet* above SABnzbd, on the same page. What is on its way ends where it is, and whatever comes next, arrtery fetches.
+3. When *Activity* shows nothing at SABnzbd any more, remove it in arrtery, and then SABnzbd itself.
+
+Until step 3 both have connections open to the same account. If it allows only a few, share them between the two.
 
 ## Commands
 

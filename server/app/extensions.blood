@@ -35,8 +35,9 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
 }
 
 /// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
-/// OpenSubtitles counts how often somebody signs in.
-pub bundle Outside = { arrtery.Web, arrtery.Line, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock }
+/// OpenSubtitles counts how often somebody signs in. `Line` and `Tasks` are for engines, which speak
+/// something else than HTTP, over several connections at once.
+pub bundle Outside = { arrtery.Web, arrtery.Line, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock, std.tasks.Tasks }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
@@ -44,6 +45,7 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
     match part {
         "newznab" => provide { newznab.Newznab(kit) } { as_source(job)? }
         "torznab" => provide { torznab.Torznab(kit) } { as_source(job)? }
+        // Only somebody at the form asks this. It is about the news servers, and no work is begun.
         "usenet" => provide { usenet.OnTrial(kit) } { as_grabber(job)? }
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { as_grabber(job)? }
         "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { as_grabber(job)? }
@@ -61,6 +63,8 @@ fn do_job(part: str, kit: arrtery.Kit, job: Job) -> Word needs { Outside } fails
 
 /// Parts that fetch by themselves, and are no way to talk to a program that does. arrtery says where they may put things.
 fn fetches_itself(part: str) -> bool { part == "usenet" }
+/// What the folder they may use is called in their settings.
+const WORKPLACE: str = "folder"
 
 /// The same for a loop that stays with one connection. The layer lives as long as the loop does, because extensions
 /// remember things between two looks. It returns when the loop does.
@@ -122,18 +126,26 @@ fn hold_source(c: store.Linked, kit: arrtery.Kit, development: bool) -> () needs
         _ => fail unknown(c.connection.name)
     }
 }
-/// The same for a grabber. `me`: what it knows this arrtery by. `work`: where one that fetches by itself puts things.
-fn hold_grabber(c: store.Linked, kit: arrtery.Kit, work: str, development: bool) -> () needs { Outside, Holding, Puts, Strings, Roots, native.C, native.Db, native.Disk, std.sys.Fs, std.tasks.Tasks, core.Shelf, core.Ledger } fails { arrtery.Snag } {
+/// The same for a grabber. `me`: what it knows this arrtery by.
+fn hold_grabber(c: store.Linked, kit: arrtery.Kit, home: str, development: bool) -> () needs { Outside, Holding, Puts, Strings, std.tasks.Tasks, core.Shelf, core.Ledger, native.C, native.Db, native.Disk, std.sys.Fs } fails { arrtery.Snag } {
     let hidden = secrets_in(c.connection.part, kit)
     match c.connection.part {
-        "usenet" => provide { native.Benches(kit.home, work) } { provide { WithItsDisk(work, kit.setting("folder").trim() == "") } { provide { usenet.Usenet(kit, work) } {
-            provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) }
-        } } }
+        "usenet" => {
+            let work = kit.setting(WORKPLACE)
+            provide { native.Benches(kit.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), BenchOfTheWorld(work) } {
+                provide { usenet.Usenet(kit, work) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
+            } }
+        }
         "sabnzbd" => provide { sabnzbd.Sabnzbd(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         "qbittorrent" => provide { qbittorrent.Qbittorrent(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         "transmission" => provide { transmission.Transmission(kit) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
         _ => fail unknown(c.connection.name)
     }
+}
+
+/// A connection is no more. What a program had for it stays with that program. What arrtery itself had goes.
+fn clear_after(part: str, kit: arrtery.Kit) needs { native.C, std.sys.Fs } fails { arrtery.Snag } {
+    if part == "usenet" { provide { native.Benches(kit.home, kit.setting(WORKPLACE)) } { usenet.clear_after(kit)? } }
 }
 
 // ---- what can be done with a part of each kind
@@ -235,6 +247,7 @@ pub layer Hurried(until: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock } 
         arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (until - now) / 1_000_000), ..ask.clone() })?
     }
 }
+
 /// The same for whoever talks over a line of his own.
 pub layer HurriedLine(until: u64): arrtery.Line needs { arrtery.Line, std.sys.Clock } {
     fn open(to: arrtery.Dial) -> arrtery.Wire fails { arrtery.Snag } { arrtery.Line.open(arrtery.Dial { wait_ms: left_until(until, to.wait_ms)?, ..to.clone() })? }
@@ -353,7 +366,10 @@ fn kit_as(part: str, settings: Map<str, str>, home: str, me: str) -> arrtery.Kit
     std.sys.Fs.make_dir_all(own) ?? ()
     let all = store.roots()?
     let roots = if part_of(part) is .Some(p) { roots_for(p.role, settings, all) } else { [] }
-    arrtery.Kit { settings: settings.clone(), roots, home: own, me: me.clone() }
+    let settings = settings.clone()
+    // Where somebody left it to arrtery, what arrtery thinks is as good as said.
+    if fetches_itself(part) { settings.insert(WORKPLACE.clone(), workplace(settings.lookup(WORKPLACE) ?? "", home)?) }
+    arrtery.Kit { settings, roots, home: own, me: me.clone() }
 }
 
 /// What others know this arrtery by. It is short because it travels in the name of every download.

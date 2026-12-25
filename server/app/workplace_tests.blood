@@ -20,6 +20,38 @@ test "what comes in has a hidden place of its own on the disk of the library, un
         }
     } }
 }
+/// Why there is none to work in.
+fn no_workplace(named: str, dir: str) -> Option<arrtery.Cause> needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
+    try {
+        let _ = ready_workplace(named, "$dir/home")?
+        .None
+    } catch {
+        arrtery.Snag { cause, .. } => .Some(cause)
+        _ => ?
+    }
+}
+test "its own folder is made on the disk of the library, and never where that disk should be" {
+    provide { std.sys.Host, native.C } { provide { native.Disk.Real, native.Db.Memory } {
+        store.migrate("/nowhere/aside")?
+        let t = std.r#test.TempDir.with_prefix("arrtery-place-")?
+        defer t.close()?
+        let dir = std.sys.Fs.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$dir/films")?
+        let _ = leave_mark("$dir/films", "0123456789ab")
+        store.set_roots([store.Root { id: "films", path: "$dir/films", mark: "0123456789ab" }], false, 1)?
+        for _ in 0..2 { assert ready_workplace("", "$dir/home")? == "$dir/films/.arrtery-downloads" }
+        assert std.sys.Fs.list("$dir/films/.arrtery-downloads")?.is_empty()
+        std.sys.Fs.rename("$dir/films", "$dir/away")?
+        for made in [false, true] {
+            // The disk is gone, and then there is the empty folder it leaves behind.
+            if made { std.sys.Fs.make_dir_all("$dir/films")? }
+            assert no_workplace("", dir)? == .Some(.Storage)
+            assert std.sys.Fs.exists("$dir/films")? == made && !std.sys.Fs.exists("$dir/films/.arrtery-downloads")?
+        }
+        assert no_workplace("$dir/fast", dir)? == .Some(.Storage)
+        assert !std.sys.Fs.exists("$dir/fast")?
+    } }
+}
 test "a disk with little room is said, and one that holds a lot is not" {
     provide { std.sys.Host, native.C } { provide { native.Disk.Real, native.Db.Memory, Strings.In("") } {
         store.migrate("/nowhere/aside")?

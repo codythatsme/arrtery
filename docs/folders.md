@@ -1,22 +1,24 @@
 # One shared folder
 
-arrtery, your downloader and your media server work on the same files. They have to see them in the same place. When they run in containers, that is yours to arrange, and everything else depends on it.
+arrtery, your media server and a downloader, if you have one, work on the same files. They have to see them in the same place. When they run in containers, that is yours to arrange, and everything else depends on it.
 
-**Give all three one folder, under one name:**
+**Give all of them one folder, under one name:**
 
 ```
 /srv/media                  on your machine         /media    in every container
 ├── films                                           /media/films
 ├── tv                                              /media/tv
-└── downloads                                       /media/downloads
+└── downloads                                       /media/downloads        only with a downloader of your own
     ├── incomplete
     └── complete
 ```
 
+When arrtery itself fetches from Usenet there is no `downloads`: it works in a hidden folder at the top of your films, `.arrtery-downloads`, unless you name another.
+
 Make them before the first start, for the user who will write there. Docker makes what is missing as root:
 
 ```sh
-sudo mkdir -p /srv/media/films /srv/media/tv /srv/media/downloads
+sudo mkdir -p /srv/media/films /srv/media/tv /srv/media/downloads        # the last one only for a downloader
 sudo chown 1000:1000 /srv/media /srv/media/*        # PUID and PGID: `id` says your numbers
 ```
 
@@ -50,7 +52,7 @@ The same goes for a media server: arrtery tells it which folder to look at when 
 
 ## Who may do what
 
-All three should run as the same user, or be in the same group, and that user has to own the files. In Docker those are `PUID` and `PGID`; `id` says your numbers. New folders and files get the rights of the folder they go into. So when you want a group to have them, say so once, at the top:
+All of them should run as the same user, or be in the same group, and that user has to own the files. In Docker those are `PUID` and `PGID`; `id` says your numbers. New folders and files get the rights of the folder they go into. So when you want a group to have them, say so once, at the top:
 
 ```sh
 sudo chown -R rowan:media /srv/media
@@ -58,7 +60,7 @@ sudo chmod -R u+rwX,g+rwX /srv/media
 sudo find /srv/media -type d -exec chmod g+s {} +
 ```
 
-arrtery needs to write to films, shows and downloads. A media server only needs to read.
+arrtery needs to write to films and shows, and to downloads where there is such a folder. A media server only needs to read.
 
 ## Disks that come and go
 
