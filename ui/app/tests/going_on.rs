@@ -112,7 +112,7 @@ fn an_order_that_waits_for_a_word_says_so_and_leads_to_that_question() {
     let mut rt = open(&stage, Route::Activity);
     see(&rt, "Waiting for you");
     // The other three are one line, and the one that stands here is not told twice.
-    press(&mut rt, "link", "Five things need a word from you. Everything Maud Buried needs a password.");
+    press(&mut rt, "link", "Six things need a word from you. Everything Maud Buried needs a password.");
     see(&rt, "What is the password?");
     press(&mut rt, "link", "Activity");
     press_starting(&mut rt, "button", "Say which episode it is");
@@ -175,6 +175,24 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
     press(&mut rt, "button", "Give the password: episode 5");
     see(&rt, "What is the password?");
+}
+
+/// A film may lie in a folder that nobody can look into, and its page leads to the question about that.
+#[test]
+fn the_page_of_a_title_asks_whether_to_fetch_what_may_be_there_already() {
+    let said = "It may be in “Kids” in your folder, which arrtery cannot read. Only you can say whether to fetch it all the same.";
+    let film = with("title.wanted.json", |t| (t["said"], t["unit"]["said"]) = (said.into(), said.into()));
+    let stage = Stage::new(&[
+        ("GET /api/questions", question(6)),
+        ("GET /api/titles/31", film),
+        ("POST /api/questions/bfilms", Says::File("done.json")),
+    ]);
+    let mut rt = open(&stage, Route::Title(31));
+    see(&rt, said);
+    press(&mut rt, "button", "Say whether to fetch it: Moth Season");
+    press_starting(&mut rt, "button", "No, wait");
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": false})));
+    see(&rt, "Then arrtery waits until it can look.");
 }
 
 // ---- what nobody ordered
@@ -351,10 +369,10 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     let stage =
         Stage::new(&[("GET /api/questions", Says::File("questions.json")), ("POST /api/questions/ffilms", Says::File("done.json"))]);
     let mut rt = open(&stage, Route::Questions);
-    see(&rt, "6 to go");
+    see(&rt, "7 to go");
     press(&mut rt, "button", "Ask me later");
     see(&rt, "Which episode is this?");
-    see(&rt, "5 to go");
+    see(&rt, "6 to go");
     press(&mut rt, "button", "The Long Table. Season 1, episode 7. Not here yet");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/e38-f5120".into(), json!({"units": [2705]})));
     see(&rt, "Did you remove these?");
@@ -375,6 +393,11 @@ fn what_vanished_all_at_once_is_asked_about_and_says_what_each_answer_does() {
     see(&rt, "Little.Giants.of.Ferrow.2025.1080p.WEB.H264-NOBODY");
     press_starting(&mut rt, "button", "Stop looking for it");
     assert_eq!(body(&stage, Method::Post), ("/api/questions/w22".into(), json!({"go_on": false})));
+    // What was asked for may be in folders that nobody can look into.
+    see(&rt, "Fetch it all the same?");
+    see(&rt, "Drama/4K");
+    press_starting(&mut rt, "button", "Yes, fetch it");
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": true})));
     // The one that was put off is still there for another time.
     see(&rt, "The rest can wait.");
     stage.say("GET /api/questions", question(0));

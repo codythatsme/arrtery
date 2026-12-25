@@ -441,7 +441,7 @@ const plays = {
     await p.press('Home', 'link');
     // The same line stands on both pages.
     await p.see('Salt and Satellites is ready to watch.');
-    await p.press('Six things need a word from you. Everything Maud Buried needs a password.', 'link');
+    await p.press('Seven things need a word from you. Everything Maud Buried needs a password.', 'link');
     await p.see('What is the password?');
     await p.type('Password', 'tide 42');
     await p.press('Try it', 'button');
@@ -456,6 +456,8 @@ const plays = {
     await p.press('Yes, that is it. arrtery takes it, and others that are named like it.', 'button');
     await p.see('Go on trying?');
     await p.press('Try the next one now. If that is no better, arrtery asks again after three more.', 'button');
+    await p.see('Fetch it all the same?');
+    await p.press('No, wait. Allow arrtery to read it, and it goes on by itself. What you pick yourself comes at once.', 'button');
     await p.see('The rest can wait.');
     await p.press('To the front page', 'button');
     await p.press('Did you remove these files? 14 videos vanished from /media/films at once. Did you remove them? Until you say so, arrtery keeps them on its books and fetches nothing in their place.', 'link');

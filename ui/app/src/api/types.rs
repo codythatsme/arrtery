@@ -36,7 +36,7 @@ words! {
     Verdict { Best, Fine, No, Here, Coming }
     Approve { Always, Ask }
     /// What the owner is asked about.
-    Doubt { Downloads, Files, Password, Episode, Name, Spoilt }
+    Doubt { Downloads, Files, Password, Episode, Name, Spoilt, Unread }
     /// How much of a title somebody asked for.
     Extent { All, New, Season, Unit }
 }

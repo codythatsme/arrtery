@@ -437,6 +437,25 @@ pub fn may_hide(t: Title, units: Vec<Unit>, homes: Vec<str>, blind: str) -> Vec<
     all
 }
 
+/// Whether a folder that cannot be read may hold any title at all, going by what it is called: "Kids", "4K" and "A-M", or a link
+/// that leads to another disk. A year, a number or whoever made a copy says that it is about one title. A plain name may be one
+/// too, and nobody can tell.
+pub fn may_be_drawer(kind: arrtery.Kind, blind: str) -> bool {
+    let steps = blind.split("/")
+    let last = steps[steps.len() - 1]
+    if last == "" || !may_be_folder(last) || is_companion(last) || is_subs(last) { return false }
+    let l = parse.read(last)
+    let only_sharp = l.title == "" && l.look.is_some() && l.says is .Nothing
+    if steps.len() > 1 && !only_sharp && is_part_of(kind, last, steps[steps.len() - 2]) { return false }
+    for s in steps {
+        let (g, r) = (guess_of(kind, s, true), parse.read(s))
+        // "2013" is a year of films, and no film.
+        if !g.ids.is_empty() || (g.year.is_some() && g.title != "") || (r.group != "" && r.title != "") { return false }
+        if r.title != "" && r.says is .Seasons { .. } | .Episodes { .. } | .Days(_) { return false }
+    }
+    true
+}
+
 // ---- subtitles beside a video
 
 /// Subtitles lying beside a video that is ours. `language` is empty when the name does not say it. `sure`: they can

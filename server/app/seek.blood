@@ -14,7 +14,11 @@ struct Seeker {
     sign: str = ""                        // what the world was like when those were worked out
     unwell: Vec<(u64, u64)> = []          // sources that could not be asked, and since when
     held: Vec<(u64, store.Stranger)> = [] // titles that may be in a folder already, and what may be them
+    dark: Vec<Dark> = []                  // folders that cannot be read, as they were at `darkened`
+    darkened: u64 = 0
 }
+/// A folder of a root that cannot be read. `drawer`: anything may be in it. `answer`: what the owner said about that.
+struct Dark { root: str, path: str, drawer: bool, asked: bool, answer: Option<bool> }
 
 /// So many orders may wait in arrtery for each grabber. More would only be parcels that grow old, and every one of them was
 /// counted by the site it came from. No title has more than `LINE_EACH` of them, so that a show of three hundred episodes
@@ -58,6 +62,10 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
     let full = ab.busy
     ab.busy = false
     let sign = "${sign_of(ab)}|${store.blind_sign()?}"
+    if sign != s.sign || now >= s.darkened + 600 || now < s.darkened {
+        s.dark = darkness()?
+        s.darkened = now
+    }
     if sign != s.sign {
         s.dues = Map.new()
         s.sign = sign
@@ -184,10 +192,11 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         return Considered { next: now + 600, held: .Some(x) }
     }
     // And nothing that may be where nobody can look.
-    let dark = hidden(f, store.blinds(store.root_of(kind))?)
-    if !dark.is_empty() && !mine.is_empty() {
+    let dark = if mine.is_empty() { [] } else { hidden(f, s.dark) }
+    if !dark.is_empty() {
         store.keep_hunts(held(f, dark.filter({ d => mine.of(d.0) is .Some(_) })))?
         mine = mine.among(mine.units().filter({ u => !dark.any({ d => d.0 == u }) }))
+        ask_about_dark(f, s.dark, dark, now)?
     }
     if mine.is_empty() {
         if fresh { improve(f, ab, all, now)? }
@@ -240,15 +249,46 @@ fn maybe_here(f: store.Folio, strangers: Vec<store.Stranger>) -> Option<store.St
     }
     .None
 }
-/// Units that may be in a folder that cannot be read, and what to say of each.
-fn hidden(f: store.Folio, blinds: Vec<str>) -> Vec<(core.UnitId, str)> {
-    let out: Vec<(core.UnitId, str)> = []
-    if blinds.is_empty() { return out }
-    let homes = homes_in(f, store.root_of(f.title.name.kind))
-    for b in blinds { for u in core.may_hide(f.title, f.units, homes, b) {
-        if !out.any({ x => x.0 == u }) { out.push((u, "It may be in “$b” in your folder, which arrtery cannot read. Nothing is fetched before it can.")) }
-    } }
+fn darkness() -> Vec<Dark> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<Dark> = []
+    for root in ROOTS {
+        let kind = kind_in(root)
+        for u in store.unread(root)? {
+            // One that is called like a title we have, or that is the folder of a show whatever it is called, is about that one.
+            let drawer = core.may_be_drawer(kind, u.path) && !(kind == .Show && store.is_home(root, u.path)?) && ours(kind, core.guess_of(kind, core.name_of(u.path), true))? is .None
+            out.push(Dark { root: root.clone(), path: u.path.clone(), drawer, asked: u.asked, answer: u.answer })
+        }
+    }
     out
+}
+/// Why something is not looked for that may be in a folder nobody can look into.
+fn dark_said(path: str, drawer: bool, answer: Option<bool>) -> str {
+    let end = if !drawer { "Nothing is fetched before it can." } else if answer is .Some(_) { "arrtery waits until it can, as you said." } else { "Only you can say whether to fetch it all the same." }
+    "It may be in “$path” in your folder, which arrtery cannot read. $end"
+}
+/// Units that may be in a folder that cannot be read, and what to say of each. A title of which nothing is here may be in any
+/// folder with a name that says nothing, until the owner says that it is not.
+fn hidden(f: store.Folio, dark: Vec<Dark>) -> Vec<(core.UnitId, str)> {
+    let out: Vec<(core.UnitId, str)> = []
+    let root = store.root_of(f.title.name.kind)
+    let mine = dark.filter({ d => d.root == root && d.answer != .Some(true) })
+    if mine.is_empty() { return out }
+    let homes = homes_in(f, root)
+    for d in mine { for u in core.may_hide(f.title, f.units, homes, d.path) {
+        if !out.any({ x => x.0 == u }) { out.push((u, dark_said(d.path, false, .None))) }
+    } }
+    if !out.is_empty() || !f.around.files.is_empty() { return out }
+    let .Some(d) = mine.find({ d => d.drawer }) else { return out }
+    f.units.map({ u => (u.id, dark_said(d.path, true, d.answer)) })
+}
+/// The first time something waits for that, the owner is asked. Once for all such folders of a root.
+fn ask_about_dark(f: store.Folio, dark: Vec<Dark>, held: Vec<(core.UnitId, str)>, now: u64) needs { native.Db, Bell } fails { native.DbTrouble } {
+    let root = store.root_of(f.title.name.kind)
+    let open = dark.filter({ d => d.root == root && d.drawer && d.answer is .None })
+    if !open.any({ d => !d.asked && held.any({ h => h.1 == dark_said(d.path, true, .None) }) }) { return }
+    let what = if open.len() == 1 { "“${open[0].path}”" } else { "“${open[0].path}” and ${open.len() - 1} more" }
+    let said = "arrtery cannot read $what in the folder with your ${what_is_in(root)}, and ${f.title.name.title} may be in there. Is it to be fetched all the same?"
+    if store.ask_unread(root, open.map({ d => d.path.clone() }), core.News { at: now, what: .Question, said, title: .Some(f.title.id) })? { Bell.changed(["questions", "news", "title:${f.title.id.n}"]) }
 }
 fn held_back(f: store.Folio, units: Vec<core.UnitId>, x: store.Stranger) -> Vec<core.Hunt> {
     let said = "“${x.called}” in your folder may be this. ${if x.asked { "Only you can say so, and nothing is fetched before that." } else { "arrtery looks at it first." }}"
