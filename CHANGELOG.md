@@ -16,5 +16,6 @@ The first version. It
 - finds subtitles in your languages, looks whether they fit, and keeps them beside their video
 - knows from Plex and Jellyfin who watches what, and from watchlists what people would like
 - waits for a disk that is away, and deletes nothing because of it
+- can be told to only look: then it changes nothing, and says what it would do
 - makes a backup every day, and brings a forgotten password back at the machine
 - runs on Linux (x86-64 and ARM), macOS and in Docker

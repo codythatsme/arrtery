@@ -201,6 +201,10 @@ _Avoid_: prompt, alert, conflict
 The running account of what happened, in plain words.
 _Avoid_: history, log
 
+**Only looking**:
+arrtery changes nothing outside its own folder and orders nothing, and says what it would do. The Owner's switch, or `--only-look`.
+_Avoid_: dry run, read-only mode, simulation
+
 **Notice**:
 One of the few things worth telling somebody who is not looking. Several become one message.
 _Avoid_: alert, notification

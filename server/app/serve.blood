@@ -104,6 +104,7 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
             if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Sign in first.")) }
             if caller is .Some(c) && c.read_only && !only_looks(req) { return .Reply(refuse(403, "read_only", "This key may only look, and not everywhere. The other kind of key can do that.")) }
             let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
+            let outside = caller is .Some(c) && c.read_only
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
             let r = match route {
                 STATE => {
@@ -116,8 +117,8 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
                 DEV_ASKED => bench.asked()?
                 _ => if route == HOME || route >= FILES { app_file(site, req) } else {
                     sign_in_answers(route, req, caller, cost)?
-                        ?? settings_answers(route, req, here)?
-                        ?? library_answers(route, req, here.home)?
+                        ?? settings_answers(route, req, here, outside)?
+                        ?? library_answers(route, req, here.home, outside)?
                         ?? activity_answers(route, req)?
                         ?? people_answers(route, req)?
                         ?? totals_answers(route, req)?
@@ -141,7 +142,7 @@ pub layer Desk(site: Site, here: Here, asks: std.sync.Channel<bench.Ask>, cost: 
 }
 
 /// What a key that may only look opens: what a screen on the wall would show, and nothing about how arrtery is set up,
-/// what is on the disk, or what makes it ask somebody outside. A new address is closed to it until it is named here.
+/// where on the disk anything is, or what makes it ask somebody outside. A new address is closed to it until it is named here.
 const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "orders", "news", "health", "events"]
 fn only_looks(req: http.Request) -> bool {
     if !(req.method() is .Get | .Head) { return false }

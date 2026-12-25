@@ -76,8 +76,10 @@ pub enum Given {
 pub type Settings = BTreeMap<String, Given>;
 
 answers! {
-    /// `build` is there for the owner: which arrtery exactly, and on what.
-    ServerState { version: String, setup: Step, signed_in: bool, build: Option<Build> }
+    /// `only_look` is said to whoever is signed in. `build` is there for the owner: which arrtery exactly, and on what.
+    ServerState { version: String, setup: Step, signed_in: bool, only_look: Option<bool>, build: Option<Build> }
+    /// `fixed`: it was started that way. `begins`: what it begins to do as soon as it may.
+    OnlyLook { only: bool, fixed: bool, begins: Option<String> }
     Build { commit: Option<String>, made: Option<i64>, system: String, parts: String }
     Session { name: String }
     /// `keys`: how many keys for scripts there still are. They outlive a password.

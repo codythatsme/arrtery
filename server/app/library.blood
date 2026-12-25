@@ -19,7 +19,7 @@ const FIND_ONE: u32 = 80
 const TAKE_OUT: u32 = 81
 
 /// Everything the library does by itself, until `Errands` is closed.
-pub fn tend_library(development: bool, home: str) needs { native.Db, native.Disk, arrtery.Web, Catalogues, Searches, Errands, Peeks, Finds, Calls, Doings, Roots, Texts, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+pub fn tend_library(development: bool, home: str) needs { native.Db, Looking, native.Disk, arrtery.Web, Catalogues, Searches, Errands, Peeks, Finds, Calls, Doings, Roots, Texts, Bell, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     scope {
         let shows = fork { keep_stock("tv") }
         let films = fork { keep_stock("films") }
@@ -57,10 +57,10 @@ fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Finds, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn library_answers(route: u32, req: http.Request, home: str, outside: bool) -> Option<http.Response> needs { native.Db, Looking, store.Glances, Catalogues, Searches, Errands, Doings, Roots, Desks, Finds, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     match route {
         TITLES => .Some(titles(req)?)
-        TITLE => .Some(title(id_in(req)?)?)
+        TITLE => .Some(title(id_in(req)?, outside)?)
         ASK_FOR => .Some(ask_for(req)?)
         WANT => .Some(want(req)?)
         CHOOSE => .Some(choose(req)?)
@@ -161,7 +161,8 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
 
 // ---- one title
 
-fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Desks, Now } fails { native.DbTrouble, No } {
+/// `outside`: for a key that may only look. It hears what a file is called, and not where it is.
+fn title(id: core.TitleId, outside: bool) -> http.Response needs { native.Db, Looking, Roots, Desks, Now } fails { native.DbTrouble, No } {
     let f = store.folio(id)? ?? { fail no_title() }
     if f.removed { fail no_title() }
     let now = Now.seconds()
@@ -172,7 +173,7 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Roots, Desks, Now
     let seen_by = store.watchers(id.n)?
     let roots = store.roots()?
     let units: Vec<UnitSaid> = []
-    for u in f.units { units.push(unit_said(f.title, u, around, tracks, short, seen_by, roots, now)) }
+    for u in f.units { units.push(unit_said(f.title, u, around, tracks, short, seen_by, if outside { [] } else { roots.clone() }, now)) }
     let unsure: Vec<UnsureSaid> = []
     // How the videos of one folder are counted is one question, however many hang on it.
     let alike: Vec<(str, u64)> = []
@@ -243,8 +244,8 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
     let file: Option<FileSaid> = .None
     if best_file(a.files, u.id) is .Some(f) {
         let mine = tracks.filter({ x => x.file == f.id.n }).map({ x => TrackSaid { id: x.id, kind: x.kind.clone(), language: x.language.clone(), inside: x.inside, for_deaf: x.for_deaf, foreign_only: x.foreign_only, pictures: x.pictures, ours: x.ours } })
-        let top = if roots.find({ r => r.id == f.place.root }) is .Some(r) { "${r.path}/" } else { "" }
-        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path: "$top${f.place.path}", tracks: mine, lacks: short.lacks(f, tracks, now) })
+        let path = if roots.find({ r => r.id == f.place.root }) is .Some(r) { "${r.path}/${f.place.path}" } else { core.name_of(f.place.path) }
+        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path, tracks: mine, lacks: short.lacks(f, tracks, now) })
     }
     let (got, bytes): (Option<u64>, Option<u64>) = (.None, .None)
     if s.is == .Fetching {
@@ -375,10 +376,11 @@ fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Bell
 }
 
 /// Files go first and the record of them last. Stopped in between, the title is still there and can be taken out again.
-fn take_out(req: http.Request) -> http.Response needs { native.Db, Roots, Errands, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn take_out(req: http.Request) -> http.Response needs { native.Db, Looking, Roots, Errands, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     let id = id_in(req)?
     let how = asked_in(req)?.lookup("files") ?? "keep"
     if how != "keep" && how != "delete" { fail bad("files", "It is keep or delete.") }
+    if how == "delete" { may_act()? }
     let f = store.folio(id)? ?? { fail no_title() }
     if how == "delete" {
         let paths: Map<str, str> = Map.new()

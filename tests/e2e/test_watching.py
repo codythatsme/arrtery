@@ -371,6 +371,9 @@ class Keys(Sofa):
         for path in ("state", "plays", "people", "overview", "titles", "titles/1", "news", "health"):
             with self.subTest(path):
                 self.assertEqual(wall.ask("GET", "/api/" + path).status, 200)
+        # What things are called, and not where they are.
+        self.assertEqual(wall("GET", "/api/titles/{}".format(self.title("Copperwing")["id"]))["unit"]["file"]["path"], os.path.basename(self.title("Copperwing")["unit"]["file"]["path"]))
+        self.assertEqual({r["path"] for r in wall("GET", "/api/health")["roots"]}, {"tv", "films"})
         poster = self.eventually(lambda: self.now()[0]["title"]["poster"])
         self.assertEqual(wall.ask("GET", poster).status, 200)
         # Nothing that changes anything, that says how arrtery is set up, or that makes it ask somebody.

@@ -93,7 +93,7 @@ const COMMUNITY: str = "https://community.plex.tv/api"
 fn hear(kit: arrtery.Kit, url: str, more: Vec<arrtery.Pair>) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
     let all = headers(kit, kit.setting("token"))
     all.append_cloned(more)
-    let a = arrtery.Web.send(arrtery.Ask { url: url.clone(), headers: all })?
+    let a = arrtery.Web.send(arrtery.Ask { url: url.clone(), headers: all, changes: false })?
     if a.status == 404 { return .None }
     if a.status != 200 { fail refusal(a.status, "plex.tv") }
     .Some(a)
@@ -163,7 +163,7 @@ fn changed_their_mind() -> arrtery.Snag {
 fn community<T>(kit: arrtery.Kit, q: Question, f: |std.json.DocNode| -> T from { f }) -> T needs { arrtery.Web } fails { arrtery.Snag } {
     let all = headers(kit, kit.setting("token"))
     all.push(arrtery.Pair { key: "Content-Type", value: "application/json" })
-    let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: COMMUNITY, headers: all, body: std.bytes.of_str(std.json.encode(q)) })?
+    let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: COMMUNITY, headers: all, body: std.bytes.of_str(std.json.encode(q)), changes: false })?
     if a.status is 401 | 429 || a.status >= 500 { fail refusal(a.status, "plex.tv") }
     if a.status != 200 { fail changed_their_mind() }
     let doc = document(a, "plex.tv")?
@@ -218,7 +218,7 @@ const SOME_FRIEND: str = "A friend"
 fn feed(kit: arrtery.Kit) -> Vec<arrtery.Wish> needs { arrtery.Web } fails { arrtery.Snag } {
     let address = arrtery.address(kit.setting("feed"), "")
     if !address.starts_with("https://rss.plex.tv/") { fail snag(.Setup, "That is not the address of a feed from Plex. It begins with https://rss.plex.tv/.") }
-    let a = arrtery.Web.send(arrtery.Ask { url: "$address?format=json" })?
+    let a = arrtery.Web.send(arrtery.Ask { url: "$address?format=json", changes: false })?
     if a.status is 404 | 401 | 403 | 410 { fail snag(.Setup, "Plex does not know that feed any more. Copy its address again from the settings of Plex, under Watchlist.") }
     if a.status != 200 { fail refusal(a.status, "plex.tv") }
     let doc = document(a, "plex.tv")?

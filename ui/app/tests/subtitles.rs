@@ -106,7 +106,10 @@ fn one_title_in_languages_of_its_own() {
 fn another_language_says_what_it_means_before_anybody_saves_it() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Languages));
-    see(&rt, "1,240 videos lack some of these, 2,310 subtitle files in all. Your account may fetch 20 a day, so that takes about 5 months.");
+    see(
+        &rt,
+        "1,240 videos lack some of these, 2,310 subtitle files in all. Your account may fetch 20 a day, so that takes about 5 months.",
+    );
     press(&mut rt, "button", "More choices");
     press(&mut rt, "radio", "Rather those");
     press_starting(&mut rt, "switch", "Only for what is new from now on");

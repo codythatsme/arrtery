@@ -1,0 +1,208 @@
+"""arrtery beside other programs that look after the same library, when it is told to only look. Everything it changes on a disk is
+recorded, tried or done, and everything it asks anybody. It says what it would do, and does none of it."""
+import json
+import os
+import time
+import unittest
+
+from clients import Ourselves
+from test_fetching import Fetching
+from test_recognition import Library
+
+
+def only_asks(r):
+    """Whether a request leaves everything over there as it is. What this does not know counts as a change."""
+    service, method, path, body = r["service"], r["method"], r["path"], r["body"] or ""
+    q = dict(r["query"])
+    if service.startswith(("newznab", "torznab")):
+        return q.get("t") in ("caps", "search", "tvsearch", "movie")
+    if service == "sabnzbd":
+        said = dict(p.split("=", 1) for p in body.split("&") if "=" in p)
+        return said.get("mode") in ("queue", "history", "warnings", "get_cats", "get_config", "version", "translate") and "name" not in said
+    if service == "qbittorrent":
+        return method == "GET" or path.endswith("/auth/login")
+    if service == "transmission":
+        return json.loads(body)["method"].replace("-", "_") in ("torrent_get", "session_get", "free_space")
+    if service == "opensubtitles":
+        return method == "GET" and "/subtitles" in path or path.endswith(("/login", "/infos/user"))
+    if service == "plextv":
+        return method == "GET" or path.endswith(("/pins", "/api"))
+    return service in ("tmdb", "tvmaze", "plex", "jellyfin", "github", "pictures", "posters") and method == "GET" and "refresh" not in path
+
+
+class Watched(Library):
+    """A library that was there before, a recorder, and an arrtery that has not been told where anything is."""
+    starts = False
+    env = {}
+    films_there, shows_there = ("slow-thunder", "gravelmouth", "two-moons"), ("kettle-and-co", "glass-parish-2021")
+    connect, named, ask_for, one, units, ready, orders, news, FORMS = (Fetching.__dict__[k] for k in ("connect", "named", "ask_for", "one", "units", "ready", "orders", "news", "FORMS"))
+    kind = None
+
+    def setUp(self):
+        super(Library, self).setUp()
+        self.usenet = (self.kind or __import__("clients").client)(self)
+        self.usenet.set(seconds=1)
+        self.world("shelve", folder=self.films, titles=list(self.films_there), kind="film")
+        self.world("shelve", folder=self.tv, titles=list(self.shows_there), kind="show")
+        self.world("library", films=self.films, tv=self.tv)
+        # Something half done by somebody else, an empty folder, and subtitles that belong to no video.
+        self.put(self.films, "Slow Thunder (2013)/.Slow Thunder.partial~", 5)
+        self.put(self.films, "nothing in here/x", 1)
+        os.remove(os.path.join(self.films, "nothing in here", "x"))
+        self.put(self.tv, "Loose/Loose.S01E01.nl.srt", 40)
+        self.ids = {}
+        self.server.env.update(self.env)
+        self.server.is_watched()
+        self.server.start()
+        self.owner()
+        self.films_known()
+        self.since = 0
+
+    def picture(self):
+        """Every file and folder of the library and of the downloaders, and everything about each that a change would show in."""
+        out = {}
+        for top in (self.films, self.tv, os.path.join(self.world.home, "downloads")):
+            for d, folders, files in os.walk(top):
+                for path in [d] + [os.path.join(d, f) for f in files + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
+                    s = os.lstat(path)
+                    out[path] = (s.st_size, s.st_ino, s.st_mode, s.st_nlink, s.st_mtime_ns, s.st_ctime_ns)
+        return out
+
+    def acted(self, since=0):
+        """The requests that changed something anywhere."""
+        return ["{} {} {} {}".format(r["service"], r["method"], r["path"], (r["body"] or "")[:200]) for r in self.world("requests?since={}".format(since)) if not only_asks(r)]
+
+    def only(self, on):
+        return self.api("PUT", "/api/looking", {"only": on})
+
+    def everything(self):
+        """Folders, and one of each kind of thing that can be connected."""
+        self.choose()
+        w = self.world
+        for s in ("newznab", "torznab", "sabnzbd", "qbittorrent"):
+            self.ids[s] = self.connect(self.FORMS.get(s, (s,))[0], s)
+        tried = self.api("POST", "/api/connections/try", {"part": "webhook", "settings": {"address": w.address + "/hook/phone", "kind": "Something else"}})
+        self.assertTrue(tried["ok"])
+        if self.api("GET", "/api/looking")["only"]:
+            self.assertIn("sent no message", " ".join(tried["hints"]))
+        for part, settings in (("webhook", {"address": w.address + "/hook/phone", "kind": "Something else"}), ("jellyfin", {k: w.key("jellyfin")[k] for k in ("address", "key")}), ("plex", {k: w.key("plex")[k] for k in ("address", "token")}),
+                               ("opensubtitles", {k: w.key("opensubtitles")[k] for k in ("name", "password")}), ("plex.watchlist", {"token": w.key("plex")["token"]})):
+            self.ids[part] = self.api("POST", "/api/connections", {"part": part, "settings": settings})["id"]
+        self.api("PUT", "/api/languages", {"subtitles": ["en", "nl"], "sound": None})
+        self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": True})
+
+    def would(self, id, which=""):
+        """What it says it would have done for this one."""
+        return self.eventually(lambda: (lambda s: "arrtery would have asked" in (s or "") and s)(self.units(id)[which]["said"]), wait=60, what="a word about what it would do")
+
+
+class OnlyLooking(Watched):
+    def test_nothing_is_changed_anywhere_and_it_is_said_what_would_be(self):
+        self.assertEqual(self.api("GET", "/api/looking"), {"only": False, "fixed": False, "begins": None})
+        self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None})
+        self.assertIs(self.api("GET", "/api/state")["only_look"], True)
+        before = self.picture()
+        self.everything()
+        self.settled()
+        self.assertEqual(self.title("Slow Thunder")["status"], "here")
+        film, show = self.ask_for("copperwing"), self.ask_for("sable-junction", want="season", season=1)
+        self.world("watchlist", who="rowan", title="marrow-and-tin")
+        said = self.would(film)
+        self.assertRegex(said, r"^arrtery would have asked SABnzbd for this copy: “Copperwing\.2025\..*”, \d.* GB\.$")
+        self.would(show, "1x01")
+        self.eventually(lambda: self.title("Marrow & Tin"), wait=40, what="the watchlist to be read")
+        # It is in the news once, however often it was worked out.
+        for _ in range(3):
+            self.world("clock", advance="7h")
+            time.sleep(2)
+        self.assertEqual(self.news().count(said), 1, self.news())
+        self.assertEqual(self.orders()["now"], [])
+        # Every button that would do something says why it does not.
+        unit = self.units(film)[""]["id"]
+        offers = self.eventually(lambda: self.api("GET", "/api/units/{}/offers".format(unit))["offers"])
+        slow = self.title("Slow Thunder")
+        for method, path, body in (("POST", "/api/orders", {"unit": unit, "offer": offers[0]["id"]}), ("POST", "/api/units/{}/another".format(slow["unit"]["id"]), {}), ("DELETE", "/api/titles/{}?files=delete".format(slow["id"]), None),
+                                   ("POST", "/api/units/{}/subtitles".format(slow["unit"]["id"]), {"do": "look"}), ("POST", "/api/browse", {"path": self.films, "names": ["more"]})):
+            a = self.api.ask(method, path, body)
+            self.assertEqual((a.status, a.json["error"]["code"]), (409, "only_look"), "{} {} {}".format(method, path, a))
+        # What it knows is still its own to copy, and it does so where it lives.
+        self.assertTrue(self.api("POST", "/api/backups")["backups"])
+        # A restart does not make it forget.
+        self.server.restart(gently=True)
+        self.assertIs(self.api("GET", "/api/looking")["only"], True)
+        self.world("clock", advance="26h")
+        time.sleep(4)
+        self.assertEqual(self.acted(), [])
+        self.assertEqual(self.server.changed(), [])
+        self.assertEqual(self.picture(), before)
+        for c in self.api("GET", "/api/health")["connections"]:
+            self.assertIsNone(c["snag"], c)
+        # The switch says what begins when it is turned, and then that begins.
+        begins = self.api("GET", "/api/looking")["begins"]
+        self.assertRegex(begins, r"^arrtery begins to fetch \d+ films? and \d+ episodes?, about .* in all\.$")
+        self.assertEqual(self.only(False), {"only": False, "fixed": False, "begins": None})
+        self.ready(film)
+        self.ready(self.title("Marrow & Tin")["id"])
+        self.ready(show, "1x01")
+        self.eventually(lambda: all(os.path.exists(os.path.join(f, ".arrtery-folder")) for f in (self.films, self.tv)), what="the files by which it knows the folders")
+        self.assertTrue(self.acted())
+        self.assertTrue(self.server.changed())
+        # What was there is as it was.
+        after = self.picture()
+        self.assertEqual({p: v for p, v in after.items() if p in before and os.path.isfile(p)}, {p: v for p, v in before.items() if os.path.isfile(p)})
+
+    def test_it_stops_in_the_middle_of_everything(self):
+        self.only(False)
+        self.everything()
+        self.settled()
+        self.usenet.set(seconds=5)
+        self.server.pull("apart", "slow 4000")      # what is there has to be copied, and that takes a while
+        film, other = self.ask_for("copperwing"), self.ask_for("moth-department", want="season", season=1)
+        self.eventually(lambda: any(o["status"] == "filing" for o in self.orders()["now"]) and self.orders()["now"], wait=60, what="something to be copied")
+        self.only(True)
+        time.sleep(5)               # whoever was in the middle of something has let go
+        since, seen, before = self.world.asked()[-1]["n"], len(self.server.changed()), self.picture()
+        self.usenet.set(seconds=1)
+        self.world("clock", advance="3h")
+        time.sleep(4)
+        self.assertEqual(self.acted(since), [])
+        self.assertEqual(self.server.changed()[seen:], [])
+        mine = {p: v for p, v in self.picture().items() if "/downloads" not in p}      # the downloader goes on by itself
+        self.assertEqual(mine, {p: v for p, v in before.items() if "/downloads" not in p})
+        for o in self.orders()["now"]:
+            self.assertIn("arrtery only looks", o["snag"]["said"])
+            self.assertEqual(self.api.ask("DELETE", "/api/orders/{}".format(o["id"])).json["error"]["code"], "only_look")
+        self.server.pull()
+        self.only(False)
+        self.ready(film)
+        self.ready(other, "1x01")
+
+
+class StartedSo(Watched):
+    """With --only-look, and with arrtery's own way to Usenet."""
+    kind = Ourselves
+    env = {"ARRTERY_ONLY_LOOK": "true"}
+
+    def test_no_page_can_change_it(self):
+        self.assertEqual(self.api("GET", "/api/looking"), {"only": True, "fixed": True, "begins": None})
+        self.usenet.settings()          # the owner has made a folder for what comes
+        before = self.picture()
+        self.everything()
+        self.settled()
+        a = self.api.ask("PUT", "/api/looking", {"only": False})
+        self.assertEqual((a.status, a.json["error"]["code"]), (409, "fixed"))
+        self.assertIn("asked Usenet for this copy", self.would(self.ask_for("copperwing")))
+        time.sleep(3)
+        self.assertEqual((self.acted(), self.server.changed()), ([], []))
+        self.assertEqual(self.picture(), before)
+        self.assertIn("arrtery only looks for now", self.server.tail(400))
+        # Started without it, it does what it was made for.
+        self.server.stop()
+        del self.server.env["ARRTERY_ONLY_LOOK"]
+        self.server.start()
+        self.assertEqual(self.api("GET", "/api/looking"), {"only": False, "fixed": False, "begins": None})
+        self.ready(self.title("Copperwing")["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()

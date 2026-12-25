@@ -59,6 +59,9 @@ fn ready_folder(home: str, named: str) -> str needs { std.sys.Fs, native.Disk } 
     folder
 }
 
+/// While arrtery only looks it writes nowhere but in its own folder.
+fn folder_now(p: store.BackupPlan) -> str needs { Looking } { if Looking.only() { "" } else { p.folder.clone() } }
+
 // ---- by itself
 
 /// After one that came to nothing the next is tried this much later.
@@ -71,10 +74,10 @@ fn backup_due(p: store.BackupPlan, now: u64) -> bool {
 }
 
 /// Makes the one of the day, and throws the oldest of those away. What goes wrong is said in Settings, and in the log once.
-fn back_up(home: str, p: store.BackupPlan) needs { native.Db, native.C, native.Disk, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn back_up(home: str, p: store.BackupPlan) needs { native.Db, Looking, native.C, native.Disk, Bell, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let now = Now.seconds()
     let snag = try {
-        let folder = ready_folder(home, p.folder)?
+        let folder = ready_folder(home, folder_now(p))?
         copy_checked("$folder/${name_of_day(now, Now.zone())}")?
         throw_old_away(folder, p.keep)
         ""
@@ -139,10 +142,10 @@ fn set_backups(req: http.Request, home: str) -> http.Response needs { native.Db,
     backups(home)?
 }
 /// One that stays until somebody deletes it.
-fn back_up_now(home: str) -> http.Response needs { native.Db, native.C, native.Disk, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
+fn back_up_now(home: str) -> http.Response needs { native.Db, Looking, native.C, native.Disk, Bell, Now, std.sys.Fs } fails { native.DbTrouble, No } {
     let p = store.backup_plan()?
     try {
-        let folder = ready_folder(home, p.folder)?
+        let folder = ready_folder(home, folder_now(p))?
         copy_checked("$folder/${name_of_moment(Now.seconds(), Now.zone())}")?
     } catch { Hitch { said } => fail No { status: 422, code: "no_backup", said } }
     store.backed_up(Now.seconds(), "")?

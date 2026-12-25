@@ -118,8 +118,8 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbTrouble, a
 }
 
 /// What the seeker goes by besides the titles themselves.
-fn sign_of(a: store.Abroad) -> str {
-    let out = "${a.films}|${a.shows}|${std.text.join(a.away, " ")}"
+fn sign_of(a: store.Abroad) -> str needs { Looking } {
+    let out = "${a.films}|${a.shows}|${std.text.join(a.away, " ")}|${Looking.only()}"
     for d in a.desks { out.push("|${d.id.n} ${d.met} ${d.snag.is_some()}") }
     out
 }
@@ -167,7 +167,7 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
     let p = purpose(f, a, now)
     if s.tonight {
         forget_answered(f, p)?
-        if a.orders.any({ o => o.is_live() }) && core.hurry(board_of(f, a, all, p, now)?)? > 0 { for d in a.desks { Calls.wake("grabber ${d.id.n}") } }
+        if !Looking.only() && a.orders.any({ o => o.is_live() }) && core.hurry(board_of(f, a, all, p, now)?)? > 0 { for d in a.desks { Calls.wake("grabber ${d.id.n}") } }
     }
     // What came in by itself is sorted by whoever is here for tonight, for everything there is.
     let mine = p.only({ u => fresh || (u == .Now) == s.tonight })
@@ -202,6 +202,7 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         let o = order_from(b, held, f)?
         if fresh { improve(f, ab, all, now)? }
         store.keep_hunts(turns_after(f, mine.units(), o.placed.left))?
+        store.keep_hunts(would_hunts(f, o.would, ab.names))?
         // The book has changed, so everything is worked out anew.
         if !o.placed.orders.is_empty() { return Considered { next: now } }
     }
@@ -402,7 +403,8 @@ fn ring_offers(units: Vec<core.UnitId>, words: Vec<str>) needs { Bell } {
     for u in units { all.push("offers:${u.n}") }
     Bell.changed(all)
 }
-struct Ordered { placed: core.Placed, verdicts: Vec<core.Verdict>, candidates: Vec<core.Candidate>, units: Vec<core.UnitId> = [] }
+/// `would`: the orders there would be if arrtery did more than look.
+struct Ordered { placed: core.Placed, verdicts: Vec<core.Verdict>, candidates: Vec<core.Candidate>, units: Vec<core.UnitId> = [], would: Vec<core.Order> = [] }
 /// Orders the best of what is known. `units` are those that are on their way now.
 fn order_from(b: core.Board, held: Vec<Offered>, f: store.Folio) -> Ordered needs { Seeking } fails { native.DbTrouble, arrtery.Snag } {
     let known = held.filter({ o => b.sources.contains(o.source) })
@@ -418,6 +420,12 @@ fn order_from(b: core.Board, held: Vec<Offered>, f: store.Folio) -> Ordered need
         let coming = 0u64
         for o in f.around.orders { if o.is_live() { coming = std.u64.saturating_add(coming, o.bytes) } }
         b.space = .Some(core.Space { free: room.free, total: room.total, coming, apart: true })
+    }
+    if Looking.only() {
+        let w = would_order(b, candidates, verdicts)?
+        let names = store.connections()?.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
+        tell_would(f, w.orders, names)?
+        return Ordered { placed: w.placed, verdicts, candidates, would: w.orders }
     }
     let work = b.clone()
     let placed = core.order_best(mut work, candidates, verdicts)?
@@ -483,6 +491,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
         let x = core.finding(b, o.candidates, o.verdicts, u.id)
         let h = was.after(since, x.found, x.asks, core.look_done(f.around.tried, u.id, now))
         if o.units.contains(u.id) || !p.units().contains(u.id) { hunts.push(h); continue }
+        if o.would.find({ w => w.units.contains(u.id) }) is .Some(w) { hunts.push(as_would(h, w, a.names)); continue }
         if x.good { h = waiting_hunt(h, o.placed, a, u.id, now) } else {
             h.said = x.said
             h.until = x.until
@@ -572,7 +581,7 @@ fn improve(f: store.Folio, ab: store.Abroad, all: Vec<store.Linked>, now: u64) n
     if f.around.files.is_empty() || f.removed { return }
     let a = ab.around(f.title.name.kind, f.around)
     let b = board_of(f, a, all, Purpose { all: [] }, now)?
-    let by_itself = b.advanced.replace_by_itself
+    let by_itself = b.advanced.replace_by_itself && !Looking.only()
     if by_itself && a.nowhere != "" { return }
     b.advanced.replace_by_itself = true
     let candidates = candidates_in(Finds.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) }), lexicon_of(f)?)
@@ -646,6 +655,8 @@ const PICK_KEPT: u64 = 30 * 86_400
 /// Orders what the owner picked. Answers in how many seconds to come back for what has to wait.
 fn take_picks(ab: store.Abroad, all: Vec<store.Linked>, now: u64) -> u64 needs { Seeking } fails { native.DbTrouble } {
     let wait: u64 = 3_600
+    // They are kept until it may.
+    if Looking.only() { return wait }
     for p in store.picks()? {
         // Nothing is ordered before a grabber was looked at once. Right after a start that is a matter of a moment, and one
         // that does not answer makes itself heard when it does.

@@ -79,7 +79,7 @@ fn line_of(mut b: http.HtmlBuf, name: str, second: str, snag: Option<SnagSaid>) 
     if snag is .Some(s) { b.elem("div", [("class", "wrong")], s.said) }
     b.raw("</li>")
 }
-fn health_page(h: Health, build: BuildSaid) -> http.Response {
+fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     let b = http.HtmlBuf.new()
     let broken = h.connections.filter({ c => c.snag is .Some(_) }).len() + h.roots.filter({ r => r.snag is .Some(_) }).len() + (if h.backups.snag is .Some(_) { 1 } else { 0 })
     b.elem("h1", [], match broken {
@@ -87,6 +87,7 @@ fn health_page(h: Health, build: BuildSaid) -> http.Response {
         1 => "One thing needs a look."
         n => "$n things need a look."
     })
+    if only { b.elem("p", [("class", "wrong")], ONLY_LOOKS) }
     b.raw("<p class=\"soft\">This page works without <a href=\"./\">the app</a>, and changes nothing.</p>")
     b.raw("<h2>Folders</h2><ul>")
     for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.snag) }
@@ -100,8 +101,8 @@ fn health_page(h: Health, build: BuildSaid) -> http.Response {
     page(200, (move b).finish())
 }
 
-fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, Roots } fails { native.DbTrouble } {
-    if caller is .Some(_) { health_page(health_now()?, build) } else { door_page(200, store.setup()?, "", "") }
+fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, Looking, Roots } fails { native.DbTrouble } {
+    if caller is .Some(_) { health_page(health_now()?, build, Looking.only()) } else { door_page(200, store.setup()?, "", "") }
 }
 
 /// Signing in and out by a form. The answer leads back to the page, so that loading it again sends nothing twice.

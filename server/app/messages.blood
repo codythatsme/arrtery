@@ -19,7 +19,7 @@ fn what_it_hears(settings: Map<str, str>) -> core.Hears {
 /// Something that happened longer ago than this is no news, should a messenger have been out of reach.
 const STALE: u64 = 86_400
 
-fn keep_told(v: Visit) needs { arrtery.Notifier, Deadline, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn keep_told(v: Visit) needs { arrtery.Notifier, Looking, Deadline, Company, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let hears = what_it_hears(v.settings)
     let (at, fails) = (0u64, 0u64)
     while v.goes_on()? {
@@ -31,7 +31,8 @@ fn keep_told(v: Visit) needs { arrtery.Notifier, Deadline, Company, Minding, Bel
                 let upto = all[all.len() - 1].id
                 let mine = all.filter({ n => hears.hears(n.worth) && n.at + STALE > now })
                 let was = store.notified_upto(v.id)?
-                if mine.is_empty() { store.notified(v.id, upto)? } else if v.may_ask()? {
+                // Whoever only looks sends nothing, and later on it is no news any more.
+                if mine.is_empty() || Looking.only() { store.notified(v.id, upto)? } else if v.may_ask()? {
                     // First written down and then sent. Should arrtery end in between, one message is lost, and none comes twice.
                     store.notified(v.id, upto)?
                     store.asking(v.id, VERSION, now)?

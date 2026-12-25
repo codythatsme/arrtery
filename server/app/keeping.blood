@@ -234,7 +234,7 @@ const STUCK_MS: u64 = 20_000
 const IDLE_MS: u64 = 50_000
 
 /// What the task remembers between two looks: which orders there were, and how often each had been changed.
-struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0, since: Option<Contact> = .None }
+struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0, since: Option<Contact> = .None, only: bool = false }
 /// So long after a client answers again, what is missing there counts as lost while nobody was looking. An extension may list
 /// what vanished for a few looks more, because clients take jobs from one list to another in their own time.
 const ANSWERS_AGAIN: u64 = 120
@@ -279,7 +279,7 @@ fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) n
 fn tend_on(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
     let id = c.connection.id.n
     // Another address may be another client, with other jobs under the same numbers.
-    let w = Watch { t: Tended { id } }
+    let w = Watch { t: Tended { id }, only: Looking.only() }
     Desks.put(w.t)
     while Calls.open() {
         let wait: Option<u64> = try { provide { Wary(id), Discreet(hidden) } { tend_once(c, me, mut w)? } } catch {
@@ -298,7 +298,8 @@ fn tend_on(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs 
 }
 fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
     let id = c.connection.id.n
-    if still_there(c)? is .None { return .None }
+    // The switch was turned: whatever is at work here ends, and it begins anew the other way.
+    if still_there(c)? is .None || Looking.only() != w.only { return .None }
     if too_dangerous(id, c.connection.name)? is .Some(s) {
         hear(c, .Some(s.clone()), [])?
         w.t.looked = true
@@ -306,6 +307,7 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
         Desks.put(w.t)
         return .Some(IDLE_MS)
     }
+    if w.only { return .Some(look_on(c, mut w)?) }
     let now = Now.seconds()
     let by = w.jumped(now, Now.running())
     if by > 0 { core.clock_moved(c.connection.id, by, now)? }
@@ -337,6 +339,18 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     }
     for o in mine { if o.job is .Some(j) { Desks.moved(o.id.n, j.got) } }
     .Some(if mine.is_empty() { IDLE_MS } else if r.snag is .None && mine.any({ o => !waits_for_somebody(o) }) { BUSY_MS } else { STUCK_MS })
+}
+/// While arrtery only looks: how it is there, and nothing else. What was on its way before is not asked about, because whatever came
+/// of it would have to be done something with.
+fn look_on(c: store.Linked, mut w: Watch) -> u64 needs { Holding, arrtery.Grabber } fails { native.DbTrouble } {
+    let was = w.t.clone()
+    let (snag, hints): (Option<arrtery.Snag>, Vec<str>) = match (try arrtery.Grabber.look()) { .Ok(v) => (v.snag.clone(), v.hints.clone()), .Err(s) => (.Some(s.clone()), []) }
+    if snag is .Some(s) && is_stopping(s.said) { return IDLE_MS }
+    hear(c, snag, hints)?
+    w.t = Tended { id: was.id, met: was.met || snag is .None, looked: true, snag }
+    Desks.put(w.t)
+    if !was.looked || was.met != w.t.met || said_of(was.snag) != said_of(w.t.snag) { Bell.changed(["titles", "orders", "overview"]) }
+    IDLE_MS
 }
 fn said_of(s: Option<arrtery.Snag>) -> str { if s is .Some(x) { x.said.clone() } else { "" } }
 /// Nothing will happen to it before a person does something.

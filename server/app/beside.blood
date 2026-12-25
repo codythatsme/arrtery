@@ -161,7 +161,7 @@ fn finish_text(p: store.OwnText, now: u64) needs { Shelving } fails { native.DbT
 
 /// Keeps arrtery's subtitles with their videos, and finds out which language those are in whose name does not say it.
 /// Until `Errands` is closed. While nothing changes it asks the database a small question now and then, and no disk.
-pub fn mind_texts(development: bool) needs { native.Db, native.Disk, Roots, Errands, Bell, Now, Texts, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+pub fn mind_texts(development: bool) needs { native.Db, native.Disk, Looking, Roots, Errands, Bell, Now, Texts, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     provide { Puts.Remembered } { provide { Disk.Rooted(development) } {
         let after = 0u64
         let later: Vec<(u64, u64)> = []       // those a disk would not let us touch, and until when they wait
@@ -169,13 +169,14 @@ pub fn mind_texts(development: bool) needs { native.Db, native.Disk, Roots, Erra
         while Errands.rest(.Texts, wait) {
             wait = if development { 300 } else { 20_000 }
             try {
+                let only = Looking.only()
                 let roots = roots_there()?
                 // Begun, and arrtery ended in between. What was begun a moment ago is somebody's who is at it.
-                for p in store.unplaced()? { if roots.contains(p.at.root) && (p.made + BEING_WRITTEN < Now.seconds() || Now.seconds() < p.made) { finish_text(p, Now.seconds())? } }
+                if !only { for p in store.unplaced()? { if roots.contains(p.at.root) && (p.made + BEING_WRITTEN < Now.seconds() || Now.seconds() < p.made) { finish_text(p, Now.seconds())? } } }
                 let at = Now.running()
                 later.retain({ x => x.1 > at })
                 let changed: Vec<str> = []
-                for p in store.adrift()? {
+                for p in (if only { [] } else { store.adrift()? }) {
                     if !roots.contains(p.at.root) || later.any({ x => x.0 == p.id }) { continue }
                     let done = try { follow_video(p, Now.seconds())? } catch {
                         arrtery.Snag { said, .. } => {

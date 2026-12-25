@@ -66,11 +66,18 @@ pub layer OnTrial(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Line, std.s
     fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Setup, said: "It is only tried out." } }
     fn drop(id: str, when: arrtery.When) -> () {}
 }
+/// While arrtery only looks. What was on its way stays as it was left, and nobody is asked for anything.
+pub layer AtRest: arrtery.Grabber {
+    fn look() -> arrtery.View { arrtery.View { jobs: [], room: ROOM } }
+    fn files(id: str) -> Vec<arrtery.File> { [] }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Paused, said: "Nothing is fetched for now." } }
+    fn drop(id: str, when: arrtery.When) -> () {}
+}
 fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.Clock } fails { arrtery.Snag } {
     if servers.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of the news server is missing." } }
     let hints: Vec<str> = []
     for s in servers {
-        match (try dial(s, GREETING_MS)) {
+        match (try dial(s, GREETING_MS, true)) {
             .Ok(c) => c.leave()
             // Every connection taken shows that it knows us.
             .Err(b) => if b.why == .Crowded { hints.push("${s.address} knows you, and all connections of your account are in use just now. arrtery fetches as soon as one is free.") } else { fail b.at_the_form() }
@@ -281,8 +288,8 @@ fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, p
     let places = who_goes_where(desks)
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for s in places { all.push_linear(fork { fetch_for_ever(own, board, bell, pen, s) }) }
         let mender = fork { mend_for_ever(own, board, bell) }
+        for s in places { all.push_linear(fork { fetch_for_ever(own, board, bell, pen, s) }) }
         keep_watch(own, board, bell, pen)
         board.with { mut b => b.closing = true }
         ring(bell, 256)

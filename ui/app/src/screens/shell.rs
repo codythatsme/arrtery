@@ -27,7 +27,8 @@ fn waiting(m: &Model, route: &Route) -> usize {
 }
 
 pub fn view(m: &Model, l: &Look, now: i64) -> El {
-    let old = old(m, l);
+    // What is wrong goes first. That it only looks stands in the bar of a wide window as well.
+    let old = old(m, l).or_else(|| if l.wide { None } else { settings::looking::line(m, l) });
     // On a phone that line stands above the page and keeps clear of the notch, so the page need not.
     let below = Look { safe: [if old.is_some() { 0.0 } else { l.safe[0] }, l.safe[1], l.safe[2], l.safe[3]], ..l.clone() };
     let l = if l.wide { l } else { &below };
@@ -145,7 +146,7 @@ fn top(m: &Model, l: &Look) -> El {
             );
         }
         if *route == Route::Settings {
-            bar = bar.child(el().grow(1.0));
+            bar = bar.child(el().grow(1.0)).child_if(settings::looking::mark(m, l));
         }
         bar = bar.child(link);
     }

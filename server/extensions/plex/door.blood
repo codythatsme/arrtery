@@ -5,7 +5,7 @@ namespace plex
 /// `servers`: also find the servers of whoever signed in, one `Earned` for each. Otherwise only the token.
 pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.Web } {
     fn open() -> arrtery.Door fails { arrtery.Snag } {
-        let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: "https://plex.tv/api/v2/pins?strong=true", headers: headers(kit, "") })?
+        let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: "https://plex.tv/api/v2/pins?strong=true", headers: headers(kit, ""), changes: false })?
         if a.status != 201 && a.status != 200 { fail refusal(a.status, "plex.tv") }
         let doc = document(a, "plex.tv")?
         let (id, code) = (arrtery.text(doc.root(), "id"), arrtery.text(doc.root(), "code"))
@@ -19,7 +19,7 @@ pub layer Door(kit: arrtery.Kit, servers: bool): arrtery.SignIn needs { arrtery.
     }
     fn passed(ticket: str) -> Option<Vec<arrtery.Earned>> fails { arrtery.Snag } {
         let _ = std.num.parse_u64(ticket) ?? fail snag(.Login, "That is not a sign-in that arrtery began.")
-        let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/pins/$ticket", headers: headers(kit, "") })?
+        let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/pins/$ticket", headers: headers(kit, ""), changes: false })?
         if a.status == 404 { fail snag(.Login, "That took too long, and Plex has forgotten about it. Begin again.") }
         if a.status != 200 { fail refusal(a.status, "plex.tv") }
         let token = arrtery.text(document(a, "plex.tv")?.root(), "authToken")
@@ -34,7 +34,7 @@ struct Way { url: str, near: bool }
 
 /// The servers this person owns, each with an address that answers from here if there is one.
 fn servers_of(kit: arrtery.Kit, token: str) -> Vec<arrtery.Earned> needs { arrtery.Web } fails { arrtery.Snag } {
-    let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/resources?includeHttps=1", headers: headers(kit, token) })?
+    let a = arrtery.Web.send(arrtery.Ask { url: "https://plex.tv/api/v2/resources?includeHttps=1", headers: headers(kit, token), changes: false })?
     if a.status != 200 { fail refusal(a.status, "plex.tv") }
     let doc = document(a, "plex.tv")?
     let answering: Vec<arrtery.Earned> = []
@@ -84,7 +84,7 @@ fn ways_to(d: std.json.DocNode) -> Vec<Way> {
 /// Whether that very server answers there. Another one may live at the same address in this home, so it is asked who
 /// it is before it is sent a token.
 fn is_here(kit: arrtery.Kit, url: str, machine: str) -> bool needs { arrtery.Web } {
-    let a = arrtery.Web.send(arrtery.Ask { url: "$url/identity", headers: headers(kit, ""), wait_ms: 3_000 }) ?? return false
+    let a = arrtery.Web.send(arrtery.Ask { url: "$url/identity", headers: headers(kit, ""), wait_ms: 3_000, changes: false }) ?? return false
     let doc = document(a, "Plex") ?? return false
     let .Some(m) = doc.root().get("MediaContainer") else { return false }
     a.status == 200 && !machine.is_empty() && arrtery.text(m, "machineIdentifier") == machine

@@ -37,7 +37,7 @@ pub fn parts_with(keys: OwnKeys) -> Vec<arrtery.Part> {
 /// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
 /// OpenSubtitles counts how often somebody signs in. `Line` and `Tasks` are for engines, which speak
 /// something else than HTTP, over several connections at once.
-pub bundle Outside = { arrtery.Web, arrtery.Line, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock, std.tasks.Tasks }
+pub bundle Outside = { arrtery.Web, arrtery.Line, Looking, tvmaze.Pace, opensubtitles.Desk, Brought, std.sys.Clock, std.tasks.Tasks }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
@@ -131,6 +131,8 @@ fn hold_grabber(c: store.Linked, kit: arrtery.Kit, home: str, development: bool)
     let hidden = secrets_in(c.connection.part, kit)
     match c.connection.part {
         "usenet" => {
+            // There is nothing to look at, and to be ready it would have to make its folder.
+            if Looking.only() { provide { usenet.AtRest } { provide { NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }; return }
             let work = kit.setting(WORKPLACE)
             provide { native.Benches(kit.home, work) } { provide { WithItsDisk(c.settings.lookup(WORKPLACE) ?? "", home), BenchOfTheWorld(work) } {
                 provide { usenet.Usenet(kit, work) } { provide { Overheard(c.connection.id.n), NamedGrabber } { tend_grabber(c, hidden, kit.me, development) } }
@@ -189,8 +191,10 @@ fn as_subtitles(job: Job) -> Word needs { arrtery.Subtitles } fails { arrtery.Sn
         Word {}
     } }
 }
-fn as_notifier(job: Job) -> Word needs { arrtery.Notifier } fails { arrtery.Snag } {
+fn as_notifier(job: Job) -> Word needs { arrtery.Notifier, Looking } fails { arrtery.Snag } {
     match job { .Try => {
+        // The only way to see whether a message arrives is to send one.
+        if Looking.only() { return Word { hints: ["arrtery only looks for now, so it sent no message to try this out. It sends some as soon as it may do more."] } }
         arrtery.Notifier.tell(arrtery.Note { subject: "arrtery can reach you", words: "This is how it will tell you things. You need not do anything.", weight: .Quiet })?
         Word {}
     } }
