@@ -475,7 +475,9 @@ class Keeping(Library):
         self.settled()
 
     def later(self, much="7h"):
+        """Moves the clock, and answers what it says then."""
         self.world("clock", advance=much)
+        return self.world("clock")["now"]
 
     def test_videos_of_somebodys_own_are_one_answer(self):
         """A folder with clips among the films. Each is a question, and one word settles all of them, also for what comes later."""
@@ -501,25 +503,24 @@ class Keeping(Library):
         shutil.move(os.path.join(self.tv, "Kettle & Co. (2009)"), os.path.join(self.tv, "Kettle and Co"))
         self.put(self.films, "Two Moons over Kessel (2022)/film.mkv")
         os.remove(os.path.join(self.films, "Copperwing (2025)", "Copperwing (2025) 1080p.mkv"))
-        self.later()
+        since = self.later()
         self.eventually(lambda: self.title("Two Moons over Kessel"), what="the new film to be found")
+        # A look that is still going on when the clock is moved again would count for both.
+        self.eventually_swept(since)
         after = self.title("Kettle & Co.")
         self.assertEqual((after["id"], {u["id"]: u["status"] for s in after["seasons"] for u in s["units"]}), (k["id"], units))
         self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "suspect" and self.title("Copperwing"))["said"], "It could not be seen last time. It is not treated as deleted.")
         for _ in range(3):
-            self.later("1d")
-            self.eventually(lambda: self.world("clock") and self.api("GET", "/api/health"))
-            self.eventually_swept()
+            self.eventually_swept(self.later("1d"))
         self.assertEqual(self.eventually(lambda: self.title("Copperwing")["status"] == "unwanted" and self.title("Copperwing"))["here"], 0)
         self.assertTrue(any("removed from its folder" in n["said"] for n in self.api("GET", "/api/news")["news"]))
 
-    def eventually_swept(self):
+    def eventually_swept(self, since):
         """Every root has been gone through since the clock was moved."""
-        now = self.world("clock")["now"]
         def look():
             with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
-                return all(s >= now - 5 for s, in db.execute("SELECT swept FROM root"))
-        self.eventually(look, what="every root to be gone through")
+                return all(s >= since - 5 for s, in db.execute("SELECT swept FROM root"))
+        self.eventually(look, wait=40, what="every root to be gone through")
 
     def test_somebody_can_say_look_now(self):
         self.put(self.films, "Two Moons over Kessel (2022)/film.mkv")
