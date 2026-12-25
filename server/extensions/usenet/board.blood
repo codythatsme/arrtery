@@ -33,6 +33,7 @@ struct Job {
     post: Option<Post> = .None
     look: Option<Look> = .None
     short: Option<arrtery.Snag> = .None   // it alone cannot go on, and why
+    short_until: u64 = 0                  // when to try again
     busy: bool = false                    // it is being mended
     got: u64 = 0
     all: u64 = 0
@@ -451,4 +452,51 @@ fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) ->
             if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Looking whether all of it is there" } } } else { .Waiting { on: arrtery.Snag { cause: .Turn, said: "Others go first." } } }
         }
     }
+}
+
+// ---- mending
+
+/// The next one that is all here. It is in somebody's hands from then on.
+fn Board.to_mend(mut b: Board) -> Option<Kept> {
+    if b.storage is .Some(_) { return .None }
+    for i in b.line() {
+        if b.jobs[i].stage is .Mending { .. } && !b.jobs[i].busy && b.jobs[i].short is .None {
+            b.jobs[i].busy = true
+            return .Some(b.jobs[i].kept.clone())
+        }
+    }
+    .None
+}
+/// How that went. What it answers has to be written down.
+fn Board.mended(mut b: Board, key: u64, end: End, now: u64) -> Option<Kept> {
+    let i = b.find(key) ?? return .None
+    b.jobs[i].busy = false
+    match end {
+        .Whole { folder, size } => {
+            b.jobs[i].stage = .Done
+            b.jobs[i].post = .None
+            b.jobs[i].kept.stage = "done"
+            b.jobs[i].kept.folder = folder.clone()
+            b.jobs[i].kept.size = size
+            b.jobs[i].kept.work = ""
+        }
+        .More { blocks, each } => {
+            let (more, posted) = b.on(key, (false, 0u64)) { mut p => {
+                if each > 0 { p.block = each }
+                (p.want_blocks(blocks), p.list.posted())
+            } }
+            b.jobs[i].kept.stage = "fetching"
+            if more { b.jobs[i].stage = .Fetching } else if is_young(posted, now) { b.jobs[i].stage = .Young { until: now + AGAIN_S } } else {
+                b.jobs[i].fail_with(.Missing, if each == 0 { "Some of it is missing, and nothing says how to repair it." } else { "$blocks more pieces would be needed to repair it, and nobody has them." })
+            }
+        }
+        .Bad { fault } => b.jobs[i].fail_with(fault.flaw, fault.said)
+        .Later { on } => {
+            b.jobs[i].short = .Some(on.clone())
+            b.jobs[i].short_until = now + 30
+            return .None
+        }
+        .Stopped => return .None
+    }
+    .Some(b.jobs[i].kept.clone())
 }
