@@ -77,6 +77,7 @@ class Fetching(Library):
 
 class Films(Fetching):
     def test_a_film_is_found_fetched_and_filed(self):
+        self.usenet.set(seconds=3)
         id = self.ask_for("copperwing")
         seen = {}
 
@@ -227,6 +228,8 @@ class Films(Fetching):
         self.world("clock", advance="1d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=2)
         self.world("trouble", method="DELETE")
+        # Nobody tries a password that was refused again and again.
+        self.world("clock", advance="1h")
         self.ready(id)
         self.eventually(lambda: health("sabnzbd") is None)
         self.assertEqual(len(self.orders()["now"]), 0)
@@ -300,7 +303,7 @@ class Shows(Fetching):
         # Somebody wants a film tonight.
         film = self.ask_for("copperwing")
         at = self.eventually(lambda: [i for i, o in enumerate(self.orders()["now"]) if o["title"]["id"] == film])[0]
-        self.assertLess(at, 8)
+        self.assertLess(at, self.usenet.room + 5)
         self.usenet.set(seconds=0.2)
         self.ready(film)
         # Of last night's there may be only a small copy so far, depending on the time of day at which this runs.

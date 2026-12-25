@@ -77,6 +77,8 @@ class World:
         self.sabnzbd.tick()
         for s in self.sharers.values():
             s.tick()
+        for s in self.news.values():
+            s.pace.tick()
         self.plex.library.tick()
         self.jellyfin.library.tick()
 

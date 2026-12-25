@@ -47,7 +47,7 @@ class Pace:
     """The line of one server. Whoever is served has an equal part of it."""
     def __init__(self, world):
         self.world, self.seconds, self.lock = world, 20.0, threading.Lock()
-        self.busy, self.at, self.saved, self.saved_at = [], world.now(), 0.0, 0.0
+        self.busy, self.at, self.real, self.saved, self.saved_at = [], world.now(), time.monotonic(), 0.0, -9.0
 
     def jumped(self, by):
         """Somebody set the clock, and no time has passed."""
@@ -55,25 +55,42 @@ class Pace:
             self.at += by
 
     def pass_time(self):
-        now = self.world.now()
-        time_left, self.at = max(0.0, now - self.at), now
-        if time.monotonic() - self.saved_at > 1:
+        now, real = self.world.now(), time.monotonic()
+        passed, self.at = max(0.0, now - self.at), now
+        # What passed without anybody waiting for it: somebody moved the clock on.
+        leapt = passed - (real - self.real) * max(1.0, self.world.clock.pace) * 1.5 - 1
+        if real - self.saved_at > 1:
             self.saved = 0.0
-        jump = time_left > 5
-        time_left += self.saved
-        self.saved = 0.0
-        while time_left > 0:
+        self.real, left, self.saved = real, passed + self.saved, 0.0
+        while left > 0:
             busy = [s for s in self.busy if s.left > 0]
             if not busy:
                 break
             # Until the first of them is done, and then the others have more of it.
-            step = min(time_left, min(s.left for s in busy) * len(busy))
+            step = min(left, min(s.left for s in busy) * len(busy))
             for s in busy:
                 s.left = 0.0 if s.left * len(busy) <= step else s.left - step / len(busy)
-            time_left -= step
-        # An hour that passed at once is good for what they ask for next as well.
-        if time_left > 0 and (jump or self.saved_at and time.monotonic() - self.saved_at < 1):
-            self.saved, self.saved_at = time_left, time.monotonic()
+            left -= step
+        # An hour that passed at once is good for what they ask for within a second as well. One in which nobody asked for
+        # anything is not.
+        if leapt > 0:
+            self.saved_at = real
+        if real - self.saved_at < 1:
+            self.saved = left
+
+    def tick(self):
+        """Now and then, whether or not anybody is served: how fast the clock runs may be another thing a moment later."""
+        with self.lock:
+            self.pass_time()
+
+    def thinner(self, seconds):
+        """The line is another one from now on, also for whoever is in the middle of something."""
+        with self.lock:
+            self.pass_time()
+            if self.seconds > 0:
+                for s in self.busy:
+                    s.left, s.whole = (x * seconds / self.seconds for x in (s.left, s.whole))
+            self.seconds = seconds
 
     def begin(self, share):
         """`share`: how much of a post it is, 1 being all of it."""
@@ -87,7 +104,7 @@ class Pace:
         """How much of it may have been sent by now, from 0 to 1."""
         with self.lock:
             self.pass_time()
-            return 1.0 if s.left <= 0 else 1.0 - s.left / s.whole
+            return 1.0 if s.left <= 0 or self.seconds <= 0 else 1.0 - s.left / s.whole
 
     def end(self, s):
         with self.lock:
@@ -108,16 +125,18 @@ class News:
         self.signed_in, self.most, self.ever, self.sent, self.articles = set(), 0, 0, 0, 0
         self.cuts = None            # every connection breaks in the middle of an article after so many whole ones
         self.port = self.tls_port = 0
-        self.library = None
+        self.latest = 0.0
 
     def answer(self, r, refuse):
         """By the address of the world itself there is nothing: it is no website."""
         return None
 
     def set(self, change):
-        for k, of in (("seconds", float), ("limit", int), ("name", str), ("password", str)):
+        for k, of in (("limit", int), ("name", str), ("password", str)):
             if k in change:
-                setattr(self.pace if k == "seconds" else self, k, of(change[k]))
+                setattr(self, k, of(change[k]))
+        if "seconds" in change:
+            self.pace.thinner(float(change["seconds"]))
         if "limit" in change:
             self.most = len(self.signed_in)
         for k in ("allowance", "cuts"):
@@ -138,9 +157,11 @@ class News:
         # Of a dead one the first third is still there, which is why nobody notices at once. Nothing mends it.
         if post.trouble == "dead" and order >= up.needed * 0.35:
             return True
-        if post.posted > self.world.now():
+        # Somebody who sets the clock at home sets none of theirs.
+        now = self.latest = max(self.latest, self.world.now())
+        if post.posted > now:
             return True
-        if h.young and self.world.now() < post.posted + h.young * (order + 1) / many * (2 if self.key == "news2" else 1):
+        if h.young and now < post.posted + h.young * (order + 1) / many * (2 if self.key == "news2" else 1):
             return True
         which = self.world.given.get(post.id, {}).get("which", ())
         return h.gone_after is not None and len(which) >= h.gone_after and article not in which
@@ -453,7 +474,8 @@ class Conversation:
         if word == "HEAD":
             self.said.append(first + head + b".\r\n")
             return None
-        body = up.body(at[0], at[1], post.harm.spoilt.get(at) or ("right" if post.trouble == "damaged" and order % 3 == 1 else ""))
+        spoilt = post.harm.spoilt.get(server.key, {}).get(at) or post.harm.spoilt.get("all", {}).get(at)
+        body = up.body(at[0], at[1], spoilt or ("right" if post.trouble == "damaged" and order % 3 == 1 else ""))
         whole = first + (head + b"\r\n" if word == "ARTICLE" else b"") + body + b".\r\n"
         self.flush()
         if server.cuts is not None and self.served >= server.cuts:

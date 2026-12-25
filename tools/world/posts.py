@@ -95,12 +95,12 @@ class Harm:
     """What is wrong with single articles, for whoever fetches them one by one. An article is (file, part), counted from 1."""
     def __init__(self):
         self.lacks = {}             # by server, or "all": the articles it does not have
-        self.spoilt = {}            # article: "right" or "wrong", what its checksum is then
+        self.spoilt = {}            # by server, or "all": {article: "right" or "wrong", what its checksum is then}
         self.gone_after = None      # so many of them were handed out, and then somebody had the rest taken down
         self.young = 0              # so many seconds until all of them have arrived everywhere
 
     def about(self):
-        return {"lacks": {k: len(v) for k, v in self.lacks.items()}, "spoilt": len(self.spoilt), "gone_after": self.gone_after, "young": self.young}
+        return {"lacks": {k: len(v) for k, v in self.lacks.items()}, "spoilt": {k: len(v) for k, v in self.spoilt.items()}, "gone_after": self.gone_after, "young": self.young}
 
 
 SCENE = str.maketrans({"ø": "oe", "ö": "o", "å": "aa", "ä": "ae", "ü": "ue", "é": "e", "è": "e", "ñ": "n", "æ": "ae", "ß": "ss",
