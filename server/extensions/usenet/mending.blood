@@ -53,6 +53,9 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
     if k.stage == "placing" { return put_in_place(own, k, top)? }
     let now: Kept = k.clone()
     if !now.touched {
+        // From here on nobody looks into the log any more, so all of it has to be on the disk for good first. Otherwise a
+        // power cut could take back what a file already has another name for.
+        settle_all(top.below(IN))?
         now.touched = true
         remember(own, board, key, now)?
     }
@@ -173,6 +176,7 @@ fn take_apart(k: Kept, top: arrtery.Spot) -> Option<End> needs { arrtery.Bench, 
         let most = std.u64.saturating_add(std.u64.saturating_mul(packed, 3), 20_000_000_000)
         tight = free < most
         w.run(unpack.Terms { bytes: std.num.min(free, most), passwords: k.passwords.clone(), memory: MEMORY * 2 })?
+        settle_all(top.below(UNPACKED))?
         Notebook.write(w.write())?
         .None
     } catch {
@@ -196,6 +200,15 @@ fn end_of(k: Kept, what: unpack.What, said: str, file: str) -> End {
 }
 fn no_room(more: u64) -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "There is not enough room to unpack it. ${more / 1_000_000_000 + 1} GB more are needed where downloads are kept." } }
 
+/// After this a power cut takes back nothing of what is in there.
+fn settle_all(at: arrtery.Spot) needs { arrtery.Bench } fails { arrtery.Snag } {
+    for o in all_below(at, "", 0)? {
+        let s = arrtery.Bench.find(at.below(o.path))? ?? continue
+        defer arrtery.Bench.close(s)
+        arrtery.Bench.settle(s)?
+    }
+}
+
 // ---- what is handed over
 
 struct Out { path: str, bytes: u64 }
@@ -215,8 +228,7 @@ const WORDS: str = " srt sub idx ass ssa sup smi vtt "
 const STARTS: str = " exe com scr bat cmd msi ps1 vbs js jse wsf hta lnk url dll sh command app dmg pkg jar apk py "
 fn is_in(all: str, name: str) -> bool { all.contains(" ${nzb.ending(std.text.lower(name))} ") }
 
-/// Puts what came unpacked beside what was unpacked, and throws away what nobody wants. All that is left is on the disk
-/// for good when this comes back.
+/// Puts what came unpacked beside what was unpacked, and throws away what nobody wants.
 fn keep_what_counts(k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench } fails { arrtery.Snag } {
     let (from, to) = (top.below(IN), top.below(UNPACKED))
     let w = unpack.Work.read(k.work) ?? unpack.Work {}
@@ -255,12 +267,7 @@ fn keep_what_counts(k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench } f
         }
     }
     let size = 0u64
-    for o in rest {
-        size = std.u64.saturating_add(size, o.bytes)
-        let s = arrtery.Bench.find(to.below(o.path))? ?? continue
-        defer arrtery.Bench.close(s)
-        arrtery.Bench.settle(s)?
-    }
+    for o in rest { size = std.u64.saturating_add(size, o.bytes) }
     .Whole { folder: folder_for(k.title, k.id), size }
 }
 fn first_of(at: arrtery.Spot) -> Vec<u8> needs { arrtery.Bench } fails { arrtery.Snag } {
@@ -270,12 +277,15 @@ fn first_of(at: arrtery.Spot) -> Vec<u8> needs { arrtery.Bench } fails { arrtery
     let _ = arrtery.Bench.read(s, 0, 512, mut b)?
     std.bytes.Bytes.into_vec(move b)
 }
+/// Where some formats say what they are.
+const FTYP: u64 = 4
+const KIND_OF_RIFF: u64 = 8
 /// What a video is called at its end, going by how it begins.
 fn true_ending(b: Vec<u8>) -> str {
     let v = b.view_of()
     if begins(v, b"\x1A\x45\xDF\xA3") { return "mkv" }
-    if v.len > 12 && v[4..8] == b"ftyp" { return "mp4" }
-    if v.len > 12 && begins(v, b"RIFF") && v[8..11] == b"AVI" { return "avi" }
+    if v.len > 12 && begins(v[FTYP..], b"ftyp") { return "mp4" }
+    if v.len > 12 && begins(v, b"RIFF") && begins(v[KIND_OF_RIFF..], b"AVI") { return "avi" }
     if v.len > 376 && v[0] == 0x47 && v[188] == 0x47 && v[376] == 0x47 { return "ts" }
     if begins(v, b"\x00\x00\x01\xBA") { return "mpg" }
     if begins(v, b"\x30\x26\xB2\x75") { return "wmv" }

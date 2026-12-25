@@ -195,6 +195,7 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
         if !is_there { for a in p.files[f].first..p.files[f].first + p.files[f].count { p.lose(a) } }
     }
     let b = std.bytes.Bytes.new()
+    let shaky: Vec<u64> = []
     for a in unsure {
         if p.state[a] != HERE { continue }
         let g = p.got[a]
@@ -202,7 +203,23 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
         defer arrtery.Bench.close(s)
         b.clear()
         let n = arrtery.Bench.read(s, g.at, g.bytes.to_u64(), mut b)?
-        if n != g.bytes.to_u64() || std.hash.crc32(b) != g.crc { p.lose(a) }
+        if n != g.bytes.to_u64() || std.hash.crc32(b) != g.crc { p.lose(a) } else if !shaky.contains(p.file_of(a)) { shaky.push(p.file_of(a)) }
+    }
+    // That it can be read does not mean that a power cut could not take it back. Nobody else will settle a file that was
+    // written in another life, so it is done now, and the log says so.
+    if !unsure.is_empty() {
+        for f in shaky {
+            let s = arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[f].name))? ?? continue
+            defer arrtery.Bench.close(s)
+            arrtery.Bench.settle(s)?
+        }
+        let s = arrtery.Bench.open(at.below(LOG), 0)?
+        defer arrtery.Bench.close(s)
+        let more = std.bytes.of_str("${p.lines}s\n")
+        arrtery.Bench.write(s, p.log, more)?
+        arrtery.Bench.settle(s)?
+        p.log += more.len()
+        p.lines = ""
     }
     .Some(move p)
 }
