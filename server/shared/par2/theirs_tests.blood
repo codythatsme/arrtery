@@ -1,0 +1,46 @@
+/// A set that somebody else's program wrote (par2cmdline 1.0.0): two files, blocks of 200 bytes, three recovery blocks.
+/// tools/world/par2.py writes the same packets, and tests/world/test_par2.py makes sure of that.
+namespace par2
+
+const THEIRS: [str; 15] = [
+    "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"
+    "bGluZSB2ZXJzaW9uIDEuMC4wLgAAAA=="
+]
+/// The files it is of, which anybody can work out.
+fn steps(n: u64, by: u64) -> Vec<u8> { [(i * i * by + i * 7 & 255).to_u8() for i in 0..n] }
+
+test "a set that another program wrote is read, and mends its files" {
+    let volume = std.enc.base64_decode_vec(std.bytes.of_str(std.text.join([l.clone() for l in THEIRS], "")), .Standard)?
+    let whole: Vec<(str, Vec<u8>)> = [("Tide.bin", steps(1_003, 31)), ("Tide é.nfo", steps(130, 5))]
+    let set = sets_in([("T.vol0+3.par2", volume.clone())])[0].clone()
+    assert set.is_clear() && set.block == 200 && set.blocks == 7 && set.spares() == 3 && set.made_by.contains("par2cmdline")
+    for f in set.files {
+        let own = (whole.find({ w => w.0 == f.name }) ?? ("", [])).1
+        assert f.bytes == own.len() && f.whole == md5(own) && f.sums.len() == f.blocks
+    }
+    provide { std.tasks.PoolTasks } {
+        // Every way to lose three of the seven blocks.
+        for a in 0..7u64 { for b in a + 1..7 { for c in b + 1..7 {
+            let files = whole.clone()
+            for lost in [a, b, c] {
+                if lost == 6 { files[1].1[9] = 0 } else { for i in lost * 200..std.num.min(1_003, (lost + 1) * 200) { files[0].1[i] = files[0].1[i] ^ 0x33 } }
+            }
+            files.push(("T.vol0+3.par2", volume.clone()))
+            let r = put_right(files, listing(files), 100_000, 0)
+            assert count(r) == 3 && r.has(whole)
+        } } }
+    }
+}
