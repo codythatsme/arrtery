@@ -149,7 +149,15 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
               const role = e.getAttribute('role') || e.tagName.toLowerCase();
               if (${JSON.stringify(role)} && role !== ${JSON.stringify(role)}) continue;
               const r = e.getBoundingClientRect();
-              if (r.width && r.height) return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+              if (!r.width || !r.height) continue;
+              const x = r.x + r.width / 2, y = r.y + r.height / 2;
+              // What stays at the bottom, such as Done, lies over what is scrolled beneath it.
+              const under = [...document.querySelectorAll('[data-rune-a11y] :is(button, a, [role=button], [role=link])')].some((o) => {
+                if (o === e || o.contains(e) || e.contains(o)) return false;
+                const c = o.getBoundingClientRect();
+                return c.width && x >= c.left && x <= c.right && y >= c.top && y <= c.bottom;
+              });
+              return { x, y, under };
             }
           })()`);
           return found;
@@ -174,12 +182,12 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
       async press(name, role) {
         // A field that was found wrong has the keyboard already, and is no longer where the others are.
         if (role === 'textbox' && (await page.focus()) === name) return;
-        let { x, y } = await page.resting(name, role);
+        let { x, y, under } = await page.resting(name, role);
         // For a moment after somebody goes from a page they had scrolled to another one, a screen reader is told of the new page
         // as if it were scrolled too. Nobody presses what is above the window.
-        for (const end = Date.now() + 5000 * PATIENCE; y < 0 && Date.now() < end;) ({ x, y } = await page.resting(name, role));
+        for (const end = Date.now() + 5000 * PATIENCE; y < 0 && Date.now() < end;) ({ x, y, under } = await page.resting(name, role));
         // A person scrolls to what is further down. The bars cover a little at both ends.
-        for (let i = 0; i < 12 && y > size[1] - (i ? 160 : 80); i++) {
+        for (let i = 0; i < 12 && (under || y > size[1] - (i ? 160 : 80)); i++) {
           const before = y;
           const by = Math.min(y - size[1] / 2, size[1] * 0.55);
           if (touch) await page.drag(size[1] * 0.75, size[1] * 0.75 - by);
@@ -187,7 +195,7 @@ async function visit({ fresh = false, cut = false, size, touch = false, dark = f
             // The wheel turns where the mouse is. Left where the last button was, it may be over a note that has just come up.
             for (const type of ['mouseMoved', 'mouseWheel']) await send('Input.dispatchMouseEvent', { type, x: size[0] / 2, y: size[1] / 2, ...(type === 'mouseWheel' ? { deltaX: 0, deltaY: by } : {}) });
           }
-          ({ x, y } = await page.resting(name, role));
+          ({ x, y, under } = await page.resting(name, role));
           // What stands still at the bottom is within reach already.
           if (y === before) break;
         }
