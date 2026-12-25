@@ -207,9 +207,9 @@ class Servers(Ours):
         self.only()
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.snag(), wait=40, what="it to stop")
-        time.sleep(1)      # what was asked for before that is still on its way
+        time.sleep(1)      # the last one that was asked for is still on its way
         sent = self.news_of()["sent"]
-        self.assertLess(sent, 200_000)
+        self.assertLess(sent, 150_000)
         self.server.restart(gently=True)
         time.sleep(2)
         self.assertEqual(self.news_of()["sent"], sent)

@@ -74,6 +74,24 @@ test "the block account is not even called while nothing is missing" {
     b.lacking(1, 0, 0, 1)
     assert b.has_work(1, 1) && b.claim(1, 1) is .Some(.Fetch { article: 0, .. }) && b.claim(1, 1) is .None
 }
+test "of what is bought by the gigabyte no more is asked for than there is" {
+    let b = Board.of([Server { allowance: .Some(250), ..at("block", false) }])
+    let post = Post.of(listed([("a.rar", 9)]), 1)
+    let each = post.list.articles[0].bytes
+    assert each > 0
+    b.desks[0].server.allowance = .Some(each * 5 / 2)
+    b.jobs.push(job_of("a", 1, [("a.rar", 9)], 1))
+    let all: Vec<Errand> = []
+    while b.claim(0, 1) is .Some(e) { all.push(e) }
+    assert all.len() == 3
+    // One came, one was not there, and the line broke in the middle of the third.
+    b.counted(0, each)
+    b.over_with(0, all[0])
+    b.lacking(1, 1, 0, 1)
+    b.over_with(0, all[1])
+    b.unserved(all[2], 0, false, [], 1)
+    assert b.desks[0].coming == 0 && b.claim(0, 1) is .Some(_) && b.claim(0, 1) is .Some(_) && b.claim(0, 1) is .None
+}
 test "what is urgent goes first, and everybody knows why they wait" {
     let b = Board.of([at("one", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1))
