@@ -1,0 +1,197 @@
+namespace usenet
+
+/// A list with these files, each with so many articles of a thousand bytes.
+fn listed(files: [(str, u64)]) -> nzb.List {
+    let out = "<nzb>"
+    for (name, n) in files {
+        out.push("<file date=\"1766000000\" subject=\"&quot;$name&quot; yEnc (1/$n)\"><segments>")
+        for i in 1..n + 1 { out.push("<segment bytes=\"1000\" number=\"$i\">${std.text.lower(name).replace(" ", "")}.$i@x</segment>") }
+        out.push("</segments></file>")
+    }
+    nzb.read(std.bytes.of_str("$out</nzb>"))
+}
+const ONE: [Standing; 1] = [Standing {}]
+fn piece_of(p: Post, a: u64) -> yenc.Piece {
+    let f = p.files[p.file_of(a)]
+    yenc.Piece { name: f.said.clone(), size: f.count * 900, number: a - f.first + 1, of: f.count, at: (a - f.first) * 900, bytes: 900 }
+}
+/// It came, whole and right.
+fn comes(mut p: Post, a: u64, head: str) {
+    let x = piece_of(p, a)
+    assert p.begin(a, x) is .Goes { .. }
+    p.arrived(a, Got { at: x.at, bytes: 900, crc: 7 }, std.bytes.of_str(head))
+}
+/// Everything server 0 is sent for, in order, by file and number.
+fn order_of(mut p: Post, all: [Standing]) -> str {
+    let out: Vec<str> = []
+    while p.next(0, all) is .Some(a) {
+        out.push("${p.files[p.file_of(a)].said}:${a - p.files[p.file_of(a)].first + 1}")
+        comes(mut p, a, "Rar!")
+    }
+    std.text.join(out, " ")
+}
+
+test "what describes the rest comes first, and what repairs it only when it is needed" {
+    let p = Post.of(listed([("a.rar", 2), ("a.vol0+1.par2", 1), ("a.vol1+2.par2", 1), ("a.vol3+4.par2", 1), ("a.par2", 1), ("a.r00", 1)]), 1)
+    assert order_of(mut p, ONE) == "a.par2:1 a.rar:1 a.rar:2 a.r00:1" && p.is_done()
+    assert p.want_blocks(3) && order_of(mut p, ONE) == "a.vol1+2.par2:1 a.vol0+1.par2:1" && p.is_done()
+    assert p.want_blocks(4) && order_of(mut p, ONE) == "a.vol3+4.par2:1"
+    assert !p.want_blocks(1)
+    // Five of seven: four and one, and not everything.
+    let q = Post.of(listed([("a.rar", 1), ("a.vol0+1.par2", 1), ("a.vol1+2.par2", 1), ("a.vol3+4.par2", 1), ("a.par2", 1)]), 1)
+    let _ = order_of(mut q, ONE)
+    assert q.want_blocks(5) && order_of(mut q, ONE) == "a.vol3+4.par2:1 a.vol0+1.par2:1"
+    // Nothing describes it but a volume.
+    let r = Post.of(listed([("a.rar", 1), ("a.vol1+2.par2", 3), ("a.vol0+1.par2", 2)]), 1)
+    assert order_of(mut r, ONE) == "a.vol0+1.par2:1 a.vol0+1.par2:2 a.rar:1"
+}
+test "a riddle is solved by its first article" {
+    let p = Post.of(listed([("a8f3e2d1", 3), ("77bb0c9d", 2), ("0011ffee", 1), ("c0ffee00", 2)]), 1)
+    let heads: Vec<u64> = []
+    for _ in 0..4 { heads.push(p.next(0, ONE) ?? 99) }
+    assert heads == [0, 3, 5, 6] && p.next(0, ONE) is .None && !p.is_done()
+    comes(mut p, 3, "PAR2\0PKT")
+    comes(mut p, 0, "Rar!")
+    comes(mut p, 6, "PAR2\0PKT")
+    // The rest of a file that is worth it is fetched as soon as that is known.
+    assert p.next(0, ONE) == .Some(1)
+    comes(mut p, 5, "PAR2\0PKT")
+    assert p.files.map({ f => "${f.wanted}" }) == ["true", "false", "true", "false"] && p.files[2].kind == .Index
+    assert p.next(0, ONE) == .Some(2) && p.next(0, ONE) is .None
+}
+test "a server that lacks something is not asked for it again, and the block account comes last" {
+    let all = [Standing {}, Standing { reserve: true }, Standing {}]
+    let p = Post.of(listed([("a.rar", 3)]), 3)
+    assert p.next(1, all) is .None
+    assert p.next(0, all) == .Some(0) && p.next(2, all) == .Some(1)
+    p.lacking(0, 0, all)
+    assert p.next(1, all) is .None && p.next(2, all) == .Some(0)
+    p.lacking(0, 2, all)
+    p.lacking(1, 2, all)
+    assert p.next(1, all) == .Some(0) && p.next(0, all) == .Some(1) && p.next(0, all) == .Some(2)
+    p.lacking(0, 1, all)
+    comes(mut p, 1, "")
+    comes(mut p, 2, "")
+    assert p.is_done() && p.files[0].gone == 1 && p.has_holes() && p.is_beyond() && p.lines.contains("x 0\n")
+}
+test "who waits for a server that is away goes to another, and after a while nobody waits" {
+    let p = Post.of(listed([("a.rar", 4)]), 2)
+    let both = [Standing {}, Standing {}]
+    assert p.next(0, both) == .Some(0) && p.next(0, both) == .Some(1)
+    p.broke(0, 0, true, both)
+    p.broke(1, 0, false, both)
+    assert p.next(1, both) == .Some(2) && p.next(1, both) == .Some(3) && p.next(1, both) is .None
+    assert p.next(1, [Standing { up: false }, Standing {}]) == .Some(1)
+    // Something about the first one breaks the connection each time.
+    for _ in 0..2 { assert p.next(0, both) == .Some(0); p.broke(0, 0, true, both) }
+    assert p.next(0, both) is .None && p.next(1, both) == .Some(0)
+    p.lacking(0, 1, both)
+    assert p.files[0].gone == 1
+    // One that has only a server that is out for good.
+    let q = Post.of(listed([("a.rar", 2)]), 2)
+    assert q.next(0, both) == .Some(0)
+    q.lacking(0, 0, both)
+    q.without(1, [Standing {}, Standing { up: false, hopeless: true }])
+    assert q.files[0].gone == 1
+    let r = Post.of(listed([("a.rar", 1)]), 2)
+    assert r.next(1, [Standing { hopeless: true }, Standing { reserve: true }]) == .Some(0)
+}
+test "nothing an article says about itself is believed when it cannot be" {
+    let p = Post.of(listed([("a.rar", 4)]), 1)
+    for _ in 0..4 { let _ = p.next(0, ONE) }
+    let x = piece_of(p, 0)
+    assert p.begin(0, yenc.Piece { size: 1 << 40, ..x.clone() }) is .Refused { .. } && p.files[0].name == ""
+    assert p.begin(0, yenc.Piece { at: std.u64.MAX, ..x.clone() }) is .Refused { .. } && p.begin(99, x) is .Refused { .. }
+    comes(mut p, 0, "")
+    comes(mut p, 2, "")
+    let y = piece_of(p, 1)
+    assert p.begin(1, yenc.Piece { size: 3_601, ..y.clone() }) is .Refused { .. }
+    for at in [0u64, 899, 901, 1_800, 2_000] { assert p.begin(1, yenc.Piece { at, ..y.clone() }) is .Refused { .. } }
+    assert p.begin(1, y) is .Goes { .. }
+    // Settled twice is settled once.
+    p.lacking(1, 0, ONE)
+    p.arrived(1, Got { at: 900, bytes: 900 }, [])
+    assert p.files[0].gone == 1 && p.files[0].here == 2 && p.out == 1
+}
+test "somebody who numbered his articles the wrong way round is understood" {
+    let p = Post.of(listed([("a.rar", 3)]), 1)
+    for a in 0..3u64 {
+        assert p.next(0, ONE) == .Some(a)
+        let x = yenc.Piece { name: "a.rar", size: 2_700, at: (2 - a) * 900, bytes: 900 }
+        assert p.begin(a, x) is .Goes { .. }
+        p.arrived(a, Got { at: x.at, bytes: 900 }, [])
+    }
+    assert p.is_done() && p.files[0].here == 3
+}
+test "names are fit for a disk, and no two are the same" {
+    let p = Post.of(listed([("A.rar", 1), ("x9f8e7d6c5", 1), ("b.rar", 1)]), 1)
+    p.files[0].name = "a.RAR"
+    assert p.name_for("A.rar", "") == "A-2.rar" && p.name_for("x9f8e7d6c5", "film.part1.rar") == "film.part1.rar" && p.name_for("x9f8e7d6c5", "0a1b") == "x9f8e7d6c5"
+    assert p.name_for("", "../../etc/passwd") == "passwd" && p.name_for("", "") == "unnamed" && p.name_for("..", "a\\b:c?.rar") == "b_c_.rar"
+    let long = "ü".repeat(200)
+    assert clean_name("$long.rar").ends_with(".rar") && clean_name("$long.rar").len() < 200
+}
+test "what is a volume, a riddle, a trifle or a sample" {
+    for (name, kind) in [("a.par2", Kind.Index), ("a.vol03+04.PAR2", .Volume { blocks: 4 }), ("a.volume.par2", .Index), ("a.vol1-2.par2", .Volume { blocks: 2 }), ("a.part01.rar", .Plain), ("a.r99", .Plain), ("a.001", .Plain), ("a.mkv", .Plain), ("abcdef", .Riddle), ("a.x7f", .Riddle), ("", .Riddle)] {
+        assert "$name ${kind_of(name)}" == "$name $kind"
+    }
+    assert is_trifle("a.nfo") && is_trifle("film-sample.mkv") && !is_trifle("film.mkv") && !is_trifle("a.srt")
+    for yes in ["sample.mkv", "film-sample.mkv", "Sample/film.mkv", "film_sample-1.mkv", "film-sample"] { assert "$yes ${is_sample(yes)}" == "$yes true" }
+    for no in ["The.Sample.2019.1080p.mkv", "Samples.of.Sound.mkv", "sampler.mkv", "resample.mkv", "film.mkv", "sample.house.2020.mkv"] { assert "$no ${is_sample(no)}" == "$no false" }
+}
+test "it is said as soon as too much is gone, and never too early" {
+    let p = Post.of(listed([("a.rar", 100), ("a.nfo", 1), ("a.vol0+10.par2", 10), ("a.par2", 1)]), 1)
+    let gone = 0u64
+    while p.next(0, ONE) is .Some(a) {
+        let f = p.files[p.file_of(a)].said.clone()
+        if f == "a.nfo" || (f == "a.rar" && a % 5 == 0) {
+            p.lacking(a, 0, ONE)
+            if f == "a.rar" { gone += 1 }
+            assert p.is_beyond() == (gone > 11)
+        } else { comes(mut p, a, "") }
+    }
+    assert gone == 20
+    // Few bytes, and a hole in more blocks than there are.
+    let q = Post.of(listed([("a.rar", 100), ("a.vol0+4.par2", 60), ("a.par2", 1)]), 1)
+    q.block = 9_000
+    while q.next(0, ONE) is .Some(a) { if a < 100 && a % 20 == 5 { q.lacking(a, 0, ONE) } else { comes(mut q, a, "") } }
+    assert q.files[0].gone == 5 && q.blocks_hit(q.files[0]) == 5 && q.is_beyond()
+    q.block = 45_000
+    assert q.blocks_hit(q.files[0]) == 2 && !q.is_beyond()
+    // It may have come meanwhile.
+    q.ask_again()
+    assert !q.is_done() && !q.is_beyond() && order_of(mut q, ONE) == "a.rar:6 a.rar:26 a.rar:46 a.rar:66 a.rar:86" && q.is_done()
+}
+test "whatever servers do, everything is settled in the end, once" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..30 {
+        let files: Vec<(str, u64)> = []
+        for i in 0..1 + rng.below(6) { files.push((if rng.below(3) == 0 { "f00f$i$i$i$i$i" } else if rng.below(4) == 0 { "a.vol$i+${1 + rng.below(9)}.par2" } else { "a.r0$i" }, rng.below(9))) }
+        let n = 1 + rng.below(3)
+        let all: Vec<Standing> = [ Standing { reserve: rng.below(3) == 0 } for _ in 0..n ]
+        let p = Post.of(listed(files), n)
+        let out: Vec<(u64, u64)> = []
+        let turns = 0u64
+        while !(p.is_done() && out.is_empty()) {
+            turns += 1
+            assert turns < 20_000 && p.out == out.len()
+            if rng.below(300) == 0 { let s = rng.below(n); all[s].hopeless = true; all[s].up = false; p.without(s, all) }
+            if rng.below(2) == 0 {
+                let s = rng.below(n)
+                if !all[s].up { continue }
+                if p.next(s, all) is .Some(a) { out.push((a, s)) }
+            } else if !out.is_empty() {
+                let (a, s) = out.try_remove(rng.below(out.len())) ?? (0, 0)
+                match rng.below(6) {
+                    0 => p.lacking(a, s, all)
+                    1 => p.broke(a, s, rng.below(2) == 0, all)
+                    _ => comes(mut p, a, if rng.below(2) == 0 { "PAR2\0PKT" } else { "Rar!" })
+                }
+            }
+            // With nobody left who could be asked, what is new is never asked for, and somebody else says so.
+            if all.all({ x => !x.up }) { break }
+        }
+        if all.all({ x => !x.up }) { continue }
+        for f in p.files { assert f.here + f.gone == f.count || !f.wanted }
+    }
+}
