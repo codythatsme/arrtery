@@ -88,8 +88,8 @@ fn files(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, id: str) -> 
 fn put(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, o: arrtery.Order) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
     if o.parcel.kind != nzb.KIND { fail arrtery.Fault { flaw: .Unfit, said: "This is not something that is fetched from Usenet." } }
     open_book(own, board)?
-    let had: Option<(u64, Kept)> = board.with { mut b => if b.by_id(o.id) is .Some(i) { .Some((b.jobs[i].key, b.jobs[i].kept.clone())) } else { .None } }
-    if had is .Some((key, k)) { change(own, board, key, k, o)? } else { add(own, board, o)? }
+    let had: Option<u64> = board.with { mut b => if b.by_id(o.id) is .Some(i) { .Some(b.jobs[i].key) } else { .None } }
+    if had is .Some(key) { change(own, board, key, o)? } else { add(own, board, o)? }
     ring(bell, 64)
 }
 fn urgency(u: arrtery.Urgency) -> u64 { match u { .Now => 0, .Soon => 1, .Whenever => 2 } }
@@ -107,38 +107,44 @@ fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Order) needs { arrtery
     arrtery.Bench.remove(coming(own, k.id)) ?? ()
     write_small(at.below(LIST), std.text.from_utf8_lossy(o.parcel.body))?
     write_kept(own, k)?
-    board.with { mut b => b.jobs.push(Job { key: seq, kept: k.clone() }) }
+    // Somebody may still be about to write what an order with this number was before.
+    board.with { mut b => b.jobs.push(Job { key: seq, kept: k.clone(), unwritten: true }) }
 }
 /// It is here already. Whatever differs from the order is set right, and what failed is tried again.
-fn change(own: str, board: std.sync.Mutex<Board>, key: u64, was: Kept, o: arrtery.Order) needs { arrtery.Bench } fails { arrtery.Snag } {
-    let k = was.clone()
-    k.title = if k.stage == "done" { k.title } else { o.title.clone() }
+fn change(own: str, board: std.sync.Mutex<Board>, key: u64, o: arrtery.Order) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let (anew, id): (bool, str) = board.with { mut b => b.changed(key, o) }
+    if anew {
+        arrtery.Bench.remove(drawer(own, id).below(LOG))?
+        arrtery.Bench.remove(coming(own, id))?
+        // Not before all of that is gone somebody opens its list again.
+        board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].stage = .Waiting } } }
+    }
+    write_down(own, board, key, "change")?
+}
+/// True: everything of it has to be fetched anew.
+fn Board.changed(mut b: Board, key: u64, o: arrtery.Order) -> (bool, str) {
+    let i = b.find(key) ?? return (false, "")
+    let k = b.jobs[i].kept.clone()
+    if k.stage != "done" { k.title = o.title.clone() }
     k.urgent = urgency(o.urgency)
-    let new = o.parcel.passwords.filter({ w => w != "" && !was.passwords.contains(w) })
+    let new = o.parcel.passwords.filter({ w => w != "" && !k.passwords.contains(w) })
+    let known = !new.is_empty()
     k.passwords.append_cloned(new)
-    let again = k.stage == "failed" && (k.flaw != "locked" || !new.is_empty())
+    let again = k.stage == "failed" && (k.flaw != "locked" || known)
+    let anew = again && k.flaw != "locked"
     if again {
-        if k.flaw == "locked" {
-            // All of it is here. Only the lock has to be tried once more.
-            k.stage = "mending"
-            k.work = ""
-        } else {
-            k.stage = "fetching"
-            k.touched = false
-            k.mended = false
-            k.work = ""
-            arrtery.Bench.remove(drawer(own, k.id).below(LOG))?
-            arrtery.Bench.remove(coming(own, k.id))?
-        }
+        // When it was locked, all of it is here. Only the lock has to be tried once more.
+        k.stage = if anew { "fetching" } else { "mending" }
+        if anew { k.touched = false; k.mended = false }
+        k.work = ""
         k.flaw = ""
         k.said = ""
+        b.jobs[i].post = .None
+        b.jobs[i].short = .None
+        if !anew { b.jobs[i].stage = .Waiting }
     }
-    if k == was { return }
-    write_kept(own, k)?
-    board.with { mut b => { if b.find(key) is .Some(i) {
-        b.jobs[i].kept = k.clone()
-        if again { b.jobs[i].stage = .Waiting; b.jobs[i].post = .None; b.jobs[i].short = .None }
-    } } }
+    b.jobs[i].kept = k.clone()
+    (anew, k.id)
 }
 
 /// Undoes what `put` did. What is finished is the core's and stays where it is.
@@ -304,9 +310,9 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
                 step_at = now + WATCH_NS
                 open_lists(own, board)?
                 learn_blocks(own, board)?
-                for k in step(board) { write_kept(own, k)? }
                 if board.with({ mut b => b.jobs.any({ j => !j.stage.is_over() }) }) { busy_at = now; ring(bell, 1) }
             }
+            for key in step(board) { write_down(own, board, key, "watch")? }
             save(own, board, false)?
             retire(board)
             // That something is used up is written down at once, or the next life would fetch a little more.
@@ -363,18 +369,19 @@ fn learn_blocks(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } 
         if sets.len() == 1 { board.with { mut b => b.on(key, ()) { mut p => p.block = sets[0].block } } }
     }
 }
-/// Everybody one step further. Answers what has to be written down.
-fn step(board: std.sync.Mutex<Board>) -> Vec<Kept> needs { std.sys.Clock } {
+/// Everybody one step further. Answers whose papers have to be written.
+fn step(board: std.sync.Mutex<Board>) -> Vec<u64> needs { std.sys.Clock } {
     let now = wall()
     board.with { mut b => {
-        let out: Vec<Kept> = []
+        let out: Vec<u64> = []
         let servers = b.desks.len()
         // Whoever has been away for too long is not waited for any more.
         let all = b.standing(now)
         for s in 0..all.len() { if all[s].hopeless { b.without(s, all) } }
         for i in 0..b.jobs.len() {
             if b.jobs[i].short is .Some(_) && (now >= b.jobs[i].short_until || now + 60 < b.jobs[i].short_until) { b.jobs[i].short = .None }
-            if b.jobs[i].go_on(now, servers) { out.push(b.jobs[i].kept.clone()) }
+            if b.jobs[i].go_on(now, servers) { b.jobs[i].unwritten = true }
+            if b.jobs[i].unwritten { out.push(b.jobs[i].key) }
         }
         out
     } }
