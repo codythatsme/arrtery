@@ -79,7 +79,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - A film whose list is wrong about its length by more than a third too much never comes by itself. Whoever knows better picks the same upload twice, or puts the file into the folder.
 - A downloader that ends, loses its list and is back between two looks, a few seconds apart, still looks like somebody who removed the one download it had. With two or more the owner is asked.
 - What a media server in a container calls our folders has to be typed in. arrtery could guess it from the folders of its libraries, and says so only when the first new file is not taken up.
-- arrtery's own way to Usenet has only ever met the pretend news servers, which were written from the RFCs as it was. What a real one does differently shows when somebody connects it, and so does how fast it is over a real line.
+- arrtery's own way to Usenet has only ever met the pretend news servers, which were written from the RFCs as it was. What a real one does differently shows when somebody connects it, and so does how fast it is over a real line. How one words its no is guessed from what people report; what is not understood counts as trouble of the server's own, and blames no upload.
 - When the folder that the engine keeps its notes in is lost with downloads under way, the owner is asked whether they removed them, as with any downloader that forgot what it had.
 - Whether the folder for downloads is on a slow disk is only known on Linux, which says which disks turn. On a Mac nobody is warned.
 - While a large file is copied the page says that it is being checked, and not how far the copy is.
@@ -98,7 +98,6 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
 
-- arrtery's own way to Usenet was only met by pretend news servers, written from the RFCs. How a real one words its no is guessed from what people report, and shows when somebody connects one. What is not understood counts as trouble of the server's own, and blames no upload.
 - It unpacks when all of a download is there, and not while it comes in. So a packed film needs its room twice, and a minute or two more on a disk that turns.
 - Whoever names another folder for downloads loses what is on its way, which is fetched anew, and has to clear away what is left in the old one.
 
