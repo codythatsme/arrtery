@@ -482,7 +482,7 @@ const plays = {
     await p.run('history.back()');
     await p.see('50 hours watched in four weeks.');
     const asked = (await p.dev('asked')).filter((a) => /^(POST|DELETE)/.test(a));
-    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-SABnzbd_nzo_g7h8i9', 'POST /api/questions/p41', 'POST /api/questions/e38-f5120', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/w22', 'POST /api/questions/ffilms', 'POST /api/wants/71'], 'what the server heard');
+    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-SABnzbd_nzo_g7h8i9', 'POST /api/questions/p41', 'POST /api/questions/e38-f5120', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/w22', 'POST /api/questions/bfilms', 'POST /api/questions/ffilms', 'POST /api/wants/71'], 'what the server heard');
   }),
 
   // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.

@@ -97,6 +97,8 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - On a Mac arrtery runs only while its owner is signed in, because it is an agent and not a daemon: only then may it ask for access to disks. Its log, `~/Library/Logs/arrtery.log`, is never cut short.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
+- Of a show of which some is here already, the rest is looked for although it may lie in a folder such as "Kids" that cannot be read. Only for a title of which nothing is here the owner is asked first.
+- A news server that refuses one article for good, and says neither "no such article" nor "taken down", costs a post without anything to repair it with an hour until it counts as failed. Another post is tried beside it meanwhile.
 
 - One post is checked, repaired and unpacked at a time. A very large one makes a small one behind it wait, for an hour on a slow disk.
 - It unpacks when all of a download is there, and not while it comes in. So a packed film needs its room twice, and a minute or two more on a disk that turns.
