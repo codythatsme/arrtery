@@ -50,12 +50,12 @@ fn drop_peeks(move a: std.sync.Mutex<Vec<Peeked>>) { let _ = std.sync.Mutex.into
 
 // ---- the look itself
 
-/// The names at the top of a root, for as long as they are asked for again and again.
+/// The names at the top of a root and in its drawers, with those in front, for as long as they are asked for again and again.
 struct TopOf { path: str = "", at: u64 = 0, names: Vec<str> = [] }
 const TOP_GOOD: u64 = 20
 
-/// Whoever waits for a word about a title of this root gets it. It takes one listing of the top, and one of each folder that is
-/// the title's.
+/// Whoever waits for a word about a title of this root gets it. It takes one listing of the top and of each drawer, and one of each
+/// folder that is the title's.
 fn serve_peeks(r: store.Root, mut top: TopOf) needs { native.Db, native.Disk, Peeks, Finds, Calls, Now, std.sys.Fs } fails { native.DbTrouble } {
     while Peeks.next(r.id) is .Some(t) {
         let strange = is_strange_there(r, core.TitleId { n: t }, mut top)?
@@ -83,10 +83,15 @@ fn is_strange_there(r: store.Root, t: core.TitleId, mut top: TopOf) -> bool need
         // A disk that is away is somebody else's to say.
         let l = std.sys.Fs.list_lossless(r.path) catch { std.sys.IoError { .. } => return false }
         top = TopOf { path: r.path.clone(), at: now, names: l.entries.filter({ e => !is_noise(e.name) }).map({ e => e.name.clone() }) }
+        for d in store.drawers(r.id)? {
+            // One that cannot be read just now is not news here: whatever may be in it is held back for that.
+            let some = std.sys.Fs.list_lossless(joined(r.path, d)) catch { std.sys.IoError { .. } => continue }
+            for e in some.entries { if !is_noise(e.name) { top.names.push("$d/${e.name}") } }
+        }
     }
     let halls = homes_in(f, r.id)
     // Nobody knows yet where another program would put it, but it is called what it is called.
-    for n in top.names { if !halls.contains(n) && is_about(f, n) { halls.push(n.clone()) } }
+    for n in top.names { if !halls.contains(n) && is_about(f, core.name_of(n)) { halls.push(n.clone()) } }
     for h in halls {
         let books: Map<str, u64> = Map.new()
         for b in store.on_the_books(r.id, h)? { books.insert(core.nfc(b.path), b.bytes) }
