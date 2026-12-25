@@ -302,7 +302,7 @@ fn Board.shut_all(mut b: Board) -> Vec<arrtery.Sheet> {
 fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Bench, std.sys.Clock } {
     let (busy_at, room_at, step_at, used_at) = (std.sys.Clock.now(), 0u64, 0u64, std.sys.Clock.now())
     while !std.tasks.scope_cancelled() {
-        let now = std.sys.Clock.now()
+        let (now, wall_now) = (std.sys.Clock.now(), wall())
         let r = try {
             if now >= room_at {
                 room_at = now + ROOM_NS
@@ -328,14 +328,16 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
         }
         if now > busy_at + LINGER_NS { return }
         std.sys.Clock.sleep(std.time.millis(PEN_MS))
-        wait_for_bell(pen, WATCH_NS)
+        // While all of them wait for somebody, once in a second is often enough.
+        let calm = board.with { mut b => b.stuck(wall_now) is .Some(_) || b.jobs.all({ j => j.stage.is_over() || j.stage is .Young { .. } || j.short is .Some(_) }) }
+        wait_for_bell(pen, if calm { DOZE_NS } else { WATCH_NS })
     }
 }
 /// Whether the disk is there and has room.
 fn disk_trouble() -> Option<arrtery.Snag> needs { arrtery.Bench } {
     match (try arrtery.Bench.room(.Work)) {
         .Err(e) => .Some(e.clone())
-        .Ok(r) => if r.free < std.num.min(SPARE_ROOM, r.all / 20) { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. There are ${r.free / 1_000_000} MB left on it." }) } else { .None }
+        .Ok(r) => if r.free < std.num.min(SPARE_ROOM, r.all / 20) { .Some(arrtery.Snag { cause: .Storage, said: "The disk where downloads are kept is full. arrtery leaves the last bit of it alone." }) } else { .None }
     }
 }
 /// A disk that is away makes trouble in many places, each with words of its own. Whoever asks hears the same ones as long as
