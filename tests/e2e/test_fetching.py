@@ -300,8 +300,8 @@ class Shows(Fetching):
 
 
     def test_one_episode_that_nobody_has_can_be_left_out(self):
-        self.world("posts", title="eleven-doors-down", trouble="dead")
-        self.world("sab", seconds=600)
+        # Listed nowhere, so that a season that is on its way already does not have it in it, however long all this takes.
+        self.world("posts", title="eleven-doors-down", sites=[])
         id = self.ask_for("eleven-doors-down")
         self.eventually(lambda: self.units(id).get("1x03"))
         unit = lambda e: self.units(id)["1x{:02d}".format(e)]
@@ -311,7 +311,7 @@ class Shows(Fetching):
         self.assertEqual(self.one(id)["want"], "all")
         # And all of a season, and then that one again after all.
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "none", "season": 1})
-        self.assertEqual({u["status"] for u in self.units(id).values()} - {"ordered", "fetching"}, {"unwanted"})
+        self.assertEqual({u["status"] for u in self.units(id).values()}, {"unwanted"})
         self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": unit(3)["id"]})
         self.assertNotEqual(unit(3)["status"], "unwanted")
         self.assertEqual(self.api.ask("POST", "/api/titles/{}/want".format(id), {"want": "none", "unit": 99999}).status, 400)
