@@ -36,16 +36,16 @@ layer Watched(board: std.sync.Mutex<Board>, key: u64): Patience {
 }
 layer Written(own: str, board: std.sync.Mutex<Board>, key: u64): Notebook needs { arrtery.Bench } {
     fn write(work: str) -> () fails { arrtery.Snag } {
-        let k: Option<Kept> = board.with { mut b => if b.find(key) is .Some(i) { b.jobs[i].kept.work = work.clone(); .Some(b.jobs[i].kept.clone()) } else { .None } }
-        if k is .Some(k) { write_kept(own, k)? }
+        board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept.work = work.clone() } } }
+        write_down(own, board, key, "mending")?
     }
 }
 
 fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs { arrtery.Bench, std.sys.Clock } {
     let now = wall()
-    let changed: Option<Kept> = board.with { mut b => b.mended(key, end, now) }
-    // When this cannot be written it is mended once more after the next start, which finds it whole.
-    if changed is .Some(k) { write_kept(own, k) ?? () }
+    board.with { mut b => b.mended(key, end, now) }
+    // When this cannot be written now, whoever keeps watch does it. After a crash it is mended once more, and found whole.
+    write_down(own, board, key, "mending") ?? ()
 }
 
 fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { arrtery.Bench, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } {
@@ -77,10 +77,29 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
     }
     put_in_place(own, now, top)?
 }
-/// Written down first, and then done.
+/// Written down first, and then done. Whatever the core changed about the order meanwhile stays as it is.
 fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { arrtery.Bench } fails { arrtery.Snag } {
-    write_kept(own, k)?
-    board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept = k.clone() } } }
+    board.with { mut b => { if b.find(key) is .Some(i) {
+        b.jobs[i].kept.touched = k.touched
+        b.jobs[i].kept.mended = k.mended
+        b.jobs[i].kept.stage = k.stage.clone()
+        b.jobs[i].kept.folder = k.folder.clone()
+        b.jobs[i].kept.size = k.size
+    } } }
+    write_down(own, board, key, "mending")?
+}
+/// How an order stands, as the board has it, onto the disk. Two may do that at the same time, and then the older word may be
+/// the last. So whoever comes back and finds that the board says something else by now leaves it for the next time.
+fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let k: Option<Kept> = board.with { mut b => if b.find(key) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
+    let k = k ?? return
+    write_kept(own, k, by)?
+    let gone = board.with { mut b => {
+        if b.find(key) is .Some(i) { b.jobs[i].unwritten = b.jobs[i].kept != k }
+        b.by_id(k.id) is .None
+    } }
+    // It was let go meanwhile, and must not come back at the next start.
+    if gone { arrtery.Bench.remove(drawer(own, k.id))? }
 }
 
 /// Every file that lies there. Of those that came as they are, it is known which pieces are right.
