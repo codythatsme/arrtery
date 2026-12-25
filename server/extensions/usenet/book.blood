@@ -19,8 +19,9 @@ namespace usenet
     said: str = ""
     folder: str = ""                      // when it is done, or nearly: what its folder is called
     size: u64 = 0                         // and how much is in it
+    touched: bool = false                 // it was being mended, so what is on the disk may have other names by now
+    mended: bool = false                  // nothing is broken any more
     work: str = ""                        // how far unpacking is, in words of its own
-    tried: u64 = 0                        // how often mending ended this program
 }
 
 const LIST: str = "list"
@@ -159,7 +160,6 @@ fn Post.lose(mut p: Post, a: u64) {
     if a >= p.state.len() || p.state[a] != HERE { return }
     let f = p.file_of(a)
     p.files[f].here -= 1
-    p.files[f].kept = false
     p.state[a] = FRESH
     p.got[a] = Got {}
     p.lacks[a] = 0
@@ -180,10 +180,11 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
         defer arrtery.Bench.close(s)
         arrtery.Bench.cut(s, sound)?
     }
-    // A file that is not there any more, or not as long as it was, is nothing to build on.
+    // A file that is not there any more, or not as long as it was, is nothing to build on. Mending gives files other names,
+    // and then what is there is found by what is in it.
     for f in 0..p.files.len() {
-        if p.files[f].here == 0 { continue }
-        let is_there = match arrtery.Bench.find(coming(k.id).below(IN).below(p.files[f].name))? {
+        if p.files[f].here == 0 || k.touched { continue }
+        let is_there = match arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[f].name))? {
             .Some(s) => {
                 defer arrtery.Bench.close(s)
                 arrtery.Bench.size(s)? >= p.files[f].size
@@ -196,7 +197,7 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
     for a in unsure {
         if p.state[a] != HERE { continue }
         let g = p.got[a]
-        let .Some(s) = arrtery.Bench.find(coming(k.id).below(IN).below(p.files[p.file_of(a)].name))? else { continue }
+        let .Some(s) = arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[p.file_of(a)].name))? else { continue }
         defer arrtery.Bench.close(s)
         b.clear()
         let n = arrtery.Bench.read(s, g.at, g.bytes.to_u64(), mut b)?
@@ -205,8 +206,9 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
     .Some(move p)
 }
 
-/// Where the files of an order grow: "coming/k3-17/in" while they come, and "…/out" for what is unpacked.
-fn coming(id: str) -> arrtery.Spot { arrtery.Spot { shelf: .Work, path: "$COMING/${key_for(id)}" } }
+/// Where the files of an order grow: "coming/c1/k3-17/in" while they come, and "…/out" for what is unpacked. `own` keeps two
+/// connections apart that work in one folder. What is finished lies beside "coming", as "Title.[k3-17]", where people look first.
+fn coming(own: str, id: str) -> arrtery.Spot { arrtery.Spot { shelf: .Work, path: "$COMING/$own/${key_for(id)}" } }
 const COMING: str = "coming"
-const FINISHED: str = "finished"
 const IN: str = "in"
+const UNPACKED: str = "out"
