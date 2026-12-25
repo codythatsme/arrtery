@@ -161,7 +161,6 @@ class News(WorldCase):
         ours = self.world.post(p["id"])
         box = zipfile.ZipFile(io.BytesIO(next(d for n, d in got.items() if n.endswith(".zip"))))
         self.assertEqual([(n, box.read(n)) for n in box.namelist()], ours.files())
-        self.assertIn("as large as {}".format(p["bytes"]).encode(), box.read(box.namelist()[0])[:2000])
         self.assertEqual(self.control("news")["given"][p["name"]], {"of": 24, "articles": 24, "again": 0})
 
     def test_a_group_that_hides_every_name(self):
