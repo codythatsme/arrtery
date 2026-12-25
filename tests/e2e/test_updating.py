@@ -11,6 +11,7 @@ import tarfile
 import time
 import unittest
 
+import harness
 from harness import BIN, E2E, ROOT, Client
 
 sys.path.insert(0, str(ROOT / "tools"))
@@ -165,7 +166,10 @@ class FromLongAgo(E2E):
             run("sh", str(ROOT / "install.sh"), "--from", out)
 
         def run(*argv, ends=0):
-            r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+            # What keeps the program at home (Server.stays_home) is not for the system's own shell: a Mac without its
+            # protection ends it for that.
+            mine = {k: v for k, v in env.items() if argv[0] != "sh" or k not in ("DYLD_INSERT_LIBRARIES", "LD_PRELOAD")}
+            r = subprocess.run(argv, env=mine, capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, ends, r.stdout + r.stderr)
             return r.stdout + r.stderr
 
@@ -174,7 +178,7 @@ class FromLongAgo(E2E):
                 f.write("#!/bin/sh\necho arrtery 99.0.0\n")
             os.chmod(path, 0o755)
         os.makedirs(here)
-        install(pack.version(), lambda path: shutil.copy2(BIN, path))
+        install(pack.version(), lambda path: shutil.copy2(harness.BIN, path))
         old = os.path.realpath(link)
         self.server.start()
         self.server.stop()
