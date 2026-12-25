@@ -280,7 +280,13 @@ test "more than there is memory for is the set's fault, and said as that" {
             let set = sets_in([("x.par2", m.index())])[0].clone()
             let l = look(set, [], How {})?
             let _ = mend(mut set, mut l, How { memory: 0 })?
-        } catch { Unmendable.TooMuch { missing } => end = .TooMuch { missing }, _ => {} } }
+        } catch {
+            Unmendable.TooMuch { missing } => end = .TooMuch { missing }
+            Unmendable.Lacking { missing, spare } => end = .Lacking { missing, spare }
+            Unmendable.Unsound => end = .Unsound
+            Stopped {} => end = .Stopped
+            arrtery.Snag { .. } => end = .Broke
+        } }
         std.sync.Shared.release_mutex(move s)
         assert end == .TooMuch { missing: 1_000 }
     }

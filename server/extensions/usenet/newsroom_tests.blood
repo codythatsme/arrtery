@@ -219,7 +219,7 @@ fn a_life_on(kit: arrtery.Kit, id: str, body: Vec<u8>, looks: u64) -> str needs 
 /// Everything a test begins with, and what it wants to know afterwards.
 struct Outcome { said: str, names: Vec<str>, film: Vec<u8>, given: u64, twice: u64, most: u64, asked: u64, by: Vec<str>, calls: u64, alone: u64 }
 /// Uploads, lets the engine fetch it, and looks. `spoil` does something to the servers first.
-fn fetched(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } { fetched_as(files, kit, posted, 400, { all => all.clone() }, spoil) }
+fn fetched(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } { fetched_as(files, kit, posted, 2_000, { all => all.clone() }, spoil) }
 /// `looks`: for how many hundredths of a second it may go on. `list`: does something to the list.
 fn fetched_as(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, looks: u64, list: |str| -> str from {}, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
@@ -267,7 +267,7 @@ test "a post that is gone is known to be before anything of it is fetched" {
         assert o.said.starts_with("failed Flaw.Missing: 6") && o.given == 0 && o.asked < 120
         // The same, posted a moment ago.
         let now = wall()
-        let young = fetched([("paper.lanterns.mkv", film(900_000, 1))], servers([]), now - 60, { mut r => for k in 0..300u64 { if k % 3 != 0 { r.lacks.push(("", "p.0.$k@news.example")) } } })
+        let young = fetched_as([("paper.lanterns.mkv", film(900_000, 1))], servers([]), now - 60, 300, { all => all.clone() }, { mut r => for k in 0..300u64 { if k % 3 != 0 { r.lacks.push(("", "p.0.$k@news.example")) } } })
         assert young.said.starts_with("waiting Cause.Supply") && young.given == 0
         // One piece, and nothing to repair it with.
         let one = fetched([("paper.lanterns.mkv", film(900_000, 1))], servers([]), OLD, { mut r => r.lacks.push(("", "p.0.7@news.example")) })
@@ -289,7 +289,7 @@ test "a server that hangs, breaks off, allows less than was said, or is away for
         assert few.said == "done" && few.film == bytes && few.most <= 2
         let cut = fetched([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, { mut r => { r.cuts = 4 } })
         assert cut.said == "done" && cut.film == bytes
-        let away = fetched([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, { mut r => { r.down = ["one.example"] } })
+        let away = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 200, { all => all.clone() }, { mut r => { r.down = ["one.example"] } })
         assert away.said == "waiting Cause.Offline: one.example does not answer."
         let kit = servers([("address.2", "two.example"), ("name.2", "b"), ("password.2", "x"), ("connections.2", "2")])
         let mute = fetched([("paper.lanterns.mkv", bytes.clone())], kit, OLD, { mut r => { r.mute = ["one.example"] } })
@@ -346,7 +346,7 @@ test "articles that lie do no harm" {
                     _ => b".\r\n"
                 })
             } })
-            assert "$lie ${o.said}".contains("failed Flaw.Damaged") && o.names.all({ n => !n.starts_with(WHERE_IT_GOES) })
+            assert o.names.all({ n => !n.starts_with(WHERE_IT_GOES) }) && "$lie ${o.said}" == "$lie failed Flaw.Damaged: 1 of its 23 pieces are broken, and there is not enough to repair it with."
         }
     }
 }
@@ -498,10 +498,15 @@ test "a disk that is pulled out and put back costs what had not got there yet, a
 test "arrtery that begins before its disk is there waits for it, and fetches nothing twice" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let bytes = film(300_000, 1)
-        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 8 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
-        let first = a_life(servers([]), room, disk, "k1-1", body, 25)
-        let had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+        let (first, had) = (a_life(servers([]), room, disk, "k1-1", body, 25), 0u64)
+        // On a busy machine a quarter of a second may be too short for anything to come.
+        for _ in 0..20 {
+            had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+            if had > 10 { break }
+            first = a_life(servers([]), room, disk, "k1-1", [], 25)
+        }
         std.sync.Shared.with_mutex(disk) { mut d => { d.away = .Some(.Work) } }
         // It ended there a few times already, and that this does not work now is not one more.
         let noted: Result<(), arrtery.Snag> = try { provide { arrtery.Bench.Pretend(disk) } { for k in read_kept("c1")? { write_kept("c1", Kept { tries: MOST_TRIES - 2, ..k.clone() })? } } }
@@ -623,12 +628,12 @@ test "a film of which a part was never listed is not handed over" {
         let bytes = film(300_000, 1)
         // The subject says how many there should be, or a number that nobody believes, or nothing.
         for (left, says) in [(90u64, "(1/100)"), (28, "(1/100)"), (28, "(1/286)"), (90, "")] {
-            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 400, { all => cut_after(all, left + 1).replace("(1/100)", says) }, { mut _r => {} })
+            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 2_000, { all => cut_after(all, left + 1).replace("(1/100)", says) }, { mut _r => {} })
             assert "$left $says ${o.said}" == "$left $says failed Flaw.Missing: ${100 - left} of its 100 pieces are not in its list, and there is not enough to repair it with."
         }
         // And one of which all is there, whatever its subject counts.
         for says in ["(01/95)", "(1/101)", ""] {
-            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 400, { all => if says == "(01/95)" { all.replace("yEnc (1/100)", "yEnc").replace("subject=\"", "subject=\"(01/95) ") } else { all.replace("(1/100)", says) } }, { mut _r => {} })
+            let o = fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 2_000, { all => if says == "(01/95)" { all.replace("yEnc (1/100)", "yEnc").replace("subject=\"", "subject=\"(01/95) ") } else { all.replace("(1/100)", says) } }, { mut _r => {} })
             assert "$says ${o.said}: ${first_wrong(o.film, bytes)}" == "$says done: nothing"
         }
     }

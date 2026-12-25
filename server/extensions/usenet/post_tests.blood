@@ -192,9 +192,19 @@ test "what an article brings is held against how long its file is, whatever the 
     while r.next(0, ONE) is .Some(a) {
         if a >= 20 { comes(mut r, a, ""); continue }
         assert r.begin(a, yenc.Piece { size: 180_000, at: a * 900, bytes: 900 }) is .Goes { .. }
-        assert "$a ${r.is_beyond()}" == "$a true"
         r.arrived(a, Got { at: a * 900, bytes: 900 }, [])
+        assert "$a ${r.is_beyond()}" == "$a true"
     }
+    // A list that is wrong about how large its articles are condemns nothing.
+    let small = "<nzb><file subject=\"&quot;film.mkv&quot; yEnc (1/3)\"><segments><segment bytes=\"7\" number=\"1\">1@x</segment><segment bytes=\"7\" number=\"2\">2@x</segment><segment bytes=\"7\" number=\"3\">3@x</segment></segments></file></nzb>"
+    let s = Post.of(nzb.read(std.bytes.of_str(small)), 1)
+    while s.next(0, ONE) is .Some(a) {
+        let x = piece_of(s, a)
+        assert s.begin(a, x) is .Goes { .. } && !s.is_beyond()
+        s.arrived(a, Got { at: x.at, bytes: 900 }, [])
+        assert !s.is_beyond()
+    }
+    assert s.is_done() && !s.has_holes()
 }
 test "a subject that counts something else than articles makes nobody miss any" {
     let body = "<nzb><file date=\"1766000000\" subject=\"&quot;film.mkv&quot; yEnc (1/3)\"><segments><segment bytes=\"1000\" number=\"1\">1@x</segment><segment bytes=\"1000\" number=\"2\">2@x</segment></segments></file></nzb>"

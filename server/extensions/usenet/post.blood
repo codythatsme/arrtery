@@ -29,7 +29,7 @@ struct Growing {
     count: u64
     bytes: u64                            // as posted
     lost: u64                             // so many of its articles are not even listed, if its subject is to be believed
-    sized: bool                           // the list says how large each article is
+    sized: bool                           // the list says how large each article is, and nothing has shown that it is wrong
     here: u64 = 0
     gone: u64 = 0
     have: u64 = 0                         // so many bytes of the file are here
@@ -399,6 +399,8 @@ fn Post.arrived(mut p: Post, a: u64, got: Got, head: [u8]) {
     p.got[a] = got
     p.files[f].here += 1
     p.files[f].have += got.bytes.to_u64()
+    // Some lists count something else than bytes. Less than what is in it no article can be.
+    if got.bytes.to_u64() > p.article(a).bytes { p.files[f].sized = false }
     p.unsettled += got.bytes.to_u64()
     p.lines.push("g $a ${got.at} ${got.bytes} ${got.crc}\n")
     if p.files[f].kind is .Riddle && a == p.files[f].first { p.solve(f, if begins(head, b"PAR2\0PKT") { .Volume { blocks: 0 } } else { .Plain }) }
@@ -526,7 +528,7 @@ fn Growing.called(g: Growing) -> str { if g.name == "" { g.said.clone() } else {
 /// articles is settled. Before that it is so when all that is listed cannot be as much: articles are longer than what is in them.
 fn Growing.gap(g: Growing) -> u64 {
     if g.here + g.gone >= g.count { return g.size - std.num.min(g.size, g.have) }
-    if g.sized && std.u64.saturating_add(g.bytes, g.bytes / 10) < g.size { g.size - g.bytes } else { 0 }
+    if g.sized && g.here > 0 && std.u64.saturating_add(g.bytes, g.bytes / 10) < g.size { g.size - g.bytes } else { 0 }
 }
 /// For people: how many pieces are gone, how many were never listed, and how many there would be of all.
 fn Post.toll(p: Post) -> (u64, u64, u64) {
