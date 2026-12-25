@@ -5,9 +5,9 @@
 namespace app
 
 @derive(std.Json, Eq, Show) struct Parts { parts: Vec<PartSaid> }
-@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid>, not_yet: Option<str> }
+@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid>, not_yet: Option<str>, several: Option<str> }
 @derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
-@derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str> }
+@derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str>, each: bool }
 @derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
 @derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid>, list: Option<ListSaid> }
 /// Of a list of wishes: where it begins, and how many titles on it are left alone because of that.
@@ -27,7 +27,7 @@ fn role_word(r: arrtery.Role) -> str {
 }
 
 fn PartSaid.of(p: arrtery.Part) -> PartSaid {
-    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None }, not_yet: some_text(p.not_yet) }
+    PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None }, not_yet: some_text(p.not_yet), several: some_text(p.several) }
 }
 fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
     let (input, of): (str, Vec<str>) = match s.input {
@@ -37,15 +37,34 @@ fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
         .Switch => ("switch", [])
         .Choice { of } => ("choice", of.clone())
     }
-    SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, of }
+    SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, of, each: s.each }
 }
 pub fn parts() -> http.Response needs { Brought } { answer(Parts { parts: parts_with(OwnKeys { tmdb: Brought.tmdb(), opensubtitles: Brought.opensubtitles() }).map({ p => PartSaid.of(p) }) }) }
+
+/// Every field of a form that is filled in, or half: of what there may be several of, those of each.
+struct Blank { key: str, n: u64, of: arrtery.Setting }
+fn blanks(part: arrtery.Part, keys: Vec<str>) -> Vec<Blank> {
+    let most: u64 = 1
+    for k in keys {
+        for s in part.settings { if s.each && which_of(s.key, k) is .Some(n) { most = std.num.max(most, n) } }
+    }
+    let out: Vec<Blank> = part.settings.map({ s => Blank { key: s.key.clone(), n: 1, of: s.clone() } })
+    for n in 2..most + 1 { for s in part.settings { if s.each { out.push(Blank { key: arrtery.nth_key(s.key, n), n, of: s.clone() }) } } }
+    out
+}
+/// 2 for "address.2", and 1 for "address" itself. `.None`: it is another setting.
+fn which_of(key: str, said: str) -> Option<u64> {
+    if said == key { return .Some(1) }
+    if !said.starts_with("$key.") { return .None }
+    let n = number_from(arrtery.cut(said, key.len() + 1, said.len()))?
+    if n >= 2 && n <= arrtery.MOST_OF_ONE && arrtery.nth_key(key, n) == said { .Some(n) } else { .None }
+}
 
 /// What may be said of settings: that a secret is there, and never what it is.
 fn shown(part: arrtery.Part, settings: Map<str, str>) -> Map<str, std.json.Value> {
     let out: Map<str, std.json.Value> = Map.new()
-    for s in part.settings {
-        if settings.lookup(s.key) is .Some(v) { out.insert(s.key.clone(), if s.input is .Secret { is_set() } else { .Str { value: without_password(v) } }) }
+    for b in blanks(part, settings.keys()) {
+        if settings.lookup(b.key) is .Some(v) { out.insert(b.key.clone(), if b.of.input is .Secret { is_set() } else { .Str { value: without_password(v) } }) }
     }
     out
 }
@@ -119,13 +138,15 @@ const LONGEST_SETTING: u64 = 4_000
 
 /// What to keep of what was given. Pure, and the only way settings get into the database.
 fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map<str, str>>, earned: Vec<arrtery.Pair>) -> Map<str, str> fails { No } {
-    for key in given.keys_view() { if !part.settings.any({ s => s.key == key }) { fail bad(key, "${part.name} has no setting called \"$key\".") } }
+    let form = blanks(part, given.keys())
+    for key in given.keys_view() { if !form.any({ b => b.key == key }) { fail bad(key, "${part.name} has no setting called \"$key\".") } }
     let out: Map<str, str> = Map.new()
-    let held: Option<str> = .None           // the first secret that was not said again
-    for s in part.settings {
+    let held: Vec<Blank> = []               // secrets that were not said again
+    for b in form {
+        let s = b.of
         let value: Option<str> = .None
         let left_out = true
-        match given.get_view(s.key) {
+        match given.get_view(b.key) {
             .None => {}
             .Some(v) => match v {
                 .Null => { left_out = false }
@@ -133,47 +154,70 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
                 .Number { value: n } => { value = .Some(n.text.clone()) }
                 .Str { value: t } => { if !t.trim().is_empty() { value = .Some(t.trim()) } }
                 // {"set": true} is what we say ourselves. Whoever sends it back means "as it was".
-                .Object { .. } => { if !(s.input is .Secret) { fail bad(s.key, "${s.label} is not filled in as it should be.") } }
-                .List { .. } => fail bad(s.key, "${s.label} is not filled in as it should be.")
+                .Object { .. } => { if !(s.input is .Secret) { fail bad(b.key, "${s.label} is not filled in as it should be.") } }
+                .List { .. } => fail bad(b.key, "${s.label} is not filled in as it should be.")
             }
         }
         // An address that came from here, with its password still hidden.
         if value is .Some(v) && password_in(v) is .Some(at) && arrtery.cut(v, at.0, at.1) == HIDDEN {
-            let was = if kept is .Some(k) { k.lookup(s.key) ?? "" } else { "" }
-            if where_to(s.key, without_password(was)) != where_to(s.key, v) { fail No { status: 400, code: "say_again", said: "The password in that address has to be filled in again. arrtery sends it only where you meant it to go.", field: s.key.clone() } }
+            let was = if kept is .Some(k) { k.lookup(b.key) ?? "" } else { "" }
+            if where_to(s.key, without_password(was)) != where_to(s.key, v) { fail No { status: 400, code: "say_again", said: "The password in that address has to be filled in again. arrtery sends it only where you meant it to go.", field: b.key.clone() } }
             let is = password_in(was) ?? (0, 0)
             value = .Some("${v[..at.0]}${was[is.0..is.1]}${v[at.1..]}")
         }
         if value is .None && left_out {
-            if earned.find({ p => p.key == s.key }) is .Some(p) { value = .Some(p.value.clone()) }
-            else if s.input is .Secret && kept is .Some(k) && k.lookup(s.key) is .Some(old) {
-                value = .Some(old.clone())
-                if held is .None { held = .Some(s.key.clone()) }
+            if earned.find({ p => p.key == b.key }) is .Some(p) { value = .Some(p.value.clone()) }
+            else if s.input is .Secret && kept is .Some(_) {
+                // Whether it may be used again shows when all the others are known.
+                held.push(b.clone())
+                continue
             }
         }
         let .Some(text) = value else {
-            if s.needed { fail bad(s.key, "${s.label} is still empty.") }
+            if s.needed { fail bad(b.key, "${s.label} is still empty.") }
             continue
         }
-        if text.len() > LONGEST_SETTING || !one_line(text) { fail bad(s.key, "${s.label} has something in it that does not belong there.") }
+        if text.len() > LONGEST_SETTING || !one_line(text) { fail bad(b.key, "${s.label} has something in it that does not belong there.") }
         let fits_input = match s.input {
             .Text | .Secret => true
             .Number => (try std.num.parse_f64(text)) is .Ok(n) && std.f64.is_finite(n)
             .Switch => text == "true" || text == "false"
             .Choice { of } => of.contains(text)
         }
-        if !fits_input { fail bad(s.key, "${s.label} is not filled in as it should be.") }
-        out.insert(s.key.clone(), text)
+        if !fits_input { fail bad(b.key, "${s.label} is not filled in as it should be.") }
+        out.insert(b.key.clone(), text)
     }
-    if held is .Some(secret) && kept is .Some(k) {
-        for s in part.settings {
-            if s.leads && leads_to(s.key, out.lookup(s.key) ?? "") != leads_to(s.key, k.lookup(s.key) ?? "") {
-                let label = if part.settings.find({ x => x.key == secret }) is .Some(x) { x.label.clone() } else { secret.clone() }
-                fail No { status: 400, code: "say_again", said: "“${s.label}” is another one, so “$label” has to be filled in again. arrtery sends it only where you meant it to go.", field: secret }
-            }
+    if kept is .Some(k) { for b in held {
+        if kept_for(part, b, out, k) is .Some(old) { out.insert(b.key.clone(), old) }
+        else if b.of.needed && !k.contains(b.key) { fail bad(b.key, "${b.of.label} is still empty.") }
+        else if k.contains(b.key) && elsewhere(part, b.n, b.n, out, k) is .Some(label) {
+            fail No { status: 400, code: "say_again", said: "“$label” is another one, so “${b.of.label}” has to be filled in again. arrtery sends it only where you meant it to go.", field: b.key.clone() }
         }
-    }
+    } }
     out
+}
+/// A secret as it was, when all that decides where it goes is as it was. One of several may have changed places with
+/// another, or the one before it is gone: then it is found by where it goes, and best of all by whose it is.
+fn kept_for(part: arrtery.Part, b: Blank, new: Map<str, str>, old: Map<str, str>) -> Option<str> {
+    let places: Vec<u64> = [b.n]
+    if b.of.each { for m in 1..arrtery.MOST_OF_ONE + 1 { if m != b.n { places.push(m) } } }
+    let fit = places.filter({ m => elsewhere(part, b.n, m, new, old) is .None })
+    let m = fit.find({ m => is_whole_same(part, b.n, m, new, old) }) ?? fit.get_cloned(0)?
+    old.lookup(arrtery.nth_key(b.of.key, m))
+}
+fn is_whole_same(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<str, str>) -> bool {
+    part.settings.all({ s => !(s.each && s.needed) || s.input is .Secret || new.lookup(arrtery.nth_key(s.key, n)) == old.lookup(arrtery.nth_key(s.key, m)) })
+}
+/// What leads somewhere else than it did, by its label. `n`: which of several it is now, `m`: and which it was.
+fn elsewhere(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<str, str>) -> Option<str> {
+    for s in part.settings {
+        if !s.leads { continue }
+        let (is, was) = if s.each { (arrtery.nth_key(s.key, n), arrtery.nth_key(s.key, m)) } else { (s.key.clone(), s.key.clone()) }
+        // One that is a secret itself and was left out leads where it did.
+        if s.input is .Secret && !new.contains(is) { continue }
+        if leads_to(s.key, new.lookup(is) ?? "") != leads_to(s.key, old.lookup(was) ?? "") { return .Some(s.label.clone()) }
+    }
+    .None
 }
 
 /// The machine an address leads to, or nothing for a setting that is no address.
@@ -254,15 +298,37 @@ const TRY_S: u64 = 20
 
 pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, Doors, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, No } {
     let t = read_typed(req, .None)?
-    let kit = kit_for(t.part.id, t.settings, home)?
-    let word = do_within(TRY_S, t.part.id, kit, .Try) catch { s => return answer(did_not_work(t.part, t.settings, s)) }
-    if word.snag is .Some(s) && s.cause is .Login | .Offline | .Setup { return answer(did_not_work(t.part, t.settings, s)) }
-    let hints = word.hints.clone()
+    let (word, hints): (Word, Vec<str>) = (Word {}, [])
+    let all = one_by_one(t, if t.id is .Some(id) && store.connection(id)? is .Some(c) { c.settings.clone() } else { Map.new() })
+    for (n, settings) in all {
+        let kit = kit_for(t.part.id, settings, home)?
+        word = do_within(TRY_S / all.len(), t.part.id, kit, .Try) catch { s => return answer(did_not_work(t.part, settings, s, n)) }
+        if word.snag is .Some(s) && s.cause is .Login | .Offline | .Setup { return answer(did_not_work(t.part, settings, s, n)) }
+        for h in word.hints { if !hints.contains(h) { hints.push(h.clone()) } }
+    }
     if word.puts is .Some(p) && nowhere(t.part, p)? is .Some(said) { hints.push(said.clone()) }
     // Paused or full is worth knowing, and it is connected all the same.
     if word.snag is .Some(s) { hints.push(s.said.clone()) }
     let name: Option<str> = if t.part.role is .Source { .Some(call_it(t, store.connections()?.filter({ c => !(t.id is .Some(id) && id == c.connection.id.n) }), word.title)) } else { .None }
     answer(Tried { ok: true, said: it_works(t.part), hints, field: .None, list: word.list, name })
+}
+/// Of several things in one connection each is tried by itself, as if it were the only one: so what is wrong is said under
+/// its own fields. Those that are as they were are left out, unless all of them are.
+fn one_by_one(t: Typed, before: Map<str, str>) -> Vec<(u64, Map<str, str>)> {
+    if t.part.several == "" { return [(1, t.settings.clone())] }
+    let most = blanks(t.part, t.settings.keys()).fold(1u64, { m, b => std.num.max(m, b.n) })
+    let had: Vec<Map<str, str>> = []
+    for n in 1..arrtery.MOST_OF_ONE + 1 { had.push(alone(t.part, before, n)) }
+    let all: Vec<(u64, Map<str, str>)> = []
+    for n in 1..most + 1 { all.push((n, alone(t.part, t.settings, n))) }
+    let new = all.filter({ x => !had.contains(x.1) })
+    if new.is_empty() { all } else { new }
+}
+/// The settings of one of several, as if it were the only one.
+fn alone(part: arrtery.Part, all: Map<str, str>, n: u64) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for s in part.settings { if all.lookup(if s.each { arrtery.nth_key(s.key, n) } else { s.key.clone() }) is .Some(v) { out.insert(s.key.clone(), v.clone()) } }
+    out
 }
 
 /// In words that fit what it is: nobody talks to a "Newznab site", or to messages.
@@ -291,7 +357,8 @@ fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { nativ
     .Some("${part.name} puts what is finished into $path, and there is no such folder on the machine arrtery runs on.$how")
 }
 
-fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) -> Tried {
+/// `n`: of which of several, from 1.
+fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag, n: u64 = 1) -> Tried {
     // One that was left empty, because most people need none there, is the one to fill in.
     let secret = part.settings.find({ x => x.input is .Secret && settings.contains(x.key) })
     if secret is .None { secret = part.settings.find({ x => x.input is .Secret }) }
@@ -319,7 +386,8 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Snag) ->
         }
         _ => .None
     }
-    Tried { ok: false, said: s.said.clone(), hints, field, list: .None }
+    let of_one = field is .Some(f) && part.settings.any({ x => x.key == f && x.each })
+    Tried { ok: false, said: s.said.clone(), hints, field: if of_one && field is .Some(f) { .Some(arrtery.nth_key(f, n)) } else { field }, list: .None }
 }
 
 // ---- keeping
