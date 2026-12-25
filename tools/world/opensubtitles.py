@@ -42,6 +42,12 @@ class OpenSubtitles:
         self.anonymous, self.unnamed = False, 0     # whether the key allows it, and how many went that way today
         self.spoilt = {}                            # number -> what is wrong with them
 
+    def prepare(self, r):
+        """Whoever sends a print looks through those of all videos, and the first time they have to be made."""
+        if r.path.rstrip("/").endswith("/subtitles") and r.arg("moviehash"):
+            for p in list(self.world.posts):
+                self.world.hashes(p)
+
     def answer(self, r, refuse):
         path = r.path.rstrip("/")
         if path.startswith("/download/"):

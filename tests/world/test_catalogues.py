@@ -1,5 +1,7 @@
 """TMDB, TVmaze and OpenSubtitles."""
 import struct
+import threading
+import time
 import unittest
 
 from case import WorldCase
@@ -162,6 +164,28 @@ class OpenSubtitles(WorldCase):
 
     def test_no_key_no_service(self):
         self.assertEqual(self.ask("/at/api.opensubtitles.com/api/v1/subtitles?imdb_id=99000001", User_Agent="x").status, 403)
+
+    def test_while_it_looks_for_a_print_the_others_go_on_answering(self):
+        """The first time it has to make those of all videos. On a crowded machine that took half a minute, all of the world
+        stood still, and arrtery rightly took everybody to be away."""
+        begun, go_on, usual = threading.Event(), threading.Event(), self.world.hashes
+
+        def slowly(post):
+            begun.set()
+            go_on.wait(15)
+            return usual(post)
+        self.world.hashes = slowly
+        asking = threading.Thread(target=self.subs, args=("imdb_id=99000001&languages=en&moviehash=0123456789abcdef",))
+        try:
+            asking.start()
+            self.assertTrue(begun.wait(10))
+            began = time.monotonic()
+            self.assertEqual(self.ask("/at/api.tvmaze.com/shows/900001").status, 200)
+            self.assertLess(time.monotonic() - began, 5)
+        finally:
+            go_on.set()
+            asking.join()
+            del self.world.hashes
 
     def test_an_untidy_question_is_sent_to_a_tidy_address(self):
         a = self.ask("/at/api.opensubtitles.com/api/v1/subtitles?languages=EN&imdb_id=tt099000001", **self.HEAD)
