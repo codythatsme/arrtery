@@ -230,5 +230,34 @@ class StartedSo(Watched):
         self.ready(self.title("Copperwing")["id"])
 
 
+class LeftBehind(Watched):
+    """arrtery's own way to Usenet is taken away while it only looks, in the middle of a film."""
+    kind = Ourselves
+
+    def left(self):
+        return [os.path.join(d, f) for d, _, files in os.walk(self.usenet.folder) for f in files]
+
+    def test_what_was_half_fetched_goes_when_arrtery_may_do_so_again(self):
+        self.usenet.set(seconds=600)
+        self.choose()
+        self.ids["newznab"] = self.connect("newznab", "newznab")
+        for again in (False, True):
+            id = self.api("POST", "/api/connections", {"part": self.usenet.part, "settings": self.usenet.settings()})["id"]
+            self.ask_for("copperwing" if again else "marrow-and-tin")
+            self.eventually(lambda: any(f.endswith(".arrtery-folder") for f in self.left()) and len(self.left()) > 1, wait=60, what="something of it to come")
+            self.only(True)
+            self.api("DELETE", "/api/connections/{}".format(id))
+            time.sleep(4)
+            self.assertGreater(len(self.left()), 1, "while it only looks nothing is deleted")
+            # A restart does not make it forget that there is something to clear away.
+            if again:
+                self.server.restart()
+                time.sleep(2)
+                self.assertGreater(len(self.left()), 1)
+            self.only(False)
+            self.eventually(lambda: self.left() == [], what="the folder to be empty")
+            self.assertTrue(os.path.isdir(self.usenet.folder), "it is the owner's")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -57,13 +57,53 @@ fn be_sure_of(path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Rando
     }
 }
 /// Nobody works there any more. What arrtery left there to know it by goes as well, and so does a folder of its own that is empty.
-fn leave_workplace(named: str, home: str) needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
-    let path = workplace(named, home)?
+fn leave_workplace(path: str, own: bool) needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
     if store.setting(place_key(path))? is .Some(mark) {
         if read_mark(path) == mark { std.sys.Fs.remove("$path/$MARK_FILE") ?? () }
         store.unset(place_key(path))?
     }
-    if named.trim() == "" { let _ = native.Disk.remove(path) ?? false }
+    if own { let _ = native.Disk.remove(path) ?? false }
+}
+
+/// What a downloader that is a part of arrtery leaves when it is disconnected. With what is half fetched that can be a hundred
+/// gigabytes, so it is written down in the same step, and stays so until it is cleared away: arrtery may only look just now, or
+/// end, or the disk may be away. `own`: arrtery made the folder.
+@derive(std.Json) struct Left { name: str, part: str, path: str, own: bool }
+fn left_by(c: store.Linked, home: str) -> str needs { native.Db } fails { native.DbTrouble } {
+    let named = c.settings.lookup(WORKPLACE) ?? ""
+    std.json.encode(Left { name: c.connection.name.clone(), part: c.connection.part.clone(), path: workplace(named, home)?, own: named.trim() == "" })
+}
+/// Returns when there is nothing left of these. Nobody may work for them any more when this is called.
+fn clear_up(ids: Vec<u64>, home: str) needs { native.C, native.Db, native.Disk, Looking, Calls, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let told = ""
+    loop {
+        if !Looking.only() {
+            let still = 0u64
+            for l in (store.left_behind() ?? []) {
+                if !ids.contains(l.0) { continue }
+                try { clear_once(l.0, l.1, home)? } catch { native.DbTrouble { said, .. } | arrtery.Snag { said, .. } => {
+                    still += 1
+                    if said != told { problem("Clearing up after a downloader that was disconnected: $said") }
+                    told = said
+                } }
+            }
+            if still == 0 { return }
+        }
+        if ids.is_empty() || !Calls.rest("grabber ${ids[0]}", 600_000) { return }
+    }
+}
+fn clear_once(id: u64, left: str, home: str) needs { native.C, native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
+    let l = std.json.decode<Left>(left) catch { _ => { store.cleared(id)?; return } }
+    // Of a disk that is away nobody can say that there is nothing left on it.
+    let away = arrtery.Snag { cause: .Storage, said: "The disk with ${l.path} is not there." }
+    if store.setting(place_key(l.path))? is .Some(mark) && read_mark(l.path) != mark { fail away }
+    if l.own && store.roots()?.find({ r => r.path == above_of(l.path) }) is .Some(r) && r.mark != "" && read_mark(r.path) != r.mark { fail away }
+    clear_after(id, l.part, l.path, home)?
+    // Whoever was connected anew may work in the same folder.
+    let shared = false
+    for c in store.connections()? { if fetches_itself(c.connection.part) && workplace(c.settings.lookup(WORKPLACE) ?? "", home)? == l.path { shared = true } }
+    if !shared { leave_workplace(l.path, l.own)? }
+    store.cleared(id)?
 }
 
 /// `no`: it cannot be used, and why. Empty: it can, and `hints` are worth knowing all the same.

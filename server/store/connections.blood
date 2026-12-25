@@ -51,13 +51,29 @@ pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { 
         tx.run(sql"DELETE FROM told WHERE server = $id AND done = 0")?
     }?
 }
-pub fn disconnect(id: u64) needs { native.Db } fails { native.DbTrouble } {
+/// `left`: what of it lies around and is to be cleared away, in words of whoever does that. It is remembered until somebody says
+/// `cleared`.
+pub fn disconnect(id: u64, left: str = "") needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
+        if left != "" { set_within(mut tx, "$LEFT$id", left)? }
         tx.run(sql"DELETE FROM connection WHERE id = $id")?
         // Subtitles that were picked there cannot be had any more.
         let _ = tx.run(sql"DELETE FROM text_wish WHERE what = 'take' AND connection = $id")?
     }?
 }
+const LEFT: str = "left by "
+/// What is still to be cleared away of connections that are no more, by their numbers.
+pub fn left_behind() -> Vec<(u64, str)> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<(u64, str)> = []
+    for r in native.rows<LeftRow>(sql"SELECT name, value FROM setting WHERE name LIKE ${"$LEFT%"} ORDER BY name")? {
+        let id = std.num.parse_u64(r.name[LEFT.len()..]) ?? 0
+        // Written down in the same step as its end. One that is there was put back with an older database.
+        if id > 0 && connection(id)? is .None { out.push((id, r.value.clone())) }
+    }
+    out
+}
+@derive(sql.Row) struct LeftRow { name: str, value: str }
+pub fn cleared(id: u64) needs { native.Db } fails { native.DbTrouble } { unset("$LEFT$id")? }
 
 /// These take each other's places. All others stay where they are.
 pub fn order_connections(ids: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {

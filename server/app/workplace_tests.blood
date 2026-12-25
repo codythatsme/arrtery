@@ -79,8 +79,35 @@ test "a folder that somebody named is known by a file in it, and the empty one t
         assert no_workplace(fast, dir)? == .None && read_mark(fast) == mark
         // Another folder is another one, and this one is forgotten with its connection.
         assert no_workplace("$dir/slow", dir)? == .None && read_mark("$dir/slow") != ""
-        leave_workplace(fast, dir)?
+        leave_workplace(fast, false)?
         assert read_mark(fast) == "" && read_mark("$dir/slow") != "" && std.sys.Fs.exists("$fast/coming")?
+    } }
+}
+test "what a disconnected downloader leaves on a disk that is away goes when the disk is back" {
+    provide { std.sys.Host, native.C } { provide { native.Disk.Real, native.Db.Memory } {
+        store.migrate("/nowhere/aside")?
+        let t = std.r#test.TempDir.with_prefix("arrtery-place-")?
+        defer t.close()?
+        let dir = std.sys.Fs.resolve(t.path())?
+        let place = "$dir/fast"
+        std.sys.Fs.make_dir_all(place)?
+        let settings: Map<str, str> = Map.new()
+        settings.insert(WORKPLACE.clone(), place.clone())
+        let id = store.connect("usenet", "Usenet", settings, 1)?
+        let .Some(c) = store.connection(id)? else { fail std.NotFound {} }
+        assert ready_workplace(place, dir)? == place && store.left_behind()?.is_empty()
+        std.sys.Fs.make_dir_all("$place/coming/c$id/half")?
+        store.disconnect(id, left_by(c, dir)?)?
+        let .Some(l) = store.left_behind()?.get_cloned(0) else { fail std.NotFound {} }
+        // An empty folder is what a disk leaves behind.
+        std.sys.Fs.rename(place, "$dir/away")?
+        std.sys.Fs.make_dir_all(place)?
+        let gone: Option<()> = try clear_once(l.0, l.1, dir)
+        assert gone is .None && store.left_behind()?.len() == 1
+        std.sys.Fs.remove_tree(place)?
+        std.sys.Fs.rename("$dir/away", place)?
+        clear_once(l.0, l.1, dir)?
+        assert store.left_behind()?.is_empty() && std.sys.Fs.list(place)?.is_empty()
     } }
 }
 test "a disk with little room is said, and one that holds a lot is not" {
