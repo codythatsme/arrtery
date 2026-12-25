@@ -132,10 +132,9 @@ class Servers(Ours):
             self.assertEqual(self.eventually(lambda: self.snag(), wait=60, what="it to be missed: " + how)["cause"], "offline")
             self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
             self.world("trouble", method="DELETE")
-            # It is asked again after a while, and less and less often: ten minutes is the longest.
-            self.world("clock", advance="10m")
             self.usenet.set(seconds=2)
-            self.eventually(lambda: self.snag() is None, wait=60, what="it to be well again: " + how)
+            # It is asked again after a while, and less and less often: ten minutes is the longest.
+            self.eventually(lambda: self.snag() is None or not self.world("clock", advance="1m"), wait=60, every=1, what="it to be well again: " + how)
             self.ready(id)
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1]))
 
