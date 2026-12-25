@@ -1,0 +1,55 @@
+/// The engine is ended after any single change of its disk, all the way from the list to the folder that is handed over, with
+/// a post in which nothing is easy: names that say nothing, articles that are missing or wrong, and an archive behind a lock.
+namespace usenet
+
+/// What there was in the end, and how it was said.
+struct Wreck { at: u64, power: bool, first: str, said: str, names: str, film: Vec<u8>, changes: u64 }
+fn wrecked(kit: arrtery.Kit, body: Vec<u8>, at: u64, power: bool) -> Wreck needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
+    let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+    std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(at) } }
+    let first = a_life_among(kit, disk, "k1-1", body, 1_500)
+    let left = std.sync.Shared.with_mutex(disk) { mut d => {
+        let left = d.changes ?? 0
+        d.changes = .None
+        if power { d.power_cut() }
+        left
+    } }
+    // It is ordered once more, as the core does that heard no answer.
+    let said = if first == "done" { first.clone() } else { a_life_among(kit, disk, "k1-1", body, 1_500) }
+    // Whoever begins once more finds it finished.
+    if said == "done" { said = a_life_among(kit, disk, "k1-1", [], 300) }
+    let (names, film) = std.sync.Shared.with_mutex(disk) { mut d => {
+        let all = d.names().filter({ n => n.starts_with("Work/") })
+        let path = if all.is_empty() { "" } else { all[0]["Work/".len()..].clone() }
+        (all, d.read(arrtery.Spot { shelf: .Work, path }))
+    } }
+    std.sync.Shared.release_mutex(move disk)
+    Wreck { at, power, first, said, names: std.text.join(names, ", "), film, changes: at - left }
+}
+/// Each number stands for one in forty of all changes. Every single one: `blood test -k "after any single change" --seeds 8:40`.
+test "ended after any single change of its disk, what comes out is whole, and nothing else ever is" (seed: u64) {
+    if seed >= 4 && seed < 8 { return }
+    provide { std.sys.Host, native.C, std.tasks.PoolTasks } {
+        let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z"])?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, ""), native.Lines(.OnlyThisMachine, "") } {
+            world.tell(base, "news", "{\"seconds\": 0, \"limit\": 200}")?
+            let title = "Copperwing.2025.Wreck.1080p.WEB-DL-MOSSY"
+            world.tell(base, "posts/new", "{\"name\": \"$title\", \"group\": \"MOSSY\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"box\": \"rar-shut\", \"password\": \"sesame\"}")?
+            world.tell(base, "articles", "{\"words\": \"wreck\", \"lacks\": 1, \"spoil\": 1, \"crc\": \"right\"}")?
+            let body = (parcel_named(base, "Wreck") ?? { fail arrtery.Snag { cause: .Unclear, said: "The world has no such post." } }).body
+            let settings = kit_of(base, "", "1")?.settings.clone()
+            settings.insert("connections", "4")
+            let kit = arrtery.Kit { settings, ..kit_of(base, "", "1")? }
+            let calm = wrecked(kit, body, 1_000_000, false)
+            assert "${calm.said}: ${calm.names}" == "done: Work/Paper Lanterns.[k1-1]/Paper Lanterns.mkv" && calm.film.len() > 100_000 && begins(calm.film, b"\x1A\x45\xDF\xA3")
+            let all: Vec<(u64, bool)> = []
+            for at in 0..calm.changes { if at % 40 == seed % 40 { all.push((at, false)); all.push((at, true)) } }
+            let wrecks = std.tasks.par_map_dynamic(all, 1) { x => wrecked(kit, body, x.0, x.1) }
+            for w in wrecks {
+                assert "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: ${w.said}, ${w.names}" == "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: done, ${calm.names}"
+                assert first_wrong(w.film, calm.film) == "nothing"
+            }
+        }
+    }
+}

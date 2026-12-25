@@ -154,7 +154,11 @@ fn until_settled(id: str, looks: u64) -> str needs { arrtery.Grabber, std.sys.Cl
 }
 /// One life of the engine with this order in it.
 fn a_life(kit: arrtery.Kit, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64) -> str needs { std.sys.Clock, std.tasks.Tasks } {
-    provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(kit, "/work") } { scope {
+    provide { News(room) } { a_life_among(kit, disk, id, body, looks) }
+}
+/// The same, with whatever news servers there are.
+fn a_life_among(kit: arrtery.Kit, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>, looks: u64) -> str needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
+    provide { arrtery.Bench.Pretend(disk) } { provide { Usenet(kit, "/work") } { scope {
         let work = fork { arrtery.Grabber.work() }
         let r: str = try {
             if !body.is_empty() { arrtery.Grabber.put(order_for(id, body))? }
