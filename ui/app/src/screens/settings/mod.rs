@@ -10,6 +10,7 @@ mod upkeep;
 mod you;
 
 use super::choices::{self, gb_of, look_and_size};
+use super::connecting::called;
 use super::page::{Page, missing, sheet};
 use super::shell::scroller;
 use crate::api::asks;
@@ -179,7 +180,8 @@ fn save(l: &Look, m: &Model, changed: bool, press: fn(&mut Model, &mut Tx)) -> E
 
 /// "Do you mean it?": what would happen, and both ways on. It stands where the button was.
 fn sure(l: &Look, title: &str, said: &str, yes: &str, no: &str, press: impl Fn(&mut Model, &mut Tx) + 'static) -> El {
-    col().key("sure").w_full().gap(12.0).child(notice(l, "warning", Some(title), said)).child(
+    // The room below keeps the answers off the bar when it has just come into the window.
+    col().key("sure").w_full().gap(12.0).pb(16.0).child(notice(l, "warning", Some(title), said)).child(
         row()
             .w_full()
             .flex_wrap()
@@ -187,6 +189,13 @@ fn sure(l: &Look, title: &str, said: &str, yes: &str, no: &str, press: impl Fn(&
             .child(Button::new("yes", yes, Loud::Main).small().go(l, press))
             .child(Button::new("no", no, Loud::Soft).small().go(l, |m: &mut Model| m.desk.sure = None)),
     )
+}
+
+/// Asks once more. The harmless answer has the keyboard, and all of it is in the window, wherever the button was.
+fn ask_first(m: &mut Model, about: &str, tx: &mut Tx) {
+    m.desk.sure = Some(about.to_owned());
+    tx.focus_when_shown("no", false);
+    tx.scroll_into_view("sure");
 }
 
 /// One corner of Settings.
@@ -230,7 +239,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
 /// Something connected, as this page needs it: with the newest word on how it is doing.
 struct Piece<'a> {
     id: u64,
-    name: &'a str,
+    name: String,
     role: Role,
     snag: Option<&'a Snag>,
 }
@@ -242,13 +251,13 @@ fn pieces(m: &Model) -> Option<Vec<Piece<'_>>> {
                 .iter()
                 .map(|c| {
                     let now = health.and_then(|h| h.connections.iter().find(|h| h.id == c.id));
-                    Piece { id: c.id, name: &c.name, role: c.role, snag: now.map_or(c.snag.as_ref(), |h| h.snag.as_ref()) }
+                    Piece { id: c.id, name: called(&c.part, &c.name), role: c.role, snag: now.map_or(c.snag.as_ref(), |h| h.snag.as_ref()) }
                 })
                 .collect(),
         ),
-        (None, Some(h)) => {
-            Some(h.connections.iter().map(|c| Piece { id: c.id, name: &c.name, role: c.role, snag: c.snag.as_ref() }).collect())
-        }
+        (None, Some(h)) => Some(
+            h.connections.iter().map(|c| Piece { id: c.id, name: called(&c.part, &c.name), role: c.role, snag: c.snag.as_ref() }).collect(),
+        ),
         (None, None) => None,
     }
 }
@@ -297,7 +306,7 @@ fn steps<'a>(m: &'a Model, all: &[Piece<'a>]) -> Vec<Step<'a>> {
     let who = |role: Role, second: &str| {
         all.iter()
             .filter(|p| p.role == role)
-            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.to_owned(), second: second.to_owned(), snag: p.snag })
+            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: second.to_owned(), snag: p.snag })
             .collect::<Vec<_>>()
     };
     let mut choose = Vec::new();
@@ -410,7 +419,7 @@ pub fn trouble(m: &Model, l: &Look) -> Option<El> {
 fn headed(c: &HealthOf, snag: &Snag) -> String {
     match (c.role, snag.cause, c.part.as_str()) {
         (Role::Catalogue, Cause::Setup, "tmdb") => "Films need a key".into(),
-        _ => c.name.clone(),
+        _ => called(&c.part, &c.name),
     }
 }
 /// Why films or shows have no names, when the owner can do something about it, and where.
@@ -586,7 +595,7 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
     let some = |roles: &[Role], second: &str| {
         all.iter()
             .filter(|p| roles.contains(&p.role))
-            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.to_owned(), second: second.to_owned(), snag: p.snag })
+            .map(|p| Line { to: Corner::Connection(p.id), name: p.name.clone(), second: second.to_owned(), snag: p.snag })
             .collect::<Vec<_>>()
     };
     let part = |words: &'static str, list: Vec<Line>, roles: &[(&'static str, Role)]| {

@@ -2,7 +2,7 @@
 
 use super::super::choices;
 use super::super::page::{Page, missing};
-use super::{save, saved, sure};
+use super::{ask_first, save, saved, sure};
 use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
@@ -35,7 +35,7 @@ pub fn replaced(m: &Model, l: &Look) -> Option<El> {
         ));
     }
     let ask = Button::new("anew", format!("I replaced the disk with my {what}"), Loud::Soft).small();
-    Some(row().w_full().child(ask.go(l, move |m: &mut Model| m.desk.sure = Some(this.clone()))))
+    Some(row().w_full().child(ask.go(l, move |m: &mut Model, tx: &mut Tx| ask_first(m, &this, tx))))
 }
 
 /// Looking through the folders right now, and doing without films or without shows. One of the two has to stay.
@@ -66,10 +66,12 @@ pub fn folder_ways(m: &Model, l: &Look) -> Option<El> {
                 },
             ));
         }
-        ways =
-            ways.child(Button::new(this.clone(), format!("Stop looking after {what}"), Loud::Soft).small().go(l, move |m: &mut Model| {
-                m.desk.sure = Some(this.clone());
-            }));
+        ways = ways.child(Button::new(this.clone(), format!("Stop looking after {what}"), Loud::Soft).small().go(
+            l,
+            move |m: &mut Model, tx: &mut Tx| {
+                ask_first(m, &this, tx);
+            },
+        ));
     }
     Some(ways.key("folder-ways"))
 }

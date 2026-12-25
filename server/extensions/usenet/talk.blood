@@ -29,8 +29,10 @@ fn read_reply(line: [u8]) -> Option<Reply> {
 @derive(Eq, Show) struct Barrier { why: Why, said: str }
 
 const LIMIT: [str; 8] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous"]
-const OVER: [str; 15] = ["expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]
+const OVER: [str; 20] = ["depleted", "no traffic", "traffic left", "limit reached", "no more data", "expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]
 const KEPT_OUT: [str; 6] = ["ip address", "blocked", "banned", "different ip", "account sharing", "multiple ip"]
+/// Some have one answer for everything that may be wrong with an account: "502 Account suspended / Wrong username/password".
+const NAMELY: [str; 6] = ["password", "username", "user name", "wrong login", "invalid login", "credentials"]
 fn says(text: str, any: [str]) -> bool {
     for w in any { if text.contains(w) { return true } }
     false
@@ -40,9 +42,11 @@ fn says(text: str, any: [str]) -> bool {
 fn barrier_for(r: Reply, s: Server) -> Barrier {
     let text = std.text.lower(r.said)
     let at = s.address
-    let words = if quoted(r.said, s) == "" { "" } else { " It says: “${quoted(r.said, s)}”" }
+    let own = quoted(r.said, s)
+    let words = if own == "" { "" } else if own.ends_with(".") || own.ends_with("!") || own.ends_with("?") { " It says: “$own”" } else { " It says: “$own”." }
     if says(text, LIMIT) { return Barrier { why: .Crowded, said: "All connections of your account at $at are in use. Another program or another machine may be using it.$words" } }
     if says(text, KEPT_OUT) { return Barrier { why: .Shut, said: "$at does not let arrtery in from this address.$words" } }
+    if says(text, OVER) && says(text, NAMELY) { return Barrier { why: .Refused, said: "$at says that the name or the password is wrong, or that your account has ended.$words" } }
     if says(text, OVER) { return Barrier { why: .Spent, said: "Your account at $at has ended, or is used up.$words" } }
     match r.code {
         480 | 481 | 482 | 452 | 502 => Barrier { why: .Refused, said: "$at does not know this name, or the password is wrong.$words" }
@@ -68,6 +72,9 @@ fn Barrier.snag(b: Barrier, until: u64) -> arrtery.Snag {
     let cause: arrtery.Cause = match b.why { .Refused | .Shut => .Login, .Wrong => .Setup, .Crowded | .Spent | .Away | .Lost => .Offline }
     arrtery.Snag { cause, said: b.said.clone(), until: if b.why == .Spent { until } else { 0 } }
 }
+/// For whoever sits at the form. That an account is over, or that somebody may not come from here, is wrong in no field, and to
+/// look at the address again does not help.
+fn Barrier.at_the_form(b: Barrier) -> arrtery.Snag { if b.why is .Spent | .Shut { arrtery.Snag { cause: .Unclear, said: b.said.clone() } } else { b.snag(0) } }
 /// How many seconds to leave it alone after the `nth` time in a row. Asking again and again with a wrong password gets an
 /// account locked, and asking a server that is overwhelmed makes it worse.
 fn Barrier.pause(b: Barrier, nth: u64) -> u64 {

@@ -323,6 +323,19 @@ class Forms(Ours):
         t = self.tried(("news2", {"password": "wrong"}))
         self.assertEqual((t["ok"], t["field"]), (False, "password.2"))
 
+    def test_a_port_may_stand_behind_the_address(self):
+        port = str(self.news_of()["port"])
+        self.assertTrue(self.tried(address="127.0.0.1:" + port, port="")["ok"])
+        settings = self.usenet.settings(port="99999")
+        no = self.api("POST", "/api/connections/try", {"part": "usenet", "settings": settings}, status=400)
+        self.assertEqual((no["error"]["field"], no["error"]["said"]), ("port", "A port is a number from 1 to 65535."))
+
+    def test_that_all_connections_are_in_use_is_said(self):
+        self.world("news", server="news", limit=0)
+        t = self.tried()
+        self.assertTrue(t["ok"], t)
+        self.assertIn("in use just now", " ".join(t["hints"]))
+
     def test_a_site_or_a_web_page_is_no_news_server(self):
         t = self.tried(port=str(self.world.port))
         self.assertEqual((t["ok"], t["field"]), (False, "address"), t)

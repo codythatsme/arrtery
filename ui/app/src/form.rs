@@ -5,7 +5,7 @@ use crate::api::asks::{self, NewConnection};
 use crate::api::types::*;
 use crate::look::parts::{Button, Field, Loud, answer, answers, chip, chips, hair, notice, sign};
 use crate::look::{Look, icons, type_};
-use crate::model::{Model, to_field};
+use crate::model::{Model, show_field, to_field};
 use rune::{El, TextEdit, Tx, col, row, text};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -218,6 +218,15 @@ impl Form {
             .map(|(key, s, _)| (key, s.label.clone()))
     }
 
+    /// The server did not even try it, because of what stands in one of the fields, or for a reason of its own.
+    fn refused(&mut self, why: Failure, tx: &mut Tx) {
+        if let Some(key) = why.field().filter(|key| self.fields().iter().any(|(k, ..)| k == key)) {
+            self.open = which(key);
+            show_field(key, tx);
+        }
+        self.failed = Some(why);
+    }
+
     /// What to say under one field.
     fn wrong_with(&self, key: &str) -> Option<String> {
         if let Some(tried) = self.tried.as_ref().filter(|t| !t.ok && t.field.as_deref() == Some(key)) {
@@ -274,7 +283,7 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
     if let Some((key, label)) = form.missing() {
         form.open = which(&key);
         form.failed = Some(Failure::No { code: "empty".into(), said: format!("{label} is still empty."), field: Some(key.clone()) });
-        to_field(&key, tx);
+        show_field(&key, tx);
         return;
     }
     form.failed = None;
@@ -303,13 +312,13 @@ fn attempt(m: &mut Model, tx: &mut Tx, and_keep: bool) {
                 form.busy = false;
                 if let Some(key) = &tried.field {
                     form.open = which(key);
-                    to_field(key, tx);
+                    show_field(key, tx);
                 }
                 form.tried = Some(tried);
             }
             Err(why) => {
                 form.busy = false;
-                form.failed = Some(why);
+                form.refused(why, tx);
             }
         }
     });
@@ -365,7 +374,7 @@ fn keep(m: &mut Model, new: NewConnection) {
         Some(id) => asks::reconnect(id, &new),
         None => asks::connect(&new),
     };
-    m.api.send(ask, move |m, reply, _| {
+    m.api.send(ask, move |m, reply, tx| {
         let Some(form) = m.form.as_mut().filter(|f| f.part.id == new.part) else { return };
         form.busy = false;
         match reply {
@@ -391,7 +400,7 @@ fn keep(m: &mut Model, new: NewConnection) {
             }
             Err(why) => {
                 form.tried = None;
-                form.failed = Some(why);
+                form.refused(why, tx);
             }
         }
     });

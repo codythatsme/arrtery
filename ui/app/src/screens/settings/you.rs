@@ -2,7 +2,7 @@
 
 use super::super::page::{Page, missing};
 use super::super::setup::too_short;
-use super::sure;
+use super::{ask_first, sure};
 use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::Session;
@@ -188,12 +188,10 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
                     )
                     .child({
                         let this = this.clone();
-                        Button::new("end", "End it", Loud::Soft).small().label(format!("End it: the key for {}", k.name)).go(
-                            l,
-                            move |m: &mut Model| {
-                                m.desk.sure = Some(this.clone());
-                            },
-                        )
+                        Button::new("end", "End it", Loud::Soft)
+                            .small()
+                            .label(format!("End it: the key for {}", k.name))
+                            .go(l, move |m: &mut Model, tx: &mut Tx| ask_first(m, &this, tx))
                     });
                 let mut whole = col().key(this.clone()).w_full().py(14.0).gap(12.0).child(line);
                 if m.desk.sure.as_ref() == Some(&this) {
