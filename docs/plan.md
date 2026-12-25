@@ -99,6 +99,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 
 - One post is checked, repaired and unpacked at a time. A very large one makes a small one behind it wait, for an hour on a slow disk.
 - It unpacks when all of a download is there, and not while it comes in. So a packed film needs its room twice, and a minute or two more on a disk that turns.
+- There is one folder for films and one for shows. A library on several disks works with links or with something like mergerfs, and new titles always go to the disk of the folder itself: nobody can say which of several disks gets them (docs/folders.md). That a link leads to another disk is noticed for the folder of a title, and not for a season within it.
 - Whoever names another folder for downloads loses what is on its way, which is fetched anew, and has to clear away what is left in the old one.
 
 **What happens rarely**

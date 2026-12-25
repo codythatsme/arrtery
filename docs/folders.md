@@ -70,4 +70,11 @@ In Docker the disk has to be there *before* the container starts, or the contain
 
 **Films on one disk and shows on another** is fine: mount them as `/media/films` and `/media/tv` below one folder, and put downloads on the one that gets more. What crosses from one disk to the other is copied.
 
+**A library on several disks.** arrtery takes one folder for films and one for shows, and whatever is new goes straight into it. There are two ways to have more disks behind that:
+
+- Something that makes one folder of several disks, such as mergerfs, a pool of the NAS, or LVM. arrtery sees one large disk, and nothing else has to be said. This is the better way.
+- Links: the folder with shows holds links to folders that are on other disks. arrtery follows them. What comes for a title whose folder is such a link goes to the disk behind it, and arrtery looks how much room there is before it fetches anything. A title that has no folder yet gets one in the folder itself, never behind a link. When that disk is full arrtery fetches nothing new for it and says so. Move a few titles to another disk, leave links to them, and it goes on.
+
+arrtery cannot be given several folders with films, one for each disk.
+
 **On a NAS**, run arrtery on the NAS itself if you can. Over the network everything works as well, but every new film travels twice.
