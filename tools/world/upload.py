@@ -5,7 +5,8 @@ number, and the articles are as small as what is in them. A development build of
 because it says who made it. A post that is `whole` is really as large as it says: its noise is made while it is sent, a piece
 at a time.
 
-People have habits here as well. MOSSY hides every name: neither the list nor an article says what anything is called.
+People have habits here as well: some post RAR 5 in volumes, some RAR 4 with its old names, some 7z cut in pieces, and some
+the video as it is. MOSSY hides every name: neither the list nor an article says what anything is called.
 """
 import collections
 import hashlib
@@ -21,7 +22,7 @@ PIECES = 24                     # into so many a small post is cut, so that ther
 ESCAPED = bytes((i + 42) % 256 for i in range(256))
 LINE = re.compile(rb"(?s).{127}(?:=.|.)|.+")
 ID = re.compile(r"<([0-9a-f]{20})\.(\d+)\.(\d+)@world\.example>")
-HABITS = {"HARBR": "rar", "LANTRN": "rar", "KITE": "rar", "MOSSY": "rar", "CRUMB": "7z", "[Tansu]": "plain"}
+HABITS = {"LANTRN": "rar4", "MOSSY": "rar-shut", "CRUMB": "7z", "[Tansu]": "plain"}
 
 
 class Noise:
@@ -89,16 +90,15 @@ class Upload:
         total = sum(len(d) for _, d in content)
         password = post.password or ("nobody knows" if post.trouble == "locked" else "")
         kind = "plain" if post.whole and not password else post.box or HABITS.get(post.group, "rar")
-        if kind not in boxes.BOXES and (kind != "plain" or password):
-            kind = "zip"
+        if kind == "plain" and password:
+            kind = "rar"
         base = hashlib.md5((post.id + "hidden").encode()).hexdigest() if hidden else post.name
         if kind == "plain":
             files = [(n.rsplit("/", 1)[-1], d) for n, d in content]
         else:
-            made = boxes.BOXES[kind]([(n, d.read(0, len(d)) if isinstance(d, Rope) else d) for n, d in content], password, max(1, total // 11))
-            files = [(base + end, d) for end, d in made]
+            files = boxes.BOXES[kind]([(n, d.read(0, len(d)) if isinstance(d, Rope) else d) for n, d in content], base, password, max(5000, total // 11))
         # Its noise is not there to be counted with, and nobody posts these beside a video that lies there as it is.
-        mend = [] if kind == "plain" or post.whole else [(base + end, d) for end, d in boxes.repair(files)]
+        mend = [] if kind == "plain" or post.whole else boxes.repair(files, base)
         if hidden:
             files, mend = ([(hashlib.md5((base + n).encode()).hexdigest(), d) for n, d in some] for some in (files, mend))
         grain = ARTICLE if post.whole else max(2000, -(-sum(len(d) for _, d in files) // PIECES))

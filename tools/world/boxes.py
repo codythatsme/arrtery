@@ -1,64 +1,29 @@
-"""What people put their files into before they post them: archives, and what repairs them.
+"""What people put their files into before they post them, and what they post beside it to mend it.
 
-`BOXES` has one maker for each kind of archive: (files, password, volume) -> [(name of the volume without its beginning,
-bytes)]. `files` is [(name, bytes)]. `repair` makes what mends them. Whoever teaches this world another kind puts it in
-there, and into `HABITS` in upload.py whose habit it is.
+`BOXES` has a maker for each kind: (files, base, password, volume) -> [(name of a file, bytes)]. `files` is [(name, bytes)],
+`base` what all of it is called, and `volume` how large one file may be. How archives look inside is in archives.py, and what
+is there for repairs in par2.py.
 """
-import struct
-import zlib
-
-from . import par2
-
-CRC = [0] * 256
-for _i in range(256):
-    _c = _i
-    for _ in range(8):
-        _c = _c >> 1 ^ (0xEDB88320 if _c & 1 else 0)
-    CRC[_i] = _c
+from . import archives, par2
 
 
-def zipped(files, password="", volume=0):
-    """A zip as APPNOTE.TXT describes it, nothing in it made smaller. With a password it is locked in the old way, which is all
-    that everybody can open."""
-    out, index = [], []
-    at = 0
-    for name, data in files:
-        raw, crc = name.encode(), zlib.crc32(data)
-        flags = 0x800 | (1 if password else 0)
-        body = locked(data, password.encode(), crc) if password else data
-        # version, flags, stored, time, day, checksum, both sizes, length of the name, nothing extra
-        about = struct.pack("<HHHHHIIIHH", 20, flags, 0, 0x6000, 0x5D98, crc, len(body), len(data), len(raw), 0)
-        head = b"PK\x03\x04" + about + raw
-        index.append(b"PK\x01\x02" + struct.pack("<H", 20) + about + struct.pack("<HHHII", 0, 0, 0, 0, at) + raw)
-        out += [head, body]
-        at += len(head) + len(body)
-    table = b"".join(index)
-    out += [table, b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, len(index), len(index), len(table), at, 0)]
-    return [(".zip", b"".join(out))]
+def _all(rolls):
+    return [(name, roll if isinstance(roll, bytes) else roll.read(0, len(roll))) for name, roll in rolls]
 
 
-def locked(data, password, crc):
-    a, b, c = 0x12345678, 0x23456789, 0x34567890
-    table = CRC
-
-    def turn(a, b, c, byte):
-        a = a >> 8 ^ table[(a ^ byte) & 255]
-        b = ((b + (a & 255)) * 134775813 + 1) & 0xFFFFFFFF
-        return a, b, c >> 8 ^ table[(c ^ b >> 24) & 255]
-    for byte in password:
-        a, b, c = turn(a, b, c, byte)
-    out = bytearray()
-    # Twelve bytes that say nothing, and the last of them whether the password was right.
-    for byte in b"pretending.." [:11] + bytes([crc >> 24]) + data:
-        t = (c | 2) & 0xFFFF
-        out.append(byte ^ (t * (t ^ 1) >> 8 & 255))
-        a, b, c = turn(a, b, c, byte)
-    return bytes(out)
+BOXES = {
+    "rar": lambda files, base, password, volume: _all(archives.rar5(files, base, volume, password)),
+    # Behind a lock that hides the names of what is in it as well.
+    "rar-shut": lambda files, base, password, volume: _all(archives.rar5(files, base, volume, password, names=bool(password))),
+    # .rar, .r00, .r01, as it was done for twenty years.
+    "rar4": lambda files, base, password, volume: _all(archives.rar4(files, base, volume, password, old=True)),
+    # .7z.001, .7z.002
+    "7z": lambda files, base, password, volume: _all(archives.seven(files, base, password, how="copy", volume=volume)),
+    "zip": lambda files, base, password, volume: _all(archives.zipped(files, base, password)),
+}
 
 
-BOXES = {"zip": zipped}
-
-
-def repair(files):
-    """What people post beside an archive: enough to mend a tenth of it, in pieces of which a reader takes no more than it needs."""
-    return [(name[4:], data) for name, data in par2.create(files, base="post", block=par2.size_of_block(sum(len(d) for _, d in files), 60), recovery=9).items()]
+def repair(files, base):
+    """Enough to mend a sixth of it, in pieces of which a reader takes no more than it needs."""
+    block = par2.size_of_block(sum(len(d) for _, d in files), 60)
+    return list(par2.create(files, base=base, block=block, recovery=9).items())

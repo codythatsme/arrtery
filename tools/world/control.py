@@ -185,7 +185,7 @@ def packed(p, ask):
     """How it is wrapped up, and who says the word that opens it."""
     if ask.get("tells", "nzb") not in ("nzb", "site"):
         raise Wrong("the nzb tells the password, or the site does")
-    if ask.get("box", "plain") not in ["plain"] + list(boxes.BOXES):
+    if ask.get("box", "") not in ["", "plain"] + list(boxes.BOXES):
         raise Wrong("a post can be plain or in one of these: {}".format(", ".join(boxes.BOXES)))
     p.tells, p.box = ask.get("tells", p.tells), ask.get("box", p.box)
 
