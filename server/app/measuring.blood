@@ -42,19 +42,25 @@ fn measured(mine: Vec<arrtery.Name>, count: u64, home: str) -> OnList needs { na
 /// Specials are not counted, and nor is what has no day yet.
 fn episodes_out(x: arrtery.Facts, today: str) -> u64 { x.episodes.count({ e => e.season > 0 && e.airs != "" && arrtery.cut(e.airs, 0, std.num.min(e.airs.len(), 10)) <= today }) }
 
-/// What begins to come as soon as the first downloader is connected. `.None`: nothing that anybody would be surprised by.
-fn waiting_for_one() -> Option<str> needs { native.Db, Now } fails { native.DbTrouble } {
-    if store.connections()?.any({ c => is_grabber(c) }) { return .None }
-    let (q, now, films, episodes, bytes) = (store.quality()?, Now.seconds(), 0u64, 0u64, 0u64)
+/// Everything that is wanted, out, and not here.
+struct Wanting { films: u64 = 0, episodes: u64 = 0, bytes: u64 = 0 }
+fn all_wanted() -> Wanting needs { native.Db, Now } fails { native.DbTrouble } {
+    let (q, now, all) = (store.quality()?, Now.seconds(), Wanting {})
     for s in store.sought()? {
         let .Some(f) = store.folio(core.TitleId { n: s.id })? else { continue }
         let needed = core.needed(f.title, f.units, f.around, now)
         let units = f.units.filter({ u => needed.contains(u.id) })
-        if f.title.name.kind == .Film { films += units.len() } else { episodes += units.len() }
-        bytes = std.u64.saturating_add(bytes, core.likely_bytes(f.title, units, f.around.files, q.of(f.title.name.kind, f.title.choice), now))
+        if f.title.name.kind == .Film { all.films += units.len() } else { all.episodes += units.len() }
+        all.bytes = std.u64.saturating_add(all.bytes, core.likely_bytes(f.title, units, f.around.files, q.of(f.title.name.kind, f.title.choice), now))
     }
-    if bytes <= core.A_FEW_BYTES { return .None }
-    .Some("${how_many(films, episodes)} wait for a downloader, about ${core.said_bytes(bytes)} in all. arrtery begins to fetch them as soon as this one is connected.")
+    all
+}
+/// What begins to come as soon as the first downloader is connected. `.None`: nothing that anybody would be surprised by.
+fn waiting_for_one() -> Option<str> needs { native.Db, Now, Looking } fails { native.DbTrouble } {
+    if Looking.only() || store.connections()?.any({ c => is_grabber(c) }) { return .None }
+    let w = all_wanted()?
+    if w.bytes <= core.A_FEW_BYTES { return .None }
+    .Some("${how_many(w.films, w.episodes)} wait for a downloader, about ${core.said_bytes(w.bytes)} in all. arrtery begins to fetch them as soon as this one is connected.")
 }
 /// "3 films and 124 episodes".
 fn how_many(films: u64, episodes: u64) -> str {

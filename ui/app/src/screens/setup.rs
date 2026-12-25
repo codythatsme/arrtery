@@ -3,6 +3,7 @@
 use super::choices::{self, Draft};
 use super::connecting;
 use super::page::Page;
+use super::settings::looking;
 use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
@@ -505,7 +506,8 @@ fn folders(m: &Model, l: &Look) -> Page {
         key: "folders".into(),
         ask: "Where do your shows and films live?".into(),
         why: "Choose the folders your files are in now, or empty ones to start fresh. arrtery moves nothing that is already there.".into(),
-        body: choices::folders(m, l),
+        // It comes first, because it has to be said before anything is chosen.
+        body: col().w_full().gap(20.0).child(looking::first(m, l)).child(choices::folders(m, l)),
         main: Some(
             Button::new("main", "Continue", Loud::Main)
                 .full(true)
@@ -667,6 +669,12 @@ fn done(m: &Model, l: &Look) -> Page {
                 Some(why) => format!("Subtitles are not looked for yet. {}", why.trim_start_matches("Not yet: ")),
                 None => "Nothing looks for subtitles yet. Go back to connect something.".into(),
             },
+        );
+    }
+    if m.only_looks() {
+        line(
+            true,
+            "arrtery only looks for now, and changes nothing. It says what it would do, and Settings has the switch for that.".into(),
         );
     }
     Page {

@@ -4,6 +4,7 @@
 mod about;
 mod address;
 mod connection;
+pub mod looking;
 pub mod people;
 mod taste;
 mod upkeep;
@@ -76,6 +77,7 @@ impl Model {
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
             Corner::Address => self.load(asks::address(), |m| &mut m.address),
             Corner::Backups => self.load(asks::backups(), |m| &mut m.backups),
+            Corner::Looking => self.load(asks::looking(), |m| &mut m.looking),
             Corner::About => {
                 self.fetch_parts();
                 self.load(asks::updates(), |m| &mut m.updates);
@@ -231,6 +233,7 @@ pub fn corner(m: &Model, l: &Look, now: i64, corner: Corner) -> El {
         Corner::Keys => you::keys(m, l, now),
         Corner::Address => address::view(m, l),
         Corner::Backups => upkeep::backups(m, l, now),
+        Corner::Looking => looking::view(m, l),
         Corner::About => about::view(m, l),
     };
     sheet(m, l, page, "Back", |m: &mut Model, tx: &mut Tx| m.corner_back(tx))
@@ -649,6 +652,12 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
             name: "Backups".into(),
             second: backups.map_or_else(String::new, |b| upkeep::in_short(b, m, now)),
             snag: backups.and_then(|b| b.snag.as_ref()),
+        },
+        Line {
+            to: Corner::Looking,
+            name: "Only look".into(),
+            second: if m.only_looks() { "On. arrtery changes nothing" } else { "Off. arrtery does its work" }.into(),
+            snag: None,
         },
         Line { to: Corner::About, name: "About".into(), second: version, snag: None },
     ];

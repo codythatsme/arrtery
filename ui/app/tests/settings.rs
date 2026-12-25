@@ -624,3 +624,59 @@ fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
     press(&mut rt, "button", "Remove Usenet");
     see(&rt, "arrtery forgets your news servers and their passwords");
 }
+
+/// One switch, with what it starts said before it is turned back, and a word on every page while it is on.
+#[test]
+fn only_looking_is_one_switch_and_is_said_everywhere() {
+    let stage = Stage::new(&[
+        ("GET /api/state", Says::File("state.looking.json")),
+        ("GET /api/looking", Says::File("looking.only.json")),
+        ("PUT /api/looking", Says::File("looking.json")),
+    ]);
+    let mut rt = open(&stage, Route::Library);
+    for route in [Route::Home, Route::Requests, Route::Activity, Route::Settings, Route::Library] {
+        rt.update(move |m, _| m.turn_to(route.clone()));
+        settle(&mut rt);
+        see(&rt, "arrtery only looks, and changes nothing.");
+    }
+    press_starting(&mut rt, "link", "arrtery only looks, and changes nothing");
+    assert_eq!(rt.state.route, Route::Setting(Corner::Looking));
+    see(&rt, "arrtery only looks.");
+    press_starting(&mut rt, "switch", "Only look for now");
+    see(&rt, "arrtery begins to fetch 3 films and 41 episodes, about 96 GB in all.");
+    assert!(sent(&stage, Method::Put).is_empty(), "nothing begins before somebody has read what");
+    press(&mut rt, "button", "Not yet");
+    assert!(!sees(&rt, "Let it begin"));
+    press_starting(&mut rt, "switch", "Only look for now");
+    press(&mut rt, "button", "Let it begin");
+    let put = sent(&stage, Method::Put).remove(0);
+    assert_eq!((put.path.as_str(), put.body.unwrap()), ("/api/looking", json!({"only": false})));
+    see(&rt, "arrtery does its work.");
+    assert!(!sees(&rt, "changes nothing."));
+
+    // The other way there is nothing to be afraid of.
+    stage.say("PUT /api/looking", Says::File("looking.only.json"));
+    press_starting(&mut rt, "switch", "Only look for now");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"only": true}));
+    see(&rt, "arrtery only looks, and changes nothing.");
+}
+
+/// Whoever wants nothing changed can say so before arrtery is shown a folder.
+#[test]
+fn setup_asks_first_whether_to_only_look() {
+    let stage = Stage::new(&[
+        (
+            "GET /api/state",
+            Says::Body(
+                200,
+                json!({"version": "0.1.0", "setup": "folders", "signed_in": true, "only_look": false, "build": null}).to_string(),
+            ),
+        ),
+        ("GET /api/folders", Says::File("folders.empty.json")),
+        ("PUT /api/looking", Says::File("looking.only.json")),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    press_starting(&mut rt, "switch", "Only look for now");
+    assert_eq!(sent(&stage, Method::Put).pop().unwrap().body.unwrap(), json!({"only": true}));
+    assert!(rt.state.only_looks());
+}

@@ -57,7 +57,7 @@ fn trust(kit: arrtery.Kit) -> arrtery.Trust {
 fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Option<arrtery.Answer> needs { arrtery.Web } fails { arrtery.Snag } {
     let all = headers(kit, kit.setting("token"))
     all.append_cloned(more)
-    let a = arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "${at(kit)}$path", headers: all, most: 67_108_864, trust: trust(kit) }) catch {
+    let a = arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "${at(kit)}$path", headers: all, most: 67_108_864, trust: trust(kit), changes: method != "GET" }) catch {
         arrtery.Snag { cause: .Offline, said, until } => fail arrtery.Snag { cause: .Offline, said: "$said Is Plex running, and is that its address?", until }
         s => fail s
     }
@@ -70,7 +70,7 @@ fn send(kit: arrtery.Kit, method: str, path: str, more: Vec<arrtery.Pair>) -> Op
 /// owner is told to sign in again they should know that they are at the wrong door.
 fn or_stranger(kit: arrtery.Kit, s: arrtery.Snag) -> arrtery.Snag needs { arrtery.Web } {
     if s.cause != .Login && s.cause != .Unclear { return s.clone() }
-    let a = arrtery.Web.send(arrtery.Ask { url: "${at(kit)}/identity", headers: headers(kit, ""), wait_ms: 10_000, trust: trust(kit) }) catch { arrtery.Snag { .. } => return s.clone() }
+    let a = arrtery.Web.send(arrtery.Ask { url: "${at(kit)}/identity", headers: headers(kit, ""), wait_ms: 10_000, trust: trust(kit), changes: false }) catch { arrtery.Snag { .. } => return s.clone() }
     let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => return not_plex() }
     if a.status == 200 && doc.root().get("MediaContainer") is .Some(c) && arrtery.text(c, "machineIdentifier") != "" { s.clone() } else { not_plex() }
 }

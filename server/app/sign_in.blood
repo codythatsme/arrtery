@@ -61,7 +61,7 @@ const FIRST_HOUR: u64 = 3_600
 @derive(std.Json, Eq, Show) struct SignedIn { name: str }
 @derive(std.Json, Copy, Eq, Show) struct Nothing {}
 /// `build` is for the owner alone: which arrtery exactly, and on what.
-@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool, build: Option<BuildSaid> }
+@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool, only_look: Option<bool>, build: Option<BuildSaid> }
 
 /// Whoever sent a request, once they showed who they are.
 @derive(Eq, Show) pub struct Caller {
@@ -177,9 +177,9 @@ pub fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied
 
 // ---- setting up
 
-pub fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db } fails { native.DbTrouble } {
+pub fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, Looking } fails { native.DbTrouble } {
     let owner = caller is .Some(c) && !c.read_only
-    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), build: if owner { .Some(build.clone()) } else { .None } })
+    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), only_look: if caller is .Some(_) { .Some(Looking.only()) } else { .None }, build: if owner { .Some(build.clone()) } else { .None } })
 }
 
 pub fn make_owner(req: http.Request, cost: Cost) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbTrouble, No } {

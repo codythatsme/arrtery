@@ -104,7 +104,7 @@ fn place_in_line(o: core.Order) -> u64 {
     }
     step * 10_000_000_000_000 + core.rank_of(o.urgency) * 1_000_000_000_000 + std.num.min(o.id.n, 900_000_000_000)
 }
-fn order_said(o: core.Order, f: store.Folio, a: core.Around, ahead: u64, running: Vec<core.Order>) -> OrderSaid needs { Desks } {
+fn order_said(o: core.Order, f: store.Folio, a: core.Around, ahead: u64, running: Vec<core.Order>) -> OrderSaid needs { Desks, Looking } {
     let s = core.status_of(o, a) ?? core.Status { is: .Ordered, said: "" }
     let (got, bytes): (u64, u64) = if o.job is .Some(j) { (j.got, if j.bytes > 0 { j.bytes } else { o.bytes }) } else { (0, o.bytes) }
     let snag = snag_on(o, a, ahead)
@@ -134,8 +134,9 @@ fn rate_of(o: core.Order) -> Option<u64> needs { Desks } {
     if !(j.state is .Working { .. }) || rate < 1_000 || j.bytes <= j.got { .None } else { .Some(rate) }
 }
 /// What an order waits for.
-fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> {
+fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> needs { Looking } {
     if o.is_lost() { return .None }
+    if Looking.only() { return .Some(arrtery.Snag { cause: .Paused, said: "arrtery only looks for now. This goes on as soon as it may do more." }) }
     if o.stage == .Asked {
         if a.desks.find({ d => d.id == o.grabber }) is .Some(d) && d.snag is .Some(s) { return .Some(s.clone()) }
         if o.hitch is .Some(h) { return .Some(h.clone()) }
@@ -148,8 +149,8 @@ fn things_ahead(n: u64) -> str { if n == 0 { "It is next." } else if n == 1 { "O
 
 /// What is being looked for, what is due first at the top. Episodes of one season about which the same is true are one
 /// line, and no title has more than a few, so that a show of years leaves room for the others. `more`: titles beyond these.
-struct Looking { next: Vec<NextSaid>, more: u64 }
-fn still_looking(ab: store.Abroad, now: u64) -> Looking needs { Asking, store.Glances } fails { native.DbTrouble } {
+struct StillLooking { next: Vec<NextSaid>, more: u64 }
+fn still_looking(ab: store.Abroad, now: u64) -> StillLooking needs { Asking, store.Glances } fails { native.DbTrouble } {
     let all = store.sought()?
     let known = store.Glances.of(all.map({ t => (t.id, t.changed) }), ab, now)?
     let some = all.filter({ t => known.get_view(t.id) is .Some(g) && g.wanted > 0 }).map({ t => t.id })
@@ -160,7 +161,7 @@ fn still_looking(ab: store.Abroad, now: u64) -> Looking needs { Asking, store.Gl
         if !rows.is_empty() { titles.push(rows) }
     }
     let shown = fair_share(titles, NEXT_AT_ONCE)
-    Looking { more: some.len() - std.num.min(some.len(), std.num.min(titles.len(), NEXT_AT_ONCE)), next: shown.map({ x => x.1.clone() }) }
+    StillLooking { more: some.len() - std.num.min(some.len(), std.num.min(titles.len(), NEXT_AT_ONCE)), next: shown.map({ x => x.1.clone() }) }
 }
 /// Units of one title that are looked for, and what is true of all of them.
 struct Pile { season: Option<u32>, gist: str, said: str, next_try: Option<u64>, units: Vec<core.UnitId> }
@@ -211,6 +212,7 @@ fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, 
 }
 
 fn drop_order(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
+    may_act()?
     let text = req.param(0) ?? ""
     let nobody = No { status: 404, code: "nothing", said: "That is not being fetched any more." }
     let id = core.OrderId { n: if text.starts_with("o") { number_from(text[1..]) ?? { fail nobody } } else { fail nobody } }
@@ -285,6 +287,7 @@ fn reasons(v: core.Verdict) -> str {
 
 @derive(std.Json) struct PickAsked { unit: u64, offer: str }
 fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.DbTrouble, No } {
+    may_act()?
     let p = body_of<PickAsked>(req)?
     let unit = core.UnitId { n: p.unit }
     let t = store.title_of(unit)? ?? { fail No { status: 404, code: "nothing", said: "arrtery does not have this one.", field: "unit" } }
@@ -314,6 +317,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
 /// Not this copy. What is on its way for it is stopped, and the post of what is here is not fetched again. The file stays
 /// until another has come.
 fn another(req: http.Request) -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag, No } {
+    may_act()?
     let (unit, f) = unit_in(req)?
     if !not_this_copy(f, unit)? { fail No { status: 409, code: "nothing_yet", said: "There is no copy of this yet." } }
     Bell.changed(["titles", "orders", "title:${f.title.id.n}", "offers:${unit.n}"])
@@ -393,7 +397,7 @@ fn answer_stray(req: http.Request) -> http.Response needs { Asking, core.Ledger 
     let j = t.strays.find({ j => j.id == job }) ?? { fail nobody }
     let a = body_of<StrayAsked>(req)?
     let now = Now.seconds()
-    if a.what == "file" { file_stray(core.ConnectionId { n: desk }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "It is file or forget.") }
+    if a.what == "file" { may_act()?; file_stray(core.ConnectionId { n: desk }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "It is file or forget.") }
     store.settle_stray(desk, job, now)?
     t.strays.retain({ x => x.id != job })
     Desks.put(t)
@@ -600,6 +604,7 @@ fn answer_suggestion(req: http.Request) -> http.Response needs { Asking } fails 
     let id = number_from(req.param(0) ?? "") ?? 0
     let a = body_of<SuggestionAnswer>(req)?
     if a.what != "yes" && a.what != "no" { fail bad("do", "It is yes or no.") }
+    if a.what == "yes" { may_act()? }
     let t = store.answer_suggestion(id, a.what == "yes", Now.seconds())? ?? { fail No { status: 404, code: "nothing", said: "That is settled already." } }
     Calls.wake(SEEK_NOW)
     Bell.changed(["suggestions", "orders", "title:${t.n}"])

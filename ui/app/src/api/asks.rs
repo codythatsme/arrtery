@@ -238,6 +238,12 @@ pub fn take_subtitles(unit: u64, id: &str, language: &str) -> Ask<Done> {
 pub fn wrong_subtitles(track: u64) -> Ask<Done> {
     post(format!("/api/tracks/{track}"), json!({"do": "wrong"}))
 }
+pub fn looking() -> Ask<OnlyLook> {
+    get("/api/looking")
+}
+pub fn only_look(only: bool) -> Ask<OnlyLook> {
+    put("/api/looking", json!({"only": only}))
+}
 pub fn advanced() -> Ask<Advanced> {
     get("/api/advanced")
 }

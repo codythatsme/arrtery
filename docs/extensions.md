@@ -63,7 +63,8 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 - **Several of one thing**, such as two doorbells that ring together: name it in the part, `several: "Doorbell"`, and mark the settings that are asked of `each`. `kit.how_many("address")` says how many there are, and `kit.setting_of("address", 2)` is the second one's.
 - **`Kit`** has what was typed, and a folder of your own (`kit.home`) for what may get lost.
 - **`arrtery.Web`** is the only way out. It checks certificates, ends in time, and never puts a secret into what it reports.
-- **When something goes wrong** there are two things to say. A `Snag` is trouble on our side: `cause` decides whether arrtery waits, asks the owner or tries again later, and `said` is shown as it is, so write it for somebody who has never run a server. A `Fault` is about one upload that is no good. Only what fetches or hands over uploads has that one.
+- **A request that only asks says `changes: false`.** Somebody may have told arrtery to [only look](architecture.md#only-looking), and then no other request is sent. Whatever leaves everything over there as it was is one that asks, signing in included.
+- **When something goes wrong** there are two things to say. A `Snag` is trouble on our side: `cause` decides whether arrtery waits, asks the owner or tries again later, and `said` is shown as it is, so write it for somebody who has never run a server. A `Fault` is about one upload that is no good. Only what fetches or hands over uploads has that one. When parts did not come because somebody who may have them could not be asked, that is the flaw `Unasked`: the upload may be fine tomorrow.
 
 | Role | The service you fill in | Look at |
 |---|---|---|

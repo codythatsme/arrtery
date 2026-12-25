@@ -18,9 +18,9 @@ struct Caller {
 }
 
 /// Dials, and signs in, within so much time. Whatever goes wrong, nothing stays open.
-fn dial(s: Server, wait_ms: u64) -> Caller needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+fn dial(s: Server, wait_ms: u64, on_trial: bool) -> Caller needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
     let end = std.sys.Clock.now() + wait_ms * 1_000_000
-    let wire = arrtery.Line.open(arrtery.Dial { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms }) catch { e => fail barrier_of(e) }
+    let wire = arrtery.Line.open(arrtery.Dial { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms, on_trial }) catch { e => fail barrier_of(e) }
     let c = Caller { wire, ear: Vec.filled(EAR, 0), until: end }
     let r: Result<(), Barrier> = try c.sign_in(s, end)
     if r is .Err(b) {

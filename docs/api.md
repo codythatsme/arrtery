@@ -16,7 +16,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 
 | | | |
 |---|---|---|
-| `GET` | `/api/state` | `{version, setup, signed_in, build}`. Open to anyone, but for `build`: what this arrtery was made from (`commit`, `made`), what it runs on and which libraries it uses, for a report when something is wrong. It is null for strangers and for keys that may only look, and its `commit` and `made` are when somebody built it by hand. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
+| `GET` | `/api/state` | `{version, setup, signed_in, only_look, build}`. `only_look` says whether arrtery [only looks](architecture.md#only-looking), and is null for strangers. Open to anyone, but for `build`: what this arrtery was made from (`commit`, `made`), what it runs on and which libraries it uses, for a report when something is wrong. It is null for strangers and for keys that may only look, and its `commit` and `made` are when somebody built it by hand. `setup` is `"owner"`, `"folders"`, `"media_server"`, `"source"`, `"grabber"`, `"quality"`, `"subtitles"` or `"done"`, in that order. |
 | `POST` | `/api/setup/owner` | `{name, password}`. Only before there is an owner, and only in the first hour after a start: later it is a 403 `too_late` that says to restart arrtery. Signs in. |
 | `POST` | `/api/setup/step` | `{at}`. Remembers how far setup got. `"done"` ends it, and nothing begins it again. |
 | `POST` | `/api/session` | `{name, password}`. After a few wrong tries it is a 429 `slow_down`, for a minute at most. |
@@ -29,6 +29,7 @@ The app uses this and nothing else, so anything the app can do, a script can do.
 | | | |
 |---|---|---|
 | `GET PUT` | `/api/folders` | `{tv, films}`: a path each, or null, and always both. Both answer with what was found in each: writable, free space, how many videos. While `counting`, that number still grows, and `changed` with `folders` says when. A folder that cannot be used is a 422 with its `field`, and nothing is changed. The same path again leaves a folder that is away alone; `anew: ["films"]` says that its disk was replaced and what is there now is right, and `sure: ["films"]` that there are films in it, whatever it looks like. Both can change places in one request. What was known of a folder is forgotten when another one takes its place and does not have it, or when it becomes null. |
+| `GET PUT` | `/api/looking` | Whether arrtery only looks and changes nothing: `{only, fixed, begins}`. `PUT {only}`. When it was started that way it is `fixed`, and `PUT {only: false}` a 409 `fixed`. `begins` says how much it begins to fetch as soon as it may, when there is anything. While it is on, whatever would change a file, a download or a program is a 409 `only_look`; what people ask for is kept. |
 | `GET` | `/api/browse?path=` | Folders on the server, for picking one. Without a `path` it begins where whoever installed arrtery said (`ARRTERY_MEDIA`), or at the top. Hidden ones, and what systems leave lying around, are left out. |
 | `POST` | `/api/browse` | `{path, names: ["films", "tv"]}`: makes these folders inside `path`, and answers what is there then. One that is there already is as good. A 422 with its `field` says why not. |
 | `GET` | `/api/parts` | Everything that can be connected, with its settings form. `not_yet` says why one is of no use with this version. `several` names what one connection may have more than one of, such as `News server`: the settings that are `each` are asked of every one. That of the first is called by its `key`, that of the second `key.2`, and so on up to nine. |
@@ -105,7 +106,7 @@ A unit's `status` is one of `unwanted`, `not_out`, `wanted`, `ordered`, `fetchin
 | `POST` | `/api/suggestions/{id}` | `{do: "yes" \| "no"}`. After a no only something sharper is suggested. |
 | `GET` | `/api/news?after=` | What happened, newest first. |
 | `GET` | `/api/health` | Every connection and root, and its snag if it has one. `backups` says when the last one was made that is whole, and why there is none since. |
-| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `subtitles:<unit>`, `questions`, `strays`, `suggestions`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters`, `keys`, `backups` and `updates`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
+| `GET` | `/api/events` | Server-sent events. `changed` with `{what: ["orders", "title:12"]}`: fetch those again. The words are `orders`, `wants`, `news`, `overview`, `titles`, `title:<id>`, `offers:<unit>`, `subtitles:<unit>`, `questions`, `strays`, `suggestions`, `plays`, `find`, `recognition`, `health`, `connections`, `folders`, `quality`, `languages`, `requesters`, `keys`, `backups`, `updates` and `state`. `playing` carries `/api/now`, every few seconds while somebody watches and once more when nobody does. A comment at least every half minute keeps the line open. |
 
 ## Looking from outside
 
@@ -119,6 +120,8 @@ For a screen on the wall, or a home that dims the lights when a film begins. Mak
 | `/api/orders` `/api/news` | what is on its way, and what happened |
 | `/api/health` | whether everything works |
 | `/api/events` `/api/state` | |
+
+Where a file or a folder is, it does not hear: a `path` in these answers is only the last name of it.
 
 **`/api/now`, `/api/health` and `/api/events` are kept stable from now on**: what is in their answers stays there and means the same. More may be added, so pass over what you do not know.
 

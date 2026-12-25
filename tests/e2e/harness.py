@@ -235,12 +235,26 @@ class Server:
         except FileNotFoundError:
             return []
 
+    def is_watched(self):
+        """From the next start on everything it changes on a disk outside its own folder, or tries to, is remembered: see see_all.c."""
+        self.env.update(SEE_HOME=self.home, SEE_LOG=os.path.join(os.path.dirname(self.home), "see_all.log"))
+        self.between("see_all")
+
+    def changed(self):
+        """What that was, such as "open /…/film.mkv". The strings of a test are not arrtery's doing."""
+        try:
+            with open(self.env["SEE_LOG"], errors="replace") as f:
+                return [line for line in f.read().splitlines() if "/strings" not in line]
+        except FileNotFoundError:
+            return []
+
     def between(self, name):
         """Puts tests/e2e/<name>.c between the server and its libc. The server is built with clang, so there is one."""
         lib = os.path.join(os.path.dirname(self.home), name + ".so")
         mac = sys.platform == "darwin"
         subprocess.run(["clang", "-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib, str(pathlib.Path(__file__).with_name(name + ".c"))] + ([] if mac else ["-ldl"]), check=True)
-        self.env["DYLD_INSERT_LIBRARIES" if mac else "LD_PRELOAD"] = lib
+        which = "DYLD_INSERT_LIBRARIES" if mac else "LD_PRELOAD"
+        self.env[which] = ":".join([lib] + [x for x in self.env.get(which, "").split(":") if x and x != lib])
 
     def start(self, wait=20):
         self.running = Process("arrtery", [BIN], self.env, self.log)

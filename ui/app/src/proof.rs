@@ -503,6 +503,14 @@ fn two_sources() -> String {
     all["connections"].as_array_mut().unwrap().push(more);
     all.to_string()
 }
+/// News while arrtery only looks.
+fn would_have() -> String {
+    let mut all = example("news.json");
+    let first = &mut all["news"][0];
+    first["kind"] = "would".into();
+    first["said"] = "arrtery would have asked SABnzbd for this copy: “Salt.and.Satellites.2024.1080p.WEB.H264-EXAMPLE”, 6.4 GB.".into(); // check: invented
+    all.to_string()
+}
 fn search_for(m: &mut Model, words: &str) {
     m.search = TextEdit::new(words);
     m.look_for();
@@ -538,6 +546,7 @@ pub fn scenes() -> Vec<Scene> {
         setup("setup-1-owner", Step::Owner),
         setup("setup-2-folders-none", Step::Folders).with("GET /api/folders", Says::File("folders.empty.json")),
         setup("setup-2-folders", Step::Folders),
+        setup("setup-2-folders-looking", Step::Folders).act(|m, _| m.server.value.as_mut().unwrap().only_look = Some(true)),
         setup("setup-2-folders-pick", Step::Folders).act(|m, _| m.pick(Kind::Show, None)),
         setup("setup-2-folders-pick-nothing", Step::Folders)
             .with("GET /api/folders", Says::File("folders.empty.json"))
@@ -836,6 +845,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-languages-new", Route::Setting(Corner::Languages)).act(|m, _| m.draft.languages = Some(vec!["en".into(), "nl".into(), "fr".into()])),
         Scene::new("settings-languages-more", Route::Setting(Corner::Languages)).act(|m, _| m.hand.turn("finer")).tall(1900.0, 1500.0),
         Scene::new("settings-advanced", Route::Setting(Corner::Advanced)),
+        Scene::new("settings-looking", Route::Setting(Corner::Looking)),
+        Scene::new("settings-looking-only", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.looking.json")).with("GET /api/looking", Says::File("looking.only.json")).act(|m, _| m.desk.sure = Some("looking".into())),
+        Scene::new("settings-looking-fixed", Route::Setting(Corner::Looking)).with("GET /api/state", Says::File("state.looking.json")).with("GET /api/looking", Says::File("looking.fixed.json")),
+        Scene::new("only-looks", Route::Activity).with("GET /api/state", Says::File("state.looking.json")).with("GET /api/news", Says::Body(200, would_have())),
         Scene::new("settings-people", Route::Setting(Corner::People)),
         Scene::new("settings-people-same", Route::Setting(Corner::People)).act(|m, _| m.desk.sure = Some("same-5".into())).tall(1000.0, 800.0),
         Scene::new("settings-people-none", Route::Setting(Corner::People)).with("GET /api/requesters", Says::Body(200, r#"{"requesters":[]}"#.into())),

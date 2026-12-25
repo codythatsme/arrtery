@@ -109,6 +109,7 @@ pub enum Corner {
     Quality,
     Languages,
     Advanced,
+    Looking,
     People,
     Password,
     Keys,
@@ -126,11 +127,12 @@ const ROLES: [(Role, &str); 7] = [
     (Role::Notifier, "notifier"),
     (Role::Catalogue, "catalogue"),
 ];
-const CORNERS: [(Corner, &str); 10] = [
+const CORNERS: [(Corner, &str); 11] = [
     (Corner::Folders, "folders"),
     (Corner::Quality, "quality"),
     (Corner::Languages, "languages"),
     (Corner::Advanced, "advanced"),
+    (Corner::Looking, "looking"),
     (Corner::People, "people"),
     (Corner::Password, "password"),
     (Corner::Keys, "keys"),
@@ -313,6 +315,7 @@ pub struct Model {
     pub address: Slot<Address>,
     pub backups: Slot<Backups>,
     pub updates: Slot<Updates>,
+    pub looking: Slot<OnlyLook>,
     pub recognition: Slot<Recognition>,
     /// Everything there is by the words in the search, and one of those.
     pub finds: Slot<Finds>,
@@ -405,6 +408,7 @@ impl Model {
             advanced: Slot::default(),
             backups: Slot::default(),
             updates: Slot::default(),
+            looking: Slot::default(),
             requesters: Slot::default(),
             keys: Slot::default(),
             owner: Slot::default(),
@@ -563,6 +567,7 @@ impl Model {
                 Corner::Keys => old(&self.keys),
                 Corner::Address => old(&self.address),
                 Corner::Backups => old(&self.backups),
+                Corner::Looking => old(&self.looking),
                 Corner::Password | Corner::About => false,
             },
         }
@@ -1095,6 +1100,10 @@ impl Model {
         if has("wants") {
             self.fetch_wants(true);
         }
+        // Somebody turned that switch on another page.
+        if has("state") {
+            self.ask_server();
+        }
         if has("health") || has("connections") || has("folders") {
             self.fetch_health(true);
         }
@@ -1163,7 +1172,7 @@ impl Model {
             self.fetch_subtitles(unit);
         }
         if on.tab() == Route::Settings
-            && ["connections", "folders", "quality", "languages", "requesters", "keys", "backups", "updates"].into_iter().any(has)
+            && ["connections", "folders", "quality", "languages", "requesters", "keys", "backups", "updates", "state"].into_iter().any(has)
         {
             self.visit(false);
         }

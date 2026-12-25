@@ -1,0 +1,151 @@
+/// Whether arrtery only looks. Then it reads, asks, and says what it would do, and changes nothing outside its own folder: no
+/// file, no order, nothing at a media server, and no message. For whoever has a library already, and other programs that look
+/// after it, and wants to see first.
+///
+/// One switch says so. It is enforced here, below everything else, at the few places where files are changed and requests leave.
+/// Whatever stands above them asks `Looking` as well, but only to keep arrtery from trying in vain, and to say what it would have
+/// done. A new part of arrtery that knows nothing of all this is stopped all the same.
+namespace app
+
+pub shareable service Looking {
+    fn only() -> bool
+    /// Whoever started arrtery said so, and no page takes it back.
+    fn fixed() -> bool
+    fn set(on: bool)
+}
+/// Until somebody has read what the owner said, it only looks.
+pub layer Looking.Said(fixed: bool): Looking {
+    let on: std.sync.Atomic<bool> = std.sync.Atomic.new(true)
+    fn only() -> bool { fixed || on.load(.SeqCst) }
+    fn fixed() -> bool { fixed }
+    fn set(only: bool) { on.store(only, .SeqCst) }
+}
+/// Where the owner's word is kept.
+const ONLY_LOOK: str = "only look"
+const ONLY_LOOKS: str = "arrtery only looks for now, and changes nothing."
+fn read_looking() needs { native.Db, Looking } fails { native.DbTrouble } {
+    Looking.set(store.setting(ONLY_LOOK)? is .Some(_))
+    looked_before()?
+}
+/// Whatever arrtery said it would do is to be looked for at once when it may do more, also when it was started another way.
+const ONLY_LOOKED: str = "only looked"
+fn looked_before() needs { native.Db, Looking } fails { native.DbTrouble } {
+    if Looking.only() { return store.set(ONLY_LOOKED, "yes")? }
+    if store.setting(ONLY_LOOKED)? is .None { return }
+    store.look_again_since(0)?
+    store.unset(ONLY_LOOKED)?
+}
+
+/// For requests that ask for something to be done which arrtery does not do while it only looks.
+fn may_act() needs { Looking } fails { No } {
+    if !Looking.only() { return }
+    fail No { status: 409, code: "only_look", said: "arrtery only looks for now, so it does not do this. ${if Looking.fixed() { "It was started that way, with --only-look." } else { "You can change that in Settings." }}" }
+}
+
+// ---- in Settings
+
+/// `fixed`: it was started that way, and only starting it otherwise changes that. `begins`: what arrtery begins to do as soon as it
+/// may do more, for whoever is about to say so.
+@derive(std.Json) struct LookingSaid { only: bool, fixed: bool, begins: Option<str> }
+@derive(std.Json) struct LookingTyped { only: bool }
+
+fn looking() -> http.Response needs { native.Db, Looking, Now } fails { native.DbTrouble } {
+    let begins: Option<str> = if Looking.only() && !Looking.fixed() { what_begins()? } else { .None }
+    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins })
+}
+fn what_begins() -> Option<str> needs { native.Db, Now } fails { native.DbTrouble } {
+    let w = all_wanted()?
+    let all = how_many(w.films, w.episodes)
+    if all == "" || !store.connections()?.any({ c => is_grabber(c) }) { return .None }
+    .Some("arrtery begins to fetch $all, about ${core.said_bytes(w.bytes)} in all.")
+}
+fn set_looking(req: http.Request) -> http.Response needs { native.Db, Looking, Calls, Roots, Errands, Texts, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble, No } {
+    let only = body_of<LookingTyped>(req)?.only
+    if Looking.fixed() && !only { fail No { status: 409, code: "fixed", said: "arrtery was started with --only-look. Start it without that, and it does more." } }
+    if only == Looking.only() { return looking()? }
+    // First written down: after a power cut it is what the owner said last.
+    if only { store.set(ONLY_LOOK, "yes")? } else { store.unset(ONLY_LOOK)? }
+    Looking.set(only)
+    note(if only { ONLY_LOOKS } else { "arrtery does its work again, and no longer only looks." })
+    looked_before()?
+    Calls.wake_all()
+    // They get the file by which arrtery knows them.
+    for id in ROOTS { Roots.look(id) }
+    Errands.wake(.Texts)
+    Texts.hurry()
+    Bell.changed(["state", "folders", "titles", "orders", "connections", "health", "backups"])
+    looking()?
+}
+
+// ---- where it is enforced
+
+/// arrtery's own folder and whatever is below it. All of arrtery writes such paths the same way, with the folder in front.
+fn is_own(home: str, path: str) -> bool { path == home || (path.starts_with("$home/") && !path.split("/").contains("..")) }
+
+/// Blood's own file calls. Reading goes through. A file that is open for writing was opened before the switch was turned, and
+/// whoever has it is told to stop.
+pub layer HandsOff(home: str): std.sys.Fs needs { std.sys.Fs, Looking } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.write(path, bytes)? }
+    fn remove(path: str) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.remove(path)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { leave_alone(home, from)?; leave_alone(home, to)?; std.sys.Fs.rename(from, to)? }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.create_dir_mode(path, mode)? }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.make_dir_all(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.remove_tree(path)? }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if !only_reads(how) { leave_alone(home, path)? }
+        std.sys.Fs.open(path, how)?
+    }
+    fn copy_file_with(from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } { leave_alone(home, to)?; std.sys.Fs.copy_file_with(from, to, opts)? }
+    fn symlink(target: str, link: str) fails { std.sys.IoError } { leave_alone(home, link)?; std.sys.Fs.symlink(target, link)? }
+    fn exchange(from: str, to: str) fails { std.sys.IoError } { leave_alone(home, from)?; leave_alone(home, to)?; std.sys.Fs.exchange(from, to)? }
+    fn set_times(path: str, atime: std.sys.FileTime, mtime: std.sys.FileTime) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.set_times(path, atime, mtime)? }
+    fn set_times_nofollow(path: str, atime: std.sys.FileTime, mtime: std.sys.FileTime) fails { std.sys.IoError } { leave_alone(home, path)?; std.sys.Fs.set_times_nofollow(path, atime, mtime)? }
+    // The same with paths that need not be text. Nobody here has any, so nobody misses them outside our folder.
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if !only_reads(how) { leave_os(home, path)? }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn write_os(path: std.path.OsPath, bytes: Vec<u8>) fails { std.sys.IoError } { leave_os(home, path)?; std.sys.Fs.write_os(path, bytes)? }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } { leave_os(home, path)?; std.sys.Fs.remove_os(path)? }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { leave_os(home, from)?; leave_os(home, to)?; std.sys.Fs.rename_os(from, to)? }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { leave_os(home, to)?; std.sys.Fs.link_os(from, to)? }
+    fn create_dir_mode_os(path: std.path.OsPath, mode: u32) fails { std.sys.IoError } { leave_os(home, path)?; std.sys.Fs.create_dir_mode_os(path, mode)? }
+    /// Or the system would be asked behind our back, by way of a folder that is only open for reading.
+    fn allow_native_child_mutations(dir: std.os.Fd) -> bool { !Looking.only() && std.sys.Fs.allow_native_child_mutations(dir) }
+    ..
+}
+fn only_reads(how: std.sys.OpenHow) -> bool { how is .Read | .ReadNonBlock | .ReadNonBlockNoFollow }
+fn leave_alone(home: str, path: str) needs { Looking } fails { std.sys.IoError } { if Looking.only() && !is_own(home, path) { fail std.sys.io(.Denied, path) } }
+fn leave_os(home: str, path: std.path.OsPath) needs { Looking } fails { std.sys.IoError } { leave_alone(home, std.text.from_utf8_lossy(path.view_of()))? }
+
+/// The disk calls that Blood does not have.
+pub layer HandsOffDisk(home: str): native.Disk needs { native.Disk, Looking } {
+    fn link(from: str, to: str) fails { native.DiskTrouble } { leave_disk(home, to)?; native.Disk.link(from, to)? }
+    fn rename(from: str, to: str, over: bool) fails { native.DiskTrouble } { leave_disk(home, from)?; leave_disk(home, to)?; native.Disk.rename(from, to, over)? }
+    fn settle(path: str) fails { native.DiskTrouble } { leave_disk(home, path)?; native.Disk.settle(path)? }
+    fn folder(path: str) -> bool fails { native.DiskTrouble } { leave_disk(home, path)?; native.Disk.folder(path)? }
+    fn fit(path: str) fails { native.DiskTrouble } { leave_disk(home, path)?; native.Disk.fit(path)? }
+    fn remove(path: str) -> bool fails { native.DiskTrouble } { leave_disk(home, path)?; native.Disk.remove(path)? }
+    fn copy_begin(from: str, to: str) -> native.Copying fails { native.DiskTrouble } { leave_disk(home, to)?; native.Disk.copy_begin(from, to)? }
+    fn copy_some(k: native.Copying, to: str, most: u64) -> u64 fails { native.DiskTrouble } { leave_disk(home, to)?; native.Disk.copy_some(k, to, most)? }
+    /// One that was going on when the switch was turned is closed, and what there is of it goes: nobody but arrtery has seen it.
+    fn copy_end(k: native.Copying, to: str, keep: bool) fails { native.DiskTrouble } { native.Disk.copy_end(k, to, keep && (is_own(home, to) || !Looking.only()))? }
+    ..
+}
+fn leave_disk(home: str, path: str) needs { Looking } fails { native.DiskTrouble } { if Looking.only() && !is_own(home, path) { fail native.DiskTrouble { why: .Refused, said: ONLY_LOOKS } } }
+
+/// Whatever goes to somebody else and does not say that it only asks.
+pub layer OnlyAsks: arrtery.Web needs { arrtery.Web, Looking } {
+    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+        if ask.changes && Looking.only() { fail arrtery.Snag { cause: .Paused, said: ONLY_LOOKS } }
+        arrtery.Web.send(ask)?
+    }
+}
+/// The lines of an engine, but for those that somebody opens to see whether they work.
+pub layer OnlyTries: arrtery.Line needs { arrtery.Line, Looking } {
+    fn open(to: arrtery.Dial) -> arrtery.Wire fails { arrtery.Snag } {
+        if !to.on_trial && Looking.only() { fail arrtery.Snag { cause: .Paused, said: ONLY_LOOKS } }
+        arrtery.Line.open(to)?
+    }
+    ..
+}

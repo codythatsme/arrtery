@@ -27,7 +27,7 @@ fn Client.ask(c: Client, mode: str, more: Vec<arrtery.Pair>) -> std.json.Value n
         form.push("&${p.key}=")
         std.enc.push_percent(mut form, p.value, .Component)
     }
-    c.send(arrtery.Pair { key: "Content-Type", value: "application/x-www-form-urlencoded" }, std.bytes.of_str(form))?
+    c.send(arrtery.Pair { key: "Content-Type", value: "application/x-www-form-urlencoded" }, std.bytes.of_str(form), changes(mode, more))?
 }
 /// One question with a file.
 fn Client.upload(c: Client, mode: str, more: Vec<arrtery.Pair>, field: str, name: str, file: Vec<u8>) -> std.json.Value needs { arrtery.Web } fails { arrtery.Snag } {
@@ -45,13 +45,18 @@ fn Client.upload(c: Client, mode: str, more: Vec<arrtery.Pair>, field: str, name
     b.push_str("--$line\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"$name.nzb\"\r\nContent-Type: application/x-nzb\r\n\r\n")
     b.push_bytes(file)
     b.push_str("\r\n--$line--\r\n")
-    c.send(arrtery.Pair { key: "Content-Type", value: "multipart/form-data; boundary=$line" }, std.bytes.Bytes.into_vec(move b))?
+    c.send(arrtery.Pair { key: "Content-Type", value: "multipart/form-data; boundary=$line" }, std.bytes.Bytes.into_vec(move b), true)?
 }
 
-fn Client.send(c: Client, kind: arrtery.Pair, body: Vec<u8>) -> std.json.Value needs { arrtery.Web } fails { arrtery.Snag } {
+/// Its list and its history are only shown, unless there is a `name` for what is to be done with them. To add nothing at all adds
+/// nothing.
+fn changes(mode: str, more: Vec<arrtery.Pair>) -> bool {
+    !(mode is "queue" | "history" | "warnings" | "get_cats" | "get_config" | "translate" | "addurl") || more.any({ p => p.key == "name" })
+}
+fn Client.send(c: Client, kind: arrtery.Pair, body: Vec<u8>, changes: bool) -> std.json.Value needs { arrtery.Web } fails { arrtery.Snag } {
     if c.api.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of SABnzbd is missing." } }
     // A history of years is large.
-    let ask = arrtery.Ask { method: "POST", url: c.api.clone(), headers: [kind.clone()], body: body.clone(), most: 67_108_864, trust: c.trust.clone() }
+    let ask = arrtery.Ask { method: "POST", url: c.api.clone(), headers: [kind.clone()], body: body.clone(), most: 67_108_864, trust: c.trust.clone(), changes }
     let a = try { arrtery.Web.send(ask)? } catch { arrtery.Snag { cause, said, until } => {
         // SABnzbd makes its own certificate, and nobody vouches for those.
         if said.contains("sha256//") { fail arrtery.Snag { cause, said: "$said. If this is your own SABnzbd, copy that into “Trust this certificate” here, all of it from sha256 to =", until } }
