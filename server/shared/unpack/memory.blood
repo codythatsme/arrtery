@@ -1,0 +1,80 @@
+/// A folder that is not on a disk: for tests, and for measuring how fast this package is by itself.
+namespace unpack
+
+pub struct Held { name: str, bytes: Vec<u8> }
+/// What it holds, and how it is to behave.
+pub struct Shelf {
+    came: Vec<Held> = []
+    made: Vec<Held> = []
+    keep: bool = true                 // false: what comes out is counted and thrown away
+    stop: u64 = 1_000_000_000         // `Stopped` at this `note`
+    room: u64 = 1_000_000_000_000     // the disk is full after so many bytes
+    notes: u64 = 0
+    put: u64 = 0
+    last: str = ""                    // the last work that was noted, when `keep`
+    wrong: Vec<str> = []              // what a disk would not have put up with
+}
+pub shareable service Memory {
+    /// All of it as it is now.
+    fn shelf() -> Shelf
+}
+pub layer Folder.InMemory(shelf: Shelf): Folder, Memory {
+    let all: std.sync.Mutex<Shelf> = taken_up(shelf)
+    defer let_go(move all)
+    fn size(file: File) -> u64 fails { Trouble } {
+        let n = all.with { mut s => s.size_of(file) }
+        let .Some(x) = n else { fail not_there(file.name) }
+        x
+    }
+    fn piece(file: File, at: u64, n: u64, mut into: std.bytes.Bytes) -> () fails { Trouble } {
+        let b = all.with { mut s => s.piece_of(file, at, n) }
+        let .Some(x) = b else { fail not_there(file.name) }
+        into.push_bytes(x)
+    }
+    fn make(name: str, _size: u64, goes_on: bool) -> () { all.with { mut s => s.make(name, goes_on) } }
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { Trouble } {
+        let fine = all.with { mut s => s.write(name, at, bytes) }
+        if !fine { fail Trouble { what: .Disk, said: "The disk is full." } }
+    }
+    fn remove(name: str) -> () { all.with { mut s => s.made.retain({ h => h.name != name }) } }
+    fn note(work: Work) -> () fails { Trouble } {
+        let on = all.with { mut s =>
+            s.notes += 1
+            if s.keep { s.last = work.write() }
+            s.notes < s.stop
+        }
+        if !on { fail Trouble { what: .Stopped, said: "Somebody stopped it." } }
+    }
+    fn shelf() -> Shelf { all.with { mut s => s.clone() } }
+}
+priv fn taken_up(shelf: Shelf) -> std.sync.Mutex<Shelf> { std.sync.Mutex.new(shelf.clone()) }
+priv fn let_go(move all: std.sync.Mutex<Shelf>) { let _ = std.sync.Mutex.into_inner(move all) }
+fn not_there(name: str) -> Trouble { Trouble { what: .Disk, said: "There is no such file.", file: name.clone() } }
+fn held(all: [Held], name: str) -> Option<u64> { all.find_index({ h => h.name == name }) }
+fn Shelf.size_of(s: Shelf, file: File) -> Option<u64> {
+    if file.made { return if held(s.made, file.name) is .Some(i) { .Some(s.made[i].bytes.len()) } else { .None } }
+    if held(s.came, file.name) is .Some(i) { .Some(s.came[i].bytes.len()) } else { .None }
+}
+fn Shelf.piece_of(s: Shelf, file: File, at: u64, n: u64) -> Option<Vec<u8>> {
+    if file.made { return if held(s.made, file.name) is .Some(i) { .Some(between(s.made[i].bytes, at, plus(at, n)).to_vec()) } else { .None } }
+    if held(s.came, file.name) is .Some(i) { .Some(between(s.came[i].bytes, at, plus(at, n)).to_vec()) } else { .None }
+}
+fn Shelf.make(mut s: Shelf, name: str, goes_on: bool) -> () {
+    let i = s.made.find_index({ h => h.name == name })
+    if goes_on && i is .None { s.wrong.push("$name should go on and is not there") }
+    if i is .None { s.made.push(Held { name: name.clone(), bytes: [] }) } else if !goes_on { s.made[i ?? 0].bytes.clear() }
+}
+fn Shelf.write(mut s: Shelf, name: str, at: u64, bytes: [u8]) -> bool {
+    s.put += bytes.len
+    if s.put > s.room { return false }
+    if !s.keep { return true }
+    let Some(i) = s.made.find_index({ h => h.name == name }) else {
+        s.wrong.push("$name was written to before it was made")
+        return true
+    }
+    if at > s.made[i].bytes.len() { s.wrong.push("$name got a hole at $at") }
+    // What stood there from before a crash is written over.
+    s.made[i].bytes.truncate(at)
+    s.made[i].bytes.append_copy(bytes.to_vec())
+    true
+}
