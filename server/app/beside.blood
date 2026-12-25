@@ -51,11 +51,13 @@ fn put_beside(p: store.OwnText, tail: str, text: str, now: u64) -> Option<store.
     }
     fail arrtery.Snag { cause: .Storage, said: "There are twenty subtitles of the same name in the library." }
 }
+/// What subtitles are called while they are written, that are to be `to`. `clear_halves` leaves those alone.
+fn half_of_text(to: str) -> str needs { native.Db, std.sys.Random } { half_name(my_name(), "subtitles", to) }
 /// A new file, whole or not at all. False: something has that name already.
 fn write_new(to: Spot, bytes: Vec<u8>) -> bool needs { native.Db, native.Disk, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
     to.stands()?
     let folder = to.folder()
-    let half = joined(folder, half_name(my_name(), "subtitles", to.path()))
+    let half = joined(folder, half_of_text(to.path()))
     try {
         if space_at(folder)?.refuses(bytes.len(), to.whose) is .Some(s) { fail s.clone() }
         let _ = native.Disk.remove(half)?
@@ -79,6 +81,9 @@ fn write_new(to: Spot, bytes: Vec<u8>) -> bool needs { native.Db, native.Disk, R
 /// folder that may only be read, and a disk that somebody else decides about, say so to nobody who only asks.
 fn try_beside(video: arrtery.Place) needs { native.Db, native.Disk, Puts, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
     let s = spot(video)?
+    // As full as arrtery lets a disk become, it takes nothing more, however small.
+    let room = space_at(s.folder()) catch { t => fail in_words(t, s.whose) }
+    if room.refuses(0, s.whose) is .Some(full) { fail full.clone() }
     let half = joined(s.folder(), half_name(my_name(), "a try", s.path()))
     let no = arrtery.Snag { cause: .Setup, said: "arrtery may not put anything beside this video. Give the user it runs as permission to write into the folder with your ${s.whose}." }
     std.sys.Fs.write(half, std.bytes.of_str("arrtery")) catch { std.sys.IoError { .. } => {
