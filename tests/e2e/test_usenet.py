@@ -124,6 +124,24 @@ class Articles(Ours):
         self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
 
 
+class InSecret(Ours):
+    """As nearly everybody has it: nobody on the way reads what is fetched, or the password."""
+    def test_a_film_comes_over_an_encrypted_line_and_no_stranger_is_believed(self):
+        paper = self.world("news", paper=1)["paper"]
+        secret = dict(plain="false", port=str(self.news_of()["tls_port"]))
+        # Whoever it is that answers there, nobody vouches for them. It is said as such, and the password stays here.
+        before = len(self.world.asked("news"))
+        t = self.api("POST", "/api/connections/try", {"part": "usenet", "settings": self.usenet.settings(**secret)})
+        self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
+        self.assertEqual(self.world.asked("news")[before:], [])
+        self.server.env["ARRTERY_PAPER"] = paper
+        self.server.restart()
+        self.servers(**secret)
+        self.world("news", hang_up=1)
+        self.ready(self.ask_for("copperwing"))
+        self.assertEqual(self.blamed(), [])
+
+
 class Servers(Ours):
     def test_one_that_goes_away_or_says_nothing_blames_no_upload(self):
         for how, title in (("away", "copperwing"), ("hang", "slow-thunder")):

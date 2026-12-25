@@ -163,7 +163,26 @@ class News(WorldCase):
         ours = self.world.post(p["id"])
         box = zipfile.ZipFile(io.BytesIO(next(d for n, d in got.items() if n.endswith(".zip"))))
         self.assertEqual([(n, box.read(n)) for n in box.namelist()], ours.files())
-        self.assertEqual(self.control("news")["given"][p["name"]], {"of": 24, "articles": 24, "again": 0})
+        self.assertEqual(self.control("news")["given"][p["name"]], {"of": 24, "articles": 24, "again": 0, "anew": 0})
+
+    def test_a_few_that_are_fetched_again_are_told_from_all_of_it(self):
+        p, files = self.post("slow thunder 1080p web-dl harbr")
+        ids = [i for f in files for i, _ in f]
+        given = lambda: self.control("news")["given"][p["name"]]
+        half = len(ids) // 2
+        for some in (ids, ids[:half], ids[half:]):
+            r = self.reader()
+            for i in some:
+                r.body(i)
+            r.line.close()
+            end = time.monotonic() + 5
+            while self.world.newsroom.conversations and time.monotonic() < end:
+                time.sleep(0.01)
+        self.assertEqual((given()["again"], given()["anew"]), (len(ids), 0), "after two ends")
+        r = self.reader()
+        for i in ids:
+            r.body(i)
+        self.assertEqual((given()["again"], given()["anew"]), (2 * len(ids), 1), "from the beginning")
 
     def test_what_is_there_to_mend_it_fits(self):
         """arrtery's own reader is held against these sets in server/shared/par2. Here: they are about these very files."""
