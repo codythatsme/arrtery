@@ -380,8 +380,11 @@ pub fn answer_lost(grabber: ConnectionId, removed: bool, now: u64) -> u64 needs 
 }
 /// The owner disconnected a grabber. Nobody is left to let these go, and no post is to blame.
 pub fn forget_grabber(grabber: ConnectionId, now: u64) -> () needs { Ledger } fails { arrtery.Snag } {
-    for o in Ledger.running(.Some(grabber))? {
-        let _ = change(o.id, .Some((.LetGo, "{it} was on its way, and its downloader was disconnected.")), now) { mut o =>
+    let all = Ledger.running(.Some(grabber))?
+    // A dozen seasons that waited there are one thing that happened, and not twelve.
+    let said = if all.len() == 1 { "{it} ${if all[0].units.len() > 1 { "were on their" } else { "was on its" }} way, and the downloader was disconnected." } else { "${all.len()} downloads were on their way, {it} among them, and their downloader was disconnected." }
+    for i in 0..all.len() {
+        let _ = change(all[i].id, if i == 0 { .Some((.LetGo, said.clone())) } else { .None }, now) { mut o =>
             o.stage = .Closed { how: .Unplaced }
             o.ended = now
             true
