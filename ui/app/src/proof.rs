@@ -376,6 +376,14 @@ fn between_seasons() -> String {
     show["said"] = format!("Everything that is out is here. Season {number} begins on 23 May 2027.").into();
     show.to_string()
 }
+/// A film that may be in a folder nobody can look into.
+fn unread_title() -> Says {
+    let mut film = example("title.wanted.json");
+    let said = "It may be in “Kids” in your folder, which arrtery cannot read. Only you can say whether to fetch it all the same.";
+    (film["said"], film["unit"]["said"]) = (said.into(), said.into());
+    film["unit"]["next_try"] = serde_json::Value::Null;
+    Says::Body(200, film.to_string())
+}
 /// Only this one of the questions there can be.
 fn one_question(n: usize) -> Says {
     let all = example("questions.json");
@@ -782,6 +790,8 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("questions-files", Route::Questions).with("GET /api/questions", one_question(3)),
         Scene::new("questions-name", Route::Questions).with("GET /api/questions", one_question(4)),
         Scene::new("questions-spoilt", Route::Questions).with("GET /api/questions", one_question(5)),
+        Scene::new("questions-unread", Route::Questions).with("GET /api/questions", one_question(6)),
+        Scene::new("title-unread", Route::Title(31)).with("GET /api/questions", one_question(6)).with("GET /api/titles/31", unread_title()),
         Scene::new("questions-refused", Route::Questions)
             .with("GET /api/questions", one_question(2))
             .with("POST /api/questions/d3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))

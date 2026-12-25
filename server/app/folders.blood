@@ -198,13 +198,14 @@ fn full_now(id: str) -> Option<SnagSaid> needs { native.Db, Roots } fails { nati
 }
 /// What is in a root and cannot be looked into. A folder that somebody else's program made under another user looks to whoever
 /// counts films as if it was not there.
-fn blind_said(id: str, all: Vec<str>) -> str {
+/// `anyway`: the owner said to go on without looking into one of them.
+fn blind_said(id: str, all: Vec<str>, anyway: bool) -> str {
     if all.is_empty() { return "" }
     let names = all.slice(0, std.num.min(all.len(), 3)).map({ b => "“$b”" })
     let rest = all.len() - names.len()
     let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { names[0] }
     let (what, it) = if all.len() == 1 { ("One folder or video", "it") } else { ("${all.len()} folders or videos", "them") }
-    "$what in the folder with your ${what_is_in(id)} could not be read, so arrtery does not know what is in $it: $which. Give the user arrtery runs as permission to read $it, or see whether a link leads nowhere. Nothing that may be in $it is fetched, and arrtery tries again by itself."
+    "$what in the folder with your ${what_is_in(id)} could not be read, so arrtery does not know what is in $it: $which. Give the user arrtery runs as permission to read $it, or see whether a link leads nowhere. ${if !anyway { "Nothing that may be in $it is fetched, and arrtery" } else if all.len() == 1 { "What you ask for is fetched all the same, as you said, and arrtery" } else { "Where you said so, what you ask for is fetched all the same. arrtery" }} tries again by itself."
 }
 fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbTrouble } {
     let out: Vec<RootHealth> = []
@@ -217,7 +218,7 @@ fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.D
             .Some(x) => .Some(snag_said(x))
             // Whoever went through all of it knows more than whoever looked in at the door.
             .None => if look is .Some(l) && l.away != "" { .Some(SnagSaid { cause: "storage", said: l.away.clone(), until: .None }) }
-                else if look is .Some(l) && l.blind > 0 { .Some(SnagSaid { cause: "storage", said: blind_said(r.id, store.blinds(r.id)?), until: .None }) }
+                else if look is .Some(l) && l.blind > 0 { .Some(SnagSaid { cause: "storage", said: blind_said(r.id, store.blinds(r.id)?, store.unread(r.id)?.any({ u => u.answer == .Some(true) })), until: .None }) }
                 else if s.full { full_now(r.id)? }
                 else if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: "setup", said: s.said.clone(), until: .None }) }
         }

@@ -263,6 +263,7 @@ fn every_question_is_asked_as_agreed() {
         asks::answer_want(69, true, None, Some(asks::Only::Latest)).raw,
         asks::answer_want(71, false, None, None).raw,
         asks::settle_question("w22", &Answer::GoOn(true)).raw,
+        asks::settle_question("bfilms", &Answer::GoOn(true)).raw,
         asks::same_person(5, 2).raw,
         asks::now().raw,
         asks::overview().raw,

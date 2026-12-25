@@ -65,6 +65,8 @@ impl Asked<'_> {
                     Doubt::Files => "Did you remove these files?".into(),
                     Doubt::Spoilt if q.title.is_some() => format!("No copy of {what} was any good"),
                     Doubt::Spoilt => "Too much came that was no good".into(),
+                    Doubt::Unread if q.count == 1 => "A folder cannot be read".into(),
+                    Doubt::Unread => "Some folders cannot be read".into(),
                     Doubt::Other => "Something needs a word from you".into(),
                 };
                 (title, q.said.clone())
@@ -102,6 +104,11 @@ impl Model {
             }
         }
         all
+    }
+    /// Whether this title waits because it may be in a folder that cannot be read, and only the owner can say to go on.
+    pub(super) fn question_about_folder(&self, t: &TitleDetail) -> Option<&Question> {
+        let said = t.said.as_deref()?;
+        self.questions_open().find(|q| q.kind == Doubt::Unread && q.files.iter().any(|f| said.contains(&format!("“{f}”"))))
     }
     /// The one that is asked now: the one they came for, or the first that was not put off.
     pub fn question_now(&self) -> Option<Asked<'_>> {
@@ -143,6 +150,7 @@ impl Model {
             Answer::Is(units) if units.is_empty() => "Then arrtery leaves it alone.",
             Answer::Is(_) => "Good. arrtery remembers that.",
             Answer::GoOn(true) => "Good. arrtery goes on.",
+            Answer::GoOn(false) if q.kind == Doubt::Unread => "Then arrtery waits until it can look.",
             Answer::GoOn(false) => "Good. arrtery stops looking for it.",
         };
         let key = q.key();
@@ -409,6 +417,33 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 never: None,
             }
         }
+        Doubt::Unread => Sheet {
+            ask: "Fetch it all the same?".into(),
+            what: what(&icons::FOLDER),
+            body: vec![answers(
+                l,
+                "Fetch it all the same?",
+                [
+                    answer(
+                        l,
+                        "wait",
+                        "No, wait",
+                        Some("Allow arrtery to read it, and it goes on by itself. What you pick yourself comes at once."),
+                        tell(Answer::GoOn(false)),
+                    ),
+                    answer(
+                        l,
+                        "go",
+                        "Yes, fetch it",
+                        Some(
+                            "Should it be in there after all, you have it twice. This counts for whatever you ask for, until arrtery can look.",
+                        ),
+                        tell(Answer::GoOn(true)),
+                    ),
+                ],
+            )],
+            never: None,
+        },
         // Whether an upload is this film has no more than two answers.
         Doubt::Name if q.is_film() => {
             let units: Vec<u64> = q.could_be.iter().map(|c| c.unit).collect();

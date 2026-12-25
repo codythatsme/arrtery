@@ -528,6 +528,30 @@ test "what cannot be read is remembered whether or not anything of ours was in i
         assert blinds("tv")?.is_empty()
     } }
 }
+test "about folders that cannot be read the owner is asked once, and again when they were readable meanwhile" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let look = core.Sweep { root: "tv", at: 10, seen: [], blind: ["Kids", "Moth (2020)"], mark: .There }
+        let _ = take_stock(look, [], [])?
+        let n = core.News { at: 11, what: .Question, said: "May it be in there?", title: .Some(t) }
+        assert ask_unread("tv", ["Kids"], n)? && !ask_unread("tv", ["Kids"], n)? && !ask_unread("films", ["Kids"], n)?
+        assert native.value<u64>(sql"SELECT count(*) FROM news WHERE said = 'May it be in there?'")? == 1
+        // Nothing waits for it, until something does that is still wanted.
+        assert held_for(["why"])?.is_empty()
+        keep_hunts([core.Hunt { unit: core.UnitId { n: 1 }, turn: true, said: "why" }])?
+        assert held_for(["why"])?.is_empty()
+        native.run(sql"INSERT INTO want(title, who, part, answer, at) VALUES (${t.n}, 1, 'all', 'approved', 5)")?
+        assert held_for(["why", "other"])? == [t] && held_for([])?.is_empty()
+        let sign = blind_sign()?
+        assert answer_unread("tv", true)? && !answer_unread("tv", false)? && blind_sign()? != sign
+        assert unread("tv")? == [Unread { path: "Kids", asked: true, answer: .Some(true) }, Unread { path: "Moth (2020)", asked: false, answer: .None }]
+        let _ = take_stock(core.Sweep { at: 20, ..look.clone() }, [], [])?
+        assert unread("tv")?[0].answer == .Some(true)
+        let _ = take_stock(core.Sweep { at: 30, blind: [], ..look.clone() }, [], [])?
+        let _ = take_stock(core.Sweep { at: 40, ..look }, [], [])?
+        assert unread("tv")?[0] == Unread { path: "Kids", asked: false, answer: .None } && ask_unread("tv", ["Kids"], n)?
+    } }
+}
 test "somebody can ask for a root to be gone through, and it is remembered until that was done" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?

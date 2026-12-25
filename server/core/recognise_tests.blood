@@ -122,6 +122,15 @@ test "what may be in a folder that cannot be read" {
         ("Harbour Lights (2021)/Specials", [""], ""), ("Harbour Lights (2021)/Season 01/Subs", [""], ""), ("Harbour.Lights.S02.1080p-GRP", [""], "201"), ("Other Show/Season 02", [""], ""), ("hl/s2", ["hl"], "201"), ("hl/Season 2", ["hl"], "201"), ("hl2/Season 2", ["hl"], "")
     ] { assert "$blind: ${std.text.join(may_hide(show, all, homes, blind).map({ u => "${u.n}" }), " ")}" == "$blind: $hides" }
 }
+test "a folder that cannot be read may hold anything, unless its name says what it is about" {
+    let drawers: Vec<str> = ["Kids", "4K", "A-M", "disk 2", "2013", "Drama/Old ones", "Kids/4K", "1980s", "Documentaries", "Zeichentrick", "Новые", "New"]
+    let titles: Vec<str> = ["Slow Thunder (2013)", "Slow Thunder {tmdb-12}", "Slow.Thunder.2013.1080p.BluRay-GRP", "Kids/Slow Thunder (2013)", "Slow Thunder (2013)/Extras", "Slow Thunder.mkv", "Kids/Subs", "notes.txt", ""]
+    assert drawers.filter({ d => !may_be_drawer(.Film, d) }) == [] && titles.filter({ t => may_be_drawer(.Film, t) }) == []
+    let shows: Vec<str> = ["Harbour Lights (2021)", "Harbour Lights/Season 02", "Harbour Lights/Specials", "Harbour.Lights.S02.1080p-GRP", "Harbour Lights [tvdbid-7]", "Harbour Lights/Harbour Lights S01E02.mkv"]
+    assert drawers.filter({ d => !may_be_drawer(.Show, d) }) == [] && shows.filter({ t => may_be_drawer(.Show, t) }) == []
+    // Most people leave the year of a show out. Then nobody can tell.
+    assert may_be_drawer(.Show, "Harbour Lights")
+}
 /// "1", "1?" when it is only likely, or "-" for nobody's.
 fn whose_are(films: Vec<File>, captions: str) -> str {
     let found = captions_beside(films, [captions.clone()])

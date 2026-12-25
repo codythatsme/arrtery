@@ -425,7 +425,7 @@ fn file_stray(desk: core.ConnectionId, j: arrtery.Job, units: Vec<u64>, now: u64
 // ---- what only the owner can say
 
 @derive(std.Json) struct QuestionsSaid { questions: Vec<QuestionSaid> }
-/// `order`: what waits for the answer. `kind`: "downloads" and "files" vanished at once, "password", "episode" of a finished video, and "name" of an upload.
+/// `order`: what waits for the answer. `kind`: "downloads" and "files" vanished at once, "password", "episode" of a finished video, "name" of an upload, "spoilt", and "unread" folders that may hold what is waited for.
 @derive(std.Json) struct QuestionSaid { id: str, kind: str, said: str, title: Option<TitleRef>, label: Option<str>, name: Option<str>, files: Vec<str>, count: u64, could_be: Vec<UnitNamed>, order: Option<str> = .None }
 
 fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
@@ -457,6 +457,7 @@ fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbT
         if gone.is_empty() { continue }
         out.push(QuestionSaid { id: "f${r.id}", kind: "files", said: "${gone.len()} videos vanished from ${r.path} at once. Did you remove them? Until you say so, arrtery keeps them on its books and fetches nothing in their place.", title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
     }
+    out.append_move(unread_folders()?)
     for n in store.asked_names()? {
         // Those of videos in the folders are asked on the page of their title.
         if n.name.contains("/") { continue }
@@ -481,6 +482,22 @@ fn spoilt() -> Vec<QuestionSaid> needs { Asking } fails { native.DbTrouble } {
         let names: Vec<str> = []
         for o in store.spoilt_posts(f.title.id, 4)? { names.push(o.clone()) }
         out.push(QuestionSaid { id: "w$t", kind: "spoilt", said: "${x.copies} copies of it came, and none of them was what it said. The next one may be no better. arrtery tries it by itself after a while, or now if you say so.", title: .Some(title_ref(f)), label: label_for(f, r.units), name: .None, files: names, count: x.copies, could_be: [] })
+    }
+    out
+}
+/// Whether to fetch what may be in a folder that cannot be read. Nobody is asked while nothing waits for it.
+fn unread_folders() -> Vec<QuestionSaid> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<QuestionSaid> = []
+    for r in store.roots()? {
+        let open = store.unread(r.id)?.filter({ u => u.asked && u.answer is .None }).map({ u => u.path.clone() })
+        let waits = store.held_for(open.map({ p => dark_said(p, true, .None) }))?
+        if waits.is_empty() { continue }
+        let names: Vec<str> = []
+        for t in waits.slice(0, std.num.min(waits.len(), 3)) { if store.folio(t)? is .Some(f) { names.push(f.title.name.title.clone()) } }
+        let rest = waits.len() - names.len()
+        let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { std.text.join(names, "") }
+        let it = if open.len() == 1 { "this folder" } else { "these folders" }
+        out.push(QuestionSaid { id: "b${r.id}", kind: "unread", said: "arrtery cannot read $it, so it does not know whether $which ${if waits.len() == 1 { "is" } else { "are" }} in there already. Until it can, or you say so, none of that is fetched.", title: .None, label: .None, name: .Some(r.path.clone()), files: open.slice(0, std.num.min(open.len(), 4)), count: open.len(), could_be: [] })
     }
     out
 }
@@ -535,6 +552,11 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
             if on { store.go_on(units, now)? } else { store.give_up_units(units, now)? }
             Bell.changed(["title:$n"])
         }
+    } else if id.starts_with("b") {
+        let on = a.go_on ?? { fail bad("go_on", "Say whether to go on.") }
+        if !store.answer_unread(rest, on)? { fail nobody }
+        for name in [SEEK_NOW, SEEK_LATER] { Calls.wake(name) }
+        Bell.changed(["health"])
     } else if id.starts_with("n") {
         let n = number_from(rest) ?? { fail nobody }
         let q = store.asked_names()?.find({ x => x.id == n }) ?? { fail nobody }

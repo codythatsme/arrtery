@@ -239,7 +239,7 @@ pub fn answer(m: &Model, l: &Look, o: &Order, what: &str) -> Option<El> {
     let words = match q.kind {
         Doubt::Password => "Give the password",
         Doubt::Spoilt => "Say whether to go on",
-        Doubt::Downloads => return None,
+        Doubt::Downloads | Doubt::Unread => return None,
         _ => "Say which episode it is",
     };
     let key = q.key();

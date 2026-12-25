@@ -64,6 +64,36 @@ class Unreadable(Neighbours):
         self.eventually(lambda: not self.health("films")["snag"] and not self.health("tv")["snag"])
         self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
 
+    def test_a_drawer_that_cannot_be_read_may_hold_whatever_somebody_asks_for(self):
+        """Its name says nothing about what is in it, so the owner is asked once, and the answer is about the folder."""
+        self.world("shelve", folder=os.path.join(self.films, "Kids"), titles=["slow-thunder"], kind="film")
+        self.world("shelve", folder=self.films, titles=["gravelmouth"], kind="film")
+        kids = self.shut(self.films, "Kids")
+        self.look_again()
+        self.assertIn("Nothing that may be in it is fetched", self.eventually(lambda: self.health("films")["snag"])["said"])
+        id = self.ask_for("slow-thunder")
+        q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], what="a question")[0]
+        self.assertEqual((q["files"], q["count"]), (["Kids"], 1))
+        self.assertIn("whether Slow Thunder is in there already", q["said"])
+        self.assertIn("It may be in “Kids” in your folder", self.units(id)[""]["said"])
+        self.assertEqual(len([n for n in self.news() if "cannot read “Kids”" in n]), 1)
+        self.never(lambda: self.added(), wait=4)
+        # It can be read again: that is the answer, and nobody has to give one.
+        os.chmod(kids, 0o755)
+        self.world("clock", advance="2m")
+        self.eventually(lambda: self.units(id)[""]["status"] == "here", wait=40)
+        self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], [])
+        # Shut again, with something else that is asked for. This time the owner says to go on, for that and for all that follows.
+        os.chmod(kids, 0)
+        self.look_again()
+        other = self.ask_for("copperwing")
+        self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"])
+        self.api("POST", "/api/questions/" + q["id"], {"go_on": True})
+        self.ready(other)
+        self.assertIn("fetched all the same, as you said", self.health("films")["snag"]["said"])
+        self.ready(self.ask_for("marrow-and-tin"))
+        self.api("POST", "/api/questions/" + q["id"], {"go_on": True}, status=404)
+
 
 class Beside(Neighbours):
     def test_what_another_program_has_just_put_there_is_not_fetched(self):

@@ -363,7 +363,14 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         Status::Suspect => sign(&icons::NOTICE, 24.0, l.c.amber),
         _ => sign(&icons::CLOCK, 24.0, l.c.soft),
     };
-    row().key("standing").role("status").w_full().gap(10.0).items_center().child(lead).child(l.strong(said).grow(1.0).shrink())
+    let line = row().key("standing").role("status").w_full().gap(10.0).items_center().child(lead).child(l.strong(said).grow(1.0).shrink());
+    let Some(key) = m.question_about_folder(t).map(Question::key) else { return line };
+    let words = "Say whether to fetch it";
+    let answer = Button::new("answer", words, Loud::Main)
+        .small()
+        .label(format!("{words}: {}", t.title.title))
+        .go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx));
+    col().w_full().gap(14.0).child(line).child(row().w_full().child(answer))
 }
 
 /// How sharp and how large. What nobody could measure is not said.
