@@ -73,7 +73,11 @@ pub fn look(set: Set, there: Vec<There>, how: How) -> Look needs { Bytes, Watch,
     let pairs = paired(set.files, s.look.sources, fronts)
     for i in 0..set.files.len() { if pairs[i] is .Some(source) { s.check(i, source, fronts[source])? } }
     s.share()
-    if s.look.missing() > s.enough { s.read_strangers(pairs)? }
+    // What nobody found and what nobody knows go together when they are equally long. Even with enough to make the file anew
+    // it is worth to know: that takes blocks, and the damaged one would stay beside it, for whoever opens all there is.
+    let lost: Vec<u64> = [set.files[i].bytes for i in 0..set.files.len() if pairs[i] is .None]
+    s.read_strangers(pairs, { bytes => lost.contains(bytes) }, false)?
+    if s.look.missing() > s.enough { s.read_strangers(pairs, { bytes => !lost.contains(bytes) }, true)? }
     if s.look.missing() > s.enough { s.search_everywhere()? }
     s.share()
     for i in 0..set.files.len() { s.look.files.push(s.state_of(i)) }
@@ -327,17 +331,18 @@ fn Search.share(mut s: Search) -> () {
     }
 }
 
-/// Files that nobody could say anything about: perhaps the beginning is damaged and the name says nothing.
-fn Search.read_strangers(mut s: Search, pairs: Vec<Option<u64>>) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
+/// Files that nobody could say anything about: perhaps the beginning is damaged and the name says nothing. `which`: those
+/// that are so long. `brief`: no more of them than it takes.
+fn Search.read_strangers(mut s: Search, pairs: Vec<Option<u64>>, which: |u64| -> bool from {}, brief: bool) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Snag, Stopped } {
     for i in 0..s.look.sources.len() {
         let x = s.look.sources[i].clone()
-        if x.parts.len() > 1 || x.bytes == 0 || pairs.contains(.Some(i)) { continue }
+        if x.parts.len() > 1 || x.bytes == 0 || !which(x.bytes) || pairs.contains(.Some(i)) { continue }
         // It has been read as a piece of another one.
         let name = x.parts[0].name.clone()
         if pairs.any({ p => p is .Some(j) && s.look.sources[j].parts.len() > 1 && s.look.sources[j].parts.any({ t => t.name == name }) }) { continue }
         if starts_packet(x.piece(0, 8)?) { continue }
         s.read_through(i, .None)?
-        if s.look.missing() <= s.enough { return }
+        if brief && s.look.missing() <= s.enough { return }
     }
 }
 
