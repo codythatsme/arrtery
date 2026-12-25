@@ -31,13 +31,13 @@ arrtery is one server process and one app. The server is a small core that knows
 | `store` | The schema, migrations and every SQL statement. | `arrtery`, `core`, `native`, Blood's `sql` |
 | `trial` | The laws each kind of part must keep, as shared tests. | `arrtery` |
 | `trial/*` | Pretend services, for tests only. Three grabbers: one hands files over, one lends them, one only has links. `reel`: videos that say whatever a test wants. `theatre`: a media server, watchlists, subtitles and a letter box. And `world`, which starts the [pretend world](world.md) for one test and lets it play the stage for the laws. | `arrtery`, `trial` |
-| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read; `torrents`, what is in a torrent and how long it is shared; `nzb`, what a post on Usenet is made of; `yenc`, how its articles carry files; `par2`, which tells whether files came whole and mends them; `unpack`, which takes archives apart. They have no more access than an extension has. | `arrtery` |
+| `shared/*` | What several extensions would otherwise each write for themselves: `sites`, how search sites are asked and their lists read; `torrents`, what is in a torrent and how long it is shared; `nzb`, what a post on Usenet is made of; `yenc`, how its articles carry files; `par2`, which tells whether files came whole and mends them; `unpack`, which takes archives apart (see [Taking archives apart](#taking-archives-apart)). They have no more access than an extension has. | `arrtery` |
 | `extensions/*` | One outside service each. | `arrtery`, `sites`, `torrents`, `nzb`, `yenc`, `par2`, `unpack` |
 | `app` | Wiring. The one package that names extensions. | all |
 
 Dependencies point down the table's "may use" column and nowhere else. `./dev check` reads this table and enforces it. Blood's own packages may be used by any package that may use something, and tests may also use `trial` and `trial/*`. An extension's tests may use `native` too: they meet the pretend world over the real `Curl`.
 
-`tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI.
+`tools/` holds programs for us, not for people who run arrtery. `tools/replay` runs a private collection of real release names through `parse` and prints totals. It never runs in CI. `tools/apart` takes archives apart with `server/shared/unpack`, to hold what comes out against other programs, and says how fast it is.
 
 ## Rules that hold everywhere
 
@@ -179,6 +179,29 @@ The work itself is counting in a field of 65,536 elements, and is done without s
 **Better copies.** Whatever turns up for a title may be better than what is here. While the only copy there is cannot be seen, no other one is fetched, whoever asked for it. Better is only what is sharper than the sharpest copy there is, up to the look that was chosen, or a repair of the very same one. What is sharper than was chosen stays. It becomes a suggestion that names the files it would replace, once, and is only ordered when the owner says yes, or has said for good that arrtery may replace copies by itself. A copy that does not say how sharp it is is never replaced on a guess. The old file goes when the new one is in its place.
 
 **While nothing happens** all of arrtery takes a tenth of a percent of one core, on a fast desktop processor with 75 titles, one source and one grabber, and asks the grabber once in fifty seconds.
+
+### Taking archives apart
+
+An engine that fetches posts by itself needs what is in them, and posts are archives: mostly a video that lies in fifty volumes of a RAR as it is, now and then one that is packed, locked, or an archive in an archive. `server/shared/unpack` does that, and touches nothing itself: it asks a `Folder` for pieces of what came and says which bytes go into which new file. `plan` puts files together by their names, or by what is in them where names were scrambled, and `Work.run` does the rest.
+
+| | |
+|---|---|
+| RAR 5, and RAR 4 since version 2.9 | in volumes with either kind of name, as it is or packed in any way RAR has, solid, with files or names locked |
+| 7z | as it is, LZMA, LZMA2, PPMd, Deflate, with the filters for x86 programs and for sound, files or names locked |
+| zip | as it is, Deflate, LZMA, with WinZip's lock and the one from 1990, cut by a zip program or not |
+| `name.001` | a file, or any of the above, cut in pieces |
+| archives inside | three deep. One that cannot be opened stays as it is, and what lies beside it is not lost |
+
+Whatever else there is ends as `Foreign`, with what it was packed with: a RAR from before 2002 or in the new way of RAR 7, and in 7z and zip BZip2, Zstandard, Deflate64 and what is only done to programs. None of that is met in posts of videos. So there is no runner for `7zz` or `unrar`: an extension may not start programs, and handing files of strangers to one more program is a risk that nothing here is worth.
+
+- **Nothing an archive says is believed.** Names lose their way out of the folder, what hides or turns letters, and what Windows keeps for devices, and get a number when a disk could take two for one. Links and devices stay inside and are listed (`Work.left`). Files that lie on top of each other, counts and sizes larger than what holds them, and locks that would take hours are refused, before much is done.
+- **There is an end to it** (`Terms`): so many bytes altogether, which is the less of what the order promised and what the disk has room for, so many files, so deep, and so much memory. Archives that are opened in turn do not count, but what is in them does, so for a while the disk holds both.
+- **Programs are told apart** (`Made.sort`), by their names and by how they begin. Nobody but the caller decides what that means, and nothing is ever made executable.
+- **A checksum is compared wherever there is one**, for each volume and for each file, and what is wrong or not there is named. A wrong password is not taken for damage: RAR 5 and zip can tell, and where a format cannot, it is seen by how the file begins, or by a checksum that is wrong although every volume is right. Each file may have a password of its own.
+- **It can be stopped at any piece**, and goes on from the last `Work` that was kept. A file that lies there as it is goes on in the middle. One that is packed begins anew, and so does all that was packed as one with it, but nothing is written twice.
+- **Volumes are opened one after the other**, only when they are needed. So it can begin while the last ones are still on their way, when `Folder.piece` waits for them.
+
+From memory, on a fast desktop processor, by what comes out: 3,400 MB in a second as it is; 330 behind a lock; 390 to 480 for RAR's packing, 450 for Deflate, 80 for LZMA2 and 10 for a RAR that was packed as text.
 
 ## Files
 

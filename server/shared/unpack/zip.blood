@@ -16,8 +16,9 @@ struct Zipped {
     checked: bool = true              // whether the checksum counts. In AE-2 it is left out
 }
 
-/// The end of the list. It has a comment behind it that may be anything.
-struct End { count: u64, size: u64, at: u64, disk: u64 }
+/// The end of the list. It has a comment behind it that may be anything. `disk` is the file that the list begins in and `last`
+/// the one it ends in, where a zip program cut it.
+@derive(Copy) struct End { count: u64, size: u64, at: u64, disk: u64, last: u64 }
 fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble } {
     let last = files[files.len() - 1].name
     let n = least(all.size, 65_557)
@@ -26,14 +27,14 @@ fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble
     while i > 0 {
         i -= 1
         if le(b, i, 4) != 0x0605_4B50 || i + 22 + le(b, i + 20, 2) > n { continue }
-        let e = End { count: le(b, i + 10, 2), size: le(b, i + 12, 4), at: le(b, i + 16, 4), disk: le(b, i + 6, 2) }
+        let e = End { count: le(b, i + 10, 2), size: le(b, i + 12, 4), at: le(b, i + 16, 4), disk: le(b, i + 6, 2), last: le(b, i + 4, 2) }
         // Larger ones say it all again in larger numbers.
         if i >= 20 && le(b, i - 20, 4) == 0x0706_4B50 {
             let more = all.start_of(le(b, i - 16, 4), files.len()) + le(b, i - 12, 8)
             if plus(more, 56) > all.size { fail bad_header() }
             let z = all.read(files, more, 56)?
             if le(z, 0, 4) != 0x0606_4B50 { fail bad_header() }
-            e = End { count: le(z, 32, 8), size: le(z, 40, 8), at: le(z, 48, 8), disk: le(z, 20, 4) }
+            e = End { count: le(z, 32, 8), size: le(z, 40, 8), at: le(z, 48, 8), disk: le(z, 20, 4), last: le(z, 16, 4) }
         }
         return e
     }
@@ -47,9 +48,13 @@ fn Joined.start_of(j: Joined, disk: u64, files: u64) -> u64 {
     n
 }
 
+/// "name.zip" alone, of a set that begins with "name.z01".
+fn called_first(files: Vec<File>) -> str { "${without_end(files[files.len() - 1].name, 2)}01" }
+
 fn list_of(all: Joined, files: Vec<File>, most: u64) -> Vec<Zipped> needs { Folder } fails { Trouble } {
     let e = end_of(all, files)?
     let cut = e.disk > 0 && e.disk < files.len()
+    if e.last > 0 && e.last + 1 != files.len() { fail Trouble { what: .Missing, said: "Some of its files are not there.", file: called_first(files) } }
     if e.size > MOST_SAID { fail unsafely("It says far too much of itself.") }
     if e.count > plus(most, most) { fail too_much("There are more than $most files in it.") }
     let from = plus(if cut { all.start_of(e.disk, files.len()) } else { 0 }, e.at)

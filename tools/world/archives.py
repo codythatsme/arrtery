@@ -219,17 +219,11 @@ def _names(name, count, old, parts=2):
     return ["{}.part{:0{}}.rar".format(name, i + 1, wide) for i in range(count)]
 
 
-def rar5(files, name="post", volume=0, password="", names=False, old=False, hidden=True, extra=None, wrong=None):
-    """`names`: they are locked as well. `extra(name)`: more records for its header, and `wrong(kind, bytes)` may change any
-    header before its checksum is made, for tests of what a liar would write."""
-    def head(kind, flags, body, more=b"", packed=None):
-        if wrong:
-            body = wrong(kind, body)
-        return _head5(kind, flags, body, more, packed)
-
+def rar5(files, name="post", volume=0, password="", names=False, old=False, hidden=True):
+    """`names`: they are locked as well. `hidden`: checksums say nothing without the password, as RAR has it."""
     def front(index):
         first = b"Rar!\x1a\x07\x01\x00"
-        main = head(1, 0, _v((1 if volume else 0) | (2 if volume and index else 0)) + (_v(index) if volume and index else b""))
+        main = _head5(1, 0, _v((1 if volume else 0) | (2 if volume and index else 0)) + (_v(index) if volume and index else b""))
         if not names:
             return first + main
         return first + _head5(4, 0, _v(0) + _v(1) + bytes([ROUNDS]) + _salt("names", 16) + _key5(password, _salt("names", 16))[2]) + shut(main, index, 0)
@@ -240,17 +234,17 @@ def rar5(files, name="post", volume=0, password="", names=False, old=False, hidd
         iv = _salt((index, number, header), 16)
         return iv + lock(_key5(password, _salt("names", 16))[0], _whole(header), iv)
 
-    def of(film, name_, packed, crc, before, after, stream):
-        more = extra(name_) if extra else b""
+    def of(film, name_, packed, crc, before, after):
+        more = b""
         if password:
             salt, iv = _salt(name_, 16), _salt((name_, 1), 16)
             tweak = hidden and not after
             key, tag, check = _key5(password, salt)
             record = _v(1) + _v(0) + _v(1 | (2 if tweak else 0)) + bytes([ROUNDS]) + salt + iv + check
-            more = _v(len(record)) + record + more
+            more = _v(len(record)) + record
             crc = _hidden(tag, crc) if tweak else crc
         body = _v(4) + _v(film.size) + _v(0o100644) + struct.pack("<I", crc) + _v(0) + _v(1) + _v(len(name_.encode())) + name_.encode()
-        return head(2, (8 if before else 0) | (16 if after else 0), body, more, packed)
+        return _head5(2, (8 if before else 0) | (16 if after else 0), body, more, packed)
 
     out, now, number = [], Roll(front(0)), 1
     end = 32 + (32 if names else 0)
@@ -265,25 +259,25 @@ def rar5(files, name="post", volume=0, password="", names=False, old=False, hidd
         while True:
             most = stream.size - at
             if volume:
-                room = volume - now.size - len(of(film, name_, volume, 0, True, True, stream)) - end - (32 if names else 0)
+                room = volume - now.size - len(of(film, name_, volume, 0, True, True)) - end - (32 if names else 0)
                 if most and room < 16 and now.size > len(front(1)) + 64:
-                    now.add(shut(head(5, 0, _v(1)), len(out), 99))
+                    now.add(shut(_head5(5, 0, _v(1)), len(out), 99))
                     out.append(now)
                     now, number = Roll(front(len(out))), 1
                     continue
                 most = min(most, max(16, room // 16 * 16))
             after = at + most < stream.size
             crc = stream.crc(at, most) if after else film.crc(0, film.size)
-            now.add(shut(of(film, name_, most, crc, at > 0, after, stream), len(out), number))
+            now.add(shut(of(film, name_, most, crc, at > 0, after), len(out), number))
             number += 1
             now.add(stream, at, most)
             at += most
             if not after:
                 break
-            now.add(shut(head(5, 0, _v(1)), len(out), 99))
+            now.add(shut(_head5(5, 0, _v(1)), len(out), 99))
             out.append(now)
             now, number = Roll(front(len(out))), 1
-    now.add(shut(head(5, 0, _v(0)), len(out), 99))
+    now.add(shut(_head5(5, 0, _v(0)), len(out), 99))
     out.append(now)
     return list(zip(_names(name, len(out), old), out))
 

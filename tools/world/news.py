@@ -57,8 +57,10 @@ class Pace:
     def pass_time(self):
         now, real = self.world.now(), time.monotonic()
         passed, self.at = max(0.0, now - self.at), now
-        # What passed without anybody waiting for it: somebody moved the clock on.
-        leapt = passed - (real - self.real) * max(1.0, self.world.clock.pace) * 1.5 - 1
+        # What passed without anybody waiting for it: somebody moved the clock on. One that is in a hurry goes in steps, which
+        # are large on a busy machine.
+        pace = max(1.0, self.world.clock.pace)
+        leapt = passed - (real - self.real) * pace * 1.5 - 1 - pace / 2
         if real - self.saved_at > 1:
             self.saved = 0.0
         self.real, left, self.saved = real, passed + self.saved, 0.0
@@ -75,6 +77,7 @@ class Pace:
         # anything is not.
         if leapt > 0:
             self.saved_at = real
+            left = min(left, leapt)
         if real - self.saved_at < 1:
             self.saved = left
 

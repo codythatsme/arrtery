@@ -46,6 +46,11 @@ class Ours(Fetching):
             self.world("articles/" + p["id"], **harm)
         return p
 
+    def pieces(self):
+        """Of how many articles the only upload is made, without those that are there for repairs."""
+        (one,) = self.world("news")["given"].values()
+        return one["of"]
+
     def said(self, id):
         return self.units(id)[""]["said"] or ""
 
@@ -62,7 +67,7 @@ class Articles(Ours):
         self.only(lacks=5, server="news")
         self.ready(self.ask_for("copperwing"))
         # Of what is there for repairs it reads the smallest file, which says what the others are called.
-        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (20, 5))
+        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (self.pieces() - 5 + 1, 5))
         self.assertEqual(self.blamed(), [])
 
     def test_a_reserve_is_not_asked_while_nothing_is_missing(self):
@@ -106,10 +111,8 @@ class Articles(Ours):
         id = self.ask_for("copperwing")
         o = self.eventually(lambda: [o for o in self.orders()["now"] if o["snag"] and o["snag"]["cause"] == "supply"], wait=30)[0]
         self.assertTrue(o["snag"]["said"])
-        for _ in range(4):
-            self.world("clock", advance="6m")
-            time.sleep(0.5)
-        self.ready(id)
+        # It asks again every ten minutes, and each time a part of it may still be missing.
+        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.world("clock", advance="5m"), wait=60, every=1, what="it to arrive")
         self.assertEqual(self.blamed(), [])
 
     def test_names_that_say_nothing_and_a_password_that_only_the_site_knows(self):
@@ -186,6 +189,7 @@ class Servers(Ours):
         self.only()
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.snag(), wait=40, what="it to stop")
+        time.sleep(1)      # what was asked for before that is still on its way
         sent = self.news_of()["sent"]
         self.assertLess(sent, 200_000)
         self.server.restart(gently=True)
@@ -200,13 +204,13 @@ class Servers(Ours):
         id = self.ask_for("copperwing")
         for _ in range(4):
             before = self.news_of()["articles"]
-            self.eventually(lambda: self.news_of()["articles"] >= min(before + 4, 24), every=0.02)
+            self.eventually(lambda: self.news_of()["articles"] >= before + 4 or self.units(id)[""]["status"] != "fetching", every=0.02)
             self.server.restart()
         self.usenet.set(seconds=1)
         self.ready(id)
         given = self.world("news")["given"]["Copperwing.2025.1080p.WEB.H264-ONLY"]
-        self.assertEqual(given["articles"], 24)
-        self.assertLess(given["again"], 24, "of four ends each costs a few articles at most")
+        self.assertEqual(given["articles"], given["of"])
+        self.assertLess(given["again"], given["of"], "of four ends each costs a few articles at most")
 
     def test_how_it_goes_is_told(self):
         """How fast and how long it takes, and what is done with it after that."""

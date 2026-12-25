@@ -132,15 +132,13 @@ fn sort_of(name: str, first: [u8]) -> Sort {
     let end = " ${lower(name[ending_at(name)..])} "
     if (end.len() > 2 && PROGRAMS.contains(end)) || runs(first) { return .Runs }
     if kind_of(first) is .Some(_) { return .Archive }
-    if end.len() > 2 && VIDEOS.contains(end) { return .Video }
+    if (end.len() > 2 && VIDEOS.contains(end)) || films(first) { return .Video }
     .Plain
 }
 /// Whether something was opened with the right password, going by how it begins. None when nobody can tell.
 fn looks_right(name: str, b: [u8]) -> Option<bool> {
     if b.len < 12 { return .None }
-    let four = b[4..8]
-    if kind_of(b) is .Some(_) || runs(b) || begins(b, b"\x1A\x45\xDF\xA3") || begins(b, b"RIFF") || begins(b, b"\x00\x00\x01\xBA") || begins(b, b"\x00\x00\x01\xB3") || begins(b, b"\x30\x26\xB2\x75") || begins(b, b"FLV\x01") || begins(b, b"OggS")
-        || four == b"ftyp" || four == b"moov" || four == b"free" || four == b"mdat" || four == b"wide" { return .Some(true) }
+    if kind_of(b) is .Some(_) || runs(b) || films(b) { return .Some(true) }
     let end = " ${lower(name[ending_at(name)..])} "
     if end.len() > 2 && " .mkv .webm .mp4 .m4v .mov .avi .vob .mpg .mpeg .wmv .asf .flv .rar .zip .7z ".contains(end) { return .Some(false) }
     .None
@@ -148,6 +146,13 @@ fn looks_right(name: str, b: [u8]) -> Option<bool> {
 fn runs(b: [u8]) -> bool {
     begins(b, b"MZ") || begins(b, b"\x7FELF") || begins(b, b"#!") || (begins(b, b"\xCA\xFE\xBA\xBE"))
         || begins(b, b"\xFE\xED\xFA\xCE") || begins(b, b"\xFE\xED\xFA\xCF") || begins(b, b"\xCE\xFA\xED\xFE") || begins(b, b"\xCF\xFA\xED\xFE")
+}
+/// Matroska, MP4 and its like, AVI, discs, Windows Media, Flash and Ogg. Names inside are scrambled now and then.
+fn films(b: [u8]) -> bool {
+    if b.len < 12 { return false }
+    let four = b[4..8]
+    begins(b, b"\x1A\x45\xDF\xA3") || begins(b, b"RIFF") && b[8..11] == b"AVI" || begins(b, b"\x00\x00\x01\xBA") || begins(b, b"\x00\x00\x01\xB3") || begins(b, b"\x30\x26\xB2\x75")
+        || begins(b, b"FLV\x01") || begins(b, b"OggS") || four == b"ftyp" || four == b"moov" || four == b"mdat" || four == b"wide"
 }
 /// Which archive begins like this.
 fn kind_of(b: [u8]) -> Option<Kind> {

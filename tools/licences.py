@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pins     # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+UNPACK = ROOT / "server" / "shared" / "unpack"
 WASM = "wasm32-unknown-unknown"
 # What may be passed on in a program under MIT, with its text beside it.
 FINE = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unlicense", "Unicode-3.0", "OFL-1.1", "ISC", "0BSD", "CC0-1.0"}
@@ -111,6 +112,8 @@ def text():
              ("curl", "arrtery uses the libcurl of the system it runs on and brings none of its own. That is Copyright (c) Daniel Stenberg and many contributors, under\n"
                       "the curl licence: https://curl.se/docs/copyright.html"),
              ("Blood {}, the language of the server".format(pins.BLOOD), blood()),
+             ("libarchive, after whose readers of RAR ours are written", (UNPACK / "LICENSE.libarchive").read_text().strip()),
+             ("rarfile, after which one of RAR's keys is made", (UNPACK / "LICENSE.rarfile").read_text().strip()),
              ("Bricolage Grotesque, the letters of the app", (ROOT / "ui" / "app" / "fonts" / "OFL.txt").read_text().strip())]
     parts += [("In the app: " + "\n            ".join(names), body) for body, names in gathered(crates(metadata()))]
     head = "arrtery is free software under the MIT licence. These are the terms of everything that is in it."

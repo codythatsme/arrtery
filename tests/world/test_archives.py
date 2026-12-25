@@ -21,8 +21,8 @@ class Archives(unittest.TestCase):
             self.assertEqual(archives.crc_of_noughts(n, zlib.crc32(b"abc")), zlib.crc32(b"abc" + bytes(n)))
 
     def test_aes_is_that_of_the_standard(self):
-        plain = bytes.fromhex("00112233445566778899aabbccddeeff")
-        for size, want in ((16, "69c4e0d86a7b0430d8cdb78070b4c55a"), (32, "8ea2b7ca516745bfeafc49904b496089")):
+        plain = bytes.fromhex("00112233445566778899aabbccddeeff")  # check: invented
+        for size, want in ((16, "69c4e0d86a7b0430d8cdb78070b4c55a"), (32, "8ea2b7ca516745bfeafc49904b496089")):  # check: invented
             self.assertEqual(archives._aes(bytes(range(size)), plain).hex(), want)
 
     def test_both_ways_to_lock_say_the_same(self):
