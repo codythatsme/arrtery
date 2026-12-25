@@ -167,10 +167,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
         }
     }
     out.body = body
-    if out.packed > r.size - out.data {
-        if out.kind != (if r.five { 2 } else { 0x74 }) { fail damaged("It ends too early.", r.here()) }
-        fail damaged("It ends too early.", r.here())
-    }
+    if out.packed > r.size - out.data { fail damaged("It ends too early.", r.here()) }
     r.spot.at = out.data + out.packed
     if r.locked { r.ring.fits = true }
     .Some(out)
@@ -428,6 +425,8 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
     if packed && e.version != 29 && e.version != 50 { fail foreign(if e.version < 29 { "It was packed with a RAR from before 2002." } else { "It was packed in RAR's newest way." }) }
     let spot = if f.volumes is .Some(r) { r.spot } else { Spot { volume: 0, at: 0, more: false } }
     let (began, vouched) = (f.ring().now, f.ring().fits)
+    // RAR 5 says whether a password fits, and so does a header that it opened. Then it is not to blame for what comes after.
+    let sure = (if e.lock is .Some(k) { !k.check.is_empty() } else { true }) || (if f.volumes is .Some(r) { r.locked } else { false })
     loop {
         let d = Drain.new(j, t)
         let r = try unrar_so(mut f, e, to, mut loaf, mut d, mut w, t)
@@ -440,7 +439,7 @@ fn unrar_one(mut f: Feed, e: Entry, to: Target, mut loaf: Option<Loaf>, mut w: W
             return
         }
         // It was the password, unless something shows that it is the file. Each file may have one of its own.
-        if x.what != .Damaged || e.lock is .None || f.certain || d.proven { fail x.clone() }
+        if x.what != .Damaged || sure || f.certain || d.proven { fail x.clone() }
         ring.now = (ring.now + 1) % ring.words.len()
         if ring.now == began { fail if vouched { x.clone() } else { wrong_password() } }
         ring.fits = false
