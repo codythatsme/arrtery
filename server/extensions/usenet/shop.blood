@@ -4,7 +4,10 @@
 namespace usenet
 
 /// How often whoever keeps watch looks around, and whoever waits for an order.
-const WATCH_MS: i64 = 200
+const WATCH_NS: u64 = 200_000_000
+/// Somebody who brings an article says so, and it is written into the log at once. But not more often than this: what comes
+/// meanwhile goes into the same line of work.
+const PEN_MS: i64 = 30
 const DOZE_NS: u64 = 1_000_000_000
 /// So long after the last order was done connections stay open for the next one.
 const LINGER_NS: u64 = 10_000_000_000
@@ -19,17 +22,19 @@ const BY_HAND: str = "add"
 pub layer Usenet(kit: arrtery.Kit, work: str): arrtery.Grabber needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
     let board: std.sync.Mutex<Board> = open_board(kit)
     defer close_board(move board)
-    let bell: std.sync.Channel<bool> = hang_bell()
+    let bell: std.sync.Channel<bool> = hang_bell(256)
     defer take_down_bell(move bell)
+    let pen: std.sync.Channel<bool> = hang_bell(1)
+    defer take_down_bell(move pen)
     fn look() -> arrtery.View fails { arrtery.Snag } { look(kit, work, board, bell)? }
     fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { files(kit, work, board, id)? }
     fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { put(own_of(kit), board, bell, order)? }
     fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { drop(own_of(kit), board, id)? }
-    fn work() -> () { be_at_work(own_of(kit), board, bell) }
+    fn work() -> () { be_at_work(own_of(kit), board, bell, pen) }
 }
 fn open_board(kit: arrtery.Kit) -> std.sync.Mutex<Board> { std.sync.Mutex.new(Board.of(servers_in(kit))) }
 fn close_board(move b: std.sync.Mutex<Board>) { let _ = std.sync.Mutex.into_inner(move b) }
-fn hang_bell() -> std.sync.Channel<bool> { std.sync.Channel.new(256) }
+fn hang_bell(room: u64) -> std.sync.Channel<bool> { std.sync.Channel.new(room) }
 fn take_down_bell(move b: std.sync.Channel<bool>) { std.sync.Channel.release(move b) }
 /// The engine's own folder, one for each connection.
 fn own_of(kit: arrtery.Kit) -> str { "c${kit.who}" }
@@ -38,7 +43,6 @@ fn own_of(kit: arrtery.Kit) -> str { "c${kit.who}" }
 
 fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) -> arrtery.View needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
     let puts = kit.place(work)
-    if kit.who == "" { return try_out(board, puts)? }
     // An engine that cannot see what it wrote down does not say that all is as it was.
     let _ = arrtery.Bench.room(.Home)?
     open_book(own_of(kit), board)?
@@ -50,21 +54,25 @@ fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.syn
     let (jobs, room, snag, hints) = board.with { mut b => b.view(now) }
     arrtery.View { jobs, room, snag, hints, puts }
 }
-/// Somebody still sits at the form: is this a news server, and does it let us in?
-fn try_out(board: std.sync.Mutex<Board>, puts: Option<arrtery.Place>) -> arrtery.View needs { arrtery.Line, std.sys.Clock } fails { arrtery.Snag } {
-    let servers: Vec<Server> = board.with { mut b => b.desks.map({ d => d.server.clone() }) }
+/// While somebody still sits at the form: are these news servers, and do they let us in? Nothing is fetched and nothing is
+/// remembered, so it may be done beside the one that works.
+pub layer OnTrial(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Line, std.sys.Clock } {
+    fn look() -> arrtery.View fails { arrtery.Snag } { try_out(servers_in(kit))? }
+    fn files(id: str) -> Vec<arrtery.File> { [] }
+    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Setup, said: "It is only tried out." } }
+    fn drop(id: str, when: arrtery.When) -> () {}
+}
+fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.Clock } fails { arrtery.Snag } {
     if servers.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of the news server is missing." } }
-    let end = std.sys.Clock.now() + TRIAL_MS * 1_000_000
-    for i in 0..servers.len() {
-        match (try dial(servers[i], left_ms(end) / (servers.len() - i))) {
+    for s in servers {
+        match (try dial(s, GREETING_MS)) {
             .Ok(c) => c.leave()
             // Every connection taken shows that it knows us.
             .Err(b) => if b.why != .Crowded { fail b.snag(0) }
         }
     }
-    arrtery.View { jobs: [], room: ROOM, puts: puts.clone() }
+    arrtery.View { jobs: [], room: ROOM }
 }
-const TRIAL_MS: u64 = 16_000
 
 fn files(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, id: str) -> Vec<arrtery.File> needs { arrtery.Bench } fails { arrtery.Snag } {
     open_book(own_of(kit), board)?
@@ -214,13 +222,13 @@ fn write_used(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
 
 // ---- the work
 
-fn be_at_work(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+fn be_at_work(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
     let tidied = false
     while !std.tasks.scope_cancelled() {
         if (try open_book(own, board)) is .Err(_) { wait_for_bell(bell, DOZE_NS); continue }
         if !tidied { tidied = (try clear_away(own, board)) is .Ok(_) }
         if !board.with({ mut b => b.jobs.any({ j => !j.stage.is_over() }) }) { wait_for_bell(bell, DOZE_NS); continue }
-        shift(own, board, bell)
+        shift(own, board, bell, pen)
     }
 }
 /// What orders left behind that nobody knows any more.
@@ -229,15 +237,15 @@ fn clear_away(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
     let top = arrtery.Spot { shelf: .Work, path: "$COMING/$own" }
     for t in arrtery.Bench.list(top)? { if !all.contains(t.name) { arrtery.Bench.remove(top.below(t.name))? } }
 }
-fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
     let places: Vec<(u64, u64)> = []
     let desks: Vec<u64> = board.with { mut b => { b.closing = false; b.desks.map({ d => d.server.connections }) } }
     for s in 0..desks.len() { for nth in 0..desks[s] { places.push((s, nth)) } }
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for (s, nth) in places { all.push_linear(fork { fetch_for_ever(own, board, bell, s, nth) }) }
+        for (s, nth) in places { all.push_linear(fork { fetch_for_ever(own, board, bell, pen, s, nth) }) }
         let mender = fork { mend_for_ever(own, board, bell) }
-        keep_watch(own, board, bell)
+        keep_watch(own, board, bell, pen)
         board.with { mut b => b.closing = true }
         ring(bell, 256)
         for t in move all { std.tasks.Task.join_ok<()>(move t) }
@@ -259,8 +267,8 @@ fn Board.shut_all(mut b: Board) -> Vec<arrtery.Sheet> {
     out
 }
 
-fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { arrtery.Bench, std.sys.Clock } {
-    let (busy_at, room_at, used_at) = (std.sys.Clock.now(), 0u64, std.sys.Clock.now())
+fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Bench, std.sys.Clock } {
+    let (busy_at, room_at, step_at, used_at) = (std.sys.Clock.now(), 0u64, 0u64, std.sys.Clock.now())
     while !std.tasks.scope_cancelled() {
         let now = std.sys.Clock.now()
         let r = try {
@@ -270,15 +278,19 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
                 board.with { mut b => b.storage = t.clone() }
                 if t is .None { share_room(board)? }
             }
-            open_lists(own, board)?
-            for k in step(board) { write_kept(own, k)? }
+            if now >= step_at {
+                step_at = now + WATCH_NS
+                open_lists(own, board)?
+                for k in step(board) { write_kept(own, k)? }
+                if now >= used_at + ROOM_NS || board.with({ mut b => b.desks.any({ d => d.is_used_up() }) }) { used_at = now; write_used(own, board)? }
+                if board.with({ mut b => b.jobs.any({ j => !j.stage.is_over() }) }) { busy_at = now; ring(bell, 1) }
+            }
             save(own, board, false)?
-            if now >= used_at + ROOM_NS * 10 { used_at = now; write_used(own, board)? }
         }
         if r is .Err(e) { board.with { mut b => b.storage = .Some(e.clone()) } }
-        if board.with({ mut b => b.jobs.any({ j => !j.stage.is_over() }) }) { busy_at = now; ring(bell, 1) }
         if now > busy_at + LINGER_NS { return }
-        std.sys.Clock.sleep(std.time.millis(WATCH_MS))
+        std.sys.Clock.sleep(std.time.millis(PEN_MS))
+        wait_for_bell(pen, WATCH_NS)
     }
 }
 /// Whether the disk is there and has room.

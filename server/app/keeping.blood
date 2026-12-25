@@ -267,8 +267,11 @@ fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) n
     provide { Carried("grabber ${c.connection.id.n}", PORTER_WAITS_MS) } {
         scope {
             let porter = fork { Porter.work() }
+            // What fetches by itself does so here, beside whoever looks after it. Nobody else has anything to do in there.
+            let engine = fork { arrtery.Grabber.work() }
             tend_on(c, hidden, me, development)
             Porter.stop()
+            std.tasks.Task.cancel<(), std.tasks.NoError>(move engine)
             porter.join_ok()
         }
     }
