@@ -9,6 +9,7 @@ pub struct List {
     files: Vec<Listed> = []
     articles: Vec<Article> = []           // those of one file together, in the order of their numbers
     names: std.bytes.Bytes = std.bytes.Bytes.new()
+    others: Map<u64, Vec<Article>> = Map.new()   // posted once more under the same number, by where the first one stands in `articles`
     passwords: Vec<str> = []
     title: str = ""
     whole: bool = false                   // everything that was opened was closed again
@@ -23,7 +24,7 @@ pub struct List {
     first: u64 = 0                        // its articles are `first..first + count` of the list
     count: u64 = 0
     bytes: u64 = 0                        // as posted, which is a few in a hundred more than the file
-    lost: u64 = 0                         // so many more are said to exist, and are not listed
+    lost: u64 = 0                         // so many more there seem to be, going by the subject. Some count something else there
 }
 @derive(Copy, Eq, Show) pub struct Article { priv at: u64, priv long: u32, number: u32, bytes: u64 }
 
@@ -47,6 +48,8 @@ pub fn List.posted(l: List) -> u64 {
 /// More articles than any post has. Four million would be three terabytes.
 const MOST: u64 = 4_000_000
 const MOST_FILES: u64 = 200_000
+/// So many are kept of those that were posted again under the same number.
+const MOST_OTHERS: u64 = 4
 /// An article's name has at most 250 letters (RFC 3977, 3.6).
 const LONGEST: u64 = 250
 /// Nobody posts a larger one, and whoever says so wants a sum to go wrong.
@@ -152,8 +155,13 @@ fn List.finish(mut l: List, move f: Listed, mut here: Vec<Article>) {
     f.first = l.articles.len()
     let last: Option<u32> = .None
     for a in here {
-        // Some lists have one twice. Those without numbers are taken as they come.
-        if a.number > 0 && last == .Some(a.number) { continue }
+        // Some lists have one twice, as when somebody saw that it did not arrive and posted it again. Those without numbers
+        // are taken as they come.
+        if a.number > 0 && last == .Some(a.number) {
+            let more = l.others.get_cloned(l.articles.len() - 1) ?? []
+            if more.len() < MOST_OTHERS { more.push(a); l.others.insert(l.articles.len() - 1, more) }
+            continue
+        }
         last = .Some(a.number)
         f.bytes = std.u64.saturating_add(f.bytes, a.bytes)
         l.articles.push(a)
