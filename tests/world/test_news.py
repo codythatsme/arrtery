@@ -75,7 +75,7 @@ def opened(article):
 
 class News(WorldCase):
     def setUp(self):
-        self.control("news", seconds=0, limit=20, allowance=None, cuts=None)
+        self.control("news", seconds=0, limit=20, allowance=None, cuts=None, body=None, stat=None)
         self.readers = []
 
     def tearDown(self):
@@ -373,6 +373,13 @@ class News(WorldCase):
             r.body(files[0][2][0])
         self.control("news", server="news", cuts=None)
         r = self.reader()
+        # Many let everybody in, and then say what is wrong each time they are asked for something.
+        self.control("news", server="news", body="502 Download limit reached", stat="500 What?")
+        ident = files[0][0][0]
+        self.assertEqual((r.ask("BODY <{}>".format(ident)), r.ask("STAT <{}>".format(ident))), ("502 Download limit reached", "500 What?"))
+        self.assertEqual(self.reader().said[-1][:3], "281")
+        self.control("news", server="news", body="none", stat="none")
+        self.assertEqual(r.ask("STAT <{}>".format(ident))[:3], "223")
         self.control("trouble", service="news", how="hang")
         r.line.settimeout(0.3)
         with self.assertRaises(socket.timeout):
