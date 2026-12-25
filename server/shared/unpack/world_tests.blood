@@ -1,0 +1,46 @@
+/// What the pretend world packs (tools/world/archives.py) comes out right, from a real disk, and also when it is stopped in the
+/// middle. The world's own tests hold the same archives against the formats, so neither side only agrees with itself.
+namespace unpack
+
+@derive(std.Json) struct Told { files: Vec<str>, password: str, inside: Vec<Inner> }
+@derive(std.Json) struct Inner { name: str, bytes: u64, crc: u32 }
+
+fn listed(o: Outcome) -> str {
+    let got = o.work.files().map({ m => "${m.name} ${m.bytes} ${crc(0, o.bytes(m.name))}" })
+    got.sort()
+    "${o.why()}${std.text.join(o.shelf.wrong, "|")} ${std.text.join(got, "|")}"
+}
+/// What is wrong with any of them, or "".
+fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let python = std.sys.command("python3")
+    python.args = ["tools/world/archives.py", folder.clone()]
+    let _ = std.sys.run_batch([move python], 1)?
+    let told = std.json.decode<std.Map<str, Told>>(std.sys.Fs.read_text("$folder/told.json")?)?
+    if told.len() < 20 { return "only ${told.len()} kinds" }
+    for kind in told.keys_view() {
+        let Some(t) = told.get_view(kind) else { continue }
+        let came: Vec<Held> = []
+        for name in t.files { came.push(held(name.clone(), std.sys.Fs.read("$folder/$kind/$name")?)) }
+        let words: Vec<str> = if t.password == "" { [] } else { ["not this", t.password.clone()] }
+        let inside = t.inside.map({ x => "${x.name} ${x.bytes} ${x.crc}" })
+        inside.sort()
+        let want = " ${std.text.join(inside, "|")}"
+        let whole = open_all(came, words)
+        if listed(whole) != want { return "$kind: ${listed(whole)}" }
+        for stop in [1u64, 3, whole.shelf.notes / 2, whole.shelf.notes - 1] {
+            let first = open_with(Shelf { came: came.clone(), stop }, "", terms(words))
+            let o = open_with(Shelf { came: came.clone(), made: first.shelf.made.clone() }, first.shelf.last, terms(words))
+            if listed(o) != want { return "$kind, stopped at $stop: ${listed(o)}" }
+        }
+        if t.password != "" && open_all(came, ["not this"]).why() != "What.Locked: It is locked, and none of the passwords fits." { return "$kind opens with any password" }
+    }
+    ""
+}
+test "every kind of archive the world writes" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("arrtery-unpack")?
+        let said = all_kinds(folder.path()) catch { _ => "the archives could not be written or read" }
+        folder.close()?
+        assert said == ""
+    }
+}
