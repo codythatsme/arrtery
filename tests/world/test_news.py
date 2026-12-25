@@ -270,6 +270,8 @@ class News(WorldCase):
                 self.assertEqual((self.there(files).count(True), self.there(files, "news2").count(True)), (here, other))
         finally:
             self.control("clock", set="2026-12-24T18:00:00Z")
+            for s in self.world.news.values():
+                s.latest = 0
 
     # What goes wrong with servers --------------------------------------------------------------------------------------------
 
@@ -349,6 +351,24 @@ class News(WorldCase):
         self.later(1)
         for r in (a, b):
             self.assertTrue(r.until(b"\r\n.\r\n").startswith(b"222"))
+        # It gets faster in the middle of something.
+        self.control("news", seconds=100_000)
+        a.send("BODY <{}>".format(ids[3]))
+        time.sleep(0.1)
+        self.control("news", seconds=0)
+        self.assertTrue(a.until(b"\r\n.\r\n").startswith(b"222"))
+        self.control("news", seconds=24)
+        # Nobody asks for anything for a while, and then it takes as long as ever.
+        self.control("clock", run=True)
+        self.control("clock", pace=50)
+        time.sleep(0.5)
+        self.control("clock", pace=1)
+        self.control("clock", stop=True)
+        r = self.reader()
+        r.send("BODY <{}>".format(ids[2]))
+        r.line.settimeout(0.3)
+        with self.assertRaises(socket.timeout):
+            r.until(b"\r\n.\r\n")
         # An hour that passes at once is long enough for all of it.
         r = self.reader()
         r.send(*["BODY <{}>".format(i) for i in ids])
