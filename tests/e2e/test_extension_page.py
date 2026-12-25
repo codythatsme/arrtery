@@ -23,7 +23,9 @@ class ExtensionPage(E2E):
         self.copy.mkdir()
         as_clone = ["cp", "-Rc"] if sys.platform == "darwin" else ["cp", "-R", "--reflink=auto"]
         for name in ("server", "tools", "docs", "workspace.blood", "package.lock", "dev", ".blood"):
-            subprocess.run(as_clone + [str(ROOT / name), str(self.copy / name)], check=True)
+            # Somebody may be building beside this, and what Blood keeps for itself comes and goes. Without some of it, it only
+            # takes longer.
+            subprocess.run(as_clone + [str(ROOT / name), str(self.copy / name)], check=name != ".blood", stderr=subprocess.DEVNULL if name == ".blood" else None)
 
     def do(self, *argv):
         env = dict(os.environ, PATH="{}/.blood/bin:{}".format(pathlib.Path.home(), os.environ["PATH"]), BLOOD_CALLS="off", NO_COLOR="1")
