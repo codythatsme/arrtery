@@ -32,6 +32,12 @@ class Indexer:
     def guid(self, post):
         return hashlib.sha1((self.site + post.id).encode()).hexdigest()[:32]
 
+    def prepare(self, r):
+        """What it hands out takes a moment to make, and nobody else should wait for that."""
+        post = self.find(r.arg("id")) if r.arg("t") == "get" else None
+        if post:
+            post.upload()
+
     def answer(self, r, refuse):
         if r.path.rstrip("/") not in ("/api", ""):
             return None
