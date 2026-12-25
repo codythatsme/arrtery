@@ -1,0 +1,177 @@
+/// Whatever somebody posts, the answer is an answer: nothing traps, nothing goes on for ever, and nothing leaves the folder.
+/// More: `blood test server/shared/unpack -k stirred --seeds 0:2000 --release`
+namespace unpack
+
+const FUZZ_MOST: u64 = 3_000_000
+
+/// What has to be true however it went.
+fn sane(o: Outcome) -> str {
+    if o.trouble is .Some(x) && (x.said == "" || !x.said.ends_with(".")) { return "says: ${x.said}" }
+    if !o.shelf.wrong.is_empty() { return std.text.join(o.shelf.wrong, "|") }
+    if o.shelf.put > FUZZ_MOST * 4 { return "wrote ${o.shelf.put}" }
+    let names = o.work.made.map({ m => m.name.clone() })
+    names.sort()
+    for i in 0..names.len() {
+        let n = names[i]
+        if n == "" || n.starts_with("/") || n.split("/").any({ x => x.starts_with(".") || x == "" }) || n.contains("\\") || n.contains("\u{0}") || n.len() > LONGEST_NAME * (DEEPEST_NAME + 1) { return "name: $n" }
+        if i > 0 && names[i - 1] == n { return "twice: $n" }
+    }
+    if Work.read(o.work.write()) != .Some(o.work.clone()) { return "cannot be written down" }
+    ""
+}
+fn fuzzed(came: Vec<Held>) -> Outcome { open_with(Shelf { came: came.clone() }, "", Terms { bytes: FUZZ_MOST, files: 50, memory: 16_777_216, passwords: ["password"] }) }
+
+fn stir(mut rng: std.rand.Rng, mut b: Vec<u8>) -> () {
+    for _ in 0..1 + rng.below(4) {
+        if b.is_empty() { return }
+        let at = if rng.below(3) == 0 { least(rng.below(60), b.len() - 1) } else { rng.below(b.len()) }
+        match rng.below(8) {
+            0 => b.truncate(at)
+            1 => b[at] = 0
+            2 => b[at] = 0xFF
+            3 => b.append_copy(b.slice(at, least(b.len(), at + 40)))
+            4 | 5 => b[at] = rng.below(256).to_u8()
+            _ => b[at] = b[at] ^ (1u8 << rng.below(8).to_u8())
+        }
+    }
+}
+test "stirred archives of real programs" (seed: u64) {
+    provide { std.sys.Host } {
+        let rng = std.rand.seeded(seed)
+        let all = samples().filter({ s => !s.files.contains("lzss_blocks") && !s.files.contains("rar_filter") })
+        for _ in 0..12 {
+            let s = all[rng.below(all.len())]
+            let came = s.came()?
+            let i = rng.below(came.len())
+            stir(mut rng, mut came[i].bytes)
+            assert "${s.files} ${sane(fuzzed(came))}" == "${s.files} "
+        }
+    }
+}
+
+/// Numbers that somebody would try.
+fn odd(mut rng: std.rand.Rng) -> u64 {
+    match rng.below(9) {
+        0 => 0
+        1 => 1
+        2 => rng.below(300)
+        3 => 1u64 << rng.below(63)
+        4 => 0xFFFF_FFFF
+        5 => std.u64.MAX
+        6 => 0x7FFF_FFFF_FFFF_FFFF
+        7 => rng.below(1 << 20)
+        _ => 5
+    }
+}
+fn odd_name(mut rng: std.rand.Rng) -> str {
+    let parts = "..|/|\\|a|A|b.mkv|con|\u{202E}|\u{0}|.|C:|é|e\u{301}|字|x.rar|x.zip|x.r00| |:|*|x.7z.001".split("|")
+    let out = ""
+    for _ in 0..rng.below(7) { out.push(parts[rng.below(parts.len())]) }
+    out
+}
+fn some_bytes(mut rng: std.rand.Rng, n: u64) -> Vec<u8> { [rng.below(256).to_u8() for _ in 0..rng.below(n)] }
+
+/// Something of method `m` that may even make sense: a block of RAR 5 with a right front, and anything for RAR 4.
+fn packed5(mut rng: std.rand.Rng) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..1 + rng.below(3) {
+        let inside = if rng.below(2) == 0 { cat([easy_tables(), some_bytes(mut rng, 400)]) } else { some_bytes(mut rng, 300) }
+        let flags = 0x08 | rng.below(8) | (if i == 0 || rng.below(2) == 0 { 0x80 } else { 0 }) | (if rng.below(3) == 0 { 0x40 } else { 0 })
+        let n = inside.len()
+        out.append_cloned(cat([little(flags, 1), little(0x5A ^ flags ^ n & 255 ^ n >> 8 ^ n >> 16, 1), little(n, 2), inside]))
+    }
+    out
+}
+/// Codes that are all as long as each other: 9 bits for letters, 6 for distances, 4 for their ends and 6 for lengths. All of
+/// it in bits, the largest first: twenty sizes of four bits, where 16 of them are 4, and then one of those codes for each size.
+fn easy_tables() -> Vec<u8> {
+    let nibbles: Vec<u64> = []
+    for i in 0..20u64 { nibbles.push(if i < 16 { 4 } else { 0 }) }
+    // Four noughts in a row cannot be written as they are read: a nought is one by itself.
+    for (n, size) in [(306u64, 9u64), (64, 6), (16, 4), (44, 6)] { for _ in 0..n { nibbles.push(size) } }
+    [(nibbles[i * 2] << 4 | nibbles[i * 2 + 1]).to_u8() for i in 0..nibbles.len() / 2]
+}
+test "stirred headers with their checksums right" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..60 {
+        let five = rng.below(2) == 0
+        let volumes: Vec<Held> = []
+        for v in 0..1 + rng.below(3) {
+            let b = if five { front5(rng.below(8), if rng.below(2) == 0 { vint(v) } else { [] }) } else { front4(rng.below(0x200) & 0xFF7F) }
+            for _ in 0..rng.below(4) {
+                let packed = rng.below(3) == 0
+                let data = if packed && five { packed5(mut rng) } else { some_bytes(mut rng, 200) }
+                let honest = rng.below(3) > 0
+                let one = One {
+                    name: odd_name(mut rng), size: if honest { data.len() } else { odd(mut rng) }, sum: if honest { crc(0, data) } else { rng.below(1 << 32).to_u32() }, method: if packed { 1 + rng.below(5) } else { 0 }
+                    window: rng.below(16), solid: rng.below(3) == 0, about: if rng.below(3) == 0 { odd(mut rng) & 0xFFFF_FFFF } else { 0x81A4 }, system: rng.below(4), split: if rng.below(3) == 0 { rng.below(32) & (if five { 0x18 } else { 3 }) } else { 0 }
+                    extra: if rng.below(4) == 0 { some_bytes(mut rng, 80) } else { [] }
+                }
+                b.append_cloned(if five { one.five(data) } else { one.four(data) })
+                if rng.below(6) == 0 { b.append_cloned(if five { head5_of(rng.below(7), rng.below(64) * 4, some_bytes(mut rng, 40), [], .Some(odd(mut rng)), []) } else { head4(0x72 + rng.below(12), rng.below(65_536), some_bytes(mut rng, 60)) }) }
+            }
+            if rng.below(4) > 0 { b.append_cloned(if five { end5(rng.below(2) == 0) } else { end4(rng.below(2) == 0, v) }) }
+            volumes.push(held(if rng.below(4) == 0 { "n$v" } else { "x.part${v + 1}.rar" }, b))
+        }
+        assert sane(fuzzed(volumes)) == ""
+    }
+}
+test "stirred zips and packed bytes" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..60 {
+        let all: Vec<Zipped1> = []
+        for _ in 0..rng.below(5) {
+            let plain = some_bytes(mut rng, 900)
+            let how = [0u64, 0, 8, 8, 14, 99][rng.below(6)]
+            let data = if how == 8 && rng.below(3) > 0 { std.compress.deflate.deflate(plain) } else { plain.clone() }
+            if rng.below(3) == 0 { stir(mut rng, mut data) }
+            all.push(Zipped1 { name: odd_name(mut rng), data, how, size: if rng.below(4) > 0 { plain.len() } else { odd(mut rng) }, sum: crc(0, plain), at: if rng.below(8) == 0 { .Some(odd(mut rng) & 0xFFFF_FFFF) } else { .None }, about: if rng.below(4) == 0 { odd(mut rng) & 0xFFFF_FFFF } else { 0x81A4_0000 } })
+        }
+        let whole = zip(all)
+        if rng.below(3) == 0 { stir(mut rng, mut whole) }
+        assert sane(fuzzed([held("x.zip", whole)])) == ""
+    }
+}
+/// Feeds bytes to one way of unpacking, and says what is wrong with how it took them.
+fn pour(data: Vec<u8>, how: u64, about: Vec<u8>, size: u64) -> str {
+    provide { Folder.InMemory(Shelf { came: [held("x", data)] }) } {
+        let f = Feed.new([File { name: "x" }])
+        f.start([Piece { file: 0, at: 0, n: data.len() }])
+        let w = Work { jobs: [Job { kind: .Pieces, files: [] }] }
+        let d = Drain.new(0, Terms { bytes: FUZZ_MOST })
+        d.start([Target { name: "y", size: .Some(size) }])
+        let said = "."
+        try {
+            match how {
+                0 => unlzma(mut f, about, mut d, mut w, 1 << 24)?
+                1 => unlzma2(mut f, about, mut d, mut w, 1 << 24)?
+                2 => unmodel(mut f, about, mut d, mut w, 1 << 24)?
+                3 => inflate(mut f, mut d, mut w)?
+                4 => {
+                    let (z, x) = (Five.new(), Window.new(1 << 22, size, 1 << 24)?)
+                    unrar5(mut f, mut z, mut x, mut d, mut w, false)?
+                }
+                _ => {
+                    let (z, x) = (Four.new(), Window.new(1 << 22, size, 1 << 24)?)
+                    unrar4(mut f, mut z, mut x, mut d, mut w, false, how == 6, 1 << 24)?
+                }
+            }
+        } catch { x => said = x.said }
+        if !said.ends_with(".") { return "says: $said" }
+        if d.at > size { return "${d.at} came out of $size" }
+        ""
+    }
+}
+test "stirred bytes for every way to unpack" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..80 {
+        let how = rng.below(7)
+        let data = if how == 4 { packed5(mut rng) } else { some_bytes(mut rng, 3_000) }
+        // What must stand in front for anything to happen at all.
+        if how is 0 | 2 { data.insert_copy(0, 0) ?? () }
+        if how == 1 && !data.is_empty() { data[0] = [1u8, 0xE0, 0xFF][rng.below(3)] }
+        if how > 4 && !data.is_empty() { data[0] = if rng.below(2) == 0 { data[0] & 0x3F } else { 0xA0 | data[0] & 31 } }
+        let about = if how == 0 { cat([little(rng.below(230), 1), little(odd(mut rng), 4)]) } else if how == 1 { little(rng.below(42), 1) } else { cat([little(2 + rng.below(66), 1), little(2_048 + rng.below(1 << 20), 4)]) }
+        assert pour(data, how, about, if rng.below(2) == 0 { rng.below(5_000) } else { FUZZ_MOST }) == ""
+    }
+}
