@@ -1,0 +1,41 @@
+/// Counting in the field of 65,536 elements that the format uses (generator 0x1100B). Adding is an exclusive or, and every
+/// element but nothing is a power of two, so multiplying is adding of logarithms.
+namespace par2
+
+const ELEMENTS: u64 = 65_535
+fn doubled(x: u16) -> u16 { x << 1 ^ (if x & 0x8000 != 0 { 0x100B } else { 0 }) }
+
+struct Field {
+    powers: Vec<u16>                           // twice over, so that two logarithms can be added without going round
+    logs: Vec<u16>
+}
+fn Field.new() -> Field {
+    let powers: Vec<u16> = Vec.filled(ELEMENTS * 2, 0)
+    let logs: Vec<u16> = Vec.filled(ELEMENTS + 1, 0)
+    let x: u16 = 1
+    for i in 0..ELEMENTS {
+        powers[i] = x
+        powers[i + ELEMENTS] = x
+        logs[x.to_u64()] = i.to_u16()
+        x = doubled(x)
+    }
+    Field { powers, logs }
+}
+fn Field.times(f: Field, a: u16, b: u16) -> u16 { if a == 0 || b == 0 { 0 } else { f.powers[f.logs[a.to_u64()].to_u64() + f.logs[b.to_u64()].to_u64()] } }
+/// One divided by it. Of nothing it is nothing.
+fn Field.over(f: Field, a: u16) -> u16 { if a == 0 { 0 } else { f.powers[ELEMENTS - f.logs[a.to_u64()].to_u64()] } }
+
+/// The most blocks a set can have: there are no more constants.
+pub const MOST_BLOCKS: u64 = 32_768
+/// The constant of each block, as a logarithm: those powers of two that go through every element.
+fn constants(n: u64) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let i: u64 = 0
+    while out.len() < n && i < ELEMENTS {
+        i += 1
+        if i % 3 != 0 && i % 5 != 0 && i % 17 != 0 && i % 257 != 0 { out.push(i.to_u16()) }
+    }
+    out
+}
+/// How much of a block with this constant is in a recovery block with that exponent.
+fn Field.share(f: Field, constant: u16, exponent: u16) -> u16 { f.powers[constant.to_u64() * exponent.to_u64() % ELEMENTS] }
