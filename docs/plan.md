@@ -97,6 +97,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 
 **What happens rarely**
 
+- The oldest kind of recovery files (`.par`, `.p01`), and the packed kind that the specification of `.par2` allows and nobody seems to write, are not read.
 - Moving files over SMB and NFS was reasoned through (docs/architecture.md, "Moving files") and never tried on a real share.
 - When a double episode was in the library as one file and both come anew in the same download, the old file stays beside them.
 - A finished download with nothing in its folder is given up after a while and another is fetched, but it stays in its grabber's list until somebody removes it there: the folder may only be away.
