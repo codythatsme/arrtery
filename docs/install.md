@@ -8,7 +8,7 @@ arrtery is one program that you open in a browser. It runs on the machine your f
 | [Linux, without Docker](#linux-without-docker) | you have a Linux machine and like things plain |
 | [A Mac](#a-mac) | your films hang on a Mac with Apple silicon |
 
-You need: little memory (about 100 MB, most of it for a moment while you sign in), a folder with room for films, a site to search, and an account at a news server. With torrents, or when you have SABnzbd already, it is a program that downloads in place of that account. arrtery asks for all of it when it starts. For the names of films it also wants a key from TMDB, which is free and takes [an account there](https://www.themoviedb.org/settings/api). It brings nothing to watch.
+You need: some memory (about 200 MB with a large library, and up to 500 MB while it mends or unpacks something that it fetched itself), a folder with room for films, a site to search, and an account at a news server. With torrents, or when you have SABnzbd already, it is a program that downloads in place of that account. arrtery asks for all of it when it starts. For the names of films it also wants a key from TMDB, which is free and takes [an account there](https://www.themoviedb.org/settings/api). It brings nothing to watch.
 
 > Until the first release, build from source. Run `./dev setup` and `./dev build` to create the archive in `out/`, then install it with `./install.sh --from out`.
 
@@ -182,4 +182,12 @@ rm -r ~/.arrtery                        # everything it knew, and your keys. You
 
 The service goes first. Without the program it could not be taken away any more, so the script refuses while it is there.
 
-In each of your folders it leaves a small file, `.arrtery-folder`, by which it knew them. Delete those too if they bother you.
+In each of your folders it leaves a small file, `.arrtery-folder`, by which it knew them. When arrtery fetches from Usenet itself, there is a folder `.arrtery-downloads` beside your films as well. Take both away by taking away the downloader in Settings first, and delete the small files by hand.
+
+What stays with others, for you to take away or to keep:
+
+- your films, shows and the subtitles arrtery put beside them
+- in SABnzbd, qBittorrent or Transmission, a category or label `arrtery`, and in SABnzbd the folder of that name
+- in your Plex account, under Settings, Authorized Devices, a device called arrtery
+- the keys you made for it, in Jellyfin, at sites, and at TMDB
+- on a Mac its log, `~/Library/Logs/arrtery.log`

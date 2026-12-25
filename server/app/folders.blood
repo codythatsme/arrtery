@@ -96,6 +96,8 @@ pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { nat
     let clean = store.setup()? != "done" && had.any({ h => !marked.any({ m => m.id == h.id && m.path == h.path }) })
     store.set_roots(marked, clean, Now.seconds())?
     if clean { store.unset(FIRST_DONE)? }
+    // One that is not used any more loses the file by which arrtery knew it.
+    for r in had { if r.mark != "" && !marked.any({ m => m.path == r.path || m.mark == r.mark }) && read_mark(r.path) == r.mark { std.sys.Fs.remove("${r.path}/$MARK_FILE") ?? () } }
     for id in ROOTS { if chosen.sure.contains(id) { store.root_is_right(id)? } }
     for hand in [Hand.Shows, Hand.Films, Hand.Reader] { Errands.wake(hand) }
     for id in ROOTS { Roots.look(id) }
