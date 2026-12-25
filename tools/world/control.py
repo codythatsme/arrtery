@@ -236,7 +236,7 @@ def fetched(g):
 
 def newsroom(world, method, rest, ask):
     """The news servers: `server` (news, news2, or both), `seconds` (how long a post takes, whatever its size; 0: as fast as it goes), `limit` (connections), `allowance` (bytes that are left), `cuts` (each connection breaks after so many articles),
-    `name`, `password`, `hang_up=1`"""
+    `body` and `stat` (what it answers to those, whatever is asked for), `name`, `password`, `hang_up=1`"""
     if method == "POST":
         some = [world.news[k] for k in ([ask["server"]] if ask.get("server") else world.news)]
         for s in some:

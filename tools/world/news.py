@@ -127,6 +127,7 @@ class News:
         self.pace, self.lock = Pace(world), threading.Lock()
         self.signed_in, self.most, self.ever, self.sent, self.articles = set(), 0, 0, 0, 0
         self.cuts = None            # every connection breaks in the middle of an article after so many whole ones
+        self.says = {}              # what it answers to BODY and to STAT, once somebody is in, whatever they ask for
         self.port = self.tls_port = 0
         self.latest = 0.0
 
@@ -142,6 +143,9 @@ class News:
             self.pace.thinner(float(change["seconds"]))
         if "limit" in change:
             self.most = len(self.signed_in)
+        for word in ("body", "stat"):
+            if word in change:
+                self.says[word.upper()] = None if change[word] in (None, "none", "") else str(change[word])
         for k in ("allowance", "cuts"):
             if k in change:
                 setattr(self, k, None if change[k] in (None, "none", "") else int(change[k]))
@@ -446,6 +450,10 @@ class Conversation:
 
     def article(self, word, rest, code):
         world, server = self.world, self.server
+        says = server.says.get(word)
+        if says:
+            self.note("{} {}".format(word, rest), int(says[:3]))
+            return self.say(says)
         m = upload.ID.fullmatch(rest)
         if not m:
             by_number = rest == "" or rest.isdigit()
