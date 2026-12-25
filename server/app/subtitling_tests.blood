@@ -186,6 +186,60 @@ test "the ones that the owner picks take the place of those before, and nothing 
         } }
     }
 }
+test "what goes wrong once while they are written is tried again soon, with what came already" {
+    // Once, twice in a row, and on a disk that is as full as arrtery lets it become.
+    for (fails, full) in [(1u64, false), (2, false), (0, true)] {
+        let a = std.sync.Shared.new_mutex(LenderBook {})
+        defer std.sync.Shared.release_mutex(move a)
+        provide { std.sys.Host, native.C } {
+            let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?
+            defer t.close()?
+            let top = t.path().clone()
+            provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.At(THE_DAY), Texts.Kept, Minding.Kept, Company.Kept, Puts.Remembered, arrtery.Web.Canned([]) } { provide { Disk.Rooted(true), Deadline.Given, Lender(a) } {
+                let file = core.FileId { n: a_film_there(top)? }
+                let site = store.connect("opensubtitles", "Site", Map.new(), 1)?
+                store.keep_allowance(site, arrtery.Allowance { left: 20, per_day: 20 }, THE_DAY)?
+                let r = Round {}
+                // Something is in the way of the file that they are written into, and not of any other.
+                let half = joined("$top/films/Film", half_of_text("$top/films/Film/Film.nl.srt"))
+                lay("$half/x", [1])?
+                if full { native.Drives.set_free("films", 1_000_000) }
+                for i in 0..fails {
+                    assert store.quests_of(file)?.is_empty()
+                    line_up(a_visit(site), mut r, 1, true)?
+                    while r.queue.try_pop() is .Some(s) { look_for(a_visit(site), mut r, s, 1)? }
+                    assert i > 0 || r.look_at == 1_001
+                }
+                std.sys.Fs.remove_tree(half)?
+                line_up(a_visit(site), mut r, 2_000, true)?
+                while r.queue.try_pop() is .Some(s) { look_for(a_visit(site), mut r, s, 2_000)? }
+                let (q, came) = (store.quests_of(file)?, below("$top/films").contains("Film/Film.nl.srt"))
+                assert asked_of(a).filter({ x => x == "fetch right" }).len() == if full { 0u64 } else { 1 }
+                if fails == 1 { assert came && q.is_empty() } else { assert !came && q.len() == 1 && q[0].next == THE_DAY + TRY_THERE_AGAIN }
+                if full { assert q[0].said.starts_with("The disk with your films has ") && q[0].said.contains("free. arrtery leaves") }
+            } }
+        }
+    }
+}
+test "subtitles that are being written just now are nobody's leftovers" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Pretend(top), native.Db.Memory, Bell.Silent, Roots.Watched, Now.At(THE_DAY), Puts.Remembered } { provide { Disk.Rooted(true) } {
+            let file = core.FileId { n: a_film_there(top)? }
+            let own = store.OwnText { file, units: [], at: at("films", "Film/Film.nl.srt"), print: "p", need: core.Need { language: "nl" }, source: core.ConnectionId { n: 1 }, key: "k", name: "n", video: "Film/Film.mkv", video_bytes: 10, video_ms: 6_000_000, made: THE_DAY }
+            own.id = store.place_text(own)? ?? { fail std.NotFound {} }
+            let half = half_of_text("$top/films/Film/Film.nl.srt")
+            lay("$top/films/Film/$half", [1])?
+            let .Some(r) = store.root("films")? else { return }
+            assert clear_halves(r, ["Film/$half"])? == 0 && std.sys.Fs.exists("$top/films/Film/$half")?
+            // It came to nothing, and what is left of it goes.
+            store.text_forgotten(own, false, THE_DAY)?
+            assert clear_halves(r, ["Film/$half"])? == 1 && below("$top/films") == ["Film/Film.mkv"]
+        } }
+    }
+}
 test "subtitles are never written over what somebody else put there a moment before" {
     provide { std.sys.Host, native.C } {
         let t = std.r#test.TempDir.with_prefix("arrtery-texts-")?

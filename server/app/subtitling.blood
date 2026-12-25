@@ -373,7 +373,8 @@ fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption
     let now = Now.seconds()
     let bytes: Vec<u8> = []
     // What came the last time and found no place is still good.
-    if r.kept is .Some(k) && k.0 == c.key { bytes = k.1.clone() } else {
+    let again = r.kept is .Some(k) && k.0 == c.key
+    if again && r.kept is .Some(k) { bytes = k.1.clone() } else {
         store.asking(v.id, VERSION, now)?
         Deadline.have(60)
         let stopped: Option<arrtery.Snag> = .None
@@ -414,6 +415,12 @@ fn bring_text(v: Visit, mut r: Round, j: Shoot, n: core.Need, c: arrtery.Caption
     } catch {
         arrtery.Snag { said, .. } => {
             problem("Subtitles for ${core.name_of(j.file.place.path)}: $said")
+            // A file could be made there a moment ago, so this may pass. What came is kept, and is no less good in a while.
+            if !again {
+                r.start_over()
+                r.look_at = ms + v.pace(300_000, 1_000)
+                return .Later
+            }
             stays_without(v, mut r, j, [n.clone()], said)?
             return .Nowhere { said }
         }
