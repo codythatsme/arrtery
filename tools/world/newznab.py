@@ -143,7 +143,7 @@ class Indexer:
         attrs = [("category", c) for c in cats] + [("size", p.bytes), ("guid", guid)]
         if self.by_id:
             attrs += [("files", p.parts), ("poster", "nobody@example.com (nobody)"), ("group", "alt.binaries.example"), ("grabs", p.grabs),
-                      ("password", 1 if p.password or p.trouble == "locked" else 0), ("usenetdate", rfc822(p.posted))]
+                      ("password", p.password if p.password and p.tells == "site" and p.trouble != "locked" else 1 if p.password or p.trouble == "locked" else 0), ("usenetdate", rfc822(p.posted))]
             if p.title.kind == "show":
                 attrs += [("tvdbid", p.title.tvdb_id), ("tvmazeid", p.title.tvmaze_id)]
                 if len(p.units) == 1 and p.units[0].episode:

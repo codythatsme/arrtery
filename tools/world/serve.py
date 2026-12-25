@@ -116,7 +116,7 @@ def element(tag, data):
 class Trouble:
     """What is wrong with one service. `times` counts down; None means until told otherwise. `after` lets some go well
     first, and `only` leaves everything alone that has not got this in its address."""
-    HOWS = ("slow", "error", "refuse", "away", "busy")
+    HOWS = ("slow", "error", "refuse", "away", "busy", "hang")
 
     def __init__(self, how, seconds=5.0, times=None, after=0, only=""):
         self.how, self.seconds, self.times, self.after, self.only = how, seconds, times, after, only
@@ -178,6 +178,12 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(trouble.seconds)
             elif trouble.how == "error":
                 reply = Reply(500, "<html><body><h1>500 Internal Server Error</h1></body></html>", "text/html")
+            elif trouble.how == "hang":
+                # It takes the question and says nothing, for as long as that is so.
+                while name in world.troubles and not world.closed.wait(0.1):
+                    pass
+                self.close_connection, entry["status"] = True, 0
+                return
             elif trouble.how == "busy":
                 reply = Reply(429, "Too Many Requests", headers=[("Retry-After", str(int(trouble.seconds)))])
             elif trouble.how == "away":
@@ -235,5 +241,6 @@ def _text(body):
 def start(world, port, address="127.0.0.1"):
     server = Server((address, port), world)
     world.base = "http://127.0.0.1:{}".format(server.server_address[1])
+    world.newsroom.open(address)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
     return server

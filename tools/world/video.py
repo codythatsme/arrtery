@@ -44,8 +44,12 @@ def _s(ident, text):
     return _el(ident, text.encode())
 
 
-def matroska(seed, minutes, height, sound=("en",), captions=(), title="", size=SIZE):
-    """`height` is a key of FRAMES. `sound` and `captions` are two-letter languages."""
+MADE_BY = "arrtery pretend world"
+
+
+def matroska(seed, minutes, height, sound=("en",), captions=(), title="", size=SIZE, grown=0):
+    """`height` is a key of FRAMES. `sound` and `captions` are two-letter languages. `grown`: how large it is meant to be. It
+    says so where a video says who made it, for whoever got it the long way and cannot ask: see `grow`."""
     width, header, frame = FRAMES[height]
     tracks = _el("AE", _u("D7", 1) + _u("73C5", 1) + _u("83", 1) + _s("86", "V_MPEG4/ISO/AVC")
                  + _el("63A2", base64.b64decode(header)) + _el("E0", _u("B0", width) + _u("BA", height)))
@@ -59,7 +63,7 @@ def matroska(seed, minutes, height, sound=("en",), captions=(), title="", size=S
         tracks += _el("AE", _u("D7", number) + _u("73C5", number) + _u("83", 17) + _s("22B59C", THREE.get(lang, "und"))
                       + _s("86", "S_TEXT/UTF8"))
     info = _u("2AD7B1", 1_000_000) + _f("4489", minutes * 60_000.0) + _s("7BA9", title) \
-        + _s("4D80", "arrtery pretend world") + _s("5741", "arrtery pretend world")
+        + _s("4D80", MADE_BY) + _s("5741", MADE_BY + (", as large as {}".format(grown) if grown else ""))
     noise = hashlib.shake_256(str(seed).encode()).digest(size)
     cluster = _u("E7", 0) + _el("A3", b"\x81\x00\x00\x80" + zlib.decompress(base64.b64decode(frame)))
     head = _el("1A45DFA3", _u("4286", 1) + _u("42F7", 1) + _u("42F2", 4) + _u("42F3", 8) + _s("4282", "matroska")
