@@ -77,6 +77,8 @@ pub layer Doorbell(kit: arrtery.Kit): arrtery.Notifier needs { arrtery.Web } {
 
 What each function has to do is written beside it, in [`server/arrtery/`](../server/arrtery/).
 
+A Grabber that fetches by itself, without another program, is an engine, such as [`usenet`](../server/extensions/usenet/). It gets `arrtery.Line`, a connection that speaks whatever the engine does, and `arrtery.Bench`, two folders to work in, and does its work in `Grabber.work`: [architecture.md](architecture.md#usenet-without-another-program).
+
 ## 3. Tests, without the real thing
 
 Never point a test at a real service. `arrtery.Web.Canned` plays one: what it should be asked, and what it answers.
