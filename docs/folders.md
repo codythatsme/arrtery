@@ -64,7 +64,7 @@ arrtery needs to write to films and shows, and to downloads where there is such 
 
 ## Disks that come and go
 
-arrtery leaves a small file, `.arrtery-folder`, at the top of your films and your shows. When a disk or a network share is not there, the file is not either, and arrtery takes the folder to be away: nothing is deleted, nothing is fetched again, and it goes on by itself when the disk is back. So leave the file where it is.
+arrtery leaves a small file, `.arrtery-folder`, at the top of your films and your shows, and in the folder for downloads if you named one for it. When a disk or a network share is not there, the file is not either, and arrtery takes the folder to be away: nothing is deleted, nothing is fetched again, and it goes on by itself when the disk is back. So leave the file where it is.
 
 In Docker the disk has to be there *before* the container starts, or the container sees the empty folder below it until it is started again.
 

@@ -16,11 +16,12 @@ fn workplace(named: str, home: str) -> str needs { native.Db } fails { native.Db
 
 /// The same folder, there and ready to be worked in. One of our own is made when it is needed, but never while the disk it
 /// belongs on is away: what that was mounted on would fill up instead. One that the owner named is never made.
-fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
+fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, arrtery.Snag } {
     let path = workplace(named, home)?
     if named.trim() != "" {
         let g = look_at(path, "downloads")
         if g.snag is .Some(s) { fail arrtery.Snag { cause: s.cause, said: "The folder where files are while they come, $path: ${s.said}" } }
+        be_sure_of(path, g)?
         return path
     }
     let top = above_of(path)
@@ -31,6 +32,36 @@ fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk,
     }
     let _ = native.Disk.folder(path) catch { t => fail in_words(t, "downloads") }
     path
+}
+
+/// Where it is remembered what the file says that was left in a folder.
+fn place_key(path: str) -> str { "workplace $path" }
+/// Whether it is the one that it was, by the same small file as in the folders of the library. A disk that is gone leaves an
+/// empty folder, and an engine would find nothing in there of what it had, blame the upload for it, and fill the wrong disk.
+fn be_sure_of(path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, arrtery.Snag } {
+    let mark = store.setting(place_key(path))? ?? ""
+    match judge(mark, g) {
+        .Ours => {}
+        .Other => fail arrtery.Snag { cause: .Storage, said: if g.mark != "" { "The folder where files are while they come, $path, is on another disk than before. $WAITS" } else { "The folder where files are while they come, $path, is empty, and it was not. Is its disk connected? $WAITS If somebody emptied it, make a folder in it, whatever it is called, and arrtery goes on." } }
+        // Somebody tidied up, and what else is there says that it is the right one.
+        .Lost => { let _ = leave_mark(path, mark) }
+        .Unmarked => {
+            // Where something else should be mounted, as far as anybody can tell, it could be the wrong one.
+            if !g.writable || g.doubt != "" { return }
+            // Two may come here at once, and have to say the same.
+            let ours = me() ?? return
+            let new = if g.mark != "" { g.mark.clone() } else { "$ours-${std.hash.crc32(std.bytes.of_str(path))}" }
+            if g.mark == "" && !leave_mark(path, new) { return }
+            store.set(place_key(path), new)?
+        }
+    }
+}
+/// Nobody works there any more. What arrtery left there to know it by goes as well.
+fn leave_workplace(named: str) needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
+    let path = plain_path(named.trim()) ?? named.trim()
+    let mark = store.setting(place_key(path))? ?? return
+    if read_mark(path) == mark { std.sys.Fs.remove("$path/$MARK_FILE") ?? () }
+    store.unset(place_key(path))?
 }
 
 /// `no`: it cannot be used, and why. Empty: it can, and `hints` are worth knowing all the same.
@@ -54,6 +85,7 @@ fn fitness_of(named: str, home: str) -> Fitness needs { native.Db, native.Disk, 
     if g.snag is .Some(s) { return Fitness { no: if s.cause == .Storage && !own { "There is no folder $path on the machine arrtery runs on. Make it first, or leave this empty." } else { s.said.clone() } } }
     if !g.writable { return Fitness { no: "arrtery may not write in $at. Give the user it runs as permission to." } }
     let hints: Vec<str> = []
+    if g.doubt != "" { hints.push(g.doubt.clone()) }
     let left = core.Space { free: g.free ?? ROOMY * 9, total: g.total }.left()
     if g.total > 0 && left < ROOMY { hints.push("There is room for ${left / 1_000_000_000} GB in $at. While something is unpacked it is there twice, so what is larger than half of that waits until there is more room.") }
     if turns(g.disk) {
@@ -75,25 +107,40 @@ fn turns(disk: u64) -> bool needs { std.sys.Fs } {
 fn number_of_disk(disk: u64) -> str { "${((disk >> 8) & 0xFFF) | ((disk >> 32) & 0xFFFF_F000)}:${(disk & 0xFF) | ((disk >> 12) & 0xFFFF_FF00)}" }
 
 /// The bench of an engine, on a disk that may come and go. Every few seconds the engine asks how much room there is, and
-/// then its folder is made ready, or it hears why it has to wait.
-layer WithItsDisk(named: str, home: str): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, std.sys.Fs } {
-    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
-    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
+/// then its folder is made ready, or it hears why it has to wait. It hears that as well before it makes a file, and in place
+/// of that something is not there: nobody can say that of a disk that is away.
+layer WithItsDisk(named: str, home: str): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, std.sys.Fs, std.sys.Random } {
+    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } {
+        if at.shelf == .Work { be_ready(named, home)? }
+        arrtery.Bench.open(at, bytes)?
+    }
+    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } {
+        let s = arrtery.Bench.find(at)?
+        if s is .None && at.shelf == .Work { be_ready(named, home)? }
+        s
+    }
     fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
     fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
     fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
     fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
     fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
     fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
-    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
-    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.rename(from, to)? }
+    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } {
+        let all = arrtery.Bench.list(at)?
+        if all.is_empty() && at.shelf == .Work { be_ready(named, home)? }
+        all
+    }
+    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } {
+        if to.shelf == .Work { be_ready(named, home)? }
+        arrtery.Bench.rename(from, to)?
+    }
     fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
     fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
         if shelf == .Work { be_ready(named, home)? }
         arrtery.Bench.room(shelf)?
     }
 }
-fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs } fails { arrtery.Snag } {
+fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
     let _ = ready_workplace(named, home) catch {
         native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
         arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }

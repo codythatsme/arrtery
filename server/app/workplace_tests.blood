@@ -21,7 +21,7 @@ test "what comes in has a hidden place of its own on the disk of the library, un
     } }
 }
 /// Why there is none to work in.
-fn no_workplace(named: str, dir: str) -> Option<arrtery.Cause> needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
+fn no_workplace(named: str, dir: str) -> Option<arrtery.Cause> needs { native.Db, native.Disk, std.sys.Fs, std.sys.Random } fails { native.DbTrouble } {
     try {
         let _ = ready_workplace(named, "$dir/home")?
         .None
@@ -50,6 +50,37 @@ test "its own folder is made on the disk of the library, and never where that di
         }
         assert no_workplace("$dir/fast", dir)? == .Some(.Storage)
         assert !std.sys.Fs.exists("$dir/fast")?
+    } }
+}
+test "a folder that somebody named is known by a file in it, and the empty one that a disk leaves behind is not the same" {
+    provide { std.sys.Host, native.C } { provide { native.Disk.Real, native.Db.Memory } {
+        store.migrate("/nowhere/aside")?
+        let t = std.r#test.TempDir.with_prefix("arrtery-place-")?
+        defer t.close()?
+        let dir = std.sys.Fs.resolve(t.path())?
+        let fast = "$dir/fast"
+        for d in ["fast", "fast/coming", "slow"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+        for _ in 0..2 { assert ready_workplace(fast, "$dir/home")? == fast }
+        let mark = read_mark(fast)
+        assert mark != ""
+        // The disk is gone, and nothing is put where it was.
+        std.sys.Fs.rename(fast, "$dir/away")?
+        assert no_workplace(fast, dir)? == .Some(.Storage)
+        std.sys.Fs.make_dir_all(fast)?
+        for _ in 0..2 { assert no_workplace(fast, dir)? == .Some(.Storage) }
+        assert std.sys.Fs.list(fast)?.is_empty()
+        // Somebody says that it is the right one all the same.
+        std.sys.Fs.make_dir_all("$fast/go on")?
+        assert no_workplace(fast, dir)? == .None && read_mark(fast) == mark
+        std.sys.Fs.remove_tree(fast)?
+        // It is back. That its file was tidied away does not matter as long as there is something else.
+        std.sys.Fs.rename("$dir/away", fast)?
+        std.sys.Fs.remove("$fast/$MARK_FILE")?
+        assert no_workplace(fast, dir)? == .None && read_mark(fast) == mark
+        // Another folder is another one, and this one is forgotten with its connection.
+        assert no_workplace("$dir/slow", dir)? == .None && read_mark("$dir/slow") != ""
+        leave_workplace(fast)?
+        assert read_mark(fast) == "" && read_mark("$dir/slow") != "" && std.sys.Fs.exists("$fast/coming")?
     } }
 }
 test "a disk with little room is said, and one that holds a lot is not" {
