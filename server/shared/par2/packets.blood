@@ -1,0 +1,250 @@
+/// What stands in .par2 files. They are rows of packets, each with a checksum of its own, and everything but the recovery
+/// blocks is in all files of a set. So a damaged one is skipped, and most of what is lost in one file is in the next.
+///
+/// Every number in them may be a lie. Nothing is read, and no memory asked for, because a packet says so: it has to lie
+/// within its file, and everything but recovery blocks is small.
+namespace par2
+
+/// Everything the .par2 files in a folder say about one set of files.
+pub struct Set {
+    id: Mark
+    block: u64 = 0                             // how long a block is. 0: the packet that says so is not there
+    files: Vec<File> = []                      // those that can be mended, in the order in which their blocks count
+    others: Vec<File> = []                     // those that are only named
+    unnamed: u64 = 0                           // files that belong to it and of which nothing is known yet
+    spare: Vec<Spare> = []                     // recovery blocks, each exponent once unless there are several copies
+    blocks: u64 = 0                            // of all files that can be mended
+    made_by: str = ""
+}
+pub struct File {
+    id: Mark
+    name: str
+    bytes: u64
+    whole: Mark                                // MD5 of all of it
+    front: Mark                                // and of its first 16 KB
+    first: u64 = 0                             // where its first block stands among those of the set
+    blocks: u64 = 0
+    sums: Vec<Sum> = []                        // one for each block, or none at all when they are not known
+}
+@derive(Copy, Eq, Show) pub struct Sum { md5: Mark, crc: u32 }
+/// A recovery block, where it lies. Whether it is whole is looked at when it is needed.
+pub struct Spare { exponent: u16, name: str, at: u64, mark: Mark, bad: bool = false }
+
+/// Whether enough is known to mend anything, given enough recovery blocks.
+pub fn Set.is_clear(s: Set) -> bool { s.block > 0 && s.unnamed == 0 && s.blocks > 0 }
+/// How many blocks could be mended at most.
+pub fn Set.spares(s: Set) -> u64 {
+    let all = [x.exponent for x in s.spare if !x.bad]
+    all.sort()
+    all.dedup()
+    all.len()
+}
+
+const FRONT: u64 = 16_384
+const HEAD: u64 = 64
+/// The largest packet that is not a recovery block: checksums for as many blocks as there can be.
+const MOST_PACKET: u64 = HEAD + 16 + 20 * MOST_BLOCKS
+const MOST_SETS: u64 = 64
+const MOST_FILES: u64 = MOST_BLOCKS * 2
+const AHEAD: u64 = 65_536
+fn magic() -> [u8; 8] { b"PAR2\0PKT" }
+
+/// What is known of a set while its files are read.
+struct Draft {
+    id: Mark
+    main: Vec<u8> = []
+    files: std.BTreeMap<Mark, File>
+    sums: std.BTreeMap<Mark, Vec<Sum>>
+    names: std.BTreeMap<Mark, str>
+    spare: Vec<(Spare, u64)> = []              // and how long each of them is
+    summed: u64 = 0
+    made_by: str = ""
+}
+
+/// Goes through every file that is one of these, whatever it is called.
+pub fn read_sets(there: Vec<There>) -> Vec<Set> needs { Bytes } fails { arrtery.Snag } {
+    let drafts: Vec<Draft> = []
+    for t in there {
+        if t.bytes < HEAD { continue }
+        let w = Window { name: t.name.clone(), size: t.bytes }
+        if volume_in(t.name) is .None && !starts_packet(w.take(0, 8)?) { continue }
+        read_packets(mut w, mut drafts)?
+    }
+    [finished(d) for d in drafts]
+}
+
+/// A file a piece at a time.
+struct Window { name: str, size: u64, at: u64 = 0, held: Vec<u8> = [] }
+fn Window.take(mut w: Window, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { arrtery.Snag } {
+    if at >= w.size { return [] }
+    let most = std.num.min(n, w.size - at)
+    if at < w.at || at - w.at > w.held.len() || w.held.len() - (at - w.at) < most {
+        w.held = Bytes.piece(w.name, at, std.num.min(std.num.max(most, AHEAD), w.size - at))?
+        w.at = at
+    }
+    let from = at - w.at
+    w.held.slice(from, std.num.min(from + most, w.held.len()))
+}
+fn starts_packet(b: [u8]) -> bool { b.len >= 8 && b[..8] == magic() }
+
+fn read_packets(mut w: Window, mut drafts: Vec<Draft>) -> () needs { Bytes } fails { arrtery.Snag } {
+    let at: u64 = 0
+    while at < w.size && w.size - at >= HEAD {
+        let head = w.take(at, HEAD + 16)?
+        if !starts_packet(head) {
+            at = next_packet(mut w, at)?
+            continue
+        }
+        if head.len() < HEAD { break }
+        let long = std.bytes.load_u64_le(head, 8)
+        let next = at + 8                      // where to look on when this one is no good
+        if long < HEAD || long % 4 != 0 || long > w.size - at {
+            at = next
+            continue
+        }
+        let end = at + long
+        let kind = head[56..64]
+        if head[48..56] != b"PAR 2.0\0" || !(kind == b"RecvSlic" || kind == b"Main\0\0\0\0" || kind == b"FileDesc" || kind == b"IFSC\0\0\0\0" || kind == b"UniFileN" || kind == b"Creator\0") {
+            at = if ends_well(mut w, end)? { end } else { next }
+            continue
+        }
+        let d = draft_for(mut drafts, Mark.of(head[32..48])) ?? { at = next; continue }
+        if kind == b"RecvSlic" {
+            // Megabytes, so it is not looked into now. That something stands right behind it says that its length is true.
+            let exponent = if head.len() >= HEAD + 4 { std.bytes.load_u32_le(head, HEAD) } else { 65_536 }
+            if long > HEAD + 4 && exponent <= 65_535 && drafts[d].spare.len() < MOST_BLOCKS * 2 {
+                drafts[d].spare.push((Spare { exponent: exponent.to_u16(), name: w.name.clone(), at: at + HEAD + 4, mark: Mark.of(head[16..32]) }, long - HEAD - 4))
+            }
+            at = if ends_well(mut w, end)? { end } else { next }
+            continue
+        }
+        if long > MOST_PACKET {
+            at = next
+            continue
+        }
+        if drafts[d].has(kind, if head.len() >= HEAD + 16 { Mark.of(head[HEAD..]) } else { Mark { low: 0, high: 0 } }) && ends_well(mut w, end)? {
+            at = end
+            continue
+        }
+        let all = w.take(at, long)?
+        if all.len() < long || md5(all[32..]) != Mark.of(all[16..]) {
+            at = next
+            continue
+        }
+        drafts[d].learn(kind, all[HEAD..])
+        at = end
+    }
+}
+/// Whether a packet or the end of the file is there.
+fn ends_well(mut w: Window, at: u64) -> bool needs { Bytes } fails { arrtery.Snag } { at == w.size || starts_packet(w.take(at, 8)?) }
+/// The next place from here where a packet may begin.
+fn next_packet(mut w: Window, from: u64) -> u64 needs { Bytes } fails { arrtery.Snag } {
+    let at = from
+    while at < w.size {
+        let b = w.take(at, AHEAD)?
+        let found = std.bytes.find(b, 0, b.len(), magic())
+        if found < b.len() { return at + found }
+        // The beginning of one may lie across the end of what was read.
+        if b.len() < 8 || at + b.len() >= w.size { break }
+        at += b.len() - 7
+    }
+    w.size
+}
+fn draft_for(mut drafts: Vec<Draft>, id: Mark) -> Option<u64> {
+    if drafts.find_index({ d => d.id == id }) is .Some(i) { return .Some(i) }
+    if drafts.len() >= MOST_SETS { return .None }
+    drafts.push(Draft { id, files: std.BTreeMap.new(), sums: std.BTreeMap.new(), names: std.BTreeMap.new() })
+    .Some(drafts.len() - 1)
+}
+
+/// Every volume says the same again.
+fn Draft.has(d: Draft, kind: [u8], file: Mark) -> bool {
+    if kind == b"Main\0\0\0\0" { !d.main.is_empty() }
+    else if kind == b"FileDesc" { d.files.contains(file) }
+    else if kind == b"IFSC\0\0\0\0" { d.sums.contains(file) }
+    else if kind == b"UniFileN" { d.names.contains(file) }
+    else { d.made_by != "" }
+}
+fn Draft.learn(mut d: Draft, kind: [u8], body: [u8]) -> () {
+    if kind == b"Main\0\0\0\0" {
+        if body.len >= 12 { d.main = body.to_vec() }
+    } else if kind == b"FileDesc" {
+        if body.len < 56 || body.len > 4_096 || d.files.len() >= MOST_FILES { return }
+        let id = Mark.of(body)
+        d.files.insert(id, File { id, name: tidy(name_in(body[56..])), whole: Mark.of(body[16..]), front: Mark.of(body[32..]), bytes: std.bytes.load_u64_le(body, 48) })
+    } else if kind == b"IFSC\0\0\0\0" {
+        if body.len < 16 || (body.len - 16) % 20 != 0 { return }
+        let n = (body.len - 16) / 20
+        // Files that are only named may have some too, and nobody said how many.
+        if d.summed + n > MOST_BLOCKS * 4 { return }
+        d.summed += n
+        d.sums.insert(Mark.of(body), [Sum { md5: Mark.of(body[16 + i * 20..]), crc: std.bytes.load_u32_le(body, 32 + i * 20) } for i in 0..n])
+    } else if kind == b"UniFileN" {
+        if body.len >= 18 && body.len <= 4_096 && d.names.len() < MOST_FILES { d.names.insert(Mark.of(body), tidy(name_in_wide(body[16..]))) }
+    } else {
+        d.made_by = shorter(tidy(name_in(body[..std.num.min(body.len, 200)]).replace("/", " ")))
+    }
+}
+
+/// How many blocks so many bytes fill.
+fn blocks_in(bytes: u64, block: u64) -> u64 { bytes / block + (if bytes % block > 0 { 1 } else { 0 }) }
+
+/// The name that the sender gave it, or the same with a number when two files would lie in one place. Most disks take
+/// "A" and "a" for one name.
+fn Draft.name_for(d: Draft, f: File, mut taken: std.BTreeMap<str, bool>) -> str {
+    let name = d.names.get_cloned(f.id) ?? f.name.clone()
+    let one = name.clone()
+    let n: u64 = 1
+    while taken.contains(std.text.ascii_lower_str(one)) {
+        n += 1
+        one = "$n $name"
+    }
+    taken.insert(std.text.ascii_lower_str(one), true)
+    one
+}
+fn finished(d: Draft) -> Set {
+    let s = Set { id: d.id, made_by: d.made_by.clone() }
+    let taken: std.BTreeMap<str, bool> = std.BTreeMap.new()
+    let (block, protected, ids) = d.listed()
+    if block == 0 {
+        // Without that packet there is no telling which block is which. The files have names all the same.
+        d.files.for_each { _, f => s.others.push(File { name: d.name_for(f, mut taken), ..f.clone() }) }
+        return s
+    }
+    s.block = block
+    for i in 0..ids.len() {
+        let .Some(known) = d.files.get_view(ids[i]) else {
+            if i < protected { s.unnamed += 1 }
+            continue
+        }
+        let f = File { name: d.name_for(known, mut taken), blocks: blocks_in(known.bytes, block), ..known.to_owned() }
+        if d.sums.get_view(f.id) is .Some(sums) && sums.len() == f.blocks { f.sums = sums.to_owned() }
+        if i >= protected {
+            s.others.push(move f)
+        } else if f.blocks > MOST_BLOCKS - s.blocks {
+            // There are no more constants than that, so whoever says otherwise is not to be believed.
+            s.unnamed += 1
+        } else {
+            f.first = s.blocks
+            s.blocks += f.blocks
+            s.files.push(move f)
+        }
+    }
+    for (x, long) in d.spare { if long == block { s.spare.push(x.clone()) } }
+    s
+}
+/// What the main packet says: how long a block is, how many files are protected, and which files there are, those first.
+/// All nothing when it makes no sense.
+fn Draft.listed(d: Draft) -> (u64, u64, Vec<Mark>) {
+    let none: (u64, u64, Vec<Mark>) = (0, 0, [])
+    let b: [u8] = d.main
+    if b.len < 12 || (b.len - 12) % 16 != 0 { return none }
+    let (block, protected) = (std.bytes.load_u64_le(b, 0), std.bytes.load_u32_le(b, 8).to_u64())
+    let ids = [Mark.of(b[12 + i * 16..]) for i in 0..(b.len - 12) / 16]
+    let sorted = ids.clone()
+    sorted.sort()
+    let n = sorted.len()
+    sorted.dedup()
+    if block == 0 || block % 4 != 0 || protected > n || protected > MOST_BLOCKS || sorted.len() < n { return none }
+    (block, protected, ids)
+}
