@@ -181,7 +181,7 @@ class News(WorldCase):
     def test_groups_pack_things_up_in_their_own_way(self):
         """What is in such archives is held against other programs in tests/world/test_archives.py."""
         r = self.reader()
-        for words, second, begins in (("two moons 2160p web-dl harbr", ".part02.rar", b"Rar!\x1a\x07\x01\x00"), ("two moons 1080p bluray lantrn", ".r00", b"Rar!\x1a\x07\x00"), ("two moons x265 crumb", ".7z.002", b"7z\xbc\xaf\x27\x1c")):
+        for words, second, begins in (("two moons 2160p web-dl harbr", ".part02.rar", b"Rar!\x1a\x07\x01\x00"), ("two moons 1080p bluray lantrn", ".r00", b"Rar!\x1a\x07\x00"), ("copperwing x265 crumb", ".7z.002", b"7z\xbc\xaf\x27\x1c")):
             p, files = self.post(words, box="")
             got = self.fetched(files, r)
             self.assertGreater(len(got), 10)
@@ -189,7 +189,7 @@ class News(WorldCase):
             self.assertTrue(got[first].startswith(begins), words)
             self.assertTrue(rest[0].endswith(second), rest[0])
             self.assertTrue(all(n.startswith(p["name"]) for n in got))
-        _, files = self.post("tansu paper 1080p", box="")
+        _, files = self.post("tansu 1080p", box="")
         (name, data), = self.fetched(files, r).items()
         self.assertEqual((name[-4:], data[:4]), (".mkv", b"\x1a\x45\xdf\xa3"))
 

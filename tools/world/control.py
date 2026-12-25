@@ -94,13 +94,14 @@ def overview(world, method, rest, ask):
 def clock(world, method, rest, ask):
     """set, advance (seconds, or 90m, 6h, 2d), pace (so many times as fast as real time), stop, run, and jump: somebody sets the clock, and no time passes by it"""
     if method == "POST":
+        # What passed until now did so at the pace there was.
+        world.tick()
         if "set" in ask:
             world.clock.set(moment(ask["set"]))
         if "advance" in ask:
             world.clock.advance(seconds(ask["advance"]))
         if "jump" in ask:
             # Downloads go on where they were.
-            world.tick()
             world.clock.jump(seconds(ask["jump"]))
             for s in [world.sabnzbd] + list(world.sharers.values()):
                 s.clock_set(seconds(ask["jump"]))
