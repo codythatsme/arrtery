@@ -77,6 +77,7 @@ class Fetching(Library):
 
 class Films(Fetching):
     def test_a_film_is_found_fetched_and_filed(self):
+        self.usenet.set(seconds=3)
         id = self.ask_for("copperwing")
         seen = {}
 
