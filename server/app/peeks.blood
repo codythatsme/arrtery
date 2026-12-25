@@ -8,14 +8,16 @@ namespace app
     Strange       // something is there that arrtery does not know. All of the root is gone through before anything is fetched
     Fine
 }
-struct Peeked { root: str, title: u64, how: Peek, at: u64 }
+struct Peeked { root: str, title: u64, how: Peek, at: u64, room: Option<native.Room> = .None }
 
 pub shareable service Peeks {
     /// How it is in the folder of this title. Nobody has looked of late: somebody is sent there. `now`: the clock that only runs.
     fn ask(root: str, title: u64, now: u64) -> Peek
     /// For the task of a root: the next title somebody wants to know about.
     fn next(root: str) -> Option<u64>
-    fn told(root: str, title: u64, how: Peek, now: u64)
+    /// `room`: how much there is where its folder is, when that is on another disk than the root.
+    fn told(root: str, title: u64, how: Peek, room: Option<native.Room>, now: u64)
+    fn elsewhere(root: str, title: u64) -> Option<native.Room>
     /// All of the root was gone through. What was strange there is known now, or was asked about.
     fn swept(root: str)
 }
@@ -37,9 +39,10 @@ pub layer Peeks.Kept: Peeks needs { Errands } {
         how
     }
     fn next(root: str) -> Option<u64> { all.with { mut a => if a.find({ p => p.root == root && p.how == .Waiting }) is .Some(p) { .Some(p.title) } else { .None } } }
-    fn told(root: str, title: u64, how: Peek, now: u64) {
-        all.with { mut a => { if a.find_index({ p => p.root == root && p.title == title }) is .Some(i) { a[i].how = how; a[i].at = now } } }
+    fn told(root: str, title: u64, how: Peek, room: Option<native.Room>, now: u64) {
+        all.with { mut a => { if a.find_index({ p => p.root == root && p.title == title }) is .Some(i) { a[i].how = how; a[i].at = now; a[i].room = room } } }
     }
+    fn elsewhere(root: str, title: u64) -> Option<native.Room> { all.with { mut a => if a.find({ p => p.root == root && p.title == title }) is .Some(p) { p.room } else { .None } } }
     fn swept(root: str) { all.with { mut a => a.retain({ p => p.root != root || p.how != .Strange }) } }
 }
 fn no_peeks() -> std.sync.Mutex<Vec<Peeked>> { std.sync.Mutex.new([]) }
@@ -53,14 +56,25 @@ const TOP_GOOD: u64 = 20
 
 /// Whoever waits for a word about a title of this root gets it. It takes one listing of the top, and one of each folder that is
 /// the title's.
-fn serve_peeks(r: store.Root, mut top: TopOf) needs { native.Db, Peeks, Finds, Calls, Now, std.sys.Fs } fails { native.DbTrouble } {
+fn serve_peeks(r: store.Root, mut top: TopOf) needs { native.Db, native.Disk, Peeks, Finds, Calls, Now, std.sys.Fs } fails { native.DbTrouble } {
     while Peeks.next(r.id) is .Some(t) {
         let strange = is_strange_there(r, core.TitleId { n: t }, mut top)?
         if strange { store.go_through_again(r.id)? }
-        Peeks.told(r.id, t, if strange { .Strange } else { .Fine }, Now.running())
+        Peeks.told(r.id, t, if strange { .Strange } else { .Fine }, room_behind(r, core.TitleId { n: t })?, Now.running())
         Finds.freshen(t)
         Calls.wake(SEEK_NOW)
     }
+}
+/// Many a library is on several disks, with links in one folder that lead to the others. What is fetched for a title goes where
+/// its folder is, so it is that disk that has to have room. `.None`: it is on the disk of the root, or has no folder yet.
+fn room_behind(r: store.Root, t: core.TitleId) -> Option<native.Room> needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
+    let .Some(f) = store.folio(t)? else { return .None }
+    let .Some(h) = f.title.home else { return .None }
+    if h.root != r.id || h.path == "" { return .None }
+    let there = follow(joined(r.path, h.path)) catch { std.sys.IoError { .. } => return .None }
+    let top = follow(r.path) catch { std.sys.IoError { .. } => return .None }
+    if there.dev == top.dev { return .None }
+    match (try native.Disk.room(joined(r.path, h.path))) { .Ok(room) => .Some(room), .Err(_) => .None }
 }
 fn is_strange_there(r: store.Root, t: core.TitleId, mut top: TopOf) -> bool needs { native.Db, Now, std.sys.Fs } fails { native.DbTrouble } {
     let .Some(f) = store.folio(t)? else { return false }

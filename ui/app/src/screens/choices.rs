@@ -340,7 +340,16 @@ pub fn folders(m: &Model, l: &Look) -> El {
         }
         whole
     };
-    col().w_full().child(hair(l)).child(line(Kind::Show, "Shows")).child(hair(l)).child(line(Kind::Film, "Films")).child(hair(l))
+    let disks =
+        "One folder for each. If it has links to folders on other disks, arrtery follows them. What is new goes into the folder itself.";
+    col()
+        .w_full()
+        .child(hair(l))
+        .child(line(Kind::Show, "Shows"))
+        .child(hair(l))
+        .child(line(Kind::Film, "Films"))
+        .child(hair(l))
+        .child(l.small(disks).pt(14.0))
 }
 
 /// Looking through the server's folders for one of the two.

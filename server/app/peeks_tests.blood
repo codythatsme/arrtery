@@ -8,11 +8,11 @@ test "somebody is sent once for a title, and what they found holds for a while" 
         // Nothing says that all of the root has to be gone through.
         assert !Errands.was_woken(.Shows)
         assert Peeks.next("tv") == .Some(1)
-        Peeks.told("tv", 1, .Fine, 102)
+        Peeks.told("tv", 1, .Fine, .None, 102)
         assert Peeks.next("tv") is .None && Peeks.next("films") == .Some(1)
         assert peeked("tv", 1, 102 + PEEK_GOOD - 1) == "Fine" && peeked("tv", 1, 102 + PEEK_GOOD) == "Waiting"
         // What is strange stays so until the root was gone through.
-        Peeks.told("tv", 1, .Strange, 500)
+        Peeks.told("tv", 1, .Strange, .None, 500)
         assert peeked("tv", 1, 99_999) == "Strange" && Peeks.next("tv") is .None
         Peeks.swept("films")
         assert peeked("tv", 1, 99_999) == "Strange"
@@ -46,4 +46,23 @@ test "before a film is ordered it is seen that another program has just put it t
             assert !strange_with(film, "${t.path()}", [])?
         } }
     }
+}
+
+test "a title whose folder is a link to another disk has the room of that disk" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, native.Disk.Real, Now.At(TODAY) } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-behind-")?
+        defer t.close()?
+        store.migrate("/nowhere/aside")?
+        store.set_roots([store.Root { id: "films", path: "${t.path()}", mark: "" }], false, 1)?
+        let r = store.root("films")? ?? { return assert false }
+        let (here, there, none) = (a_film_called("Paper Lanterns", "1")?, a_film_called("Copper Weather", "2")?, a_film_called("Tin Orchard", "3")?)
+        put_file("${t.path()}", "Paper Lanterns (2020)/x.mkv", 9)?
+        // On every system that arrtery runs on, this is no part of the disk.
+        std.sys.Fs.symlink("/dev", "${t.path()}/Copper Weather (2020)")?
+        for (id, path) in [(here, "Paper Lanterns (2020)"), (there, "Copper Weather (2020)")] { native.write { mut tx => tx.run(sql"UPDATE title SET home_root = 'films', home_path = $path WHERE id = ${id.n}")? }? }
+        assert room_behind(r, here)? is .None && room_behind(r, none)? is .None && room_behind(r, there)? is .Some(_)
+    } }
+    // What is said then names the right disk.
+    let s = core.Space { free: 1_000_000_000, total: 4_000_000_000_000, apart: true }
+    assert s.refuses(9_000_000_000, "films") is .Some(x) && x.said.starts_with("The disk that this one is on, behind a link in the folder with your films, has 1 GB free.")
 }

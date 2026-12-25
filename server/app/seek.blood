@@ -413,6 +413,12 @@ fn order_from(b: core.Board, held: Vec<Offered>, f: store.Folio) -> Ordered need
     let good: Vec<core.UnitId> = []
     for v in verdicts { if v.good() && !v.replaces { for u in v.units { if (b.needed.contains(u) || b.again.contains(u)) && !good.contains(u) { good.push(u) } } } }
     if !good.is_empty() && Peeks.ask(store.root_of(f.title.name.kind), f.title.id.n, Now.running()) != .Fine { return Ordered { placed: core.Placed { left: good }, verdicts, candidates } }
+    let b = b.clone()
+    if Peeks.elsewhere(store.root_of(f.title.name.kind), f.title.id.n) is .Some(room) {
+        let coming = 0u64
+        for o in f.around.orders { if o.is_live() { coming = std.u64.saturating_add(coming, o.bytes) } }
+        b.space = .Some(core.Space { free: room.free, total: room.total, coming, apart: true })
+    }
     let work = b.clone()
     let placed = core.order_best(mut work, candidates, verdicts)?
     let units: Vec<core.UnitId> = []
