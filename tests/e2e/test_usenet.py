@@ -220,6 +220,8 @@ class Servers(Ours):
         self.usenet.set(seconds=12)
         self.only()
         id = self.ask_for("copperwing")
+        # Before that it would end while it asks the sites, and leave them alone for a while after a few times.
+        self.eventually(lambda: self.units(id)[""]["status"] == "fetching" and self.news_of()["articles"], wait=30)
         for _ in range(4):
             before = self.news_of()["articles"]
             self.eventually(lambda: self.news_of()["articles"] >= before + 4 or self.units(id)[""]["status"] != "fetching", every=0.02)
@@ -307,6 +309,7 @@ class MovingOver(Ours):
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
         self.ready(self.ask_for("seven-umbrellas"))
         self.server.restart()
+        self.eventually(lambda: not self.orders()["now"])
         self.never(lambda: self.orders()["now"], wait=2)
         self.assertEqual((len(self.usenet.given()), len(ours.given())), (4, 2))
         self.assertEqual({n for n in list(self.usenet.given().values()) + list(ours.given().values())}, {1})
