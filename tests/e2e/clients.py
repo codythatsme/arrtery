@@ -26,6 +26,7 @@ class Sabnzbd:
     """`service` is what the world calls it, `called` what people read."""
     part = service = "sabnzbd"
     called = "SABnzbd"
+    room = 3                # so many it is given at once
 
     def __init__(self, test):
         self.test = test
@@ -67,6 +68,7 @@ class Sabnzbd:
 
 class Ourselves:
     part, service, called = "usenet", "news", "Usenet"
+    room = 4
 
     def __init__(self, test):
         self.test = test

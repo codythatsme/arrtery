@@ -453,7 +453,8 @@ class Conversation:
         if word == "HEAD":
             self.said.append(first + head + b".\r\n")
             return None
-        body = up.body(at[0], at[1], post.harm.spoilt.get(at) or ("right" if post.trouble == "damaged" and order % 3 == 1 else ""))
+        spoilt = post.harm.spoilt.get(server.key, {}).get(at) or post.harm.spoilt.get("all", {}).get(at)
+        body = up.body(at[0], at[1], spoilt or ("right" if post.trouble == "damaged" and order % 3 == 1 else ""))
         whole = first + (head + b"\r\n" if word == "ARTICLE" else b"") + body + b".\r\n"
         self.flush()
         if server.cuts is not None and self.served >= server.cuts:

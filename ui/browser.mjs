@@ -720,9 +720,10 @@ if (real) {
     await p.type(label('address'), news.address);
     await p.type(label('name'), news.name);
     await p.type(label('password'), 'not this one');
+    await p.drag(560, 160);
     await p.press('More choices', 'button');
     await p.type(label('port'), String(news.port));
-    await p.press(label('plain'), 'switch');
+    await p.press(await named(p, label('plain'), 'switch'), 'switch');
     await p.press('Connect', 'button');
     // Said under the field that is wrong, and nothing is kept.
     await p.until('it to say that the password is wrong', async () => (await p.focus()) !== '' && !(await p.words()).includes('Asking Usenet') && !(await p.words()).includes('by itself.'));
@@ -743,8 +744,8 @@ if (real) {
     await p.type(label('name'), services.news2.name);
     await p.type(label('password'), services.news2.password);
     await p.type(label('port'), String(services.news2.port));
-    await p.press(label('plain'), 'switch');
-    await p.press(label('reserve'), 'switch');
+    await p.press(await named(p, label('plain'), 'switch'), 'switch');
+    await p.press(await named(p, label('reserve'), 'switch'), 'switch');
     await p.press('Connect', 'button');
     await p.see('arrtery can fetch from there.');
     await p.press('Done', 'button');
@@ -767,7 +768,7 @@ if (real) {
     // And what is asked for now comes without it.
     await p.press('Library', 'link');
     await p.type('Search for a film or show', 'two moons');
-    await p.press(await named(p, 'Two Moons'), 'link');
+    await p.press('Two Moons over Kessel, 2022, Film. Not in your library', 'link');
     await p.press('Get this film', 'button');
     await p.press('Activity', 'link');
     await p.until('how fast it comes', async () => /left, [^]* of [^]* a second/.test(await p.words()), 30000);

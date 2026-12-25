@@ -45,7 +45,8 @@ fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.syn
     if take_in(own_of(kit), board)? { ring(bell, 1) }
     // Before anybody says that something moves, the disk is asked whether it is there.
     let away = disk_trouble()
-    if away is .Some(s) { board.with { mut b => b.storage = .Some(s.clone()) } }
+    // While there is work somebody keeps watch, and says when it is over. Without, nobody would.
+    board.with { mut b => if away is .Some(_) || b.jobs.all({ j => j.stage.is_over() }) { b.storage = away.clone() } }
     let now = wall()
     let (jobs, room, snag, hints) = board.with { mut b => b.view(now) }
     arrtery.View { jobs, room, snag, hints, puts }

@@ -77,6 +77,21 @@ class Articles(Ours):
         self.ready(self.ask_for("copperwing"))
         self.assertEqual(self.blamed(), [])
 
+    def test_a_few_that_nobody_has_or_that_are_wrong_everywhere_are_mended(self):
+        """Only as much of what is there for repairs is fetched as it takes."""
+        for harm in (dict(lacks=1), dict(spoil=1, crc="right"), dict(spoil=1, crc="wrong")):
+            with self.subTest(harm):
+                title = {"lacks": "copperwing", "right": "slow-thunder", "wrong": "two-moons"}[harm.get("crc", "lacks")]
+                self.world("posts", title=title, sites=[])
+                p = self.world("posts", title=title, look=1080, group="HARBR", sites=["newznab"])[0]
+                for other in self.world("posts?title={}&group=HARBR".format(title)):
+                    if other["id"] != p["id"]:
+                        self.world("posts/" + other["id"], sites=[])
+                self.world("articles/" + p["id"], **harm)
+                self.ready(self.ask_for(title))
+        self.assertEqual(self.blamed(), [])
+        self.assertEqual(len(self.on_disk(self.films)), 3)
+
     def test_what_is_taken_down_in_the_middle_is_given_up_and_the_next_one_comes(self):
         self.only(gone_after=9)
         self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-NEXT", group="NEXT", bytes=5_800_000_000, posted="2026-06-01", sites=["newznab"])
@@ -108,20 +123,21 @@ class Articles(Ours):
 
 class Servers(Ours):
     def test_one_that_goes_away_or_says_nothing_blames_no_upload(self):
-        self.usenet.set(seconds=30)
-        self.only()
-        id = self.ask_for("copperwing")
-        self.eventually(lambda: self.news_of()["articles"] > 2)
-        for how in ("away", "hang"):
+        for how, title in (("away", "copperwing"), ("hang", "slow-thunder")):
+            self.usenet.set(seconds=60)
+            id, before = self.ask_for(title), self.news_of()["articles"]
+            self.eventually(lambda: self.news_of()["articles"] > before + 2, wait=30)
             self.world("trouble", service="news", how=how)
             self.world("news", server="news", hang_up=1)
             self.assertEqual(self.eventually(lambda: self.snag(), wait=60, what="it to be missed: " + how)["cause"], "offline")
             self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
             self.world("trouble", method="DELETE")
-            self.usenet.set(seconds=5)
+            # It is asked again after a while, and less and less often: ten minutes is the longest.
+            self.world("clock", advance="10m")
+            self.usenet.set(seconds=2)
             self.eventually(lambda: self.snag() is None, wait=60, what="it to be well again: " + how)
-        self.ready(id)
-        self.assertEqual((self.blamed(), [n for n in self.usenet.given().values()]), ([], [1]))
+            self.ready(id)
+        self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1]))
 
     def test_every_connection_breaks_again_and_again(self):
         self.world("news", server="news", cuts=3)
@@ -173,7 +189,7 @@ class Servers(Ours):
         self.eventually(lambda: self.snag(), wait=40, what="it to stop")
         sent = self.news_of()["sent"]
         self.assertLess(sent, 200_000)
-        self.server.restart()
+        self.server.restart(gently=True)
         time.sleep(2)
         self.assertEqual(self.news_of()["sent"], sent)
         self.servers(allowance="1")
