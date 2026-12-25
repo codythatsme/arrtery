@@ -149,10 +149,10 @@ fn is_sample(path: str) -> bool {
 
 // ---- who fetches what
 
-/// Whether this one is held back for what the others lack. When none of the others is of any use, it is all there is.
+/// Whether this one is held back for what the others lack, also while they are away: somebody pays for it by the piece.
 fn is_held_back(all: [Standing], s: u64) -> bool {
     if s >= all.len || !all[s].reserve { return false }
-    for x in all { if !x.reserve && !x.hopeless { return true } }
+    for x in all { if !x.reserve { return true } }
     false
 }
 /// Who is asked next for something that these do not have: the first in order, and those held back last.
@@ -249,7 +249,7 @@ fn Post.give_up(mut p: Post, a: u64) {
 // ---- what comes
 
 /// Where it goes, or why it does not go anywhere.
-enum Room { Goes { name: str, size: u64, sheet: Option<arrtery.Sheet> }, Refused { why: str } }
+enum Room { Goes { name: str, size: u64, sheet: Option<arrtery.Sheet>, id: str }, Refused { why: str } }
 
 /// An article has begun, and says what it is a piece of. Nothing is written before this says so.
 fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
@@ -265,7 +265,7 @@ fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
     }
     if piece.size != p.files[f].size { return .Refused { why: "It says its file has another size than the others say." } }
     if p.is_taken(f, a, piece.at, piece.at + piece.bytes) { return .Refused { why: "Another piece is where it says it belongs." } }
-    .Goes { name: p.files[f].name.clone(), size: p.files[f].size, sheet: p.files[f].sheet }
+    .Goes { name: p.files[f].name.clone(), size: p.files[f].size, sheet: p.files[f].sheet, id: "" }
 }
 /// Whether something of the file is there already. Nearly always they come in the order of their numbers, so that the
 /// nearest ones before and behind decide.
@@ -302,6 +302,7 @@ fn Post.arrived(mut p: Post, a: u64, got: Got, head: [u8]) {
 fn begins(b: [u8], with: [u8]) -> bool { b.len >= with.len && b[..with.len] == with }
 /// Now it is known what a riddle is.
 fn Post.solve(mut p: Post, f: u64, kind: Kind) {
+    p.lines.push("k $f ${if kind is .Plain { "p" } else { "v" }}\n")
     p.files[f].kind = kind
     p.files[f].wanted = kind is .Plain
     p.riddles -= std.num.min(p.riddles, 1)
@@ -451,6 +452,6 @@ fn Post.want_blocks(mut p: Post, need: u64) -> bool {
 }
 fn Post.fetch_too(mut p: Post, file: u64) {
     p.files[file].wanted = true
-    // The first one is here already when it was a riddle.
+    p.lines.push("w $file\n")
     p.run(file, 0)
 }

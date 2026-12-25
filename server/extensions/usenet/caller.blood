@@ -16,26 +16,28 @@ struct Caller {
     to: u64 = 0
 }
 
-/// Dials, and signs in. Whatever goes wrong, nothing stays open.
-fn dial(s: Server) -> Caller needs { arrtery.Line } fails { Barrier } {
-    let wire = arrtery.Line.open(arrtery.Dial { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms: GREETING_MS }) catch { e => fail barrier_of(e) }
+/// Dials, and signs in, within so much time. Whatever goes wrong, nothing stays open.
+fn dial(s: Server, wait_ms: u64) -> Caller needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+    let end = std.sys.Clock.now() + wait_ms * 1_000_000
+    let wire = arrtery.Line.open(arrtery.Dial { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms }) catch { e => fail barrier_of(e) }
     let c = Caller { wire, ear: Vec.filled(EAR, 0) }
-    let r: Result<(), Barrier> = try c.sign_in(s)
+    let r: Result<(), Barrier> = try c.sign_in(s, end)
     if r is .Err(b) {
         arrtery.Line.close(wire)
         fail b.clone()
     }
     c
 }
-fn Caller.sign_in(mut c: Caller, s: Server) needs { arrtery.Line } fails { Barrier } {
-    let hello = c.reply(GREETING_MS, s)?
+fn left_ms(end: u64) -> u64 needs { std.sys.Clock } { std.num.max((end - std.num.min(end, std.sys.Clock.now())) / 1_000_000, 1) }
+fn Caller.sign_in(mut c: Caller, s: Server, end: u64) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+    let hello = c.reply(left_ms(end), s)?
     if hello.code != 200 && hello.code != 201 { fail barrier_for(hello, s) }
     if s.name == "" { return }
     c.say("AUTHINFO USER ${s.name}\r\n")?
-    let r = c.reply(GREETING_MS, s)?
+    let r = c.reply(left_ms(end), s)?
     if r.code == 381 {
         c.say("AUTHINFO PASS ${s.password}\r\n")?
-        r = c.reply(GREETING_MS, s)?
+        r = c.reply(left_ms(end), s)?
     }
     if r.code != 281 { fail barrier_for(r, s) }
 }
