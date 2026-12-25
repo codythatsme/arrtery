@@ -89,7 +89,7 @@ class Upload:
         hidden, content = post.group == "MOSSY", self.inside(post)
         total = sum(len(d) for _, d in content)
         password = post.password or ("nobody knows" if post.trouble == "locked" else "")
-        kind = "plain" if post.whole and not password else post.box or HABITS.get(post.group, "rar")
+        kind = post.box or ("plain" if post.whole and not password else HABITS.get(post.group, "rar"))
         if kind == "plain" and password:
             kind = "rar"
         base = hashlib.md5((post.id + "hidden").encode()).hexdigest() if hidden else post.name
@@ -97,8 +97,9 @@ class Upload:
             files = [(n.rsplit("/", 1)[-1], d) for n, d in content]
         else:
             files = boxes.BOXES[kind]([(n, d.read(0, len(d)) if isinstance(d, Rope) else d) for n, d in content], base, password, max(5000, total // 11))
-        # Its noise is not there to be counted with, and nobody posts these beside a video that lies there as it is.
-        mend = [] if kind == "plain" or post.whole else boxes.repair(files, base)
+        # Nobody posts these beside a video that lies there as it is. Of something large there are fewer, because counting them
+        # out takes a second for sixty megabytes.
+        mend = [] if kind == "plain" else boxes.repair(files, base, 3 if post.whole else 9)
         if hidden:
             files, mend = ([(hashlib.md5((base + n).encode()).hexdigest(), d) for n, d in some] for some in (files, mend))
         grain = ARTICLE if post.whole else max(2000, -(-sum(len(d) for _, d in files) // PIECES))

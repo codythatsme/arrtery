@@ -291,7 +291,7 @@ class Server:
         self.world("snare", pid=self.running.pid, service=service, contains=contains, when=when, skip=skip)
 
     def pull(self, *lines):
-        """Strings inside arrtery: "die after order.held 2", "apart", "slow 3000". What was pulled before is let go."""
+        """Strings inside arrtery: "die after order.held 2", "apart", "drag 30". What was pulled before is let go."""
         with open(self.strings + ".new", "w") as f:
             f.write("\n".join(lines))
         os.replace(self.strings + ".new", self.strings)

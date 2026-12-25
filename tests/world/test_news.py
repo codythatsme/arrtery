@@ -236,7 +236,7 @@ class News(WorldCase):
 
     def test_a_large_one_is_made_while_it_is_sent(self):
         self.control("posts/new", name="Copperwing.2025.1080p.WEB.H264-WHOLE", title="copperwing", group="WHOLE", bytes=12_000_000, whole=1)
-        p, files = self.post("copperwing whole")
+        p, files = self.post("copperwing whole", box="")
         self.assertEqual((len(files), len(files[0])), (1, 17))
         (name, data), = self.fetched(files, self.reader()).items()
         self.assertEqual((name, len(data)), ("Copperwing.2025.1080p.WEB.H264-WHOLE.mkv", 12_000_000))
@@ -245,6 +245,22 @@ class News(WorldCase):
         # One element after the other up to the very end, as a player would go through it.
         at = data.index(b"\xec", 200_000)
         self.assertEqual(at + 9 + (struct.unpack(">Q", data[at + 1:at + 9])[0] & (1 << 56) - 1), len(data))
+
+    def test_a_large_one_in_an_archive_has_something_to_mend_it_with(self):
+        p = self.control("posts/new", name="Copperwing.2025.1080p.WEB.H264-BOXED", title="copperwing", group="BOXED", bytes=9_000_000, whole=1, box="zip")
+        (about,) = self.control("posts/{}?nzb=1".format(p["id"]))
+        self.assertEqual(about["nzb"], self.world.post(p["id"]).nzb().decode())
+        (name, data), = self.fetched(self.listed(p), self.reader()).items()
+        with zipfile.ZipFile(io.BytesIO(data)) as box:
+            self.assertEqual({n: hashlib.md5(box.read(n)).hexdigest() for n in box.namelist()}, about["inside"])
+            self.assertEqual([i.file_size for i in box.infolist()], [9_000_000])
+        self.assertEqual(len(self.listed(p, repair=True)), 3)
+
+    def test_one_kind_of_archive_really_packs_what_is_in_it(self):
+        for box, as_it_is in (("7z", True), ("7z-packed", False)):
+            p, files = self.post(box=box)
+            some = self.world.post(p["id"]).files()[0][1][5000:5100]
+            self.assertEqual(some in b"".join(self.fetched(files, self.reader()).values()), as_it_is, box)
 
     # What goes wrong with articles ------------------------------------------------------------------------------------------
 

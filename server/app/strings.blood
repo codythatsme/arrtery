@@ -8,6 +8,8 @@
 ///     apart                       films, shows and downloads are on disks of their own, so files have to be copied
 ///     slow 3000                   a copy stands still for so many milliseconds in the middle
 ///     full                        a copy finds the disk full, whatever that said before
+///     drag 30                     the disk where downloads are kept needs so many milliseconds each time an engine reads
+///                                 or writes something, so that whatever it does there takes a while
 ///
 /// Every place that was passed is written behind each other into `<file>.passed`. What people run has no such file.
 namespace app
@@ -18,6 +20,8 @@ pub shareable service Strings {
     /// How long a copy stands still, in milliseconds.
     fn rests() -> u64
     fn full() -> bool
+    /// How long each reading and writing of an engine takes, in milliseconds.
+    fn drags() -> u64
 }
 pub layer Strings.In(file: str): Strings needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let count: std.sync.Mutex<Countdown> = nobody_counts()
@@ -37,8 +41,10 @@ pub layer Strings.In(file: str): Strings needs { std.sys.Fs, std.sys.Process, st
     }
     fn apart() -> bool { file != "" && strings_in(file).contains("apart") }
     fn full() -> bool { file != "" && strings_in(file).contains("full") }
-    fn rests() -> u64 { if file == "" { 0 } else { std.num.min(std.num.parse_u64(said_after(strings_in(file), "slow ")) ?? 0, 60_000) } }
+    fn rests() -> u64 { if file == "" { 0 } else { ms_after(strings_in(file), "slow ") } }
+    fn drags() -> u64 { if file == "" { 0 } else { ms_after(strings_in(file), "drag ") } }
 }
+fn ms_after(lines: Vec<str>, word: str) -> u64 { std.num.min(std.num.parse_u64(said_after(lines, word)) ?? 0, 60_000) }
 
 struct Countdown { order: str = "", seen: u64 = 0 }
 fn nobody_counts() -> std.sync.Mutex<Countdown> { std.sync.Mutex.new(Countdown {}) }

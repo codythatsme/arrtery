@@ -1,11 +1,12 @@
 """The strings behind the world: everything under /world/. Described in docs/world.md."""
 import base64
+import hashlib
 import json
 import os
 import random
 import subprocess
 
-from . import boxes, library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission
+from . import boxes, library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission, upload
 from .catalogue import PEOPLE
 from .clock import iso, moment
 from .jellyfin import KEY as JELLYFIN_KEY, PASSWORD as JELLYFIN_PASSWORD
@@ -169,6 +170,9 @@ def posts(world, method, rest, ask):
     if rest and yes(ask.get("video", False)):
         video = next(data for name, data in found[0].files() if name.endswith(".mkv"))
         return [dict(found[0].about(world.now()), moviehash=world.hash(found[0]), video=base64.b64encode(video).decode())]
+    if rest and yes(ask.get("nzb", False)):
+        inside = {name: hashlib.md5(data.read(0, len(data)) if hasattr(data, "read") else data).hexdigest() for name, data in upload.Upload.inside(found[0])}
+        return [dict(found[0].about(world.now()), nzb=found[0].nzb().decode(), inside=inside)]
     return [p.about(world.now()) for p in found]
 
 

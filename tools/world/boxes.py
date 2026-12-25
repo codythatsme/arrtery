@@ -19,11 +19,13 @@ BOXES = {
     "rar4": lambda files, base, password, volume: _all(archives.rar4(files, base, volume, password, old=True)),
     # .7z.001, .7z.002
     "7z": lambda files, base, password, volume: _all(archives.seven(files, base, password, how="copy", volume=volume)),
+    # The same made smaller first, as nobody should do with a video and some do all the same.
+    "7z-packed": lambda files, base, password, volume: _all(archives.seven(files, base, password, names=bool(password), how="lzma", volume=volume)),
     "zip": lambda files, base, password, volume: _all(archives.zipped(files, base, password)),
 }
 
 
-def repair(files, base):
+def repair(files, base, recovery=9):
     """Enough to mend a sixth of it, in pieces of which a reader takes no more than it needs."""
     block = par2.size_of_block(sum(len(d) for _, d in files), 60)
-    return list(par2.create(files, base=base, block=block, recovery=9).items())
+    return list(par2.create(files, base=base, block=block, recovery=recovery).items())
