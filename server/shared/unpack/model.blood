@@ -44,6 +44,7 @@ struct Model {
     range: u32 = 0
     bottom: u32 = 0
     at: u64 = 0
+    broken: bool = false              // it was asked for a letter that cannot be. There is nothing behind that
     seven: bool = false               // 7z's range coder has no bottom, and one byte in front
 }
 const STEPS: u64 = 38
@@ -492,8 +493,14 @@ fn Model.others(x: Model, first: u64, n: u64) -> u64 {
     sum
 }
 
-/// The next letter. None when what is packed makes no sense.
-@overflow(wrap) fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
+/// The next letter. None when what is packed makes no sense, and from then on.
+fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
+    if x.broken { return .None }
+    let c = x.guess(src)
+    x.broken = c is .None
+    c
+}
+@overflow(wrap) fn Model.guess(mut x: Model, src: [u8]) -> Option<u64> {
     let count = x.two(x.min)
     if count != 1 {
         let s = x.four(x.min + 4)

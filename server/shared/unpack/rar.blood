@@ -99,10 +99,10 @@ fn Rar.open(mut r: Rar) -> () needs { Folder } fails { Trouble } {
     }
 }
 fn Rar.broken(r: Rar) -> Trouble { damaged("What it says of itself makes no sense.", r.here()) }
-/// The name of the volume behind the last one there is.
+/// The name of the volume behind the last one there is, or "" when names say nothing.
 fn following(files: Vec<File>) -> str {
     let last = files[files.len() - 1].name
-    let p = place_of(lower(last)) ?? Place { stem: "", kind: .Rar, number: files.len() }
+    let Some(p) = place_of(lower(last)) else { return "" }
     let next = called(last, p.number + 1)
     // "name.rar" is followed by "name.r00".
     if next == last && lower(last).ends_with(".rar") { "${without_end(last, 4)}.r00" } else { next }
@@ -127,7 +127,7 @@ fn Rar.head(mut r: Rar) -> Option<Head> needs { Folder } fails { Trouble } {
     }
     let h = Header.of(some)
     let sum = h.num(if r.five { 4 } else { 2 })
-    let size = if r.five { h.vint() + h.at } else {
+    let size = if r.five { plus(h.vint(), h.at) } else {
         h.skip(3)
         h.num(2)
     }
