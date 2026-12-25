@@ -41,7 +41,7 @@ fn own_of(kit: arrtery.Kit) -> str { "c${kit.who}" }
 
 // ---- what the core asks
 
-fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) -> arrtery.View needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
+fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) -> arrtery.View needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
     let puts = kit.place(work)
     // An engine that cannot see what it wrote down does not say that all is as it was.
     let _ = arrtery.Bench.room(.Home)?
@@ -356,7 +356,8 @@ fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
         board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Waiting {
             if p is .Some(_) {
                 if std.mem.take(mut p) is .Some(post) { b.jobs[i].opened(post, servers) }
-                if b.jobs[i].kept.stage is "mending" | "placing" { b.jobs[i].stage = .Mending { doing: "Checking what came" } }
+                // One that nobody has touched yet may lack something again after a power cut, and is looked at like any other.
+                if b.jobs[i].kept.stage is "mending" | "placing" && b.jobs[i].kept.touched { b.jobs[i].stage = .Mending { doing: "Checking what came" }; b.jobs[i].look = .None }
             } else { b.jobs[i].fail_with(.Unclear, "The list of its articles is gone from arrtery's own folder.") }
         } } }
     }
