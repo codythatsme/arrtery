@@ -206,20 +206,60 @@ fn fetches(mut b: Board, refuses: u64, now: u64, most: u64) -> str {
     }
     std.text.join(out, ", ")
 }
-test "a post that a server refuses does not hold up the next one, and is given up there when others came in between" {
+test "a post that a server refuses does not hold up the next one, and is asked for again for an hour" {
     let b = Board.of([at("one", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 30)], 1))
     b.jobs.push(job_of("b", 2, [("b.rar", 4)], 1))
     // Two in a row, as always. Then somebody hangs up, and the server is left alone for five seconds.
-    assert fetches(mut b, 1, 100, 1) == "refused" && b.claim(0, 100) is .Some(.Fetch { key: 2, article: 0, .. })
-    b.turned_away(0, Barrier { why: .Away, said: "Program fault" }, 100)
+    assert fetches(mut b, 1, 20_100, 1) == "refused" && b.claim(0, 20_100) is .Some(.Fetch { key: 2, article: 0, .. })
+    b.turned_away(0, Barrier { why: .Away, said: "Program fault" }, 20_100)
     // The other one goes first, and what comes of it says that the server is well.
-    assert fetches(mut b, 1, 105, 3) == "2, 2, 2" && b.desks[0].barrier is .None
+    assert fetches(mut b, 1, 20_105, 3) == "2, 2, 2" && b.desks[0].barrier is .None
     let said: Vec<str> = []
-    for now in [105u64, 106, 110, 111, 115, 120, 130, 135, 150, 170, 175, 190] { said.push(fetches(mut b, 1, now, 9)) }
+    for now in [20_105u64, 20_106, 20_110, 20_111, 20_115, 20_120, 20_130, 20_135, 20_150, 20_170, 20_175, 20_190] { said.push(fetches(mut b, 1, now, 9)) }
     // Each time the server has shown before that it hands out others, and a while went by.
     assert std.text.join(said, "; ") == "refused for itself; ; proof, refused for itself; ; ; proof, refused for itself; ; ; proof, refused for itself; ; ; proof, refused for itself"
-    assert !b.has_work(0, 191) && b.go_on(0, 20_000) && b.jobs[0].stage is .Failed { fault } && fault.flaw == .Missing
+    // Nobody said that it is not there, so it is not gone. It is put aside, and takes nobody's place.
+    let (some, over) = (b.has_work(0, 20_191), b.go_on(0, 20_191))
+    assert "$some $over ${word(b, 20_191)}" == "false false a waits Cause.Supply, b Downloading; room 3"
+    assert "${b.go_on(0, 20_250)} ${b.has_work(0, 20_250)} ${b.go_on(0, 20_251)} ${b.jobs[0].stage is .Fetching} ${b.has_work(0, 20_251)}" == "false false false true true"
+    // It goes on like that, less and less often. In the end it is said that nobody knows.
+    let tries: Vec<u64> = []
+    let now = 20_251u64
+    while now < 40_000 && !b.jobs[0].stage.is_over() {
+        let before = b.jobs[0].stage is .Refused { .. }
+        if fetches(mut b, 1, now, 9) != "" && before { tries.push(now) }
+        let _ = b.go_on(0, now)
+        if b.jobs[0].stage is .Refused { .. } && !before { tries.push(now) }
+        now += 5
+    }
+    assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "The news server would not hand over 30 of its pieces, however often it was asked for an hour, and did not say that they are gone." }
+    assert "${tries.len()} ${now > 23_791 && now < 25_600}" == "6 true"
+}
+test "a server that is in trouble with one post for a while costs that one nothing but time, also in the middle of it" {
+    let b = Board.of([at("one", false)])
+    b.jobs.push(job_of("a", 1, [("a.rar", 30)], 1))
+    b.jobs.push(job_of("b", 2, [("b.rar", 200)], 1))
+    b.jobs[0].kept.urgent = 0
+    // Ten came. Then nothing of it comes for six minutes, while the other one does.
+    assert fetches(mut b, 9, 20_000, 10) == std.text.join([ "1" for _ in 0..10 ], ", ")
+    let now = 20_000u64
+    while now < 20_360 { let _ = fetches(mut b, 1, now, 1); let _ = b.go_on(0, now); let _ = b.go_on(1, now); now += 1 }
+    assert !b.jobs[0].stage.is_over()
+    while now < 23_000 && !(b.jobs[0].stage is .Mending { .. }) { let _ = fetches(mut b, 9, now, 1); let _ = b.go_on(0, now); let _ = b.go_on(1, now); now += 1 }
+    assert b.jobs[0].stage is .Mending { .. } && b.jobs[0].post is .Some(p) && p.files[0].here == 30 && p.files[0].gone == 0
+}
+test "what a server says it does not have is gone, whatever it refused before" {
+    let p = Post.of(listed([("a.rar", 2)]), 1)
+    assert p.next(0, ONE) == .Some(0) && p.next(0, ONE) == .Some(1)
+    p.lacking(1, 0, ONE)
+    for i in 1..5u64 { p.broke(0, 0, true, ONE, i * 100, i); if i < 4 { assert p.next(0, ONE, i * 100 + 50, i + 1) == .Some(0) } }
+    // The first is asked for anew after a restart, and the second is not.
+    assert p.files[0].gone == 2 && p.refused() == 1 && p.lines == "x 1\n"
+    p.beg(ONE)
+    assert p.files[0].gone == 1 && p.refused() == 0 && p.next(0, ONE) == .Some(0) && p.next(0, ONE) is .None
+    p.lacking(0, 0, ONE)
+    assert p.files[0].gone == 2 && p.refused() == 0 && p.lines.ends_with("x 0\n")
 }
 test "a server that hands out nothing at all is in trouble, and no post is given up for that" {
     let b = Board.of([at("one", false)])

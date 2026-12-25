@@ -45,6 +45,7 @@ struct Post {
     files: Vec<Growing> = []
     state: Vec<u8> = []                   // of each article of the list
     lacks: Vec<u16> = []                  // which servers were asked in vain, a bit for each
+    denied: Vec<u16> = []                 // and which of them would not hand it over, without saying that they do not have it
     got: Vec<Got> = []
     runs: Vec<Run> = []                   // from `runs_at` on. What lies in front of that is done with
     runs_at: u64 = 0
@@ -78,6 +79,7 @@ fn Post.of(move list: nzb.List, servers: u64) -> Post {
     let n = p.list.articles.len()
     p.state = Vec.filled(n, FRESH)
     p.lacks = Vec.filled(n, 0u16)
+    p.denied = Vec.filled(n, 0u16)
     p.got = Vec.filled(n, Got {})
     for _ in 0..servers { p.waits.push(std.VecDeque.new()); p.later.push([]) }
     for f in p.list.files {
@@ -275,6 +277,24 @@ fn Post.spurned_by(mut p: Post, s: u64, all: [Standing]) {
         if p.state[a] != FRESH { continue }
         let _ = p.sores.remove(a)
         p.lacks[a] = p.lacks[a] | bit(s)
+        p.denied[a] = p.denied[a] | bit(s)
+        p.send_on(a, all)
+    }
+}
+/// So many pieces were given up although somebody may have them: they were refused, and nobody said that they are not there.
+fn Post.refused(p: Post) -> u64 {
+    let n = 0u64
+    for a in 0..p.state.len() { if p.state[a] == GONE && p.denied[a] != 0 && !is_trifle(p.files[p.file_of(a)].called()) { n += 1 } }
+    n
+}
+/// Those are asked for once more.
+fn Post.beg(mut p: Post, all: [Standing]) {
+    for a in 0..p.state.len() {
+        if p.state[a] != GONE || p.denied[a] == 0 { continue }
+        p.files[p.file_of(a)].gone -= 1
+        p.state[a] = FRESH
+        p.lacks[a] = if p.turns.remove(a) is .Some(_) { 0 } else { p.lacks[a] & (p.denied[a] ^ std.u16.MAX) }
+        p.denied[a] = 0
         p.send_on(a, all)
     }
 }
@@ -337,6 +357,7 @@ fn Post.file_of(p: Post, a: u64) -> u64 {
 fn Post.lacking(mut p: Post, a: u64, s: u64, all: [Standing]) {
     if !p.back(a) { return }
     p.lacks[a] = p.lacks[a] | bit(s)
+    p.denied[a] = p.denied[a] & (bit(s) ^ std.u16.MAX)
     p.send_on(a, all)
 }
 fn Post.send_on(mut p: Post, a: u64, all: [Standing]) {
@@ -358,6 +379,7 @@ fn Post.broke(mut p: Post, a: u64, s: u64, sore: bool, all: [Standing], now: u64
     if x.times >= MOST_SORE {
         let _ = p.sores.remove(a)
         p.lacks[a] = p.lacks[a] | bit(s)
+        p.denied[a] = p.denied[a] | bit(s)
         p.send_on(a, all)
         return true
     }
@@ -394,7 +416,8 @@ fn Post.give_up(mut p: Post, a: u64) {
     }
     p.state[a] = GONE
     p.files[f].gone += 1
-    p.lines.push("x $a\n")
+    // After a restart it is asked for anew, unless somebody said that it is not there.
+    if p.denied[a] == 0 { p.lines.push("x $a\n") }
     if p.files[f].kind is .Riddle && a == p.files[f].first { p.solve(f, .Plain) }
 }
 fn Post.others(p: Post, a: u64) -> u64 { if p.list.others.get_view(a) is .Some(o) { o.len() } else { 0 } }
@@ -681,6 +704,7 @@ fn Post.ask_again(mut p: Post) {
             if p.state[a] != GONE { continue }
             p.state[a] = FRESH
             p.lacks[a] = 0
+            p.denied[a] = 0
             let _ = p.turns.remove(a)
             p.runs.push(one_of(i, a))
             p.lines.push("a $a\n")

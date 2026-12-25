@@ -257,7 +257,11 @@ fn Hand.hear_article(mut h: Hand, mut c: Caller, board: std.sync.Mutex<Board>, k
         c.from += t.used
         h.took += t.used
         made += t.made
-        if h.took > ENDLESS { fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." } }
+        if h.took > ENDLESS {
+            // It did hand it out, and what it hands out is none.
+            board.with { mut b => b.spoiled(key, a, s, now) }
+            fail Barrier { why: .Lost, said: "${h.server.address} sent more for one article than any has." }
+        }
         if to is .None && !refused && r.piece() is .Some(p) {
             match (try place_for(h.own, board, key, a, p)) {
                 .Ok(.Some(sheet)) => to = .Some((sheet, p))
