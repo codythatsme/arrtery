@@ -106,8 +106,8 @@ class Ourselves:
         return self.jobs()
 
     def given(self):
-        """What it fetched, by how often it did so: a few articles that were fetched again after it was killed are none."""
-        return {name: 1 + round(g["again"] / g["of"]) for name, g in self.test.world("news")["given"].items()}
+        """What it fetched, each as often as it did so from the beginning."""
+        return {name: 1 + g["anew"] for name, g in self.test.world("news")["given"].items()}
 
     worst = [("news", "BODY", when) for when in ("before", "after", "sent")]
 
