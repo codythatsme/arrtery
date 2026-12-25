@@ -30,6 +30,10 @@ Finish by running `./dev verify` and reading what it says. A milestone in `docs/
 - `core` and `arrtery` never name a protocol or product. An extension imports `arrtery`, and at most the small packages in `server/shared`, which import `arrtery` and nothing else of ours.
 - A change to an API answer changes its file in `contract/`, the server and the app together.
 
+## Writing Python
+
+For tools and tests only. A program with threads in the background ends with `os._exit` after flushing, and its server has a `handle_error` that does not print through `sys.stderr`: otherwise Python aborts once in a while, and a Mac tells its owner that "Python quit unexpectedly". After a run, `~/Library/Logs/DiagnosticReports` should hold nothing new.
+
 ## Writing Blood
 
 Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show` and `blood map --sig 'std.x.*'` over memory. `~/.blood` holds the toolchain; `./dev` puts it on the path.

@@ -12,11 +12,14 @@ import datetime
 import http.server
 import json
 import mimetypes
+import os
 import pathlib
 import queue
 import socketserver
+import sys
 import threading
 import time
+import traceback
 import urllib.parse
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -476,6 +479,12 @@ class Server(socketserver.ThreadingTCPServer):
     """Not Python's own HTTPServer: it asks for the full name of this machine, which can take half a minute on a Mac."""
     allow_reuse_address = daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        """Python's own prints through sys.stderr from a thread that nobody waits for. When the program ends in the middle of
+        that, Python aborts, and a Mac says "Python quit unexpectedly". Somebody who hung up is no error anyway."""
+        if not isinstance(sys.exc_info()[1], OSError):
+            os.write(2, traceback.format_exc().encode())
+
 
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -495,6 +504,7 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    os._exit(0)  # threads that still answer somebody are not waited for, and Python must not trip over them
 
 
 main()

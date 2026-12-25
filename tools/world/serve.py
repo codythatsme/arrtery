@@ -1,7 +1,9 @@
 """The one HTTP server behind every pretend service, and the record of what was asked."""
 import json
+import os
 import socket
 import struct
+import sys
 import threading
 import time
 import traceback
@@ -127,6 +129,12 @@ class Server(ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
+
+    def handle_error(self, request, client_address):
+        """Python's own prints through sys.stderr from a thread that nobody waits for. When the program ends in the middle of
+        that, Python aborts, and a Mac says "Python quit unexpectedly". Somebody who hung up is no error anyway."""
+        if not isinstance(sys.exc_info()[1], OSError):
+            os.write(2, traceback.format_exc().encode())
 
     def __init__(self, address, world):
         super().__init__(address, Handler)

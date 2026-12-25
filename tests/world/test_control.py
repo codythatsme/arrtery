@@ -2,13 +2,50 @@
 import base64
 import http.client
 import os
+import pathlib
+import re
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
 from case import WorldCase
+
+WORLD = str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "world")
+
+
+class Ending(unittest.TestCase):
+    def test_it_ends_quietly_while_people_hang_up_on_it(self):
+        """Once in a while Python aborted here, and a Mac told its owner that Python quit unexpectedly."""
+        with tempfile.TemporaryDirectory() as home, open(os.path.join(home, "said"), "w+") as said:
+            p = subprocess.Popen([sys.executable, WORLD, "--port", "0", "--home", os.path.join(home, "world")], stdout=subprocess.PIPE, stderr=said, text=True)
+            self.addCleanup(p.stdout.close)
+            port = int(re.search(r":(\d+)/", p.stdout.readline())[1])
+            until = time.monotonic() + 1
+
+            def rude():
+                while time.monotonic() < until:
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), 1) as s:
+                            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))   # hangs up with a bang
+                            s.sendall(b"GET /world/ HTTP/1.1\r\nHost: world\r\n\r\n")
+                    except OSError:
+                        return
+                    time.sleep(0.01)
+            guests = [threading.Thread(target=rude) for _ in range(4)]
+            for g in guests:
+                g.start()
+            time.sleep(0.6)
+            p.terminate()
+            self.assertEqual(p.wait(20), 0)
+            for g in guests:
+                g.join()
+            said.seek(0)
+            self.assertEqual(said.read(), "")
 
 
 class Control(WorldCase):
