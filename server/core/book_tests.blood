@@ -993,3 +993,13 @@ test "of several locked copies the owner is asked about one, and the word is tri
     b.end()
     assert m.pages.orders.count({ o => o.stage == .Closed { how: .Filed } }) == 1 && m.order(ids[1]).stage is .Closed { .. } && m.order(other).is_locked()
 }
+fn said_unfit(o: Order) -> Vec<str> { news_of(o, .Bad { flaw: .Unfit }, 5).map({ n => n.said.clone() }) }
+test "why a downloader could not use an upload is said in its own words" {
+    let words = "arrtery ended several times while it was at it, so it leaves it alone."
+    let job = arrtery.Job { id: "1", title: "p", state: .Failed { fault: arrtery.Fault { flaw: .Unfit, said: words.clone() } } }
+    let o = Order { title: TitleId { n: 1 }, units: [u(1)], what: "Harbour Lights", grabber: ConnectionId { n: 1 }, source: ConnectionId { n: 2 }, post: "p", prints: [], job: .Some(job) }
+    assert said_unfit(o) == ["A copy of Harbour Lights came to nothing. $words It is set aside, and arrtery looks for another."]
+    // A file that came and was looked at here says more than that.
+    let bad = Order { refused: [Refused { name: "x", fault: arrtery.Fault { flaw: .Unfit, said: "It runs for 15 minutes." } }], ..o.clone() }
+    assert said_unfit(bad) == ["A copy of Harbour Lights came to nothing. It is not what it says it is. It runs for 15 minutes. It is set aside, and arrtery looks for another."]
+}

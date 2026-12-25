@@ -278,7 +278,9 @@ class OnTwoDisks(Dying):
             self.world("posts/" + p["id"], trouble="dead")
         for i in range(24):
             season, episode = 1 + i // 8, 1 + i % 8
-            self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-SMALL".format(season, episode), group="SMALL", units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
+            # Two of each: one that arrtery was at three times in a row when it ended is left alone, which is right, and here it is luck.
+            for group in ("SMALL", "SPARE"):
+                self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-{}".format(season, episode, group), group=group, units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
         self.server.pull(*self.always)
         self.asked.append((self.ask_for("kettle-and-co", want="none"), 0))
         self.eventually(lambda: self.units(self.asked[0][0]))
