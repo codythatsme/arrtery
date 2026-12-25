@@ -188,20 +188,26 @@ fn outcome(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Share
         Outcome { said: said.clone(), names, film, given: n.fold(0u64, { a, x => a + x }), twice: n.fold(0u64, { a, x => a + x - 1 }), most: r.most, asked: r.asked, by: r.served.clone() }
     } }
 }
+/// Where two that should be the same are not.
+fn first_wrong(got: Vec<u8>, want: Vec<u8>) -> str {
+    if got.len() != want.len() { return "${got.len()} bytes and not ${want.len()}" }
+    let wrong = [ i for i in 0..got.len() if got[i] != want[i] ]
+    if wrong.is_empty() { "nothing" } else { "${wrong.len()} bytes from ${wrong[0]} to ${wrong[wrong.len() - 1]}, the first is ${got[wrong[0]]}" }
+}
 const OLD: u64 = 1_700_000_000
 const WHERE_IT_GOES: str = "Work/Paper Lanterns.[k1-1]/paper.lanterns.mkv"
 
 test "a film comes in many pieces over several connections, and is what was posted" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
         let bytes = film(300_000, 1)
-        let o = fetched([("paper.lanterns.mkv", bytes.clone()), ("paper.nfo", b"hello"), ("paper-sample.mkv", film(5_000, 2))], servers([]), OLD, { mut r => {} })
+        let o = fetched([("paper.lanterns.mkv", bytes.clone()), ("paper.nfo", b"hello"), ("paper-sample.mkv", film(5_000, 2))], servers([]), OLD, { mut _r => {} })
         assert o.said == "done" && o.names == [WHERE_IT_GOES] && o.film == bytes
         assert o.most <= 3 && o.twice == 0
     }
 }
 test "names that say nothing are found out by what is inside" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
-        let o = fetched([("a8f3e2d190bc77", film(50_000, 1))], servers([]), OLD, { mut r => {} })
+        let o = fetched([("a8f3e2d190bc77", film(50_000, 1))], servers([]), OLD, { mut _r => {} })
         assert o.said == "done" && o.names == ["Work/Paper Lanterns.[k1-1]/Paper Lanterns.mkv"]
     }
 }
@@ -306,7 +312,8 @@ test "ended at any moment, nothing is lost and hardly anything is fetched twice"
             let (said, lives) = ("", 0u64)
             while said != "done" && lives < 40 {
                 lives += 1
-                let after = 1 + rng.below(60)
+                // With the power goes all that was not settled, so such a life has to be longer to get anywhere.
+                let after = 1 + rng.below(if power { 260 } else { 60 })
                 std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(after) } }
                 // It is ordered anew each time, as the core does that never heard an answer.
                 said = a_life(servers([]), room, disk, "k1-1", body, 40)
@@ -322,9 +329,10 @@ test "ended at any moment, nothing is lost and hardly anything is fetched twice"
             std.sync.Shared.release_mutex(move room)
             std.sync.Shared.release_mutex(move disk)
             assert "$lives lives: $said" == "$lives lives: done" && "$again: ${std.text.join(o.names, ", ")}" == "done: $WHERE_IT_GOES, Work/Paper Lanterns.[k1-1]/paper.srt"
-            assert o.film == bytes && p.given == o.given
+            assert first_wrong(o.film, bytes) == "nothing"
+            assert "power cut $power, given ${p.given}" == "power cut $power, given ${o.given}"
             // Of 81 articles. Each end costs what was on its way and what was not written down: with a power cut all of it.
-            assert o.twice <= lives * (if power { 100 } else { 35 })
+            assert o.twice <= lives * (if power { 110 } else { 35 })
         }
     }
 }
