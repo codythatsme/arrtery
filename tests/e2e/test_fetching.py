@@ -223,7 +223,8 @@ class Films(Fetching):
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.world("trouble", service="all", how="refuse")
         health = lambda s: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids[s])["snag"]
-        self.assertEqual(self.eventually(lambda: health("sabnzbd"))["cause"], "login")
+        # Whoever is in the middle of something hears first that there is nothing more, and at the next sign-in why.
+        self.eventually(lambda: health("sabnzbd")["cause"] == "login", wait=40)
         self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
         self.world("clock", advance="1d")
         self.never(lambda: "set aside" in " ".join(self.news()), wait=2)

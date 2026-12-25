@@ -163,6 +163,7 @@ fn size_said(bytes: u64) -> str {
 /// So long after its first no a server has to say it again before nobody waits for it any more. One no may be a mistake, and
 /// whoever has all connections of an account just now is done with them at some time.
 fn Barrier.is_borne_for(b: Barrier) -> u64 { match b.why { .Refused | .Shut | .Spent => 900, .Crowded => 3_600, .Wrong => 60, .Away | .Lost => 300 } }
+fn Barrier.is_of_the_line(b: Barrier) -> bool { b.why is .Away | .Lost | .Crowded }
 /// Nobody waits for it when another one can be asked. That is said right after a try that came to nothing, and never by the
 /// clock alone: it may have been well for a while, and nobody tried. When its pause is over it gets another chance.
 fn Desk.is_hopeless(d: Desk, now: u64) -> bool {
@@ -247,6 +248,8 @@ fn Board.turned_away(mut b: Board, s: u64, x: Barrier, now: u64) {
     // Those who were in at the same time all come back with the same news, and that is one time and not eight.
     let late = b.desks[s].barrier is .Some(_) && !b.desks[s].may_try(now)
     if b.desks[s].barrier is .None { b.desks[s].since = now }
+    // A line that broke three times says nothing about how often a password was refused.
+    if b.desks[s].barrier is .Some(was) && was.is_of_the_line() && !x.is_of_the_line() { b.desks[s].nth = 0 }
     b.desks[s].barrier = .Some(x.clone())
     b.desks[s].shuts += 1
     if !late {
