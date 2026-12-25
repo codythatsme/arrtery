@@ -91,7 +91,7 @@ Every question begins at its top, however far down the one before it was scrolle
 
 Whoever has no folders yet is not sent to a terminal. In a place without any, one press makes *films* and *tv* there; elsewhere *Make a folder here* asks for its name (`choices.rs`). What cannot be made says why, under the field.
 
-Once a site or program is connected there are two ways on: *Continue*, and quietly *Add another site* or *Add another program*. Whoever goes there and wants none after all presses *That is all of them*. What there may be several of can be given a name, *What to call it here*, behind *More choices*; left empty, a site has the name that it gives itself. The last page names everything that was connected, says where subtitles come from, and that Settings has a place for more.
+Once a site or program is connected there are two ways on: *Continue*, and quietly *Add another site* or *Add another program*. Whoever goes there and wants none after all presses *That is all of them*. What there may be several of can be given a name, *What to call it here*, behind *More choices*; left empty, a site has the name that it gives itself. arrtery's own way to Usenet stands first among the downloaders, as *arrtery, from Usenet*, because whoever has nothing yet needs nothing else for it. Its form asks for three things, and says above them what a news server is and that it is not the site one searches. Once it works, a third way on is *Add another news server*. The last page names everything that was connected, says where subtitles come from, and that Settings has a place for more.
 
 On a desk the other half of the window shows how the pieces fit together, from finding to watching, with the one we are talking about lit and the finished ones filled in. It is the whole idea of arrtery on one line.
 
@@ -106,6 +106,8 @@ Every line leads to one question on a page of its own, laid out the same everywh
 - What cannot be taken back asks once more, in place, with what is lost and what is not. The harmless answer has the keyboard. The other one is in ink like any main button: red still means moving.
 - What the screen changes at once, it changes back when the server says no, and says why.
 - An order is two buttons beside each line, not something to drag.
+- What one connection has several of, such as news servers, is a list with one line each: its address, and what is different about it. Only one is unfolded at a time, with its fields and *Ask it earlier*, *Ask it later* and *Take this news server out*. What is wrong with one is said in its own fields, and unfolds it.
+- Whoever adds a second downloader is shown at once which one goes first, because the new one goes last. Whoever takes one away reads how much is still on its way there, and that waiting for it saves fetching it twice.
 - What keeps arrtery itself in order is under *You*: a backup each day, and in *About* whether there is a newer version. That one is no trouble and never amber: it is said once, with what to do about it, and only to whoever switched it on.
 - *About* has one line that says exactly which arrtery this is, ready to be copied into a report.
 
@@ -117,7 +119,7 @@ What can be done with one thing in a list is behind a press on it, as with an ep
 
 ## What is going on
 
-Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. What is still looked for has three lines for a show at most, and says how many titles are not shown. What would be deleted for a better copy is named before anybody says yes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. One that arrtery cannot name has *Say what it is* as its button. That leads to a page that begins with a search for what its name seems to say, and for a show goes on to its seasons and episodes (`naming.rs`). The news stands under its days, each line with its time.
+Activity has its things in the order somebody asks about them: what waits for a word from you, what moves, what is next in line, what is still looked for, what nobody ordered, what happened. Each says why it is where it is, and what is in the way comes before how long it takes. What is coming in says how long it takes, how much of it is here and how fast it comes: *4 minutes left, 1.9 GB of 3.1 GB, 4.9 MB a second*. After that the words say what is being done with it: checked, repaired, unpacked. What is still looked for has three lines for a show at most, and says how many titles are not shown. What would be deleted for a better copy is named before anybody says yes. Of what nobody ordered three are shown and then how many there are: whoever comes with a downloader of years has hundreds. One that arrtery cannot name has *Say what it is* as its button. That leads to a page that begins with a search for what its name seems to say, and for a show goes on to its seasons and episodes (`naming.rs`). The news stands under its days, each line with its time.
 
 ## Questions
 

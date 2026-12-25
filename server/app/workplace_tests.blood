@@ -1,0 +1,34 @@
+namespace app
+
+test "what comes in has a hidden place of its own on the disk of the library, unless somebody names another" {
+    provide { std.sys.Host, native.C } { provide { native.Disk.Real, native.Db.Memory } {
+        store.migrate("/nowhere/aside")?
+        let t = std.r#test.TempDir.with_prefix("arrtery-place-")?
+        defer t.close()?
+        let dir = std.sys.Fs.resolve(t.path())?
+        for d in ["home", "media/films", "media/tv", "fast"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+        assert workplace("", "$dir/home")? == "$dir/home/.arrtery-downloads"
+        store.set_roots([store.Root { id: "tv", path: "$dir/media/tv", mark: "" }], false, 1)?
+        assert workplace(" ", "$dir/home")? == "$dir/media/tv/.arrtery-downloads"
+        store.set_roots([store.Root { id: "tv", path: "$dir/media/tv", mark: "" }, store.Root { id: "films", path: "$dir/media/films", mark: "" }], false, 1)?
+        assert workplace("", "$dir/home")? == "$dir/media/films/.arrtery-downloads" && workplace("$dir/fast/", "$dir/home")? == "$dir/fast"
+        assert fitness_of("", "$dir/home")?.no == "" && fitness_of("$dir/fast", "$dir/home")?.no == ""
+        // It was only looked at, and nothing was made.
+        assert !std.sys.Fs.exists("$dir/media/films/.arrtery-downloads")?
+        for (path, why) in [("fast", "whole path"), ("$dir/no", "no folder"), ("$dir/media/films", "your films"), ("$dir/media/films/new", "your films"), ("$dir/media", "are. Choose"), ("$dir/home", "what it knows"), ("$dir/home/x", "what it knows")] {
+            assert fitness_of(path, "$dir/home")?.no.contains(why)
+        }
+    } }
+}
+test "a disk with little room is said, and one that holds a lot is not" {
+    provide { std.sys.Host, native.C } { provide { native.Disk.Real, native.Db.Memory, Strings.In("") } {
+        store.migrate("/nowhere/aside")?
+        let t = std.r#test.TempDir.with_prefix("arrtery-place-")?
+        defer t.close()?
+        provide { DiskOfTheWorld(70) } { assert std.text.join(fitness_of(t.path(), "/nowhere")?.hints, "|").contains("room for 20 GB") }
+        provide { DiskOfTheWorld(2_000) } { assert fitness_of(t.path(), "/nowhere")? == Fitness { no: "" } }
+    } }
+}
+test "the number of a disk as Linux writes it" {
+    assert number_of_disk(0x801) == "8:1" && number_of_disk(0x10300) == "259:0" && number_of_disk(0x1000_0000_0801) == "4104:1"
+}

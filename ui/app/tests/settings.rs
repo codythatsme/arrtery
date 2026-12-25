@@ -484,3 +484,90 @@ fn a_newer_version_is_told_only_to_whoever_wants_to_hear_of_it() {
     see(&rt, "arrtery 0.2.0 is out");
     see(&rt, "docker compose pull");
 }
+
+/// arrtery's own way to Usenet: somebody has an account by the month, and one by the gigabyte for what that lacks.
+fn usenet() -> Stage {
+    Stage::new(&[
+        ("GET /api/parts", Says::Body(200, arrtery_app::proof::parts_with_ours())),
+        ("GET /api/connections", Says::Body(200, arrtery_app::proof::two_ways_to_usenet())),
+    ])
+}
+const WORKS: &str = r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"name":null}"#;
+
+#[test]
+fn news_servers_change_places_and_leave_with_all_that_is_theirs() {
+    let stage = usenet();
+    stage.say("POST /api/connections/try", Says::Body(200, WORKS.into()));
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
+    see(&rt, "arrtery fetches from Usenet by itself.");
+    see(&rt, "news.example.com");
+    see(&rt, "Only for what the others lack");
+    assert!(!sees(&rt, "User name"), "each is folded until somebody presses it");
+    press(&mut rt, "button", "block.example.net. Only for what the others lack");
+    press(&mut rt, "button", "Ask it earlier");
+    press(&mut rt, "button", "Save");
+    let settings = &sent(&stage, Method::Put)[0].body.clone().unwrap()["settings"];
+    let said = |key: &str| settings.get(key).and_then(|v| v.as_str()).unwrap_or("nothing").to_owned();
+    assert_eq!([said("address"), said("reserve"), said("allowance"), said("connections")], ["block.example.net", "true", "500", "nothing"]);
+    assert_eq!(
+        [said("address.2"), said("reserve.2"), said("allowance.2"), said("connections.2")],
+        ["news.example.com", "false", "nothing", "30"]
+    );
+    assert!(settings.get("password").is_none() && settings.get("password.2").is_none(), "the server knows whose each is");
+
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
+    press(&mut rt, "button", "news.example.com. The first choice");
+    press(&mut rt, "button", "Take this news server out");
+    see(&rt, "User name");
+    press(&mut rt, "button", "Save");
+    let settings = sent(&stage, Method::Put).pop().unwrap().body.unwrap()["settings"].clone();
+    assert_eq!(settings["address"], "block.example.net");
+    assert!(settings.as_object().unwrap().keys().all(|k| !k.contains('.')), "{settings}");
+}
+
+#[test]
+fn what_is_wrong_with_the_second_news_server_is_said_there() {
+    let stage = usenet();
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
+    press(&mut rt, "button", "Add another news server");
+    see(&rt, "A new news server");
+    press(&mut rt, "button", "Save");
+    see(&rt, "Address of the news server is still empty.");
+    assert!(sent(&stage, Method::Post).is_empty());
+    rt.update(|m, _| {
+        let form = m.form.as_mut().unwrap();
+        for key in ["address.3", "name.3", "password.3"] {
+            *form.text.get_mut(key).unwrap() = TextEdit::new("third.example");
+        }
+        form.open = 1;
+    });
+    stage.say(
+        "POST /api/connections/try",
+        Says::Body(
+            200,
+            r#"{"ok":false,"said":"It does not accept this password.","hints":[],"field":"password.3","list":null,"name":null}"#.into(),
+        ),
+    );
+    press(&mut rt, "button", "Save");
+    see(&rt, "It does not accept this password.");
+    assert!(rt.elements().iter().any(|e| e.focused && e.path.contains("/password.3/box/")), "it is unfolded, and has the keyboard");
+}
+
+#[test]
+fn whoever_moves_from_one_downloader_to_another_is_told_what_to_wait_for() {
+    let stage = usenet();
+    stage.say("POST /api/connections/try", Says::Body(200, WORKS.into()));
+    let rt = open(&stage, Route::Setting(Corner::Connect(Role::Grabber)));
+    see(&rt, "arrtery, from Usenet");
+    let all = rt.elements();
+    let place = |words: &str| all.iter().position(|e| e.text.as_deref() == Some(words)).unwrap();
+    assert!(place("arrtery, from Usenet") < place("SABnzbd"), "what needs no other program is offered first");
+    // Three things of theirs are at SABnzbd still.
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(3)));
+    see(&rt, "Which one goes first");
+    press(&mut rt, "button", "Remove SABnzbd");
+    see(&rt, "Three things are still on their way there. Wait until they are here, and nothing has to be fetched twice.");
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(32)));
+    press(&mut rt, "button", "Remove Usenet");
+    see(&rt, "arrtery forgets your news servers and their passwords");
+}

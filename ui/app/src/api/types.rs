@@ -92,10 +92,12 @@ answers! {
     Named { name: String, path: String }
 
     Parts { parts: Vec<Part> }
-    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting>, credit: Option<Credit>, not_yet: Option<String> }
+    /// `several`: what one connection may have more than one of, such as "News server".
+    Part { id: String, name: String, role: Role, about: String, sign_in: bool, settings: Vec<Setting>, credit: Option<Credit>, not_yet: Option<String>, several: Option<String> }
     /// What a service wants said wherever its facts are used, word for word and with the link.
     Credit { said: String, link: String }
-    Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String> }
+    /// `each`: it is asked of every one of `several`. That of the second is called "key.2".
+    Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String>, each: bool }
 
     Connections { connections: Vec<Connection> }
     Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag>, list: Option<ListOf> }
@@ -179,10 +181,10 @@ answers! {
 
     /// `more`: how many titles are looked for beyond those in `next`.
     Orders { now: Vec<Order>, next: Vec<NextUp>, more: u64 }
-    /// `question`: what only the owner can say about it.
+    /// `rate`: so many bytes come in a second. `question`: what only the owner can say about it.
     Order {
         id: String, unit: u64, title: TitleRef, label: Option<String>, name: String, status: Status, said: String,
-        got: u64, bytes: u64, left_s: Option<u64>, grabber: String, snag: Option<Snag>, since: i64, question: Option<String>,
+        got: u64, bytes: u64, left_s: Option<u64>, rate: Option<u64>, grabber: String, snag: Option<Snag>, since: i64, question: Option<String>,
     }
     NextUp { unit: u64, title: TitleRef, label: Option<String>, status: Status, said: String, next_try: Option<i64> }
 

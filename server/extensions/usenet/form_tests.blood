@@ -1,0 +1,25 @@
+namespace usenet
+
+fn kit(pairs: [(str, str)]) -> arrtery.Kit {
+    let settings: Map<str, str> = Map.new()
+    for (k, v) in pairs { settings.insert(k.clone(), v.clone()) }
+    arrtery.Kit { settings, roots: [], home: "" }
+}
+
+test "three answers are enough, and the rest is what suits most people" {
+    let all = servers_in(kit([("address", "news.example.com"), ("name", "rowan"), ("password", "sesame")]))
+    assert all == [Server { address: "news.example.com", port: 563, secret: true, name: "rowan", password: "sesame", connections: 8, reserve: false, allowance: .None }]
+    assert servers_in(kit([])).is_empty()
+}
+test "several, each with what was said about it" {
+    let all = servers_in(kit([
+        ("address", "nntps://news.example.com:563/"), ("name", "a"), ("password", "1"), ("connections", "50"), ("plain", "false")
+        ("address.2", "block.example"), ("name.2", "b"), ("password.2", "2"), ("reserve.2", "true"), ("allowance.2", "1.5"), ("plain.2", "true"), ("connections.2", "4000")
+        ("address.3", "2001:db8::7"), ("name.3", "c"), ("password.3", "3"), ("port.3", "8080"), ("allowance.3", "-1")
+    ]))
+    assert all.map({ s => "${s.address} ${s.port} ${s.secret} ${s.connections} ${s.reserve}" }) == ["news.example.com 563 true 50 false", "block.example 119 false 100 true", "2001:db8::7 8080 true 8 false"]
+    assert all[1].allowance == .Some(1_500_000_000) && all[2].allowance is .None
+}
+test "a number that makes no sense is as good as none" {
+    for bad in ["0", "99999", "-1", "1e9", "x"] { assert servers_in(kit([("address", "news.example.com"), ("port", bad.clone()), ("connections", "0")])).map({ s => (s.port, s.connections) }) == [(563u64, 8u64)] }
+}

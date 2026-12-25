@@ -6,7 +6,7 @@ use super::page::Page;
 use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
-use crate::form::{Doorway, Form, Maybe};
+use crate::form::{self, Doorway, Form, Maybe};
 use crate::look::parts::{Button, Field, Loud, back, notice, sign};
 use crate::look::{Look, icons, motion, type_};
 use crate::model::{Model, to_field};
@@ -455,14 +455,7 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
             "It searches a site you have an account with. Without one it can look after what you have, but not find anything new.",
             "Do this later",
         ),
-        Step::Grabber => connection(
-            m,
-            l,
-            Role::Grabber,
-            "What does the downloading?",
-            "arrtery decides what to get. This is the program that fetches it.",
-            "Do this later",
-        ),
+        Step::Grabber => connection(m, l, Role::Grabber, "What does the downloading?", connecting::who_fetches(m), "Do this later"),
         Step::Quality => quality(m, l),
         Step::Subtitles if m.setup.from_where => {
             connection(m, l, Role::Subtitles, "Where do subtitles come from?", "Only for what has none inside already.", "Do this later")
@@ -562,7 +555,10 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str, why: &str, later: &str
             }
             let words = if role == Role::Source { "Add another site" } else { "Add another program" };
             let another = Button::new("another", words, Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_another());
-            Page { skip: Some(col().w_full().gap(4.0).child(another).child_if(page.skip)), ..page }
+            // A second account fills the gaps of the first.
+            let more = (form.part.id == connecting::OWN)
+                .then(|| Button::new("add-one", "Add another news server", Loud::Plain).full(true).go(l, form::add_one));
+            Page { skip: Some(col().w_full().gap(4.0).child_if(more).child(another).child_if(page.skip)), ..page }
         }
         None => Page {
             key: format!("{role:?}"),
@@ -616,7 +612,11 @@ fn done(m: &Model, l: &Look) -> Page {
     let connected = |role| {
         let all = m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == role);
         let names: Vec<String> = all
-            .map(|c| if m.part(&c.part).is_some_and(|p| p.name == c.name) { format!("Your {}", c.name) } else { c.name.clone() })
+            .map(|c| match m.part(&c.part) {
+                Some(p) if p.name == c.name && p.id == connecting::OWN => "arrtery itself".into(),
+                Some(p) if p.name == c.name => format!("Your {}", c.name),
+                _ => c.name.clone(),
+            })
             .collect();
         (!names.is_empty()).then_some(names)
     };
@@ -699,6 +699,7 @@ fn done(m: &Model, l: &Look) -> Page {
 fn picture(m: &Model, l: &Look, at: Step) -> El {
     let has = |role| m.connected(role).map(|c| c.name.clone());
     let folders = m.folders.value.as_ref().and_then(|f| f.tv.as_ref().or(f.films.as_ref())).map(|f| f.path.clone());
+    let ours = m.parts_for(Role::Grabber).iter().any(|p| p.id == connecting::OWN);
     let quality = m.draft.quality.is_some() || at.place() > Step::Quality.place();
     let nodes: [(Step, &'static Icon, &str, &str, Option<String>); 6] = [
         (Step::Source, &icons::FIND, "Find", "on a site you belong to", has(Role::Source)),
@@ -712,7 +713,13 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
                     .map_or(String::new(), |(tv, _)| format!("{} {}", words::look(tv.look), words::size(tv.size).to_lowercase()))
             }),
         ),
-        (Step::Grabber, &icons::FETCH, "Download", "with a program for that", has(Role::Grabber)),
+        (
+            Step::Grabber,
+            &icons::FETCH,
+            "Download",
+            if ours { "by itself, or with a program" } else { "with a program for that" },
+            has(Role::Grabber),
+        ),
         (Step::Folders, &icons::FOLDER, "File", "under the right name", folders),
         (
             Step::Subtitles,
