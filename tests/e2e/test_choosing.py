@@ -131,7 +131,9 @@ class Choosing(Fetching):
         self.assertEqual(self.ready(id)["file"]["look"], "4k")
         self.assertEqual(self.api.ask("POST", "/api/orders", {"unit": unit, "offer": "f1"}).status, 409)
         self.assertEqual(self.api.ask("POST", "/api/orders", {"unit": 999, "offer": "f1"}).status, 404)
-        self.assertEqual([x["name"] for x in self.offers(unit)["offers"] if x["verdict"] == "here"], [sharp["name"]])
+        # Until its order is closed, a moment later, it still counts as coming.
+        here = self.eventually(lambda: [x["name"] for x in self.offers(unit)["offers"] if x["verdict"] == "here"])
+        self.assertEqual(here, [sharp["name"]])
 
     def test_another_copy_takes_the_place_of_the_one_there_is(self):
         id = self.ask_for("copperwing")
