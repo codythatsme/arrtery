@@ -117,6 +117,8 @@ def main():
     server.server_close()
     if scratch:
         scratch.cleanup()
+    sys.stdout.flush()
+    os._exit(0)     # threads that still answer somebody are not waited for, and Python must not trip over them
 
 
 main()

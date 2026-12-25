@@ -122,6 +122,8 @@ class Process:
                 self.close()
                 raise AssertionError("{} did not stop within {} seconds of being asked".format(self.name, wait))
         self.close()
+        if self.process.returncode == -signal.SIGABRT:
+            raise AssertionError("{} aborted while it was ending. What it said is in {}".format(self.name, self.log.name))
         return self.process.returncode
 
     def close(self):

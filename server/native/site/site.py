@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import http.server
 import json
+import os
 import pathlib
 import socket
 import socketserver
@@ -258,6 +259,7 @@ def main() -> None:
             ports["shut"] = shut.getsockname()[1]
         print(json.dumps({**ports, "trust": f"{d}/ca.pem", "print": fingerprint(d)}), flush=True)
         sys.stdin.read()
+    os._exit(0)  # its threads still listen, and Python must not trip over one that is just saying something
 
 
 main()

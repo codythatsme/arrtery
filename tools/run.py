@@ -122,8 +122,10 @@ def main():
                 began, server = time.monotonic(), start("server", [str(BIN)], env, True)
             stopping.wait(0.2)
     finally:
-        end(server)
-        end(world)
+        for p in (server, world):
+            end(p)
+            if p:
+                p.copying.join(5)   # Python aborts when it ends while a thread is still writing to the screen
         say("stopped")
 
 
