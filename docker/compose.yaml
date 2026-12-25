@@ -1,18 +1,20 @@
-# arrtery with a media server and a downloader, as an example. Copy it into a folder of its own, change the lines that are
-# marked, and, in that folder:
+# arrtery with a media server, as an example. Copy it into a folder of its own, change the lines that are marked, and, in that
+# folder:
 #
-#   sudo mkdir -p /srv/media/films /srv/media/tv /srv/media/downloads jellyfin/config jellyfin/cache
+#   sudo mkdir -p /srv/media/films /srv/media/tv jellyfin/config jellyfin/cache
 #   sudo chown 1000:1000 /srv/media /srv/media/* jellyfin jellyfin/*
 #   docker compose up -d        then open http://localhost:4747 within the hour
 #
 # The first two only once. Docker makes a folder that is missing as root, and then the user below cannot write there: arrtery
 # could file nothing, and Jellyfin would not even start.
 #
-# All three see the same /media. That matters more than anything else in here: docs/folders.md says why.
+# Both see the same /media. That matters more than anything else in here: docs/folders.md says why.
 #
 #   /srv/media/films            what arrtery files, and Jellyfin shows
 #   /srv/media/tv
-#   /srv/media/downloads        where SABnzbd puts what it has fetched
+#
+# arrtery fetches from Usenet by itself, so there is no downloader in here. Whoever would rather have SABnzbd do it finds it at
+# the end, and it starts only when somebody asks for it.
 services:
   arrtery:
     image: ghcr.io/codythatsme/arrtery:latest
@@ -47,7 +49,13 @@ services:
       - ./jellyfin/cache:/cache
       - /srv/media:/media:ro
 
+  # Not needed. To have SABnzbd as well, make a folder for what it fetches, below the same /srv/media, and start all three:
+  #
+  #   sudo mkdir -p /srv/media/downloads
+  #   sudo chown 1000:1000 /srv/media/downloads
+  #   docker compose --profile sabnzbd up -d
   sabnzbd:
+    profiles: [sabnzbd]
     image: lscr.io/linuxserver/sabnzbd:latest
     container_name: sabnzbd
     hostname: sabnzbd               # it answers only to names it knows, and its own is one of them
@@ -62,4 +70,4 @@ services:
       - ./sabnzbd:/config
       - /srv/media:/media           # in SABnzbd, Config, Folders: /media/downloads/incomplete and /media/downloads/complete
 
-# Between themselves they are called by name. In arrtery, SABnzbd is http://sabnzbd:8080 and Jellyfin http://jellyfin:8096.
+# Between themselves they are called by name. In arrtery, Jellyfin is http://jellyfin:8096, and SABnzbd http://sabnzbd:8080.

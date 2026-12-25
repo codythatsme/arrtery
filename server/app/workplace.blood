@@ -14,6 +14,25 @@ fn workplace(named: str, home: str) -> str needs { native.Db } fails { native.Db
     "$home/$OWN_PLACE"
 }
 
+/// The same folder, there and ready to be worked in. One of our own is made when it is needed, but never while the disk it
+/// belongs on is away: what that was mounted on would fill up instead. One that the owner named is never made.
+fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
+    let path = workplace(named, home)?
+    if named.trim() != "" {
+        let g = look_at(path, "downloads")
+        if g.snag is .Some(s) { fail arrtery.Snag { cause: s.cause, said: "The folder where files are while they come, $path: ${s.said}" } }
+        return path
+    }
+    let top = above_of(path)
+    if store.roots()?.find({ r => r.path == top }) is .Some(r) {
+        let g = look_at(r.path, what_is_in(r.id))
+        if g.snag is .Some(s) { fail s.clone() }
+        if r.mark != "" && g.mark != r.mark { fail arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(r.id)} is not there, or it is another one. $WAITS" } }
+    }
+    let _ = native.Disk.folder(path) catch { t => fail in_words(t, "downloads") }
+    path
+}
+
 /// `no`: it cannot be used, and why. Empty: it can, and `hints` are worth knowing all the same.
 @derive(Eq, Show) struct Fitness { no: str, hints: Vec<str> = [] }
 
@@ -55,10 +74,9 @@ fn turns(disk: u64) -> bool needs { std.sys.Fs } {
 /// "8:1", as Linux writes the number of a disk.
 fn number_of_disk(disk: u64) -> str { "${((disk >> 8) & 0xFFF) | ((disk >> 32) & 0xFFFF_F000)}:${(disk & 0xFF) | ((disk >> 12) & 0xFFFF_FF00)}" }
 
-/// The bench of an engine, on a disk that may come and go. The hidden folder is made when it is needed, and only while the
-/// library it belongs to is there. A folder that somebody named is never made: when it is missing, or nothing is mounted
-/// where something should be, the engine hears that the disk is away and waits.
-layer WithItsDisk(work: str, hidden: bool): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, Roots, std.sys.Fs } {
+/// The bench of an engine, on a disk that may come and go. Every few seconds the engine asks how much room there is, and
+/// then its folder is made ready, or it hears why it has to wait.
+layer WithItsDisk(named: str, home: str): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, std.sys.Fs } {
     fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } { arrtery.Bench.open(at, bytes)? }
     fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } { arrtery.Bench.find(at)? }
     fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
@@ -70,21 +88,14 @@ layer WithItsDisk(work: str, hidden: bool): arrtery.Bench needs { arrtery.Bench,
     fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } { arrtery.Bench.list(at)? }
     fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.rename(from, to)? }
     fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
-    /// What an engine asks every few seconds.
     fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
-        if shelf == .Work { be_there(work, hidden)? }
+        if shelf == .Work { be_ready(named, home)? }
         arrtery.Bench.room(shelf)?
     }
 }
-fn be_there(work: str, hidden: bool) needs { native.Disk, native.Db, Roots, std.sys.Fs } fails { arrtery.Snag } {
-    if hidden {
-        for r in store.roots() catch { t => fail t.snag() } {
-            if work != joined(r.path, OWN_PLACE) { continue }
-            if (roots_away() catch { t => fail t.snag() }).contains(r.id) { fail arrtery.Snag { cause: .Storage, said: "The disk with your ${what_is_in(r.id)} is not there. Downloads are kept on it, so they wait for it to come back." } }
-        }
-        if !(std.sys.Fs.exists(work) ?? false) { let _ = native.Disk.folder(work) catch { t => fail t.snag() } }
-        return
+fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs } fails { arrtery.Snag } {
+    let _ = ready_workplace(named, home) catch {
+        native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
+        arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
     }
-    let missing = try { unmounted(levels_to(work)?, std.sys.Fs.list(work)?.is_empty(), std.sys.Fs.read_text("/etc/fstab") ?? "") } catch { std.sys.IoError { .. } => return }
-    if missing is .Some(m) && m.sure { fail arrtery.Snag { cause: .Storage, said: "The disk or share that belongs at ${m.at} is not connected. Downloads are kept on it, so they wait for it to come back." } }
 }

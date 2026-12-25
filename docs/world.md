@@ -55,6 +55,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `ARRTERY_WORLD` | The world's address. Development builds only. |
 | `ARRTERY_KEYLESS` | `1`: as long as nobody has registered arrtery at TMDB and OpenSubtitles, people have to do without its keys there. In the pretend world it has them, unless this is set. Development builds only. |
 | `ARRTERY_ROOM` | How many GB every disk has free, as far as arrtery is told: 2000 unless said otherwise, of 4000. What this machine really has says nothing about films that only pretend to be large. `0` is what it really has. Development builds in a world only. |
+| `ARRTERY_PAPER` | The certificate to believe on connections that are no web pages, as `./dev world news paper=1` makes it: for the encrypted doors of the news servers. Development builds only. |
 | `ARRTERY_STRINGS` | A file with what is to happen to arrtery itself: `die after order.held 2`, `apart`, `slow 3000`. [`strings.blood`](../server/app/strings.blood) says what each does, and which places in the code have a name. Development builds only. |
 | `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then), perhaps with a fraction behind it. Development builds read it whenever they need the time. The world rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
 | `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. The harness always removes it. |

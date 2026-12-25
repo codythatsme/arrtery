@@ -484,19 +484,20 @@ fn unrar_so(mut f: Feed, e: Entry, start: Target, mut loaf: Option<Loaf>, mut d:
         unstore(mut f, mut d, mut w)?
         return d.finish(mut w)?
     }
+    let solid = if f.volumes is .Some(r) { r.solid } else { false }
     d.empty_ones(mut w)?
-    if d.full() { return }
+    // An empty file may bring codes for the next one all the same.
+    if d.full() && !(solid && e.piece.n > 0) { return }
     if !e.solid || loaf is .None {
         if e.solid { fail damaged("It copies from what is not there.", f.name()) }
         // What is known to be small needs no large window. A filter may want four megabytes at once.
-        let solid = if f.volumes is .Some(r) { r.solid } else { false }
-        let uses = if solid || e.size is .None { std.u64.MAX } else { e.size ?? 0 }
+        let uses = if solid { std.u64.MAX } else { e.size ?? std.u64.MAX }
         loaf = .Some(Loaf { window: Window.new(std.num.max(e.window, 0x40_0000), uses, t.memory)?, five: Five.new(), four: Four.new() })
     }
     let Some(l) = std.mem.take(mut loaf) else { return }
     let on = l
     if e.window > on.window.size && e.solid { fail damaged("It copies from further back than there is.", f.name()) }
-    if e.version == 50 { unrar5(mut f, mut on.five, mut on.window, mut d, mut w)? } else { unrar4(mut f, mut on.four, mut on.window, mut d, mut w, e.solid, t.memory)? }
+    if e.version == 50 { unrar5(mut f, mut on.five, mut on.window, mut d, mut w, solid)? } else { unrar4(mut f, mut on.four, mut on.window, mut d, mut w, e.solid, solid, t.memory)? }
     loaf = .Some(on)
     d.finish(mut w)?
 }

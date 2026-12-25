@@ -133,19 +133,13 @@ test "the end of a file is mended, however long it is" {
         }
     }
 }
-/// Some damage: which files, and where.
+/// Damage in so many different blocks, each in one byte or all of it.
 fn hurt(mut rng: std.rand.Rng, m: Made, most: u64) -> Vec<(str, Vec<u8>)> {
     let files = m.files.clone()
-    let total = blocks_in(files[0].1.len(), m.block) + blocks_in(files[1].1.len(), m.block) + blocks_in(files[2].1.len(), m.block)
-    // So many different blocks, each in one byte or all of it.
-    let all: Vec<u64> = [i for i in 0..total]
+    let all: Vec<(u64, u64)> = []
+    for i in 0..files.len() { for k in 0..blocks_in(files[i].1.len(), m.block) { all.push((i, k)) } }
     rng.shuffle(mut all.view_of_mut())
-    for b in all[..std.num.min(most, total)] {
-        let (i, k) = (0u64, b)
-        while k >= blocks_in(files[i].1.len(), m.block) {
-            k -= blocks_in(files[i].1.len(), m.block)
-            i += 1
-        }
+    for (i, k) in all[..std.num.min(most, all.len())] {
         let (from, to) = (k * m.block, std.num.min(files[i].1.len(), (k + 1) * m.block))
         if rng.below(2) == 0 {
             let at = from + rng.below(to - from)
@@ -252,6 +246,15 @@ test "bytes that are missing in the middle are put back" (seed: u64) {
         files[0].1 = move cut
         let a = mended(m, files, 4, 1_000_000)
         assert count(a) <= 4 && a.has(m.files) && a.files.len() == 6 && a.said.is_empty()
+    }
+}
+test "a file that only lacks the zeros at its end gets them" {
+    provide { std.tasks.PoolTasks } {
+        let m = write_set(Field.new(), [("a.bin", joined([noise(1, 30_000), nothing(70)]))], 1_024, [])
+        let a = mended(m, [("a.bin", noise(1, 30_000))], 0, 1_000_000)
+        assert count(a) == 0 && a.has(m.files) && a.files.len() == 2
+        let a = mended(m, [("a.bin", joined([noise(1, 30_000), nothing(700)]))], 0, 1_000_000)
+        assert count(a) == 0 && a.has(m.files) && a.files.len() == 2
     }
 }
 test "when the disk breaks at any moment nothing is worse than it was, and the next time it works" {

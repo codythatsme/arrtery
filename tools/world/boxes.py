@@ -1,11 +1,13 @@
 """What people put their files into before they post them: archives, and what repairs them.
 
 `BOXES` has one maker for each kind of archive: (files, password, volume) -> [(name of the volume without its beginning,
-bytes)]. `files` is [(name, bytes)]. `REPAIR` makes what mends them, or is None. Whoever teaches this world another kind puts
-it in there, and into `HABITS` in upload.py whose habit it is.
+bytes)]. `files` is [(name, bytes)]. `repair` makes what mends them. Whoever teaches this world another kind puts it in
+there, and into `HABITS` in upload.py whose habit it is.
 """
 import struct
 import zlib
+
+from . import par2
 
 CRC = [0] * 256
 for _i in range(256):
@@ -55,4 +57,8 @@ def locked(data, password, crc):
 
 
 BOXES = {"zip": zipped}
-REPAIR = None
+
+
+def repair(files):
+    """What people post beside an archive: enough to mend a tenth of it, in pieces of which a reader takes no more than it needs."""
+    return [(name[4:], data) for name, data in par2.create(files, base="post", block=par2.size_of_block(sum(len(d) for _, d in files), 60), recovery=9).items()]

@@ -133,9 +133,10 @@ class News:
         h = post.harm
         if article in h.lacks.get("all", ()) or article in h.lacks.get(self.key, ()):
             return True
-        many = len(post.upload().articles)
-        # Of a dead one the first third is still there, which is why nobody notices at once.
-        if post.trouble == "dead" and order >= many * 0.35:
+        up = post.upload()
+        many = len(up.articles)
+        # Of a dead one the first third is still there, which is why nobody notices at once. Nothing mends it.
+        if post.trouble == "dead" and order >= up.needed * 0.35:
             return True
         if post.posted > self.world.now():
             return True
@@ -429,7 +430,7 @@ class Conversation:
         fresh, self.last = (word, m.group(1)) != self.last, (word, m.group(1))
         if fresh and order is not None:
             with world.lock:
-                world.given.setdefault(post.id, {"name": post.name, "of": sum(not f.repair for i, _ in up.articles for f in [up.files[i - 1]]), "articles": 0, "again": 0, "which": set()})
+                world.given.setdefault(post.id, {"name": post.name, "of": up.needed, "articles": 0, "again": 0, "which": set()})
         snare = world.caught(server.key, "{} {}".format(word, rest)) if world.snares else None
         if snare and snare["when"] == "before":
             world.spring(snare)

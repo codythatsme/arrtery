@@ -6,6 +6,7 @@ import time
 import unittest
 
 from clients import Ourselves, Sabnzbd
+from harness import WEB
 from test_fetching import Fetching
 
 
@@ -60,7 +61,8 @@ class Articles(Ours):
         self.servers(("news2", {"reserve": "true"}))
         self.only(lacks=5, server="news")
         self.ready(self.ask_for("copperwing"))
-        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (19, 5))
+        # Of what is there for repairs it reads the smallest file, which says what the others are called.
+        self.assertEqual((self.news_of("news")["articles"], self.news_of("news2")["articles"]), (20, 5))
         self.assertEqual(self.blamed(), [])
 
     def test_a_reserve_is_not_asked_while_nothing_is_missing(self):
@@ -282,6 +284,20 @@ class MovingOver(Ours):
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
         self.ready(a)
         self.assertEqual((list(ours.given().values()), self.blamed()), ([1], []))
+
+
+    @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
+    def test_the_same_in_a_browser(self):
+        self.api("POST", "/api/setup/step", {"at": "done"})
+        self.usenet.set(seconds=600)
+        self.world("news", seconds=25)
+        self.ask_for("copperwing")
+        self.eventually(lambda: len(self.usenet.queue()) == 1)
+        self.play("moving-over")
+        self.assertEqual({c["part"] for c in self.api("GET", "/api/connections")["connections"] if c["role"] == "grabber"}, {"usenet"})
+        self.assertEqual(len(self.on_disk(self.films)), 2)
+        self.assertEqual(self.blamed(), [])
+        self.no_strangers()
 
 
 class Lost(Ours):

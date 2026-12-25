@@ -1,0 +1,66 @@
+/// Whatever somebody posts, the answer is an answer. More: `blood test server/shared/par2 -k stirred --seeds 0:5000`
+namespace par2
+
+/// Something is wrong with this packet, and it is signed all the same.
+fn stirred(mut rng: std.rand.Rng, p: Vec<u8>) -> Vec<u8> {
+    let out = p.clone()
+    for _ in 0..1 + rng.below(4) {
+        let n = out.len()
+        // Numbers are what is most likely to do harm, so whole ones are put in as well as single bytes.
+        let at = 32 + rng.below(std.num.max(1, n - 32)) / 4 * 4
+        match rng.below(6) {
+            0 | 1 => if at < n { out[at] = rng.below(256).to_u8() }
+            2 => if at + 8 <= n { out.put_u64_le(at, [0u64, 1, 4, 1_024, 1u64 << 32, 1u64 << 63, std.u64.MAX, std.u64.MAX - 3][rng.below(8)]) }
+            3 => if at + 4 <= n { out.put_u32_le(at, [0u32, 1, 2, 4, 32_768, 65_535, 65_536, std.u32.MAX][rng.below(8)]) }
+            4 => out.truncate(std.num.max(64, at))
+            _ => for _ in 0..rng.below(9) * 4 { out.push(rng.below(256).to_u8()) }
+        }
+    }
+    if out.len() >= 64 {
+        while out.len() % 4 != 0 { out.push(0) }
+        out.put_u64_le(8, if rng.below(8) == 0 { rng.next() } else { out.len() })
+        let sum = md5(out.view_of()[32..])
+        out.put_u64_le(16, sum.low)
+        out.put_u64_le(24, sum.high)
+    }
+    out
+}
+test "stirred sets never trap, and whatever is said to be mended is right" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    provide { std.tasks.PoolTasks } {
+        for _ in 0..12 {
+            let block = [4u64, 100, 1_024][rng.below(3)]
+            let files: Vec<(str, Vec<u8>)> = [("a.bin", noise(rng.next(), 1 + rng.below(block * 12))), ("b.bin", noise(rng.next(), rng.below(block * 3)))]
+            let m = write_set(Field.new(), files, block, some_of(mut rng, 1 + rng.below(6), 100))
+            let all = hurt(mut rng, m, rng.below(6))
+            let volume: Vec<u8> = []
+            for p in m.packets { for _ in 0..1 + rng.below(2) { volume.push_bytes(if rng.below(3) == 0 { stirred(mut rng, p) } else { p.clone() }) } }
+            for p in m.spares { volume.push_bytes(if rng.below(4) == 0 { stirred(mut rng, p) } else { p.clone() }) }
+            for _ in 0..rng.below(4) { volume[rng.below(volume.len())] = rng.below(256).to_u8() }
+            all.push(("x.par2", volume))
+            if rng.below(4) == 0 { all[0].0 = "3f9c" }
+            let there = listing(all)
+            if rng.below(3) == 0 { there[0] = fetched(all[0].0, all[0].1, 1 + rng.below(block * 2), [rng.below(20)]) }
+            let a = put_right(all, there, [0u64, 5_000, 1_000_000][rng.below(3)], 0)
+            assert a.said.is_empty()
+            if a.end is .Fine { mended } {
+                // Whatever the set says by now, and be it two things at once, this is one of them.
+                let set = sets_in([all[all.len() - 1].clone()]).get_cloned(0) ?? continue
+                for name in mended.files {
+                    let f = set.files.find({ f => f.name == name }) ?? { assert false; return }
+                    let is = (a.files.find({ x => x.0 == name }) ?? ("", [])).1
+                    assert is.len() == f.bytes && (md5(is) == f.whole || md5(is) == f.front || sums_in(is, set.block, 1) == f.sums)
+                }
+            }
+            assert !a.files.any({ x => x.0.contains("mending") })
+        }
+    }
+}
+test "stirred bytes that are no set at all" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for _ in 0..200 {
+        let b = noise(rng.next(), rng.below(600))
+        for _ in 0..rng.below(4) { if b.len() > 80 { let at = rng.below(b.len() - 72); for i in 0..8u64 { b[at + i] = magic()[i] } } }
+        for s in sets_in([("x.par2", b)]) { assert !s.is_clear() }
+    }
+}

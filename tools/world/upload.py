@@ -97,13 +97,15 @@ class Upload:
         else:
             made = boxes.BOXES[kind]([(n, d.read(0, len(d)) if isinstance(d, Rope) else d) for n, d in content], password, max(1, total // 11))
             files = [(base + end, d) for end, d in made]
-        mend = [] if not boxes.REPAIR else [(base + end, d) for end, d in boxes.REPAIR([(n, d) for n, d in files if not isinstance(d, Rope)])]
+        # Its noise is not there to be counted with, and nobody posts these beside a video that lies there as it is.
+        mend = [] if kind == "plain" or post.whole else [(base + end, d) for end, d in boxes.repair(files)]
         if hidden:
             files, mend = ([(hashlib.md5((base + n).encode()).hexdigest(), d) for n, d in some] for some in (files, mend))
         grain = ARTICLE if post.whole else max(2000, -(-sum(len(d) for _, d in files) // PIECES))
         self.files = [File(n, d, grain) for n, d in files] + [File(n, d, grain, True) for n, d in mend]
         self.articles = [(i, n) for i, f in enumerate(self.files, 1) for n in range(1, f.parts + 1)]
         self.order = {a: i for i, a in enumerate(self.articles)}
+        self.needed = sum(f.parts for f in self.files if not f.repair)
         self.hidden = hidden
         self.share(post.bytes, [a for a in self.articles if hidden or not self.files[a[0] - 1].repair])
 
