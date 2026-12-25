@@ -226,17 +226,34 @@ fn a_life_on(kit: arrtery.Kit, id: str, body: Vec<u8>, looks: u64, want: str = "
     } }
 }
 
-/// Everything a test begins with, and what it wants to know afterwards.
-struct Outcome { said: str, names: Vec<str>, film: Vec<u8>, given: u64, twice: u64, most: u64, asked: u64, by: Vec<str>, calls: u64, alone: u64, refused: u64, broken: u64 }
+/// A life that ends as soon as so many articles were handed out, however long that takes. Answers how many there were by then.
+fn a_life_of(served: u64, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, id: str, body: Vec<u8>) -> u64 needs { std.sys.Clock, std.tasks.Tasks } {
+    provide { News(room) } { provide { arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
+        let work = fork { arrtery.Grabber.work() }
+        let taken: Option<()> = try arrtery.Grabber.put(order_for(id, body))
+        let had = 0u64
+        for _ in 0..30_000 {
+            had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
+            if had >= served { break }
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+        if taken is .None { 0 } else { had }
+    } } } }
+}
+
+/// Everything a test begins with, and what it wants to know afterwards. `took`: seconds, by the clock that the engine goes by.
+struct Outcome { took: u64 = 0, said: str, names: Vec<str>, film: Vec<u8>, given: u64, twice: u64, most: u64, asked: u64, by: Vec<str>, calls: u64, alone: u64, refused: u64, broken: u64 }
 /// Uploads, lets the engine fetch it, and looks. `spoil` does something to the servers first.
 fn fetched(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } { fetched_as(files, kit, posted, 2_000, { all => all.clone() }, spoil) }
-/// `looks`: for how many hundredths of a second it may go on. `list`: does something to the list.
-fn fetched_as(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, looks: u64, list: |str| -> str from {}, spoil: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+/// `looks`: for how many hundredths of a second it may go on, unless it says `want` before. `list`: does something to the list.
+fn fetched_as(files: Vec<(str, Vec<u8>)>, kit: arrtery.Kit, posted: u64, looks: u64, list: |str| -> str from {}, spoil: |mut Newsroom| -> () from {}, want: str = "") -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", files, 3_000, posted) }
     std.sync.Shared.with_mutex(room) { mut r => spoil(mut r) }
-    let said = a_life(kit, room, disk, "k1-1", std.bytes.of_str(list(std.text.from_utf8_lossy(body))), looks)
-    let o = outcome(room, disk, said)
+    let began = std.sys.Clock.now()
+    let said = a_life(kit, room, disk, "k1-1", std.bytes.of_str(list(std.text.from_utf8_lossy(body))), looks, want)
+    let o = Outcome { took: (std.sys.Clock.now() - began) / 1_000_000_000, ..outcome(room, disk, said) }
     std.sync.Shared.release_mutex(move room)
     std.sync.Shared.release_mutex(move disk)
     o
@@ -369,8 +386,8 @@ test "an article without end is not listened to without end" {
         let poured = std.sync.Shared.with_mutex(room) { mut r => r.poured }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
-        // It is tried a few times, and each time there is an end to it.
-        assert said.starts_with("failed Flaw.") && "$poured, ${poured <= 8 * ENDLESS}" == "$poured, true"
+        // There is an end to it, and nobody asks for the same once more.
+        assert said.starts_with("failed Flaw.Damaged") && "$poured, ${poured <= 2 * ENDLESS}" == "$poured, true"
     } }
 }
 test "an order that ended the program again and again is left alone" {
@@ -511,24 +528,18 @@ test "arrtery that begins before its disk is there waits for it, and fetches not
         let bytes = film(300_000, 1)
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
-        let (first, had) = (a_life(servers([]), room, disk, "k1-1", body, 25), 0u64)
-        // On a busy machine a quarter of a second may be too short for anything to come.
-        for _ in 0..20 {
-            had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
-            if had > 10 { break }
-            first = a_life(servers([]), room, disk, "k1-1", [], 25)
-        }
+        let had = a_life_of(12, room, disk, "k1-1", body)
         std.sync.Shared.with_mutex(disk) { mut d => { d.away = .Some(.Work) } }
         // It ended there a few times already, and that this does not work now is not one more.
         let noted: Result<(), arrtery.Snag> = try { provide { arrtery.Bench.Pretend(disk) } { for k in read_kept("c1")? { write_kept("c1", Kept { tries: MOST_TRIES - 2, ..k.clone() })? } } }
-        let away = a_life(servers([]), room, disk, "k1-1", [], 250)
+        let away = a_life(servers([]), room, disk, "k1-1", [], 6_000, "waiting Cause.Storage: The disk is not there.")
         std.sync.Shared.with_mutex(disk) { mut d => { d.away = .None } }
-        let o = outcome(room, disk, a_life(servers([]), room, disk, "k1-1", [], 600))
+        let o = outcome(room, disk, a_life(servers([]), room, disk, "k1-1", [], 6_000))
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
         noted?
-        assert first.starts_with("working") && had > 10 && had < 100
-        assert away.contains("The disk is not there.")
+        assert "$had, ${had >= 12 && had < 100}" == "$had, true"
+        assert away == "waiting Cause.Storage: The disk is not there."
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.twice <= 3
     }
 }
@@ -579,16 +590,52 @@ test "one article that a server will not hand over costs that one, and neither t
         let bytes = film(90_000, 1)
         let all: Vec<(str, str)> = []
         for no in ["503 Program fault\r\n", "502 Not for you\r\n", "400 Something\r\n", ""] { for which in ["p.0.0@news.example", "p.0.14@news.example", "p.0.29@news.example"] { all.push((no.clone(), which.clone())) } }
+        let aside = "waiting Cause.Supply: The news server does not hand over what is missing of it, and does not say why. Others go first, and arrtery asks again every few minutes."
         let outcomes = std.tasks.par_map_dynamic(all, 1) { x =>
-            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 20_000, { all => all.clone() }, { mut r => r.odd.push((x.1.clone(), x.0.clone())) })
+            fetched_as([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, 200_000, { all => all.clone() }, { mut r => r.odd.push((x.1.clone(), x.0.clone())) }, aside)
         }
         for i in 0..all.len() {
             let (no, which) = all[i].clone()
             let o = outcomes[i]
-            // Nobody else has it, so it is gone.
-            assert "$no $which ${o.said}" == "$no $which failed Flaw.Missing: 1 of its 30 pieces are gone from the news server, and there is not enough to repair it with."
-            assert "$no $which ${o.calls}, ${o.calls <= (if no == "" { 20 } else { 8 })}" == "$no $which ${o.calls}, true"
+            // Nobody else has it, and nobody said that it is not there.
+            assert "$no $which ${o.said}" == "$no $which $aside"
+            // Each of three connections is closed when it had nothing to do for a quarter of a minute.
+            let most = (if no == "" { 12 } else { 4 }) + 3 * (o.took / 15)
+            assert "$no $which ${o.calls} in ${o.took}, ${o.calls <= most}" == "$no $which ${o.calls} in ${o.took}, true"
         }
+    } }
+}
+test "a server that refuses one post for five minutes and hands out another meanwhile costs neither of them" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(40) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 2_000 }), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (bytes, other) = (film(90_000, 1), film(150_000, 2))
+        let (one, two) = std.sync.Shared.with_mutex(room) { mut r => {
+            let one = r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD)
+            for k in 0..30u64 { r.odd.push(("p.0.$k@news.example", "503 Timeout, try again\r\n")) }
+            (one, r.upload("q", [("slow.thunder.mkv", other.clone())], 3_000, OLD))
+        } }
+        let said: str = provide { News(room) } { provide { arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
+            let work = fork { arrtery.Grabber.work() }
+            let doctor = fork {
+                std.sys.Clock.sleep(std.time.millis(300_000))
+                std.sync.Shared.with_mutex(room) { mut r => { r.odd = [] } }
+            }
+            let r: str = try {
+                arrtery.Grabber.put(order_for("k1-1", one))?
+                arrtery.Grabber.put(order_for("k1-2", two))?
+                "${until_settled("k1-1", 200_000)?}, ${until_settled("k1-2", 200_000)?}"
+            } catch {
+                arrtery.Snag { cause, said, .. } => "snag $cause: $said"
+                arrtery.Fault { flaw, said } => "fault $flaw: $said"
+            }
+            doctor.join_ok()
+            std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+            r
+        } } } }
+        let o = outcome(room, disk, said)
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done, done: nothing"
     } }
 }
 test "a server that cannot be asked what it has is sent for the articles themselves" {

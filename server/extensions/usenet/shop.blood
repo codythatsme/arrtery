@@ -359,7 +359,7 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
         if now > busy_at + LINGER_NS { return }
         std.sys.Clock.sleep(std.time.millis(PEN_MS))
         // While all of them wait for somebody, once in a second is often enough.
-        let calm = board.with { mut b => b.stuck(wall_now) is .Some(_) || b.jobs.all({ j => j.stage.is_over() || j.stage is .Young { .. } || j.short is .Some(_) }) }
+        let calm = board.with { mut b => b.stuck(wall_now) is .Some(_) || b.jobs.all({ j => j.stage.is_over() || j.stage.is_aside() || j.short is .Some(_) }) }
         wait_for_bell(pen, if calm { DOZE_NS } else { WATCH_NS })
     }
 }
@@ -434,7 +434,7 @@ fn Board.to_open(b: Board) -> Vec<(u64, Kept)> {
 fn Job.has_proven_itself(j: Job, now_ns: u64) -> bool {
     if !j.unproven || j.stage is .Mending { .. } { return false }
     let all = if j.post is .Some(p) { p.state.len() } else { 0 }
-    j.stage is .Young { .. } || (j.came > 0 && j.came * 100 >= all) || now_ns > j.born_ns + LIVES_NS
+    j.stage.is_aside() || (j.came > 0 && j.came * 100 >= all) || now_ns > j.born_ns + LIVES_NS
 }
 /// Opens the lists of what is new, or was there before a restart.
 fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
