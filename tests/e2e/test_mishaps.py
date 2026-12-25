@@ -7,7 +7,7 @@ import urllib.parse
 
 import test_connections
 from clients import a_program
-from harness import ROOT, call, with_real
+from harness import ROOT, Client, call, with_real
 from test_fetching import Fetching
 
 
@@ -62,6 +62,22 @@ class Theirs(Fetching):
 
     def strays(self):
         return self.api("GET", "/api/strays")["strays"]
+
+    @a_program
+    def test_a_key_that_may_only_look_hears_no_path_in_what_is_said_of_trouble(self):
+        """The downloader names a folder that is not here. The owner has to read which, and a screen on the wall has not."""
+        self.world("sab", downloads_as="/srv/My Downloads")
+        id = self.ask_for("copperwing")
+        said = self.eventually(lambda: (lambda o: o and o[0]["snag"] and "/srv/My Downloads/complete" in o[0]["snag"]["said"] and o[0]["snag"]["said"])(self.orders()["now"]), wait=60, what="a word about the folder")
+        wall = Client(self.server)
+        wall.key = self.api("POST", "/api/keys", {"name": "Hallway", "read_only": True})["key"]
+        for path in ("orders", "titles", "titles/{}".format(id), "news", "health", "overview"):
+            with self.subTest(path):
+                heard = wall.ask("GET", "/api/" + path).body.decode()
+                self.assertNotIn("/srv", heard)
+                self.assertNotIn("My Downloads", heard)
+        self.assertEqual(wall("GET", "/api/orders")["now"][0]["snag"]["said"], said.replace("/srv/My Downloads/", "").replace("/downloads/", ""))
+        self.assertTrue(wall("GET", "/api/titles")["titles"][0]["poster"].startswith("/api/posters/"))
 
     @a_program
     def test_what_nobody_ordered_can_be_filed_or_forgotten(self):
@@ -157,7 +173,7 @@ class Contract(Theirs):
     """Everything about looking and fetching answers with the names and kinds of its example in contract/."""
     fits = test_connections.Contract.fits
     test_what_nobody_ordered_can_be_filed_or_forgotten = test_everything_gone_at_once_is_a_question = None
-    test_videos_gone_at_once_are_one_too = test_a_client_that_is_disconnected_leaves_nothing_hanging = test_what_has_no_name_is_given_one = None
+    test_videos_gone_at_once_are_one_too = test_a_client_that_is_disconnected_leaves_nothing_hanging = test_what_has_no_name_is_given_one = test_a_key_that_may_only_look_hears_no_path_in_what_is_said_of_trouble = None
 
     @a_program
     def test_every_answer_fits_its_example(self):

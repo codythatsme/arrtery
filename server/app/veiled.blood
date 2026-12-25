@@ -1,0 +1,89 @@
+/// What a key that may only look hears of places on a disk: the last name of each, and nothing of what is above it. Paths are not
+/// only where an answer has a field for them. They stand in the middle of what is said of trouble as well, in our own words and in
+/// those of others, so every sentence is gone through on its way out, whoever wrote it.
+namespace app
+
+/// The same answer with the folders taken out of all that is said in it. Addresses of our own stay.
+fn veiled(move r: http.Response) -> http.Response {
+    if r.content_type != "application/json" { return r }
+    match r.body {
+        .Text(all) => {
+            let text = veil(all)
+            http.Response { body: http.Body.Text(text), ..r }
+        }
+        _ => r
+    }
+}
+/// Goes through the text of an answer, one string after the other. They stay as they are written there, with their escapes.
+fn veil(all: str) -> str {
+    let (out, at) = ("", 0u64)
+    while at < all.len() {
+        let open = at
+        while open < all.len() && all.byte(open) != '"' { open += 1 }
+        if open >= all.len() { break }
+        let end = open + 1
+        while end < all.len() && all.byte(end) != '"' { end += if all.byte(end) == '\\' { 2 } else { 1 } }
+        let one = arrtery.cut(all, open + 1, std.num.min(end, all.len()))
+        out.push(arrtery.cut(all, at, open + 1))
+        out.push(if one.starts_with("/api/") { one } else { without_folders(one) })
+        at = std.num.min(end, all.len())
+        // The closing one.
+        if at < all.len() { out.push("\""); at += 1 }
+    }
+    out.push(arrtery.cut(all, std.num.min(at, all.len()), all.len()))
+    out
+}
+
+/// "There is no folder /mnt/disk one/films." as "There is no folder films."
+fn without_folders(said: str) -> str {
+    if !said.contains("/") && !said.contains("\\\\") { return said.clone() }
+    let (out, from, at) = ("", 0u64, 0u64)
+    while at < said.len() {
+        let step = begins_path(said, at)
+        if step == 0 { at += 1; continue }
+        out.push(arrtery.cut(said, from, at))
+        at = last_name_at(said, at, step)
+        from = at
+    }
+    out.push(arrtery.cut(said, from, said.len()))
+    out
+}
+/// Whether these very bytes stand here. A piece of the text cannot be cut out for that: a letter may lie across its end.
+fn stands(said: str, at: u64, what: str) -> bool {
+    if at + what.len() > said.len() { return false }
+    for i in 0..what.len() { if said.byte(at + i) != what.byte(i) { return false } }
+    true
+}
+fn stands_before(said: str, at: u64, what: str) -> bool { at >= what.len() && stands(said, at - what.len(), what) }
+/// How long the beginning of a path is that begins here, or 0: "/", or "C:\" and "\\" as others have it. A backslash is written
+/// twice in an answer.
+fn begins_path(said: str, at: u64) -> u64 {
+    if !is_apart(said, at) { return 0 }
+    let long: u64 = if stands(said, at, "/") { 1 } else if stands(said, at, "\\\\\\\\") || (std.text.is_ascii_alnum(said.byte(at)) && stands(said, at + 1, ":\\\\")) { 4 } else { return 0 }
+    // "50 / 50" is none.
+    if is_name(said, at + long) { long } else { 0 }
+}
+/// Whether something new can begin here: at the start, and behind a space, a bracket or a quotation mark.
+fn is_apart(said: str, at: u64) -> bool { at == 0 || said.byte(at - 1) is ' ' | '(' | '[' | '\'' | '"' | '=' || stands_before(said, at, "“") }
+fn is_name(said: str, at: u64) -> bool { at < said.len() && !(said.byte(at) is ' ' | '/' | '\\' | '"' | ',' | ')') && !stands(said, at, "”") }
+/// Where the last name of a path begins. Folders may have spaces in them, so it goes on as long as another folder follows in the
+/// same breath.
+fn last_name_at(said: str, begin: u64, step: u64) -> u64 {
+    let quoted = stands_before(said, begin, "“")
+    let last = begin + step
+    let (at, open) = (last, 0u64)
+    while at < said.len() {
+        if stands(said, at, "”") { break }
+        if !quoted && (stands(said, at, ", ") || stands(said, at, ". ") || stands(said, at, "; ") || stands(said, at, ": ") || stands(said, at, "“")) { break }
+        // "The disk with /a/b (/c/d)" ends there, and "Slow Thunder (2013)" does not.
+        if said.byte(at) == '(' { open += 1 }
+        if said.byte(at) == ')' { if open == 0 && !quoted { break }; open -= std.num.min(open, 1) }
+        let long: u64 = if stands(said, at, "/") { 1 } else if stands(said, at, "\\\\") { 2 } else { 0 }
+        if long == 0 { at += 1; continue }
+        // Another path of its own.
+        if is_apart(said, at) { break }
+        at += long
+        if is_name(said, at) { last = at }
+    }
+    last
+}
