@@ -16,7 +16,6 @@ const MOST_AHEAD: u64 = 12
 struct Hand {
     own: str
     s: u64                                // which server
-    nth: u64                              // the how manieth of those who fetch there
     server: Server
     caller: Option<Caller> = .None
     palm: Vec<u8> = []
@@ -27,14 +26,15 @@ struct Hand {
     partly: Vec<bool> = []                // what was answered of several questions, when not all of them were
 }
 
-fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64, nth: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
-    let h = Hand { own: own.clone(), s, nth, server: board.with { mut b => b.desks[s].server.clone() } }
+fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>, s: u64) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } {
+    let h = Hand { own: own.clone(), s, server: board.with { mut b => b.desks[s].server.clone() } }
     let idle = std.sys.Clock.now()
     let losses: u64 = 0
     while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
         if h.caller is .None {
             let now = wall()
-            if !board.with({ mut b => b.has_work(s, now) && b.may_dial(s, nth, now) }) { wait_for_bell(bell, REST_NS); continue }
+            let (go, alone) = board.with { mut b => (b.has_work(s, now) && b.may_dial(s, now), b.desks[s].hands == 0) }
+            if !go { wait_for_bell(bell, REST_NS); continue }
             match (try dial(h.server, GREETING_MS)) {
                 .Ok(c) => {
                     h.caller = .Some(c)
@@ -43,7 +43,11 @@ fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel
                     // Now all the others know that they may.
                     ring(bell, h.server.connections)
                 }
-                .Err(x) => { turned_away(board, s, x); continue }
+                .Err(x) => {
+                    let later = wall()
+                    board.with { mut b => b.not_let_in(s, x, alone, later) }
+                    continue
+                }
             }
             if h.palm.is_empty() { h.palm = Vec.filled(PALM, 0) }
         }
@@ -51,7 +55,7 @@ fn fetch_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel
         if h.good > 0 { losses = 0; idle = std.sys.Clock.now() }
         match r {
             .Ok(_) => {
-                if std.sys.Clock.now() > idle + IDLE_NS || board.with({ mut b => nth >= b.desks[s].most }) { h.hang_up(board, true) } else { wait_for_bell(bell, REST_NS) }
+                if std.sys.Clock.now() > idle + IDLE_NS { h.hang_up(board, true) } else { wait_for_bell(bell, REST_NS) }
             }
             .Err(x) => {
                 h.hang_up(board, false)

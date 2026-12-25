@@ -63,7 +63,7 @@ struct Desk {
     most_at: u64 = 0                      // and since when, if that is less than was said
     used: u64 = 0                         // bytes that came from there, for those who buy them
     counted: bool = true                  // and that is written down
-    knocking: bool = false                // somebody is finding out whether it lets us in
+    dialing: u64 = 0                      // connections that nobody knows about yet
 }
 
 struct Board {
@@ -128,34 +128,40 @@ fn Board.standing(b: Board, now: u64) -> Vec<Standing> {
         Standing { reserve: d.server.reserve, up: !out, hopeless: out && lasting && !all_out }
     } })
 }
-/// Whether the `nth` of those who fetch there may dial. As long as nobody is in, one goes first and the others wait: a
-/// server that is down or turns us away should not hear that from fifty at once.
-fn Board.may_dial(mut b: Board, s: u64, nth: u64, now: u64) -> bool {
+/// Whether somebody may dial, who then says `welcomed` or `not_let_in`. As long as nobody is in, one goes first and the
+/// others wait: a server that is down or turns us away should not hear that from fifty at once.
+fn Board.may_dial(mut b: Board, s: u64, now: u64) -> bool {
     if s >= b.desks.len() { return false }
     // Whoever had the others may be done with them by now.
     if b.desks[s].most < b.desks[s].server.connections && (now < b.desks[s].most_at || now > b.desks[s].most_at + MORE_AGAIN_S) { b.desks[s].most = b.desks[s].server.connections }
-    if nth >= b.desks[s].most || !b.desks[s].may_try(now) { return false }
-    if b.desks[s].hands > 0 { return true }
-    if b.desks[s].knocking { return false }
-    b.desks[s].knocking = true
-    true
+    if !b.desks[s].may_try(now) { return false }
+    let free = if b.desks[s].hands == 0 { b.desks[s].dialing == 0 } else { b.desks[s].hands + b.desks[s].dialing < b.desks[s].most }
+    if free { b.desks[s].dialing += 1 }
+    free
 }
 /// It let somebody in.
 fn Board.welcomed(mut b: Board, s: u64) {
-    b.desks[s].knocking = false
+    b.desks[s].dialing -= std.num.min(b.desks[s].dialing, 1)
     b.desks[s].hands += 1
+    // Others may have been turned away while this one was on its way in.
+    b.desks[s].most = std.num.max(b.desks[s].most, b.desks[s].hands)
     b.desks[s].barrier = .None
     b.desks[s].nth = 0
 }
-/// It did not. `now` is on the clock on the wall.
+/// It did not. `alone`: nobody else was in or on the way when this one dialed. If somebody was, it was us who had all the
+/// connections, even when they are through with their work by the time this one is back.
+fn Board.not_let_in(mut b: Board, s: u64, x: Barrier, alone: bool, now: u64) {
+    b.desks[s].dialing -= std.num.min(b.desks[s].dialing, 1)
+    if x.why == .Crowded && !alone { b.desks[s].enough(now) } else { b.turned_away(s, x, now) }
+}
+/// So many it does allow. The rest of us stay at home.
+fn Desk.enough(mut d: Desk, now: u64) {
+    d.most = std.num.max(d.hands, 1)
+    d.most_at = now
+}
+/// It wants none of us, or not now. `now` is on the clock on the wall.
 fn Board.turned_away(mut b: Board, s: u64, x: Barrier, now: u64) {
-    b.desks[s].knocking = false
-    if x.why == .Crowded && b.desks[s].hands > 0 {
-        // So many it does allow. The rest of us stay at home.
-        b.desks[s].most = b.desks[s].hands
-        b.desks[s].most_at = now
-        return
-    }
+    if x.why == .Crowded && b.desks[s].hands > 0 { b.desks[s].enough(now); return }
     // Those who were in at the same time all come back with the same news, and that is one time and not eight.
     let late = b.desks[s].barrier is .Some(_) && !b.desks[s].may_try(now)
     if b.desks[s].barrier is .None { b.desks[s].since = now }
