@@ -143,6 +143,13 @@ test "files cut in pieces" {
     let whole = zip([stored("a.txt", txt("hello")), stored("film.mkv", film())])
     o = open_all([held("a.zip.001", whole.slice(0, 40)), held("a.zip.002", whole.slice(40, 30_000)), held("a.zip.003", whole.slice(30_000, whole.len()))], [])
     assert o.why() == "" && o.names() == "a.txt|film.mkv" && o.shelf.made.len() == 2
+    // Set apart by a zip program, each file counts from its own beginning, and the last one is "a.zip".
+    let two = zip([Zipped1 { at: .Some(0), ..stored("a.txt", txt("hello")) }, stored("film.mkv", film())])
+    let end = two.len() - 22
+    two[end + 4] = 1
+    assert open_one("a.zip", two).why() == "What.Missing: Some of its files are not there. (a.z01)"
+    o = open_all([held("film.1080", txt("abc")), held("film.2160", txt("def")), held("Show.S01", txt("x"))], [])
+    assert o.why() == "" && o.work.jobs.is_empty()
     let rar = rar5([("film.mkv", film())])
     o = open_all([held("a.001", rar.slice(0, 9_000)), held("a.002", rar.slice(9_000, rar.len()))], [])
     assert o.why() == "" && o.names() == "film.mkv" && o.bytes("film.mkv") == film()
