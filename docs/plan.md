@@ -80,7 +80,7 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - A downloader that ends, loses its list and is back between two looks, a few seconds apart, still looks like somebody who removed the one download it had. With two or more the owner is asked.
 - What a media server in a container calls our folders has to be typed in. arrtery could guess it from the folders of its libraries, and says so only when the first new file is not taken up.
 - arrtery's own way to Usenet has only ever met the pretend news servers, which were written from the RFCs as it was. What a real one does differently shows when somebody connects it, and so does how fast it is over a real line.
-- When the folder that the engine keeps its notes in is lost with downloads under way, the owner is asked whether they removed them, as with any downloader that forgot what it had. Nothing is fetched twice, but somebody has to answer.
+- When the folder that the engine keeps its notes in is lost with downloads under way, the owner is asked whether they removed them, as with any downloader that forgot what it had.
 - Whether the folder for downloads is on a slow disk is only known on Linux, which says which disks turn. On a Mac nobody is warned.
 - While a large file is copied the page says that it is being checked, and not how far the copy is.
 - arrtery has no key at OpenSubtitles yet. Somebody has to register it at https://www.opensubtitles.com/consumers and put the key into `OURS` in `server/extensions/opensubtitles`. Until then the part says so. Their terms are in its package.blood.
