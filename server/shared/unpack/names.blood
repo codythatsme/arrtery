@@ -76,31 +76,50 @@ fn safe_name(raw: str) -> str {
     }
     std.text.join(steps.slice(steps.len() - least(steps.len(), DEEPEST_NAME), steps.len()), "/")
 }
-/// The same with a number, when another file has it already. Two names that differ in capitals or accents only may be one
-/// on some disks, so those count as the same.
-fn unlike(name: str, others: Vec<Made>, more: Vec<Target>) -> str {
-    let out = name.clone()
-    let n: u64 = 2
-    while others.any({ m => alike(m.name, out) }) || more.any({ t => alike(t.name, out) }) {
-        let dot = ending_at(name)
-        out = "${name[0..dot]} ($n)${name[dot..]}"
+/// The names that were given. Two that differ in capitals or accents only may be one on some disks, so those count as the same,
+/// and none may have the name of a folder that others lie in. A file has the next number for one like it here, a folder 0.
+struct Given { names: std.BTreeMap<str, u64> }
+fn Given.new() -> Given { Given { names: std.BTreeMap.new<str, u64>() } }
+fn Given.add(mut g: Given, name: str) -> () {
+    let b = bare(name)
+    for i in 0..b.len() { if b.byte(i) == '/' { g.names.insert(without_end(b, b.len() - i), 0) } }
+    g.names.insert(move b, 2)
+}
+/// Whether a file has the name of a folder that this one lies in.
+fn Given.blocks(g: Given, name: str) -> bool {
+    let b = bare(name)
+    for i in 0..b.len() { if b.byte(i) == '/' && (g.names.get_cloned(without_end(b, b.len() - i)) ?? 0) > 0 { return true } }
+    false
+}
+/// The name, or the nearest one that nobody has.
+fn Given.give(mut g: Given, name: str) -> str {
+    let first = if g.blocks(name) { name.replace("/", "_") } else { name.clone() }
+    let (out, dot) = (first.clone(), ending_at(first))
+    let n = std.num.max(g.names.get_cloned(bare(first)) ?? 2, 2)
+    while g.names.contains(bare(out)) {
+        out = "${first[0..dot]} ($n)${first[dot..]}"
         n += 1
+        g.names.insert(bare(first), n)
     }
+    g.add(out)
     out
 }
-/// Also when one of them would have to be a folder for the other.
-fn alike(a: str, b: str) -> bool {
-    let (x, y) = (bare(a), bare(b))
-    x == y || x.starts_with("$y/") || y.starts_with("$x/")
-}
-/// Its letters alone: accents that stand by themselves are left out, and letters with one count as whatever they are.
+/// The name as a careless disk may see it: without capitals, and every Latin letter with an accent as one and the same,
+/// because some write those in two parts and some in one. Two names that differ in nothing but accents get a number they did
+/// not need, which does no harm.
 fn bare(s: str) -> str {
-    let out = ""
+    let out: Vec<u32> = []
     for c in s.chars() {
-        if c >= 0x300 && c < 0x370 { continue }
-        std.text.push_scalar(mut out, if c < 0x80 { std.text.fold_char(c) } else { 0xFFFD })
+        if c >= 0x300 && c < 0x370 {
+            if !out.is_empty() { out[out.len() - 1] = 0xFFFD }
+        } else if (c >= 0xC0 && c < 0x250) || (c >= 0x1E00 && c < 0x1F00) { out.push(0xFFFD) } else {
+            let plain: u32 = std.text.fold_char(c)
+            out.push(plain)
+        }
     }
-    out
+    let text = ""
+    for c in out { std.text.push_scalar(mut text, c) }
+    text
 }
 
 // ---- what it is
@@ -113,15 +132,13 @@ fn sort_of(name: str, first: [u8]) -> Sort {
     let end = " ${lower(name[ending_at(name)..])} "
     if (end.len() > 2 && PROGRAMS.contains(end)) || runs(first) { return .Runs }
     if kind_of(first) is .Some(_) { return .Archive }
-    if end.len() > 2 && VIDEOS.contains(end) { return .Video }
+    if (end.len() > 2 && VIDEOS.contains(end)) || films(first) { return .Video }
     .Plain
 }
 /// Whether something was opened with the right password, going by how it begins. None when nobody can tell.
 fn looks_right(name: str, b: [u8]) -> Option<bool> {
     if b.len < 12 { return .None }
-    let four = b[4..8]
-    if kind_of(b) is .Some(_) || runs(b) || begins(b, b"\x1A\x45\xDF\xA3") || begins(b, b"RIFF") || begins(b, b"\x00\x00\x01\xBA") || begins(b, b"\x00\x00\x01\xB3") || begins(b, b"\x30\x26\xB2\x75") || begins(b, b"FLV\x01") || begins(b, b"OggS")
-        || four == b"ftyp" || four == b"moov" || four == b"free" || four == b"mdat" || four == b"wide" { return .Some(true) }
+    if kind_of(b) is .Some(_) || runs(b) || films(b) { return .Some(true) }
     let end = " ${lower(name[ending_at(name)..])} "
     if end.len() > 2 && " .mkv .webm .mp4 .m4v .mov .avi .vob .mpg .mpeg .wmv .asf .flv .rar .zip .7z ".contains(end) { return .Some(false) }
     .None
@@ -129,6 +146,13 @@ fn looks_right(name: str, b: [u8]) -> Option<bool> {
 fn runs(b: [u8]) -> bool {
     begins(b, b"MZ") || begins(b, b"\x7FELF") || begins(b, b"#!") || (begins(b, b"\xCA\xFE\xBA\xBE"))
         || begins(b, b"\xFE\xED\xFA\xCE") || begins(b, b"\xFE\xED\xFA\xCF") || begins(b, b"\xCE\xFA\xED\xFE") || begins(b, b"\xCF\xFA\xED\xFE")
+}
+/// Matroska, MP4 and its like, AVI, discs, Windows Media, Flash and Ogg. Names inside are scrambled now and then.
+fn films(b: [u8]) -> bool {
+    if b.len < 12 { return false }
+    let four = b[4..8]
+    begins(b, b"\x1A\x45\xDF\xA3") || begins(b, b"RIFF") && b[8..11] == b"AVI" || begins(b, b"\x00\x00\x01\xBA") || begins(b, b"\x00\x00\x01\xB3") || begins(b, b"\x30\x26\xB2\x75")
+        || begins(b, b"FLV\x01") || begins(b, b"OggS") || four == b"ftyp" || four == b"moov" || four == b"mdat" || four == b"wide"
 }
 /// Which archive begins like this.
 fn kind_of(b: [u8]) -> Option<Kind> {
