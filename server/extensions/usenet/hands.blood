@@ -119,6 +119,12 @@ fn Hand.serve(mut h: Hand, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
 }
 fn Hand.serve_with(mut h: Hand, mut c: Caller, mut ahead: Vec<Errand>, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock } fails { Barrier } {
     let s = h.s
+    // It had nothing to do for a while, or nothing yet. Whatever it said meanwhile is no answer to what it is asked now: servers
+    // say goodbye, or that an account is used up, and an hour later that is old news. Another connection hears what is true.
+    if (h.good > 0 || h.no is .Some(_)) && (c.hangs_up(1) || c.has_more()) {
+        h.no = .None
+        fail Barrier { why: .Lost, said: "${h.server.address} hung up." }
+    }
     loop {
         let most = if h.lone { 1 } else { how_far_ahead(h.way_ns, h.each_ns) }
         let (asks, empty) = ("", ahead.is_empty())
