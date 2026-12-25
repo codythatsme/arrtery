@@ -1,0 +1,98 @@
+namespace usenet
+
+fn at(address: str, reserve: bool) -> Server { Server { address: address.clone(), reserve, ..somebody() } }
+fn job_of(id: str, seq: u64, files: [(str, u64)], servers: u64) -> Job {
+    let j = Job { key: seq, kept: Kept { id: id.clone(), title: id.clone(), seq } }
+    j.opened(Post.of(listed(files), servers), servers)
+    j
+}
+fn word(b: Board, now: u64) -> str {
+    let (jobs, room, snag, hints) = b.view(now)
+    let all = jobs.map({ j => match j.state { .Working { doing } => "${j.id} $doing", .Waiting { on } => "${j.id} waits ${on.cause}", .Done => "${j.id} done", .Failed { fault } => "${j.id} ${fault.flaw}" } })
+    "${std.text.join(all, ", ")}; room $room${if snag is .Some(s) { "; ${s.said}" } else { "" }}${if hints.is_empty() { "" } else { "; hint" }}"
+}
+
+test "a look at a few articles says that a post is dead only when it is" {
+    assert verdict(64, 0, 0, false) == .Alive
+    // Two of 64 may be gone by chance, and so may a post with nothing to repair it with.
+    assert verdict(62, 2, 100, false) == .Closer && verdict(63, 1, 0, false) == .Closer
+    assert verdict(30, 34, 100, false) == .Dead && verdict(0, 64, 333, false) == .Dead
+    // Nearly as much as there is for repairs: nobody knows, so it is fetched.
+    assert verdict(560, 60, 100, true) == .Alive && verdict(500, 120, 100, true) == .Dead
+    for gone in 0..64u64 { if verdict(64 - gone, gone, 100, false) == .Dead { assert gone > 12 } }
+}
+test "a server is left alone for longer each time, and eight who come back with one story are one" {
+    let b = Board.of([at("one", false), at("two", false)])
+    assert b.may_dial(0, 0, 100) && !b.may_dial(0, 1, 100) && b.may_dial(1, 1, 100)
+    b.welcomed(0)
+    assert b.may_dial(0, 1, 100) && !b.may_dial(0, 8, 100)
+    let away = Barrier { why: .Away, said: "gone" }
+    for _ in 0..8 { b.turned_away(0, away, 100) }
+    assert b.desks[0].nth == 1 && !b.desks[0].may_try(104) && b.desks[0].may_try(105) && b.desks[0].may_try(5)
+    b.turned_away(0, away, 105)
+    assert b.desks[0].nth == 2 && !b.desks[0].may_try(114) && b.desks[0].since == 100
+    assert b.standing(110) == [Standing { up: false }, Standing {}] && b.standing(500)[0].hopeless
+    // With nobody left nothing is said about what is missing.
+    b.turned_away(1, Barrier { why: .Refused, said: "no" }, 110)
+    assert !b.standing(500).any({ x => x.hopeless })
+}
+test "so many as a server lets in, and after a while it is asked for more" {
+    let b = Board.of([at("one", false)])
+    for _ in 0..3 { b.welcomed(0) }
+    b.turned_away(0, Barrier { why: .Crowded, said: "too many" }, 100)
+    assert b.desks[0].barrier is .None && !b.may_dial(0, 3, 100) && !b.may_dial(0, 3, 600) && b.may_dial(0, 3, 701)
+}
+test "the block account is not even called while nothing is missing" {
+    let b = Board.of([at("block", true), at("one", false)])
+    assert b.desks[0].server.address == "one"
+    b.jobs.push(job_of("a", 1, [("a.rar", 3)], 2))
+    assert b.has_work(0, 1) && !b.has_work(1, 1)
+    assert b.claim(1, 1) is .None && b.claim(0, 1) is .Some(.Fetch { article: 0, .. })
+    b.lacking(1, 0, 0, 1)
+    assert b.has_work(1, 1) && b.claim(1, 1) is .Some(.Fetch { article: 0, .. }) && b.claim(1, 1) is .None
+}
+test "what is urgent goes first, and everybody knows why they wait" {
+    let b = Board.of([at("one", false)])
+    b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1))
+    b.jobs.push(job_of("b", 2, [("b.rar", 3)], 1))
+    b.jobs[1].kept.urgent = 0
+    assert word(b, 1) == "b Downloading, a waits Cause.Turn; room 2"
+    for _ in 0..3 { assert b.claim(0, 1) is .Some(.Fetch { key: 2, .. }) }
+    assert b.claim(0, 1) is .Some(.Fetch { key: 1, .. }) && word(b, 1) == "b Downloading, a Downloading; room 2"
+    b.storage = .Some(arrtery.Snag { cause: .Storage, said: "The disk is not there." })
+    assert b.claim(0, 1) is .None && word(b, 1) == "b waits Cause.Storage, a waits Cause.Storage; room 2; The disk is not there."
+    b.storage = .None
+    b.jobs[1].fail_with(.Locked, "locked")
+    assert word(b, 1) == "b Flaw.Locked, a Downloading; room 3"
+    b.turned_away(0, Barrier { why: .Refused, said: "no" }, 1)
+    assert word(b, 1) == "b Flaw.Locked, a waits Cause.Login; room 3; no"
+    assert word(Board.of([]), 1) == "; room 4; There is no news server yet. Add one in Settings."
+}
+test "one server of two in trouble is a hint and no more" {
+    let b = Board.of([at("one", false), at("two", true)])
+    b.jobs.push(job_of("a", 1, [("a.rar", 3)], 2))
+    b.turned_away(1, Barrier { why: .Spent, said: "used up" }, 1)
+    assert word(b, 1) == "a Downloading; room 3; hint"
+    // What the first one lacks is gone then, and nobody waits for what cannot come.
+    let _ = b.claim(0, 1)
+    b.lacking(1, 0, 0, 1)
+    assert b.jobs[0].post is .Some(p) && p.files[0].gone == 1
+}
+test "a job goes from one step to the next by what is there" {
+    let b = Board.of([at("one", false)])
+    b.jobs.push(job_of("a", 1, [("a.rar", 60)], 1))
+    assert b.jobs[0].stage is .Looking && word(b, 1) == "a Looking whether all of it is there; room 3"
+    let .Some(.Ask { which, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
+    // The connection broke after ten answers. The others are asked again.
+    b.told(1, which, [ true for _ in 0..10 ], 0, 1)
+    assert !b.jobs[0].go_on(1, 1) && b.jobs[0].stage is .Looking
+    let .Some(.Ask { which: rest, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
+    assert rest.len() == which.len() - 10
+    b.told(1, rest, rest.map({ _ => true }), 0, 1)
+    assert !b.jobs[0].go_on(1, 1) && b.jobs[0].stage is .Fetching
+    while b.claim(0, 1) is .Some(.Fetch { article, .. }) { b.on(1, ()) { mut p => comes(mut p, article, "") } }
+    assert b.to_mend() is .None && b.jobs[0].go_on(1, 1) && b.jobs[0].kept.stage == "mending"
+    assert b.to_mend() is .Some(_) && b.to_mend() is .None
+    b.mended(1, .Whole { folder: "x", size: 7 }, 1)
+    assert word(b, 1) == "a done; room 4"
+}
