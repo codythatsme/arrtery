@@ -416,7 +416,8 @@ fn Job.go_on(mut j: Job, now: u64, servers: u64) -> bool {
         _ => false
     }
 }
-fn is_young(posted: u64, now: u64) -> bool { posted > 0 && now < posted + YOUNG_S && posted < now + 86_400 }
+/// Also when it was posted tomorrow, as far as we can tell: then it is our clock that is wrong, and nobody knows how old it is.
+fn is_young(posted: u64, now: u64) -> bool { posted > 0 && now < posted + YOUNG_S }
 
 // ---- what is said of it
 
@@ -467,6 +468,17 @@ fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) ->
 
 // ---- mending
 
+/// Who has just got the file that says how the rest can be repaired.
+fn Board.to_learn(mut b: Board) -> Vec<(u64, str, par2.There)> {
+    let out: Vec<(u64, str, par2.There)> = []
+    for i in 0..b.jobs.len() {
+        if !(b.jobs[i].stage is .Fetching) { continue }
+        let p = std.mem.take(mut b.jobs[i].post) ?? continue
+        if p.index_ready() is .Some(t) { out.push((b.jobs[i].key, b.jobs[i].kept.id.clone(), t)) }
+        b.jobs[i].post = .Some(p)
+    }
+    out
+}
 /// The next one that is all here. It is in somebody's hands from then on.
 fn Board.to_mend(mut b: Board) -> Option<Kept> {
     if b.storage is .Some(_) { return .None }

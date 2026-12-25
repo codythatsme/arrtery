@@ -6,6 +6,7 @@ struct Newsroom {
     lacks: Vec<(str, str)> = []                       // which server does not have which. An empty server means all
     down: Vec<str> = []                               // cannot be reached
     mute: Vec<str> = []                               // take a question and say nothing
+    noise: Option<std.rand.Rng> = .None               // now and then it says anything at all
     limit: u64 = 100                                  // connections at each
     cuts: u64 = 0                                     // each connection breaks in the middle after so many articles. 0: never
     calls: Vec<Talking> = []
@@ -56,8 +57,24 @@ fn Newsroom.hear(mut r: Newsroom, n: u64, text: str) -> bool {
             r.calls[i].says.append_cloned(body)
         }
     }
+    if r.noise is .Some(_) { r.calls[i].says = r.stirred(std.mem.take(mut r.calls[i].says)) }
     r.most = std.num.max(r.most, r.calls.count({ c => c.in && !c.over }))
     true
+}
+fn Newsroom.stirred(mut r: Newsroom, move says: Vec<u8>) -> Vec<u8> {
+    let rng = std.mem.take(mut r.noise) ?? return says
+    if !says.is_empty() && rng.below(4) == 0 {
+        let at = rng.below(says.len())
+        match rng.below(5) {
+            0 => says.truncate(at)
+            1 => says[at] = rng.below(256).to_u8()
+            2 => says.append_cloned(b"\r\n.\r\n222 0 <x>\r\n=ybegin part=1 line=128 size=18446744073709551615 name=x\r\n")
+            3 => says.append_cloned([ rng.below(256).to_u8() for _ in 0..rng.below(3_000) ])
+            _ => says.append_cloned(std.bytes.of_str("400 idle timeout\r\n"))
+        }
+    }
+    r.noise = .Some(rng)
+    says
 }
 /// What it has to say, as much as fits. `.None`: it hung up.
 fn Newsroom.say(mut r: Newsroom, n: u64, most: u64) -> Option<Vec<u8>> {
@@ -221,6 +238,19 @@ test "a server that hangs, breaks off, allows less than was said, or is away for
         let kit = servers([("address.2", "two.example"), ("name.2", "b"), ("password.2", "x"), ("connections.2", "2")])
         let mute = fetched([("paper.lanterns.mkv", bytes.clone())], kit, OLD, { mut r => { r.mute = ["one.example"] } })
         assert mute.said == "done" && mute.film == bytes
+    }
+}
+test "whatever a server says, what comes out is what was posted or nothing" (seed: u64) {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let bytes = film(60_000, seed)
+        let o = fetched([("paper.lanterns.mkv", bytes.clone())], servers([]), OLD, { mut r => { r.noise = .Some(std.rand.seeded(seed)) } })
+        if o.names.contains(WHERE_IT_GOES) { assert o.film == bytes && o.said == "done" } else { assert o.said.starts_with("failed") || o.said.starts_with("waiting") || o.said.starts_with("working") }
+    }
+}
+test "there are never more connections than help, and every server has some" {
+    for (allowed, get) in [([8u64].to_vec(), [8u64].to_vec()), ([100], [60]), ([50, 50, 1], [50, 8, 1]), ([100, 100, 100], [56, 2, 2]), ([], [])] {
+        let all = who_goes_where(allowed)
+        assert [ all.count({ p => p.0 == s }) for s in 0..allowed.len() ] == get
     }
 }
 test "what was bought is counted, also over the end of a life, and nothing more is fetched than that" {
