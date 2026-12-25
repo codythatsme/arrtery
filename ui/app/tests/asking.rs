@@ -20,7 +20,7 @@ fn search(rt: &mut Runtime<Model>, words: &str) {
     });
     settle(rt);
 }
-const NOTHING: &str = r#"{"titles":[],"total":0,"next":null,"unknown":0,"unnamed":[]}"#;
+const NOTHING: &str = r#"{"titles":[],"total":0,"here":0,"next":null,"unknown":0,"unnamed":[]}"#;
 
 #[test]
 fn the_first_day_says_how_far_it_is_and_shows_what_was_recognised() {
@@ -72,6 +72,34 @@ fn what_was_there_before_arrtery_came_is_not_called_new() {
     // A video that does not say which episode it is would otherwise never be heard of.
     press(&mut rt, "link", "One video of Kitchen for Strangers needs a word from you. Its name does not say which episode it is.");
     assert_eq!(rt.state.route, Route::Questions);
+}
+
+/// Three hundred clips of somebody's own are one answer, and not three hundred.
+#[test]
+fn a_whole_folder_is_left_alone_with_one_word() {
+    let stage = Stage::new(&[]);
+    let mut known = example("recognition.first.json");
+    let one = known["unclear"].as_array().unwrap().iter().find(|u| u["folder"] == "Home videos").unwrap().clone();
+    let clips: Vec<serde_json::Value> = (0..3)
+        .map(|i| {
+            let mut c = one.clone();
+            c["id"] = (40 + i).into();
+            c["name"] = format!("clip {i}.mp4").into();
+            c
+        })
+        .collect();
+    known["unclear"] = clips.into();
+    known["more"] = 0.into();
+    stage.say("GET /api/recognition", Says::Body(200, known.to_string()));
+    let mut rt = open(&stage, Route::Questions);
+    see(&rt, "clip 0.mp4");
+    known["unclear"] = json!([]);
+    stage.say("GET /api/recognition", Says::Body(200, known.to_string()));
+    press(&mut rt, "button", "Leave the whole folder alone: Home videos");
+    assert_eq!(sent(&stage, Method::Post).last().unwrap().body.as_ref().unwrap(), &json!({"never": true, "folder": true}));
+    for i in 0..3 {
+        assert!(!sees(&rt, &format!("clip {i}.mp4")));
+    }
 }
 
 #[test]

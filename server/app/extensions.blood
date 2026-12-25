@@ -155,10 +155,8 @@ fn clear_after(part: str, kit: arrtery.Kit) needs { native.C, std.sys.Fs } fails
 
 /// How it went. A `snag` here is about its own work, such as a paused queue: it was reached, and it let us in.
 /// `puts`: where a grabber leaves what it has fetched.
-/// `list`: how much is on a list of wishes. `title`: what a site calls itself.
-pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None, list: Option<OnIt> = .None, title: str = "" }
-/// `yours`: what the owner put there. That needs nobody's yes.
-@derive(std.Json, Copy, Eq, Show) pub struct OnIt { count: u64, yours: u64 }
+/// `count`: how much is on a list of wishes, and `wishes`: what the owner put there, which needs nobody's yes. `title`: what a site calls itself.
+pub struct Word { hints: Vec<str> = [], snag: Option<arrtery.Snag> = .None, puts: Option<arrtery.Place> = .None, count: u64 = 0, wishes: Vec<arrtery.Name> = [], title: str = "" }
 
 fn as_source(job: Job) -> Word needs { arrtery.Source } fails { arrtery.Snag } {
     match job { .Try => {
@@ -181,7 +179,7 @@ fn as_media_server(job: Job) -> Word needs { arrtery.MediaServer } fails { arrte
 fn as_requests(job: Job) -> Word needs { arrtery.Requests } fails { arrtery.Snag } {
     match job { .Try => {
         let all = arrtery.Requests.wishes()?
-        Word { list: .Some(OnIt { count: all.len(), yours: all.count({ w => w.who.own }) }) }
+        Word { count: all.len(), wishes: all.filter({ w => w.who.own }).map({ w => w.name.clone() }) }
     } }
 }
 /// Finding is free where fetching is counted. Whoever needs a sign-in for either should ask for it here already.
@@ -281,7 +279,7 @@ pub fn do_within(seconds: u64, part: str, kit: arrtery.Kit, job: Job) -> Word ne
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, kit)
     let w = try { provide { Hurried(until), HurriedLine(until), tvmaze.Pace.Within(until) } { do_job(part, kit, job)? } } catch { s => fail hushed(s, hidden) }
-    Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), list: w.list, title: hush(w.title, hidden) }
+    Word { hints: w.hints.map({ h => hush(h, hidden) }), snag: if w.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), count: w.count, wishes: w.wishes.clone(), title: hush(w.title, hidden) }
 }
 /// The same for looking something up while somebody waits for it.
 pub fn consult_within(seconds: u64, part: str, kit: arrtery.Kit, q: Question) -> Reply needs { Outside } fails { arrtery.Snag } {

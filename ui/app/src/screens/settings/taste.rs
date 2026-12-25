@@ -249,7 +249,9 @@ fn outlook(m: &Model, l: &Look) -> Option<El> {
         0 => "Everything you have has these already.".to_owned(),
         1 => "1 video lacks one of these.".into(),
         // A second language is a second one to fetch for each video, and the first number hardly moves for it.
-        n if o.texts > n => format!("{} lack some of these, {} in all.", words::count(n as i64, "video"), words::count(o.texts as i64, "subtitle file")),
+        n if o.texts > n => {
+            format!("{} lack some of these, {} in all.", words::count(n as i64, "video"), words::count(o.texts as i64, "subtitle file"))
+        }
         n => format!("{} lack one of these.", words::count(n as i64, "video")),
     }];
     if !o.said.is_empty() {

@@ -1,6 +1,6 @@
 //! Everything the app knows, and the ways it learns more. Screens read this and call these.
 
-use crate::api::asks::{self, Ask, Shelf};
+use crate::api::asks::{self, Ask, Shelf, View};
 use crate::api::events::{self, Event};
 use crate::api::types::*;
 use crate::api::{Api, Failure, Reply};
@@ -362,7 +362,7 @@ pub struct Model {
     pub away: Option<i64>,
     trying_again: bool,
     /// What the titles on screen are an answer to.
-    found_for: (Option<Kind>, String),
+    found_for: (Option<Kind>, String, View),
     /// The screen that has the keyboard, and what the browser's tab is called.
     settled: (String, String),
     /// Where somebody opened something, and what, for when they come back.
@@ -897,7 +897,7 @@ impl Model {
     pub fn fetch_titles(&mut self) {
         self.shelf.after = None;
         let turn = self.titles.begin();
-        let asked = (self.shelf.kind, self.shelf.words.trim().to_owned());
+        let asked = (self.shelf.kind, self.shelf.words.trim().to_owned(), self.shelf.view);
         self.api.send(asks::titles(&self.shelf), move |m, reply, _| {
             m.look_out(&reply);
             if turn != m.titles.turn {
@@ -1018,12 +1018,23 @@ impl Model {
                 page
             });
             if whole.is_err() {
-                m.titles.value = Some(Titles { total: before.len() as u64, titles: before, next: None, unknown: 0, unnamed: Vec::new() });
+                m.titles.value = Some(Titles {
+                    total: before.len() as u64,
+                    here: before.len() as u64,
+                    titles: before,
+                    next: None,
+                    unknown: 0,
+                    unnamed: Vec::new(),
+                });
             }
             m.titles.land(turn, whole);
         });
     }
 
+    pub fn sort_by(&mut self, view: View) {
+        self.shelf.view = view;
+        self.fetch_titles();
+    }
     pub fn shelve(&mut self, kind: Option<Kind>) {
         self.shelf.kind = kind;
         self.fetch_titles();

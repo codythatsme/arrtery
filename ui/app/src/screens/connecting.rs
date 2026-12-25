@@ -120,6 +120,16 @@ pub fn page(l: &Look, form: &Form, onward: El, later: Option<El>) -> Page {
             skip: None,
         };
     }
+    if let Some(waits) = &form.waits {
+        return Page {
+            key: format!("{}-waits", form.part.id),
+            ask: "There is much to fetch already.".into(),
+            why: waits.clone(),
+            body: form::whether_to_begin(l),
+            main: None,
+            skip: None,
+        };
+    }
     let (ask, why) = if done {
         (sentences(&form.part).1, String::new())
     } else if form.asks_door() || !form.picks.is_empty() {

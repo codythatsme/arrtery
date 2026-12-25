@@ -300,11 +300,23 @@ pub fn found(kind: Kind, key: &str) -> Ask<FoundWhole> {
     get(format!("/api/find/{}/{}", word(kind), escaped(key)))
 }
 
+/// How somebody goes through their library.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Name,
+    /// What came last goes first.
+    Newest,
+    Year,
+    /// Only what was asked for and is not all here.
+    Missing,
+}
 /// What the library grid shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shelf {
     pub kind: Option<Kind>,
     pub words: String,
+    pub view: View,
     pub after: Option<String>,
 }
 pub fn titles(shelf: &Shelf) -> Ask<Titles> {
@@ -316,6 +328,12 @@ pub fn titles(shelf: &Shelf) -> Ask<Titles> {
     }
     if !shelf.words.trim().is_empty() {
         query.push(format!("words={}", escaped(shelf.words.trim())));
+    }
+    match shelf.view {
+        View::Name => {}
+        View::Newest => query.push("sort=added".into()),
+        View::Year => query.push("sort=year".into()),
+        View::Missing => query.push("status=missing".into()),
     }
     if let Some(after) = &shelf.after {
         query.push(format!("after={}", escaped(after)));

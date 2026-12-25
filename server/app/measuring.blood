@@ -1,0 +1,65 @@
+/// How much somebody is about to ask for, said before anything of it is fetched: what is on a list of wishes, and what has
+/// waited for a downloader.
+namespace app
+
+/// `ask`: it is more than somebody expects tonight, so they say what should count. `about_bytes` is about everything of theirs
+/// that is out and not here.
+@derive(std.Json, Copy, Eq, Show) struct OnList { count: u64, yours: u64, films: u64, episodes: u64, about_bytes: u64, ask: bool }
+
+/// So many titles that are not in the library are looked up while somebody waits, and for so long. Of the others nobody knows
+/// how much there is, and they count as what such things usually are.
+const LOOKED_UP: u64 = 10
+const LOOKING_S: u64 = 8
+
+/// `mine`: what the owner put there, which needs nobody's yes. `count`: how many wishes there are of everybody.
+fn measured(mine: Vec<arrtery.Name>, count: u64, home: str) -> OnList needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } fails { native.DbTrouble } {
+    let out = OnList { count, yours: mine.len(), films: 0, episodes: 0, about_bytes: 0, ask: count > core.A_FEW }
+    let (q, now, began) = (store.quality()?, Now.seconds(), Now.running())
+    let asked = 0u64
+    for n in mine {
+        let (units, bytes): (u64, u64) = (0, 0)
+        let ours: Option<store.Folio> = if store.titled(n.kind, n.ids)? is .Some(t) { store.folio(t)? } else { .None }
+        if ours is .Some(f) && !f.removed && !f.units.is_empty() {
+            units = core.missing_units(f.title, f.units, f.around.files, now).len()
+            bytes = core.likely_bytes(f.title, f.units, f.around.files, q.of(n.kind, f.title.choice), now)
+            // Most people keep only the last season of what they have watched.
+            if n.kind == .Show && units > 0 && !f.around.files.is_empty() { out.ask = true }
+        } else {
+            let facts: Option<arrtery.Facts> = .None
+            if n.kind == .Show && asked < LOOKED_UP && Now.running() < began + LOOKING_S {
+                asked += 1
+                facts = match (try look_up(catalogue_of(n.kind), home, .Facts { name: n.clone() }, LOOKING_S)) { .Ok(r) => only_facts(r), .Err(_) => .None }
+            }
+            units = if n.kind == .Film { 1 } else if facts is .Some(x) && !x.episodes.is_empty() { episodes_out(x, day_text(day_at(now))) } else { core.EPISODES_USUALLY }
+            bytes = core.rough_bytes(n.kind, units, if facts is .Some(x) { x.minutes } else { 0 }, q.of(n.kind, .None))
+        }
+        if n.kind == .Film { out.films += units } else { out.episodes += units }
+        out.about_bytes = std.u64.saturating_add(out.about_bytes, bytes)
+    }
+    if out.about_bytes > core.A_FEW_BYTES { out.ask = true }
+    out
+}
+/// Specials are not counted, and nor is what has no day yet.
+fn episodes_out(x: arrtery.Facts, today: str) -> u64 { x.episodes.count({ e => e.season > 0 && e.airs != "" && arrtery.cut(e.airs, 0, std.num.min(e.airs.len(), 10)) <= today }) }
+
+/// What begins to come as soon as the first downloader is connected. `.None`: nothing that anybody would be surprised by.
+fn waiting_for_one() -> Option<str> needs { native.Db, Now } fails { native.DbTrouble } {
+    if store.connections()?.any({ c => is_grabber(c) }) { return .None }
+    let (q, now, films, episodes, bytes) = (store.quality()?, Now.seconds(), 0u64, 0u64, 0u64)
+    for s in store.sought()? {
+        let .Some(f) = store.folio(core.TitleId { n: s.id })? else { continue }
+        let needed = core.needed(f.title, f.units, f.around, now)
+        let units = f.units.filter({ u => needed.contains(u.id) })
+        if f.title.name.kind == .Film { films += units.len() } else { episodes += units.len() }
+        bytes = std.u64.saturating_add(bytes, core.likely_bytes(f.title, units, f.around.files, q.of(f.title.name.kind, f.title.choice), now))
+    }
+    if bytes <= core.A_FEW_BYTES { return .None }
+    .Some("${how_many(films, episodes)} wait for a downloader, about ${core.said_bytes(bytes)} in all. arrtery begins to fetch them as soon as this one is connected.")
+}
+/// "3 films and 124 episodes".
+fn how_many(films: u64, episodes: u64) -> str {
+    let some: Vec<str> = []
+    if films > 0 { some.push("$films ${if films == 1 { "film" } else { "films" }}") }
+    if episodes > 0 { some.push("$episodes ${if episodes == 1 { "episode" } else { "episodes" }}") }
+    std.text.join(some, " and ")
+}

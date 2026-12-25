@@ -242,7 +242,7 @@ pub fn full_disk() -> String {
     orders.to_string()
 }
 
-const NO_TITLES: &str = r#"{"titles":[],"total":0,"next":null,"unknown":0,"unnamed":[]}"#;
+const NO_TITLES: &str = r#"{"titles":[],"total":0,"here":0,"next":null,"unknown":0,"unnamed":[]}"#;
 
 fn example(name: &str) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(contract().join(name)).unwrap()).unwrap()
@@ -340,7 +340,7 @@ fn one_title() -> String {
         card[key] = title[key].clone();
     }
     page["titles"] = serde_json::json!([card]);
-    page["total"] = 1.into();
+    (page["total"], page["here"]) = (1.into(), 1.into());
     page["next"] = serde_json::Value::Null;
     page.to_string()
 }
@@ -460,8 +460,9 @@ fn two_grabbers() -> String {
     all["connections"].as_array_mut().unwrap().push(second);
     all.to_string()
 }
-const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"news.example.com does not know this name, or the password is wrong. It says: “Authentication failed”.","hints":["The password is in the mail you got when you took out the account, or on the page of your account there."],"field":"password","list":null,"name":null}"#;
-const THERE_IT_IS: &str = r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"name":null}"#;
+const NOT_THIS_PASSWORD: &str = r#"{"ok":false,"said":"news.example.com does not know this name, or the password is wrong. It says: “Authentication failed”.","hints":["The password is in the mail you got when you took out the account, or on the page of your account there."],"field":"password","list":null,"waits":null,"name":null}"#;
+const THERE_IT_IS: &str =
+    r#"{"ok":true,"said":"arrtery can fetch from there.","hints":[],"field":null,"list":null,"waits":null,"name":null}"#;
 fn news_server(m: &mut Model, _: &mut Tx) {
     let form = m.form.as_mut().unwrap();
     for (key, words) in [("address", "news.example.com"), ("name", "robin"), ("password", "tide 42")] {
@@ -573,6 +574,12 @@ pub fn scenes() -> Vec<Scene> {
             .act(|m, _| m.form.as_mut().unwrap().by_hand = true)
             .act(|m, _| typed(m, "token", "example-token"))
             .act(form::connect),
+        setup("setup-5-grabber-waits", Step::Grabber)
+            .with("POST /api/connections/try", Says::Body(200, r#"{"ok":true,"said":"","hints":[],"field":null,"list":null,"waits":"3 films and 124 episodes wait for a downloader, about 210 GB in all. arrtery begins to fetch them as soon as this one is connected.","name":null}"#.into()))
+            .act(choose("sabnzbd"))
+            .act(|m, _| typed(m, "address", "http://sab.example:8080"))
+            .act(|m, _| typed(m, "key", "example-key"))
+            .act(form::connect),
         setup("setup-4-source", Step::Source).act(choose("newznab")),
         setup("setup-4-source-torrents", Step::Source).act(choose("torznab")),
         setup("setup-4-source-more", Step::Source).act(choose("torznab")).act(|m, _| m.form.as_mut().unwrap().more = true),
@@ -665,6 +672,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("unclear-in-a-folder", Route::Questions).with("GET /api/recognition", Says::File("recognition.first.json")).act(|m, _| {
             m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.folder.is_none()).map(|u| format!("folder-{}", u.id)).collect();
         }),
+        Scene::new("library-missing", Route::Library).act(|m, _| m.sort_by(crate::api::asks::View::Missing)),
         Scene::new("questions-none", Route::Questions),
         Scene::new("naming", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())),
         Scene::new("naming-episode", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {
@@ -683,7 +691,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("library-search", Route::Library).with("GET /api/titles", Says::Body(200, one_title())).act(|m, _| search_for(m, "moth")).tall(1500.0, 1300.0),
         Scene::new("library-search-many", Route::Library).act(|m, _| search_for(m, "moth")),
         Scene::new("library-unnamed", Route::Library)
-            .with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"next":null,"unknown":62,"unnamed":["Slow Thunder (2013)","Slow.Thunder.2.2016.1080p.WEB-GRP"]}"#.into()))
+            .with("GET /api/titles", Says::Body(200, r#"{"titles":[],"total":0,"here":0,"next":null,"unknown":62,"unnamed":["Slow Thunder (2013)","Slow.Thunder.2.2016.1080p.WEB-GRP"]}"#.into()))
             .with("GET /api/health", Says::Body(200, health_without_key()))
             .with("GET /api/find", Says::Body(200, format!(r#"{{"looking":false,"found":[],"snag":{NO_KEY}}}"#)))
             .act(|m, _| search_for(m, "thunder")),

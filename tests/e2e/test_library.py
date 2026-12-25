@@ -206,12 +206,15 @@ class Contract(Asking):
         self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
         self.world("shelve", folder=self.tv, titles=["kettle-and-co", "tidewater-office"], kind="show")
         self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
+        self.put(self.films, "Home videos/the boat.mp4", 70000)
+        self.put(self.films, "Home videos/uncle falls in.mp4", 80000)
         self.put(self.tv, "Kettle & Co. (2009)/what.mkv")
         self.choose()
         self.settled()
         self.find("moth")
         show, film = self.title("Kettle & Co."), self.title("Copperwing")
-        real = {"/titles/12": "/titles/{}".format(show["id"]), "/titles/14": "/titles/{}".format(film["id"]), "/recognition/3": "/recognition/{}".format(self.recognition()["unclear"][0]["id"]),
+        unclear = {u["name"]: u["id"] for u in self.recognition()["unclear"]}
+        real = {"/titles/12": "/titles/{}".format(show["id"]), "/titles/14": "/titles/{}".format(film["id"]), "/recognition/3": "/recognition/{}".format(unclear["Harbour Nine"]), "/recognition/12": "/recognition/{}".format(unclear["the boat.mp4"]),
                 "900044": "900010", "9000041": "9000013", "9000050": "9000009", "1210": str(show["unsure"][0]["could_be"][0]["unit"]), "1215": str(show["seasons"][0]["units"][0]["id"]), "Lantern.Keepers.Special.1080p.WEB-EXAMPLE": show["unsure"][0]["name"]}
         seen = []
         for row in json.loads((ROOT / "contract" / "index.json").read_text()):

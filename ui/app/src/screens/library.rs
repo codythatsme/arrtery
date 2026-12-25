@@ -1,4 +1,5 @@
 use super::shell::{TOP, tell_the_bar};
+use crate::api::asks::View;
 use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::parts::{chip, chips, empty, leads, notice, poster, sign};
@@ -30,9 +31,17 @@ pub fn view(m: &Model, l: &Look) -> El {
             _ => "title",
         };
         let named = m.shelf.words.trim();
-        let (some, are) = (words::count(t.total as i64, thing), if t.total == 1 { "is" } else { "are" });
-        if named.is_empty() {
-            format!("{some} {are} in your library.")
+        let some = words::count(t.total as i64, thing);
+        if named.is_empty() && m.shelf.view == View::Missing {
+            format!("{some} {} not all here yet.", if t.total == 1 { "is" } else { "are" })
+        } else if named.is_empty() {
+            // What was only asked for is no part of anybody's collection yet.
+            let here = format!("{} {} in your library.", words::count(t.here as i64, thing), if t.here == 1 { "is" } else { "are" });
+            match t.total - t.here.min(t.total) {
+                0 => here,
+                1 => format!("{here} One more was asked for."),
+                more => format!("{here} {} more were asked for.", words::thousands(more as i64)),
+            }
         } else {
             format!("{some} {} \u{201c}{named}\u{201d}.", if t.total == 1 { "matches" } else { "match" })
         }
@@ -44,6 +53,7 @@ pub fn view(m: &Model, l: &Look) -> El {
     let beginning = m.recognition.value.as_ref().is_some_and(|r| r.first);
     let may_be_it = unknown > 0 && (beginning || m.titles.value.as_ref().is_some_and(|t| !t.unnamed.is_empty()));
     let voice = count.unwrap_or_else(|| match (nothing, named.is_empty()) {
+        (true, true) if m.shelf.view == View::Missing => "Nothing is missing.".into(),
         (true, true) => "Your library is empty.".into(),
         // Something may well lie there and not have a name yet. Nobody should fetch it twice for that.
         (true, false) if may_be_it => format!(
@@ -95,14 +105,23 @@ pub fn view(m: &Model, l: &Look) -> El {
         [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))]
             .map(|(words, kind)| chip(l, words, words, m.shelf.kind == kind, move |m: &mut Model| m.shelve(kind))),
     );
+    // Whoever has nothing yet has nothing to sort either.
+    let sorts = (!nothing || m.shelf.view != View::Name).then(|| {
+        chips(
+            "Which first",
+            [("By name", View::Name), ("Newest here", View::Newest), ("By year", View::Year), ("Still missing", View::Missing)]
+                .map(|(words, view)| chip(l, words, words, m.shelf.view == view, move |m: &mut Model| m.sort_by(view))),
+        )
+    });
     let head = if l.wide {
         col()
             .w_full()
-            .gap(26.0)
+            .gap(22.0)
             .child(l.voice(voice))
             .child(row().w_full().items_center().gap(24.0).child(col().w(320.0).child(search)).child(kinds.w_fit()))
+            .child_if(sorts)
     } else {
-        col().w_full().gap(16.0).child(l.voice(voice)).child(search).child(kinds)
+        col().w_full().gap(16.0).child(l.voice(voice)).child(search).child(kinds).child_if(sorts)
     };
 
     let mut page = col().w_full().px(l.margin()).pt(if l.wide { TOP + 40.0 } else { l.safe[0] + 28.0 }).pb(48.0).gap(28.0).child(head);
@@ -117,7 +136,7 @@ pub fn view(m: &Model, l: &Look) -> El {
     }
     match &m.titles.value {
         Some(t) if t.titles.is_empty() => {
-            if named.is_empty() {
+            if named.is_empty() && m.shelf.view == View::Name {
                 page = page.child(empty(
                     l,
                     "Search for something to begin",

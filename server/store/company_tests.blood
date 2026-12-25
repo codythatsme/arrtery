@@ -139,6 +139,7 @@ fn a_show_wish(who: arrtery.Person) -> arrtery.Wish { arrtery.Wish { key: "${who
 test "a list that has a slip asks for nothing anew, and what the owner deleted stays deleted" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let list = linked_first()?
+        begin_list(list, .All)?
         let show = a_half_kept_show()?
         let mine: Vec<arrtery.Wish> = [a_show_wish(arrtery.Person { own: true, ..somebody("o", "robin_h") })]
         let _ = heed(list, "plex.watchlist", mine, TV, NOW)?
@@ -200,6 +201,7 @@ test "whoever says in arrtery how much of a show they want has not taken it out"
     for ask in [Ask.New, Ask.Nothing] {
         provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
             let list = linked_first()?
+            begin_list(list, .All)?
             let mine: Vec<arrtery.Wish> = [a_show_wish(arrtery.Person { own: true, ..somebody("o", "robin_h") })]
             let show = a_half_kept_show()?
             let _ = heed(list, "plex.watchlist", mine, TV, NOW)?
@@ -508,7 +510,15 @@ test "a few are taken as they are, and the owner may say otherwise from the star
         make_owner("Robin", "x", 1)?
         let (me, noor) = (arrtery.Person { own: true, ..somebody("o", "robin_h") }, somebody("nn", "Noor"))
         let few = linked("a.list")?
-        assert heed(few, "a.list", many(me, 0, 10), TV, NOW)?.granted == 10
+        assert heed(few, "a.list", many(me, 0, 8), TV, NOW)?.granted == 8
+        // Ten films are more than fifty gigabytes. Whoever has heard that and wants them says so.
+        let ten = linked("e.list")?
+        assert heed(ten, "e.list", many(me, 100, 110), TV, NOW)?.passed == 10
+        let sure = connect_list("f.list", "F", Map.new(), .Usual, 1)?
+        assert heed(sure, "f.list", many(me, 200, 210), TV, NOW)?.granted == 10
+        // Of a show that nobody has a list of episodes for there may be any number.
+        let show = connect_list("g.list", "G", Map.new(), .Careful, 1)?
+        assert heed(show, "g.list", [a_show_wish(me)], TV, NOW)?.passed == 1
         let none = connect_list("b.list", "B", Map.new(), .New, 1)?
         assert heed(none, "b.list", many(me, 20, 23), TV, NOW)?.passed == 3
         // An empty list has begun as well. Whatever the owner puts on it then is new, however much it is.
@@ -529,4 +539,19 @@ test "a few are taken as they are, and the owner may say otherwise from the star
         let late = heed(others, "d.list", both, TV, NOW + 120)?
         assert late.passed == 40 && late.asked == 3
     } }
+}
+test "a show of which some is here is wished for from now on, unless its owner wants all that is on the list" {
+    for (how, wants, units) in [(core.Beginning.Usual, "new", "00"), (.All, "all", "11")] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+            migrate("/nowhere/aside")?
+            make_owner("Robin", "x", 1)?
+            let list = connect_list("plex.watchlist", "L", Map.new(), how, 1)?
+            // The last episode is here and the first is not, as with somebody who deletes what they have seen.
+            let show = a_half_kept_show()?
+            let me = arrtery.Person { own: true, ..somebody("o", "robin_h") }
+            assert heed(list, "plex.watchlist", [a_show_wish(me)], TV, NOW)?.granted == 1
+            assert native.column<str>(sql"SELECT part FROM want WHERE title = ${show.n}")? == [wants.clone()]
+            assert "$wants ${wanted_now(show)?}" == "$wants $units" && said()?.any({ s => s.contains("Some of it is here, so arrtery fetches what comes out from now on.") }) == (wants == "new")
+        } }
+    }
 }

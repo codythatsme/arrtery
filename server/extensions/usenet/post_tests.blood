@@ -237,6 +237,13 @@ test "nobody is sent twice for what came back, and what waits behind the others 
     p.broke(0, 0, true, ONE, 1)
     assert p.next(0, ONE, 1, 1) == .Some(2) && p.next(0, ONE, 1, 1) == .Some(3) && p.next(0, ONE, 1, 1) is .None
     assert p.next(0, ONE, 99, 1) == .Some(0) && p.next(0, ONE, 99, 1) is .None && p.out == 3
+    // What a first look missed goes first, and the run of its file comes by there as well.
+    let q = Post.of(listed([("a.rar", 4)]), 1)
+    q.run_first(one_of(0, 2))
+    assert q.next(0, ONE, 1) == .Some(2)
+    q.broke(2, 0, true, ONE, 1)
+    for a in [0u64, 1, 3] { assert q.next(0, ONE, 1, 1) == .Some(a) }
+    assert q.next(0, ONE, 1, 1) is .None && q.next(0, ONE, 99, 1) == .Some(2)
     // And should it ever be in two lines all the same, it is still one.
     p.later[0].push(0)
     p.waits[0].push_back(0)

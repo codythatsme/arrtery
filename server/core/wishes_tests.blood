@@ -87,3 +87,13 @@ test "how much room a wish would take" {
     one.units = [units[0].id, units[1].id]
     assert is_all_here(t, units, [one], JAN + 900 * DAY) && !is_all_here(t, [], [], JAN)
 }
+test "a list is left alone at first when it is long, or when it takes more room than a few films" {
+    // Nobody said anything, and it was never looked at.
+    for (all, large, left) in [(3u64, false, false), (3, true, true), (10, false, false), (11, false, true)] { assert Beginning.Careful.passes(true, true, all, large, false, 0) == left }
+    // Whoever connected it was told how much it is.
+    assert !Beginning.Usual.passes(true, true, 3, true, false, 0) && Beginning.Usual.passes(true, true, 11, true, false, 0) && !Beginning.All.passes(true, true, 900, true, false, 0)
+    // Later each wish counts.
+    assert !Beginning.Careful.passes(true, false, 1, true, false, 0) && Beginning.Careful.passes(false, false, 20, false, true, 20)
+    let c = Choice { look: .P1080, size: .Standard }
+    assert rough_bytes(.Film, 1, 0, c) < 10 * GIGA && rough_bytes(.Show, EPISODES_USUALLY, 0, c) > A_FEW_BYTES && rough_bytes(.Show, 10, 30, c) * 2 == rough_bytes(.Show, 20, 30, c)
+}

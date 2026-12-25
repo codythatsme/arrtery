@@ -114,13 +114,20 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
         _ => fail bad("sort", "It is name, added or year.")
     }
     let status = q.lookup("status") ?? ""
-    let is: Option<core.Is> = if status == "" { .None } else { .Some(core.Is.from_text(status) ?? { fail bad("status", "There is no status called $status.") }) }
+    // Whatever is asked for and not here yet, however far it is.
+    let missing = status == "missing"
+    let is: Option<core.Is> = if status == "" || missing { .None } else { .Some(core.Is.from_text(status) ?? { fail bad("status", "There is no status called $status.") }) }
     let all = store.cards(kind, q.lookup("words") ?? "", sort)?
     let known: Map<u64, store.Glance> = Map.new()
     if is is .Some(i) {
         known = glances_of(all)?
         all.retain({ c => known.get_view(c.id) is .Some(g) && g.is == i })
     }
+    if missing {
+        known = glances_of(all)?
+        all.retain({ c => known.get_view(c.id) is .Some(g) && g.is is .Filing | .Fetching | .Ordered | .Wanted })
+    }
+    let there = store.titles_here()?
     let from: u64 = 0
     if q.lookup("after") is .Some(text) && text != "" {
         // "19-60": the last one was title 19, and it was the 60th. If it is gone meanwhile, its place is still there.
@@ -133,7 +140,7 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
     }
     let to = std.num.min(from + ON_A_PAGE, all.len())
     let page = all.slice(from, to)
-    if is is .None { known = glances_of(page)? }
+    if is is .None && !missing { known = glances_of(page)? }
     let cards: Vec<CardSaid> = []
     for c in page {
         let g = known.get_cloned(c.id) ?? continue
@@ -149,7 +156,7 @@ fn titles(req: http.Request) -> http.Response needs { native.Db, store.Glances, 
         let p = store.progress(r.id)?
         unknown += p.waiting + p.asked
     }
-    answer(TitlesSaid { titles: cards, total: all.len(), next, unknown, unnamed: if unknown > 0 && from == 0 { store.unnamed(kind, q.lookup("words") ?? "", 5)? } else { [] } })
+    answer(TitlesSaid { titles: cards, total: all.len(), here: all.count({ c => there.contains(c.id) }), next, unknown, unnamed: if unknown > 0 && from == 0 { store.unnamed(kind, q.lookup("words") ?? "", 5)? } else { [] } })
 }
 
 // ---- one title

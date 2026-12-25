@@ -30,7 +30,7 @@ class Connecting(E2E):
 
     def tried(self, body, **more):
         t = self.api("POST", "/api/connections/try", dict(body, **more))
-        self.assertEqual(set(t), {"ok", "said", "hints", "field", "list", "name"})
+        self.assertEqual(set(t), {"ok", "said", "hints", "field", "list", "waits", "name"})
         self.assertTrue(t["said"])
         return t
 
