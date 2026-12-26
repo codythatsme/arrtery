@@ -11,6 +11,7 @@ pub struct PretendDisk {
     refuses: Vec<(str, u64)> = []                 // so many more writes to files with this in their name are refused, and the disk is well
     fills: Vec<(str, u64)> = []                   // the same, and from then on it is full, until somebody makes room
     priv open: Vec<(u64, str)> = []
+    priv only_read: Vec<u64> = []                 // those of them that were found, and nobody may change or settle
     priv last: u64 = 0
     written: u64 = 0                              // how much ever was
 }
@@ -107,15 +108,24 @@ priv fn PretendDisk.start(mut d: PretendDisk, at: Spot, bytes: u64) -> Sheet fai
 }
 priv fn PretendDisk.look_up(mut d: PretendDisk, at: Spot) -> Option<Sheet> fails { Snag } {
     let k = d.there(at)?
-    if d.files.contains(k) { .Some(d.hold(k)) } else { .None }
+    if !d.files.contains(k) { return .None }
+    let s = d.hold(k)
+    d.only_read.push(s.n)
+    .Some(s)
 }
 priv fn one_less(mut all: Vec<(str, u64)>, key: str) -> bool {
     let i = all.find_index({ x => x.1 > 0 && key.contains(x.0) }) ?? return false
     all[i].1 -= 1
     true
 }
-priv fn PretendDisk.put(mut d: PretendDisk, s: Sheet, at: u64, bytes: [u8]) fails { Snag } {
+/// The same as `key`, for whoever changes it or settles it. As strict as a share.
+priv fn PretendDisk.key_to_write(d: PretendDisk, s: Sheet) -> str fails { Snag } {
     let k = d.key(s)?
+    if d.only_read.contains(s.n) { fail Snag { cause: .Setup, said: "It was only opened to be read." } }
+    k
+}
+priv fn PretendDisk.put(mut d: PretendDisk, s: Sheet, at: u64, bytes: [u8]) fails { Snag } {
+    let k = d.key_to_write(s)?
     d.change()?
     if one_less(mut d.fills, k) { d.free = 0 }
     if one_less(mut d.refuses, k) { fail Snag { cause: .Storage, said: "The disk refused it." } }
@@ -137,7 +147,7 @@ priv fn PretendDisk.some(d: PretendDisk, s: Sheet, at: u64, n: u64) -> Vec<u8> f
     f.bytes.slice(at, at + std.num.min(n, f.bytes.len() - at))
 }
 priv fn PretendDisk.cut(mut d: PretendDisk, s: Sheet, bytes: u64) fails { Snag } {
-    let k = d.key(s)?
+    let k = d.key_to_write(s)?
     d.change()?
     let f = d.files.get_cloned(k) ?? PretendFile {}
     f.bytes.truncate(bytes)
@@ -145,7 +155,7 @@ priv fn PretendDisk.cut(mut d: PretendDisk, s: Sheet, bytes: u64) fails { Snag }
     d.files.insert(k, f)
 }
 priv fn PretendDisk.settle(mut d: PretendDisk, s: Sheet) fails { Snag } {
-    let k = d.key(s)?
+    let k = d.key_to_write(s)?
     d.change()?
     let f = d.files.get_cloned(k) ?? PretendFile {}
     f.settled = f.bytes.clone()

@@ -178,6 +178,15 @@ fn Post.lose(mut p: Post, a: u64) {
     p.lines.push("l $a\n")
 }
 
+/// What is in a file is on the disk for good, whoever wrote it. Nothing, when there is none.
+fn settle_there(at: arrtery.Spot) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let there = arrtery.Bench.find(at)? ?? return
+    arrtery.Bench.close(there)
+    let s = arrtery.Bench.open(at, 0)?
+    defer arrtery.Bench.close(s)
+    arrtery.Bench.settle(s)?
+}
+
 /// Everything of an order as it was, looked at again where that is needed. `.None`: it has no list any more.
 fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Bench } fails { arrtery.Snag } {
     let at = drawer(own, k.id)
@@ -222,9 +231,7 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
     // written in another life, so it is done now, and the log says so.
     if !unsure.is_empty() {
         for f in shaky {
-            let s = arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[f].name))? ?? continue
-            defer arrtery.Bench.close(s)
-            arrtery.Bench.settle(s)?
+            settle_there(coming(own, k.id).below(IN).below(p.files[f].name))?
         }
         let s = arrtery.Bench.open(at.below(LOG), 0)?
         defer arrtery.Bench.close(s)

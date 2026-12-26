@@ -131,13 +131,27 @@ static int flush(int fd) {
     return fsync(fd) ? errno : 0;
 }
 
+/* On a share only those may settle a file who opened it to write to it (MS-SMB2, "Receiving an SMB2 FLUSH Request"). So it
+   is, though nothing is written. */
+static int open_to_settle(const char *path, int flags) {
+    int fd = open(path, O_RDWR | flags);
+    return fd < 0 ? open(path, O_RDONLY | flags) : fd;
+}
+/* 0 or an errno. Nobody can open a folder to write to it, and some files are not ours to write to. When a share refuses to
+   settle those, no more can be done for them. */
+static int settle(int fd) {
+    int e = flush(fd);
+    struct stat s;
+    if (!e || (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) return e;
+    if (e == EACCES || e == EPERM) return 0;
+    return !fstat(fd, &s) && S_ISDIR(s.st_mode) && unsupported(e) ? 0 : e;
+}
+
 /* This one does follow a link: a root may well be one, and nothing is read or changed. */
 int32_t ndk_settle(const char *path) {
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open_to_settle(path, O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return bad(errno);
-    struct stat s;
-    int e = fstat(fd, &s) ? errno : flush(fd);
-    if (e && S_ISDIR(s.st_mode) && unsupported(e)) e = 0; /* some shares keep folders safe by themselves */
+    int e = settle(fd);
     close(fd);
     return e ? bad(e) : 0;
 }
@@ -253,7 +267,7 @@ uint64_t ndk_copy_begin(const char *from, const char *to, uint64_t *all, int32_t
 #ifdef __APPLE__
     if (!fclonefileat(k->in, AT_FDCWD, to, 0)) {
         k->done = (uint64_t)k->was.st_size;
-        k->out = open(to, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        k->out = open_to_settle(to, O_NOFOLLOW | O_CLOEXEC);
         if (k->out < 0) { int e = errno; unlink(to); errno = e; goto failed; }
         *all = k->done;
         *rc = 0;
@@ -330,7 +344,7 @@ int32_t ndk_copy_end(uint64_t h, int32_t keep) {
             /* Shares that know no permissions or times refuse these, and nothing is lost by it. */
             (void)fchmod(k->out, k->was.st_mode & 0777);
             (void)futimens(k->out, times);
-            if (keep == 1) e = flush(k->out);
+            if (keep == 1) e = settle(k->out);
         }
     }
     if (!keep || e) unlink(k->to);
