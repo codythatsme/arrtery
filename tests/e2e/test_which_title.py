@@ -128,8 +128,8 @@ class ByOthers(Names):
         self.assertEqual((len(self.asked()), self.known()), (3, {}))
         # Nobody does anything but connect it.
         self.api("POST", "/api/connections", {"part": part, "settings": dict(settings, films_there="/data/films", tv_there="/data/tv")})
-        self.eventually(lambda: self.asked() == {}, wait=30, what="the questions to be answered")
-        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "Lamp Street": {("Lamp Street", 2012): len(made["lamp-street-il"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}})
+        want = {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "Lamp Street": {("Lamp Street", 2012): len(made["lamp-street-il"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}}
+        self.eventually(lambda: self.assertEqual((self.asked(), self.known()), ({}, want)) or True, wait=30, what="the questions to be answered")
         self.assertEqual(self.title("The Quiet Ferry")["minutes"], 88)
         self.no_strangers()
 

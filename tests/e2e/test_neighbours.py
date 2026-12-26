@@ -224,7 +224,7 @@ class Beside(Neighbours):
     def test_nor_when_arrtery_only_looked_meanwhile(self):
         self.usenet.set(seconds=6)
         id = self.ask_for("kettle-and-co", want="season", season=1)
-        self.on_the_way(id)
+        self.eventually(self.usenet.queue, what="the downloader to have it")
         self.api("PUT", "/api/looking", {"only": True})
         self.theirs(self.tv, *self.eight("Kettle & Co/Season 1"))
         self.eventually(lambda: not self.usenet.queue() and self.usenet.history())
