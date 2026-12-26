@@ -236,6 +236,49 @@ test "a post that a server refuses does not hold up the next one, and is asked f
     assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { flaw: .Unasked, said: "The news server would not hand over 30 of its pieces, however often it was asked for an hour, and did not say that they are gone." }
     assert "${tries.len()} ${now > 23_791 && now < 25_600}" == "6 true"
 }
+test "one that is refused and alone does not keep others from coming, and one of those shows that the server is well" {
+    let b = Board.of([at("one", false)])
+    let no = Barrier { why: .Away, said: "lets arrtery in and hands out nothing", inside: true }
+    b.jobs.push(job_of("a", 1, [("a.rar", 30)], 1))
+    // Twice in a row, and somebody hangs up. For all anybody knows the server has nothing for us at all.
+    assert fetches(mut b, 1, 20_000, 2) == "refused, refused"
+    b.turned_away(0, no, 20_000)
+    assert word(b, 20_001) == "a waits Cause.Offline; room 3; ${no.said}" && b.in_doubt(20_001)
+    // Of a night of that nothing changes, but that it is asked less and less often.
+    for now in [20_005u64, 20_015, 20_035, 20_075, 20_155, 20_315, 20_615] { assert b.desks[0].may_try(now) && fetches(mut b, 1, now, 2) == "refused, refused"; b.turned_away(0, no, now) }
+    assert b.in_doubt(20_616) && !b.desks[0].may_try(20_616)
+    // Another one comes. It is asked for at once, before the other, and its first article says it all.
+    b.jobs.push(job_of("b", 2, [("b.rar", 4)], 1))
+    b.try_with_another(20_620)
+    assert !b.in_doubt(20_620) && b.has_work(0, 20_620) && b.may_dial(0, 20_620)
+    assert fetches(mut b, 1, 20_620, 4) == "2, 2, 2, 2" && b.desks[0].barrier is .None && b.desks[0].doubted.is_empty() && !b.in_doubt(20_621)
+}
+test "a server that refuses whatever it is asked for is given fewer and fewer to try" {
+    let b = Board.of([at("one", false)])
+    let no = Barrier { why: .Away, said: "Program fault", inside: true }
+    let (now, came): (u64, Vec<u64>) = (20_000, [])
+    while now < 20_000 + 8 * 3_600 {
+        if b.jobs.is_empty() || b.in_doubt(now) {
+            let key = b.jobs.len() + 1
+            b.jobs.push(job_of("$key", key, [("a.rar", 30)], 1))
+            b.try_with_another(now)
+            came.push(now - 20_000)
+        }
+        if b.desks[0].may_try(now) && b.has_work(0, now) {
+            for _ in 0..2 { if b.claim(0, now) is .Some(e) { let _ = b.unserved(e, 0, true, [], now) } }
+            b.turned_away(0, no, now)
+        }
+        now += 5
+    }
+    assert "$came" == "[0, 5, 605, 2405, 6005, 9605, 13205, 16805, 20405, 24005, 27605]"
+    // What is said of an account, and a line that is dead, is no matter of single posts.
+    for (why, inside) in [(Why.Spent, true), (.Crowded, true), (.Away, false), (.Lost, true)] {
+        let b = Board.of([at("one", false)])
+        b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1))
+        b.turned_away(0, Barrier { why, said: "no", inside }, 100)
+        assert !b.in_doubt(101) && !b.in_doubt(99_999)
+    }
+}
 test "a post that lacks too much without what was refused is gone, and nobody waits for an hour to say so" {
     for (lacks, flaw) in [(20u64, arrtery.Flaw.Missing), (0, .Unasked)] {
         let b = Board.of([at("one", false)])

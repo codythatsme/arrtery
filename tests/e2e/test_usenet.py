@@ -258,6 +258,27 @@ class Servers(Ours):
                 self.ready(id)
         self.assertEqual((self.blamed(), list(self.usenet.given().values())), ([], [1, 1, 1]))
 
+    def test_one_upload_that_is_refused_holds_up_no_other(self):
+        """It was the only one when that began, so for all that arrtery knew the server had nothing for anybody. Whoever asks for
+        something else a minute later gets it, and after a restart it is no other."""
+        bad = self.show("copperwing")
+        self.world("articles/" + bad["id"], refused="502 temporarily unavailable")
+        id = self.ask_for("copperwing")
+        for again, others in ((False, ("slow-thunder", "marrow-and-tin")), (True, ("two-moons",))):
+            if again:
+                self.server.restart()
+            self.eventually(lambda: "hands out nothing" in (self.snag() or {"said": ""})["said"], wait=60, what="it to be refused")
+            self.assertIn("hands out nothing", self.eventually(lambda: self.said(id)))
+            self.world("clock", advance="1m")
+            for title in others:
+                self.ready(self.ask_for(title), wait=60)
+            self.assertIsNone(self.snag())
+            self.assertIn(self.units(id)[""]["status"], ("fetching", "ordered"))
+            self.assertEqual(self.blamed(), [])
+        # The server comes round, and so does the film.
+        self.world("articles/" + bad["id"], refused="none")
+        self.eventually(lambda: self.units(id)[""]["status"] == "here" or not self.world("clock", advance="5m"), wait=60, every=1, what="the first one to come after all")
+
     def test_one_that_cannot_say_what_it_has_or_says_the_wrong_thing_is_sent_for_it(self):
         """Some old ones do not know the question, and some say that they lack what they have."""
         for title, says in (("copperwing", "500 Unknown command"), ("slow-thunder", "430 no such article")):

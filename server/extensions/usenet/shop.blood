@@ -55,8 +55,8 @@ fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.syn
     // While there is work somebody keeps watch, and says when it is over. Without, nobody would.
     board.with { mut b => if away is .Some(_) || b.jobs.all({ j => j.stage.is_over() }) { b.storage = away.clone() } }
     let now = wall()
-    let (jobs, room, snag, hints) = board.with { mut b => b.view(now) }
-    arrtery.View { jobs, room, snag, hints, puts }
+    let ((jobs, room, snag, hints), doubt) = board.with { mut b => (b.view(now), b.in_doubt(now)) }
+    arrtery.View { jobs, room: if doubt { 1 } else { room }, snag, doubt, hints, puts }
 }
 /// While somebody still sits at the form: are these news servers, and do they let us in? Nothing is fetched and nothing is
 /// remembered, so it may be done beside the one that works.
@@ -120,7 +120,11 @@ fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Order) needs { arrtery
     write_small(at.below(LIST), std.text.from_utf8_lossy(o.parcel.body))?
     write_kept(own, k)?
     // Somebody may still be about to write what an order with this number was before.
-    board.with { mut b => b.jobs.push(Job { key: seq, kept: k.clone(), unwritten: true }) }
+    let now = wall()
+    board.with { mut b => {
+        b.jobs.push(Job { key: seq, kept: k.clone(), unwritten: true })
+        b.try_with_another(now)
+    } }
 }
 /// It is here already. Whatever differs from the order is set right, and what failed is tried again.
 fn change(own: str, board: std.sync.Mutex<Board>, key: u64, o: arrtery.Order) needs { arrtery.Bench } fails { arrtery.Snag } {
@@ -173,6 +177,7 @@ fn drop(own: str, board: std.sync.Mutex<Board>, id: str) needs { arrtery.Bench }
 fn Board.let_go(mut b: Board, id: str) -> Vec<arrtery.Sheet> {
     let i = b.by_id(id) ?? return []
     let j = b.jobs.try_remove(i) ?? return []
+    for s in 0..b.desks.len() { b.desks[s].forgive(j.key) }
     let out: Vec<arrtery.Sheet> = []
     if j.post is .Some(p) { for g in p.files { if g.sheet is .Some(s) { out.push(s) } } }
     out

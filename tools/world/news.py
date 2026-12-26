@@ -474,6 +474,9 @@ class Conversation:
             if fresh:
                 self.note("{} {}".format(word, rest), 430)
             return self.say("430 There is no such article")
+        if post.harm.refused and word != "STAT":
+            self.note("{} {}".format(word, rest), int(post.harm.refused[:3]))
+            return self.say(post.harm.refused)
         if fresh:
             self.note("{} {}".format(word, rest), code)
         if snare and snare["when"] == "after":

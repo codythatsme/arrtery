@@ -21,6 +21,10 @@ test "the ways of saying no, and what each of them means" {
         (481, "Authentication failed (too many connections)", .Crowded), (502, "Authentication Failed - Too many connections", .Crowded), (481, "Invalid login or too many connections", .Crowded)
         (481, "Too many connections for this username/password", .Crowded), (502, "Too many connections, reconnect later", .Crowded), (481, "Login failed: maximum number of threads reached", .Crowded)
         (481, "Too many failed logins, closing connection", .Refused), (482, "Too many invalid login attempts, connection refused", .Refused), (502, "Too many failed connection attempts", .Refused), (400, "Maximum session time reached, please reconnect", .Lost)
+        // What is counted stands behind "too many", and what becomes of the connection may be said in any words.
+        (502, "Too many invalid login attempts, connection denied", .Refused), (481, "Too many failed logins, connection blocked for 10 minutes", .Refused), (502, "Too many failed logins. Disconnecting session", .Refused)
+        (482, "Too many authentication failures, terminating connection", .Refused), (481, "Too many bad logins; session ended", .Refused), (502, "Maximum number of failed logins reached: no connections for an hour", .Refused), (481, "Too many connection attempts with a wrong password", .Refused)
+        (502, "Connection refused: too many open connections", .Crowded), (481, "Login failed, connection limit (8) reached", .Crowded), (502, "Too many failed? No, too many connections", .Crowded), (481, "Too many connections, connection denied", .Crowded), (502, "Invalid: maximum number of sessions", .Crowded)
         (400, "Session time exceeded, please reconnect", .Lost), (502, "Session timed out", .Lost)
         (502, "Access from your IP address is blocked", .Shut), (481, "Account sharing detected, multiple IP", .Shut)
         (400, "back in five minutes", .Away), (503, "timeout", .Away), (483, "Encryption required", .Wrong), (299, "?", .Away)
@@ -92,7 +96,7 @@ fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<a
 }
 test "a no to an article is about no password, once the server has let us in" {
     let not_for_you = Reply { code: 502, said: "Not for you" }
-    assert barrier_in(not_for_you, somebody()) == Barrier { why: .Away, said: "news.example lets arrtery in and then hands out nothing. It says: “Not for you”." }
+    assert barrier_in(not_for_you, somebody()) == Barrier { why: .Away, said: "news.example lets arrtery in and then hands out nothing. It says: “Not for you”.", inside: true }
     // Where nobody signed in, that is what it wants.
     assert barrier_in(Reply { code: 480, said: "Authentication required" }, Server { name: "", ..somebody() }).why == .Refused && barrier_in(Reply { code: 502, said: "Block used up" }, somebody()).why == .Spent
 }

@@ -26,30 +26,40 @@ fn read_reply(line: [u8]) -> Option<Reply> {
     Wrong                                 // something about the settings: no TLS there, a certificate nobody vouches for
     Lost                                  // the connection broke. Another one may do
 }
-@derive(Eq, Show) struct Barrier { why: Why, said: str }
+/// `inside`: it had let us in, and said so to a question about an article.
+@derive(Eq, Show) struct Barrier { why: Why, said: str, inside: bool = false }
+/// It may mean the article and not us. That an account is over, or has too many connections, is about us, whatever was asked.
+fn Barrier.may_mean_the_post(b: Barrier) -> bool { b.inside && b.why is .Away | .Shut }
 
 const LIMIT: [str; 16] = ["too many", "connection limit", "max connection", "maximum number of", "maximum connections", "concurrent", "connections exceeded", "simultaneous", "session limit", "sessions exceeded", "maximum session", "max session", "maximum login", "max login", "logins exceeded", "rate limit"]
 /// It is these that are too many, whatever else the answer says: "481 Authentication failed (too many connections)". But "too
-/// many failed logins, closing connection" is about something else.
+/// many failed logins, closing connection" counts something else, and what becomes of the connection is another matter.
 const COUNTED: [str; 5] = ["connection", "session", "thread", "concurrent", "simultaneous"]
-const NOT_BEFORE: [str; 6] = ["closing ", "closing the ", "closing your ", "dropping ", "this ", "failed "]
-const NOT_BEHIND: [str; 9] = ["time", "attempt", "refused", "closed", "rejected", "terminated", "dropped", "reset", "failure"]
+const NOT_COUNTED: [str; 3] = ["time", "attempt", "failure"]
 fn is_about_connections(text: str) -> bool {
-    for w in COUNTED {
+    for l in LIMIT {
         let at = 0u64
         loop {
-            let i = text.find_from(w, at) catch { std.NotFound { .. } => break }
-            at = i + w.len()
-            let (before, behind): (view str, str) = (text[..i], text[at..].clone())
+            let from = text.find_from(l, at) catch { std.NotFound { .. } => break }
+            at = from + l.len()
+            // What is counted is the first of these, be it in the words themselves or behind them.
+            let (first, end) = (text.len(), text.len())
+            for w in COUNTED {
+                let i = text.find_from(w, from) ?? continue
+                if i < first { first = i; end = i + w.len() }
+            }
+            if first == text.len() { continue }
+            let between = if first > at { text[at..first].clone() } else { "" }
+            if says(between, TRIES) || says(between, [",", ".", ";", ":", "(", " - "]) { continue }
+            let behind = text[end..].clone()
             if behind.starts_with("s") { behind = behind[1..].clone() }
-            behind = std.text.trim(behind)
-            if !NOT_BEFORE.any({ x => before.ends_with(x) }) && !NOT_BEHIND.any({ x => behind.starts_with(x) }) { return true }
+            if !NOT_COUNTED.any({ x => std.text.trim(behind).starts_with(x) }) { return true }
         }
     }
     false
 }
 /// "Too many" of these are no connections. Whoever tries again soon after that keeps an account locked.
-const TRIES: [str; 6] = ["failed", "attempts", "password", "tries", "authentication failures", "invalid"]
+const TRIES: [str; 11] = ["failed", "attempts", "password", "tries", "failures", "invalid", "incorrect", "wrong", "unsuccessful", "bad ", "errors"]
 /// It lets nobody stay for longer than so long, and has nothing against somebody who comes back.
 const ANEW: [str; 4] = ["reconnect", "session time", "session expired", "session timed out"]
 const OVER: [str; 20] = ["depleted", "no traffic", "traffic left", "limit reached", "no more data", "expired", "suspended", "cancelled", "canceled", "not active", "inactive", "disabled", "quota", "used up", "exceeded", "no credit", "out of credit", "gb left", "byte limit", "download limit"]

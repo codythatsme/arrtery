@@ -660,6 +660,22 @@ test "while the whole client is stuck no time counts against a post, whatever it
     b.end()
     assert m.order(1).still == 0 && m.end(1) is .None && m.order(1).is_live()
 }
+test "a client that is stuck gets nothing more, unless only that could show whether it is" {
+    for doubts in [false, true] {
+        let b = Bench.new()
+        let m = a_mind("a1")
+        let _ = m.write("good-1", [u(1)], HANDS, 1)
+        b.turn(mut m)
+        std.sync.Shared.with_mutex(b.client) { mut c => { c.jammed = true; c.doubts = doubts } }
+        let _ = m.write("good-2", [u(2)], HANDS, 1)
+        b.look(mut m)
+        // It says that it is stuck all the same, and whoever looks at its page sees that.
+        let said = "$doubts ${m.hands.snag is .Some(_)} ${m.order(2).stage}"
+        for _ in 0..12 { b.turn(mut m) }
+        b.end()
+        assert said == "$doubts true ${if doubts { "Stage.Held" } else { "Stage.Asked" }}" && "$doubts ${m.end(2) == .Some(.Filed)}" == "$doubts $doubts"
+    }
+}
 test "a client that refuses one order is not asked again in the same look" {
     let b = Bench.new()
     let m = a_mind("a1")
