@@ -48,7 +48,22 @@ pub fn Read.behind_number(r: Read) -> str {
 /// The day that stands behind the number, if one does.
 pub fn Read.day_beside(r: Read) -> Option<Day> { day_behind(r.words[..], r.behind) }
 
-priv fn counts(text: str) -> bool { text is "episode" | "chapter" | "part" | "folge" | "capitulo" | "pt" }
+/// Words that count episodes, in the languages that names are mostly in, without their accents.
+pub fn counts(text: str) -> bool { is_plain_counter(text) || text is "ep" | "kapitel" | "teil" | "chapitre" | "partie" | "capitolo" | "episodio" | "parte" | "deel" | "aflevering" | "hoofdstuk" | "del" | "avsnitt" | "afsnit" | "kapittel" }
+priv fn is_plain_counter(text: str) -> bool { text is "episode" | "chapter" | "part" | "folge" | "capitulo" | "pt" }
+/// A counting word and its number, with which a name begins: "Chapter 5: The Long Road". `used`: so many words. `.None` where something
+/// else stands there, and "Del 5 de mayo" is something else: but for the usual ones there has to be a sign behind the number.
+priv fn counter_in(all: [Word]) -> Option<(u32, u64)> {
+    if all.len < 2 || !counts(word(all, 0)) { return .None }
+    let n = counted(word(all, 1))?
+    if is_plain_counter(word(all, 0)) || all.len == 2 || all[2].bracket != all[1].bracket || all[2].gap.trim() != "" { .Some((n, 2)) } else { .None }
+}
+/// The number behind a counting word in front of a name, and the name: 5 and "The Long Road" of "Chapter 5: The Long Road".
+pub fn counted_in_front(name: str) -> Option<(u32, str)> {
+    let all = words(name)
+    let (n, used) = counter_in(all[..])?
+    if all.len() == used { .None } else { .Some((n, name[all[used].from..].clone())) }
+}
 /// Whether these words stand in `all` from the word `at` on.
 priv fn stand_at(all: Vec<str>, at: u64, these: Vec<str>) -> bool {
     if at + these.len() > all.len() { return false }
@@ -60,14 +75,13 @@ priv fn called_in(name: str, all: [Word], loose: u64) -> Called {
     let (from, to) = (0u64, all.len())
     let c = Called {}
     // "Chapter 5: The Long Road", "Episode 12 - The Last Lamp". Alone it is a number and no name.
-    if to > 1 && counts(word(all, 0)) && counted(word(all, 1)) is .Some(n) {
-        from = 2
+    if counter_in(all) is .Some((n, used)) {
+        from = used
         c.count = n
     }
     if to <= 2 && from == 0 && to > 0 {
         // Nothing but a number, which is no name. It says as much as the number in front of it.
         for w in ["episode", "chapter", "part", "folge", "ep"] { if to == 1 && word(all, 0).starts_with(w) && number_in(word(all, 0), w.len(), word(all, 0).len()) is .Some(n) { return Called { count: n } } }
-        if to == 2 && word(all, 0) == "ep" && counted(word(all, 1)) is .Some(n) { return Called { count: n } }
     }
     if from == 2 && to == 2 { return c }
     if from < to {

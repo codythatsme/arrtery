@@ -91,8 +91,12 @@ test "what was asked before that step is looked at once more, and stays a questi
         provide { native.Db.Open(t.join("a.db")?, .{}) } {
             migrate_by(STEPS[..14], t.join("aside")?)?
             native.run(sql"INSERT INTO newcomer(root, folder, name, found, next, asked, left) VALUES ('tv', 'Asked', '', 1, 9, 5, NULL), ('tv', 'Waiting', '', 1, 9, NULL, NULL), ('tv', 'Left alone', '', 1, 9, NULL, 7)")?
-            migrate_by(STEPS, t.join("aside")?)?
+            migrate_by(STEPS[..15], t.join("aside")?)?
             assert native.column<str>(sql"SELECT folder || ' ' || tries || ' ' || next || ' ' || coalesce(asked, '-') FROM newcomer ORDER BY id")? == ["Asked 1 0 5", "Waiting 0 9 -", "Left alone 0 9 -"]
+            // It was looked at and stayed one, and there is more to go by now.
+            native.run(sql"UPDATE newcomer SET tries = 0 WHERE asked IS NOT NULL")?
+            migrate_by(STEPS, t.join("aside")?)?
+            assert native.value<u64>(sql"SELECT tries FROM newcomer WHERE folder = 'Asked'")? == 1
         }
     }
 }

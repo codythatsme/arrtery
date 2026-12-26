@@ -90,6 +90,34 @@ test "how people write the name of an episode does not matter much" {
     let l = liken(a_list(["Part II: The Boat", "Mr. Quill's Lamp", "Low Water (1)", "Salt & Smoke", "Nobody at the Old Pier", "Crème Brûlée"]), files(["Part 2 - The Boat", "Mr Quills Lamp", "Low Water 1", "Salt and Smoke", "Nobody on the Pier", nfd("Crème Brûlée")]))
     assert "$l" == "${Likeness { same: 5, step: 5, near: 1, there: 6, whole: 5, wide: true }}"
 }
+/// "Chapter 3 - Salt": the third counting word there is, and so on.
+fn counted_as(names: [str], word: str, from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..names.len { out.push("$word${i + from}${if word == "Kapitel " { ". " } else { " - " }}${names[i]}") }
+    out
+}
+test "a counting word in front of a name does not keep it from being that name" {
+    for word in ["Chapter ", "Part ", "Kapitel ", "Ep. "] {
+        let l = liken(a_list(TIDE), files(counted_as(TIDE, word, 1)[..]))
+        assert "$word ${l.same} ${l.step} ${l.whole} ${l.proves()}" == "$word 6 6 6 true"
+        // The list may be the one that counts.
+        assert liken(a_list(counted_as(TIDE, word, 1)[..]), files(TIDE)).step == 6 && liken(a_list(OTHERS), files(counted_as(TIDE, word, 1)[..])).denies()
+    }
+    // Counted on from the season before, as far for one as for the other.
+    assert liken(a_list(TIDE), files(counted_as(TIDE, "Chapter ", 9)[..])).step == 6
+    // The number of something else in front of a name is a part of it: nobody knows what it counts.
+    let odd: Vec<str> = TIDE.to_vec()
+    for i in [0u64, 2, 5] { odd[i] = "Part ${7 - i} - ${odd[i]}" }
+    assert liken(a_list(TIDE), files(odd[..])).same == 3
+    // Neither do two copies of one episode run along with each other.
+    let twice = sayings_of(on_disk(["Harbour Lights - S01E02 - Part 5 - The Boat.mkv", "Harbour Lights - S01E02 - Part 5 - The Boat 720p.mkv"]))
+    assert liken(a_list(TIDE), twice).same == 0
+    // Counted through, as one of all there ever were: the third of the second season is the thirteenth.
+    let many: Vec<str> = []
+    for i in 1u64..=13 { many.push(if i == 13 { "The Ninth Key" } else { "Night $i" }) }
+    assert liken(a_list(many[..]), sayings_of(on_disk(["Harbour Lights - S02E03 - Chapter 13 - The Ninth Key.mkv"]))).step == 1
+    assert liken(a_list(many[..]), sayings_of(on_disk(["Harbour Lights - S02E03 - Chapter 12 - The Ninth Key.mkv"]))).step == 0
+}
 test "what all of them say is no name of an episode" {
     let same_of_all: Vec<str> = TIDE.to_vec().map({ _ => "Proper by Quill" })
     assert liken(a_list(TIDE), files(same_of_all[..])) == (Likeness { there: 6, wide: true })
@@ -228,6 +256,23 @@ test "a media server settles what is open, and nothing that is plain" {
     for h in [said_so(a_hopeful("Slate Runner by Night at Sea", 2014, "7")), Hopeful { noted: true, ..said_so(a_hopeful("Slate Runner by Night at Sea", 2014, "7")) }] { assert taken(pick(.Film, Guess { title: "Slate Runner by Night at Sea 2", year: .Some(2015) }, [h.clone()])).ends_with("[0]") }
     // A holiday is no film, whatever somebody else takes it for.
     assert taken(pick(.Film, Guess { title: "Beach" }, [said_so(film)])).starts_with("No film is called exactly")
+}
+test "what a media server calls just as the folder is called goes by that name too" {
+    let g = Guess { title: "Harbour" }
+    let long = said_so(a_show_like("Harbour: What Quill Marsh Saw at Night", 2012, "US", MUTE))
+    let called = Hopeful { called_there: "Harbour", ..long.clone() }
+    // Its number leads to this one alone. Without that it is one of many whose name begins alike.
+    assert taken(pick(.Show, g, [long.clone()])).starts_with("No show is called exactly") && taken(pick(.Show, g, [called.clone()])) == "0"
+    assert taken(pick(.Show, g, [a_show_like("Harbour Lights", 2018, "US", MUTE), called.clone()])) == "1" && taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", MUTE), called.clone()])) == "1"
+    // What the episodes are called, and the year that stands there, still say more.
+    let unlike = Hopeful { like: .Some(UNLIKE), ..called.clone() }
+    assert taken(pick(.Show, g, [unlike])) == "The show called “Harbour” has episodes with other names than the ones here. [0]" && taken(pick(.Show, g, [a_show_like("Harbour", 2023, "CN", PROVEN), called.clone()])) == "0"
+    assert taken(pick(.Show, Guess { title: "Harbour", year: .Some(1999) }, [called.clone()])) == "The show called “Harbour” is from 2012, and the name here says 1999. [0]" && taken(pick(.Show, Guess { title: "Harbour", year: .Some(2012) }, [called])) == "0"
+    // A film that has another name on the list than where its owner lives.
+    let film = Hopeful { called_there: "Die Glut", ..said_so(a_hopeful("Ember", 2017, "4")) }
+    let glut = Guess { title: "Die Glut", year: .Some(2017) }
+    assert taken(pick(.Film, glut, [film.clone()])) == "0" && taken(pick(.Film, glut, [Hopeful { called_there: "", ..film.clone() }])).starts_with("No film is called exactly")
+    assert taken(pick(.Film, Guess { title: "Die Glut", year: .Some(1981) }, [film.clone()])).contains("is from 2017, and the name here says 1981") && taken(pick(.Film, glut, [Hopeful { lasts: .Short, ..film }])).contains("far too short")
 }
 test "of two films with one name and one year it is the one that everybody knows" {
     let g = Guess { title: "Ember", year: .Some(2017) }

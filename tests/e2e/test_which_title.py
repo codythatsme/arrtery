@@ -100,6 +100,14 @@ class ByWhatThereIs(Names):
         self.assertEqual((self.asked(), self.known()), ({}, {"The Northern Lake (1996)": {("Nordmere", 1996): len(made)}}))
         self.no_strangers()
 
+    def test_a_counting_word_in_front_of_the_names(self):
+        """The folder has the beginning of a long name, and each of its videos is "Chapter 1 - " and so on. The list has the names without."""
+        made = self.lay(self.tv, "the-tin", "The Tin/The Tin - S{s:02d}E{e:02d} - Chapter {e} - {q} Bluray-1080p.mkv")
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.known()), ({}, {"The Tin": {("The Tin: Where Ida Moor Kept Her Buttons", 2012): len(made)}}))
+        self.assertEqual(self.here("The Tin: Where Ida Moor Kept Her Buttons"), ["1x{:02d}".format(e) for e in range(1, 6)])
+
     def test_what_nobody_can_know_is_asked(self):
         self.lay(self.films, "quiet-ferry-one", "The Quiet Ferry (2011)/film.mkv")
         self.lay(self.tv, "lamp-street-us", "Lamp Street/Season {s}/{e:02d}.mkv", seasons=[1])
@@ -298,6 +306,31 @@ class ByOthers(Names):
         want = {"Tante Hilde kocht": "Hildegard", "Slate Runner 2 (2015)": "Slate Runner", "Cobble (2016)": "Cobble Nights"}
         self.eventually(lambda: {u["name"]: u["guesses"][0]["title"] for u in self.recognition()["unclear"] if u["guesses"]} == want, wait=30, what="what it says to be the first guess")
         self.assertEqual(self.known(), {})
+
+    def test_what_it_calls_just_as_the_folder_is_called(self):
+        """Nothing here has a name, and the list calls neither show just so. The media server does, and has a number for each. It says the same of a second season, which is another show on the list."""
+        tin = self.lay(self.tv, "the-tin", "The Tin/The Tin - S{s:02d}E{e:02d}.mkv")
+        first = self.lay(self.tv, "quiet-boxer-1", "Quiet Boxer/Quiet Boxer - S01E{e:02d} - {q} WEBDL-1080p.mkv")
+        second = self.lay(self.tv, "quiet-boxer-2", "Quiet Boxer/Quiet Boxer - S02E{e:02d} - {q} WEBDL-1080p.mkv")
+        whistles = self.lay(self.tv, "tin-whistles", "Whistles/Whistles - S{s:02d}E{e:02d}.mkv")
+        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "The Tin"): "the-tin", os.path.join(self.tv, "Quiet Boxer"): "quiet-boxer-1", os.path.join(self.tv, "Whistles"): "tin-whistles"},
+                   calls={"the-tin": "The Tin", "quiet-boxer-1": "Quiet Boxer"})
+        self.choose()
+        self.settled()
+        self.assertEqual((set(self.asked()), self.known()), ({"The Tin", "Quiet Boxer", "Whistles"}, {}))
+        self.connect()
+        self.eventually(lambda: len(self.known()) == 2 and "Plex" in self.asked()["Whistles"], wait=30, what="what it says to count")
+        self.assertEqual(self.known(), {"The Tin": {("The Tin: Where Ida Moor Kept Her Buttons", 2012): len(tin)}, "Quiet Boxer": {("Quiet Boxer: Round 1", 2019): len(first)}})
+        # One that it calls otherwise than the folder stays a guess, and the question says whose. What is left of the other is one question.
+        by = {u["name"]: u for u in self.recognition()["unclear"]}
+        self.assertEqual({n: (u["said"], u["videos"], [g["title"] for g in u["guesses"]][:2]) for n, u in by.items()}, {
+            "Whistles": ("No show is called exactly “Whistles”. Plex says that it is The Tin Whistles (2009).", len(whistles), ["The Tin Whistles"]),
+            "Quiet Boxer": ("The list has no season 2 of “Quiet Boxer: Round 1 (2019)”. It may be a show of its own there.", len(second), ["Quiet Boxer: Round 2", "Quiet Boxer: Round 1"])})
+        self.assertEqual(by["Quiet Boxer"]["path"], os.path.join(self.tv, "Quiet Boxer"))
+        self.api("POST", "/api/recognition/{}".format(by["Quiet Boxer"]["id"]), {"kind": "show", "ids": by["Quiet Boxer"]["guesses"][0]["ids"]})
+        self.eventually(lambda: self.known().get("Quiet Boxer") == {("Quiet Boxer: Round 1", 2019): len(first), ("Quiet Boxer: Round 2", 2023): len(second)}, what="the second season to be what they said")
+        self.assertEqual((self.here("Quiet Boxer: Round 2"), self.recognition()["episodes"]), (["1x{:02d}".format(e) for e in range(1, 8)], []))
+        self.no_strangers()
 
     def questions(self):
         """Three that only a media server can answer, with what its owner put right there."""

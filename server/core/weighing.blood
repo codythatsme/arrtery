@@ -18,6 +18,7 @@ pub struct Hopeful {
     noted: bool = false                   // and it was the file, which somebody put there about just these videos
     looked: bool = false                  // the catalogue was asked for all it knows of it
     known_as: str = ""                    // what another list calls it
+    called_there: str = ""                // and what a media server does, when the number that this has leads to this one and no other
 }
 
 /// `Short`: the film is far too short for so large a video. `Long`: too long for so small a one, which says little, because small
@@ -112,24 +113,61 @@ fn read_below(folders: Vec<str>, file: str) -> parse.Read {
 }
 fn said_day(d: parse.Day) -> str { "${d.year}-${two(d.month)}-${two(d.day)}" }
 
+/// What an episode is called, and where it stands: `nth` of all that are no specials, or 0 when nobody knows.
+struct Seat { season: u32, episode: u32, nth: u32, name: str }
+/// The names of these without the counting word in front, "Salt" for "Chapter 3 - Salt", where its number is that of the episode, in its
+/// season or among all of them, or runs along with it as others beside it do. "" for all else: there is none, or it counts
+/// something that nobody knows, and then it is part of the name.
+fn uncounted(all: Vec<Seat>) -> Vec<str> {
+    let fronts = all.map({ s => if s.episode > 0 { parse.counted_in_front(nfc(s.name)) } else { Option<(u32, str)>.None } })
+    let (seen, along, every): (Set<str>, Map<str, u64>, Map<u32, u64>) = (Set.new(), Map.new(), Map.new())
+    for i in 0..all.len() {
+        let s = all[i]
+        let .Some((n, _)) = fronts[i] else { continue }
+        // Two copies of one episode are one.
+        if !seen.insert("${s.season} ${s.episode} $n") { continue }
+        let by = "${s.season} ${n.to_i64() - s.episode.to_i64()}"
+        along.insert(by.clone(), (along.get_cloned(by) ?? 0) + 1)
+        every.insert(s.season, (every.get_cloned(s.season) ?? 0) + 1)
+    }
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        let s = all[i]
+        let .Some((n, rest)) = fronts[i] else { out.push(""); continue }
+        let beside = along.get_cloned("${s.season} ${n.to_i64() - s.episode.to_i64()}") ?? 0
+        out.push(if n == s.episode || n == s.nth || (beside > 1 && beside * 2 > (every.get_cloned(s.season) ?? 0)) { rest.clone() } else { "" })
+    }
+    out
+}
+
 /// Holds what the videos say against the episodes of one show.
 pub fn liken(units: Vec<Unit>, sayings: Vec<Saying>) -> Likeness {
     let h = Likeness {}
     let (at, days, names): (Map<str, u64>, Set<str>, Map<str, Vec<u64>>) = (Map.new(), Set.new(), Map.new())
     let (words, regular): (Vec<Vec<str>>, u64) = ([], 0)
     let holders: Map<str, Vec<u64>> = Map.new()
+    let seats = seats_of(units)
+    let bare = uncounted(seats)
     for i in 0..units.len() {
         let u = units[i]
         for n in u.numbers { if n.season > 0 || n.by is .Aired { at.insert("${n.season}x${n.episode}", i) } }
         if u.number(.Aired) is .Some(n) && n.season > 0 { regular += 1 }
         if u.day != "" { let _ = days.insert(u.day.clone()) }
         words.push(telling_words(u.name))
-        if !words[i].is_empty() { put_under(mut names, parse.plain_name(nfc(u.name)), i) }
+        if !words[i].is_empty() {
+            put_under(mut names, parse.plain_name(nfc(u.name)), i)
+            if bare[i] != "" { put_under(mut names, parse.plain_name(bare[i]), i) }
+        }
         for w in words[i] { put_under(mut holders, w, i) }
     }
     let (here, runs): (Set<str>, Vec<Run>) = (Set.new(), [])
     let strange = !speak_alike(sayings.map({ t => t.called.clone() }), units.map({ u => u.name.clone() }))
-    for t in sayings {
+    let said_bare = uncounted(sayings.map({ t => {
+        let (season, episode) = (t.season ?? 0, t.episodes.get_cloned(0) ?? 0)
+        Seat { season, episode, nth: if at.get_cloned("${season}x$episode") is .Some(i) { seats[i].nth } else { 0 }, name: t.called.clone() }
+    } }))
+    for k in 0..sayings.len() {
+        let t = sayings[k]
         let own: Option<u64> = .None
         if t.season is .Some(s) && !t.episodes.is_empty() {
             own = at.get_cloned("${s}x${t.episodes[0]}")
@@ -146,7 +184,8 @@ pub fn liken(units: Vec<Unit>, sayings: Vec<Saying>) -> Likeness {
         }
         let said = t.telling.clone()
         let both = holds_all(units, at, t)
-        let of = if names.get_view(parse.plain_name(nfc(t.called))) is .Some(all) { all.to_owned() } else if names.get_view(parse.plain_name(without_common(t))) is .Some(all) { all.to_owned() } else { [] }
+        let of: Vec<u64> = []
+        for name in [nfc(t.called), without_common(t.called, said), said_bare[k].clone(), without_common(said_bare[k], said)] { if of.is_empty() && name != "" && names.get_view(parse.plain_name(name)) is .Some(all) { of = all.to_owned() } }
         if both || !of.is_empty() {
             h.same += 1
             if both || (own is .Some(i) && of.contains(i)) { h.step += 1 }
@@ -182,8 +221,24 @@ fn Run.whole(r: Run) -> u64 {
     if r.here.len() >= A_WHOLE_SEASON && most * 5 >= r.here.len() * 4 { most } else { 0 }
 }
 const A_WHOLE_SEASON: u64 = 5
-/// "Low Water" of "Low Water German", when they are all German.
-fn without_common(s: Saying) -> str { std.text.join(parse.words(nfc(s.called)).filter({ w => s.telling.contains(w.text) || telling_words(w.text).is_empty() }).map({ w => w.text.clone() }), " ") }
+/// In which place of all each episode stands, by its season and its number.
+fn seats_of(units: Vec<Unit>) -> Vec<Seat> {
+    let order: Vec<u64> = []
+    let out: Vec<Seat> = []
+    for i in 0..units.len() {
+        let n = units[i].number(.Aired) ?? NOWHERE
+        out.push(Seat { season: n.season, episode: n.episode, nth: 0, name: units[i].name.clone() })
+        if n.season > 0 { order.push(i) }
+    }
+    order.sort_by({ (a: u64, b: u64) -> Ordering => {
+        let o = out[a].season.cmp(out[b].season)
+        if o != .Equal { o } else { out[a].episode.cmp(out[b].episode) }
+    } })
+    for k in 0..order.len() { out[order[k]].nth = k.to_u32() + 1 }
+    out
+}
+/// "Low Water" of "Low Water German", when they are all German. `telling`: what is left of its words without those.
+fn without_common(called: str, telling: Vec<str>) -> str { std.text.join(parse.words(nfc(called)).filter({ w => telling.contains(w.text) || telling_words(w.text).is_empty() }).map({ w => w.text.clone() }), " ") }
 /// "The Boat + Low Water": two in one, both by their names.
 fn holds_all(units: Vec<Unit>, at: Map<str, u64>, t: Saying) -> bool {
     if t.episodes.len() < 2 { return false }
@@ -204,12 +259,15 @@ fn is_like_any(said: Vec<str>, words: Vec<Vec<str>>, holders: Map<str, Vec<u64>>
 }
 /// "Episode 3" and "Week 2", and not "Pilot", which many first episodes are called.
 fn is_numbered(name: str) -> bool { parse.words(name).any({ w => parse.counted(w.text) is .Some(_) }) }
+/// They have numbers and nothing else, and the list has none of these: a season that it does not know.
+pub fn Likeness.is_unheard_of(h: Likeness) -> bool { h.missing > 0 && h.there == 0 && h.same + h.near + h.other + h.silent == 0 }
+
 /// The words of a name that say something: not "the", "part" or a number.
 fn telling_words(name: str) -> Vec<str> {
     let out: Vec<str> = []
     for w in parse.words(nfc(name)) {
         let t = w.text
-        if t is "the" | "a" | "an" | "of" | "and" | "in" | "to" | "on" | "at" | "is" | "it" | "for" | "with" | "part" | "episode" | "chapter" | "week" | "day" | "folge" | "teil" | "tba" | "tbd" | "season" | "finale" | "final" | "premiere" | "pilot" { continue }
+        if parse.counts(t) || t is "the" | "a" | "an" | "of" | "and" | "in" | "to" | "on" | "at" | "is" | "it" | "for" | "with" | "week" | "day" | "tba" | "tbd" | "season" | "finale" | "final" | "premiere" | "pilot" { continue }
         if (t.len() == 1 && std.text.is_ascii(t)) || parse.counted(t) is .Some(_) || parse.number(t) is .Some(_) || out.contains(t) { continue }
         out.push(t.clone())
     }
@@ -279,6 +337,7 @@ fn kinship(h: Hopeful, g: Guess) -> Close {
     let best: Close = .Not
     let all: Vec<str> = [h.name.title.clone()]
     all.append_cloned(h.aliases)
+    if h.called_there != "" { all.push(h.called_there.clone()) }
     for own in all {
         if is_edition(own, g) { return .Exactly }
         for said in g.names() {
@@ -321,6 +380,15 @@ pub fn may_be_called(name: arrtery.Name, g: Guess) -> bool {
     let h = Hopeful { name: name.clone() }
     kinship(h, g) is .Exactly | .Article && (g.year is .None || name.year is .None || (g.year is .Some(a) && name.year is .Some(b) && a + 1 >= b))
 }
+
+/// Whether a season that the list does not have of `t` may be this one: what one calls the next season is a show of its own to another.
+/// It goes by what stands on the disk too, and did not begin before the other.
+pub fn may_go_on_as(t: Title, g: Guess, other: arrtery.Name) -> bool {
+    if other.ids.any({ p => t.name.ids.contains(p) }) || (other.year is .Some(a) && t.name.year is .Some(b) && a < b) { return false }
+    kinship(Hopeful { name: other.clone() }, g) != .Not
+}
+/// Whether this very number stands in a name: 2 in "Harbour Lights: Pier 2".
+pub fn has_number(name: str, n: u32) -> bool { parse.words(name).any({ w => parse.counted(w.text) == .Some(n) }) }
 
 @derive(Copy, Eq, Show) enum Fits { Unsaid, Exact, Season, Near, No }
 /// How the year that stands there goes with a title. That of a show is often the one of a later season.

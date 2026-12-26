@@ -163,7 +163,7 @@ class Plex:
 
     def show(self, t, full=False):
         n = self.library.number(("show", t.key))
-        out = {"ratingKey": str(n), "key": "/library/metadata/{}/children".format(n), "guid": "plex://show/" + self.world.plextv.key(t), "type": "show", "title": t.english or t.title, "summary": t.about,
+        out = {"ratingKey": str(n), "key": "/library/metadata/{}/children".format(n), "guid": "plex://show/" + self.world.plextv.key(t), "type": "show", "title": self.library.called(t), "summary": t.about,
                "year": t.year, "index": 1, "thumb": "/library/metadata/{}/thumb/1".format(n), "duration": t.minutes * 60000, "originallyAvailableAt": t.premiered,
                "leafCount": sum(1 for i in self.library.items.values() if i.unit and i.unit.title is t), "childCount": len(t.season_numbers()), "addedAt": 1700000000, "updatedAt": 1700000000}
         if full:
@@ -173,7 +173,7 @@ class Plex:
     def season(self, t, s):
         n, up = self.library.number(("season", t.key, s)), self.library.number(("show", t.key))
         return {"ratingKey": str(n), "key": "/library/metadata/{}/children".format(n), "parentRatingKey": str(up), "guid": "plex://season/{}-{}".format(self.world.plextv.key(t), s), "type": "season",
-                "title": "Season {}".format(s) if s else "Specials", "parentTitle": t.english or t.title, "index": s, "leafCount": sum(1 for i in self.library.items.values() if i.unit and i.unit.title is t and i.unit.season == s)}
+                "title": "Season {}".format(s) if s else "Specials", "parentTitle": self.library.called(t), "index": s, "leafCount": sum(1 for i in self.library.items.values() if i.unit and i.unit.title is t and i.unit.season == s)}
 
     def leaf(self, i, full=False, media=True):
         u, n = i.unit, i.number
@@ -183,7 +183,7 @@ class Plex:
         else:
             t = u.title
             if t.kind == "film":
-                out.update({"guid": "plex://movie/" + self.world.plextv.key(t), "type": "movie", "title": t.title, "year": t.year, "originallyAvailableAt": self.world.day(t.cinema),
+                out.update({"guid": "plex://movie/" + self.world.plextv.key(t), "type": "movie", "title": self.library.calls.get(t.key) or t.title, "year": t.year, "originallyAvailableAt": self.world.day(t.cinema),
                             "contentRating": "PG-13", "rating": t.rating})
                 if t.original != t.title:
                     out["originalTitle"] = t.original
@@ -191,7 +191,7 @@ class Plex:
                 show, season = self.library.number(("show", t.key)), self.library.number(("season", t.key, u.season))
                 out.update({"guid": "plex://episode/{}-{}".format(self.world.plextv.key(t), u.ident), "type": "episode", "title": u.name, "grandparentRatingKey": str(show), "parentRatingKey": str(season),
                             "grandparentGuid": "plex://show/" + self.world.plextv.key(t), "parentGuid": "plex://season/{}-{}".format(self.world.plextv.key(t), u.season),
-                            "grandparentTitle": t.english or t.title, "parentTitle": "Specials" if u.special else "Season {}".format(u.season), "index": u.tmdb[1] if u.special else u.episode,
+                            "grandparentTitle": self.library.called(t), "parentTitle": "Specials" if u.special else "Season {}".format(u.season), "index": u.tmdb[1] if u.special else u.episode,
                             "parentIndex": 0 if u.special else u.season, "originallyAvailableAt": u.day, "grandparentThumb": "/library/metadata/{}/thumb/1".format(show)})
             out.update({"summary": t.about, "duration": u.minutes * 60000, "thumb": "/library/metadata/{}/thumb/1".format(n)})
         out.update({"addedAt": i.added, "updatedAt": i.added, "librarySectionID": str(i.section.id), "librarySectionKey": "/library/sections/{}".format(i.section.id), "librarySectionTitle": i.section.name})
@@ -250,7 +250,7 @@ class Plex:
             if item:                # once the file is gone, so are its keys
                 entry.update({"key": "/library/metadata/{}".format(item.number), "ratingKey": str(item.number), "librarySectionID": str(item.section.id)})
             if t.kind == "show":
-                entry.update({"grandparentTitle": t.english or t.title, "index": p.unit.episode or p.unit.tmdb[1], "parentIndex": 0 if p.unit.special else p.unit.season})
+                entry.update({"grandparentTitle": self.library.called(t), "index": p.unit.episode or p.unit.tmdb[1], "parentIndex": 0 if p.unit.special else p.unit.season})
                 if item:
                     entry["grandparentKey"] = "/library/metadata/{}".format(self.library.number(("show", t.key)))
             out.append(entry)

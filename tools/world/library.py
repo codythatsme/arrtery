@@ -22,17 +22,19 @@ class Item:
 
 
 class Section:
+    """`theirs`: what the media server calls the folder. One on Windows writes `D:\\Films`, and everything below it that way."""
     def __init__(self, ident, name, kind, folder, theirs):
-        self.id, self.name, self.kind, self.folder, self.theirs = ident, name, kind, folder.rstrip("/"), (theirs or folder).rstrip("/")
+        self.id, self.name, self.kind, self.folder, self.theirs = ident, name, kind, folder.rstrip("/"), (theirs or folder).rstrip("/\\")
+        self.mark = "\\" if "\\" in self.theirs and "/" not in self.theirs else "/"
         self.scanned = 0
 
     def seen(self, path):
         """The path as the media server says it."""
-        return self.theirs + path[len(self.folder):]
+        return self.theirs + path[len(self.folder):].replace("/", self.mark)
 
     def ours(self, path):
-        path = path.rstrip("/")
-        return self.folder + path[len(self.theirs):] if path == self.theirs or path.startswith(self.theirs + "/") else None
+        path = path.rstrip("/\\")
+        return self.folder + path[len(self.theirs):].replace(self.mark, "/") if path == self.theirs or path.startswith(self.theirs + self.mark) else None
 
 
 class Library:
@@ -45,12 +47,16 @@ class Library:
         self.delay = 1.0                # how long after being told it looks
         self.playing, self.past = [], []
         self.set_right = {}             # folder or file -> what its owner said there that it is
+        self.calls = {}                 # title -> its own name for it, where that is another one than the lists have
         self.sitting = itertools.count(1)
 
     def number(self, what):
         if what not in self.numbers:
             self.numbers[what] = next(self.count)
         return self.numbers[what]
+
+    def called(self, title):
+        return self.calls.get(title.key) or title.english or title.title
 
     def renumber(self):
         """What happens when somebody deletes a library and adds it again: every number is a new one."""

@@ -133,8 +133,8 @@ class Jellyfin:
         for t in [t for t in self.world.catalogue.known if t.kind == "show"]:
             mine = [i for i in lib.items.values() if i.unit and i.unit.title is t]
             if mine:
-                found.append(("series", {"Name": t.english or t.title, "ServerId": self.server, "Id": ident(t.key), "Type": "Series", "IsFolder": True, "ProductionYear": t.year, "PremiereDate": t.premiered + "T00:00:00.0000000Z",
-                                         "ProviderIds": provider(t)} if one or "providerids" in fields else {"Name": t.english or t.title, "ServerId": self.server, "Id": ident(t.key), "Type": "Series", "IsFolder": True, "ProductionYear": t.year}))
+                found.append(("series", {"Name": lib.called(t), "ServerId": self.server, "Id": ident(t.key), "Type": "Series", "IsFolder": True, "ProductionYear": t.year, "PremiereDate": t.premiered + "T00:00:00.0000000Z",
+                                         "ProviderIds": provider(t)} if one or "providerids" in fields else {"Name": lib.called(t), "ServerId": self.server, "Id": ident(t.key), "Type": "Series", "IsFolder": True, "ProductionYear": t.year}))
         if one:
             hit = next((d for _, d in found if d["Id"] == one), None)
             return as_json(hit) if hit else Reply(404, "Error processing request.")
@@ -165,13 +165,13 @@ class Jellyfin:
     def item(self, i, fields=(), user=None):
         import os
         u = i.unit
-        out = {"Name": (u.name or u.title.title) if u else os.path.splitext(os.path.basename(i.path))[0], "ServerId": self.server, "Id": ident(u.title.key if u and u.title.kind == "film" else u.key if u else i.path),
+        out = {"Name": (u.name or self.library.calls.get(u.title.key) or u.title.title) if u else os.path.splitext(os.path.basename(i.path))[0], "ServerId": self.server, "Id": ident(u.title.key if u and u.title.kind == "film" else u.key if u else i.path),
                "Type": "Movie" if i.section.kind == "film" else "Episode", "IsFolder": False, "MediaType": "Video", "RunTimeTicks": (u.minutes if u else 0) * 60 * TICKS, "Container": "mkv", "LocationType": "FileSystem"}
         if u:
             t = u.title
             out["ProductionYear"] = t.year
             if t.kind == "show":
-                out.update({"SeriesName": t.english or t.title, "SeriesId": ident(t.key), "SeasonId": ident((t.key, u.season)), "SeasonName": "Season {}".format(u.season), "IndexNumber": u.tmdb[1] if u.special else u.episode,
+                out.update({"SeriesName": self.library.called(t), "SeriesId": ident(t.key), "SeasonId": ident((t.key, u.season)), "SeasonName": "Season {}".format(u.season), "IndexNumber": u.tmdb[1] if u.special else u.episode,
                             "ParentIndexNumber": 0 if u.special else u.season, "PremiereDate": u.day + "T00:00:00.0000000Z"})
             else:
                 out["PremiereDate"] = self.world.day(t.cinema) + "T00:00:00.0000000Z"
