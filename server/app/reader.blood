@@ -276,11 +276,8 @@ fn part_off(n: store.Newcomer, title: core.TitleId) -> bool needs { native.Db, C
 fn has_folder(n: store.Newcomer) -> bool { n.folder != "" && (n.name == "" || is_part(n)) }
 /// As it is called among the newcomers of a folder.
 fn part_name(season: u32) -> str { if season == 0 { "Specials" } else { "Season $season" } }
-/// Which title one season in a folder is, by what the owner said of it, or by what else of it is there.
-fn whose_season(n: store.Newcomer, season: u32) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
-    if !has_folder(n) { return .None }
-    if store.owner_title(n.root, n.folder, part_name(season))? is .Some(t) { .Some(t) } else { store.title_of_season(n.root, n.folder, season)? }
-}
+/// Which title one season in a folder is, when the owner has said so of it alone.
+fn whose_season(n: store.Newcomer, season: u32) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } { if has_folder(n) { store.owner_title(n.root, n.folder, part_name(season))? } else { .None } }
 fn give_part(n: store.Newcomer, season: u32, these: Vec<core.Entry>, title: core.TitleId) -> bool needs { native.Db, Now } fails { native.DbTrouble } {
     let .Some(part) = store.part_newcomer(n.id, part_name(season), these.map({ e => e.path.clone() }))? else { return false }
     store.give_title(part.id, title)?
@@ -345,7 +342,7 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
         store.ask_newcomer(n.id, "The list does not know that one any more.", [], Now.seconds())?
         return .None
     }
-    // What the owner said of one season of it, and what else of that season is there, says more about more of it than the folder does.
+    // What the owner said of one season says more about more of it than what they said of the folder.
     if n.name == "" && only_season_of(n.videos) is .Some(k) && whose_season(n, k)? is .Some(t) && n.isnt.is_empty() { return .Some(t) }
     if store.owner_title(n.root, n.folder, n.name)? is .Some(t) { return .Some(t) }
     // Whoever says that it is not this one knows more than all there is to go by, and is asked what it is.
