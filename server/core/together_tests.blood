@@ -142,6 +142,7 @@ test "whatever a list leaves out or has more of, no video with a name is taken f
     let full: Vec<str> = []
     for i in 0..words.len() { full.push("1x${two(i.to_u32() + 1)} ${words[i]} ${words[(i * 5 + 3) % 12]}") }
     let names: Vec<str> = full.map({ e => "S01E${e[2..4]} - ${e[5..]}" })
+    let (right, wrong): (u64, Vec<str>) = (0, [])
     for gone in 0..12u64 {
         for shift in [true, false] {
             // The list lacks one, or has one more that nobody here knows.
@@ -159,13 +160,15 @@ test "whatever a list leaves out or has more of, no video with a name is taken f
                 let out = l.lay_out(some.map({ n => Lying { path: "Tideline/Tideline - $n.mkv" } }), true)
                 for i in 0..12u64 {
                     // At the very end there is nothing behind a number that could speak against it.
-                    if out[i] is .Is { units, .. } && !(shift && i == gone) && !(i == blank && i == gone && i == 11) {
-                        let u = v.units.find({ u => u.id == units[0] }) ?? { fail std.NotFound {} }
-                        assert "$gone $shift $blank: ${some[i]} is ${u.name}" == "$gone $shift $blank: ${some[i]} is ${full[i][5..]}"
-                    }
-                    if shift && i == gone && i != blank { if out[i] is .Is { units, .. } { assert "$gone, without the name of $blank: ${some[i]}" == "taken for ${units[0].n}" } }
+                    if i == blank && i == gone && (shift || i == 11) { continue }
+                    let .Is { units, .. } = out[i] else { continue }
+                    let u = v.units.find({ u => u.id == units[0] }) ?? { fail std.NotFound {} }
+                    if u.name == full[i][5..] { right += 1 } else { wrong.push("$gone $shift $blank: ${some[i]} is ${u.name}") }
                 }
             }
         }
     }
+    assert wrong == []
+    // And not because everything is asked about.
+    assert right > 3_100
 }
