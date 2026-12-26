@@ -48,8 +48,9 @@ struct Clue {
     loosely: bool = false                 // that name is not quite the same
 }
 
-/// `listed`: the list was asked for its episodes. Until then nothing is said to be on no list.
-pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
+/// `listed`: the list was asked for its episodes. Until then nothing is said to be on no list. `today`: in days since 1970, so that nobody
+/// is thought to have what is still to come.
+pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool, today: i64 = std.i64.MAX) -> Vec<Laid> {
     let v = Volume { title: l.volume.title.clone(), units: [] }
     for u in l.volume.units {
         if u.unlisted { continue }
@@ -63,7 +64,7 @@ pub fn Lexicon.lay_out(l: Lexicon, all: Vec<Lying>, listed: bool) -> Vec<Laid> {
     r.settle(mut clues)
     let one = r.only_season()
     if one is .Some(n) { r.count_apart(mut clues, all, n) }
-    r.cuts = r.cuts_in(clues)
+    r.cuts = r.cuts_in(clues, today)
 
     // What a name says by itself, for whatever nothing else was found out about.
     let alone: Vec<Match> = []
@@ -135,6 +136,8 @@ pub fn season_of_video(path: str) -> Option<u32> {
     let _ = folders.try_pop()
     season_above(folders)
 }
+/// What one season in the folder of a show is called, where it is looked at by itself.
+pub fn part_name(season: u32) -> str { if season == 0 { "Specials" } else { "Season $season" } }
 /// Under which number and name a video is kept that no list has.
 pub struct DiskName { season: u32, episode: Option<u32>, name: str }
 pub fn disk_name_of(path: str) -> DiskName {
@@ -679,16 +682,18 @@ fn Listing.as_first_season(r: Listing, mine: Vec<u64>, clues: Vec<Clue>) -> Laid
 
 /// Seasons that begin somewhere else in the list than here, though it has as many episodes in all: 12 and 14 there are 13 and 13 here.
 /// Nothing but the counts shows it, and a number in the second season is another episode than the list has under it. Not when a name
-/// in it goes with its number, and only where nothing is missing here. With each, where in the list its first episode would be.
-fn Listing.cuts_in(r: Listing, clues: Vec<Clue>) -> Map<u32, u64> {
+/// in it goes with its number, and only where nothing is missing here and all of it is out: a season that goes on is not as long yet as
+/// it will be. With each, where in the list its first episode would be.
+fn Listing.cuts_in(r: Listing, clues: Vec<Clue>, today: i64) -> Map<u32, u64> {
     let out: Map<u32, u64> = Map.new()
     let (seen, many, highest): (Set<str>, Map<u32, u64>, Map<u32, u32>) = (Set.new(), Map.new(), Map.new())
     let (last, level): (u32, Vec<u32>) = (0, [])
+    for s in clues { if s.season is .Some(n) && s.how == .Agrees && !level.contains(n) { level.push(n) } }
     for s in clues {
         let season = s.season ?? 0
         if season == 0 || season >= BY_THE_YEAR || s.from == 0 { continue }
         last = std.num.max(last, season)
-        if s.how == .Agrees && !level.contains(season) { level.push(season) }
+        if r.is_one_more(s, level.contains(season)) { continue }
         for n in s.from..=s.to { if seen.insert("${season}x$n") { many.insert(season, (many.get_cloned(season) ?? 0) + 1) } }
         highest.insert(season, std.num.max(highest.get_cloned(season) ?? 0, s.to))
     }
@@ -703,11 +708,29 @@ fn Listing.cuts_in(r: Listing, clues: Vec<Clue>) -> Map<u32, u64> {
         there += theirs
         // Both are at the same place again, so whatever was off before that was only cut otherwise.
         if here == there {
+            if !off.is_empty() && !r.is_out(there - 1, today) { return out }
             for o in off { if !level.contains(o.0) { out.insert(o.0, o.1) } }
             off = []
         }
     }
     out
+}
+
+/// Whether a video with a number behind the end of its season is one more than the list has, such as a reunion, and not where the next season
+/// begins there: `agrees`: the others of its season are called as in the list. Or it has a name, and what comes next in the list another.
+fn Listing.is_one_more(r: Listing, s: Clue, agrees: bool) -> bool {
+    if s.how != .Open || !s.numbered.is_empty() || !s.maybe.is_empty() { return false }
+    let season = s.season ?? 0
+    let .Some(first) = r.spots.find_index({ x => x.season == season }) else { return false }
+    let next = first + s.from.to_u64() - 1
+    agrees || (!s.name.is_none() && next < r.specials && !r.spots[next].name.is_none() && r.spots[next].name.is_latin() == s.name.is_latin())
+}
+/// Whether this one was shown by then. One without a day beside others that have one is still to come.
+fn Listing.is_out(r: Listing, p: u64, today: i64) -> bool {
+    match Out.from_text(r.spots[p].day) {
+        .Day { day } => day <= today
+        _ => today == std.i64.MAX || r.days_of(r.spots[p].season) is .None
+    }
 }
 
 /// What lies between two that are known, as far from the one as from the other, is what lies between them in the list.
