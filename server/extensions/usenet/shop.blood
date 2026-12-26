@@ -215,17 +215,25 @@ fn open_book(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fai
 // ---- what somebody added by hand
 
 fn is_by_hand(id: str) -> bool { id.starts_with("hand-") }
-/// A list that a person put into the folder "add" becomes a job of its own. True: there was one.
+/// A list that a person put into the folder "add" becomes a job of its own, and goes. True: there was one. One that cannot go,
+/// because somebody still has it open, holds nothing up: it is remembered for as long as it lies there, and not fetched again.
 fn take_in(own: str, board: std.sync.Mutex<Board>) -> bool needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
     let at = arrtery.Spot { shelf: .Work, path: BY_HAND.clone() }
-    let some = false
+    let (some, there): (bool, Vec<str>) = (false, [])
     // Without the disk there is nothing to see, and that is said elsewhere.
-    for t in arrtery.Bench.list(at) ?? [] {
+    for t in arrtery.Bench.list(at) ?? return false {
         if t.folder || t.bytes == 0 || nzb.ending(t.name) != "nzb" { continue }
+        there.push(t.name.clone())
         let body = (read_whole(at.below(t.name)) ?? .None) ?? continue
+        let id = "hand-${std.hash.crc32(body)}"
+        let one = (t.name.clone(), id.clone())
+        if board.with({ mut b => b.taken_in.contains(one) }) {
+            // When it goes now, whoever puts it there once more wants it once more.
+            if (try arrtery.Bench.remove(at.below(t.name))) is .Ok(_) { there.truncate(there.len() - 1) }
+            continue
+        }
         // One that stops in the middle is still being copied.
         if !nzb.read(body).whole { continue }
-        let id = "hand-${std.hash.crc32(body)}"
         if !board.with({ mut b => b.by_id(id) is .Some(_) }) {
             try { add(own, board, arrtery.Order { id, title: t.name[..t.name.len() - 4].clone(), parcel: arrtery.Parcel { kind: nzb.KIND.clone(), body, prints: [] }, urgency: .Soon })? } catch {
                 arrtery.Fault { .. } => continue
@@ -233,9 +241,10 @@ fn take_in(own: str, board: std.sync.Mutex<Board>) -> bool needs { arrtery.Bench
             }
             some = true
         }
-        // It was open a moment ago, and as long as it lies there it would be fetched again and again.
-        remove_closed(at.below(t.name))?
+        // It was open a moment ago.
+        if (try remove_closed(at.below(t.name))) is .Err(_) { board.with { mut b => b.taken_in.push(one.clone()) } }
     }
+    board.with { mut b => b.taken_in.retain({ x => there.contains(x.0) }) }
     some
 }
 
