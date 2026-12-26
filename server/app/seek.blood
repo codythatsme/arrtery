@@ -198,6 +198,8 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         mine = mine.among(mine.units().filter({ u => !dark.any({ d => d.0 == u }) }))
         ask_about_dark(f, s.dark, dark, now)?
     }
+    // Of what arrtery would have ordered nobody looks for another copy, as nobody does for what is on its way.
+    if Looking.only() { mine = mine.among(mine.units().filter({ u => !is_on_paper(f, u) })) }
     if mine.is_empty() {
         if fresh { improve(f, ab, all, now)? }
         return Considered { next }
@@ -211,7 +213,10 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         let o = order_from(b, held, f)?
         if fresh { improve(f, ab, all, now)? }
         store.keep_hunts(turns_after(f, mine.units(), o.placed.left))?
-        store.keep_hunts(would_hunts(f, o.would, ab.names))?
+        if !o.would.is_empty() {
+            store.keep_hunts(would_hunts(f, o.would, ab.names, now))?
+            tell_would(f.title.id, ab)?
+        }
         // The book has changed, so everything is worked out anew.
         if !o.placed.orders.is_empty() { return Considered { next: now } }
     }
@@ -230,6 +235,11 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         due.push(core.Quarry { title: f.title.clone(), unit: u.clone(), hunt, since, failed_at, urgency: w.urgency })
     }
     Considered { next: if due.is_empty() { next } else { now }, due }
+}
+/// Whether it was worked out which copy arrtery would have ordered, since somebody asked for this unit.
+fn is_on_paper(f: store.Folio, id: core.UnitId) -> bool {
+    let (.Some(h), .Some(u)) = (f.around.hunts.find({ h => h.unit == id }), f.units.find({ u => u.id == id })) else { return false }
+    h.is_on_paper() && h.looked >= (core.hunted_since(f.title, u, f.around.wants) ?? 0)
 }
 /// Something in the folders that nobody knows yet and that may be this very title. Before that is settled nothing of it is
 /// fetched: on the first day most of what people ask for is there already.
@@ -303,7 +313,7 @@ fn held(f: store.Folio, units: Vec<(core.UnitId, str)>) -> Vec<core.Hunt> {
     let out: Vec<core.Hunt> = []
     for (u, said) in units {
         let was = f.around.hunts.find({ h => h.unit == u }) ?? core.Hunt { unit: u }
-        if !was.turn || was.said != said { out.push(core.Hunt { turn: true, said: said.clone(), until: 0, ..was }) }
+        if !was.turn || was.said != said { out.push(core.Hunt { turn: true, said: said.clone(), until: 0, would: 0, ..was }) }
     }
     out
 }
@@ -432,7 +442,7 @@ fn ring_offers(units: Vec<core.UnitId>, words: Vec<str>) needs { Bell } {
     for u in units { all.push("offers:${u.n}") }
     Bell.changed(all)
 }
-/// `would`: the orders there would be if arrtery did more than look.
+/// `would`: the orders there would be if arrtery did more than look. Whoever gets them writes them down (`would_hunts`) and says so.
 struct Ordered { placed: core.Placed, verdicts: Vec<core.Verdict>, candidates: Vec<core.Candidate>, units: Vec<core.UnitId> = [], would: Vec<core.Order> = [] }
 /// Orders the best of what is known. `units` are those that are on their way now.
 fn order_from(b: core.Board, held: Vec<Offered>, f: store.Folio) -> Ordered needs { Seeking } fails { native.DbTrouble, arrtery.Snag } {
@@ -452,8 +462,6 @@ fn order_from(b: core.Board, held: Vec<Offered>, f: store.Folio) -> Ordered need
     }
     if Looking.only() {
         let w = would_order(b, candidates, verdicts)?
-        let names = store.connections()?.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
-        tell_would(f, w.orders, names)?
         return Ordered { placed: w.placed, verdicts, candidates, would: w.orders }
     }
     let work = b.clone()
@@ -529,6 +537,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
         hunts.push(h)
     }
     store.keep_hunts(hunts)?
+    if !o.would.is_empty() { tell_would(q.title, ab)? }
     ask_about(f, o, open, now)?
     improve(f, ab, all, now)?
     if o.placed.orders.is_empty() { ring_offers(q.units, ["orders", "title:$id"]) }
