@@ -156,31 +156,6 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: 
 
 On some systems the very first line is `… no version information available (required by arrtery)`. That is about how your system built its libcurl, and harmless.
 
-## Going back
-
-A newer arrtery brings its database along and first puts a copy of it aside. An older one does not touch a database it does not understand: it says so, and which command puts that copy back. So there are two steps, and the program comes first. Otherwise the newer one starts again and moves everything on once more.
-
-1. Stop arrtery, and take the program from before. The installer kept it:
-
-   ```sh
-   sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
-   curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --back
-   ```
-
-   Any other version is `--version 0.1.0` in place of `--back`.
-
-2. Ask it how things are. If the newer one had changed the database, it says the whole command, with the name of the copy:
-
-   ```sh
-   ~/.local/bin/arrtery check
-   ~/.local/bin/arrtery restore ~/.arrtery/arrtery.db.before.11       # for example
-   sudo systemctl start arrtery            # a Mac: ~/.local/bin/arrtery service install
-   ```
-
-What you asked for since then is not in that copy. The one that was there stays beside it, as after [every restore](backup.md#putting-one-back).
-
-In Docker, name the version in place of `latest`, `ghcr.io/codythatsme/arrtery:0.1.0`, do `docker compose up -d` and look at `docker compose logs arrtery`. When it names a command, stop it with `docker compose stop arrtery`, and put what comes after the word `arrtery` behind `docker compose run --rm arrtery`.
-
 ## Taking it away
 
 ```sh
