@@ -16,7 +16,7 @@ fn veiled(move r: http.Response) -> http.Response {
 }
 /// Goes through the text of an answer, one string after the other. They stay as they are written there, with their escapes.
 fn veil(all: str) -> str {
-    let (out, at) = ("", 0u64)
+    let (out, at, key) = ("", 0u64, "")
     while at < all.len() {
         let open = at
         while open < all.len() && all.byte(open) != '"' { open += 1 }
@@ -25,13 +25,21 @@ fn veil(all: str) -> str {
         while end < all.len() && all.byte(end) != '"' { end += if all.byte(end) == '\\' { 2 } else { 1 } }
         let one = arrtery.cut(all, open + 1, std.num.min(end, all.len()))
         out.push(arrtery.cut(all, at, open + 1))
-        out.push(if one.starts_with("/api/") { one } else { without_folders(one) })
+        out.push(if one.starts_with("/api/") { one.clone() } else if key == "path" { last_name(one) } else { without_folders(one) })
         at = std.num.min(end, all.len())
         // The closing one.
         if at < all.len() { out.push("\""); at += 1 }
+        key = if at < all.len() && all.byte(at) == ':' { one } else { "" }
     }
     out.push(arrtery.cut(all, std.num.min(at, all.len()), all.len()))
     out
+}
+
+/// All of it is a path, whatever signs there are in the names.
+fn last_name(path: str) -> str {
+    let last = 0u64
+    for i in 0..path.len() { if path.byte(i) is '/' | '\\' && is_name(path, i + 1) { last = i + 1 } }
+    arrtery.cut(path, last, path.len())
 }
 
 /// "There is no folder /mnt/disk one/films." as "There is no folder films."
@@ -63,9 +71,18 @@ fn begins_path(said: str, at: u64) -> u64 {
     // "50 / 50" is none.
     if is_name(said, at + long) { long } else { 0 }
 }
-/// Whether something new can begin here: at the start, and behind a space, a bracket or a quotation mark.
-fn is_apart(said: str, at: u64) -> bool { at == 0 || said.byte(at - 1) is ' ' | '(' | '[' | '\'' | '"' | '=' || stands_before(said, at, "“") }
+/// Whether something new can begin here: at the start, and behind a space, a bracket, a colon or a quotation mark.
+fn is_apart(said: str, at: u64) -> bool { at == 0 || said.byte(at - 1) is ' ' | '(' | '[' | '\'' | '"' | '=' | ':' | '`' | '<' || ["“", "„", "«", "‘", "‹"].any({ q => stands_before(said, at, q) }) }
 fn is_name(said: str, at: u64) -> bool { at < said.len() && !(said.byte(at) is ' ' | '/' | '\\' | '"' | ',' | ')') && !stands(said, at, "”") }
+/// Whether a path goes on behind a sign that could end it as well: "/tv/Kettle & Co. (2009)/x.mkv" does, and "/tv. See /films" does
+/// not. What is glued to the next stroke belongs to it, and it does no harm when that was wrong: then less is said.
+fn goes_on(said: str, at: u64) -> bool {
+    for i in at..said.len() {
+        if stands(said, i, "”") || stands(said, i, "“") { return false }
+        if said.byte(i) is '/' || stands(said, i, "\\\\") { return !is_apart(said, i) }
+    }
+    false
+}
 /// Where the last name of a path begins. Folders may have spaces in them, so it goes on as long as another folder follows in the
 /// same breath.
 fn last_name_at(said: str, begin: u64, step: u64) -> u64 {
@@ -74,7 +91,7 @@ fn last_name_at(said: str, begin: u64, step: u64) -> u64 {
     let (at, open) = (last, 0u64)
     while at < said.len() {
         if stands(said, at, "”") { break }
-        if !quoted && (stands(said, at, ", ") || stands(said, at, ". ") || stands(said, at, "; ") || stands(said, at, ": ") || stands(said, at, "“")) { break }
+        if !quoted && (stands(said, at, "“") || ([", ", ". ", "; ", ": "].any({ x => stands(said, at, x) }) && !goes_on(said, at))) { break }
         // "The disk with /a/b (/c/d)" ends there, and "Slow Thunder (2013)" does not.
         if said.byte(at) == '(' { open += 1 }
         if said.byte(at) == ')' { if open == 0 && !quoted { break }; open -= std.num.min(open, 1) }
