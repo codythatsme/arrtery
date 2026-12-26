@@ -14,6 +14,7 @@ struct Reading {
     shows: Rest = Rest {}
     balks: u64 = 0                        // the show that could not be weighed last time
     balked: u32 = 0                       // and how often that was
+    wondered: u32 = 0                     // how often nobody could say anything about what a media server doubts
     ring: Vec<str> = []                   // what open pages have still to hear of
     rung: u64 = 0
 }
@@ -32,6 +33,7 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
             if refresh_one(mut r, store.beginnings(.None, Now.seconds())?)? { continue }
             // Whose videos are is found out before anybody wonders which episodes they are.
             if weigh_again(mut r)? { continue }
+            if weigh_doubt(mut r)? { continue }
             if read_one(mut r)? { continue }
             // It asks nobody, so there is nobody to be spared.
             if lay_one(mut r)? {
@@ -515,11 +517,57 @@ fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Sl
             if !other { continue }
             let what = if h == "" { "${these.len()} videos" } else { "“${core.name_of(h)}”" }
             if season is .Some(k) { what = if k == 0 { "the specials in $what" } else { "season $k in $what" } }
-            store.put_back(id, root, these, "arrtery had taken $what for ${core.with_year(f.title.name)}, and its episodes are called otherwise. It looks again.", Now.seconds())?
+            let _ = store.put_back(id, root, these, "arrtery had taken $what for ${core.with_year(f.title.name)}, and its episodes are called otherwise. It looks again.", Now.seconds())?
             r.tell(["recognition", "overview", "titles", "title:${id.n}", "news"])
             Errands.wake(.Reader)
         }
     }
+}
+
+/// A media server says that something is not what arrtery took for the likeliest. Whoever weighs both comes to the same as before more
+/// often than not, and then nobody hears of it. True: go on at once.
+fn weigh_doubt(mut r: Reading) -> bool needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let .Some(d) = store.next_doubt()? else { return false }
+    let kind: arrtery.Kind = if d.root == store.root_of(.Film) { .Film } else { .Show }
+    if (store.setting(store.PAUSED)? ?? "") != "" || Now.seconds() < r.rest(kind).until { return false }
+    try {
+        if settle_doubt(d, kind)? { r.tell(["recognition", "overview", "titles", "title:${d.title.n}", "news"]) }
+        heard_from(mut r, kind)
+    } catch {
+        arrtery.Snag { cause, said, until } => {
+            if is_stopping(said) { return true }
+            let snag = arrtery.Snag { cause, said, until }
+            r.wondered += 1
+            // Asking about this one fails, and about others it does not. Then it stays what it is.
+            if !is_left_alone(snag) && (cause is .Setup | .Login || r.wondered <= PATIENT_WITH_ONE || !answers_others(kind)?) {
+                no_answer(mut r, kind, snag, Now.seconds())
+                return false
+            }
+        }
+        _ => ?
+    }
+    r.wondered = 0
+    store.end_doubt(d)?
+    ring(mut r, false)
+    true
+}
+/// True: it is something else, or a question. What was found out is kept, so that nobody has to ask the list for all of it once more.
+fn settle_doubt(d: store.Doubt, kind: arrtery.Kind) -> bool needs { native.Db, Catalogues, Slips, Now } fails { native.DbTrouble, arrtery.Snag } {
+    let .Some(f) = store.folio(d.title)? else { return false }
+    if d.videos.is_empty() { return false }
+    let loose = d.videos.len() == 1 && d.videos[0].path == d.folder
+    let now_it_is = find_out(Wonder { kind, root: d.root.clone(), folder: if loose { core.folder_of(d.folder) } else { d.folder.clone() }, own: !loose, videos: d.videos.clone(), guesses: guesses_of(kind, d.videos) })?
+    let was = "arrtery had taken “${core.name_of(d.folder)}” for ${core.with_year(f.title.name)}, because that was the likeliest, and ${d.server} says that it is something else."
+    match now_it_is {
+        .Is { of, facts, guess, found, by_odds, .. } => {
+            if of.ids.any({ p => f.title.name.ids.contains(p) }) { return false }
+            let .Some(id) = bring_in(of, guess, .None, found, Catalogues.lead(kind), facts)? else { return false }
+            if by_odds { store.note_odds(id)? }
+            for n in store.put_back(d.title, d.root, d.videos, "$was arrtery takes it for ${core.with_year(of)} now.", Now.seconds())? { store.give_title(n, id)? }
+        }
+        .Open { said, likely } => for n in store.put_back(d.title, d.root, d.videos, "$was Only you can say what it is.", Now.seconds())? { store.ask_newcomer(n, said, likely.map({ x => store.guess_doc(x) }), Now.seconds())? }
+    }
+    true
 }
 
 // ---- how others count
