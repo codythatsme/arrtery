@@ -1264,15 +1264,15 @@ ui/app/src/form.rs:844 "That did not work" -> removed
 ui/app/src/form.rs:853 "A page has opened at {}. Sign in there, then come back here. This page notices by itself." -> "Sign in at {}"
 ui/app/src/form.rs:862 "It did not open. Open it now ⏎ You sign in on {name}'s own page. arrtery never sees your password." -> "Open again"
 ui/app/src/look/charts.rs:78 "The most was {}, on {}" -> "Most: {} on {}"
-ui/app/src/look/mod.rs:209 "| `{name}` |" -> removed
-ui/app/src/look/mod.rs:209 "no {name}" -> removed
-ui/app/src/look/mod.rs:209 "{name} is {}, and DESIGN.md says {row}" -> removed
-ui/app/src/model.rs:542 "arrtery is not answering." -> "Not connected"
-ui/app/src/model.rs:544 "Not everything here could be fetched just now." -> "Some of this could not be loaded"
-ui/app/src/model.rs:1253 "Then arrtery leaves it alone." -> "Ignored"
-ui/app/src/model.rs:1253 "Good. arrtery remembers that." -> "Saved"
-ui/app/src/model.rs:1288 "Fill in your {field} first." -> "Enter your {field}."
-ui/app/src/model.rs:1318 "You are still signed in. {}" -> "Still signed in. {}"
+ui/app/src/look/mod.rs:211 "| `{name}` |" -> removed
+ui/app/src/look/mod.rs:211 "no {name}" -> removed
+ui/app/src/look/mod.rs:211 "{name} is {}, and DESIGN.md says {row}" -> removed
+ui/app/src/model.rs:547 "arrtery is not answering." -> "Not connected"
+ui/app/src/model.rs:549 "Not everything here could be fetched just now." -> "Some of this could not be loaded"
+ui/app/src/model.rs:1262 "Then arrtery leaves it alone." -> "Ignored"
+ui/app/src/model.rs:1262 "Good. arrtery remembers that." -> "Saved"
+ui/app/src/model.rs:1297 "Fill in your {field} first." -> "Enter your {field}."
+ui/app/src/model.rs:1327 "You are still signed in. {}" -> "Still signed in. {}"
 ui/app/src/screens/activity.rs:35 "Trying another one. ⏎ Stopped. Nothing you have is touched. ⏎ arrtery stops looking. What is here stays. ⏎ It ⏎ {name} goes into your library. ⏎ Forgotten. Its files stay where they are. ⏎ Nothing is on its way. ⏎ Nothing is on its way right now. ⏎ One thing waits for a word from you. ⏎ {} things wait for a word from you. ⏎ One thing is on its way. ⏎ {} things are on their way." -> "Trying another ⏎ Stopped ⏎ Stopped ⏎ Added ⏎ Ignored ⏎ Nothing on its way ⏎ {} waiting for you ⏎ {} on the way"
 ui/app/src/screens/activity.rs:105 "Downloading is not built yet" -> removed
 ui/app/src/screens/activity.rs:105 "arrtery looks after what you have. What it fetches will show up here." -> removed
@@ -1378,14 +1378,15 @@ ui/app/src/screens/connecting.rs:115 "Asking {name}" -> "Connecting"
 ui/app/src/screens/connecting.rs:120 "Change it" -> "Change"
 ui/app/src/screens/connecting.rs:127 "Fill it in by hand instead" -> "Enter by hand"
 ui/app/src/screens/home.rs:24 "Your library is here. ⏎ A new episode of {} is ready. ⏎ {} is ready to watch. ⏎ {} is watching {}. ⏎ {} is on its way. ⏎ Nothing here yet. ⏎ All is quiet." -> "New episode ⏎ Ready to watch ⏎ Playing ⏎ Library empty ⏎ Library"
-ui/app/src/screens/home.rs:155 "What is in your folders shows up here as soon as arrtery knows what it is." -> removed
-ui/app/src/screens/home.rs:172 "Nobody is watching, nothing is on its way, and nobody waits for an answer. ⏎ Waiting for your yes" -> "Requests"
-ui/app/src/screens/home.rs:218 "New here" -> "New"
-ui/app/src/screens/home.rs:338 "{} watched in two weeks" -> "{} watched"
-ui/app/src/screens/home.rs:342 "Minutes watched on each of {} days. The most was {} in one day." -> "Watched on each of {} days, at most {}"
-ui/app/src/screens/home.rs:354 "Who watched what" -> "History"
-ui/app/src/screens/home.rs:361 "Nothing else watched in two weeks" -> "Nothing else lately"
-ui/app/src/screens/home.rs:361 "Nothing watched in two weeks" -> "Nothing watched lately"
+ui/app/src/screens/home.rs:77 added -> "Search"
+ui/app/src/screens/home.rs:160 "What is in your folders shows up here as soon as arrtery knows what it is." -> removed
+ui/app/src/screens/home.rs:177 "Nobody is watching, nothing is on its way, and nobody waits for an answer. ⏎ Waiting for your yes" -> "Requests"
+ui/app/src/screens/home.rs:223 "New here" -> "New"
+ui/app/src/screens/home.rs:343 "{} watched in two weeks" -> "{} watched"
+ui/app/src/screens/home.rs:347 "Minutes watched on each of {} days. The most was {} in one day." -> "Watched on each of {} days, at most {}"
+ui/app/src/screens/home.rs:359 "Who watched what" -> "History"
+ui/app/src/screens/home.rs:366 "Nothing else watched in two weeks" -> "Nothing else lately"
+ui/app/src/screens/home.rs:366 "Nothing watched in two weeks" -> "Nothing watched lately"
 ui/app/src/screens/keeping.rs:41 "Like all {all}" -> "Default"
 ui/app/src/screens/keeping.rs:41 "Only for this one ⏎ Which choice ⏎ Just for this one ⏎ {}. You change that for all of them in Settings. ⏎ Saved." -> "Custom ⏎ Quality ⏎ This title ⏎ Saved"
 ui/app/src/screens/keeping.rs:67 "How good should {} look?" -> "Quality"
