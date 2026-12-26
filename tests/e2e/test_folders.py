@@ -231,7 +231,7 @@ class ComingAndGoing(Folders):
         self.assertLess(time.monotonic() - began, 15)
         # Nor does it keep arrtery from stopping.
         self.server.stop()
-        self.assertIn("without waiting for it", self.server.tail())
+        self.assertIn("stopping without it", self.server.tail())
 
     def test_open_pages_hear_of_it(self):
         self.put()

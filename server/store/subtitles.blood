@@ -73,12 +73,12 @@ pub fn lack_stamp() -> str needs { native.Db } fails { native.DbError } {
 // ---- looking
 
 @derive(Eq, Show, sql.Row) pub struct SubtitleSearch { file: u64, language: str, foreign_only: bool, connection: u64, looked: u64, tries: u32, next: u64, said: str }
-pub fn subtitle_searchs() -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } { native.rows<SubtitleSearch>(sql"SELECT file, language, foreign_only, connection, looked, tries, next, said FROM subtitle_search")? }
-pub fn subtitle_searchs_of(file: core.FileId) -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } {
+pub fn subtitle_searches() -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } { native.rows<SubtitleSearch>(sql"SELECT file, language, foreign_only, connection, looked, tries, next, said FROM subtitle_search")? }
+pub fn subtitle_searches_of(file: core.FileId) -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } {
     native.rows<SubtitleSearch>(sql"SELECT file, language, foreign_only, connection, looked, tries, next, said FROM subtitle_search WHERE file = ${file.n}")?
 }
 /// The same for all files of a title.
-pub fn subtitle_searchs_with(title: core.TitleId) -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } {
+pub fn subtitle_searches_with(title: core.TitleId) -> Vec<SubtitleSearch> needs { native.Db } fails { native.DbError } {
     native.rows<SubtitleSearch>(sql"SELECT q.file, q.language, q.foreign_only, q.connection, q.looked, q.tries, q.next, q.said FROM file f JOIN subtitle_search q ON q.file = f.id WHERE f.title = ${title.n}")?
 }
 /// Those of its files that somebody has looked into.
@@ -96,8 +96,8 @@ pub fn keep_subtitle_search(q: SubtitleSearch) needs { native.Db } fails { nativ
 @derive(Copy, Eq, Show) pub enum Word { Look, Take, Leave }
 /// What the owner said about subtitles for a file.
 @derive(Eq, Show) pub struct SubtitleAnswer { file: core.FileId, need: core.Need, word: Word, connection: u64 = 0, caption: Option<arrtery.Caption> = .None, at: u64 = 0 }
-pub fn text_wishes() -> Vec<SubtitleAnswer> needs { native.Db } fails { native.DbError } {
-    native.rows<WatchlistRowOf>(sql"SELECT file, language, foreign_only, what, connection, caption, at FROM text_watchlist_item ORDER BY at, file")?.map({ w => {
+pub fn subtitle_answers() -> Vec<SubtitleAnswer> needs { native.Db } fails { native.DbError } {
+    native.rows<WatchlistRowOf>(sql"SELECT file, language, foreign_only, what, connection, caption, at FROM subtitle_answer ORDER BY at, file")?.map({ w => {
         let c: Option<arrtery.Caption> = if w.caption == "" { .None } else { match (try std.json.decode<CaptionDoc>(w.caption)) {
             .Ok(d) => .Some(arrtery.Caption { key: d.key.clone(), language: d.language.clone(), title: d.title.clone(), exact: d.exact, for_sdh: d.for_sdh, foreign_only: d.foreign_only, kind: d.kind.clone(), rate: d.rate })
             .Err(_) => .None
@@ -110,13 +110,13 @@ pub fn say_of_text(s: SubtitleAnswer) needs { native.Db } fails { native.DbError
     let doc = if s.caption is .Some(c) { std.json.encode(CaptionDoc { key: c.key.clone(), language: c.language.clone(), title: c.title.clone(), exact: c.exact, for_sdh: c.for_sdh, foreign_only: c.foreign_only, kind: c.kind.clone(), rate: c.rate }) } else { "" }
     let word = match s.word { .Look => "look", .Take => "take", .Leave => "leave" }
     native.write { mut tx =>
-        tx.run(sql"INSERT OR REPLACE INTO text_watchlist_item(file, language, foreign_only, what, connection, caption, at) SELECT id, ${s.need.language}, ${s.need.foreign_only}, $word, ${s.connection}, $doc, ${s.at} FROM file WHERE id = ${s.file.n}")?
+        tx.run(sql"INSERT OR REPLACE INTO subtitle_answer(file, language, foreign_only, what, connection, caption, at) SELECT id, ${s.need.language}, ${s.need.foreign_only}, $word, ${s.connection}, $doc, ${s.at} FROM file WHERE id = ${s.file.n}")?
         if s.word == .Look { let _ = tx.run(sql"UPDATE subtitle_search SET next = 0 WHERE file = ${s.file.n} AND language = ${s.need.language} AND foreign_only = ${s.need.foreign_only}")? }
     }?
 }
 /// It was done, or cannot be.
 pub fn unsay_of_text(file: core.FileId, n: core.Need) needs { native.Db } fails { native.DbError } {
-    let _ = native.run(sql"DELETE FROM text_watchlist_item WHERE file = ${file.n} AND language = ${n.language} AND foreign_only = ${n.foreign_only}")?
+    let _ = native.run(sql"DELETE FROM subtitle_answer WHERE file = ${file.n} AND language = ${n.language} AND foreign_only = ${n.foreign_only}")?
 }
 
 @derive(sql.Row) struct RejectedSubtitleRow { connection: u64, key: str, said: str }
@@ -219,7 +219,7 @@ pub fn text_placed(id: u64, p: OwnSubtitle, now: u64) -> bool needs { native.Db 
     native.write { mut tx =>
         if tx.run(sql"UPDATE placed SET done = 1 WHERE id = $id")?.changed == 0 || tx.value<u64>(sql"SELECT count(*) FROM file WHERE id = ${p.file.n}")? == 0 { return false }
         put_text(mut tx, p)?
-        tx.run(sql"DELETE FROM text_watchlist_item WHERE file = ${p.file.n} AND language = ${p.need.language} AND foreign_only = ${p.need.foreign_only}")?
+        tx.run(sql"DELETE FROM subtitle_answer WHERE file = ${p.file.n} AND language = ${p.need.language} AND foreign_only = ${p.need.foreign_only}")?
         places_changed(mut tx, [p.beside()], false, now)?
         true
     }?

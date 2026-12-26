@@ -44,7 +44,7 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
             ring(mut r, true)
             wait = 2_000
         } catch { native.DbError { said, .. } => {
-            log_error("Recognising what is in the folders: $said")
+            log_error("Recognition failed: $said")
             wait = 30_000
         } }
     }
@@ -78,12 +78,12 @@ fn read_one(mut r: Reading) -> bool needs { native.Db, Catalogues, NfoIds, Libra
             }
         } catch {
             arrtery.Problem { cause, said, until } => {
-                if is_stopping(said) { return true }
+                if cause == .Stopping { return true }
                 // Whoever asked for a key has to be answered first, and it is not this folder's fault. Nor is it when
                 // nobody answers: the catalogue is left in peace, and the others go first. Only one that fails again
                 // and again waits by itself.
                 let problem = arrtery.Problem { cause, said: said.clone(), until }
-                if is_left_alone(problem) {
+                if cause == .Skipped {
                     store.set_aside(n.id, "$said", until, now, n.heard())?
                     r.tell(["recognition", "overview"])
                     return true
@@ -499,11 +499,11 @@ fn weigh_doubt(mut r: Reading) -> bool needs { native.Db, Catalogues, NfoIds, Li
         heard_from(mut r, kind)
     } catch {
         arrtery.Problem { cause, said, until } => {
-            if is_stopping(said) { return true }
+            if cause == .Stopping { return true }
             let problem = arrtery.Problem { cause, said, until }
             r.wondered += 1
             // Asking about this one fails, and about others it does not. Then it stays what it is.
-            if !is_left_alone(problem) && (cause is .Setup | .Login || r.wondered <= PATIENT_WITH_ONE || !answers_others(kind)?) {
+            if cause != .Skipped && (cause is .Setup | .Login || r.wondered <= PATIENT_WITH_ONE || !answers_others(kind)?) {
                 no_answer(mut r, kind, problem, Now.seconds())
                 return false
             }
@@ -587,9 +587,9 @@ fn refresh_one(mut r: Reading, all: Vec<store.Due>) -> bool needs { native.Db, C
             heard_from(mut r, kind)
         } catch {
             arrtery.Problem { cause, said, until } => {
-                if is_stopping(said) { return true }
+                if cause == .Stopping { return true }
                 let problem = arrtery.Problem { cause, said, until }
-                if is_left_alone(problem) {
+                if cause == .Skipped {
                     store.ask_later(d.title, until)?
                     return true
                 }
@@ -623,7 +623,7 @@ pub fn paint_library(development: bool, home: str) needs { native.Db, arrtery.We
             wait = 20_000
         } catch {
             native.DbError { said, .. } => {
-                log_error("Fetching posters: $said")
+                log_error("Fetching posters failed: $said")
                 wait = 30_000
             }
             // Titles do without for a while.

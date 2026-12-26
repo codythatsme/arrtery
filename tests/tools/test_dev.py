@@ -32,7 +32,7 @@ class Dev(unittest.TestCase):
         code, said = self.dev("test", "tools")
         self.assertEqual(code, 0, said)
         self.assertRegex(said, r"(?m)^ok    tools-test +\d+s  1 tests$")
-        self.assertIn("all is well", said)
+        self.assertIn("all passed", said)
 
     def test_a_failure_shows_why_and_is_not_forgotten(self):
         self.write("tests/tools/test_y.py", "import unittest\nclass Y(unittest.TestCase):\n    def test_bad(self): self.fail('the kettle is empty')\n")

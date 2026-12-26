@@ -54,7 +54,7 @@ fn look(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.Me
     let on = match on {
         .Ok(s) => s.clone()
         .Err(s) => {
-            if is_stopping(s.said) { return }
+            if s.cause == .Stopping { return }
             if m.down_since == 0 { m.down_since = ms }
             m.fails += 1
             m.look_at = ms + v.after_trouble(m.fails, 60_000)
@@ -157,7 +157,7 @@ fn tell(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.Me
         match r {
             .Ok(_) => { m.blind = .None }
             .Err(s) => {
-                if is_stopping(s.said) { return }
+                if s.cause == .Stopping { return }
                 // A folder that no library of theirs looks into: the others were told all the same.
                 if s.cause != .Setup {
                     m.tell_at = ms + v.pace(15_000, 1_000)
@@ -181,7 +181,7 @@ fn tell(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { arrtery.Me
         store.asked(v.id)?
         match r {
             .Err(s) => {
-                if is_stopping(s.said) { return }
+                if s.cause == .Stopping { return }
                 m.tell_at = ms + v.pace(15_000, 1_000)
                 return v.heard(.Some(s))?
             }

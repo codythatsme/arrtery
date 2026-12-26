@@ -126,7 +126,7 @@ impl Form {
             let key = nth(&setting.key, n);
             match setting.input {
                 Input::Switch => drop(self.switch.insert(key, false)),
-                Input::Choice => drop(self.choice.insert(key, setting.of.first().cloned().unwrap_or_default())),
+                Input::Choice => drop(self.choice.insert(key, setting.options.first().map(|o| o.id.clone()).unwrap_or_default())),
                 _ => drop(self.text.insert(key, TextEdit::default())),
             }
         }
@@ -669,9 +669,9 @@ fn asked(l: &Theme, form: &Form, setting: &Setting, n: usize, more: bool, folded
         }
         Input::Choice => {
             let now = form.choice.get(&key).cloned().unwrap_or_default();
-            let answers = setting.of.iter().map(|answer| {
-                let (key, value) = (key.clone(), answer.clone());
-                chip(l, format!("{key}-{answer}"), answer.clone(), *answer == now, move |m: &mut Model| {
+            let answers = setting.options.iter().map(|option| {
+                let (key, value) = (key.clone(), option.id.clone());
+                chip(l, format!("{key}-{value}"), option.label.clone(), option.id == now, move |m: &mut Model| {
                     touched(m);
                     if let Some(choice) = m.form.as_mut().and_then(|f| f.choice.get_mut(&key)) {
                         choice.clone_from(&value);

@@ -62,7 +62,7 @@ class TwoLists(Counting):
         self.assertEqual(self.right("orbital-janitors", id), 11)
         # The people who write no titles were found out by when they post, or by others. Nobody had to be asked.
         self.assertEqual(self.questions(), [])
-        # TMDB's number is known now, for whoever wishes for it by that.
+        # TMDB's number is known now, for whoever requests it by that.
         self.assertIn({"key": "tmdb", "value": str(self.named("orbital-janitors")["tmdb"])}, self.one(id)["ids"])
 
     def test_a_season_that_one_of_them_cuts_in_two(self):

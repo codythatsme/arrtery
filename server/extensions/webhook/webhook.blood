@@ -1,8 +1,5 @@
 namespace webhook
 
-const GUESS: str = "Tell by the address"
-const KINDS: [str; 6] = [GUESS, "Discord", "Slack, Mattermost or similar", "ntfy", "Gotify", "Something else"]
-
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "webhook", name: "Messages", role: .Notifier
@@ -12,7 +9,10 @@ pub fn parts() -> Vec<arrtery.Part> {
                 key: "address", leads: true, label: "Address", input: .Secret, needed: true
                 help: "Discord: channel settings, Integrations, Webhooks. Slack: incoming webhook. ntfy: https://ntfy.sh/our-films. Gotify: server address."
             }
-            arrtery.Setting { key: "kind", label: "Service", input: .Choice { of: KINDS.to_vec() } }
+            arrtery.Setting { key: "kind", label: "Service", input: arrtery.choice([
+                ("auto", "Tell by the address"), ("discord", "Discord"), ("slack", "Slack, Mattermost or similar")
+                ("ntfy", "ntfy"), ("gotify", "Gotify"), ("other", "Something else")
+            ]) }
             arrtery.Setting { key: "key", label: "Key", help: "Gotify: application token. ntfy: access token, if protected.", input: .Secret }
         ]
     }]
@@ -34,11 +34,14 @@ pub layer Webhook(config: arrtery.PartConfig): arrtery.Notifier needs { arrtery.
 @derive(Copy, Eq, Show) enum Kind { Discord, Slack, Ntfy, Gotify, Plain }
 
 fn kind_of(chosen: str, address: str) -> Kind {
-    if chosen == KINDS[1] { return .Discord }
-    if chosen == KINDS[2] { return .Slack }
-    if chosen == KINDS[3] { return .Ntfy }
-    if chosen == KINDS[4] { return .Gotify }
-    if chosen == KINDS[5] { return .Plain }
+    match chosen {
+        "discord" => return .Discord
+        "slack" => return .Slack
+        "ntfy" => return .Ntfy
+        "gotify" => return .Gotify
+        "other" => return .Plain
+        _ => {}
+    }
     let a = std.text.lower(address)
     if a.contains("/api/webhooks/") { return if a.ends_with("/slack") { .Slack } else { .Discord } }
     let from = a.find("://") ?? 0

@@ -7,11 +7,12 @@ namespace app
 @derive(std.Json, Eq, Show) struct Parts { parts: Vec<PartSaid> }
 @derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid>, not_yet: Option<str>, several: Option<str> }
 @derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
-@derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str>, each: bool }
+@derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, options: Vec<OptionSaid>, each: bool }
+@derive(std.Json, Eq, Show) struct OptionSaid { id: str, label: str }
 @derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
 /// `found`: what arrtery found out by itself about settings that were left empty.
 @derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, found: Map<str, str>, problem: Option<ProblemSaid>, list: Option<ListSaid> }
-/// Of a list of wishes: where it begins, and how many titles on it are left alone because of that.
+/// Of a watchlist: where it begins, and how many titles on it are left alone because of that.
 @derive(std.Json, Eq, Show) struct ListSaid { begin: str, passed: u64 }
 @derive(std.Json, Eq, Show) struct ConnectionTest { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<WatchlistSize>, waits: Option<str> = .None, name: Option<str> = .None }
 
@@ -31,14 +32,14 @@ fn PartSaid.of(p: arrtery.Part) -> PartSaid {
     PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None }, not_yet: some_text(p.not_yet), several: some_text(p.several) }
 }
 fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
-    let (input, of): (str, Vec<str>) = match s.input {
+    let (input, options): (str, Vec<OptionSaid>) = match s.input {
         .Text => ("text", [])
         .Secret => ("secret", [])
         .Number => ("number", [])
         .Switch => ("switch", [])
-        .Choice { of } => ("choice", of.clone())
+        .Choice { options } => ("choice", options.map({ o => OptionSaid { id: o.id.clone(), label: o.label.clone() } }))
     }
-    SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, of, each: s.each }
+    SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, options, each: s.each }
 }
 pub fn parts() -> http.Response needs { BundledKeys } { answer(Parts { parts: parts_with(KeySet { tmdb: BundledKeys.tmdb(), opensubtitles: BundledKeys.opensubtitles() }).map({ p => PartSaid.of(p) }) }) }
 
@@ -105,7 +106,7 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 // ---- what somebody sends
 
 /// A connection as it is typed in, checked against the form of its part.
-/// `begin`: what to do with what is on a list of wishes already.
+/// `begin`: what to do with what is on a watchlist already.
 struct ConnectionInput { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str, begin: Option<core.WatchlistStart> = .None }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
@@ -185,7 +186,7 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
             .Text | .Secret => true
             .Number => (try std.num.parse_f64(text)) is .Ok(n) && std.f64.is_finite(n)
             .Switch => text == "true" || text == "false"
-            .Choice { of } => of.contains(text)
+            .Choice { options } => options.any({ o => o.id == text })
         }
         if !fits_input { fail bad(b.key, "${s.label} is not valid") }
         if s.key == "port" && s.input is .Number && !(whole_number(text) >= 1 && whole_number(text) <= 65_535) { fail bad(b.key, "A port is a number from 1 to 65535.") }
@@ -318,7 +319,7 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     for (n, settings) in all {
         let config = config_for(t.part.id, settings, home)?
         word = do_within(TRY_S / all.len(), t.part.id, config, .Try) catch { s => return answer(did_not_work(t.part, settings, s, n)) }
-        if word.problem is .Some(s) && s.cause is .Login | .Offline | .Setup { return answer(did_not_work(t.part, settings, s, n)) }
+        if word.problem is .Some(s) && s.cause is .Login | .Offline | .Setup | .Stopping { return answer(did_not_work(t.part, settings, s, n)) }
         for h in word.hints { if !hints.contains(h) { hints.push(h.clone()) } }
     }
     if word.puts is .Some(p) && nowhere(t.part, p)? is .Some(said) { hints.push(said.clone()) }
@@ -326,7 +327,7 @@ pub fn try_it(req: http.Request, home: str) -> http.Response needs { native.Db, 
     // Paused or full is worth knowing, and it is connected all the same.
     if word.problem is .Some(s) { hints.push(s.said.clone()) }
     let name: Option<str> = if t.part.role is .Source { .Some(call_it(t, store.connections()?.filter({ c => !(t.id is .Some(id) && id == c.connection.id.n) }), word.title)) } else { .None }
-    answer(ConnectionTest { ok: true, said: it_works(t.part), hints, field: .None, list: if t.part.role is .Requests { .Some(measured(word.wishes, word.count, home)?) } else { .None }, waits, name })
+    answer(ConnectionTest { ok: true, said: it_works(t.part), hints, field: .None, list: if t.part.role is .Requests { .Some(measured(word.own_items, word.count, home)?) } else { .None }, waits, name })
 }
 /// Of several things in one connection each is tried by itself, as if it were the only one: so what is wrong is said under
 /// its own fields. Those that are as they were are left out, unless all of them are.

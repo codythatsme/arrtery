@@ -12,7 +12,7 @@ fn a_context(n: u32) -> SearchContext {
     let needed = units.map({ x => x.id })
     SearchContext {
         title: move t, units, needed, choice: Choice { resolution: .P1080, size: .Standard },
-        downloader_statuss: [a_downloader_status(1)], sources: [ConnectionId { n: 9 }, ConnectionId { n: 8 }], now: JAN,
+        downloader_statuses: [a_downloader_status(1)], sources: [ConnectionId { n: 9 }, ConnectionId { n: 8 }], now: JAN,
     }
 }
 /// A fine 1080p copy of the given units, about the size that is wanted.
@@ -45,7 +45,7 @@ test "a good post is taken, and says why" {
 const OTHER_KIND: str = "text/x-other"
 fn of_kind(c: Candidate, kind: str) -> Candidate { Candidate { offer: arrtery.Offer { kind: kind.clone(), ..c.offer.clone() }, ..c.clone() } }
 /// Two downloaders for two kinds, the first for the usual one.
-fn two_kinds() -> SearchContext { SearchContext { downloader_statuss: [a_downloader_status(1), DownloaderStatus { accepts: [OTHER_KIND], ..a_downloader_status(2) }], ..a_context(1) } }
+fn two_kinds() -> SearchContext { SearchContext { downloader_statuses: [a_downloader_status(1), DownloaderStatus { accepts: [OTHER_KIND], ..a_downloader_status(2) }], ..a_context(1) } }
 /// The same for something that came out a dozen years ago.
 fn long_ago(b: SearchContext) -> SearchContext {
     let old = b.clone()
@@ -67,10 +67,10 @@ test "of two kinds the one goes first whose downloader does, and not when that c
     let cs = [near, far].to_vec()
     let b = two_kinds()
     assert names(cs, decide(b, cs)) == ["far", "near"]
-    b.downloader_statuss[0].problem = .Some(arrtery.Problem { cause: .Paused, said: "It is paused." })
+    b.downloader_statuses[0].problem = .Some(arrtery.Problem { cause: .Paused, said: "It is paused." })
     assert names(cs, decide(b, cs)) == ["near", "far"]
     let turned = two_kinds()
-    turned.downloader_statuss.reverse()
+    turned.downloader_statuses.reverse()
     assert names(cs, decide(turned, cs)) == ["near", "far"]
     // What somebody chose of a copy matters more, and so does whether it is likely to come.
     let soft = [with_resolution(cs[1], .Some(.P720)), cs[0].clone()].to_vec()
@@ -257,7 +257,7 @@ test "a post that failed is set aside; missing at one downloader, it may still b
     assert decide(b, [c.clone()])[0].good()
     b.now -= 60
     b.tried = [a_try(.Bad { fault_kind: .Missing }, "one", 1, JAN - 27 * DAY)]
-    b.downloader_statuss.push(a_downloader_status(2))
+    b.downloader_statuses.push(a_downloader_status(2))
     assert decide(b, [c.clone()])[0].good()
     b.tried = [a_try(.Bad { fault_kind: .Damaged }, "one", 1, 5)]
     assert only_no(b, c) is .SetAside { .. }

@@ -21,7 +21,7 @@ pub layer OnTheClock: arrtery.Web, Stopwatch needs { arrtery.Web, std.sys.Clock 
 /// How it answered. What was wrong is on its connection from now on, and whoever minds connections need not ask as well.
 fn hear(c: store.SavedConnection, problem: Option<arrtery.Problem>, hints: Vec<str>) needs { Holding } fails { native.DbError } {
     // Told to stop in the middle of it, every question fails, and that is nobody's fault.
-    if problem is .Some(s) && is_stopping(s.said) { return }
+    if problem is .Some(s) && s.cause == .Stopping { return }
     let id = c.connection.id.n
     CrashGuard.asked(id, problem is .None, Now.running())
     let was = if problem is .None { store.connection(id)? } else { Option<store.SavedConnection>.None }
@@ -65,7 +65,7 @@ fn serve_source(c: store.SavedConnection, hidden: Vec<str>, development: bool) n
     SourceQueues.open(id, true)
     while TaskSignals.open() {
         let wait: Option<u64> = try { serve_once(c, hidden)? } catch { native.DbError { said, .. } => {
-            log_error("Asking ${c.connection.name}: $said")
+            log_error("${c.connection.name}: $said")
             .Some(30)
         } }
         // A mock server moves its clock without telling anybody.
@@ -177,7 +177,7 @@ layer CrashGuarded(id: u64): arrtery.Downloader needs { arrtery.Downloader, nati
 layer CrashGuardedDisk: core.Disk needs { core.Disk, native.Db, Now } {
     fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Problem } {
         let path = "${at.root}/${at.path}"
-        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { fault_kind: .Unfit, said: "Skipped, caused crashes" } }
+        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { fault_kind: .Unfit, said: skipped().said } }
         defer store.opened(path) ?? ()
         core.Disk.probe(at)?
     }
@@ -286,11 +286,11 @@ fn tend_on(c: store.SavedConnection, hidden: Vec<str>, me: str, development: boo
     while TaskSignals.open() {
         let wait: Option<u64> = try { provide { CrashGuarded(id), Redacted(hidden) } { tend_once(c, me, mut w)? } } catch {
             native.DbError { said, .. } => {
-                log_error("Looking after ${c.connection.name}: $said")
+                log_error("Polling ${c.connection.name} failed: $said")
                 .Some(30_000)
             }
             arrtery.Problem { said, .. } => {
-                log_error("Looking after ${c.connection.name}: $said")
+                log_error("Polling ${c.connection.name} failed: $said")
                 .Some(30_000)
             }
         }
@@ -315,9 +315,9 @@ fn tend_once(c: store.SavedConnection, me: str, mut w: PollMemory) -> Option<u64
     if by > 0 { core.clock_moved(c.connection.id, by, now)? }
     let r = core.tend(c.connection.id, me, now, w.back_since(now, Now.running()))
     w.heard(r.met, r.unlisted, now, Now.running())
-    if r.problem is .Some(s) && is_stopping(s.said) { return .None }
+    if r.problem is .Some(s) && s.cause == .Stopping { return .None }
     hear(c, r.problem, r.hints)?
-    if r.ours is .Some(s) && s.said != w.ours { log_error("Looking after ${c.connection.name}: ${s.said}") }
+    if r.ours is .Some(s) && s.said != w.ours { log_error("Polling ${c.connection.name} failed: ${s.said}") }
     w.ours = if r.ours is .Some(s) { s.said.clone() } else { "" }
 
     let was = w.t.clone()
@@ -347,7 +347,7 @@ fn tend_once(c: store.SavedConnection, me: str, mut w: PollMemory) -> Option<u64
 fn look_on(c: store.SavedConnection, mut w: PollMemory) -> u64 needs { Holding, arrtery.Downloader } fails { native.DbError } {
     let was = w.t.clone()
     let (problem, hints): (Option<arrtery.Problem>, Vec<str>) = match (try arrtery.Downloader.look()) { .Ok(v) => (v.problem.clone(), v.hints.clone()), .Err(s) => (.Some(s.clone()), []) }
-    if problem is .Some(s) && is_stopping(s.said) { return IDLE_MS }
+    if problem is .Some(s) && s.cause == .Stopping { return IDLE_MS }
     hear(c, problem, hints)?
     w.t = PolledDownloader { id: was.id, met: was.met || problem is .None, looked: true, problem }
     DownloaderStates.put(w.t)

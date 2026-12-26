@@ -51,9 +51,8 @@ fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbError } {
     let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
     c.settings.lookup("key") ?? ""
 }
-const LEFT_ALONE: str = "Skipped, caused crashes"
-/// Nobody outside was asked, and this one was not looked up on purpose.
-fn is_left_alone(s: arrtery.Problem) -> bool { s.said == LEFT_ALONE }
+/// Asking has crashed arrtery repeatedly, so it is not asked again before `until`.
+fn skipped(until: u64 = 0) -> arrtery.Problem { arrtery.Problem { cause: .Skipped, until, said: "Skipped, caused crashes" } }
 /// What a question is about, in few words.
 fn topic_of(q: Question) -> str {
     match q {
@@ -85,11 +84,11 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
     // What it says of one title may be more than arrtery can read. Then that title is left alone, and not all of them.
     let what = "$part ${topic_of(q)}"
     let until = store.asking_about(id, what, VERSION, Now.seconds()) ?? 0
-    if until > 0 { fail arrtery.Problem { cause: .Unclear, until, said: LEFT_ALONE } }
+    if until > 0 { fail skipped(until) }
     let r = try consult_within(within_s, part, config, q)
     store.asked_about(id, what) ?? ()
     let problem: Option<arrtery.Problem> = if r is .Err(s) { .Some(s.clone()) } else { .None }
-    let news = id > 0 && !(problem is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, problem, [], Now.seconds()) ?? .None) is .Some(_)
+    let news = id > 0 && !(problem is .Some(s) && s.cause == .Stopping) && (store.heard(id, settings, problem, [], Now.seconds()) ?? .None) is .Some(_)
     if news { ChangeFeed.changed(["health", "connections"]) }
     match move r {
         .Ok(x) => x

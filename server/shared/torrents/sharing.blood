@@ -49,23 +49,17 @@ pub fn whole(said: str) -> Option<u64> {
 }
 
 const DAY: u64 = 86_400
-const FAIR: str = "Ratio 1:1"
-const TWICE: str = "Ratio 2:1"
-const FOR_GOOD: str = "Forever"
-const NOT_AT_ALL: str = "None"
-/// `client` is a name such as "Transmission".
-fn as_set(client: str) -> str { "Set in $client" }
 
-/// The one question about it, for the form of every program that shares.
+/// How long to seed. `client` is a name such as "Transmission".
 pub fn setting(client: str) -> arrtery.Setting {
-    arrtery.Setting { key: "share", label: "Seeding", help: "At most 2 weeks, 4 for 2:1, or longer if the site requires it", input: .Choice { of: [FAIR.clone(), TWICE.clone(), as_set(client), FOR_GOOD.clone(), NOT_AT_ALL.clone()] } }
+    arrtery.Setting { key: "share", label: "Seeding", help: "At most 2 weeks, 4 for 2:1, or longer if the site requires it", input: arrtery.choice([("ratio_1", "Ratio 1:1"), ("ratio_2", "Ratio 2:1"), ("client", "Set in $client"), ("forever", "Forever"), ("none", "None")]) }
 }
 pub fn until(choice: str, owed: Owed) -> Until {
-    let theirs = choice.starts_with(as_set(""))
+    let theirs = choice == "client"
     let nobody_asks = owed.ratio is .None && owed.seconds is .None
     if theirs && nobody_asks { return Until { theirs: true } }
-    if choice == FOR_GOOD { return Until {} }
-    let own = if choice == TWICE { Until { ratio: .Some(2_000), seconds: .Some(28 * DAY) } } else if theirs || choice == NOT_AT_ALL { Until { ratio: .Some(0), seconds: .Some(0) } } else { Until { ratio: .Some(1_000), seconds: .Some(14 * DAY) } }
+    if choice == "forever" { return Until {} }
+    let own = if choice == "ratio_2" { Until { ratio: .Some(2_000), seconds: .Some(28 * DAY) } } else if theirs || choice == "none" { Until { ratio: .Some(0), seconds: .Some(0) } } else { Until { ratio: .Some(1_000), seconds: .Some(14 * DAY) } }
     if nobody_asks { return own }
     // A limit that the site said nothing of must not end what it asks for.
     Until { ratio: larger(own.ratio, owed.ratio), seconds: if owed.both { owed.seconds } else { larger(own.seconds, owed.seconds) }, both: owed.both && owed.ratio is .Some(_) && owed.seconds is .Some(_) }

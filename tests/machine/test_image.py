@@ -66,7 +66,7 @@ class Image(Machine):
     def stops_well(self):
         run("docker", "stop", "-t", "15", self.name)
         self.assertEqual(run("docker", "inspect", "-f", "{{.State.ExitCode}}", self.name).strip(), "0", run("docker", "logs", self.name))
-        self.assertIn("arrtery has stopped", run("docker", "logs", self.name))
+        self.assertIn("arrtery stopped", run("docker", "logs", self.name))
 
     def test_from_the_first_start_to_the_second(self):
         self.start("-e", "PUID=1234", "-e", "PGID=2345", "-e", "TZ=Asia/Tokyo", "-e", "UMASK=027")
@@ -81,7 +81,7 @@ class Image(Machine):
         self.assertTrue(self.whose(self.config + "/arrtery.db").startswith("1234:2345 600"))
         soon(lambda: self.whose(self.media + "/films/.arrtery-folder").startswith("1234:2345"), what="our file in the folder")
         # A command beside it is the same user, so nothing is left that the server cannot read.
-        self.assertIn("Everything arrtery knows is in", run("docker", "exec", self.name, "arrtery", "backup"))
+        self.assertIn("Backup written: ", run("docker", "exec", self.name, "arrtery", "backup"))
         backups = os.path.join(self.config, "backups")
         for f in run("sudo", "ls", backups).split():
             self.assertTrue(self.whose(os.path.join(backups, f)).startswith("1234:2345"), f)

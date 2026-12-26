@@ -89,7 +89,7 @@ pub fn mind(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, 
             }
             mind_all(home)?
         } catch {
-            native.DbError { said, .. } => log_error("Asking how the connections are: $said")
+            native.DbError { said, .. } => log_error("Connection check failed: $said")
             ApiError { said, .. } => log_error(said)
         }
         // Short steps, because the mock server moves the clock.
@@ -108,8 +108,6 @@ fn too_dangerous(id: u64) -> Option<arrtery.Problem> needs { native.Db, Now } fa
 fn log_how(name: str, problem: Option<arrtery.Problem>, before: str) needs { std.sys.Stdio, std.sys.Clock } {
     if problem is .Some(s) { if s.said != before { log_error("$name: ${s.said}") } } else if before != "" { log_info("$name: fixed") }
 }
-/// An extension may have put words of its own around it.
-fn is_stopping(said: str) -> bool { said.contains(native.STOPPING) }
 
 fn mind_all(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError } {
     // Nobody is asked anything before somebody lives here.
@@ -137,7 +135,7 @@ fn mind_all(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, 
         }
         store.asked(id)?
         // Told to stop in the middle of it, every question fails, and that is nobody's fault.
-        if problem is .Some(s) && is_stopping(s.said) { return }
+        if problem is .Some(s) && s.cause == .Stopping { return }
         CrashGuard.asked(id, problem is .None, Now.running())
         // Somebody may have asked it for something real meanwhile, and knows better how it is.
         if !(store.connection(id)? is .Some(x) && x.connection.problem == c.connection.problem) { continue }

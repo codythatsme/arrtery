@@ -45,7 +45,7 @@ priv fn seek(tonight: bool, development: bool) needs { Seeking } {
             if rest == 0 { if tonight || development { 1 } else { AT_LEISURE_MS } } else { std.num.min(rest, if development { 1 } else { 600 }) * 1_000 }
         } catch {
             native.DbError { said, .. } | arrtery.Problem { said, .. } => {
-                log_error("Looking for what is wanted: $said")
+                log_error("Finding missing episodes and films failed: $said")
                 30_000
             }
         }
@@ -128,7 +128,7 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbError, arr
 /// What the seeker goes by besides the titles themselves.
 fn sign_of(a: store.SummaryContext) -> str needs { DryRun } {
     let out = "${a.films}|${a.shows}|${std.text.join(a.away, " ")}|${DryRun.only()}"
-    for d in a.downloader_statuss { out.push("|${d.id.n} ${d.met} ${d.problem.is_some()}") }
+    for d in a.downloader_statuses { out.push("|${d.id.n} ${d.met} ${d.problem.is_some()}") }
     out
 }
 /// What was in the way of a title is known by now, or somebody was asked about it. Whose it turned out to be does not matter.
@@ -175,7 +175,7 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
     let p = purpose(f, a, now)
     if s.tonight {
         forget_answered(f, p)?
-        if !DryRun.only() && a.downloads.any({ o => o.is_live() }) && core.hurry(context_of(f, a, all, p, now)?)? > 0 { for d in a.downloader_statuss { TaskSignals.wake("downloader ${d.id.n}") } }
+        if !DryRun.only() && a.downloads.any({ o => o.is_live() }) && core.hurry(context_of(f, a, all, p, now)?)? > 0 { for d in a.downloader_statuses { TaskSignals.wake("downloader ${d.id.n}") } }
     }
     // What came in by itself is sorted by whoever is here for tonight, for everything there is.
     let mine = p.only({ u => fresh || (u == .Now) == s.tonight })
@@ -208,8 +208,8 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
     let ready = mine.units().filter({ u => fresh || known_good(f, u, now) })
     if !ready.is_empty() && !held.is_empty() {
         let b = context_of(f, a, all, mine.among(ready), now)?
-        b.downloader_statuss = lines_for(b.downloader_statuss, f.title.id, s.tonight)?
-        if b.downloader_statuss.all({ d => d.room == 0 }) { return DueSearches { next: now + 60 } }
+        b.downloader_statuses = lines_for(b.downloader_statuses, f.title.id, s.tonight)?
+        if b.downloader_statuses.all({ d => d.room == 0 }) { return DueSearches { next: now + 60 } }
         let o = download_from(b, held, f)?
         if fresh { improve(f, ab, all, now)? }
         store.keep_search_records(turns_after(f, mine.units(), o.placed.left))?
@@ -378,7 +378,7 @@ fn purpose(f: store.TitleRecord, a: core.TitleState, now: u64) -> Purpose {
     let p = Purpose { all: [] }
     for u in f.units {
         if needed.contains(u.id) { p.all.push(Wanted { unit: u.id, urgency: core.urgency(f.title, u, f.around.requests, u.season() == first, now), again: false }) }
-        else if a.again.contains(u.id) && is_in_sight(a, u.id) && core.needs_more(u.id, a.downloads, a.downloader_statuss, now) && core.resting(f.title, u, a, now) is .None && !a.picks.any({ k => k.units.contains(u.id) }) { p.all.push(Wanted { unit: u.id, urgency: .Now, again: true }) }
+        else if a.again.contains(u.id) && is_in_sight(a, u.id) && core.needs_more(u.id, a.downloads, a.downloader_statuses, now) && core.resting(f.title, u, a, now) is .None && !a.picks.any({ k => k.units.contains(u.id) }) { p.all.push(Wanted { unit: u.id, urgency: .Now, again: true }) }
     }
     p
 }
@@ -395,10 +395,10 @@ fn next_moment(f: store.TitleRecord, a: core.TitleState, now: u64) -> u64 {
     next
 }
 /// The downloaders, each with the room there is in its line for this title.
-fn lines_for(downloader_statuss: Vec<core.DownloaderStatus>, t: core.TitleId, tonight: bool) -> Vec<core.DownloaderStatus> needs { core.DownloadStore } fails { arrtery.Problem } {
+fn lines_for(downloader_statuses: Vec<core.DownloaderStatus>, t: core.TitleId, tonight: bool) -> Vec<core.DownloaderStatus> needs { core.DownloadStore } fails { arrtery.Problem } {
     let waiting = core.DownloadStore.running(.None)?.filter({ o => o.stage == .Asked && (!tonight || o.urgency == .Now) })
     let line = if tonight { LINE_TONIGHT } else { LINE }
-    downloader_statuss.map({ d => {
+    downloader_statuses.map({ d => {
         let there = waiting.filter({ o => o.downloader == d.id })
         let mine = there.count({ o => o.title == t })
         core.DownloaderStatus { room: std.num.min(line - std.num.min(line, there.len()), LINE_EACH - std.num.min(LINE_EACH, mine)), ..d.clone() }
@@ -413,7 +413,7 @@ fn context_of(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConn
     core.SearchContext {
         title: f.title.clone(), units: f.units.clone(), needed: p.all.filter({ w => !w.again }).map({ w => w.unit }), again: p.all.filter({ w => w.again }).map({ w => w.unit }), early
         urgent: p.all.map({ w => core.Urgent { unit: w.unit, urgency: w.urgency } }), have: f.around.files.clone(), choice: store.quality()?.of(kind, f.title.choice), advanced: store.advanced()?
-        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), downloader_statuss: a.downloader_statuss.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
+        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), downloader_statuses: a.downloader_statuses.clone(), sources: all.filter({ c => is_source(c) }).map({ c => c.connection.id }), space: space_for(kind)?, now
     }
 }
 /// What the names of posts mean for a title.
@@ -517,7 +517,7 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
     let a = ab.around(f.title.name.kind, f.around)
     let p = purpose(f, a, now).among(q.units)
     let b = context_of(f, a, all, p, now)?
-    b.downloader_statuss = lines_for(b.downloader_statuss, q.title, q.urgency == .Now)?
+    b.downloader_statuses = lines_for(b.downloader_statuses, q.title, q.urgency == .Now)?
     let o = download_from(b, OfferCache.of(id, now), f)?
     let search_records: Vec<core.SearchRecord> = []
     let open: Vec<core.UnitId> = []
@@ -555,7 +555,7 @@ fn has_enough(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.Sav
 /// Something good is there and was not ordered. Why, and what happens next.
 fn waiting_search_record(h: core.SearchRecord, placed: core.StartedDownloads, a: core.TitleState, u: core.UnitId, now: u64) -> core.SearchRecord {
     if placed.left.contains(u) { return core.SearchRecord { turn: true, ..h.clone() } }
-    if a.downloader_statuss.find({ d => !d.met }) is .Some(d) && !a.downloader_statuss.any({ x => x.met }) {
+    if a.downloader_statuses.find({ d => !d.met }) is .Some(d) && !a.downloader_statuses.any({ x => x.met }) {
         return core.SearchRecord { turn: true, said: "Found, waiting for ${name_in(a.names, d.id)}", ..h.clone() }
     }
     let why = if placed.problems.get_view(0) is .Some(s) { s.said.clone() } else { "No longer available" }
@@ -624,12 +624,12 @@ fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedC
     if by_itself && a.nowhere != "" { return }
     b.advanced.replace_by_itself = true
     let candidates = candidates_in(OfferCache.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) }), matcher_of(f)?)
-    let good = core.decide(b, candidates).filter({ v => v.good() && v.replaces && v.units.all({ u => core.needs_more(u, a.downloads, a.downloader_statuss, now) && !a.picks.any({ k => k.units.contains(u) }) }) })
+    let good = core.decide(b, candidates).filter({ v => v.good() && v.replaces && v.units.all({ u => core.needs_more(u, a.downloads, a.downloader_statuses, now) && !a.picks.any({ k => k.units.contains(u) }) }) })
     if good.is_empty() { return }
     if by_itself {
-        b.downloader_statuss = lines_for(b.downloader_statuss, f.title.id, false)?
+        b.downloader_statuses = lines_for(b.downloader_statuses, f.title.id, false)?
         let placed = core.order_best(mut b, candidates, good)?
-        for d in a.downloader_statuss { if !placed.downloads.is_empty() { TaskSignals.wake("downloader ${d.id.n}") } }
+        for d in a.downloader_statuses { if !placed.downloads.is_empty() { TaskSignals.wake("downloader ${d.id.n}") } }
         if !placed.downloads.is_empty() { ChangeFeed.changed(["downloads", "title:${f.title.id.n}", "news"]) }
         return
     }
@@ -697,8 +697,8 @@ fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u6
     for p in store.picks()? {
         // Nothing is ordered before a downloader was looked at once. Right after a start that is a matter of a moment, and one
         // that does not answer makes itself heard when it does.
-        if !ab.downloader_statuss.is_empty() && !ab.downloader_statuss.any({ d => d.met }) {
-            wait = if DownloaderStates.all().len() < ab.downloader_statuss.len() || DownloaderStates.all().any({ t => !t.looked }) { 1 } else { 60 }
+        if !ab.downloader_statuses.is_empty() && !ab.downloader_statuses.any({ d => d.met }) {
+            wait = if DownloaderStates.all().len() < ab.downloader_statuses.len() || DownloaderStates.all().any({ t => !t.looked }) { 1 } else { 60 }
             continue
         }
         if p.next > now && p.next < now + PICK_KEPT {
@@ -709,7 +709,7 @@ fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u6
         if f.removed { store.drop_pick(p.id)?; continue }
         let units = p.units.filter({ u => f.units.any({ x => x.id == u }) })
         let r = if units.is_empty() { PickResult { gone: "No longer in the episode list" } } else { take_pick(p, units, f, ab, all, now)? }
-        if is_stopping(r.gone) || is_stopping(r.waits) { return wait }
+        if r.stopping { return wait }
         if r.waits != "" && now < p.at + PICK_KEPT {
             // Trouble on our side never counts against it. What they chose is still what they want.
             let next = std.num.max(now + PICK_GAPS[std.num.min(p.tries, 6)], std.num.min(r.until, now + 86_400))
@@ -730,7 +730,7 @@ fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u6
     wait
 }
 /// `gone`: why it can never be had. `waits`: why not now, and `until`: when that is over. All empty: it is ordered.
-struct PickResult { gone: str = "", waits: str = "", until: u64 = 0 }
+struct PickResult { gone: str = "", waits: str = "", until: u64 = 0, stopping: bool = false }
 /// At the source it was found at, and then at any other that lists the very same upload.
 fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) -> PickResult needs { Seeking } fails { native.DbError } {
     let a = ab.around(f.title.name.kind, f.around)
@@ -755,6 +755,7 @@ fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: s
             arrtery.Problem { cause, said, until } => problem = .Some(arrtery.Problem { cause, said, until })
         }
         let .Some(s) = problem else { return PickResult {} }
+        if s.cause == .Stopping { return PickResult { stopping: true } }
         if r.waits == "" || s.until < r.until { r = PickResult { waits: s.said.clone(), until: s.until } }
         // What is in the way here is in the way wherever it comes from.
         if s.cause is .Storage | .Setup { return r }
@@ -778,7 +779,7 @@ pub fn fill_pages() needs { Seeking } {
             if !TaskSignals.open() { return }
             let problem: Option<arrtery.Problem> = try { look_for_page(core.UnitId { n: unit })? } catch {
                 native.DbError { said, .. } => {
-                    log_error("Looking for copies: $said")
+                    log_error("Search failed: $said")
                     .Some(arrtery.Problem { cause: .Unclear, said })
                 }
             }

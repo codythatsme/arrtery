@@ -44,7 +44,7 @@ pub struct NewConnection {
     pub settings: BTreeMap<String, String>,
     /// From signing in elsewhere: the server fills in what that earned.
     pub ticket: Option<String>,
-    /// Of a list of wishes: what counts of it. See `ListOf`.
+    /// Of a watchlist: what counts of it. See `ListOf`.
     pub begin: Option<String>,
     /// What it is called here. The server knows a name for most of them.
     pub name: Option<String>,

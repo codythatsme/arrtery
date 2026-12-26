@@ -82,7 +82,7 @@ fn back_up(home: str, p: store.BackupPlan) needs { native.Db, DryRun, native.C, 
         throw_old_away(folder, p.keep)
         ""
     } catch { StartupError { said } => said }
-    if problem != "" && problem != p.problem { log_error("Making a backup: $problem") }
+    if problem != "" && problem != p.problem { log_error("Backup failed: $problem") }
     if problem == "" && p.problem != "" { log_info("Backups work again") }
     store.backed_up(now, problem)?
     ChangeFeed.changed(["backups", "health"])
@@ -155,27 +155,27 @@ fn back_up_now(home: str) -> http.Response needs { native.Db, DryRun, native.C, 
 
 // ---- by hand
 
-const HOLDS_KEYS: str = "It has the keys and passwords of everything you connected, so keep it where only you can read it."
+const HOLDS_KEYS: str = "It contains the keys and passwords of your connections. Keep it private."
 
 fn backup_by_hand(home: str, to: Option<str>) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
     its_folder(home)?
     let file = provide { native.Db.Open("$home/arrtery.db", .{ read_only: true, readers: 1 }), native.Disk.Real, Now.Of("") } {
-        if !store.is_arrterys()? { fail StartupError { said: "$home/arrtery.db is not arrtery's." } }
+        if !store.is_arrterys()? { fail StartupError { said: "$home/arrtery.db is not an arrtery database." } }
         let name = name_of_moment(Now.seconds(), Now.zone())
         let there = match to {
             .Some(t) if t != "" => if follows_to_folder(t) { "${without_slash(t)}/$name" } else { t.clone() }
             _ => "${ready_folder(home, store.backup_plan()?.folder)?}/$name"
         }
-        if std.sys.Fs.exists(there) ?? false { fail StartupError { said: "There is a $there already. Nothing was written over." } }
+        if std.sys.Fs.exists(there) ?? false { fail StartupError { said: "$there already exists." } }
         copy_checked(there)?
         there
     } catch {
         native.DbError { said, .. } => fail StartupError { said }
         StartupError { said } => fail StartupError { said }
     }
-    say("Everything arrtery knows is in $file (${size_said(file)}).")
+    say("Backup written: $file (${size_said(file)})")
     say(HOLDS_KEYS)
-    say("Your films and shows are not in it. To put it back: arrtery restore ${quoted(file)}")
+    say("Films and shows are not included. Restore: arrtery restore ${quoted(file)}")
     0
 }
 fn follows_to_folder(path: str) -> bool needs { std.sys.Fs } { (try follow(path)) is .Ok(s) && s.kind == .Dir }
@@ -199,12 +199,12 @@ fn only_looks_in(db: str) -> Option<bool> needs { std.sys.Host, native.C } {
 /// Puts one back. Everything is made ready and proven beside the old database before anything of that is touched, and what
 /// was there stays under another name.
 fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
-    if !(std.sys.Fs.exists(file) ?? false) { fail StartupError { said: "There is no $file." } }
+    if !(std.sys.Fs.exists(file) ?? false) { fail StartupError { said: "$file not found." } }
     if std.sys.Fs.exists(home) ?? false { not_somebody_elses(home)? }
     let lock = take_home(home)?
     defer std.sys.Fs.close_quiet(move lock)
     let (db, fresh) = ("$home/arrtery.db", "$home/arrtery.db.restoring")
-    if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail StartupError { said: "That is the database arrtery uses already." } }
+    if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail StartupError { said: "That is the database in use." } }
     // Whoever wanted nothing touched still wants that. It is no fact that an older database knows better.
     let there = std.sys.Fs.exists(db) ?? true
     let looked: Option<bool> = if there { only_looks_in(db) } else { .Some(false) }
@@ -213,8 +213,8 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
         provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
             let wrong = store.wrong_with_it()?
-            if wrong != "" { fail StartupError { said: "$file is damaged: $wrong. Nothing was changed. Try an older one." } }
-            if !store.is_laid_out()? { fail StartupError { said: "$file is not a backup that this arrtery can use. Nothing was changed." } }
+            if wrong != "" { fail StartupError { said: "$file is damaged: $wrong. Nothing was changed. Try an older backup." } }
+            if !store.is_laid_out()? { fail StartupError { said: "$file is not a backup this version can use. Nothing was changed." } }
             native.backup(fresh)?
         }
         let pictures: Vec<str> = []
@@ -224,9 +224,9 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             let h = store.holds()?
             let looked_then = store.setting(ONLY_LOOK)? is .Some(_)
             if looked == .Some(true) && !looked_then { store.set(ONLY_LOOK, "yes")? }
-            say("In $file are ${h.titles} titles, ${h.files} videos that were in your folders, and ${h.connections} connections.")
-            if store.owner()? is .Some(o) { say("You sign in as ${o.name}, with the password you had then. Every browser is signed out, also those that were signed in then.") }
-            if !keys.is_empty() { say("These keys of other programs work again, also if you had ended one of them since: ${std.text.join(keys, ", ")}. Settings has them.") }
+            say("$file: ${h.titles} titles, ${h.files} videos, ${h.connections} connections")
+            if store.owner()? is .Some(o) { say("Sign in as ${o.name} with the password from the backup. All browsers are signed out.") }
+            if !keys.is_empty() { say("API keys from the backup work again, including any revoked since: ${std.text.join(keys, ", ")}") }
             match looked {
                 .Some(true) => if !looked_then { say("Dry run stays on. It was off in the backup.") }
                 .Some(false) => if looked_then { say("Dry run is on, as in the backup.") }
@@ -234,7 +234,7 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
             }
             h
         }
-        if std.sys.Fs.exists("$fresh-wal") ?? true { fail StartupError { said: "The copy could not be finished. Nothing was changed. Is the disk full?" } }
+        if std.sys.Fs.exists("$fresh-wal") ?? true { fail StartupError { said: "Copy not finished. Nothing was changed. Check the free disk space." } }
         let aside = ""
         if std.sys.Fs.exists(db) ?? true {
             let front = "$home/arrtery-replaced-${stamp(Now.seconds(), Now.zone())}"
@@ -252,15 +252,15 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         }
         native.Disk.rename(fresh, db, true)?
         native.Disk.settle(home)?
-        if held.last is .Some(at) { say("The last thing it remembers is of ${day_text(at / 86_400)}. Whatever changed in your folders since then, arrtery finds by itself.") }
+        if held.last is .Some(at) { say("Backup from ${day_text(at / 86_400)}. Later changes in your folders are found automatically.") }
         aside
     } catch {
         native.DbError { said, .. } => fail StartupError { said: "$said Nothing was changed." }
         native.DiskError { said, .. } => fail StartupError { said }
         StartupError { said } => fail StartupError { said }
     }
-    if aside != "" { say("What was there before is in $aside. It has your keys too: delete it when you do not need it any more.") }
-    say("Now start arrtery.")
+    if aside != "" { say("The replaced database is in $aside. It contains your keys: delete it when no longer needed.") }
+    say("Done. Start arrtery.")
     0
 }
 
@@ -272,8 +272,8 @@ fn way_back(home: str) -> str needs { std.sys.Fs } {
     for e in std.sys.Fs.list(folder) ?? [] { if e.kind == .File && is_backup(e.name) { all.push(e.name.clone()) } }
     // The moment is in the name, so that the alphabet sorts them. One made by hand goes behind that of its day.
     all.sort()
-    let command = if all.try_pop() is .Some(name) { "The newest backup in arrtery's own folder: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)}" } else { "There is no backup in $folder. If you have one elsewhere: arrtery restore FILE --home ${quoted(home)}" }
-    "Nothing in your folders is lost. $command If you named another folder for backups in Settings, there may be a newer one."
+    let command = if all.try_pop() is .Some(name) { "Restore the newest backup: arrtery restore ${quoted("$folder/$name")} --home ${quoted(home)}" } else { "No backup in $folder. Restore another: arrtery restore FILE --home ${quoted(home)}" }
+    "Your library is not affected. $command There may be a newer one if you set another backup folder."
 }
 /// Whether there is no log beside a database. After arrtery was killed there is one, and a sound database takes it in when
 /// it is opened and closed. A damaged one is not touched: what is in its log may be all that somebody can still save.

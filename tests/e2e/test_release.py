@@ -35,7 +35,7 @@ class Release(E2E):
 
     def test_nothing_in_the_environment_makes_it_a_development_build(self):
         # The harness gave it a mock server and its clock. It takes no notice.
-        self.assertNotIn("for development", self.server.tail())
+        self.assertNotIn("(development)", self.server.tail())
         self.assertEqual(call(self.server.port, "POST", "/dev/ask", {"url": "https://api.tvmaze.com/"}, {"X-Arrtery": "1"}).status, 404)
         self.assertEqual(call(self.server.port, "GET", "/dev/asked").status, 404)
 
@@ -103,8 +103,8 @@ class Shipped(E2E):
         self.assertIn(head[:12], self.told("version"))
         # Nobody has connected anything, so these two are all it ever wants to talk to by itself.
         said = self.told("check", ends=1)
-        self.assertIn("is running, and answers", said)
-        self.assertIn("WRONG  TVmaze: Cannot find api.tvmaze.com. Check the address and your DNS.", said)
+        self.assertIn("Server running at", said)
+        self.assertIn("ERROR  TVmaze: Cannot find api.tvmaze.com. Check the address and your DNS.", said)
         # 192.0.2.1 is nobody: it only finds out which way a packet to somewhere would leave, and sends none.
         self.assertEqual(set(self.server.wanted()) - {"api.themoviedb.org", "192.0.2.1"}, {"api.tvmaze.com"})
         self.told("backup")
@@ -183,7 +183,7 @@ class Unpacked(E2E):
         self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
         self.assertEqual(self.everything(), was)
         # And there somebody has forgotten the password.
-        password = re.search(r"password is:\s+(\S+)", self.told("owner", "reset")).group(1)
+        password = re.search(r"New password: (\S+)", self.told("owner", "reset")).group(1)
         self.assertFalse(self.api("GET", "/api/state")["signed_in"])
         self.api("POST", "/api/session", {"name": "rowan", "password": password})
         self.assertEqual(self.everything(), was)

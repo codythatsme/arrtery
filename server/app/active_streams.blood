@@ -1,4 +1,4 @@
-/// The loops that stay with one connection each: with a media server, with a list of wishes, with a messenger, with a subtitle site. One that
+/// The loops that stay with one connection each: with a media server, with a watchlist, with a messenger, with a subtitle site. One that
 /// hangs keeps nobody waiting but itself. Beside them, the small chores that belong to none of them.
 namespace app
 
@@ -87,7 +87,7 @@ fn ConnectionConfig.may_ask(v: ConnectionConfig) -> bool needs { native.Db, Now,
 }
 /// Says how it went, so that Settings tells the truth and nobody else has to ask.
 fn ConnectionConfig.heard(v: ConnectionConfig, problem: Option<arrtery.Problem>) needs { native.Db, Now, ChangeFeed, CrashGuard, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
-    if problem is .Some(s) && is_stopping(s.said) { return }
+    if problem is .Some(s) && s.cause == .Stopping { return }
     CrashGuard.asked(v.id, problem is .None, Now.running())
     let .Some(before) = store.heard(v.id, v.settings, problem, [], Now.seconds())? else { return }
     log_how(v.name, problem, before)
@@ -110,7 +110,7 @@ pub fn keep_company(development: bool, home: str) needs { ActiveStreams, native.
                     for c in store.connections()? { if part_of(c.connection.part) is .Some(p) && has_a_loop(p.role) && ActiveStreams.sit_with(c.connection.id.n) { new.push(c.connection.id.n) } }
                     do_chores(mut chores, development)?
                 }
-            } catch { native.DbError { said, .. } => log_error("Keeping an eye on what people watch and ask for: $said") }
+            } catch { native.DbError { said, .. } => log_error("Syncing playback and requests failed: $said") }
             for i in 0..new.len() {
                 let id: u64 = new[i]
                 all.push_linear(fork { visit(id, development, home) })

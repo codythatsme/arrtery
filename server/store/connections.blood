@@ -35,7 +35,7 @@ pub fn connect(part: str, name: str, settings: Map<str, str>, now: u64) -> u64 n
     let text = std.json.encode(settings)
     native.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT $part, $name, $text, coalesce(max(place), 0) + 1, $now FROM connection")?.id.to_u64()
 }
-/// The same for a list of wishes. Its first look must not come before the owner's word about what is on it.
+/// The same for a watchlist. Its first look must not come before the owner's word about what is on it.
 pub fn connect_list(part: str, name: str, settings: Map<str, str>, how: core.WatchlistStart, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
     let text = std.json.encode(settings)
     native.write { mut tx =>
@@ -62,7 +62,7 @@ pub fn disconnect(id: u64, left: str = "") needs { native.Db } fails { native.Db
         if left != "" { set_within(mut tx, "$LEFT$id", left)? }
         tx.run(sql"DELETE FROM connection WHERE id = $id")?
         // Subtitles that were picked there cannot be had any more.
-        let _ = tx.run(sql"DELETE FROM text_watchlist_item WHERE what = 'take' AND connection = $id")?
+        let _ = tx.run(sql"DELETE FROM subtitle_answer WHERE what = 'take' AND connection = $id")?
     }?
 }
 const LEFT: str = "left by "
@@ -111,9 +111,10 @@ pub fn heard(id: u64, with: Map<str, str>, problem: Option<arrtery.Problem>, hin
     if same { .None } else if was.connection.problem is .Some(s) { .Some(s.said.clone()) } else { .Some("") }
 }
 
-const CAUSES: [(str, arrtery.Cause); 8] = [
+const CAUSES: [(str, arrtery.Cause); 10] = [
     ("turn", .Turn), ("supply", .Supply), ("paused", .Paused), ("storage", .Storage)
     ("login", .Login), ("offline", .Offline), ("setup", .Setup), ("unclear", .Unclear)
+    ("stopping", .Stopping), ("skipped", .Skipped)
 ]
 /// The same words in the database and in the API.
 pub fn cause_word(cause: arrtery.Cause) -> str {

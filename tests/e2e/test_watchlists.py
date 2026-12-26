@@ -10,7 +10,7 @@ from harness import ROOT
 from test_watching import Sofa
 
 
-class Wishes(Sofa):
+class Watchlists(Sofa):
     def setUp(self):
         super().setUp()
         self.known()
@@ -37,7 +37,7 @@ class Wishes(Sofa):
         return next((r for r in self.api("GET", "/api/requesters")["requesters"] if r["name"] == name), None)
 
 
-class Wishing(Wishes):
+class WatchlistRequests(Watchlists):
     def test_friends_are_asked_about_and_the_owner_is_not(self):
         self.mock("watchlist", who="rowan", title="marrow-and-tin")
         self.mock("watchlist", who="imke", title="moth-department")
@@ -280,7 +280,7 @@ class Wishing(Wishes):
         self.assertEqual(len(self.names()), 1)
 
 
-class Shapes(Wishes):
+class Shapes(Watchlists):
     fits = test_connections.Contract.fits
 
     def test_every_answer_about_people_fits_its_example(self):
@@ -306,11 +306,11 @@ class Shapes(Wishes):
         self.assertGreater(seen, 12)
 
 
-class Messages(Wishes):
-    EVERYTHING, NEEDS, READY = "Everything worth knowing", "Only when arrtery needs you", "Only when something is ready to watch"
+class Messages(Watchlists):
+    EVERYTHING, NEEDS, READY = "all", "problems", "ready"
 
     def messenger(self, name, tell=None):
-        body = {"part": "webhook", "name": name, "settings": dict({"address": self.mock.address + "/hook/" + name, "kind": "Something else"}, **({"tell": tell} if tell else {}))}
+        body = {"part": "webhook", "name": name, "settings": dict({"address": self.mock.address + "/hook/" + name, "kind": "other"}, **({"tell": tell} if tell else {}))}
         self.api("POST", "/api/connections", body)
         # It hears of what comes from now on, so wait until it listens.
         def listens():
@@ -328,7 +328,7 @@ class Messages(Wishes):
     def quiet_for(self, how="2m"):
         self.mock("clock", advance=how)
 
-    def test_several_wishes_are_one_message_and_none_comes_twice(self):
+    def test_several_requests_are_one_message_and_none_comes_twice(self):
         self.messenger("all")
         self.messenger("needs", self.NEEDS)
         for t in ("moth-department", "grandmother-moon", "marrow-and-tin"):

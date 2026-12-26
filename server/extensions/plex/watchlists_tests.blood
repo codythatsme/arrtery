@@ -7,7 +7,7 @@ fn posted(question: Question, answer: str) -> arrtery.Exchange {
 }
 fn whole(key: str, inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/metadata/$key", "{\"MediaContainer\": {\"Metadata\": [{$inside}]}}") }
 fn own(inside: str) -> arrtery.Exchange { asked("$DISCOVER/library/sections/watchlist/all", "{\"MediaContainer\": {$inside}}") }
-fn wishes_of(uuid: str, after: Option<str>) -> Question { Question { query: WISHES, variables: Variables { uuid: .Some(uuid.clone()), first: .Some(100), after: after.clone() } } }
+fn watchlist_query(uuid: str, after: Option<str>) -> Question { Question { query: WATCHLIST_QUERY, variables: Variables { uuid: .Some(uuid.clone()), first: .Some(100), after: after.clone() } } }
 const ONE: str = "\"totalSize\": 1, \"Metadata\": [{\"ratingKey\": \"aa1\", \"type\": \"movie\", \"title\": \"Two Moons\", \"year\": 2022}]"
 
 test "what somebody and their friends would like, with the names others know it by" {
@@ -18,30 +18,30 @@ test "what somebody and their friends would like, with the names others know it 
         arrtery.Exchange { sends: page(0, 40), ..own("\"totalSize\": 2, \"Metadata\": [{\"ratingKey\": \"aa1\", \"type\": \"movie\", \"title\": \"Two Moons\", \"year\": 2022}]") }
         arrtery.Exchange { sends: page(1, 40), ..own("\"totalSize\": 2, \"Metadata\": [{\"ratingKey\": \"bb2\", \"type\": \"show\", \"title\": \"Moth Department\", \"year\": 2021}]") }
         posted(Question { query: FRIENDS }, "{\"data\": {\"allFriendsV2\": [{\"user\": {\"id\": \"u-imke\", \"username\": \"imke\"}}, {\"user\": {\"id\": \"u-shy\", \"username\": \"shy\"}}]}}")
-        posted(wishes_of("u-imke", .None), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [{\"id\": \"aa1\", \"title\": \"Two Moons\", \"type\": \"MOVIE\"}], \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}}}}}")
-        posted(wishes_of("u-imke", .Some("c1")), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [{\"id\": \"cc3\", \"title\": \"Gone\", \"type\": \"SHOW\"}], \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}}}}}")
-        posted(wishes_of("u-shy", .None), "{\"data\": {\"user\": null}}")
+        posted(watchlist_query("u-imke", .None), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [{\"id\": \"aa1\", \"title\": \"Two Moons\", \"type\": \"MOVIE\"}], \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}}}}}")
+        posted(watchlist_query("u-imke", .Some("c1")), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [{\"id\": \"cc3\", \"title\": \"Gone\", \"type\": \"SHOW\"}], \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}}}}}")
+        posted(watchlist_query("u-shy", .None), "{\"data\": {\"user\": null}}")
         whole("aa1", "\"year\": 2022, \"Guid\": [{\"id\": \"tmdb://9000008\"}]")
         whole("bb2", "\"year\": 2021, \"Guid\": [{\"id\": \"tvdb://8900010\"}]")
         arrtery.Exchange { url: "$DISCOVER/library/metadata/cc3", status: 404 }
         // Five minutes later. Whose account it is and who the friends are is known, and one of the two has a turn.
-        own(ONE), posted(wishes_of("u-imke", .None), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [], \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}}}}}")
+        own(ONE), posted(watchlist_query("u-imke", .None), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [], \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}}}}}")
     ]), Watchlists(set()) } {
         let moons = arrtery.Name { kind: .Film, title: "Two Moons", year: .Some(2022), ids: [pair("tmdb", "9000008")] }
-        assert arrtery.Watchlist.wishes()? == [
+        assert arrtery.Watchlist.items()? == [
             arrtery.WatchlistItem { key: "u-robin aa1", who: robin.clone(), name: moons.clone() }
             arrtery.WatchlistItem { key: "u-robin bb2", who: robin.clone(), name: arrtery.Name { kind: .Show, title: "Moth Department", year: .Some(2021), ids: [pair("tvdb", "8900010")] } }
             arrtery.WatchlistItem { key: "u-imke aa1", who: imke.clone(), name: moons.clone() }
             arrtery.WatchlistItem { key: "u-imke cc3", who: imke.clone(), name: arrtery.Name { kind: .Show, title: "Gone" } }
         ]
-        assert arrtery.Watchlist.wishes()? == [arrtery.WatchlistItem { key: "u-robin aa1", who: robin.clone(), name: moons.clone() }]
+        assert arrtery.Watchlist.items()? == [arrtery.WatchlistItem { key: "u-robin aa1", who: robin.clone(), name: moons.clone() }]
         assert arrtery.Canned.unmet() == []
     }
 }
 
 fn trouble(k: arrtery.PartConfig, all: Vec<arrtery.Exchange>) -> arrtery.Problem {
     provide { arrtery.Web.Canned(all), Watchlists(k) } {
-        match (try arrtery.Watchlist.wishes()) { .Ok(w) => problem(.Unclear, "${w.len()} wishes"), .Err(s) => s.clone() }
+        match (try arrtery.Watchlist.items()) { .Ok(w) => problem(.Unclear, "${w.len()} items"), .Err(s) => s.clone() }
     }
 }
 test "a list is whole or it is a failure" {
@@ -60,7 +60,7 @@ test "a list is whole or it is a failure" {
     }
     // The same page again and again.
     let round = "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [], \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}}}}}"
-    assert trouble(set(), [begin[0].clone(), begin[1].clone(), friend, posted(wishes_of("u-imke", .None), round), posted(wishes_of("u-imke", .Some("c1")), round)]).cause == .Setup
+    assert trouble(set(), [begin[0].clone(), begin[1].clone(), friend, posted(watchlist_query("u-imke", .None), round), posted(watchlist_query("u-imke", .Some("c1")), round)]).cause == .Setup
     assert trouble(set(), [arrtery.Exchange { status: 401, ..asked("https://plex.tv/api/v2/user", "") }]) == problem(.Login, SIGN_IN_AGAIN)
     assert trouble(set(), [begin[0].clone(), arrtery.Exchange { status: 429, ..own("") }]).cause == .Offline
 }
@@ -71,15 +71,15 @@ test "trouble while looking up what others call a title does not hide the watchl
         asked("https://plex.tv/api/v2/user", ME), own(two), arrtery.Exchange { url: "$DISCOVER/library/metadata/aa1", status: 429 }
         own(two), whole("aa1", "\"Guid\": [{\"id\": \"tmdb://1\"}]"), whole("bb2", "\"Guid\": [{\"id\": \"tmdb://2\"}]")
     ]), Watchlists(k) } {
-        assert [w.name.ids.len() for w in arrtery.Watchlist.wishes()?] == [0, 0]
-        assert [w.name.ids.len() for w in arrtery.Watchlist.wishes()?] == [1, 1]
+        assert [w.name.ids.len() for w in arrtery.Watchlist.items()?] == [0, 0]
+        assert [w.name.ids.len() for w in arrtery.Watchlist.items()?] == [1, 1]
         assert arrtery.Canned.unmet() == []
     }
 }
 test "somebody can keep to their own list" {
     let k = config([("token", "t0ken"), ("alone", "true"), ("feed", "https://rss.plex.tv/f-1")])
     provide { arrtery.Web.Canned([asked("https://plex.tv/api/v2/user", ME), own(ONE), whole("aa1", "\"Guid\": []")]), Watchlists(k) } {
-        assert arrtery.Watchlist.wishes()?.len() == 1
+        assert arrtery.Watchlist.items()?.len() == 1
         assert arrtery.Canned.unmet() == []
     }
 }
@@ -91,7 +91,7 @@ test "the official feed says what friends would like, but not who, and is never 
         arrtery.Exchange { url: "https://rss.plex.tv/f-1?format=json", answer: json(items) }
     ]), Watchlists(k) } {
         let friend = arrtery.Person { id: "feed", name: "A friend" }
-        assert arrtery.Watchlist.wishes()? == [
+        assert arrtery.Watchlist.items()? == [
             arrtery.WatchlistItem { key: "feed https://watch.plex.tv/movie/harbour-nine", who: friend.clone(), fleeting: true, name: arrtery.Name { kind: .Film, title: "Harbour Nine", year: .Some(2025), ids: [pair("imdb", "tt99000010")] } }
             arrtery.WatchlistItem { key: "feed Moth (Again)", who: friend.clone(), fleeting: true, name: arrtery.Name { kind: .Show, title: "Moth (Again)" } }
         ]

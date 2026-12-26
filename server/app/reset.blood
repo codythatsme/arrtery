@@ -27,8 +27,8 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 nee
     let typed = if stdin { first_line()? } else { "" }
     try {
         provide { native.Db.Open("$home/arrtery.db", .{ readers: 1 }) } {
-            if !store.is_laid_out()? { fail StartupError { said: "$home/arrtery.db is not a database that this arrtery can use." } }
-            let .Some(owner) = store.owner()? else { fail StartupError { said: "This arrtery has no owner yet. Start it, open it in a browser within the hour, and make it yours." } }
+            if !store.is_laid_out()? { fail StartupError { said: "$home/arrtery.db is not compatible with this version." } }
+            let .Some(owner) = store.owner()? else { fail StartupError { said: "No owner yet. Start arrtery and open it in a browser within an hour." } }
             let password = if stdin { typed.clone() } else { made_up()? }
             let why = weak(password, owner.name)
             if why != "" { fail StartupError { said: why } }
@@ -38,13 +38,13 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 nee
             store.tell([core.News { at: now, what: .Trouble, said: "Your password was reset on the server" }])?
             let keys = store.keys()?
             if end_keys { for k in keys { let _ = store.drop_key(k.id)? } }
-            say("You sign in as ${owner.name}.")
+            say("User name: ${owner.name}")
             if !stdin {
-                say("Your new password is:  $password")
-                say("You can choose one of your own in arrtery, under Settings, Password.")
+                say("New password: $password")
+                say("Change it in Settings, Password.")
             }
-            say("Every browser is signed out.")
-            if !keys.is_empty() { say(if end_keys { "The keys of other programs have ended." } else { "The keys of other programs still work: ${std.text.join(keys.map({ k => k.name.clone() }), ", ")}. To end them too, add --end-keys." }) }
+            say("All browsers are signed out.")
+            if !keys.is_empty() { say(if end_keys { "All API keys are revoked." } else { "API keys still work: ${std.text.join(keys.map({ k => k.name.clone() }), ", ")}. Revoke them with --end-keys." }) }
         }
         0
     } catch {
@@ -57,7 +57,7 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 nee
 fn first_line() -> str needs { std.sys.Stdio } fails { StartupError } {
     let all = std.bytes.Bytes.new()
     loop {
-        let n = std.sys.Stdio.read_in(mut all) catch { std.sys.IoError { .. } => fail StartupError { said: "There is nothing to read a password from." } }
+        let n = std.sys.Stdio.read_in(mut all) catch { std.sys.IoError { .. } => fail StartupError { said: "No password on standard input." } }
         if n == 0 || all.len() > 10_000 || std.text.from_utf8_lossy(all.view_of()).contains("\n") { break }
     }
     let line = std.text.from_utf8_lossy(all.view_of()).split("\n")[0].clone()

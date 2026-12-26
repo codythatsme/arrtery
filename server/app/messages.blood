@@ -3,17 +3,20 @@
 namespace app
 
 const TELL: str = "tell"
-const TELLS: [str; 4] = ["Everything worth knowing", "When somebody asks, and when arrtery needs you", "Only when arrtery needs you", "Only when something is ready to watch"]
 /// The one setting that every messenger has, whoever made it.
 fn what_to_tell() -> arrtery.Setting {
-    arrtery.Setting { key: TELL, label: "Send", input: .Choice { of: TELLS.to_vec() } }
+    arrtery.Setting { key: TELL, label: "Send", input: arrtery.choice([
+        ("all", "Everything worth knowing"), ("requests_and_problems", "When somebody asks, and when arrtery needs you")
+        ("problems", "Only when arrtery needs you"), ("ready", "Only when something is ready to watch")
+    ]) }
 }
 fn what_it_hears(settings: Map<str, str>) -> core.NoticeFilter {
-    let said = settings.lookup(TELL) ?? ""
-    if said == TELLS[1] { return core.NoticeFilter { ready: false } }
-    if said == TELLS[2] { return core.NoticeFilter { ready: false, asked: false } }
-    if said == TELLS[3] { return core.NoticeFilter { needs: false, asked: false } }
-    core.NoticeFilter {}
+    match settings.lookup(TELL) ?? "" {
+        "requests_and_problems" => core.NoticeFilter { ready: false }
+        "problems" => core.NoticeFilter { ready: false, asked: false }
+        "ready" => core.NoticeFilter { needs: false, asked: false }
+        _ => core.NoticeFilter {}
+    }
 }
 
 /// Something that happened longer ago than this is no news, should a messenger have been out of reach.

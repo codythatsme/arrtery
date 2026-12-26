@@ -29,7 +29,7 @@ class Starting(E2E):
         self.server.stop()
         self.assertFalse(self.server.alive())
         self.assertEqual(self.server.running.process.returncode, 0)
-        self.assertIn("arrtery has stopped", self.server.tail())
+        self.assertIn("arrtery stopped", self.server.tail())
 
     def test_the_folder_is_private(self):
         self.assertEqual(os.stat(self.server.home).st_mode & 0o777, 0o700)

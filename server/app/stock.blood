@@ -62,7 +62,7 @@ pub fn keep_stock(id: str) needs { Stocking } {
             rested = Now.running() + std.num.min((Now.running() - began) * 3, 1_800)
             if !again { tries = 0 }
         } catch { native.DbError { said, .. } => {
-            log_error("Going through the folder with your ${what_is_in(id)}: $said")
+            log_error("Scanning the ${what_is_in(id)} folder failed: $said")
             wait = 30_000
         } }
     }
@@ -115,7 +115,7 @@ fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { nativ
     }
     if trouble != "" { fail native.DbError { why: .Broken, said: trouble } }
     if w.stopped { return false }
-    if w.unnamed > 0 { log_info("${w.unnamed} names in ${r.path} are not text that arrtery can read, and are passed over.") }
+    if w.unnamed > 0 { log_info("Skipped ${w.unnamed} names in ${r.path} that are not valid text") }
     // A disk may have gone away while somebody was looking. Then it took our file at its top along.
     let mark: core.RootMarker = if r.mark == "" { .Never } else if read_mark(r.path) == r.mark { .There } else { .Gone }
     let now = Now.seconds()
@@ -124,7 +124,7 @@ fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { nativ
     let s = store.take_stock(core.ScanInput { root: id.clone(), at: now, seen: w.videos.clone(), blind: w.blind.clone(), mark, problem }, w.captions, believed)?
     if s.away != "" { return false }
     let cleared = clear_halves(r, w.halves)?
-    if cleared > 0 { log_info("$cleared half-written copies in ${r.path} were left from when arrtery was stopped, and are gone.") }
+    if cleared > 0 { log_info("Removed $cleared incomplete copies in ${r.path}") }
     let words: Vec<str> = []
     if never || s != (store.ScanReport {}) {
         words = ["recognition", "titles", "overview", "news"]
@@ -133,7 +133,7 @@ fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { nativ
     }
     if s.blind { ChangeFeed.changed(["folders", "health", "recognition"]) }
     if s.fresh + s.renamed > 0 || never { LibrarySignals.wake(.Reader) }
-    if s.left_behind > 0 { log_info("${s.left_behind} videos were in the folder that you had before ${r.path}, and are forgotten.") }
+    if s.left_behind > 0 { log_info("Dropped ${s.left_behind} videos of the folder replaced by ${r.path}") }
     if s.moved + s.gone + s.missed + s.back + s.traded > 0 { log_info("In ${r.path}: ${s.moved} moved, ${s.missed} not seen, ${s.back} back, ${s.gone} gone, ${s.traded} replaced by others.") }
     if !w.blind.is_empty() && s.blind { log_error(blind_said(w.blind)) }
     true

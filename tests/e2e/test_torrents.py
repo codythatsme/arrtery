@@ -110,7 +110,7 @@ class Alone(Torrents):
     def test_somebody_who_shares_nothing_has_it_moved(self):
         """And one whose site has rules shares it for as long as those say."""
         c = self.mock.key("qbittorrent")
-        self.api("PUT", "/api/connections/{}".format(self.ids["qbittorrent"]), {"part": "qbittorrent", "settings": {"address": c["address"], "name": c["name"], "share": "None"}})
+        self.api("PUT", "/api/connections/{}".format(self.ids["qbittorrent"]), {"part": "qbittorrent", "settings": {"address": c["address"], "name": c["name"], "share": "none"}})
         self.connect("torznab", "torznab2")
         self.only("copperwing", {"sites": ["quay"], "group": "KITE"})
         self.mock("posts", title="slow-thunder", sites="tide")

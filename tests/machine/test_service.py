@@ -46,7 +46,7 @@ class Service(Machine):
         soon(lambda: int(run("systemctl", "show", "-p", "MainPID", "--value", "arrtery")) not in (0, pid) and answers(), what="it to come back")
         self.assertRegex(run("systemctl", "show", "-p", "UnitFileState", "--value", "arrtery"), "enabled")
         run("sudo", "systemctl", "stop", "arrtery")
-        self.assertIn("arrtery has stopped", run("sudo", "journalctl", "-u", "arrtery", "-n", "20", "--no-pager"))
+        self.assertIn("arrtery stopped", run("sudo", "journalctl", "-u", "arrtery", "-n", "20", "--no-pager"))
         run("sudo", self.program, "service", "remove", "--yes")
         self.assertFalse(os.path.exists(UNIT))
         self.assertTrue(os.path.exists(self.home + "/home/arrtery.db"))
@@ -93,7 +93,7 @@ class Inside(E2E, Machine):
             self.api("POST", "/api/connections", {"part": part, "settings": {"address": k["address"], "key": k["key"]}})
         self.mock("sab", seconds=1)
         film = self.mock("titles/copperwing")
-        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": str(film["tmdb"])}], "want": "all"})["id"]
+        id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": str(film["tmdb"])}], "monitor": "all"})["id"]
         title = self.eventually(lambda: (t := self.api("GET", "/api/titles/{}".format(id)))["status"] == "here" and t, wait=90, what="the film")
         self.assertTrue(os.path.exists(title["unit"]["file"]["path"]))
         self.assertTrue(os.stat(os.path.dirname(title["unit"]["file"]["path"])).st_mode & 0o2070 == 0o2070)

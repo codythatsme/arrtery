@@ -84,7 +84,7 @@ def main():
     p.add_argument("--clock-file", help="where to write the clock for the server to read (default: <home>/clock)")
     p.add_argument("--with", dest="friend", type=int, help="end when the process with this number does")
     p.add_argument("--stopped", action="store_true", help="the clock stands still until it is told to move")
-    p.add_argument("--lively", action="store_true", help="begin with a collection, people watching, wishes, and a few bad posts")
+    p.add_argument("--lively", action="store_true", help="begin with a collection, people watching, watchlists, and a few bad posts")
     a = p.parse_args()
     sweep()
     scratch = None if a.home else tempfile.TemporaryDirectory(prefix="arrtery-mock-{}-".format(os.getpid()))
