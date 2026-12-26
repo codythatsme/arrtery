@@ -250,6 +250,22 @@ class Server:
             os.replace(self.env["SHARE_LINE"] + ".new", self.env["SHARE_LINE"])
             time.sleep(wait)
 
+    def somebody_has(self, *names):
+        """Somebody else has these files on the share open, each by a part of its path, and nobody can delete them. What was
+        said before is over."""
+        with open(self.env["SHARE_LINE"] + ".held.new", "w") as f:
+            f.write("\n".join(names))
+        os.replace(self.env["SHARE_LINE"] + ".held.new", self.env["SHARE_LINE"] + ".held")
+
+    def refused(self, why=""):
+        """The files on the share that it tried to delete in vain: those it had open itself ("ours"), those it had closed only
+        a moment ago ("just"), and those that somebody else has open ("theirs")."""
+        try:
+            with open(self.env["SHARE_LINE"] + ".busy", errors="replace") as f:
+                return [line.split(" ", 1)[1] for line in f.read().splitlines() if line.startswith(why)]
+        except FileNotFoundError:
+            return []
+
     def is_watched(self):
         """From the next start on everything it changes on a disk outside its own folder, or tries to, is remembered: see see_all.c."""
         self.env.update(SEE_HOME=self.home, SEE_LOG=os.path.join(os.path.dirname(self.home), "see_all.log"))
