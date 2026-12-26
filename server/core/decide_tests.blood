@@ -397,11 +397,11 @@ test "whatever is on offer: one verdict each, always with a reason, and nothing 
             // Never a post that failed here before, however it is offered.
             if v.good() && b.tried.any({ x => x.rules_out([offer_print(all[v.at].source, all[v.at].offer.key)], ConnectionId { n: 1 }, v.units, b.now) }) { ok = false }
             // Nothing is traded that is only near the size, and nothing is over the owner's limit: 45 minutes, or as long as those
-            // that are here, which is 90 at most.
+            // that are here, which is 90 at most, when there are three of them.
             let c = all[v.at]
             if v.good() && v.is_off() { near += 1 }
             if v.good() && v.replaces && c.read.repack == 0 && c.offer.bytes > 0 && (v.is_off() || !is_as_asked(b, c)) { ok = false }
-            if v.good() && b.advanced.most_mb_per_hour is .Some(most) && c.offer.bytes > c.read.units.len() * most * 1_500_000 { ok = false }
+            if v.good() && b.advanced.most_mb_per_hour is .Some(most) && c.offer.bytes > c.read.units.len() * most * (if b.have.len() < 3 { 750_000 } else { 1_500_000 }) { ok = false }
             if v.good() && !v.replaces && v.units.any({ x => b.have.any({ f => f.units.contains(x) }) }) { ok = false }
         }
         let covered: Vec<UnitId> = []
@@ -605,6 +605,21 @@ test "the owner's own limit is the end, however near something is" {
     assert decide(b, [with_bytes(one, 2_250_000_000)])[0].good()
     let v = decide(b, [with_bytes(one, 2_260_000_000)])
     assert v[0].no == [No.TooBig { bytes: 2_260_000_000, most: 2_250_000_000 }] && said_beside(b, with_bytes(one, 2_260_000_000)) == "At 2.2 GB it is bigger than you want."
+}
+test "a long first episode gives no other one more room, and never lifts the owner's own limit" {
+    // The list says 45 minutes, and all the others run for 43.
+    for here in 1u64..=4 {
+        let b = a_board(8)
+        b.needed = b.units.map({ x => x.id }).slice(4, 8)
+        b.have = videos([(101, 88), (102, 43), (103, 43), (104, 43)]).slice(0, here)
+        let (one, four) = (a_post("one", [u(105)]), a_post("four", b.needed))
+        for (limit, mb, good) in [(0u64, 6_400u64, true), (0, 6_800, false), (3_000, 2_100, true), (3_000, 2_300, false)] {
+            b.advanced.most_mb_per_hour = if limit > 0 { .Some(limit) } else { .None }
+            for c in [with_bytes(one, mb * 1_000_000), with_bytes(four, 4 * mb * 1_000_000)] {
+                assert "$here here, ${c.offer.title}, $mb MB: ${decide(b, [c.clone()])[0].good()}" == "$here here, ${c.offer.title}, $mb MB: $good"
+            }
+        }
+    }
 }
 test "a season goes by the same rules, and one that is only near is not fetched for a few of its episodes" {
     let b = a_board(8)

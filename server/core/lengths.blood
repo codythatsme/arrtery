@@ -10,7 +10,7 @@ namespace core
 /// minute for each episode.
 struct Pace { season: Option<u32>, listed: bool, runs: Vec<u64> }
 
-/// Fewer videos than this may be a long first episode, and say nothing for certain about the others.
+/// One among fewer videos than this may be a long first episode. So nothing gets more room because of them.
 const WITNESSES: u64 = 3
 
 /// What the list says of it, in minutes. 0: nothing. What it says of a usual episode is true of all but the specials.
@@ -63,8 +63,12 @@ fn Unit.likely(u: Unit, t: Title, paces: Vec<Pace>) -> Minutes {
     if near is .None { near = paces.find_index({ p => p.listed == (says > 0) && p.season is .None }) }
     let .Some(i) = near else { return by_list }
     let .Some(p) = paces.get_view(i) else { return by_list }
-    // The half of them in the middle, so that a double episode among them changes nothing.
-    let (n, each) = (p.runs.len(), std.num.max(says, 1))
-    let by_ours = Minutes { least: std.num.max((each * p.runs[n / 4] + 500) / 1_000, 1), most: std.num.max((each * p.runs[n - 1 - n / 4] + 500) / 1_000, 1) }
-    if n >= WITNESSES { by_ours } else { Minutes { least: std.num.min(by_ours.least, by_list.least), most: std.num.max(by_ours.most, by_list.most) } }
+    let n = p.runs.len()
+    // That the others are shorter than the list says is nothing unusual. That they are longer may be true of this one alone.
+    if n < WITNESSES { return Minutes { least: std.num.min(p.minutes(0, says), by_list.least), most: by_list.most } }
+    // The half of them in the middle, and of three the one there, so that a double episode among them changes nothing.
+    let out = std.num.max(n / 4, 1)
+    Minutes { least: p.minutes(out, says), most: p.minutes(n - 1 - out, says) }
 }
+/// How long one runs of which the list says so many minutes, when it is like the `i`th of these.
+fn Pace.minutes(p: Pace, i: u64, says: u64) -> u64 { std.num.max((std.num.max(says, 1) * p.runs[i] + 500) / 1_000, 1) }
