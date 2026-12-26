@@ -14,6 +14,8 @@ pub fn pace(development: bool) -> u64 { if development { 5 } else { 300 } }
 struct Reading {
     films: Rest = Rest {}
     shows: Rest = Rest {}
+    balks: u64 = 0                        // the show that could not be weighed last time
+    balked: u32 = 0                       // and how often that was
     ring: Vec<str> = []                   // what open pages have still to hear of
     rung: u64 = 0
 }
@@ -30,8 +32,14 @@ pub fn read_library(development: bool, home: str) needs { native.Db, Catalogues,
         try {
             // What somebody has just asked for goes before what has been lying in a folder for years.
             if refresh_one(mut r, store.beginnings(.None, Now.seconds())?)? { continue }
-            if read_one(mut r)? { continue }
+            // Whose videos are is found out before anybody wonders which episodes they are.
             if weigh_again(mut r)? { continue }
+            if read_one(mut r)? { continue }
+            // It asks nobody, so there is nobody to be spared.
+            if lay_one(mut r)? {
+                wait = 5
+                continue
+            }
             if refresh_one(mut r, store.due_titles(Now.seconds(), 20)?)? { continue }
             if count_one(mut r)? { continue }
             for p in store.purge_removed()? { std.sys.Fs.remove("${posters_in(home)}/$p") ?? () }
@@ -129,20 +137,20 @@ fn finish_first(mut r: Reading) needs { native.Db, Now } fails { native.DbTroubl
     if store.setting(FIRST_DONE)? is .Some(_) { return }
     let looks = store.looks()?
     if looks.is_empty() || looks.any({ l => l.swept == 0 }) { return }
-    let (known, asked, things, blind) = (0u64, 0u64, 0u64, 0u64)
+    let (known, asked, blind) = (0u64, 0u64, 0u64)
     for l in looks {
         blind += l.blind
         let p = store.progress(l.id)?
         if p.waiting > 0 { return }
         known += p.files
         asked += p.asked
-        things += p.things
     }
     let now = Now.seconds()
     store.set(FIRST_DONE, "$now")?
     if known + asked + blind == 0 { return }
-    // As many as the app counts beside the way to them: a folder is one question, however many videos are in it.
-    let rest = if things == 0 { "" } else if things == 1 { " One thing needs a word from you." } else { " $things things need a word from you." }
+    // As many as the front page says: titles, however many videos of each are in question.
+    let titles = store.asked_titles()?
+    let rest = if titles == 0 { "" } else if titles == 1 { " One title needs a word from you." } else { " $titles titles need a word from you." }
     let dark = if blind == 0 { "" } else { " $blind ${if blind == 1 { "folder or video" } else { "folders or videos" }} could not be read: Settings says which." }
     store.tell([core.News { at: now, what: .Here, said: "arrtery went through your folders and knows $known ${if known == 1 { "video" } else { "videos" }}.$rest$dark" }])?
     r.tell(["recognition", "news", "overview"])
@@ -163,50 +171,35 @@ fn recognise(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> need
             let _ = store.keep_facts_with(title, d.catalogue, x, core.has_namesake(x.name, others.map({ o => o.name.clone() })), second_opinion(title, d.name, x.name)?, Now.seconds())?
         }
     }
+    // Which episodes they are is seen best with all there is of the show.
+    if kind == .Show {
+        store.give_title(n.id, title)?
+        part_off(n, title)?
+        let _ = lay_videos(title)?
+        return .Some(title)
+    }
     let .Some(f) = store.folio(title)? else { fail arrtery.Snag { cause: .Unclear, said: "A title was taken out while its videos were being looked at." } }
-    // Whatever they call it here, it is this one: "KWB Ruthless Gardeners - S01E02" in a folder of that name.
-    for name in core.names_here(kind, n.videos) { f.title.aliases.push(arrtery.Alias { title: name.clone() }) }
     let v = core.Volume { title: f.title.clone(), units: f.units.clone() }
     let k = core.known_here(v)
-    let l = lexicon_of(f)?
     let settled = store.settled_names(title)?
     let placed: Vec<store.Placed> = []
     let unsure: Vec<store.Unsure> = []
-    let had: Vec<core.UnitId> = []
-    for x in f.around.files { had.append_cloned(x.units) }
-    let odd: Vec<(str, str)> = []
-    let open: Vec<(str, bool)> = []
     for e in n.videos {
         if settled.find({ s => s.name == e.path }) is .Some(s) && !s.units.is_empty() {
             placed.push(store.Placed { path: e.path.clone(), units: s.units.clone() })
             continue
         }
-        let folder = core.folder_of(e.path)
-        open.push((e.path.clone(), n.videos.count({ x => core.folder_of(x.path) == folder }) == 1 && store.title_in_folder(n.root, folder)? is .None))
-    }
-    let read = l.place_files(open)
-    for i in 0..open.len() {
-        let (path, _) = open[i]
-        let m = read[i].clone()
-        if m.sure is .Certain && !m.units.is_empty() {
-            placed.push(store.Placed { path: path.clone(), units: m.units.clone() })
-            had.append_cloned(m.units)
-            continue
+        let m = core.place_in(k, v, e.path, false)
+        match m.sure {
+            .Certain | .Settled if !m.units.is_empty() => placed.push(store.Placed { path: e.path.clone(), units: m.units.clone() })
+            .Unsure { said } | .No { said } => unsure.push(store.Unsure { name: e.path.clone(), said: said.clone(), could_be: v.units.map({ u => u.id }) })
+            _ => unsure.push(store.Unsure { name: e.path.clone(), said: "Nobody can say whether it is this film.", could_be: v.units.map({ u => u.id }) })
         }
-        let said = match m.sure { .Unsure { said } | .No { said } => said.clone(), _ => "" }
-        odd.push((path.clone(), if said == "" { "The name does not say which episode it is." } else { said }))
     }
-    let own = by_claims(v, n, mut odd)?
-    for p in own { had.append_cloned(p.units); placed.push(store.Placed { path: p.path.clone(), units: p.units.clone() }) }
-    let elsewhere = part_off(n, kind, v, odd)?
-    odd.retain({ o => !elsewhere.contains(o.0) })
-    // Only now is it known what is still missing.
-    for (path, said) in odd { unsure.push(store.Unsure { name: path.clone(), said: said.clone(), could_be: likely_units(k, v, path, had) }) }
     let now = Now.seconds()
     store.settle_newcomer(n.id, title, placed, unsure, now)?
     if unsure.len() > 0 && n.asked is .None && n.tries == 0 {
-        let what = if unsure.len() == 1 { "“${core.name_of(unsure[0].name)}” does" } else { "${unsure.len()} videos in “${n.folder}” do" }
-        store.tell([core.News { at: now, what: .Question, said: ended("$what not say which ${if unsure.len() == 1 { "episode it is" } else { "episodes they are" }}. You can say so on the page of ${f.title.name.title}"), title: .Some(title) }])?
+        store.tell([core.News { at: now, what: .Question, said: ended("${videos_named(unsure.map({ u => u.name.clone() }))} may be something else than ${f.title.name.title}, though it lies in its folder. You can say so on its page"), title: .Some(title) }])?
     }
     .Some(title)
 }
@@ -231,53 +224,30 @@ fn likely_units(k: parse.Known, v: core.Volume, path: str, had: Vec<core.UnitId>
     out
 }
 
-/// What a media server calls an episode settles it where the name of the file says nothing else: numbers are counted in many ways,
-/// and names are not.
-fn by_claims(v: core.Volume, n: store.Newcomer, mut odd: Vec<(str, str)>) -> Vec<store.Placed> needs { native.Db } fails { native.DbTrouble } {
-    let out: Vec<store.Placed> = []
-    if odd.is_empty() || v.title.name.kind == .Film { return out }
-    for c in store.claims_about(n.root, odd.map({ o => o.0.clone() }))? {
-        if !c.name.ids.any({ p => v.title.name.ids.contains(p) }) || out.any({ x => x.path == c.path }) { continue }
-        let .Some(u) = core.unit_called(v.units, core.Saying { called: c.called.clone() }) else { continue }
-        let said = core.sayings_of([core.Entry { path: c.path.clone(), bytes: 0 }])[0].clone()
-        if core.unit_called(v.units, said) is .Some(x) && x != u { continue }
-        out.push(store.Placed { path: c.path.clone(), units: [u] })
-    }
-    odd.retain({ o => !out.any({ x => x.path == o.0 }) })
-    out
-}
-
 /// A folder may hold a season that is a show of its own on the list: other people, another house, and the same makers. Its episodes
-/// are called as those of that one. Answers which videos were dealt with.
-fn part_off(n: store.Newcomer, kind: arrtery.Kind, v: core.Volume, odd: Vec<(str, str)>) -> Vec<str> needs { native.Db, Catalogues, Slips, Now } fails { native.DbTrouble, arrtery.Snag } {
-    let out: Vec<str> = []
-    if kind == .Film || odd.len() < ENOUGH_FOR_A_SEASON || n.told is .Some(_) || store.owner_title(n.root, n.folder, n.name)? is .Some(_) { return out }
-    let some = n.videos.filter({ e => odd.any({ o => o.0 == e.path }) })
-    let sayings = core.sayings_of(some)
+/// are called as those of that one, and as none of the show that the rest is. From then on it is looked at by itself.
+fn part_off(n: store.Newcomer, title: core.TitleId) needs { native.Db, Catalogues, Slips, Now } fails { native.DbTrouble, arrtery.Snag } {
+    if n.videos.len() < ENOUGH_FOR_A_SEASON || n.told is .Some(_) || store.owner_title(n.root, n.folder, n.name)? is .Some(_) { return }
+    let .Some(f) = store.folio(title)? else { return }
+    let sayings = core.sayings_of(n.videos)
+    // Of a season that is here others may be called anything.
+    let here = core.sayings_of(files_in(f, n.root, n.folder))
     let seasons: Vec<u32> = []
-    for x in sayings { if x.season is .Some(k) && !seasons.contains(k) { seasons.push(k) } }
+    for x in sayings { if x.season is .Some(k) && !seasons.contains(k) && !here.any({ h => h.season == .Some(k) }) { seasons.push(k) } }
     for k in seasons {
         let these: Vec<core.Entry> = []
-        for i in 0..some.len() { if sayings[i].season == .Some(k) { these.push(some[i].clone()) } }
-        if these.len() < ENOUGH_FOR_A_SEASON || !core.liken(v.units, core.sayings_of(these)).denies() { continue }
-        let .Is { of, facts, guess, found, like } = find_out(Wonder { kind, root: n.root.clone(), folder: n.folder.clone(), own: false, videos: these.clone(), guesses: guesses_of(kind, n.videos) })? else { continue }
-        if !like.proves() || of.ids.any({ p => v.title.name.ids.contains(p) }) { continue }
+        for i in 0..n.videos.len() { if sayings[i].season == .Some(k) { these.push(n.videos[i].clone()) } }
+        if these.len() < ENOUGH_FOR_A_SEASON || !core.liken(f.units, core.sayings_of(these)).denies() { continue }
+        let .Is { of, facts, guess, found, like } = find_out(Wonder { kind: .Show, root: n.root.clone(), folder: n.folder.clone(), own: false, videos: these.clone(), guesses: guesses_of(.Show, n.videos) })? else { continue }
+        if !like.proves() || of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
+        let .Some(id) = bring_in(of, guess, .None, found, Catalogues.lead(.Show), facts)? else { continue }
         let .Some(part) = store.part_newcomer(n.id, if k == 0 { "Specials" } else { "Season $k" }, these.map({ e => e.path.clone() }))? else { continue }
-        let .Some(id) = bring_in(of, guess, .None, found, Catalogues.lead(kind), facts)? else { continue }
-        let .Some(f) = store.folio(id)? else { continue }
-        let placed: Vec<store.Placed> = []
-        let unsure: Vec<store.Unsure> = []
-        let units = core.units_of_season(f.units, core.sayings_of(these))
-        for i in 0..these.len() {
-            let path = these[i].path.clone()
-            if units[i] is .Some(u) { placed.push(store.Placed { path: path.clone(), units: [u] }) } else { unsure.push(store.Unsure { name: path.clone(), said: "The name does not say which episode it is.", could_be: f.units.map({ u => u.id }).slice(0, std.num.min(f.units.len(), 30)) }) }
-            out.push(path)
-        }
-        store.settle_newcomer(part.id, id, placed, unsure, Now.seconds())?
+        store.give_title(part.id, id)?
+        let _ = lay_videos(id)?
     }
-    out
 }
 const ENOUGH_FOR_A_SEASON: u64 = 3
+fn files_in(f: store.Folio, root: str, folder: str) -> Vec<core.Entry> { f.around.files.filter({ x => x.place.root == root && (folder == "" || x.place.path.starts_with("$folder/")) }).map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } }) }
 
 /// The title these videos are, when that is certain. Otherwise the owner is asked, and the answer is `.None`.
 fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { native.Db, Catalogues, Slips, Now } fails { native.DbTrouble, arrtery.Snag } {
@@ -314,7 +284,7 @@ fn guesses_of(kind: arrtery.Kind, videos: Vec<core.Entry>) -> Vec<core.Guess> { 
 fn stands_apart(t: core.TitleId, root: str, folder: str, sayings: Vec<core.Saying>) -> bool needs { native.Db } fails { native.DbTrouble } {
     let .Some(f) = store.folio(t)? else { return false }
     if f.title.name.kind == .Film || !core.liken(f.units, sayings).denies() { return false }
-    let there = core.sayings_of(f.around.files.filter({ x => x.place.root == root && x.place.path.starts_with("$folder/") }).map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } }))
+    let there = core.sayings_of(files_in(f, root, folder))
     // Of a season that is here others may be called anything.
     !sayings.any({ s => there.any({ t => t.season == s.season }) }) && core.liken(f.units, there).proves()
 }
@@ -380,20 +350,30 @@ fn bring_in(name: arrtery.Name, g: core.Guess, home: Option<arrtery.Place>, foun
 const RULES: u64 = 1
 const WEIGHED: str = "recognition.weighed"
 const WEIGHED_AT_ONCE: u64 = 20
+const ALL_WEIGHED: u64 = std.u64.MAX >> 1
+/// The last title of which that was done.
+fn weighed_up_to() -> u64 needs { native.Db } fails { native.DbTrouble } {
+    let bits = (store.setting(WEIGHED)? ?? "").split(" ")
+    if bits.len() != 2 || bits[0] != "$RULES" { 0 } else if bits[1] == "done" { ALL_WEIGHED } else { std.num.parse_u64(bits[1]) ?? 0 }
+}
 /// Shows whose videos are all called otherwise than their episodes: a name was all that was gone by. True: go on at once.
 fn weigh_again(mut r: Reading) -> bool needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
-    if (store.setting(PAUSED)? ?? "") != "" { return false }
-    let bits = (store.setting(WEIGHED)? ?? "").split(" ")
-    let same = bits.len() == 2 && bits[0] == "$RULES"
-    if (same && bits[1] == "done") || Now.seconds() < r.shows.until { return false }
-    let last = if same { std.num.parse_u64(bits[1]) ?? 0 } else { 0 }
+    let last = weighed_up_to()?
+    if last == ALL_WEIGHED || (store.setting(PAUSED)? ?? "") != "" || Now.seconds() < r.shows.until { return false }
     let some = store.shows_to_weigh(last, WEIGHED_AT_ONCE)?
     for id in some {
         try { weigh_one(mut r, id)? } catch {
             arrtery.Snag { cause, said, until } => {
-                if !is_stopping(said) { no_answer(mut r, .Show, arrtery.Snag { cause, said, until }, Now.seconds()) }
-                if last > 0 || same { store.set(WEIGHED, "$RULES $last")? }
-                return false
+                if is_stopping(said) { return true }
+                let snag = arrtery.Snag { cause, said, until }
+                r.balked = if r.balks == id.n { r.balked + 1 } else { 1 }
+                r.balks = id.n
+                // Asking about this one fails and about others it does not. It stays what it is, and holds up nobody.
+                if !is_left_alone(snag) && (cause is .Setup | .Login || r.balked <= PATIENT_WITH_ONE || !answers_others(.Show)?) {
+                    if last > 0 { store.set(WEIGHED, "$RULES $last")? }
+                    no_answer(mut r, .Show, snag, Now.seconds())
+                    return false
+                }
             }
             _ => ?
         }
@@ -404,17 +384,23 @@ fn weigh_again(mut r: Reading) -> bool needs { native.Db, Catalogues, Slips, Err
 }
 fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Slips, Errands, Now } fails { native.DbTrouble, arrtery.Snag } {
     let f = store.folio(id)? ?? return
+    let root = store.root_of(.Show)
+    // Those that nobody could put to an episode say as much about whose they are.
+    let all = files_in(f, root, "")
+    all.append_move(store.videos_waiting(id)?)
     let folders: Vec<str> = []
-    for x in f.around.files { let h = core.home_around(.Show, x.place.path); if !folders.contains(h) { folders.push(h) } }
+    for x in all { let h = core.home_around(.Show, x.path); if !folders.contains(h) { folders.push(h) } }
     for h in folders {
-        let files = f.around.files.filter({ x => core.home_around(.Show, x.place.path) == h })
-        let videos = files.map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } })
+        let videos = all.filter({ x => core.home_around(.Show, x.path) == h })
         if !core.liken(f.units, core.sayings_of(videos)).denies() { continue }
+        let guesses = guesses_of(.Show, videos)
+        // Until lately nobody wrote down what the owner said. But what arrtery took by itself has the name that stands there.
+        if !core.is_taken_by_name(f.title, guesses) { continue }
         // Before it is taken away it has to be plain that it is something else, or that nobody can say.
-        let now_it_is = find_out(Wonder { kind: .Show, root: files[0].place.root.clone(), folder: h.clone(), own: true, videos: videos.clone(), guesses: guesses_of(.Show, videos) })?
+        let now_it_is = find_out(Wonder { kind: .Show, root: root.clone(), folder: h.clone(), own: true, videos: videos.clone(), guesses })?
         if now_it_is is .Is { of, .. } && of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
         let where_at = if h == "" { "${videos.len()} videos" } else { "“${core.name_of(h)}”" }
-        store.put_back(id, files, "arrtery had taken $where_at for ${f.title.name.title}${if f.title.name.year is .Some(y) { " ($y)" } else { "" }}, and its episodes are called otherwise. It looks again.", Now.seconds())?
+        store.put_back(id, root, videos, "arrtery had taken $where_at for ${f.title.name.title}${if f.title.name.year is .Some(y) { " ($y)" } else { "" }}, and its episodes are called otherwise. It looks again.", Now.seconds())?
         r.tell(["recognition", "overview", "titles", "title:${id.n}", "news"])
         Errands.wake(.Reader)
     }

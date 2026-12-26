@@ -350,9 +350,12 @@ pub fn titles(shelf: &Shelf) -> Ask<Titles> {
 pub fn title(id: u64) -> Ask<TitleDetail> {
     get(format!("/api/titles/{id}"))
 }
-/// What an uncertain name means: these units, or, when there are none, nothing of this title.
-pub fn settle_match(id: u64, name: &str, units: &[u64]) -> Ask<Done> {
-    let body = if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) };
+/// What uncertain names mean: each of them these units, or, when there are none, nothing of this title.
+pub fn settle_matches(id: u64, all: &[(String, Vec<u64>)]) -> Ask<Done> {
+    let one = |(name, units): &(String, Vec<u64>)| {
+        if units.is_empty() { json!({"name": name, "never": true}) } else { json!({"name": name, "units": units}) }
+    };
+    let body = if let [only] = all { one(only) } else { json!({"all": all.iter().map(one).collect::<Vec<_>>()}) };
     post(format!("/api/titles/{id}/match"), body)
 }
 /// How much of a title somebody would like.

@@ -114,13 +114,14 @@ class TwoLists(Counting):
             self.put(self.tv, "The Winter Timetable/Season 2/The.Winter.Timetable.S02E{:02d}.mkv".format(e))
         self.api("POST", "/api/recognition", {"do": "go"})
         r = self.settled()
-        self.assertEqual([(e["title"]["title"], e["videos"]) for e in r["episodes"]], [("Orbital Janitors", 8)])
+        self.assertEqual([(e["title"]["title"], e["season"], e["videos"]) for e in r["episodes"]], [("Orbital Janitors", 1, 8)])
+        self.assertEqual(r["titles"], 1)
         self.assertEqual(self.here("The Winter Timetable"), ["2x03", "2x04", "2x16"])
         t = self.title("Orbital Janitors")
         self.assertEqual((len(t["unsure"]), t["here"]), (1, 0))
-        self.assertIn("7 more beside it", t["unsure"][0]["said"])
+        self.assertEqual((len(t["unsure"][0]["videos"]), t["unsure"][0]["alike"]), (8, True))
         # It is the one after.
-        name = t["unsure"][0]["name"]
+        name = t["unsure"][0]["videos"][0]["name"]
         at = int(re.search(r"E(\d+)", name).group(1))
         self.api("POST", "/api/titles/{}/match".format(t["id"]), {"name": name, "units": [self.units(t["id"])["1x{:02d}".format(at + 1)]["id"]]})
         self.assertEqual(self.here("Orbital Janitors"), ["1x{:02d}".format(e) for e in range(3, 11)])
@@ -150,6 +151,18 @@ class OneList(Counting):
         id = self.ask_for("sable-junction", want="season", season=1)
         self.eventually(lambda: self.one(id)["here"] == 10, wait=90, every=0.5)
         self.assertEqual(self.questions(), [])
+
+    def test_a_key_that_comes_later_sheds_light_on_what_was_there_already(self):
+        for e in range(2, 10):
+            self.put(self.tv, "Orbital Janitors/Season 1/Orbital.Janitors.S01E{:02d}.mkv".format(e))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        r = self.settled()
+        self.assertEqual((r["episodes"], self.here("Orbital Janitors")), ([], ["1x{:02d}".format(e) for e in range(2, 10)]))
+        # The second list has no pilot, and nothing in the names says by which of them they go.
+        super().films_known()
+        r = self.eventually(lambda: self.recognition() if self.recognition()["episodes"] else None, wait=60, what="the question about them")
+        self.assertEqual([(e["title"]["title"], e["season"], e["videos"]) for e in r["episodes"]], [("Orbital Janitors", 1, 8)])
+        self.assertEqual(self.here("Orbital Janitors"), [])
 
 
 if __name__ == "__main__":

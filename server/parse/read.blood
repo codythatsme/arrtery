@@ -31,6 +31,7 @@ namespace parse
     extras: bool = false          // trailers, a documentary: something beside the film or show
     posted: Option<Day> = .None   // not in the name. Whoever knows it may fill it in, and `Known.fit` will use it.
     priv words: Vec<Word> = []
+    priv behind: u64 = 0          // the word behind the episode's number, where its name begins
 }
 
 pub fn read(name: str) -> Read {
@@ -45,6 +46,7 @@ pub fn read(name: str) -> Read {
             r.called = title_text(r.name, words, end, to)
             for i in end..to { if r.day is .None && day_at(words, i) is .Some(d) && d.days.len() == 1 { r.day = .Some(d.days[0]) } }
         }
+        r.behind = end
     }
     r.words = words
     r
@@ -207,11 +209,13 @@ priv fn technical_end(words: [Word], from: u64, mut r: Read) {
     let tail = tail_start(words, from, group)
     // "S01E02.Trailer.1080p" is about the episode. "S01E02.Trailer.Park.1080p" is its name.
     if !(r.says is .Nothing) && tail > from && !gap(words, from).contains("+") {
-        let all = true
+        let (all, any) = (true, false)
         for i in from..tail {
             all = all && (about(word(words, i)) || word(words, i) is "the" | "of")
+            any = any || about(word(words, i))
         }
-        r.extras = r.extras || all
+        // "The Ad", "The Final": the word that is left out looks like one about the copy, and "The" says nothing.
+        r.extras = r.extras || all && any
     }
     for i in from..tail {
         r.extras = r.extras || (r.says is .Nothing && extra(word(words, i)) && !gap(words, i).contains("+"))

@@ -60,7 +60,8 @@ fn what_was_there_before_arrtery_came_is_not_called_new() {
     }
     let mut known = example("recognition.json");
     let title = home["fresh"][1]["title"].clone();
-    known["episodes"] = json!([{ "title": title, "videos": 1 }]);
+    known["episodes"] = json!([{ "title": title, "season": 2, "videos": 1 }]);
+    known["titles"] = 1.into();
     let stage = Stage::new(&[
         ("GET /api/overview", Says::Body(200, home.to_string())),
         ("GET /api/recognition", Says::Body(200, known.to_string())),
@@ -70,7 +71,11 @@ fn what_was_there_before_arrtery_came_is_not_called_new() {
     see(&rt, "From your library");
     assert!(!sees(&rt, "ready to watch") && !sees(&rt, "New here"));
     // A video that does not say which episode it is would otherwise never be heard of.
-    press(&mut rt, "link", "One video of Kitchen for Strangers needs a word from you. Its name does not say which episode it is.");
+    press(
+        &mut rt,
+        "link",
+        "Kitchen for Strangers needs a word from you. One video in season 2 may be other episodes than their names say.",
+    );
     assert_eq!(rt.state.route, Route::Questions);
 }
 
@@ -106,7 +111,7 @@ fn a_whole_folder_is_left_alone_with_one_word() {
 fn unclear_folders_are_asked_about_one_at_a_time() {
     let stage = Stage::new(&[("GET /api/recognition", Says::File("recognition.first.json"))]);
     let mut rt = open(&stage, Route::Home);
-    press_starting(&mut rt, "link", "Nine things need a word from you");
+    press_starting(&mut rt, "link", "Nine titles need a word from you");
     see(&rt, "Which film is this?");
     see(&rt, "/media/films/Harbour Nine, 1 video");
     // What the server says next has one question fewer.
@@ -367,7 +372,7 @@ fn removing_keeps_the_files_unless_they_say_twice_that_they_should_go() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Title(12));
     press_starting(&mut rt, "link", "Remove it from the library");
-    see(&rt, "12 episodes, 28 GB, stay where they are.");
+    see(&rt, "13 episodes, 30 GB, stay where they are.");
     press(&mut rt, "button", "Delete the files too");
     see(&rt, "There is no way back.");
     assert_eq!(focus(&rt), "Keep them", "the harmless answer has the keyboard");
@@ -380,7 +385,7 @@ fn removing_keeps_the_files_unless_they_say_twice_that_they_should_go() {
 
     let mut rt = open(&stage, Route::TitleRemove(12));
     press(&mut rt, "button", "Delete the files too");
-    press(&mut rt, "button", "Delete 28 GB");
+    press(&mut rt, "button", "Delete 30 GB");
     assert_eq!(sent(&stage, Method::Delete)[1].path, "/api/titles/12?files=delete");
 }
 

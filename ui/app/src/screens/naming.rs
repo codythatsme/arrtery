@@ -180,6 +180,11 @@ pub fn which(
     which_episode(l, could_be, tell, name, Some(any))
 }
 
+/// Every episode there is, without a guess in front.
+pub fn all_of(m: &Model, l: &Look, title: u64, tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static, name: &str) -> El {
+    episodes(m, l, title, false, tell, name)
+}
+
 /// All episodes of a show, a season at a time. `whole`: it may be all of a season.
 fn episodes(
     m: &Model,
@@ -191,7 +196,8 @@ fn episodes(
 ) -> El {
     let slot = m.title.get(&title);
     let Some(t) = slot.and_then(|s| s.value.as_ref()) else { return missing(l, slot.and_then(|s| s.failed.as_ref())) };
-    let mut seasons: Vec<&Season> = t.seasons.iter().collect();
+    // What no list has is a video of its own, and nothing that another could be.
+    let mut seasons: Vec<&Season> = t.seasons.iter().filter(|s| s.units.is_empty() || s.units.iter().any(|u| u.listed)).collect();
     seasons.sort_by_key(|s| s.number);
     let first = seasons.iter().find(|s| s.number > 0).or(seasons.first());
     let Some(season) = m.naming.season.and_then(|n| seasons.iter().find(|s| s.number == n)).or(first) else {
@@ -213,12 +219,12 @@ fn episodes(
     };
     let mut all = Vec::new();
     if whole && season.units.len() > 1 {
-        let out: Vec<u64> = season.units.iter().filter(|u| u.status != Status::NotOut).map(|u| u.id).collect();
+        let out: Vec<u64> = season.units.iter().filter(|u| u.listed && u.status != Status::NotOut).map(|u| u.id).collect();
         let words =
             if season.number == 0 { "All of the specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
         all.push(answer(l, "whole", &words, Some(&words::count(out.len() as i64, "episode")), press(out)));
     }
-    for u in season.units.iter().filter(|u| u.status != Status::NotOut) {
+    for u in season.units.iter().filter(|u| u.listed && u.status != Status::NotOut) {
         let place = match (u.episode, u.airs.as_deref()) {
             (_, Some(day)) if season.number >= 1900 => words::dated(day),
             (Some(n), _) => format!("Episode {n}"),

@@ -395,6 +395,18 @@ fn waiting_title() -> Says {
         ),
     )
 }
+/// The seasons of one show whose videos are not what their names say, and nothing else to ask.
+fn videos(name: &'static str, change: impl Fn(&mut serde_json::Value)) -> Scene {
+    let (mut known, mut show) = (example("recognition.first.json"), example("title.unsure.json"));
+    (known["first"], known["unclear"], known["more"]) = (false.into(), serde_json::json!([]), 0.into());
+    change(&mut show);
+    Scene::new(name, Route::Questions)
+        .with("GET /api/recognition", Says::Body(200, known.to_string()))
+        .with("GET /api/titles/24", Says::Body(200, show.to_string()))
+}
+fn kitchen(name: &str) -> String {
+    format!("Kitchen for Strangers/Season 02/Kitchen for Strangers - {name}.mkv")
+}
 /// Only this one of the questions there can be.
 fn one_question(n: usize) -> Says {
     let all = example("questions.json");
@@ -701,6 +713,31 @@ pub fn scenes() -> Vec<Scene> {
             m.hand.put_off = m.recognition.value.iter().flat_map(|r| &r.unclear).filter(|u| u.folder.is_none()).map(|u| format!("folder-{}", u.id)).collect();
         }),
         Scene::new("library-missing", Route::Library).act(|m, _| m.sort_by(crate::api::asks::View::Missing)),
+        videos("videos", |_| ()).tall(1240.0, 1180.0),
+        videos("videos-chosen", |_| ()).tall(1500.0, 1300.0).act(|m, _| {
+            m.hand.said.insert(kitchen("S02E01 - A Word Before Dinner"), vec![2427]);
+            m.hand.said.insert(kitchen("S02E05 - Rain Soup"), vec![]);
+            m.hand.turn(&format!("video-{}", kitchen("S02E04 - Blunt Knives")));
+        }),
+        videos("videos-many", |t| {
+            let one = t["unsure"][0]["videos"].as_array().unwrap()[1..].to_vec();
+            let all = t["unsure"][0]["videos"].as_array_mut().unwrap();
+            for i in 0..40 {
+                let mut v = one[i % one.len()].clone();
+                v["name"] = v["name"].as_str().unwrap().replace("S02E0", &format!("S02E{}", i / 7 + 1)).into();
+                all.push(v);
+            }
+        }),
+        videos("videos-alike", |t| {
+            let d = &mut t["unsure"][0];
+            (d["alike"], d["said"]) = (true.into(), "The ways this show is counted disagree about which episode it is.".into());
+            for v in d["videos"].as_array_mut().unwrap() {
+                v["likely"] = serde_json::json!([]);
+            }
+        }),
+        videos("videos-unknown", |t| _ = t["unsure"].as_array_mut().unwrap().remove(0)).act(|m, _| m.hand.put_off.push("videos-24-2".into())),
+        Scene::new("title-unsure", Route::Title(24)).with("GET /api/titles/24", Says::File("title.unsure.json")),
+        Scene::new("title-unlisted", Route::Title(12)).tall(2660.0, 1800.0).act(|m, _| (m.season, m.asking.unit) = (Some(1), Some(1190))),
         Scene::new("questions-none", Route::Questions),
         Scene::new("naming", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())),
         Scene::new("naming-episode", Route::Stray("3-SABnzbd_nzo_g7h8i9".into())).act(|m, _| {

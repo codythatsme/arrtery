@@ -87,6 +87,7 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
 
     if wanted_since(t, u, a.wants) is .None {
         if is_asked(t, u, a.wants) { return Status { is: .Unwanted, said: "Waiting for a yes." } }
+        if u.unlisted { return Status { is: .Unwanted, said: "No list of episodes has it, so it is not looked for." } }
         if u.let_go.is_some() { return Status { is: .Unwanted, said: "You let it go." } }
         // Nobody can have it yet, so it is no gap that nobody asked for it.
         if t.name.kind == .Show && !is_out(t, u, now) { return Status { is: .NotOut, said: u.out.when() } }
@@ -218,7 +219,8 @@ pub fn summary(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Summary {
     let soonest: Option<Unit> = .None
     for u in units {
         let x = status(t, u, a, now)
-        if x.is == .Unwanted && u.season() == .Some(0) { continue }
+        // Nobody misses a special, or what no list has once it is gone.
+        if x.is == .Unwanted && (u.season() == .Some(0) || u.unlisted) { continue }
         s.units += 1
         match x.is {
             .Here => s.here += 1

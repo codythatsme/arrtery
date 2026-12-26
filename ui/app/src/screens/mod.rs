@@ -19,6 +19,7 @@ mod sign_in;
 mod subtitles;
 mod title;
 mod unclear;
+pub mod videos;
 mod watching;
 
 use crate::api::types::Step;

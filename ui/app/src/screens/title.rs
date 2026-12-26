@@ -141,7 +141,7 @@ pub fn view(m: &Model, l: &Look, now: i64, id: u64) -> El {
         Some(unit) => film(m, l, t, unit, now),
         None => show(m, l, t, now),
     };
-    let unsure = t.unsure.first().map(|u| which(m, l, t.title.id, u));
+    let unsure = unsure(m, l, t);
 
     let page = if l.wide {
         row()
@@ -279,9 +279,19 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
                 out = out.child(button("stop", "Stop", Loud::Soft, |m, id, unit, tx| m.stop(id, unit, tx)));
             }
         }
+        // There is no other copy of what no list has, or nobody would know it.
         Status::Here => {
-            out =
-                out.child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, true, tx))).child(choose);
+            if u.listed {
+                out = out
+                    .child(button("another", "Try another copy", Loud::Soft, |m, id, unit, tx| m.another(id, unit, true, tx)))
+                    .child(choose);
+            }
+            if !film {
+                out = out.child(button("other", "It is another episode", Loud::Soft, |m, _, unit, _| {
+                    m.naming = Default::default();
+                    m.hand.turn_only(&["other-"], &format!("other-{unit}"));
+                }));
+            }
         }
         // The file is out of sight because its folder is, so that is where to look.
         Status::Suspect => {
@@ -292,11 +302,48 @@ fn ways(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> El {
     out
 }
 
+/// What is unclear about this title. An upload is asked about here. For videos in the folders there is a page that has all of a
+/// season at once, and this leads there.
+fn unsure(m: &Model, l: &Look, t: &TitleDetail) -> Option<El> {
+    if let Some(u) = t.unsure.iter().flat_map(|d| &d.videos).find(|v| !v.name.contains('/')) {
+        return Some(which(m, l, t.title.id, u));
+    }
+    let d = t.unsure.first()?;
+    let many: usize = t.unsure.iter().map(|d| d.videos.len()).sum();
+    let key = super::videos::key(t.title.id, d.season);
+    let title = if many == 1 {
+        "One video needs a word from you".to_owned()
+    } else {
+        format!("{} videos need a word from you", words::capital(&words::number(many)))
+    };
+    let said = "They may be other episodes than their names say. The files stay where they are and keep their names.";
+    let said =
+        if many == 1 { "It may be another episode than its name says. The file stays where it is and keeps its name." } else { said };
+    Some(
+        notice(l, "which", Some(&title), said)
+            .max_w(TEXT)
+            .role("link")
+            .label(format!("{title}. {said}"))
+            .focusable(true)
+            .press_scale(0.99)
+            .motion(motion::TOUCH)
+            .on_press(move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx))
+            .child(col().self_center().child(sign(&icons::ONWARD, 18.0, l.c.ink))),
+    )
+}
+
 /// A name that could mean several things, and the ways to say which. It is asked once, and the answer is kept.
 ///
 /// Whoever remembers the story and not the number finds it by its name, so every answer has both.
 fn which(m: &Model, l: &Look, title: u64, u: &Unsure) -> El {
-    let answers = super::naming::which(m, l, title, &u.could_be, move |name, units, m, tx| m.settle_match(title, name, units, tx), &u.name);
+    let answers = super::naming::which(
+        m,
+        l,
+        title,
+        &u.could_be,
+        move |name, units, m, tx| m.settle_matches(title, vec![(name.to_owned(), units)], tx),
+        &u.name,
+    );
     col()
         .key("unsure")
         .w_full()
@@ -352,7 +399,10 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         (Status::NotOut, _) if out.is_some() => {
             format!("Comes out {}. arrtery gets it as soon as it is there", words::on(out.unwrap_or_default(), m.clock, now))
         }
-        (Status::Here, Kind::Show) if !t.unsure.is_empty() => "Every episode so far is here, and one video nobody can place".into(),
+        (Status::Here, Kind::Show) if !t.unsure.is_empty() => {
+            let one = t.unsure.iter().map(|d| d.videos.len()).sum::<usize>() == 1;
+            format!("Every episode so far is here, and {} nobody can place", if one { "one video" } else { "some videos" })
+        }
         (Status::Here, Kind::Show) => "Every episode so far is here".into(),
         (Status::Here, _) => "Ready to watch".into(),
         (other, _) => words::status(other).into(),
@@ -377,6 +427,25 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         return line;
     };
     col().w_full().gap(14.0).child(line).child(row().w_full().child(answer))
+}
+
+/// Whoever has seen it knows better than its name: which episode this file really is.
+fn another_episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> Option<El> {
+    let file = u.file.as_ref().filter(|_| m.hand.is_open(&format!("other-{}", u.id)))?;
+    let id = t.title.id;
+    let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| {
+        m.hand.open.retain(|k| !k.starts_with("other-"));
+        m.settle_matches(id, vec![(name.to_owned(), units)], tx);
+    };
+    Some(
+        col()
+            .key("which-other")
+            .w_full()
+            .max_w(TEXT)
+            .gap(10.0)
+            .child(l.strong("Which episode is it?"))
+            .child(super::naming::all_of(m, l, id, tell, &file.path)),
+    )
 }
 
 /// How sharp and how large. What nobody could measure is not said.
@@ -613,6 +682,7 @@ fn episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64, daily: bool
             inside
                 .child_if(facts(m, l, u, now))
                 .child(ways(m, l, t, u))
+                .child_if(another_episode(m, l, t, u))
                 .child_if(super::subtitles::block(m, l, t, u, now).map(|b| b.pt(10.0))),
         );
     }

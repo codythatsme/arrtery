@@ -172,31 +172,17 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Looking, Roots, D
     let seen_by = store.watchers(id.n)?
     let roots = store.roots()?
     let units: Vec<UnitSaid> = []
-    for u in f.units { units.push(unit_said(f.title, u, around, tracks, short, seen_by, roots, now)) }
-    let unsure: Vec<UnsureSaid> = []
-    // How the videos of one folder are counted is one question, however many hang on it.
-    let alike: Vec<(str, u64)> = []
-    let names = store.unsure_names(id)?
-    for x in names {
-        let why = x.said.clone()
-        let more = if x.name.contains("/") && x.said == core.two_ways_said() { "${core.folder_of(x.name)}|${core.season_named(x.name)}" } else { "" }
-        if more != "" {
-            if alike.any({ a => a.0 == more }) { continue }
-            let beside = names.count({ y => y.said == x.said && core.folder_of(y.name) == core.folder_of(x.name) && core.season_named(y.name) == core.season_named(x.name) }) - 1
-            alike.push((more, beside))
-            if beside > 0 { why = "${x.said} The same is true of ${if beside == 1 { "one more" } else { "$beside more" }} beside it, and what you say here is for all of them." }
-        }
-        let could: Vec<UnitNamed> = []
-        for i in x.could_be { if f.units.find({ u => u.id == i }) is .Some(u) { could.push(UnitNamed { unit: i.n, label: if f.title.name.kind == .Film { "The film" } else { unit_label(u) }, title: if u.name == unit_label(u) { .None } else { some_text(u.name) }, here: around.files.any({ x => x.units.contains(i) }) }) } }
-        unsure.push(UnsureSaid { name: x.name.clone(), said: why, could_be: could })
-    }
+    // What no list has goes with its video.
+    let shown = f.units.filter({ u => !u.unlisted || around.files.any({ x => x.units.contains(u.id) }) })
+    for u in shown { units.push(unit_said(f.title, u, around, tracks, short, seen_by, roots, now)) }
+    let unsure = doubts(f, around)?
     let bytes: u64 = 0
     for x in around.files { bytes += x.bytes }
     let q = store.quality()?.of(f.title.name.kind, f.title.choice)
     let film = f.title.name.kind == .Film
     let seasons: Vec<SeasonSaid> = []
-    if !film { for i in 0..f.units.len() {
-        let u = f.units[i]
+    if !film { for i in 0..shown.len() {
+        let u = shown[i]
         let number = u.season() ?? 0
         let here = units[i].status is "here" | "suspect"
         // Specials nobody has or wants do not count, as in `core.summary`.
@@ -217,6 +203,29 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Looking, Roots, D
         want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: OwnQuality { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })
+}
+/// What is unclear about a title. The videos of one season were named by the same hand, so they are one question, and those with
+/// the most videos come first.
+fn doubts(f: store.Folio, around: core.Around) -> Vec<DoubtSaid> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<DoubtSaid> = []
+    for x in store.unsure_names(f.title.id)? {
+        let one = UnsureSaid { name: x.name.clone(), said: x.said.clone(), likely: names_of_units(f, around, x.likely), could_be: names_of_units(f, around, x.could_be) }
+        let season: Option<u32> = if x.name.contains("/") { core.season_of_video(x.name) } else { .None }
+        let at: Option<u64> = if x.name.contains("/") { out.find_index({ d => d.season == season && d.videos[0].name.contains("/") }) } else { .None }
+        if at is .Some(i) { out[i].videos.push(one) } else { out.push(DoubtSaid { season, said: x.said.clone(), alike: false, videos: [one] }) }
+    }
+    for i in 0..out.len() {
+        let mixed = out[i].videos.any({ v => v.said != out[i].said })
+        out[i].alike = !mixed && out[i].videos.len() > 1 && out[i].said == core.two_ways_said()
+        if mixed { out[i].said = "Their names and numbers do not go together with the list of episodes." }
+    }
+    out.sort_by({ (a: DoubtSaid, b: DoubtSaid) -> Ordering => b.videos.len().cmp(a.videos.len()) })
+    out
+}
+fn names_of_units(f: store.Folio, around: core.Around, units: Vec<core.UnitId>) -> Vec<UnitNamed> {
+    let out: Vec<UnitNamed> = []
+    for i in units { if f.units.find({ u => u.id == i }) is .Some(u) { out.push(UnitNamed { unit: i.n, label: if f.title.name.kind == .Film { "The film" } else { unit_label(u) }, title: if u.name == unit_label(u) { .None } else { some_text(u.name) }, here: around.files.any({ x => x.units.contains(i) }) }) } }
+    out
 }
 /// All of it, what is new from now on, only what was asked for by name, or nothing.
 fn want_said(wants: Vec<core.Want>) -> str {
@@ -244,7 +253,7 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
     if best_file(a.files, u.id) is .Some(f) {
         let mine = tracks.filter({ x => x.file == f.id.n }).map({ x => TrackSaid { id: x.id, kind: x.kind.clone(), language: x.language.clone(), inside: x.inside, for_deaf: x.for_deaf, foreign_only: x.foreign_only, pictures: x.pictures, ours: x.ours } })
         let path = if roots.find({ r => r.id == f.place.root }) is .Some(r) { "${r.path}/${f.place.path}" } else { core.name_of(f.place.path) }
-        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path, tracks: mine, lacks: short.lacks(f, tracks, now) })
+        file = .Some(FileSaid { look: look_said(f.look), bytes: f.bytes, path, tracks: mine, lacks: if u.unlisted { [] } else { short.lacks(f, tracks, now) } })
     }
     let (got, bytes): (Option<u64>, Option<u64>) = (.None, .None)
     if s.is == .Fetching {
@@ -258,7 +267,8 @@ fn unit_said(t: core.Title, u: core.Unit, a: core.Around, tracks: Vec<store.Trac
     let n = u.number(.Aired)
     UnitSaid {
         id: u.id.n, episode: if n is .Some(x) { .Some(x.episode) } else { .None }, title: if t.name.kind == .Film { t.name.title.clone() } else if u.name != "" { u.name.clone() } else if n is .Some(x) { "Episode ${x.episode}" } else { "An episode without a name" }
-        airs: some_text(u.day), minutes: if u.minutes > 0 { u.minutes } else { t.minutes }, status: s.is.text(), said: worth_saying(s.is, s.said), next_try: if s.is == .Wanted { s.next_try } else { .None }, got, bytes, file
+        listed: !u.unlisted
+        airs: some_text(u.day), minutes: if u.minutes > 0 { u.minutes } else { t.minutes }, status: s.is.text(), said: if u.unlisted { .Some("No list of episodes has this one. arrtery keeps it as it is.") } else { worth_saying(s.is, s.said) }, next_try: if s.is == .Wanted { s.next_try } else { .None }, got, bytes, file
         watched_by: seen_by.filter({ w => w.unit == u.id.n }).map({ w => w.name.clone() })
     }
 }
@@ -361,15 +371,28 @@ fn choose(req: http.Request) -> http.Response needs { native.Db, Bell } fails { 
 }
 
 @derive(std.Json) struct MatchAsked { name: str, units: Option<Vec<u64>>, never: Option<bool> }
-fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Bell, Now } fails { native.DbTrouble, No } {
+@derive(std.Json) struct MatchesAsked { name: Option<str>, units: Option<Vec<u64>>, never: Option<bool>, all: Option<Vec<MatchAsked>> }
+/// One name, or all that hang together in one go: a season of forty videos is one answer.
+fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Errands, Bell, Now } fails { native.DbTrouble, No } {
     let id = id_in(req)?
-    let a = body_of<MatchAsked>(req)?
-    let units = a.units ?? []
-    if a.name == "" || a.name.len() > 1_000 { fail bad("name", "Say which name.") }
-    if units.is_empty() && a.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
+    let a = body_of<MatchesAsked>(req)?
+    let all = a.all ?? [MatchAsked { name: a.name ?? "", units: a.units.clone(), never: a.never }]
+    if all.is_empty() || all.len() > 1_000 { fail bad("all", "Say what they are, a thousand at a time.") }
     let f = store.folio(id)? ?? { fail no_title() }
-    let mine: Vec<core.UnitId> = if a.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }
-    if !settle_match(f, a.name, mine, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") }
+    let mine: Vec<(str, Vec<core.UnitId>)> = []
+    let roots = store.roots()?
+    for x in all {
+        let units = x.units ?? []
+        if x.name == "" || x.name.len() > 1_000 { fail bad("name", "Say which name.") }
+        if units.is_empty() && x.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
+        // Nothing is kept when one of them cannot be. What no list has is no episode that another video could be.
+        if units.any({ n => !f.units.any({ u => u.id.n == n && !u.unlisted }) }) { fail bad("units", "Those are not episodes of this title.") }
+        // A file as a title shows it, with the folder it is in.
+        let name = if roots.find({ r => x.name.starts_with("${r.path}/") }) is .Some(r) { x.name[r.path.len() + 1..].clone() } else { x.name.clone() }
+        mine.push((name, if x.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }))
+    }
+    for (name, units) in mine { if !settle_match(f, name, units, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") } }
+    Errands.wake(.Reader)
     Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders", "questions"])
     done()
 }
@@ -536,15 +559,26 @@ fn recognition(home: str) -> http.Response needs { native.Db, store.Glances, Doi
         let top = if roots.find({ r => r.id == n.root }) is .Some(r) { "${r.path}/" } else { "" }
         unclear.push(UnclearSaid { id: n.id, kind: kind_said(kind), name: core.name_of(path), path: "$top$path", videos: n.videos.len(), files: n.videos.slice(0, std.num.min(n.videos.len(), 4)).map({ v => core.name_of(v.path) }), folder: if n.name != "" && store.asked_in(n.root, n.folder)? > 1 { .Some(n.folder.clone()) } else { .None }, said: n.said.clone(), guesses })
     }
-    let lost = store.asked_titles()?
-    let cards = store.cards_of(lost.map({ l => l.title }))?
+    let lost = store.asked_videos()?
+    let ids: Vec<u64> = []
+    for l in lost { if !ids.contains(l.title) { ids.push(l.title) } }
+    let cards = store.cards_of(ids)?
     let episodes: Vec<EpisodesSaid> = []
-    for l in lost { if cards.find({ c => c.id == l.title }) is .Some(c) { episodes.push(EpisodesSaid { title: ref_of(c), videos: l.videos }) } }
+    let seat: Map<str, u64> = Map.new()
+    for l in lost {
+        let season = core.season_of_video(l.path)
+        let key = "${l.title} ${season ?? core.BY_THE_YEAR * 10}"
+        if seat.get_cloned(key) is .Some(i) { episodes[i].videos += 1; continue }
+        let .Some(c) = cards.find({ c => c.id == l.title }) else { continue }
+        seat.insert(key, episodes.len())
+        episodes.push(EpisodesSaid { title: ref_of(c), season, videos: 1 })
+    }
+    episodes.sort_by({ (a: EpisodesSaid, b: EpisodesSaid) -> Ordering => b.videos.cmp(a.videos) })
     let fresh = if first || busy { store.newest_known(FRESH_AT_ONCE)?.map({ c => ref_of(c) }) } else { [] }
     let of = known + waiting + asked
     answer(RecognitionSaid {
         first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), left_s: if busy && !new && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
-        fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, episodes, odd, snag: snag_out(snag)
+        fresh, more: store.count_asked()? - std.num.min(store.count_asked()?, unclear.len()), unclear, episodes, titles: store.asked_titles()?, odd, snag: snag_out(snag)
     })
 }
 

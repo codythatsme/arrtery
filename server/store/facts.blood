@@ -101,6 +101,7 @@ fn is_dropped(mut tx: native.Tx, unit: u64, catalogue: str, now: u64) -> bool ne
 
 fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, lead: bool, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let known = counted_units(mut tx, id, catalogue)?
+    let told = list_as_told(mut tx, id, catalogue)?
     // A list with nothing in it is a catalogue that has trouble more often than a show that lost all its episodes.
     if f.episodes.is_empty() && known.any({ k => k.mine.is_some() }) { return }
     let found = core.assign(known, f.episodes)
@@ -132,6 +133,8 @@ fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, l
     for unit in units {
         tx.run(sql"DELETE FROM unit_ident WHERE unit = $unit AND catalogue = $catalogue")?
         tx.run(sql"DELETE FROM unit_absent WHERE unit = $unit AND catalogue = $catalogue")?
+        // Until now no list had it.
+        tx.run(sql"UPDATE unit SET unlisted = 0 WHERE id = $unit AND unlisted = 1")?
     }
     for i in 0..units.len() {
         let unit = units[i]
@@ -143,6 +146,12 @@ fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts, l
         for p in e.ids { tx.run(sql"INSERT OR IGNORE INTO unit_ident(title, catalogue, key, value, unit) VALUES ($id, $catalogue, ${p.key}, ${p.value}, $unit)")? }
     }
     for x in dropped { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, $catalogue, 'aired', ${x.1.0}, ${x.1.1}, ${x.0})")? }
+    // Another list may say something else about what is here, and may have what none had.
+    if lead && list_as_told(mut tx, id, catalogue)? != told { let _ = tx.run(sql"UPDATE title SET laid = 0 WHERE id = $id")? }
+}
+/// What a list says of the episodes, as far as it tells which is which.
+fn list_as_told(mut tx: native.Tx, id: u64, catalogue: str) -> str needs { native.Db } fails { native.DbTrouble } {
+    tx.value<str>(sql"SELECT coalesce(group_concat(said, '|'), '') FROM (SELECT n.season || 'x' || n.episode || ' ' || n.unit || ' ' || f.name || ' ' || substr(f.airs, 1, 10) AS said FROM number n JOIN unit_facts f ON f.unit = n.unit AND f.catalogue = n.catalogue WHERE n.title = $id AND n.catalogue = $catalogue AND n.by = 'aired' ORDER BY n.season, n.episode)")?
 }
 
 /// The units of a show, and what `catalogue` and others have called each of them.

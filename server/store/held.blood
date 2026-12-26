@@ -143,31 +143,33 @@ pub fn owner_title(root: str, folder: str, name: str) -> Option<core.TitleId> ne
 
 // ---- what was put to the wrong title
 
-/// Shows with videos that nobody but arrtery has put there, from this number on: the owner has neither asked for them, nor said
-/// what any of it is.
-pub fn shows_to_weigh(after: u64, most: u64) -> Vec<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
-    let found = native.column<u64>(sql"SELECT t.id FROM title t WHERE t.kind = 'show' AND t.id > $after AND t.removed IS NULL AND EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0) AND EXISTS (SELECT 1 FROM file f WHERE f.title = t.id)
+/// Shows with videos of which nobody but arrtery has said what they are: the owner has neither asked for them, nor said what any of
+/// it is, and nothing was fetched for them.
+fn is_only_ours() -> sql.Query {
+    sql"t.kind = 'show' AND t.removed IS NULL AND EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0)
+        AND (EXISTS (SELECT 1 FROM file f WHERE f.title = t.id) OR EXISTS (SELECT 1 FROM newcomer n WHERE n.title = t.id AND n.left IS NULL))
         AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = t.id AND f.brought_by IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM settled s WHERE s.title = t.id) AND NOT EXISTS (SELECT 1 FROM owner_said o WHERE o.title = t.id)
-        AND NOT EXISTS (SELECT 1 FROM newcomer n WHERE n.title = t.id AND n.told <> '') AND NOT EXISTS (SELECT 1 FROM want w WHERE w.title = t.id) ORDER BY t.id LIMIT $most")?
-    found.map({ n => core.TitleId { n } })
+        AND NOT EXISTS (SELECT 1 FROM newcomer n WHERE n.title = t.id AND n.told <> '') AND NOT EXISTS (SELECT 1 FROM want w WHERE w.title = t.id)"
 }
-/// These files are not of this title after all. They are looked at again like any others that nobody knows, and the title goes when
+/// From this number on.
+pub fn shows_to_weigh(after: u64, most: u64) -> Vec<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    native.column<u64>(sql"SELECT t.id FROM title t WHERE t.id > $after AND ${is_only_ours()} ORDER BY t.id LIMIT $most")?.map({ n => core.TitleId { n } })
+}
+/// These videos are not of this title after all. They are looked at again like any others that nobody knows, and the title goes when
 /// nothing else is known of it. Only what is still as it was: somebody may have said something meanwhile.
-pub fn put_back(title: core.TitleId, files: Vec<core.File>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    native.write { mut tx => put_back_in(mut tx, title, files, said, now)? }?
+pub fn put_back(title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    native.write { mut tx => put_back_in(mut tx, title, root, videos, said, now)? }?
 }
-fn put_back_in(mut tx: native.Tx, title: core.TitleId, files: Vec<core.File>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let kind = kind_of(tx.value<str>(sql"SELECT kind FROM title WHERE id = ${title.n}")?)
-    let some = files.filter({ f => f.title == title })
-    for b in core.bands_of(kind, some.map({ f => core.Entry { path: f.place.path.clone(), bytes: f.bytes } })) {
+fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    for b in core.bands_of(kind_of_root(root), videos) {
         let all = b.videos.clone()
         all.append_cloned(b.beside)
         for e in all {
-            let f = some.find({ x => x.place.path == e.path }) ?? continue
-            if tx.run(sql"DELETE FROM file WHERE id = ${f.id.n} AND title = ${title.n} AND brought_by IS NULL")?.changed == 0 { continue }
-            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES (${f.place.root}, ${b.folder}, ${b.name}, ${f.added}) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
-            tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES (${f.place.root}, ${f.place.path}, ${f.bytes}, $id)")?
-            tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name IN (SELECT path FROM newcomer_file WHERE newcomer = $id)")?
+            let since = tx.value<Option<u64>>(sql"SELECT coalesce((SELECT added FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path} AND brought_by IS NULL), (SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.title = ${title.n} AND n.left IS NULL AND n.told = '' AND f.root = $root AND f.path = ${e.path}))")? ?? continue
+            tx.run(sql"DELETE FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path}")?
+            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
+            tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES ($root, ${e.path}, ${e.bytes}, $id)")?
+            tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${e.path}")?
         }
     }
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE title = ${title.n}")? == 0 {
@@ -175,6 +177,8 @@ fn put_back_in(mut tx: native.Tx, title: core.TitleId, files: Vec<core.File>, sa
         tx.run(sql"DELETE FROM number WHERE title = ${title.n} AND catalogue = ''")?
         tx.run(sql"UPDATE title SET home_root = NULL, home_path = NULL WHERE id = ${title.n}")?
     }
+    drop_unlisted(mut tx, title.n)?
+    tidy_newcomers(mut tx)?
     drop_empty(mut tx, [title.n])?
     add_news(mut tx, [core.News { at: now, what: .Here, said: said.clone() }])?
 }

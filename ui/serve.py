@@ -75,6 +75,7 @@ class World:
         self.day_one = None
         self.knocks = 0
         self.sure = False
+        self.settled = set()                    # the videos of which somebody said what they are
         self.asked = []
         self.ears = []
 
@@ -100,7 +101,13 @@ class World:
             some = len(whole["fresh"]) * part
             now = dict(whole, first=part < 1, busy=part < 1, known=int(whole["of"] * part), left_s=int(30 * (1 - part)) if part < 1 else None,
                        fresh=whole["fresh"][len(whole["fresh"]) - int(some):])
-        return dict(now, unclear=self.unclear, more=0)
+        seasons = {d["season"]: len(d["videos"]) for d in self.still_unsure(example("title.unsure.json"))}
+        episodes = [dict(e, videos=seasons[e["season"]]) for e in now["episodes"] if e["title"]["id"] == 24 and e["season"] in seasons]
+        return dict(now, unclear=self.unclear, more=0, episodes=episodes, titles=len(self.unclear) + bool(episodes))
+
+    def still_unsure(self, page):
+        left = [dict(d, videos=[v for v in d["videos"] if v["name"] not in self.settled]) for d in page["unsure"]]
+        return [d for d in left if d["videos"]]
 
     def health(self):
         kept = ("id", "part", "name", "role", "snag")
@@ -367,12 +374,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             w.cards["total"] -= 1
             return self.json({})
         if bits[0] == "titles" and way != "GET":
-            w.sure = w.sure or bits[2] == "match"
+            if bits[2] == "match":
+                w.sure = w.sure or bits[1] != "24"
+                w.settled.update(a["name"] for a in ask.get("all", [ask]))
             return self.json({})
         if bits[0] == "titles":
             card = next((c for c in w.cards["titles"] if str(c["id"]) == bits[1]), None)
             new = card and card["id"] >= 900
-            page = example("title.film.json" if bits[1] == "14" else "title.wanted.json" if bits[1] == "31" or new and card["kind"] == "film" else "title.json")
+            page = example("title.film.json" if bits[1] == "14" else "title.wanted.json" if bits[1] == "31" or new and card["kind"] == "film" else "title.unsure.json" if bits[1] == "24" else "title.json")
+            page["unsure"] = w.still_unsure(page)
             if card:
                 page.update({k: card[k] for k in ("id", "title", "year", "poster")})
             if new:

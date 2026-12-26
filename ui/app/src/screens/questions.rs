@@ -6,6 +6,7 @@ use super::naming;
 use super::page::{missing, soon};
 use super::shell::scroller;
 use super::unclear;
+use super::videos;
 use crate::api::asks::{self, Answer};
 use crate::api::types::*;
 use crate::form::Maybe;
@@ -22,10 +23,8 @@ pub enum Asked<'a> {
     Waiting(&'a Question),
     /// A folder nobody can name.
     Folder(&'a Unclear),
-    /// A video in the folders that does not say which episode it is.
-    Video(&'a TitleRef, &'a Unsure),
-    /// There are such videos, and what they are called is not here yet.
-    Videos(&'a Episodes),
+    /// Videos of one season that are not what their names say. What they are called is not here yet, or it is.
+    Videos(&'a Episodes, Option<&'a Doubts>),
 }
 
 /// Whether one of these is named in what is said, as it is written there.
@@ -43,13 +42,16 @@ impl Asked<'_> {
         match self {
             Asked::Waiting(q) => q.key(),
             Asked::Folder(u) => format!("folder-{}", u.id),
-            Asked::Video(t, u) => format!("video-{}-{}", t.id, u.name),
-            Asked::Videos(e) => format!("videos-{}", e.title.id),
+            Asked::Videos(e, _) => videos::key(e.title.id, e.season),
         }
     }
-    /// How many questions this stands for.
-    fn many(&self) -> u64 {
-        if let Asked::Videos(e) = self { e.videos } else { 1 }
+    /// The title that needs a word. `None`: a folder without a name, or a downloader.
+    fn title(&self) -> Option<u64> {
+        match self {
+            Asked::Waiting(q) => q.title.as_ref().map(|t| t.id),
+            Asked::Folder(_) => None,
+            Asked::Videos(e, _) => Some(e.title.id),
+        }
     }
     /// The question in a line, for the way that leads to it, and what is behind it.
     fn in_short(&self) -> (String, String) {
@@ -77,14 +79,10 @@ impl Asked<'_> {
                 (title, q.said.clone())
             }
             Asked::Folder(u) => ("One folder needs a word from you".into(), format!("“{}”: {}", u.name, u.said)),
-            Asked::Video(t, _) => {
-                (format!("One video of {} needs a word from you", t.title), "Its name does not say which episode it is.".into())
-            }
-            Asked::Videos(e) if e.videos == 1 => {
-                (format!("One video of {} needs a word from you", e.title.title), "Its name does not say which episode it is.".into())
-            }
-            Asked::Videos(e) => {
-                (format!("Some videos of {} need a word from you", e.title.title), "Their names do not say which episode they are.".into())
+            Asked::Videos(e, _) => {
+                let of = videos::season_of(e.season).map_or_else(String::new, |s| format!(" in {s}"));
+                let said = if e.videos == 1 { "One video" } else { &format!("{} videos", words::thousands(e.videos as i64)) };
+                (format!("{} needs a word from you", e.title.title), format!("{said}{of} may be other episodes than their names say."))
             }
         }
     }
@@ -101,11 +99,15 @@ impl Model {
         let Some(known) = &self.recognition.value else { return all };
         // Folders that look swapped are one question in place of all in them, and it is asked on the front page.
         all.extend(known.unclear.iter().map(Asked::Folder));
+        // The server has them in order, those with the most videos first.
         for e in &known.episodes {
             match self.title.get(&e.title.id).and_then(|t| t.value.as_ref()) {
                 // What came with a download has no folder in its name, and is asked about above.
-                Some(t) => all.extend(t.unsure.iter().filter(|u| u.name.contains('/')).map(|u| Asked::Video(&t.title, u))),
-                None => all.push(Asked::Videos(e)),
+                Some(t) => {
+                    let of_folder = |d: &&Doubts| d.season == e.season && d.videos.iter().any(|v| v.name.contains('/'));
+                    all.extend(t.unsure.iter().find(of_folder).map(|d| Asked::Videos(e, Some(d))));
+                }
+                None => all.push(Asked::Videos(e, None)),
             }
         }
         all
@@ -136,7 +138,7 @@ impl Model {
         if self.route != Route::Questions {
             return;
         }
-        if let Some(Asked::Videos(e)) = self.question_now()
+        if let Some(Asked::Videos(e, None)) = self.question_now()
             && let id = e.title.id
             && self.title.get(&id).is_none_or(|t| t.untouched())
         {
@@ -146,6 +148,7 @@ impl Model {
     fn put_off_question(&mut self, key: String) {
         self.hand.put_off.push(key);
         self.hand.word = TextEdit::default();
+        self.hand.open.clear();
         self.naming = Default::default();
         self.look_up = TextEdit::default();
         self.finds.forget();
@@ -188,14 +191,18 @@ pub fn way_in(m: &Model, l: &Look, but: &[String]) -> Option<El> {
     let all: Vec<Asked> = m.asked().into_iter().filter(|q| !but.contains(&q.key())).collect();
     let first = all.first()?;
     let more = m.recognition.value.as_ref().map_or(0, |r| r.more);
-    let n: u64 = all.iter().map(Asked::many).sum::<u64>() + more;
+    // As many as there are titles to say something about. Forty videos of one show are not forty things to worry about.
+    let titles: std::collections::BTreeSet<u64> = all.iter().filter_map(Asked::title).collect();
+    let others = all.iter().filter(|q| q.title().is_none()).count();
+    let n = (titles.len() + others) as u64 + more;
     let (mut title, mut said) = first.in_short();
-    if n > first.many() {
-        let folders = all.iter().all(|q| matches!(q, Asked::Folder(_)));
+    if n > 1 {
+        // A downloader is no title, and neither is a folder that cannot be read.
+        let only = all.iter().all(|q| q.title().is_some() || matches!(q, Asked::Folder(_)));
         if !matches!(first, Asked::Folder(_)) {
             said = if title.ends_with('?') { title } else { format!("{title}.") };
         }
-        title = format!("{} {} need a word from you", words::number(n as usize), if folders { "folders" } else { "things" });
+        title = format!("{} {} need a word from you", words::number(n as usize), if only { "titles" } else { "things" });
     }
     Some(leads(l, "questions", &title, &said, Route::Questions).max_w(720.0))
 }
@@ -235,8 +242,8 @@ pub fn view(m: &Model, l: &Look) -> El {
     };
     let key = q.key();
     // Those that they put off are not in front of them any more.
-    let left = m.asked().iter().filter(|q| !m.hand.put_off.contains(&q.key())).map(Asked::many).sum::<u64>()
-        + m.recognition.value.as_ref().map_or(0, |r| r.more);
+    let left =
+        m.asked().iter().filter(|q| !m.hand.put_off.contains(&q.key())).count() as u64 + m.recognition.value.as_ref().map_or(0, |r| r.more);
     let head = row().w_full().items_center().justify_between().child(way).child_if((left > 1).then(|| {
         let words = format!("{} to go", words::thousands(left as i64));
         l.small(words).w_fit().nowrap()
@@ -244,19 +251,10 @@ pub fn view(m: &Model, l: &Look) -> El {
     let it = match q {
         Asked::Folder(u) => unclear::folder(m, l, u),
         Asked::Waiting(q) => waiting(m, l, q),
-        Asked::Video(t, u) => {
-            let id = t.id;
-            let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.settle_match(id, name, units, tx);
-            Sheet {
-                ask: "Which episode is this?".into(),
-                what: about(l, Some((m, t)), &icons::FOLDER, &t.title, &u.said, std::slice::from_ref(&u.name), 1),
-                body: vec![naming::which(m, l, id, &u.could_be, tell, &u.name)],
-                never: None,
-            }
-        }
-        Asked::Videos(e) => Sheet {
-            ask: "Which episode is this?".into(),
-            what: about(l, Some((m, &e.title)), &icons::FOLDER, &e.title.title, "", &[], 0),
+        Asked::Videos(e, Some(d)) => videos::sheet(m, l, &e.title, d),
+        Asked::Videos(e, None) => Sheet {
+            ask: if e.videos == 1 { "Which episode is this?" } else { "Which episodes are these?" }.into(),
+            what: about(l, Some((m, &e.title)), &icons::FOLDER, &videos::named(&e.title.title, e.season), "", &[], 0),
             body: vec![match m.title.get(&e.title.id).and_then(|t| t.failed.as_ref()) {
                 None => soon(l),
                 why => missing(l, why),
@@ -286,7 +284,7 @@ pub fn view(m: &Model, l: &Look) -> El {
 }
 
 /// What a question is about: its picture or a sign, what it is called, what is unclear, and the first few names of `count`.
-fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], count: u64) -> El {
+pub fn about(l: &Look, art: Option<(&Model, &TitleRef)>, glyph: &'static Icon, head: &str, said: &str, names: &[String], count: u64) -> El {
     let art = match art {
         Some((m, title)) => poster(&m.posters, l, title, 64.0, 96.0, 8.0),
         None => sign(glyph, 28.0, l.c.soft),

@@ -438,8 +438,9 @@ fn everything_that_is_asked_is_in_one_place() {
     recognition["first"] = false.into();
     recognition["unclear"].as_array_mut().unwrap().truncate(1);
     recognition["more"] = 0.into();
-    recognition["episodes"] = json!([{"title": example("overview.json")["fresh"][5]["title"], "videos": 1}]);
-    let show = with("title.json", |t| t["unsure"][0]["name"] = "The Lantern Keepers (2024)/extra night.mkv".into());
+    recognition["episodes"] = json!([{"title": example("overview.json")["fresh"][5]["title"], "season": null, "videos": 1}]);
+    recognition["titles"] = 2.into();
+    let show = with("title.json", |t| t["unsure"][0]["videos"][0]["name"] = "The Lantern Keepers (2024)/extra night.mkv".into());
     let stage = Stage::new(&[
         ("GET /api/questions", question(0)),
         ("GET /api/recognition", Says::Body(200, recognition.to_string())),
@@ -447,7 +448,7 @@ fn everything_that_is_asked_is_in_one_place() {
     ]);
     let mut rt = open(&stage, Route::Home);
     assert_eq!(asked(&stage, "/api/titles/12"), 0, "the front page does not need to know that");
-    press(&mut rt, "link", "Three things need a word from you. Everything Maud Buried needs a password.");
+    press(&mut rt, "link", "Three titles need a word from you. Everything Maud Buried needs a password.");
     press(&mut rt, "button", "Take another copy");
     see(&rt, "Which film is this?");
     let mut fewer = recognition.clone();
@@ -461,6 +462,108 @@ fn everything_that_is_asked_is_in_one_place() {
         body(&stage, Method::Post),
         ("/api/titles/12/match".into(), json!({"name": "The Lantern Keepers (2024)/extra night.mkv", "units": [1215]}))
     );
+}
+
+/// Forty videos of one season are one question, with what arrtery would say already in it.
+#[test]
+fn a_season_of_videos_is_one_answer() {
+    let stage = Stage::new(&[
+        ("GET /api/titles/24", Says::File("title.unsure.json")),
+        (
+            "GET /api/recognition",
+            with("recognition.first.json", |r| (r["unclear"], r["more"], r["first"]) = (json!([]), 0.into(), false.into())),
+        ),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    // Eleven videos, two titles.
+    press_starting(&mut rt, "link", "Two titles need a word from you. Kitchen for Strangers needs a word from you.");
+    see(&rt, "Is this what they are?");
+    see(&rt, "Season 2 of Kitchen for Strangers");
+    see(&rt, "3 to go");
+    // The one that nobody can tell stands first, and is the only thing there is to do.
+    press(&mut rt, "button", "S02E01 - A Word Before Dinner: Nobody can tell. Press to say which one it is");
+    press_starting(&mut rt, "button", "Last Orders. Season 2, episode 8");
+    see(&rt, "Last Orders");
+    // Another one is something else than arrtery thinks.
+    press_starting(&mut rt, "button", "S02E05 - Rain Soup: A Pot of Rain");
+    press_starting(&mut rt, "button", "None of these");
+    see(&rt, "Left alone");
+    assert_eq!(asked(&stage, "/api/titles/24/match"), 0, "nothing is sent before they say yes");
+    stage.say(
+        "GET /api/recognition",
+        with("recognition.first.json", |r| {
+            (r["unclear"], r["more"], r["first"]) = (json!([]), 0.into(), false.into());
+            r["episodes"].as_array_mut().unwrap().remove(0);
+        }),
+    );
+    stage.say("GET /api/titles/24", with("title.unsure.json", |t| _ = t["unsure"].as_array_mut().unwrap().remove(0)));
+    press(&mut rt, "button", "Yes, all 8");
+    let (path, said) = body(&stage, Method::Post);
+    assert_eq!((path.as_str(), said["all"].as_array().unwrap().len()), ("/api/titles/24/match", 8));
+    let of = |name: &str| said["all"].as_array().unwrap().iter().find(|a| a["name"].as_str().unwrap().contains(name)).unwrap().clone();
+    assert_eq!((&of("S02E01")["units"], &of("S02E02")["units"], &of("S02E05")["never"]), (&json!([2427]), &json!([2420]), &json!(true)));
+    // The next season, of which nobody can say anything: one press at a time.
+    see(&rt, "Which episodes are these?");
+    see(&rt, "2 to go");
+    press_starting(&mut rt, "button", "dinner final cut 2: Nobody can tell");
+    press_starting(&mut rt, "button", "The Broken Oven");
+    press(&mut rt, "button", "Take this one");
+    assert_eq!(body(&stage, Method::Post).1, json!({"name": "Kitchen for Strangers/Season 01/dinner final cut 2.mkv", "units": [2412]}));
+}
+
+#[test]
+fn some_of_a_season_can_wait_and_a_no_brings_it_back() {
+    let stage = Stage::new(&[
+        ("GET /api/titles/24", Says::File("title.unsure.json")),
+        (
+            "GET /api/recognition",
+            with("recognition.first.json", |r| (r["unclear"], r["more"], r["first"]) = (json!([]), 0.into(), false.into())),
+        ),
+        ("POST /api/titles/24/match", no(400, "bad_input", "Those are not episodes of this title.")),
+    ]);
+    let mut rt = open(&stage, Route::Questions);
+    see(&rt, "The other one stays in question.");
+    press(&mut rt, "button", "Take these 7");
+    see(&rt, "Is this what they are?");
+    see(&rt, "Those are not episodes of this title.");
+    press(&mut rt, "button", "Ask me later");
+    see(&rt, "Which episodes are these?");
+    // How a season is counted is one question, whichever of its videos it is asked about.
+    let alike = with("title.unsure.json", |t| {
+        t["unsure"][0]["alike"] = true.into();
+        t["unsure"][0]["said"] = "The ways this show is counted disagree about which episode it is.".into();
+        for v in t["unsure"][0]["videos"].as_array_mut().unwrap() {
+            v["likely"] = json!([]);
+        }
+    });
+    let stage = Stage::new(&[
+        ("GET /api/titles/24", alike),
+        (
+            "GET /api/recognition",
+            with("recognition.first.json", |r| (r["unclear"], r["more"], r["first"]) = (json!([]), 0.into(), false.into())),
+        ),
+    ]);
+    let rt = open(&stage, Route::Questions);
+    see(&rt, "Which episode is this?");
+    see(&rt, "The same is true of 7 more videos beside it, and what you say here is for all of them.");
+}
+
+/// What no list has is there, says so, and nobody can ask for another copy of it.
+#[test]
+fn a_video_that_no_list_has_is_shown_under_its_season() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Title(12));
+    press(&mut rt, "radio", "Season 1");
+    see(&rt, "The Reunion");
+    see(&rt, "No list of episodes has this one. arrtery keeps it as it is.");
+    press_starting(&mut rt, "button", "Episode 9, The Reunion");
+    assert!(!sees(&rt, "Try another copy") && !sees(&rt, "Choose a copy myself"));
+    press(&mut rt, "button", "It is another episode: episode 9");
+    assert!(!sees(&rt, "Episode 9. You have this one already"), "it is nothing that another could be");
+    press_in(&mut rt, "which-other", "radio", "Season 2");
+    let name = "/media/tv/The Lantern Keepers (2024)/Season 01/The Lantern Keepers (2024) - S01E09 - The Reunion.mkv";
+    press_starting(&mut rt, "button", "Undertow. Episode 4");
+    assert_eq!(body(&stage, Method::Post), ("/api/titles/12/match".into(), json!({"name": name, "units": [1213]})));
 }
 
 // ---- requests
