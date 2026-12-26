@@ -98,6 +98,8 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - Windows Media, Flash, Ogg and RealMedia videos cannot be looked into. In the library they keep the look their name gives them, and as a download they are refused.
 - A film copied as a disc with `.vob` files is not seen at all.
 - Of a show of which some is here already, the rest is looked for although it may lie in a folder such as "Kids" that cannot be read. Only for a title of which nothing is here the owner is asked first.
+- What is finished and has to be copied to another disk is held against the folders before that. Another program that files the same thing under another folder name in those minutes is not noticed, and then both are there. The same is true when only the owner can say what the other video is: they are asked, and what arrtery fetched is filed.
+- An upload that the only news server refuses, of a title without any other and while nothing else is ordered, waits for as long as that goes on. Nobody can tell then whether it is the server or the upload, and arrtery asks again every five minutes.
 - A news server that refuses one article for good, and says neither "no such article" nor "taken down", costs a post without anything to repair it with an hour until it counts as failed. Another post is tried beside it meanwhile.
 
 - One post is checked, repaired and unpacked at a time. A very large one makes a small one behind it wait, for an hour on a slow disk.
