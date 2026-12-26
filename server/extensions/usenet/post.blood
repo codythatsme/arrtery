@@ -621,14 +621,18 @@ fn Post.toll(p: Post) -> (u64, u64, u64) {
         if g.count == 0 { never += g.lost; continue }
         let gap = g.gap()
         if gap == 0 { continue }
-        // The largest that came says how much is in one.
+        // The largest that came says how much is in one. The last of a file may be shorter.
         let each: u64 = 0
-        for a in g.first..g.first + g.count { if p.state[a] == HERE { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
+        for a in g.first..g.first + g.count { if p.state[a] == HERE && std.u64.saturating_add(p.got[a].at, p.got[a].bytes.to_u64()) < g.size { each = std.num.max(each, p.got[a].bytes.to_u64()) } }
         if each == 0 { each = std.num.max(g.bytes / g.count, 1) }
-        let some = (std.u64.saturating_add(gap, each / 2)) / each
-        never += if some > g.gone { some - g.gone } else if g.gone == 0 { 1 } else { 0 }
+        // While some are on their way, the gap goes by how large they are as posted, which is more than what is in them.
+        let some = if g.here + g.gone < g.count {
+            let whole = (g.size - 1) / each + 1
+            std.u64.saturating_add(whole - std.num.min(whole, g.count), g.gone)
+        } else { (std.u64.saturating_add(gap, each / 2)) / each }
+        never = std.u64.saturating_add(never, if some > g.gone { some - g.gone } else if g.gone == 0 { 1 } else { 0 })
     }
-    (gone, never, p.state.len() + never)
+    (gone, never, std.u64.saturating_add(p.state.len(), never))
 }
 /// How many blocks have a hole in them, going by where the articles that are gone would have been.
 fn Post.blocks_hit(p: Post, g: Growing) -> u64 {
