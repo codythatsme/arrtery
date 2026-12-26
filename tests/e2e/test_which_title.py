@@ -108,6 +108,18 @@ class ByWhatThereIs(Names):
         self.assertEqual((self.asked(), self.known()), ({}, {"The Tin": {("The Tin: Where Ida Moor Kept Her Buttons", 2012): len(made)}}))
         self.assertEqual(self.here("The Tin: Where Ida Moor Kept Her Buttons"), ["1x{:02d}".format(e) for e in range(1, 6)])
 
+    def test_an_episode_that_is_called_a_trailer(self):
+        """Two are called as what lies beside a video is, and one evening of the show is twenty times as large as they are. Real samples and trailers are left alone."""
+        made = self.lay(self.tv, "the-tin", "The Tin - Where Ida Moor Kept Her Buttons/Season {s}/The Tin - S{s:02d}E{e:02d} - {q} Bluray-1080p.mkv")
+        self.put(self.tv, "The Tin - Where Ida Moor Kept Her Buttons/Specials/The Tin - S00E01 - All of It in One Go Bluray-2160p.mkv", 1_400_000)
+        for name in ("Season 1/the.tin.s01e01.1080p.bluray.x264-lantrn.sample.mkv", "Season 1/The Tin - S01E04 - Trailer.mkv", "Season 1/The Tin - S01E01 - The Lid-trailer.mkv", "Sample/the.tin.s01e03.mkv"):
+            self.put(self.tv, "The Tin - Where Ida Moor Kept Her Buttons/" + name, 2_000)
+        self.choose()
+        r = self.settled()
+        self.assertEqual((self.asked(), r["episodes"]), ({}, []))
+        self.assertEqual(self.here("The Tin: Where Ida Moor Kept Her Buttons")[-5:], ["1x{:02d}".format(e) for e in range(1, 6)])
+        self.assertEqual((r["known"], r["of"]), (len(made) + 1,) * 2)
+
     def test_what_nobody_can_know_is_asked(self):
         self.lay(self.films, "quiet-ferry-one", "The Quiet Ferry (2011)/film.mkv")
         self.lay(self.tv, "lamp-street-us", "Lamp Street/Season {s}/{e:02d}.mkv", seasons=[1])
