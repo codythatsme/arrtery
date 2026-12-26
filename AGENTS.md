@@ -1,6 +1,6 @@
 # Working on arrtery
 
-Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](docs/architecture.md) before designing anything, and [docs/plan.md](docs/plan.md) for what is next. The numbered rules in the architecture are not suggestions.
+arrtery finds, downloads and files films and shows for a home media server. `server/` is the server, in Blood; `ui/app/` is the app, in Rust with Rune; `contract/` has an example of every API answer.
 
 ## One command
 
@@ -20,12 +20,12 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything, [docs/architecture.md](d
 
 What was not run says `skip` and why. `./dev verify` fails when anything is skipped that [tests/not-yet.txt](tests/not-yet.txt) does not name, and when something it names is not. Whole logs are in `out/logs/`. On a shared machine, put `./dev slot` in front of any big compile you start yourself.
 
-Finish by running `./dev verify` and reading what it says. A milestone in `docs/plan.md` is ticked only when a test proves it.
+Finish by running `./dev verify` and reading what it says.
 
 ## Hard rules
 
 - **Never touch real services while developing.** No real media server, downloader, indexer or library, on this machine or any other. Use the [pretend world](docs/world.md). The release build does not know it: never start that one with an owner except behind `Server.stays_home()`. arrtery's ports are 4747 (server), 4748 (world) and 4749 (`./dev look`); tests pick free ones.
-- **Do not open the source of Sonarr, Radarr, Prowlarr, Bazarr, Scryer, Unarr or guessit** ([ADR 2](docs/adr/0002-mit-and-a-parser-of-our-own.md)). MIT projects are fine; credit them.
+- **Do not open the source of Sonarr, Radarr, Prowlarr, Bazarr, Scryer, Unarr or guessit.** Most are GPL, and arrtery is MIT. MIT projects are fine; credit them.
 - **No real release names, titles from anyone's library, addresses or keys in the repository.** Invent them. `./dev check` looks for some; `check: invented` on a line lets one through.
 - `core` and `arrtery` never name a protocol or product. An extension imports `arrtery`, and at most the small packages in `server/shared`, which import `arrtery` and nothing else of ours.
 - A change to an API answer changes its file in `contract/`, the server and the app together.
@@ -50,7 +50,21 @@ Blood is pinned to 0.0.19 and changes daily, so trust `blood guide`, `blood show
 
 ## Writing the app
 
-Rune is pinned by revision in `ui/Cargo.toml`. Look at every change in `out/ui/` at phone and desktop size, light and dark, before calling it done. Words on screen come from the glossary and are written for someone who has never run a server.
+Rune is pinned by revision in `ui/Cargo.toml`. Look at every change in `out/ui/` at phone and desktop size, light and dark, before calling it done.
+
+## Names
+
+Use the standard term for a thing, in code, tests, docs and on screen: "download", "request", "error", "mock server". Never coin a word for something that already has a name. Test names say what is tested; comments say why, in ordinary technical English.
+
+## Words on screen
+
+A screen shows facts and controls. It does not explain itself.
+
+- A heading is the name of the thing or its state in one to three words: "Folders", "Password needed". Never a sentence or a question.
+- Facts are labelled values. Each stands in one place.
+- A button is a verb, plus only what tells it from the button beside it.
+- A main screen in its normal state has no sentences. Warnings appear only when true, and say what happened and what to do.
+- Keep what cannot be guessed: a format, a limit, where to find a key, a consequence that cannot be undone.
 
 ## What people run
 

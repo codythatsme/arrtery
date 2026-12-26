@@ -5,7 +5,7 @@
     tools/rules.py packages links  some
     tools/rules.py --list
 
-packages   who may use whom, read from the table in docs/architecture.md
+packages   which package may use which: MAY_USE below
 words      core and arrtery name no protocol and no product
 cuts       no text is cut at a fixed byte: a letter from outside may lie across it, and that ends arrtery
 private    no addresses, keys, e-mail or home folders of real people in any file git would take.
@@ -29,17 +29,22 @@ class Skip(Exception):
 
 # packages ------------------------------------------------------------------------------------------------------
 
-def table(root):
-    """{package: what it may use} from docs/architecture.md. "extensions/*" is the row of everything in extensions/."""
-    text = (root / "docs" / "architecture.md").read_text()
-    part = text.split("## Packages", 1)[1].split("\n## ", 1)[0]
-    out = {}
-    for line in part.splitlines():
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) == 3 and cells[0].startswith("`"):
-            may = cells[2]
-            out[cells[0].strip("`")] = None if may == "all" else set() if may == "nothing" else {w for w in re.findall(r"`([^`]+)`", may)} | ({"C"} if re.search(r"\bC\b", may) else set()) | {"anything of Blood's"}
-    return out
+# What each package in server/ may use, besides itself. "x/*" is every package below that folder. "C" is calling C.
+# None is no limit. A package that may use something may use Blood's packages too.
+MAY_USE = {
+    "arrtery": (),
+    "parse": (),
+    "media": (),
+    "captions": (),
+    "core": ("arrtery", "parse"),
+    "native": ("arrtery", "C"),
+    "store": ("arrtery", "core", "native"),
+    "trial": ("arrtery",),
+    "trial/*": ("arrtery", "trial"),
+    "shared/*": ("arrtery",),
+    "extensions/*": ("arrtery", "sites", "torrents", "nzb", "yenc", "par2", "unpack"),
+    "app": None,
+}
 
 
 def uncomment(text):
@@ -65,10 +70,7 @@ def listed(text, field):
 
 
 def packages(root):
-    may = table(root)
-    if len(may) < 8:
-        yield "docs/architecture.md: the table of packages could not be read"
-        return
+    may = {name: None if uses is None else {*uses, "Blood's packages"} if uses else set() for name, uses in MAY_USE.items()}
     server = root / "server"
     found = sorted(server.glob("*/package.blood")) + sorted(server.glob("*/*/package.blood"))
     if not found:
@@ -86,7 +88,7 @@ def packages(root):
         if name and name.group(1).split(".")[-1] != folder.split("/")[-1]:
             yield "{}: is called {} but lives in {}".format(here, name.group(1), folder)
         if row not in may:
-            yield "{}: docs/architecture.md does not say what {} may use".format(here, folder)
+            yield "{}: MAY_USE in tools/rules.py does not list {}".format(here, folder)
             continue
         allowed = may[row]
         for field in ("deps", "test_deps"):
