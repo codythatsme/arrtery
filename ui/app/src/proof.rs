@@ -548,6 +548,14 @@ pub fn two_ways_to_usenet() -> String {
     }));
     all.to_string()
 }
+/// The same, and some files of a download that is over cannot be deleted.
+pub fn that_left_something() -> String {
+    let mut all: serde_json::Value = serde_json::from_str(&two_ways_to_usenet()).unwrap();
+    all["connections"].as_array_mut().unwrap().last_mut().unwrap()["hints"] = serde_json::json!([
+        "Some files that downloads came in cannot be deleted, though nobody needs them any more: 482 MB in /media/films/.arrtery-downloads/coming/c32/0f3a9c2d71-17. Another program may have one of them open. arrtery goes on trying, and you may delete that folder yourself."
+    ]);
+    all.to_string()
+}
 fn two_sources() -> String {
     let mut all = example("connections.json");
     let mut more = all["connections"][1].clone();
@@ -898,6 +906,10 @@ pub fn scenes() -> Vec<Scene> {
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
             .tall(1100.0, 900.0),
+        Scene::new("settings-usenet-left", Route::Setting(Corner::Connection(32)))
+            .with("GET /api/parts", Says::Body(200, parts_with_ours()))
+            .with("GET /api/connections", Says::Body(200, that_left_something()))
+            .tall(1200.0, 1000.0),
         Scene::new("settings-usenet-second", Route::Setting(Corner::Connection(32)))
             .with("GET /api/parts", Says::Body(200, parts_with_ours()))
             .with("GET /api/connections", Says::Body(200, two_ways_to_usenet()))
