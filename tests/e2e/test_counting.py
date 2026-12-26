@@ -152,6 +152,18 @@ class OneList(Counting):
         self.eventually(lambda: self.one(id)["here"] == 10, wait=90, every=0.5)
         self.assertEqual(self.questions(), [])
 
+    def test_a_key_that_comes_later_sheds_light_on_what_was_there_already(self):
+        for e in range(2, 10):
+            self.put(self.tv, "Orbital Janitors/Season 1/Orbital.Janitors.S01E{:02d}.mkv".format(e))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        r = self.settled()
+        self.assertEqual((r["episodes"], self.here("Orbital Janitors")), ([], ["1x{:02d}".format(e) for e in range(2, 10)]))
+        # The second list has no pilot, and nothing in the names says by which of them they go.
+        super().films_known()
+        r = self.eventually(lambda: self.recognition() if self.recognition()["episodes"] else None, wait=60, what="the question about them")
+        self.assertEqual([(e["title"]["title"], e["season"], e["videos"]) for e in r["episodes"]], [("Orbital Janitors", 1, 8)])
+        self.assertEqual(self.here("Orbital Janitors"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
