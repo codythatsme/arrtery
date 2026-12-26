@@ -310,7 +310,7 @@ class Deciding(Reading):
         self.site()
         o = self.eventually(lambda: (lambda o: o if o["per_day"] else None)(ask("?subtitles=nl")), what="the allowance to be known")
         self.assertEqual(o["per_day"], 20)
-        self.assertRegex(o["said"], r"^Your account may fetch 20 a day, so that takes about \d days\.")
+        self.assertRegex(o["said"], r"^about \d days at 20 a day")
         # Only for what is new: then what is here is left alone, and says so.
         self.wants("nl", only_new=True)
         self.eventually(lambda: "Not searched, older file" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")

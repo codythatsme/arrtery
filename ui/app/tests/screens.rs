@@ -103,7 +103,7 @@ fn signing_in_says_what_is_wrong_and_then_opens_the_app() {
 fn an_answer_that_says_signed_out_leads_to_the_sign_in() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Home);
-    stage.say("GET /api/titles", no(401, "signed_out", "Sign in first."));
+    stage.say("GET /api/titles", no(401, "signed_out", "Not signed in"));
     press(&mut rt, "link", "Library");
     see(&rt, "Sign in");
 }
@@ -357,10 +357,10 @@ fn a_server_that_is_gone_is_said_on_every_screen_until_it_is_back() {
     assert!(!sees(&rt, "is not responding"), "a restart takes a moment, and nobody has to hear of it");
     rt.update(|m, _| m.still_lost());
     settle(&mut rt);
-    see(&rt, "Not connected · from 19:40");
+    see(&rt, "Not connected · as of 19:40");
     see(&rt, "Ready to watch");
     press(&mut rt, "link", "Settings");
-    see(&rt, "Not connected · from 19:40");
+    see(&rt, "Not connected · as of 19:40");
     rt.update(|m, _| m.heard(None));
     settle(&mut rt);
     assert!(!sees(&rt, "is not responding"));
@@ -378,7 +378,7 @@ fn a_sign_out_that_did_not_work_says_so() {
 fn trouble_with_a_download_is_said_before_how_long_it_takes() {
     let stage = Stage::new(&[("GET /api/orders", Says::Body(200, proof::full_disk()))]);
     let rt = open(&stage, Route::Activity);
-    see(&rt, "Disk for shows is full. Make room to resume.");
+    see(&rt, "Disk for shows is full");
     assert!(!sees(&rt, "4 minutes left"));
 }
 

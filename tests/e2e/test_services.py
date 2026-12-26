@@ -60,7 +60,7 @@ class Services(E2E):
         self.mock("trouble", service="hook", how="refuse")
         t = self.tried("webhook", address=hook, kind="Discord")
         self.assertFalse(t["ok"])
-        self.assertIn("Create one", t["said"])
+        self.assertIn("Create a new one", t["said"])
         self.never(lambda: len(self.mock.asked("hook")) > 2, wait=3)
         self.assertNotIn("s3cret-address", self.server.tail(1000) + json.dumps([t, c]))
 

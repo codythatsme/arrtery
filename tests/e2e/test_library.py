@@ -45,7 +45,7 @@ class Asking(Library):
     def test_a_number_alone_will_do(self):
         id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000999"}], "want": "all"})["id"]
         self.assertEqual(self.api("GET", "/api/titles/{}".format(id))["title"], "A film (tmdb 9000999)")
-        nobody = self.eventually(lambda: [n for n in self.api("GET", "/api/news")["news"] if "Nobody knows" in n["said"]])
+        nobody = self.eventually(lambda: [n for n in self.api("GET", "/api/news")["news"] if "not found. Search for it again." in n["said"]])
         self.assertEqual(nobody[0]["title"], id)
         id = self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": "9000004"}], "want": "all"})["id"]
         self.assertTrue(self.eventually(lambda: self.api("GET", "/api/titles/{}".format(id))["about"]))

@@ -42,7 +42,7 @@ fn be_sure_of(path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Rando
     let mark = store.setting(place_key(path))? ?? ""
     match judge(mark, g) {
         .Ours => {}
-        .Other => fail arrtery.Snag { cause: .Storage, said: if g.mark != "" { "$path is on a different disk than before. $WAITS" } else { "$path is suddenly empty. Reconnect its disk, or if you emptied it, create any folder in it." } }
+        .Other => fail arrtery.Snag { cause: .Storage, said: if g.mark != "" { "$path is on a different disk than before. $WAITS" } else { "$path is unexpectedly empty. Reconnect its disk, or if you emptied it, create any folder in it." } }
         // Somebody tidied up, and what else is there says that it is the right one.
         .Lost => { let _ = leave_mark(path, mark) }
         .Unmarked => {
@@ -95,7 +95,7 @@ fn clear_up(ids: Vec<u64>, home: str) needs { native.C, native.Db, native.Disk, 
 fn clear_once(id: u64, left: str, home: str) needs { native.C, native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
     let l = std.json.decode<Left>(left) catch { _ => { store.cleared(id)?; return } }
     // Of a disk that is away nobody can say that there is nothing left on it.
-    let away = arrtery.Snag { cause: .Storage, said: "${l.path} not found. Is its disk connected?" }
+    let away = arrtery.Snag { cause: .Storage, said: "${l.path} not found." }
     if store.setting(place_key(l.path))? is .Some(mark) && read_mark(l.path) != mark { fail away }
     if l.own && store.roots()?.find({ r => r.path == above_of(l.path) }) is .Some(r) && r.mark != "" && read_mark(r.path) != r.mark { fail away }
     clear_after(id, l.part, l.path, home)?

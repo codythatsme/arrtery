@@ -381,7 +381,7 @@ pub fn status(status: Status) -> &'static str {
         Status::Fetching => "On its way",
         Status::Filing => "Filing",
         Status::Here => "Ready",
-        Status::Suspect => "Out of sight",
+        Status::Suspect => "Unavailable",
         Status::Other => "Unknown",
     }
 }

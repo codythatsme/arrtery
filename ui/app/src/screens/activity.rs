@@ -332,6 +332,11 @@ impl Model {
     }
 }
 
+/// "720p · 2.1 GB".
+fn copied(c: &Copied) -> String {
+    format!("{} · {}", words::look(c.look), words::space(c.bytes))
+}
+
 /// Copies that would be better than what is here. Nothing waits for these, so they are no question on the front page.
 fn better(m: &Model, l: &Look) -> Option<El> {
     let all: Vec<&Suggestion> = m.suggestions.value.iter().flat_map(|s| &s.suggestions).filter(|s| !m.gone.contains(&s.key())).collect();
@@ -353,14 +358,14 @@ fn better(m: &Model, l: &Look) -> Option<El> {
         if let Some(label) = &s.label {
             about = about.child(l.small(words::label(label)));
         }
-        let mut lines = vec![("Now", words::space(s.now.bytes)), ("Instead", words::space(s.then.bytes))];
+        let mut lines = vec![("Now", copied(&s.now)), ("Instead", copied(&s.then))];
         // What is deleted is said before anybody presses.
         match s.goes.as_slice() {
             [] => {}
             [one] => lines.push(("Deletes", one.clone())),
             all => lines.push(("Deletes", words::count(all.len() as i64, "file"))),
         }
-        about = about.child(l.body(s.said.clone())).child(facts(l, lines));
+        about = about.child_if((!s.said.is_empty()).then(|| l.body(s.said.clone()))).child(facts(l, lines));
         list = list.child(hair(l)).child(
             col()
                 .key(key.clone())
@@ -476,7 +481,8 @@ fn stray(m: &Model, l: &Look, s: &Stray) -> El {
 fn news(m: &Model, l: &Look, now: i64) -> Option<El> {
     let all = match (&m.news.value, &m.news.failed) {
         (Some(all), _) => all,
-        (None, Some(why)) if !why.unbuilt() => {
+        // When nothing here could be read, the other column says so.
+        (None, Some(why)) if !why.unbuilt() && m.orders.value.is_some() => {
             return Some(col().key("news").w_full().gap(16.0).child(l.heading("Recent")).child(missing(l, Some(why))));
         }
         _ => return None,

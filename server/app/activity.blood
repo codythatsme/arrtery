@@ -136,7 +136,7 @@ fn rate_of(o: core.Order) -> Option<u64> needs { Desks } {
 /// What an order waits for.
 fn snag_on(o: core.Order, a: core.Around, ahead: u64) -> Option<arrtery.Snag> needs { Looking } {
     if o.is_lost() { return .None }
-    if Looking.only() { return .Some(arrtery.Snag { cause: .Paused, said: "Only looking" }) }
+    if Looking.only() { return .Some(arrtery.Snag { cause: .Paused, said: "Dry run" }) }
     if o.stage == .Asked {
         if a.desks.find({ d => d.id == o.grabber }) is .Some(d) && d.snag is .Some(s) { return .Some(s.clone()) }
         if o.hitch is .Some(h) { return .Some(h.clone()) }
@@ -279,10 +279,18 @@ fn choosing_board(f: store.Folio, a: core.Around, all: Vec<store.Linked>, unit: 
     if !p.units().contains(unit) { p.all.push(Wanted { unit, urgency: .Now, again: f.around.files.any({ x => x.units.contains(unit) }) }) }
     board_of(f, a, all, p, now)?
 }
-/// Everything that speaks for it or against it, as sentences.
+/// What is worth knowing about it. Nothing, when it is just what was asked for. Its resolution and size stand beside it.
 fn reasons(v: core.Verdict) -> str {
-    let all = if v.good() { v.why.map({ w => w.said() }) } else { v.no.map({ n => n.said() }) }
-    if all.is_empty() { "Fits your settings" } else { std.text.join(all.slice(0, std.num.min(all.len(), 3)), " ") }
+    let all = if v.good() { v.why.map({ w => if w is .RightLook { .. } { "" } else { w.said() } }) } else {
+        v.no.map({ n => match n {
+            .Waiting { look: .Some(_), .. } => "Waiting for better"
+            .TooSmall { .. } => "Too small"
+            .TooBig { .. } => "Too large"
+            _ => n.said()
+        } })
+    }
+    all.retain { s => !s.is_empty() }
+    std.text.join(all.slice(0, std.num.min(all.len(), 3)), " · ")
 }
 
 @derive(std.Json) struct PickAsked { unit: u64, offer: str }
@@ -438,12 +446,12 @@ fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbT
             .Vanished { grabber, orders } => {
                 let who = name_in(names, grabber)
                 let mine = running.filter({ o => orders.contains(o.id) })
-                out.push(QuestionSaid { id: "d${grabber.n}", kind: "downloads", said: "No longer in $who", title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
+                out.push(QuestionSaid { id: "d${grabber.n}", kind: "downloads", said: "", title: .None, label: .None, name: .Some(who), files: mine.slice(0, std.num.min(mine.len(), 4)).map({ o => o.post.clone() }), count: mine.len(), could_be: [] })
             }
             .Password { order, post } => {
                 let .Some(o) = running.find({ o => o.id == order }) else { continue }
                 let .Some(f) = store.folio(o.title)? else { continue }
-                out.push(QuestionSaid { id: "p${order.n}", kind: "password", said: "May be on the site it came from", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], order: .Some("o${order.n}") })
+                out.push(QuestionSaid { id: "p${order.n}", kind: "password", said: "", title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], order: .Some("o${order.n}") })
             }
             .Which { order, file } => {
                 let .Some(o) = running.find({ o => o.id == order }) else { continue }
@@ -456,7 +464,7 @@ fn questions() -> http.Response needs { Asking, core.Ledger } fails { native.DbT
     for r in store.roots()? {
         let gone = store.vanished(r.id)?
         if gone.is_empty() { continue }
-        out.push(QuestionSaid { id: "f${r.id}", kind: "files", said: "${gone.len()} ${if gone.len() == 1 { "video" } else { "videos" }} missing from ${r.path}", title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
+        out.push(QuestionSaid { id: "f${r.id}", kind: "files", said: "${gone.len()} ${if gone.len() == 1 { "video" } else { "videos" }} missing", title: .None, label: .None, name: .Some(r.path.clone()), files: gone.slice(0, std.num.min(gone.len(), 4)).map({ f => core.name_of(f.place.path) }), count: gone.len(), could_be: [] })
     }
     out.append_move(unread_folders()?)
     for n in store.asked_names()? {
@@ -527,7 +535,7 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
     } else if id.starts_with("p") {
         let order = core.OrderId { n: number_from(rest) ?? { fail nobody } }
         let word = a.password ?? ""
-        if word == "" || word.len() > 500 || !one_line(word) { fail bad("password", "Say the password.") }
+        if word == "" || word.len() > 500 || !one_line(word) { fail bad("password", "Password required") }
         if !core.try_password(order, word, now)? { fail nobody }
         for d in Desks.all() { Calls.wake("grabber ${d.id}") }
     } else if id.starts_with("e") {

@@ -79,7 +79,7 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
         [v] if v.likely.len() < 2 => return one(v, &v.said),
         [v, rest @ ..] if d.alike => {
             let more = words::count(rest.len() as i64, "more video");
-            return one(v, &format!("{}\nApplies to {more} too", d.said));
+            return one(v, &format!("{}\nApplies to {more}", d.said));
         }
         _ => {}
     }

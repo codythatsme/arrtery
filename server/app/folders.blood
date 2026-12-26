@@ -12,7 +12,7 @@ fn unread_in(id: str) -> Option<UnreadIn> needs { native.Db } fails { native.DbT
     if all.is_empty() { return .None }
     let (yes, no) = (all.any({ u => u.answer == .Some(true) }), all.any({ u => u.answer == .Some(false) }))
     let paths = all.map({ u => u.path.clone() })
-    .Some(UnreadIn { folders: paths.slice(0, std.num.min(paths.len(), MOST_UNREAD)), count: paths.len(), said: blind_said(paths, yes), go_on: if no { .Some(false) } else if yes { .Some(true) } else { .None } })
+    .Some(UnreadIn { folders: paths.slice(0, std.num.min(paths.len(), MOST_UNREAD)), count: paths.len(), said: blind_said(paths), go_on: if no { .Some(false) } else if yes { .Some(true) } else { .None } })
 }
 
 fn Seen.folder(s: Seen) -> Folder {
@@ -168,7 +168,7 @@ pub fn new_folders(req: http.Request) -> http.Response needs { native.Disk, Look
     if names.is_empty() || names.len() > 4 { fail bad("names", "Enter a name") }
     for n in names {
         if n == "" { fail bad("names", "Enter a name") }
-        if n.contains("/") || n.starts_with(".") || n.len() > 200 || !one_line(n) || is_noise(n) { fail No { status: 422, code: "bad_name", said: "“$n” is no folder name. Use letters and numbers.", field: "names" } }
+        if n.contains("/") || n.starts_with(".") || n.len() > 200 || !one_line(n) || is_noise(n) { fail No { status: 422, code: "bad_name", said: "“$n” is not a valid folder name", field: "names" } }
     }
     let g = look_at(path, "files")
     if g.snag is .Some(s) { fail No { status: 422, code: "not_there", said: newly_chosen(path, s), field: "path" } }
@@ -212,13 +212,12 @@ fn full_now(id: str) -> Option<SnagSaid> needs { native.Db, Roots } fails { nati
 }
 /// What is in a root and cannot be looked into. A folder that somebody else's program made under another user looks to whoever
 /// counts films as if it was not there.
-/// `anyway`: the owner said to go on without looking into one of them.
-fn blind_said(all: Vec<str>, anyway: bool) -> str {
+fn blind_said(all: Vec<str>) -> str {
     if all.is_empty() { return "" }
     let names = all.slice(0, std.num.min(all.len(), 3)).map({ b => "“$b”" })
     let rest = all.len() - names.len()
     let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { names[0] }
-    "Cannot read $which. Check permissions and links.${if anyway { "" } else { " Titles that may be there wait." }}"
+    "Cannot read $which. Check permissions and links."
 }
 fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbTrouble } {
     let out: Vec<RootHealth> = []

@@ -233,7 +233,7 @@ test "a folder without our file that is empty, and was not, is what a disk leave
                 let _ = native.run(sql"UPDATE root SET mark = '' WHERE id = 'films'")?
                 store.root_counted("films", "$top/films", videos, 2)?
                 let r = why(try core.Disk.duplicate(on_machine("$top/down/job/a.mkv"), at("films", "A/a.mkv"), false))
-                assert "$videos $r" == "$videos ${if videos == 0 { "it went well" } else { "Cause.Storage: Folder for films is suddenly empty. Is its disk connected?" }}"
+                assert "$videos $r" == "$videos ${if videos == 0 { "it went well" } else { "Cause.Storage: Folder for films is unexpectedly empty." }}"
                 std.sys.Fs.remove_tree("$top/films")?
                 std.sys.Fs.create_dir_mode("$top/films", 0o755)?
             }
@@ -297,14 +297,14 @@ test "a disk that is nearly full is left alone, and one that becomes full on the
             native.Drives.set_free("films", 20_000_000_000 + 200_000)
             provide { Disk.Rooted(true) } {
                 let said = why(try core.Disk.relocate(from, to, true))
-                assert said.starts_with("Cause.Storage: The disk for films is full: 20 GB free, 20 GB kept free")
+                assert said.starts_with("Cause.Storage: Disk for films is full: 20 GB free, 20 GB kept free")
             }
             // Somebody else fills it while arrtery is copying.
             native.Drives.set_free("films", 200_000)
             provide { Strings.In(""), MockServerDisk(900) } { provide { Disk.Rooted(true) } {
                 for keep in [true, false] {
                     let said = why(if keep { try core.Disk.duplicate(from, to, true) } else { try core.Disk.relocate(from, to, true) })
-                    assert said.contains("is full. Make room to resume.")
+                    assert said.contains("is full")
                     assert below("$top/films") == ["A/a.mkv"] && std.sys.Fs.read("$top/films/A/a.mkv")? == [1] && std.sys.Fs.read("$top/down/job/a.mkv")? == film
                 }
                 native.Drives.set_free("films", 400_000)

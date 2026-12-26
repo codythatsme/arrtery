@@ -79,7 +79,7 @@ class Looking(E2E):
         self.move_in()
         films = self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films" and r["snag"]), what="the notice")
         self.assertEqual((films["there"], films["free_bytes"], films["snag"]["cause"]), (True, 42_000_000_000, "storage"))
-        self.assertEqual(films["snag"]["said"], "The disk with your films has 42 GB free. arrtery leaves 50 GB of it alone. Make some room, and it goes on by itself.")
+        self.assertEqual(films["snag"]["said"], "Disk for films is full: 42 GB free, 50 GB kept free")
         self.assertEqual(self.api("GET", "/api/folders")["films"]["said"], films["snag"]["said"])
         # Somebody makes room.
         self.server.env["ARRTERY_ROOM"] = "300"

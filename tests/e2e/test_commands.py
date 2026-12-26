@@ -95,7 +95,7 @@ class Checking(Commands):
         self.mock("trouble", service="sabnzbd", how="refuse")
         os.chmod(self.server.home, 0o755)
         said = self.told("check", ends=1)
-        self.assertRegex(said, r"WRONG  .*films is not there")
+        self.assertRegex(said, r"WRONG  .*films: Disk for films not found")
         self.assertRegex(said, r"WRONG  SABnzbd: ")
         self.assertRegex(said, r"WRONG  Others on this machine can look")
         self.assertRegex(said, r"(?m)^\w+ things are wrong\.$")
@@ -227,7 +227,7 @@ class Reset(Commands):
     def test_what_will_not_do(self):
         self.assertIn("no owner yet", self.told("owner", "reset", ends=1))
         self.owner()
-        self.assertIn("at least 8", self.told("owner", "reset", "--stdin", typed="short\n", ends=1))
+        self.assertIn("At least 8", self.told("owner", "reset", "--stdin", typed="short\n", ends=1))
         self.assertTrue(self.api("GET", "/api/state")["signed_in"])
         self.assertIn("There is no arrtery in", self.told("owner", "reset", "--home", self.folder, ends=1))
 
@@ -306,24 +306,24 @@ class Backups(Commands):
         self.owner()
         early, late = os.path.join(self.folder, "early.db"), os.path.join(self.folder, "late.db")
         self.told("backup", early)
-        only = lambda: (self.sign_in(), self.api("GET", "/api/looking")["only"])[1]
+        only = lambda: (self.sign_in(), self.api("GET", "/api/dry-run")["only"])[1]
         for end in (self.server.stop, self.server.kill):        # all of it in one file, and some of it still in the log beside it
-            self.api("PUT", "/api/looking", {"only": True})
+            self.api("PUT", "/api/dry-run", {"only": True})
             self.told("backup", late) if not os.path.exists(late) else None
             end()
-            self.assertIn("arrtery goes on to only look", self.told("restore", early))
+            self.assertIn("Dry run stays on.", self.told("restore", early))
             self.assertEqual([f for f in os.listdir(self.server.home) if f.endswith(("-wal", "-shm")) and "replaced" not in f], [])
             self.server.start()
             self.assertIs(only(), True)
             # Turned off again it stays off, and a restore says nothing of it.
-            self.api("PUT", "/api/looking", {"only": False})
+            self.api("PUT", "/api/dry-run", {"only": False})
             self.server.stop()
-            self.assertNotIn("only look", self.told("restore", early))
+            self.assertNotIn("ry run", self.told("restore", early))
             self.server.start()
             self.assertIs(only(), False)
         # The other way round it only looks again, and that is said as well.
         self.server.stop()
-        self.assertIn("arrtery only looked when this was made", self.told("restore", late))
+        self.assertIn("Dry run is on, as in the backup.", self.told("restore", late))
         self.server.start()
         self.assertIs(only(), True)
 
@@ -336,7 +336,7 @@ class Backups(Commands):
         for f in (db, db + "-wal"):
             with open(f, "wb") as d:
                 d.write(b"nothing of this makes any sense" * 400)
-        self.assertIn("start it with --only-look first", self.told("restore", good))
+        self.assertIn("start arrtery with --dry-run", self.told("restore", good))
         self.server.start()
         self.sign_in()
         aside = next(f for f in os.listdir(self.server.home) if f.startswith("arrtery-replaced-") and f.endswith(".db"))

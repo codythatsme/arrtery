@@ -41,7 +41,7 @@ pub struct Desk {
     pub end_keys: bool,
     pub key: TextEdit,
     /// The new key may look and change nothing.
-    pub only_looks: bool,
+    pub read_only: bool,
     /// When arrtery is let go to work, what is here already gets no subtitles by itself.
     pub only_new: bool,
     pub made: Option<NewKey>,
@@ -647,7 +647,7 @@ fn rest(m: &Model, l: &Look, all: &[Piece], now: i64) -> El {
             second: backups.map_or_else(String::new, |b| upkeep::in_short(b, m, now)),
             snag: backups.and_then(|b| b.snag.as_ref()),
         },
-        Line { to: Corner::Looking, name: "Only looking".into(), second: if m.only_looks() { "On" } else { "Off" }.into(), snag: None },
+        Line { to: Corner::Looking, name: "Dry run".into(), second: if m.dry_run_on() { "On" } else { "Off" }.into(), snag: None },
         Line { to: Corner::About, name: "About".into(), second: version, snag: None },
     ];
     let people: &[(&str, Role)] = if missing_requests { &[("Connect watchlists", Role::Requests)] } else { &[] };

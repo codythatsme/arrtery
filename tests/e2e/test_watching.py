@@ -370,7 +370,7 @@ class OtherNames(Sofa):
         self.known()
         id = self.connected("plex")["id"]
         snag = self.eventually(lambda: self.connection(id)["snag"], wait=30, what="it to be said")
-        self.assertRegex(snag["said"], r"^Plex has \d+ videos, and arrtery finds none of them in your folders: its films are in /data/movies, and its shows in /data/series\. If that is what Plex calls your folders, say so here\.")
+        self.assertRegex(snag["said"], r"^Plex uses other folder names: films in /data/movies, shows in /data/series\.")
         self.assertEqual((snag["cause"], self.connection(id)["found"]), ("setup", {}))
         # It is with the other things that need a look, and nobody's phone rings for it.
         self.assertEqual(next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == id)["snag"]["said"], snag["said"])

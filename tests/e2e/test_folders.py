@@ -149,12 +149,11 @@ class ComingAndGoing(Folders):
         self.put()
         aside = self.films + "-unplugged"
         os.rename(self.films, aside)
-        self.assertIn("not there", self.seen("films", there=False)["said"])
+        self.assertIn("not found", self.seen("films", there=False)["said"])
         os.mkdir(self.films)                # what a disk leaves behind
-        self.eventually(lambda: "not the disk" in self.api("GET", "/api/folders")["films"]["said"], wait=15, every=0.3, what="the empty folder to be seen through")
+        self.eventually(lambda: "different disk" in self.api("GET", "/api/folders")["films"]["said"], wait=15, every=0.3, what="the empty folder to be seen through")
         h = self.health("films")
         self.assertEqual((h["there"], h["free_bytes"], h["snag"]["cause"]), (False, None, "storage"))
-        self.assertIn("Nothing is deleted", h["snag"]["said"])
         self.assertIsNone(self.health("tv")["snag"], "the other one has nothing to do with it")
         # Choosing something else for the shows does not make the empty folder right.
         other = os.path.join(self.folder, "other shows")

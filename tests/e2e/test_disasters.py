@@ -71,7 +71,7 @@ class TheClient(Disasters):
         self.eventually(lambda: all(self.units(x)[""]["status"] in ("fetching", "ordered") and "in line" not in self.said(x) for x in (a, b)))
         self.client(forget=True)
         q = self.eventually(lambda: (lambda q: [(x["kind"], x["count"]) for x in q] == [("downloads", 2)] and q)(self.api("GET", "/api/questions")["questions"]), wait=self.believed)
-        self.assertIn("vanished", self.said(a))
+        self.assertIn("Vanished", self.said(a))
         # A restart does not forget the question, and nobody answers it by themselves.
         self.server.restart()
         self.mock("clock", advance="3d")
@@ -100,7 +100,7 @@ class TheClient(Disasters):
         self.mock("trouble", method="DELETE")
         q = self.eventually(lambda: self.api("GET", "/api/questions")["questions"], wait=self.believed)
         self.assertEqual((q[0]["kind"], q[0]["count"]), ("downloads", 1))
-        self.assertIn("nothing left in it", q[0]["said"])
+        self.assertEqual((q[0]["said"], bool(q[0]["name"])), ("", True))
         self.client(seconds=2)
         self.never(lambda: self.waiting(), wait=2, what="nothing is fetched before somebody says so")
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
@@ -116,14 +116,14 @@ class TheClient(Disasters):
         self.eventually(lambda: self.finished(), wait=30)
         self.away(self.complete)
         self.server.restart()
-        self.eventually(lambda: "check that the disk is there" in self.said(a), wait=20)
+        self.eventually(lambda: "download folder is empty" in self.said(a), wait=20)
         for _ in range(3):
             self.mock("clock", advance="2h")
             time.sleep(1)
         u = self.units(a)[""]
         self.assertIn(u["status"], ("fetching", "filing"), u)
         self.assertTrue(self.orders()["now"][0]["said"])
-        self.assertFalse([n for n in self.news() if "came to nothing" in n])
+        self.assertFalse([n for n in self.news() if "copy failed" in n])
         self.back(self.complete)
         self.well()
 
@@ -137,7 +137,7 @@ class TheClient(Disasters):
         self.mock("clock", advance="2d")
         time.sleep(1)
         self.usenet.set(full=False, paused=True)
-        self.assertIn("tell it to go on", self.eventually(lambda: "room again" in self.said(a) and self.said(a), wait=20))
+        self.eventually(lambda: "SABnzbd stopped when its disk was full. Resume it." in self.said(a), wait=20)
         self.mock("clock", advance="2d")
         time.sleep(1)
         self.usenet.set(paused=False)
@@ -153,11 +153,11 @@ class TheLibrary(Disasters):
         self.away(self.tv)
         # The next copy takes no time, and begins before anybody has had a look at the folder.
         self.server.pull("apart")
-        self.assertIn("not the disk with your shows", self.eventually(lambda: "not the disk" in " ".join(u["said"] or "" for u in self.units(id).values()) and " ".join(u["said"] or "" for u in self.units(id).values()), wait=40))
+        self.assertIn("Reconnect the one with your shows", self.eventually(lambda: "different disk" in " ".join(u["said"] or "" for u in self.units(id).values()) and " ".join(u["said"] or "" for u in self.units(id).values()), wait=40))
         self.assertEqual(self.on_disk(self.tv), [])
         self.mock("clock", advance="1d")
         time.sleep(1.5)
-        self.assertFalse([n for n in self.news() if "came to nothing" in n])
+        self.assertFalse([n for n in self.news() if "copy failed" in n])
         self.back(self.tv)
         self.well()
 
@@ -177,7 +177,7 @@ class TheLibrary(Disasters):
         self.assertEqual({self.units(id)[""]["status"] for id, _ in self.asked} - {"here", "suspect"}, set())
         self.assertEqual(self.parcels(), given)
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
-        self.assertIn("not there", self.said(new))
+        self.assertIn("not found", self.said(new))
         self.back(self.films)
         self.asked.append((new, 1))
         self.well()
@@ -186,8 +186,8 @@ class TheLibrary(Disasters):
         self.server.env["ARRTERY_ROOM"] = "53"
         self.server.restart()
         a = self.ask("copperwing")
-        said = self.eventually(lambda: "arrtery leaves 50 GB of it alone" in self.said(a) and self.said(a), wait=30)
-        self.assertIn("The disk with your films has 53 GB free.", said)
+        said = self.eventually(lambda: "50 GB kept free" in self.said(a) and self.said(a), wait=30)
+        self.assertIn("Disk for films is full: 53 GB free", said)
         self.assertEqual(self.parcels(), {})
         self.mock("clock", advance="1d")
         time.sleep(1)
@@ -245,7 +245,7 @@ class TheRest(Disasters):
     def test_the_site_is_down_for_a_day(self):
         self.mock("trouble", service="newznab", how="away")
         a = self.ask("copperwing")
-        self.eventually(lambda: "is not responding" in self.said(a), wait=30)
+        self.eventually(lambda: "closed the connection" in self.said(a), wait=30)
         for _ in range(4):
             self.mock("clock", advance="6h")
             time.sleep(1)

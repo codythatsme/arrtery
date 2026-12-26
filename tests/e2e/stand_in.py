@@ -82,7 +82,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.wfile.write('event: changed\ndata: {{"what": ["orders", "title:{}"]}}\n\n'.format(n).encode())
             return
         else:
-            return self.refuse(404, "nothing", "There is nothing here.")
+            return self.refuse(404, "nothing", "Not found")
         session = os.urandom(8).hex()
         state["sessions"].append(session)
         save()

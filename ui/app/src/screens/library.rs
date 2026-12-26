@@ -41,7 +41,7 @@ pub fn view(m: &Model, l: &Look) -> El {
         }
     });
     let to_come = m.titles.value.as_ref().filter(|_| named.is_empty() && !missing).map_or(0, |t| t.total - t.here.min(t.total));
-    let to_come = (to_come > 0).then(|| l.soft(format!("{} not here yet", words::thousands(to_come as i64))));
+    let to_come = (to_come > 0).then(|| l.soft(format!("{} missing", words::thousands(to_come as i64))));
     let nothing = m.titles.value.as_ref().is_some_and(|t| t.total == 0);
     let unknown = m.titles.value.as_ref().map_or(0, |t| t.unknown);
     // One folder that waits for a word says nothing about other words. Only while the first look goes on may anything be there.

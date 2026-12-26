@@ -7,7 +7,7 @@ use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Maybe, switch};
 use crate::look::Look;
-use crate::look::parts::{Button, Field, Loud, hair, notice};
+use crate::look::parts::{Button, Field, Loud, facts, hair, notice};
 use crate::model::{Corner, Model, Route, to_field};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
@@ -106,7 +106,7 @@ pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
                 .child(
                     Field::new("folder", "Folder", &plan.folder)
                         .placeholder(own)
-                        .help("Holds your keys and passwords: keep it private")
+                        .help("Holds your keys and passwords")
                         .wrong(wrong("folder"))
                         .address()
                         .build(l, |m| m.desk.backups.as_mut().map(|p| &mut p.folder), keep, None),
@@ -117,7 +117,7 @@ pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
                     keep,
                     None,
                 ))
-                .child(l.small("To restore, run on the server: arrtery restore FILE"))
+                .child(facts(l, vec![("Restore", "arrtery restore FILE".into())]))
         }
         _ => missing(l, m.backups.failed.as_ref()),
     };
@@ -177,7 +177,7 @@ pub fn updates(m: &Model, l: &Look) -> El {
                 },
             )))
     });
-    let help = "Asks GitHub daily, which sees your address";
+    let help = "Daily, from GitHub";
     col()
         .key("updates")
         .w_full()

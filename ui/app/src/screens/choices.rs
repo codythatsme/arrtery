@@ -60,10 +60,10 @@ pub fn odd(m: &Model, l: &Look) -> Option<El> {
     let (what, looks) = if kind == Kind::Film { ("films", "shows") } else { ("shows", "films") };
     let name = m.folder(kind).and_then(|f| f.path.rsplit('/').next().filter(|n| !n.is_empty()).map(|n| format!("“{n}”")));
     let both = m.folder(Kind::Show).is_some() && m.folder(Kind::Film).is_some();
-    let said = format!("{} is set for {what} but holds {looks}", name.unwrap_or_else(|| "A folder".into()));
+    let said = format!("{} holds {looks}, not {what}", name.unwrap_or_else(|| "A folder".into()));
     let swap = if both { "Swap folders".to_owned() } else { format!("Use for {looks}") };
     Some(
-        col().key("odd").w_full().max_w(720.0).gap(12.0).child(notice(l, "said", Some("Folders swapped?"), &said)).child(
+        col().key("odd").w_full().max_w(720.0).gap(12.0).child(notice(l, "said", Some("Wrong folder"), &said)).child(
             row()
                 .w_full()
                 .flex_wrap()
@@ -332,7 +332,7 @@ pub fn folders(m: &Model, l: &Look) -> El {
             whole = whole.child(notice(l, "said", None, said));
         } else if folder.is_some_and(|f| !f.there) {
             whole = whole.child(notice(l, "said", None, "Folder missing"));
-        } else if folder.is_some_and(|f| !f.writable) && !m.only_looks() {
+        } else if folder.is_some_and(|f| !f.writable) && !m.dry_run_on() {
             whole = whole.child(notice(l, "said", None, "No permission to write here"));
         }
         if let Some(u) = folder.filter(|f| f.there).and_then(|f| f.unread.as_ref()) {

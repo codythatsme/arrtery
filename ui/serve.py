@@ -333,7 +333,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if bits == ["browse"] and way == "POST":
             made = [n.strip() for n in ask["names"]]
             if any("/" in n or n.startswith(".") for n in made):
-                return self.refuse(422, "bad_name", f"“{made[0]}” is no folder name. Use letters and numbers.", "names")
+                return self.refuse(422, "bad_name", f"“{made[0]}” is not a valid folder name", "names")
             w.made.setdefault(ask["path"], []).extend(n for n in made if n not in w.made.get(ask["path"], []))
             query = {"path": ask["path"]}
         if bits == ["browse"]:

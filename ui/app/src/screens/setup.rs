@@ -637,7 +637,7 @@ fn done(m: &Model, l: &Look) -> Page {
         key: "done".into(),
         ask: if nameless { "Almost ready" } else { "Ready" }.into(),
         why: String::new(),
-        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list).child_if(m.only_looks().then(|| l.body(looking::SAID))),
+        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list).child_if(m.dry_run_on().then(|| l.body(looking::SAID))),
         main: Some(
             Button::new("main", "Open arrtery", Loud::Main)
                 .full(true)

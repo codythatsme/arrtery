@@ -50,13 +50,13 @@ class Unreadable(Neighbours):
         # Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
         for root, name in (("films", film), ("tv", show + "/Season 02")):
             said = self.eventually(lambda: self.health(root)["snag"], what="a word about " + name)["said"]
-            self.assertIn("could not be read, so arrtery does not know what is in it: “{}”".format(name), said)
-        self.eventually(lambda: [n for n in self.news() if "Library read" in n and "2 folders or videos could not be read" in n])
+            self.assertIn("Cannot read “{}”".format(name), said)
+        self.eventually(lambda: [n for n in self.news() if "Library read" in n and "2 unreadable" in n])
         # Somebody asks for them, and for something else.
         ids = [self.ask_for("slow-thunder"), self.ask_for("sable-junction")]
         self.ready(self.ask_for("copperwing"))
         for id, which, name in ((ids[0], "", film), (ids[1], "2x01", show + "/Season 02")):
-            self.eventually(lambda: "It may be in “{}” in your folder".format(name) in (self.units(id)[which]["said"] or ""), what=name)
+            self.eventually(lambda: "Folder “{}” is unreadable".format(name) in (self.units(id)[which]["said"] or ""), what=name)
         self.never(lambda: [o for o in self.orders()["now"] if o["title"]["id"] in ids], wait=4)
         self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
         # Whoever looks after the folders lets arrtery read them. It finds out by itself, long before six hours have passed.
@@ -73,14 +73,14 @@ class Unreadable(Neighbours):
         self.mock("shelve", folder=self.films, titles=["gravelmouth"], kind="film")
         kids = self.shut(self.films, "Kids")
         self.look_again()
-        self.assertIn("Titles that may be there wait.", self.eventually(lambda: self.health("films")["snag"])["said"])
+        self.assertIn("Cannot read “Kids”", self.eventually(lambda: self.health("films")["snag"])["said"])
         id = self.ask_for("slow-thunder")
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], what="a question")[0]
         self.assertEqual((q["files"], q["count"], q["id"]), (["Kids"], 1, "bfilms"))
         self.assertEqual(set(q), set(next(x for x in json.loads((ROOT / "contract" / "questions.json").read_text())["questions"] if x["kind"] == "unread")))
-        self.assertIn("whether Slow Thunder is in there already", q["said"])
+        self.assertIn("May hold Slow Thunder", q["said"])
         self.assertIn("Folder “Kids” is unreadable", self.units(id)[""]["said"])
-        self.assertEqual(len([n for n in self.news() if "cannot read “Kids”" in n]), 1)
+        self.assertEqual(len([n for n in self.news() if "in “Kids”, which cannot be read" in n]), 1)
         self.never(lambda: self.added(), wait=4)
         # It can be read again: that is the answer, and nobody has to give one.
         os.chmod(kids, 0o755)
@@ -97,13 +97,13 @@ class Unreadable(Neighbours):
         self.assertEqual(said(), {"folders": ["Kids"], "count": 1, "go_on": None})
         self.assertEqual(set(self.api("GET", "/api/folders")["films"]["unread"]), set(json.loads((ROOT / "contract" / "folders.unread.json").read_text())["films"]["unread"]))
         self.api("POST", "/api/questions/" + q["id"], {"go_on": False})
-        self.eventually(lambda: "waits until it can, as you said" in self.units(other)[""]["said"])
+        self.eventually(lambda: "is unreadable, waiting" in self.units(other)[""]["said"])
         self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], [])
         self.assertIs(said()["go_on"], False)
         self.api("POST", "/api/questions/" + q["id"], {"go_on": True})
         self.assertIs(said()["go_on"], True)
         self.ready(other)
-        self.assertIn("fetched all the same, as you said", self.health("films")["snag"]["said"])
+        self.assertIn("Cannot read", self.health("films")["snag"]["said"])
         self.ready(self.ask_for("marrow-and-tin"))
         self.api("POST", "/api/questions/" + q["id"], {"go_on": True}, status=404)
 
@@ -215,20 +215,20 @@ class Beside(Neighbours):
         self.theirs(self.films, "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv")
         self.theirs(self.tv, *["Kettle & Co (2009) {{tvdb-1}}/Season 2/Kettle & Co - S02E{:02d} - x WEBDL-1080p-GRP.mkv".format(e) for e in range(1, 9)])
         self.ready(show, "1x08")
-        self.eventually(lambda: "You stopped recognising what is in your folders" in (self.units(film)[""]["said"] or ""), wait=30, what="why it waits")
+        self.eventually(lambda: "recognising is paused" in (self.units(film)[""]["said"] or ""), wait=30, what="why it waits")
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.orders()["now"] == [] and self.units(film)[""]["status"] == "here", wait=60)
         self.assertEqual([f for f in self.on_disk(self.films) if "-GRP" not in f], [])
 
     @a_program      # one that goes on with what it has. arrtery's own engine rests.
-    def test_nor_when_arrtery_only_looked_meanwhile(self):
+    def test_nor_when_arrtery_dry_ran_meanwhile(self):
         self.usenet.set(seconds=6)
         id = self.ask_for("kettle-and-co", want="season", season=1)
         self.eventually(self.usenet.queue, what="the downloader to have it")
-        self.api("PUT", "/api/looking", {"only": True})
+        self.api("PUT", "/api/dry-run", {"only": True})
         self.theirs(self.tv, *self.eight("Kettle & Co/Season 1"))
         self.eventually(lambda: not self.usenet.queue() and self.usenet.history())
-        self.api("PUT", "/api/looking", {"only": False})
+        self.api("PUT", "/api/dry-run", {"only": False})
         self.nothing_came_twice(id)
 
     def test_a_second_way_to_what_is_there_is_no_news(self):

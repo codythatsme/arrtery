@@ -444,7 +444,7 @@ const plays = {
     await p.see('301 titles');
     await p.run(`location.hash = '#/title/31'`);
     await p.press('Choose copy: Moth Season', 'button');
-    await p.see('Filmed off a screen');
+    await p.see('Cam recording');
     await p.picture('copies');
     await p.press('Take: 1080p · 4.6 GB from Example Index', 'button');
     await p.see('Chosen');
@@ -602,7 +602,7 @@ const plays = {
     p.expects = true;
     await p.see('Salt and Satellites Ready to watch');
     await p.leave();
-    await p.see('Not connected · from');
+    await p.see('Not connected · as of');
     await p.see('Salt and Satellites Ready to watch');
     await p.picture('gone');
     await p.back();
@@ -724,8 +724,8 @@ if (real) {
     await p.press('Save', 'button');
     await p.see('Saved');
     // A key for a script, and another password.
-    await p.press(await named(p, 'API keys. '), 'link');
-    await p.type('Name', 'Doorbell');
+    await p.press(await named(p, 'API keys'), 'link');
+    await p.type('New key', 'Doorbell');
     await p.press('Create', 'button');
     await p.see('API key, shown only once');
     await p.picture('real-key');
@@ -734,8 +734,8 @@ if (real) {
     await p.press(await named(p, 'Password. '), 'link');
     await p.type('Current password', 'correct horse battery');
     await p.type('New password', 'another sentence entirely');
-    await p.press('Save', 'button');
-    await p.see('Password changed · 1 API key still works');
+    await p.press('Change', 'button');
+    await p.see('Password changed · 1 API key still valid');
     // It lies over the button for a few seconds.
     await p.until('the word about it to go', async () => !(await p.words()).includes('Password changed'));
     await p.press('Sign out', 'button');
@@ -749,7 +749,7 @@ if (real) {
     const news = services.news;
     await signIn(p);
     await p.press('Add a downloader', 'link');
-    await p.see('5 of 7');
+    await p.see('Downloaders');
     await p.picture('usenet-1-which');
     const it = await part(p, 'usenet');
     await choose(p, it);
@@ -780,7 +780,7 @@ if (real) {
     await p.picture('usenet-4-first');
     // A second account, for what the first one lacks.
     await p.press('Change', 'button');
-    await p.press('Add another news server', 'button');
+    await p.press('Add news server', 'button');
     await p.type(label('address'), services.news2.address);
     await p.type(label('name'), services.news2.name);
     await p.type(label('password'), services.news2.password);
@@ -791,7 +791,7 @@ if (real) {
     await p.see('Connected');
     await p.press('Done', 'button');
     // The old one still has something on its way, and says so to whoever takes it away.
-    await p.press(await named(p, 'SABnzbd. '), 'link');
+    await p.press(await named(p, 'SABnzbd'), 'link');
     await p.press('Remove', 'button');
     await p.see('Abandons 1 download');
     // All of the question, and both answers.
@@ -802,7 +802,7 @@ if (real) {
     await p.press('Activity', 'link');
     await p.see('Nothing on its way');
     await p.press('Settings', 'link');
-    await p.press(await named(p, 'SABnzbd. '), 'link');
+    await p.press(await named(p, 'SABnzbd'), 'link');
     await p.press('Remove', 'button');
     await p.until('it to be nothing to wait for', async () => !(await p.words()).includes('Abandons'));
     await p.sleep(500);
@@ -812,7 +812,7 @@ if (real) {
     await p.press('Library', 'link');
     await p.type('Search for a film or show', 'two moons');
     await p.press('Two Moons over Kessel, 2022, Film. Not in your library', 'link');
-    await p.press('Get', 'button');
+    await p.press(await named(p, 'Get ', 'button'), 'button');
     await p.press('Activity', 'link');
     await p.until('how fast it comes', async () => /left · [^]* of [^]*\/s/.test(await p.words()), 30000);
     await p.picture('usenet-6-coming');
@@ -831,8 +831,8 @@ if (real) {
     await p.until('the number to grow by itself', async () => (await known()) > before, 60000);
     await p.picture('real-first-day');
     await p.until('the day to pass', async () => (await known()) < 0, 90000);
-    await p.press(await named(p, '1 question'), 'link');
-    await p.see('Film unclear');
+    await p.press(await named(p, 'Not recognised', 'link'), 'link');
+    await p.see('2 films have this name');
     await p.press(await named(p, 'Harbour Nine 2025'), 'button');
     await p.see('Saved');
     await p.see('All answered');
@@ -849,7 +849,7 @@ if (real) {
     await p.see('Wrong film');
     await p.picture('real-not-it');
     await p.press(await named(p, 'The Lodge Keeper (2014). 1 video'), 'button');
-    await p.see('Film unclear');
+    await p.see('Not recognised');
     await p.see('Marked as not The Lodge Keeper (2014)');
     await p.see('The Lodge Keeper 2014');
     await p.picture('real-what-then');
@@ -902,7 +902,7 @@ if (real) {
     await p.see('Gravelmouth');
     await album(p, 'inside-films');
     await p.press(`Use ${home}/media/films`, 'button');
-    await p.until('both to be counted', async () => /\d+ videos,.* \d+ videos,/.test((await p.words()).replace(/\s+/g, ' ')) && !(await p.words()).includes('so far'));
+    await p.until('both to be counted', async () => /\d+ videos · .* \d+ videos · /.test((await p.words()).replace(/\s+/g, ' ')) && !(await p.words()).includes('so far'));
     await album(p, 'folders');
     await p.press('Continue', 'button');
     await p.see('3 of 7');
@@ -914,7 +914,7 @@ if (real) {
     await album(p, 'waiting-for-plex');
     // Another page has opened, which is Plex's. Somebody says yes there.
     await p.beside('/at/app.plex.tv/auth', `(() => { const yes = document.querySelector('[data-who="rowan"]'); if (yes) yes.click(); return !!yes; })()`);
-    await p.see(`Your ${plex.name} is connected.`);
+    await p.see('Connected');
     await album(p, 'plex');
     await p.press('Continue', 'button');
     await p.see('4 of 7');
@@ -929,7 +929,7 @@ if (real) {
     await album(p, 'wrong-key');
     await replace(p, key, services.newznab.key);
     await p.press('Connect', 'button');
-    await p.see(`Your ${site.name} is connected.`);
+    await p.see('Connected');
     await p.press('Continue', 'button');
     await p.see('5 of 7');
   });
@@ -995,15 +995,15 @@ if (real) {
     await p.press(await named(p, '4 questions', 'link'), 'link');
     const asked = [];
     for (let i = 0; i < 3; i++) {
-      await p.see('Film unclear');
+      await p.see('Not recognised');
       await p.sleep(600);
       const words = await p.words();
-      const folder = ['Harbour Nine', 'Holiday 2019', 'untitled folder'].find((n) => words.includes(`/films/${n},`));
+      const folder = ['Harbour Nine', 'Holiday 2019', 'untitled folder'].find((n) => words.includes(`/films/${n} ·`));
       asked.push(folder);
       await album(p, `question-${String(folder).split(' ')[0].toLowerCase()}`);
       if (folder === 'Harbour Nine') await p.press(await named(p, 'Harbour Nine 2017'), 'button');
       else await p.press(`Ignore ${folder}`, 'button');
-      await p.until('the next one', async () => !(await p.words()).includes(`/films/${folder},`));
+      await p.until('the next one', async () => !(await p.words()).includes(`/films/${folder} ·`));
     }
     equal([...asked].sort(), ['Harbour Nine', 'Holiday 2019', 'untitled folder'], 'the questions');
     // One episode does not say which it is, and that is asked in the same place. Putting it off costs nothing.
@@ -1081,12 +1081,11 @@ if (real) {
     await p.press('English', 'checkbox');
     await p.press('Continue', 'button');
     await p.see('Ready');
-    await p.see('Almost ready');
     // Both folders hold the other kind, and nobody is asked about each thing in them.
-    await p.see('Folders swapped?');
+    await p.see('Wrong folder');
     await p.picture('keyless-setup-swapped');
     await p.press('Swap folders', 'button');
-    await p.until('the question to go', async () => !(await p.words()).includes('Folders swapped?'));
+    await p.until('the question to go', async () => !(await p.words()).includes('Wrong folder'));
     await p.press('Open arrtery', 'button');
     await p.until('everything to be known', async () => /[1-9]\d* films? · [1-9]\d* shows?/.test(await p.words()), 60000);
     equal(await p.run('location.hash'), '#/', 'the address');
@@ -1099,12 +1098,12 @@ if (real) {
     await signIn(p);
     await p.type('Search for a film or show', 'slow thunder');
     await p.press('Slow Thunder, 2013, Film. Not in your library', 'link');
-    await p.press('Get', 'button');
+    await p.press(await named(p, 'Get ', 'button'), 'button');
     await p.see('Added');
     await p.picture('evening-1-asked');
     await p.press('Activity', 'link');
     await p.see('Slow Thunder');
-    await p.see('Waiting for you');
+    await p.see('Password needed');
     await p.picture('evening-2-locked');
     await p.press('Enter password: Slow Thunder', 'button');
     await p.type('Password', 'tide 42');
@@ -1130,7 +1129,7 @@ if (real) {
   };
   plays['one-product'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     await signIn(p);
-    await p.see('From your library');
+    await p.see('Coming up');
     await p.picture('one-product-01-home');
     await p.press('Library', 'link');
     await p.type('Search for a film or show', 'copperwing');
@@ -1139,7 +1138,7 @@ if (real) {
     await p.press('Copperwing, 2025, Film. Not in your library', 'link');
     await p.see('Get');
     await p.picture('one-product-03-ask');
-    await p.press('Get', 'button');
+    await p.press(await named(p, 'Get ', 'button'), 'button');
     await p.see('Added');
     await p.until('it to be fetched', async () => /Downloading/.test(await p.words()), 30000);
     await p.picture('one-product-04-fetching');
@@ -1173,14 +1172,14 @@ if (real) {
     await p.press('Library', 'link');
     await replace(p, 'Search for a film or show', 'harbour nine');
     await p.press('Harbour Nine, 2025, Film. Not in your library', 'link');
-    await p.press('Get', 'button');
+    await p.press(await named(p, 'Get ', 'button'), 'button');
     await p.press('Home', 'link');
     const ask = await named(p, 'Film unclear', 'link');
     await p.picture('one-product-10-question');
     await p.press(ask, 'link');
     await p.see('Harbour.Nine.1080p');
     await p.picture('one-product-11-answer');
-    await p.press(await named(p, 'Approve', 'button'), 'button');
+    await p.press('This film', 'button');
     await p.see('All answered');
     await p.press('Activity', 'link');
     await p.until('it to arrive', async () => /Harbour Nine: ready to watch/.test(await p.words()), 60000);
@@ -1189,7 +1188,7 @@ if (real) {
     await p.press('Library', 'link');
     await replace(p, 'Search for a film or show', 'orbital');
     await p.press('Orbital Janitors, 2025, Show. Not in your library', 'link');
-    await p.press('Get', 'button');
+    await p.press(await named(p, 'Get ', 'button'), 'button');
     await p.see('Added');
     await p.until('all of it to be here', async () => (await p.run(`fetch('api/titles?words=orbital').then((r) => r.json())`)).titles[0]?.status === 'here', 90000);
     await p.picture('one-product-12-counted');
@@ -1223,7 +1222,7 @@ if (real) {
     await p.press('Library', 'link');
     await p.type('Search for a film or show', 'copperwing');
     await p.press('Copperwing, 2025, Film. Not in your library', 'link');
-    await p.press('Get', 'button');
+    await p.press(await named(p, 'Get ', 'button'), 'button');
     await p.press('Choose copy: Copperwing', 'button');
     await p.see('Copies');
     await p.see('On its way');
@@ -1286,7 +1285,7 @@ if (real) {
   // Two people watch, and two others would like something. The owner is on the sofa with a phone.
   plays['evening-together'] = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     await signIn(p);
-    await p.see('2 requests');
+    await p.see('Approve');
     await p.see('imke.osei');
     await p.see('Kitchen');
     await p.see('Converting picture and sound');
@@ -1309,7 +1308,7 @@ if (real) {
     await p.run(`location.hash = '#/watching'`);
     await p.see('in four weeks');
     await p.see('Slow Thunder');
-    await p.see('still watching');
+    await p.see('watching now');
     await p.picture('evening-together-5-watched');
   });
 
@@ -1339,7 +1338,7 @@ if (real) {
     await p.press('Settings', 'link');
     await p.press(await named(p, 'Languages', 'link'), 'link');
     await p.press('Dutch', 'checkbox');
-    await p.until('what it would take', async () => /lack (one|some) of these.*Your account may fetch 20 a day/.test(await p.words()));
+    await p.until('what it would take', async () => /missing in .* at 20 a day/i.test(await p.words()));
     await p.picture('subtitles-3-settings');
     await p.press('Save', 'button');
     await p.see('Saved');
@@ -1352,7 +1351,7 @@ if (real) {
     await p.see('TMDB key missing');
     await p.picture('keyless-home');
     await p.press(await named(p, 'TMDB key missing. '), 'link');
-    await p.see('Free at themoviedb.org');
+    await p.see('themoviedb.org: Settings, API');
     const { settings } = await part(p, 'tmdb');
     await p.type(settings.find((s) => s.key === 'key').label, services.tmdb.key);
     await p.press('Save', 'button');

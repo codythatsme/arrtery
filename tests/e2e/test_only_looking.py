@@ -76,7 +76,7 @@ class Watched(Library):
         return ["{} {} {} {}".format(r["service"], r["method"], r["path"], (r["body"] or "")[:200]) for r in self.mock("requests?since={}".format(since)) if not only_asks(r)]
 
     def only(self, on):
-        return self.api("PUT", "/api/looking", {"only": on})
+        return self.api("PUT", "/api/dry-run", {"only": on})
 
     def everything(self):
         """Folders, and one of each kind of thing that can be connected."""
@@ -86,7 +86,7 @@ class Watched(Library):
             self.ids[s] = self.connect(self.FORMS.get(s, (s,))[0], s)
         tried = self.api("POST", "/api/connections/try", {"part": "webhook", "settings": {"address": w.address + "/hook/phone", "kind": "Something else"}})
         self.assertTrue(tried["ok"])
-        if self.api("GET", "/api/looking")["only"]:
+        if self.api("GET", "/api/dry-run")["only"]:
             self.assertIn("no test message sent", " ".join(tried["hints"]))
         for part, settings in (("webhook", {"address": w.address + "/hook/phone", "kind": "Something else"}), ("jellyfin", {k: w.key("jellyfin")[k] for k in ("address", "key")}), ("plex", {k: w.key("plex")[k] for k in ("address", "token")}),
                                ("opensubtitles", {k: w.key("opensubtitles")[k] for k in ("name", "password")}), ("plex.watchlist", {"token": w.key("plex")["token"]})):
@@ -96,14 +96,14 @@ class Watched(Library):
 
     def would(self, id, which=""):
         """What it says it would have done for this one."""
-        return self.eventually(lambda: (lambda s: "arrtery would have asked" in (s or "") and s)(self.units(id)[which]["said"]), wait=60, what="a word about what it would do")
+        return self.eventually(lambda: (lambda s: "Would download with" in (s or "") and s)(self.units(id)[which]["said"]), wait=60, what="a word about what it would do")
 
 
-class OnlyLooking(Watched):
+class DryRuning(Watched):
     def test_nothing_is_changed_anywhere_and_it_is_said_what_would_be(self):
-        self.assertEqual(self.api("GET", "/api/looking"), NOTHING_BEGINS)
+        self.assertEqual(self.api("GET", "/api/dry-run"), NOTHING_BEGINS)
         self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None, "subtitles": False, "shut": None})
-        self.assertIs(self.api("GET", "/api/state")["only_look"], True)
+        self.assertIs(self.api("GET", "/api/state")["dry_run"], True)
         before = self.picture()
         self.everything()
         self.settled()
@@ -111,7 +111,7 @@ class OnlyLooking(Watched):
         film, show = self.ask_for("copperwing"), self.ask_for("sable-junction", want="season", season=1)
         self.mock("watchlist", who="rowan", title="marrow-and-tin")
         said = self.would(film)
-        self.assertRegex(said, r"^Would download with SABnzbd: “Copperwing\.2025\..*”, \d.* GB\.$")
+        self.assertRegex(said, r"^Would download with SABnzbd: “Copperwing\.2025\..*”, \d.* GB$")
         self.would(show, "1x01")
         self.eventually(lambda: self.title("Marrow & Tin"), wait=40, what="the watchlist to be read")
         # It is in the news once, however often it was worked out.
@@ -127,12 +127,12 @@ class OnlyLooking(Watched):
         for method, path, body in (("POST", "/api/orders", {"unit": unit, "offer": offers[0]["id"]}), ("POST", "/api/units/{}/another".format(slow["unit"]["id"]), {}), ("DELETE", "/api/titles/{}?files=delete".format(slow["id"]), None),
                                    ("POST", "/api/units/{}/subtitles".format(slow["unit"]["id"]), {"do": "look"}), ("POST", "/api/browse", {"path": self.films, "names": ["more"]})):
             a = self.api.ask(method, path, body)
-            self.assertEqual((a.status, a.json["error"]["code"]), (409, "only_look"), "{} {} {}".format(method, path, a))
+            self.assertEqual((a.status, a.json["error"]["code"]), (409, "dry_run"), "{} {} {}".format(method, path, a))
         # What it knows is still its own to copy, and it does so where it lives.
         self.assertTrue(self.api("POST", "/api/backups")["backups"])
         # A restart does not make it forget.
         self.server.restart(gently=True)
-        self.assertIs(self.api("GET", "/api/looking")["only"], True)
+        self.assertIs(self.api("GET", "/api/dry-run")["only"], True)
         self.mock("clock", advance="26h")
         time.sleep(4)
         self.assertEqual(self.acted(), [])
@@ -141,8 +141,8 @@ class OnlyLooking(Watched):
         for c in self.api("GET", "/api/health")["connections"]:
             self.assertIsNone(c["snag"], c)
         # The switch says what begins when it is turned, and then that begins.
-        begins = self.api("GET", "/api/looking")["begins"]
-        self.assertRegex(begins, r"^arrtery begins to fetch \d+ films? and \d+ episodes?, about .* in all\. It also begins to put subtitles beside \d+ videos that are here already, \d+ in all\. .* What is here is traded for sharper copies by itself")
+        begins = self.api("GET", "/api/dry-run")["begins"]
+        self.assertRegex(begins, r"^\d+ films? and \d+ episodes?, about .*B · \d+ subtitle files, about .* · automatic upgrades$")
         self.assertEqual(self.only(False), NOTHING_BEGINS)
         self.ready(film)
         self.ready(self.title("Marrow & Tin")["id"])
@@ -166,8 +166,8 @@ class OnlyLooking(Watched):
             return {k: u["said"] for k, u in self.units(show).items() if u["status"] == "wanted"}
 
         def lines():
-            return [n["said"] for n in self.api("GET", "/api/news")["news"] if "arrtery would have asked" in n["said"]]
-        first = self.eventually(lambda: (lambda s: len(s) == 30 and all("arrtery would have asked" in (x or "") for x in s.values()) and s)(said()), wait=60, what="a word about each episode")
+            return [n["said"] for n in self.api("GET", "/api/news")["news"] if "Would download" in n["said"]]
+        first = self.eventually(lambda: (lambda s: len(s) == 30 and all("Would download with" in (x or "") for x in s.values()) and s)(said()), wait=60, what="a word about each episode")
         copies = {x.split("“")[1].split("”")[0] for x in first.values()}
         self.assertEqual(len(copies), 3, copies)
         self.would(film)
@@ -177,10 +177,10 @@ class OnlyLooking(Watched):
         self.assertEqual(said(), first)
         self.assertEqual({u["next_try"] for u in self.units(show).values() if u["status"] == "wanted"}, {None})
         self.assertEqual(len(lines()), 2, lines())
-        self.assertRegex(next(x for x in lines() if "Sable" in x), r"^Would download 3 copies of Sable Junction, \d.* GB in all\.$")
+        self.assertRegex(next(x for x in lines() if "Sable" in x), r"^Would download 3 copies of Sable Junction, \d.* GB in all$")
         # Another choice is worked out anew, and takes the place of what was said.
         self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
-        self.eventually(lambda: said() != first and all("arrtery would have asked" in (x or "") for x in said().values()), wait=60, what="other copies")
+        self.eventually(lambda: said() != first and all("Would download with" in (x or "") for x in said().values()), wait=60, what="other copies")
         self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
         self.eventually(lambda: said() == first, wait=60, what="the same copies again")
         self.assertEqual(len(lines()), 2, lines())
@@ -209,10 +209,8 @@ class OnlyLooking(Watched):
         self.assertIs(self.api("GET", "/api/folders")["films"]["writable"], False)
         self.assertEqual(said(), [None, None, None])
         # Before they let it do more they hear of it there.
-        shut = self.api("GET", "/api/looking")["shut"]
-        self.assertIn("the folder with your films ({})".format(self.films), shut)
-        self.assertIn("permission to write", shut)
-        self.assertNotIn("shows", shut)
+        shut = self.api("GET", "/api/dry-run")["shut"]
+        self.assertEqual(shut, self.films)
         # From then on it is trouble, as it always was.
         self.assertIsNone(self.only(False)["shut"])
         self.eventually(lambda: all(said()), wait=20, what="somebody to be told")
@@ -230,10 +228,10 @@ class OnlyLooking(Watched):
         self.settled()
         had = self.texts()
         videos = len([p for p in self.picture() if p.endswith((".mkv", ".mp4", ".avi"))])
-        looking = self.eventually(lambda: (lambda s: s["begins"] and "not checked yet" not in s["begins"] and s)(self.api("GET", "/api/looking")), wait=90, what="every video to be looked into")
-        self.assertRegex(looking["begins"], r"^arrtery begins to put subtitles beside {} videos that are here already, \d+ in all\. ".format(videos))
+        looking = self.eventually(lambda: (lambda s: s["begins"] and "not checked yet" not in s["begins"] and s)(self.api("GET", "/api/dry-run")), wait=90, what="every video to be looked into")
+        self.assertRegex(looking["begins"], r"^\d+ subtitle files, about ")
         self.assertIs(looking["subtitles"], True)
-        self.assertEqual(self.api("PUT", "/api/looking", {"only": False, "only_new": True}), NOTHING_BEGINS)
+        self.assertEqual(self.api("PUT", "/api/dry-run", {"only": False, "only_new": True}), NOTHING_BEGINS)
         self.assertIs(self.api("GET", "/api/languages")["only_new"], True)
         # What comes from now on has them, and that is some time in which the others would have got theirs.
         film = self.ask_for("copperwing")
@@ -263,8 +261,8 @@ class OnlyLooking(Watched):
         mine = {p: v for p, v in self.picture().items() if "/downloads" not in p}      # the downloader goes on by itself
         self.assertEqual(mine, {p: v for p, v in before.items() if "/downloads" not in p})
         for o in self.orders()["now"]:
-            self.assertIn("arrtery only looks", o["snag"]["said"])
-            self.assertEqual(self.api.ask("DELETE", "/api/orders/{}".format(o["id"])).json["error"]["code"], "only_look")
+            self.assertEqual(o["snag"]["said"], "Dry run")
+            self.assertEqual(self.api.ask("DELETE", "/api/orders/{}".format(o["id"])).json["error"]["code"], "dry_run")
         self.server.pull()
         self.only(False)
         self.ready(film)
@@ -272,28 +270,28 @@ class OnlyLooking(Watched):
 
 
 class StartedSo(Watched):
-    """With --only-look, and with arrtery's own way to Usenet."""
+    """With --dry-run, and with arrtery's own way to Usenet."""
     kind = Ourselves
-    env = {"ARRTERY_ONLY_LOOK": "true"}
+    env = {"ARRTERY_DRY_RUN": "true"}
 
     def test_no_page_can_change_it(self):
-        self.assertEqual(self.api("GET", "/api/looking"), {"only": True, "fixed": True, "begins": None, "subtitles": False, "shut": None})
+        self.assertEqual(self.api("GET", "/api/dry-run"), {"only": True, "fixed": True, "begins": None, "subtitles": False, "shut": None})
         self.usenet.settings()          # the owner has made a folder for what comes
         before = self.picture()
         self.everything()
         self.settled()
-        a = self.api.ask("PUT", "/api/looking", {"only": False})
+        a = self.api.ask("PUT", "/api/dry-run", {"only": False})
         self.assertEqual((a.status, a.json["error"]["code"]), (409, "fixed"))
-        self.assertIn("asked Usenet for this copy", self.would(self.ask_for("copperwing")))
+        self.assertIn("Would download with Usenet", self.would(self.ask_for("copperwing")))
         time.sleep(3)
         self.assertEqual((self.acted(), self.server.changed()), ([], []))
         self.assertEqual(self.picture(), before)
-        self.assertIn("arrtery only looks for now", self.server.tail(400))
+        self.assertIn("Dry run, set by --dry-run", self.server.tail(400))
         # Started without it, it does what it was made for.
         self.server.stop()
-        del self.server.env["ARRTERY_ONLY_LOOK"]
+        del self.server.env["ARRTERY_DRY_RUN"]
         self.server.start()
-        self.assertEqual(self.api("GET", "/api/looking"), NOTHING_BEGINS)
+        self.assertEqual(self.api("GET", "/api/dry-run"), NOTHING_BEGINS)
         self.ready(self.title("Copperwing")["id"])
 
 

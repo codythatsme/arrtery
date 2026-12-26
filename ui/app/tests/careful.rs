@@ -268,7 +268,7 @@ fn every_question_of_setup_begins_at_its_first_words() {
 fn folders_that_look_swapped_are_asked_about_in_place_of_what_is_in_them() {
     let stage = Stage::new(&[("GET /api/recognition", known(|r| r["odd"] = json!(["films"])))]);
     let mut rt = open(&stage, Route::Home);
-    see(&rt, "Folders swapped?");
+    see(&rt, "Wrong folder");
     see(&rt, "holds shows");
     press(&mut rt, "button", "Keep");
     let said = sent(&stage, Method::Put).pop().unwrap().body.unwrap();
