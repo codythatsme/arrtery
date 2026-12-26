@@ -1,0 +1,55 @@
+namespace core
+
+/// Videos of these episodes that are here, each with how many minutes it runs.
+fn videos(all: Vec<(u64, u64)>) -> Vec<File> { all.map({ x => File { length_ms: x.1 * 60_000, ..a_file(x.0, [u(x.0)], .P1080) } }) }
+/// Season 1 and 2 with nine episodes each, listed with so many minutes, and three specials nobody says anything about.
+fn a_run_of(minutes: u32) -> (Title, Vec<Unit>) {
+    let t = Title { minutes, ..a_show(1) }
+    let units: Vec<Unit> = []
+    for s in 1u32..=2 { for e in 1u32..=9 { units.push(an_episode(t, s, e)) } }
+    for e in 1u32..=3 { units.push(an_episode(t, 0, e)) }
+    (t, units)
+}
+fn runs(minutes: u32, here: Vec<(u64, u64)>, of: u64) -> (u64, u64) {
+    let (t, units) = a_run_of(minutes)
+    let x = units.find({ x => x.id == u(of) }) ?? a_unit(t, of, .Unknown)
+    let m = x.likely(t, paces_of(t, units, videos(here)))
+    (m.least, m.most)
+}
+
+test "without a video to go by an episode runs for three quarters of what the list says, or for all of it" {
+    assert runs(60, [], 101) == (45, 60) && runs(1, [], 101) == (1, 1)
+    // Nobody says anything.
+    assert runs(0, [], 101) == (20, 65)
+    // What the list says of a film is right, whatever a copy of it runs for.
+    let t = a_film(1)
+    let x = a_unit(t, 1, .Unknown)
+    assert x.likely(t, paces_of(t, [x.clone()], videos([(1, 90)]))) == Minutes.exactly(120)
+}
+test "the videos of its season say it better, and those of the show where there are none" {
+    assert runs(15, [(101, 22), (102, 22), (103, 22)], 109) == (22, 22)
+    assert runs(60, [(101, 41), (102, 42), (103, 42), (104, 43), (105, 44)], 109) == (42, 43)
+    // The other season is of a time when it was longer.
+    let both: Vec<(u64, u64)> = [(101, 42), (102, 42), (103, 42), (201, 57), (202, 57), (203, 57), (204, 57)]
+    assert runs(60, both, 109) == (42, 42) && runs(60, both, 209) == (57, 57)
+    assert runs(60, both.slice(0, 3), 209) == (42, 42)
+    // Where the list says nothing at all they are all there is to go by.
+    assert runs(0, [(101, 22), (102, 23), (103, 24)], 109) == (22, 24)
+}
+test "one or two videos may be a long first episode, so what the list says stays possible" {
+    assert runs(45, [(101, 88)], 109) == (33, 88) && runs(45, [(101, 88), (102, 43)], 109) == (33, 88)
+    assert runs(45, [(101, 88), (102, 43), (103, 43), (104, 43), (105, 43)], 109) == (43, 43)
+}
+test "a video that nobody opened, that runs for something else, or that is a special says nothing about the others" {
+    assert runs(60, [(101, 0), (102, 9), (103, 600)], 109) == (45, 60)
+    assert runs(60, [(1, 5), (2, 7), (3, 90)], 109) == (45, 60) && runs(60, [(1, 5), (2, 7), (3, 90)], 1) == (45, 60)
+    assert runs(0, [(1, 5), (2, 7), (3, 90)], 109) == (20, 65)
+    // Two in one file are listed with twice as much.
+    let (t, units) = a_run_of(60)
+    let double = File { length_ms: 84 * 60_000, units: [u(101), u(102)], ..a_file(1, [], .P1080) }
+    let all = [double.clone(), double.clone(), double.clone()].to_vec()
+    assert units[8].likely(t, paces_of(t, units, all)) == Minutes.exactly(42)
+    // One of its units is none we know any more, and lengths may be any number at all.
+    let odd = File { length_ms: std.u64.MAX, units: [u(101), u(999)], ..double }
+    assert units[8].likely(t, paces_of(t, units, [odd])) == Minutes { least: 45, most: 60 }
+}
