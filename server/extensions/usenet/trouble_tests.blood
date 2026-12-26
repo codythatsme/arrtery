@@ -332,12 +332,8 @@ test "a file that is gone or too short after a restart is not built on" {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let bytes = film(300_000, 1)
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
-        let had = 0u64
-        for i in 0..20u64 {
-            let _ = a_life(servers([]), room, disk, "k1-1", if i == 0 { body } else { [] }, 25)
-            had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
-            if had > 10 { break }
-        }
+        let _ = a_life_until(servers([]), room, disk, "k1-1", body) { => std.sync.Shared.with_mutex(room) { mut r => r.served.len() > 10 } }
+        let had = std.sync.Shared.with_mutex(room) { mut r => r.served.len() }
         // Somebody cleaned up, or the disk is another one. The engine's own notes are where they were.
         std.sync.Shared.with_mutex(disk) { mut d => for n in d.names() {
             if !n.ends_with("paper.lanterns.mkv") { continue }
