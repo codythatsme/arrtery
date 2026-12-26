@@ -26,7 +26,7 @@ fn hand_in(n: u64, file: str) -> str needs { core.Filer } {
 /// Hands one thing in after the other and says what came of each. Download 0: what is on its way arrives.
 fn a_filing_workers_day(all: [(u64, str)]) -> Vec<str> needs { std.sys.Clock, std.tasks.Tasks } {
     let out: Vec<str> = []
-    provide { TaskSignals.Kept } { provide { FarAway } { provide { BackgroundFiler("downloader 1", 300) } {
+    provide { TaskSignals.Kept, FileMoves.Counted } { provide { FarAway } { provide { BackgroundFiler("downloader 1", 300) } {
         scope {
             let filing_worker = fork { FilingWorker.work() }
             for x in all {
@@ -57,7 +57,7 @@ test "while something long is on its way the others are told to come again, and 
     }
 }
 test "its downloader is looked at again only when it was told to come later" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept } { provide { FarAway } { provide { BackgroundFiler("downloader 1", 5_000) } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept, FileMoves.Counted } { provide { FarAway } { provide { BackgroundFiler("downloader 1", 5_000) } {
         let looked = scope {
             let filing_worker = fork { FilingWorker.work() }
             for i in 1u64..=5 { let _ = hand_in(i, "film.mkv") }

@@ -1,0 +1,192 @@
+/// Updating from Settings: from the button to the restart. What the new version does when it starts is in update_record.blood.
+///
+/// Only the owner can ask for it, and only for the release that GitHub names as the newest. It is downloaded from there over a
+/// connection whose certificate is checked, and compared with the release's checksums; those carry a signature, which is checked
+/// where `RELEASE_KEY` is set. Then it has to run here and to upgrade a copy of the database. Only after all that is anything
+/// replaced, and only while no file is being moved.
+namespace app
+
+@derive(Copy, Eq, Show) pub enum UpdateStep { Downloading, Checking, Waiting, Restarting }
+/// `percent` of the download, and how many `files` are still being moved.
+@derive(Copy, Eq, Show) pub struct UpdateProgress { step: UpdateStep, percent: u64 = 0, files: u64 = 0 }
+
+/// The update that is under way, for the task that does it and for the page that shows it.
+pub shareable service UpdateJob {
+    /// Nothing happens when one is under way.
+    fn ask(version: str)
+    fn asked() -> Option<str>
+    fn progress() -> Option<UpdateProgress>
+    /// True when that is something new.
+    fn at(p: UpdateProgress) -> bool
+    fn over()
+    /// What arrtery goes on as once it has stopped.
+    fn go_on_as(program: str)
+    fn next_program() -> Option<str>
+}
+struct UpdateJobState { version: str = "", progress: Option<UpdateProgress> = .None, next: str = "" }
+pub layer UpdateJob.Kept: UpdateJob {
+    let state: std.sync.Mutex<UpdateJobState> = no_update()
+    defer drop_update(move state)
+    fn ask(version: str) {
+        state.with { mut s => { if s.version == "" { s = UpdateJobState { version: version.clone(), progress: .Some(UpdateProgress { step: .Downloading }) } } } }
+    }
+    fn asked() -> Option<str> { state.with { mut s => some_text(s.version) } }
+    fn progress() -> Option<UpdateProgress> { state.with { mut s => s.progress } }
+    fn at(p: UpdateProgress) -> bool {
+        state.with { mut s =>
+            let new = s.progress != .Some(p)
+            s.progress = .Some(p)
+            new
+        }
+    }
+    fn over() { state.with { mut s => { s = UpdateJobState {} } } }
+    fn go_on_as(program: str) { state.with { mut s => { s.next = program.clone() } } }
+    fn next_program() -> Option<str> { state.with { mut s => some_text(s.next) } }
+}
+fn no_update() -> std.sync.Mutex<UpdateJobState> { std.sync.Mutex.new(UpdateJobState {}) }
+fn drop_update(move s: std.sync.Mutex<UpdateJobState>) { let _ = std.sync.Mutex.into_inner(move s) }
+
+// ---- the task
+
+const UPDATER: str = "updater"
+bundle Updating = { native.Db, FaultInjection, arrtery.Web, UpdateJob, ProgramFiles, FileMoves, TaskSignals, ChangeFeed, Now, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+
+/// Runs until arrtery stops. `record` is there when this version is new and has not lasted yet.
+fn update_when_asked(here: ServerContext, record: Option<UpdateRecord>, development: bool) needs { Updating } {
+    let began = std.sys.Clock.now()
+    let lasts = (if development { 2_000 } else { LASTS_MS }) * 1_000_000
+    let unproven = record.clone()
+    // Left there when arrtery was killed in the middle of an update.
+    if here.installation is .Some(i) { ProgramFiles.remove(work_folder(i)) }
+    while TaskSignals.open() {
+        if unproven is .Some(u) && std.sys.Clock.now() >= began + lasts {
+            keep_update(here.home, u)
+            unproven = .None
+        }
+        if UpdateJob.asked() is .Some(version) && here.installation is .Some(i) {
+            let failed: Option<str> = try { install_update(i, here, version)?; .None } catch {
+                arrtery.Problem { cause: .Stopping, .. } => return
+                arrtery.Problem { said, .. } => .Some(said)
+                StartupError { said } => .Some(said)
+            }
+            let .Some(said) = failed else { return }
+            FileMoves.release()
+            UpdateJob.over()
+            log_error("Update to $version failed: $said")
+            store.update_failed(version, said, Now.seconds()) ?? ()
+            ChangeFeed.changed(["updates"])
+        }
+        if !TaskSignals.rest(UPDATER, if unproven is .Some(_) { 1_000 } else { 60_000 }) { return }
+    }
+}
+/// It has lasted: nobody goes back any more.
+fn keep_update(home: str, u: UpdateRecord) needs { native.Db, ProgramFiles, ChangeFeed, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    forget_record(home)
+    ProgramFiles.remove(u.previous)
+    log_info("Updated from ${u.from} to $VERSION")
+    store.tell([core.News { at: Now.seconds(), what: .Here, said: "arrtery updated to $VERSION" }]) ?? ()
+    ChangeFeed.changed(["news", "updates"])
+}
+
+/// Does all of it, and then has arrtery stop, to go on as the new version.
+fn install_update(i: Installation, here: ServerContext, version: str) needs { Updating } fails { arrtery.Problem, StartupError } {
+    log_info("Updating to $version")
+    let from = "https://github.com/$MADE_AT/releases/download/v$version"
+    let archive = "arrtery-${i.kind}.tar.gz"
+    let sums = fetch_whole("$from/SHA256SUMS")?
+    if here.release_key != "" && !is_signed(sums, fetch_whole("$from/SHA256SUMS.sig")?, here.release_key) { fail StartupError { said: "The release does not have a valid signature" } }
+    let want = sum_for(std.text.from_utf8_lossy(sums), archive) ?? fail StartupError { said: "The release has no $archive" }
+    let got = fetch_archive("$from/$archive")?
+    show_progress(UpdateProgress { step: .Checking })
+    if std.enc.hex_32(std.crypto.sha256(got)) != want { fail StartupError { said: "The download is damaged: wrong checksum" } }
+    let folder = ProgramFiles.put(i, here.home, version, got)?
+    wait_for_moves()?
+    show_progress(UpdateProgress { step: .Restarting })
+    FaultInjection.passes("before update.record")
+    write_record(here.home, UpdateRecord { from: VERSION, to: version.clone(), previous: i.folder.clone(), link: i.link.clone() })?
+    FaultInjection.passes("before update.link")
+    ProgramFiles.lead_to(i.link, folder) catch { StartupError { said } => {
+        forget_record(here.home)
+        fail StartupError { said }
+    } }
+    FaultInjection.passes("after update.link")
+    log_info("Restarting as arrtery $version")
+    UpdateJob.go_on_as(i.link)
+    // The usual way to stop: whatever is under way gets the time it needs.
+    std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15) ?? ()
+}
+fn show_progress(p: UpdateProgress) needs { UpdateJob, ChangeFeed } { if UpdateJob.at(p) { ChangeFeed.changed(["updates"]) } }
+
+/// A copy to a slow disk takes hours at worst. One that takes longer than this stands still.
+const MOVES_WAIT_S: u64 = 6 * 3_600
+fn wait_for_moves() needs { FileMoves, UpdateJob, TaskSignals, ChangeFeed, std.sys.Clock } fails { arrtery.Problem } {
+    FileMoves.hold()
+    let end = std.sys.Clock.now() + MOVES_WAIT_S * 1_000_000_000
+    loop {
+        let n = FileMoves.running()
+        if n == 0 { return }
+        show_progress(UpdateProgress { step: .Waiting, files: n })
+        if std.sys.Clock.now() > end { fail arrtery.Problem { cause: .Storage, said: "Moving a file does not end" } }
+        rest_or_stop(500)?
+    }
+}
+fn rest_or_stop(ms: u64) needs { TaskSignals } fails { arrtery.Problem } { if !TaskSignals.rest(UPDATER, ms) { fail arrtery.Problem { cause: .Stopping, said: native.STOPPING } } }
+
+// ---- the download
+
+const PIECE: u64 = 2_097_152
+/// Ten times what a release has.
+const LARGEST_ARCHIVE: u64 = 500_000_000
+
+/// So many bytes from there on. The answer has a 206 when that worked, and a 200 when somebody sends the whole at once.
+fn fetch_piece(url: str, at: u64) -> arrtery.WebResponse needs { arrtery.Web, TaskSignals } fails { arrtery.Problem } {
+    let tries = 0u64
+    loop {
+        tries += 1
+        let ask = arrtery.WebRequest {
+            url: url.clone(), changes: false, wait_ms: 120_000, most: PIECE
+            headers: [arrtery.Pair { key: "User-Agent", value: "arrtery/$VERSION" }, arrtery.Pair { key: "Range", value: "bytes=$at-${at + PIECE - 1}" }]
+        }
+        let why: arrtery.Problem = try {
+            let a = arrtery.Web.send(ask)?
+            if a.status == 200 || a.status == 206 { return a }
+            arrtery.Problem { cause: if a.status >= 500 || a.status == 429 { .Offline } else { .Unclear }, said: "GitHub does not send the release (error ${a.status})" }
+        } catch { arrtery.Problem { cause, said, until } => arrtery.Problem { cause, said, until } }
+        // A line that breaks once in a while is no reason to begin again from the first byte.
+        if why.cause != .Offline || tries >= 4 { fail why }
+        rest_or_stop(tries * 1_000)?
+    }
+}
+fn fetch_whole(url: str) -> Vec<u8> needs { arrtery.Web, TaskSignals } fails { arrtery.Problem } { fetch_piece(url, 0)?.body }
+fn fetch_archive(url: str) -> Vec<u8> needs { arrtery.Web, UpdateJob, TaskSignals, ChangeFeed } fails { arrtery.Problem } {
+    let all: Vec<u8> = []
+    loop {
+        let a = fetch_piece(url, all.len())?
+        if a.status == 200 { return a.body }
+        let (from, total) = range_of(a.header("Content-Range") ?? "") ?? (1, 0)
+        if from != all.len() || a.body.is_empty() || total > LARGEST_ARCHIVE { fail arrtery.Problem { cause: .Unclear, said: "GitHub sent something else than the release" } }
+        all.append_copy(a.body)
+        if all.len() >= total { return all }
+        show_progress(UpdateProgress { step: .Downloading, percent: all.len() * 100 / total })
+    }
+}
+/// "bytes 0-99/1234" begins at 0 and is part of 1234.
+fn range_of(said: str) -> Option<(u64, u64)> {
+    let words = said.replace("bytes ", "").replace("/", "-").split("-")
+    if words.len() != 3 || !said.starts_with("bytes ") { return .None }
+    .Some((number_from(words[0])?, number_from(words[2])?))
+}
+
+/// The checksum of one file, in what `sha256sum` writes about several.
+fn sum_for(sums: str, name: str) -> Option<str> {
+    for line in sums.split("\n") {
+        let words = line.trim().split("  ")
+        if words.len() == 2 && words[0].len() == 64 && words[1].trim() == name { return .Some(std.text.lower(words[0])) }
+    }
+    .None
+}
+fn is_signed(message: [u8], signature: [u8], key: str) -> bool {
+    let k: [u8; 32] = [0; 32]
+    if key.len() != 64 || signature.len() != 64 || (try std.enc.hex_decode(key, mut k)) is .Err(_) { return false }
+    std.crypto.ed25519_verify_bytes(k, message, signature) is .Valid
+}

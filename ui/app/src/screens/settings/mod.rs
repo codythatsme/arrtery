@@ -33,6 +33,8 @@ pub struct Desk {
     pub backups: Option<upkeep::Plan>,
     /// A backup is being made.
     pub copying: bool,
+    /// They pressed "Update", and the server has not answered yet.
+    pub updating: bool,
     pub sound: Option<Option<String>>,
     pub now: TextEdit,
     pub new: TextEdit,

@@ -187,6 +187,9 @@ build_release() {
   "${alone[@]}" "${slot[@]}" ${any[@]+"${any[@]}"} blood build app.main -o out/arrtery-release.part && mv -f out/arrtery-release.part out/arrtery-release
 }
 
+# An invented release after this one, for the tests of updating. They build it themselves when it is not there.
+build_next() { "$py" tools/next_release.py; }
+
 build_ui() { "$py" ui/build.py; }
 pack() { "$py" tools/pack.py; }
 
@@ -202,7 +205,7 @@ ready_server() {
 begun=""
 e2e_parts() {
   # The longest first, so that none of them is left over in the end.
-  local name long="fetching usenet which_title recognition in_a_browser careful first_run watching watchlists choosing shared_disasters evening one_product subtitles counting disasters torrents"
+  local name long="fetching usenet updates_installed which_title recognition in_a_browser careful first_run watching watchlists choosing shared_disasters evening one_product subtitles counting disasters torrents"
   for name in $long $(ls tests/e2e | sed -n 's/^test_\(.*\)\.py$/\1/p'); do e2e_part "$name" "$@"; done
 }
 e2e_part() {
@@ -284,7 +287,7 @@ case $command in
     # Somebody else's build must not be tested in place of ours.
     unset ARRTERY_BIN
     part setup "$py" tools/fetch.py; finish
-    rm -rf out/arrtery out/arrtery-release out/web
+    rm -rf out/arrtery out/arrtery-next out/arrtery-release out/web
     export ARRTERY_RELEASE=$PWD/out/arrtery-release ARRTERY_PACKED=$PWD/out
     # Everything begins as soon as what it needs is built, and goes on after a failure: one run should say all that is wrong.
     # What computes and what mostly waits take turns, so that a machine with two processors is neither idle nor swamped.
@@ -292,7 +295,7 @@ case $command in
       part build-server build_server; part build-ui build_ui
       check_parts; test_parts tools; test_parts mock
       wait_for build-server build-ui
-      part build-release build_release
+      part build-release build_release; part build-next build_next
     fi
     begun=release      # it wants what is packed
     if [ -x out/arrtery ]; then for name in fetching recognition careful; do e2e_part "$name"; done; fi

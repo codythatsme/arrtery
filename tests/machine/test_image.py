@@ -74,7 +74,11 @@ class Image(Machine):
         self.assertEqual((set(uid), set(gid), groups), ({"1234"}, {"2345"}, []))
         self.ask("POST", "/api/setup/owner", OWNER)
         self.assertEqual(self.ask("GET", "/api/browse")["path"], "/media")
-        self.assertIn("docker compose pull", self.ask("GET", "/api/updates")["how"])
+        # The program is a part of the image, so there is no button for it.
+        updates = self.ask("GET", "/api/updates")
+        self.assertIn("docker compose pull", updates["how"])
+        self.assertFalse(updates["can_update"])
+        self.assertEqual(self.ask("POST", "/api/updates", {"version": "99.0.0"}, status=409)["error"]["code"], "not_here")
         run("sudo", "chown", "-R", "1234:2345", self.media)
         folders = self.ask("PUT", "/api/folders", {"tv": "/media/tv", "films": "/media/films"})
         self.assertTrue(folders["films"]["writable"])
@@ -122,7 +126,7 @@ class Image(Machine):
         self.ask("POST", "/api/setup/owner", OWNER)
         said = run("docker", "exec", self.name, "arrtery", "owner", "reset")
         self.cookie = ""
-        self.ask("POST", "/api/session", {"name": "rowan", "password": re.search(r"password is:\s+(\S+)", said).group(1)})
+        self.ask("POST", "/api/session", {"name": "rowan", "password": re.search(r"New password: (\S+)", said).group(1)})
 
     def test_it_is_small_and_says_what_it_is(self):
         size = int(run("docker", "image", "inspect", "-f", "{{.Size}}", IMAGE))

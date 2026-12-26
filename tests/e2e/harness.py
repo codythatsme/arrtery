@@ -209,7 +209,7 @@ class Server:
     """The real arrtery. It keeps its folder and its port when it is started again."""
     def __init__(self, folder, mock=None, **env):
         self.home, self.log, self.mock = os.path.join(folder, "home"), os.path.join(folder, "server.log"), mock
-        self.port, self.running = free_port(), None
+        self.port, self.running, self.program = free_port(), None, None         # `program`: another one than BIN
         self.env = dict(os.environ, ARRTERY_HOME=self.home, ARRTERY_PORT=str(self.port), **env)
         self.env.pop("ARRTERY_ALLOW_REAL", None)
         self.faults = os.path.join(folder, "faults")
@@ -257,7 +257,7 @@ class Server:
         self.env[which] = ":".join([lib] + [x for x in self.env.get(which, "").split(":") if x and x != lib])
 
     def start(self, wait=20):
-        self.running = Process("arrtery", [BIN], self.env, self.log)
+        self.running = Process("arrtery", [self.program or BIN], self.env, self.log)
         if self.mock:
             try:
                 self.mock("guard", pid=self.running.pid, folder=os.path.dirname(self.home))
@@ -410,8 +410,12 @@ class E2E(unittest.TestCase):
         self.addCleanup(self.server.kill)
         self.addCleanup(self._keep)
         self.api = Client(self.server)
+        self.before_start()
         if self.needs_server and self.starts:
             self.server.start()
+
+    def before_start(self):
+        """For a test that changes something of the server's before it starts for the first time."""
 
     def _failed(self):
         out = getattr(self, "_outcome", None)

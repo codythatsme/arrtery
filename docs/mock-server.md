@@ -1,6 +1,6 @@
 # The mock server
 
-One process that plays every outside service: two Newznab indexers, two news servers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles, GitHub's list of releases and a webhook. Its seed data is 63 films and 18 shows that do not exist, about 1,600 posts and five people, and its clock can be moved. It is Python with nothing to install, in [`tools/mock/`](../tools/mock/).
+One process that plays every outside service: two Newznab indexers, two news servers, two torrent sites, SABnzbd, qBittorrent, Transmission, Plex (server and plex.tv), Jellyfin, TMDB, TVmaze, OpenSubtitles, GitHub's releases and a webhook. Its seed data is 63 films and 18 shows that do not exist, about 1,600 posts and five people, and its clock can be moved. It is Python with nothing to install, in [`tools/mock/`](../tools/mock/).
 
 ## One minute
 
@@ -37,7 +37,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `/at/api.tvmaze.com` `/at/static.tvmaze.com` | |
 | `/at/plex.tv` `/at/app.plex.tv` `/at/discover.provider.plex.tv` `/at/community.plex.tv` `/at/rss.plex.tv` | Sign-in, people, and watchlists three ways. Open `/at/app.plex.tv/auth` in a browser to say yes. |
 | `/at/api.opensubtitles.com` `/at/www.opensubtitles.com` | |
-| `/at/api.github.com` | The newest arrtery. There is none until somebody says so. |
+| `/at/api.github.com` `/at/github.com` `/at/release-assets.githubusercontent.com` | The newest arrtery, and its files. There is none until somebody says so. |
 | `/hook/…` | Takes anything. `/hook/discord/…`, `/hook/slack/…`, `/hook/ntfy` and `/hook/gotify/message` are as particular as the real ones. |
 
 **A development build of the server sends `https://<host>/<path>` to `$ARRTERY_MOCK/at/<host>/<path>`** whenever `ARRTERY_MOCK` is set, in the one place where requests leave (`arrtery.Web`). Extensions keep the real addresses and never know. A host the mock server does not play is answered with 502 and written down, so a test can ask whether anything strange was contacted. The same goes for an address given to a person's browser, such as Plex's sign-in page.
@@ -88,7 +88,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `watchlist` | `who`, `title`. DELETE takes it off. With `nameless=1` Plex does not say what others call that title, until somebody says `nameless=0`. |
 | `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
 | `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
-| `releases` | `version=0.2.0`: there is a newer arrtery. With `kind=draft` or `kind=prerelease` it is not for everybody. |
+| `releases` | `version=0.2.0`: there is a newer arrtery. With `kind=draft` or `kind=prerelease` it is not for everybody. `files` is a folder with what can be downloaded of it. DELETE: there is none. |
 | `snare` | Kill the server when it asks for something: `pid`, `service`, `contains`, `when` (`before`, `after` or `sent`), `skip`. (`guard` is the harness's own: what to end if the tests are killed.) |
 
 A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-office/s03e04`). The mock server writes and looks only inside its own folder.

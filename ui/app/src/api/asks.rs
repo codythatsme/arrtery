@@ -267,6 +267,9 @@ pub fn updates() -> Ask<Updates> {
 pub fn tell_of_updates(tell: bool) -> Ask<Updates> {
     put("/api/updates", json!({"tell": tell}))
 }
+pub fn update_to(version: &str) -> Ask<Updates> {
+    ask(Method::Post, "/api/updates", Some(json!({"version": version})))
+}
 pub fn health() -> Ask<Health> {
     get("/api/health")
 }

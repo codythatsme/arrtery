@@ -95,7 +95,7 @@ fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route == HOME || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost): http.WorkerHandler needs { native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost): http.WorkerHandler needs { native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
@@ -124,7 +124,7 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
                         ?? totals_answers(route, req)?
                         ?? address_answers(route, req)?
                         ?? subtitle_answers(route, req)?
-                        ?? upkeep_answers(route, req, here)?
+                        ?? upkeep_answers(route, req, caller, here)?
                         ?? refuse(404, "not_built", "Not available")
                 }
             }

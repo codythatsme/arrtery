@@ -943,6 +943,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-backups-none", Route::Setting(Corner::Backups)).with("GET /api/backups", Says::File("backups.none.json")),
         Scene::new("settings-about", Route::Setting(Corner::About)).tall(1700.0, 1400.0),
         Scene::new("settings-about-newer", Route::Setting(Corner::About)).with("GET /api/updates", Says::File("updates.newer.json")),
+        Scene::new("settings-about-docker", Route::Setting(Corner::About)).with("GET /api/updates", Says::File("updates.docker.json")),
+        Scene::new("settings-about-updating", Route::Setting(Corner::About)).with("GET /api/updates", Says::File("updates.downloading.json")),
+        Scene::new("settings-about-failed", Route::Setting(Corner::About)).with("GET /api/updates", Says::File("updates.failed.json")),
     ]
 }
 
