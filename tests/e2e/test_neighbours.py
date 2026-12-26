@@ -281,15 +281,18 @@ class Beside(Neighbours):
         self.assertEqual({f.split("/")[0] for f in self.on_disk(self.tv)}, {named})
         self.assertGreater(len(self.on_disk(self.tv)), len(had))
 
-    def nobody_has(self, title):
+    def ask_in_vain(self, title, **want):
+        """Nobody has it, and arrtery knows that before anything else happens."""
         for p in self.world("posts?title=" + title):
             self.world("posts/" + p["id"], sites="")
+        id = self.ask_for(title, **want)
+        self.eventually(lambda: self.units(id)["1x08"]["said"] == "Nobody has it right now.", what="it to be looked for")
+        return id
 
     def test_a_show_that_another_program_files_stays_in_its_folder(self):
         """arrtery was asked for it while no site had any, and the other program was faster with all but the last one."""
         self.usenet.set(seconds=1)
-        self.nobody_has("sable-junction")
-        id = self.ask_for("sable-junction", want="season", season=1)
+        id = self.ask_in_vain("sable-junction", want="season", season=1)
         for e in range(1, 8):
             self.put(self.tv, "Sable Junction (2022) {{tvdb-1}}/Season 1/Sable Junction - S01E{:02d} - x WEBDL-1080p.mkv".format(e), 100000 + e)
         self.look_again()
@@ -304,8 +307,7 @@ class Beside(Neighbours):
     def test_whatever_its_seasons_are_called(self):
         """A year or a name behind the number, or nothing but a number. What comes goes to its season, and never into another one."""
         self.usenet.set(seconds=1)
-        self.nobody_has("sable-junction")
-        id = self.ask_for("sable-junction")
+        id = self.ask_in_vain("sable-junction")
         folders = {1: "Season 1 (2022)", 2: "2"}
         for s, folder in folders.items():
             for e in range(1, 5):
