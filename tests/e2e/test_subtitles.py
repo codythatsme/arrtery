@@ -186,6 +186,8 @@ class InTheWay(Reading):
         """Another program replaced one of them, and nobody has gone through the folders since."""
         self.world("shelve", folder=self.films, titles=["gravelmouth", "marrow-and-tin", "slow-thunder-2"], kind="film")
         self.known()
+        # Before arrtery has looked into one nobody looks for its subtitles, and so nobody misses it.
+        self.eventually(lambda: all(self.api("GET", "/api/titles/{}".format(t["id"]))["unit"]["file"]["tracks"] for t in self.titles()), what="all of them to be looked into")
         names = sorted(n for n in os.listdir(self.films) if not n.startswith("."))
         for name in names[:3]:
             v = self.video(name)
