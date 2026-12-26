@@ -69,14 +69,15 @@ fn saying_of(path: str) -> Saying {
         let again = parse.read("Show - Season $s - $file")
         if again.says is .Numbers { season: .Some(_), .. } { r = again }
     }
-    let t = Saying { called: r.called.clone(), telling: telling_words(r.called) }
+    let t = Saying {}
+    if r.says is .Episodes { .. } | .Numbers { .. } | .Days(_) { t.called = r.behind_number(); t.telling = telling_words(t.called) }
     match r.says {
         .Episodes { season, episodes } => { t.season = .Some(season); t.episodes = episodes.clone() }
         .Numbers { season, numbers, .. } => { t.season = season; t.episodes = if season is .Some(_) { numbers.clone() } else { [] } }
         .Days { days } => if days.len() == 1 { t.day = said_day(days[0]) }
         _ => {}
     }
-    if r.day is .Some(d) {
+    if t.season.is_some() && r.day_beside() is .Some(d) {
         t.day = said_day(d)
         t.called = ""
         t.telling = []
