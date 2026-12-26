@@ -58,6 +58,19 @@ pub layer MediaServer(s: std.sync.Shared<std.sync.Mutex<Scene>>): arrtery.MediaS
         if std.sync.Shared.with_mutex(s, { mut c => send(mut c, places) }) is .Some(t) { fail t }
     }
     fn shows(place: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut c => c.fault == .Eager || c.files.contains(place.path) } }
+    fn held(after: str) -> arrtery.Holding fails { arrtery.Snag } {
+        if std.sync.Shared.with_mutex(s, { mut c => trouble(mut c, 1) }) is .Some(t) { fail t }
+        std.sync.Shared.with_mutex(s) { mut c => {
+            // One at a time.
+            let i = std.num.parse_u64(after) ?? 0
+            let out = arrtery.Holding {}
+            if i >= c.files.len() { return out }
+            let path = if c.fault == .Blames { "../${c.files[i]}" } else if c.fault == .Timeless { "Old/x.mkv" } else { c.files[i].clone() }
+            out.files.push(arrtery.Held { place: arrtery.Place { root: "films", path }, name: arrtery.Name { kind: .Film, title: "Film" } })
+            if c.fault == .Twice { out.more = "$i" } else if i + 1 < c.files.len() { out.more = "${i + 1}" }
+            out
+        } }
+    }
 }
 
 fn send(mut c: Scene, places: Vec<arrtery.Place>) -> Option<arrtery.Snag> {

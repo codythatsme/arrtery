@@ -29,7 +29,7 @@ test "a film comes with its names, its country and the day it can be watched at 
 }
 fn out_of(first: str, dates: Vec<(str, u32)>) -> str {
     let all = dates.map({ d => Dated { at: .Some(d.0.clone()), kind: .Some(d.1) } })
-    let f = Film { id: 1, title: "x", original: .None, language: .None, first: .Some(first.clone()), overview: .None, poster: .None, runtime: .None, imdb: .None, origin: .None, made_in: .None, others: .None, released: .Some(Releases { results: .Some([Release { dates: .Some(all) }]) }) }
+    let f = Film { id: 1, title: "x", original: .None, language: .None, first: .Some(first.clone()), overview: .None, poster: .None, runtime: .None, votes: .None, imdb: .None, origin: .None, made_in: .None, others: .None, released: .Some(Releases { results: .Some([Release { dates: .Some(all) }]) }) }
     f.at_home()
 }
 test "a new edition of an old film is not when it came out, and nobody's word is no word" {
@@ -52,13 +52,13 @@ fn hit(id: u64, title: str, day: str) -> str { "{\"id\": $id, \"title\": \"$titl
 test "a year behind the words is a year, unless a film is called that" {
     let q = "&include_adult=false"
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
-        told("/search/movie?query=harbour%20nine%20%282025%29$q&api_key=k", "{\"results\": []}")
+        told("/search/movie?query=harbour%20nine$q&api_key=k", "{\"results\": [${hit(1, "Harbour Nine", "2017-03-01")}, ${hit(2, "Harbour Nine", "2025-03-01")}]}")
         told("/search/movie?query=harbour%20nine$q&year=2025&api_key=k", "{\"results\": [${hit(2, "Harbour Nine", "2025-03-01")}]}")
         told("/search/movie?query=Moon%20Base%202049$q&api_key=k", "{\"results\": [${hit(3, "Moon", "2009-01-01")}, ${hit(4, "Moon Base 2049", "2021-01-01")}]}")
         told("/search/movie?query=Moon%20Base$q&year=2049&api_key=k", "{\"results\": [${hit(5, "Moon Base", "2049-01-01")}]}")
         told("/search/movie?query=2012$q&api_key=k", "{\"results\": [${hit(6, "2012", "")}]}")
     ]) } { provide { Tmdb(kit("k"), OURS) } {
-        assert arrtery.Catalogue.search("harbour nine (2025)", .Film)?.map({ f => f.name.year }) == [.Some(2025u32)]
+        assert arrtery.Catalogue.search("harbour nine (2025)", .Film)?.map({ f => f.name.year }) == [.Some(2025u32), .Some(2017)]
         assert arrtery.Catalogue.search("Moon Base 2049", .Film)?.map({ f => f.name.title.clone() }) == ["Moon Base 2049", "Moon Base", "Moon"]
         let one = arrtery.Catalogue.search("2012", .Film)?
         assert one.len() == 1 && one[0].poster == "" && one[0].name.year is .None

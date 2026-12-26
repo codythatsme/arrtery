@@ -115,11 +115,15 @@ fn ask_for(key: Key, words: str, year: str) -> Vec<Film> needs { arrtery.Web, st
 /// People write "harbour nine 2025" and mean the year. They also write "1987 Kilometres" and mean the name, and at the
 /// end of the words nobody can tell. So both are asked, and a film that is called exactly that comes first.
 fn look_for(key: Key, words: str) -> Vec<Film> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
-    let all = ask_for(key, words, "")?
     let (name, year) = split_year(words)
+    // In brackets it is a year and nothing else.
+    let bare = year != "" && words.ends_with(")")
+    let called = if bare { name.clone() } else { words.clone() }
+    let all = ask_for(key, called, "")?
     if year.is_empty() { return all }
+    // Of a name that many have, only the first page comes, and the film from 1977 may not be on it.
     let dated = ask_for(key, name, year)?
-    let out = all.filter({ f => std.text.eq_fold(f.title, words) })
+    let out = if bare { [] } else { all.filter({ f => std.text.eq_fold(f.title, called) }) }
     for f in dated { if !out.any({ x => x.id == f.id }) { out.push(f.clone()) } }
     for f in all { if !out.any({ x => x.id == f.id }) { out.push(f.clone()) } }
     out

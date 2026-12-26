@@ -161,3 +161,20 @@ test "a moment is told with the day on the wall where it was shown" {
     let odd = Episode { airdate: .Some("2026-12-20"), airtime: .Some("21:00"), airstamp: .Some("2026-12-24T15:30:00+00:00"), ..episode(1, 1, 1) }
     assert odd.airs() == "2026-12-24T15:30:00+00:00"
 }
+
+test "it is asked so that it finds things, the most exact first and no more than four times" {
+    let ways: Vec<(str, str)> = [
+        ("Harbour Lights", "Harbour Lights"), ("Harbour Lights (2021)", "Harbour Lights"), ("K.T. Moss", "K.T. Moss"), ("K T Moss", "KT Moss | K T Moss"), ("Aunt Ida's Guild of L A M P S", "Aunt Ida's Guild of LAMPS | Aunt Ida's Guild of L A M P S | Ida's Guild of LAMPS | Aunt Ida's")
+        ("Regatta 9 - Race to the Pier", "Regatta 9 Race to the Pier | Regatta 9 | Race to the Pier | 9 Race to the Pier"), ("Umbrella Slayer: Kasa no Yaiba", "Umbrella Slayer Kasa no Yaiba | Umbrella Slayer | Kasa no Yaiba | Slayer Kasa no Yaiba")
+        ("Lamp Street (US)", "Lamp Street (US) | Lamp Street | Street (US)"), ("Lamp Street US", "Lamp Street US | Lamp Street | Street US"), ("KWB Ruthless Gardeners", "KWB Ruthless Gardeners | Ruthless Gardeners")
+        ("  ", ""), ("-", ""), ("O", "O"), ("鯨の郵便局", "鯨の郵便局"), ("été - é", "été é | été")
+    ]
+    for (words, wanted) in ways { assert "$words: ${std.text.join(ways_to_ask(words), " | ")}" == "$words: $wanted" }
+}
+test "nothing more is asked once something came" {
+    let hit = "[{\"score\": 1, \"show\": $HARBOUR}]"
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([told("/search/shows?q=Harbour%20Lights%20US", "[]"), told("/search/shows?q=Harbour%20Lights", hit)]) } { provide { Tvmaze(kit()) } {
+        let found = arrtery.Catalogue.search("Harbour Lights US", .Show)?
+        assert found.len() == 1 && found[0].name.title == "Harbour Lights" && found[0].country == "NO"
+    } } }
+}
