@@ -378,10 +378,10 @@ A folder says a name, and mostly no more. Two films have that name, or six shows
 
 **A film** has a name and a year. One year off is the same film when there is none of that very year and only one is near. Of several from one year it is the one that
 
-1. thirty times as many people know as any other (`votes`): a household has a film about as often as people know it. Below that somebody is asked;
-2. has a length that the video can have: ten minutes do not fill eight gigabytes;
-3. is called just so, and not with an article, unless more people know the other;
-4. a media server or an `.nfo` says that it is.
+1. has a length that the video can have, where only one does: ten minutes do not fill eight gigabytes;
+2. a media server or an `.nfo` says that it is;
+3. thirty times as many people know as any other (`votes`): a household has a film about as often as people know it. Below that somebody is asked;
+4. is called just so, and not with an article, unless more people know the other.
 
 A film without a year is never sure by its name alone, but it is when one of those two knows it.
 
@@ -402,7 +402,6 @@ One name says little. Whoever named a season had one list in front of them, and 
 3. **Parts.** "The Wedding" may be both parts of it or the first of two. Those behind it show which: if they are one short from there on, it was counted as one.
 4. **What lies between** two that are known, as far from the one as from the other, is what lies between them in the list. Seasons that the list does not know are the same ones cut another way when all of them together are as many as the list has and none is missing.
 5. **A number alone** is believed when nothing beside it says that it means something else, another name than in the list or none notwithstanding: names are translated and changed. It is not believed when its episode is taken, or when the names around it lean to one side (`lean`).
-
 6. **What a media server calls it**, when nothing here says it: as long as its own name is no other episode's, no other video is that one, and the name is none that every season could have ("Reunion").
 
 What is left is either **Unlisted** or asked. No list has a video whose number the list does not go up to and whose name nobody has, or that lies between two others where the list has nothing between them. It gets a unit of its own (`unit.unlisted`), which is shown, and never wanted. Once the list has it, that unit becomes the list's, with its file and its plays (`core.assign`). A question says what each video would be if one had to say (`likely`), but never where two answers are as good as each other: then suggesting one invites a wrong yes.

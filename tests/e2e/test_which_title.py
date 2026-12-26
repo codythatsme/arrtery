@@ -189,9 +189,15 @@ class ByOthers(Names):
         os.truncate(half, 200_000_000)
         with open(os.path.join(os.path.dirname(half), "movie.nfo"), "w") as f:
             f.write("<movie><id>{}</id></movie>".format(self.world("titles/cameras-in-fernside")["imdb"]))
+        # Everybody knows the other film of this name, and this is the short one.
+        short = self.put(self.films, "The Glass Orchard (2016)/The Glass Orchard (2016).mkv", 0)
+        os.truncate(short, 300_000_000)
+        with open(short[:-3] + "nfo", "w") as f:
+            f.write("https://www.imdb.com/title/{}/".format(self.world("titles/glass-orchard-short")["imdb"]))
         self.choose()
         self.settled()
-        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}, "Cameras in Fernside (2009)": {("Lamps and Cameras in Fernside", 2009): 1}})
+        self.assertEqual(self.title("The Glass Orchard")["minutes"], 9)
+        self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}, "The Glass Orchard (2016)": {("The Glass Orchard", 2016): 1}, "Cameras in Fernside (2009)": {("Lamps and Cameras in Fernside", 2009): 1}})
         self.assertEqual((list(self.asked()), self.title("Lamps and Cameras in Fernside")["unsure"]), (["Lamp Street"], []))
 
 
