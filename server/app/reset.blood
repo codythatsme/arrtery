@@ -27,7 +27,7 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: Cost) -> u8 needs {
     let typed = if stdin { first_line()? } else { "" }
     try {
         provide { native.Db.Open("$home/arrtery.db", .{ readers: 1 }) } {
-            if store.from_newer()? is .Some(by) { fail Hitch { said: "This database was last used by ${named_version(by)}, and this is $VERSION. Use that one." } }
+            if !store.is_laid_out()? { fail Hitch { said: "$home/arrtery.db is not a database that this arrtery can use." } }
             let .Some(owner) = store.owner()? else { fail Hitch { said: "This arrtery has no owner yet. Start it, open it in a browser within the hour, and make it yours." } }
             let password = if stdin { typed.clone() } else { made_up()? }
             let why = weak(password, owner.name)
@@ -35,8 +35,7 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: Cost) -> u8 needs {
             store.set_password(hash_password(password, random_bytes(16)?, cost))?
             let _ = store.end_other_sessions(0)?
             let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
-            // An arrtery that was updated and not started since has another list of news. The password matters more.
-            store.tell([core.News { at: now, what: .Trouble, said: "Somebody made a new password for you on the machine arrtery runs on, and every browser was signed out. If that was not you, find out who can get in there." }]) ?? ()
+            store.tell([core.News { at: now, what: .Trouble, said: "Somebody made a new password for you on the machine arrtery runs on, and every browser was signed out. If that was not you, find out who can get in there." }])?
             let keys = store.keys()?
             if end_keys { for k in keys { let _ = store.drop_key(k.id)? } }
             say("You sign in as ${owner.name}.")

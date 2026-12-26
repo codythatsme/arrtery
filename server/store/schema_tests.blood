@@ -1,76 +1,33 @@
 namespace store
 
-test "a new database is at today's version, waits for its owner, and may be opened again" {
+test "a new database is laid out, waits for its owner, and may be opened again" {
     provide { std.tasks.PoolTasks, native.C } {
         provide { native.Db.Memory } {
-            migrate("/nowhere/aside")?
-            migrate("/nowhere/aside")?
-            assert native.version()?.to_u64() == STEPS.len
+            assert is_empty()?
+            lay_out()?
+            lay_out()?
+            assert !is_empty()? && is_laid_out()?
             assert setup()? == "owner"
         }
     }
 }
 
-test "a database that is in use is copied before it is changed" {
-    provide { std.sys.Host, native.C } {
-        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
-        defer t.close()?
-        provide { native.Db.Open(t.join("a.db")?, .{}) } {
-            migrate_by(["CREATE TABLE a(x INTEGER) STRICT;"], t.join("aside")?)?
-            native.run(sql"INSERT INTO a(x) VALUES (7)")?
-            assert !std.sys.Fs.exists(t.join("aside.1")?)?
-            migrate_by(["CREATE TABLE a(x INTEGER) STRICT;", "ALTER TABLE a ADD COLUMN y INTEGER;"], t.join("aside")?)?
-            assert native.version()? == 2
-        }
-        provide { native.Db.Open(t.join("aside.1")?, .{ read_only: true }) } {
-            assert native.version()? == 1
-            assert native.value<u64>(sql"SELECT x FROM a")? == 7
-        }
-    }
-}
-
-test "what people watched and which keys there are survives a new arrtery" {
-    provide { std.sys.Host, native.C } {
-        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
-        defer t.close()?
-        provide { native.Db.Open(t.join("a.db")?, .{}) } {
-            // As it was before there were wishes.
-            migrate_by([STEPS[0], STEPS[1], STEPS[2], STEPS[3]], t.join("aside")?)?
-            native.run(sql"INSERT INTO api_key(name, mark, made) VALUES ('Script', x'00', 5)")?
-            native.run(sql"INSERT INTO requester(name) VALUES ('Sam')")?
-            native.run(sql"INSERT INTO requester_key(connection, key, requester) VALUES (3, '41', 2)")?
-            native.run(sql"INSERT INTO play(server, stream, person, person_name, showing, began, seen, is_on, watched_ms, at_ms, reached_ms, length_ms, credits_ms, paused, video, sound, why, most_kbps, player, address, away, captions) VALUES (3, 's', '41', 'Sam', ${std.json.encode(showing_doc(a_showing("A Film", [], .None, .None)))}, 10, 20, 0, 5000, 5000, 5000, 900000, 0, 0, 'direct', 'direct', '', 0, '', '', 0, '')")?
-            migrate(t.join("aside")?)?
-            assert !keys()?[0].read_only
-            let p = plays(Looking {}, 9)?
-            assert p.len() == 1 && p[0].who == Somebody { id: 2, name: "Sam" } && !p[0].watched && !p[0].play.finished
-            // The same person is known again, and their name is learned.
-            assert whoever(3, somebody("41", "Sam"), false)? == 2 && native.value<str>(sql"SELECT name FROM requester_key")? == "Sam"
-        }
-    }
-}
-
-test "a step that fails leaves everything as it was" {
-    provide { std.sys.Host, native.C } {
-        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
-        defer t.close()?
-        provide { native.Db.Open(t.join("a.db")?, .{}) } {
-            migrate_by(["CREATE TABLE a(x INTEGER) STRICT;"], t.join("aside")?)?
-            let steps = ["CREATE TABLE a(x INTEGER) STRICT;", "CREATE TABLE b(x INTEGER) STRICT;", "CREATE TABLE a(x INTEGER) STRICT;"]
-            assert (try migrate_by(steps, t.join("aside")?)) is .Err(_)
-            assert native.version()? == 1
-            assert native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE name = 'b'")? == 0
-        }
-    }
-}
-
-test "a database from a newer arrtery is left alone" {
+test "a database that is laid out otherwise is told apart, and left as it is" {
     provide { std.tasks.PoolTasks, native.C } {
+        for change in ["CREATE TABLE a(x INTEGER) STRICT", "ALTER TABLE doubt ADD COLUMN x INTEGER", "DROP INDEX play_loose", "DROP TRIGGER want_ended"] {
+            provide { native.Db.Memory } {
+                lay_out()?
+                native.write { mut tx => tx.script(change)? }?
+                assert !is_laid_out()?
+                lay_out()?
+                assert !is_laid_out()?
+            }
+        }
         provide { native.Db.Memory } {
-            native.write { mut tx => tx.set_version(99)? }?
-            let r = try migrate("/nowhere/aside")
-            assert r is .Err(native.DbTrouble { why: .Refused, .. })
-            assert native.version()? == 99
+            native.write { mut tx => tx.script("CREATE TABLE a(x INTEGER) STRICT")? }?
+            lay_out()?
+            assert !is_empty()? && !is_laid_out()?
+            assert native.value<u64>(sql"SELECT count(*) FROM sqlite_schema")? == 1
         }
     }
 }

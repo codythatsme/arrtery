@@ -21,8 +21,8 @@ pub layer Db.Open(path: str, options: DbOptions): Db needs { C } fails { DbTroub
     fn copy(to: str) fails { DbTrouble } { pool_copy(pool, to)? }
 }
 
-/// An empty database in memory, for tests. It has one connection for everything, so asking beside an open
-/// transaction, which is always a mistake, waits a second and fails here.
+/// An empty database in memory: for tests, and for one that is laid out just now to be held against another. It has one
+/// connection for everything, so asking beside an open transaction, which is always a mistake, waits a second and fails here.
 pub layer Db.Memory: Db needs { C } fails { DbTrouble } {
     let pool: Pool = open_pool(":memory:", DbOptions { wait_ms: 1_000 })?
     defer close_pool(move pool)
@@ -119,11 +119,6 @@ priv fn pool_begin(pool: Pool, how: How) -> u64 needs { C } fails { DbTrouble } 
     match how {
         .Read => run_script(h, "BEGIN")?
         .Write => run_script(h, "BEGIN IMMEDIATE")?
-        .Reshape => {
-            run_script(h, "PRAGMA foreign_keys = OFF")?
-            errdefer { let _ = C.db_script(h, "PRAGMA foreign_keys = ON") }
-            run_script(h, "BEGIN IMMEDIATE")?
-        }
     }
     h
 }
@@ -131,11 +126,9 @@ priv fn pool_begin(pool: Pool, how: How) -> u64 needs { C } fails { DbTrouble } 
 priv fn pool_end(pool: Pool, h: u64, how: How, keep: bool) needs { C } fails { DbTrouble } {
     let home = pool.home(how == .Read)
     defer give_back(home, h)
-    defer { if how == .Reshape { let _ = C.db_script(h, "PRAGMA foreign_keys = ON") } }
     defer { if C.db_in_transaction(h) != 0 { let _ = C.db_script(h, "ROLLBACK") } }
     if !keep { return }
     still_open(h)?
-    if how == .Reshape && !answer(h, "PRAGMA foreign_key_check", [])?.rows.is_empty() { fail trouble(787, "something points at a row that is gone") }
     run_script(h, "COMMIT")?
 }
 

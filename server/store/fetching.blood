@@ -1,107 +1,6 @@
 /// What is remembered of looking for things and fetching them, besides the orders themselves.
 namespace store
 
-priv const FETCHING: str = "
-    -- One row for each source that was asked something.
-    CREATE TABLE source(
-        connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
-        mark TEXT NOT NULL DEFAULT '',          -- its own bookmark: what came after it is new
-        looked INTEGER NOT NULL DEFAULT 0,      -- when it was last asked for what is new
-        per_day INTEGER NOT NULL DEFAULT 0,     -- how many questions it allows. 0: it does not say
-        used INTEGER NOT NULL DEFAULT 0,
-        renews INTEGER NOT NULL DEFAULT 0       -- when its next day begins
-    ) STRICT;
-
-    ALTER TABLE hunt ADD COLUMN said TEXT NOT NULL DEFAULT '';      -- why the best of what was found will not do
-    ALTER TABLE hunt ADD COLUMN until INTEGER NOT NULL DEFAULT 0;   -- when it will, if nothing better comes
-    ALTER TABLE hunt ADD COLUMN turn INTEGER NOT NULL DEFAULT 0;    -- something good was found, and waits for room
-    ALTER TABLE want ADD COLUMN early INTEGER NOT NULL DEFAULT 0;   -- look for it at once, though it is not out
-
-    -- Here, and the owner wants another copy. The row goes when one has come.
-    CREATE TABLE again(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
-    CREATE TRIGGER again_in AFTER INSERT ON again BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
-    CREATE TRIGGER again_out AFTER DELETE ON again BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = OLD.unit); END;
-    CREATE TRIGGER again_over AFTER INSERT ON file_unit BEGIN DELETE FROM again WHERE unit = NEW.unit; END;
-
-    -- What the owner picked, until there is an order for it: nothing that was said is lost when arrtery is stopped.
-    CREATE TABLE pick(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        units TEXT NOT NULL,
-        source INTEGER NOT NULL,
-        offer TEXT NOT NULL,                    -- see OfferDoc
-        at INTEGER NOT NULL
-    ) STRICT;
-
-    -- How some people write a title, as the owner said: core.Habit.
-    CREATE TABLE habit(
-        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        crew TEXT NOT NULL,
-        how TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        PRIMARY KEY (title, crew)
-    ) STRICT, WITHOUT ROWID;
-
-    -- Jobs nobody ordered about which the owner has said something, so that they are not shown again.
-    CREATE TABLE stray(grabber INTEGER NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (grabber, job)) STRICT, WITHOUT ROWID;
-
-    -- A better copy of something that is here. Nothing is replaced before the owner says yes.
-    CREATE TABLE suggestion(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        units TEXT NOT NULL,
-        source INTEGER NOT NULL,
-        offer TEXT NOT NULL,
-        look TEXT,
-        why TEXT NOT NULL,
-        made INTEGER NOT NULL,
-        answer INTEGER,                         -- 1: yes, 0: no
-        answered INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    CREATE INDEX suggestion_title ON suggestion(title);
-"
-
-priv const SECOND_LOOKS: str = "
-    -- The files that a copy would take the place of, as they were when it was suggested or picked: see OldDoc.
-    ALTER TABLE pick ADD COLUMN instead TEXT NOT NULL DEFAULT '[]';
-    ALTER TABLE suggestion ADD COLUMN instead TEXT NOT NULL DEFAULT '[]';
-    -- One that cannot be had just now waits, and says for what.
-    ALTER TABLE pick ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE pick ADD COLUMN next INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE pick ADD COLUMN said TEXT NOT NULL DEFAULT '';
-    CREATE TRIGGER pick_in AFTER INSERT ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER pick_new AFTER UPDATE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;
-    CREATE TRIGGER pick_out AFTER DELETE ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = OLD.title; END;
-    -- Some of these were no better. Those that are, are suggested again.
-    DELETE FROM suggestion WHERE answer IS NULL;
-
-    -- Episodes that a catalogue had in its list and has not any more.
-    CREATE TABLE unit_absent(
-        unit INTEGER NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
-        catalogue TEXT NOT NULL,
-        since INTEGER NOT NULL,
-        looks INTEGER NOT NULL,
-        PRIMARY KEY (unit, catalogue)
-    ) STRICT, WITHOUT ROWID;
-    -- Of what is ready: 'first' or 'all' of something larger. Of what is wrong: 'word' when nobody has to do anything.
-    ALTER TABLE notice ADD COLUMN extent TEXT NOT NULL DEFAULT '';
-    -- 0: it does not bring back what the owner had let go of before.
-    ALTER TABLE want ADD COLUMN back INTEGER NOT NULL DEFAULT 1;
-    -- When a wish was taken off its list, and the Want that stayed: lists have slips, and it may be there again tomorrow.
-    ALTER TABLE wish ADD COLUMN off INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE wish ADD COLUMN was INTEGER;
-
-    -- How the last orders at a grabber ended, and what of all of them was no good.
-    CREATE INDEX orders_ended ON orders(grabber, ended) WHERE stage IN ('leaving', 'closed');
-    CREATE INDEX orders_wasted ON orders(ended) WHERE how IN ('bad damaged', 'bad unfit');
-    -- Until when a title rests because so many copies of it were no good, so that it is said once.
-    CREATE TABLE rested(title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE, until INTEGER NOT NULL) STRICT;
-    -- When the owner said to go on with a unit, though so many copies of it were no good.
-    CREATE TABLE pardon(unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
-    CREATE TRIGGER pardon_in AFTER INSERT ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
-    CREATE TRIGGER pardon_new AFTER UPDATE ON pardon BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
-"
-
 @derive(std.Json) struct OfferDoc { key: str, title: str, kind: str, bytes: u64, posted: u64 }
 fn offer_text(o: arrtery.Offer) -> str { std.json.encode(OfferDoc { key: o.key.clone(), title: o.title.clone(), kind: o.kind.clone(), bytes: o.bytes, posted: o.posted }) }
 fn offer_in(text: str) -> arrtery.Offer fails { native.DbTrouble } {
@@ -143,10 +42,6 @@ pub fn sought() -> Vec<Sought> needs { native.Db } fails { native.DbTrouble } {
         (EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved') AND EXISTS (SELECT 1 FROM unit u WHERE u.title = t.id AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)))
         OR t.id IN (SELECT u.title FROM again a JOIN unit u ON u.id = a.unit)) ORDER BY t.id")?
 }
-priv const PAPER: str = "
-    -- While arrtery only looks: how large the copy is that it would have ordered, of which `said` speaks. 0: none.
-    ALTER TABLE hunt ADD COLUMN would INTEGER NOT NULL DEFAULT 0;
-"
 pub fn keep_hunts(all: Vec<core.Hunt>) needs { native.Db } fails { native.DbTrouble } {
     if all.is_empty() { return }
     native.write { mut tx =>
