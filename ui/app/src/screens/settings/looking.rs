@@ -38,7 +38,7 @@ fn turn(m: &mut Model) {
 }
 /// The same, but whoever lets it begin with a lot is told first what that is.
 fn turn_with_care(m: &mut Model) {
-    if m.only_looks() && m.looking.value.as_ref().is_some_and(|s| s.begins.is_some()) {
+    if m.only_looks() && m.looking.value.as_ref().is_some_and(|s| s.begins.is_some() || s.shut.is_some()) {
         m.desk.sure = if m.desk.sure.is_some() { None } else { Some(SURE.into()) };
     } else {
         turn(m);
@@ -56,11 +56,11 @@ pub fn view(m: &Model, l: &Look) -> Page {
         Some(s) if s.fixed => {
             let how = "It was started with --only-look. To have it do more, start it without that.";
             let begins = s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then it begins at once"), begins));
-            col().w_full().gap(20.0).child(notice(l, "fixed", None, how)).child_if(begins)
+            col().w_full().gap(20.0).child(notice(l, "fixed", None, how)).child_if(shut(l, s)).child_if(begins)
         }
         Some(s) => {
             let asked = m.desk.sure.as_deref() == Some(SURE);
-            let sure = s.begins.as_ref().filter(|_| m.only_looks() && asked).map(|begins| {
+            let sure = (m.only_looks() && asked && (s.begins.is_some() || s.shut.is_some())).then(|| {
                 let only_new = m.desk.only_new;
                 let texts = s.subtitles.then(|| {
                     let help = "What is here already gets none by itself. You can ask for them on its page.";
@@ -71,7 +71,8 @@ pub fn view(m: &Model, l: &Look) -> Page {
                     .key("sure")
                     .w_full()
                     .gap(14.0)
-                    .child(notice(l, "begins", Some("Then it begins at once"), begins))
+                    .child_if(shut(l, s))
+                    .child_if(s.begins.as_ref().map(|begins| notice(l, "begins", Some("Then it begins at once"), begins)))
                     .child_if(texts)
                     .child(
                         row()
@@ -98,6 +99,11 @@ pub fn view(m: &Model, l: &Look) -> Page {
         main: None,
         skip: None,
     }
+}
+
+/// While it only looks nobody has to allow it to write. Whoever lets it do more hears of it before.
+fn shut(l: &Look, s: &crate::api::types::OnlyLook) -> Option<El> {
+    s.shut.as_ref().map(|said| notice(l, "shut", Some("It may not write everywhere yet"), said))
 }
 
 const SAID: &str = "arrtery only looks, and changes nothing";

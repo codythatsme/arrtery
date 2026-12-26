@@ -245,8 +245,17 @@ fn every_question_is_asked_as_agreed() {
         asks::orders().raw,
         asks::drop_order("o7f3a", true).raw,
         asks::wants().raw,
-        asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[1210]).raw,
-        asks::settle_match(12, "Lantern.Keepers.Special.1080p.WEB-EXAMPLE", &[]).raw,
+        asks::settle_matches(12, &[("Lantern.Keepers.Special.1080p.WEB-EXAMPLE".into(), vec![1210])]).raw,
+        asks::settle_matches(12, &[("Lantern.Keepers.Special.1080p.WEB-EXAMPLE".into(), vec![])]).raw,
+        asks::settle_matches(
+            24,
+            &[
+                ("Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E02 - Salt & Smoke.mkv".into(), vec![2420]),
+                ("Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E01 - A Word Before Dinner.mkv".into(), vec![]),
+            ],
+        )
+        .raw,
+        asks::title(24).raw,
         asks::strays().raw,
         asks::name_stray("3-SABnzbd_nzo_g7h8i9", &[1215]).raw,
         asks::settle_stray("3-SABnzbd_nzo_d4e5f6", true).raw,

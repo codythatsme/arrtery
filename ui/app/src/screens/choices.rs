@@ -344,7 +344,7 @@ pub fn folders(m: &Model, l: &Look) -> El {
                 None,
                 "This folder is not there right now. Nothing is deleted. arrtery waits for it to come back.",
             ));
-        } else if folder.is_some_and(|f| !f.writable) {
+        } else if folder.is_some_and(|f| !f.writable) && !m.only_looks() {
             whole = whole.child(notice(
                 l,
                 "said",

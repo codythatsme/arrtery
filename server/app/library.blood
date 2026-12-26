@@ -212,10 +212,11 @@ fn doubts(f: store.Folio, around: core.Around) -> Vec<DoubtSaid> needs { native.
         let one = UnsureSaid { name: x.name.clone(), said: x.said.clone(), likely: names_of_units(f, around, x.likely), could_be: names_of_units(f, around, x.could_be) }
         let season: Option<u32> = if x.name.contains("/") { core.season_of_video(x.name) } else { .None }
         let at: Option<u64> = if x.name.contains("/") { out.find_index({ d => d.season == season && d.videos[0].name.contains("/") }) } else { .None }
-        if at is .Some(i) { out[i].videos.push(one) } else { out.push(DoubtSaid { season, said: x.said.clone(), videos: [one] }) }
+        if at is .Some(i) { out[i].videos.push(one) } else { out.push(DoubtSaid { season, said: x.said.clone(), alike: false, videos: [one] }) }
     }
     for i in 0..out.len() {
         let mixed = out[i].videos.any({ v => v.said != out[i].said })
+        out[i].alike = !mixed && out[i].videos.len() > 1 && out[i].said == core.two_ways_said()
         if mixed { out[i].said = "Their names and numbers do not go together with the list of episodes." }
     }
     out.sort_by({ (a: DoubtSaid, b: DoubtSaid) -> Ordering => b.videos.len().cmp(a.videos.len()) })
@@ -379,13 +380,16 @@ fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Erra
     if all.is_empty() || all.len() > 1_000 { fail bad("all", "Say what they are, a thousand at a time.") }
     let f = store.folio(id)? ?? { fail no_title() }
     let mine: Vec<(str, Vec<core.UnitId>)> = []
+    let roots = store.roots()?
     for x in all {
         let units = x.units ?? []
         if x.name == "" || x.name.len() > 1_000 { fail bad("name", "Say which name.") }
         if units.is_empty() && x.never != .Some(true) { fail bad("units", "Say which episodes it is, or never.") }
         // Nothing is kept when one of them cannot be.
         if units.any({ n => !f.units.any({ u => u.id.n == n }) }) { fail bad("units", "Those are not episodes of this title.") }
-        mine.push((x.name.clone(), if x.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }))
+        // A file as a title shows it, with the folder it is in.
+        let name = if roots.find({ r => x.name.starts_with("${r.path}/") }) is .Some(r) { x.name[r.path.len() + 1..].clone() } else { x.name.clone() }
+        mine.push((name, if x.never == .Some(true) { [] } else { units.map({ n => core.UnitId { n } }) }))
     }
     for (name, units) in mine { if !settle_match(f, name, units, Now.seconds())? { fail bad("units", "Those are not episodes of this title.") } }
     Errands.wake(.Reader)

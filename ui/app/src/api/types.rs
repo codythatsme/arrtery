@@ -79,8 +79,8 @@ answers! {
     /// `only_look` is said to whoever is signed in. `build` is there for the owner: which arrtery exactly, and on what.
     ServerState { version: String, setup: Step, signed_in: bool, only_look: Option<bool>, build: Option<Build> }
     /// `fixed`: it was started that way. `begins`: what it begins to do as soon as it may. `subtitles`: some of that is for
-    /// videos that are here already.
-    OnlyLook { only: bool, fixed: bool, begins: Option<String>, subtitles: bool }
+    /// videos that are here already. `shut`: which folders it may not put anything in, which matters from then on.
+    OnlyLook { only: bool, fixed: bool, begins: Option<String>, subtitles: bool, shut: Option<String> }
     Build { commit: Option<String>, made: Option<i64>, system: String, parts: String }
     Session { name: String }
     /// `keys`: how many keys for scripts there still are. They outlive a password.
@@ -159,18 +159,21 @@ answers! {
     TitleDetail {
         #[serde(flatten)] title: TitleRef,
         about: String, minutes: u32, ended: bool, ids: Vec<Pair>, status: Status, said: Option<String>, here: u32, of: u32,
-        bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Unsure>,
+        bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Doubts>,
         unit: Option<Unit>, seasons: Vec<Season>,
     }
     Pair { key: String, value: String }
     OwnQuality { look: Look, size: Size, own: bool }
     OwnLanguages { subtitles: Vec<String>, own: bool }
-    Unsure { name: String, said: String, could_be: Vec<UnitName> }
+    /// What hangs together: the videos of one season, or one upload. `alike`: what is said of one of them is true of all.
+    Doubts { season: Option<u32>, said: String, alike: bool, videos: Vec<Unsure> }
+    /// `likely`: what it would be, if one had to say. A video of two episodes is both.
+    Unsure { name: String, said: String, likely: Vec<UnitName>, could_be: Vec<UnitName> }
     /// `title` is what the episode is called, and `here` that there is a file of it already.
     UnitName { unit: u64, label: String, title: Option<String>, here: bool }
     Season { number: u32, here: u32, of: u32, units: Vec<Unit> }
     Unit {
-        id: u64, episode: Option<u32>, title: String, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
+        id: u64, episode: Option<u32>, title: String, listed: bool, airs: Option<String>, minutes: u32, status: Status, said: Option<String>,
         next_try: Option<i64>, got: Option<u64>, bytes: Option<u64>, file: Option<VideoFile>, watched_by: Vec<String>,
     }
     VideoFile { look: Look, bytes: u64, path: String, tracks: Vec<Track>, lacks: Vec<Lack> }
@@ -259,12 +262,13 @@ answers! {
     Item { id: u64, at: i64, kind: String, said: String, title: Option<u64> }
 
     /// Videos of a title that do not say which episode they are. The page of the title asks.
-    Episodes { title: TitleRef, videos: u64 }
+    /// Videos of one season of a show that do not say which episodes they are.
+    Episodes { title: TitleRef, season: Option<u32>, videos: u64 }
     /// How far working out what is in the folders is. `first` until all of them were gone through once. `odd` are folders
-    /// that look as if they held the other kind.
+    /// that look as if they held the other kind. `titles` is how many need a word, whatever that word is about.
     Recognition {
         first: bool, busy: bool, known: u64, of: u64, left_s: Option<u64>, fresh: Vec<TitleRef>, unclear: Vec<Unclear>, more: u64,
-        episodes: Vec<Episodes>, odd: Vec<String>, snag: Option<Snag>,
+        episodes: Vec<Episodes>, titles: u64, odd: Vec<String>, snag: Option<Snag>,
     }
     /// A folder or file whose title only the owner can name.
     ///
