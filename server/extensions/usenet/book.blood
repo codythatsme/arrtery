@@ -71,7 +71,7 @@ fn read_whole(at: arrtery.Spot) -> Option<Vec<u8>> needs { arrtery.Bench } fails
 const MOST_LIST: u64 = 536_870_912
 
 fn write_kept(own: str, k: Kept, by: str = "new") needs { arrtery.Bench } fails { arrtery.Snag } { write_small(drawer(own, k.id).below(ORDER), std.json.encode(k), by)? }
-/// Every order there is, the oldest first. What cannot be read is thrown away: the core will order it again.
+/// Every order there is, the oldest first. What cannot be read counts as over: the core will order it again.
 fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Bench } fails { arrtery.Snag } {
     let all: Vec<Kept> = []
     let top = arrtery.Spot { shelf: .Home, path: own.clone() }
@@ -81,11 +81,18 @@ fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Bench } fails { arrtery.Snag
         let k: Option<Kept> = match raw { .Some(b) => (try std.json.decode_bytes<Kept>(b)).ok(), .None => .None }
         match k {
             .Some(k) if key_for(k.id) == t.name => all.push(k.clone())
-            _ => arrtery.Bench.remove(top.below(t.name))?
+            _ => arrtery.Bench.remove(top.below(t.name).below(ORDER))?
         }
     }
     all.sort_by({ (a: Kept, b: Kept) -> std.Ordering => a.seq.cmp(b.seq) })
     all
+}
+/// Drawers with no order in them any more. What is left of those on the disk is still to go, and then they do: sweeping.blood.
+fn read_over(own: str) -> Vec<str> needs { arrtery.Bench } fails { arrtery.Snag } {
+    let out: Vec<str> = []
+    let top = arrtery.Spot { shelf: .Home, path: own.clone() }
+    for t in arrtery.Bench.list(top)? { if t.folder && !arrtery.Bench.list(top.below(t.name))?.any({ x => x.name == ORDER }) { out.push(t.name.clone()) } }
+    out
 }
 
 // ---- the log

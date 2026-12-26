@@ -3,12 +3,16 @@ namespace usenet
 
 /// Throws away all that is left of a connection that is no more: what it had written down, what was half fetched, and what
 /// was finished and not taken yet, because arrtery has ended the orders it was for. Files that were taken are the
-/// library's, and what nobody ordered stays.
+/// library's, and what nobody ordered stays. When something cannot go all else does, and this fails: it is asked for again
+/// after a while, and as long as it is, what was written down stays as well.
 pub fn clear_after(kit: arrtery.Kit) needs { arrtery.Bench } fails { arrtery.Snag } {
     if kit.who == "" { return }
     let own = own_of(kit)
-    for k in read_kept(own)? { if k.folder != "" && !is_by_hand(k.id) && k.folder.contains("[${k.id}]") { arrtery.Bench.remove(arrtery.Spot { shelf: .Work, path: k.folder.clone() })? } }
-    arrtery.Bench.remove(arrtery.Spot { shelf: .Work, path: "$COMING/$own" })?
+    let all = read_kept(own)?.filter({ k => k.folder != "" && !is_by_hand(k.id) && k.folder.contains("[${k.id}]") }).map({ k => k.folder.clone() })
+    all.push("$COMING/$own")
+    let first: Option<arrtery.Snag> = .None
+    for path in all { if (try arrtery.Bench.remove(arrtery.Spot { shelf: .Work, path: path.clone() })) is .Err(e) && first is .None { first = .Some(e.clone()) } }
+    if first is .Some(e) { fail e.clone() }
     // Another connection may still work there.
     let coming = arrtery.Spot { shelf: .Work, path: COMING }
     if arrtery.Bench.list(coming)?.is_empty() { arrtery.Bench.remove(coming)? }
