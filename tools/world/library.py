@@ -114,6 +114,9 @@ class Library:
             titles = [t for t in titles if abs(t.year - int(year.group(1))) <= 1] or titles
         if not titles:
             return None
+        # Of two films with one name a real one takes the better known. This one does not guess.
+        if section.kind == "film" and not year and len(titles) > 1:
+            return None
         return self.unit_in(titles[0], path)
 
     @staticmethod

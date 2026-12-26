@@ -124,6 +124,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 - The news servers send as fast as Python can: 300 MB a second over four plain connections, on a fast desktop processor. That is enough not to be what a test waits for, and too little to measure an engine with.
 - TVmaze finds and does not find what the real one was seen to on 26 December 2026 (its page says only that it forgives typos): every word has to be in one name, a lone hyphen finds nothing, and so do initials with spaces between them. How it orders what it finds is a guess.
 - Every poster size is the same picture. There are no backdrops.
+- Of two films with one name and no year, Plex and Jellyfin take none here. A real one takes the better known.
 - Plex's and Jellyfin's scans take a second or two. A real Jellyfin waits about a minute.
 - `away` resets the connection. For a refused one, use a port where nobody listens.
 - Newznab answers only in XML.
