@@ -27,29 +27,29 @@ pub struct Settings {
     development: bool
     mock: str              // the mock server's address, or empty
     clock_file: str         // the mock server's clock, or empty
-    keyless: bool           // in the mock server too, arrtery has no keys of its own: see brought.blood
+    keyless: bool           // in the mock server too, arrtery has no keys of its own: see bundled_keys.blood
     room: u64               // GB that every disk has free, as the mock server has it. 0: what it really has
-    strings: str            // what a test may do to it, or empty: strings.blood
+    strings: str            // what a test may do to it, or empty: fault_injection.blood
     paper: str              // the certificate of the mock server's news servers, or empty
     reach: native.Reach
-    dry_run: bool         // for as long as it runs, whatever anybody says on a page: looking.blood
+    dry_run: bool         // for as long as it runs, whatever anybody says on a page: dry_run.blood
 }
 
 /// Something that keeps arrtery from running, in words for whoever starts it.
-@derive(Eq, Show) pub struct Hitch { said: str }
+@derive(Eq, Show) pub struct StartupError { said: str }
 
-pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap) -> Settings fails { Hitch } {
+pub fn settle(flags: Flags, development: bool, program: str, env: std.sys.EnvMap) -> Settings fails { StartupError } {
     let home = match flags.home {
         .Some(h) if !h.is_empty() => h.clone()
         _ => {
             let user = env.get("HOME") ?? ""
-            if user.is_empty() { fail Hitch { said: "Say where arrtery may keep its database: --home FOLDER, or ARRTERY_HOME." } }
+            if user.is_empty() { fail StartupError { said: "Say where arrtery may keep its database: --home FOLDER, or ARRTERY_HOME." } }
             "$user/.arrtery"
         }
     }
     // A person's machine may ask about every new program that listens to the network. Development builds are new all day.
     let address = match flags.address {
-        .Some(a) if !a.is_empty() => read_address(a) ?? fail Hitch { said: "$a is not an address to listen on. It should look like 0.0.0.0 or 192.0.2.10." }
+        .Some(a) if !a.is_empty() => read_address(a) ?? fail StartupError { said: "$a is not an address to listen on. It should look like 0.0.0.0 or 192.0.2.10." }
         _ => if development { http.LOOPBACK } else { 0 }
     }
     let web = match flags.web {

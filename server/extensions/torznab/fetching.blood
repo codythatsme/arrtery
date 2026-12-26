@@ -5,7 +5,7 @@ namespace torznab
 /// A whole show in small pieces does not come to this.
 const LARGEST: u64 = 33_554_432
 
-fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Parcel needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
+fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Payload needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let known = sites.recall(memory, key) ?? look_again(s, memory, key)?
     let (link, magnet, hash) = (sites.attr(known, LINK), sites.attr(known, MAGNET), sites.attr(known, HASH))
     let promised = sites.number(sites.attr(known, BYTES))
@@ -13,43 +13,43 @@ fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrte
     // The file says what is in it, and a magnet link does not.
     if link != "" {
         try { got = .Some(download(s, link)?) } catch {
-            arrtery.Fault { flaw, said } => if magnet == "" { fail arrtery.Fault { flaw, said } }
-            arrtery.Snag { cause, said, until } => if magnet == "" { fail arrtery.Snag { cause, said, until } }
+            arrtery.Fault { fault_kind, said } => if magnet == "" { fail arrtery.Fault { fault_kind, said } }
+            arrtery.Problem { cause, said, until } => if magnet == "" { fail arrtery.Problem { cause, said, until } }
         }
     }
     let extras = torrents.Owed.read(known).extras()
     if got is .Some(g) && g is .File { body, torrent } {
         if torrents.doubt(torrent.files, promised) is .Some(f) { fail f.clone() }
-        return arrtery.Parcel { kind: torrents.FILE.clone(), body: body.clone(), prints: torrent.prints(), bytes: torrent.bytes, extras }
+        return arrtery.Payload { kind: torrents.FILE.clone(), body: body.clone(), prints: torrent.prints(), bytes: torrent.bytes, extras }
     }
     if got is .Some(g) && g is .Magnet { link } { magnet = link.clone() }
     // Whoever knows the hash can find the rest without its tracker, if its tracker does not mind.
     if magnet == "" { magnet = "magnet:?xt=urn:btih:$hash" }
-    let .Some(t) = torrents.read_magnet(magnet) else { fail arrtery.Fault { flaw: .Damaged, said: "${s.host} has no torrent link for this" } }
-    arrtery.Parcel { kind: torrents.MAGNET.clone(), body: std.bytes.of_str(magnet.trim()), prints: t.prints(), bytes: if t.bytes > 0 { t.bytes } else { promised }, extras }
+    let .Some(t) = torrents.read_magnet(magnet) else { fail arrtery.Fault { fault_kind: .Damaged, said: "${s.host} has no torrent link for this" } }
+    arrtery.Payload { kind: torrents.MAGNET.clone(), body: std.bytes.of_str(magnet.trim()), prints: t.prints(), bytes: if t.bytes > 0 { t.bytes } else { promised }, extras }
 }
 
 enum Got { File { body: Vec<u8>, torrent: torrents.Torrent }, Magnet { link: str } }
 
-fn download(s: sites.Site, link: str) -> Got needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    if leads_home(s.host, link) { fail arrtery.Fault { flaw: .Unfit, said: "${s.host} links to an address in your own network" } }
-    let a = arrtery.Web.send(arrtery.Ask { url: link.replace(" ", "%20"), most: LARGEST })?
+fn download(s: sites.Site, link: str) -> Got needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+    if leads_home(s.host, link) { fail arrtery.Fault { fault_kind: .Unfit, said: "${s.host} links to an address in your own network" } }
+    let a = arrtery.Web.send(arrtery.WebRequest { url: link.replace(" ", "%20"), most: LARGEST })?
     if a.header("location") is .Some(to) && torrents.read_magnet(to) is .Some(_) { return .Magnet { link: to } }
-    if a.status == 404 || a.status == 410 { fail arrtery.Fault { flaw: .Missing, said: "${s.host} no longer has it" } }
+    if a.status == 404 || a.status == 410 { fail arrtery.Fault { fault_kind: .Missing, said: "${s.host} no longer has it" } }
     s.check(a, sites.now_seconds())?
     // Down for repairs is not the post's doing, and neither is somebody checking that we are human.
-    if sites.is_page(a.body) { fail arrtery.Snag { cause: .Offline, said: "${s.host} sent a web page. It may be down." } }
+    if sites.is_page(a.body) { fail arrtery.Problem { cause: .Offline, said: "${s.host} sent a web page. It may be down." } }
     if a.body.len() < 8_000 {
         let text = std.text.from_utf8_lossy(a.body)
         if torrents.read_magnet(text) is .Some(_) { return .Magnet { link: text.trim() } }
-        if sites.read_feed(a.body).refused is .Some(no) { fail s.snag_for(no, sites.now_seconds()) }
+        if sites.read_feed(a.body).refused is .Some(no) { fail s.problem_for(no, sites.now_seconds()) }
     }
-    let .Some(torrent) = torrents.read(a.body) else { fail arrtery.Fault { flaw: .Damaged, said: if a.body.is_empty() { "${s.host} sent an empty file" } else { "${s.host} did not send a torrent" } } }
+    let .Some(torrent) = torrents.read(a.body) else { fail arrtery.Fault { fault_kind: .Damaged, said: if a.body.is_empty() { "${s.host} sent an empty file" } else { "${s.host} did not send a torrent" } } }
     .File { body: a.body.clone(), torrent }
 }
 
 /// arrtery was stopped since this was offered, and with it went the link. The key still says what it was called.
-fn look_again(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> Vec<arrtery.Pair> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
+fn look_again(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> Vec<arrtery.Pair> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let parts = std.text.splitn(key, " ", 3)
     if parts.len() == 3 {
         let query = arrtery.Query { want: .Words, names: [parts[2].clone()] }
@@ -62,7 +62,7 @@ fn look_again(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> 
         }
         if torrents.v1_of(parts[1]) != "" { return [arrtery.Pair { key: HASH, value: parts[1].clone() }] }
     }
-    fail arrtery.Fault { flaw: .Missing, said: "No longer listed at ${s.host}" }
+    fail arrtery.Fault { fault_kind: .Missing, said: "No longer listed at ${s.host}" }
 }
 
 /// Whoever is asked at home may have links to others at home. Somebody outside has no reason to.

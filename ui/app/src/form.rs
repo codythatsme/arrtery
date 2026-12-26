@@ -3,8 +3,8 @@
 use crate::api::Failure;
 use crate::api::asks::{self, NewConnection};
 use crate::api::types::*;
-use crate::look::parts::{Button, Field, Loud, answer, answers, chip, chips, hair, notice, sign};
-use crate::look::{Look, icons, type_};
+use crate::theme::parts::{Button, Field, Loud, answer, answers, chip, chips, hair, notice, sign};
+use crate::theme::{Theme, icons, type_};
 use crate::model::{Model, show_field, to_field};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -114,7 +114,7 @@ impl Form {
     /// What arrtery found out about it, and whether something is wrong that a setting may mend which nobody has to touch: then all of them
     /// are there to be seen. True: that is something new.
     pub fn learn(&mut self, was: &Connection) -> bool {
-        let astray = was.role == Role::MediaServer && was.snag.as_ref().is_some_and(|s| s.cause == Cause::Setup);
+        let astray = was.role == Role::MediaServer && was.problem.as_ref().is_some_and(|s| s.cause == Cause::Setup);
         let news = self.found != was.found || (astray && !self.more);
         self.more |= astray || !was.found.is_empty();
         self.found.clone_from(&was.found);
@@ -223,7 +223,7 @@ impl Form {
     }
     /// Whether there may be several, so that it is worth a name of theirs.
     fn has_a_name(&self) -> bool {
-        matches!(self.part.role, Role::Source | Role::Grabber | Role::MediaServer | Role::Notifier)
+        matches!(self.part.role, Role::Source | Role::Downloader | Role::MediaServer | Role::Notifier)
     }
 
     /// The first thing still missing: its key, and what it is called.
@@ -359,7 +359,7 @@ fn begins(m: &mut Model, how: &str) {
 }
 
 /// What has waited for a downloader may be a hundred episodes, asked for days ago.
-pub fn whether_to_begin(l: &Look) -> El {
+pub fn whether_to_begin(l: &Theme) -> El {
     let begin = answer(l, "begin", "Connect and download", None, |m: &mut Model, _: &mut Tx| {
         let Some(form) = &mut m.form else { return };
         form.waits = None;
@@ -383,7 +383,7 @@ fn how_many(on: &OnList) -> String {
 
 /// Somebody has a list of years, or a short one with long shows on it. All of it at once is rarely what they mean, so the first
 /// answer is what happens when nobody says anything.
-pub fn beginning(l: &Look, on: OnList) -> El {
+pub fn beginning(l: &Theme, on: OnList) -> El {
     let others = on.count - on.yours.min(on.count);
     let much =
         if on.episodes + on.films == 0 { String::new() } else { format!("{}, about {}", how_many(&on), words::space(on.about_bytes)) };
@@ -509,14 +509,14 @@ fn picked(m: &mut Model, i: usize, tx: &mut Tx) {
     }
 }
 
-fn pick(l: &Look, form: &Form) -> El {
+fn pick(l: &Theme, form: &Form) -> El {
     let mut list = col().key("picks").role("list").label("Servers").w_full().child(l.heading("Choose server").pb(8.0));
     for (i, one) in form.picks.iter().enumerate() {
         let address = match one.settings.get("address") {
             Some(Given::Text(address)) => address.clone(),
             _ => String::new(),
         };
-        list = list.child(crate::look::parts::hair(l)).child(
+        list = list.child(crate::theme::parts::hair(l)).child(
             col().key(format!("pick-{i}")).role("listitem").w_full().child(
                 row()
                     .key("open")
@@ -535,7 +535,7 @@ fn pick(l: &Look, form: &Form) -> El {
             ),
         );
     }
-    list.child(crate::look::parts::hair(l))
+    list.child(crate::theme::parts::hair(l))
 }
 
 /// Whose page one signs in at: "Plex watchlists" are Plex's.
@@ -549,12 +549,12 @@ fn host(url: &str) -> &str {
 }
 
 /// The form itself. The buttons under it belong to the screen it is on.
-pub fn view(l: &Look, form: &Form) -> El {
+pub fn view(l: &Theme, form: &Form) -> El {
     if form.done.is_some() { col().w_full().child_if(good(l, form)) } else { fields(l, form) }
 }
 
 /// What it asks for, and what came of trying it.
-pub fn fields(l: &Look, form: &Form) -> El {
+pub fn fields(l: &Theme, form: &Form) -> El {
     let mut out = col().w_full().gap(22.0);
     if form.asks_door() {
         return out.child(door(l, form));
@@ -644,7 +644,7 @@ pub fn fields(l: &Look, form: &Form) -> El {
 }
 
 /// One field of the form, unless it is folded away.
-fn asked(l: &Look, form: &Form, setting: &Setting, n: usize, more: bool, folded: &mut bool) -> Option<El> {
+fn asked(l: &Theme, form: &Form, setting: &Setting, n: usize, more: bool, folded: &mut bool) -> Option<El> {
     let key = nth(&setting.key, n);
     if !setting.needed && !more {
         *folded = true;
@@ -727,7 +727,7 @@ pub fn add_one(m: &mut Model, tx: &mut Tx) {
 }
 
 /// What one of several is called, and a press that unfolds it.
-fn head(l: &Look, form: &Form, n: usize) -> El {
+fn head(l: &Theme, form: &Form, n: usize) -> El {
     let several = form.part.several.as_deref().unwrap_or_default();
     let first = form.part.settings.iter().find(|s| s.each && s.needed).map(|s| nth(&s.key, n));
     let named = first.and_then(|key| form.text.get(&key)).map(|e| e.text.trim().to_owned()).filter(|t| !t.is_empty());
@@ -759,12 +759,12 @@ fn head(l: &Look, form: &Form, n: usize) -> El {
         .child(
             sign(&icons::ONWARD, 16.0, l.c.soft)
                 .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .motion(crate::look::motion::TOUCH),
+                .motion(crate::theme::motion::TOUCH),
         )
 }
 
 /// What can be done with one of several.
-fn ways(l: &Look, form: &Form, n: usize, count: usize) -> El {
+fn ways(l: &Theme, form: &Form, n: usize, count: usize) -> El {
     let button = |key: &str, words: &str, turn: fn(&mut Form, usize)| {
         Button::new(key, words, Loud::Soft).small().go(l, move |m: &mut Model| {
             touched(m);
@@ -784,7 +784,7 @@ fn ways(l: &Look, form: &Form, n: usize, count: usize) -> El {
 }
 
 /// Their words, and the way to them.
-pub fn credit(l: &Look, credit: &Credit) -> El {
+pub fn credit(l: &Theme, credit: &Credit) -> El {
     let link = credit.link.clone();
     row()
         .key("credit")
@@ -804,7 +804,7 @@ pub fn credit(l: &Look, credit: &Credit) -> El {
 }
 
 /// It works, and what is worth knowing all the same.
-fn good(l: &Look, form: &Form) -> Option<El> {
+fn good(l: &Theme, form: &Form) -> Option<El> {
     if form.done.is_some() || form.tried.as_ref().is_some_and(|t| t.ok) {
         let tried = form.tried.as_ref();
         let said = tried.map_or("Connected", |t| t.said.as_str());
@@ -826,7 +826,7 @@ fn good(l: &Look, form: &Form) -> Option<El> {
 
 /// Why it does not work, when that is not about one field. It belongs right above the button that was pressed: at the end
 /// of a long form nobody on a phone would see it.
-pub fn trouble(l: &Look, form: &Form) -> Option<El> {
+pub fn trouble(l: &Theme, form: &Form) -> Option<El> {
     if form.asks_door() {
         return None; // said beside the door
     }
@@ -844,7 +844,7 @@ pub fn trouble(l: &Look, form: &Form) -> Option<El> {
     Some(notice(l, "failed", None, &failed.said()))
 }
 
-fn door(l: &Look, form: &Form) -> El {
+fn door(l: &Theme, form: &Form) -> El {
     let name = house(&form.part);
     let mut out = col().key("door").w_full().gap(18.0);
     if let Doorway::Open(door) = &form.door {
@@ -856,7 +856,7 @@ fn door(l: &Look, form: &Form) -> El {
                     .w_full()
                     .gap(10.0)
                     .items_center()
-                    .child(crate::look::parts::beat(l))
+                    .child(crate::theme::parts::beat(l))
                     .child(l.soft(format!("Waiting for {name}")).live_region(rune::LiveRegion::Polite)),
             )
             .child(row().child(Button::new("open-again", "Open again", Loud::Soft).small().glyph(&icons::AWAY).go(
@@ -873,21 +873,21 @@ fn door(l: &Look, form: &Form) -> El {
 }
 
 /// Yes or no, with what it means beside it.
-pub fn switch(l: &Look, key: &str, label: &str, help: &str, on: bool, turn: impl Fn(&mut Model) + 'static) -> El {
+pub fn switch(l: &Theme, key: &str, label: &str, help: &str, on: bool, turn: impl Fn(&mut Model) + 'static) -> El {
     let knob = rune::el()
         .key("knob")
         .size(24.0, 24.0)
         .radius(12.0)
         .fill(if on { l.c.bg } else { l.c.edge })
         .absolute(if on { 23.0 } else { 3.0 }, 3.0)
-        .motion(crate::look::motion::TOUCH);
+        .motion(crate::theme::motion::TOUCH);
     let track = rune::el()
         .key("track")
         .size(50.0, 30.0)
         .radius(15.0)
         .fill(if on { l.c.ink } else { l.c.raised })
         .border(1.0, if on { l.c.ink } else { l.c.edge })
-        .motion(crate::look::motion::TOUCH)
+        .motion(crate::theme::motion::TOUCH)
         .child(knob);
     let mut words = col().grow(1.0).shrink().gap(2.0).child(l.strong(label.to_owned()));
     if !help.is_empty() {

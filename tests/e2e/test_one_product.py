@@ -12,7 +12,7 @@ from test_counting import Counting
 class OneProduct(Counting):
     seconds = 10
     sites = ("newznab", "torznab")
-    grabbers = ("sabnzbd", "qbittorrent")
+    downloaders = ("sabnzbd", "qbittorrent")
 
     def choose(self, *a, **k):
         """What they had is there before arrtery hears of the folders. Otherwise it is new."""
@@ -28,7 +28,7 @@ class OneProduct(Counting):
         unit = self.one(self.titles()[title]["id"])["unit"]
         return sorted(t["language"] for t in unit["file"]["tracks"] if t["ours"])
 
-    def test_from_a_wish_to_somebody_watching_it(self):
+    def test_from_a_watchlist_item_to_somebody_watching_it(self):
         self.api("POST", "/api/setup/step", {"at": "done"})
         self.eventually(lambda: len(self.titles()) == 6, wait=60)
         self.settled()
@@ -50,7 +50,7 @@ class OneProduct(Counting):
         self.mock("posts", title="harbour-nine-2025", sites=[])
         for e in ("WEB-DL.DDP5.1.H.264", "WEB.H264"):
             self.mock("posts/new", title="harbour-nine-2025", name="Harbour.Nine.1080p.{}-VAGUE".format(e), group="VAGUE", bytes=6100000000, posted="2026-06-01", sites=["newznab"])
-        office = self.ask_for("tidewater-office", want="new")
+        office = self.ask_for("tidewater-office", monitor="new")
         self.eventually(lambda: self.units(office))
         self.play("one-product")
         there = self.titles()

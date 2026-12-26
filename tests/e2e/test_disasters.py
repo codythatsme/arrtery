@@ -1,5 +1,5 @@
 """What goes wrong around arrtery while it fetches: the client forgets, disks come and go or fill up, the clock jumps, nobody
-answers for a day. Each time: nothing is lost, nothing is fetched twice, no file of anybody else is touched, every order
+answers for a day. Each time: nothing is lost, nothing is fetched twice, no file of anybody else is touched, every download
 ends, every video has its subtitles in the end, and what arrtery says meanwhile is so. test_dying.py has what happens to
 arrtery itself."""
 import os
@@ -47,16 +47,16 @@ class Disasters(Dying):
 
     def small_episodes(self, n):
         """Such as can be copied on any machine."""
-        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         for i in range(1, n + 1):
             self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{:02d}.720p.WEB-DL.H.264-SMALL".format(i), group="SMALL", units=["kettle-and-co/s01e{:02d}".format(i)], look=720, bytes=230_000_000)
         for p in self.mock("posts?title=kettle-and-co"):
             if "SMALL" not in p["name"]:
                 self.mock("posts/" + p["id"], trouble="dead")
-        id = self.ask("kettle-and-co", n, want="none")
+        id = self.ask("kettle-and-co", n, monitor="none")
         self.eventually(lambda: self.units(id))
         for i in range(1, n + 1):
-            self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": self.units(id)["1x{:02d}".format(i)]["id"]})
+            self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": self.units(id)["1x{:02d}".format(i)]["id"]})
         return id
 
 
@@ -82,9 +82,9 @@ class TheClient(Disasters):
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
         self.arrive(40)
         # An engine that had fetched next to nothing yet fetched nothing twice.
-        self.assertEqual(sorted(self.parcels().values()), [1, 1] if clients.OWN else [2, 2], "once, and once more because the owner said so")
-        # The film is here a moment before its order is closed.
-        self.eventually(lambda: self.orders()["now"] == [], what="its order to end")
+        self.assertEqual(sorted(self.payloads().values()), [1, 1] if clients.OWN else [2, 2], "once, and once more because the owner said so")
+        # The film is here a moment before its download is closed.
+        self.eventually(lambda: self.downloads()["now"] == [], what="its download to end")
         self.eventually(lambda: self.api("GET", "/api/questions")["questions"] == [], what="the question to be settled")
 
     @clients.a_program
@@ -95,7 +95,7 @@ class TheClient(Disasters):
         self.at_the_client(1)
         self.eventually(lambda: self.units(a)[""]["status"] == "fetching")
         self.mock("trouble", service=self.service, how="away")
-        self.eventually(lambda: any(c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["part"] == self.service))
+        self.eventually(lambda: any(c["problem"] for c in self.api("GET", "/api/health")["connections"] if c["part"] == self.service))
         self.client(forget=True)
         self.mock("trouble", method="DELETE")
         q = self.eventually(lambda: self.api("GET", "/api/questions")["questions"], wait=self.believed)
@@ -105,7 +105,7 @@ class TheClient(Disasters):
         self.never(lambda: self.waiting(), wait=2, what="nothing is fetched before somebody says so")
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": False})
         self.arrive(40)
-        self.assertEqual(list(self.parcels().values()), [2])
+        self.assertEqual(list(self.payloads().values()), [2])
 
     @clients.a_program
     def test_its_disk_goes_away_with_a_finished_film_on_it(self):
@@ -122,7 +122,7 @@ class TheClient(Disasters):
             time.sleep(1)
         u = self.units(a)[""]
         self.assertIn(u["status"], ("fetching", "filing"), u)
-        self.assertTrue(self.orders()["now"][0]["said"])
+        self.assertTrue(self.downloads()["now"][0]["said"])
         self.assertFalse([n for n in self.news() if "copy failed" in n])
         self.back(self.complete)
         self.well()
@@ -165,7 +165,7 @@ class TheLibrary(Disasters):
         for key in ("copperwing", "slow-thunder", "marrow-and-tin"):
             self.ask(key)
         self.arrive(60)
-        given = self.parcels()
+        given = self.payloads()
         self.away(self.films)
         self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False, wait=30)
         new = self.ask_for("two-moons")
@@ -175,7 +175,7 @@ class TheLibrary(Disasters):
             time.sleep(1)
         # Nothing is taken for deleted, nothing is fetched again, and nobody is asked about it.
         self.assertEqual({self.units(id)[""]["status"] for id, _ in self.asked} - {"here", "suspect"}, set())
-        self.assertEqual(self.parcels(), given)
+        self.assertEqual(self.payloads(), given)
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
         self.assertIn("not found", self.said(new))
         self.back(self.films)
@@ -188,16 +188,16 @@ class TheLibrary(Disasters):
         a = self.ask("copperwing")
         said = self.eventually(lambda: "50 GB kept free" in self.said(a) and self.said(a), wait=30)
         self.assertIn("Disk for films is full: 53 GB free", said)
-        self.assertEqual(self.parcels(), {})
+        self.assertEqual(self.payloads(), {})
         self.mock("clock", advance="1d")
         time.sleep(1)
         # What the owner picks is refused in the same words, at once.
         unit = self.units(a)[""]["id"]
         offers = self.eventually(lambda: (lambda o: not o["looking"] and o["offers"])(self.api("GET", "/api/units/{}/offers".format(unit))))
-        refused = self.api("POST", "/api/orders", {"unit": unit, "offer": offers[0]["id"]}, status=422)["error"]
+        refused = self.api("POST", "/api/downloads", {"unit": unit, "offer": offers[0]["id"]}, status=422)["error"]
         self.assertEqual(refused["code"], "no_room")
         self.assertIn(" needed", refused["said"])
-        self.assertEqual(self.parcels(), {})
+        self.assertEqual(self.payloads(), {})
         # Somebody makes room. Then a copy finds no more all the same: somebody else was faster.
         self.server.env["ARRTERY_ROOM"] = "900"
         self.server.pull("apart", "full")
@@ -220,7 +220,7 @@ class TheRest(Disasters):
         # Somebody sets it three weeks ahead. It did not stand still for three weeks, and gets no rival.
         self.mock("clock", jump="21d")
         time.sleep(3)
-        self.assertEqual([o["title"]["id"] for o in self.orders()["now"]], [a])
+        self.assertEqual([o["title"]["id"] for o in self.downloads()["now"]], [a])
         # What is asked for now, and could not be looked for yet, is asked for "in three weeks" once it is set right again.
         self.mock("trouble", service="newznab", how="away")
         self.ask("slow-thunder")
@@ -272,12 +272,12 @@ class TheRest(Disasters):
         self.arrive()
         self.server.restart()
         self.mock("clock", advance="5h")
-        snag = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
-        self.assertEqual(snag["cause"], "offline")
+        problem = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["problem"])
+        self.assertEqual(problem["cause"], "offline")
         self.assertEqual(self.units(a)[""]["status"], "here")
         self.mock("trouble", method="DELETE")
         self.eventually(lambda: any("Copperwing" in f["path"] and f["path"].endswith(".mkv") for f in self.mock("library")["plex"]["files"]), wait=40, what="the media server to have the film")
-        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"] is None)
+        self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["problem"] is None)
         self.well()
 
 

@@ -2,22 +2,22 @@ namespace par2
 
 /// A folder in memory. It may break when somebody has written so often.
 struct Shed { files: std.BTreeMap<str, Vec<u8>>, breaks: u64 = 0, touched: u64 = 0, said: Vec<str> = [], loose: Vec<str> = [], asked: u64 = 0, blind: u64 = 0 }   // loose: written, and not on the disk yet
-fn broken() -> arrtery.Snag { arrtery.Snag { cause: .Storage, said: "Disk is full" } }
+fn broken() -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "Disk is full" } }
 fn Shed.touch(mut s: Shed) -> bool {
     s.touched += 1
     s.breaks > 0 && s.touched >= s.breaks
 }
 layer Bytes.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Bytes {
-    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Snag } {
+    fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
         let got = std.sync.Shared.with_mutex(s) { mut s =>
             s.asked += 1
             if s.blind > 0 && s.asked >= s.blind { Option.None } else if s.files.get_view(name) is .Some(all) { Option.Some(all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len()))) } else { Option.None }
         }
-        got ?? { fail arrtery.Snag { cause: .Storage, said: "There is no $name." } }
+        got ?? { fail arrtery.Problem { cause: .Storage, said: "There is no $name." } }
     }
 }
 layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
-    fn create(name: str, bytes: u64) -> () fails { arrtery.Snag } {
+    fn create(name: str, bytes: u64) -> () fails { arrtery.Problem } {
         let no = std.sync.Shared.with_mutex(s) { mut s =>
             if s.files.contains(name) { s.said.push("$name was there already") }
             let no = s.touch()
@@ -27,7 +27,7 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
         }
         if no { fail broken() }
     }
-    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } {
+    fn put(name: str, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } {
         let no = std.sync.Shared.with_mutex(s) { mut s =>
             let no = s.touch()
             if !no {
@@ -41,7 +41,7 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
         }
         if no { fail broken() }
     }
-    fn flush(name: str) -> () fails { arrtery.Snag } {
+    fn flush(name: str) -> () fails { arrtery.Problem } {
         let no = std.sync.Shared.with_mutex(s) { mut s =>
             let no = s.touch()
             if !no { s.loose.retain({ l => l != name }) }
@@ -49,7 +49,7 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
         }
         if no { fail broken() }
     }
-    fn rename(from: str, to: str) -> () fails { arrtery.Snag } {
+    fn rename(from: str, to: str) -> () fails { arrtery.Problem } {
         let no = std.sync.Shared.with_mutex(s) { mut s =>
             let no = s.touch()
             if s.loose.contains(from) { s.said.push("$from got its name before it was on the disk") }
@@ -90,7 +90,7 @@ fn put_right_when(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, br
             Unmendable.Lacking { missing, spare } => end = .Lacking { missing, spare }
             Unmendable.Unsound => end = .Unsound
             Unmendable.TooMuch { missing } => end = .TooMuch { missing }
-            arrtery.Snag { .. } => end = .Broke
+            arrtery.Problem { .. } => end = .Broke
             Stopped {} => end = .Stopped
         }
     }
@@ -285,7 +285,7 @@ test "more than there is memory for is the set's fault, and said as that" {
             Unmendable.Lacking { missing, spare } => end = .Lacking { missing, spare }
             Unmendable.Unsound => end = .Unsound
             Stopped {} => end = .Stopped
-            arrtery.Snag { .. } => end = .Broke
+            arrtery.Problem { .. } => end = .Broke
         } }
         std.sync.Shared.release_mutex(move s)
         assert end == .TooMuch { missing: 1_000 }
@@ -403,7 +403,7 @@ test "it stops when it is told to, and leaves nothing behind" {
                 let set = read_sets(there)?[0].clone()
                 let l = look(set, there, how)?
                 let _ = mend(mut set, mut l, how)?
-            } catch { Stopped {} => stopped = true, arrtery.Snag { .. } | Unmendable.Lacking { .. } | Unmendable.Unsound | Unmendable.TooMuch { .. } => stopped = false }
+            } catch { Stopped {} => stopped = true, arrtery.Problem { .. } | Unmendable.Lacking { .. } | Unmendable.Unsound | Unmendable.TooMuch { .. } => stopped = false }
         }
         let n = std.sync.Shared.with_mutex(s) { mut s => s.files.len() }
         std.sync.Shared.release_mutex(move s)

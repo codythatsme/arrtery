@@ -1,0 +1,48 @@
+/// For engines: where files grow until they are whole. An engine sees two folders and nothing else of the disk.
+namespace arrtery
+
+/// `Home` is the engine's own, small and safe, for what it has to remember. `Work` is where there is room.
+@derive(Copy, Eq, Show) pub enum WorkArea { Home, Work }
+/// Somewhere below one of the two, as in "k3-17/film.mkv". An empty path is the folder itself.
+@derive(Eq, Show) pub struct WorkPath { shelf: WorkArea, path: str }
+/// A file that is open. Several tasks may use it at once.
+@derive(Copy, Eq, Show) pub struct OpenFile { n: u64 }
+@derive(Eq, Show) pub struct DirEntry { name: str, bytes: u64, folder: bool = false }
+@derive(Copy, Eq, Show) pub struct DiskSpace { free: u64, all: u64 }
+
+/// A path that leads out of its folder, through a link as well, is a `Setup` problem, and so is whatever the disk does not
+/// allow. All else that goes wrong with a disk is `Storage`.
+pub shareable service Workspace {
+    /// Opens a file to read and write. It is made when it is not there, with the folders it is in, and is `bytes` long at
+    /// least: what nobody has written reads as noughts, and takes no room where the disk can do that.
+    fn open(at: WorkPath, bytes: u64) -> OpenFile fails { Problem }
+    /// Opens a file to read it. `.None`: there is none. That the disk is away is a problem and not a file that is not there.
+    fn find(at: WorkPath) -> Option<OpenFile> fails { Problem }
+    fn size(s: OpenFile) -> u64 fails { Problem }
+    fn write(s: OpenFile, at: u64, bytes: [u8]) -> () fails { Problem }
+    /// Puts `n` bytes from `at` on behind what is in `into`, and says how many: fewer only where the file ends.
+    fn read(s: OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { Problem }
+    /// Makes it as long as that, whether it was longer or shorter.
+    fn cut(s: OpenFile, bytes: u64) -> () fails { Problem }
+    /// After this a power cut takes nothing back that was written to it.
+    fn settle(s: OpenFile) -> () fails { Problem }
+    /// Never fails. May be said twice, and while somebody still writes: it closes when they are done.
+    fn close(s: OpenFile) -> ()
+    /// What is in a folder, by name. Nothing, when it is not there.
+    fn list(at: WorkPath) -> Vec<DirEntry> fails { Problem }
+    /// Another name for a file or a folder, in one step, with the folders it goes in. What had that name is gone when it
+    /// was a file, and in the way when it was a folder.
+    fn rename(from: WorkPath, to: WorkPath) -> () fails { Problem }
+    /// A file, or a folder with all that is in it. That it is not there is fine.
+    fn remove(at: WorkPath) -> () fails { Problem }
+    fn room(shelf: WorkArea) -> DiskSpace fails { Problem }
+}
+
+/// Every step of it a name, and none that leads up or anywhere else.
+pub fn WorkPath.sound(s: WorkPath) -> bool {
+    if s.path == "" { return true }
+    if s.path.contains("\0") { return false }
+    Place { root: "", path: s.path.clone() }.sound()
+}
+/// Something in there.
+pub fn WorkPath.below(s: WorkPath, name: str) -> WorkPath { WorkPath { shelf: s.shelf, path: if s.path == "" { name.clone() } else { "${s.path}/$name" } } }

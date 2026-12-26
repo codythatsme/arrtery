@@ -1,13 +1,13 @@
 namespace arrtery
 
-fn kit() -> Kit {
-    Kit { settings: Map.new(), home: "", roots: [
+fn config() -> PartConfig {
+    PartConfig { settings: Map.new(), home: "", roots: [
         Root { id: "all", theirs: "/data" },
         Root { id: "done", theirs: "/data/complete/" },
     ] }
 }
 test "a container's path becomes a place by the longest root, and never by half a name" {
-    let k = kit()
+    let k = config()
     assert k.place("/data/complete/Show.[a1-7]/e1.mkv") == .Some(Place { root: "done", path: "Show.[a1-7]/e1.mkv" })
     assert k.place("/data/other/x") == .Some(Place { root: "all", path: "other/x" })
     assert k.place("/database/x") is .None
@@ -15,17 +15,17 @@ test "a container's path becomes a place by the longest root, and never by half 
     assert k.place("/data/complete/../../etc") is .None
 }
 test "a place and a container's path lead to each other" {
-    let k = kit()
+    let k = config()
     for path in ["/data/complete/Show.[a1-7]/e1.mkv", "/data/other/x"] { assert k.theirs(k.place(path) ?? return) == .Some(path.clone()) }
     assert k.theirs(Place { root: "elsewhere", path: "x" }) is .None
     assert k.theirs(Place { root: "all", path: "../x" }) is .None
-    let w = Kit { roots: [Root { id: "films", theirs: "D:\\Films" }], ..kit() }
+    let w = PartConfig { roots: [Root { id: "films", theirs: "D:\\Films" }], ..config() }
     assert w.place("D:\\Films\\Paper Lanterns (2024)\\a.mkv") == .Some(Place { root: "films", path: "Paper Lanterns (2024)/a.mkv" })
     assert w.theirs(Place { root: "films", path: "Paper Lanterns (2024)/a.mkv" }) == .Some("D:\\Films\\Paper Lanterns (2024)\\a.mkv")
     assert w.place("D:\\Films2\\a.mkv") is .None
 }
 test "of several things in one connection each has its settings" {
-    let k = kit()
+    let k = config()
     for (key, value) in [("address", "one"), ("name", "a"), ("address.2", "two"), ("address.4", "four"), ("folder", "/x")] { k.settings.insert(key.clone(), value.clone()) }
     assert k.how_many("address") == 2 && k.how_many("folder") == 1 && k.how_many("nothing") == 0
     assert k.setting_of("address", 2) == "two" && k.setting_of("name", 1) == "a" && k.setting_of("name", 2) == ""
@@ -40,7 +40,7 @@ test "a path says whose it is, and a1-2 is not a1-21" {
     assert p.belongs("a1-21") && !p.belongs("a1-2")
 }
 test "a header is found whatever its case" {
-    let a = Answer { status: 200, headers: [Pair { key: "Content-Type", value: "text/xml" }], body: [] }
+    let a = WebResponse { status: 200, headers: [Pair { key: "Content-Type", value: "text/xml" }], body: [] }
     assert a.header("content-type") == .Some("text/xml")
     assert a.header("etag") is .None
 }
@@ -49,15 +49,15 @@ test "a mock web answers what was written down, once each, and tells what was no
     provide { Web.Canned([
         Exchange { url: "http://a.example/one", sends: [key.clone()], answer: b"first" }
         Exchange { url: "http://a.example/one", sends: [key.clone()], status: 404 }
-        Exchange { method: "POST", url: "http://a.example/two", body: .Some(b"x=1"), snag: .Some(Snag { cause: .Offline, said: "gone" }) }
+        Exchange { method: "POST", url: "http://a.example/two", body: .Some(b"x=1"), problem: .Some(Problem { cause: .Offline, said: "gone" }) }
         Exchange { url: "http://a.example/three" }
     ]) } {
-        let one = Ask { url: "http://a.example/one", headers: [Pair { key: "x-key", value: "k" }, Pair { key: "Accept", value: "*/*" }] }
+        let one = WebRequest { url: "http://a.example/one", headers: [Pair { key: "x-key", value: "k" }, Pair { key: "Accept", value: "*/*" }] }
         assert Web.send(one)?.body == b"first"
         assert Web.send(one)?.status == 404
-        assert (try Web.send(Ask { method: "POST", url: "http://a.example/two", body: b"x=1" })) is .Err(Snag { cause: .Offline, .. })
-        assert (try Web.send(one)) is .Err(Snag { cause: .Unclear, .. })
-        assert (try Web.send(Ask { method: "POST", url: "http://a.example/three" })) is .Err(_)
+        assert (try Web.send(WebRequest { method: "POST", url: "http://a.example/two", body: b"x=1" })) is .Err(Problem { cause: .Offline, .. })
+        assert (try Web.send(one)) is .Err(Problem { cause: .Unclear, .. })
+        assert (try Web.send(WebRequest { method: "POST", url: "http://a.example/three" })) is .Err(_)
         assert Canned.asks().len() == 5
         assert Canned.unmet() == ["not expected: GET http://a.example/one", "not expected: POST http://a.example/three", "never asked: GET http://a.example/three"]
     }

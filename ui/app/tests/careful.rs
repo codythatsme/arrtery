@@ -25,7 +25,7 @@ fn keyless() -> Vec<(&'static str, Says)> {
             _ => {}
         }
     }
-    let tmdb = json!({"id": 8, "part": "tmdb", "name": "TMDB", "role": "catalogue", "settings": {}, "snag": null});
+    let tmdb = json!({"id": 8, "part": "tmdb", "name": "TMDB", "role": "catalogue", "settings": {}, "problem": null});
     vec![
         ("GET /api/parts", Says::Body(200, parts.to_string())),
         ("GET /api/connections", Says::Body(200, json!({"connections": [tmdb]}).to_string())),
@@ -85,7 +85,7 @@ fn whoever_comes_second_can_sign_in() {
 #[test]
 fn what_went_wrong_is_said_above_the_button_that_was_pressed() {
     let stage = Stage::new(&[
-        ("GET /api/state", state(Step::Grabber, true)),
+        ("GET /api/state", state(Step::Downloader, true)),
         ("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())),
         ("POST /api/connections/try", Says::Nothing),
     ]);
@@ -231,7 +231,7 @@ fn a_second_site_goes_beside_the_first_one_in_setup_and_is_called_what_it_calls_
 #[test]
 fn a_name_of_their_own_is_behind_more_choices_and_goes_before_any_other() {
     let stage = Stage::new(&[
-        ("GET /api/state", state(Step::Grabber, true)),
+        ("GET /api/state", state(Step::Downloader, true)),
         ("GET /api/connections", Says::Body(200, r#"{"connections":[]}"#.into())),
     ]);
     let mut rt = open(&stage, Route::Home);
@@ -387,8 +387,8 @@ fn back_in_the_browser_leaves_one_thing_at_a_time_in_settings() {
 fn what_is_there_without_a_name_is_not_said_to_be_missing() {
     let titles = json!({"titles": [], "total": 0, "here": 0, "next": null, "unknown": 62, "unnamed": ["Slow Thunder (2013)"]}).to_string();
     let why = "arrtery cannot look up films without a key for TMDB.";
-    let ill = json!({"connections": [{"id": 8, "part": "tmdb", "name": "TMDB", "role": "catalogue", "snag": {"cause": "setup", "said": why, "until": null}}], "roots": [], "backups": {"last": null, "snag": null}});
-    let finds = json!({"looking": false, "found": [], "snag": {"cause": "setup", "said": why, "until": null}});
+    let ill = json!({"connections": [{"id": 8, "part": "tmdb", "name": "TMDB", "role": "catalogue", "problem": {"cause": "setup", "said": why, "until": null}}], "roots": [], "backups": {"last": null, "problem": null}});
+    let finds = json!({"looking": false, "found": [], "problem": {"cause": "setup", "said": why, "until": null}});
     let stage = Stage::new(&[
         ("GET /api/titles", Says::Body(200, titles)),
         ("GET /api/health", Says::Body(200, ill.to_string())),
@@ -443,7 +443,7 @@ fn tab_enters_a_group_at_the_chosen_answer() {
     let mut rt = stage.app(Route::Setting(Corner::Quality)).headless_runtime(DESK, Env::new(false, 1.0));
     settle(&mut rt);
     let q = rt.state.quality.value.clone().unwrap();
-    let chosen = [words::look(q.tv.look), words::size(q.tv.size), words::look(q.films.look), words::size(q.films.size)];
+    let chosen = [words::resolution(q.tv.resolution), words::size(q.tv.size), words::resolution(q.films.resolution), words::size(q.films.size)];
     assert_ne!(chosen[0], "720p", "the first answer is not the one that is chosen, or this proves nothing");
     let mut met = Vec::new();
     for _ in 0..30 {
@@ -506,7 +506,7 @@ fn a_show_that_is_on_every_day_goes_by_its_days() {
 #[test]
 fn a_part_that_is_not_built_yet_is_no_trouble() {
     let unbuilt = || no(404, "not_built", "This part of arrtery is not built yet.");
-    let stage = Stage::new(&[("GET /api/wants", unbuilt()), ("GET /api/orders", unbuilt())]);
+    let stage = Stage::new(&[("GET /api/requests", unbuilt()), ("GET /api/downloads", unbuilt())]);
     let rt = open(&stage, Route::Requests);
     see(&rt, "No requests");
     see(&open(&stage, Route::Activity), "Nothing on its way");

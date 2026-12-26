@@ -1,9 +1,9 @@
-/// What to do with an order in a program that fetches torrents and shares them. One torrent is there once, however many
-/// orders want it and whoever added it, so everything here goes by that. Pure: it says what is to be done, and the
+/// What to do with a download in a program that fetches torrents and shares them. One torrent is there once, however many
+/// downloads want it and whoever added it, so everything here goes by that. Pure: it says what is to be done, and the
 /// extension does it in the words of its program.
 ///
-/// An order travels as a tag, "[k3-17]", and in the name of the folder that its torrent gets for itself. The tag goes when
-/// the order is over. The folder's name stays, and says for good that arrtery began this and may end it.
+/// A download travels as a tag, "[k3-17]", and in the name of the folder that its torrent gets for itself. The tag goes when
+/// the download is over. The folder's name stays, and says for good that arrtery began this and may end it.
 namespace torrents
 
 /// One torrent as its program has it.
@@ -11,7 +11,7 @@ pub struct Held {
     hash: str
     name: str
     folder: str                           // what it was put into, as the program calls it
-    orders: Vec<str>                      // whoever still wants it: `orders_in` its tags
+    downloads: Vec<str>                      // whoever still wants it: `downloads_in` its tags
     state: arrtery.State
     got: u64 = 0
     bytes: u64 = 0
@@ -26,9 +26,9 @@ fn Held.is_over(h: Held) -> bool { h.whole && h.enough && h.stopped }
 /// What the program is to do.
 @derive(Eq, Show) pub enum Step {
     Add                                   // it does not have this torrent yet
-    Tag { hash: str }                     // the order wants it from now on
-    Untag { hash: str, order: str }
-    Want { hash: str }                    // the order's files are to be fetched, and `Rights` says which others are not
+    Tag { hash: str }                     // the download wants it from now on
+    Untag { hash: str, download: str }
+    Want { hash: str }                    // the download's files are to be fetched, and `Rights` says which others are not
     Start { hash: str }
     Stop { hash: str }
     Remove { hash: str }                  // with its files
@@ -38,7 +38,7 @@ fn Held.is_over(h: Held) -> bool { h.whole && h.enough && h.stopped }
 
 fn is_id(s: str) -> bool { !s.is_empty() && s.len() <= 40 && std.text.skip_bytes(s, 0, { b => (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' }) == s.len() }
 /// "[k3-17]" among other tags.
-pub fn orders_in(tags: Vec<str>) -> Vec<str> {
+pub fn downloads_in(tags: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for t in tags {
         let s = t.trim()
@@ -48,12 +48,12 @@ pub fn orders_in(tags: Vec<str>) -> Vec<str> {
     }
     out
 }
-pub fn tag_of(order: str) -> str { "[$order]" }
+pub fn tag_of(download: str) -> str { "[$download]" }
 
 /// The rest of 255 bytes is for whatever a program puts behind it.
 const LONGEST: u64 = 160
-/// "Harbour Lights S01E02.[k3-17]": a folder for one order, without anything that some disk does not take.
-pub fn folder_name(title: str, order: str) -> str {
+/// "Harbour Lights S01E02.[k3-17]": a folder for one download, without anything that some disk does not take.
+pub fn folder_name(title: str, download: str) -> str {
     let out = ""
     for c in title.chars() {
         if out.len() >= LONGEST { break }
@@ -62,7 +62,7 @@ pub fn folder_name(title: str, order: str) -> str {
     }
     let s = std.text.join(std.text.split_whitespace(out), " ")
     while s.ends_with(".") || s.ends_with(" ") || s.starts_with(".") { s = std.text.trim_matches(s, ".").trim() }
-    "${if s.is_empty() { "arrtery" } else { s }}.${tag_of(order)}"
+    "${if s.is_empty() { "arrtery" } else { s }}.${tag_of(download)}"
 }
 /// Whether arrtery made this folder for a torrent, and this arrtery: `me` tells one from another. A person may have moved
 /// a torrent somewhere else. Then it is theirs.
@@ -78,33 +78,33 @@ fn without_end(path: str) -> str { let p = path.clone(); while p.len() > 1 && (p
 
 // ---- what is to be done
 
-/// How much an order may say about the files of a torrent.
+/// How much a download may say about the files of a torrent.
 @derive(Copy, Eq, Show) pub enum Rights {
     All                                   // it is alone with it: what it skips is not fetched
     More                                  // others want it too. What it needs is fetched, and nothing is taken from them
     Nothing                               // a person added it
 }
-pub fn Held.rights(h: Held, order: str, me: str) -> Rights { if !is_own(h.folder, me) { .Nothing } else if h.orders.all({ o => o == order }) { .All } else { .More } }
+pub fn Held.rights(h: Held, download: str, me: str) -> Rights { if !is_own(h.folder, me) { .Nothing } else if h.downloads.all({ o => o == download }) { .All } else { .More } }
 
-/// Makes an order true. `there`: the same torrent, when the program has it already.
-pub fn to_put(there: Option<Held>, order: str, me: str) -> Vec<Step> {
+/// Makes a download true. `there`: the same torrent, when the program has it already.
+pub fn to_put(there: Option<Held>, download: str, me: str) -> Vec<Step> {
     let .Some(h) = there else { return [Step.Add] }
     let out: Vec<Step> = []
-    if !h.orders.contains(order) { out.push(.Tag { hash: h.hash.clone() }) }
-    if h.rights(order, me) != .Nothing {
+    if !h.downloads.contains(download) { out.push(.Tag { hash: h.hash.clone() }) }
+    if h.rights(download, me) != .Nothing {
         out.push(.Want { hash: h.hash.clone() })
         // It stopped over something on our side. A person who stopped it had a reason, and goes on when they like.
         if h.may_go_on { out.push(.Start { hash: h.hash.clone() }) }
     }
     out
 }
-/// Undoes what was done for an order, and no more. What others are owed is given first, unless it has to go now.
-pub fn to_drop(all: Vec<Held>, order: str, when: arrtery.When, me: str) -> Vec<Step> {
+/// Undoes what was done for a download, and no more. What others are owed is given first, unless it has to go now.
+pub fn to_drop(all: Vec<Held>, download: str, when: arrtery.When, me: str) -> Vec<Step> {
     let out: Vec<Step> = []
     for h in all {
-        if order == "" || !h.orders.contains(order) { continue }
-        let alone = h.rights(order, me) == .All
-        out.push(if alone && (when == .Now || !h.whole || h.is_over()) { .Remove { hash: h.hash.clone() } } else { .Untag { hash: h.hash.clone(), order: order.clone() } })
+        if download == "" || !h.downloads.contains(download) { continue }
+        let alone = h.rights(download, me) == .All
+        out.push(if alone && (when == .Now || !h.whole || h.is_over()) { .Remove { hash: h.hash.clone() } } else { .Untag { hash: h.hash.clone(), download: download.clone() } })
     }
     out
 }
@@ -114,7 +114,7 @@ pub fn to_tidy(all: Vec<Held>, me: str) -> Vec<Step> {
     let out: Vec<Step> = []
     for h in all {
         if !is_own(h.folder, me) || !h.whole || !h.enough { continue }
-        if !h.stopped { out.push(.Stop { hash: h.hash.clone() }) } else if h.orders.is_empty() { out.push(.Remove { hash: h.hash.clone() }) }
+        if !h.stopped { out.push(.Stop { hash: h.hash.clone() }) } else if h.downloads.is_empty() { out.push(.Remove { hash: h.hash.clone() }) }
     }
     out
 }
@@ -124,21 +124,21 @@ pub fn to_tidy(all: Vec<Held>, me: str) -> Vec<Step> {
 pub fn jobs_of(all: Vec<Held>, me: str) -> Vec<arrtery.Job> {
     let out: Vec<arrtery.Job> = []
     for h in all {
-        let ids = h.orders.clone()
+        let ids = h.downloads.clone()
         if !is_own(h.folder, me) { ids.push(h.hash.clone()) }
         for id in ids { if !out.any({ j => j.id == id }) { out.push(arrtery.Job { id: id.clone(), title: h.name.clone(), state: h.state.clone(), got: h.got, bytes: h.bytes }) } }
     }
     out
 }
-/// The torrent behind a job: an order's, or the program's own number for one that a person added.
+/// The torrent behind a job: a download's, or the program's own number for one that a person added.
 pub fn held_for(all: Vec<Held>, id: str) -> Option<Held> {
     if id == "" { return .None }
-    all.find({ h => h.orders.contains(id) || h.hash == id })
+    all.find({ h => h.downloads.contains(id) || h.hash == id })
 }
 /// So many it is given at once. Whatever waits for somebody, or for others to come back, is in nobody's way.
 const ROOM: u64 = 8
 pub fn room_left(all: Vec<Held>) -> u64 {
-    let busy = all.count({ h => !h.orders.is_empty() && (h.state is .Working { .. } || (h.state is .Waiting { on } && on.cause == .Turn)) })
+    let busy = all.count({ h => !h.downloads.is_empty() && (h.state is .Working { .. } || (h.state is .Waiting { on } && on.cause == .Turn)) })
     ROOM - std.num.min(ROOM, busy)
 }
 
@@ -148,18 +148,18 @@ pub fn room_left(all: Vec<Held>) -> u64 {
 @derive(Eq, Show) pub struct Part { name: str, bytes: u64, whole: bool, wanted: bool = true }
 
 /// What can be done with the files now. `at`: where the program has them; empty while they are on their way from one folder
-/// to another. A folder that nobody here knows is a `Snag` once everything is there, and says so.
-pub fn files_of(h: Held, parts: Vec<Part>, at: str, places: Places, me: str) -> Vec<arrtery.File> fails { arrtery.Snag } {
+/// to another. A folder that nobody here knows is a `Problem` once everything is there, and says so.
+pub fn files_of(h: Held, parts: Vec<Part>, at: str, places: Places, me: str) -> Vec<arrtery.File> fails { arrtery.Problem } {
     let out: Vec<arrtery.File> = []
     // Whoever began it may have it for good, when it is over and nobody else waits for it.
-    let ours = h.is_over() && is_own(h.folder, me) && h.orders.len() == 1
+    let ours = h.is_over() && is_own(h.folder, me) && h.downloads.len() == 1
     for p in parts {
-        let hold: arrtery.Hold = .Coming
+        let hold: arrtery.FileAccess = .Coming
         if p.whole && at != "" {
             let path = "${without_end(at)}/${p.name}"
             match places.find(path) {
                 .Some(place) => hold = if ours { .Yours { at: place.clone() } } else { .Lent { at: place.clone() } }
-                .None => if h.state == .Done { fail arrtery.Snag { cause: .Setup, said: "“${h.name}” is in an unknown folder, ${without_end(at)}. Set it under ${places.client}." } }
+                .None => if h.state == .Done { fail arrtery.Problem { cause: .Setup, said: "“${h.name}” is in an unknown folder, ${without_end(at)}. Set it under ${places.client}." } }
             }
         }
         out.push(arrtery.File { name: p.name.clone(), bytes: p.bytes, hold })
@@ -168,7 +168,7 @@ pub fn files_of(h: Held, parts: Vec<Part>, at: str, places: Places, me: str) -> 
 }
 
 /// Where the program's folders are for us. `top` is its folder for what it fetches, which may go by another name here.
-pub struct Places { kit: arrtery.Kit, client: str, top: str = "" }
+pub struct Places { config: arrtery.PartConfig, client: str, top: str = "" }
 
 fn slashed(path: str) -> str {
     let windows = path.starts_with("\\\\") || (path.len() > 2 && path.byte(1) == ':')
@@ -176,10 +176,10 @@ fn slashed(path: str) -> str {
 }
 pub fn Places.find(p: Places, path: str) -> Option<arrtery.Place> {
     let theirs = slashed(path)
-    let (top, here) = (without_end(slashed(p.top)), without_end(slashed(p.kit.setting("folder").trim())))
+    let (top, here) = (without_end(slashed(p.top)), without_end(slashed(p.config.setting("folder").trim())))
     if here != "" && top != "" && (theirs == top || theirs.starts_with("$top/")) { theirs = "$here${theirs[top.len()..]}" }
-    let roots = p.kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: slashed(r.theirs) } })
-    arrtery.Kit { settings: Map.new(), roots, home: "" }.place(theirs)
+    let roots = p.config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: slashed(r.theirs) } })
+    arrtery.PartConfig { settings: Map.new(), roots, home: "" }.place(theirs)
 }
 /// The same for a folder, which may be a root itself.
 pub fn Places.folder(p: Places, path: str) -> Option<arrtery.Place> {

@@ -4,57 +4,57 @@ namespace sites
 const HOUR: u64 = 3_600
 
 /// The only place where the key is written into anything.
-pub fn Site.send(s: Site, params: str, most: u64) -> arrtery.Answer needs { arrtery.Web } fails { arrtery.Snag } {
-    if s.api.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of the site is missing." } }
+pub fn Site.send(s: Site, params: str, most: u64) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
+    if s.api.is_empty() { fail arrtery.Problem { cause: .Setup, said: "The address of the site is missing." } }
     let key = ""
     std.enc.push_percent(mut key, s.key, .Component)
     // To fetch something is what a site counts, and what it remembers.
-    arrtery.Web.send(arrtery.Ask { url: "${s.api}?$params&apikey=$key", most, changes: params.starts_with("t=get") })?
+    arrtery.Web.send(arrtery.WebRequest { url: "${s.api}?$params&apikey=$key", most, changes: params.starts_with("t=get") })?
 }
-pub fn Site.ask(s: Site, params: str, most: u64) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+pub fn Site.ask(s: Site, params: str, most: u64) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let a = s.send(params, most)?
     s.check(a, now_seconds())?
     a.body.clone()
 }
 
 /// Fails when the status alone says that there is nothing to read.
-pub fn Site.check(s: Site, a: arrtery.Answer, now: u64) -> () fails { arrtery.Snag } {
+pub fn Site.check(s: Site, a: arrtery.WebResponse, now: u64) -> () fails { arrtery.Problem } {
     if a.status == 200 { return }
     // Some do use the status, and explain themselves all the same.
     if read_feed(a.body).refused is .Some(no) && no.code > 0 {
-        let why = s.snag_for(no, now)
+        let why = s.problem_for(no, now)
         if a.header("Retry-After") is .Some(_) && why.until > 0 { why.until = now + wait_in(a, HOUR) }
         fail why
     }
     fail match a.status {
         401 => s.no_entry()
-        403 => if is_page(a.body) { arrtery.Snag { cause: .Offline, said: "${s.host} refuses arrtery (403). Check that your account is active." } } else { s.no_entry() }
-        404 | 405 | 410 => arrtery.Snag { cause: .Setup, said: "No API at ${s.host}. Check the site's API page." }
-        429 => arrtery.Snag { cause: .Offline, said: "${s.host} is limiting requests, waiting", until: now + wait_in(a, 600) }
-        _ => arrtery.Snag { cause: .Offline, said: "${s.host} has a problem (error ${a.status}), retrying", until: if a.header("Retry-After") is .Some(_) { now + wait_in(a, HOUR) } else { 0 } }
+        403 => if is_page(a.body) { arrtery.Problem { cause: .Offline, said: "${s.host} refuses arrtery (403). Check that your account is active." } } else { s.no_entry() }
+        404 | 405 | 410 => arrtery.Problem { cause: .Setup, said: "No API at ${s.host}. Check the site's API page." }
+        429 => arrtery.Problem { cause: .Offline, said: "${s.host} is limiting requests, waiting", until: now + wait_in(a, 600) }
+        _ => arrtery.Problem { cause: .Offline, said: "${s.host} has a problem (error ${a.status}), retrying", until: if a.header("Retry-After") is .Some(_) { now + wait_in(a, HOUR) } else { 0 } }
     }
 }
-fn Site.no_entry(s: Site) -> arrtery.Snag { arrtery.Snag { cause: .Login, said: "${s.host} rejects this API key" } }
+fn Site.no_entry(s: Site) -> arrtery.Problem { arrtery.Problem { cause: .Login, said: "${s.host} rejects this API key" } }
 
 /// How long it wants to be left alone. It may name a moment instead, and then an hour has to do.
-fn wait_in(a: arrtery.Answer, otherwise: u64) -> u64 {
+fn wait_in(a: arrtery.WebResponse, otherwise: u64) -> u64 {
     let n = number(a.header("Retry-After") ?? "")
     if n == 0 { otherwise } else { std.num.min(n, 2 * 86_400) }
 }
 
 /// What an error in a site's own form comes to. Numbers below 500 are in the description of the API. What the rest
 /// mean differs, and most of it is about what an account may do in a day.
-pub fn Site.snag_for(s: Site, no: Refusal, now: u64) -> arrtery.Snag {
+pub fn Site.problem_for(s: Site, no: Refusal, now: u64) -> arrtery.Problem {
     let said = s.quote(no.said)
     let small = std.text.lower(no.said)
-    if no.code == 101 || small.contains("suspended") || small.contains("banned") { return arrtery.Snag { cause: .Login, said: "${s.host}: account suspended.$said" } }
+    if no.code == 101 || small.contains("suspended") || small.contains("banned") { return arrtery.Problem { cause: .Login, said: "${s.host}: account suspended.$said" } }
     if small.contains("limit") || no.code == 500 || no.code == 501 || no.code == 429 {
         // Few say when a day ends, and for some it is always the last 24 hours. Asking once an hour hurts nobody.
-        return arrtery.Snag { cause: .Offline, said: "${s.host}: daily limit reached, retrying in an hour.$said", until: now + HOUR }
+        return arrtery.Problem { cause: .Offline, said: "${s.host}: daily limit reached, retrying in an hour.$said", until: now + HOUR }
     }
-    if no.code / 100 == 1 { return arrtery.Snag { cause: .Login, said: if no.code == 100 { "${s.host} rejects this API key.$said" } else { "${s.host}: not allowed for your account.$said" } } }
-    if no.code == 910 || small.contains("maintenance") || small.contains("disabled") { return arrtery.Snag { cause: .Offline, said: "${s.host} has turned its API off.$said" } }
-    arrtery.Snag { cause: .Unclear, said: "${s.host} answers with an error.$said" }
+    if no.code / 100 == 1 { return arrtery.Problem { cause: .Login, said: if no.code == 100 { "${s.host} rejects this API key.$said" } else { "${s.host}: not allowed for your account.$said" } } }
+    if no.code == 910 || small.contains("maintenance") || small.contains("disabled") { return arrtery.Problem { cause: .Offline, said: "${s.host} has turned its API off.$said" } }
+    arrtery.Problem { cause: .Unclear, said: "${s.host} answers with an error.$said" }
 }
 /// Its own words behind ours, without the key, should it repeat it.
 pub fn Site.quote(s: Site, said: str) -> str {

@@ -8,7 +8,7 @@ const OLDEST: u64 = 16
 const TAKES_LABELS: u64 = 17
 
 const TEN_MINUTES: u64 = 600_000_000_000
-fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let known = memory.with { mut m => m.setup_at_hand(now) }
     if known is .Some(s) { return s.clone() }
@@ -17,7 +17,7 @@ fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.
     let n = facts_in(doc.root())
     let version = number(n, "rpc_version")
     if version == 0 { fail c.stranger() }
-    if version < OLDEST { fail snag(.Setup, "Transmission 3.0 or newer is needed.") }
+    if version < OLDEST { fail problem(.Setup, "Transmission 3.0 or newer is needed.") }
     let s = Setup { folder: said(n, "download_dir"), until_whole: if yes(n, "incomplete_dir_enabled") { said(n, "incomplete_dir") } else { "" }, labels_with_it: version >= TAKES_LABELS, hints: hints_from(n) }
     memory.with { mut m =>
         m.setup = .Some(s.clone())
@@ -39,6 +39,6 @@ fn hints_from(n: std.json.DocNode) -> Vec<str> {
 fn joined(top: str, name: str) -> str { if top.ends_with("/") { "$top$name" } else { "$top/$name" } }
 /// Ours go into a folder of their own beside the others.
 fn folder_for(s: Setup) -> str { joined(s.folder, "arrtery") }
-fn places_of(kit: arrtery.Kit, s: Setup) -> torrents.Places {
-    torrents.Places { client: "Transmission", top: s.folder.clone(), kit: arrtery.Kit { settings: kit.settings.clone(), roots: kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
+fn places_of(config: arrtery.PartConfig, s: Setup) -> torrents.Places {
+    torrents.Places { client: "Transmission", top: s.folder.clone(), config: arrtery.PartConfig { settings: config.settings.clone(), roots: config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
 }

@@ -1,11 +1,11 @@
 /// What exactly is asked of SABnzbd, and what is made of its answers.
 namespace sabnzbd
 
-fn kit() -> arrtery.Kit {
+fn config() -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     settings.insert("address", "http://192.0.2.10:8080/sabnzbd/")
     settings.insert("key", "s3cret")
-    arrtery.Kit { settings, roots: [arrtery.Root { id: "done", theirs: "/data/complete" }], home: "" }
+    arrtery.PartConfig { settings, roots: [arrtery.Root { id: "done", theirs: "/data/complete" }], home: "" }
 }
 fn told(ask: str, answer: str) -> arrtery.Exchange {
     arrtery.Exchange { method: "POST", url: "http://192.0.2.10:8080/sabnzbd/api", body: .Some(std.bytes.of_str(ask)), answer: std.bytes.of_str(answer) }
@@ -32,7 +32,7 @@ fn then(a: Vec<arrtery.Exchange>, b: Vec<arrtery.Exchange>) -> Vec<arrtery.Excha
     out
 }
 fn cause_of(s: arrtery.State) -> Option<arrtery.Cause> { if s is .Waiting { on } { .Some(on.cause) } else { .None } }
-fn flaw_of(s: arrtery.State) -> Option<arrtery.Flaw> { if s is .Failed { fault } { .Some(fault.flaw) } else { .None } }
+fn fault_kind_of(s: arrtery.State) -> Option<arrtery.FaultKind> { if s is .Failed { fault } { .Some(fault.fault_kind) } else { .None } }
 
 // ---- looking ------------------------------------------------------------------------------------
 
@@ -46,12 +46,12 @@ test "a look asks for the queue and then the history, and says what every job is
         past("h3", "Busy.[k3-13]", "Repairing", "", "").replace("\"action_line\": \"\"", "\"action_line\": \"Repairing: 45%\"")
         past("h4", "By hand", "Completed", "", "/data/complete/By hand"), past("h5", "Odd.[k3-15]", "Failed", "Etwas ging schief", "")
     ])
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, h), setup())) } { provide { Sabnzbd(kit()) } {
-        let v = arrtery.Grabber.look()?
-        assert v.snag is .None && v.hints == [] && v.jobs.map({ j => j.id.clone() }) == ["k3-1", "k3-2", "k3-3", "k3-4", "k3-5", "n6", "k3-7", "k3-8", "k3-11", "k3-12", "k3-13", "h4", "k3-15"]
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, h), setup())) } { provide { Sabnzbd(config()) } {
+        let v = arrtery.Downloader.look()?
+        assert v.problem is .None && v.hints == [] && v.jobs.map({ j => j.id.clone() }) == ["k3-1", "k3-2", "k3-3", "k3-4", "k3-5", "n6", "k3-7", "k3-8", "k3-11", "k3-12", "k3-13", "h4", "k3-15"]
         assert v.jobs[0] == arrtery.Job { id: "k3-1", title: "Harbour Lights", state: .Working { doing: "Downloading" }, got: 25_690_112, bytes: 104_857_600 }
         assert [cause_of(v.jobs[1].state), cause_of(v.jobs[2].state), cause_of(v.jobs[4].state), cause_of(v.jobs[6].state)] == [.Some(.Turn), .Some(.Paused), .Some(.Supply), .Some(.Setup)]
-        assert [flaw_of(v.jobs[3].state), flaw_of(v.jobs[7].state), flaw_of(v.jobs[9].state), flaw_of(v.jobs[12].state)] == [.Some(.Locked), .Some(.Unfit), .Some(.Missing), .Some(.Unclear)]
+        assert [fault_kind_of(v.jobs[3].state), fault_kind_of(v.jobs[7].state), fault_kind_of(v.jobs[9].state), fault_kind_of(v.jobs[12].state)] == [.Some(.Locked), .Some(.Unfit), .Some(.Missing), .Some(.Unclear)]
         assert v.jobs[8].state == .Done && v.jobs[10].state == .Working { doing: "Repairing, 45%" } && v.jobs[11].title == "By hand"
         // Words that change by themselves would look like something moving.
         assert !std.text.show(v.jobs[4].state).contains("12") && std.text.show(v.jobs[12].state).contains("Etwas ging schief")
@@ -67,16 +67,16 @@ test "a history that has not changed is not sent again, and a long one comes in 
         told(asks("history", ARCHIVE), history(7, []))].to_vec()
     web.append_cloned(setup())
     web.append_cloned([told(asks("queue", QUEUE), queue(false, [])), told(asks("history", "&cat=arrtery%2C%2A&last_history_update=7&start=0&limit=500"), "{\"history\": false}")].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        let one = arrtery.Grabber.look()?
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        let one = arrtery.Downloader.look()?
         assert one.jobs.len() == 501 && one.jobs[500].id == "k3-1" && one.room == 3
-        assert arrtery.Grabber.look()? == one
+        assert arrtery.Downloader.look()? == one
         assert arrtery.Canned.unmet() == []
     } }
 }
 test "a list that is not all there is no list" {
     for answer in ["{\"queue\": {\"noofslots\": 3, \"slots\": []}}", "{\"status\": false, \"error\": \"not implemented\"}", "[]", "{\"queue\": null}"] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned([told(asks("queue", QUEUE), answer)]) } { provide { Sabnzbd(kit()) } { assert (try arrtery.Grabber.look()) is .Err(arrtery.Snag { cause: .Unclear, .. }) } }
+        provide { std.sys.Clock.Test, arrtery.Web.Canned([told(asks("queue", QUEUE), answer)]) } { provide { Sabnzbd(config()) } { assert (try arrtery.Downloader.look()) is .Err(arrtery.Problem { cause: .Unclear, .. }) } }
     }
 }
 
@@ -88,9 +88,9 @@ test "when nothing can move, everything says the same reason" {
     // One is still being unpacked, and that needs room as well.
     let h = history(1, [past("h1", "Three.[k3-3]", "Extracting", "", "")])
     for (q, cause, forced, unpacking) in [(queue(true, slots), arrtery.Cause.Paused, false, false), (full, .Storage, true, true), (blind, .Storage, true, true), (spent, .Offline, true, false)] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, h), setup())) } { provide { Sabnzbd(kit()) } {
-            let v = arrtery.Grabber.look()?
-            assert v.snag is .Some(s) && s.cause == cause && v.jobs[0].state == .Waiting { on: s.clone() }
+        provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, h), setup())) } { provide { Sabnzbd(config()) } {
+            let v = arrtery.Downloader.look()?
+            assert v.problem is .Some(s) && s.cause == cause && v.jobs[0].state == .Waiting { on: s.clone() }
             // What was told to go on at all costs does, when it is only paused.
             assert (cause_of(v.jobs[1].state) == .Some(cause)) == forced && (cause_of(v.jobs[2].state) == .Some(cause)) == unpacking
         } }
@@ -100,11 +100,11 @@ test "SABnzbd stays paused when there is room again, and that is said" {
     let again = told(asks("history", "&cat=arrtery%2C%2A&last_history_update=1&start=0&limit=500"), "{\"history\": false}")
     let web = then(first_look(queue(true, []).replace("\"161.16\"", "\"0.10\""), history(1, [])), setup())
     web.append_cloned([told(asks("queue", QUEUE), queue(true, [])), again.clone(), told(asks("queue", QUEUE), queue(false, [])), again.clone(), told(asks("queue", QUEUE), queue(true, [])), again].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        assert arrtery.Grabber.look()?.snag is .Some(s) && s.cause == .Storage
-        assert arrtery.Grabber.look()?.snag is .Some(t) && t.cause == .Paused && t.said.contains("disk was full")
-        assert arrtery.Grabber.look()?.snag is .None
-        assert arrtery.Grabber.look()?.snag is .Some(u) && u.said == "SABnzbd is paused. Resume it there."
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        assert arrtery.Downloader.look()?.problem is .Some(s) && s.cause == .Storage
+        assert arrtery.Downloader.look()?.problem is .Some(t) && t.cause == .Paused && t.said.contains("disk was full")
+        assert arrtery.Downloader.look()?.problem is .None
+        assert arrtery.Downloader.look()?.problem is .Some(u) && u.said == "SABnzbd is paused. Resume it there."
     } }
 }
 
@@ -115,15 +115,15 @@ test "between the queue and the history a job is not gone, and after three looks
     let web = then(first_look(queue(false, [waiting("n1", "One.[k3-1]", "Downloading", "")]), history(1, [])), setup())
     for _ in 0..4 { web.append_cloned([none.clone(), same.clone(), kept.clone(), archived.clone()].to_vec()) }
     web.append_cloned([none, same].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        let was = arrtery.Grabber.look()?.jobs
-        assert arrtery.Grabber.look()?.jobs == [arrtery.Job { listed: false, ..was[0].clone() }]
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        let was = arrtery.Downloader.look()?.jobs
+        assert arrtery.Downloader.look()?.jobs == [arrtery.Job { listed: false, ..was[0].clone() }]
         // Whoever wants it in that moment gets no second copy of it.
-        let s = try { arrtery.Grabber.put(order("k3-1", []))?
-            "taken" } catch { arrtery.Snag { cause, .. } => "$cause", arrtery.Fault { .. } => "fault" }
+        let s = try { arrtery.Downloader.put(download("k3-1", []))?
+            "taken" } catch { arrtery.Problem { cause, .. } => "$cause", arrtery.Fault { .. } => "fault" }
         assert s == "Cause.Turn"
-        assert arrtery.Grabber.look()?.jobs == []
-        assert arrtery.Grabber.look()?.jobs == []
+        assert arrtery.Downloader.look()?.jobs == []
+        assert arrtery.Downloader.look()?.jobs == []
     } }
 }
 test "a finished job that went to the archive, or into another category, is found there" {
@@ -133,10 +133,10 @@ test "a finished job that went to the archive, or into another category, is foun
         told(asks("history", "&nzo_ids=n1&archive=0&start=0&limit=500"), history(2, [])), told(asks("history", "&nzo_ids=n1&archive=1&start=0&limit=500"), history(2, [past("n1", "One.[k3-1]", "Completed", "", "/data/complete/arrtery/One.[k3-1]")]))
         told(asks("queue", QUEUE), queue(false, [])), told(asks("history", "&cat=arrtery%2C%2A&last_history_update=2&start=0&limit=500"), "{\"history\": false}")
     ].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        let _ = arrtery.Grabber.look()?
-        assert arrtery.Grabber.look()?.jobs.map({ j => j.state.clone() }) == [.Done]
-        assert arrtery.Grabber.look()?.jobs.map({ j => j.state.clone() }) == [.Done]
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        let _ = arrtery.Downloader.look()?
+        assert arrtery.Downloader.look()?.jobs.map({ j => j.state.clone() }) == [.Done]
+        assert arrtery.Downloader.look()?.jobs.map({ j => j.state.clone() }) == [.Done]
         assert arrtery.Canned.unmet() == []
     } }
 }
@@ -162,15 +162,15 @@ test "every way of turning us away is told apart" {
     ] {
         let x = told(bare, body)
         x.status = status
-        provide { std.sys.Clock.Test, arrtery.Web.Canned(then([x].to_vec(), more)) } { provide { Sabnzbd(kit()) } {
-            assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == cause && s.said.contains(words) && !s.said.contains("s3cret")
+        provide { std.sys.Clock.Test, arrtery.Web.Canned(then([x].to_vec(), more)) } { provide { Sabnzbd(config()) } {
+            assert (try arrtery.Downloader.look()) is .Err(s) && s.cause == cause && s.said.contains(words) && !s.said.contains("s3cret")
             assert arrtery.Canned.unmet() == []
         } }
     }
 }
 test "an address is taken as a person gives it" {
     for (given, api, host) in [("192.0.2.10:8080", "http://192.0.2.10:8080/api", "192.0.2.10:8080"), (" https://nas.example/sabnzbd/ ", "https://nas.example/sabnzbd/api", "nas.example"), ("http://me:word@nas.example/sabnzbd/api?mode=version", "http://nas.example", "nas.example"), ("", "", "")] {
-        let k = kit()
+        let k = config()
         k.settings.insert("address", given.clone())
         let c = Client.of(k)
         assert c.host == host && (c.api == api || given.contains("@"))
@@ -178,24 +178,24 @@ test "an address is taken as a person gives it" {
 }
 test "a certificate nobody vouches for can be trusted by its fingerprint" {
     let said = "Certificate of nas.example is not trusted · Fingerprint sha256//AAAA="
-    let k = kit()
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { snag: .Some(snag(.Setup, said)), ..told(asks("queue", QUEUE), "") }]) } { provide { Sabnzbd(k) } {
-        assert (try arrtery.Grabber.look()) is .Err(s) && s.said.starts_with(said) && s.said.contains("Trust this certificate")
+    let k = config()
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([arrtery.Exchange { problem: .Some(problem(.Setup, said)), ..told(asks("queue", QUEUE), "") }]) } { provide { Sabnzbd(k) } {
+        assert (try arrtery.Downloader.look()) is .Err(s) && s.said.starts_with(said) && s.said.contains("Trust this certificate")
         assert arrtery.Canned.asks()[0].trust == .Own
     } }
     k.settings.insert("trust", " sha256//AAAA= ")
     provide { std.sys.Clock.Test, arrtery.Web.Canned([]) } { provide { Sabnzbd(k) } {
-        let _: Option<arrtery.View> = try arrtery.Grabber.look()
+        let _: Option<arrtery.DownloaderView> = try arrtery.Downloader.look()
         assert arrtery.Canned.asks()[0].trust == .Key { print: "sha256//AAAA=" }
     } }
 }
 
-// ---- making an order true ------------------------------------------------------------------------
+// ---- making a download true ------------------------------------------------------------------------
 
-fn order(id: str, passwords: Vec<str>) -> arrtery.Order {
-    arrtery.Order { id: id.clone(), title: "Harbour.Lights.S01E02", parcel: arrtery.Parcel { kind: KIND.clone(), body: b"<nzb><head></head></nzb>", prints: ["p"], passwords: passwords.clone() } }
+fn download(id: str, passwords: Vec<str>) -> arrtery.Download {
+    arrtery.Download { id: id.clone(), title: "Harbour.Lights.S01E02", payload: arrtery.Payload { kind: KIND.clone(), body: b"<nzb><head></head></nzb>", prints: ["p"], passwords: passwords.clone() } }
 }
-/// The form a new order arrives in.
+/// The form a new download arrives in.
 fn form(name: str, category: str, priority: str, more: str, body: str) -> str {
     let out = ""
     for (k, v) in [("mode", "addfile"), ("output", "json"), ("apikey", "s3cret"), ("nzbname", name.clone()), ("cat", category.clone()), ("priority", priority.clone()), ("pp", "3"), ("script", "None")] { out.push("--arrtery-0\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n") }
@@ -207,14 +207,14 @@ fn empty_and_set_up() -> Vec<arrtery.Exchange> { then(first_look(queue(false, []
 const NAME: str = "Harbour.Lights.S01E02.[k3-1]"
 const NZB: str = "<nzb><head></head></nzb>"
 
-test "an order is a form with a file, named by its number" {
+test "a download is a form with a file, named by its number" {
     let there = told(asks("queue", "&nzo_ids=n1&start=0&limit=500"), queue(false, [waiting("n1", NAME, "Queued", "")]))
     for (urgency, choice, priority) in [(arrtery.Urgency.Now, "", "1"), (.Soon, BY_NEED, "0"), (.Whenever, "", "-1"), (.Whenever, FIRST, "1"), (.Now, LAST, "-1")] {
-        let k = kit()
+        let k = config()
         k.settings.insert("priority", choice.clone())
         let kind = arrtery.Pair { key: "Content-Type", value: "multipart/form-data; boundary=arrtery-0" }
         provide { std.sys.Clock.Test, arrtery.Web.Canned(then(empty_and_set_up(), [arrtery.Exchange { sends: [kind], ..told(form(NAME, "arrtery", priority, "", NZB), "{\"status\": true, \"nzo_ids\": [\"n1\"]}") }, there.clone()].to_vec())) } { provide { Sabnzbd(k) } {
-            arrtery.Grabber.put(arrtery.Order { urgency, ..order("k3-1", []) })?
+            arrtery.Downloader.put(arrtery.Download { urgency, ..download("k3-1", []) })?
             assert arrtery.Canned.unmet() == []
         } }
     }
@@ -231,8 +231,8 @@ test "a category that is not there is made, and done without when it cannot be" 
     let without = then(start, [refused, told(form(NAME, "*", "0", "", NZB), "{\"status\": true, \"nzo_ids\": [\"n1\"]}"), there.clone()].to_vec())
     let locked = then(start, [told(make, "{\"status\": false, \"error\": \"Configuration locked\"}"), told(asks("get_cats", ""), bare), told(asks("get_config", ""), CONFIG), told(form(NAME, "*", "0", "", NZB), "{\"status\": true, \"nzo_ids\": [\"n1\"]}"), there].to_vec())
     for web in [made, without, locked] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-            arrtery.Grabber.put(order("k3-1", []))?
+        provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+            arrtery.Downloader.put(download("k3-1", []))?
             assert arrtery.Canned.unmet() == []
         } }
     }
@@ -241,44 +241,44 @@ test "what SABnzbd held back or renamed as it came in is put right" {
     let add = told(form(NAME, "arrtery", "0", "", NZB), "{\"status\": true, \"nzo_ids\": [\"n1\"]}")
     let held = told(asks("queue", "&nzo_ids=n1&start=0&limit=500"), queue(false, [waiting("n1", "Something else", "Paused", "\"DUPLICATE\"")]))
     let web = then(empty_and_set_up(), [add, held, told(asks("queue", "&name=resume&value=n1"), "{\"status\": true}"), told(asks("queue", "&name=rename&value=n1&value2=Harbour.Lights.S01E02.%5Bk3-1%5D"), "{\"status\": true}")].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        arrtery.Grabber.put(order("k3-1", []))?
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        arrtery.Downloader.put(download("k3-1", []))?
         assert arrtery.Canned.unmet() == []
     } }
 }
 test "what SABnzbd does not take is the post's fault, unless it is choosy" {
     let no = told(form(NAME, "arrtery", "0", "", NZB), "{\"status\": false, \"nzo_ids\": []}")
     let choosy = then(first_look(queue(false, []), history(1, [])), [told(asks("get_cats", ""), "{\"categories\": [\"*\", \"arrtery\"]}"), told(asks("get_config", ""), CONFIG.replace("\"no_dupes\": 0", "\"no_dupes\": 1"))].to_vec())
-    for (web, want) in [(then(empty_and_set_up(), [no.clone()].to_vec()), "fault Flaw.Damaged"), (then(choosy, [no].to_vec()), "snag Cause.Setup")] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } { assert end_of(order("k3-1", [])) == want } }
+    for (web, want) in [(then(empty_and_set_up(), [no.clone()].to_vec()), "fault FaultKind.Damaged"), (then(choosy, [no].to_vec()), "problem Cause.Setup")] {
+        provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } { assert end_of(download("k3-1", [])) == want } }
     }
-    provide { std.sys.Clock.Test, arrtery.Web.Canned([]) } { provide { Sabnzbd(kit()) } {
-        let o = order("k3-1", [])
-        o.parcel.kind = "application/x-bittorrent"
-        assert end_of(o) == "fault Flaw.Unfit" && arrtery.Canned.asks().is_empty()
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([]) } { provide { Sabnzbd(config()) } {
+        let o = download("k3-1", [])
+        o.payload.kind = "application/x-bittorrent"
+        assert end_of(o) == "fault FaultKind.Unfit" && arrtery.Canned.asks().is_empty()
     } }
 }
-fn end_of(o: arrtery.Order) -> str needs { arrtery.Grabber } {
+fn end_of(o: arrtery.Download) -> str needs { arrtery.Downloader } {
     try {
-        arrtery.Grabber.put(o)?
+        arrtery.Downloader.put(o)?
         "taken"
     } catch {
-        arrtery.Fault { flaw, .. } => "fault $flaw"
-        arrtery.Snag { cause, .. } => "snag $cause"
+        arrtery.Fault { fault_kind, .. } => "fault $fault_kind"
+        arrtery.Problem { cause, .. } => "problem $cause"
     }
 }
-test "an order it has already is changed and not added again" {
+test "a download it has already is changed and not added again" {
     let slot = waiting("n1", NAME, "Queued", "")
     let web = then(first_look(queue(false, [slot]), history(1, [])), setup())
     web.append_cloned([told(asks("queue", "&name=priority&value=n1&value2=1"), "{\"position\": 0}"), told(asks("queue", "&name=rename&value=n1&value2=Harbour.Lights.S01E02.%5Bk3-1%5D&value3=open%20sesame"), "{\"status\": true}")].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        arrtery.Grabber.put(arrtery.Order { urgency: .Now, ..order("k3-1", ["open sesame"]) })?
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        arrtery.Downloader.put(arrtery.Download { urgency: .Now, ..download("k3-1", ["open sesame"]) })?
         assert arrtery.Canned.unmet() == []
     } }
     // Finished, or failed for good: there is nothing to do.
     for s in [past("h1", NAME, "Completed", "", "/data/complete/x"), past("h1", NAME, "Failed", "Repair failed, not enough repair blocks (212 short)", "")] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(queue(false, []), history(1, [s.clone()])), setup())) } { provide { Sabnzbd(kit()) } {
-            arrtery.Grabber.put(order("k3-1", ["word"]))?
+        provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(queue(false, []), history(1, [s.clone()])), setup())) } { provide { Sabnzbd(config()) } {
+            arrtery.Downloader.put(download("k3-1", ["word"]))?
             assert arrtery.Canned.unmet() == []
         } }
     }
@@ -292,19 +292,19 @@ test "passwords are tried one after the other, on what is there already" {
         told(asks("queue", QUEUE), queue(false, [])), quiet, told(asks("retry", "&value=h2&password=two"), "{\"status\": true, \"nzo_id\": \"h3\"}")
         told(asks("queue", QUEUE), queue(false, [waiting("h3", NAME, "Paused", "\"ENCRYPTED\"")])), told(asks("history", "&cat=arrtery%2C%2A&last_history_update=2&start=0&limit=500"), history(3, []))
     ].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        arrtery.Grabber.put(order("k3-1", ["one", "", "two"]))?
-        assert arrtery.Grabber.look()?.jobs[0].state == .Working { doing: "Trying a password" }
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        arrtery.Downloader.put(download("k3-1", ["one", "", "two"]))?
+        assert arrtery.Downloader.look()?.jobs[0].state == .Working { doing: "Trying a password" }
         // None left. Now it is said.
-        assert flaw_of(arrtery.Grabber.look()?.jobs[0].state) == .Some(.Locked)
+        assert fault_kind_of(arrtery.Downloader.look()?.jobs[0].state) == .Some(.Locked)
         assert arrtery.Canned.unmet() == []
     } }
 }
 test "a job that stopped in the queue for want of a password goes on with one" {
     let web = then(first_look(queue(false, [waiting("n1", NAME, "Paused", "\"ENCRYPTED\"")]), history(1, [])), setup())
     web.append_cloned([told(asks("queue", "&name=rename&value=n1&value2=Harbour.Lights.S01E02.%5Bk3-1%5D&value3=one"), "{\"status\": true}"), told(asks("queue", "&name=resume&value=n1"), "{\"status\": true}")].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        arrtery.Grabber.put(order("k3-1", ["one"]))?
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        arrtery.Downloader.put(download("k3-1", ["one"]))?
         assert arrtery.Canned.unmet() == []
     } }
 }
@@ -317,27 +317,27 @@ test "several passwords go into the head of the list, where SABnzbd looks for th
 }
 test "a list from a stranger cannot add to the form it travels in" {
     let evil = "<nzb>\r\n--arrtery-0\r\nContent-Disposition: form-data; name=\"script\"\r\n\r\nevil.sh\r\n--arrtery-1</nzb>"
-    let o = order("k3-1", [])
-    o.parcel.body = std.bytes.of_str(evil)
+    let o = download("k3-1", [])
+    o.payload.body = std.bytes.of_str(evil)
     let ask = told(form(NAME, "arrtery", "0", "", evil), "{\"status\": true, \"nzo_ids\": [\"n1\"]}")
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(empty_and_set_up()) } { provide { Sabnzbd(kit()) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(empty_and_set_up()) } { provide { Sabnzbd(config()) } {
         let _ = end_of(o)
         let sent = arrtery.Canned.asks()[5].clone()
         assert sent.headers[0].value == "multipart/form-data; boundary=arrtery-2" && std.text.from_utf8_lossy(sent.body).ends_with("--arrtery-2--\r\n") && ask.body != Option.Some(sent.body.clone())
     } }
 }
-test "letting go takes out what the order made and nothing else" {
+test "letting go takes out what the download made and nothing else" {
     let q = queue(false, [waiting("n1", NAME, "Downloading", ""), waiting("n2", "Harbour.Lights.S01E02", "Queued", ""), waiting("n3", "X.[k3-10]", "Queued", "")])
     let h = history(1, [past("h1", NAME, "Failed", "Repair failed", ""), past("h2", NAME, "Completed", "", "/data/complete/x")])
     let web = then(first_look(q, h), [told(asks("queue", "&name=delete&value=n1&del_files=1"), "{\"status\": true}"), told(asks("history", "&name=delete&value=h1&archive=0&del_files=1"), "{\"status\": true}"), told(asks("history", "&name=delete&value=h2&archive=0"), "{\"status\": true}")].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        arrtery.Grabber.drop("k3-1", .AfterUse)?
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        arrtery.Downloader.drop("k3-1", .AfterUse)?
         assert arrtery.Canned.unmet() == []
     } }
-    // Neither SABnzbd's own number nor no number at all is an order.
+    // Neither SABnzbd's own number nor no number at all is a download.
     for id in ["n2", "", "k3-2"] {
-        provide { std.sys.Clock.Test, arrtery.Web.Canned(first_look(q, h)) } { provide { Sabnzbd(kit()) } {
-            arrtery.Grabber.drop(id, .Now)?
+        provide { std.sys.Clock.Test, arrtery.Web.Canned(first_look(q, h)) } { provide { Sabnzbd(config()) } {
+            arrtery.Downloader.drop(id, .Now)?
             assert arrtery.Canned.unmet() == []
         } }
     }
@@ -348,10 +348,10 @@ test "one that is being unpacked is let go when SABnzbd is done with it" {
     web.append_cloned([told(asks("queue", QUEUE), queue(false, [])), told(asks("history", "&cat=arrtery%2C%2A&last_history_update=1&start=0&limit=500"), history(2, [past("h1", NAME, "Failed", "Post-processing was aborted", "")]))].to_vec())
     web.append_cloned(setup())
     web.append_cloned([told(asks("history", "&name=delete&value=h1&archive=0&del_files=1"), "{\"status\": true}"), told(asks("queue", QUEUE), queue(false, [])), told(asks("history", "&cat=arrtery%2C%2A&last_history_update=2&start=0&limit=500"), history(3, []))].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
-        arrtery.Grabber.drop("k3-1", .Now)?
-        assert end_of(order("k3-1", [])) == "snag Cause.Turn"
-        assert arrtery.Grabber.look()?.jobs == [] && arrtery.Grabber.look()?.jobs == []
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
+        arrtery.Downloader.drop("k3-1", .Now)?
+        assert end_of(download("k3-1", [])) == "problem Cause.Turn"
+        assert arrtery.Downloader.look()?.jobs == [] && arrtery.Downloader.look()?.jobs == []
         assert arrtery.Canned.unmet() == []
     } }
 }
@@ -362,16 +362,16 @@ test "what failed for want of room is tried again when there is some, and not al
     let q = told(asks("queue", QUEUE), queue(false, []))
     let web = then(first_look(queue(false, []).replace("\"161.16\"", "\"0.05\""), history(1, [failed])), setup())
     web.append_cloned([q.clone(), same.clone(), retry.clone(), q.clone(), same.clone(), q.clone(), same.clone(), q, same, retry].to_vec())
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(kit()) } {
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Sabnzbd(config()) } {
         // While the disk is full nobody tries, and nobody blames the post.
-        let v = arrtery.Grabber.look()?
+        let v = arrtery.Downloader.look()?
         assert cause_of(v.jobs[0].state) == .Some(.Storage)
         for step in [0i64, 1, 200] {
             std.sys.Clock.Test.advance(std.time.seconds(step))
-            assert cause_of(arrtery.Grabber.look()?.jobs[0].state) == .Some(.Storage)
+            assert cause_of(arrtery.Downloader.look()?.jobs[0].state) == .Some(.Storage)
         }
         std.sys.Clock.Test.advance(std.time.seconds(200))
-        let _ = arrtery.Grabber.look()?
+        let _ = arrtery.Downloader.look()?
         assert arrtery.Canned.unmet() == []
     } }
 }
@@ -381,8 +381,8 @@ test "what waits for a person takes nobody's place, however long that lasts" {
         waiting("n1", "One.[k3-1]", "Paused", "\"ENCRYPTED\""), waiting("n2", "Two.[k3-2]", "Paused", "\"ENCRYPTED\""), waiting("n3", "Three.[k3-3]", "Paused", ""), waiting("n4", "Four.[k3-4]", "Paused", "\"DUPLICATE\"")
         waiting("n5", "Five.[k3-5]", "Downloading", "")
     ])
-    provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, history(7, [])), setup())) } { provide { Sabnzbd(kit()) } {
-        let v = arrtery.Grabber.look()?
+    provide { std.sys.Clock.Test, arrtery.Web.Canned(then(first_look(q, history(7, [])), setup())) } { provide { Sabnzbd(config()) } {
+        let v = arrtery.Downloader.look()?
         assert v.jobs.len() == 5 && v.room == 2
     } }
 }

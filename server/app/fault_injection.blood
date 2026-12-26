@@ -1,0 +1,162 @@
+/// The strings a test can pull inside arrtery while it runs. The mock server hurts everybody around arrtery
+/// (docs/mock-server.md); these hurt arrtery itself, at places in the code that have a name.
+///
+/// `ARRTERY_STRINGS` names a file. A development build reads it whenever it passes a place, and it may say
+///
+///     die after download.held 2      the second time from now on, it ends there, as `kill -9` would end it
+///     die any 40                  the same, at the fortieth place, whichever that is
+///     apart                       films, shows and downloads are on disks of their own, so files have to be copied
+///     slow 3000                   a copy stands still for so many milliseconds in the middle
+///     full                        a copy finds the disk full, whatever that said before
+///     drag 30                     the disk where downloads are kept needs so many milliseconds each time an engine reads
+///                                 or writes something, so that whatever it does there takes a while
+///
+/// Every place that was passed is written behind each other into `<file>.passed`. What people run has no such file.
+namespace app
+
+pub shareable service FaultInjection {
+    fn passes(place: str)
+    fn apart() -> bool
+    /// How long a copy stands still, in milliseconds.
+    fn rests() -> u64
+    fn full() -> bool
+    /// How long each reading and writing of an engine takes, in milliseconds.
+    fn drags() -> u64
+}
+pub layer FaultInjection.In(file: str): FaultInjection needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let count: std.sync.Mutex<Countdown> = nobody_counts()
+    defer stop_counting(move count)
+    fn passes(place: str) {
+        if file == "" { return }
+        note_place("$file.passed", place)
+        let lines = strings_in(file)
+        let download = said_after(lines, "die ")
+        if download == "" || !count.with({ mut c => c.is_up(download, place) }) { return }
+        // Not again after the next start.
+        std.sys.Fs.write(file, std.bytes.of_str(std.text.join(lines.filter({ l => !l.starts_with("die ") }), "\n"))) ?? ()
+        note_place("$file.passed", "died $place")
+        std.sys.Process.kill(std.sys.Process.pid().to_u64(), 9) ?? ()
+        // It takes the system a moment, and nothing more may happen in it.
+        std.sys.Clock.sleep(std.time.seconds(60))
+    }
+    fn apart() -> bool { file != "" && strings_in(file).contains("apart") }
+    fn full() -> bool { file != "" && strings_in(file).contains("full") }
+    fn rests() -> u64 { if file == "" { 0 } else { ms_after(strings_in(file), "slow ") } }
+    fn drags() -> u64 { if file == "" { 0 } else { ms_after(strings_in(file), "drag ") } }
+}
+fn ms_after(lines: Vec<str>, word: str) -> u64 { std.num.min(std.num.parse_u64(said_after(lines, word)) ?? 0, 60_000) }
+
+struct Countdown { download: str = "", seen: u64 = 0 }
+fn nobody_counts() -> std.sync.Mutex<Countdown> { std.sync.Mutex.new(Countdown {}) }
+fn stop_counting(move c: std.sync.Mutex<Countdown>) { let _ = std.sync.Mutex.into_inner(move c) }
+
+/// `download`: "after download.held 2" or "any 40".
+fn Countdown.is_up(mut c: Countdown, download: str, place: str) -> bool {
+    if c.download != download { c = Countdown { download: download.clone() } }
+    let words = download.split(" ").filter({ w => w != "" })
+    let n = std.num.parse_u64(words.get_cloned(std.u64.saturating_sub(words.len(), 1)) ?? "") ?? 0
+    if n > 0 { let _ = words.try_pop() }
+    let which = std.text.join(words, " ")
+    if which != "any" && which != place { return false }
+    c.seen += 1
+    c.seen >= std.num.max(n, 1)
+}
+fn strings_in(file: str) -> Vec<str> needs { std.sys.Fs } { (std.sys.Fs.read_text(file) ?? "").split("\n").map({ l => l.trim() }).filter({ l => l != "" }) }
+fn said_after(lines: Vec<str>, word: str) -> str {
+    let .Some(l) = lines.find({ l => l.starts_with(word) }) else { return "" }
+    arrtery.cut(l, word.len(), l.len())
+}
+fn note_place(file: str, place: str) needs { std.sys.Fs } {
+    let f = std.sys.Fs.open(file, .Append) ?? return
+    std.sys.Fs.write_all(f, std.bytes.of_str("$place\n")) ?? ()
+    std.sys.Fs.close_quiet(move f)
+}
+
+// ---- the places. Each has a moment before it, when nothing has happened yet, and one after it, when nobody knows yet
+
+layer NamedLedger: core.DownloadStore needs { core.DownloadStore, FaultInjection } {
+    fn open(download: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> fails { arrtery.Problem } {
+        FaultInjection.passes("before download.open")
+        let id = core.DownloadStore.open(download, payload, beside, news)?
+        FaultInjection.passes("after download.open")
+        id
+    }
+    fn save(download: core.Download, news: Vec<core.News>) -> bool fails { arrtery.Problem } {
+        let place = match download.stage { .Asked => "download.asked", .Held => "download.held", .Leaving { .. } => "download.leaving", .Closed { .. } => "download.closed" }
+        FaultInjection.passes("before $place")
+        let done = core.DownloadStore.save(download, news)?
+        FaultInjection.passes("after $place")
+        done
+    }
+    fn note(tried: core.Tried) -> () fails { arrtery.Problem } {
+        FaultInjection.passes("before post.aside")
+        core.DownloadStore.note(tried)?
+        FaultInjection.passes("after post.aside")
+    }
+    fn running(downloader: Option<core.ConnectionId>) -> Vec<core.Download> fails { arrtery.Problem } { core.DownloadStore.running(downloader)? }
+    fn get(id: core.DownloadId) -> Option<core.Download> fails { arrtery.Problem } { core.DownloadStore.get(id)? }
+    fn payload(id: core.DownloadId) -> arrtery.Payload fails { arrtery.Problem } { core.DownloadStore.payload(id)? }
+    fn tried(title: core.TitleId) -> Vec<core.Tried> fails { arrtery.Problem } { core.DownloadStore.tried(title)? }
+    fn skip_past(id: core.DownloadId) -> () fails { arrtery.Problem } { core.DownloadStore.skip_past(id)? }
+    fn ends(downloader: core.ConnectionId, most: u64) -> Vec<core.Ended> fails { arrtery.Problem } { core.DownloadStore.ends(downloader, most)? }
+    fn excuse(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.News>) -> () fails { arrtery.Problem } { core.DownloadStore.excuse(ids, now, news)? }
+    fn take_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool fails { arrtery.Problem } { core.DownloadStore.take_up(id, downloader, now)? }
+}
+layer NamedLibrary: core.Library needs { core.Library, FaultInjection } {
+    fn begin(all: Vec<core.Filing>, instead: Vec<core.Filing>) -> () fails { arrtery.Problem } {
+        FaultInjection.passes("before filing.begin")
+        core.Library.begin(all, instead)?
+        FaultInjection.passes("after filing.begin")
+    }
+    fn finish(filing: core.Filing, stays: bool) -> bool fails { arrtery.Problem } {
+        FaultInjection.passes("before filing.finish")
+        let done = core.Library.finish(filing, stays)?
+        FaultInjection.passes("after filing.finish")
+        done
+    }
+    fn give_up(filing: core.Filing) -> () fails { arrtery.Problem } {
+        FaultInjection.passes("before filing.give_up")
+        core.Library.give_up(filing)?
+        FaultInjection.passes("after filing.give_up")
+    }
+    fn room(title: core.TitleId) -> core.TitleFiles fails { arrtery.Problem } { core.Library.room(title)? }
+    fn here(units: Vec<core.UnitId>) -> Vec<core.Arrived> fails { arrtery.Problem } { core.Library.here(units)? }
+    fn filings(download: core.DownloadId, payload: str) -> Vec<core.Filing> fails { arrtery.Problem } { core.Library.filings(download, payload)? }
+    fn measured(title: core.TitleId, m: core.Measured) -> () fails { arrtery.Problem } { core.Library.measured(title, m)? }
+    fn is_welcome(download: core.DownloadId) -> bool fails { arrtery.Problem } { core.Library.is_welcome(download)? }
+    fn knows(at: arrtery.Place) -> bool fails { arrtery.Problem } { core.Library.knows(at)? }
+    fn is_new(at: arrtery.Place) -> bool fails { arrtery.Problem } { core.Library.is_new(at)? }
+    fn rests(title: core.TitleId) -> str fails { arrtery.Problem } { core.Library.rests(title)? }
+    fn drawers(root: str) -> Vec<str> fails { arrtery.Problem } { core.Library.drawers(root)? }
+    fn unread(root: str) -> Vec<core.UnreadableFolder> fails { arrtery.Problem } { core.Library.unread(root)? }
+    fn look_again(root: str) -> () fails { arrtery.Problem } { core.Library.look_again(root)? }
+}
+layer NamedSources: core.Sources needs { core.Sources, FaultInjection } {
+    fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Problem } {
+        FaultInjection.passes("before site.find")
+        let p = core.Sources.find(source, query, after)?
+        FaultInjection.passes("after site.find")
+        p
+    }
+    fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem } {
+        FaultInjection.passes("before site.fetch")
+        let p = core.Sources.fetch(source, key)?
+        FaultInjection.passes("after site.fetch")
+        p
+    }
+}
+layer NamedDownloader: arrtery.Downloader needs { arrtery.Downloader, FaultInjection } {
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } { arrtery.Downloader.look()? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Problem } { arrtery.Downloader.files(id)? }
+    fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } {
+        FaultInjection.passes("before job.put")
+        arrtery.Downloader.put(download)?
+        FaultInjection.passes("after job.put")
+    }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Problem } {
+        FaultInjection.passes("before job.drop")
+        arrtery.Downloader.drop(id, when)?
+        FaultInjection.passes("after job.drop")
+    }
+    fn work() -> () { arrtery.Downloader.work() }
+}

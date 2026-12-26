@@ -1,0 +1,127 @@
+/// What another program calls our folders. A media server in a container, on another machine, or one that comes by another way to the same
+/// disk has other names for them, and the files it has end in the same folders and names as ours. Where they all begin alike in front
+/// of that, the beginning is its name for our folder.
+///
+/// Pure. Whoever calls it hands over every path that the other one names.
+namespace core
+
+/// What was counted so far. `ours`: the videos we have seen, each as its root and the path below it.
+pub struct PathMappingCounts {
+    seen: u64 = 0                         // files there
+    fitting: u64 = 0                      // those of them that are ours, whatever they begin with
+    films: str = ""                       // the folder there that all films are in, and the one with all episodes
+    shows: str = ""
+    priv ours: Set<str>
+    priv roots: Vec<str>
+    priv starts: Vec<Start> = []
+    priv strange: Map<str, u64>           // files that are not ours, by each folder around them there
+}
+/// Files there that are ours when `at` is what they call this root.
+struct Start { root: str, at: str, files: u64 = 0, titles: Set<str> }
+
+@derive(Eq, Show) pub enum PathMapping {
+    Is { at: str }                        // that is what they call it
+    Several { at: Vec<str> }              // they have the same files in several places
+    Unclear                               // too few of them fit, or none
+}
+
+pub fn path_mapping_of(ours: Vec<arrtery.Place>) -> PathMappingCounts {
+    let b = PathMappingCounts { ours: Set.new(), roots: [], strange: Map.new() }
+    for p in ours {
+        if !b.roots.contains(p.root) { b.roots.push(p.root.clone()) }
+        let _ = b.ours.insert("${p.root}/${nfc(p.path)}")
+    }
+    b
+}
+
+/// They have a file at this path. Its end is looked for among ours, the longest first: "Ember (2017)/film.mkv" says more than "film.mkv".
+pub fn PathMappingCounts.saw(mut b: PathMappingCounts, path: str, kind: arrtery.Kind) -> () {
+    let mark = if !path.contains("/") && path.contains("\\") { "\\" } else { "/" }
+    let parts = path.split(mark)
+    if parts.len() < 2 { return }
+    b.seen += 1
+    let folder = std.text.join(parts.slice(0, parts.len() - 1), mark)
+    if kind == .Film { b.films = if b.films == "" { folder } else { shared_start(b.films, folder, mark) } } else { b.shows = if b.shows == "" { folder } else { shared_start(b.shows, folder, mark) } }
+    let own = parts.map({ p => nfc(p) })
+    let found = false
+    for i in 1..parts.len() {
+        let at = std.text.join(parts.slice(0, i), mark)
+        if at == "" { continue }
+        let rest = std.text.join(own.slice(i, own.len()), "/")
+        for root in b.roots.clone() {
+            if !b.ours.contains("$root/$rest") { continue }
+            found = true
+            // "D:" is the folder "D:\".
+            b.fits(root, if mark == "\\" && i == 1 { "$at\\" } else { at }, rest)
+        }
+        if found { break }
+    }
+    if found { b.fitting += 1; return }
+    for i in 1..parts.len() {
+        let at = std.text.join(parts.slice(0, i), mark)
+        if at != "" { b.strange.insert(at.clone(), (b.strange.get_cloned(at) ?? 0) + 1) }
+    }
+}
+fn PathMappingCounts.fits(mut b: PathMappingCounts, root: str, at: str, rest: str) -> () {
+    let i = b.starts.find_index({ s => s.root == root && s.at == at }) ?? {
+        b.starts.push(Start { root: root.clone(), at: at.clone(), titles: Set.new() })
+        b.starts.len() - 1
+    }
+    b.starts[i].files += 1
+    let home = home_around(if root == "films" { .Film } else { .Show }, rest)
+    let _ = b.starts[i].titles.insert(if home == "" { rest.clone() } else { home })
+}
+/// All folders that two paths begin with alike.
+fn shared_start(a: str, b: str, mark: str) -> str {
+    let (x, y) = (a.split(mark), b.split(mark))
+    let n: u64 = 0
+    while n < x.len() && n < y.len() && x[n] == y[n] { n += 1 }
+    std.text.join(x.slice(0, n), mark)
+}
+
+/// Many files of different titles have to begin alike: two libraries may both have one film in a folder of the same name.
+const ENOUGH_FILES: u64 = 5
+const ENOUGH_TITLES: u64 = 3
+/// What they call this root, when that is plain: nothing speaks for another place, or next to nothing, and most of what they have there
+/// is ours. Somebody else's library may have a film or three under the very names that ours has.
+pub fn PathMappingCounts.of(b: PathMappingCounts, root: str) -> PathMapping {
+    let some = b.starts.filter({ s => s.root == root && s.files >= ENOUGH_FILES && s.titles.len() >= ENOUGH_TITLES })
+    if some.is_empty() { return .Unclear }
+    some.sort_by({ (x: Start, y: Start) -> Ordering => y.titles.len().cmp(x.titles.len()) })
+    let first = some[0]
+    if (b.strange.get_cloned(first.at) ?? 0) > first.files { return .Unclear }
+    // One name can stand for one of our folders only.
+    if b.starts.any({ s => s.at == first.at && s.root != root && s.titles.len() * 10 > first.titles.len() }) { return .Unclear }
+    let others = b.starts.filter({ s => s.root == root && s.at != first.at && s.titles.len() * 10 > first.titles.len() })
+    if others.is_empty() { return .Is { at: first.at.clone() } }
+    let all: Vec<str> = [first.at.clone()]
+    for o in others { all.push(o.at.clone()) }
+    .Several { at: all }
+}
+
+/// Whether anything of ours is there under this name.
+pub fn PathMappingCounts.has(b: PathMappingCounts, root: str, at: str) -> bool { b.starts.any({ s => s.root == root && s.at == at }) }
+/// So few files that it may have only begun to look at its folders.
+pub fn PathMappingCounts.are_few(b: PathMappingCounts) -> bool { b.seen < MANY }
+
+/// What to say when a media server has many files and none of them is in our folders by any name. "": there is nothing to say. `named`:
+/// what our roots are called there as far as anybody knows, by their ids, and whether somebody typed that in.
+pub struct Naming { root: str, called: str, typed: bool }
+pub fn PathMappingCounts.lost(b: PathMappingCounts, server: str, ours: Vec<Naming>) -> str {
+    if b.are_few() { return "" }
+    for n in ours {
+        let what = if n.root == "films" { "films" } else { "shows" }
+        let at = b.of(n.root)
+        if at is .Several { at: places } && !places.contains(n.called) { return "$server has $what in ${places.len()} places: ${places_named(places)}. Enter the one that is your $what folder." }
+        if n.typed && at is .Is { at: other } && other != n.called { return "$server has no $what in ${n.called}. It has them in $other." }
+    }
+    // One or two may be called alike by accident.
+    if b.fitting * 20 > b.seen || b.ours.len() < ENOUGH_FILES { return "" }
+    let there: Vec<str> = []
+    if b.films != "" { there.push("films in ${b.films}") }
+    if b.shows != "" { there.push("shows in ${b.shows}") }
+    let places = if there.is_empty() { "" } else { ": ${std.text.join(there, ", ")}" }
+    "$server uses other folder names$places. Enter them here."
+}
+const MANY: u64 = 20
+fn places_named(all: Vec<str>) -> str { if all.len() < 2 { std.text.join(all, "") } else { "${std.text.join(all.slice(0, all.len() - 1), ", ")} and ${all[all.len() - 1]}" } }

@@ -4,8 +4,8 @@
 use super::naming;
 use super::questions::{Sheet, about};
 use crate::api::types::*;
-use crate::look::parts::{Button, Loud, hair, sign};
-use crate::look::{Look, icons, motion};
+use crate::theme::parts::{Button, Loud, hair, sign};
+use crate::theme::{Theme, icons, motion};
 use crate::model::Model;
 use crate::words;
 use rune::{El, Tx, col, row};
@@ -65,7 +65,7 @@ impl Model {
 }
 
 /// The question, once it is known what the videos are called.
-pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
+pub fn sheet(m: &Model, l: &Theme, t: &TitleRef, d: &Doubts) -> Sheet {
     let id = t.id;
     let head = named(&t.title, d.season);
     let tell = move |name: &str, units, m: &mut Model, tx: &mut Tx| m.settle_matches(id, vec![(name.to_owned(), units)], tx);
@@ -118,7 +118,7 @@ pub fn sheet(m: &Model, l: &Look, t: &TitleRef, d: &Doubts) -> Sheet {
 }
 
 /// One of them: what it is called, what it would be, and behind a press all that it could be.
-fn video(m: &Model, l: &Look, t: &TitleRef, v: &Unsure) -> El {
+fn video(m: &Model, l: &Theme, t: &TitleRef, v: &Unsure) -> El {
     let id = t.id;
     let key = format!("video-{}", v.name);
     let open = m.hand.is_open(&key);

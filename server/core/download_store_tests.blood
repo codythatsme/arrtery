@@ -1,0 +1,113 @@
+namespace core
+
+test "the ledger in memory keeps the laws" {
+    let p = std.sync.Shared.new_mutex(MemoryDownloads {})
+    defer std.sync.Shared.release_mutex(move p)
+    provide { DownloadStore.Memory(p) } { ledger_laws()? }
+}
+
+/// A store with a hole in it: whatever is written, at first or later, loses one thing.
+fn lose(mut o: Download, n: u64) -> () {
+    match n {
+        0 => { let _ = o.units.try_remove(0) }
+        1 => o.what = ""
+        2 => o.replaces = false
+        3 => o.source = ConnectionId { n: 0 }
+        4 => o.post = "Law"
+        5 => o.prints.truncate(1)
+        6 => o.season = .None
+        7 => o.group = ""
+        8 => o.bytes = std.num.min(o.bytes, std.i64.MAX.to_u64())
+        9 => o.holds = 1
+        10 => o.resolution = .None
+        11 => o.urgency = .Soon
+        12 => o.made = 0
+        13 => o.untold = false
+        14 => o.skip = []
+        15 => o.passwords = []
+        16 => o.taken = []
+        17 => { let _ = o.refused.try_remove(0) }
+        18 => o.unsure = []
+        19 => o.filled = []
+        20 => o.absent = 0
+        21 => o.together = false
+        22 => o.looked = 0
+        23 => o.moved = 0
+        24 => o.still = 0
+        25 => o.job = .None
+        26 => o.last_problem = .None
+        27 => o.ended = 0
+        28 => o.instead = []
+        29 => o.rivals = []
+        30 => if o.stage is .Leaving { .. } { o.stage = .Held }
+        _ => {}
+    }
+}
+const LOSSES: u64 = 31
+layer Leaky(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads>>, n: u64, later: bool): DownloadStore {
+    fn open(download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
+        let o = download.clone()
+        if !later { lose(mut o, n) }
+        std.sync.Shared.with_mutex(p) { mut p => p.open(o, payload, beside, news) }
+    }
+    fn running(downloader: Option<ConnectionId>) -> Vec<Download> {
+        std.sync.Shared.with_mutex(p) { mut p => p.downloads.filter({ o => o.is_open() && (downloader is .None || downloader == .Some(o.downloader)) }) }
+    }
+    fn get(id: DownloadId) -> Option<Download> { std.sync.Shared.with_mutex(p) { mut p => p.downloads.find({ o => o.id == id }) } }
+    fn payload(id: DownloadId) -> arrtery.Payload {
+        let found = std.sync.Shared.with_mutex(p) { mut p => p.payloads.find({ x => x.0 == id }) }
+        if found is .Some(x) { x.1.clone() } else { law_payload("") }
+    }
+    fn save(download: Download, news: Vec<News>) -> bool {
+        let o = download.clone()
+        if later { lose(mut o, n) }
+        std.sync.Shared.with_mutex(p) { mut p => p.save(o, news) }
+    }
+    fn tried(title: TitleId) -> Vec<Tried> { std.sync.Shared.with_mutex(p) { mut p => p.tried(title) } }
+    fn note(tried: Tried) -> () { std.sync.Shared.with_mutex(p) { mut p => p.notes.push(tried.clone()) } }
+    fn skip_past(id: DownloadId) -> () { std.sync.Shared.with_mutex(p) { mut p => p.last = std.num.max(p.last, id.n) } }
+    fn ends(downloader: ConnectionId, most: u64) -> Vec<Ended> { std.sync.Shared.with_mutex(p) { mut p => p.ends(downloader, most) } }
+    fn excuse(ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () { std.sync.Shared.with_mutex(p) { mut p => p.excuse(ids, now, news) } }
+    fn take_up(id: DownloadId, downloader: ConnectionId, now: u64) -> bool { std.sync.Shared.with_mutex(p) { mut p => p.take_up(id, downloader, now) } }
+}
+test "a store that forgets any one thing about a download breaks a law" {
+    let unnoticed: Vec<(u64, bool)> = []
+    for later in [false, true] { for n in 0..=LOSSES {
+        let p = std.sync.Shared.new_mutex(MemoryDownloads {})
+        let whole = true
+        provide { Leaky(p, n, later) } { try { ledger_laws()? } catch { BrokenRule { .. } | arrtery.Problem { .. } => whole = false } }
+        std.sync.Shared.release_mutex(move p)
+        if whole { unnoticed.push((n, later)) }
+    } }
+    // The last one forgets nothing, and a new download has never been on its way out.
+    assert unnoticed == [(LOSSES - 1, false), (LOSSES, false), (LOSSES, true)]
+}
+test "a post is ruled out where it failed, everywhere when it is broken, and never by its name" {
+    let (one, two) = (ConnectionId { n: 1 }, ConnectionId { n: 2 })
+    let t = Tried { title: TitleId { n: 1 }, units: [u(1), u(2)], prints: ["p", "offer:9:k"], downloader: .Some(one), end: .Beaten, at: 100 }
+    let cases: Vec<(End, bool, bool)> = [
+        (.Beaten, false, false),
+        (.Bad { fault_kind: .Missing }, true, false),
+        (.Bad { fault_kind: .Unclear }, true, false),
+        (.Bad { fault_kind: .Damaged }, true, true),
+        (.Bad { fault_kind: .Locked }, true, true),
+        (.Bad { fault_kind: .Unfit }, true, true),
+        (.Stalled, true, false),
+        (.Removed, true, true),
+        (.Cancelled, true, true),
+        (.Filed, true, true),
+        (.Unplaced, false, false),
+    ]
+    for c in cases {
+        t.end = c.0
+        assert t.rules_out(["p"], one, [u(1)], 101) == c.1
+        assert t.rules_out(["p"], two, [u(1)], 101) == c.2
+        assert !t.rules_out(["q"], one, [u(1)], 101)
+    }
+    t.end = .Stalled
+    assert !t.rules_out(["p"], one, [u(1)], 100 + 8 * DAY)
+}
+test "a pack that lacked one episode may be fetched again for the others, not for that one" {
+    let t = Tried { title: TitleId { n: 1 }, units: [u(1), u(2)], filled: [u(1)], prints: ["p"], downloader: .Some(ConnectionId { n: 1 }), end: .Filed, at: 1 }
+    assert !t.rules_out(["p"], ConnectionId { n: 1 }, [u(1)], 5) && t.rules_out(["p"], ConnectionId { n: 1 }, [u(1), u(2)], 5)
+}

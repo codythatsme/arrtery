@@ -100,7 +100,7 @@ class Ourselves:
         return [os.path.join(self.folder, d) for d in there if d.endswith("]")]
 
     def queue(self):
-        return [o for o in self.test.api("GET", "/api/orders")["now"] if o["grabber"] == self.called and o["status"] in ("ordered", "fetching") and not o["question"]]
+        return [o for o in self.test.api("GET", "/api/downloads")["now"] if o["downloader"] == self.called and o["status"] in ("ordered", "fetching") and not o["question"]]
 
     def history(self):
         return self.jobs()

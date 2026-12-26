@@ -32,14 +32,14 @@ fn Torrent.read(n: std.json.DocNode) -> Option<Torrent> {
     })
 }
 /// Asks for all of them. A list that is not all there is no list.
-fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let newer = memory.with { mut m => m.newer }
     let body = ask_facts(c, memory, "torrent_get", [fields_of(newer, FACTS[..].to_vec())])?
     // The first question may only have shown which way it wants to be asked.
     if memory.with({ mut m => m.newer }) != newer { return listen(c, memory)? }
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
     let f = facts_in(doc.root())
-    if f.get("torrents") is .None { fail snag(.Unclear, "Transmission returned no list") }
+    if f.get("torrents") is .None { fail problem(.Unclear, "Transmission returned no list") }
     let all = arrtery.gather(f, "torrents", { t => Torrent.read(t) })
     // It has no word for a full disk: each torrent stops with an error when its turn comes. So while something is still to
     // come, whether there is room is worth another question.
@@ -60,7 +60,7 @@ fn facts_in(n: std.json.DocNode) -> std.json.DocNode from { n } {
 
 /// With less than this it cannot go on.
 const NO_ROOM: u64 = 100_000_000
-fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     let r = ask(c, memory, "free_space", [text("path", s.folder)])?
     if r.no != "" { return false }
@@ -70,12 +70,12 @@ fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.We
     there != "" && (there.starts_with("-") || (std.num.parse_u64(there) ?? std.u64.MAX) < NO_ROOM)
 }
 
-fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: snag(cause, said) } }
+fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
 fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
-fn full() -> arrtery.Snag { snag(.Storage, "Transmission's disk is full or missing") }
+fn full() -> arrtery.Problem { problem(.Storage, "Transmission's disk is full or missing") }
 
 /// What is going on with it, in words. They change only when something does.
-fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Snag>) -> arrtery.State {
+fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrtery.State {
     let done = t.known && t.left == 0 && t.bytes > 0
     if t.status == 1 || t.status == 2 { return works("Checking files") }
     if done && (t.error != 3 || t.status != 0) { return .Done }
@@ -117,7 +117,7 @@ fn held_of(t: Torrent, state: arrtery.State, is_full: bool) -> torrents.Held {
     let whole = t.known && t.left == 0 && t.bytes > 0
     let enough = until_in(t.labels) is .Some(u) && (if u.theirs { t.finished } else { u.is_over(t.ratio + 5, t.shared + 60) })
     torrents.Held {
-        hash: t.hash.clone(), name: t.name.clone(), folder: t.folder.clone(), orders: torrents.orders_in(t.labels), state: state.clone(), got: t.got, bytes: t.bytes
+        hash: t.hash.clone(), name: t.name.clone(), folder: t.folder.clone(), downloads: torrents.downloads_in(t.labels), state: state.clone(), got: t.got, bytes: t.bytes
         whole, enough: whole && enough, stopped: t.status == 0, may_go_on: t.error == 3 && !is_full
     }
 }

@@ -1,9 +1,9 @@
-/// What is remembered of looking for things and fetching them, besides the orders themselves.
+/// What is remembered of looking for things and fetching them, besides the downloads themselves.
 namespace store
 
 @derive(std.Json) struct OfferDoc { key: str, title: str, kind: str, bytes: u64, posted: u64 }
 fn offer_text(o: arrtery.Offer) -> str { std.json.encode(OfferDoc { key: o.key.clone(), title: o.title.clone(), kind: o.kind.clone(), bytes: o.bytes, posted: o.posted }) }
-fn offer_in(text: str) -> arrtery.Offer fails { native.DbTrouble } {
+fn offer_in(text: str) -> arrtery.Offer fails { native.DbError } {
     let d = doc_of<OfferDoc>(text, "something that was found")?
     arrtery.Offer { key: d.key.clone(), title: d.title.clone(), kind: d.kind.clone(), bytes: d.bytes, posted: d.posted }
 }
@@ -12,15 +12,15 @@ fn offer_in(text: str) -> arrtery.Offer fails { native.DbTrouble } {
 
 @derive(Eq, Show, sql.Row) pub struct SourceState { connection: u64, mark: str, looked: u64, per_day: u64, used: u64, renews: u64 }
 /// `.None`: it was never asked anything.
-pub fn source_state(connection: u64) -> Option<SourceState> needs { native.Db } fails { native.DbTrouble } {
+pub fn source_state(connection: u64) -> Option<SourceState> needs { native.Db } fails { native.DbError } {
     native.first<SourceState>(sql"SELECT connection, mark, looked, per_day, used, renews FROM source WHERE connection = $connection")?
 }
 /// It was asked for what is new, and answered.
-pub fn keep_mark(connection: u64, mark: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn keep_mark(connection: u64, mark: str, now: u64) needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"INSERT INTO source(connection, mark, looked) SELECT id, $mark, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET mark = excluded.mark, looked = excluded.looked")?
 }
 /// It was asked `questions` more. When it counts them itself, that is what counts.
-pub fn spent(connection: u64, questions: u64, says: Option<arrtery.Spent>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn spent(connection: u64, questions: u64, says: Option<arrtery.QueryQuota>, now: u64) needs { native.Db } fails { native.DbError } {
     let s = source_state(connection)? ?? SourceState { connection, mark: "", looked: 0, per_day: 0, used: 0, renews: 0 }
     let over = s.renews <= now
     // Some sites say "no limit" with the largest number there is.
@@ -36,107 +36,107 @@ pub fn spent(connection: u64, questions: u64, says: Option<arrtery.Spent>, now: 
 // ---- what to look for
 
 /// A title in which something is wanted and not here. `changed` goes up with everything that happens around it.
-@derive(Copy, Eq, Show, sql.Row) pub struct Sought { id: u64, changed: u64 }
-pub fn sought() -> Vec<Sought> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<Sought>(sql"SELECT t.id, t.changed FROM title t WHERE t.removed IS NULL AND (
-        (EXISTS (SELECT 1 FROM want w WHERE w.title = t.id AND w.answer = 'approved') AND EXISTS (SELECT 1 FROM unit u WHERE u.title = t.id AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)))
+@derive(Copy, Eq, Show, sql.Row) pub struct WantedTitle { id: u64, changed: u64 }
+pub fn sought() -> Vec<WantedTitle> needs { native.Db } fails { native.DbError } {
+    native.rows<WantedTitle>(sql"SELECT t.id, t.changed FROM title t WHERE t.removed IS NULL AND (
+        (EXISTS (SELECT 1 FROM request w WHERE w.title = t.id AND w.answer = 'approved') AND EXISTS (SELECT 1 FROM unit u WHERE u.title = t.id AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)))
         OR t.id IN (SELECT u.title FROM again a JOIN unit u ON u.id = a.unit)) ORDER BY t.id")?
 }
-pub fn keep_hunts(all: Vec<core.Hunt>) needs { native.Db } fails { native.DbTrouble } {
+pub fn keep_search_records(all: Vec<core.SearchRecord>) needs { native.Db } fails { native.DbError } {
     if all.is_empty() { return }
     native.write { mut tx =>
         for h in all {
             // A unit may have gone while somebody was asked about it.
-            tx.run(sql"INSERT INTO hunt(unit, looked, tries, found, asks, said, until, turn, would) SELECT id, ${h.looked}, ${h.tries}, ${h.found}, ${h.asks}, ${h.said}, ${h.until}, ${h.turn}, ${h.would} FROM unit WHERE id = ${h.unit.n}
+            tx.run(sql"INSERT INTO search_record(unit, looked, tries, found, asks, said, until, turn, would) SELECT id, ${h.looked}, ${h.tries}, ${h.found}, ${h.asks}, ${h.said}, ${h.until}, ${h.turn}, ${h.would} FROM unit WHERE id = ${h.unit.n}
                 ON CONFLICT(unit) DO UPDATE SET looked = excluded.looked, tries = excluded.tries, found = excluded.found, asks = excluded.asks, said = excluded.said, until = excluded.until, turn = excluded.turn, would = excluded.would")?
         }
     }?
 }
 /// Whatever was looked for since then is looked for again: somebody can be asked now who could not be before.
-pub fn look_again_since(at: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"UPDATE hunt SET looked = 0, until = 0 WHERE looked > 0 AND looked >= $at AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = hunt.unit)")?
+pub fn look_again_since(at: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"UPDATE search_record SET looked = 0, until = 0 WHERE looked > 0 AND looked >= $at AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = search_record.unit)")?
 }
 /// Something was said about these, so what is known of them is looked at again now.
-pub fn look_soon(units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+pub fn look_soon(units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     if units.is_empty() { return }
     let ids = units.map({ u => u.n })
-    let _ = native.run(sql"UPDATE hunt SET looked = 0, until = 0, asks = 0 WHERE unit IN ${sql.list(ids)}")?
+    let _ = native.run(sql"UPDATE search_record SET looked = 0, until = 0, asks = 0 WHERE unit IN ${sql.list(ids)}")?
 }
 /// What the owner just asked for is looked for at once, whether or not it is out.
-pub fn want_early(title: core.TitleId) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"UPDATE want SET early = 1 WHERE title = ${title.n} AND answer = 'approved' AND who = (SELECT id FROM requester WHERE owner = 1)")?
+pub fn search_early(title: core.TitleId) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"UPDATE request SET early = 1 WHERE title = ${title.n} AND answer = 'approved' AND who = (SELECT id FROM requester WHERE owner = 1)")?
 }
 /// These are given up. Only somebody who asks later brings them back.
-pub fn give_up_units(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn give_up_units(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
     if units.is_empty() { return }
     let ids = units.map({ u => u.n })
     native.write { mut tx =>
-        tx.run(sql"UPDATE unit SET let_go = max($now, coalesce((SELECT max(w.at) FROM want w WHERE w.title = unit.title), 0)) WHERE id IN ${sql.list(ids)}")?
+        tx.run(sql"UPDATE unit SET let_go = max($now, coalesce((SELECT max(w.at) FROM request w WHERE w.title = unit.title), 0)) WHERE id IN ${sql.list(ids)}")?
         for t in tx.column<u64>(sql"SELECT DISTINCT title FROM unit WHERE id IN ${sql.list(ids)}")? { no_other_in(mut tx, core.TitleId { n: t }, units)? }
     }?
 }
 /// No other copy of these is wanted any more, whatever was said before. What is here stays.
-pub fn no_other(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+pub fn no_other(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     if !units.is_empty() { native.write { mut tx => no_other_in(mut tx, title, units)? }? }
 }
-fn no_other_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+fn no_other_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     if units.is_empty() { return }
     tx.run(sql"DELETE FROM again WHERE unit IN ${sql.list(units.map({ u => u.n }))}")?
     unpick_in(mut tx, title, units)?
 }
 /// These are here, and somebody wants another copy of them.
-pub fn want_again(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn want_again(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx => for u in units {
         tx.run(sql"INSERT INTO again(unit, at) SELECT id, $now FROM unit WHERE id = ${u.n} ON CONFLICT(unit) DO UPDATE SET at = excluded.at")?
-        tx.run(sql"UPDATE hunt SET looked = 0, until = 0, turn = 0 WHERE unit = ${u.n}")?
+        tx.run(sql"UPDATE search_record SET looked = 0, until = 0, turn = 0 WHERE unit = ${u.n}")?
     } }?
 }
-pub fn title_of(unit: core.UnitId) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+pub fn title_of(unit: core.UnitId) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } {
     let found = native.column<u64>(sql"SELECT u.title FROM unit u JOIN title t ON t.id = u.title WHERE u.id = ${unit.n} AND t.removed IS NULL")?
     if found.get_cloned(0) is .Some(n) { .Some(core.TitleId { n }) } else { .None }
 }
 /// What every title goes by, once for each of its names.
 @derive(Eq, Show, sql.Row) pub struct Called { title: u64, words: str }
-pub fn all_names() -> Vec<Called> needs { native.Db } fails { native.DbTrouble } {
+pub fn all_names() -> Vec<Called> needs { native.Db } fails { native.DbError } {
     native.rows<Called>(sql"SELECT f.title, f.words FROM facts f JOIN title t ON t.id = f.title WHERE t.removed IS NULL UNION SELECT a.title, a.words FROM alias a JOIN title t ON t.id = a.title WHERE t.removed IS NULL")?
 }
 
 /// A folder or video in a root of which nobody knows yet what it is. `asked`: only the owner can say. `isnt`: the numbers of what they said
 /// that it is not.
-@derive(Eq, Show) pub struct Stranger { id: u64, called: str, asked: bool, isnt: Vec<arrtery.Pair> = [] }
-@derive(sql.Row) struct StrangerRow { id: u64, folder: str, name: str, path: str, asked: bool, isnt: str }
-pub fn strangers(root: str) -> Vec<Stranger> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<StrangerRow>(sql"SELECT n.id, n.folder, n.name, min(f.path) AS path, n.asked IS NOT NULL AS asked, n.isnt FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.root = $root AND n.left IS NULL AND n.title IS NULL GROUP BY n.id ORDER BY n.id")?
-        .map({ r => Stranger { id: r.id, called: core.name_of(if r.folder == "" || r.name != "" { r.path } else { r.folder }), asked: r.asked, isnt: pairs_of(std.json.decode<Vec<PairDoc>>(r.isnt) ?? []) } })
+@derive(Eq, Show) pub struct UnknownItem { id: u64, called: str, asked: bool, isnt: Vec<arrtery.Pair> = [] }
+@derive(sql.Row) struct UnknownItemRow { id: u64, folder: str, name: str, path: str, asked: bool, isnt: str }
+pub fn unknown_items(root: str) -> Vec<UnknownItem> needs { native.Db } fails { native.DbError } {
+    native.rows<UnknownItemRow>(sql"SELECT n.id, n.folder, n.name, min(f.path) AS path, n.asked IS NOT NULL AS asked, n.isnt FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE n.root = $root AND n.left IS NULL AND n.title IS NULL GROUP BY n.id ORDER BY n.id")?
+        .map({ r => UnknownItem { id: r.id, called: core.name_of(if r.folder == "" || r.name != "" { r.path } else { r.folder }), asked: r.asked, isnt: pairs_of(std.json.decode<Vec<PairDoc>>(r.isnt) ?? []) } })
 }
 
 /// Nobody has found out anything about it since.
-pub fn is_strange(s: Stranger) -> bool needs { native.Db } fails { native.DbTrouble } {
-    native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE id = ${s.id} AND left IS NULL AND title IS NULL AND (asked IS NOT NULL) = ${s.asked}")? > 0
+pub fn is_strange(s: UnknownItem) -> bool needs { native.Db } fails { native.DbError } {
+    native.value<u64>(sql"SELECT count(*) FROM unmatched_folder WHERE id = ${s.id} AND left IS NULL AND title IS NULL AND (asked IS NOT NULL) = ${s.asked}")? > 0
 }
 
 // ---- what names mean
 
 @derive(sql.Row) struct HabitRow { crew: str, how: str }
-pub fn habits(title: core.TitleId) -> Vec<core.Habit> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<HabitRow>(sql"SELECT crew, how FROM habit WHERE title = ${title.n}")?.map({ r => core.Habit { crew: r.crew.clone(), how: r.how.clone() } })
+pub fn habits(title: core.TitleId) -> Vec<core.NumberingRule> needs { native.Db } fails { native.DbError } {
+    native.rows<HabitRow>(sql"SELECT crew, how FROM habit WHERE title = ${title.n}")?.map({ r => core.NumberingRule { crew: r.crew.clone(), how: r.how.clone() } })
 }
 /// Keeps what one answer says about all that the same people write. Other names of theirs need no answer any more.
-pub fn keep_habit(title: core.TitleId, h: core.Habit, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn keep_habit(title: core.TitleId, h: core.NumberingRule, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         tx.run(sql"INSERT INTO habit(title, crew, how, at) VALUES (${title.n}, ${h.crew}, ${h.how}, $now) ON CONFLICT(title, crew) DO UPDATE SET how = excluded.how, at = excluded.at")?
         for name in tx.column<str>(sql"SELECT name FROM unsure WHERE title = ${title.n}")? { if core.crew_of(name) == h.crew { tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $name")? } }
     }?
 }
 /// Nobody has to be asked about a post any more when everything it could be is here, or nobody wants it.
-pub fn drop_names(title: core.TitleId, names: Vec<str>) needs { native.Db } fails { native.DbTrouble } {
+pub fn drop_names(title: core.TitleId, names: Vec<str>) needs { native.Db } fails { native.DbError } {
     if names.is_empty() { return }
     native.write { mut tx => for n in names { tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $n")? } }?
 }
 /// A question about a name, wherever it is asked.
 @derive(Eq, Show) pub struct AskedName { id: u64, title: core.TitleId, name: str, said: str, could_be: Vec<core.UnitId>, at: u64 }
 @derive(sql.Row) struct AskedRow { id: u64, title: u64, name: str, said: str, units: str, at: u64 }
-pub fn asked_names() -> Vec<AskedName> needs { native.Db } fails { native.DbTrouble } {
+pub fn asked_names() -> Vec<AskedName> needs { native.Db } fails { native.DbError } {
     let out: Vec<AskedName> = []
     for r in native.rows<AskedRow>(sql"SELECT u.id, u.title, u.name, u.said, u.units, u.at FROM unsure u JOIN title t ON t.id = u.title WHERE t.removed IS NULL ORDER BY u.id")? {
         out.push(AskedName { id: r.id, title: core.TitleId { n: r.title }, name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)?, at: r.at })
@@ -147,94 +147,94 @@ pub fn asked_names() -> Vec<AskedName> needs { native.Db } fails { native.DbTrou
 // ---- what the owner picked, and what arrtery would like
 
 /// `instead`: the files it takes the place of, as the owner saw them when they chose.
-pub struct Pick { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.Old>, at: u64, tries: u64, next: u64 }
+pub struct Pick { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.ReplacedFile>, at: u64, tries: u64, next: u64 }
 @derive(sql.Row) struct PickRow { id: u64, title: u64, units: str, source: u64, offer: str, instead: str, at: u64, tries: u64, next: u64 }
 /// Whatever was picked for these before gives way: the last word counts.
-pub fn pick(title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.Old>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn pick(title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, instead: Vec<core.ReplacedFile>, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         unpick_in(mut tx, title, units)?
         let _ = tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${title.n}, ${ids_text(units)}, ${source.n}, ${offer_text(offer)}, ${std.json.encode(old_docs(instead))}, $now)")?
     }?
 }
 @derive(sql.Row) struct UnitsRow { id: u64, units: str }
-fn unpick_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+fn unpick_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     for r in tx.rows<UnitsRow>(sql"SELECT id, units FROM pick WHERE title = ${title.n}")? { if unit_ids_in(r.units)?.any({ u => units.contains(u) }) { tx.run(sql"DELETE FROM pick WHERE id = ${r.id}")? } }
 }
 /// The owner does not want what they picked for these any more.
-pub fn unpick(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+pub fn unpick(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     if native.value<u64>(sql"SELECT count(*) FROM pick WHERE title = ${title.n}")? > 0 { native.write { mut tx => unpick_in(mut tx, title, units)? }? }
 }
 /// It could not be had, and nobody is to blame for that. `said`: why, for the page of its title.
-pub fn pick_waits(id: u64, said: str, next: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn pick_waits(id: u64, said: str, next: u64) needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"UPDATE pick SET tries = tries + 1, said = $said, next = $next WHERE id = $id")?
 }
-pub fn picks() -> Vec<Pick> needs { native.Db } fails { native.DbTrouble } {
+pub fn picks() -> Vec<Pick> needs { native.Db } fails { native.DbError } {
     let out: Vec<Pick> = []
     for r in native.rows<PickRow>(sql"SELECT id, title, units, source, offer, instead, at, tries, next FROM pick ORDER BY id")? {
         out.push(Pick { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, instead: olds_in(r.instead)?, at: r.at, tries: r.tries, next: r.next })
     }
     out
 }
-pub fn drop_pick(id: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM pick WHERE id = $id")? }
+pub fn drop_pick(id: u64) needs { native.Db } fails { native.DbError } { let _ = native.run(sql"DELETE FROM pick WHERE id = $id")? }
 
-pub struct Suggested { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, look: Option<core.Look>, why: str, made: u64, instead: Vec<core.Old> = [] }
-@derive(sql.Row) struct SuggestedRow { id: u64, title: u64, units: str, source: u64, offer: str, look: Option<str>, why: str, made: u64, instead: str }
-fn SuggestedRow.read(r: SuggestedRow) -> Suggested fails { native.DbTrouble } {
-    Suggested { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, look: look_of(r.look), why: r.why.clone(), made: r.made, instead: olds_in(r.instead)? }
+pub struct Suggested { id: u64, title: core.TitleId, units: Vec<core.UnitId>, source: core.ConnectionId, offer: arrtery.Offer, resolution: Option<core.Resolution>, why: str, made: u64, instead: Vec<core.ReplacedFile> = [] }
+@derive(sql.Row) struct SuggestedRow { id: u64, title: u64, units: str, source: u64, offer: str, resolution: Option<str>, why: str, made: u64, instead: str }
+fn SuggestedRow.read(r: SuggestedRow) -> Suggested fails { native.DbError } {
+    Suggested { id: r.id, title: core.TitleId { n: r.title }, units: unit_ids_in(r.units)?, source: core.ConnectionId { n: r.source }, offer: offer_in(r.offer)?, resolution: resolution_of(r.resolution), why: r.why.clone(), made: r.made, instead: olds_in(r.instead)? }
 }
 /// Whether any of the files it would take the place of is still what it was when it was suggested.
-pub fn Suggested.holds(s: Suggested, files: Vec<core.File>) -> bool { s.instead.is_empty() || files.any({ f => s.instead.any({ o => o.is(f) && o.look == f.look }) }) }
-@derive(sql.Row) struct SaidRow { units: str, look: Option<str>, answer: Option<u64> }
+pub fn Suggested.holds(s: Suggested, files: Vec<core.File>) -> bool { s.instead.is_empty() || files.any({ f => s.instead.any({ o => o.is(f) && o.resolution == f.resolution }) }) }
+@derive(sql.Row) struct SaidRow { units: str, resolution: Option<str>, answer: Option<u64> }
 /// Whether the owner was asked about these before, and about something no less sharp.
-fn SaidRow.settles(r: SaidRow, s: Suggested) -> bool fails { native.DbTrouble } {
+fn SaidRow.settles(r: SaidRow, s: Suggested) -> bool fails { native.DbError } {
     let before = unit_ids_in(r.units)?
-    let sharper = s.look is .Some(l) && (if look_of(r.look) is .Some(b) { core.step_of(l) > core.step_of(b) } else { true })
+    let sharper = s.resolution is .Some(l) && (if resolution_of(r.resolution) is .Some(b) { core.step_of(l) > core.step_of(b) } else { true })
     !sharper && s.units.any({ u => before.contains(u) })
 }
 /// False: the owner was asked about these already, and it is no better than what they were asked about.
-pub fn suggest(s: Suggested) -> bool needs { native.Db } fails { native.DbTrouble } {
+pub fn suggest(s: Suggested) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         // What was suggested in the place of a file that is another one now is about nothing any more.
         let files = files_where(mut tx, sql"f.title = ${s.title.n}")?
-        for r in tx.rows<SuggestedRow>(sql"SELECT id, title, units, source, offer, look, why, made, instead FROM suggestion WHERE title = ${s.title.n} AND answer IS NULL")? {
+        for r in tx.rows<SuggestedRow>(sql"SELECT id, title, units, source, offer, resolution, why, made, instead FROM suggestion WHERE title = ${s.title.n} AND answer IS NULL")? {
             if !r.read()?.holds(files) { tx.run(sql"DELETE FROM suggestion WHERE id = ${r.id}")? }
         }
-        for r in tx.rows<SaidRow>(sql"SELECT units, look, answer FROM suggestion WHERE title = ${s.title.n} AND (answer IS NULL OR answer = 0)")? {
+        for r in tx.rows<SaidRow>(sql"SELECT units, resolution, answer FROM suggestion WHERE title = ${s.title.n} AND (answer IS NULL OR answer = 0)")? {
             if r.settles(s)? { return false }
         }
-        tx.run(sql"INSERT INTO suggestion(title, units, source, offer, look, why, made, instead) VALUES (${s.title.n}, ${ids_text(s.units)}, ${s.source.n}, ${offer_text(s.offer)}, ${look_word(s.look)}, ${s.why}, ${s.made}, ${std.json.encode(old_docs(s.instead))})")?
+        tx.run(sql"INSERT INTO suggestion(title, units, source, offer, resolution, why, made, instead) VALUES (${s.title.n}, ${ids_text(s.units)}, ${s.source.n}, ${offer_text(s.offer)}, ${resolution_word(s.resolution)}, ${s.why}, ${s.made}, ${std.json.encode(old_docs(s.instead))})")?
         true
     }?
 }
 /// Those that wait for an answer, the newest first.
-pub fn suggestions() -> Vec<Suggested> needs { native.Db } fails { native.DbTrouble } {
+pub fn suggestions() -> Vec<Suggested> needs { native.Db } fails { native.DbError } {
     let out: Vec<Suggested> = []
-    for r in native.rows<SuggestedRow>(sql"SELECT s.id, s.title, s.units, s.source, s.offer, s.look, s.why, s.made, s.instead FROM suggestion s JOIN title t ON t.id = s.title WHERE s.answer IS NULL AND t.removed IS NULL ORDER BY s.id DESC")? { out.push(r.read()?) }
+    for r in native.rows<SuggestedRow>(sql"SELECT s.id, s.title, s.units, s.source, s.offer, s.resolution, s.why, s.made, s.instead FROM suggestion s JOIN title t ON t.id = s.title WHERE s.answer IS NULL AND t.removed IS NULL ORDER BY s.id DESC")? { out.push(r.read()?) }
     out
 }
 /// `.None`: it is not waiting for an answer. A yes is a pick from then on, in the same step.
-pub fn answer_suggestion(id: u64, yes: bool, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+pub fn answer_suggestion(id: u64, yes: bool, now: u64) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        let .Some(r) = tx.first<SuggestedRow>(sql"SELECT id, title, units, source, offer, look, why, made, instead FROM suggestion WHERE id = $id AND answer IS NULL")? else { return .None }
+        let .Some(r) = tx.first<SuggestedRow>(sql"SELECT id, title, units, source, offer, resolution, why, made, instead FROM suggestion WHERE id = $id AND answer IS NULL")? else { return .None }
         tx.run(sql"UPDATE suggestion SET answer = $yes, answered = $now WHERE id = $id")?
         if yes { tx.run(sql"INSERT INTO pick(title, units, source, offer, instead, at) VALUES (${r.title}, ${r.units}, ${r.source}, ${r.offer}, ${r.instead}, $now)")? }
         Option.Some(core.TitleId { n: r.title })
     }?
 }
 /// What was suggested for these is settled another way.
-pub fn drop_suggestions(units: Vec<core.UnitId>) needs { native.Db } fails { native.DbTrouble } {
+pub fn drop_suggestions(units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     for s in suggestions()? { if s.units.any({ u => units.contains(u) }) { let _ = native.run(sql"DELETE FROM suggestion WHERE id = ${s.id}")? } }
 }
 
 // ---- jobs nobody ordered
 
-pub fn strays_settled(grabber: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT job FROM stray WHERE grabber = $grabber")? }
-pub fn settle_stray(grabber: u64, job: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let _ = native.run(sql"INSERT INTO stray(grabber, job, at) VALUES ($grabber, $job, $now) ON CONFLICT(grabber, job) DO NOTHING")?
+pub fn untracked_downloads_settled(downloader: u64) -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT job FROM untracked_download WHERE downloader = $downloader")? }
+pub fn settle_untracked_download(downloader: u64, job: str, now: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT INTO untracked_download(downloader, job, at) VALUES ($downloader, $job, $now) ON CONFLICT(downloader, job) DO NOTHING")?
 }
-/// Those that its grabber does not have any more need not be remembered.
-pub fn tidy_strays(grabber: u64, there: Vec<str>) needs { native.Db } fails { native.DbTrouble } {
-    let gone = strays_settled(grabber)?.filter({ j => !there.contains(j) })
+/// Those that its downloader does not have any more need not be remembered.
+pub fn tidy_untracked_downloads(downloader: u64, there: Vec<str>) needs { native.Db } fails { native.DbError } {
+    let gone = untracked_downloads_settled(downloader)?.filter({ j => !there.contains(j) })
     if gone.is_empty() { return }
-    native.write { mut tx => for j in gone { tx.run(sql"DELETE FROM stray WHERE grabber = $grabber AND job = $j")? } }?
+    native.write { mut tx => for j in gone { tx.run(sql"DELETE FROM untracked_download WHERE downloader = $downloader AND job = $j")? } }?
 }

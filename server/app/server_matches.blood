@@ -1,0 +1,99 @@
+/// What a media server takes our videos for, and what it calls the folders they are in. It mostly knows what every file is, and somebody
+/// may have put right what it had wrong, so it is asked when there are videos that arrtery cannot name: all of it once, and what came
+/// since a few times more. What it says is evidence, and `find_out` weighs it. Where each file lies is in the same answers.
+namespace app
+
+/// Runs beside `watch_server`, with a layer and a time of its own: a large library takes a minute or two to say.
+fn learn(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } {
+    let (next, fails): (u64, u64) = (0, 0)
+    while ActiveStreams.rest(1_000) {
+        try {
+            if !v.goes_on()? { return }
+            let ms = std.sys.Clock.now() / 1_000_000
+            if ms < next { continue }
+            next = ms + v.pace(15_000, 1_000)
+            let _ = store.server_state(v.id)?
+            store.seek_names(v.id, v.sign())?
+            // Which of its files are ours shows when our folders were gone through.
+            if store.still_looking()? { continue }
+            let names = store.wants_names(v.id, Now.seconds())?
+            if !names && !store.wants_held(v.id, Now.seconds())? { continue }
+            match learn_all(v, names)? {
+                .Ok(_) => { fails = 0 }
+                .Err(s) => {
+                    if is_stopping(s.said) { return }
+                    fails += 1
+                    next = ms + v.after_trouble(fails + 3, 3_600_000)
+                }
+            }
+        } catch { native.DbError { said, .. } => {
+            log_error("Asking ${v.name} what it takes your videos for: $said")
+            next = std.sys.Clock.now() / 1_000_000 + 30_000
+        } }
+    }
+}
+/// How many of our files it knows. `names`: nobody knows yet what it calls our folders. What goes wrong is no news: whoever watches there
+/// notices, and says so.
+fn learn_all(v: ConnectionConfig, names: bool) -> Result<u64, arrtery.Problem> needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    // Something in it may be more than arrtery can read. Then only that is left alone, and not the server.
+    let what = "what ${v.id} has"
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(arrtery.Problem { cause: .Unclear, said: "Skipped, caused crashes" }) }
+    let (began, after, count): (u64, str, u64) = (Now.seconds(), "", 0)
+    let b = core.path_mapping_of(store.all_videos()?)
+    loop {
+        Deadline.have(60)
+        let got = try arrtery.MediaServer.held(after)
+        match got {
+            .Err(s) => {
+                store.asked_about(0, what)?
+                return .Err(s.clone())
+            }
+            .Ok(p) => {
+                count += store.keep_held(v.id, p.files, began)?
+                for t in p.there { b.saw(t.path, t.kind) }
+                if p.more == "" || p.more == after { break }
+                after = p.more.clone()
+            }
+        }
+        // It is somebody's server, and people watch there.
+        if !ActiveStreams.rest(v.pace(200, 5)) || !v.goes_on()? {
+            store.asked_about(0, what)?
+            return .Err(arrtery.Problem { cause: .Offline, said: "No longer needed" })
+        }
+    }
+    store.asked_about(0, what)?
+    // By another name than until now everything begins once more, and then there is more of ours.
+    if (names || count == 0) && settle_names(v, b)? { return .Ok(count) }
+    if count == 0 { return .Ok(0) }
+    let open = store.all_held(v.id, began)?
+    if open > 0 {
+        log_info("${v.name} knows something about $open ${if open == 1 { "question" } else { "questions" }} that arrtery had. It looks at them once more.")
+        LibrarySignals.wake(.Reader)
+        ChangeFeed.changed(["recognition"])
+    }
+    .Ok(count)
+}
+
+/// Keeps what it calls our folders, now that all its files were looked through, or what to tell the owner. True: arrtery goes by another
+/// name from now on.
+fn settle_names(v: ConnectionConfig, b: core.PathMappingCounts) -> bool needs { native.Db, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let (found, ours): (Vec<arrtery.Root>, Vec<core.Naming>) = ([], [])
+    let roots = store.roots()?
+    for r in roots {
+        let (called, typed) = (name_typed(v.settings, r.id), true)
+        if called == "" { called = v.found.lookup(r.id) ?? r.path; typed = false }
+        match b.of(r.id) {
+            .Is { at } => found.push(arrtery.Root { id: r.id.clone(), theirs: at.clone() })
+            // A few files are enough for a name that is there already. And it may be about to look at everything anew, and then there are
+            // only a few of all.
+            _ => if b.has(r.id, called) || (b.are_few() && v.found.contains(r.id)) { found.push(arrtery.Root { id: r.id.clone(), theirs: called.clone() }) }
+        }
+        ours.push(core.Naming { root: r.id.clone(), called, typed })
+    }
+    let was = store.lost_there(v.id)?
+    let lost = b.lost(v.name, ours)
+    let news = store.keep_names(v.id, found, ours.filter({ n => n.typed }).map({ n => n.root.clone() }), lost, Now.seconds())?
+    if news { for r in roots { if found.find({ f => f.id == r.id }) is .Some(f) && f.theirs != r.path && name_typed(v.settings, r.id) == "" { log_info("${v.name} calls ${r.path} “${f.theirs}”") } } }
+    if news || lost != was { ChangeFeed.changed(["connections", "health"]) }
+    news
+}

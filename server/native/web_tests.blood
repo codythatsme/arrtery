@@ -18,17 +18,17 @@ fn open_site() -> (std.sys.IoChild, Ports) needs { std.sys.Process } fails { std
     (move child, ports)
 }
 
-fn get(port: u64, path: str) -> arrtery.Ask { arrtery.Ask { url: "http://localhost:$port/$path" } }
-fn seen(a: arrtery.Answer) -> Seen fails { std.Malformed } { std.json.decode_bytes<Seen>(a.body) catch { _ => fail std.Malformed { at: 0 } } }
+fn get(port: u64, path: str) -> arrtery.WebRequest { arrtery.WebRequest { url: "http://localhost:$port/$path" } }
+fn seen(a: arrtery.WebResponse) -> Seen fails { std.Malformed } { std.json.decode_bytes<Seen>(a.body) catch { _ => fail std.Malformed { at: 0 } } }
 fn sent(s: Seen, name: str) -> Vec<str> { [h.value.clone() for h in s.headers if h.key == name] }
 
-/// The snag, or one that says it worked. No snag may hold what is after the `?`, a user's name or a header.
-fn snag_of(ask: arrtery.Ask) -> arrtery.Snag needs { arrtery.Web } {
+/// The problem, or one that says it worked. No problem may hold what is after the `?`, a user's name or a header.
+fn problem_of(ask: arrtery.WebRequest) -> arrtery.Problem needs { arrtery.Web } {
     let hidden = ask.clone()
     hidden.headers.push(arrtery.Pair { key: "X-Key", value: "s3cret" })
     match (try arrtery.Web.send(hidden)) {
-        .Ok(a) => arrtery.Snag { cause: .Unclear, said: "it worked: ${a.status}" }
-        .Err(s) => if s.said.contains("s3cret") { arrtery.Snag { cause: .Unclear, said: "it told the secret" } } else { s.clone() }
+        .Ok(a) => arrtery.Problem { cause: .Unclear, said: "it worked: ${a.status}" }
+        .Err(s) => if s.said.contains("s3cret") { arrtery.Problem { cause: .Unclear, said: "it told the secret" } } else { s.clone() }
     }
 }
 
@@ -43,7 +43,7 @@ test "what is asked is what arrives, and the answer comes back whole" {
             assert a.header("content-type") == .Some("application/json") && a.header("x-empty") == .Some("")
             assert sent(s, "user-agent") == ["arrtery"] && sent(s, "content-type").is_empty() && sent(s, "expect").is_empty()
             let body = std.bytes.of_str("{\"a\":1}")
-            let post = arrtery.Ask { method: "POST", body, headers: [
+            let post = arrtery.WebRequest { method: "POST", body, headers: [
                 arrtery.Pair { key: "X-Key", value: "one two" }
                 arrtery.Pair { key: "X-None", value: "" }
                 arrtery.Pair { key: "User-Agent", value: "somebody" }
@@ -53,8 +53,8 @@ test "what is asked is what arrives, and the answer comes back whole" {
             assert p.method == "POST" && p.body == "{\"a\":1}"
             assert sent(p, "x-key") == ["one two"] && sent(p, "x-none") == [""] && sent(p, "user-agent") == ["somebody"]
             assert sent(p, "content-length") == ["7"] && sent(p, "content-type").is_empty()
-            for method in ["PUT", "DELETE", "PATCH"] { assert seen(arrtery.Web.send(arrtery.Ask { method: method.clone(), ..get(at.plain, "echo") })?)?.method == method }
-            let head = arrtery.Web.send(arrtery.Ask { method: "HEAD", ..get(at.plain, "echo") })?
+            for method in ["PUT", "DELETE", "PATCH"] { assert seen(arrtery.Web.send(arrtery.WebRequest { method: method.clone(), ..get(at.plain, "echo") })?)?.method == method }
+            let head = arrtery.Web.send(arrtery.WebRequest { method: "HEAD", ..get(at.plain, "echo") })?
             assert head.status == 200 && head.body.is_empty() && head.header("content-length") is .Some(_)
             // One connection served them all.
             assert seen(arrtery.Web.send(get(at.plain, "echo"))?)?.visits == 1
@@ -82,17 +82,17 @@ test "every call ends in time" {
             assert arrtery.Web.send(get(at.plain, "slow?seconds=0.2"))?.status == 200
             for path in ["slow?seconds=30&key=s3cret", "drip"] {
                 let began = std.sys.Clock.now()
-                let s = snag_of(arrtery.Ask { wait_ms: 1_100, ..get(at.plain, path) })
+                let s = problem_of(arrtery.WebRequest { wait_ms: 1_100, ..get(at.plain, path) })
                 let took = (std.sys.Clock.now() - began) / 1_000_000
-                assert s == arrtery.Snag { cause: .Offline, said: "localhost:${at.plain} took longer than a second" }
+                assert s == arrtery.Problem { cause: .Offline, said: "localhost:${at.plain} took longer than a second" }
                 assert took >= 1_000 && took < 3_000
             }
             // Six short waits are one long one.
             let began = std.sys.Clock.now()
-            assert snag_of(arrtery.Ask { wait_ms: 1_100, ..get(at.plain, "hops?left=5&seconds=0.5") }).said == "localhost:${at.plain} took longer than a second"
+            assert problem_of(arrtery.WebRequest { wait_ms: 1_100, ..get(at.plain, "hops?left=5&seconds=0.5") }).said == "localhost:${at.plain} took longer than a second"
             assert (std.sys.Clock.now() - began) / 1_000_000 < 2_000
             // No time at all is not all the time in the world.
-            assert snag_of(arrtery.Ask { wait_ms: 0, ..get(at.plain, "slow?seconds=30") }).cause == .Offline
+            assert problem_of(arrtery.WebRequest { wait_ms: 0, ..get(at.plain, "slow?seconds=30") }).cause == .Offline
         }
     }
 }
@@ -103,16 +103,16 @@ test "an answer is never longer than what is wanted, packed or not" {
         defer site.abort()
         provide { Curl(.OnlyThisMachine, "") } {
             assert arrtery.Web.send(get(at.plain, "huge?mb=3"))?.body.len() == 3_145_728
-            assert snag_of(arrtery.Ask { most: 2_097_152, ..get(at.plain, "huge?mb=1000") }).said == "localhost:${at.plain} sent more than 2 MB"
+            assert problem_of(arrtery.WebRequest { most: 2_097_152, ..get(at.plain, "huge?mb=1000") }).said == "localhost:${at.plain} sent more than 2 MB"
             let packed = arrtery.Web.send(get(at.plain, "packed?bytes=100000"))?
             assert packed.body == Vec.filled(100_000, 'z')
             assert packed.header("content-encoding") is .None && packed.header("content-length") is .None && packed.header("x-kept") is .Some(_)
-            assert arrtery.Web.send(arrtery.Ask { most: 100_000, ..get(at.plain, "packed?bytes=100000") })?.body.len() == 100_000
-            assert snag_of(arrtery.Ask { most: 99_999, ..get(at.plain, "packed?bytes=100000") }).cause == .Unclear
+            assert arrtery.Web.send(arrtery.WebRequest { most: 100_000, ..get(at.plain, "packed?bytes=100000") })?.body.len() == 100_000
+            assert problem_of(arrtery.WebRequest { most: 99_999, ..get(at.plain, "packed?bytes=100000") }).cause == .Unclear
             // 50 MB in 50 kB.
-            assert snag_of(arrtery.Ask { most: 1_000_000, ..get(at.plain, "packed?bytes=50000000") }).said.contains("sent more than")
-            assert arrtery.Web.send(arrtery.Ask { most: 0, ..get(at.plain, "status?is=204") })?.status == 204
-            assert snag_of(get(at.plain, "heads")).cause == .Unclear
+            assert problem_of(arrtery.WebRequest { most: 1_000_000, ..get(at.plain, "packed?bytes=50000000") }).said.contains("sent more than")
+            assert arrtery.Web.send(arrtery.WebRequest { most: 0, ..get(at.plain, "status?is=204") })?.status == 204
+            assert problem_of(get(at.plain, "heads")).cause == .Unclear
         }
     }
 }
@@ -123,39 +123,39 @@ test "redirects are followed a little way, and keys stay with whom they were mea
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             assert arrtery.Web.send(get(at.plain, "hops?left=5"))?.body == std.bytes.of_str("arrived")
-            assert snag_of(get(at.plain, "hops?left=6")) == arrtery.Snag { cause: .Setup, said: "localhost:${at.plain} redirects too often" }
+            assert problem_of(get(at.plain, "hops?left=6")) == arrtery.Problem { cause: .Setup, said: "localhost:${at.plain} redirects too often" }
             let key = arrtery.Pair { key: "X-Key", value: "s3cret" }
             let own = arrtery.Pair { key: "Accept", value: "text/xml" }
             // To another page of the same website everything goes along.
-            let near = seen(arrtery.Web.send(arrtery.Ask { headers: [key.clone(), own.clone()], ..get(at.plain, "to?url=/echo") })?)?
+            let near = seen(arrtery.Web.send(arrtery.WebRequest { headers: [key.clone(), own.clone()], ..get(at.plain, "to?url=/echo") })?)?
             assert sent(near, "x-key") == ["s3cret"] && sent(near, "accept") == ["text/xml"]
             // To another website only what anybody may read.
-            let far = arrtery.Ask { headers: [key, own], ..get(at.plain, "to?url=http://localhost:${at.other}/echo") }
+            let far = arrtery.WebRequest { headers: [key, own], ..get(at.plain, "to?url=http://localhost:${at.other}/echo") }
             let there = seen(arrtery.Web.send(far)?)?
             assert sent(there, "x-key").is_empty() && sent(there, "accept") == ["text/xml"]
             // Not even when that one sends it on to another page of its own.
-            let on = arrtery.Ask { headers: far.headers.clone(), ..get(at.plain, "to?url=http://localhost:${at.other}/to%3Furl%3D/echo") }
+            let on = arrtery.WebRequest { headers: far.headers.clone(), ..get(at.plain, "to?url=http://localhost:${at.other}/to%3Furl%3D/echo") }
             let beyond = seen(arrtery.Web.send(on)?)?
             assert beyond.path == "/echo" && sent(beyond, "x-key").is_empty() && sent(beyond, "accept") == ["text/xml"]
             // A form that was taken is followed by reading a page; one to be sent again is, but only at home.
             let form = std.bytes.of_str("name=s3cret")
-            let taken = seen(arrtery.Web.send(arrtery.Ask { method: "POST", body: form.clone(), ..get(at.plain, "to?status=302&url=/echo") })?)?
+            let taken = seen(arrtery.Web.send(arrtery.WebRequest { method: "POST", body: form.clone(), ..get(at.plain, "to?status=302&url=/echo") })?)?
             assert taken.method == "GET" && taken.body == ""
             for method in ["PUT", "DELETE"] {
-                let read = seen(arrtery.Web.send(arrtery.Ask { method: method.clone(), body: form.clone(), ..get(at.plain, "to?status=303&url=/echo") })?)?
+                let read = seen(arrtery.Web.send(arrtery.WebRequest { method: method.clone(), body: form.clone(), ..get(at.plain, "to?status=303&url=/echo") })?)?
                 assert read.method == "GET" && read.body == ""
             }
-            let again = seen(arrtery.Web.send(arrtery.Ask { method: "POST", body: form.clone(), ..get(at.plain, "to?status=307&url=/echo") })?)?
+            let again = seen(arrtery.Web.send(arrtery.WebRequest { method: "POST", body: form.clone(), ..get(at.plain, "to?status=307&url=/echo") })?)?
             assert again.method == "POST" && again.body == "name=s3cret"
-            let handed = arrtery.Web.send(arrtery.Ask { method: "POST", body: form, ..get(at.plain, "to?status=307&url=http://localhost:${at.other}/echo") })?
+            let handed = arrtery.Web.send(arrtery.WebRequest { method: "POST", body: form, ..get(at.plain, "to?status=307&url=http://localhost:${at.other}/echo") })?
             assert handed.status == 307 && handed.header("location") is .Some(_)
             // Up to https, never down from it.
             assert arrtery.Web.send(get(at.plain, "to?url=https://localhost:${at.good}/echo"))?.status == 200
-            let down = arrtery.Ask { url: "https://localhost:${at.good}/to?url=http://localhost:${at.plain}/echo" }
-            assert snag_of(down).said.contains("from https to http")
+            let down = arrtery.WebRequest { url: "https://localhost:${at.good}/to?url=http://localhost:${at.plain}/echo" }
+            assert problem_of(down).said.contains("from https to http")
             let long_way = "http://localhost:${at.plain}/to?url=https://localhost:${at.good}/to%3Furl%3Dhttp://localhost:${at.plain}/echo"
-            assert snag_of(arrtery.Ask { url: long_way }).said.contains("from https to http")
-            assert snag_of(get(at.plain, "to?url=http://")).said.contains("invalid address")
+            assert problem_of(arrtery.WebRequest { url: long_way }).said.contains("from https to http")
+            assert problem_of(get(at.plain, "to?url=http://")).said.contains("invalid address")
             // Neither is opened. Who asked hears where it would have led.
             for elsewhere in ["file:///etc/hosts", "magnet:?xt=urn:btih:a1", "MAGNET:?xt=urn:btih:a1"] {
                 let a = arrtery.Web.send(get(at.plain, "to?url=${elsewhere.replace("?", "%3F")}"))?
@@ -173,7 +173,7 @@ test "nobody outside sends arrtery to something at home" {
             // An open connection to the one inside, which must not be used either.
             assert arrtery.Web.send(get(at.other, "echo"))?.status == 200
             C.web_far_port(at.plain.to_i32())
-            let s = snag_of(get(at.plain, "to?url=http://localhost:${at.other}/goform/restart"))
+            let s = problem_of(get(at.plain, "to?url=http://localhost:${at.other}/goform/restart"))
             assert s.cause == .Setup && s.said == "Blocked redirect to localhost:${at.other} in your own network"
             assert !std.text.from_utf8_lossy(arrtery.Web.send(get(at.other, "heard"))?.body).split(" ").contains("/goform/restart")
             // One at home may, and so may somebody outside who stays outside.
@@ -193,25 +193,25 @@ test "a certificate must be good, in date, for that name, and from someone trust
         let (site, at) = open_site()?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
-            assert arrtery.Web.send(arrtery.Ask { url: "https://localhost:${at.good}/echo" })?.status == 200
+            assert arrtery.Web.send(arrtery.WebRequest { url: "https://localhost:${at.good}/echo" })?.status == 200
             for (port, said) in [
                 (at.old, "Certificate of localhost:${at.old} has expired. Check this server's clock too.")
                 (at.elsewhere, "Certificate of localhost:${at.elsewhere} is for another name")
                 (at.stranger, "Certificate of localhost:${at.stranger} is not trusted")
                 (at.plain, "localhost:${at.plain} does not support https. Check the address.")
-            ] { assert snag_of(arrtery.Ask { url: "https://localhost:$port/echo?k=s3cret" }) == arrtery.Snag { cause: .Setup, said: said.clone() } }
+            ] { assert problem_of(arrtery.WebRequest { url: "https://localhost:$port/echo?k=s3cret" }) == arrtery.Problem { cause: .Setup, said: said.clone() } }
         }
         // What was broken long ago is not even offered: 0304 is TLS 1.3, and 0303 is 1.2.
         provide { Curl(.OnlyThisMachine, at.trust) } {
-            assert snag_of(arrtery.Ask { url: "https://localhost:${at.eavesdrop}/" }).cause != .Unclear
+            assert problem_of(arrtery.WebRequest { url: "https://localhost:${at.eavesdrop}/" }).cause != .Unclear
             assert std.text.from_utf8_lossy(arrtery.Web.send(get(at.plain, "offered"))?.body) == "0303 0304"
         }
         // And with what the system trusts, the good one is a stranger too.
         provide { Curl(.OnlyThisMachine, "") } {
-            assert snag_of(arrtery.Ask { url: "https://localhost:${at.good}/echo" }).said.contains("is not trusted")
+            assert problem_of(arrtery.WebRequest { url: "https://localhost:${at.good}/echo" }).said.contains("is not trusted")
         }
         provide { Curl(.OnlyThisMachine, "/no/such/file.pem") } {
-            assert snag_of(arrtery.Ask { url: "https://localhost:${at.good}/echo" }).said.starts_with("No trusted certificates")
+            assert problem_of(arrtery.WebRequest { url: "https://localhost:${at.good}/echo" }).said.starts_with("No trusted certificates")
         }
     }
 }
@@ -222,26 +222,26 @@ test "a server of one's own is known by its key when nobody vouches for it" {
         defer site.abort()
         provide { Curl(.OnlyThisMachine, at.trust) } {
             for (port, why) in [(at.stranger, "is not trusted"), (at.old, "has expired"), (at.elsewhere, "is for another name")] {
-                let ask = arrtery.Ask { url: "https://localhost:$port/echo?mine=$port" }
+                let ask = arrtery.WebRequest { url: "https://localhost:$port/echo?mine=$port" }
                 // Only who asks for it hears the fingerprint: for a public address it would be bad advice.
-                let usual = snag_of(ask)
+                let usual = problem_of(ask)
                 assert usual.said.contains(why) && !usual.said.contains("sha256//")
-                assert snag_of(arrtery.Ask { trust: .Own, ..ask.clone() }).said == "${usual.said} · Fingerprint ${at.print}"
-                let mine = arrtery.Ask { trust: .Key { print: at.print.clone() }, ..ask.clone() }
+                assert problem_of(arrtery.WebRequest { trust: .Own, ..ask.clone() }).said == "${usual.said} · Fingerprint ${at.print}"
+                let mine = arrtery.WebRequest { trust: .Key { print: at.print.clone() }, ..ask.clone() }
                 assert seen(arrtery.Web.send(mine)?)?.path == "/echo?mine=$port"
                 // That it was believed once is nothing to anybody else, not even over a connection that is still open.
-                assert snag_of(ask).said.contains(why)
+                assert problem_of(ask).said.contains(why)
             }
             // Somebody else answers there: not a word is said to him, however good his certificate is.
             let other = arrtery.Trust.Key { print: "sha256//${"A".repeat(43)}=" }
             for port in [at.good, at.stranger] {
-                let s = snag_of(arrtery.Ask { trust: other.clone(), url: "https://localhost:$port/echo?not=his" })
+                let s = problem_of(arrtery.WebRequest { trust: other.clone(), url: "https://localhost:$port/echo?not=his" })
                 assert s.cause == .Setup && s.said.contains("changed. Trust the new one only if") && s.said.ends_with(" · Fingerprint ${at.print}")
             }
             // It goes for this server only, and not for whoever it sends us on to.
-            let on = arrtery.Ask { trust: .Key { print: at.print.clone() }, url: "https://localhost:${at.stranger}/to?url=https://localhost:${at.old}/echo" }
-            assert snag_of(on).said.contains("has expired")
-            for bad in ["", "sha256//", "s3cret", "/etc/hosts", "${at.print};${at.print}"] { assert snag_of(arrtery.Ask { trust: .Key { print: bad.clone() }, url: "https://localhost:${at.good}/echo?not=his" }).said.starts_with("Enter a fingerprint") }
+            let on = arrtery.WebRequest { trust: .Key { print: at.print.clone() }, url: "https://localhost:${at.stranger}/to?url=https://localhost:${at.old}/echo" }
+            assert problem_of(on).said.contains("has expired")
+            for bad in ["", "sha256//", "s3cret", "/etc/hosts", "${at.print};${at.print}"] { assert problem_of(arrtery.WebRequest { trust: .Key { print: bad.clone() }, url: "https://localhost:${at.good}/echo?not=his" }).said.starts_with("Enter a fingerprint") }
             let heard = std.text.from_utf8_lossy(arrtery.Web.send(get(at.plain, "heard"))?.body)
             assert heard.contains("mine=${at.old}") && !heard.contains("not=his")
         }
@@ -257,19 +257,19 @@ test "whatever goes wrong is said in words, without a secret" {
         let (site, at) = open_site()?
         defer site.abort()
         provide { Curl(.OnlyThisMachine, "") } {
-            assert snag_of(arrtery.Ask { url: "http://s3cret:s3cret@localhost:${at.shut}/s3cret?k=s3cret#s3cret" }) == arrtery.Snag { cause: .Offline, said: "localhost:${at.shut} is not responding" }
-            assert snag_of(get(at.gibberish, "")) == arrtery.Snag { cause: .Setup, said: "localhost:${at.gibberish} is not a web server" }
-            for path in ["half", "nothing"] { assert snag_of(get(at.plain, path)) == arrtery.Snag { cause: .Offline, said: "localhost:${at.plain} closed the connection. Try https:// in the address." } }
+            assert problem_of(arrtery.WebRequest { url: "http://s3cret:s3cret@localhost:${at.shut}/s3cret?k=s3cret#s3cret" }) == arrtery.Problem { cause: .Offline, said: "localhost:${at.shut} is not responding" }
+            assert problem_of(get(at.gibberish, "")) == arrtery.Problem { cause: .Setup, said: "localhost:${at.gibberish} is not a web server" }
+            for path in ["half", "nothing"] { assert problem_of(get(at.plain, path)) == arrtery.Problem { cause: .Offline, said: "localhost:${at.plain} closed the connection. Try https:// in the address." } }
             for url in ["", "s3cret", "localhost/s3cret", "file:///etc/hosts", "ftp://s3cret/", "http://", "http://a b/", "http://a\0b/", "http:// s3cret"] {
-                assert snag_of(arrtery.Ask { url: url.clone() }) == arrtery.Snag { cause: .Setup, said: NO_ADDRESS }
+                assert problem_of(arrtery.WebRequest { url: url.clone() }) == arrtery.Problem { cause: .Setup, said: NO_ADDRESS }
             }
             for h in [
                 arrtery.Pair { key: "X", value: "a\r\nX-Admin: 1" }
                 arrtery.Pair { key: "X\n", value: "a" }
                 arrtery.Pair { key: "X: a", value: "a" }
                 arrtery.Pair { key: "", value: "a" }
-            ] { assert (try arrtery.Web.send(arrtery.Ask { headers: [h.clone()], ..get(at.plain, "echo") })) is .Err(arrtery.Snag { cause: .Setup, .. }) }
-            assert snag_of(arrtery.Ask { method: "GET / HTTP/1.1\r\nX: 1\r\n\r\nGET", ..get(at.plain, "echo") }).cause == .Setup
+            ] { assert (try arrtery.Web.send(arrtery.WebRequest { headers: [h.clone()], ..get(at.plain, "echo") })) is .Err(arrtery.Problem { cause: .Setup, .. }) }
+            assert problem_of(arrtery.WebRequest { method: "GET / HTTP/1.1\r\nX: 1\r\n\r\nGET", ..get(at.plain, "echo") }).cause == .Setup
         }
     }
 }
@@ -280,11 +280,11 @@ test "a development build talks to this machine and nobody else" {
         defer site.abort()
         provide { Curl(.OnlyThisMachine, "") } {
             // Addresses set aside for examples: if the check failed, nobody would be there either.
-            let s = snag_of(arrtery.Ask { url: "http://192.0.2.1/?k=s3cret", wait_ms: 3_000 })
+            let s = problem_of(arrtery.WebRequest { url: "http://192.0.2.1/?k=s3cret", wait_ms: 3_000 })
             assert s.cause == .Setup && s.said.starts_with("Development build: 192.0.2.1 is not on this machine")
-            assert snag_of(arrtery.Ask { url: "http://[2001:db8::1]:8080/", wait_ms: 3_000 }).said.contains("[2001:db8::1]:8080 is not on this machine")
-            assert snag_of(arrtery.Ask { wait_ms: 3_000, ..get(at.plain, "to?url=http://192.0.2.1/") }).said.contains("192.0.2.1 is not on this machine")
-            for name in ["127.0.0.1", "localhost", "127.1"] { assert arrtery.Web.send(arrtery.Ask { url: "http://$name:${at.plain}/echo" })?.status == 200 }
+            assert problem_of(arrtery.WebRequest { url: "http://[2001:db8::1]:8080/", wait_ms: 3_000 }).said.contains("[2001:db8::1]:8080 is not on this machine")
+            assert problem_of(arrtery.WebRequest { wait_ms: 3_000, ..get(at.plain, "to?url=http://192.0.2.1/") }).said.contains("192.0.2.1 is not on this machine")
+            for name in ["127.0.0.1", "localhost", "127.1"] { assert arrtery.Web.send(arrtery.WebRequest { url: "http://$name:${at.plain}/echo" })?.status == 200 }
         }
         // A connection from before was not checked, so it is not used again when only this machine will do.
         provide { Curl(.Anywhere, "") } { for _ in 0..2 { assert seen(arrtery.Web.send(get(at.other, "echo"))?)?.visits == 1 } }
@@ -300,7 +300,7 @@ test "many tasks at once each get their own answer" {
         provide { Curl(.OnlyThisMachine, "") } {
             let wrong = std.tasks.par_map([i for i in 0..60u64], { i => {
                 let url = "http://localhost:${if i % 2 == 0 { at.plain } else { at.other }}/echo?i=$i"
-                match (try arrtery.Web.send(arrtery.Ask { url })) {
+                match (try arrtery.Web.send(arrtery.WebRequest { url })) {
                     .Ok(a) => if std.text.from_utf8_lossy(a.body).contains("/echo?i=$i\"") { "" } else { "$i got another's answer" }
                     .Err(s) => "$i: ${s.said}"
                 }
@@ -325,14 +325,14 @@ test "when arrtery is told to stop, nobody waits for a slow website" {
         provide { Curl(.OnlyThisMachine, "") } {
             let began = std.sys.Clock.now()
             let s = scope {
-                let slow = fork { snag_of(get(at.plain, "slow?seconds=20")) }
+                let slow = fork { problem_of(get(at.plain, "slow?seconds=20")) }
                 until_visited_twice(at)
                 hang_up()
                 slow.join_ok()
             }
-            assert s == arrtery.Snag { cause: .Offline, said: "arrtery is stopping" }
+            assert s == arrtery.Problem { cause: .Offline, said: "arrtery is stopping" }
             assert std.sys.Clock.now() - began < 3_000_000_000
-            assert snag_of(get(at.plain, "echo")).said == "arrtery is stopping"
+            assert problem_of(get(at.plain, "echo")).said == "arrtery is stopping"
         }
     }
 }

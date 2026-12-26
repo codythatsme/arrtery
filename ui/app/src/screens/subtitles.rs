@@ -7,8 +7,8 @@ use super::title::TEXT;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Maybe, credit};
-use crate::look::parts::{Button, Loud, chip, chips, dots, empty, hair, notice, sign};
-use crate::look::{Look, icons};
+use crate::theme::parts::{Button, Loud, chip, chips, dots, empty, hair, notice, sign};
+use crate::theme::{Theme, icons};
 use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row};
@@ -96,7 +96,7 @@ fn where_from(t: &Track) -> String {
         (false, true) => "From arrtery".into(),
         (false, false) => "Separate file".into(),
     }];
-    if t.for_deaf {
+    if t.for_sdh {
         out.push("with sound descriptions".into());
     }
     if t.foreign_only {
@@ -112,7 +112,7 @@ fn named(language: &str) -> String {
 }
 
 /// What there is to read for one unit, what is missing and why, and what can be done about it.
-pub fn block(m: &Model, l: &Look, t: &TitleDetail, u: &Unit, now: i64) -> Option<El> {
+pub fn block(m: &Model, l: &Theme, t: &TitleDetail, u: &Unit, now: i64) -> Option<El> {
     let file = u.file.as_ref()?;
     let (title, unit) = (t.title.id, u.id);
     let what = u.episode.map_or_else(|| t.title.title.clone(), |n| format!("episode {n}"));
@@ -221,7 +221,7 @@ pub fn in_short(t: &TitleDetail) -> String {
 
 // ---- pages behind it
 
-pub fn view(m: &Model, l: &Look, now: i64) -> El {
+pub fn view(m: &Model, l: &Theme, now: i64) -> El {
     let page = match m.titled(&m.route) {
         None => {
             let failed = m.route.title().and_then(|id| m.title.get(&id)).and_then(|t| t.failed.as_ref());
@@ -236,7 +236,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 }
 
 /// Which languages this title should have: the usual ones, or some of its own.
-fn languages(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+fn languages(m: &Model, l: &Theme, t: &TitleDetail) -> Page {
     let id = t.title.id;
     let was = t.languages.own.then(|| t.languages.subtitles.clone());
     let own = m.asking.own.unwrap_or(t.languages.own);
@@ -280,7 +280,7 @@ fn languages(m: &Model, l: &Look, t: &TitleDetail) -> Page {
 const MOST: usize = 6;
 
 /// All there are for one unit in one language, with why they are or are not the ones.
-fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
+fn choose(m: &Model, l: &Theme, t: &TitleDetail, unit: u64, now: i64) -> Page {
     let season = t.seasons.iter().find(|s| s.units.iter().any(|u| u.id == unit));
     let it = t.unit.iter().chain(season.iter().flat_map(|s| &s.units)).find(|u| u.id == unit);
     let mut why = vec![t.title.title.clone()];
@@ -298,8 +298,8 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             });
         }
         Some(s) => {
-            if let Some(snag) = &s.snag {
-                body = body.child(notice(l, "snag", None, &snag.said));
+            if let Some(problem) = &s.problem {
+                body = body.child(notice(l, "problem", None, &problem.said));
             }
             if s.looking {
                 let words = l.soft("Searching").shrink();
@@ -307,7 +307,7 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             } else if let Some(at) = s.at {
                 why.push(format!("searched {}", words::ago(at, m.clock, now)));
             }
-            if s.found.is_empty() && !s.looking && s.snag.is_none() {
+            if s.found.is_empty() && !s.looking && s.problem.is_none() {
                 body = body.child(empty(l, "None available"));
             }
             for (title, is) in
@@ -346,7 +346,7 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
 }
 
 /// The languages that are wanted, and a way to all others.
-fn which(m: &Model, l: &Look, t: &TitleDetail, on: &str, unit: u64) -> El {
+fn which(m: &Model, l: &Theme, t: &TitleDetail, on: &str, unit: u64) -> El {
     let turn = move |code: String| {
         move |m: &mut Model| {
             m.asking.language = Some(code.clone());
@@ -372,7 +372,7 @@ fn which(m: &Model, l: &Look, t: &TitleDetail, on: &str, unit: u64) -> El {
     chips("Language", answers)
 }
 
-fn one(m: &Model, l: &Look, title: u64, unit: u64, x: &Subtitle) -> El {
+fn one(m: &Model, l: &Theme, title: u64, unit: u64, x: &Subtitle) -> El {
     let best = x.verdict == Verdict::Best;
     let (words, loud) = match x.verdict {
         Verdict::Best => ("Take", Loud::Main),
@@ -389,7 +389,7 @@ fn one(m: &Model, l: &Look, title: u64, unit: u64, x: &Subtitle) -> El {
     });
     let mark = matches!(x.verdict, Verdict::Best | Verdict::Here).then(|| sign(&icons::CHECK, 22.0, l.c.ink));
     let said = if best { l.strong(x.said.clone()) } else { l.body(x.said.clone()) };
-    let from = if x.for_deaf { format!("{} · with sound descriptions", x.source) } else { x.source.clone() };
+    let from = if x.for_sdh { format!("{} · with sound descriptions", x.source) } else { x.source.clone() };
     let text = col()
         .grow(1.0)
         .shrink()

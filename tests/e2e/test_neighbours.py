@@ -56,7 +56,7 @@ class Unreadable(Neighbours):
         self.look_again()
         # Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
         for root, name in (("films", film), ("tv", show + "/Season 02")):
-            said = self.eventually(lambda: self.health(root)["snag"], what="a word about " + name)["said"]
+            said = self.eventually(lambda: self.health(root)["problem"], what="a word about " + name)["said"]
             self.assertIn("Cannot read “{}”".format(name), said)
         self.eventually(lambda: [n for n in self.news() if "Library read" in n and "2 unreadable" in n])
         # Somebody asks for them, and for something else.
@@ -64,14 +64,14 @@ class Unreadable(Neighbours):
         self.ready(self.ask_for("copperwing"))
         for id, which, name in ((ids[0], "", film), (ids[1], "2x01", show + "/Season 02")):
             self.eventually(lambda: "Folder “{}” is unreadable".format(name) in (self.units(id)[which]["said"] or ""), what=name)
-        self.never(lambda: [o for o in self.orders()["now"] if o["title"]["id"] in ids], wait=4)
+        self.never(lambda: [o for o in self.downloads()["now"] if o["title"]["id"] in ids], wait=4)
         self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
         # Whoever looks after the folders lets arrtery read them. It finds out by itself, long before six hours have passed.
         for d in closed:
             os.chmod(d, 0o755)
         self.mock("clock", advance="2m")
         self.eventually(lambda: self.units(ids[0])[""]["status"] == "here" and self.units(ids[1])["2x01"]["status"] == "here", wait=40)
-        self.eventually(lambda: not self.health("films")["snag"] and not self.health("tv")["snag"])
+        self.eventually(lambda: not self.health("films")["problem"] and not self.health("tv")["problem"])
         self.assertEqual([p for p in self.added() if "Copperwing" not in p], [])
 
     def test_a_drawer_that_cannot_be_read_may_hold_whatever_somebody_asks_for(self):
@@ -80,7 +80,7 @@ class Unreadable(Neighbours):
         self.mock("shelve", folder=self.films, titles=["gravelmouth"], kind="film")
         kids = self.shut(self.films, "Kids")
         self.look_again()
-        self.assertIn("Cannot read “Kids”", self.eventually(lambda: self.health("films")["snag"])["said"])
+        self.assertIn("Cannot read “Kids”", self.eventually(lambda: self.health("films")["problem"])["said"])
         id = self.ask_for("slow-thunder")
         q = self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], what="a question")[0]
         self.assertEqual((q["files"], q["count"], q["id"]), (["Kids"], 1, "bfilms"))
@@ -110,7 +110,7 @@ class Unreadable(Neighbours):
         self.api("POST", "/api/questions/" + q["id"], {"go_on": True})
         self.assertIs(said()["go_on"], True)
         self.ready(other)
-        self.assertIn("Cannot read", self.health("films")["snag"]["said"])
+        self.assertIn("Cannot read", self.health("films")["problem"]["said"])
         self.ready(self.ask_for("marrow-and-tin"))
         self.api("POST", "/api/questions/" + q["id"], {"go_on": True}, status=404)
 
@@ -125,9 +125,9 @@ class Unreadable(Neighbours):
         self.shut(self.tv, show, "Season 02")
         self.shut(self.tv, show, "Extras", "more")
         self.look_again()
-        self.ready(self.ask_for("kettle-and-co", want="season", season=1), "1x02")
+        self.ready(self.ask_for("kettle-and-co", monitor="season", season=1), "1x02")
         self.assertEqual({os.path.dirname(f) for f in self.on_disk(self.tv) if "S01E02" in f}, {show + "/Season 01"})
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
 
 
 class Beside(Neighbours):
@@ -142,7 +142,7 @@ class Beside(Neighbours):
         # An hour later the other program has found both, and calls them what it likes.
         self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100000)
         self.put(self.tv, show + "/Season 02/Kettle & Co. - S02E05 - Name WEBDL-1080p.mkv", size)
-        film, series = self.ask_for("copperwing"), self.ask_for("kettle-and-co", want="season", season=2)
+        film, series = self.ask_for("copperwing"), self.ask_for("kettle-and-co", monitor="season", season=2)
         self.ready(film)
         self.ready(series, "2x05")
         self.assertEqual(self.added(), {})
@@ -166,19 +166,19 @@ class Beside(Neighbours):
     def test_what_comes_while_ours_is_on_its_way_is_not_put_beside_it(self):
         self.usenet.set(seconds=6)
         id = self.ask_for("copperwing")
-        self.eventually(lambda: self.orders()["now"] and self.orders()["now"][0]["status"] == "fetching")
+        self.eventually(lambda: self.downloads()["now"] and self.downloads()["now"][0]["status"] == "fetching")
         self.put(self.films, "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100000)
-        self.eventually(lambda: self.orders()["now"] == [] and self.units(id)[""]["status"] == "here", wait=60)
+        self.eventually(lambda: self.downloads()["now"] == [] and self.units(id)[""]["status"] == "here", wait=60)
         self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
         # And what was fetched for nothing does not stay behind.
         self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
 
     def on_the_way(self, *ids):
-        self.eventually(lambda: {o["title"]["id"] for o in self.orders()["now"]} == set(ids), what="all of them to be on their way")
+        self.eventually(lambda: {o["title"]["id"] for o in self.downloads()["now"]} == set(ids), what="all of them to be on their way")
 
     def nothing_came_twice(self, *ids):
         """Nothing is on its way any more, and what lies in the folders are the copies that others put there."""
-        self.eventually(lambda: self.orders()["now"] == [] and all(self.one(i)["status"] == "here" for i in ids), wait=90, what="the end of all of it")
+        self.eventually(lambda: self.downloads()["now"] == [] and all(self.one(i)["status"] == "here" for i in ids), wait=90, what="the end of all of it")
         self.assertEqual([f for f in self.on_disk(self.films) + self.on_disk(self.tv) if "-GRP" not in f], [])
         self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] != "name"], [])
 
@@ -194,7 +194,7 @@ class Beside(Neighbours):
         """Both were asked for the same thing, and the other program was faster. It writes a number into the names of its folders,
         leaves out the year, or cannot write a colon."""
         self.usenet.set(seconds=6)
-        ids = [self.ask_for("copperwing"), self.ask_for("slow-thunder-2"), self.ask_for("kettle-and-co", want="season", season=1)]
+        ids = [self.ask_for("copperwing"), self.ask_for("slow-thunder-2"), self.ask_for("kettle-and-co", monitor="season", season=1)]
         self.on_the_way(*ids)
         self.theirs(self.films, "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv", "Slow Thunder 2 Slightly Faster (2016)/Slow.Thunder.2.Slightly.Faster.2016.1080p-GRP.mkv")
         self.theirs(self.tv, *self.eight("Kettle & Co (2009) {tvdb-1}/Season 1"))
@@ -203,12 +203,12 @@ class Beside(Neighbours):
     def test_when_both_begin_with_another_season_the_show_lies_in_one_folder(self):
         """One list feeds both. arrtery has nothing of the show yet, and what the other program files says which folder is its own."""
         self.usenet.set(seconds=6)
-        id = self.ask_for("kettle-and-co", want="season", season=1)
+        id = self.ask_for("kettle-and-co", monitor="season", season=1)
         self.on_the_way(id)
         there = "Kettle & Co (2009) {tvdb-1}"
         self.theirs(self.tv, *[there + "/Season 2/Kettle & Co - S02E{:02d} - x WEBDL-1080p-GRP.mkv".format(e) for e in range(1, 9)])
         self.ready(id, "1x08")
-        self.eventually(lambda: self.orders()["now"] == [], wait=60)
+        self.eventually(lambda: self.downloads()["now"] == [], wait=60)
         self.assertEqual({f.split("/")[0] for f in self.on_disk(self.tv)}, {there})
         self.assertEqual(len(self.on_disk(self.tv)), 16)
 
@@ -217,20 +217,20 @@ class Beside(Neighbours):
         self.usenet.set(seconds=6)
         self.look_again()
         self.api("POST", "/api/recognition", {"do": "stop"})
-        film, show = self.ask_for("copperwing"), self.ask_for("kettle-and-co", want="season", season=1)
+        film, show = self.ask_for("copperwing"), self.ask_for("kettle-and-co", monitor="season", season=1)
         self.on_the_way(film, show)
         self.theirs(self.films, "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv")
         self.theirs(self.tv, *["Kettle & Co (2009) {{tvdb-1}}/Season 2/Kettle & Co - S02E{:02d} - x WEBDL-1080p-GRP.mkv".format(e) for e in range(1, 9)])
         self.ready(show, "1x08")
         self.eventually(lambda: "recognising is paused" in (self.units(film)[""]["said"] or ""), wait=30, what="why it waits")
         self.api("POST", "/api/recognition", {"do": "go"})
-        self.eventually(lambda: self.orders()["now"] == [] and self.units(film)[""]["status"] == "here", wait=60)
+        self.eventually(lambda: self.downloads()["now"] == [] and self.units(film)[""]["status"] == "here", wait=60)
         self.assertEqual([f for f in self.on_disk(self.films) if "-GRP" not in f], [])
 
     @a_program      # one that goes on with what it has. arrtery's own engine rests.
     def test_nor_when_arrtery_dry_ran_meanwhile(self):
         self.usenet.set(seconds=6)
-        id = self.ask_for("kettle-and-co", want="season", season=1)
+        id = self.ask_for("kettle-and-co", monitor="season", season=1)
         self.eventually(self.usenet.queue, what="the downloader to have it")
         self.api("PUT", "/api/dry-run", {"only": True})
         self.theirs(self.tv, *self.eight("Kettle & Co/Season 1"))
@@ -249,7 +249,7 @@ class Beside(Neighbours):
             os.symlink(os.path.join(away, show), os.path.join(self.tv, f))
         self.look_again()
         self.eventually(lambda: self.recognition()["known"] > 5)
-        self.ready(self.ask_for("kettle-and-co", want="season", season=1), "1x02")
+        self.ready(self.ask_for("kettle-and-co", monitor="season", season=1), "1x02")
         self.assertEqual(len([f for f in self.on_disk(away) if "S01E02" in f]), 1)
 
     def test_copies_that_somebody_trades_are_no_question(self):
@@ -274,32 +274,32 @@ class Beside(Neighbours):
 
     def test_a_show_whose_folder_got_another_name_is_not_torn_in_two(self):
         self.usenet.set(seconds=1)
-        id = self.ask_for("kettle-and-co", want="season", season=1)
+        id = self.ask_for("kettle-and-co", monitor="season", season=1)
         self.ready(id, "1x01")
-        self.eventually(lambda: self.orders()["now"] == [], wait=60)
+        self.eventually(lambda: self.downloads()["now"] == [], wait=60)
         had = self.on_disk(self.tv)
         self.assertTrue(all(f.startswith(KETTLE + "/") for f in had), had)
         self.look_again()
         named = KETTLE + " {tvdb-900020}"
         os.rename(os.path.join(self.tv, KETTLE), os.path.join(self.tv, named))
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "season", "season": 2})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "season", "season": 2})
         self.ready(id, "2x01")
-        self.eventually(lambda: self.orders()["now"] == [], wait=60)
+        self.eventually(lambda: self.downloads()["now"] == [], wait=60)
         self.assertEqual({f.split("/")[0] for f in self.on_disk(self.tv)}, {named})
         self.assertGreater(len(self.on_disk(self.tv)), len(had))
 
-    def ask_in_vain(self, title, **want):
+    def ask_in_vain(self, title, **more):
         """Nobody has it, and arrtery knows that before anything else happens."""
         for p in self.mock("posts?title=" + title):
             self.mock("posts/" + p["id"], sites="")
-        id = self.ask_for(title, **want)
+        id = self.ask_for(title, **more)
         self.eventually(lambda: self.units(id)["1x08"]["said"] == "None available", what="it to be looked for")
         return id
 
     def test_a_show_that_another_program_files_stays_in_its_folder(self):
         """arrtery was asked for it while no site had any, and the other program was faster with all but the last one."""
         self.usenet.set(seconds=1)
-        id = self.ask_in_vain("sable-junction", want="season", season=1)
+        id = self.ask_in_vain("sable-junction", monitor="season", season=1)
         for e in range(1, 8):
             self.put(self.tv, "Sable Junction (2022) {{tvdb-1}}/Season 1/Sable Junction - S01E{:02d} - x WEBDL-1080p.mkv".format(e), 100000 + e)
         self.look_again()
@@ -332,9 +332,9 @@ class Beside(Neighbours):
         """arrtery brought the first one and has a folder for it. The other program does the rest in its own, and what comes after
         that does not go into two."""
         self.usenet.set(seconds=1)
-        id = self.ask_for("sable-junction", want="none")
+        id = self.ask_for("sable-junction", monitor="none")
         units = self.eventually(lambda: self.units(id) and self.units(id).get("1x01") and self.units(id))
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": units["1x01"]["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": units["1x01"]["id"]})
         self.ready(id, "1x01")
         ours = self.on_disk(self.tv)
         self.assertEqual([f.split("/")[0] for f in ours], ["Sable Junction (2022)"])
@@ -342,7 +342,7 @@ class Beside(Neighbours):
             self.put(self.tv, "Sable Junction (2022) {{tvdb-1}}/Season 01/Sable Junction - S01E{:02d} - x WEBDL-1080p.mkv".format(e), 100000 + e)
         self.look_again()
         self.eventually(lambda: self.units(id)["1x04"]["status"] == "here")
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": units["1x05"]["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": units["1x05"]["id"]})
         self.ready(id, "1x05")
         self.assertEqual([f.split("/")[0] for f in self.on_disk(self.tv) if "S01E05" in f], ["Sable Junction (2022) {tvdb-1}"])
 

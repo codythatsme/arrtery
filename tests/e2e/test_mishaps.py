@@ -33,7 +33,7 @@ class Killed(Fetching):
 
     def test_again_and_again_while_a_season_comes_in(self):
         self.usenet.set(seconds=2)
-        id = self.ask_for("moth-department", want="season", season=2)
+        id = self.ask_for("moth-department", monitor="season", season=2)
         film = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id) and self.one(film)["about"])
         for i in range(14):
@@ -48,7 +48,7 @@ class Killed(Fetching):
 
 
 class Theirs(Fetching):
-    """What the client has besides our orders, and what it loses."""
+    """What the client has besides our downloads, and what it loses."""
     def by_hand(self, name, **more):
         """Somebody adds a download to the client themselves."""
         p = self.mock("posts/new", **dict(dict(name=name, title="copperwing", group="THEIRS", bytes=6000000000, posted="2026-06-01"), **more))
@@ -60,46 +60,46 @@ class Theirs(Fetching):
         self.assertTrue(a.json["status"], a)
         return p
 
-    def strays(self):
-        return self.api("GET", "/api/strays")["strays"]
+    def untracked_downloads(self):
+        return self.api("GET", "/api/untracked-downloads")["untracked_downloads"]
 
     @a_program
     def test_a_key_that_may_only_look_hears_no_path_in_what_is_said_of_trouble(self):
         """The downloader names a folder that is not here. The owner has to read which, and a screen on the wall has not."""
         self.mock("sab", downloads_as="/srv/My Downloads")
         id = self.ask_for("copperwing")
-        said = self.eventually(lambda: (lambda o: o and o[0]["snag"] and "/srv/My Downloads/complete" in o[0]["snag"]["said"] and o[0]["snag"]["said"])(self.orders()["now"]), wait=60, what="a word about the folder")
+        said = self.eventually(lambda: (lambda o: o and o[0]["problem"] and "/srv/My Downloads/complete" in o[0]["problem"]["said"] and o[0]["problem"]["said"])(self.downloads()["now"]), wait=60, what="a word about the folder")
         wall = Client(self.server)
         wall.key = self.api("POST", "/api/keys", {"name": "Hallway", "read_only": True})["key"]
-        for path in ("orders", "titles", "titles/{}".format(id), "news", "health", "overview"):
+        for path in ("downloads", "titles", "titles/{}".format(id), "news", "health", "overview"):
             with self.subTest(path):
                 heard = wall.ask("GET", "/api/" + path).body.decode()
                 self.assertNotIn("/srv", heard)
                 self.assertNotIn("My Downloads", heard)
-        self.assertEqual(wall("GET", "/api/orders")["now"][0]["snag"]["said"], said.replace("/srv/My Downloads/", "").replace("/downloads/", ""))
+        self.assertEqual(wall("GET", "/api/downloads")["now"][0]["problem"]["said"], said.replace("/srv/My Downloads/", "").replace("/downloads/", ""))
         self.assertTrue(wall("GET", "/api/titles")["titles"][0]["poster"].startswith("/api/posters/"))
 
     @a_program
     def test_what_nobody_ordered_can_be_filed_or_forgotten(self):
         self.by_hand("Copperwing.2025.1080p.WEB-DL.H.264-THEIRS")
         self.by_hand("Slow.Thunder.2013.1080p.WEB-DL.H.264-THEIRS", title="slow-thunder")
-        id = self.ask_for("copperwing", want="none")
+        id = self.ask_for("copperwing", monitor="none")
         self.eventually(lambda: self.one(id)["about"])
-        s = self.eventually(lambda: len(self.strays()) == 2 and self.strays(), wait=40)
+        s = self.eventually(lambda: len(self.untracked_downloads()) == 2 and self.untracked_downloads(), wait=40)
         ours = next(x for x in s if "Copperwing" in x["name"])
         other = next(x for x in s if "Slow" in x["name"])
-        self.assertEqual((ours["title"]["id"], other["title"], ours["grabber"]), (id, None, "SABnzbd"))
-        self.assertEqual(self.api.ask("POST", "/api/strays/" + other["id"], {"do": "file"}).status, 422)
-        self.api("POST", "/api/strays/" + other["id"], {"do": "forget"})
-        self.api("POST", "/api/strays/" + ours["id"], {"do": "file"})
-        self.assertEqual(self.ready(id)["file"]["look"], "1080p")
-        self.assertEqual(self.strays(), [])
+        self.assertEqual((ours["title"]["id"], other["title"], ours["downloader"]), (id, None, "SABnzbd"))
+        self.assertEqual(self.api.ask("POST", "/api/untracked-downloads/" + other["id"], {"do": "file"}).status, 422)
+        self.api("POST", "/api/untracked-downloads/" + other["id"], {"do": "forget"})
+        self.api("POST", "/api/untracked-downloads/" + ours["id"], {"do": "file"})
+        self.assertEqual(self.ready(id)["file"]["resolution"], "1080p")
+        self.assertEqual(self.untracked_downloads(), [])
         # It was copied. What is theirs stays where it is.
         self.assertEqual(len([f for f in self.on_disk(self.usenet.folder) if f.endswith(".mkv")]), 2)
         self.assertEqual(len(self.usenet.history()), 2)
         self.server.restart()
-        self.never(self.strays, wait=3)
-        self.assertEqual(self.api.ask("POST", "/api/strays/" + ours["id"], {"do": "file"}).status, 404)
+        self.never(self.untracked_downloads, wait=3)
+        self.assertEqual(self.api.ask("POST", "/api/untracked-downloads/" + ours["id"], {"do": "file"}).status, 404)
 
     @a_program
     def test_what_has_no_name_is_given_one(self):
@@ -107,20 +107,20 @@ class Theirs(Fetching):
         self.usenet.set(seconds=1)
         self.by_hand("holiday video final", title="slow-thunder")
         self.by_hand("Kettle.Things.720p", title="kettle-and-co", units=["kettle-and-co/s02e03"], bytes=700000000)
-        s = self.eventually(lambda: len(self.strays()) == 2 and self.strays(), wait=40)
+        s = self.eventually(lambda: len(self.untracked_downloads()) == 2 and self.untracked_downloads(), wait=40)
         film, show = (next(x for x in s if w in x["name"]) for w in ("holiday", "Kettle"))
         self.assertEqual((film["can_file"], film["title"], show["guess"]), (False, None, "Kettle Things"))
         # arrtery has neither of them. The app takes them in without wanting any of it.
-        a, b = self.ask_for("slow-thunder", want="none"), self.ask_for("kettle-and-co", want="none")
+        a, b = self.ask_for("slow-thunder", monitor="none"), self.ask_for("kettle-and-co", monitor="none")
         self.eventually(lambda: self.units(b).get("2x03"))
-        self.assertEqual(self.api.ask("POST", "/api/strays/" + film["id"], {"do": "file", "units": [999999]}).status, 400)
-        self.api("POST", "/api/strays/" + film["id"], {"do": "file", "units": [self.units(a)[""]["id"]]})
-        self.api("POST", "/api/strays/" + show["id"], {"do": "file", "units": [self.units(b)["2x03"]["id"]]})
+        self.assertEqual(self.api.ask("POST", "/api/untracked-downloads/" + film["id"], {"do": "file", "units": [999999]}).status, 400)
+        self.api("POST", "/api/untracked-downloads/" + film["id"], {"do": "file", "units": [self.units(a)[""]["id"]]})
+        self.api("POST", "/api/untracked-downloads/" + show["id"], {"do": "file", "units": [self.units(b)["2x03"]["id"]]})
         self.ready(a)
         self.ready(b, "2x03")
         self.assertEqual(self.on_disk(self.films), ["Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"])
         self.assertEqual(len(self.on_disk(self.tv)), 1)
-        self.never(lambda: self.orders()["now"] or self.strays(), wait=3)
+        self.never(lambda: self.downloads()["now"] or self.untracked_downloads(), wait=3)
 
     @a_program
     def test_everything_gone_at_once_is_a_question(self):
@@ -152,7 +152,7 @@ class Theirs(Fetching):
             time.sleep(1.5)
         q = self.eventually(lambda: [x for x in self.api("GET", "/api/questions")["questions"] if x["kind"] == "files"], wait=30)
         self.assertEqual((q[0]["count"], len(q[0]["files"])), (2, 2))
-        self.assertFalse(self.orders()["now"])
+        self.assertFalse(self.downloads()["now"])
         self.api("POST", "/api/questions/" + q[0]["id"], {"removed": True})
         self.assertEqual(self.api("GET", "/api/questions")["questions"], [])
         self.assertEqual(self.api.ask("POST", "/api/questions/" + q[0]["id"], {"removed": True}).status, 404)
@@ -162,7 +162,7 @@ class Theirs(Fetching):
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
         self.assertIn("No downloader", self.eventually(lambda: self.units(id)[""]["status"] == "wanted" and self.units(id)[""]["said"]))
         self.usenet.set(seconds=1)
         self.connect("sabnzbd", "sabnzbd")
@@ -179,7 +179,7 @@ class Contract(Theirs):
     def test_every_answer_fits_its_example(self):
         example = lambda name: json.loads((ROOT / "contract" / name).read_text())
         # Something to say for every address: a locked upload, one that is on its way, one that nobody has, a season with a
-        # riddle, a stray and a better copy.
+        # riddle, an untracked download and a better copy.
         for t in ("slow-thunder", "gravelmouth", "halvorsens-hage"):
             self.mock("posts", title=t, trouble="dead")
         for p in self.mock("posts?title=slow-thunder&group=HARBR"):
@@ -195,19 +195,19 @@ class Contract(Theirs):
         lost, show = self.ask_for("gravelmouth"), self.ask_for("halvorsens-hage")
         self.ask_for("slow-thunder")
         questions = self.eventually(lambda: len({q["kind"] for q in self.api("GET", "/api/questions")["questions"]}) == 2 and self.api("GET", "/api/questions")["questions"], wait=60)
-        strays = self.eventually(lambda: self.api("GET", "/api/strays")["strays"])
+        untracked_downloads = self.eventually(lambda: self.api("GET", "/api/untracked-downloads")["untracked_downloads"])
         suggested = self.eventually(lambda: self.api("GET", "/api/suggestions")["suggestions"])
         # Every upload of one of them is dead, and each has its turn.
         self.eventually(lambda: "Searching" not in self.units(lost)[""]["said"] and self.units(lost)[""]["status"] == "wanted", wait=90, every=0.3)
         self.usenet.set(seconds=600)
         coming = self.ask_for("button-museum")
-        orders = self.eventually(lambda: any(o["title"]["id"] == coming for o in self.orders()["now"]) and any(o["got"] for o in self.orders()["now"]) and self.orders()["next"] and self.orders(), wait=60)
-        self.assertTrue([n for n in orders["next"] if n["title"]["id"] == lost])
+        downloads = self.eventually(lambda: any(o["title"]["id"] == coming for o in self.downloads()["now"]) and any(o["got"] for o in self.downloads()["now"]) and self.downloads()["next"] and self.downloads(), wait=60)
+        self.assertTrue([n for n in downloads["next"] if n["title"]["id"] == lost])
         kinds = {q["kind"]: q for q in questions}
-        real = {"/units/3100/": "/units/{}/".format(have["id"]), "/units/1213/": "/units/{}/".format(have["id"]), "3-SABnzbd_nzo_d4e5f6": strays[0]["id"], "3-SABnzbd_nzo_g7h8i9": strays[0]["id"], "/suggestions/4": "/suggestions/{}".format(suggested[0]["id"]),
-                "/titles/31/want": "/titles/{}/want".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "1215": str(have["id"]), "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in orders["now"] if o["got"])}
+        real = {"/units/3100/": "/units/{}/".format(have["id"]), "/units/1213/": "/units/{}/".format(have["id"]), "3-SABnzbd_nzo_d4e5f6": untracked_downloads[0]["id"], "3-SABnzbd_nzo_g7h8i9": untracked_downloads[0]["id"], "/suggestions/4": "/suggestions/{}".format(suggested[0]["id"]),
+                "/titles/31/monitor": "/titles/{}/monitor".format(film), "p41": kinds["password"]["id"], "e38-f5120": kinds["episode"]["id"], "1215": str(have["id"]), "2705": str(kinds["episode"]["could_be"][0]["unit"]), "o7f3a": next(o["id"] for o in downloads["now"] if o["got"])}
         seen = []
-        rows = [r for r in example("index.json") if r["ask"].split(" ")[1].startswith(("/api/orders", "/api/units", "/api/questions", "/api/strays", "/api/suggestions")) or "early" in (r.get("body") or {})]
+        rows = [r for r in example("index.json") if r["ask"].split(" ")[1].startswith(("/api/downloads", "/api/units", "/api/questions", "/api/untracked-downloads", "/api/suggestions")) or "early" in (r.get("body") or {})]
         # What only asks goes first: the others change what there is to say. Choosing a copy settles what was suggested.
         for row in sorted(rows, key=lambda r: (not r["ask"].startswith("GET"), "/suggestions" not in r["ask"])):
             method, path = row["ask"].split(" ")
@@ -218,12 +218,12 @@ class Contract(Theirs):
             body = json.dumps(row.get("body"))
             path, body = with_real(path, real), with_real(body, real)
             body = json.loads(body)
-            if row["ask"] == "POST /api/orders":
+            if row["ask"] == "POST /api/downloads":
                 o = self.eventually(lambda: [x for x in self.api("GET", "/api/units/{}/offers".format(have["id"]))["offers"] if x["verdict"] == "no"])
                 body = {"unit": have["id"], "offer": o[0]["id"]}
             with self.subTest(row["ask"], when=row.get("when")):
                 a = self.api.ask(method, path, body)
-                if "strays" in path and method == "POST":
+                if "untracked_downloads" in path and method == "POST":
                     self.assertIn(a.status, (200, 404, 409), a)     # there is one, and it is here already
                     continue
                 self.assertEqual(a.status, 200, a)

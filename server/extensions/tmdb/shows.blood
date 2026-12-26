@@ -36,7 +36,7 @@ namespace tmdb
 /// Every one of these is a page of its own that goes along with one question, and it takes twenty at a time.
 const PAGES: u64 = 20
 
-fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let .Some(id) = number_of_show(key, name)? else { return .None }
     let .Some(s) = read<Show>(key, "/tv/$id?append_to_response=external_ids,episode_groups")? else { return .None }
     let numbers = (s.seasons ?? []).map({ x => x.number })
@@ -47,7 +47,7 @@ fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { 
         let .Some(page) = read<std.json.Value>(key, "/tv/$id?append_to_response=$wanted")? else { return .None }
         for n in some {
             let .Some(x) = page.get_view("season/$n") else { continue }
-            let season = std.json.decode<Season>(x.encode()) catch { std.json.Bad { .. } => fail arrtery.Snag { cause: .Unclear, said: "TMDB sent an unreadable answer" } }
+            let season = std.json.decode<Season>(x.encode()) catch { std.json.Bad { .. } => fail arrtery.Problem { cause: .Unclear, said: "TMDB sent an unreadable answer" } }
             episodes.append_cloned(season.episodes ?? [])
         }
     }
@@ -103,7 +103,7 @@ fn Group.running(g: Group) -> Map<u64, u32> {
     overview: Option<str>
     @std.Json(rename: "vote_count") votes: Option<u64>
 }
-fn shows_called(key: Key, words: str) -> Vec<arrtery.Found> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn shows_called(key: Key, words: str) -> Vec<arrtery.Found> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let q = ""
     std.enc.push_percent(mut q, words, .Component)
     let .Some(r) = read<ShowResults>(key, "/search/tv?query=$q&include_adult=false")? else { return [] }
@@ -118,7 +118,7 @@ fn year_said(day: str) -> Option<u32> { .Some((std.num.parse_u64(arrtery.cut(day
 @derive(std.Json) struct Hit { id: u64 }
 /// Only by a number that somebody else has for it as well. Two shows of one name are counted in two ways, and nothing
 /// would tell that it is the wrong one.
-fn number_of_show(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+fn number_of_show(key: Key, name: arrtery.Name) -> Option<u64> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     for id in name.ids {
         if id.key != "tmdb" { continue }
         let n = std.num.parse_u64(id.value) ?? 0

@@ -55,8 +55,8 @@ test "a magnet link says which torrent it is, in every way there is" {
     assert read_magnet("magnet:?xt.1=urn:btih:$hash&xt.2=urn:btmh:1220$long") is .Some(c) && c.v1 == hash && c.v2 == long
     assert read_magnet("magnet:?xt=urn:btmh:1220$long") is .Some(d) && d.id() == long[0..40].clone()
     for bad in ["", "magnet:", "magnet:?", "magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:${"é".repeat(16)}", "magnet:?xt=urn:sha1:$hash", "http://example.org/?xt=urn:btih:$hash", "é", "magnetø?"] { assert read_magnet(bad) is .None }
-    let p = arrtery.Parcel { kind: MAGNET, body: std.bytes.of_str("magnet:?xt=urn:btih:$hash"), prints: [] }
-    assert in_parcel(p) is .Some(e) && e.v1 == hash && in_parcel(arrtery.Parcel { kind: "application/x-nzb", ..p.clone() }) is .None
+    let p = arrtery.Payload { kind: MAGNET, body: std.bytes.of_str("magnet:?xt=urn:btih:$hash"), prints: [] }
+    assert in_payload(p) is .Some(e) && e.v1 == hash && in_payload(arrtery.Payload { kind: "application/x-nzb", ..p.clone() }) is .None
 }
 
 // ---- whether it is what it says -----------------------------------------------------------------
@@ -73,14 +73,14 @@ test "something without a video, or with another one than was promised, is not f
         ([Piece { path: "A/A.mkv", bytes: 30_000_000 }, Piece { path: "A/data.bin", bytes: 4 * gb }], 0, "30 MB of 4 GB")
         ([Piece { path: "A/A.mkv", bytes: 1_200_000_000 }], 4 * gb, "Offered as 4 GB, video is 1.2 GB")
     ]
-    for (files, promised, words) in cases { assert doubt(files, promised) is .Some(x) && x.flaw == .Unfit && x.said.contains(words) }
-    assert doubt([], 5) is .Some(x) && x.flaw == .Damaged
+    for (files, promised, words) in cases { assert doubt(files, promised) is .Some(x) && x.fault_kind == .Unfit && x.said.contains(words) }
+    assert doubt([], 5) is .Some(x) && x.fault_kind == .Damaged
     assert [said_bytes(740_500_000), said_bytes(12_900_000_000), said_bytes(4_250_000_000)] == ["740 MB", "12 GB", "4.2 GB"]
 }
 
 // ---- sharing ------------------------------------------------------------------------------------
 
-test "what a site asks for travels with the parcel" {
+test "what a site asks for travels with the payload" {
     let o = Owed { ratio: thousandths("1.05"), seconds: whole("172800"), both: true }
     assert o == Owed { ratio: .Some(1_050), seconds: .Some(172_800), both: true }
     assert o.extras().map({ p => "${p.key}=${p.value}" }) == ["share_ratio=1.050", "share_seconds=172800", "share_both=true"]

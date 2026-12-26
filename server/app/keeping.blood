@@ -1,38 +1,38 @@
 /// The tasks that look after one connection each: a source is asked what others want to know and what is new, and a
-/// grabber is looked at and given orders. Each keeps the layer of its part for as long as the settings stay the same, so
+/// downloader is looked at and given downloads. Each keeps the layer of its part for as long as the settings stay the same, so
 /// that what a part remembers between two looks is not lost.
 namespace app
 
 /// What they need besides what lies outside.
-pub bundle Holding = { native.Db, Fetching, Stopwatch, Minding, Bell, Now, std.sys.Stdio, std.sys.Clock }
+pub bundle Holding = { native.Db, Fetching, Stopwatch, CrashGuard, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock }
 
 /// Limits how long a part may take for one thing, however many questions it asks for it.
 pub shareable service Stopwatch { fn start(seconds: u64) }
 pub layer OnTheClock: arrtery.Web, Stopwatch needs { arrtery.Web, std.sys.Clock } {
     let until: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     fn start(seconds: u64) { until.store(std.sys.Clock.now() + seconds * 1_000_000_000, .SeqCst) }
-    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
         let (now, end) = (std.sys.Clock.now(), until.load(.SeqCst))
-        if now + 50_000_000 > end { fail arrtery.Snag { cause: .Offline, said: "Timed out" } }
-        arrtery.Web.send(arrtery.Ask { wait_ms: std.num.min(ask.wait_ms, (end - now) / 1_000_000), ..ask.clone() })?
+        if now + 50_000_000 > end { fail arrtery.Problem { cause: .Offline, said: "Timed out" } }
+        arrtery.Web.send(arrtery.WebRequest { wait_ms: std.num.min(ask.wait_ms, (end - now) / 1_000_000), ..ask.clone() })?
     }
 }
 
 /// How it answered. What was wrong is on its connection from now on, and whoever minds connections need not ask as well.
-fn hear(c: store.Linked, snag: Option<arrtery.Snag>, hints: Vec<str>) needs { Holding } fails { native.DbTrouble } {
+fn hear(c: store.SavedConnection, problem: Option<arrtery.Problem>, hints: Vec<str>) needs { Holding } fails { native.DbError } {
     // Told to stop in the middle of it, every question fails, and that is nobody's fault.
-    if snag is .Some(s) && is_stopping(s.said) { return }
+    if problem is .Some(s) && is_stopping(s.said) { return }
     let id = c.connection.id.n
-    Minding.asked(id, snag is .None, Now.running())
-    let was = if snag is .None { store.connection(id)? } else { Option<store.Linked>.None }
-    let .Some(before) = store.heard(id, c.settings, snag, hints, Now.seconds())? else { return }
+    CrashGuard.asked(id, problem is .None, Now.running())
+    let was = if problem is .None { store.connection(id)? } else { Option<store.SavedConnection>.None }
+    let .Some(before) = store.heard(id, c.settings, problem, hints, Now.seconds())? else { return }
     if was is .Some(w) && before != "" { tell_back(core.told_by(c.connection.name, before), w.connection.since)? }
-    log_how(c.connection.name, snag, before)
-    Bell.changed(["connections", "health", "titles"])
+    log_how(c.connection.name, problem, before)
+    ChangeFeed.changed(["connections", "health", "titles"])
 }
 /// Something that was away for an hour or more is back. One line for both, because until then the page with everything that
 /// is connected says it, and a site that comes and goes all afternoon is no news.
-fn tell_back(what: str, since: u64) needs { native.Db, Now } fails { native.DbTrouble } {
+fn tell_back(what: str, since: u64) needs { native.Db, Now } fails { native.DbError } {
     let now = Now.seconds()
     let lasted = (now - std.num.min(now, since)) / 3_600
     if since == 0 || lasted == 0 { return }
@@ -40,7 +40,7 @@ fn tell_back(what: str, since: u64) needs { native.Db, Now } fails { native.DbTr
     store.tell([core.News { at: now, what: .Back, said: "Fixed after $long: $what" }])?
 }
 /// `.None`: it is not the same connection any more, or none.
-fn still_there(c: store.Linked) -> Option<store.Linked> needs { native.Db } fails { native.DbTrouble } {
+fn still_there(c: store.SavedConnection) -> Option<store.SavedConnection> needs { native.Db } fails { native.DbError } {
     let now = store.connection(c.connection.id.n)?
     if now is .Some(n) && n.settings == c.settings && n.connection.part == c.connection.part { now } else { .None }
 }
@@ -60,33 +60,33 @@ fn new_every(per_day: u64, awaited: bool) -> u64 {
 const QUESTION_S: u64 = 60
 const NEW_S: u64 = 150
 
-fn serve_source(c: store.Linked, hidden: Vec<str>, development: bool) needs { Holding, arrtery.Source } {
+fn serve_source(c: store.SavedConnection, hidden: Vec<str>, development: bool) needs { Holding, arrtery.Source } {
     let id = c.connection.id.n
-    Lines.open(id, true)
-    while Calls.open() {
-        let wait: Option<u64> = try { serve_once(c, hidden)? } catch { native.DbTrouble { said, .. } => {
-            problem("Asking ${c.connection.name}: $said")
+    SourceQueues.open(id, true)
+    while TaskSignals.open() {
+        let wait: Option<u64> = try { serve_once(c, hidden)? } catch { native.DbError { said, .. } => {
+            log_error("Asking ${c.connection.name}: $said")
             .Some(30)
         } }
         // A mock server moves its clock without telling anybody.
         let .Some(s) = wait else { break }
-        if s > 0 && !Calls.rest("source $id", if development { std.num.min(s, 1) * 1_000 } else { s * 1_000 }) { break }
+        if s > 0 && !TaskSignals.rest("source $id", if development { std.num.min(s, 1) * 1_000 } else { s * 1_000 }) { break }
     }
-    Lines.open(id, false)
+    SourceQueues.open(id, false)
 }
 /// One thing for one source. Answers how many seconds there is nothing to do. `.None`: this is over.
-fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding, arrtery.Source } fails { native.DbTrouble } {
+fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> needs { Holding, arrtery.Source } fails { native.DbError } {
     let id = c.connection.id.n
     let .Some(now_is) = still_there(c)? else { return .None }
-    if Lines.next(id) is .Some(q) {
+    if SourceQueues.next(id) is .Some(q) {
         // It has said until when it is no use to ask. Whoever asks all the same is counted for it, and some sites close
         // an account that does.
-        let known = now_is.connection.snag
-        Lines.answer(q.0, if known is .Some(s) && s.until > Now.seconds() { .Snag { snag: s.clone() } } else { put_to(c, hidden, q.1)? })
+        let known = now_is.connection.problem
+        SourceQueues.answer(q.0, if known is .Some(s) && s.until > Now.seconds() { .Problem { problem: s.clone() } } else { put_to(c, hidden, q.1)? })
         return .Some(0)
     }
     // Why it cannot be asked is known, and whoever minds connections finds out when it can again.
-    if now_is.connection.snag is .Some(_) { return .Some(60) }
+    if now_is.connection.problem is .Some(_) { return .Some(60) }
     let now = Now.seconds()
     let s = store.source_state(id)?
     let every = if s is .Some(x) { new_every(x.per_day, !store.sought()?.is_empty()) } else { 0 }
@@ -109,121 +109,121 @@ fn serve_once(c: store.Linked, hidden: Vec<str>) -> Option<u64> needs { Holding,
             hear(c, .None, now_is.connection.hints)?
             // It may have what nobody else had.
             if first { store.look_again_since(0)? }
-            Finds.came(p.offers.map({ o => Offered { source: c.connection.id, offer: o.clone(), at: now } }))
-            Calls.wake(SEEK_NOW)
-            if first { Calls.wake(SEEK_LATER) }
+            OfferCache.came(p.offers.map({ o => Offered { source: c.connection.id, offer: o.clone(), at: now } }))
+            TaskSignals.wake(SEEK_NOW)
+            if first { TaskSignals.wake(SEEK_LATER) }
         }
         .Err(x) => hear(c, .Some(hushed(x, hidden)), [])?
     }
     .Some(0)
 }
 /// Puts one question to it, for whoever stands in the line.
-fn put_to(c: store.Linked, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbTrouble } {
+fn put_to(c: store.SavedConnection, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbError } {
     let id = c.connection.id.n
-    if too_dangerous(id)? is .Some(s) { return .Snag { snag: s } }
+    if too_dangerous(id)? is .Some(s) { return .Problem { problem: s } }
     Stopwatch.start(QUESTION_S)
     store.asking(id, VERSION, Now.seconds())?
-    let spent: Option<arrtery.Spent> = .None
+    let spent: Option<arrtery.QueryQuota> = .None
     let a: FromSource = match q {
         .Find { query, after } => match (try arrtery.Source.find(query, after)) {
             .Ok(p) => {
                 spent = p.spent
                 .Page { page: p }
             }
-            .Err(s) => .Snag { snag: hushed(s, hidden) }
+            .Err(s) => .Problem { problem: hushed(s, hidden) }
         }
-        .Fetch { key } => try { .Parcel { parcel: arrtery.Source.fetch(key)? } } catch {
-            arrtery.Fault { flaw, said } => .Fault { fault: arrtery.Fault { flaw, said: hush(said, hidden) } }
-            arrtery.Snag { cause, said, until } => .Snag { snag: hushed(arrtery.Snag { cause, said, until }, hidden) }
+        .Fetch { key } => try { .Payload { payload: arrtery.Source.fetch(key)? } } catch {
+            arrtery.Fault { fault_kind, said } => .Fault { fault: arrtery.Fault { fault_kind, said: hush(said, hidden) } }
+            arrtery.Problem { cause, said, until } => .Problem { problem: hushed(arrtery.Problem { cause, said, until }, hidden) }
         }
     }
     store.asked(id)?
     if q is .Find { .. } { store.spent(id, 1, spent, Now.seconds())? }
-    hear(c, if a is .Snag { snag } { .Some(snag.clone()) } else { .None }, c.connection.hints)?
+    hear(c, if a is .Problem { problem } { .Some(problem.clone()) } else { .None }, c.connection.hints)?
     a
 }
 
-// ---- a grabber
+// ---- a downloader
 
-/// What a grabber is asked for may take so long. A download's list can be many megabytes, and has to be handed over.
+/// What a downloader is asked for may take so long. A download's list can be many megabytes, and has to be handed over.
 const LOOK_S: u64 = 120
 const PUT_S: u64 = 240
 
-/// Writes down that a grabber is being asked, for as long as it is and no longer: what arrtery does with the answers, such
+/// Writes down that a downloader is being asked, for as long as it is and no longer: what arrtery does with the answers, such
 /// as copying a film for half an hour, is nobody's fault but its own.
-layer Wary(id: u64): arrtery.Grabber needs { arrtery.Grabber, native.Db, Now } {
-    fn look() -> arrtery.View fails { arrtery.Snag } {
+layer CrashGuarded(id: u64): arrtery.Downloader needs { arrtery.Downloader, native.Db, Now } {
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
         beware(id)
         defer relax(id)
-        arrtery.Grabber.look()?
+        arrtery.Downloader.look()?
     }
-    fn files(job: str) -> Vec<arrtery.File> fails { arrtery.Snag } {
+    fn files(job: str) -> Vec<arrtery.File> fails { arrtery.Problem } {
         beware(id)
         defer relax(id)
-        arrtery.Grabber.files(job)?
+        arrtery.Downloader.files(job)?
     }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+    fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } {
         beware(id)
         defer relax(id)
-        arrtery.Grabber.put(order)?
+        arrtery.Downloader.put(download)?
     }
-    fn drop(job: str, when: arrtery.When) -> () fails { arrtery.Snag } {
+    fn drop(job: str, when: arrtery.When) -> () fails { arrtery.Problem } {
         beware(id)
         defer relax(id)
-        arrtery.Grabber.drop(job, when)?
+        arrtery.Downloader.drop(job, when)?
     }
 }
 /// The same for a download that is opened. One that ended arrtery three times is no good, whatever is in it.
-layer WaryDisk: core.Disk needs { core.Disk, native.Db, Now } {
-    fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Snag } {
+layer CrashGuardedDisk: core.Disk needs { core.Disk, native.Db, Now } {
+    fn probe(at: arrtery.Place) -> core.Probe fails { arrtery.Fault, arrtery.Problem } {
         let path = "${at.root}/${at.path}"
-        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { flaw: .Unfit, said: "Skipped, caused crashes" } }
+        if !(store.may_open(path, Now.seconds()) ?? true) { fail arrtery.Fault { fault_kind: .Unfit, said: "Skipped, caused crashes" } }
         defer store.opened(path) ?? ()
         core.Disk.probe(at)?
     }
-    fn list(at: arrtery.Place) -> Option<Vec<core.Entry>> fails { arrtery.Snag } { core.Disk.list(at)? }
+    fn list(at: arrtery.Place) -> Option<Vec<core.Entry>> fails { arrtery.Problem } { core.Disk.list(at)? }
     fn names(root: str, drawers: Vec<str>) -> Vec<str> { core.Disk.names(root, drawers) }
-    fn videos(at: arrtery.Place) -> core.Hoard { core.Disk.videos(at) }
-    fn stat(at: arrtery.Place) -> Option<core.Entry> fails { arrtery.Snag } { core.Disk.stat(at)? }
-    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { core.Disk.relocate(from, to, over)? }
-    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Snag } { core.Disk.duplicate(from, to, over)? }
-    fn same(a: arrtery.Place, b: arrtery.Place) -> bool fails { arrtery.Snag } { core.Disk.same(a, b)? }
-    fn remove(at: arrtery.Place) -> () fails { arrtery.Snag } { core.Disk.remove(at)? }
+    fn videos(at: arrtery.Place) -> core.FolderListing { core.Disk.videos(at) }
+    fn stat(at: arrtery.Place) -> Option<core.Entry> fails { arrtery.Problem } { core.Disk.stat(at)? }
+    fn relocate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Problem } { core.Disk.relocate(from, to, over)? }
+    fn duplicate(from: arrtery.Place, to: arrtery.Place, over: bool) -> bool fails { arrtery.Problem } { core.Disk.duplicate(from, to, over)? }
+    fn same(a: arrtery.Place, b: arrtery.Place) -> bool fails { arrtery.Problem } { core.Disk.same(a, b)? }
+    fn remove(at: arrtery.Place) -> () fails { arrtery.Problem } { core.Disk.remove(at)? }
 }
 fn beware(id: u64) needs { native.Db, Now } { store.asking(id, VERSION, Now.seconds()) ?? () }
 fn relax(id: u64) needs { native.Db } { store.asked(id) ?? () }
 
-/// All that a grabber says goes through here, so that no secret of its owner ends up in the book, the news or the app.
+/// All that a downloader says goes through here, so that no secret of its owner ends up in the book, the news or the app.
 /// Each thing it is asked for has its own time: bringing a file to another disk takes as long as it takes in between.
-layer Discreet(hidden: Vec<str>): arrtery.Grabber needs { arrtery.Grabber, Stopwatch } {
-    fn look() -> arrtery.View fails { arrtery.Snag } {
+layer Redacted(hidden: Vec<str>): arrtery.Downloader needs { arrtery.Downloader, Stopwatch } {
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
         Stopwatch.start(LOOK_S)
-        let v = arrtery.Grabber.look() catch { s => fail hushed(s, hidden) }
-        arrtery.View {
-            jobs: v.jobs.map({ j => arrtery.Job { state: discreet(j.state, hidden), ..j.clone() } }), room: v.room, snag: if v.snag is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, doubt: v.doubt
+        let v = arrtery.Downloader.look() catch { s => fail hushed(s, hidden) }
+        arrtery.DownloaderView {
+            jobs: v.jobs.map({ j => arrtery.Job { state: discreet(j.state, hidden), ..j.clone() } }), room: v.room, problem: if v.problem is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, doubt: v.doubt
             hints: v.hints.map({ h => hush(h, hidden) }), puts: v.puts.clone()
         }
     }
-    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } {
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Problem } {
         Stopwatch.start(LOOK_S)
-        arrtery.Grabber.files(id) catch { s => fail hushed(s, hidden) }
+        arrtery.Downloader.files(id) catch { s => fail hushed(s, hidden) }
     }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } {
+    fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } {
         Stopwatch.start(PUT_S)
-        try { arrtery.Grabber.put(order)? } catch {
-            arrtery.Fault { flaw, said } => fail arrtery.Fault { flaw, said: hush(said, hidden) }
-            arrtery.Snag { cause, said, until } => fail hushed(arrtery.Snag { cause, said, until }, hidden)
+        try { arrtery.Downloader.put(download)? } catch {
+            arrtery.Fault { fault_kind, said } => fail arrtery.Fault { fault_kind, said: hush(said, hidden) }
+            arrtery.Problem { cause, said, until } => fail hushed(arrtery.Problem { cause, said, until }, hidden)
         }
     }
-    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } {
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Problem } {
         Stopwatch.start(LOOK_S)
-        arrtery.Grabber.drop(id, when) catch { s => fail hushed(s, hidden) }
+        arrtery.Downloader.drop(id, when) catch { s => fail hushed(s, hidden) }
     }
 }
 fn discreet(s: arrtery.State, hidden: Vec<str>) -> arrtery.State {
     match s {
         .Waiting { on } => .Waiting { on: hushed(on, hidden) }
-        .Failed { fault } => .Failed { fault: arrtery.Fault { flaw: fault.flaw, said: hush(fault.said, hidden) } }
+        .Failed { fault } => .Failed { fault: arrtery.Fault { fault_kind: fault.fault_kind, said: hush(fault.said, hidden) } }
         .Working { doing } => .Working { doing: hush(doing, hidden) }
         .Done => .Done
     }
@@ -235,21 +235,21 @@ const BUSY_MS: u64 = 3_000
 const STUCK_MS: u64 = 20_000
 const IDLE_MS: u64 = 50_000
 
-/// What the task remembers between two looks: which orders there were, and how often each had been changed.
-struct Watch { t: Tended, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0, since: Option<Contact> = .None, only: bool = false }
+/// What the task remembers between two looks: which downloads there were, and how often each had been changed.
+struct PollMemory { t: PolledDownloader, book: Vec<(u64, u64, u64)> = [], ours: str = "", looked: u64 = 0, ran: u64 = 0, since: Option<Contact> = .None, only: bool = false }
 /// So long after a client answers again, what is missing there counts as lost while nobody was looking. An extension may list
 /// what vanished for a few looks more, because clients take jobs from one list to another in their own time.
 const ANSWERS_AGAIN: u64 = 120
 /// From when on it has answered every look, on the clock that only runs and on the one on the wall.
 @derive(Copy) struct Contact { ran: u64, at: u64 }
-fn Watch.back_since(w: Watch, now: u64, ran: u64) -> Option<u64> {
+fn PollMemory.back_since(w: PollMemory, now: u64, ran: u64) -> Option<u64> {
     match w.since {
         .Some(c) => if ran < c.ran + ANSWERS_AGAIN { .Some(c.at) } else { .None }
         .None => .Some(now)
     }
 }
 /// While it does not list something that was there it may still be starting, and what comes of that shows only afterwards.
-fn Watch.heard(mut w: Watch, met: bool, unlisted: bool, now: u64, ran: u64) {
+fn PollMemory.heard(mut w: PollMemory, met: bool, unlisted: bool, now: u64, ran: u64) {
     w.since = match w.since {
         _ if !met => .None
         .None => .Some(Contact { ran, at: now })
@@ -257,7 +257,7 @@ fn Watch.heard(mut w: Watch, met: bool, unlisted: bool, now: u64, ran: u64) {
     }
 }
 /// How far the clock on the wall got ahead of the one that only runs since the last look. Less than ten minutes is nothing.
-fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
+fn PollMemory.jumped(mut w: PollMemory, now: u64, ran: u64) -> u64 {
     let passed = w.looked + (ran - std.num.min(ran, w.ran))
     let by = if w.looked == 0 || now < passed + 600 { 0 } else { now - passed }
     w.looked = now
@@ -265,48 +265,48 @@ fn Watch.jumped(mut w: Watch, now: u64, ran: u64) -> u64 {
     by
 }
 
-fn tend_grabber(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, std.tasks.Tasks, arrtery.Grabber, core.Shelf, core.Ledger } {
-    provide { Carried("grabber ${c.connection.id.n}", PORTER_WAITS_MS) } {
+fn tend_downloader(c: store.SavedConnection, hidden: Vec<str>, me: str, development: bool) needs { Holding, std.tasks.Tasks, arrtery.Downloader, core.Filer, core.DownloadStore } {
+    provide { BackgroundFiler("downloader ${c.connection.id.n}", FILING_WORKER_WAITS_MS) } {
         scope {
-            let porter = fork { Porter.work() }
+            let filing_worker = fork { FilingWorker.work() }
             // For those that fetch by themselves. A program beside arrtery does its work without us, and this ends at once.
-            let engine = fork { arrtery.Grabber.work() }
+            let engine = fork { arrtery.Downloader.work() }
             tend_on(c, hidden, me, development)
             std.tasks.Task.cancel<(), std.tasks.NoError>(move engine)
-            Porter.stop()
-            porter.join_ok()
+            FilingWorker.stop()
+            filing_worker.join_ok()
         }
     }
 }
-fn tend_on(c: store.Linked, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } {
+fn tend_on(c: store.SavedConnection, hidden: Vec<str>, me: str, development: bool) needs { Holding, arrtery.Downloader, core.Filer, core.DownloadStore } {
     let id = c.connection.id.n
     // Another address may be another client, with other jobs under the same numbers.
-    let w = Watch { t: Tended { id }, only: Looking.only() }
-    Desks.put(w.t)
-    while Calls.open() {
-        let wait: Option<u64> = try { provide { Wary(id), Discreet(hidden) } { tend_once(c, me, mut w)? } } catch {
-            native.DbTrouble { said, .. } => {
-                problem("Looking after ${c.connection.name}: $said")
+    let w = PollMemory { t: PolledDownloader { id }, only: DryRun.only() }
+    DownloaderStates.put(w.t)
+    while TaskSignals.open() {
+        let wait: Option<u64> = try { provide { CrashGuarded(id), Redacted(hidden) } { tend_once(c, me, mut w)? } } catch {
+            native.DbError { said, .. } => {
+                log_error("Looking after ${c.connection.name}: $said")
                 .Some(30_000)
             }
-            arrtery.Snag { said, .. } => {
-                problem("Looking after ${c.connection.name}: $said")
+            arrtery.Problem { said, .. } => {
+                log_error("Looking after ${c.connection.name}: $said")
                 .Some(30_000)
             }
         }
         let .Some(ms) = wait else { break }
-        if !Calls.rest("grabber $id", if development { std.num.min(ms / 6, 1_000) } else { ms }) { break }
+        if !TaskSignals.rest("downloader $id", if development { std.num.min(ms / 6, 1_000) } else { ms }) { break }
     }
 }
-fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Holding, arrtery.Grabber, core.Shelf, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
+fn tend_once(c: store.SavedConnection, me: str, mut w: PollMemory) -> Option<u64> needs { Holding, arrtery.Downloader, core.Filer, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     let id = c.connection.id.n
     // The switch was turned: whatever is at work here ends, and it begins anew the other way.
-    if still_there(c)? is .None || Looking.only() != w.only { return .None }
+    if still_there(c)? is .None || DryRun.only() != w.only { return .None }
     if too_dangerous(id)? is .Some(s) {
         hear(c, .Some(s.clone()), [])?
         w.t.looked = true
-        w.t.snag = .Some(s)
-        Desks.put(w.t)
+        w.t.problem = .Some(s)
+        DownloaderStates.put(w.t)
         return .Some(IDLE_MS)
     }
     if w.only { return .Some(look_on(c, mut w)?) }
@@ -315,58 +315,58 @@ fn tend_once(c: store.Linked, me: str, mut w: Watch) -> Option<u64> needs { Hold
     if by > 0 { core.clock_moved(c.connection.id, by, now)? }
     let r = core.tend(c.connection.id, me, now, w.back_since(now, Now.running()))
     w.heard(r.met, r.unlisted, now, Now.running())
-    if r.snag is .Some(s) && is_stopping(s.said) { return .None }
-    hear(c, r.snag, r.hints)?
-    if r.ours is .Some(s) && s.said != w.ours { problem("Looking after ${c.connection.name}: ${s.said}") }
+    if r.problem is .Some(s) && is_stopping(s.said) { return .None }
+    hear(c, r.problem, r.hints)?
+    if r.ours is .Some(s) && s.said != w.ours { log_error("Looking after ${c.connection.name}: ${s.said}") }
     w.ours = if r.ours is .Some(s) { s.said.clone() } else { "" }
 
     let was = w.t.clone()
-    let settled = store.strays_settled(id)?
-    let mine = core.Ledger.running(.Some(c.connection.id))?
-    if r.met && !settled.is_empty() { store.tidy_strays(id, r.seen)? }
-    w.t = Tended { id, met: was.met || r.met, looked: true, snag: r.snag.clone(), strays: if r.met { r.strays.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.strays.clone() } }
-    Desks.put(w.t)
+    let settled = store.untracked_downloads_settled(id)?
+    let mine = core.DownloadStore.running(.Some(c.connection.id))?
+    if r.met && !settled.is_empty() { store.tidy_untracked_downloads(id, r.seen)? }
+    w.t = PolledDownloader { id, met: was.met || r.met, looked: true, problem: r.problem.clone(), untracked_downloads: if r.met { r.untracked_downloads.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.untracked_downloads.clone() } }
+    DownloaderStates.put(w.t)
 
     let news = w.note(mine)
-    let turned = !was.met && w.t.met || said_of(was.snag) != said_of(w.t.snag)
-    if w.t.strays.map({ j => j.id.clone() }) != was.strays.map({ j => j.id.clone() }) { Bell.changed(["strays"]) }
+    let turned = !was.met && w.t.met || said_of(was.problem) != said_of(w.t.problem)
+    if w.t.untracked_downloads.map({ j => j.id.clone() }) != was.untracked_downloads.map({ j => j.id.clone() }) { ChangeFeed.changed(["untracked_downloads"]) }
     if news.over || turned {
-        let words: Vec<str> = ["titles", "orders", "overview", "news", "questions"]
+        let words: Vec<str> = ["titles", "downloads", "overview", "news", "questions"]
         words.append_cloned(news.titles)
-        Bell.changed(words)
+        ChangeFeed.changed(words)
     } else if !news.titles.is_empty() {
-        let words: Vec<str> = ["orders"]
+        let words: Vec<str> = ["downloads"]
         words.append_cloned(news.titles)
-        Bell.changed(words)
+        ChangeFeed.changed(words)
     }
-    for o in mine { if o.job is .Some(j) { Desks.moved(o.id.n, j.got) } }
-    .Some(if mine.is_empty() { IDLE_MS } else if r.snag is .None && mine.any({ o => !waits_for_somebody(o) }) { BUSY_MS } else { STUCK_MS })
+    for o in mine { if o.job is .Some(j) { DownloaderStates.moved(o.id.n, j.got) } }
+    .Some(if mine.is_empty() { IDLE_MS } else if r.problem is .None && mine.any({ o => !waits_for_somebody(o) }) { BUSY_MS } else { STUCK_MS })
 }
 /// While arrtery only looks: how it is there, and nothing else. What was on its way before is not asked about, because whatever came
 /// of it would have to be done something with.
-fn look_on(c: store.Linked, mut w: Watch) -> u64 needs { Holding, arrtery.Grabber } fails { native.DbTrouble } {
+fn look_on(c: store.SavedConnection, mut w: PollMemory) -> u64 needs { Holding, arrtery.Downloader } fails { native.DbError } {
     let was = w.t.clone()
-    let (snag, hints): (Option<arrtery.Snag>, Vec<str>) = match (try arrtery.Grabber.look()) { .Ok(v) => (v.snag.clone(), v.hints.clone()), .Err(s) => (.Some(s.clone()), []) }
-    if snag is .Some(s) && is_stopping(s.said) { return IDLE_MS }
-    hear(c, snag, hints)?
-    w.t = Tended { id: was.id, met: was.met || snag is .None, looked: true, snag }
-    Desks.put(w.t)
-    if !was.looked || was.met != w.t.met || said_of(was.snag) != said_of(w.t.snag) { Bell.changed(["titles", "orders", "overview"]) }
+    let (problem, hints): (Option<arrtery.Problem>, Vec<str>) = match (try arrtery.Downloader.look()) { .Ok(v) => (v.problem.clone(), v.hints.clone()), .Err(s) => (.Some(s.clone()), []) }
+    if problem is .Some(s) && is_stopping(s.said) { return IDLE_MS }
+    hear(c, problem, hints)?
+    w.t = PolledDownloader { id: was.id, met: was.met || problem is .None, looked: true, problem }
+    DownloaderStates.put(w.t)
+    if !was.looked || was.met != w.t.met || said_of(was.problem) != said_of(w.t.problem) { ChangeFeed.changed(["titles", "downloads", "overview"]) }
     IDLE_MS
 }
-fn said_of(s: Option<arrtery.Snag>) -> str { if s is .Some(x) { x.said.clone() } else { "" } }
+fn said_of(s: Option<arrtery.Problem>) -> str { if s is .Some(x) { x.said.clone() } else { "" } }
 /// Nothing will happen to it before a person does something.
-fn waits_for_somebody(o: core.Order) -> bool {
+fn waits_for_somebody(o: core.Download) -> bool {
     if !o.is_live() { return false }
     // Nobody copies a film to a full disk every three seconds to see whether it still is.
-    if o.hitch is .Some(h) && h.cause == .Storage { return true }
+    if o.last_problem is .Some(h) && h.cause == .Storage { return true }
     o.is_lost() || o.is_locked() || o.is_asking() || (o.job is .Some(j) && j.state is .Waiting { on } && on.cause is .Paused | .Setup | .Login)
 }
 /// `over`: something was settled, taken or handed over, and not only got further.
-struct Turned { titles: Vec<str> = [], over: bool = false }
+struct PollChange { titles: Vec<str> = [], over: bool = false }
 /// What changed in the book since the last look.
-fn Watch.note(mut w: Watch, mine: Vec<core.Order>) -> Turned {
-    let t = Turned {}
+fn PollMemory.note(mut w: PollMemory, mine: Vec<core.Download>) -> PollChange {
+    let t = PollChange {}
     let book: Vec<(u64, u64, u64)> = []
     for o in mine {
         // How far it is in ways that matter to more than its own line on the screen.

@@ -15,7 +15,7 @@ from harness import BIN, E2E, ROOT, WEB, call, free_port, play
 class App(E2E):
     def test_it_opens_on_the_first_step_of_setup(self):
         play(self.server.address, "")
-        self.assertNotIn("problem: ", self.server.tail())
+        self.assertNotIn("error: ", self.server.tail())
 
     def test_everything_the_list_names_can_be_had_in_every_packing(self):
         listing = json.loads((WEB / "files.json").read_text())
@@ -48,7 +48,7 @@ class DevRun(unittest.TestCase):
                 time.sleep(0.1)
         self.assertEqual(state["setup"], "owner")
         self.assertEqual(call(mock, "GET", "/mock/clock").status, 200)
-        # A newcomer sets it up with what is said on the screen: nothing to look up, and no file to change.
+        # An unmatched folder sets it up with what is said on the screen: nothing to look up, and no file to change.
         if (WEB / "index.html").exists():
             play("http://127.0.0.1:{}".format(port), "http://127.0.0.1:{}".format(mock), "first-half", out=folder)
         os.killpg(p.pid, signal.SIGINT)

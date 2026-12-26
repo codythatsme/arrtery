@@ -1,0 +1,74 @@
+/// Who else there is besides the owner: whoever watches something, and whoever asks for something. They are one list of
+/// people, because they are the same people, and each connection has a name of its own for them.
+namespace store
+
+/// Somebody, as every answer has them.
+@derive(Eq, Show, sql.Row) pub struct Somebody { id: u64, name: str }
+/// What a person is called: the owner by the name they sign in with.
+fn called(r: str) -> sql.Query { sql"CASE ${sql.ident(r)}.owner WHEN 1 THEN coalesce((SELECT name FROM owner), ${sql.ident(r)}.name) ELSE ${sql.ident(r)}.name END" }
+
+@derive(sql.Row) struct KnownRow { id: u64, name: str, owner: bool, here: bool }
+@derive(sql.Row) struct NamedKey { requester: u64, name: str }
+
+/// Whom `connection` means. Somebody it never named before is one we know by another way, or somebody new.
+/// `asks`: people ask for things there.
+fn person_in(mut tx: native.Tx, connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbError } {
+    if tx.first<NamedKey>(sql"SELECT requester, name FROM requester_key WHERE connection = $connection AND key = ${who.id}")? is .Some(k) {
+        if k.name != who.name && who.name != "" {
+            tx.run(sql"UPDATE requester_key SET name = ${who.name} WHERE connection = $connection AND key = ${who.id}")?
+            // They call themselves something else now. A name that came from elsewhere stays.
+            tx.run(sql"UPDATE requester SET name = ${who.name} WHERE id = ${k.requester} AND owner = 0 AND name = ${k.name}")?
+        }
+        return k.requester
+    }
+    let known = tx.rows<KnownRow>(sql"SELECT r.id, ${called("r")} AS name, r.owner, EXISTS (SELECT 1 FROM requester_key k WHERE k.requester = r.id AND k.connection = $connection) AS here FROM requester r UNION SELECT k.requester, k.name, r.owner, EXISTS (SELECT 1 FROM requester_key x WHERE x.requester = r.id AND x.connection = $connection) FROM requester_key k JOIN requester r ON r.id = k.requester")?
+    let people: Vec<core.KnownPerson> = []
+    for k in known { if !people.any({ p => p.id.n == k.id && std.text.eq_fold(p.name.trim(), k.name.trim()) }) { people.push(core.KnownPerson { id: core.RequesterId { n: k.id }, name: k.name.clone(), owner: k.owner, here: k.here }) } }
+    let id = if core.who_is(who, people, asks) is .Some(p) { p.n } else { tx.value<u64>(sql"INSERT INTO requester(name) VALUES (${who.name}) RETURNING id")? }
+    tx.run(sql"INSERT INTO requester_key(connection, key, requester, name) VALUES ($connection, ${who.id}, $id, ${who.name})")?
+    id
+}
+
+/// Two entries that are one person. The first goes, and all that hangs on it is the other's. False: there are no such two.
+pub fn join_people(one: u64, other: u64) -> bool needs { native.Db } fails { native.DbError } {
+    if one == other { return false }
+    native.write { mut tx =>
+        // The owner is always who stays.
+        let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
+        let (from, to) = if one == owner { (other, one) } else { (one, other) }
+        if tx.value<u64>(sql"SELECT count(*) FROM requester WHERE id IN ($from, $to)")? != 2 { return false }
+        for table in ["requester_key", "request", "watchlist_item"] {
+            let column = if table == "requester_key" { "requester" } else { "who" }
+            tx.run(sql"UPDATE ${sql.ident(table)} SET ${sql.ident(column)} = $to WHERE ${sql.ident(column)} = $from")?
+        }
+        tx.run(sql"DELETE FROM requester WHERE id = $from")?
+        true
+    }?
+}
+
+/// Somebody who can ask for things. `through`: the numbers of the connections they do it by, with commas between.
+@derive(Eq, Show, sql.Row) pub struct Asker { id: u64, name: str, trusted: bool, through: str, asked: u64 }
+/// Everybody who can ask by one of these connections, or did when there were others. Never the owner.
+pub fn askers_of(connections: Vec<u64>) -> Vec<Asker> needs { native.Db } fails { native.DbError } {
+    let there = if connections.is_empty() { sql"0" } else { sql"k.connection IN ${sql.list(connections)}" }
+    native.rows<Asker>(sql"SELECT id, name, trusted, through, asked FROM (SELECT r.id, r.name, r.trusted, coalesce((SELECT group_concat(k.connection, ',') FROM requester_key k WHERE k.requester = r.id AND $there), '') AS through, (SELECT count(*) FROM watchlist_item w WHERE w.who = r.id) AS asked FROM requester r WHERE r.owner = 0) WHERE through <> '' OR asked > 0 ORDER BY asked DESC, name, id")?
+}
+/// From now on their wishes need no yes, or do. Those that wait are answered with it. Answers the titles that changed;
+/// `.None`: nobody has that number, or it is the owner.
+pub fn trust(id: u64, yes: bool, now: u64) -> Option<Vec<u64>> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if tx.run(sql"UPDATE requester SET trusted = $yes WHERE id = $id AND owner = 0")?.changed == 0 { return .None }
+        if !yes { return .Some([]) }
+        let titles = tx.column<u64>(sql"SELECT DISTINCT title FROM request WHERE who = $id AND answer = 'asked'")?
+        for w in tx.column<u64>(sql"SELECT id FROM request WHERE who = $id AND answer = 'asked' ORDER BY id")? { let _ = approve_in(mut tx, w, now)? }
+        .Some(titles)
+    }?
+}
+
+/// Somebody who watched something.
+@derive(Eq, Show, sql.Row) pub struct Viewer { id: u64, name: str, plays: u64, minutes: u64, last: u64 }
+pub fn viewers() -> Vec<Viewer> needs { native.Db } fails { native.DbError } {
+    native.rows<Viewer>(sql"SELECT r.id, ${called("r")} AS name, sum(p.plays) AS plays, sum(p.ms) / 60000 AS minutes, max(p.last) AS last
+        FROM (SELECT server, person, count(*) AS plays, sum(${watched_for()}) AS ms, max(seen) AS last FROM play p GROUP BY server, person) p
+        JOIN requester_key k ON k.connection = p.server AND k.key = p.person JOIN requester r ON r.id = k.requester GROUP BY r.id ORDER BY last DESC, r.id")?
+}

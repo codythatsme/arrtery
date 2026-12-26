@@ -1,6 +1,6 @@
 namespace tvmaze
 
-fn kit() -> arrtery.Kit { arrtery.Kit { settings: Map.new(), roots: [], home: "" } }
+fn config() -> arrtery.PartConfig { arrtery.PartConfig { settings: Map.new(), roots: [], home: "" } }
 fn ids(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
 fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.tvmaze.com$path", answer: std.bytes.of_str(answer) } }
 
@@ -18,7 +18,7 @@ test "a show comes with its names, its country and its episodes" {
             {"id": 71, "name": "Low Water", "season": 1, "number": 1, "type": "regular", "airdate": "2021-03-04", "airtime": "21:00", "airstamp": "2021-03-04T20:00:00+00:00", "runtime": 58},
             {"id": 72, "name": "TBA", "season": 1, "number": 2, "type": "regular", "airdate": "", "airtime": "", "airstamp": null, "runtime": null},
             {"id": 60, "name": "Christmas", "season": 1, "number": null, "type": "insignificant_special", "airdate": "2021-12-24", "airtime": "", "airstamp": "2021-12-24T12:00:00+00:00", "runtime": 40}]"#)
-    ]) } { provide { Tvmaze(kit()) } {
+    ]) } { provide { Tvmaze(config()) } {
         let .Some(f) = arrtery.Catalogue.facts(ids("tvmaze", "7"))? else { fail std.NotFound {} }
         assert f.name == arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [arrtery.Pair { key: "tvmaze", value: "7" }, arrtery.Pair { key: "tvdb", value: "501" }, arrtery.Pair { key: "imdb", value: "tt0000501" }] }
         assert f.about == "Harbour Lights, a story of boats & fog. It rains."
@@ -77,7 +77,7 @@ test "a show is looked up by any of its numbers, and by name only when no other 
         arrtery.Exchange { url: "https://api.tvmaze.com/lookup/shows?imdb=tt9", status: 404, answer: b"null" }
         told("/search/shows?q=Harbour%20Lights", list), told("/search/shows?q=harbour%20lights", list), told("/shows/7/akas", "[]"), told("/shows/7/episodes?specials=1", "[]")
         told("/search/shows?q=Harbour%20Lights", list)
-    ]) } { provide { Tvmaze(kit()) } {
+    ]) } { provide { Tvmaze(config()) } {
         let both = arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "tvdb", value: "501" }, arrtery.Pair { key: "tvmaze", value: "6" }] }
         assert arrtery.Catalogue.facts(both)? is .Some(_)
         // A number nobody knows is not a reason to guess by name.
@@ -94,22 +94,22 @@ test "a show is looked up by any of its numbers, and by name only when no other 
 
 test "told to slow down, it waits and asks again" {
     let busy = arrtery.Exchange { url: "https://api.tvmaze.com/search/shows?q=x", status: 429, headers: [arrtery.Pair { key: "Retry-After", value: "7" }] }
-    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([busy.clone(), told("/search/shows?q=x", "[]"), busy.clone(), busy.clone(), busy.clone(), busy.clone()]) } { provide { Tvmaze(kit()) } {
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([busy.clone(), told("/search/shows?q=x", "[]"), busy.clone(), busy.clone(), busy.clone(), busy.clone()]) } { provide { Tvmaze(config()) } {
         assert arrtery.Catalogue.search("x", .Show)? == []
         let waited = std.sys.Clock.now() / 1_000_000
         assert waited >= 7_000 && waited < 9_000
-        assert (try arrtery.Catalogue.search("x", .Show)) is .Err(arrtery.Snag { cause: .Offline, .. })
+        assert (try arrtery.Catalogue.search("x", .Show)) is .Err(arrtery.Problem { cause: .Offline, .. })
         assert arrtery.Canned.unmet() == []
     } } }
 }
-test "what cannot be read, and trouble over there, is a snag and never an empty show" {
+test "what cannot be read, and trouble over there, is a problem and never an empty show" {
     provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([
         told("/search/shows?q=a", "<html>"), arrtery.Exchange { url: "https://api.tvmaze.com/search/shows?q=b", status: 502 }
-        told("/shows/7", HARBOUR), arrtery.Exchange { url: "https://api.tvmaze.com/shows/7/akas", snag: .Some(arrtery.Snag { cause: .Offline, said: "gone" }) }
-    ]) } { provide { Tvmaze(kit()) } {
-        assert (try arrtery.Catalogue.search("a", .Show)) is .Err(arrtery.Snag { cause: .Unclear, .. })
-        assert (try arrtery.Catalogue.search("b", .Show)) is .Err(arrtery.Snag { cause: .Offline, .. })
-        assert (try arrtery.Catalogue.facts(ids("tvmaze", "7"))) is .Err(arrtery.Snag { cause: .Offline, .. })
+        told("/shows/7", HARBOUR), arrtery.Exchange { url: "https://api.tvmaze.com/shows/7/akas", problem: .Some(arrtery.Problem { cause: .Offline, said: "gone" }) }
+    ]) } { provide { Tvmaze(config()) } {
+        assert (try arrtery.Catalogue.search("a", .Show)) is .Err(arrtery.Problem { cause: .Unclear, .. })
+        assert (try arrtery.Catalogue.search("b", .Show)) is .Err(arrtery.Problem { cause: .Offline, .. })
+        assert (try arrtery.Catalogue.facts(ids("tvmaze", "7"))) is .Err(arrtery.Problem { cause: .Offline, .. })
     } } }
 }
 
@@ -129,16 +129,16 @@ test "never more than twenty calls in any ten seconds" {
 }
 /// Whoever is asked while another question is still open says so.
 layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { std.sys.Clock } {
-    fn send(ask: arrtery.Ask) -> arrtery.Answer {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse {
         let others = open.with { n => n.fetch_add(1, .SeqCst) }
         std.sys.Clock.sleep(std.time.millis(20))
         let _ = open.with { n => n.fetch_sub(1, .SeqCst) }
-        arrtery.Answer { status: if others == 0 { 200 } else { 500 }, headers: [], body: b"[]" }
+        arrtery.WebResponse { status: if others == 0 { 200 } else { 500 }, headers: [], body: b"[]" }
     }
 }
 test "one question at a time, whoever asks, so that one connection does" {
     let open = std.sync.Shared.new_atomic<u64>(0)
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Crowd(open) } { provide { Pace.Shared() } { provide { Tvmaze(kit()) } {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Crowd(open) } { provide { Pace.Shared() } { provide { Tvmaze(config()) } {
         let fine = std.tasks.par_map([i for i in 0..4u64], { i => (try arrtery.Catalogue.search("x$i", .Show)).is_ok() })
         assert fine == [true, true, true, true]
     } } } }
@@ -173,7 +173,7 @@ test "it is asked so that it finds things, the most exact first and no more than
 }
 test "nothing more is asked once something came" {
     let hit = "[{\"score\": 1, \"show\": $HARBOUR}]"
-    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([told("/search/shows?q=Harbour%20Lights%20US", "[]"), told("/search/shows?q=Harbour%20Lights", hit)]) } { provide { Tvmaze(kit()) } {
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([told("/search/shows?q=Harbour%20Lights%20US", "[]"), told("/search/shows?q=Harbour%20Lights", hit)]) } { provide { Tvmaze(config()) } {
         let found = arrtery.Catalogue.search("Harbour Lights US", .Show)?
         assert found.len() == 1 && found[0].name.title == "Harbour Lights" && found[0].country == "NO"
     } } }

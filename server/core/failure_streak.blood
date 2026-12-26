@@ -1,0 +1,50 @@
+/// Telling a bad day of a downloader from bad posts. Where every download fails for want of its parts, whatever it is, the
+/// trouble is more likely at the other end of the line than in all of them.
+namespace core
+
+/// How one download at a downloader ended.
+@derive(Copy, Eq, Show) pub struct Ended { id: DownloadId, title: TitleId, end: End, at: u64 }
+
+const FAILED_IN_A_ROW: u64 = 6
+const OF_TITLES: u64 = 3
+/// Two that are further apart than this have nothing to do with each other.
+const ONE_SPELL: u64 = DAY
+const FIRST_PAUSE: u64 = 30 * MINUTE
+const LONGEST_PAUSE: u64 = 6 * HOUR
+
+/// `posts`: those that failed in one go. `over`: something else came since, so it is well again.
+pub struct FailureStreak { posts: Vec<Ended> = [], over: bool = false }
+/// `ends`: what became of the last downloads there, the last to end first.
+pub fn spell_in(ends: Vec<Ended>) -> FailureStreak {
+    let s = FailureStreak {}
+    for e in ends {
+        match e.end {
+            .Bad { fault_kind } => {
+                let parts = fault_kind is .Missing | .Unasked | .Unclear
+                // What came whole says that the line is fine, whatever was in it.
+                if s.posts.is_empty() && !parts { s.over = true }
+                if s.posts.len() > 0 && (!parts || s.posts[s.posts.len() - 1].at > e.at + ONE_SPELL) { break }
+                if parts { s.posts.push(e) }
+            }
+            .Filed => {
+                if s.posts.len() > 0 { break }
+                s.over = true
+            }
+            .Stalled | .Beaten | .Removed | .Cancelled | .Unplaced | .Excused => {}
+        }
+    }
+    let titles: Vec<TitleId> = []
+    for p in s.posts { if !titles.contains(p.title) { titles.push(p.title) } }
+    if s.posts.len() < FAILED_IN_A_ROW || titles.len() < OF_TITLES { return FailureStreak {} }
+    s
+}
+/// When the next one is tried there.
+pub fn FailureStreak.until(s: FailureStreak) -> u64 {
+    if s.posts.is_empty() { return 0 }
+    let pause = FIRST_PAUSE
+    for _ in FAILED_IN_A_ROW..s.posts.len() { pause = std.num.min(pause * 2, LONGEST_PAUSE) }
+    s.posts[0].at + pause
+}
+fn FailureStreak.problem(s: FailureStreak) -> arrtery.Problem {
+    arrtery.Problem { cause: .Offline, said: "The last ${s.posts.len()} downloads were incomplete, retrying after a pause", until: s.until() }
+}

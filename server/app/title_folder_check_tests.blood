@@ -1,0 +1,68 @@
+namespace app
+
+fn state_of(root: str, title: u64, now: u64) -> str needs { FolderChecks } { "${FolderChecks.ask(root, title, now)}".replace("FolderState.", "") }
+
+test "somebody is sent once for a title, and what they found holds for a while" {
+    provide { LibrarySignals.Handed } { provide { FolderChecks.Kept } {
+        assert state_of("tv", 1, 100) == "Waiting" && state_of("tv", 1, 101) == "Waiting" && state_of("films", 1, 101) == "Waiting"
+        // Nothing says that all of the root has to be gone through.
+        assert !LibrarySignals.was_woken(.Shows)
+        assert FolderChecks.next("tv") == .Some(1)
+        FolderChecks.told("tv", 1, .Fine, .None, 102)
+        assert FolderChecks.next("tv") is .None && FolderChecks.next("films") == .Some(1)
+        assert state_of("tv", 1, 102 + FOLDER_CHECK_GOOD - 1) == "Fine" && state_of("tv", 1, 102 + FOLDER_CHECK_GOOD) == "Waiting"
+        // What is strange stays so until the root was gone through.
+        FolderChecks.told("tv", 1, .Strange, .None, 500)
+        assert state_of("tv", 1, 99_999) == "Strange" && FolderChecks.next("tv") is .None
+        FolderChecks.swept("films")
+        assert state_of("tv", 1, 99_999) == "Strange"
+        FolderChecks.swept("tv")
+        assert state_of("tv", 1, 99_999) == "Waiting"
+    } }
+}
+
+/// Whether something is in the folders of a title that arrtery does not know, with these files on the disk.
+fn strange_with(t: core.TitleId, top: str, paths: Vec<str>) -> bool needs { native.Db, Now, std.sys.Fs } fails { native.DbError, std.sys.IoError } {
+    for p in paths { put_file(top, p, 9)? }
+    let r = store.root("films")? ?? return false
+    let was = FolderNames {}
+    is_strange_there(r, t, mut was)?
+}
+test "before a film is ordered it is seen that another program has just put it there, whatever it calls the folder" {
+    for (path, strange) in [
+        ("Paper Lanterns (2020)/Paper Lanterns (2020) 1080p.mkv", true), ("Paper.Lanterns.2020.1080p.WEB-GRP/x.mkv", true), ("paper lanterns/film.mkv", true), ("Paper.Lanterns.2020.1080p.mkv", true)
+        ("Paper Lanterns (1999)/x.mkv", false), ("Paper Boats (2020)/x.mkv", false), ("Paper Lanterns (2020)/cover.jpg", false)
+    ] {
+        provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Now.At(TODAY) } {
+            let t = std.r#test.TempDir.with_prefix("arrtery-folder_check-")?
+            defer t.close()?
+            store.lay_out()?
+            store.set_roots([store.Root { id: "films", path: "${t.path()}", mark: "" }], false, 1)?
+            let film = a_film_called("Paper Lanterns", "1")?
+            assert "$path ${strange_with(film, "${t.path()}", [path.clone()])?}" == "$path $strange"
+            // Once it is on the books it is no news.
+            let w = walk("${t.path()}") { _ => true }
+            let _ = store.take_stock(core.ScanInput { root: "films", at: 50, seen: w.videos.clone(), mark: .There }, [], [])?
+            assert !strange_with(film, "${t.path()}", [])?
+        } }
+    }
+}
+
+test "a title whose folder is a link to another disk has the room of that disk" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, native.Disk.Real, Now.At(TODAY) } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-behind-")?
+        defer t.close()?
+        store.lay_out()?
+        store.set_roots([store.Root { id: "films", path: "${t.path()}", mark: "" }], false, 1)?
+        let r = store.root("films")? ?? { return assert false }
+        let (here, there, none) = (a_film_called("Paper Lanterns", "1")?, a_film_called("Copper Weather", "2")?, a_film_called("Tin Orchard", "3")?)
+        put_file("${t.path()}", "Paper Lanterns (2020)/x.mkv", 9)?
+        // On every system that arrtery runs on, this is no part of the disk.
+        std.sys.Fs.symlink("/dev", "${t.path()}/Copper Weather (2020)")?
+        for (id, path) in [(here, "Paper Lanterns (2020)"), (there, "Copper Weather (2020)")] { native.write { mut tx => tx.run(sql"UPDATE title SET home_root = 'films', home_path = $path WHERE id = ${id.n}")? }? }
+        assert room_behind(r, here)? is .None && room_behind(r, none)? is .None && room_behind(r, there)? is .Some(_)
+    } }
+    // What is said then names the right disk.
+    let s = core.Space { free: 1_000_000_000, total: 4_000_000_000_000, apart: true }
+    assert s.refuses(9_000_000_000, "films") is .Some(x) && x.said.starts_with("Linked disk for films is full: 1 GB free")
+}

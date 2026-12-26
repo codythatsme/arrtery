@@ -1,0 +1,28 @@
+namespace app
+
+test "an empty folder goes when its download is long over, and no other ever does" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-husks-")?
+        defer t.close()?
+        let top = t.path().clone()
+        provide { native.Disk.Mock(top), native.Db.Memory, DownloadFolders.At(on_machine("$top/down")), store.DbDownloads, Now.At(10 * 86_400) } {
+            lay_out(top)?
+            let me = me()?
+            native.write { mut tx => tx.run(sql"INSERT INTO title(id, kind, lead, added) VALUES (1, 'film', '', 1)")? }?
+            // 1 was over a week ago, 2 an hour ago, and 3 goes on.
+            for (print, ended) in [("a", 3u64 * 86_400), ("b", 10 * 86_400 - 3_600), ("c", 0)] {
+                let new = core.Download { title: core.TitleId { n: 1 }, units: [], downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 1 }, post: print.clone(), prints: [print.clone()] }
+                let id = core.DownloadStore.open(new, arrtery.Payload { kind: "x", body: [], prints: [] }, [], [])? ?? { return }
+                if ended > 0 { assert core.DownloadStore.save(core.Download { stage: .Closed { how: .Filed }, ended, ..core.DownloadStore.get(id)? ?? { return } }, [])? }
+            }
+            let empty: Vec<str> = ["down/A.[$me-1]", "down/arrtery/B.[$me-1]", "down/C.[$me-2]", "down/D.[$me-3]", "down/E.[$me-9]", "down/F.[other-1]", "down/G", "down/arrtery/deep/H.[$me-1]"]
+            for d in empty { std.sys.Fs.make_dir_all("$top/$d")? }
+            lay("$top/down/I.[$me-1]/film.mkv", [1])?
+            lay("$top/down/A.[$me-1]/.DS_Store", [1])?
+            assert clear_husks()? == 2
+            let left = empty.filter({ d => std.sys.Fs.exists("$top/$d") ?? false })
+            assert left == empty.slice(2, 8) && std.sys.Fs.exists("$top/down/I.[$me-1]/film.mkv")?
+            assert clear_husks()? == 0
+        }
+    }
+}

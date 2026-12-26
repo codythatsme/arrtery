@@ -1,9 +1,9 @@
 namespace plex
 
-fn kit(settings: Vec<(str, str)>) -> arrtery.Kit {
+fn config(settings: Vec<(str, str)>) -> arrtery.PartConfig {
     let all: Map<str, str> = Map.new()
     for s in settings { all.insert(s.0.clone(), s.1.clone()) }
-    arrtery.Kit { settings: all, home: "", me: "me-1", roots: [arrtery.Root { id: "films", theirs: "/media/films" }, arrtery.Root { id: "tv", theirs: "/media/tv" }] }
+    arrtery.PartConfig { settings: all, home: "", me: "me-1", roots: [arrtery.Root { id: "films", theirs: "/media/films" }, arrtery.Root { id: "tv", theirs: "/media/tv" }] }
 }
 fn json(text: str) -> Vec<u8> { std.bytes.of_str(text) }
 fn mine() -> Vec<arrtery.Pair> { [arrtery.Pair { key: "Accept", value: "application/json" }, arrtery.Pair { key: "X-Plex-Client-Identifier", value: "me-1" }] }
@@ -14,10 +14,10 @@ test "signing in leads to Plex's own page, and to nothing until somebody said ye
         arrtery.Exchange { url: "https://plex.tv/api/v2/pins/77", sends: mine(), answer: json("{\"id\": 77, \"authToken\": null}") }
         arrtery.Exchange { url: "https://plex.tv/api/v2/pins/77", answer: json("{\"id\": 77, \"authToken\": \"t0ken\"}") }
         arrtery.Exchange { url: "https://plex.tv/api/v2/pins/77", status: 404, answer: json("{}") }
-    ]), Door(kit([]), false) } {
-        assert arrtery.SignIn.open()? == arrtery.Door { url: "https://app.plex.tv/auth#?clientID=me-1&code=abc%20d&context%5Bdevice%5D%5Bproduct%5D=arrtery", ticket: "77" }
+    ]), Door(config([]), false) } {
+        assert arrtery.SignIn.open()? == arrtery.SignInPage { url: "https://app.plex.tv/auth#?clientID=me-1&code=abc%20d&context%5Bdevice%5D%5Bproduct%5D=arrtery", ticket: "77" }
         assert arrtery.SignIn.passed("77")? is .None
-        assert arrtery.SignIn.passed("77")? == .Some([arrtery.Earned { settings: [arrtery.Pair { key: "token", value: "t0ken" }] }])
+        assert arrtery.SignIn.passed("77")? == .Some([arrtery.SignInResult { settings: [arrtery.Pair { key: "token", value: "t0ken" }] }])
         assert (try arrtery.SignIn.passed("77")) is .Err(s) && s.cause == .Login && s.said.contains("Start again")
         assert (try arrtery.SignIn.passed("../user")) is .Err(_)
         assert arrtery.Canned.unmet() == []
@@ -38,9 +38,9 @@ const TWO_SERVERS: str = """
 """
 
 fn identity(url: str, machine: str) -> arrtery.Exchange { arrtery.Exchange { url: "$url/identity", answer: json("{\"MediaContainer\": {\"machineIdentifier\": \"$machine\"}}") } }
-fn silence(url: str) -> arrtery.Exchange { arrtery.Exchange { url: "$url/identity", snag: .Some(snag(.Offline, "no")) } }
-fn earned(name: str, address: str, token: str) -> arrtery.Earned {
-    arrtery.Earned { name: name.clone(), settings: [arrtery.Pair { key: "address", value: address.clone() }, arrtery.Pair { key: "token", value: token.clone() }] }
+fn silence(url: str) -> arrtery.Exchange { arrtery.Exchange { url: "$url/identity", problem: .Some(problem(.Offline, "no")) } }
+fn earned(name: str, address: str, token: str) -> arrtery.SignInResult {
+    arrtery.SignInResult { name: name.clone(), settings: [arrtery.Pair { key: "address", value: address.clone() }, arrtery.Pair { key: "token", value: token.clone() }] }
 }
 
 test "each server comes with an address that answers from here, and nobody else gets its token" {
@@ -51,7 +51,7 @@ test "each server comes with an address that answers from here, and nobody else 
         silence("https://cellar.example:32400"), silence("http://192.0.2.12:32400")
         // At the attic's name lives another server now; at the bare address it is.
         identity("https://attic.example:32400", "m7"), identity("http://192.0.2.11:32400", "m1")
-    ]), Door(kit([]), true) } {
+    ]), Door(config([]), true) } {
         let got = arrtery.SignIn.passed("77")? ?? []
         assert got == [earned("Attic", "http://192.0.2.11:32400", "one"), earned("Cellar (does not answer from here)", "https://cellar.example:32400", "two")]
         assert arrtery.Canned.unmet() == []
@@ -65,7 +65,7 @@ test "a server that only answers from afar says so, and an account without one i
         silence("https://near.example:32400"), identity("https://far.example:32400", "m1")
         arrtery.Exchange { url: "https://plex.tv/api/v2/pins/2", answer: json("{\"authToken\": \"t\"}") }
         arrtery.Exchange { url: "https://plex.tv/api/v2/resources?includeHttps=1", answer: json("[]") }
-    ]), Door(kit([]), true) } {
+    ]), Door(config([]), true) } {
         assert arrtery.SignIn.passed("1")? == .Some([earned("Attic (only by way of the internet)", "https://far.example:32400", "t")])
         assert (try arrtery.SignIn.passed("2")) is .Err(s) && s.cause == .Setup
         assert arrtery.Canned.unmet() == []

@@ -27,43 +27,43 @@ pub fn Is.from_text(s: str) -> Option<Is> {
 }
 
 /// Everything known around one title. What belongs to other units is passed over.
-pub struct Around {
-    wants: Vec<Want> = []
+pub struct TitleState {
+    requests: Vec<Request> = []
     files: Vec<File> = []
-    orders: Vec<Order> = []               // the open ones
-    hunts: Vec<Hunt> = []
-    tried: Vec<Tried> = []                // how earlier orders ended
+    downloads: Vec<Download> = []               // the open ones
+    search_records: Vec<SearchRecord> = []
+    tried: Vec<Tried> = []                // how earlier downloads ended
     away: Vec<str> = []                   // roots that cannot be seen now
-    filing: Vec<UnitId> = []              // in a `Filing` that is not done, of an order that is still open
-    desks: Vec<Desk> = []
+    filing: Vec<UnitId> = []              // in a `Filing` that is not done, of a download that is still open
+    downloader_statuss: Vec<DownloaderStatus> = []
     names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
     again: Vec<UnitId> = []               // here, and the owner wants another copy
-    pardons: Vec<Pardon> = []             // what was no good before then does not count
+    retry_overrides: Vec<RetryOverride> = []             // what was no good before then does not count
     picks: Vec<Picked> = []               // copies the owner chose that nobody has ordered yet
     nowhere: str = ""                     // why nothing can be looked for or fetched at all, if that is so
     busy: bool = false                    // the line is full, so only what is for tonight is looked for
 }
 
 /// The owner said to go on with a unit, though so many copies of it were no good.
-@derive(Copy, Eq, Show) pub struct Pardon { unit: UnitId, at: u64 }
-/// A copy that the owner chose, until there is an order for it. `said`: why not yet, when it could not be had.
+@derive(Copy, Eq, Show) pub struct RetryOverride { unit: UnitId, at: u64 }
+/// A copy that the owner chose, until there is a download for it. `said`: why not yet, when it could not be had.
 @derive(Eq, Show) pub struct Picked { units: Vec<UnitId>, said: str, next: u64 }
-fn Around.picked(a: Around, u: UnitId) -> Option<Picked> { a.picks.find({ p => p.units.contains(u) }) }
+fn TitleState.picked(a: TitleState, u: UnitId) -> Option<Picked> { a.picks.find({ p => p.units.contains(u) }) }
 fn Picked.in_words(p: Picked) -> str { if p.said == "" { "Requesting your copy" } else { "Your copy is unavailable: ${p.said}" } }
 /// Until when nothing is fetched for a unit, because the last copies of it were no good. `.None`: it is not so.
-pub fn resting(t: Title, u: Unit, a: Around, now: u64) -> Option<Rest> {
+pub fn resting(t: Title, u: Unit, a: TitleState, now: u64) -> Option<RetryPause> {
     if a.tried.is_empty() { return .None }
-    let from = wanted_since(t, u, a.wants) ?? 0
-    for p in a.pardons { if p.unit == u.id { from = std.num.max(from, p.at) } }
+    let from = wanted_since(t, u, a.requests) ?? 0
+    for p in a.retry_overrides { if p.unit == u.id { from = std.num.max(from, p.at) } }
     let r = rest_of(a.tried, u.id, from)?
     if now < r.until { .Some(r) } else { .None }
 }
 
-pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
+pub fn status(t: Title, u: Unit, a: TitleState, now: u64) -> Status {
     let copies = a.files.filter({ f => f.units.contains(u.id) })
     let in_sight = copies.filter({ f => !f.suspect() && !a.away.contains(f.place.root) })
     if in_sight.len() > 0 {
-        let better = a.orders.any({ o => o.replaces && o.is_live() && o.units.contains(u.id) })
+        let better = a.downloads.any({ o => o.replaces && o.is_live() && o.units.contains(u.id) })
         let said = if better { "In library · another copy on its way" } else if a.picked(u.id) is .Some(p) { "In library · ${p.in_words()}" } else if a.again.contains(u.id) { said_again(t, u, a, now) } else { said_copy(in_sight) }
         return Status { is: .Here, said }
     }
@@ -72,12 +72,12 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
         return Status { is: .Suspect, said: if away { "Folder missing" } else { "File not seen last time" } }
     }
     if a.filing.contains(u.id) {
-        for o in a.orders { if o.units.contains(u.id) && !o.filled.contains(u.id) && o.hitch is .Some(h) { return Status { is: .Filing, said: "Downloaded, waiting: ${h.said}" } } }
+        for o in a.downloads { if o.units.contains(u.id) && !o.filled.contains(u.id) && o.last_problem is .Some(h) { return Status { is: .Filing, said: "Downloaded, waiting: ${h.said}" } } }
         return Status { is: .Filing, said: "Filing" }
     }
 
     let best: Option<Status> = .None
-    for o in a.orders {
+    for o in a.downloads {
         if !o.units.contains(u.id) { continue }
         let .Some(s) = status_of(o, a) else { continue }
         if best is .Some(b) && step_in(b.is) >= step_in(s.is) { continue }
@@ -85,19 +85,19 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     }
     if best is .Some(b) { return b.clone() }
 
-    if wanted_since(t, u, a.wants) is .None {
-        if is_asked(t, u, a.wants) { return Status { is: .Unwanted, said: "Needs approval" } }
+    if wanted_since(t, u, a.requests) is .None {
+        if is_asked(t, u, a.requests) { return Status { is: .Unwanted, said: "Needs approval" } }
         if u.unlisted { return Status { is: .Unwanted, said: "Unlisted episode, not searched" } }
         if u.let_go.is_some() { return Status { is: .Unwanted, said: "Removed" } }
         // Nobody can have it yet, so it is no gap that nobody asked for it.
         if t.name.kind == .Show && !is_out(t, u, now) { return Status { is: .NotOut, said: u.out.when() } }
         return Status { is: .Unwanted, said: "Not requested" }
     }
-    if !(sought_from(t, u, a.wants) is .Some(at) && at <= now) {
+    if !(sought_from(t, u, a.requests) is .Some(at) && at <= now) {
         return Status { is: .NotOut, said: u.out.when(), next_try: out_at(t, u) }
     }
-    let since = hunted_since(t, u, a.wants) ?? now
-    let h = a.hunts.find({ h => h.unit == u.id }) ?? Hunt { unit: u.id }
+    let since = hunted_since(t, u, a.requests) ?? now
+    let h = a.search_records.find({ h => h.unit == u.id }) ?? SearchRecord { unit: u.id }
     let due = h.due(since, failed_at(a.tried, u.id))
     // Whatever was found before, now nothing can come of it.
     if a.nowhere != "" { return Status { is: .Wanted, said: a.nowhere.clone() } }
@@ -105,19 +105,19 @@ pub fn status(t: Title, u: Unit, a: Around, now: u64) -> Status {
     if resting(t, u, a, now) is .Some(r) { return Status { is: .Wanted, said: r.said(), next_try: .Some(r.until) } }
     if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Found, queued" } else { h.said.clone() } } }
     if h.looked == 0 || h.looked < since || due <= now {
-        if a.busy && urgency(t, u, a.wants, false, now) != .Now { return Status { is: .Wanted, said: "Queued" } }
+        if a.busy && urgency(t, u, a.requests, false, now) != .Now { return Status { is: .Wanted, said: "Queued" } }
         return Status { is: .Wanted, said: "Searching", next_try: .Some(now) }
     }
     Status { is: .Wanted, said: h.in_words(), next_try: if due == NEVER { .None } else { .Some(due) } }
 }
 /// What becomes of looking for another copy of something that is here.
-fn said_again(t: Title, u: Unit, a: Around, now: u64) -> str {
+fn said_again(t: Title, u: Unit, a: TitleState, now: u64) -> str {
     if resting(t, u, a, now) is .Some(r) { return "In library · ${r.said()}" }
-    let .Some(h) = a.hunts.find({ h => h.unit == u.id }) else { return "In library · searching for another copy" }
+    let .Some(h) = a.search_records.find({ h => h.unit == u.id }) else { return "In library · searching for another copy" }
     if h.looked == 0 || h.said == "" { "In library · searching for another copy" } else { "In library · no other copy fits · ${h.said}" }
 }
 /// What came of the last look.
-fn Hunt.in_words(h: Hunt) -> str {
+fn SearchRecord.in_words(h: SearchRecord) -> str {
     if h.found == 0 { return if h.said == "" { "None available" } else { h.said.clone() } }
     if h.asks > 0 { return "Found, needs your answer" }
     let will_do = h.until > h.looked
@@ -133,28 +133,28 @@ fn step_in(i: Is) -> u64 {
     }
 }
 fn said_copy(copies: Vec<File>) -> str {
-    let best: Option<Look> = .None
+    let best: Option<Resolution> = .None
     for f in copies {
-        let .Some(l) = f.look else { continue }
+        let .Some(l) = f.resolution else { continue }
         if best is .Some(b) && step_of(b) >= step_of(l) { continue }
         best = .Some(l)
     }
     if best is .Some(l) { "In library, ${l.text()}" } else { "In library" }
 }
 
-fn Around.name_of(a: Around, c: ConnectionId) -> str {
+fn TitleState.name_of(a: TitleState, c: ConnectionId) -> str {
     let key = "${c.n}"
     for n in a.names { if n.key == key { return n.value.clone() } }
     "The downloader"
 }
 
-/// Where one order stands. `.None`: it is over, and the unit is wanted or here whatever became of it.
-pub fn status_of(o: Order, a: Around) -> Option<Status> {
+/// Where one download stands. `.None`: it is over, and the unit is wanted or here whatever became of it.
+pub fn status_of(o: Download, a: TitleState) -> Option<Status> {
     if !o.is_live() { return .None }
-    let who = a.name_of(o.grabber)
-    let snag = snag_at(o.grabber, a.desks)
+    let who = a.name_of(o.downloader)
+    let problem = problem_at(o.downloader, a.downloader_statuss)
     if o.stage == .Asked {
-        let said = if snag is .Some(s) { told_by(who, s.said) } else if o.hitch is .Some(h) { told_by(who, h.said) } else { "Next" }
+        let said = if problem is .Some(s) { told_by(who, s.said) } else if o.last_problem is .Some(h) { told_by(who, h.said) } else { "Next" }
         return .Some(Status { is: .Ordered, said })
     }
     if o.is_lost() { return .Some(Status { is: .Ordered, said: "Vanished from $who" }) }
@@ -166,33 +166,33 @@ pub fn status_of(o: Order, a: Around) -> Option<Status> {
             let far = if job.bytes > 0 { ", ${percent(job.got, job.bytes)}%" } else { "" }
             Status { is: .Fetching, said: "$doing$far" }
         }
-        .Done => if o.unsure.len() > 0 { Status { is: .Ordered, said: "Episode unclear: “${name_of(o.unsure[0])}”" } } else { Status { is: .Filing, said: if o.hitch is .Some(h) { "Downloaded, waiting: ${h.said}" } else { "Checking" } } }
-        .Failed { fault } => if fault.flaw == .Locked {
+        .Done => if o.unsure.len() > 0 { Status { is: .Ordered, said: "Episode unclear: “${name_of(o.unsure[0])}”" } } else { Status { is: .Filing, said: if o.last_problem is .Some(h) { "Downloaded, waiting: ${h.said}" } else { "Checking" } } }
+        .Failed { fault } => if fault.fault_kind == .Locked {
             Status { is: .Ordered, said: if o.untold { "Trying your password" } else { "Password needed" } }
         } else {
             Status { is: .Ordered, said: "Failed, trying another copy" }
         }
     })
 }
-/// How much of `whole` is there. Both are whatever a grabber says, which may be any number at all.
+/// How much of `whole` is there. Both are whatever a downloader says, which may be any number at all.
 fn percent(part: u64, whole: u64) -> u64 {
     // Up to a hundred thousand terabytes to the byte, and beyond that near enough.
     let (p, w) = if whole > std.u64.MAX / 100 { (part / 100, whole / 100) } else { (part, whole) }
     std.num.min(p, w) * 100 / std.num.max(w, 1)
 }
-fn snag_at(c: ConnectionId, desks: Vec<Desk>) -> Option<arrtery.Snag> {
-    for d in desks { if d.id == c { return d.snag.clone() } }
+fn problem_at(c: ConnectionId, downloader_statuss: Vec<DownloaderStatus>) -> Option<arrtery.Problem> {
+    for d in downloader_statuss { if d.id == c { return d.problem.clone() } }
     .None
 }
 
 /// The units to look for now: wanted, or on their way and getting nowhere.
-pub fn needed(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Vec<UnitId> {
+pub fn needed(t: Title, units: Vec<Unit>, a: TitleState, now: u64) -> Vec<UnitId> {
     let out: Vec<UnitId> = []
     for u in units {
         match status(t, u, a, now).is {
             // Whoever chose one waits for that one.
             .Wanted => if a.picked(u.id) is .None && resting(t, u, a, now) is .None { out.push(u.id) }
-            .Ordered | .Fetching => if wanted_since(t, u, a.wants).is_some() && needs_more(u.id, a.orders, a.desks, now) && resting(t, u, a, now) is .None { out.push(u.id) }
+            .Ordered | .Fetching => if wanted_since(t, u, a.requests).is_some() && needs_more(u.id, a.downloads, a.downloader_statuss, now) && resting(t, u, a, now) is .None { out.push(u.id) }
             _ => {}
         }
     }
@@ -212,7 +212,7 @@ pub fn needed(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Vec<UnitId> {
     next_try: Option<u64> = .None
     coming_up: str = ""                   // what comes out next, in words
 }
-pub fn summary(t: Title, units: Vec<Unit>, a: Around, now: u64) -> Summary {
+pub fn summary(t: Title, units: Vec<Unit>, a: TitleState, now: u64) -> Summary {
     let s = Summary { is: .Unwanted, said: "" }
     let first: Option<Status> = .None
     let (fetching, filing) = (false, false)

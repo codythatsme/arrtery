@@ -3,7 +3,7 @@
 
     server/native/kill/kill.py [program] [rounds]        # native.kill.main, 40: about 20 seconds
 
-`native.kill.main` writes rows and `store.kill.main` keeps an order book. Every line the writer said must be said
+`native.kill.main` writes rows and `store.kill.main` keeps a download book. Every line the writer said must be said
 again by its check afterwards, from a sound file, with nothing written by halves.
 """
 import os

@@ -10,7 +10,7 @@ const PLAIN_PORT: u64 = 119
 
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
-        id: "usenet", name: "Usenet", role: .Grabber { accepts: [KIND.clone()] }
+        id: "usenet", name: "Usenet", role: .Downloader { accepts: [KIND.clone()] }
         about: "Built in, needs a news server account"
         several: "News server"
         settings: [
@@ -41,21 +41,21 @@ pub fn parts() -> Vec<arrtery.Part> {
 }
 
 /// All of them, the first choice first. What was typed was looked at already, so a number is a number, but it may be any.
-pub fn servers_in(kit: arrtery.Kit) -> Vec<Server> {
+pub fn servers_in(config: arrtery.PartConfig) -> Vec<Server> {
     let out: Vec<Server> = []
-    for n in 1..kit.how_many("address") + 1 {
-        let secret = kit.setting_of("plain", n) != "true"
-        let (host, there) = host_of(kit.setting_of("address", n))
+    for n in 1..config.how_many("address") + 1 {
+        let secret = config.setting_of("plain", n) != "true"
+        let (host, there) = host_of(config.setting_of("address", n))
         // What stands behind the address counts when nothing was typed as the port. Many copy the port without encryption with
         // it, and that one cannot be encrypted.
-        let port = whole(kit.setting_of("port", n))
+        let port = whole(config.setting_of("port", n))
         if port == 0 { port = if secret && there == PLAIN_PORT { SECRET_PORT } else { there } }
         out.push(Server {
-            address: host, secret, name: kit.setting_of("name", n), password: kit.setting_of("password", n)
+            address: host, secret, name: config.setting_of("name", n), password: config.setting_of("password", n)
             port: if port > 0 && port < 65_536 { port } else if secret { SECRET_PORT } else { PLAIN_PORT }
-            connections: match whole(kit.setting_of("connections", n)) { 0 => USUAL_CONNECTIONS, c => std.num.min(c, 100) }
-            reserve: kit.setting_of("reserve", n) == "true"
-            allowance: match std.num.parse_f64(kit.setting_of("allowance", n)) ?? 0.0 { g if g > 0.0 && g < 1_000_000.0 => .Some((g * 1_000_000_000.0).to_u64()), _ => .None }
+            connections: match whole(config.setting_of("connections", n)) { 0 => USUAL_CONNECTIONS, c => std.num.min(c, 100) }
+            reserve: config.setting_of("reserve", n) == "true"
+            allowance: match std.num.parse_f64(config.setting_of("allowance", n)) ?? 0.0 { g if g > 0.0 && g < 1_000_000.0 => .Some((g * 1_000_000_000.0).to_u64()), _ => .None }
         })
     }
     out

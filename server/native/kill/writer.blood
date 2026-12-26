@@ -11,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             }
             0
         } catch {
-            native.DbTrouble { said, .. } => {
+            native.DbError { said, .. } => {
                 std.sys.Stdio.eprintln(said)
                 1
             }
@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-fn check() needs { native.Db, std.sys.Stdio } fails { native.DbTrouble, std.sys.IoError } {
+fn check() needs { native.Db, std.sys.Stdio } fails { native.DbError, std.sys.IoError } {
     // Killed before its very first write was kept: an empty database, and nothing was reported safe.
     if native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE name = 'kept'")? == 0 {
         say("sound")?
@@ -33,7 +33,7 @@ fn check() needs { native.Db, std.sys.Stdio } fails { native.DbTrouble, std.sys.
 }
 
 /// Three at once, with rows of different sizes, so a kill lands in a commit, between two and in a checkpoint.
-fn write() needs { native.Db, std.sys.Stdio, std.tasks.Tasks } fails { native.DbTrouble } {
+fn write() needs { native.Db, std.sys.Stdio, std.tasks.Tasks } fails { native.DbError } {
     native.write { mut tx => tx.script("
         CREATE TABLE IF NOT EXISTS kept(id INTEGER PRIMARY KEY, body BLOB NOT NULL) STRICT;
         CREATE TABLE IF NOT EXISTS pair(of INTEGER PRIMARY KEY REFERENCES kept(id)) STRICT;
@@ -53,7 +53,7 @@ fn lane(size: u64) needs { native.Db, std.sys.Stdio } {
             say("$id")?
         }
     } catch {
-        native.DbTrouble { said, .. } => std.sys.Stdio.eprintln(said)
+        native.DbError { said, .. } => std.sys.Stdio.eprintln(said)
         std.sys.IoError { .. } => std.sys.Stdio.eprintln("nobody listens")
     }
 }

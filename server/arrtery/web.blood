@@ -4,7 +4,7 @@ namespace arrtery
 /// Of arrtery itself. Some services want to know who is asking.
 pub const VERSION: str = "0.1.0"
 
-pub struct Ask {
+pub struct WebRequest {
     method: str = "GET"
     url: str
     headers: Vec<Pair> = []
@@ -19,21 +19,21 @@ pub struct Ask {
 /// Whom to believe at an https address.
 @derive(Eq) pub enum Trust {
     Usual                         // whoever the system believes
-    Own                           // the same, for a server of its owner's: should nobody vouch for it, the snag says its fingerprint
-    Key { print: str }            // whoever holds this key and nobody else, whatever the certificate says: "sha256//…", as that snag said it
+    Own                           // the same, for a server of its owner's: should nobody vouch for it, the problem says its fingerprint
+    Key { print: str }            // whoever holds this key and nobody else, whatever the certificate says: "sha256//…", as that problem said it
 }
-pub struct Answer { status: u32, headers: Vec<Pair>, body: Vec<u8> }
+pub struct WebResponse { status: u32, headers: Vec<Pair>, body: Vec<u8> }
 
 /// Any answer at all is a success, whatever its status; so is one that leads to something that is no web page, which has
-/// a status such as 302 and says where in `location`. No answer is a `Snag`, and its words carry no secret:
+/// a status such as 302 and says where in `location`. No answer is a `Problem`, and its words carry no secret:
 /// an address is cut at its `?`. It is `Paused` when arrtery only looks and this would change something over there: nobody was
 /// asked, so nothing is wrong with whoever it is about. A look that would only have tidied up goes on without that.
 pub shareable service Web {
-    fn send(ask: Ask) -> Answer fails { Snag }
+    fn send(ask: WebRequest) -> WebResponse fails { Problem }
 }
 
 /// Header names are compared without regard to case.
-pub fn Answer.header(a: Answer, key: str) -> Option<str> {
+pub fn WebResponse.header(a: WebResponse, key: str) -> Option<str> {
     for h in a.headers {
         if std.text.eq_ignore_ascii_case(h.key, key) { return .Some(h.value.clone()) }
     }

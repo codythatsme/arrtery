@@ -93,7 +93,7 @@ class Serving(WithTheApp):
     def test_a_file_that_goes_away_is_one_line_in_the_log(self):
         os.remove(os.path.join(self.web, "app.0123456789ab.js"))
         self.assertEqual(self.get("/app.0123456789ab.js").status, 500)
-        self.assertEqual(len([line for line in self.server.tail().splitlines() if "problem: " in line and "app.0123456789ab.js" in line]), 1)
+        self.assertEqual(len([line for line in self.server.tail().splitlines() if "error: " in line and "app.0123456789ab.js" in line]), 1)
         self.assertEqual(self.get("/").status, 200)
 
 
@@ -105,7 +105,7 @@ class WithoutTheApp(E2E):
         self.server.start()
         self.assertEqual(self.api("GET", "/api/state")["setup"], "owner")
         self.assertEqual(call(self.server.port, "GET", "/").status, 503)
-        self.assertIn("problem: The app is not in", self.server.tail())
+        self.assertIn("error: The app is not in", self.server.tail())
 
 
 class FarAway(WithTheApp):
@@ -173,7 +173,7 @@ class FarAway(WithTheApp):
         self.server.start()
         for _ in range(4):
             self.all_of_it(2)
-        self.assertNotIn("problem:", self.server.tail())
+        self.assertNotIn("error:", self.server.tail())
 
     def test_many_at_once(self):
         self.all_of_it(8)

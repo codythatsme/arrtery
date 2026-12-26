@@ -1,6 +1,6 @@
 namespace parse
 
-fn called(name: str) -> Vec<Called> { read(name).called() }
+fn called(name: str) -> Vec<EpisodeName> { read(name).called() }
 
 test "what stands behind the number is the name of the episode" {
     let c = called("Harbour Lights - S01E02 - Low Water WEBDL-1080p.mkv")
@@ -11,44 +11,44 @@ test "what stands behind the number is the name of the episode" {
     assert two.len() == 2 && two[0].words == ["low", "water"] && two[1].words == ["the", "tide"]
 }
 test "parts are written in many ways" {
-    for name in ["Low Water (2)", "Low Water, Part 2", "Low Water - Part Two", "Low Water Pt. 2", "Low Water Part II", "Low Water (Part 2)"] { assert Called.of(name).words == ["low", "water"] && Called.of(name).part == 2 }
-    assert Called.of("Area 51").part == 0
+    for name in ["Low Water (2)", "Low Water, Part 2", "Low Water - Part Two", "Low Water Pt. 2", "Low Water Part II", "Low Water (Part 2)"] { assert EpisodeName.of(name).words == ["low", "water"] && EpisodeName.of(name).part == 2 }
+    assert EpisodeName.of("Area 51").part == 0
     // A second one of the same name is no part of the first.
-    assert Called.of("Low Water 2").part == 0 && Called.of("Low Water 2").words.len() == 3
+    assert EpisodeName.of("Low Water 2").part == 0 && EpisodeName.of("Low Water 2").words.len() == 3
     // A number is no name.
-    for name in ["Episode 5", "Chapter Five", "Part 5", "Ep 5", "episode5"] { assert Called.of(name).is_none() && Called.of(name).count == 5 }
-    assert Called.of("Chapter 5").is_like(Called.of("Chapter Five")) && !Called.of("Chapter 5").is_like(Called.of("Chapter 6"))
-    assert Called.of("Low Water: Episode II").part == 2
-    assert Called.of("Chapter 5: Low Water").words == ["low", "water"]
+    for name in ["Episode 5", "Chapter Five", "Part 5", "Ep 5", "episode5"] { assert EpisodeName.of(name).is_none() && EpisodeName.of(name).count == 5 }
+    assert EpisodeName.of("Chapter 5").is_like(EpisodeName.of("Chapter Five")) && !EpisodeName.of("Chapter 5").is_like(EpisodeName.of("Chapter 6"))
+    assert EpisodeName.of("Low Water: Episode II").part == 2
+    assert EpisodeName.of("Chapter 5: Low Water").words == ["low", "water"]
 }
 test "a counting word in front is no part of the name" {
     for name in ["Kapitel 3. Low Water", "Ep. 3 - Low Water", "Part 3: Low Water", "Teil 3 – Low Water", "Chapitre III : Low Water", "Capítulo 3 Low Water", "Kapitel.3.Low.Water", "Del 3 (Low Water)"] {
-        assert "$name: ${Called.of(name).words} ${Called.of(name).count}" == "$name: [low, water] 3"
+        assert "$name: ${EpisodeName.of(name).words} ${EpisodeName.of(name).count}" == "$name: [low, water] 3"
         assert counted_in_front(name) is .Some((n, rest)) && n == 3 && words(rest).map({ w => w.text.clone() }) == ["low", "water"]
     }
     // "Of the 5th of May" is no fifth part, and what has no name behind it is only a number.
-    assert Called.of("Del 5 de Mayo").words.len() == 4 && counted_in_front("Del 5 de Mayo") is .None && counted_in_front("Chapter 3") is .None && counted_in_front("Low Water") is .None
-    for name in ["Kapitel 5", "Teil V", "Aflevering 5"] { assert Called.of(name).is_none() == (name != "Teil V") }
+    assert EpisodeName.of("Del 5 de Mayo").words.len() == 4 && counted_in_front("Del 5 de Mayo") is .None && counted_in_front("Chapter 3") is .None && counted_in_front("Low Water") is .None
+    for name in ["Kapitel 5", "Teil V", "Aflevering 5"] { assert EpisodeName.of(name).is_none() == (name != "Teil V") }
 }
 test "two people write one name differently" {
     let pairs: Vec<(str, str)> = [
         ("N.E. Keepers Race", "NE Keepers Race"), ("B.E.L.L", "BELL"), ("Salt & Sand", "Salt and Sand"), ("Brûme", "Brume"), ("New Keepers", "The New Keepers"), ("Sotto l’acqua", "Sotto l'acqua"),
     ]
-    for (a, b) in pairs { assert Called.of(a).is_like(Called.of(b)) }
-    assert !Called.of("Low Water").is_like(Called.of("High Water"))
-    assert Called.of("Harvst Dinner").likeness(Called.of("Harvest Diner")) > 70
-    assert Called.of("Low Water").likeness(Called.of("The Clock House")) < 30
-    assert Called.of("Portraits - The Long Road").ends_in(Called.of("The Long Road"))
+    for (a, b) in pairs { assert EpisodeName.of(a).is_like(EpisodeName.of(b)) }
+    assert !EpisodeName.of("Low Water").is_like(EpisodeName.of("High Water"))
+    assert EpisodeName.of("Harvst Dinner").likeness(EpisodeName.of("Harvest Diner")) > 70
+    assert EpisodeName.of("Low Water").likeness(EpisodeName.of("The Clock House")) < 30
+    assert EpisodeName.of("Portraits - The Long Road").ends_in(EpisodeName.of("The Long Road"))
     // It has to begin where something new begins.
-    assert !Called.of("Portraits of The Long Road").ends_in(Called.of("The Long Road"))
-    assert Called.of("South Halvorsia").holds(Called.of("Halvorsia"))
-    assert Called.of("Harbour Lights: Two Boats").without(["harbour", "lights"]).words == ["two", "boats"]
+    assert !EpisodeName.of("Portraits of The Long Road").ends_in(EpisodeName.of("The Long Road"))
+    assert EpisodeName.of("South Halvorsia").holds(EpisodeName.of("Halvorsia"))
+    assert EpisodeName.of("Harbour Lights: Two Boats").without(["harbour", "lights"]).words == ["two", "boats"]
 }
 test "words that look as if they were about the copy may be the name" {
     for name in ["The Ad", "The Real", "The Final", "The Repack", "The Final Cut", "The Final Repack"] {
         let r = read("Harbour Lights - S01E02 - $name WEBDL-1080p Proper")
         assert !r.extras
-        assert r.called().any({ c => c.is_like(Called.of(name)) })
+        assert r.called().any({ c => c.is_like(EpisodeName.of(name)) })
     }
     // And these are about the episode.
     for name in ["The Making of", "Behind the Scenes", "Trailer"] { assert read("Harbour Lights - S01E02 - $name WEBDL-1080p").extras }

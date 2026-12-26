@@ -407,15 +407,15 @@ const plays = {
     await p.until('the library again', () => p.run(`location.hash === '#/library'`));
     await p.press('Activity', 'link');
     await p.see('3 on the way');
-    const count = async () => (await p.dev('asked')).filter((a) => a === 'GET /api/orders').length;
+    const count = async () => (await p.dev('asked')).filter((a) => a === 'GET /api/downloads').length;
     let before = await count();
-    await p.dev('changed', ['orders']);
-    await p.until('orders to be fetched again', async () => (await count()) > before);
+    await p.dev('changed', ['downloads']);
+    await p.until('downloads to be fetched again', async () => (await count()) > before);
     before = await count();
     await p.dev('drop');
     await p.until('the line to open again, and everything on screen with it', async () => (await count()) > before);
     before = await count();
-    await p.dev('changed', ['orders']);
+    await p.dev('changed', ['downloads']);
     await p.until('the new line to work', async () => (await count()) > before);
     // Nothing moves in Settings, so nothing may be drawn there: this page stays open for days.
     await p.press('Settings', 'link');
@@ -503,7 +503,7 @@ const plays = {
     await p.run('history.back()');
     await p.see('50 hours in four weeks');
     const asked = (await p.dev('asked')).filter((a) => /^(POST|DELETE)/.test(a));
-    equal(asked, ['DELETE /api/orders/o7f39?then=stop', 'POST /api/strays/3-SABnzbd_nzo_g7h8i9', 'POST /api/questions/p41', 'POST /api/questions/e38-f5120', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/w22', 'POST /api/questions/bfilms', 'POST /api/questions/ffilms', 'POST /api/wants/71'], 'what the server heard');
+    equal(asked, ['DELETE /api/downloads/o7f39?then=stop', 'POST /api/untracked-downloads/3-SABnzbd_nzo_g7h8i9', 'POST /api/questions/p41', 'POST /api/questions/e38-f5120', 'POST /api/questions/d3', 'POST /api/questions/n7', 'POST /api/questions/w22', 'POST /api/questions/bfilms', 'POST /api/questions/ffilms', 'POST /api/requests/71'], 'what the server heard');
   }),
 
   // Changing things on a desk: a key that is wrong and then right, a person who is trusted, another password.
@@ -700,7 +700,7 @@ if (real) {
     await p.press(second, 'link');
     await p.press(`Earlier: ${second}`, 'button');
     await p.until('the server to have it so', async () => (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.find((c) => c.role === 'source').name === second);
-    await p.picture('real-order');
+    await p.picture('real-download');
     await p.press('Back', 'button');
     // The older one goes.
     await p.press(first, 'link');
@@ -775,8 +775,8 @@ if (real) {
     // It goes last, until somebody says otherwise.
     await p.see('Priority');
     await p.press('Earlier: arrtery (Usenet)', 'button');
-    const grabbers = async () => (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.filter((c) => c.role === 'grabber').map((c) => c.part);
-    await p.until('the server to have it so', async () => (await grabbers())[0] === 'usenet');
+    const downloaders = async () => (await p.run(`fetch('api/connections').then((r) => r.json())`)).connections.filter((c) => c.role === 'downloader').map((c) => c.part);
+    await p.until('the server to have it so', async () => (await downloaders())[0] === 'usenet');
     await p.picture('usenet-4-first');
     // A second account, for what the first one lacks.
     await p.press('Change', 'button');
@@ -1241,7 +1241,7 @@ if (real) {
     await p.see('Trying another');
     await p.until('the first to go', async () => !(await p.words()).includes('Copperwing.2025.720p'));
     await p.see('1 on the way');
-    const { now } = await p.run(`fetch('api/orders').then((r) => r.json())`);
+    const { now } = await p.run(`fetch('api/downloads').then((r) => r.json())`);
     if (now.length !== 1 || now[0].name.includes('720p')) throw new Error(`the same copy was fetched again: ${JSON.stringify(now)}`);
     // How far it is changes its name every few seconds, and what it is called does not.
     await p.press('Copperwing');
@@ -1261,7 +1261,7 @@ if (real) {
     await signIn(p);
     await p.see('2 on the way');
     await p.see('Found in SABnzbd');
-    await p.picture('evening-by-hand-1-stray');
+    await p.picture('evening-by-hand-1-untracked_download');
     await p.press('Add to library: Marrow & Tin', 'button');
     await p.see('Added');
     await p.press('Home', 'link');

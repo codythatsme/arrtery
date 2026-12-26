@@ -10,7 +10,7 @@ const SILENCE_MS: u64 = 25_000
 const GREETING_MS: u64 = 15_000
 
 struct Caller {
-    wire: arrtery.Wire
+    socket: arrtery.TcpSocket
     ear: Vec<u8>
     from: u64 = 0                         // what came and was not read yet is `ear[from..to]`
     to: u64 = 0
@@ -18,19 +18,19 @@ struct Caller {
 }
 
 /// Dials, and signs in, within so much time. Whatever goes wrong, nothing stays open.
-fn dial(s: Server, wait_ms: u64, on_trial: bool) -> Caller needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+fn dial(s: Server, wait_ms: u64, on_trial: bool) -> Caller needs { arrtery.Tcp, std.sys.Clock } fails { Barrier } {
     let end = std.sys.Clock.now() + wait_ms * 1_000_000
-    let wire = arrtery.Line.open(arrtery.Dial { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms, on_trial }) catch { e => fail barrier_of(e) }
-    let c = Caller { wire, ear: Vec.filled(EAR, 0), until: end }
+    let socket = arrtery.Tcp.open(arrtery.TcpAddress { host: s.address.clone(), port: s.port.to_u32(), guarded: s.secret, wait_ms, on_trial }) catch { e => fail barrier_of(e) }
+    let c = Caller { socket, ear: Vec.filled(EAR, 0), until: end }
     let r: Result<(), Barrier> = try c.sign_in(s, end)
     if r is .Err(b) {
-        arrtery.Line.close(wire)
+        arrtery.Tcp.close(socket)
         fail b.clone()
     }
     c
 }
 fn left_ms(end: u64) -> u64 needs { std.sys.Clock } { std.num.max((end - std.num.min(end, std.sys.Clock.now())) / 1_000_000, 1) }
-fn Caller.sign_in(mut c: Caller, s: Server, end: u64) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+fn Caller.sign_in(mut c: Caller, s: Server, end: u64) needs { arrtery.Tcp, std.sys.Clock } fails { Barrier } {
     let hello = c.reply(left_ms(end), s)?
     if hello.code != 200 && hello.code != 201 { fail barrier_for(hello, s) }
     if s.name == "" { return }
@@ -42,14 +42,14 @@ fn Caller.sign_in(mut c: Caller, s: Server, end: u64) needs { arrtery.Line, std.
     }
     if r.code != 281 { fail barrier_for(r, s) }
 }
-fn Caller.say(c: Caller, text: str) needs { arrtery.Line } fails { Barrier } { arrtery.Line.send(c.wire, std.bytes.of_str(text), SILENCE_MS) catch { e => fail lost(e) } }
+fn Caller.say(c: Caller, text: str) needs { arrtery.Tcp } fails { Barrier } { arrtery.Tcp.send(c.socket, std.bytes.of_str(text), SILENCE_MS) catch { e => fail lost(e) } }
 /// It was open, and is not any more.
-fn lost(e: arrtery.Snag) -> Barrier { Barrier { why: .Lost, said: e.said.clone() } }
+fn lost(e: arrtery.Problem) -> Barrier { Barrier { why: .Lost, said: e.said.clone() } }
 
 /// What comes next has so much time altogether.
 fn Caller.within(mut c: Caller, ns: u64) needs { std.sys.Clock } { c.until = std.sys.Clock.now() + ns }
 /// Waits for more, and puts it behind what is there.
-fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Tcp, std.sys.Clock } fails { Barrier } {
     if std.sys.Clock.now() >= c.until { fail Barrier { why: .Away, said: "$who is too slow" } }
     if c.from == c.to { c.from = 0; c.to = 0 }
     if c.to == EAR && c.from > 0 {
@@ -58,21 +58,21 @@ fn Caller.hear(mut c: Caller, wait_ms: u64, who: str) needs { arrtery.Line, std.
         c.from = 0
     }
     let room = c.ear.items.slice_mut(c.to, EAR)
-    let n = arrtery.Line.receive(c.wire, mut room, std.num.min(wait_ms, left_ms(c.until))) catch { e => fail lost(e) }
+    let n = arrtery.Tcp.receive(c.socket, mut room, std.num.min(wait_ms, left_ms(c.until))) catch { e => fail lost(e) }
     if n == 0 { fail Barrier { why: .Lost, said: "$who did not answer for ${wait_ms / 1_000} seconds" } }
     c.to += n
 }
 /// Nothing is expected of it just now. Whether it hangs up all the same. What it says instead is kept.
-fn Caller.hangs_up(mut c: Caller, wait_ms: u64) -> bool needs { arrtery.Line } {
+fn Caller.hangs_up(mut c: Caller, wait_ms: u64) -> bool needs { arrtery.Tcp } {
     if c.from == c.to { c.from = 0; c.to = 0 }
     if c.to == EAR { return false }
     let room = c.ear.items.slice_mut(c.to, EAR)
-    let r = try arrtery.Line.receive(c.wire, mut room, wait_ms)
+    let r = try arrtery.Tcp.receive(c.socket, mut room, wait_ms)
     if r is .Ok(n) { c.to += n }
     r is .Err(_)
 }
 /// The next line, which has to be an answer.
-fn Caller.reply(mut c: Caller, wait_ms: u64, s: Server) -> Reply needs { arrtery.Line, std.sys.Clock } fails { Barrier } {
+fn Caller.reply(mut c: Caller, wait_ms: u64, s: Server) -> Reply needs { arrtery.Tcp, std.sys.Clock } fails { Barrier } {
     loop {
         let end = std.bytes.find_byte(c.ear, c.from, c.to, '\n')
         if end < c.to {
@@ -90,8 +90,8 @@ fn Caller.reply(mut c: Caller, wait_ms: u64, s: Server) -> Reply needs { arrtery
 fn Caller.has_more(c: Caller) -> bool { c.from < c.to }
 
 /// Says goodbye first, as RFC 3977 (5.4) asks for. Nobody waits for the answer.
-fn Caller.leave(c: Caller) needs { arrtery.Line } {
-    arrtery.Line.send(c.wire, b"QUIT\r\n", 1_000) ?? ()
-    arrtery.Line.close(c.wire)
+fn Caller.leave(c: Caller) needs { arrtery.Tcp } {
+    arrtery.Tcp.send(c.socket, b"QUIT\r\n", 1_000) ?? ()
+    arrtery.Tcp.close(c.socket)
 }
-fn Caller.drop(c: Caller) needs { arrtery.Line } { arrtery.Line.close(c.wire) }
+fn Caller.drop(c: Caller) needs { arrtery.Tcp } { arrtery.Tcp.close(c.socket) }

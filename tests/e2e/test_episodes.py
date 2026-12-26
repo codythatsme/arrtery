@@ -74,7 +74,7 @@ class Episodes(Library):
         self.settled()
         self.assertEqual(len([n for n in self.api("GET", "/api/news")["news"] if "The Reunion" in n["said"]]), 1)
         # All of the show is asked for, and the video goes. Then it is gone, and nobody looks for it.
-        self.api("POST", "/api/titles/{}/want".format(t["id"]), {"want": "all"})
+        self.api("POST", "/api/titles/{}/monitor".format(t["id"]), {"monitor": "all"})
         os.remove(reunion)
         for _ in range(4):
             self.mock("clock", advance="1d")

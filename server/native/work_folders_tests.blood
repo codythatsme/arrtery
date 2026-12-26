@@ -1,0 +1,86 @@
+namespace native
+
+fn at(path: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Work, path: path.clone() } }
+fn read_back(s: arrtery.OpenFile, from: u64, n: u64) -> Vec<u8> needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let b = std.bytes.Bytes.new()
+    let _ = arrtery.Workspace.read(s, from, n, mut b)?
+    b.view_of().to_vec()
+}
+fn why(r: Result<arrtery.OpenFile, arrtery.Problem>) -> str { match r { .Ok(_) => "it worked", .Err(s) => "${s.cause}: ${s.said}" } }
+
+test "files grow in any order, by several hands, and are known again" {
+    provide { std.sys.Host, C, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("bench")?
+        defer t.close()?
+        let top = t.path().clone()
+        std.sys.Fs.make_dir_all("$top/home")?
+        std.sys.Fs.make_dir_all("$top/work")?
+        provide { WorkspaceFolders("$top/home", "$top/work") } {
+            let s = arrtery.Workspace.open(at("k3-1/film.mkv"), 100_000)?
+            assert arrtery.Workspace.size(s)? == 100_000 && read_back(s, 99_990, 100)? == Vec.filled(10u64, 0u8)
+            scope {
+                let one = fork { try arrtery.Workspace.write(s, 50_000, b"later") }
+                let two = fork { try arrtery.Workspace.write(s, 0, b"first") }
+                let (a, b) = (one.join_ok(), two.join_ok())
+                assert a.is_ok() && b.is_ok()
+            }
+            assert read_back(s, 0, 5)? == b"first" && read_back(s, 49_999, 7)? == b"\0later\0"
+            // Opened again it is not made smaller.
+            let again = arrtery.Workspace.open(at("k3-1/film.mkv"), 10)?
+            assert arrtery.Workspace.size(again)? == 100_000
+            arrtery.Workspace.cut(again, 5)?
+            arrtery.Workspace.settle(again)?
+            assert arrtery.Workspace.size(s)? == 5
+            arrtery.Workspace.close(again)
+            arrtery.Workspace.close(again)
+            assert (try arrtery.Workspace.write(again, 0, b"x")) is .Err(_)
+            assert read_back(s, 0, 9)? == b"first"
+            arrtery.Workspace.close(s)
+
+            assert arrtery.Workspace.find(at("k3-1/none"))? is .None && arrtery.Workspace.find(at("none/none"))? is .None
+            let .Some(r) = arrtery.Workspace.find(at("k3-1/film.mkv"))? else { fail std.NotFound {} }
+            assert (try arrtery.Workspace.write(r, 0, b"x")) is .Err(_)
+            arrtery.Workspace.close(r)
+
+            arrtery.Workspace.rename(at("k3-1"), at("done/Film.[k3-1]"))?
+            assert arrtery.Workspace.list(at(""))? == [arrtery.DirEntry { name: "done", bytes: 0, folder: true }]
+            assert arrtery.Workspace.list(at("done/Film.[k3-1]"))? == [arrtery.DirEntry { name: "film.mkv", bytes: 5 }] && arrtery.Workspace.list(at("k3-1"))?.is_empty()
+            arrtery.Workspace.remove(at("done"))?
+            arrtery.Workspace.remove(at("done"))?
+            assert arrtery.Workspace.list(at(""))?.is_empty() && arrtery.Workspace.list(arrtery.WorkPath { shelf: .Home, path: "" })?.is_empty()
+            let room = arrtery.Workspace.room(.Work)?
+            assert room.free > 0 && room.free <= room.all
+        }
+    }
+}
+test "nothing leads out of the two folders, and none of them is made where a disk is missing" {
+    provide { std.sys.Host, C } {
+        let t = std.r#test.TempDir.with_prefix("bench")?
+        defer t.close()?
+        let top = t.path().clone()
+        std.sys.Fs.make_dir_all("$top/home")?
+        std.sys.Fs.make_dir_all("$top/work/in")?
+        std.sys.Fs.make_dir_all("$top/other")?
+        std.sys.write_text("$top/other/theirs", "theirs")?
+        std.sys.Fs.symlink("$top/other", "$top/work/out")?
+        std.sys.Fs.symlink("$top/other/theirs", "$top/work/in/file")?
+        provide { WorkspaceFolders("$top/home", "$top/work") } {
+            for path in ["../other/theirs", "/etc/passwd", "a//b", "a/./b", "a/..", "out/theirs", "in/file", "out/new"] {
+                assert why(try arrtery.Workspace.open(at(path), 0)).starts_with("Cause.Setup:")
+                assert (try arrtery.Workspace.find(at(path))) is .Err(_)
+                assert (try arrtery.Workspace.rename(at(path), at("x"))) is .Err(_)
+            }
+            assert (try arrtery.Workspace.remove(at("out/theirs"))) is .Err(_) && (try arrtery.Workspace.remove(at(""))) is .Err(_) && (try arrtery.Workspace.list(at("out"))) is .Err(_)
+            assert std.sys.Fs.read_text("$top/other/theirs")? == "theirs"
+            // A folder with a link in it goes, and what the link leads to stays.
+            arrtery.Workspace.remove(at("in"))?
+            assert std.sys.Fs.read_text("$top/other/theirs")? == "theirs"
+
+            std.sys.Fs.remove_tree("$top/work")?
+            assert why(try arrtery.Workspace.open(at("k/a"), 0)) == "Cause.Storage: $top/work does not exist"
+            assert (try arrtery.Workspace.list(at("k"))) is .Err(arrtery.Problem { cause: .Storage, .. }) && (try arrtery.Workspace.room(.Work)) is .Err(_)
+            assert (try arrtery.Workspace.find(at("in/file"))) is .Err(arrtery.Problem { cause: .Storage, .. })
+            assert !std.sys.Fs.exists("$top/work")?
+        }
+    }
+}

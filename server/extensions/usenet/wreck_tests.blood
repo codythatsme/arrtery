@@ -4,10 +4,10 @@ namespace usenet
 
 /// What there was in the end, and how it was said.
 struct Wreck { at: u64, power: bool, first: str, said: str, names: str, film: Vec<u8>, changes: u64 }
-fn wrecked(kit: arrtery.Kit, body: Vec<u8>, at: u64, power: bool) -> Wreck needs { arrtery.Line, std.sys.Clock, std.tasks.Tasks } {
+fn wrecked(config: arrtery.PartConfig, body: Vec<u8>, at: u64, power: bool) -> Wreck needs { arrtery.Tcp, std.sys.Clock, std.tasks.Tasks } {
     let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
     std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(at) } }
-    let first = a_life_among(kit, disk, "k1-1", body, 1_500)
+    let first = a_life_among(config, disk, "k1-1", body, 1_500)
     let left = std.sync.Shared.with_mutex(disk) { mut d => {
         let left = d.changes ?? 0
         d.changes = .None
@@ -15,13 +15,13 @@ fn wrecked(kit: arrtery.Kit, body: Vec<u8>, at: u64, power: bool) -> Wreck needs
         left
     } }
     // It is ordered once more, as the core does that heard no answer.
-    let said = if first == "done" { first.clone() } else { a_life_among(kit, disk, "k1-1", body, 1_500) }
+    let said = if first == "done" { first.clone() } else { a_life_among(config, disk, "k1-1", body, 1_500) }
     // Whoever begins once more finds it finished.
-    if said == "done" { said = a_life_among(kit, disk, "k1-1", [], 300) }
+    if said == "done" { said = a_life_among(config, disk, "k1-1", [], 300) }
     let (names, film) = std.sync.Shared.with_mutex(disk) { mut d => {
         let all = d.names().filter({ n => n.starts_with("Work/") })
         let path = if all.is_empty() { "" } else { all[0]["Work/".len()..].clone() }
-        (all, d.read(arrtery.Spot { shelf: .Work, path }))
+        (all, d.read(arrtery.WorkPath { shelf: .Work, path }))
     } }
     std.sync.Shared.release_mutex(move disk)
     Wreck { at, power, first, said, names: std.text.join(names, ", "), film, changes: at - left }
@@ -32,20 +32,20 @@ test "ended after any single change of its disk, what comes out is whole, and no
     provide { std.sys.Host, native.C, std.tasks.PoolTasks } {
         let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
         defer python.abort()
-        provide { native.Curl(.OnlyThisMachine, ""), native.Lines(.OnlyThisMachine, "") } {
+        provide { native.Curl(.OnlyThisMachine, ""), native.TcpClient(.OnlyThisMachine, "") } {
             mock.tell(base, "news", "{\"seconds\": 0, \"limit\": 200}")?
             let title = "Copperwing.2025.Wreck.1080p.WEB-DL-MOSSY"
             mock.tell(base, "posts/new", "{\"name\": \"$title\", \"group\": \"MOSSY\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\", \"box\": \"rar-shut\", \"password\": \"sesame\"}")?
             mock.tell(base, "articles", "{\"words\": \"wreck\", \"lacks\": 1, \"spoil\": 1, \"crc\": \"right\"}")?
-            let body = (parcel_named(base, "Wreck") ?? { fail arrtery.Snag { cause: .Unclear, said: "The mock server has no such post." } }).body
-            let settings = kit_of(base, "", "1")?.settings.clone()
+            let body = (payload_named(base, "Wreck") ?? { fail arrtery.Problem { cause: .Unclear, said: "The mock server has no such post." } }).body
+            let settings = config_of(base, "", "1")?.settings.clone()
             settings.insert("connections", "4")
-            let kit = arrtery.Kit { settings, ..kit_of(base, "", "1")? }
-            let calm = wrecked(kit, body, 1_000_000, false)
+            let config = arrtery.PartConfig { settings, ..config_of(base, "", "1")? }
+            let calm = wrecked(config, body, 1_000_000, false)
             assert "${calm.said}: ${calm.names}" == "done: Work/Paper Lanterns.[k1-1]/Paper Lanterns.mkv" && calm.film.len() > 100_000 && begins(calm.film, b"\x1A\x45\xDF\xA3")
             let all: Vec<(u64, bool)> = []
             for at in 0..calm.changes { if at % 40 == seed % 40 { all.push((at, false)); all.push((at, true)) } }
-            let wrecks = std.tasks.par_map_dynamic(all, 1) { x => wrecked(kit, body, x.0, x.1) }
+            let wrecks = std.tasks.par_map_dynamic(all, 1) { x => wrecked(config, body, x.0, x.1) }
             for w in wrecks {
                 assert "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: ${w.said}, ${w.names}" == "ended at ${w.at} of ${calm.changes}, power ${w.power}, ${w.first}: done, ${calm.names}"
                 assert first_wrong(w.film, calm.film) == "nothing"

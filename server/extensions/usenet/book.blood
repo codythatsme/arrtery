@@ -1,4 +1,4 @@
-/// What is remembered of each order: a small file that says how it stands, the list it came with, and a log of what is on the
+/// What is remembered of each download: a small file that says how it stands, the list it came with, and a log of what is on the
 /// disk. All of it lies in the engine's own folder. Losing it means to fetch again, and nothing worse.
 ///
 /// The log is a line for each article, written a moment after the article itself. A program that is killed loses neither. A
@@ -9,13 +9,13 @@ namespace usenet
 @derive(Eq, Show, std.Json) struct Kept {
     id: str
     title: str
-    seq: u64                              // in which order they came
+    seq: u64                              // in which download they came
     urgent: u64 = 1                       // 0 goes first
     passwords: Vec<str> = []
     bytes: u64 = 0                        // what it comes to, as posted
     asked: u64 = 0                        // when it was ordered
     stage: str = "fetching"               // "fetching", "mending", "placing", "done" or "failed"
-    flaw: str = ""                        // when it failed: why
+    fault_kind: str = ""                        // when it failed: why
     said: str = ""
     folder: str = ""                      // when it is done, or nearly: what its folder is called
     size: u64 = 0                         // and how much is in it
@@ -26,17 +26,17 @@ namespace usenet
     tries: u64 = 0                        // how often somebody began with it and never said how that went
 }
 
-/// So often this program may end while it is at the same place of the same order. After that nobody touches it again: what
+/// So often this program may end while it is at the same place of the same download. After that nobody touches it again: what
 /// is in a post is made by strangers, and one of them may have found a way. Somebody who pulls the plug again and again does
 /// not get that far, because each step that is done begins to count anew.
 const MOST_TRIES: u64 = 8
 
 const LIST: str = "list"
 const LOG: str = "log"
-const ORDER: str = "order"
+const DOWNLOAD: str = "download"
 
-/// The folder of one order. Whatever its id is made of, this is one step and none that leads anywhere.
-fn drawer(own: str, id: str) -> arrtery.Spot { arrtery.Spot { shelf: .Home, path: "$own/${key_for(id)}" } }
+/// The folder of one download. Whatever its id is made of, this is one step and none that leads anywhere.
+fn drawer(own: str, id: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Home, path: "$own/${key_for(id)}" } }
 fn key_for(id: str) -> str {
     let out = ""
     for b in std.bytes.of_str(id) { if std.text.is_ascii_alnum(b) || b is '-' | '_' { out.push(std.text.from_scalar(b.to_u32())) } }
@@ -46,42 +46,42 @@ fn key_for(id: str) -> str {
 
 /// Writes a small file such that at any moment it is what it was, or all of the new one. `by`: two who may write it at the
 /// same time do not use the same name for what is not finished.
-fn write_small(at: arrtery.Spot, text: str, by: str = "new") needs { arrtery.Bench } fails { arrtery.Snag } {
-    let new = arrtery.Spot { shelf: at.shelf, path: "${at.path}.$by" }
+fn write_small(at: arrtery.WorkPath, text: str, by: str = "new") needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let new = arrtery.WorkPath { shelf: at.shelf, path: "${at.path}.$by" }
     {
-        let s = arrtery.Bench.open(new, 0)?
-        defer arrtery.Bench.close(s)
-        arrtery.Bench.cut(s, 0)?
-        arrtery.Bench.write(s, 0, std.bytes.of_str(text))?
-        arrtery.Bench.settle(s)?
+        let s = arrtery.Workspace.open(new, 0)?
+        defer arrtery.Workspace.close(s)
+        arrtery.Workspace.cut(s, 0)?
+        arrtery.Workspace.write(s, 0, std.bytes.of_str(text))?
+        arrtery.Workspace.settle(s)?
     }
-    arrtery.Bench.rename(new, at)?
+    arrtery.Workspace.rename(new, at)?
 }
 /// `.None`: it is not there.
-fn read_whole(at: arrtery.Spot) -> Option<Vec<u8>> needs { arrtery.Bench } fails { arrtery.Snag } {
-    let .Some(s) = arrtery.Bench.find(at)? else { return .None }
-    defer arrtery.Bench.close(s)
+fn read_whole(at: arrtery.WorkPath) -> Option<Vec<u8>> needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let .Some(s) = arrtery.Workspace.find(at)? else { return .None }
+    defer arrtery.Workspace.close(s)
     let b = std.bytes.Bytes.new()
-    let n = arrtery.Bench.size(s)?
+    let n = arrtery.Workspace.size(s)?
     if n > MOST_LIST { return .None }
-    let _ = arrtery.Bench.read(s, 0, n, mut b)?
+    let _ = arrtery.Workspace.read(s, 0, n, mut b)?
     .Some(std.bytes.Bytes.into_vec(move b))
 }
 /// Half a gigabyte of list would be a post of a hundred terabytes.
 const MOST_LIST: u64 = 536_870_912
 
-fn write_kept(own: str, k: Kept, by: str = "new") needs { arrtery.Bench } fails { arrtery.Snag } { write_small(drawer(own, k.id).below(ORDER), std.json.encode(k), by)? }
-/// Every order there is, the oldest first. What cannot be read is thrown away: the core will order it again.
-fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Bench } fails { arrtery.Snag } {
+fn write_kept(own: str, k: Kept, by: str = "new") needs { arrtery.Workspace } fails { arrtery.Problem } { write_small(drawer(own, k.id).below(DOWNLOAD), std.json.encode(k), by)? }
+/// Every download there is, the oldest first. What cannot be read is thrown away: the core will download it again.
+fn read_kept(own: str) -> Vec<Kept> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Vec<Kept> = []
-    let top = arrtery.Spot { shelf: .Home, path: own.clone() }
-    for t in arrtery.Bench.list(top)? {
+    let top = arrtery.WorkPath { shelf: .Home, path: own.clone() }
+    for t in arrtery.Workspace.list(top)? {
         if !t.folder { continue }
-        let raw = read_whole(top.below(t.name).below(ORDER))?
+        let raw = read_whole(top.below(t.name).below(DOWNLOAD))?
         let k: Option<Kept> = match raw { .Some(b) => (try std.json.decode_bytes<Kept>(b)).ok(), .None => .None }
         match k {
             .Some(k) if key_for(k.id) == t.name => all.push(k.clone())
-            _ => arrtery.Bench.remove(top.below(t.name))?
+            _ => arrtery.Workspace.remove(top.below(t.name))?
         }
     }
     all.sort_by({ (a: Kept, b: Kept) -> std.Ordering => a.seq.cmp(b.seq) })
@@ -178,8 +178,8 @@ fn Post.lose(mut p: Post, a: u64) {
     p.lines.push("l $a\n")
 }
 
-/// Everything of an order as it was, looked at again where that is needed. `.None`: it has no list any more.
-fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Bench } fails { arrtery.Snag } {
+/// Everything of a download as it was, looked at again where that is needed. `.None`: it has no list any more.
+fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let at = drawer(own, k.id)
     let body = read_whole(at.below(LIST))? ?? return .None
     let p = Post.of(nzb.read(body), servers)
@@ -187,24 +187,24 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
     let (sound, unsure) = p.replay(log)
     if sound < log.len() {
         // What comes next is written behind what makes sense.
-        let s = arrtery.Bench.open(at.below(LOG), 0)?
-        defer arrtery.Bench.close(s)
-        arrtery.Bench.cut(s, sound)?
+        let s = arrtery.Workspace.open(at.below(LOG), 0)?
+        defer arrtery.Workspace.close(s)
+        arrtery.Workspace.cut(s, sound)?
     }
     // A file that is not there any more, or not as long as it was, is nothing to build on. Mending gives files other names,
     // and then what is there is found by what is in it.
     for f in 0..p.files.len() {
         if p.files[f].here == 0 || k.touched { continue }
-        let is_there = match arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[f].name))? {
+        let is_there = match arrtery.Workspace.find(coming(own, k.id).below(IN).below(p.files[f].name))? {
             .Some(s) => {
-                defer arrtery.Bench.close(s)
-                arrtery.Bench.size(s)? >= p.files[f].size
+                defer arrtery.Workspace.close(s)
+                arrtery.Workspace.size(s)? >= p.files[f].size
             }
             .None => false
         }
         if is_there { continue }
         // Not when the whole disk is away.
-        let _ = arrtery.Bench.room(.Work)?
+        let _ = arrtery.Workspace.room(.Work)?
         for a in p.files[f].first..p.files[f].first + p.files[f].count { p.lose(a) }
     }
     let b = std.bytes.Bytes.new()
@@ -212,34 +212,34 @@ fn take_up(own: str, k: Kept, servers: u64) -> Option<Post> needs { arrtery.Benc
     for a in unsure {
         if p.state[a] != HERE { continue }
         let g = p.got[a]
-        let .Some(s) = arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[p.file_of(a)].name))? else { continue }
-        defer arrtery.Bench.close(s)
+        let .Some(s) = arrtery.Workspace.find(coming(own, k.id).below(IN).below(p.files[p.file_of(a)].name))? else { continue }
+        defer arrtery.Workspace.close(s)
         b.clear()
-        let n = arrtery.Bench.read(s, g.at, g.bytes.to_u64(), mut b)?
+        let n = arrtery.Workspace.read(s, g.at, g.bytes.to_u64(), mut b)?
         if n != g.bytes.to_u64() || std.hash.crc32(b) != g.crc { p.lose(a) } else if !shaky.contains(p.file_of(a)) { shaky.push(p.file_of(a)) }
     }
     // That it can be read does not mean that a power cut could not take it back. Nobody else will settle a file that was
     // written in another life, so it is done now, and the log says so.
     if !unsure.is_empty() {
         for f in shaky {
-            let s = arrtery.Bench.find(coming(own, k.id).below(IN).below(p.files[f].name))? ?? continue
-            defer arrtery.Bench.close(s)
-            arrtery.Bench.settle(s)?
+            let s = arrtery.Workspace.find(coming(own, k.id).below(IN).below(p.files[f].name))? ?? continue
+            defer arrtery.Workspace.close(s)
+            arrtery.Workspace.settle(s)?
         }
-        let s = arrtery.Bench.open(at.below(LOG), 0)?
-        defer arrtery.Bench.close(s)
+        let s = arrtery.Workspace.open(at.below(LOG), 0)?
+        defer arrtery.Workspace.close(s)
         let more = std.bytes.of_str("${p.lines}s\n")
-        arrtery.Bench.write(s, p.log, more)?
-        arrtery.Bench.settle(s)?
+        arrtery.Workspace.write(s, p.log, more)?
+        arrtery.Workspace.settle(s)?
         p.log += more.len()
         p.lines = ""
     }
     .Some(move p)
 }
 
-/// Where the files of an order grow: "coming/c1/k3-17/in" while they come, and "…/out" for what is unpacked. `own` keeps two
+/// Where the files of a download grow: "coming/c1/k3-17/in" while they come, and "…/out" for what is unpacked. `own` keeps two
 /// connections apart that work in one folder. What is finished lies beside "coming", as "Title.[k3-17]", where people look first.
-fn coming(own: str, id: str) -> arrtery.Spot { arrtery.Spot { shelf: .Work, path: "$COMING/$own/${key_for(id)}" } }
+fn coming(own: str, id: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Work, path: "$COMING/$own/${key_for(id)}" } }
 const COMING: str = "coming"
 const IN: str = "in"
 const UNPACKED: str = "out"

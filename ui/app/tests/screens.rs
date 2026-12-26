@@ -116,9 +116,9 @@ fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
     see(&rt, "Approved");
     see(&rt, "1 request");
     let post = &sent(&stage, Method::Post)[0];
-    assert_eq!((post.path.as_str(), &post.body.as_ref().unwrap()["do"]), ("/api/wants/71", &"approve".into()));
+    assert_eq!((post.path.as_str(), &post.body.as_ref().unwrap()["do"]), ("/api/requests/71", &"approve".into()));
 
-    stage.say("POST /api/wants/70", no(422, "full", "Not enough room"));
+    stage.say("POST /api/requests/70", no(422, "full", "Not enough room"));
     press(&mut rt, "button", "Decline The Night Gardeners, season 1");
     see(&rt, "Not enough room");
     see(&rt, "Noor · 2 hours ago");
@@ -127,7 +127,7 @@ fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
 #[test]
 fn setup_carries_on_where_it_stopped() {
     let stage =
-        Stage::new(&[("GET /api/state", state(Step::Grabber, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
+        Stage::new(&[("GET /api/state", state(Step::Downloader, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
     see(&rt, "5 of 7");
     see(&rt, "Downloader");
@@ -137,12 +137,12 @@ fn setup_carries_on_where_it_stopped() {
     see(&rt, "Downloader");
     let posts = sent(&stage, Method::Post);
     assert_eq!(posts.len(), 1);
-    assert_eq!(posts[0].body.as_ref().unwrap()["at"], "grabber", "going back does not make the server forget how far we were");
+    assert_eq!(posts[0].body.as_ref().unwrap()["at"], "downloader", "going back does not make the server forget how far we were");
 }
 
 #[test]
 fn a_connection_done_before_is_shown_and_can_be_changed_without_its_secret() {
-    let stage = Stage::new(&[("GET /api/state", state(Step::Grabber, true))]);
+    let stage = Stage::new(&[("GET /api/state", state(Step::Downloader, true))]);
     let mut rt = open(&stage, Route::Home);
     see(&rt, "Connected");
     press(&mut rt, "button", "Change");
@@ -159,7 +159,7 @@ fn a_connection_done_before_is_shown_and_can_be_changed_without_its_secret() {
 #[test]
 fn a_connection_is_tried_before_it_is_kept() {
     let stage = Stage::new(&[
-        ("GET /api/state", state(Step::Grabber, true)),
+        ("GET /api/state", state(Step::Downloader, true)),
         ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
         ("POST /api/connections/try", Says::File("try.failed.json")),
     ]);
@@ -197,7 +197,7 @@ fn a_connection_is_tried_before_it_is_kept() {
 #[test]
 fn the_form_is_drawn_from_the_parts_own_settings() {
     let stage =
-        Stage::new(&[("GET /api/state", state(Step::Grabber, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
+        Stage::new(&[("GET /api/state", state(Step::Downloader, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
     let mut rt = open(&stage, Route::Home);
     rt.click("sabnzbd");
     settle(&mut rt);
@@ -259,7 +259,7 @@ fn look_and_size_are_shown_in_gigabytes_and_kept() {
     see(&rt, "about 14 GB an hour");
     press(&mut rt, "button", "Continue");
     let put = sent(&stage, Method::Put).remove(0).body.unwrap();
-    assert_eq!(put, serde_json::json!({"tv": {"look": "4k", "size": "standard"}, "films": {"look": "1080p", "size": "best"}}));
+    assert_eq!(put, serde_json::json!({"tv": {"resolution": "4k", "size": "standard"}, "films": {"resolution": "1080p", "size": "best"}}));
     see(&rt, "Subtitles");
 }
 
@@ -269,14 +269,14 @@ fn no_subtitles_at_all_skips_where_they_come_from() {
         ("GET /api/state", state(Step::Subtitles, true)),
         (
             "GET /api/languages",
-            Says::Body(200, r#"{"subtitles":["en"],"sound":null,"deaf":"either","foreign":false,"only_new":false}"#.into()),
+            Says::Body(200, r#"{"subtitles":["en"],"sound":null,"sdh":"either","foreign":false,"only_new":false}"#.into()),
         ),
     ]);
     let mut rt = open(&stage, Route::Home);
     press(&mut rt, "checkbox", "English");
     stage.say(
         "PUT /api/languages",
-        Says::Body(200, r#"{"subtitles":[],"sound":null,"deaf":"either","foreign":false,"only_new":false}"#.into()),
+        Says::Body(200, r#"{"subtitles":[],"sound":null,"sdh":"either","foreign":false,"only_new":false}"#.into()),
     );
     press(&mut rt, "button", "Continue");
     see(&rt, "Ready");
@@ -287,22 +287,22 @@ fn no_subtitles_at_all_skips_where_they_come_from() {
 fn news_from_the_server_fetches_what_is_on_screen() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
-    let (orders, news, wants) = (asked(&stage, "/api/orders"), asked(&stage, "/api/news"), asked(&stage, "/api/wants?state=asked"));
-    rt.update(|m, _| m.heard(changed(r#""orders","title:12""#)));
+    let (downloads, news, requests) = (asked(&stage, "/api/downloads"), asked(&stage, "/api/news"), asked(&stage, "/api/requests?state=asked"));
+    rt.update(|m, _| m.heard(changed(r#""downloads","title:12""#)));
     settle(&mut rt);
-    assert_eq!(asked(&stage, "/api/orders"), orders + 1);
+    assert_eq!(asked(&stage, "/api/downloads"), downloads + 1);
     assert_eq!(asked(&stage, "/api/news"), news);
     assert_eq!(asked(&stage, "/api/titles/12"), 0);
     // The count beside Requests is on every screen.
-    rt.update(|m, _| m.heard(changed(r#""wants""#)));
+    rt.update(|m, _| m.heard(changed(r#""requests""#)));
     settle(&mut rt);
-    assert_eq!(asked(&stage, "/api/wants?state=asked"), wants + 1);
+    assert_eq!(asked(&stage, "/api/requests?state=asked"), requests + 1);
     // A line that opened again may have missed anything.
     rt.update(|m, _| m.heard(None));
     settle(&mut rt);
     assert_eq!(
-        (asked(&stage, "/api/orders"), asked(&stage, "/api/news"), asked(&stage, "/api/wants?state=asked")),
-        (orders + 2, news + 1, wants + 2)
+        (asked(&stage, "/api/downloads"), asked(&stage, "/api/news"), asked(&stage, "/api/requests?state=asked")),
+        (downloads + 2, news + 1, requests + 2)
     );
     // Rubbish changes nothing.
     rt.update(|m, _| m.heard(Some(Event { name: "changed".into(), data: "oops".into() })));
@@ -313,9 +313,9 @@ fn who_is_watching_comes_with_the_event_itself() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Home);
     let before = asked(&stage, "/api/now");
-    rt.update(|m, _| m.heard(Some(Event { name: "playing".into(), data: r#"{"sittings":[]}"#.into() })));
+    rt.update(|m, _| m.heard(Some(Event { name: "playing".into(), data: r#"{"playbacks":[]}"#.into() })));
     settle(&mut rt);
-    assert!(rt.state.now.value.as_ref().unwrap().sittings.is_empty());
+    assert!(rt.state.now.value.as_ref().unwrap().playbacks.is_empty());
     assert_eq!(asked(&stage, "/api/now"), before);
 }
 
@@ -376,7 +376,7 @@ fn a_sign_out_that_did_not_work_says_so() {
 
 #[test]
 fn trouble_with_a_download_is_said_before_how_long_it_takes() {
-    let stage = Stage::new(&[("GET /api/orders", Says::Body(200, proof::full_disk()))]);
+    let stage = Stage::new(&[("GET /api/downloads", Says::Body(200, proof::full_disk()))]);
     let rt = open(&stage, Route::Activity);
     see(&rt, "Disk for shows is full");
     assert!(!sees(&rt, "4 minutes left"));

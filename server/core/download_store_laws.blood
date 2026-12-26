@@ -1,0 +1,148 @@
+/// What every ledger must keep. The store's tests run this against the real one, and add what cannot be seen from
+/// here: two writers at the same moment, and being killed between any two writes.
+namespace core
+
+@derive(Eq, Show) pub struct BrokenRule { law: str, saw: str }
+
+fn law(name: str, kept: bool, saw: str) -> () fails { BrokenRule } {
+    if !kept { fail BrokenRule { law: name.clone(), saw: saw.clone() } }
+}
+/// A download in which nothing is as it would be by itself, so that whatever a ledger forgets is missed.
+/// Its last print is `print`. The ones before it are nobody else's.
+fn law_download(title: u64, unit: u64, downloader: u64, print: str) -> Download {
+    Download {
+        title: TitleId { n: title }, units: [UnitId { n: unit }], what: "Law $unit", replaces: true, instead: [ReplacedFile { file: FileId { n: 4 }, place: arrtery.Place { root: "tv", path: "a/é.mkv" }, bytes: 3, resolution: .Some(.P720) }], goes_by: "theirs-$unit", rivals: [DownloadId { n: 41 }, DownloadId { n: 42 }], downloader: ConnectionId { n: downloader },
+        source: ConnectionId { n: 9 }, post: "Law.$print “é”", prints: ["$print-$downloader-$unit", "offer:9:$print-$downloader-$unit", print.clone()], season: .Some(1),
+        group: "law", bytes: std.u64.MAX, holds: 7, resolution: .Some(.K4), urgency: .Now, made: 5, untold: true, skip: ["s1", "s2"],
+        passwords: ["one", "two"], taken: ["t1"], refused: [Refused { name: "r", fault: arrtery.Fault { fault_kind: .Locked, said: "no" } }],
+        unsure: ["pack/what.mkv"], filled: [UnitId { n: unit }], absent: 2, together: true, looked: 6, moved: 7, still: 8,
+        job: .Some(arrtery.Job { id: "k-1", title: "T", state: .Waiting { on: arrtery.Problem { cause: .Turn, said: "s", until: 7 } }, got: 1, bytes: 2 }),
+        last_problem: .Some(arrtery.Problem { cause: .Storage, said: "full", until: 9 }), ended: 10,
+    }
+}
+fn law_payload(print: str) -> arrtery.Payload {
+    arrtery.Payload { kind: "text/x-law", body: [0, 1, 255], prints: [print.clone()], bytes: 12, passwords: ["pw"], extras: [arrtery.Pair { key: "k", value: "v" }] }
+}
+/// Everything but its number and its count of changes, which are the ledger's own.
+fn same_download(a: Download, b: Download) -> bool { Download { id: b.id, rev: b.rev, ..a.clone() } == b }
+fn kept_download(id: DownloadId, as_law: str) -> Download needs { DownloadStore } fails { BrokenRule, arrtery.Problem } {
+    DownloadStore.get(id)? ?? { fail BrokenRule { law: as_law.clone(), saw: "nothing" } }
+}
+
+/// Run it on an empty ledger that already holds titles 1 and 2, units 1 to 5, and connections 1, 2 and 9.
+pub fn ledger_laws() -> () needs { DownloadStore } fails { BrokenRule, arrtery.Problem } {
+    let none: Vec<DownloadId> = []
+    let quiet: Vec<News> = []
+    let first = law_download(1, 1, 1, "a")
+    let .Some(a) = DownloadStore.open(first, law_payload("a"), none, quiet)? else {
+        fail BrokenRule { law: "a first download is taken", saw: "nothing" }
+    }
+    let o = kept_download(a, "a download that was opened can be read")?
+    law("a download that was opened can be read", o.id == a, "${o.id}")?
+    law("a download is kept whole", same_download(first, o), "$o")?
+    law("it is running", DownloadStore.running(.None)?.len() == 1 && DownloadStore.running(.Some(ConnectionId { n: 1 }))?.len() == 1, "")?
+    law("what is running is told whole", DownloadStore.running(.None)?[0] == o && DownloadStore.running(.Some(ConnectionId { n: 1 }))?[0] == o, "${DownloadStore.running(.None)?[0]}")?
+    law("it runs at its own downloader only", DownloadStore.running(.Some(ConnectionId { n: 2 }))?.len() == 0, "")?
+    let payload = DownloadStore.payload(a)?
+    law("its payload comes back whole", payload == law_payload("a"), "${payload.kind} ${payload.prints} ${payload.bytes} ${payload.extras}")?
+    law("a number nobody has is no download", DownloadStore.get(DownloadId { n: a.n + 1_000 })? is .None, "one")?
+
+    law("the same post is not asked of one downloader twice", DownloadStore.open(law_download(1, 2, 1, "a"), law_payload("a"), [a], quiet)? is .None, "it was")?
+    law("a unit somebody is already fetching is not ordered unknowingly", DownloadStore.open(law_download(1, 1, 2, "b"), law_payload("b"), none, quiet)? is .None, "it was")?
+    let .Some(b) = DownloadStore.open(law_download(1, 1, 2, "a"), law_payload("a"), [a], quiet)? else {
+        fail BrokenRule { law: "another downloader may try the same post beside it", saw: "nothing" }
+    }
+    law("no two downloads share a number", b != a, "${b.n}")?
+
+    // Two writers read the same download. The second must not undo what the first wrote.
+    let mine = Download {
+        stage: .Held, begun: true, what: "", replaces: false, instead: [], chosen: true, goes_by: "", rivals: [], units: [UnitId { n: 1 }, UnitId { n: 3 }], prints: ["a", "more"], season: .None, resolution: .None, urgency: .Whenever,
+        untold: false, skip: [], passwords: ["three"], taken: ["e1", "e2"], refused: [Refused { name: "x", fault: arrtery.Fault { fault_kind: .Damaged, said: "no" } }, Refused { name: "y", fault: arrtery.Fault { fault_kind: .Unfit, said: "" } }],
+        unsure: [], filled: [UnitId { n: 3 }], absent: 0, together: false, looked: 61, moved: 71, still: 0, last_problem: .None, bytes: 0, holds: 1, group: "",
+        job: .Some(arrtery.Job { id: "k-2", title: "", state: .Failed { fault: arrtery.Fault { fault_kind: .Unclear, said: "?" } } }), ended: 0, ..o.clone()
+    }
+    let theirs = o.clone()
+    law("a change is kept", DownloadStore.save(mine, quiet)?, "false")?
+    theirs.stage = .Leaving { how: .Cancelled }
+    law("a change made from an old copy is refused", !DownloadStore.save(theirs, quiet)?, "true")?
+    let now = kept_download(a, "a change is kept")?
+    law("a change is kept whole", same_download(mine, now), "$now")?
+    law("every change moves rev on", now.rev == o.rev + 1, "${o.rev} to ${now.rev}")?
+
+    // On its way out: its downloader may be away for days, and the post is ruled out all that time.
+    // Everything was emptied by the last change. This one fills it again.
+    let full = Download { units: now.units.clone(), prints: now.prints.clone(), stage: .Leaving { how: .Bad { fault_kind: .Damaged } }, ended: 50, rev: now.rev, id: a, ..law_download(1, 1, 1, "a") }
+    law("a change is kept", DownloadStore.save(full, quiet)?, "false")?
+    now = kept_download(a, "a download on its way out can be read")?
+    law("a change is kept whole", same_download(full, now), "$now")?
+    law("a download on its way out is still running", DownloadStore.running(.None)?.any({ r => r.id == a }), "")?
+    law("how it was settled is remembered while it is on its way out", DownloadStore.tried(TitleId { n: 1 })?.any({ t => t.end == .Bad { fault_kind: .Damaged } && t.at == 50 }), "${DownloadStore.tried(TitleId { n: 1 })?}")?
+    let other = Download { made: 51, ..law_download(1, 4, 2, "more") }
+    law("a post that is ruled out is not ordered, whoever would fetch it", DownloadStore.open(other, law_payload("more"), [b], quiet)? is .None, "it was")?
+
+    now.stage = .Closed { how: .Bad { fault_kind: .Missing } }
+    law("a download can end", DownloadStore.save(now, quiet)?, "false")?
+    law("an ended download is not running", !DownloadStore.running(.None)?.any({ r => r.id == a }), "")?
+    let past = DownloadStore.tried(TitleId { n: 1 })?
+    let ended = Tried {
+        title: TitleId { n: 1 }, units: [UnitId { n: 1 }, UnitId { n: 3 }], filled: [UnitId { n: 1 }], prints: ["a", "more"], downloader: .Some(ConnectionId { n: 1 }),
+        season: .Some(1), group: "law", end: .Bad { fault_kind: .Missing }, at: 50, bytes: std.u64.MAX,
+    }
+    law("how it ended is remembered", past == [ended], "$past")?
+    law("it is remembered for its own title", DownloadStore.tried(TitleId { n: 2 })?.len() == 0, "")?
+    let again = kept_download(a, "an ended download can still be read")?
+    again.stage = .Asked
+    law("an ended download stays ended", !DownloadStore.save(again, quiet)?, "true")?
+    law("a post is ruled out where it failed", DownloadStore.open(Download { made: 51, ..law_download(1, 4, 1, "more") }, law_payload("more"), [b], quiet)? is .None, "it was")?
+
+    // One that was beaten is not held against its post, but as long as its downloader has the job, a second would be the same job.
+    let beaten = kept_download(b, "a download can be read")?
+    beaten.stage = .Leaving { how: .Beaten }
+    law("a change is kept", DownloadStore.save(beaten, quiet)?, "false")?
+    law("a downloader that has still to let a post go is not asked for it again", DownloadStore.open(law_download(1, 4, 2, "a"), law_payload("a"), none, quiet)? is .None, "it was")?
+
+    let learnt = Tried {
+        title: TitleId { n: 2 }, units: [UnitId { n: 5 }, UnitId { n: 4 }], filled: [UnitId { n: 4 }], prints: ["n1", "offer:9:z"], season: .Some(3), group: "crew",
+        end: .Bad { fault_kind: .Unfit }, at: 60,
+    }
+    DownloadStore.note(learnt)?
+    let noted = DownloadStore.tried(TitleId { n: 2 })?
+    law("what was learnt without a download is remembered", noted == [learnt], "$noted")?
+    law("what was learnt without a download counts", DownloadStore.open(Download { made: 61, ..law_download(2, 5, 1, "offer:9:z") }, law_payload("z"), none, quiet)? is .None, "it did not")?
+
+    DownloadStore.skip_past(DownloadId { n: b.n + 40 })?
+    let .Some(c) = DownloadStore.open(law_download(2, 5, 1, "c"), law_payload("c"), none, quiet)? else {
+        fail BrokenRule { law: "a number an older copy of us used is not used again", saw: "nothing" }
+    }
+    law("a number an older copy of us used is not used again", c.n > b.n + 40, "${c.n}")?
+    DownloadStore.skip_past(DownloadId { n: 1 })?
+    let .Some(d) = DownloadStore.open(law_download(2, 4, 1, "d"), law_payload("d"), none, quiet)? else {
+        fail BrokenRule { law: "numbers only go up", saw: "nothing" }
+    }
+    law("numbers only go up", d.n > c.n, "${d.n}")?
+    let ids = DownloadStore.running(.None)?.map({ r => r.id.n })
+    law("the oldest comes first", ids == [b.n, c.n, d.n], "$ids")?
+
+    // On a bad day of its downloader nobody was to blame.
+    let ends = DownloadStore.ends(ConnectionId { n: 1 }, 9)?
+    law("how the last downloads ended is remembered by downloader", ends == [Ended { id: a, title: TitleId { n: 1 }, end: .Bad { fault_kind: .Missing }, at: 50 }], "$ends")?
+    law("no more of them are told than were asked for", DownloadStore.ends(ConnectionId { n: 1 }, 0)?.is_empty(), "")?
+    DownloadStore.excuse([a, c], 70, quiet)?
+    law("one that is excused has ended so, just now", DownloadStore.ends(ConnectionId { n: 1 }, 9)? == [Ended { id: a, title: TitleId { n: 1 }, end: .Excused, at: 70 }], "")?
+    law("one that is still running cannot be excused", kept_download(c, "a download can be read")?.is_live(), "")?
+
+    // Its downloader was disconnected, and is here again.
+    let gone = kept_download(d, "a download can be read")?
+    gone.stage = .Closed { how: .Unplaced }
+    law("a change is kept", DownloadStore.save(gone, quiet)?, "false")?
+    law("what it came with is kept while its downloader may come back", DownloadStore.payload(d)? == law_payload("d"), "")?
+    law("a download that ended another way does not go on", !DownloadStore.take_up(a, ConnectionId { n: 7 }, 80)?, "it did")?
+    law("a download goes on where its downloader is again", DownloadStore.take_up(d, ConnectionId { n: 7 }, 80)?, "it did not")?
+    let on = kept_download(d, "a download can be read")?
+    law("a download that goes on is as it was, and held there", same_download(gone.going_on(ConnectionId { n: 7 }, 80), on) && on.is_live() && on.rev > gone.rev, "$on")?
+    law("a download goes on once", !DownloadStore.take_up(d, ConnectionId { n: 8 }, 81)?, "twice")?
+    on.stage = .Closed { how: .Unplaced }
+    law("a change is kept", DownloadStore.save(on, quiet)?, "false")?
+    let .Some(_) = DownloadStore.open(Download { made: 90, ..law_download(2, 4, 2, "e") }, law_payload("e"), none, quiet)? else { fail BrokenRule { law: "another may be ordered meanwhile", saw: "nothing" } }
+    law("a download does not go on when somebody else is after the same", !DownloadStore.take_up(d, ConnectionId { n: 7 }, 91)?, "it did")?
+}

@@ -16,7 +16,7 @@ namespace par2
 
 /// Makes all of it whole. `look`: what `par2.look` said of the same set. When this fails for want of recovery blocks, it
 /// goes on from there with more of them: `set` and `look` know by then what was no good.
-pub fn mend(mut set: Set, mut look: Look, how: How) -> Mended needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Snag, Stopped } {
+pub fn mend(mut set: Set, mut look: Look, how: How) -> Mended needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let made: Vec<str> = []                    // files that are not finished
     errdefer { for name in made.clone() { Folder.remove(name) ?? {} } }
     let found = work_out(mut set, mut look, how, mut made)?
@@ -31,7 +31,7 @@ struct Found {
     long: u64 = 0                              // how much of each there is
 }
 /// Some of one of them.
-fn Found.piece(f: Found, nth: u64, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { arrtery.Snag } {
+fn Found.piece(f: Found, nth: u64, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { arrtery.Problem } {
     if f.parked != "" { return Bytes.piece(f.parked, nth * f.long + at, n)? }
     gathered(f.tiles, f.numbers.len(), nth, at, n)
 }
@@ -59,7 +59,7 @@ fn unused(name: str, look: Look, made: Vec<str>) -> str {
     }
 }
 
-fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Snag, Stopped } {
+fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let blocks = blocks_of(set)
     let f = Field.new()
     let by = constants(blocks.len())
@@ -79,7 +79,7 @@ fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found
 }
 
 /// Recovery blocks that are whole and say enough together.
-fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs { Bytes, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Snag, Stopped } {
+fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs { Bytes, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let n = missing.len()
     let (good, seen): (Vec<u64>, Vec<bool>) = ([], Vec.filled(ELEMENTS + 1, false))
     let next: u64 = 0
@@ -111,13 +111,13 @@ fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs
 }
 struct Chosen { recipe: Recipe, spares: Vec<u64>, exponents: Vec<u16> }
 
-fn are_whole(set: Set, some: Vec<u64>, hands: u64) -> Vec<bool> needs { Bytes, std.tasks.Tasks } fails { arrtery.Snag } {
+fn are_whole(set: Set, some: Vec<u64>, hands: u64) -> Vec<bool> needs { Bytes, std.tasks.Tasks } fails { arrtery.Problem } {
     let out: Vec<bool> = []
     let all = provide { Hands(hands) } { std.tasks.par_map_dynamic(some, 1) { i => try spare_is_whole(set, i) } }
     for one in move all { match move one { .Ok(yes) => out.push(yes), .Err(s) => fail s } }
     out
 }
-fn spare_is_whole(set: Set, i: u64) -> bool needs { Bytes } fails { arrtery.Snag } {
+fn spare_is_whole(set: Set, i: u64) -> bool needs { Bytes } fails { arrtery.Problem } {
     let x = set.spare[i]
     // Its checksum begins in the middle of what stands in front of it.
     let (at, to) = (x.at - 36, x.at + set.block)
@@ -136,7 +136,7 @@ struct Job { missing: Vec<u64>, spares: Vec<Spare>, mixer: Mixer, hands: u64, me
 
 /// Reads everything once and works out what is missing. None when some of what it read was not what it should be: then
 /// `look` knows.
-fn Job.run(j: Job, set: Set, mut look: Look, blocks: Vec<Block>, by: Vec<u16>, mut made: Vec<str>) -> Option<Found> needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Snag, Stopped } {
+fn Job.run(j: Job, set: Set, mut look: Look, blocks: Vec<Block>, by: Vec<u16>, mut made: Vec<str>) -> Option<Found> needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let n = j.missing.len()
     // What nobody has read yet is read to its end, to know that it is right. Otherwise what lies behind the end of the
     // longest missing one does not matter, but whole words do: half of one says nothing about either half of the answer.
@@ -239,7 +239,7 @@ fn with_stretch(before: Md5, tiles: Vec<Vec<u8>>, missing: u64, nth: u64, long: 
 }
 
 /// Whether what came out is what the set says it should be.
-fn proven(set: Set, blocks: Vec<Block>, found: Found, marks: Vec<Md5>) -> bool needs { Bytes } fails { arrtery.Snag } {
+fn proven(set: Set, blocks: Vec<Block>, found: Found, marks: Vec<Md5>) -> bool needs { Bytes } fails { arrtery.Problem } {
     let k: u64 = 0
     while k < found.numbers.len() {
         let b = blocks[found.numbers[k]]
@@ -274,7 +274,7 @@ fn proven(set: Set, blocks: Vec<Block>, found: Found, marks: Vec<Md5>) -> bool n
 // ---- where it goes
 
 /// Puts every file where it belongs.
-fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs { Bytes, Folder, Watch } fails { arrtery.Snag, Stopped } {
+fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs { Bytes, Folder, Watch } fails { arrtery.Problem, Stopped } {
     let blocks = blocks_of(set)
     let nth: Vec<Option<u64>> = Vec.filled(blocks.len(), .None)
     for k in 0..found.numbers.len() { nth[found.numbers[k]] = .Some(k) }
@@ -305,7 +305,7 @@ fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs
                 done += n
                 Watch.went(.Placing, done, all_of)?
             }
-            if b.known && crc_padded(crc, set.block - b.long) != b.sum.crc { fail arrtery.Snag { cause: .Storage, said: "Disk returned different data than before" } }
+            if b.known && crc_padded(crc, set.block - b.long) != b.sum.crc { fail arrtery.Problem { cause: .Storage, said: "Disk returned different data than before" } }
         }
         Folder.flush(name)?
         names.push((name, f.name.clone()))
@@ -327,7 +327,7 @@ fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs
                 Folder.put(own, k * set.block + at, some)?
                 at += n
             }
-            if b.known && crc_padded(crc, set.block - b.long) != b.sum.crc { fail arrtery.Snag { cause: .Storage, said: "Disk returned different data than before" } }
+            if b.known && crc_padded(crc, set.block - b.long) != b.sum.crc { fail arrtery.Problem { cause: .Storage, said: "Disk returned different data than before" } }
             mended = true
         }
         if mended { Folder.flush(own)? }
@@ -351,7 +351,7 @@ fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs
     out
 }
 /// Gives whole files the names that the set has for them, when there is not enough to mend the others.
-pub fn put_names_right(set: Set, look: Look) -> () needs { Folder } fails { arrtery.Snag } {
+pub fn put_names_right(set: Set, look: Look) -> () needs { Folder } fails { arrtery.Problem } {
     let names: Vec<(str, str)> = []
     for i in 0..set.files.len() { if look.files[i] is .Named { name } { names.push((name.clone(), set.files[i].name.clone())) } }
     let made: Vec<str> = []
@@ -378,7 +378,7 @@ fn homes_of(set: Set, look: Look, blocks: Vec<Block>, nth: Vec<Option<u64>>) -> 
     out
 }
 /// Files may have swapped their names. Whatever has a name that another one is to get goes out of its way first.
-fn rename_all(names: Vec<(str, str)>, look: Look, mut made: Vec<str>) -> () needs { Folder } fails { arrtery.Snag } {
+fn rename_all(names: Vec<(str, str)>, look: Look, mut made: Vec<str>) -> () needs { Folder } fails { arrtery.Problem } {
     let from = [n.0.clone() for n in names]
     for i in 0..names.len() {
         for k in i + 1..names.len() {

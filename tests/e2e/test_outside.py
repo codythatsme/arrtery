@@ -1,6 +1,6 @@
 """The way of everything arrtery will do with somebody outside: a task asks, the answer is written down, open pages hear.
 
-A development build has two addresses for this: see server/app/bench.blood.
+A development build has two addresses for this: see server/app/dev_requests.blood.
 """
 import threading
 import time
@@ -29,7 +29,7 @@ class Outside(E2E):
         self.assertTrue(self.mock.asked("tvmaze"))
         self.no_strangers()
 
-    def test_somebody_who_does_not_answer_is_a_snag_in_words(self):
+    def test_somebody_who_does_not_answer_is_a_problem_in_words(self):
         self.mock("trouble", service="tvmaze", how="away")
         a = self.ask(SHOW)
         self.assertEqual(a["status"], 0)

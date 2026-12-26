@@ -6,8 +6,8 @@ use super::{ask_first, sure};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{self, Form, Maybe};
-use crate::look::parts::{Button, Loud, hair, notice, sign};
-use crate::look::{Look, icons, motion, type_};
+use crate::theme::parts::{Button, Loud, hair, notice, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row, text};
@@ -16,9 +16,9 @@ use rune::{El, Tx, col, row, text};
 /// fetches.
 fn without(role: Role, last: bool, own: bool) -> &'static str {
     match (role, last) {
-        (Role::Grabber, true) if own => "Stops all downloads",
-        (Role::Grabber, false) if own => "Its downloads move to your other downloader",
-        (Role::Grabber, true) => "Your only downloader",
+        (Role::Downloader, true) if own => "Stops all downloads",
+        (Role::Downloader, false) if own => "Its downloads move to your other downloader",
+        (Role::Downloader, true) => "Your only downloader",
         (Role::Source, true) => "Your only search site",
         (Role::MediaServer, _) => "Stops watch history from there",
         (Role::Requests, _) => "Stops requests from there",
@@ -65,10 +65,10 @@ impl Model {
 }
 
 /// A new one for `role`.
-pub fn add(m: &Model, l: &Look, role: Role) -> Page {
+pub fn add(m: &Model, l: &Theme, role: Role) -> Page {
     let ask = match role {
         Role::Source => "Search sites",
-        Role::Grabber => "Downloaders",
+        Role::Downloader => "Downloaders",
         Role::MediaServer => "Media servers",
         Role::Subtitles => "Subtitle sources",
         Role::Requests => "Requests",
@@ -85,9 +85,9 @@ pub fn add(m: &Model, l: &Look, role: Role) -> Page {
             }
             // Whoever adds a second downloader mostly means it to go first, and would not know that it goes last.
             let all: Vec<&Connection> =
-                m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == Role::Grabber).collect();
+                m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == Role::Downloader).collect();
             match form.done.as_ref().and_then(|new| all.iter().find(|c| c.id == new.id)) {
-                Some(it) if all.len() > 1 => Page { body: col().w_full().gap(32.0).child(page.body).child(order(l, it, &all)), ..page },
+                Some(it) if all.len() > 1 => Page { body: col().w_full().gap(32.0).child(page.body).child(download(l, it, &all)), ..page },
                 _ => page,
             }
         }
@@ -103,7 +103,7 @@ pub fn add(m: &Model, l: &Look, role: Role) -> Page {
 }
 
 /// One that is there.
-pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
+pub fn change(m: &Model, l: &Theme, now: i64, id: u64) -> Page {
     let key = format!("connection-{id}");
     let gone = |body: El, ask: &str| Page { key: key.clone(), ask: ask.into(), why: String::new(), body, main: None, skip: None };
     let Some(all) = &m.connections.value else { return gone(missing(l, m.connections.failed.as_ref()), "Settings") };
@@ -111,20 +111,20 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
         return gone(col(), "Not connected");
     };
     let health = m.health.value.as_ref().and_then(|h| h.connections.iter().find(|c| c.id == id));
-    let snag = health.map_or(it.snag.as_ref(), |h| h.snag.as_ref());
+    let problem = health.map_or(it.problem.as_ref(), |h| h.problem.as_ref());
     let same: Vec<&Connection> = all.connections.iter().filter(|c| c.role == it.role).collect();
 
     let mut body = col().w_full().gap(32.0);
     let form = m.form.as_ref().filter(|f| f.id == Some(id));
     // Once it was changed and works, what was wrong before is old news.
-    if let Some(s) = snag.filter(|_| form.is_none_or(|f| f.done.is_none())) {
+    if let Some(s) = problem.filter(|_| form.is_none_or(|f| f.done.is_none())) {
         body = body.child(if words::needs_you(s.cause) {
-            notice(l, "snag", None, &s.said)
+            notice(l, "problem", None, &s.said)
         } else {
             let until = s.until.map(|at| format!("resumes {}", words::until(at, m.clock, now)));
             let said = words::side_by_side(&std::iter::once(s.said.clone()).chain(until).collect::<Vec<_>>());
             row()
-                .key("snag")
+                .key("problem")
                 .role("status")
                 .w_full()
                 .gap(12.0)
@@ -164,8 +164,8 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
         }
         None => body = body.child(missing(l, m.parts.failed.as_ref())),
     }
-    if same.len() > 1 && matches!(it.role, Role::Source | Role::Grabber | Role::Subtitles) {
-        body = body.child(order(l, it, &same));
+    if same.len() > 1 && matches!(it.role, Role::Source | Role::Downloader | Role::Subtitles) {
+        body = body.child(download(l, it, &same));
     }
     let key_of = format!("connection-{id}");
     // Without a catalogue nothing would have a name, so those stay. What was filled in can be forgotten.
@@ -177,7 +177,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
     let own = it.part == connecting::OWN;
     let mut lost = without(it.role, same.len() == 1, own).to_owned();
     // Whoever moves to another downloader need not lose what this one is half through with.
-    let there = m.moving().filter(|o| it.role == Role::Grabber && o.grabber == it.name).count();
+    let there = m.moving().filter(|o| it.role == Role::Downloader && o.downloader == it.name).count();
     if there > 0 && !own {
         let still = format!("Abandons {}", words::count(there as i64, "download"));
         lost = words::side_by_side(&std::iter::once(still).chain(Some(lost).filter(|l| !l.is_empty())).collect::<Vec<_>>());
@@ -196,7 +196,7 @@ pub fn change(m: &Model, l: &Look, now: i64, id: u64) -> Page {
 }
 
 /// Asking it whether it works, and signing in again where that is how it is done.
-fn ways(l: &Look, form: &Form) -> El {
+fn ways(l: &Theme, form: &Form) -> El {
     let mut ways = row().w_full().flex_wrap().gap(8.0);
     if !form.picks.is_empty() {
         return ways;
@@ -218,7 +218,7 @@ fn ways(l: &Look, form: &Form) -> El {
 }
 
 /// Which of several goes first.
-fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
+fn download(l: &Theme, it: &Connection, same: &[&Connection]) -> El {
     let title = "Priority";
     let mut list = col().role("list").label(title).w_full();
     for (i, c) in same.iter().enumerate() {
@@ -258,5 +258,5 @@ fn order(l: &Look, it: &Connection, same: &[&Connection]) -> El {
                 .child(step(false, i + 1 == same.len())),
         );
     }
-    col().key("order").w_full().gap(10.0).child(l.heading(title)).child(list.child(hair(l)))
+    col().key("download").w_full().gap(10.0).child(l.heading(title)).child(list.child(hair(l)))
 }

@@ -1,4 +1,4 @@
-/// Everything that looks for things and fetches them: one task for each connected source and grabber, and two that seek.
+/// Everything that looks for things and fetches them: one task for each connected source and downloader, and two that seek.
 namespace app
 
 const SEEK_NOW: str = "seek now"
@@ -6,25 +6,25 @@ const SEEK_LATER: str = "seek later"
 const CREW: str = "crew"
 
 /// Whatever open pages are told about titles may be something to look for as well, so those who seek hear it with them.
-/// That an order got further, which begins with "orders", is none of their business.
-fn wake_seekers(what: [str]) needs { Calls } {
-    if what.len == 0 || what[0] == "orders" { return }
+/// That a download got further, which begins with "downloads", is none of their business.
+fn wake_seekers(what: [str]) needs { TaskSignals } {
+    if what.len == 0 || what[0] == "downloads" { return }
     let all = false
     let some = false
     for w in what {
         if w is "connections" | "folders" { all = true }
         if w is "titles" | "quality" | "languages" || w.starts_with("title:") { some = true }
     }
-    if all { return Calls.wake_all() }
+    if all { return TaskSignals.wake_all() }
     if some {
-        Calls.wake(SEEK_NOW)
-        Calls.wake(SEEK_LATER)
+        TaskSignals.wake(SEEK_NOW)
+        TaskSignals.wake(SEEK_LATER)
     }
 }
 
-/// Runs until `Calls.close`.
-pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, Peeks, Minding, Roots, Bell, Now, Strings, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
-    provide { Puts.Remembered, Disk.Rooted(development), WaryDisk, store.Books, store.Shelves, Names.Read, NamedLedger, NamedLibrary, core.Shelf.Filing } {
+/// Runs until `TaskSignals.close`.
+pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, FolderChecks, CrashGuard, Roots, ChangeFeed, Now, FaultInjection, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    provide { DownloadFolders.Remembered, Disk.Rooted(development), CrashGuardedDisk, store.DbDownloads, store.DbLibrary, Names.Read, NamedLedger, NamedLibrary, core.Filer.Filing } {
         scope {
             let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             let known: Vec<u64> = []
@@ -35,25 +35,25 @@ pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, n
             // Somebody was disconnected, and arrtery ended before all of it was cleared away.
             let old: Vec<u64> = (store.left_behind() ?? []).map({ l => l.0 })
             let tidying = fork { clear_up(old, home) }
-            while Calls.open() {
+            while TaskSignals.open() {
                 let new = try { hire(known)? } catch {
-                    native.DbTrouble { said, .. } => { problem("Looking for connections: $said"); [] }
-                    arrtery.Snag { said, .. } => { problem("Looking for connections: $said"); [] }
+                    native.DbError { said, .. } => { log_error("Looking for connections: $said"); [] }
+                    arrtery.Problem { said, .. } => { log_error("Looking for connections: $said"); [] }
                 }
                 for c in new {
                     let (id, source) = (c.connection.id.n, is_source(c))
                     known.push(id)
-                    let t: std.tasks.Task<(), std.tasks.NoError> = fork { if source { keep_source(id, home, development) } else { keep_grabber(id, home, development) } }
+                    let t: std.tasks.Task<(), std.tasks.NoError> = fork { if source { keep_source(id, home, development) } else { keep_downloader(id, home, development) } }
                     all.push_linear(move t)
                 }
                 // Empty folders are looked for once a day, as soon as somebody has said where.
-                if !Looking.only() && Now.seconds() >= swept + 86_400 && !Puts.folders().is_empty() {
+                if !DryRun.only() && Now.seconds() >= swept + 86_400 && !DownloadFolders.folders().is_empty() {
                     swept = Now.seconds()
-                    let n = clear_husks() catch { arrtery.Snag { said, .. } => { problem("Looking for empty folders: $said"); 0 } }
-                    if n > 0 { note("$n empty folders of downloads that are long over are gone.") }
+                    let n = clear_husks() catch { arrtery.Problem { said, .. } => { log_error("Looking for empty folders: $said"); 0 } }
+                    if n > 0 { log_info("$n empty folders of downloads that are long over are gone.") }
                 }
                 // Whoever connects something tells the crew. The rest is for what nobody told.
-                if !Calls.rest(CREW, if development { 2_000 } else { 60_000 }) { break }
+                if !TaskSignals.rest(CREW, if development { 2_000 } else { 60_000 }) { break }
             }
             tonight.join_ok()
             later.join_ok()
@@ -63,50 +63,50 @@ pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, n
         }
     }
 }
-/// Sources and grabbers that have nobody yet. Orders whose grabber is gone are ended: nobody is left to let them go.
-fn hire(known: Vec<u64>) -> Vec<store.Linked> needs { native.Db, core.Ledger, Now, Bell } fails { native.DbTrouble, arrtery.Snag } {
+/// Sources and downloaders that have nobody yet. Downloads whose downloader is gone are ended: nobody is left to let them go.
+fn hire(known: Vec<u64>) -> Vec<store.SavedConnection> needs { native.Db, core.DownloadStore, Now, ChangeFeed } fails { native.DbError, arrtery.Problem } {
     let all = store.connections()?
     let left: Vec<u64> = []
-    for o in core.Ledger.running(.None)? { if !left.contains(o.grabber.n) && !all.any({ c => c.connection.id == o.grabber }) { left.push(o.grabber.n) } }
-    for id in left { core.forget_grabber(core.ConnectionId { n: id }, Now.seconds())? }
-    if !left.is_empty() { Bell.changed(["titles", "orders", "news", "overview"]) }
-    all.filter({ c => (is_source(c) || is_grabber(c)) && !known.contains(c.connection.id.n) })
+    for o in core.DownloadStore.running(.None)? { if !left.contains(o.downloader.n) && !all.any({ c => c.connection.id == o.downloader }) { left.push(o.downloader.n) } }
+    for id in left { core.forget_downloader(core.ConnectionId { n: id }, Now.seconds())? }
+    if !left.is_empty() { ChangeFeed.changed(["titles", "downloads", "news", "overview"]) }
+    all.filter({ c => (is_source(c) || is_downloader(c)) && !known.contains(c.connection.id.n) })
 }
 
 /// Begins again whenever its settings change, and ends when it is not connected any more.
-fn keep_source(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, Minding, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn keep_source(id: u64, home: str, development: bool) needs { native.Db, Outside, Fetching, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let on = true
-    while on && Calls.open() {
+    while on && TaskSignals.open() {
         try { on = keep_source_once(id, home, development)? } catch {
-            native.DbTrouble { said, .. } | No { said, .. } | arrtery.Snag { said, .. } => {
-                problem("A source cannot be asked: $said")
-                on = Calls.rest("source $id", 30_000)
+            native.DbError { said, .. } | ApiError { said, .. } | arrtery.Problem { said, .. } => {
+                log_error("A source cannot be asked: $said")
+                on = TaskSignals.rest("source $id", 30_000)
             }
         }
     }
 }
-fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, Minding, Bell, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
+fn keep_source_once(id: u64, home: str, development: bool) -> bool needs { native.Db, Outside, Fetching, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError, arrtery.Problem } {
     let .Some(c) = store.connection(id)? else { return false }
-    let kit = kit_for(c.connection.part, c.settings, home)?
-    provide { OnTheClock } { hold_source(c, kit, development)? }
+    let config = config_for(c.connection.part, c.settings, home)?
+    provide { OnTheClock } { hold_source(c, config, development)? }
     true
 }
-fn keep_grabber(id: u64, home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn keep_downloader(id: u64, home: str, development: bool) needs { native.C, native.Db, native.Disk, Outside, Fetching, CrashGuard, ChangeFeed, Now, DownloadFolders, FaultInjection, core.Filer, core.DownloadStore, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let on = true
-    while on && Calls.open() {
-        try { on = keep_grabber_once(id, home, development)? } catch {
-            native.DbTrouble { said, .. } | No { said, .. } | arrtery.Snag { said, .. } => {
-                problem("A downloader cannot be looked after: $said")
-                on = Calls.rest("grabber $id", 30_000)
+    while on && TaskSignals.open() {
+        try { on = keep_downloader_once(id, home, development)? } catch {
+            native.DbError { said, .. } | ApiError { said, .. } | arrtery.Problem { said, .. } => {
+                log_error("A downloader cannot be looked after: $said")
+                on = TaskSignals.rest("downloader $id", 30_000)
             }
         }
     }
-    Desks.gone(id)
+    DownloaderStates.gone(id)
     clear_up([id], home)
 }
-fn keep_grabber_once(id: u64, home: str, development: bool) -> bool needs { native.C, native.Db, native.Disk, Outside, Fetching, Minding, Bell, Now, Puts, Strings, core.Shelf, core.Ledger, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbTrouble, No, arrtery.Snag } {
+fn keep_downloader_once(id: u64, home: str, development: bool) -> bool needs { native.C, native.Db, native.Disk, Outside, Fetching, CrashGuard, ChangeFeed, Now, DownloadFolders, FaultInjection, core.Filer, core.DownloadStore, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError, arrtery.Problem } {
     let .Some(c) = store.connection(id)? else { return false }
-    let kit = arrtery.Kit { who: "$id", ..kit_for(c.connection.part, c.settings, home)? }
-    provide { OnTheClock } { hold_grabber(c, kit, home, development)? }
+    let config = arrtery.PartConfig { who: "$id", ..config_for(c.connection.part, c.settings, home)? }
+    provide { OnTheClock } { hold_downloader(c, config, home, development)? }
     true
 }

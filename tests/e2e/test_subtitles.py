@@ -139,7 +139,7 @@ class Finding(Reading):
         # None of them is fetched twice, however often somebody asks.
         n = len(self.fetched())
         unit = self.title("Copperwing")["unit"]["id"]
-        self.api("POST", "/api/units/{}/subtitles".format(unit), {"do": "look"})
+        self.api("POST", "/api/units/{}/subtitles".format(unit), {"do": "search"})
         self.eventually(lambda: "for this copy" in self.lacks("Copperwing")["nl"], what="another look")
         self.assertEqual(len(self.fetched()), n)
         self.no_strangers()
@@ -170,10 +170,10 @@ class InTheWay(Reading):
         missing = "Copperwing" if not self.beside(COPPER) else "Slow Thunder"
         # Somebody asks for it, and the rest of the day is for that.
         self.mock("limits", service="opensubtitles", downloads=0)
-        self.api("POST", "/api/units/{}/subtitles".format(self.title(missing)["unit"]["id"]), {"do": "look"})
-        snag = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["snag"], what="Settings to say so")
-        self.assertEqual(snag["cause"], "offline")
-        self.assertIn("Daily limit reached", snag["said"])
+        self.api("POST", "/api/units/{}/subtitles".format(self.title(missing)["unit"]["id"]), {"do": "search"})
+        problem = self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["problem"], what="Settings to say so")
+        self.assertEqual(problem["cause"], "offline")
+        self.assertIn("Daily limit reached", problem["said"])
         x = self.file(missing)["lacks"][0]
         self.assertIn("Daily limit reached", x["said"])
         self.assertGreater(x["next_try"], self.mock("clock")["now"])
@@ -207,12 +207,12 @@ class InTheWay(Reading):
         self.mock("trouble", service="opensubtitles", how="away")
         self.mock("shelve", folder=self.films, titles=["two-moons"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
-        snag = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["snag"]
-        self.eventually(snag, what="Settings to say so")
-        self.eventually(lambda: self.title("Two Moons over Kessel")["unit"]["file"]["lacks"][0]["said"] == snag()["said"], what="the page to say the same")
+        problem = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == site)["problem"]
+        self.eventually(problem, what="Settings to say so")
+        self.eventually(lambda: self.title("Two Moons over Kessel")["unit"]["file"]["lacks"][0]["said"] == problem()["said"], what="the page to say the same")
         self.mock("trouble", method="DELETE")
         self.eventually(lambda: ("nl", True) in self.subtitles("Two Moons over Kessel"), wait=40, what="them to come")
-        self.eventually(lambda: snag() is None, what="all to be well")
+        self.eventually(lambda: problem() is None, what="all to be well")
         self.no_strangers()
 
     def test_killed_while_it_fetches_and_while_it_writes(self):
@@ -257,7 +257,7 @@ class Deciding(Reading):
         self.comes(COPPER, stem + ".en.srt")
         track = lambda: self.eventually(lambda: [t["id"] for t in self.file("Copperwing")["tracks"] if t["ours"]], what="ours")[0]
         unit, all_ = self.texts()
-        self.assertEqual([(f["verdict"], f["for_deaf"]) for f in all_["found"]], [("here", False), ("best", True), ("no", False)])
+        self.assertEqual([(f["verdict"], f["for_sdh"]) for f in all_["found"]], [("here", False), ("best", True), ("no", False)])
         self.api("POST", "/api/tracks/{}".format(track()), {"do": "wrong"})
         self.comes(COPPER, stem + ".en.sdh.srt")
         _, all_ = self.texts()
@@ -268,7 +268,7 @@ class Deciding(Reading):
         self.assertEqual(self.beside(COPPER), [])
         # Whoever wants them all the same gets them.
         _, all_ = self.texts()
-        chosen = next(f for f in all_["found"] if f["said"] == "Marked wrong" and not f["for_deaf"])
+        chosen = next(f for f in all_["found"] if f["said"] == "Marked wrong" and not f["for_sdh"])
         self.api("POST", "/api/units/{}/subtitles".format(unit), {"do": "take", "id": chosen["id"], "language": "en"})
         self.comes(COPPER, stem + ".en.srt")
         self.assertEqual(self.api("POST", "/api/tracks/99999", {"do": "wrong"}, status=404)["error"]["code"], "nothing")
@@ -316,7 +316,7 @@ class Deciding(Reading):
         self.eventually(lambda: "Not searched, older file" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
         self.assertEqual(self.api("GET", "/api/languages")["only_new"], True)
         self.assertEqual(self.fetched(), [])
-        self.api("PUT", "/api/languages", {"subtitles": ["nl"], "sound": None, "deaf": "loud"}, status=400)
+        self.api("PUT", "/api/languages", {"subtitles": ["nl"], "sound": None, "sdh": "loud"}, status=400)
 
 
 class Following(Reading):
@@ -346,7 +346,7 @@ class Following(Reading):
         self.eventually(lambda: "Removed by you" in self.lacks("Copperwing").get("nl", ""), what="the page to say so")
         self.mock("clock", advance="30d")
         self.assertEqual(self.beside(COPPER), [])
-        self.api("POST", "/api/units/{}/subtitles".format(self.title("Copperwing")["unit"]["id"]), {"do": "look"})
+        self.api("POST", "/api/units/{}/subtitles".format(self.title("Copperwing")["unit"]["id"]), {"do": "search"})
         self.comes(COPPER, COPPER + " 1080p.nl.srt")
 
     def test_somebody_put_another_cut_in_its_place(self):
@@ -386,7 +386,7 @@ class Following(Reading):
         self.known()
         self.assertEqual(self.beside(COPPER), [COPPER + " 1080p.nl.srt"])
         self.eventually(lambda: not self.api("GET", "/api/find?words=copperwing")["looking"], what="it to be found again")
-        self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.mock("titles/copperwing")["tmdb"])}], "want": "all"})
+        self.api("POST", "/api/titles", {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.mock("titles/copperwing")["tmdb"])}], "monitor": "all"})
         t = self.eventually(lambda: (self.title("Copperwing") or {}).get("status") == "here" and self.title("Copperwing")["id"], what="it to be back")
         self.api("DELETE", "/api/titles/{}?files=delete".format(t))
         self.assertFalse(os.path.exists(os.path.join(self.films, COPPER)))

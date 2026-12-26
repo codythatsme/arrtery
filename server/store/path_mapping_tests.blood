@@ -1,0 +1,51 @@
+namespace store
+
+fn named(films: str, tv: str) -> Vec<arrtery.Root> { [arrtery.Root { id: "films", theirs: films.clone() }, arrtery.Root { id: "tv", theirs: tv.clone() }].to_vec().filter({ r => r.theirs != "" }) }
+fn found_of(server: u64) -> str needs { native.Db } fails { native.DbError } {
+    let .Some(c) = connection(server)? else { return "gone" }
+    "${c.found.lookup("films") ?? "-"} ${c.found.lookup("tv") ?? "-"}"
+}
+
+test "what a media server calls our folders is found out once, and anew when something changed" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let s = a_media_server()?
+        seek_names(s, "a")?
+        // There is nothing to go by yet.
+        assert !wants_names(s, 100)?
+        let _ = look_at("tv", 100, seen(["A/S01E01.mkv", "A/S01E02.mkv", "B/S01E01.mkv", "B/S01E02.mkv"]))?
+        assert !wants_names(s, 100)?
+        let _ = look_at("tv", 110, seen(["A/S01E01.mkv", "A/S01E02.mkv", "B/S01E01.mkv", "B/S01E02.mkv", "C/S01E01.mkv"]))?
+        assert wants_names(s, 110)? && wants_held(s, 110)? && all_videos()?.len() == 5 && found_of(s)? == "- -"
+        // It told nothing: longer and longer, and nobody asks what it takes our files for in between, because none of them is there.
+        assert !keep_names(s, [], [], "Nothing fits.", 200)? && lost_there(s)? == "Nothing fits." && !wants_names(s, 200)? && !wants_held(s, 200)?
+        assert !wants_names(s, 199 + H)? && wants_names(s, 200 + H)? && wants_held(s, 200 + H)?
+        assert !keep_names(s, [], [], "Nothing fits.", 200 + H)? && !wants_names(s, 199 + 4 * H)? && wants_names(s, 200 + 4 * H)?
+        for i in 2u64..9 { let _ = keep_names(s, [], [], "Nothing fits.", 200 + i * 8 * D)? }
+        assert !wants_names(s, 199 + 71 * D)? && wants_names(s, 200 + 71 * D)?
+        // Other folders, or other names typed in, and everything begins anew.
+        seek_names(s, "b")?
+        assert wants_names(s, 72 * D)? && lost_there(s)? == ""
+        // Whatever it had not noticed is told again, by the name it knows. That is what was asked, so it is asked at once for the rest.
+        note_places([place("tv", "A/S01E01.mkv")], false, 300)?
+        was_told(s, [to_tell(s)?[0].id], 400)?
+        assert to_tell(s)?[0].times == 1 && keep_names(s, named("", "/data/tv"), [], "", 72 * D)? && to_tell(s)?[0].times == 0 && found_of(s)? == "- /data/tv"
+        assert !wants_names(s, 100 * D)? && wants_held(s, 72 * D)? && !keep_names(s, named("", "/data/tv"), [], "", 73 * D)?
+        // It does not know a folder by that name any more. Once an hour is often enough to look.
+        doubt_names(s)?
+        assert !wants_names(s, 73 * D)? && wants_names(s, 73 * D + H)? && found_of(s)? == "- /data/tv"
+        assert keep_names(s, named("", "D:\\Shows"), [], "", 74 * D)? && found_of(s)? == "- D:\\Shows" && !wants_names(s, 99 * D)?
+        // The folder is somewhere else now, so nothing is known of what it is called there until it was gone through.
+        set_roots([Root { id: "tv", path: "/media/elsewhere", mark: "" }], false, 75 * D)?
+        seek_names(s, "c")?
+        assert found_of(s)? == "- -" && !wants_names(s, 75 * D)? && still_looking()?
+        let _ = look_at("tv", 75 * D, seen(["A/S01E01.mkv", "A/S01E02.mkv", "B/S01E01.mkv", "B/S01E02.mkv", "C/S01E01.mkv"]))?
+        assert wants_names(s, 75 * D)? && !still_looking()?
+        // By its own name, or by one that somebody typed in: that is found out as well, and changes nothing.
+        assert !keep_names(s, named("", "/media/elsewhere"), [], "", 75 * D)? && !wants_names(s, 99 * D)? && !keep_names(s, named("", "/data/tv"), ["tv"], "", 76 * D)?
+        // Saved once more, it is looked at once more.
+        reconnect(s, "Attic", Map.new(), 77 * D)?
+        seek_names(s, "c")?
+        assert found_of(s)? == "- /data/tv" && wants_names(s, 77 * D)?
+    } }
+}

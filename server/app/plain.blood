@@ -71,16 +71,16 @@ fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
     page(status, (move b).finish())
 }
 
-fn line_of(mut b: http.HtmlBuf, name: str, second: str, snag: Option<SnagSaid>) {
+fn line_of(mut b: http.HtmlBuf, name: str, second: str, problem: Option<ProblemSaid>) {
     b.raw("<li>")
     b.elem("b", [], name)
     if second != "" { b.elem("small", [], second) }
-    if snag is .Some(s) { b.elem("div", [("class", "wrong")], s.said) }
+    if problem is .Some(s) { b.elem("div", [("class", "wrong")], s.said) }
     b.raw("</li>")
 }
 fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     let b = http.HtmlBuf.new()
-    let broken = h.connections.filter({ c => c.snag is .Some(_) }).len() + h.roots.filter({ r => r.snag is .Some(_) }).len() + (if h.backups.snag is .Some(_) { 1 } else { 0 })
+    let broken = h.connections.filter({ c => c.problem is .Some(_) }).len() + h.roots.filter({ r => r.problem is .Some(_) }).len() + (if h.backups.problem is .Some(_) { 1 } else { 0 })
     b.elem("h1", [], match broken {
         0 => "All working"
         1 => "1 problem"
@@ -89,31 +89,31 @@ fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     if only { b.elem("p", [("class", "wrong")], ONLY_LOOKS) }
     b.raw("<p class=\"soft\"><a href=\"./\">Open the app</a></p>")
     b.raw("<h2>Folders</h2><ul>")
-    for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.snag) }
+    for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.problem) }
     if h.roots.is_empty() { b.raw("<li>None</li>") }
-    line_of(mut b, "Backups", if h.backups.last is .Some(at) { day_text(at / 86_400) } else { "None yet" }, h.backups.snag)
+    line_of(mut b, "Backups", if h.backups.last is .Some(at) { day_text(at / 86_400) } else { "None yet" }, h.backups.problem)
     b.raw("</ul><h2>Connected</h2><ul>")
-    for c in h.connections { line_of(mut b, c.name, "", c.snag) }
+    for c in h.connections { line_of(mut b, c.name, "", c.problem) }
     b.raw("</ul><h2>About</h2>")
     b.elem("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
     b.raw("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
     page(200, (move b).finish())
 }
 
-fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, Looking, Roots } fails { native.DbTrouble } {
-    if caller is .Some(_) { health_page(health_now()?, build, Looking.only()) } else { door_page(200, store.setup()?, "", "") }
+fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots } fails { native.DbError } {
+    if caller is .Some(_) { health_page(health_now()?, build, DryRun.only()) } else { door_page(200, store.setup()?, "", "") }
 }
 
 /// Signing in and out by a form. The answer leads back to the page, so that loading it again sends nothing twice.
-fn plain_sent(req: http.Request, caller: Option<Caller>, cost: Cost) -> http.Response needs { native.Db, Now, Tries, Pages, std.sys.Random } fails { native.DbTrouble } {
+fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http.Response needs { native.Db, Now, LoginLimits, Pages, std.sys.Random } fails { native.DbError } {
     let sent = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
     if http.Form.get_cloned(sent, "leave") is .Some(_) {
         return back_to_it(if caller is .Some(c) { sign_out(c)? } else { answer(Nothing {}) })
     }
     let name = http.Form.get_cloned(sent, "name") ?? ""
     let r = sign_in_with(req, NameAndPassword { name: name.clone(), password: http.Form.get_cloned(sent, "password") ?? "" }, cost) catch {
-        No { status, said, .. } => return door_page(status, store.setup()?, said, name)
-        native.DbTrouble { why, said } => fail native.DbTrouble { why, said }
+        ApiError { status, said, .. } => return door_page(status, store.setup()?, said, name)
+        native.DbError { why, said } => fail native.DbError { why, said }
     }
     if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "Too many attempts. Try again in a minute.", name) }
 }

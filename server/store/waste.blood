@@ -1,17 +1,17 @@
-/// Copies that came whole and were no good, and what the owner said about going on. The rules are in core/waste.blood.
+/// Copies that came whole and were no good, and what the owner said about going on. The rules are in core/waste_limit.blood.
 namespace store
 
 const THROWN: str = "thrown.pardoned"
 
 @derive(Copy, sql.Row) struct ThrownRow { copies: u64, bytes: u64, last: u64 }
 /// All of the last day together, or since the owner said to go on.
-pub fn thrown(now: u64) -> core.Thrown needs { native.Db } fails { native.DbTrouble } {
+pub fn thrown(now: u64) -> core.WasteTotal needs { native.Db } fails { native.DbError } {
     let from = std.num.max(now - std.num.min(now, 86_400), std.num.parse_u64(setting(THROWN)? ?? "") ?? 0)
-    let r = native.first<ThrownRow>(sql"SELECT count(*) AS copies, coalesce(sum(max(min(bytes, 1000000000000), 0)), 0) AS bytes, coalesce(max(ended), 0) AS last FROM orders WHERE how IN ('bad damaged', 'bad unfit') AND ended > $from")? ?? ThrownRow { copies: 0, bytes: 0, last: 0 }
-    let out = core.Thrown { copies: r.copies, bytes: r.bytes, last: r.last }
+    let r = native.first<ThrownRow>(sql"SELECT count(*) AS copies, coalesce(sum(max(min(bytes, 1000000000000), 0)), 0) AS bytes, coalesce(max(ended), 0) AS last FROM downloads WHERE how IN ('bad damaged', 'bad unfit') AND ended > $from")? ?? ThrownRow { copies: 0, bytes: 0, last: 0 }
+    let out = core.WasteTotal { copies: r.copies, bytes: r.bytes, last: r.last }
     // What waits for a password, or for somebody to say what is in it, has cost its whole size as well.
-    for x in native.rows<OrderRow>(sql"SELECT ${order_columns()} FROM orders WHERE stage <> 'closed' AND stage = 'held' AND (json_extract(rest, '$$.job.state.fault.flaw') = 'locked' OR json_array_length(rest, '$$.unsure') > 0)")? {
-        let o = x.order()?
+    for x in native.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM downloads WHERE stage <> 'closed' AND stage = 'held' AND (json_extract(rest, '$$.job.state.fault.fault_kind') = 'locked' OR json_array_length(rest, '$$.unsure') > 0)")? {
+        let o = x.download()?
         if !o.waits_for_a_word() || o.moved <= from { continue }
         out.copies += 1
         out.bytes = std.u64.saturating_add(out.bytes, std.num.min(o.bytes, 1_000_000_000_000))
@@ -19,20 +19,20 @@ pub fn thrown(now: u64) -> core.Thrown needs { native.Db } fails { native.DbTrou
     }
     out
 }
-pub fn go_on_with_all(now: u64) needs { native.Db } fails { native.DbTrouble } { set(THROWN, "$now")? }
+pub fn go_on_with_all(now: u64) needs { native.Db } fails { native.DbError } { set(THROWN, "$now")? }
 
 /// Titles of which so many copies were no good lately that some of their units may have to rest.
-pub fn often_spoilt(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } {
+pub fn often_spoilt(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } {
     let since = now - std.num.min(now, 40 * 86_400)
-    native.column<u64>(sql"SELECT o.title FROM orders o JOIN title t ON t.id = o.title WHERE o.how IN ('bad damaged', 'bad unfit') AND o.ended > $since AND t.removed IS NULL GROUP BY o.title HAVING count(*) > 2 ORDER BY o.title")?
+    native.column<u64>(sql"SELECT o.title FROM downloads o JOIN title t ON t.id = o.title WHERE o.how IN ('bad damaged', 'bad unfit') AND o.ended > $since AND t.removed IS NULL GROUP BY o.title HAVING count(*) > 2 ORDER BY o.title")?
 }
 /// The owner says to go on with these: what was no good until now does not count any more.
-pub fn go_on(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn go_on(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
     if units.is_empty() { return }
-    native.write { mut tx => for u in units { tx.run(sql"INSERT INTO pardon(unit, at) SELECT id, $now FROM unit WHERE id = ${u.n} ON CONFLICT(unit) DO UPDATE SET at = excluded.at")? } }?
+    native.write { mut tx => for u in units { tx.run(sql"INSERT INTO retry_override(unit, at) SELECT id, $now FROM unit WHERE id = ${u.n} ON CONFLICT(unit) DO UPDATE SET at = excluded.at")? } }?
 }
 /// That a title rests is news once, however many units of it do. False: it was said already.
-pub fn tell_rest(title: core.TitleId, until: u64, n: core.News) -> bool needs { native.Db } fails { native.DbTrouble } {
+pub fn tell_rest(title: core.TitleId, until: u64, n: core.News) -> bool needs { native.Db } fails { native.DbError } {
     if native.value<u64>(sql"SELECT count(*) FROM rested WHERE title = ${title.n} AND until >= $until")? > 0 { return false }
     native.write { mut tx =>
         tx.run(sql"INSERT INTO rested(title, until) SELECT id, $until FROM title WHERE id = ${title.n} ON CONFLICT(title) DO UPDATE SET until = excluded.until")?
@@ -41,4 +41,4 @@ pub fn tell_rest(title: core.TitleId, until: u64, n: core.News) -> bool needs { 
     }?
 }
 /// The last of them, by the names they were posted under.
-pub fn spoilt_posts(title: core.TitleId, most: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT post FROM orders WHERE title = ${title.n} AND how IN ('bad damaged', 'bad unfit') ORDER BY ended DESC, id DESC LIMIT $most")? }
+pub fn spoilt_posts(title: core.TitleId, most: u64) -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT post FROM downloads WHERE title = ${title.n} AND how IN ('bad damaged', 'bad unfit') ORDER BY ended DESC, id DESC LIMIT $most")? }

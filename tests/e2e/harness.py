@@ -7,7 +7,7 @@
             self.eventually(lambda: ...)                    # waits, then fails with what it last saw
             self.mock("clock", advance="6h")               # docs/mock-server.md has the rest
             self.server.die_when("sabnzbd", "addfile", "after")
-            self.server.pull("die after order.held 2")      # server/app/strings.blood has the rest
+            self.server.pull("die after download.held 2")      # server/app/fault_injection.blood has the rest
 
 Every test has its own mock server, server and folder, on free ports. They are always stopped and removed. When a test
 fails, the server's log and database, the mock server's log and every request between them are kept in out/e2e/<test>/.
@@ -307,7 +307,7 @@ class Server:
         self.mock("snare", pid=self.running.pid, service=service, contains=contains, when=when, skip=skip)
 
     def pull(self, *lines):
-        """Strings inside arrtery: "die after order.held 2", "apart", "drag 30". What was pulled before is let go."""
+        """Strings inside arrtery: "die after download.held 2", "apart", "drag 30". What was pulled before is let go."""
         with open(self.strings + ".new", "w") as f:
             f.write("\n".join(lines))
         os.replace(self.strings + ".new", self.strings)

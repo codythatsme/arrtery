@@ -24,65 +24,65 @@ fn part(ours: str) -> arrtery.Part {
     }
 }
 
-pub layer Opensubtitles(kit: arrtery.Kit): arrtery.Subtitles needs { arrtery.Web, Desk } {
-    fn find(about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Snag } {
+pub layer Opensubtitles(config: arrtery.PartConfig): arrtery.Subtitles needs { arrtery.Web, Desk } {
+    fn find(about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Problem } {
         if languages.is_empty() { return [] }
-        let pass = enter(kit)?
+        let pass = enter(config)?
         for question in questions(about) {
             let found = look(pass, question, about, languages)?
             if !found.is_empty() { return found }
         }
         []
     }
-    fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Snag } {
+    fn fetch(key: str) -> Vec<u8> fails { arrtery.Fault, arrtery.Problem } {
         let number = std.num.parse_u64(key) ?? fail gone()
-        let pass = enter(kit)?
-        let a = order(pass, number)?
+        let pass = enter(config)?
+        let a = download(pass, number)?
         if is_stale(a) {
             // A pass is good for a day. One new one, and no more: signing in again and again gets arrtery locked out.
-            Desk.forget(account(kit), pass.token)
-            a = order(enter(kit)?, number)?
+            Desk.forget(account(config), pass.token)
+            a = download(enter(config)?, number)?
         }
         collect(link_in(a)?)?
     }
     fn print(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str { moviehash(bytes, first, last) }
-    fn allowance() -> Option<arrtery.Allowance> fails { arrtery.Snag } {
-        let pass = enter(kit)?
+    fn allowance() -> Option<arrtery.DownloadQuota> fails { arrtery.Problem } {
+        let pass = enter(config)?
         let a = ask(pass, "GET", "/infos/user", "")?
         if is_stale(a) {
-            Desk.forget(account(kit), pass.token)
-            a = ask(enter(kit)?, "GET", "/infos/user", "")?
+            Desk.forget(account(config), pass.token)
+            a = ask(enter(config)?, "GET", "/infos/user", "")?
         }
         if a.status != 200 { fail refusal(a) }
         let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail unreadable() }
         let .Some(d) = doc.root().get("data") else { fail unreadable() }
         let .Some(per_day) = arrtery.number_if_any(d, "allowed_downloads") else { return .None }
         // They count by the day, and say when it is over only to whoever asks for one too many.
-        .Some(arrtery.Allowance { left: arrtery.number(d, "remaining_downloads"), per_day: per_day.to_u64() })
+        .Some(arrtery.DownloadQuota { left: arrtery.number(d, "remaining_downloads"), per_day: per_day.to_u64() })
     }
 }
 
-fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause, said: said.clone() } }
-fn gone() -> arrtery.Fault { arrtery.Fault { flaw: .Missing, said: "OpenSubtitles no longer has these" } }
+fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+fn gone() -> arrtery.Fault { arrtery.Fault { fault_kind: .Missing, said: "OpenSubtitles no longer has these" } }
 
 // ---- signing in ---------------------------------------------------------------------------------------------------
 
 @derive(std.Json) struct Person { username: str, password: str }
 
-fn wrong_password() -> arrtery.Snag { snag(.Login, "Wrong name or password. Use those of opensubtitles.com, not .org.") }
+fn wrong_password() -> arrtery.Problem { problem(.Login, "Wrong name or password. Use those of opensubtitles.com, not .org.") }
 
 /// Whose pass it is. Another password is another account: it has not been tried yet.
-fn account(kit: arrtery.Kit) -> str { "${kit.setting("name").trim()}\n${kit.setting("password")}" }
+fn account(config: arrtery.PartConfig) -> str { "${config.setting("name").trim()}\n${config.setting("password")}" }
 
-fn enter(kit: arrtery.Kit) -> Pass needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+fn enter(config: arrtery.PartConfig) -> Pass needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     let ours = Desk.ours()
-    if ours.is_empty() { fail snag(.Setup, "OpenSubtitles is not available in this version") }
-    if Desk.pass(account(kit)) is .Some(p) { return p }
-    if Desk.is_refused(account(kit)) { fail wrong_password() }
-    let body = std.json.encode(Person { username: kit.setting("name").trim(), password: kit.setting("password") })
+    if ours.is_empty() { fail problem(.Setup, "OpenSubtitles is not available in this version") }
+    if Desk.pass(account(config)) is .Some(p) { return p }
+    if Desk.is_refused(account(config)) { fail wrong_password() }
+    let body = std.json.encode(Person { username: config.setting("name").trim(), password: config.setting("password") })
     let a = ask(Pass { token: "", host: HOME }, "POST", "/login", body)?
     if a.status is 401 | 400 {
-        Desk.refuse(account(kit))
+        Desk.refuse(account(config))
         fail wrong_password()
     }
     if a.status != 200 { fail refusal(a) }
@@ -92,35 +92,35 @@ fn enter(kit: arrtery.Kit) -> Pass needs { arrtery.Web, Desk } fails { arrtery.S
     // It gets the token, so it has to be one of theirs.
     let new = Pass { token: arrtery.text(root, "token"), host: if host.ends_with(".opensubtitles.com") && !host.contains("/") && !host.contains("@") { host } else { HOME } }
     if new.token.is_empty() { fail unreadable() }
-    Desk.keep(account(kit), new)
+    Desk.keep(account(config), new)
     new
 }
 
 // ---- asking -------------------------------------------------------------------------------------------------------
 
-fn ask(pass: Pass, method: str, path: str, body: str) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+fn ask(pass: Pass, method: str, path: str, body: str) -> arrtery.WebResponse needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Api-Key", value: Desk.ours() }, arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }]
     if !body.is_empty() { headers.push(arrtery.Pair { key: "Content-Type", value: "application/json" }) }
     if !pass.token.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer ${pass.token}" }) }
-    arrtery.Web.send(arrtery.Ask { method: method.clone(), url: "https://${pass.host}/api/v1$path", headers, body: std.bytes.of_str(body), changes: path == "/download" })?
+    arrtery.Web.send(arrtery.WebRequest { method: method.clone(), url: "https://${pass.host}/api/v1$path", headers, body: std.bytes.of_str(body), changes: path == "/download" })?
 }
-fn unreadable() -> arrtery.Snag { snag(.Unclear, "OpenSubtitles sent an unreadable answer") }
+fn unreadable() -> arrtery.Problem { problem(.Unclear, "OpenSubtitles sent an unreadable answer") }
 
 /// What a status other than 200 means, wherever it comes from.
-fn refusal(a: arrtery.Answer) -> arrtery.Snag {
+fn refusal(a: arrtery.WebResponse) -> arrtery.Problem {
     match a.status {
         // Before it reaches anything of theirs, so it is about the application and not about the person.
-        403 => snag(.Login, "OpenSubtitles rejects this version of arrtery. Update it.")
-        401 => snag(.Login, "OpenSubtitles rejects this sign-in. Sign in again.")
-        429 => snag(.Offline, "OpenSubtitles is limiting requests, retrying")
-        _ => if a.status >= 500 { snag(.Offline, "OpenSubtitles has a problem (error ${a.status}), retrying") } else { snag(.Unclear, "OpenSubtitles sent an unknown answer (${a.status})") }
+        403 => problem(.Login, "OpenSubtitles rejects this version of arrtery. Update it.")
+        401 => problem(.Login, "OpenSubtitles rejects this sign-in. Sign in again.")
+        429 => problem(.Offline, "OpenSubtitles is limiting requests, retrying")
+        _ => if a.status >= 500 { problem(.Offline, "OpenSubtitles has a problem (error ${a.status}), retrying") } else { problem(.Unclear, "OpenSubtitles sent an unknown answer (${a.status})") }
     }
 }
 
 // ---- finding ------------------------------------------------------------------------------------------------------
 
 /// Ways to ask for it, the surest first. The next one is only for when nothing was found.
-fn questions(about: arrtery.Heard) -> Vec<Vec<arrtery.Pair>> {
+fn questions(about: arrtery.VideoFile) -> Vec<Vec<arrtery.Pair>> {
     let show = about.name.kind == .Show
     let always: Vec<arrtery.Pair> = []
     if show {
@@ -167,7 +167,7 @@ fn theirs(language: str) -> Vec<str> {
 fn asked_as(language: str, asked: Vec<str>) -> Option<str> { asked.find({ a => theirs(a).contains(std.text.lower(language)) }) }
 
 /// The whole answer to one question, page by page, or a failure.
-fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.Heard, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     let codes: Vec<str> = []
     for l in languages { for t in theirs(l) { if !codes.contains(t) { codes.push(t.clone()) } } }
     codes.sort()
@@ -192,7 +192,7 @@ fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.Heard, languages
     }
 }
 
-fn read_one(d: std.json.DocNode, about: arrtery.Heard, languages: Vec<str>) -> Option<arrtery.Caption> {
+fn read_one(d: std.json.DocNode, about: arrtery.VideoFile, languages: Vec<str>) -> Option<arrtery.Caption> {
     let .Some(x) = d.get("attributes") else { return .None }
     let .Some(language) = asked_as(arrtery.text(x, "language"), languages) else { return .None }
     if arrtery.yes(x, "ai_translated") || arrtery.yes(x, "machine_translated") { return .None }
@@ -204,7 +204,7 @@ fn read_one(d: std.json.DocNode, about: arrtery.Heard, languages: Vec<str>) -> O
     let release = arrtery.text(x, "release")
     .Some(arrtery.Caption {
         key: files[0].0.clone(), language, title: if release.is_empty() { files[0].1.clone() } else { release }, exact
-        for_deaf: arrtery.yes(x, "hearing_impaired"), foreign_only: arrtery.yes(x, "foreign_parts_only")
+        for_sdh: arrtery.yes(x, "hearing_impaired"), foreign_only: arrtery.yes(x, "foreign_parts_only")
         rate: rate_in(arrtery.text(x, "fps")), episode: if about.name.kind == .Show && x.get("feature_details") is .Some(f) { arrtery.text(f, "title") } else { "" }
     })
 }
@@ -216,7 +216,7 @@ fn rate_in(said: str) -> u32 {
 }
 
 /// They find a little more than what was asked for: another episode, or a title that has the same words in it.
-fn is_about(x: std.json.DocNode, about: arrtery.Heard) -> bool {
+fn is_about(x: std.json.DocNode, about: arrtery.VideoFile) -> bool {
     let .Some(f) = x.get("feature_details") else { return true }
     if about.name.kind == .Show {
         if about.season is .Some(n) && arrtery.number_if_any(f, "season_number") is .Some(m) && m != n { return false }
@@ -241,24 +241,24 @@ fn plain(title: str) -> str {
 // ---- fetching -----------------------------------------------------------------------------------------------------
 
 /// From this moment it counts, whether or not the file behind the address is ever read.
-fn order(pass: Pass, number: u64) -> arrtery.Answer needs { arrtery.Web, Desk } fails { arrtery.Snag } {
+fn download(pass: Pass, number: u64) -> arrtery.WebResponse needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     ask(pass, "POST", "/download", "{\"file_id\":$number}")?
 }
-fn message(a: arrtery.Answer) -> str {
+fn message(a: arrtery.WebResponse) -> str {
     let doc = std.json.Doc.parse_bytes(a.body) ?? return ""
     std.text.lower(arrtery.text(doc.root(), "message"))
 }
 /// Their pages say 406 in one place and 500 in another, and some have seen 401.
-fn is_stale(a: arrtery.Answer) -> bool { a.status == 401 || (a.status is 406 | 500 && message(a).contains("invalid token")) }
+fn is_stale(a: arrtery.WebResponse) -> bool { a.status == 401 || (a.status is 406 | 500 && message(a).contains("invalid token")) }
 
-fn link_in(a: arrtery.Answer) -> str fails { arrtery.Fault, arrtery.Snag } {
+fn link_in(a: arrtery.WebResponse) -> str fails { arrtery.Fault, arrtery.Problem } {
     if a.status is 400 | 404 | 406 && message(a).contains("file_id") { fail gone() }
-    if is_stale(a) { fail snag(.Login, "OpenSubtitles rejects this sign-in. Sign in again.") }
+    if is_stale(a) { fail problem(.Login, "OpenSubtitles rejects this sign-in. Sign in again.") }
     let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail if a.status == 200 { unreadable() } else { refusal(a) } }
     let root = doc.root()
     if a.status == 406 {
         let until = std.time.parse_rfc3339(arrtery.text(root, "reset_time_utc")) ?? fail refusal(a)
-        fail arrtery.Snag { cause: .Offline, said: "Daily limit reached", until: std.num.max(until.ns / 1_000_000_000, 0).to_u64() }
+        fail arrtery.Problem { cause: .Offline, said: "Daily limit reached", until: std.num.max(until.ns / 1_000_000_000, 0).to_u64() }
     }
     if a.status != 200 { fail refusal(a) }
     let link = arrtery.text(root, "link")
@@ -266,13 +266,13 @@ fn link_in(a: arrtery.Answer) -> str fails { arrtery.Fault, arrtery.Snag } {
     link
 }
 
-fn collect(link: str) -> Vec<u8> needs { arrtery.Web } fails { arrtery.Fault, arrtery.Snag } {
+fn collect(link: str) -> Vec<u8> needs { arrtery.Web } fails { arrtery.Fault, arrtery.Problem } {
     // Anybody with the address can read it, so it gets neither key nor token.
-    let a = arrtery.Web.send(arrtery.Ask { url: link.clone(), headers: [arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }] })?
+    let a = arrtery.Web.send(arrtery.WebRequest { url: link.clone(), headers: [arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }] })?
     if a.status is 404 | 410 { fail gone() }
     if a.status != 200 { fail refusal(a) }
     let text = std.text.from_utf8_lossy(a.body)
-    if !text.contains(" --> ") || text.trim().starts_with("<") { fail arrtery.Fault { flaw: .Damaged, said: "OpenSubtitles did not send subtitles" } }
+    if !text.contains(" --> ") || text.trim().starts_with("<") { fail arrtery.Fault { fault_kind: .Damaged, said: "OpenSubtitles did not send subtitles" } }
     a.body.clone()
 }
 

@@ -58,7 +58,7 @@ class Keeping(Careful):
         for by_itself in (False, True):
             self.advanced(replace_by_itself=by_itself)
             self.new_copy(group="N{}".format(int(by_itself)))
-            self.never(lambda: self.suggestions() or self.orders()["now"], wait=4)
+            self.never(lambda: self.suggestions() or self.downloads()["now"], wait=4)
         self.assertEqual(self.on_disk(self.films), sorted(self.BOTH))
 
     def test_a_film_in_4k_is_never_traded_for_less(self):
@@ -66,11 +66,11 @@ class Keeping(Careful):
         self.shelf(self.films, self.BOTH[1])
         self.advanced()
         self.new_copy()
-        self.never(lambda: self.orders()["now"], wait=4)
+        self.never(lambda: self.downloads()["now"], wait=4)
         # Nor when less is what is wanted from now on.
-        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "720p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "1080p", "size": "standard"}, "films": {"resolution": "720p", "size": "standard"}})
         self.new_copy("720p", "SMALL", bytes=2800000000)
-        self.never(lambda: self.suggestions() or self.orders()["now"], wait=4)
+        self.never(lambda: self.suggestions() or self.downloads()["now"], wait=4)
         self.assertEqual(self.on_disk(self.films), [self.BOTH[1]])
 
     def test_what_goes_is_said_before_and_after(self):
@@ -88,14 +88,14 @@ class Keeping(Careful):
         self.posts("slow-thunder", {}, dict(name="Slow.Thunder.2013.480p.HDTV.x264-OLD", group="OLD", look=480, bytes=1700000000))
         id = self.ask_for("slow-thunder")
         u = self.ready(id)
-        self.assertEqual(u["file"]["look"], "1080p")
+        self.assertEqual(u["file"]["resolution"], "1080p")
         self.api("POST", "/api/units/{}/another".format(u["id"]))
         said = self.eventually(lambda: "no other copy fits" in (self.units(id)[""]["said"] or "") and self.units(id)[""]["said"], wait=30)
         self.assertIn("SD, yours is 1080p", said)
-        self.never(lambda: self.orders()["now"], wait=3)
+        self.never(lambda: self.downloads()["now"], wait=3)
         offers = self.eventually(lambda: [o for o in self.api("GET", "/api/units/{}/offers".format(u["id"]))["offers"] if "OLD" in o["name"]])
         self.assertEqual(offers[0]["verdict"], "no")
-        self.api("POST", "/api/orders", {"unit": u["id"], "offer": offers[0]["id"]})
+        self.api("POST", "/api/downloads", {"unit": u["id"], "offer": offers[0]["id"]})
         self.eventually(lambda: self.on_disk(self.films) == ["Slow Thunder (2013)/Slow Thunder (2013) - SD.mkv"], wait=40)
 
 
@@ -107,14 +107,14 @@ class Sparing(Careful):
         q = self.eventually(lambda: self.questions("spoilt"), wait=60)
         self.assertEqual((q[0]["title"]["id"], q[0]["count"], len(q[0]["files"])), (id, 3, 3))
         self.assertIn("3 bad copies", self.units(id)[""]["said"])
-        self.never(lambda: self.orders()["now"], wait=4)
+        self.never(lambda: self.downloads()["now"], wait=4)
         self.assertEqual(len(self.added()), 3)
         self.assertEqual(len([n for n in self.news() if "bad copies" in n]), 1)
         self.assertTrue([n for n in self.news() if "Runs 1 minute, expected about 126" in n], self.news())
         # Half a day later it tries one more by itself, and then waits for longer.
         self.mock("clock", advance="13h")
         self.eventually(lambda: len(self.added()) == 4, wait=30)
-        self.eventually(lambda: self.questions("spoilt") and self.orders()["now"] == [], wait=30)
+        self.eventually(lambda: self.questions("spoilt") and self.downloads()["now"] == [], wait=30)
         self.mock("clock", advance="13h")
         self.never(lambda: len(self.added()) > 4, wait=4)
         # The owner has seen that the next one is real.
@@ -126,13 +126,13 @@ class Sparing(Careful):
     def test_so_much_in_a_day_and_everything_waits(self):
         """Every copy is refused, whatever it is of. The reason may be arrtery's own."""
         titles = {"slow-thunder": "Slow.Thunder.2013", "copperwing": "Copperwing.2025"}
-        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "best"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "1080p", "size": "standard"}, "films": {"resolution": "1080p", "size": "best"}})
         for t, name in titles.items():
             self.posts(t, *[dict(trouble="fake", bytes=30 * GB) for _ in range(4)], name=name)
         ids = [self.ask_for(t) for t in titles]
         q = self.eventually(lambda: [x for x in self.questions("spoilt") if x["title"] is None], wait=90)
         self.assertRegex(q[0]["said"], r"^\d bad downloads in a day, 1[0-9]0 GB\. Downloads are paused for a day\.")
-        self.eventually(lambda: self.orders()["now"] == [], wait=30)
+        self.eventually(lambda: self.downloads()["now"] == [], wait=30)
         n = len(self.added())
         self.posts("button-museum", dict(bytes=25 * GB), name="Midnight.at.the.Button.Museum.2025")
         other = self.ask_for("button-museum")
@@ -166,7 +166,7 @@ class Sparing(Careful):
         for k in keys:
             self.mock("posts", title=k, trouble="dead")
         ids = {k: self.ask_for(k) for k in keys}
-        health = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids["sabnzbd"])["snag"]
+        health = lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == self.ids["sabnzbd"])["problem"]
         s = self.eventually(health, wait=60)
         self.assertIn("downloads were incomplete", s["said"])
         self.assertGreater(s["until"], 0)
@@ -185,16 +185,16 @@ class Sparing(Careful):
     def test_three_that_wait_for_a_password_are_in_nobodys_way(self):
         self.posts("slow-thunder", *[dict(trouble="locked", password="tide") for _ in range(5)])
         id = self.ask_for("slow-thunder")
-        self.eventually(lambda: len([o for o in self.orders()["now"] if o["question"]]) == 3, wait=60)
+        self.eventually(lambda: len([o for o in self.downloads()["now"] if o["question"]]) == 3, wait=60)
         # They are asked about one of them.
         self.assertEqual(len(self.questions("password")), 1)
-        self.assertEqual({o["question"] for o in self.orders()["now"]}, {self.questions("password")[0]["id"]})
+        self.assertEqual({o["question"] for o in self.downloads()["now"]}, {self.questions("password")[0]["id"]})
         self.assertEqual(len([n for n in self.news() if "password needed" in n]), 1)
         other = self.ask_for("copperwing")
         self.ready(other)
         self.api("POST", "/api/questions/" + self.questions("password")[0]["id"], {"password": "tide"})
         self.ready(id)
-        self.eventually(lambda: self.orders()["now"] == [] and not self.mock("sab")["queue"], wait=30)
+        self.eventually(lambda: self.downloads()["now"] == [] and not self.mock("sab")["queue"], wait=30)
 
 
 class Waiting(Careful):
@@ -211,7 +211,7 @@ class Waiting(Careful):
         self.assertIn("has a problem", said)
         self.server.restart()
         self.mock("clock", advance="3h")
-        self.never(lambda: self.orders()["now"], wait=3)
+        self.never(lambda: self.downloads()["now"], wait=3)
         self.assertEqual(len([n for n in self.news() if " unavailable · " in n]), 1, self.news())
         self.mock("trouble", method="DELETE")
         self.mock("clock", advance="7h")
@@ -225,9 +225,9 @@ class Waiting(Careful):
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.recognition()["episodes"], wait=60)
         id = self.recognition()["episodes"][0]["title"]["id"]
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "season", "season": 1})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "season", "season": 1})
         first = self.eventually(lambda: "May be one of 6 videos in your folder" in (self.units(id)["1x01"]["said"] or "") and self.units(id)["1x01"])
-        self.never(lambda: self.orders()["now"], wait=4)
+        self.never(lambda: self.downloads()["now"], wait=4)
         self.assertEqual(self.added(), [])
         # One is named. The others are nothing of it, and what is missing is fetched.
         names = [v["name"] for u in self.one(id)["unsure"] for v in u["videos"]]
@@ -241,24 +241,24 @@ class Waiting(Careful):
         id = self.ask_for("copperwing")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching")
         self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
-        self.eventually(lambda: self.orders()["now"] == [])
+        self.eventually(lambda: self.downloads()["now"] == [])
         self.connect("sabnzbd", "sabnzbd")
         self.eventually(lambda: self.units(id)[""]["status"] == "fetching", wait=30)
         self.never(lambda: len(self.added()) > 1, wait=3)
         self.mock("sab", seconds=1)
         self.ready(id)
-        self.assertEqual(self.api("GET", "/api/strays")["strays"], [])
+        self.assertEqual(self.api("GET", "/api/untracked-downloads")["untracked_downloads"], [])
 
 
 class Evenings(Careful):
     sites = ("newznab", "newznab2")
 
     def test_one_evening_of_a_show_that_goes_by_its_days(self):
-        id = self.ask_for("late-with-odalys", want="none")
+        id = self.ask_for("late-with-odalys", monitor="none")
         units = self.eventually(lambda: self.units(id))
         day, u = max(((u["airs"], u) for u in units.values() if u["airs"] and u["airs"] < "2026-12-15"), key=lambda x: x[0])
         # What came in as new in the meantime does not help: this is weeks ago.
-        self.api("POST", "/api/titles/{}/want".format(id), {"want": "unit", "unit": u["id"]})
+        self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": u["id"]})
         self.eventually(lambda: next(x for x in self.units(id).values() if x["id"] == u["id"])["status"] == "here", wait=60)
         self.assertTrue([r for r in self.mock.asked("newznab") if (r.get("query") or {}).get("ep") == day[5:].replace("-", "/")], day)
 

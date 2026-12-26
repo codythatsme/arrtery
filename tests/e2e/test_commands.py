@@ -405,7 +405,7 @@ class Backups(Commands):
         self.assertIsNone(self.api("GET", "/api/state")["build"])
         self.owner()
         first = self.eventually(lambda: (b := self.backups())["last"] and b)
-        self.assertEqual((first["keep"], first["named"], first["snag"], len(first["backups"])), (7, False, None, 1))
+        self.assertEqual((first["keep"], first["named"], first["problem"], len(first["backups"])), (7, False, None, 1))
         self.assertEqual(first["folder"], os.path.join(self.server.home, "backups"))
         self.assertRegex(first["backups"][0]["name"], r"^arrtery-\d{4}-\d\d-\d\d\.db$")
         self.assertEqual(os.listdir(first["folder"]), [first["backups"][0]["name"]])
@@ -440,12 +440,12 @@ class Backups(Commands):
         # It goes away, and everybody who looks after things hears of it.
         shutil.rmtree(nas)
         self.mock("clock", advance="25h")
-        snag = self.eventually(lambda: self.api("GET", "/api/health")["backups"]["snag"])
-        self.assertIn(nas, snag["said"])
-        self.assertIn("problem: Making a backup", self.server.tail())
+        problem = self.eventually(lambda: self.api("GET", "/api/health")["backups"]["problem"])
+        self.assertIn(nas, problem["said"])
+        self.assertIn("error: Making a backup", self.server.tail())
         os.makedirs(nas)
         self.mock("clock", advance="2h")
-        self.eventually(lambda: self.api("GET", "/api/health")["backups"]["snag"] is None)
+        self.eventually(lambda: self.api("GET", "/api/health")["backups"]["problem"] is None)
         self.assertEqual(len(os.listdir(nas)), 1)
 
 

@@ -8,8 +8,8 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{self, Doorway, Form, Maybe};
-use crate::look::parts::{Button, Field, Loud, back, notice, sign};
-use crate::look::{Look, icons, motion, type_};
+use crate::theme::parts::{Button, Field, Loud, back, notice, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::model::{Model, to_field};
 use crate::words;
 use rune::{Autofill, El, Icon, ScrollSpec, TextEdit, Transition, Tx, col, el, row, text};
@@ -61,7 +61,7 @@ fn role_of(step: Step) -> Option<Role> {
     match step {
         Step::MediaServer => Some(Role::MediaServer),
         Step::Source => Some(Role::Source),
-        Step::Grabber => Some(Role::Grabber),
+        Step::Downloader => Some(Role::Downloader),
         Step::Subtitles => Some(Role::Subtitles),
         _ => None,
     }
@@ -342,7 +342,7 @@ pub fn too_short(password: &str) -> Option<String> {
     (password.chars().count() < LEAST_PASSWORD).then(|| format!("At least {LEAST_PASSWORD} characters"))
 }
 
-pub fn view(m: &Model, l: &Look) -> El {
+pub fn view(m: &Model, l: &Theme) -> El {
     let at = m.setup.at.unwrap_or(Step::Owner);
     let page = page(m, l, at);
     let shift = if m.draft.back { -28.0 } else { 28.0 };
@@ -387,7 +387,7 @@ pub fn view(m: &Model, l: &Look) -> El {
 }
 
 /// Back, and how far along we are.
-fn head(m: &Model, l: &Look, at: Step, width: f32) -> El {
+fn head(m: &Model, l: &Theme, at: Step, width: f32) -> El {
     let deep = m.draft.picking.is_some() || m.setup.from_where || m.setup.naming || m.form.as_ref().is_some_and(|f| f.done.is_none());
     let can_go_back = at != Step::Owner && (deep || at != Step::Folders);
     let place = at.place().min(Step::ALL.len());
@@ -424,14 +424,14 @@ fn head(m: &Model, l: &Look, at: Step, width: f32) -> El {
         .child(l.small(if at == Step::Done { "Done".to_owned() } else { format!("{} of 7", place + 1) }).w_fit().nowrap())
 }
 
-fn onward(l: &Look, m: &Model, words: &str) -> El {
+fn onward(l: &Theme, m: &Model, words: &str) -> El {
     Button::new("main", words, Loud::Main).full(true).busy(m.draft.busy).go(l, |m: &mut Model| m.setup_onward()).default_button()
 }
-fn skip(l: &Look) -> El {
+fn skip(l: &Theme) -> El {
     Button::new("skip", "Skip", Loud::Plain).full(true).go(l, |m: &mut Model| m.setup_onward())
 }
 
-fn page(m: &Model, l: &Look, at: Step) -> Page {
+fn page(m: &Model, l: &Theme, at: Step) -> Page {
     match at {
         Step::Owner | Step::Other => owner(m, l),
         Step::Folders => match &m.draft.picking {
@@ -441,7 +441,7 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
         },
         Step::MediaServer => connection(m, l, Role::MediaServer, "Media server"),
         Step::Source => connection(m, l, Role::Source, "Search sites"),
-        Step::Grabber => connection(m, l, Role::Grabber, "Downloader"),
+        Step::Downloader => connection(m, l, Role::Downloader, "Downloader"),
         Step::Quality => quality(m, l),
         Step::Subtitles if m.setup.from_where => connection(m, l, Role::Subtitles, "Subtitle source"),
         Step::Subtitles => languages(m, l),
@@ -449,7 +449,7 @@ fn page(m: &Model, l: &Look, at: Step) -> Page {
     }
 }
 
-fn owner(m: &Model, l: &Look) -> Page {
+fn owner(m: &Model, l: &Theme) -> Page {
     let s = &m.setup;
     let wrong = |field: &str| m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)).map(Failure::said);
     let send = |m: &mut Model, tx: &mut Tx| m.setup_make_owner(tx);
@@ -482,7 +482,7 @@ fn owner(m: &Model, l: &Look) -> Page {
     }
 }
 
-fn folders(m: &Model, l: &Look) -> Page {
+fn folders(m: &Model, l: &Theme) -> Page {
     let found = m.folders.value.as_ref();
     let (tv, films) = (found.is_some_and(|f| f.tv.is_some()), found.is_some_and(|f| f.films.is_some()));
     Page {
@@ -504,7 +504,7 @@ fn folders(m: &Model, l: &Look) -> Page {
 }
 
 /// What films are called. Nobody would guess that this needs a key, or miss it before the library stays without names.
-fn naming(m: &Model, l: &Look) -> Page {
+fn naming(m: &Model, l: &Theme) -> Page {
     let Some(form) = &m.form else { return folders(m, l) };
     let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l)));
     if form.done.is_some() {
@@ -522,12 +522,12 @@ fn naming(m: &Model, l: &Look) -> Page {
     }
 }
 
-fn connection(m: &Model, l: &Look, role: Role, ask: &str) -> Page {
+fn connection(m: &Model, l: &Theme, role: Role, ask: &str) -> Page {
     match &m.form {
         Some(form) => {
             let page = connecting::page(l, form, onward(l, m, "Continue"), Some(skip(l)));
             // Usenet and torrents go together, and nobody would guess that there is room for both.
-            if form.done.is_none() || !matches!(role, Role::Source | Role::Grabber) {
+            if form.done.is_none() || !matches!(role, Role::Source | Role::Downloader) {
                 return page;
             }
             let words = if role == Role::Source { "Add another site" } else { "Add another downloader" };
@@ -548,7 +548,7 @@ fn connection(m: &Model, l: &Look, role: Role, ask: &str) -> Page {
     }
 }
 
-fn quality(m: &Model, l: &Look) -> Page {
+fn quality(m: &Model, l: &Theme) -> Page {
     Page {
         key: "quality".into(),
         ask: "Quality".into(),
@@ -566,7 +566,7 @@ fn quality(m: &Model, l: &Look) -> Page {
     }
 }
 
-fn languages(m: &Model, l: &Look) -> Page {
+fn languages(m: &Model, l: &Theme) -> Page {
     Page {
         key: "languages".into(),
         ask: "Subtitles".into(),
@@ -583,7 +583,7 @@ fn languages(m: &Model, l: &Look) -> Page {
     }
 }
 
-fn done(m: &Model, l: &Look) -> Page {
+fn done(m: &Model, l: &Theme) -> Page {
     let videos: u64 = m.folders.value.iter().flat_map(|f| [&f.tv, &f.films]).flatten().map(|f| f.videos).sum();
     let connected = |role| {
         let all = m.connections.value.iter().flat_map(|c| &c.connections).filter(|c| c.role == role);
@@ -615,7 +615,7 @@ fn done(m: &Model, l: &Look) -> Page {
     if nameless {
         line("Films", Err("TMDB key missing".into()));
     }
-    for (what, role) in [("Media server", Role::MediaServer), ("Search sites", Role::Source), ("Downloader", Role::Grabber)] {
+    for (what, role) in [("Media server", Role::MediaServer), ("Search sites", Role::Source), ("Downloader", Role::Downloader)] {
         line(what, connected(role).ok_or_else(|| "None yet".into()));
     }
     let read: Vec<String> = m.chosen_languages().iter().map(|c| words::language(c)).collect();
@@ -651,7 +651,7 @@ fn done(m: &Model, l: &Look) -> Page {
 
 /// How the pieces fit together, with the one we are talking about lit. It is the whole idea of arrtery on
 /// one line: found, chosen, fetched, filed, subtitled, watched.
-fn picture(m: &Model, l: &Look, at: Step) -> El {
+fn picture(m: &Model, l: &Theme, at: Step) -> El {
     let has = |role| m.connected(role).map(|c| connecting::called(&c.part, &c.name));
     let folders = m.folders.value.as_ref().and_then(|f| f.tv.as_ref().or(f.films.as_ref())).map(|f| f.path.clone());
     let quality = m.draft.quality.is_some() || at.place() > Step::Quality.place();
@@ -663,10 +663,10 @@ fn picture(m: &Model, l: &Look, at: Step) -> El {
             "Choose",
             quality.then(|| {
                 m.chosen_quality()
-                    .map_or(String::new(), |(tv, _)| format!("{} {}", words::look(tv.look), words::size(tv.size).to_lowercase()))
+                    .map_or(String::new(), |(tv, _)| format!("{} {}", words::resolution(tv.resolution), words::size(tv.size).to_lowercase()))
             }),
         ),
-        (Step::Grabber, &icons::FETCH, "Download", has(Role::Grabber)),
+        (Step::Downloader, &icons::FETCH, "Download", has(Role::Downloader)),
         (Step::Folders, &icons::FOLDER, "File", folders),
         (
             Step::Subtitles,

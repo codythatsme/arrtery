@@ -6,15 +6,15 @@ test "what is new is asked for often while somebody waits, and never with more t
     for n in [1u64, 5, 24, 100, 1_000, 1_000_000_000] { assert 86_400 / new_every(n, true) <= std.num.max(n / 3, 1) }
 }
 
-fn an_order(id: u64, state: arrtery.State) -> core.Order {
-    core.Order {
-        id: core.OrderId { n: id }, rev: 1, title: core.TitleId { n: 7 }, units: [core.UnitId { n: 1 }], grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: [], stage: .Held
+fn a_download(id: u64, state: arrtery.State) -> core.Download {
+    core.Download {
+        id: core.DownloadId { n: id }, rev: 1, title: core.TitleId { n: 7 }, units: [core.UnitId { n: 1 }], downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 2 }, post: "p", prints: [], stage: .Held
         job: .Some(arrtery.Job { id: "a", title: "p", state: state.clone() })
     }
 }
-test "that an order got further is told to its own line only, and anything more to everybody" {
-    let w = Watch { t: Tended { id: 1 } }
-    let o = an_order(1, .Working { doing: "Downloading" })
+test "that a download got further is told to its own line only, and anything more to everybody" {
+    let w = PollMemory { t: PolledDownloader { id: 1 } }
+    let o = a_download(1, .Working { doing: "Downloading" })
     let first = w.note([o.clone()])
     assert first.over && first.titles == ["title:7"]
     let same = w.note([o.clone()])
@@ -27,13 +27,13 @@ test "that an order got further is told to its own line only, and anything more 
     assert w.note([o]).over && w.note([]).over && !w.note([]).over
 }
 test "what waits for a person is not looked at every few seconds" {
-    let paused = an_order(1, .Waiting { on: arrtery.Snag { cause: .Paused, said: "" } })
-    let locked = an_order(1, .Failed { fault: arrtery.Fault { flaw: .Locked, said: "" } })
+    let paused = a_download(1, .Waiting { on: arrtery.Problem { cause: .Paused, said: "" } })
+    let locked = a_download(1, .Failed { fault: arrtery.Fault { fault_kind: .Locked, said: "" } })
     assert waits_for_somebody(paused) && waits_for_somebody(locked)
-    assert !waits_for_somebody(an_order(1, .Working { doing: "" })) && !waits_for_somebody(an_order(1, .Waiting { on: arrtery.Snag { cause: .Turn, said: "" } }))
+    assert !waits_for_somebody(a_download(1, .Working { doing: "" })) && !waits_for_somebody(a_download(1, .Waiting { on: arrtery.Problem { cause: .Turn, said: "" } }))
 }
 test "how fast something comes in is said once there is something to go by" {
-    let all: Vec<Pace> = []
+    let all: Vec<DownloadSpeed> = []
     note_pace(mut all, 1, 0, 1_000)
     note_pace(mut all, 1, 100, 1_100)
     assert all[0].rate == 0
@@ -46,11 +46,11 @@ test "how fast something comes in is said once there is something to go by" {
     note_pace(mut all, 1, 5, 9_000)
     assert all[0].rate == 0
 }
-fn a_linked(part: str, snag: Option<arrtery.Snag>) -> store.Linked {
-    store.Linked { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: part.clone(), name: "It", snag: snag.clone() }, settings: Map.new(), found: Map.new() }
+fn a_linked(part: str, problem: Option<arrtery.Problem>) -> store.SavedConnection {
+    store.SavedConnection { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: part.clone(), name: "It", problem: problem.clone() }, settings: Map.new(), found: Map.new() }
 }
 test "what keeps everything from being looked for is said, the first reason first" {
-    let trouble: Option<arrtery.Snag> = .Some(arrtery.Snag { cause: .Offline, said: "It is not responding" })
+    let trouble: Option<arrtery.Problem> = .Some(arrtery.Problem { cause: .Offline, said: "It is not responding" })
     let (site, client) = (a_linked("newznab", .None), a_linked("sabnzbd", trouble))
     assert kept_from(.Film, [], [], [], []).contains("No search site")
     assert kept_from(.Film, [site.clone()], ["films"], [], []).contains("No downloader")
@@ -58,30 +58,30 @@ test "what keeps everything from being looked for is said, the first reason firs
     assert kept_from(.Film, [site.clone(), client.clone()], ["films"], ["films"], ["films"]).contains("Disk for films not found")
     assert kept_from(.Film, [a_linked("newznab", trouble), client.clone()], ["films"], [], []) == "It: It is not responding"
     assert kept_from(.Film, [site.clone(), client.clone()], ["films"], [], ["films"]).contains("Still reading your films")
-    // One that answers is enough, and a client that is away takes orders all the same.
+    // One that answers is enough, and a client that is away takes downloads all the same.
     assert kept_from(.Film, [a_linked("newznab", trouble), site, client], ["films"], ["tv"], ["tv"]) == ""
 }
 
-fn a_snag(cause: arrtery.Cause, until: u64) -> arrtery.Snag { arrtery.Snag { cause, said: "x", until } }
+fn a_problem(cause: arrtery.Cause, until: u64) -> arrtery.Problem { arrtery.Problem { cause, said: "x", until } }
 test "trouble is worth a message when somebody can do something about it, or when it lasts" {
     let hour = 3_600u64
     let cases: Vec<(str, Option<core.Topic>, Option<core.Topic>)> = [
         // A site that is down: nobody at home can mend it, so nobody is called.
-        ("a site, and another one works, for 5 hours", worth_a_word(a_snag(.Offline, 0), 5 * hour, 9, true, true, false), .None)
-        ("a site, and another one works, for a day", worth_a_word(a_snag(.Offline, 0), 24 * hour, 9, true, true, false), .Some(.Word))
-        ("the only site, for an hour", worth_a_word(a_snag(.Offline, 0), hour, 9, true, false, false), .Some(.Word))
-        ("a wrong key", worth_a_word(a_snag(.Login, 0), 300, 9, true, true, false), .Some(.Needs))
-        ("a downloader that is off, for an hour", worth_a_word(a_snag(.Offline, 0), hour, 9, false, false, true), .Some(.Needs))
-        ("paused for an evening, and nothing waits", worth_a_word(a_snag(.Paused, 0), 9 * hour, 9, false, false, false), .None)
-        ("paused for an hour", worth_a_word(a_snag(.Paused, 0), hour, 9, false, false, true), .None)
-        ("paused for an evening, and something waits", worth_a_word(a_snag(.Paused, 0), 4 * hour, 9, false, false, true), .Some(.Needs))
-        ("it says when it goes on", worth_a_word(a_snag(.Offline, 99), 5 * hour, 9, false, false, true), .None)
-        ("and has said so for a day", worth_a_word(a_snag(.Offline, 99), 24 * hour, 9, false, false, true), .Some(.Needs))
+        ("a site, and another one works, for 5 hours", worth_a_word(a_problem(.Offline, 0), 5 * hour, 9, true, true, false), .None)
+        ("a site, and another one works, for a day", worth_a_word(a_problem(.Offline, 0), 24 * hour, 9, true, true, false), .Some(.Word))
+        ("the only site, for an hour", worth_a_word(a_problem(.Offline, 0), hour, 9, true, false, false), .Some(.Word))
+        ("a wrong key", worth_a_word(a_problem(.Login, 0), 300, 9, true, true, false), .Some(.Needs))
+        ("a downloader that is off, for an hour", worth_a_word(a_problem(.Offline, 0), hour, 9, false, false, true), .Some(.Needs))
+        ("paused for an evening, and nothing waits", worth_a_word(a_problem(.Paused, 0), 9 * hour, 9, false, false, false), .None)
+        ("paused for an hour", worth_a_word(a_problem(.Paused, 0), hour, 9, false, false, true), .None)
+        ("paused for an evening, and something waits", worth_a_word(a_problem(.Paused, 0), 4 * hour, 9, false, false, true), .Some(.Needs))
+        ("it says when it goes on", worth_a_word(a_problem(.Offline, 99), 5 * hour, 9, false, false, true), .None)
+        ("and has said so for a day", worth_a_word(a_problem(.Offline, 99), 24 * hour, 9, false, false, true), .Some(.Needs))
     ]
     for c in cases { assert "${c.0}: ${c.1}" == "${c.0}: ${c.2}" }
 }
 test "nobody was looking until everything is listed that will be, and for two minutes after that" {
-    let w = Watch { t: Tended { id: 1 } }
+    let w = PollMemory { t: PolledDownloader { id: 1 } }
     assert w.back_since(1_000, 10) == .Some(1_000)
     w.heard(true, false, 1_000, 10)
     assert w.back_since(1_100, 110) == .Some(1_000) && w.back_since(1_200, 210) is .None

@@ -10,9 +10,9 @@ layer Rig(base: str): trial.Stage, trial.Shelf needs { arrtery.Web } {
     fn stumble(on: bool) -> () { trouble(base, if on { "\"error\", \"after\": 1" } else { "\"fine\"" }) }
     fn secrets() -> Vec<str> { [KEY, PASSWORD, "fakes.opensubtitles.token"] }
     fn tick() -> () {}
-    fn known() -> arrtery.Heard { arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Slow Thunder", year: .Some(2013), ids: number_of(base, "slow-thunder") }, file: "x.mkv" } }
+    fn known() -> arrtery.VideoFile { arrtery.VideoFile { name: arrtery.Name { kind: .Film, title: "Slow Thunder", year: .Some(2013), ids: number_of(base, "slow-thunder") }, file: "x.mkv" } }
     fn second() -> str { "es" }
-    fn unknown() -> arrtery.Heard { arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Nobody ever made this", ids: [arrtery.Pair { key: "imdb", value: "tt77" }] }, file: "x.mkv" } }
+    fn unknown() -> arrtery.VideoFile { arrtery.VideoFile { name: arrtery.Name { kind: .Film, title: "Nobody ever made this", ids: [arrtery.Pair { key: "imdb", value: "tt77" }] }, file: "x.mkv" } }
     fn use_up(on: bool) -> () { let _ = try mock.tell(base, "limits", "{\"service\": \"opensubtitles\", \"downloads\": ${if on { 0u32 } else { 20 }}}") }
 }
 fn trouble(base: str, how: str) needs { arrtery.Web } { let _ = try mock.tell(base, "trouble", "{\"service\": \"opensubtitles\", \"how\": $how}") }
@@ -21,11 +21,11 @@ fn number_of(base: str, title: str) -> Vec<arrtery.Pair> needs { arrtery.Web } {
     let doc = std.json.Doc.parse(said) ?? return []
     [arrtery.Pair { key: "imdb", value: arrtery.text(doc.root(), "imdb") }]
 }
-fn at_mock() -> arrtery.Kit {
+fn at_mock() -> arrtery.PartConfig {
     let all: Map<str, str> = Map.new()
     all.insert("name", "rowanhale")
     all.insert("password", PASSWORD.clone())
-    arrtery.Kit { settings: all, home: "", roots: [] }
+    arrtery.PartConfig { settings: all, home: "", roots: [] }
 }
 
 test "OpenSubtitles keeps the laws of subtitles" {
@@ -57,7 +57,7 @@ test "the subtitles of a very file, on the host of somebody who pays, and again 
             provide { Desk.Shared(KEY) } { provide { Opensubtitles(at_mock()) } {
                 let print = arrtery.Subtitles.print(bytes.len(), bytes.slice(0, 65_536), bytes.slice(bytes.len() - 65_536, bytes.len()))
                 assert print == video[0].1
-                let about = arrtery.Heard { name: arrtery.Name { kind: .Film, title: "Slow Thunder", ids: number_of(base, "slow-thunder") }, file: "x.mkv", print }
+                let about = arrtery.VideoFile { name: arrtery.Name { kind: .Film, title: "Slow Thunder", ids: number_of(base, "slow-thunder") }, file: "x.mkv", print }
                 let found = arrtery.Subtitles.find(about, ["en"])?
                 assert found[0].exact && found[0].title == ids[0].1 && !found[found.len() - 1].exact && !found.any({ c => c.title.contains("machine translation") })
                 assert std.text.from_utf8_lossy(arrtery.Subtitles.fetch(found[0].key)?).contains(" --> ")

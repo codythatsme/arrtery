@@ -11,7 +11,7 @@ class TheSharingClient(TheClient):
     """The same with torrents, which stay at the client for as long as they are shared."""
     service = "qbittorrent"
     believed = 90           # it may be reading its list still, and gets a minute for that
-    sites, grabbers = ("torznab",), ("qbittorrent",)
+    sites, downloaders = ("torznab",), ("qbittorrent",)
 
     def setUp(self):
         super().setUp()

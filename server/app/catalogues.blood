@@ -7,53 +7,53 @@ pub shareable service Catalogues {
     fn lead(kind: arrtery.Kind) -> str
     /// Who else is asked how the episodes of a show are counted. "": nobody, because arrtery has no key for them.
     fn second() -> str
-    fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag }
+    fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Problem }
     /// Shows that the second list knows by this name. It may know one by the name it has in another country.
-    fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Snag }
+    fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Problem }
     /// `.None`: `catalogue` has no such title.
-    fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
+    fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem }
     /// The same for somebody who waits for it.
-    fn facts_now(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
+    fn facts_now(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem }
 }
 
 /// A task has this long for all it asks about one title, and a person in front of a screen `TRY_S`.
 const FOR_A_TASK_S: u64 = 300
 
 /// The connected ones. `home`: arrtery's own folder.
-pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } {
+pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } {
     fn lead(kind: arrtery.Kind) -> str { catalogue_of(kind) }
     fn second() -> str { if (key_of_second() ?? "") != "" { "tmdb" } else { "" } }
-    fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+    fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
             .Facts { .. } => []
         }
     }
-    fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+    fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         if (key_of_second() ?? "") == "" { return [] }
         match look_up("tmdb", home, .Search { kind: .Show, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
             .Facts { .. } => []
         }
     }
-    fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+    fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
         only_facts(look_up(catalogue, home, .Facts { name: name.clone() }, FOR_A_TASK_S)?)
     }
-    fn facts_now(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } {
+    fn facts_now(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
         only_facts(look_up(catalogue, home, .Facts { name: name.clone() }, TRY_S)?)
     }
 }
 
 /// The second list is asked with a key only.
-fn key_of_second() -> str needs { native.Db, Brought } fails { native.DbTrouble } { if Brought.tmdb() != "" { Brought.tmdb() } else { key_of_ours("tmdb")? } }
+fn key_of_second() -> str needs { native.Db, BundledKeys } fails { native.DbError } { if BundledKeys.tmdb() != "" { BundledKeys.tmdb() } else { key_of_ours("tmdb")? } }
 /// The key that the owner gave for this one.
-fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbTrouble } {
+fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbError } {
     let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
     c.settings.lookup("key") ?? ""
 }
 const LEFT_ALONE: str = "Skipped, caused crashes"
 /// Nobody outside was asked, and this one was not looked up on purpose.
-fn is_left_alone(s: arrtery.Snag) -> bool { s.said == LEFT_ALONE }
+fn is_left_alone(s: arrtery.Problem) -> bool { s.said == LEFT_ALONE }
 /// What a question is about, in few words.
 fn topic_of(q: Question) -> str {
     match q {
@@ -69,8 +69,8 @@ fn only_facts(r: Reply) -> Option<arrtery.Facts> {
 }
 
 /// Asks, and writes down how that went, so that Settings knows of trouble as soon as we do.
-fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
-    let all = store.connections() catch { t => fail t.snag() }
+fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { native.Db, Outside, Now, ChangeFeed, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+    let all = store.connections() catch { t => fail t.problem() }
     let id: u64 = 0
     let settings: Map<str, str> = Map.new()
     if all.find({ c => c.connection.part == part }) is .Some(c) {
@@ -78,19 +78,19 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
         settings = c.settings.clone()
         if (too_dangerous(id) ?? .None) is .Some(s) { fail s }
     }
-    let kit = kit_for(part, settings, home) catch {
-        native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
-        No { said, .. } => fail arrtery.Snag { cause: .Unclear, said }
+    let config = config_for(part, settings, home) catch {
+        native.DbError { why, said } => fail (native.DbError { why, said }).problem()
+        ApiError { said, .. } => fail arrtery.Problem { cause: .Unclear, said }
     }
     // What it says of one title may be more than arrtery can read. Then that title is left alone, and not all of them.
     let what = "$part ${topic_of(q)}"
     let until = store.asking_about(id, what, VERSION, Now.seconds()) ?? 0
-    if until > 0 { fail arrtery.Snag { cause: .Unclear, until, said: LEFT_ALONE } }
-    let r = try consult_within(within_s, part, kit, q)
+    if until > 0 { fail arrtery.Problem { cause: .Unclear, until, said: LEFT_ALONE } }
+    let r = try consult_within(within_s, part, config, q)
     store.asked_about(id, what) ?? ()
-    let snag: Option<arrtery.Snag> = if r is .Err(s) { .Some(s.clone()) } else { .None }
-    let news = id > 0 && !(snag is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, snag, [], Now.seconds()) ?? .None) is .Some(_)
-    if news { Bell.changed(["health", "connections"]) }
+    let problem: Option<arrtery.Problem> = if r is .Err(s) { .Some(s.clone()) } else { .None }
+    let news = id > 0 && !(problem is .Some(s) && is_stopping(s.said)) && (store.heard(id, settings, problem, [], Now.seconds()) ?? .None) is .Some(_)
+    if news { ChangeFeed.changed(["health", "connections"]) }
     match move r {
         .Ok(x) => x
         .Err(s) => fail s
@@ -102,7 +102,7 @@ pub layer Catalogues.Only(name: str): Catalogues needs { arrtery.Catalogue } {
     fn lead(_kind: arrtery.Kind) -> str { name.clone() }
     fn second() -> str { "" }
     fn search_second(_words: str) -> Vec<arrtery.Found> { [] }
-    fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } { arrtery.Catalogue.search(words, kind)? }
-    fn facts(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
-    fn facts_now(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
+    fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Problem } { arrtery.Catalogue.search(words, kind)? }
+    fn facts(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } { arrtery.Catalogue.facts(about)? }
+    fn facts_now(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } { arrtery.Catalogue.facts(about)? }
 }

@@ -38,7 +38,7 @@ class Watched(Library):
     starts = False
     env = {}
     films_there, shows_there = ("slow-thunder", "gravelmouth", "two-moons"), ("kettle-and-co", "glass-parish-2021")
-    connect, named, ask_for, one, units, ready, orders, news, FORMS = (Fetching.__dict__[k] for k in ("connect", "named", "ask_for", "one", "units", "ready", "orders", "news", "FORMS"))
+    connect, named, ask_for, one, units, ready, downloads, news, FORMS = (Fetching.__dict__[k] for k in ("connect", "named", "ask_for", "one", "units", "ready", "downloads", "news", "FORMS"))
     kind = None
 
     def setUp(self):
@@ -108,7 +108,7 @@ class DryRuning(Watched):
         self.everything()
         self.settled()
         self.assertEqual(self.title("Slow Thunder")["status"], "here")
-        film, show = self.ask_for("copperwing"), self.ask_for("sable-junction", want="season", season=1)
+        film, show = self.ask_for("copperwing"), self.ask_for("sable-junction", monitor="season", season=1)
         self.mock("watchlist", who="rowan", title="marrow-and-tin")
         said = self.would(film)
         self.assertRegex(said, r"^Would download with SABnzbd: “Copperwing\.2025\..*”, \d.* GB$")
@@ -119,13 +119,13 @@ class DryRuning(Watched):
             self.mock("clock", advance="7h")
             time.sleep(2)
         self.assertEqual(self.news().count(said), 1, self.news())
-        self.assertEqual(self.orders()["now"], [])
+        self.assertEqual(self.downloads()["now"], [])
         # Every button that would do something says why it does not.
         unit = self.units(film)[""]["id"]
         offers = self.eventually(lambda: self.api("GET", "/api/units/{}/offers".format(unit))["offers"])
         slow = self.title("Slow Thunder")
-        for method, path, body in (("POST", "/api/orders", {"unit": unit, "offer": offers[0]["id"]}), ("POST", "/api/units/{}/another".format(slow["unit"]["id"]), {}), ("DELETE", "/api/titles/{}?files=delete".format(slow["id"]), None),
-                                   ("POST", "/api/units/{}/subtitles".format(slow["unit"]["id"]), {"do": "look"}), ("POST", "/api/browse", {"path": self.films, "names": ["more"]})):
+        for method, path, body in (("POST", "/api/downloads", {"unit": unit, "offer": offers[0]["id"]}), ("POST", "/api/units/{}/another".format(slow["unit"]["id"]), {}), ("DELETE", "/api/titles/{}?files=delete".format(slow["id"]), None),
+                                   ("POST", "/api/units/{}/subtitles".format(slow["unit"]["id"]), {"do": "search"}), ("POST", "/api/browse", {"path": self.films, "names": ["more"]})):
             a = self.api.ask(method, path, body)
             self.assertEqual((a.status, a.json["error"]["code"]), (409, "dry_run"), "{} {} {}".format(method, path, a))
         # What it knows is still its own to copy, and it does so where it lives.
@@ -139,7 +139,7 @@ class DryRuning(Watched):
         self.assertEqual(self.server.changed(), [])
         self.assertEqual(self.picture(), before)
         for c in self.api("GET", "/api/health")["connections"]:
-            self.assertIsNone(c["snag"], c)
+            self.assertIsNone(c["problem"], c)
         # The switch says what begins when it is turned, and then that begins.
         begins = self.api("GET", "/api/dry-run")["begins"]
         self.assertRegex(begins, r"^\d+ films? and \d+ episodes?, about .*B · \d+ subtitle files, about .* · automatic upgrades$")
@@ -179,16 +179,16 @@ class DryRuning(Watched):
         self.assertEqual(len(lines()), 2, lines())
         self.assertRegex(next(x for x in lines() if "Sable" in x), r"^Would download 3 copies of Sable Junction, \d.* GB in all$")
         # Another choice is worked out anew, and takes the place of what was said.
-        self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "standard"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.eventually(lambda: said() != first and all("Would download with" in (x or "") for x in said().values()), wait=60, what="other copies")
-        self.api("PUT", "/api/quality", {"tv": {"look": "1080p", "size": "standard"}, "films": {"look": "1080p", "size": "standard"}})
+        self.api("PUT", "/api/quality", {"tv": {"resolution": "1080p", "size": "standard"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.eventually(lambda: said() == first, wait=60, what="the same copies again")
         self.assertEqual(len(lines()), 2, lines())
         self.only(False)
 
         def ordered():
             with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
-                return {post for post, in db.execute("SELECT post FROM orders WHERE title = ?", (show,))}
+                return {post for post, in db.execute("SELECT post FROM downloads WHERE title = ?", (show,))}
         self.ready(show, "3x01")
         self.assertEqual(ordered(), copies)
 
@@ -205,7 +205,7 @@ class DryRuning(Watched):
             """Every place where somebody would read of it."""
             page = self.api.ask("GET", "/plain")
             health = self.api("GET", "/api/health")
-            return [self.api("GET", "/api/folders")["films"]["said"], next(r["snag"] for r in health["roots"] if r["id"] == "films"), "permission to write" in page.body.decode() or None]
+            return [self.api("GET", "/api/folders")["films"]["said"], next(r["problem"] for r in health["roots"] if r["id"] == "films"), "permission to write" in page.body.decode() or None]
         self.assertIs(self.api("GET", "/api/folders")["films"]["writable"], False)
         self.assertEqual(said(), [None, None, None])
         # Before they let it do more they hear of it there.
@@ -221,7 +221,7 @@ class DryRuning(Watched):
         return [p for p in self.picture() if p.endswith(".srt")]
 
     def test_what_is_here_gets_subtitles_only_when_somebody_has_read_that(self):
-        """Nothing was asked for, so subtitles are all that begins. Whoever does not want them for years of videos says so there."""
+        """Nothing was asked for, so subtitles are all that begins. Whoever does not request them for years of videos says so there."""
         self.only(True)
         self.everything()
         self.api("PUT", "/api/advanced", {"avoid": [], "prefer": [], "most_gb_per_hour": None, "replace_by_itself": False})
@@ -247,8 +247,8 @@ class DryRuning(Watched):
         self.settled()
         self.usenet.set(seconds=5)
         self.server.pull("apart", "slow 4000")      # what is there has to be copied, and that takes a while
-        film, other = self.ask_for("copperwing"), self.ask_for("moth-department", want="season", season=1)
-        self.eventually(lambda: any(o["status"] == "filing" for o in self.orders()["now"]) and self.orders()["now"], wait=60, what="something to be copied")
+        film, other = self.ask_for("copperwing"), self.ask_for("moth-department", monitor="season", season=1)
+        self.eventually(lambda: any(o["status"] == "filing" for o in self.downloads()["now"]) and self.downloads()["now"], wait=60, what="something to be copied")
         self.only(True)
         # Whoever was in the middle of something lets go of it.
         self.settles(lambda: (len(self.acted()), len(self.server.changed())), still=4, what="everybody to let go")
@@ -260,9 +260,9 @@ class DryRuning(Watched):
         self.assertEqual(self.server.changed()[seen:], [])
         mine = {p: v for p, v in self.picture().items() if "/downloads" not in p}      # the downloader goes on by itself
         self.assertEqual(mine, {p: v for p, v in before.items() if "/downloads" not in p})
-        for o in self.orders()["now"]:
-            self.assertEqual(o["snag"]["said"], "Dry run")
-            self.assertEqual(self.api.ask("DELETE", "/api/orders/{}".format(o["id"])).json["error"]["code"], "dry_run")
+        for o in self.downloads()["now"]:
+            self.assertEqual(o["problem"]["said"], "Dry run")
+            self.assertEqual(self.api.ask("DELETE", "/api/downloads/{}".format(o["id"])).json["error"]["code"], "dry_run")
         self.server.pull()
         self.only(False)
         self.ready(film)

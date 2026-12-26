@@ -9,28 +9,28 @@ use crate::api::Failure;
 use crate::api::asks::{self, Only};
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, chip, chips, hair, poster, sign};
-use crate::look::{Look, icons, motion, type_};
+use crate::theme::parts::{Button, Loud, chip, chips, hair, poster, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Transition, Tx, col, el, row, text};
 
 impl Model {
     /// What waits for a yes, without what was answered a moment ago.
-    pub fn wanted(&self) -> impl Iterator<Item = &Want> {
-        self.wants.value.iter().flat_map(|w| &w.wants).filter(|w| !self.gone.contains(&w.key()))
+    pub fn wanted(&self) -> impl Iterator<Item = &Request> {
+        self.requests.value.iter().flat_map(|w| &w.requests).filter(|w| !self.gone.contains(&w.key()))
     }
     /// Yes or no to somebody's want, and with a yes perhaps another look and size than usual.
     pub fn answer(&mut self, id: u64, yes: bool, tx: &mut Tx) {
-        let Some(want) = self.wanted().find(|w| w.id == id) else { return };
-        let usual = self.usual(want.title.kind);
+        let Some(request) = self.wanted().find(|w| w.id == id) else { return };
+        let usual = self.usual(request.title.kind);
         let quality = self.hand.quality.get(&id).copied().filter(|q| Some(*q) != usual);
         let only = self.hand.only.get(&id).copied().filter(|_| yes);
         let said = if yes { "Approved" } else { "Declined" };
-        self.settle::<Wants>(want.key(), said.into(), asks::answer_want(id, yes, quality, only), |_| {}, tx);
+        self.settle::<Requests>(request.key(), said.into(), asks::answer_request(id, yes, quality, only), |_| {}, tx);
     }
     /// What it takes in the look and size it would get. The server says it for the usual ones.
-    fn takes(&self, w: &Want) -> Option<u64> {
+    fn takes(&self, w: &Request) -> Option<u64> {
         // The number is about all of it.
         if self.hand.only.contains_key(&w.id) {
             return None;
@@ -43,18 +43,18 @@ impl Model {
     }
 }
 
-pub fn view(m: &Model, l: &Look, now: i64) -> El {
-    let wants: Vec<&Want> = m.wanted().collect();
-    let unbuilt = m.wants.failed.as_ref().is_some_and(Failure::unbuilt);
-    let voice = match wants.as_slice() {
-        [] if m.wants.value.is_none() && !unbuilt => String::new(),
+pub fn view(m: &Model, l: &Theme, now: i64) -> El {
+    let requests: Vec<&Request> = m.wanted().collect();
+    let unbuilt = m.requests.failed.as_ref().is_some_and(Failure::unbuilt);
+    let voice = match requests.as_slice() {
+        [] if m.requests.value.is_none() && !unbuilt => String::new(),
         [] => "No requests".into(),
         some => words::count(some.len() as i64, "request"),
     };
-    let mut left = col().key("wants").w_full().max_w(720.0).gap(if l.wide { 36.0 } else { 28.0 });
-    if m.wants.value.is_none() {
-        left = left.child_if((!unbuilt).then(|| missing(l, m.wants.failed.as_ref())));
-    } else if wants.is_empty() {
+    let mut left = col().key("requests").w_full().max_w(720.0).gap(if l.wide { 36.0 } else { 28.0 });
+    if m.requests.value.is_none() {
+        left = left.child_if((!unbuilt).then(|| missing(l, m.requests.failed.as_ref())));
+    } else if requests.is_empty() {
         // Until something is connected nobody can ask.
         let can = m.health.value.as_ref().is_none_or(|h| h.connections.iter().any(|c| c.role == Role::Requests));
         left = left.child_if((!can).then(|| {
@@ -63,7 +63,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         }));
     } else {
         let mut list = col().role("list").label("Requests").w_full().gap(if l.wide { 32.0 } else { 26.0 });
-        for (i, w) in wants.into_iter().enumerate() {
+        for (i, w) in requests.into_iter().enumerate() {
             if i > 0 {
                 list = list.child(hair(l));
             }
@@ -88,13 +88,13 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
 
 /// The people who ask, and whether they get it without being approved. It is what somebody wants to change right after
 /// the third approval of the same person.
-fn who(m: &Model, l: &Look) -> Option<El> {
+fn who(m: &Model, l: &Theme) -> Option<El> {
     let all = m.requesters.value.as_ref().filter(|r| !r.requesters.is_empty())?;
     Some(col().key("people").w_full().max_w(720.0).gap(16.0).child(l.heading("People")).child(people::rows(l, all, &|_| None)))
 }
 
 /// "Film", "Season 2".
-fn sort_of(w: &Want) -> String {
+fn sort_of(w: &Request) -> String {
     match (&w.label, w.title.kind) {
         (_, Kind::Film) => "Film".into(),
         (Some(label), _) => words::label(label),
@@ -104,12 +104,12 @@ fn sort_of(w: &Want) -> String {
 }
 
 /// Of all of a show there is less to say yes to.
-fn all_of_a_show(w: &Want) -> bool {
+fn all_of_a_show(w: &Request) -> bool {
     w.title.kind == Kind::Show && w.part == Extent::All
 }
 
 /// A want in passing, on the front page.
-pub fn want(m: &Model, l: &Look, w: &Want) -> El {
+pub fn request(m: &Model, l: &Theme, w: &Request) -> El {
     let id = w.id;
     let mut facts = vec![sort_of(w)];
     facts.extend(m.takes(w).map(|b| format!("About {}", words::space(b))));
@@ -140,7 +140,7 @@ pub fn want(m: &Model, l: &Look, w: &Want) -> El {
 }
 
 /// How much it takes and how much there is, in words. What does not fit is amber, and still the owner's to say.
-fn room(m: &Model, l: &Look, w: &Want) -> Option<El> {
+fn room(m: &Model, l: &Theme, w: &Request) -> Option<El> {
     let takes = m.takes(w)?;
     let about = format!("About {}", words::space(takes));
     let Some(free) = m.folder(w.title.kind).and_then(|f| f.free_bytes) else { return Some(l.small(about)) };
@@ -152,7 +152,7 @@ fn room(m: &Model, l: &Look, w: &Want) -> Option<El> {
     Some(l.small(format!("{about} · {} free", words::space(free))).key("room"))
 }
 
-fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
+fn large(m: &Model, l: &Theme, w: &Request, now: i64) -> El {
     let (id, title, key) = (w.id, w.title.id, w.key());
     let name = words::in_full(&w.title, w.label.as_deref());
     let width = if l.wide { 132.0 } else { 104.0 };

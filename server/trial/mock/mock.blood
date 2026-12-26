@@ -32,24 +32,24 @@ pub fn open(args: Vec<str>) -> (std.sys.IoChild, str) needs { std.sys.Process } 
 }
 
 /// Pulls one of the strings in docs/mock-server.md. A mistake in it is the test's own.
-pub fn tell(base: str, path: str, body: str) -> str needs { arrtery.Web } fails { arrtery.Snag } {
-    let a = arrtery.Web.send(arrtery.Ask { method: "POST", url: "$base/mock/$path", body: std.bytes.of_str(body) })?
+pub fn tell(base: str, path: str, body: str) -> str needs { arrtery.Web } fails { arrtery.Problem } {
+    let a = arrtery.Web.send(arrtery.WebRequest { method: "POST", url: "$base/mock/$path", body: std.bytes.of_str(body) })?
     said(a)?
 }
 /// Looks, and changes nothing.
-pub fn look(base: str, path: str) -> str needs { arrtery.Web } fails { arrtery.Snag } {
-    said(arrtery.Web.send(arrtery.Ask { url: "$base/mock/$path" })?)?
+pub fn look(base: str, path: str) -> str needs { arrtery.Web } fails { arrtery.Problem } {
+    said(arrtery.Web.send(arrtery.WebRequest { url: "$base/mock/$path" })?)?
 }
-priv fn said(a: arrtery.Answer) -> str fails { arrtery.Snag } {
+priv fn said(a: arrtery.WebResponse) -> str fails { arrtery.Problem } {
     let text = std.text.from_utf8_lossy(a.body)
-    if a.status != 200 { fail arrtery.Snag { cause: .Unclear, said: "The mock server says: $text" } }
+    if a.status != 200 { fail arrtery.Problem { cause: .Unclear, said: "The mock server says: $text" } }
     text
 }
 
 /// Public addresses lead into the mock server, as they do in a development build. Others are left alone.
 pub layer Into(base: str): arrtery.Web needs { arrtery.Web } {
-    fn send(ask: arrtery.Ask) -> arrtery.Answer fails { arrtery.Snag } {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
         if !ask.url.starts_with("https://") { return arrtery.Web.send(ask)? }
-        arrtery.Web.send(arrtery.Ask { url: "$base/at/${ask.url["https://".len()..]}", ..ask.clone() })?
+        arrtery.Web.send(arrtery.WebRequest { url: "$base/at/${ask.url["https://".len()..]}", ..ask.clone() })?
     }
 }

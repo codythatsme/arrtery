@@ -7,8 +7,8 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::Session;
 use crate::form::{Maybe, switch};
-use crate::look::parts::{Button, Field, Loud, hair};
-use crate::look::{Look, type_};
+use crate::theme::parts::{Button, Field, Loud, hair};
+use crate::theme::{Theme, type_};
 use crate::model::{Corner, Model, Route, to_field};
 use crate::words;
 use rune::{Autofill, El, TextEdit, Tx, col, row, text};
@@ -51,7 +51,7 @@ fn change(m: &mut Model, tx: &mut Tx) {
     });
 }
 
-pub fn password(m: &Model, l: &Look) -> Page {
+pub fn password(m: &Model, l: &Theme) -> Page {
     let wrong = |field: &str| m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)).map(Failure::said);
     let eye: fn(&mut Model) = |m| m.desk.shown = !m.desk.shown;
     let body = col()
@@ -136,7 +136,7 @@ fn end(m: &mut Model, id: u64, tx: &mut Tx) {
     );
 }
 
-pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
+pub fn keys(m: &Model, l: &Theme, now: i64) -> Page {
     if let Some(made) = &m.desk.made {
         let key = made.key.clone();
         let copy = move |_: &mut Model, tx: &mut Tx| {
@@ -210,7 +210,7 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
     }
 }
 
-fn new_key(m: &Model, l: &Look) -> El {
+fn new_key(m: &Model, l: &Theme) -> El {
     let wrong = m.draft.wrong.as_ref().filter(|w| w.field() == Some("name")).map(Failure::said);
     let name =
         Field::new("name", "New key", &m.desk.key).placeholder("Hall display").wrong(wrong).build(l, |m| Some(&mut m.desk.key), make, None);

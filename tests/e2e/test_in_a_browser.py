@@ -48,7 +48,7 @@ class InABrowser(E2E):
         self.api("POST", "/api/session", {"name": "rowan", "password": "another sentence entirely"})
         sources = [c["settings"]["address"] for c in self.api("GET", "/api/connections")["connections"] if c["role"] == "source"]
         self.assertEqual(sources, [self.mock.key("newznab2")["address"]])
-        self.assertEqual(self.api("GET", "/api/quality")["tv"]["look"], "4k")
+        self.assertEqual(self.api("GET", "/api/quality")["tv"]["resolution"], "4k")
         self.assertIn("fr", self.api("GET", "/api/languages")["subtitles"])
         self.assertIn("screener", self.api("GET", "/api/advanced")["avoid"])
         self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Doorbell"])
@@ -95,9 +95,9 @@ class InABrowser(E2E):
         self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": plex["token"]}})
         self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
         self.mock("watching", who="imke", unit="copperwing", at=600)
-        self.eventually(lambda: self.api("GET", "/api/now")["sittings"] and len(self.api("GET", "/api/wants?state=asked")["wants"]) == 2)
+        self.eventually(lambda: self.api("GET", "/api/now")["playbacks"] and len(self.api("GET", "/api/requests?state=asked")["requests"]) == 2)
         self.play("company")
-        states = {w["title"]["title"]: w["state"] for w in self.api("GET", "/api/wants")["wants"]}
+        states = {w["title"]["title"]: w["state"] for w in self.api("GET", "/api/requests")["requests"]}
         self.assertEqual(states, {"Grandmother Versus the Moon": "approved", "The Moth Department": "declined"})
         # There is a site and a client here, so what got a yes may be further than wanted by now.
         there = {t["title"]: t["status"] for t in self.api("GET", "/api/titles")["titles"]}

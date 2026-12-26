@@ -42,14 +42,14 @@ class Newer(E2E):
         self.owner()
         self.mock("trouble", service="github", how="error")
         self.api("PUT", "/api/updates", {"tell": True})
-        self.assertIn("GitHub", self.eventually(lambda: self.updates()["snag"])["said"])
+        self.assertIn("GitHub", self.eventually(lambda: self.updates()["problem"])["said"])
         # It is nobody's trouble but GitHub's, so nothing calls for the owner.
-        self.assertIsNone(self.api("GET", "/api/health")["backups"]["snag"])
+        self.assertIsNone(self.api("GET", "/api/health")["backups"]["problem"])
         self.mock("trouble", service="github", how="fine")
         self.mock("releases", version="99.0.0")
         self.mock("clock", advance="5h")
         self.eventually(lambda: self.updates()["newest"])
-        self.assertIsNone(self.updates()["snag"])
+        self.assertIsNone(self.updates()["problem"])
 
 
 if __name__ == "__main__":

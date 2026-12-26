@@ -1,0 +1,177 @@
+/// The loops that stay with one connection each: with a media server, with a list of wishes, with a messenger, with a subtitle site. One that
+/// hangs keeps nobody waiting but itself. Beside them, the small chores that belong to none of them.
+namespace app
+
+/// One stream that runs now, and the play it is part of.
+@derive(Eq, Show) pub struct ActiveStream { play: u64, began: u64, server: u64, playback: arrtery.Playback }
+
+/// What the loops share, and how they are told to stop.
+pub shareable service ActiveStreams {
+    /// Waits for so long. False: arrtery is stopping.
+    fn rest(ms: u64) -> bool
+    fn open() -> bool
+    fn close()
+    /// True when nobody stays with this connection yet.
+    fn sit_with(id: u64) -> bool
+    fn leave(id: u64)
+    /// Who is watching what at one server. True when there was, or is, anybody.
+    fn airs(server: u64, all: Vec<ActiveStream>) -> bool
+    fn on_air() -> Vec<ActiveStream>
+}
+
+struct StreamTable { seats: Vec<u64> = [], active_stream: Vec<ActiveStream> = [] }
+pub layer ActiveStreams.Kept: ActiveStreams {
+    let all: std.sync.Mutex<StreamTable> = lay_table()
+    defer clear_table(move all)
+    let bell: std.sync.Channel<bool> = wake_up()
+    defer throw_away(move bell)
+    fn rest(ms: u64) -> bool { wait_ms(bell, ms) }
+    fn open() -> bool { !(bell.try_recv() is .Err(.Closed)) }
+    fn close() { bell.close() }
+    fn sit_with(id: u64) -> bool {
+        all.with { mut t => {
+            if t.seats.contains(id) { return false }
+            t.seats.push(id)
+            true
+        } }
+    }
+    fn leave(id: u64) {
+        all.with { mut t => {
+            t.seats.retain({ x => x != id })
+            t.active_stream.retain({ a => a.server != id })
+        } }
+    }
+    fn airs(server: u64, now_on: Vec<ActiveStream>) -> bool {
+        all.with { mut t => {
+            let was = t.active_stream.any({ a => a.server == server })
+            t.active_stream.retain({ a => a.server != server })
+            t.active_stream.append_cloned(now_on)
+            t.active_stream.sort_by({ (a: ActiveStream, b: ActiveStream) -> Ordering => {
+                let o = a.began.cmp(b.began)
+                if o != .Equal { return o }
+                a.play.cmp(b.play)
+            } })
+            was || !now_on.is_empty()
+        } }
+    }
+    fn on_air() -> Vec<ActiveStream> { all.with { mut t => t.active_stream.clone() } }
+}
+fn lay_table() -> std.sync.Mutex<StreamTable> { std.sync.Mutex.new(StreamTable {}) }
+fn clear_table(move all: std.sync.Mutex<StreamTable>) { let _ = std.sync.Mutex.into_inner(move all) }
+
+// ---- staying
+
+/// Whom a loop stays with, and what it was given. When any of that changes, it begins anew.
+pub struct ConnectionConfig { id: u64, part: str, name: str, settings: Map<str, str>, found: Map<str, str>, folders: str, development: bool }
+
+/// How often to do something, in real time: the mock server has no patience, and its clock jumps.
+fn ConnectionConfig.pace(v: ConnectionConfig, usual_ms: u64, there_ms: u64) -> u64 { if v.development { there_ms } else { usual_ms } }
+/// Longer and longer between two tries.
+fn ConnectionConfig.after_trouble(v: ConnectionConfig, fails: u64, most_ms: u64) -> u64 { std.num.min(v.pace(5_000, 1_000) << std.num.min(fails, 10), v.pace(most_ms, 10_000)) }
+
+/// Whether everything is as it was when this visit began.
+fn ConnectionConfig.goes_on(v: ConnectionConfig) -> bool needs { native.Db, ActiveStreams } fails { native.DbError } {
+    if !ActiveStreams.open() { return false }
+    let .Some(c) = store.connection(v.id)? else { return false }
+    c.settings == v.settings && c.found == v.found && folders_text()? == v.folders
+}
+/// What its names for our folders depend on: when it changes, they are found out anew.
+fn ConnectionConfig.sign(v: ConnectionConfig) -> str { "${v.folders}\n${name_typed(v.settings, "films")}\n${name_typed(v.settings, "tv")}" }
+fn folders_text() -> str needs { native.Db } fails { native.DbError } { std.text.join(store.roots()?.map({ r => "${r.id} ${r.path}" }), "\n") }
+
+/// Whether this one may be asked now. When arrtery ended while it was asking, too often, it is left alone and that is said.
+fn ConnectionConfig.may_ask(v: ConnectionConfig) -> bool needs { native.Db, Now, ChangeFeed, CrashGuard, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let .Some(s) = too_dangerous(v.id)? else { return true }
+    v.heard(.Some(s))?
+    false
+}
+/// Says how it went, so that Settings tells the truth and nobody else has to ask.
+fn ConnectionConfig.heard(v: ConnectionConfig, problem: Option<arrtery.Problem>) needs { native.Db, Now, ChangeFeed, CrashGuard, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    if problem is .Some(s) && is_stopping(s.said) { return }
+    CrashGuard.asked(v.id, problem is .None, Now.running())
+    let .Some(before) = store.heard(v.id, v.settings, problem, [], Now.seconds())? else { return }
+    log_how(v.name, problem, before)
+    ChangeFeed.changed(["connections", "health"])
+}
+
+/// What the chores remember.
+struct Chores { tie_at: u64 = 0, library: u64 = 0, waiting: u64 = 0, needs_at: u64 = 0 }
+
+/// Runs until `ActiveStreams.close`.
+pub fn keep_company(development: bool, home: str) needs { ActiveStreams, native.Db, native.Disk, Outside, Catalogues, LibrarySignals, Roots, SubtitleOffers, CrashGuard, ChangeFeed, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    provide { DownloadFolders.Remembered } { provide { Disk.Rooted(development) } { scope {
+        let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        let chores = Chores {}
+        while ActiveStreams.rest(1_000) {
+            let new: Vec<u64> = []
+            try {
+                // Nobody is asked anything before somebody lives here.
+                if store.owner()? is .Some(_) {
+                    for c in store.connections()? { if part_of(c.connection.part) is .Some(p) && has_a_loop(p.role) && ActiveStreams.sit_with(c.connection.id.n) { new.push(c.connection.id.n) } }
+                    do_chores(mut chores, development)?
+                }
+            } catch { native.DbError { said, .. } => log_error("Keeping an eye on what people watch and ask for: $said") }
+            for i in 0..new.len() {
+                let id: u64 = new[i]
+                all.push_linear(fork { visit(id, development, home) })
+            }
+        }
+        for t in move all { (move t).join_ok() }
+    } } }
+}
+/// Whoever really uses a connection knows how it is. `mind` asks all others.
+pub fn has_a_loop(r: arrtery.Role) -> bool { r is .MediaServer | .Requests | .Notifier | .Subtitles }
+
+fn visit(id: u64, development: bool, home: str) needs { ActiveStreams, native.Db, native.Disk, Outside, Catalogues, LibrarySignals, Roots, SubtitleOffers, DownloadFolders, core.Disk, CrashGuard, ChangeFeed, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let wait: u64 = 0
+    while ActiveStreams.rest(wait) {
+        wait = 200
+        try {
+            let .Some(c) = store.connection(id)? else {
+                // It is not connected any more, so nobody can say how it ended.
+                store.end_plays(id, 0)?
+                break
+            }
+            let v = ConnectionConfig { id, part: c.connection.part.clone(), name: c.connection.name.clone(), settings: c.settings.clone(), found: c.found.clone(), folders: folders_text()?, development }
+            stay_with(v, config_for(v.part, with_found(v.settings, v.found), home)?)?
+        } catch {
+            native.DbError { said, .. } => {
+                log_error(said)
+                wait = 10_000
+            }
+            ApiError { said, .. } => {
+                log_error(said)
+                wait = 10_000
+            }
+            // There is no loop for this kind of part.
+            arrtery.Problem { said, .. } => {
+                log_error(said)
+                wait = 3_600_000
+            }
+        }
+    }
+    ActiveStreams.leave(id)
+}
+
+fn do_chores(mut c: Chores, development: bool) needs { native.Db, ChangeFeed, Roots, Now, std.sys.Clock } fails { native.DbError } {
+    // The page with what waits for a yes hears of posters and of what a film is about as soon as they are known.
+    let waiting = store.asked_stamp()?
+    if waiting != c.waiting {
+        // A film that turned up by itself needs no yes any more.
+        let here = store.approve_here(Now.seconds())?
+        if here > 0 { waiting = store.asked_stamp()? }
+        ChangeFeed.changed(["requests"])
+        c.waiting = waiting
+    }
+    let now = std.sys.Clock.now() / 1_000_000
+    if now >= c.tie_at {
+        c.tie_at = now + if development { 1_000 } else { 60_000 }
+        let l = store.loose()?
+        if l.plays > 0 && l.library != c.library && store.tie_loose()? > 0 { ChangeFeed.changed(["plays", "overview"]) }
+        c.library = l.library
+    }
+    if now >= c.needs_at {
+        c.needs_at = now + if development { 1_000 } else { 30_000 }
+        note_what_matters()?
+    }
+}

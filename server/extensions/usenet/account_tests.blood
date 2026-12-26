@@ -1,5 +1,5 @@
 /// What a news server says to somebody who comes too often, and what the engine makes of servers in trouble: all of it with
-/// the whole engine, from an order to what is handed over.
+/// the whole engine, from a download to what is handed over.
 namespace usenet
 
 test "a server that allows fewer connections than were typed is not asked again and again, however it says so" {
@@ -27,45 +27,45 @@ test "a server that hangs up after each article is not signed in to for each of 
         let took = (std.sys.Clock.now() - began) / 1_000_000_000
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing"
         // Three connections: eight at first, and then one in four seconds.
-        assert "${o.calls} in $took s, ${o.calls <= 8 + took / DIAL_S + 1}" == "${o.calls} in $took s, true"
+        assert "${o.calls} in $took s, ${o.calls <= 8 + took / TCP_CONNECT_S + 1}" == "${o.calls} in $took s, true"
     } }
 }
-/// One order that comes to nothing because the server is away, and is let go of. Then the server is back, and another is asked for.
-fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> Vec<str> needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+/// One download that comes to nothing because the server is away, and is let go of. Then the server is back, and another is asked for.
+fn after_a_bad_evening(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, body: Vec<u8>) -> Vec<str> needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     provide { Usenet(servers([]), "/work") } { scope {
-        let work = fork { arrtery.Grabber.work() }
+        let work = fork { arrtery.Downloader.work() }
         let out: Vec<str> = []
         try {
             std.sync.Shared.with_mutex(room) { mut r => { r.down = ["one.example"] } }
-            arrtery.Grabber.put(order_for("k1-1", body))?
+            arrtery.Downloader.put(download_for("k1-1", body))?
             out.push(until_settled("k1-1", 400, "waiting Cause.Offline: one.example is not responding")?)
-            arrtery.Grabber.drop("k1-1", .Now)?
+            arrtery.Downloader.drop("k1-1", .Now)?
             std.sync.Shared.with_mutex(room) { mut r => { r.down = [] } }
             // The core hands over nothing as long as the engine says that nothing can move.
             for _ in 0..6_000 {
-                if arrtery.Grabber.look()?.snag is .None { break }
+                if arrtery.Downloader.look()?.problem is .None { break }
                 std.sys.Clock.sleep(std.time.millis(100))
             }
-            out.push("${arrtery.Grabber.look()?.snag is .None}")
-            arrtery.Grabber.put(order_for("k1-2", body))?
+            out.push("${arrtery.Downloader.look()?.problem is .None}")
+            arrtery.Downloader.put(download_for("k1-2", body))?
             out.push(until_settled("k1-2", 6_000)?)
-        } catch { arrtery.Snag { said, .. } => out.push(said.clone()), arrtery.Fault { said, .. } => out.push(said.clone()) }
+        } catch { arrtery.Problem { said, .. } => out.push(said.clone()), arrtery.Fault { said, .. } => out.push(said.clone()) }
         std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
         out
     } }
 }
-test "trouble that is over does not keep the next order away for ever" {
+test "trouble that is over does not keep the next download away for ever" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(90_000, 1))], 3_000, OLD) }
-        let said = provide { News(room), arrtery.Bench.Mock(disk) } { after_a_bad_evening(room, body) }
+        let said = provide { News(room), arrtery.Workspace.Mock(disk) } { after_a_bad_evening(room, body) }
         std.sync.Shared.release_mutex(move room)
         std.sync.Shared.release_mutex(move disk)
         assert said == ["waiting Cause.Offline: one.example is not responding", "true", "done"]
     } }
 }
 /// Two servers, the second only for what the first lacks, and something that happens to them after so many articles.
-fn held_back(more: Vec<(str, str)>) -> arrtery.Kit {
+fn held_back(more: Vec<(str, str)>) -> arrtery.PartConfig {
     let all: Vec<(str, str)> = [("address.2", "two.example"), ("name.2", "b"), ("password.2", "x"), ("connections.2", "2"), ("reserve.2", "true")]
     all.append_cloned(more)
     servers(all)
@@ -76,13 +76,13 @@ fn later(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, after: u64, ms: i64, w
     std.sys.Clock.sleep(std.time.millis(ms))
     std.sync.Shared.with_mutex(room) { mut r => then(mut r) }
 }
-fn with_an_event(bytes: Vec<u8>, kit: arrtery.Kit, looks: u64, at_first: |mut Newsroom| -> () from {}, after: u64, ms: i64, what: |mut Newsroom| -> () from {}, then: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+fn with_an_event(bytes: Vec<u8>, config: arrtery.PartConfig, looks: u64, at_first: |mut Newsroom| -> () from {}, after: u64, ms: i64, what: |mut Newsroom| -> () from {}, then: |mut Newsroom| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 60 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
     std.sync.Shared.with_mutex(room) { mut r => at_first(mut r) }
     let said = scope {
         let hand = fork { later(room, after, ms, what, then) }
-        let said = a_life(kit, room, disk, "k1-1", body, looks)
+        let said = a_life(config, room, disk, "k1-1", body, looks)
         hand.join_ok()
         said
     }
@@ -100,7 +100,7 @@ test "one refused sign-in of the second server costs a quarter of an hour, and n
         assert "${o.said}: ${first_wrong(o.film, bytes)}" == "done: nothing" && o.by.count({ h => h == "two.example" }) == 3
         // One that stays locked is not waited for all day. Nobody says that the upload is bad because of it.
         let p = with_an_event(bytes, held_back([]), 400_000, { mut r => { r.locked = ["two.example"]; r.full = "481 Authentication failed\r\n"; r.lacks = lacks.clone() } }, 30, 1, { mut _r => {} }, { mut _r => {} })
-        assert p.said.starts_with("failed Flaw.Unasked: 3 of 40 articles missing from the news server") && p.said.contains("two.example: wrong name or password") && p.refused <= 4
+        assert p.said.starts_with("failed FaultKind.Unasked: 3 of 40 articles missing from the news server") && p.said.contains("two.example: wrong name or password") && p.refused <= 4
     } }
 }
 test "a server that is held back is not asked for what the first one has, even when that one dies in the middle" {

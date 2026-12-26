@@ -4,7 +4,7 @@ namespace app
 
 /// Ten syllables out of seventy each: sixty bits, and something a person can type on a phone.
 const SOUNDS: (str, str) = ("bdfgklmnprstvz", "aeiou")
-fn made_up() -> str needs { std.sys.Random } fails { No } {
+fn made_up() -> str needs { std.sys.Random } fails { ApiError } {
     let out = ""
     let (hard, soft) = (std.bytes.of_str(SOUNDS.0), std.bytes.of_str(SOUNDS.1))
     let dice = random_bytes(80)?
@@ -22,16 +22,16 @@ fn made_up() -> str needs { std.sys.Random } fails { No } {
     out
 }
 
-fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: Cost) -> u8 needs { std.sys.Host, native.C } fails { Hitch } {
+fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: HashCost) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
     its_folder(home)?
     let typed = if stdin { first_line()? } else { "" }
     try {
         provide { native.Db.Open("$home/arrtery.db", .{ readers: 1 }) } {
-            if !store.is_laid_out()? { fail Hitch { said: "$home/arrtery.db is not a database that this arrtery can use." } }
-            let .Some(owner) = store.owner()? else { fail Hitch { said: "This arrtery has no owner yet. Start it, open it in a browser within the hour, and make it yours." } }
+            if !store.is_laid_out()? { fail StartupError { said: "$home/arrtery.db is not a database that this arrtery can use." } }
+            let .Some(owner) = store.owner()? else { fail StartupError { said: "This arrtery has no owner yet. Start it, open it in a browser within the hour, and make it yours." } }
             let password = if stdin { typed.clone() } else { made_up()? }
             let why = weak(password, owner.name)
-            if why != "" { fail Hitch { said: why } }
+            if why != "" { fail StartupError { said: why } }
             store.set_password(hash_password(password, random_bytes(16)?, cost))?
             let _ = store.end_other_sessions(0)?
             let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
@@ -48,16 +48,16 @@ fn reset_owner(home: str, stdin: bool, end_keys: bool, cost: Cost) -> u8 needs {
         }
         0
     } catch {
-        native.DbTrouble { said, .. } => fail Hitch { said }
-        No { said, .. } => fail Hitch { said }
-        Hitch { said } => fail Hitch { said }
+        native.DbError { said, .. } => fail StartupError { said }
+        ApiError { said, .. } => fail StartupError { said }
+        StartupError { said } => fail StartupError { said }
     }
 }
 /// What is typed or piped in, without the end of its line.
-fn first_line() -> str needs { std.sys.Stdio } fails { Hitch } {
+fn first_line() -> str needs { std.sys.Stdio } fails { StartupError } {
     let all = std.bytes.Bytes.new()
     loop {
-        let n = std.sys.Stdio.read_in(mut all) catch { std.sys.IoError { .. } => fail Hitch { said: "There is nothing to read a password from." } }
+        let n = std.sys.Stdio.read_in(mut all) catch { std.sys.IoError { .. } => fail StartupError { said: "There is nothing to read a password from." } }
         if n == 0 || all.len() > 10_000 || std.text.from_utf8_lossy(all.view_of()).contains("\n") { break }
     }
     let line = std.text.from_utf8_lossy(all.view_of()).split("\n")[0].clone()

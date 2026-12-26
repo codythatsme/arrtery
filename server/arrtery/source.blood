@@ -1,14 +1,14 @@
 namespace arrtery
 
-@derive(Eq, Show) pub enum Want {
+@derive(Eq, Show) pub enum QueryKind {
     Newest, Film, Season { season: u32 }, Episode { season: u32, episode: u32 }, Day { date: str }, Words
 }
-pub struct Query { want: Want, names: Vec<str> = [], year: Option<u32> = .None, ids: Vec<Pair> = [] }
+pub struct Query { want: QueryKind, names: Vec<str> = [], year: Option<u32> = .None, ids: Vec<Pair> = [] }
 
 @derive(Eq, Show) pub struct Offer {
     key: str                      // the source's own, for `fetch`
     title: str
-    kind: str                     // what `fetch` should give. The parcel's own kind decides.
+    kind: str                     // what `fetch` should give. The payload's own kind decides.
     bytes: u64 = 0
     posted: u64 = 0
     copies: Option<u64> = .None   // who has it right now, where that can be known. 0 = nobody
@@ -16,17 +16,17 @@ pub struct Query { want: Want, names: Vec<str> = [], year: Option<u32> = .None, 
 }
 /// `more`: give it back as `after` and get what comes next. Empty when that was all.
 /// For `Newest` it is never the end but a bookmark: keep it, and look again with it when it is time.
-pub struct Page { offers: Vec<Offer>, more: str = "", spent: Option<Spent> = .None }
+pub struct Page { offers: Vec<Offer>, more: str = "", spent: Option<QueryQuota> = .None }
 /// How many questions a day a source allows, and how many it has counted, where it says so.
-@derive(Copy, Eq, Show) pub struct Spent { used: u64, per_day: u64 }
+@derive(Copy, Eq, Show) pub struct QueryQuota { used: u64, per_day: u64 }
 
-/// Something that knows what exists. It opens and checks what it fetches, so rubbish is its fault, not a grabber's.
+/// Something that knows what exists. It opens and checks what it fetches, so rubbish is its fault, not a downloader's.
 pub shareable service Source {
     /// What fits the query, one question at a time: ways that are less sure to find it come later, so whoever has
     /// enough need not ask for more. With `Newest`, everything that came since the bookmark `after`; without one,
     /// what a source shows first.
-    fn find(query: Query, after: str) -> Page fails { Snag }
-    fn fetch(key: str) -> Parcel fails { Fault, Snag }
+    fn find(query: Query, after: str) -> Page fails { Problem }
+    fn fetch(key: str) -> Payload fails { Fault, Problem }
     /// What it calls itself, for whoever has several. Asked after something was found. Empty: it does not say.
     fn title() -> str { "" }
 }

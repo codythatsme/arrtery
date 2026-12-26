@@ -1,7 +1,7 @@
 namespace store
 
 const TODAY: u64 = 1_800_000_000
-fn a_video(title: core.TitleId, unit: core.UnitId, path: str, added: u64, tracks: Vec<core.Inside>) -> core.FileId needs { native.Db } fails { native.DbTrouble } {
+fn a_video(title: core.TitleId, unit: core.UnitId, path: str, added: u64, tracks: Vec<core.EmbeddedTrack>) -> core.FileId needs { native.Db } fails { native.DbError } {
     let root = if path.starts_with("S") { "tv" } else { "films" }
     let file = core.File { id: core.FileId { n: 0 }, title, units: [unit], place: arrtery.Place { root, path: path.clone() }, bytes: 1_000, added }
     native.write { mut tx =>
@@ -10,11 +10,11 @@ fn a_video(title: core.TitleId, unit: core.UnitId, path: str, added: u64, tracks
         core.FileId { n: id }
     }?
 }
-fn spoken(language: str) -> core.Inside { core.Inside { kind: .Sound, language: language.clone() } }
-fn written(language: str) -> core.Inside { core.Inside { kind: .Subtitles, language: language.clone() } }
-fn units_of(title: core.TitleId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbTrouble } { if folio(title)? is .Some(f) { f.units.map({ u => u.id }) } else { [] } }
+fn spoken(language: str) -> core.EmbeddedTrack { core.EmbeddedTrack { kind: .Sound, language: language.clone() } }
+fn written(language: str) -> core.EmbeddedTrack { core.EmbeddedTrack { kind: .Subtitles, language: language.clone() } }
+fn units_of(title: core.TitleId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbError } { if title_record(title)? is .Some(f) { f.units.map({ u => u.id }) } else { [] } }
 /// A film and a show of three episodes, in folders that were gone through at second 5.
-fn settle_down() -> (core.TitleId, core.TitleId) needs { native.Db } fails { native.DbTrouble } {
+fn settle_down() -> (core.TitleId, core.TitleId) needs { native.Db } fails { native.DbError } {
     lay_out()?
     set_roots([Root { id: "films", path: "/films", mark: "a" }, Root { id: "tv", path: "/tv", mark: "b" }], false, 1)?
     let _ = native.run(sql"UPDATE root SET known = path, came = 5")?
@@ -28,8 +28,8 @@ fn settle_down() -> (core.TitleId, core.TitleId) needs { native.Db } fails { nat
     (film, show)
 }
 const BOTH: [str; 2] = ["films", "tv"]
-fn lacks_now(languages: Vec<str>) -> str needs { native.Db } fails { native.DbTrouble } {
-    std.text.join(lacking(core.Reads { languages: languages.clone() }, BOTH.to_vec(), TODAY)?.map({ l => "${l.file.n}:${std.text.join(l.needs.map({ n => n.language.clone() }), "+")}${if l.soon { "!" } else { "" }}${if l.found { "" } else { " new" }}" }), ", ")
+fn lacks_now(languages: Vec<str>) -> str needs { native.Db } fails { native.DbError } {
+    std.text.join(lacking(core.SubtitleSettings { languages: languages.clone() }, BOTH.to_vec(), TODAY)?.map({ l => "${l.file.n}:${std.text.join(l.needs.map({ n => n.language.clone() }), "+")}${if l.soon { "!" } else { "" }}${if l.found { "" } else { " new" }}" }), ", ")
 }
 
 test "what lacks something, by what is wanted for all and for one" {
@@ -60,44 +60,44 @@ test "what lacks something, by what is wanted for all and for one" {
 test "what people want to read is kept, and is modest until they say more" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
-        assert reading()?.reads == core.Reads {} && reading()?.only_from == 0
-        set_reading(Reading { reads: core.Reads { languages: ["en"], deaf: .Rather, foreign: true }, only_from: 7 }, "ja")?
+        assert reading()?.reads == core.SubtitleSettings {} && reading()?.only_from == 0
+        set_reading(SubtitlePreferences { reads: core.SubtitleSettings { languages: ["en"], sdh: .Rather, foreign: true }, only_from: 7 }, "ja")?
         let r = reading()?
         assert languages()? == ["en"] && advanced()?.sound == "ja"
-        assert r.reads == core.Reads { languages: ["en"], deaf: .Rather, foreign: true } && r.only_from == 7
+        assert r.reads == core.SubtitleSettings { languages: ["en"], sdh: .Rather, foreign: true } && r.only_from == 7
     } }
 }
 test "what came of looking, what the owner said, and what the day still allows" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let (film, _) = settle_down()?
         let file = a_video(film, units_of(film)?[0], "Ember.mkv", 3, [])?
-        let q = Quest { file: file.n, language: "nl", foreign_only: false, connection: 1, looked: 10, tries: 2, next: 500, said: "Nobody has any." }
-        keep_quest(q)?
-        keep_quest(Quest { connection: 9, ..q.clone() })?
-        assert quests()? == [q.clone()] && quests_of(file)? == [q]
+        let q = SubtitleSearch { file: file.n, language: "nl", foreign_only: false, connection: 1, looked: 10, tries: 2, next: 500, said: "Nobody has any." }
+        keep_subtitle_search(q)?
+        keep_subtitle_search(SubtitleSearch { connection: 9, ..q.clone() })?
+        assert subtitle_searchs()? == [q.clone()] && subtitle_searchs_of(file)? == [q]
         let nl = core.Need { language: "nl" }
-        say_of_text(Said { file, need: nl.clone(), word: .Look, at: 20 })?
-        assert quests()?[0].next == 0 && text_wishes()? == [Said { file, need: nl.clone(), word: .Look, at: 20 }]
-        let c = arrtery.Caption { key: "7", language: "nl", title: "Ember-X", for_deaf: true, rate: 24_000 }
-        say_of_text(Said { file, need: nl.clone(), word: .Take, connection: 1, caption: .Some(c.clone()), at: 21 })?
+        say_of_text(SubtitleAnswer { file, need: nl.clone(), word: .Look, at: 20 })?
+        assert subtitle_searchs()?[0].next == 0 && text_wishes()? == [SubtitleAnswer { file, need: nl.clone(), word: .Look, at: 20 }]
+        let c = arrtery.Caption { key: "7", language: "nl", title: "Ember-X", for_sdh: true, rate: 24_000 }
+        say_of_text(SubtitleAnswer { file, need: nl.clone(), word: .Take, connection: 1, caption: .Some(c.clone()), at: 21 })?
         assert text_wishes()?.len() == 1 && text_wishes()?[0].caption == .Some(c)
         unsay_of_text(file, nl)?
         assert text_wishes()?.is_empty()
-        spurn(file, core.Spurned { source: core.ConnectionId { n: 1 }, key: "7", said: "No." })?
-        assert spurned(file)?.len() == 1 && spurned(core.FileId { n: 9 })?.is_empty()
+        spurn(file, core.RejectedSubtitle { source: core.ConnectionId { n: 1 }, key: "7", said: "No." })?
+        assert rejected_subtitle(file)?.len() == 1 && rejected_subtitle(core.FileId { n: 9 })?.is_empty()
 
         assert allowance(1, 100)? is .None
-        keep_allowance(1, arrtery.Allowance { left: 3, per_day: 20, renews: 900 }, 100)?
-        assert allowance(1, 200)? == .Some(arrtery.Allowance { left: 3, per_day: 20, renews: 900 }) && allowance(1, 900)? == .Some(arrtery.Allowance { left: 20, per_day: 20 })
-        keep_allowance(1, arrtery.Allowance { left: 3, per_day: 20 }, 100)?
+        keep_allowance(1, arrtery.DownloadQuota { left: 3, per_day: 20, renews: 900 }, 100)?
+        assert allowance(1, 200)? == .Some(arrtery.DownloadQuota { left: 3, per_day: 20, renews: 900 }) && allowance(1, 900)? == .Some(arrtery.DownloadQuota { left: 20, per_day: 20 })
+        keep_allowance(1, arrtery.DownloadQuota { left: 3, per_day: 20 }, 100)?
         assert allowance(1, 86_000)?.map({ move a => a.left }) == .Some(3) && allowance(1, 86_500)?.map({ move a => a.left }) == .Some(20)
-        say_of_text(Said { file, need: core.Need { language: "fr" }, word: .Take, connection: 1, caption: .Some(arrtery.Caption { key: "7", language: "fr", title: "x" }), at: 21 })?
+        say_of_text(SubtitleAnswer { file, need: core.Need { language: "fr" }, word: .Take, connection: 1, caption: .Some(arrtery.Caption { key: "7", language: "fr", title: "x" }), at: 21 })?
         disconnect(1)?
-        assert allowance(1, 200)? is .None && quests()?.is_empty() && text_wishes()?.is_empty()
+        assert allowance(1, 200)? is .None && subtitle_searchs()?.is_empty() && text_wishes()?.is_empty()
     } }
 }
-fn a_text(file: core.FileId, unit: core.UnitId, path: str, video: str) -> OwnText {
-    OwnText { file, units: [unit], at: arrtery.Place { root: "films", path: path.clone() }, print: "p", need: core.Need { language: "pt-br" }, source: core.ConnectionId { n: 1 }, key: "7", name: "Ember-X", video: video.clone(), video_bytes: 1_000, video_ms: 6_000_000, made: 50 }
+fn a_text(file: core.FileId, unit: core.UnitId, path: str, video: str) -> OwnSubtitle {
+    OwnSubtitle { file, units: [unit], at: arrtery.Place { root: "films", path: path.clone() }, print: "p", need: core.Need { language: "pt-br" }, source: core.ConnectionId { n: 1 }, key: "7", name: "Ember-X", video: video.clone(), video_bytes: 1_000, video_ms: 6_000_000, made: 50 }
 }
 test "arrtery's own subtitles: written down first, known for its own, and noticed when their video goes" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
@@ -113,23 +113,23 @@ test "arrtery's own subtitles: written down first, known for its own, and notice
         let t = tracks_of(film.n)?
         assert t.len() == 1 && t[0].ours && t[0].language == "pt-br" && !t[0].inside && unplaced()?.is_empty() && adrift()?.is_empty() && to_tell(1)?.map({ x => x.path.clone() }) == ["Ember.mkv"]
         let .Some(mine) = placed_track(t[0].id)? else { return assert false }
-        assert mine == OwnText { id, ..p.clone() } && placed_track(99)? is .None
+        assert mine == OwnSubtitle { id, ..p.clone() } && placed_track(99)? is .None
         // Going through the folder changes nothing: it was seen, and is its video's.
-        let sweep = core.Sweep { root: "films", at: 70, seen: [core.Entry { path: "Ember.mkv", bytes: 1_000 }], mark: .There }
-        let _ = take_stock(sweep, ["Ember.pt-BR.srt"], files_in_root("films")?)?
+        let scan = core.ScanInput { root: "films", at: 70, seen: [core.Entry { path: "Ember.mkv", bytes: 1_000 }], mark: .There }
+        let _ = take_stock(scan, ["Ember.pt-BR.srt"], files_in_root("films")?)?
         assert adrift()?.is_empty() && tracks_of(film.n)? == t
         // It was not there the next time.
-        let _ = take_stock(core.Sweep { at: 80, ..sweep.clone() }, [], files_in_root("films")?)?
+        let _ = take_stock(core.ScanInput { at: 80, ..scan.clone() }, [], files_in_root("films")?)?
         assert adrift()?.len() == 1 && tracks_of(film.n)?.is_empty()
 
         // Another copy took the place of the first.
         native.run(sql"DELETE FROM file")?
         let next = a_video(film, unit, "Ember - 4K.mkv", 90, [])?
-        let .Some(h) = heir_of(mine)? else { return assert false }
-        assert h.opened && !h.served && h.file.id == next && heir_of(OwnText { units: [core.UnitId { n: 99 }], ..mine.clone() })? is .None
+        let .Some(h) = subtitle_owner_of(mine)? else { return assert false }
+        assert h.opened && !h.served && h.file.id == next && subtitle_owner_of(OwnSubtitle { units: [core.UnitId { n: 99 }], ..mine.clone() })? is .None
         // So nobody is asked for any before it is known whether these go with it.
         assert may_inherit(next)?
-        let there = OwnText { id, file: next, at: arrtery.Place { root: "films", path: "Ember - 4K.pt-BR.srt" }, video: "Ember - 4K.mkv", ..p.clone() }
+        let there = OwnSubtitle { id, file: next, at: arrtery.Place { root: "films", path: "Ember - 4K.pt-BR.srt" }, video: "Ember - 4K.mkv", ..p.clone() }
         text_follows(mine, there, 95)?
         assert !may_inherit(next)? && adrift()?.is_empty() && placed_of(next)? == [there.clone()] && tracks_of(film.n)?.map({ x => x.path.clone() }) == ["Ember - 4K.pt-BR.srt"]
         text_forgotten(there, true, 99)?
@@ -140,7 +140,7 @@ test "subtitles without a language in their name are read once" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let (film, _) = settle_down()?
         let _ = a_video(film, units_of(film)?[0], "Ember.mkv", 3, [])?
-        let _ = take_stock(core.Sweep { root: "films", at: 70, seen: [core.Entry { path: "Ember.mkv", bytes: 1_000 }], mark: .There }, ["Ember.srt"], files_in_root("films")?)?
+        let _ = take_stock(core.ScanInput { root: "films", at: 70, seen: [core.Entry { path: "Ember.mkv", bytes: 1_000 }], mark: .There }, ["Ember.srt"], files_in_root("films")?)?
         let .Some(n) = next_nameless(0, BOTH.to_vec())? else { return assert false }
         assert n.path == "Ember.srt" && next_nameless(n.id, BOTH.to_vec())? is .None && next_nameless(0, ["tv"])? is .None
         name_track(n.id, "en")?

@@ -3,11 +3,11 @@
 namespace store
 
 @derive(std.Json) struct ShowingDoc { kind: str, title: str, year: Option<u32>, ids: Vec<PairDoc>, season: Option<u32>, episode: Option<u32>, episode_title: str, place: Option<PlaceDoc>, key: str }
-fn showing_doc(s: arrtery.Showing) -> ShowingDoc {
+fn showing_doc(s: arrtery.PlayedItem) -> ShowingDoc {
     ShowingDoc { kind: kind_word(s.name.kind), title: s.name.title.clone(), year: s.name.year, ids: pair_docs(s.name.ids), season: s.season, episode: s.episode, episode_title: s.episode_title.clone(), place: if s.place is .Some(p) { .Some(place_doc(p)) } else { .None }, key: s.key.clone() }
 }
-fn ShowingDoc.showing(d: ShowingDoc) -> arrtery.Showing {
-    arrtery.Showing { name: arrtery.Name { kind: kind_of(d.kind), title: d.title.clone(), year: d.year, ids: pairs_of(d.ids) }, season: d.season, episode: d.episode, episode_title: d.episode_title.clone(), place: if d.place is .Some(p) { .Some(p.place()) } else { .None }, key: d.key.clone() }
+fn ShowingDoc.showing(d: ShowingDoc) -> arrtery.PlayedItem {
+    arrtery.PlayedItem { name: arrtery.Name { kind: kind_of(d.kind), title: d.title.clone(), year: d.year, ids: pairs_of(d.ids) }, season: d.season, episode: d.episode, episode_title: d.episode_title.clone(), place: if d.place is .Some(p) { .Some(p.place()) } else { .None }, key: d.key.clone() }
 }
 fn delivery_of(s: str) -> arrtery.Delivery {
     match s {
@@ -22,7 +22,7 @@ fn delivery_of(s: str) -> arrtery.Delivery {
     paused: bool, video: str, sound: str, why: str, most_kbps: u64, player: str, address: str, away: bool, captions: str, finished: bool
 }
 fn play_columns() -> sql.Query { sql"p.id, p.server, p.stream, p.person, p.person_name, p.unit, p.showing, p.began, p.seen, p.is_on, p.watched_ms, p.at_ms, p.reached_ms, p.length_ms, p.credits_ms, p.paused, p.video, p.sound, p.why, p.most_kbps, p.player, p.address, p.away, p.captions, p.finished" }
-fn PlayRow.play(r: PlayRow) -> core.Play fails { native.DbTrouble } {
+fn PlayRow.play(r: PlayRow) -> core.Play fails { native.DbError } {
     core.Play {
         id: core.PlayId { n: r.id }, server: core.ConnectionId { n: r.server }, stream: r.stream.clone(), who: arrtery.Person { id: r.person.clone(), name: r.person_name.clone() }, unit: if r.unit is .Some(n) { .Some(core.UnitId { n }) } else { .None }
         showing: doc_of<ShowingDoc>(r.showing, "what was on in play ${r.id}")?.showing(), began: r.began, seen: r.seen, on: r.is_on, watched_ms: r.watched_ms, at_ms: r.at_ms, reached_ms: r.reached_ms, length_ms: r.length_ms, credits_ms: r.credits_ms
@@ -35,14 +35,14 @@ const MOST: u64 = 9_000_000_000_000_000
 fn held(n: u64) -> u64 { std.num.min(n, MOST) }
 
 /// The plays of a media server that were seen at or after `since`.
-pub fn plays_since(server: u64, since: u64) -> Vec<core.Play> needs { native.Db } fails { native.DbTrouble } {
+pub fn plays_since(server: u64, since: u64) -> Vec<core.Play> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Play> = []
     for r in native.rows<PlayRow>(sql"SELECT ${play_columns()} FROM play p WHERE p.server = $server AND p.seen >= $since ORDER BY p.id")? { out.push(r.play()?) }
     out
 }
 
 /// Keeps these, and answers them with their numbers. All or none.
-pub fn keep_plays(all: Vec<core.Play>) -> Vec<core.Play> needs { native.Db } fails { native.DbTrouble } {
+pub fn keep_plays(all: Vec<core.Play>) -> Vec<core.Play> needs { native.Db } fails { native.DbError } {
     if all.is_empty() { return [] }
     native.write { mut tx =>
         let out: Vec<core.Play> = []
@@ -50,7 +50,7 @@ pub fn keep_plays(all: Vec<core.Play>) -> Vec<core.Play> needs { native.Db } fai
         out
     }?
 }
-fn keep_play(mut tx: native.Tx, p: core.Play) -> core.Play needs { native.Db } fails { native.DbTrouble } {
+fn keep_play(mut tx: native.Tx, p: core.Play) -> core.Play needs { native.Db } fails { native.DbError } {
     let unit: Option<u64> = if p.unit is .Some(u) { .Some(u.n) } else { .None }
     let (video, sound) = (delivery_word(p.video), delivery_word(p.sound))
     if p.id.n > 0 {
@@ -63,7 +63,7 @@ fn keep_play(mut tx: native.Tx, p: core.Play) -> core.Play needs { native.Db } f
 }
 /// Nobody is watching these any more, as far as anybody can still find out: of this server what was last seen before
 /// `before`, and everything of servers that are not connected now.
-pub fn end_plays(server: u64, before: u64) needs { native.Db } fails { native.DbTrouble } {
+pub fn end_plays(server: u64, before: u64) needs { native.Db } fails { native.DbError } {
     let old = sql"is_on = 1 AND ((server = $server AND seen < $before) OR server NOT IN (SELECT id FROM connection))"
     if native.value<u64>(sql"SELECT count(*) FROM play WHERE $old")? > 0 { let _ = native.run(sql"UPDATE play SET is_on = 0 WHERE $old")? }
 }
@@ -73,13 +73,13 @@ pub fn end_plays(server: u64, before: u64) needs { native.Db } fails { native.Db
 /// Adds what a media server remembers from before we were watching, or while we were not. What we have is not doubled,
 /// and may turn out to have been watched to the end. Oldest first, and in several writes, so that others get their
 /// turn. Answers how many were new. Stopped in the middle, it can be done again from the beginning.
-pub fn keep_past(server: u64, all: Vec<arrtery.Past>) -> u64 needs { native.Db } fails { native.DbTrouble } {
+pub fn keep_past(server: u64, all: Vec<arrtery.PastPlay>) -> u64 needs { native.Db } fails { native.DbError } {
     if all.is_empty() { return 0 }
     let first = std.u64.MAX
     for p in all { first = std.num.min(first, p.at) }
     let known: Map<str, Vec<core.Play>> = Map.new()
     for p in plays_since(server, first - std.num.min(first, A_DAY))? { known.push_entry(p.who.id.clone(), p.clone()) }
-    let lines: Map<str, Vec<arrtery.Past>> = Map.new()
+    let lines: Map<str, Vec<arrtery.PastPlay>> = Map.new()
     for p in all { lines.push_entry(p.who.id.clone(), p.clone()) }
     let keep: Vec<core.Play> = []
     let new: u64 = 0
@@ -118,21 +118,21 @@ const PAST_AT_ONCE: u64 = 400
 // ---- which of our units it was
 
 /// The unit that is on screen, if it is one of ours: by the file, then by what everybody calls the title.
-pub fn unit_on(s: arrtery.Showing) -> Option<core.UnitId> needs { native.Db } fails { native.DbTrouble } {
+pub fn unit_on(s: arrtery.PlayedItem) -> Option<core.UnitId> needs { native.Db } fails { native.DbError } {
     native.read { mut tx =>
         let near = titles_near(mut tx, s)?
         if near.is_empty() { return .None }
-        recognised(s, folios_in(mut tx, .These { ids: near })?)
+        recognised(s, title_records_in(mut tx, .These { ids: near })?)
     }?
 }
-fn recognised(s: arrtery.Showing, all: Vec<Folio>) -> Option<core.UnitId> {
+fn recognised(s: arrtery.PlayedItem, all: Vec<TitleRecord>) -> Option<core.UnitId> {
     let units: Vec<core.Unit> = []
     let files: Vec<core.File> = []
     for f in all { units.append_cloned(f.units); files.append_cloned(f.around.files) }
     core.recognise(s, all.map({ f => f.title.clone() }), units, files)
 }
 /// Every title it could be. More than one of a name are all in it, so that `core.recognise` sees that nobody can say.
-fn titles_near(mut tx: native.Tx, s: arrtery.Showing) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } {
+fn titles_near(mut tx: native.Tx, s: arrtery.PlayedItem) -> Vec<u64> needs { native.Db } fails { native.DbError } {
     if s.place is .Some(p) {
         let own = tx.column<u64>(sql"SELECT title FROM file WHERE root = ${p.root} AND path = ${p.path}")?
         if !own.is_empty() { return own }
@@ -150,18 +150,18 @@ fn titles_near(mut tx: native.Tx, s: arrtery.Showing) -> Vec<u64> needs { native
 @derive(sql.Row) struct LooseRow { id: u64, showing: str }
 /// Ties plays to units that were not known when they were watched, as after a first day on which the library is only
 /// being recognised. Answers how many. A play of something that was never here stays loose, and is looked at again.
-pub fn tie_loose() -> u64 needs { native.Db } fails { native.DbTrouble } {
+pub fn tie_loose() -> u64 needs { native.Db } fails { native.DbError } {
     let found = native.read { mut tx => ties(mut tx)? }?
     if found.is_empty() { return 0 }
     native.write { mut tx => for (play, unit) in found { tx.run(sql"UPDATE play SET unit = $unit WHERE id = $play AND unit IS NULL AND EXISTS (SELECT 1 FROM unit WHERE id = $unit)")? } }?
     found.len()
 }
 /// Loose plays, and the unit each of them turns out to be.
-fn ties(mut tx: native.Tx) -> Vec<(u64, u64)> needs { native.Db } fails { native.DbTrouble } {
+fn ties(mut tx: native.Tx) -> Vec<(u64, u64)> needs { native.Db } fails { native.DbError } {
     let found: Vec<(u64, u64)> = []
     // Hundreds of plays are of one show, so each title is looked for once.
     let near: Map<str, Vec<u64>> = Map.new()
-    let read: Map<u64, Folio> = Map.new()
+    let read: Map<u64, TitleRecord> = Map.new()
     let known: Map<str, Option<core.UnitId>> = Map.new()
     for r in tx.rows<LooseRow>(sql"SELECT id, showing FROM play WHERE unit IS NULL ORDER BY id")? {
         let s = doc_of<ShowingDoc>(r.showing, "what was on in play ${r.id}")?.showing()
@@ -171,7 +171,7 @@ fn ties(mut tx: native.Tx) -> Vec<(u64, u64)> needs { native.Db } fails { native
         if by_file { ids = own.clone() } else {
             let name = "${kind_word(s.name.kind)} ${s.name.title} ${s.name.year ?? 0} ${std.text.join(s.name.ids.map({ i => "${i.key}:${i.value}" }), " ")}"
             if near.get_cloned(name) is .Some(had) { ids = had } else {
-                ids = titles_near(mut tx, arrtery.Showing { place: .None, ..s.clone() })?
+                ids = titles_near(mut tx, arrtery.PlayedItem { place: .None, ..s.clone() })?
                 near.insert(name, ids.clone())
             }
         }
@@ -180,8 +180,8 @@ fn ties(mut tx: native.Tx) -> Vec<(u64, u64)> needs { native.Db } fails { native
         let what = "${std.json.encode(ids)} ${s.season ?? 0} ${s.episode ?? 0} ${s.season.is_some()} ${if by_file { r.showing } else { "" }}"
         let unit = known.get_cloned(what) ?? {
             let missing = ids.filter({ i => !read.contains(i) })
-            if !missing.is_empty() { for f in folios_in(mut tx, .These { ids: missing })? { read.insert(f.title.id.n, f.clone()) } }
-            let all: Vec<Folio> = []
+            if !missing.is_empty() { for f in title_records_in(mut tx, .These { ids: missing })? { read.insert(f.title.id.n, f.clone()) } }
+            let all: Vec<TitleRecord> = []
             for i in ids { if read.get_cloned(i) is .Some(f) { all.push(f) } }
             let u = recognised(s, all)
             known.insert(what, u)
@@ -193,7 +193,7 @@ fn ties(mut tx: native.Tx) -> Vec<(u64, u64)> needs { native.Db } fails { native
 }
 /// Whether there is anything loose, and a number that changes whenever the library has something it did not have.
 @derive(Copy, Eq, Show, sql.Row) pub struct Loose { plays: u64, library: u64 }
-pub fn loose() -> Loose needs { native.Db } fails { native.DbTrouble } {
+pub fn loose() -> Loose needs { native.Db } fails { native.DbError } {
     native.one<Loose>(sql"SELECT (SELECT count(*) FROM (SELECT 1 FROM play WHERE unit IS NULL LIMIT 1)) AS plays, (SELECT coalesce(max(id), 0) FROM file) + (SELECT coalesce(max(id), 0) FROM title) + (SELECT count(*) FROM facts) AS library")?
 }
 
@@ -208,7 +208,7 @@ fn watched_for() -> sql.Query {
 fn was_finished() -> sql.Query { sql"(p.finished = 1 OR (p.reached_ms > 0 AND p.length_ms > 0 AND (p.reached_ms / 9 >= p.length_ms / 10 OR (p.credits_ms > p.length_ms / 2 AND p.reached_ms >= p.credits_ms))))" }
 
 /// Which plays somebody would like to see. `after`: the one a page ended with, by when it began and its number.
-pub struct Looking {
+pub struct PlayFilter {
     who: Option<u64> = .None
     title: Option<u64> = .None
     kind: Option<arrtery.Kind> = .None
@@ -219,10 +219,10 @@ pub struct Looking {
 }
 /// A play with what it says about our library: `title` is its number there.
 @derive(sql.Row) struct AroundRow { id: u64, who: u64, who_name: str, title: Option<u64>, season: Option<u32>, episode: Option<u32>, day: str, name: str, watched: bool, long_ms: u64 }
-pub struct Watched { play: core.Play, who: Somebody, title: Option<u64>, season: Option<u32>, episode: Option<u32>, day: str, name: str, watched: bool, watched_ms: u64 }
+pub struct PlayRecord { play: core.Play, who: Somebody, title: Option<u64>, season: Option<u32>, episode: Option<u32>, day: str, name: str, watched: bool, watched_ms: u64 }
 
 /// The last that began come first.
-pub fn plays(l: Looking, most: u64) -> Vec<Watched> needs { native.Db } fails { native.DbTrouble } {
+pub fn plays(l: PlayFilter, most: u64) -> Vec<PlayRecord> needs { native.Db } fails { native.DbError } {
     let fits = sql"p.began >= ${l.from}"
     if l.until is .Some(t) { fits = sql"$fits AND p.began < $t" }
     if l.after is .Some(a) { fits = sql"$fits AND (p.began < ${a.0} OR (p.began = ${a.0} AND p.id < ${a.1}))" }
@@ -238,8 +238,8 @@ pub fn plays(l: Looking, most: u64) -> Vec<Watched> needs { native.Db } fails { 
     }?
 }
 /// The same for plays that are at hand already.
-pub fn about_plays(plays: Vec<core.Play>) -> Vec<Watched> needs { native.Db } fails { native.DbTrouble } { native.read { mut tx => around(mut tx, plays)? }? }
-fn around(mut tx: native.Tx, plays: Vec<core.Play>) -> Vec<Watched> needs { native.Db } fails { native.DbTrouble } {
+pub fn about_plays(plays: Vec<core.Play>) -> Vec<PlayRecord> needs { native.Db } fails { native.DbError } { native.read { mut tx => around(mut tx, plays)? }? }
+fn around(mut tx: native.Tx, plays: Vec<core.Play>) -> Vec<PlayRecord> needs { native.Db } fails { native.DbError } {
     if plays.is_empty() { return [] }
     let more: Map<u64, AroundRow> = Map.new()
     let ids = plays.map({ p => p.id.n })
@@ -247,10 +247,10 @@ fn around(mut tx: native.Tx, plays: Vec<core.Play>) -> Vec<Watched> needs { nati
         FROM play p LEFT JOIN requester_key k ON k.connection = p.server AND k.key = p.person LEFT JOIN requester r ON r.id = k.requester
         LEFT JOIN unit u ON u.id = p.unit LEFT JOIN title t ON t.id = u.title AND t.removed IS NULL LEFT JOIN number n ON n.unit = u.id AND n.by = 'aired' AND n.catalogue = t.lead LEFT JOIN unit_facts a ON a.unit = u.id AND a.catalogue = t.lead
         WHERE p.id IN ${sql.list(ids)} GROUP BY p.id")? { more.insert(r.id, r.clone()) }
-    let out: Vec<Watched> = []
+    let out: Vec<PlayRecord> = []
     for p in plays {
         let .Some(m) = more.get_view(p.id.n) else { continue }
-        out.push(Watched { play: p.clone(), who: Somebody { id: m.who, name: m.who_name.clone() }, title: m.title, season: m.season, episode: m.episode, day: m.day.clone(), name: m.name.clone(), watched: m.watched, watched_ms: m.long_ms })
+        out.push(PlayRecord { play: p.clone(), who: Somebody { id: m.who, name: m.who_name.clone() }, title: m.title, season: m.season, episode: m.episode, day: m.day.clone(), name: m.name.clone(), watched: m.watched, watched_ms: m.long_ms })
     }
     out
 }

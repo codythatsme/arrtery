@@ -1,7 +1,7 @@
 /// From "who is watching now", asked every few seconds, to a record of what was watched.
 namespace core
 
-/// One sitting of somebody watching a unit. Pausing, or stopping and going on a little later, is the same Play.
+/// One playback of somebody watching a unit. Pausing, or stopping and going on a little later, is the same Play.
 /// `showing` is kept as the media server put it, so that history outlives a title, a file and the server's own numbers.
 pub struct Play {
     id: PlayId = PlayId { n: 0 }          // 0 until the store has it
@@ -9,7 +9,7 @@ pub struct Play {
     stream: str                           // the server's name for the stream, for as long as it runs
     who: arrtery.Person
     unit: Option<UnitId> = .None
-    showing: arrtery.Showing
+    showing: arrtery.PlayedItem
     began: u64
     seen: u64                             // when it was last seen
     on: bool = true                       // it was there the last time the server answered
@@ -30,8 +30,8 @@ pub struct Play {
     finished: bool = false                // the server says that they saw it to the end, wherever we were then
 }
 
-/// Going on within this long is the same sitting: dinner, not another evening.
-const SAME_SITTING: u64 = 4 * HOUR
+/// Going on within this long is the same playback: dinner, not another evening.
+const SAME_PLAYBACK: u64 = 4 * HOUR
 /// The server's idea of a position and ours of the time are never quite in step.
 const SLACK_MS: u64 = 1_500
 /// The most that one answer may add after they went back to an earlier scene.
@@ -49,12 +49,12 @@ pub fn Play.percent(p: Play) -> u64 {
     if p.length_ms == 0 { return 0 }
     std.num.min(p.at_ms / std.num.max(p.length_ms / 100, 1), 100)
 }
-/// Whether it may still go on as the same sitting. Only those need to be given to `follow`.
-pub fn Play.may_go_on(p: Play, now: u64) -> bool { now - std.num.min(now, p.seen) <= SAME_SITTING }
+/// Whether it may still go on as the same playback. Only those need to be given to `follow`.
+pub fn Play.may_go_on(p: Play, now: u64) -> bool { now - std.num.min(now, p.seen) <= SAME_PLAYBACK }
 
 /// What one answer of a media server means. `recent`: its plays that may still go on. Answers with every play that
 /// changed or began, to be kept. When a server does not answer, do not call this: not seen is not over.
-pub fn follow(recent: Vec<Play>, server: ConnectionId, now_on: Vec<arrtery.Sitting>, now: u64) -> Vec<Play> {
+pub fn follow(recent: Vec<Play>, server: ConnectionId, now_on: Vec<arrtery.Playback>, now: u64) -> Vec<Play> {
     let plays = recent.filter({ p => p.server == server && p.may_go_on(now) })
     let used: Vec<u64> = []
     let out: Vec<Play> = []
@@ -85,7 +85,7 @@ pub fn follow(recent: Vec<Play>, server: ConnectionId, now_on: Vec<arrtery.Sitti
 }
 
 /// The play this stream goes on with: of all that fit, the one seen last.
-fn latest(plays: Vec<Play>, used: Vec<u64>, s: arrtery.Sitting, same_stream: bool) -> Option<u64> {
+fn latest(plays: Vec<Play>, used: Vec<u64>, s: arrtery.Playback, same_stream: bool) -> Option<u64> {
     let best: Option<u64> = .None
     for k in 0..plays.len() {
         let p = plays[k]
@@ -98,10 +98,10 @@ fn latest(plays: Vec<Play>, used: Vec<u64>, s: arrtery.Sitting, same_stream: boo
 }
 
 /// They saw it to the end and began anew. Children do.
-fn again_from_the_start(p: Play, s: arrtery.Sitting) -> bool { p.watched() && s.at_ms < std.num.max(p.length_ms, s.length_ms) / 10 }
+fn again_from_the_start(p: Play, s: arrtery.Playback) -> bool { p.watched() && s.at_ms < std.num.max(p.length_ms, s.length_ms) / 10 }
 
 /// The same thing on screen. The server's own key is not asked, for it changes.
-pub fn same_showing(a: arrtery.Showing, b: arrtery.Showing) -> bool {
+pub fn same_showing(a: arrtery.PlayedItem, b: arrtery.PlayedItem) -> bool {
     if a.season != b.season || a.episode != b.episode { return false }
     if a.name.kind != b.name.kind { return false }
     if share_id(a.name.ids, b.name.ids) { return true }
@@ -110,12 +110,12 @@ pub fn same_showing(a: arrtery.Showing, b: arrtery.Showing) -> bool {
 }
 fn share_id(a: Vec<arrtery.Pair>, b: Vec<arrtery.Pair>) -> bool { a.any({ x => x.value != "" && b.contains(x) }) }
 
-fn begin(server: ConnectionId, s: arrtery.Sitting, now: u64) -> Play {
+fn begin(server: ConnectionId, s: arrtery.Playback, now: u64) -> Play {
     let p = Play { server, stream: s.id.clone(), who: s.who.clone(), showing: s.showing.clone(), began: now, seen: now, at_ms: s.at_ms }
     p.note(s)
     p
 }
-fn Play.go_on(old: Play, s: arrtery.Sitting, now: u64) -> Play {
+fn Play.go_on(old: Play, s: arrtery.Playback, now: u64) -> Play {
     let p = old.clone()
     let passed = (now - std.num.min(now, p.seen)) * 1_000 + SLACK_MS
     // While it was not on, nobody was watching it here, wherever they are now.
@@ -134,7 +134,7 @@ fn Play.go_on(old: Play, s: arrtery.Sitting, now: u64) -> Play {
     p.note(s)
     p
 }
-fn Play.note(mut p: Play, s: arrtery.Sitting) -> () {
+fn Play.note(mut p: Play, s: arrtery.Playback) -> () {
     p.paused = s.paused
     if s.length_ms > 0 { p.length_ms = s.length_ms }
     if s.credits_ms > 0 { p.credits_ms = s.credits_ms }
@@ -157,7 +157,7 @@ fn worse(a: arrtery.Delivery, b: arrtery.Delivery) -> arrtery.Delivery {
 /// What it means that the server remembers a play. We may have it already, and then this is `.None`. We may have seen
 /// only its beginning, because one of us was away: then it was finished. Otherwise it is new to us. `known`: what we
 /// have of this person around that time.
-pub fn from_past(server: ConnectionId, past: arrtery.Past, known: Vec<Play>) -> Option<Play> {
+pub fn from_past(server: ConnectionId, past: arrtery.PastPlay, known: Vec<Play>) -> Option<Play> {
     for p in known {
         if p.server != server || p.who.id != past.who.id || !p.is_around(past.at) || !same_showing(p.showing, past.showing) { continue }
         // One that is on has its end before it.
@@ -169,12 +169,12 @@ pub fn from_past(server: ConnectionId, past: arrtery.Past, known: Vec<Play>) -> 
 /// Whether a moment the server names can be about this play. Some name its beginning, some its end.
 fn Play.is_around(p: Play, at: u64) -> bool {
     // One that the server told us of has only this one moment. A child watches the same thing again right away.
-    let (before, after) = if p.watched_ms == 0 && p.finished { (MINUTE, MINUTE) } else if p.watched() { (5 * MINUTE, 15 * MINUTE) } else { (5 * MINUTE, SAME_SITTING) }
+    let (before, after) = if p.watched_ms == 0 && p.finished { (MINUTE, MINUTE) } else if p.watched() { (5 * MINUTE, 15 * MINUTE) } else { (5 * MINUTE, SAME_PLAYBACK) }
     std.u64.saturating_add(at, before) >= p.began && at <= std.u64.saturating_add(p.seen, after)
 }
 
 /// Which unit is on screen. Where the file is settles it; failing that, what everybody calls the title does.
-pub fn recognise(s: arrtery.Showing, titles: Vec<Title>, units: Vec<Unit>, files: Vec<File>) -> Option<UnitId> {
+pub fn recognise(s: arrtery.PlayedItem, titles: Vec<Title>, units: Vec<Unit>, files: Vec<File>) -> Option<UnitId> {
     if s.place is .Some(at) {
         for f in files {
             if !same_place(f.place, at) { continue }
@@ -191,7 +191,7 @@ pub fn recognise(s: arrtery.Showing, titles: Vec<Title>, units: Vec<Unit>, files
     for x in units { if x.title == t && is_number(x, s) { return .Some(x.id) } }
     .None
 }
-fn is_number(x: Unit, s: arrtery.Showing) -> bool {
+fn is_number(x: Unit, s: arrtery.PlayedItem) -> bool {
     match x.number(.Aired) {
         .Some(n) => s.season == .Some(n.season) && s.episode == .Some(n.episode)
         .None => s.season is .None && s.episode is .None

@@ -3,8 +3,8 @@
 use super::super::page::{Page, missing};
 use crate::api::asks;
 use crate::form::{Maybe, switch};
-use crate::look::parts::{Button, Loud, notice, sign};
-use crate::look::{Look, icons, motion, type_};
+use crate::theme::parts::{Button, Loud, notice, sign};
+use crate::theme::{Theme, icons, motion, type_};
 use crate::model::{Corner, Model, Route};
 use rune::{El, Tx, col, row, text};
 
@@ -46,11 +46,11 @@ fn turn_with_care(m: &mut Model) {
 }
 
 /// In setup, before the folders: afterwards would be too late for whoever wants nothing in them.
-pub fn first(m: &Model, l: &Look) -> El {
+pub fn first(m: &Model, l: &Theme) -> El {
     switch(l, "only-look", WHAT, MEANS, m.dry_run_on(), turn)
 }
 
-pub fn view(m: &Model, l: &Look) -> Page {
+pub fn view(m: &Model, l: &Theme) -> Page {
     let body = match &m.looking.value {
         None => missing(l, m.looking.failed.as_ref()),
         Some(s) if s.fixed => {
@@ -89,14 +89,14 @@ pub fn view(m: &Model, l: &Look) -> Page {
 }
 
 /// While it only looks nobody has to allow it to write. Whoever lets it do more hears of it before.
-fn shut(l: &Look, s: &crate::api::types::DryRun) -> Option<El> {
+fn shut(l: &Theme, s: &crate::api::types::DryRun) -> Option<El> {
     s.shut.as_ref().map(|said| notice(l, "shut", Some("No permission to write"), said))
 }
 
 pub const SAID: &str = "Dry run";
 
 /// Among the links at the top of a wide window.
-pub fn mark(m: &Model, l: &Look) -> Option<El> {
+pub fn mark(m: &Model, l: &Theme) -> Option<El> {
     m.dry_run_on().then(|| {
         leads()
             .h(34.0)
@@ -110,7 +110,7 @@ pub fn mark(m: &Model, l: &Look) -> Option<El> {
     })
 }
 /// A line above the page on a phone.
-pub fn line(m: &Model, l: &Look) -> Option<El> {
+pub fn line(m: &Model, l: &Theme) -> Option<El> {
     m.dry_run_on().then(|| {
         let words = l.small_strong(SAID).grow(1.0).shrink();
         leads()

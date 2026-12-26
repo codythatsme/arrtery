@@ -39,7 +39,7 @@ pub layer Rig(base: str, service: str, long: str, secrets: Vec<str>): trial.Stag
         name
     }
 
-    fn wish(who: u32, what: u32) -> () { pull(base, "watchlist", "{\"who\": \"${PEOPLE[who.to_u64()]}\", \"title\": \"${title(base, what)}\"}") }
+    fn watchlist_item(who: u32, what: u32) -> () { pull(base, "watchlist", "{\"who\": \"${PEOPLE[who.to_u64()]}\", \"title\": \"${title(base, what)}\"}") }
     fn unwish(who: u32, what: u32) -> () { undo(base, "watchlist?who=${PEOPLE[who.to_u64()]}&title=${title(base, what)}") }
 }
 priv fn forget(move n: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move n) }
@@ -54,7 +54,7 @@ priv const WATCHING: [str; 3] = [
 
 /// Puts a small collection on its disk, and tells the media servers where it is. They call the folders what they are
 /// called. Answers with what a part needs to know of them; "attic" is a root that no library looks into.
-pub fn furnish(base: str) -> Vec<arrtery.Root> needs { arrtery.Web } fails { arrtery.Snag } {
+pub fn furnish(base: str) -> Vec<arrtery.Root> needs { arrtery.Web } fails { arrtery.Problem } {
     let home = home(base)
     let _ = tell(base, "shelve", "{\"folder\": \"$home/media/films\", \"titles\": [\"slow-thunder\", \"two-moons\", \"harbour-nine-2025\"]}")?
     let _ = tell(base, "shelve", "{\"folder\": \"$home/media/tv\", \"titles\": [\"kettle-and-co\", \"glass-parish-2021\"]}")?
@@ -63,7 +63,7 @@ pub fn furnish(base: str) -> Vec<arrtery.Root> needs { arrtery.Web } fails { arr
 }
 
 /// Takes something away again: the DELETE of docs/mock-server.md.
-pub fn undo(base: str, path: str) needs { arrtery.Web } { let _ = arrtery.Web.send(arrtery.Ask { method: "DELETE", url: "$base/mock/$path" }) ?? arrtery.Answer { status: 0, headers: [], body: [] } }
+pub fn undo(base: str, path: str) needs { arrtery.Web } { let _ = arrtery.Web.send(arrtery.WebRequest { method: "DELETE", url: "$base/mock/$path" }) ?? arrtery.WebResponse { status: 0, headers: [], body: [] } }
 
 priv fn pull(base: str, path: str, body: str) needs { arrtery.Web } { let _ = tell(base, path, body) ?? "" }
 priv fn trouble(base: str, service: str, how: str) needs { arrtery.Web } { pull(base, "trouble", "{\"service\": \"$service\", $how}") }

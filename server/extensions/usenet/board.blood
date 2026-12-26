@@ -1,8 +1,8 @@
-/// Everything the engine is at: the orders in their line, the servers and how they are, and who is sent for what. It lives
+/// Everything the engine is at: the downloads in their line, the servers and how they are, and who is sent for what. It lives
 /// under one lock, and nothing here waits for anybody.
 namespace usenet
 
-/// So many orders at once: one that comes in, one that is mended, and two that fill the gaps.
+/// So many downloads at once: one that comes in, one that is mended, and two that fill the gaps.
 const ROOM: u64 = 4
 /// So long after it was posted the parts of something may still be on their way to a server.
 const YOUNG_S: u64 = 3 * 3_600
@@ -13,7 +13,7 @@ const MORE_AGAIN_S: u64 = 600
 /// However often connections break or are refused, and whatever comes in between: a server is dialed as often as it takes to
 /// open all of them twice, and from then on once in so many seconds. Whoever hears hundreds of passwords a minute locks the
 /// account.
-const DIAL_S: u64 = 4
+const TCP_CONNECT_S: u64 = 4
 /// A look at what is there ends when nobody has answered for so long.
 const LOOK_S: u64 = 120
 /// So many articles of a post have to be refused one after the other, with others coming from there in between, until the
@@ -53,7 +53,7 @@ struct Job {
     stage: Stage = .Waiting
     post: Option<Post> = .None
     look: Option<Look> = .None
-    short: Option<arrtery.Snag> = .None   // it alone cannot go on, and why
+    short: Option<arrtery.Problem> = .None   // it alone cannot go on, and why
     short_until: u64 = 0                  // when to try again
     busy: bool = false                    // it is being mended
     stumbles: u64 = 0                     // so often in a row that came to nothing, and the disk was well
@@ -124,7 +124,7 @@ struct Desk {
 struct Board {
     jobs: Vec<Job> = []
     desks: Vec<Desk> = []
-    storage: Option<arrtery.Snag> = .None // the disk is away or full: nothing is written
+    storage: Option<arrtery.Problem> = .None // the disk is away or full: nothing is written
     last: u64 = 0
     loaded: bool = false
     working: bool = false                 // `work` runs
@@ -196,11 +196,11 @@ fn Board.standing(b: Board, now: u64) -> Vec<Standing> {
 /// Whether it was not dialed too often of late, whatever came of that.
 fn Desk.is_rested(mut d: Desk, now: u64) -> bool {
     // Somebody with many connections opens many, and that is no reason to be slow.
-    let each = std.num.max(d.server.connections * DIAL_S / 60, 1)
+    let each = std.num.max(d.server.connections * TCP_CONNECT_S / 60, 1)
     if now < d.dials_at { d.dials_at = now }
-    let passed = (now - d.dials_at) / DIAL_S
+    let passed = (now - d.dials_at) / TCP_CONNECT_S
     d.dials -= std.num.min(d.dials, std.u64.saturating_mul(passed, each))
-    d.dials_at = if d.dials == 0 { now } else { d.dials_at + passed * DIAL_S }
+    d.dials_at = if d.dials == 0 { now } else { d.dials_at + passed * TCP_CONNECT_S }
     d.dials < d.server.connections * 2 + 2
 }
 /// Whether somebody may dial, who then says `welcomed` or `not_let_in`. As long as nobody is in, one goes first and the
@@ -383,7 +383,7 @@ fn Board.will_be_tried(mut b: Board, s: u64, now: u64) -> bool {
 /// Whether there is a post that can be fetched and of which this server has refused nothing.
 fn Board.has_untried(b: Board, s: u64) -> bool { b.jobs.any({ j => j.stage is .Waiting | .Looking | .Fetching && j.short is .None && !b.desks[s].doubted.contains(j.key) }) }
 fn Desk.doubt(mut d: Desk, key: u64, now: u64) { if !d.doubted.contains(key) { d.doubted.push(key); d.doubted_at = now } }
-/// Nothing moves, and nobody knows whether that is so for all there is or only for what was asked for: another order would show it.
+/// Nothing moves, and nobody knows whether that is so for all there is or only for what was asked for: another download would show it.
 fn Board.in_doubt(b: Board, now: u64) -> bool {
     if b.storage is .Some(_) || b.stuck(now) is .None || b.jobs.count({ j => !j.stage.is_over() }) >= ROOM + ASIDE { return false }
     for s in 0..b.desks.len() {
@@ -394,7 +394,7 @@ fn Board.in_doubt(b: Board, now: u64) -> bool {
     }
     false
 }
-/// Another order came. Whoever is in doubt is asked for it at once, and not only when its pause is over.
+/// Another download came. Whoever is in doubt is asked for it at once, and not only when its pause is over.
 fn Board.try_with_another(mut b: Board, now: u64) {
     for d in mut b.desks { if d.barrier is .Some(x) && x.may_mean_the_post() { d.asked = now - std.num.min(now, x.pause(d.nth)) } }
 }
@@ -468,7 +468,7 @@ fn Board.begin(mut b: Board, key: u64, a: u64, piece: yenc.Piece) -> Room {
     match r { .Goes { name, size, sheet, .. } => .Goes { name, size, sheet, id: b.jobs[i].kept.id.clone() }, .Refused { why } => .Refused { why } }
 }
 /// The file an article goes into is open now. Answers which one to use: the first that somebody opened.
-fn Board.opened(mut b: Board, key: u64, a: u64, sheet: arrtery.Sheet) -> Option<arrtery.Sheet> {
+fn Board.opened(mut b: Board, key: u64, a: u64, sheet: arrtery.OpenFile) -> Option<arrtery.OpenFile> {
     let i = b.find(key) ?? return .None
     let p = std.mem.take(mut b.jobs[i].post) ?? return .None
     let f = p.file_of(a)
@@ -500,19 +500,19 @@ fn Board.spoiled(mut b: Board, key: u64, a: u64, s: u64, now: u64) {
     b.on(key, ()) { mut p => { p.spoiled += 1; p.lacking(a, s, all) } }
 }
 /// It could not be written, which is no article's fault.
-fn Board.no_disk(mut b: Board, key: u64, a: u64, s: u64, e: arrtery.Snag, now: u64) {
+fn Board.no_disk(mut b: Board, key: u64, a: u64, s: u64, e: arrtery.Problem, now: u64) {
     let all = b.standing(now)
     let _ = b.on(key, false) { mut p => p.broke(a, s, false, all) }
     if e.cause is .Storage | .Setup && b.find(key) is .Some(_) { b.in_trouble(e) }
 }
 /// Something is wrong with the disk. Until it is well nobody writes, and after that all of it is looked at again.
-fn Board.in_trouble(mut b: Board, e: arrtery.Snag) {
+fn Board.in_trouble(mut b: Board, e: arrtery.Problem) {
     b.storage = .Some(e.clone())
     for i in 0..b.jobs.len() { b.jobs[i].doubt = true }
 }
 /// What was open when the disk was in trouble: what is not in its log yet, and which files to close.
-struct Shaken { id: str, lines: str, at: u64, close: Vec<arrtery.Sheet> }
-/// Every order that was being fetched then begins anew from what was written down about it, as after a crash. Whoever is
+struct Shaken { id: str, lines: str, at: u64, close: Vec<arrtery.OpenFile> }
+/// Every download that was being fetched then begins anew from what was written down about it, as after a crash. Whoever is
 /// still on the way with something of it finds nobody who waits for that. One that is being mended comes when that is over.
 fn Board.shaken(mut b: Board) -> Vec<Shaken> {
     let out: Vec<Shaken> = []
@@ -668,16 +668,16 @@ fn Job.count(mut j: Job) {
         j.all = all
     }
 }
-fn Job.fail_with(mut j: Job, flaw: arrtery.Flaw, said: str) {
-    j.stage = .Failed { fault: arrtery.Fault { flaw, said: said.clone() } }
+fn Job.fail_with(mut j: Job, fault_kind: arrtery.FaultKind, said: str) {
+    j.stage = .Failed { fault: arrtery.Fault { fault_kind, said: said.clone() } }
     j.kept.stage = "failed"
-    j.kept.flaw = word_for(flaw)
+    j.kept.fault_kind = word_for(fault_kind)
     j.kept.said = said.clone()
     j.look = .None
     j.unproven = false
 }
-fn word_for(f: arrtery.Flaw) -> str { match f { .Missing => "missing", .Damaged => "damaged", .Locked => "locked", .Unfit => "unfit", .Unasked => "unasked", .Unclear => "unclear" } }
-fn flaw_of(word: str) -> arrtery.Flaw { match word { "missing" => .Missing, "damaged" => .Damaged, "locked" => .Locked, "unfit" => .Unfit, "unasked" => .Unasked, _ => .Unclear } }
+fn word_for(f: arrtery.FaultKind) -> str { match f { .Missing => "missing", .Damaged => "damaged", .Locked => "locked", .Unfit => "unfit", .Unasked => "unasked", .Unclear => "unclear" } }
+fn fault_kind_of(word: str) -> arrtery.FaultKind { match word { "missing" => .Missing, "damaged" => .Damaged, "locked" => .Locked, "unfit" => .Unfit, "unasked" => .Unasked, _ => .Unclear } }
 
 /// Looks at one once more. What nobody could be asked for is not gone, and that is said.
 fn Board.go_on(mut b: Board, i: u64, now: u64) -> bool {
@@ -695,21 +695,21 @@ fn Board.is_final(mut b: Board, i: u64, now: u64) -> bool {
     let .Failed { fault } = b.jobs[i].stage.clone() else { return true }
     let refused = if b.jobs[i].post is .Some(p) { p.refused() } else { 0 }
     let all = b.standing(now)
-    let hopes = refused > 0 && fault.flaw is .Missing | .Damaged && b.on(b.jobs[i].key, false, { mut p => { p.beg(all); !p.is_beyond() } })
+    let hopes = refused > 0 && fault.fault_kind is .Missing | .Damaged && b.on(b.jobs[i].key, false, { mut p => { p.beg(all); !p.is_beyond() } })
     if hopes {
         if b.jobs[i].begged == 0 || now < b.jobs[i].begged_since { b.jobs[i].begged_since = now }
         if now < b.jobs[i].begged_since + BEG_FOR {
             b.jobs[i].stage = .Refused { until: now + BEG_AFTER[std.num.min(b.jobs[i].begged, BEG_AFTER.len - 1)] }
             b.jobs[i].begged += 1
             b.jobs[i].kept.stage = "fetching"
-            b.jobs[i].kept.flaw = ""
+            b.jobs[i].kept.fault_kind = ""
             b.jobs[i].kept.said = ""
             return false
         }
         b.jobs[i].fail_with(.Unasked, "News server refused $refused articles for an hour")
         return true
     }
-    if fault.flaw != .Missing { return true }
+    if fault.fault_kind != .Missing { return true }
     for s in 0..b.desks.len() {
         let x = b.desks[s].trouble() ?? continue
         if !(if b.jobs[i].post is .Some(p) { p.might_have(s) } else { false }) { continue }
@@ -821,7 +821,7 @@ fn is_young(posted: u64, asked: u64, now: u64) -> bool { posted > 0 && now < (if
 
 // ---- what is said of it
 
-fn Board.view(b: Board, now: u64) -> (Vec<arrtery.Job>, u64, Option<arrtery.Snag>, Vec<str>) {
+fn Board.view(b: Board, now: u64) -> (Vec<arrtery.Job>, u64, Option<arrtery.Problem>, Vec<str>) {
     let stuck = b.stuck(now)
     let jobs: Vec<arrtery.Job> = []
     let (busy, aside, first) = (0u64, 0u64, true)
@@ -838,23 +838,23 @@ fn Board.view(b: Board, now: u64) -> (Vec<arrtery.Job>, u64, Option<arrtery.Snag
     (jobs, ROOM - std.num.min(ROOM, busy), stuck, hints)
 }
 /// Why nothing at all can move.
-fn Board.stuck(b: Board, now: u64) -> Option<arrtery.Snag> {
+fn Board.stuck(b: Board, now: u64) -> Option<arrtery.Problem> {
     if b.storage is .Some(s) { return .Some(s.clone()) }
-    if b.desks.is_empty() { return .Some(arrtery.Snag { cause: .Setup, said: "No news server" }) }
+    if b.desks.is_empty() { return .Some(arrtery.Problem { cause: .Setup, said: "No news server" }) }
     // One that is held back does not get anything started.
-    let first: Option<arrtery.Snag> = .None
+    let first: Option<arrtery.Problem> = .None
     let all_held = b.desks.all({ d => d.server.reserve })
     let idle = b.jobs.all({ j => j.stage.is_over() || j.stage.is_aside() })
     for d in b.desks {
         if d.server.reserve && !all_held { continue }
         let .Some(x) = d.trouble() else { return .None }
-        // While nothing is to be fetched nobody dials, so nobody can say whether it is still so. The next order finds out.
+        // While nothing is to be fetched nobody dials, so nobody can say whether it is still so. The next download finds out.
         if idle && d.may_try(now) { return .None }
-        if first is .None { first = .Some(x.snag(d.asked + x.pause(d.nth))) }
+        if first is .None { first = .Some(x.problem(d.asked + x.pause(d.nth))) }
     }
     first
 }
-fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) -> arrtery.State {
+fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Problem>, first: bool) -> arrtery.State {
     match j.stage {
         .Done => .Done
         .Failed { fault } => .Failed { fault: fault.clone() }
@@ -862,24 +862,24 @@ fn Board.state_of(b: Board, j: Job, stuck: Option<arrtery.Snag>, first: bool) ->
         _ => {
             if stuck is .Some(s) { return .Waiting { on: s.clone() } }
             if j.short is .Some(s) { return .Waiting { on: s.clone() } }
-            if j.stage is .Young { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "Still arriving at the news server, retrying" } } }
-            if j.stage is .Refused { .. } { return .Waiting { on: arrtery.Snag { cause: .Supply, said: "The news server holds parts back, retrying" } } }
+            if j.stage is .Young { .. } { return .Waiting { on: arrtery.Problem { cause: .Supply, said: "Still arriving at the news server, retrying" } } }
+            if j.stage is .Refused { .. } { return .Waiting { on: arrtery.Problem { cause: .Supply, said: "The news server holds parts back, retrying" } } }
             let on_it = (j.post is .Some(p) && p.out > 0) || (j.look is .Some(l) && l.out > 0)
             if !on_it && b.held_up_by(j) is .Some(s) { return .Waiting { on: s } }
-            if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Checking availability" } } } else { .Waiting { on: arrtery.Snag { cause: .Turn, said: "Queued" } } }
+            if first || on_it { .Working { doing: if j.stage is .Fetching { "Downloading" } else { "Checking availability" } } } else { .Waiting { on: arrtery.Problem { cause: .Turn, said: "Queued" } } }
         }
     }
 }
 
 /// All that is left of it can come from one server only, or from a few, and those cannot be asked just now.
-fn Board.held_up_by(b: Board, j: Job) -> Option<arrtery.Snag> {
+fn Board.held_up_by(b: Board, j: Job) -> Option<arrtery.Problem> {
     if !(j.stage is .Fetching) { return .None }
     let .Some(p) = j.post else { return .None }
-    let first: Option<arrtery.Snag> = .None
+    let first: Option<arrtery.Problem> = .None
     for s in 0..b.desks.len() {
         if !p.has_line(s) && !(p.has_new() && !b.desks[s].server.reserve) { continue }
         let x = b.desks[s].trouble() ?? return .None
-        if first is .None { first = .Some(arrtery.Snag { said: "Waiting for a news server. ${x.said}", ..x.snag(b.desks[s].asked + x.pause(b.desks[s].nth)) }) }
+        if first is .None { first = .Some(arrtery.Problem { said: "Waiting for a news server. ${x.said}", ..x.problem(b.desks[s].asked + x.pause(b.desks[s].nth)) }) }
     }
     first
 }
@@ -947,7 +947,7 @@ fn Board.mended(mut b: Board, key: u64, end: End, now: u64) {
                 }
             }
         }
-        .Bad { fault } => b.jobs[i].fail_with(fault.flaw, fault.said)
+        .Bad { fault } => b.jobs[i].fail_with(fault.fault_kind, fault.said)
         .Later { on, ours } => {
             b.jobs[i].stumbles = if ours { 0 } else { b.jobs[i].stumbles + 1 }
             // The disk is well and has room, and this is refused each time. So it is what somebody posted that it cannot take.

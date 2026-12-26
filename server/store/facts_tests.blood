@@ -29,14 +29,14 @@ fn a_show(ids: [str], episodes: Vec<arrtery.Episode>) -> arrtery.Facts {
 }
 fn new_show() -> NewTitle { NewTitle { kind: .Show, lead: "tvmaze", name: "Harbour Lights", ids: pairs(["tvmaze 77"]) } }
 /// "101:1x01 Pilot" for each unit, in order.
-fn list_of(t: core.TitleId) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
-    let .Some(f) = folio(t)? else { return ["nothing"] }
+fn list_of(t: core.TitleId) -> Vec<str> needs { native.Db } fails { native.DbError } {
+    let .Some(f) = title_record(t)? else { return ["nothing"] }
     f.units.map({ u => {
         let at = if u.number(.Aired) is .Some(n) { "${n.season}x${n.episode}" } else { "-" }
         "${u.id.n}:$at ${u.name}"
     } })
 }
-fn put(t: core.TitleId, unit: u64, path: str) -> u64 needs { native.Db } fails { native.DbTrouble } {
+fn put(t: core.TitleId, unit: u64, path: str) -> u64 needs { native.Db } fails { native.DbError } {
     native.write { mut tx => put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: [core.UnitId { n: unit }], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 5, added: 1 })? }?
 }
 
@@ -47,7 +47,7 @@ test "a title is made once, whoever asks and by whatever number" {
         assert add_title(NewTitle { ids: pairs(["tvdb 5", "tvmaze 77"]), ..new_show() }, 20)? == t
         // A film may have the same number and is something else.
         assert add_title(NewTitle { kind: .Film, ..new_show() }, 20)? != t
-        let .Some(f) = folio(t)? else { return }
+        let .Some(f) = title_record(t)? else { return }
         assert f.title.name == arrtery.Name { kind: .Show, title: "Harbour Lights", ids: pairs(["tvmaze 77"]) } && f.title.added == 10 && f.units.is_empty()
     } }
 }
@@ -57,7 +57,7 @@ test "facts are kept whole and read back" {
         let t = add_title(new_show(), 10)?
         let facts = arrtery.Facts { poster: "https://pictures.example/1.jpg", ..a_show(["tvmaze 77", "tvdb 5"], a_list(["1x1 Pilot 2025-01-01 #11", "1x2 Low Water 2025-01-08 #12", "0x1 The Making #13"])?) }
         assert keep_facts(t, "tvmaze", facts, true, 1_000)? == .Some(t)
-        let .Some(f) = folio(t)? else { return }
+        let .Some(f) = title_record(t)? else { return }
         assert f.title.name.year == .Some(2021) && f.title.name.ids == pairs(["tvmaze 77", "tvdb 5"]) || f.title.name.ids == pairs(["tvdb 5", "tvmaze 77"])
         assert f.title.about == "Lights." && f.title.country == "GB" && f.title.minutes == 45 && f.title.namesake && f.title.aliases == facts.aliases && f.title.poster == facts.poster
         // Specials come last, as people count.
@@ -80,7 +80,7 @@ test "a list that is counted anew never gives a file another episode" {
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot #11", "1x2 Smoke #19"])?), false, 3_000)?
         assert list_of(t)? == ["1:1x1 Pilot", "4:1x2 Smoke", "2:1x3 Glass"]
         let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot #11", "1x2 Smoke #19", "1x3 Ash #21"])?), false, 4_000)?
-        let .Some(f) = folio(t)? else { return }
+        let .Some(f) = title_record(t)? else { return }
         assert f.around.files[0].units == [core.UnitId { n: 2 }] && f.units.any({ u => u.id.n == 2 && u.name == "Glass" })
         // No list at all is trouble at the catalogue, not a show without episodes.
         let _ = keep_facts(t, "tvmaze", a_show([], []), false, 5_000)?
@@ -95,7 +95,7 @@ test "a second catalogue adds a way of counting, and takes nothing away" {
         let other = a_show(["tmdb 900"], a_list(["0x1 Pilot 2025-01-09", "1x1 The Copper Kettle 2025-01-16", "1x2 Salt 2026-01-01", "1x3 Nobody Else Has This 2027-01-01"])?)
         let _ = keep_facts(t, "tmdb", other, false, 1_000)?
         assert list_of(t)? == ["1:1x1 Pilot", "2:1x2 The Copper Kettle", "3:2x1 Salt"]
-        let .Some(f) = folio(t)? else { return }
+        let .Some(f) = title_record(t)? else { return }
         assert f.units[2].number(.Other { name: "tmdb" }) == .Some(core.Number { by: .Other { name: "tmdb" }, season: 1, episode: 2 })
         // Take out the first: the numbers of the second are what is left, and the units are the same.
         assert forget_catalogue("tvmaze")?.is_empty()
@@ -115,10 +115,10 @@ test "everything one catalogue said goes in one step, and what is ours stays" {
         let _ = put(t, 1, "Ember (2017)/Ember.mkv")?
         assert poster_of(t.n)? == .Some(Picture { file: "7.jpg", kind: "image/jpeg" })
         assert forget_catalogue("tmdb")? == ["7.jpg", "8.jpg"]
-        let .Some(f) = folio(t)? else { return }
+        let .Some(f) = title_record(t)? else { return }
         assert f.title.name == arrtery.Name { kind: .Film, title: "Ember", year: .Some(2017), ids: pairs(["imdb tt5"]) }
         assert f.title.about == "" && f.title.aliases.is_empty() && f.units[0].out == .Unknown && f.around.files.len() == 1 && f.poster == ""
-        let .Some(g) = folio(asked)? else { return }
+        let .Some(g) = title_record(asked)? else { return }
         assert g.title.name.title == "A film (tmdb 8)"
         for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number"] { assert native.value<u64>(sql"SELECT count(*) FROM ${sql.ident(table)} WHERE catalogue = 'tmdb'")? == 0 }
         // The next catalogue in charge is asked about both.
@@ -180,7 +180,7 @@ test "titles are found by the word they begin with, in any of their names" {
 
 /// What a show with two episodes comes to when its list has only the first of them on these days. `what` was there of the
 /// second by then.
-fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.Ledger } fails { native.DbTrouble, arrtery.Snag } {
+fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     lay_out()?
     let t = add_title(new_show(), 10)?
     let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"]) ?? []
@@ -191,10 +191,10 @@ fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.Led
         "again" => want_again([two], 500)?
         "a video" => ask_name(t, Unsure { name: "Harbour Lights/x.mkv", said: "?", could_be: [two] }, 500)?
         "a play" => { let _ = native.run(sql"INSERT INTO play(server, stream, person, person_name, unit, showing, began, seen, is_on, watched_ms, at_ms, reached_ms, length_ms, credits_ms, paused, video, sound, why, most_kbps, player, address, away, captions) VALUES (1, 's', 'p', 'P', 2, '{}', 1, 1, 0, 1, 1, 1, 1, 0, 0, '', '', '', 0, '', '', 0, '')")? }
-        "an order" | "a pack" => {
+        "a download" | "a pack" => {
             let filled = what == "a pack"
-            let o = core.Order { title: t, units: [core.UnitId { n: if filled { 1 } else { 2 } }], filled: if filled { [two] } else { [] }, grabber: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 9 }, post: "p", prints: ["p"], made: 5 }
-            let _ = core.Ledger.open(o, arrtery.Parcel { kind: "text/x-test", body: [], prints: ["p"] }, [], [])?
+            let o = core.Download { title: t, units: [core.UnitId { n: if filled { 1 } else { 2 } }], filled: if filled { [two] } else { [] }, downloader: core.ConnectionId { n: 1 }, source: core.ConnectionId { n: 9 }, post: "p", prints: ["p"], made: 5 }
+            let _ = core.DownloadStore.open(o, arrtery.Payload { kind: "text/x-test", body: [], prints: ["p"] }, [], [])?
         }
         _ => {}
     }
@@ -204,9 +204,9 @@ fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.Led
 test "an episode goes only when several lists over some days do not have it" {
     let cases: Vec<(Vec<u64>, u64)> = [([1], 2), ([1, 1, 1, 1], 2), ([1, 2], 2), ([1, 2, 3], 1), ([1, 9], 2)]
     for x in cases {
-        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } { assert "${x.0} ${after_gaps(x.0, "")?.len()}" == "${x.0} ${x.1}" } }
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } { assert "${x.0} ${after_gaps(x.0, "")?.len()}" == "${x.0} ${x.1}" } }
     }
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
         // Once it is in a list again the count begins anew, and until then it is asked about every day.
         assert after_gaps([1, 2], "")?.len() == 2
         let t = core.TitleId { n: 1 }
@@ -218,7 +218,7 @@ test "an episode goes only when several lists over some days do not have it" {
     } }
 }
 test "one that means something to us stays, however long it is in no list" {
-    for (what, left) in [("", 1u64), ("a word", 2), ("again", 2), ("a video", 2), ("a play", 2), ("an order", 2), ("a pack", 2)] {
-        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, Books } { assert "$what ${after_gaps([1, 2, 3, 9, 30], what)?.len()}" == "$what $left" } }
+    for (what, left) in [("", 1u64), ("a word", 2), ("again", 2), ("a video", 2), ("a play", 2), ("a download", 2), ("a pack", 2)] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } { assert "$what ${after_gaps([1, 2, 3, 9, 30], what)?.len()}" == "$what $left" } }
     }
 }

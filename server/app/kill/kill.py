@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Kill arrtery at every step of putting files in their places, and look what became of them.
+"""Kill arrtery at every step of putting files in their places, and resolution what became of them.
 
     server/app/kill/kill.py [tale…]        # all of them: about half a minute
 
-Each tale in tales.blood is told once in peace. Then it is told again for every step it took, with SIGKILL just before
+Each tale in scenarios.blood is told once in peace. Then it is told again for every step it took, with SIGKILL just before
 that step and just after it, and once more on the way back. Between two starts every file has to be somewhere, whole.
 In the end everything has to be exactly as if nothing had happened.
 """

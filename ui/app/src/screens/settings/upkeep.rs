@@ -1,4 +1,4 @@
-//! What keeps arrtery itself in good order: a backup each day, and whether there is a newer version.
+//! What keeps arrtery itself in good download: a backup each day, and whether there is a newer version.
 
 use super::super::page::{Page, missing};
 use super::{save, saved};
@@ -6,8 +6,8 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Maybe, switch};
-use crate::look::Look;
-use crate::look::parts::{Button, Field, Loud, facts, hair, notice};
+use crate::theme::Theme;
+use crate::theme::parts::{Button, Field, Loud, facts, hair, notice};
 use crate::model::{Corner, Model, Route, to_field};
 use crate::words;
 use rune::{El, TextEdit, Tx, col, row};
@@ -92,7 +92,7 @@ fn make_one(m: &mut Model, _: &mut Tx) {
 /// So many are shown. The rest is in the folder, for whoever wants to count.
 const SHOWN: usize = 3;
 
-pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
+pub fn backups(m: &Model, l: &Theme, now: i64) -> Page {
     let body = match (&m.backups.value, &m.desk.backups) {
         (Some(all), Some(plan)) => {
             let wrong = |field: &str| m.draft.wrong.as_ref().filter(|w| w.field() == Some(field)).map(Failure::said);
@@ -100,7 +100,7 @@ pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
             col()
                 .w_full()
                 .gap(28.0)
-                .child_if(all.snag.as_ref().map(|s| notice(l, "snag", Some("Backup failed"), &s.said)))
+                .child_if(all.problem.as_ref().map(|s| notice(l, "problem", Some("Backup failed"), &s.said)))
                 .child(there(m, l, all, now))
                 .child(hair(l))
                 .child(
@@ -133,7 +133,7 @@ pub fn backups(m: &Model, l: &Look, now: i64) -> Page {
 }
 
 /// The last few, and a way to one more.
-fn there(m: &Model, l: &Look, all: &Backups, now: i64) -> El {
+fn there(m: &Model, l: &Theme, all: &Backups, now: i64) -> El {
     let mut list = col().key("there").w_full().gap(6.0).child(l.heading("Latest"));
     for b in all.backups.iter().take(SHOWN) {
         let when = words::capital(&words::ago(b.at, m.clock, now));
@@ -155,12 +155,12 @@ fn there(m: &Model, l: &Look, all: &Backups, now: i64) -> El {
 fn hear_of_them(m: &mut Model) {
     let Some(was) = m.updates.value.clone() else { return };
     let tell = !was.tell;
-    m.updates.value = Some(Updates { tell, newest: None, snag: None, ..was.clone() });
+    m.updates.value = Some(Updates { tell, newest: None, problem: None, ..was.clone() });
     m.tell(asks::tell_of_updates(tell), |m, new, _| m.updates.value = Some(new), move |m| m.updates.value = Some(was));
 }
 
 /// On the page about arrtery: that there is a newer one, and whether to look.
-pub fn updates(m: &Model, l: &Look) -> El {
+pub fn updates(m: &Model, l: &Theme) -> El {
     let Some(u) = &m.updates.value else { return missing(l, m.updates.failed.as_ref()) };
     let newer = u.newest.as_ref().map(|n| {
         let link = n.link.clone();
@@ -184,11 +184,11 @@ pub fn updates(m: &Model, l: &Look) -> El {
         .gap(20.0)
         .child_if(newer)
         .child(switch(l, "tell", "Check for updates", help, u.tell, hear_of_them))
-        .child_if(u.snag.as_ref().map(|s| l.small(s.said.clone())))
+        .child_if(u.problem.as_ref().map(|s| l.small(s.said.clone())))
 }
 
 /// Which arrtery this is exactly, for somebody who reports that something is wrong.
-pub fn build(m: &Model, l: &Look) -> Option<El> {
+pub fn build(m: &Model, l: &Theme) -> Option<El> {
     let state = m.server.value.as_ref()?;
     let b = state.build.as_ref()?;
     let from = b.commit.as_ref().map_or_else(|| "built by hand".to_owned(), |c| format!("made from {}", c.get(..12).unwrap_or(c)));

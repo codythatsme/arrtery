@@ -1,43 +1,43 @@
 namespace store
 
 fn an_offer(name: str) -> arrtery.Offer { arrtery.Offer { key: "k/$name", title: name.clone(), kind: "text/x-test", bytes: 7, posted: 9 } }
-fn sought_ids() -> Vec<u64> needs { native.Db } fails { native.DbTrouble } { sought()?.map({ s => s.id }) }
+fn sought_ids() -> Vec<u64> needs { native.Db } fails { native.DbError } { sought()?.map({ s => s.id }) }
 
 test "what is wanted and not here is sought, and so is another copy of what is here, until one comes" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        assert sought_ids()?.is_empty() && want_title(t, .Season { season: 1 }, NOW)? && sought_ids()? == [t.n]
+        assert sought_ids()?.is_empty() && monitor_title(t, .Season { season: 1 }, NOW)? && sought_ids()? == [t.n]
         for e in 1u64..=9 { let _ = put(t, e, "$e.mkv")? }
         assert sought_ids()?.is_empty()
-        let before = folio(t)?
+        let before = title_record(t)?
         want_again([core.UnitId { n: 3 }], NOW + 5)?
-        let .Some(f) = folio(t)? else { return assert false }
+        let .Some(f) = title_record(t)? else { return assert false }
         assert sought_ids()? == [t.n] && f.around.again == [core.UnitId { n: 3 }] && before is .Some(b) && f.changed > b.changed
         let _ = put(t, 3, "3 again.mkv")?
-        assert sought_ids()?.is_empty() && folio(t)? is .Some(g) && g.around.again.is_empty()
+        assert sought_ids()?.is_empty() && title_record(t)? is .Some(g) && g.around.again.is_empty()
         // Taken out, nothing of it is sought.
         want_again([core.UnitId { n: 3 }], NOW + 9)?
         let _ = remove_title(t, true, NOW + 10)?
         assert sought_ids()?.is_empty() && title_of(core.UnitId { n: 3 })? is .None
     } }
 }
-test "a stranger is one until somebody knows what it is, or was asked" {
+test "an unknown item is one until somebody knows what it is, or was asked" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         for (folder, name) in [("Harbour Nine", ""), ("", "Ember.2019.mkv")] {
-            let id = native.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ('films', $folder, $name, 5) RETURNING id")?
-            let _ = native.run(sql"INSERT INTO newcomer_file(root, path, bytes, newcomer) VALUES ('films', ${if folder == "" { name } else { "$folder/a.mkv" }}, 7, $id)")?
+            let id = native.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES ('films', $folder, $name, 5) RETURNING id")?
+            let _ = native.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES ('films', ${if folder == "" { name } else { "$folder/a.mkv" }}, 7, $id)")?
         }
-        let all = strangers("films")?
-        assert all.map({ s => s.called.clone() }) == ["Harbour Nine", "Ember.2019.mkv"] && strangers("tv")?.is_empty()
+        let all = unknown_items("films")?
+        assert all.map({ s => s.called.clone() }) == ["Harbour Nine", "Ember.2019.mkv"] && unknown_items("tv")?.is_empty()
         assert !all[0].asked && is_strange(all[0])? && is_strange(all[1])?
-        ask_newcomer(all[0].id, "Which one is it?", [], 6)?
-        assert !is_strange(all[0])? && strangers("films")?[0].asked
-        let _ = settle_newcomer(all[1].id, t, [], [], 7)?
-        assert !is_strange(all[1])? && strangers("films")?.len() == 1
+        ask_unmatched_folder(all[0].id, "Which one is it?", [], 6)?
+        assert !is_strange(all[0])? && unknown_items("films")?[0].asked
+        let _ = settle_unmatched_folder(all[1].id, t, [], [], 7)?
+        assert !is_strange(all[1])? && unknown_items("films")?.len() == 1
     } }
 }
-fn begun(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } { beginnings(.None, now)?.map({ d => d.title.n }) }
+fn begun(now: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } { beginnings(.None, now)?.map({ d => d.title.n }) }
 test "what was just asked for is told from what is only due again" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let known = library()?
@@ -53,28 +53,28 @@ test "what was just asked for is told from what is only due again" {
         assert begun(NOW)?.is_empty() && beginnings(.Some(bare), NOW)?.len() == 1 && begun(NOW + 61)? == [bare.n]
     } }
 }
-test "a hunt is kept whole, and forgotten when somebody new can be asked" {
+test "a search record is kept whole, and forgotten when somebody new can be asked" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        let h = core.Hunt { unit: core.UnitId { n: 2 }, looked: NOW, tries: 3, found: 4, asks: 1, said: "It is only 720p.", until: NOW + 99, turn: true }
+        let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, tries: 3, found: 4, asks: 1, said: "It is only 720p.", until: NOW + 99, turn: true }
         // The second unit is gone meanwhile.
-        keep_hunts([h.clone(), core.Hunt { unit: core.UnitId { n: 999 }, ..h.clone() }])?
-        assert folio(t)? is .Some(f) && f.around.hunts == [h]
+        keep_search_records([h.clone(), core.SearchRecord { unit: core.UnitId { n: 999 }, ..h.clone() }])?
+        assert title_record(t)? is .Some(f) && f.around.search_records == [h]
         look_again_since(NOW + 1)?
-        assert folio(t)? is .Some(g) && g.around.hunts[0].looked == NOW
+        assert title_record(t)? is .Some(g) && g.around.search_records[0].looked == NOW
         look_again_since(NOW - 10)?
-        assert folio(t)? is .Some(k) && k.around.hunts[0].looked == 0 && k.around.hunts[0].tries == 3
+        assert title_record(t)? is .Some(k) && k.around.search_records[0].looked == 0 && k.around.search_records[0].tries == 3
     } }
 }
 test "who asks may say that it need not be out, and what is given up stays so until somebody asks again" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        assert want_title(t, .All, NOW)?
-        want_early(t)?
-        assert folio(t)? is .Some(f) && f.around.wants[0].early
-        assert want_title(t, .All, NOW + 1)? && folio(t)? is .Some(g) && !g.around.wants[0].early
+        assert monitor_title(t, .All, NOW)?
+        search_early(t)?
+        assert title_record(t)? is .Some(f) && f.around.requests[0].early
+        assert monitor_title(t, .All, NOW + 1)? && title_record(t)? is .Some(g) && !g.around.requests[0].early
         give_up_units([core.UnitId { n: 2 }], NOW - 100)?
-        assert wanted_units(t)? == "101111111" && want_title(t, .All, NOW + 2)? && wanted_units(t)? == "111111111"
+        assert wanted_units(t)? == "101111111" && monitor_title(t, .All, NOW + 2)? && wanted_units(t)? == "111111111"
     } }
 }
 test "a source's day is counted by the source where it counts, and ends" {
@@ -83,13 +83,13 @@ test "a source's day is counted by the source where it counts, and ends" {
         let c = connect("somewhere", "Somewhere", Map.new(), 1)?
         spent(c, 2, .None, NOW)?
         assert source_state(c)? is .None
-        spent(c, 1, .Some(arrtery.Spent { used: 40, per_day: 100 }), NOW)?
+        spent(c, 1, .Some(arrtery.QueryQuota { used: 40, per_day: 100 }), NOW)?
         spent(c, 3, .None, NOW + 10)?
         assert source_state(c)? == .Some(SourceState { connection: c, mark: "", looked: 0, per_day: 100, used: 43, renews: NOW + 86_400 })
         keep_mark(c, "9 a", NOW + 11)?
         spent(c, 1, .None, NOW + 90_000)?
         assert source_state(c)? == .Some(SourceState { connection: c, mark: "9 a", looked: NOW + 11, per_day: 100, used: 1, renews: NOW + 176_400 })
-        spent(c, 1, .Some(arrtery.Spent { used: std.u64.MAX, per_day: std.u64.MAX }), NOW + 90_001)?
+        spent(c, 1, .Some(arrtery.QueryQuota { used: std.u64.MAX, per_day: std.u64.MAX }), NOW + 90_001)?
         disconnect(c)?
         assert source_state(c)? is .None
         keep_mark(c, "too late", NOW)?
@@ -100,7 +100,7 @@ test "a habit answers the other questions about the same people" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         for n in ["Harbour.Lights.S01E01.1080p.WEB-EXAMPLE", "Harbour.Lights.S01E02.1080p.WEB-EXAMPLE", "Harbour.Lights.S01E02.1080p.WEB-SOMEBODY"] { ask_name(t, Unsure { name: n.clone(), said: "?", could_be: [core.UnitId { n: 1 }] }, NOW)? }
-        let h = core.Habit { crew: core.crew_of("Harbour.Lights.S01E01.1080p.WEB-EXAMPLE"), how: "yes" }
+        let h = core.NumberingRule { crew: core.crew_of("Harbour.Lights.S01E01.1080p.WEB-EXAMPLE"), how: "yes" }
         keep_habit(t, h, NOW)?
         assert habits(t)? == [h] && asked_names()?.map({ a => a.name.clone() }) == ["Harbour.Lights.S01E02.1080p.WEB-SOMEBODY"]
         drop_names(t, ["Harbour.Lights.S01E02.1080p.WEB-SOMEBODY"])?
@@ -110,12 +110,12 @@ test "a habit answers the other questions about the same people" {
 test "a suggestion is made once, is a pick when the owner says yes, and is not made again after a no" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
-        let s = Suggested { id: 0, title: t, units: [core.UnitId { n: 1 }, core.UnitId { n: 2 }], source: core.ConnectionId { n: 4 }, offer: an_offer("Better"), look: .Some(.P720), why: "It is sharper.", made: NOW }
+        let s = Suggested { id: 0, title: t, units: [core.UnitId { n: 1 }, core.UnitId { n: 2 }], source: core.ConnectionId { n: 4 }, offer: an_offer("Better"), resolution: .Some(.P720), why: "It is sharper.", made: NOW }
         assert suggest(s)? && !suggest(Suggested { units: [core.UnitId { n: 2 }], ..s.clone() })?
         let .Some(one) = suggestions()?.get_cloned(0) else { return assert false }
-        assert one.offer == s.offer && one.units == s.units && one.why == s.why && one.look == s.look
+        assert one.offer == s.offer && one.units == s.units && one.why == s.why && one.resolution == s.resolution
         assert answer_suggestion(one.id, false, NOW)? == .Some(t) && answer_suggestion(one.id, true, NOW)? is .None && picks()?.is_empty()
-        assert !suggest(s)? && suggest(Suggested { look: .Some(.P1080), ..s.clone() })?
+        assert !suggest(s)? && suggest(Suggested { resolution: .Some(.P1080), ..s.clone() })?
         let .Some(two) = suggestions()?.get_cloned(0) else { return assert false }
         assert answer_suggestion(two.id, true, NOW)? == .Some(t) && suggestions()?.is_empty()
         let p = picks()?
@@ -131,23 +131,23 @@ test "a suggestion is made once, is a pick when the owner says yes, and is not m
 test "what the owner said about somebody else's job is kept for as long as the job is there" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
-        for j in ["a", "b", "b"] { settle_stray(1, j, NOW)? }
-        settle_stray(2, "a", NOW)?
-        tidy_strays(1, ["b", "c"])?
-        assert strays_settled(1)? == ["b"] && strays_settled(2)? == ["a"]
+        for j in ["a", "b", "b"] { settle_untracked_download(1, j, NOW)? }
+        settle_untracked_download(2, "a", NOW)?
+        tidy_untracked_downloads(1, ["b", "c"])?
+        assert untracked_downloads_settled(1)? == ["b"] && untracked_downloads_settled(2)? == ["a"]
     } }
 }
 test "what is known outside is said of the titles it is about, and only those are worked out again" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } { provide { Glances.Kept } {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } { provide { TitleSummaries.Kept } {
         let t = library()?
-        assert want_title(t, .All, NOW)?
-        let c = folio(t)?
+        assert monitor_title(t, .All, NOW)?
+        let c = title_record(t)?
         let at: Vec<(u64, u64)> = [(t.n, if c is .Some(f) { f.changed } else { 0 })]
-        let said = Glances.of(at, Abroad {}, NOW)?
+        let said = TitleSummaries.of(at, SummaryContext {}, NOW)?
         assert said.get_view(t.n) is .Some(g) && g.wanted == 9 && g.is == .Wanted
-        let none = Glances.of(at, Abroad { shows: "There is nowhere to look." }, NOW)?
+        let none = TitleSummaries.of(at, SummaryContext { shows: "There is nowhere to look." }, NOW)?
         assert none.get_view(t.n) is .Some(x) && x.is == .Wanted && x.said == "9 missing · There is nowhere to look."
-        let a = Abroad { shows: "There is nowhere to look.", films: "No." }.around(.Show, core.Around {})
+        let a = SummaryContext { shows: "There is nowhere to look.", films: "No." }.around(.Show, core.TitleState {})
         assert a.nowhere == "There is nowhere to look."
     } } }
 }
@@ -158,7 +158,7 @@ test "another copy can be called off, of one episode and of all" {
         for e in 1u64..=3 { let _ = put(t, e, "$e.mkv")?; want_again([core.UnitId { n: e }], NOW)? }
         pick(t, [core.UnitId { n: 1 }], core.ConnectionId { n: 4 }, an_offer("One"), [], NOW)?
         no_other(t, [core.UnitId { n: 1 }])?
-        assert folio(t)? is .Some(f) && f.around.again == [core.UnitId { n: 2 }, core.UnitId { n: 3 }] && f.around.picks.is_empty() && f.around.files.len() == 3
-        assert want_title(t, .Nothing, NOW + 5)? && folio(t)? is .Some(g) && g.around.again.is_empty() && sought_ids()?.is_empty()
+        assert title_record(t)? is .Some(f) && f.around.again == [core.UnitId { n: 2 }, core.UnitId { n: 3 }] && f.around.picks.is_empty() && f.around.files.len() == 3
+        assert monitor_title(t, .Nothing, NOW + 5)? && title_record(t)? is .Some(g) && g.around.again.is_empty() && sought_ids()?.is_empty()
     } }
 }

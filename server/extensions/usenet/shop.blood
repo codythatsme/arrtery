@@ -1,15 +1,15 @@
-/// The engine as a whole. As long as nothing is ordered it does nothing but wait. With the first order a shift begins:
+/// The engine as a whole. As long as nothing is ordered it does nothing but wait. With the first download a shift begins:
 /// somebody for each connection, somebody who mends, and whoever keeps watch, who opens lists, writes down how far things
 /// are, and looks after the disk. When there has been nothing to do for a while they all go home.
 namespace usenet
 
-/// How often whoever keeps watch looks around, and whoever waits for an order.
+/// How often whoever keeps watch looks around, and whoever waits for a download.
 const WATCH_NS: u64 = 200_000_000
 /// Somebody who brings an article says so, and it is written into the log at once. But not more often than this: what comes
 /// meanwhile goes into the same line of work.
 const PEN_MS: i64 = 30
 const DOZE_NS: u64 = 1_000_000_000
-/// So long after the last order was done connections stay open for the next one.
+/// So long after the last download was done connections stay open for the next one.
 const LINGER_NS: u64 = 10_000_000_000
 /// When what came is settled on the disk: after so much, or after so long.
 const SETTLE_BYTES: u64 = 268_435_456
@@ -20,61 +20,61 @@ const WELL_NS: u64 = 60_000_000_000
 /// Where a person may put a list by hand.
 const BY_HAND: str = "add"
 
-/// `work`: the folder that `arrtery.Shelf.Work` is, as the system calls it.
-pub layer Usenet(kit: arrtery.Kit, work: str): arrtery.Grabber needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
-    let board: std.sync.Mutex<Board> = open_board(kit)
+/// `work`: the folder that `arrtery.WorkArea.Work` is, as the system calls it.
+pub layer Usenet(config: arrtery.PartConfig, work: str): arrtery.Downloader needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
+    let board: std.sync.Mutex<Board> = open_board(config)
     defer close_board(move board)
     let bell: std.sync.Channel<bool> = hang_bell(256)
     defer take_down_bell(move bell)
     let pen: std.sync.Channel<bool> = hang_bell(1)
     defer take_down_bell(move pen)
-    fn look() -> arrtery.View fails { arrtery.Snag } { look(kit, work, board, bell)? }
-    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Snag } { files(kit, work, board, id)? }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Fault, arrtery.Snag } { put(own_of(kit), board, bell, order)? }
-    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Snag } { drop(own_of(kit), board, id)? }
-    fn work() -> () { be_at_work(own_of(kit), board, bell, pen) }
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } { look(config, work, board, bell)? }
+    fn files(id: str) -> Vec<arrtery.File> fails { arrtery.Problem } { files(config, work, board, id)? }
+    fn put(download: arrtery.Download) -> () fails { arrtery.Fault, arrtery.Problem } { put(own_of(config), board, bell, download)? }
+    fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Problem } { drop(own_of(config), board, id)? }
+    fn work() -> () { be_at_work(own_of(config), board, bell, pen) }
 }
-fn open_board(kit: arrtery.Kit) -> std.sync.Mutex<Board> { std.sync.Mutex.new(Board.of(servers_in(kit))) }
+fn open_board(config: arrtery.PartConfig) -> std.sync.Mutex<Board> { std.sync.Mutex.new(Board.of(servers_in(config))) }
 fn close_board(move b: std.sync.Mutex<Board>) { let _ = std.sync.Mutex.into_inner(move b) }
 fn hang_bell(room: u64) -> std.sync.Channel<bool> { std.sync.Channel.new(room) }
 fn take_down_bell(move b: std.sync.Channel<bool>) { std.sync.Channel.release(move b) }
 /// The engine's own folder, one for each connection.
-fn own_of(kit: arrtery.Kit) -> str { "c${kit.who}" }
+fn own_of(config: arrtery.PartConfig) -> str { "c${config.who}" }
 
 // ---- what the core asks
 
-fn look(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) -> arrtery.View needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
-    let puts = kit.place(work)
+fn look(config: arrtery.PartConfig, work: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) -> arrtery.DownloaderView needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+    let puts = config.place(work)
     // An engine that cannot see what it wrote down does not say that all is as it was.
-    let _ = arrtery.Bench.room(.Home)?
-    open_book(own_of(kit), board)?
-    if take_in(own_of(kit), board)? { ring(bell, 1) }
-    forget_taken(own_of(kit), board)?
+    let _ = arrtery.Workspace.room(.Home)?
+    open_book(own_of(config), board)?
+    if take_in(own_of(config), board)? { ring(bell, 1) }
+    forget_taken(own_of(config), board)?
     // Before anybody says that something moves, the disk is asked whether it is there.
     let away = disk_trouble()
     // While there is work somebody keeps watch, and says when it is over. Without, nobody would.
     board.with { mut b => if away is .Some(_) || b.jobs.all({ j => j.stage.is_over() }) { b.storage = away.clone() } }
     let now = wall()
-    let ((jobs, room, snag, hints), doubt) = board.with { mut b => (b.view(now), b.in_doubt(now)) }
-    arrtery.View { jobs, room: if doubt { 1 } else { room }, snag, doubt, hints, puts }
+    let ((jobs, room, problem, hints), doubt) = board.with { mut b => (b.view(now), b.in_doubt(now)) }
+    arrtery.DownloaderView { jobs, room: if doubt { 1 } else { room }, problem, doubt, hints, puts }
 }
 /// While somebody still sits at the form: are these news servers, and do they let us in? Nothing is fetched and nothing is
 /// remembered, so it may be done beside the one that works.
-pub layer OnTrial(kit: arrtery.Kit): arrtery.Grabber needs { arrtery.Line, std.sys.Clock } {
-    fn look() -> arrtery.View fails { arrtery.Snag } { try_out(servers_in(kit))? }
+pub layer OnTrial(config: arrtery.PartConfig): arrtery.Downloader needs { arrtery.Tcp, std.sys.Clock } {
+    fn look() -> arrtery.DownloaderView fails { arrtery.Problem } { try_out(servers_in(config))? }
     fn files(id: str) -> Vec<arrtery.File> { [] }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Setup, said: "Test only" } }
+    fn put(download: arrtery.Download) -> () fails { arrtery.Problem } { fail arrtery.Problem { cause: .Setup, said: "Test only" } }
     fn drop(id: str, when: arrtery.When) -> () {}
 }
 /// While arrtery only looks. What was on its way stays as it was left, and nobody is asked for anything.
-pub layer AtRest: arrtery.Grabber {
-    fn look() -> arrtery.View { arrtery.View { jobs: [], room: ROOM } }
+pub layer AtRest: arrtery.Downloader {
+    fn look() -> arrtery.DownloaderView { arrtery.DownloaderView { jobs: [], room: ROOM } }
     fn files(id: str) -> Vec<arrtery.File> { [] }
-    fn put(order: arrtery.Order) -> () fails { arrtery.Snag } { fail arrtery.Snag { cause: .Paused, said: "Downloads are paused" } }
+    fn put(download: arrtery.Download) -> () fails { arrtery.Problem } { fail arrtery.Problem { cause: .Paused, said: "Downloads are paused" } }
     fn drop(id: str, when: arrtery.When) -> () {}
 }
-fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.Clock } fails { arrtery.Snag } {
-    if servers.is_empty() { fail arrtery.Snag { cause: .Setup, said: "The address of the news server is missing." } }
+fn try_out(servers: Vec<Server>) -> arrtery.DownloaderView needs { arrtery.Tcp, std.sys.Clock } fails { arrtery.Problem } {
+    if servers.is_empty() { fail arrtery.Problem { cause: .Setup, said: "The address of the news server is missing." } }
     let hints: Vec<str> = []
     for s in servers {
         match (try dial(s, GREETING_MS, true)) {
@@ -83,77 +83,77 @@ fn try_out(servers: Vec<Server>) -> arrtery.View needs { arrtery.Line, std.sys.C
             .Err(b) => if b.why == .Crowded { hints.push("All connections at ${s.address} are in use, waiting") } else { fail b.at_the_form() }
         }
     }
-    arrtery.View { jobs: [], room: ROOM, hints }
+    arrtery.DownloaderView { jobs: [], room: ROOM, hints }
 }
 
-fn files(kit: arrtery.Kit, work: str, board: std.sync.Mutex<Board>, id: str) -> Vec<arrtery.File> needs { arrtery.Bench } fails { arrtery.Snag } {
-    open_book(own_of(kit), board)?
+fn files(config: arrtery.PartConfig, work: str, board: std.sync.Mutex<Board>, id: str) -> Vec<arrtery.File> needs { arrtery.Workspace } fails { arrtery.Problem } {
+    open_book(own_of(config), board)?
     let k: Option<Kept> = board.with { mut b => if b.by_id(id) is .Some(i) && b.jobs[i].stage is .Done { .Some(b.jobs[i].kept.clone()) } else { .None } }
     let k = k ?? return []
-    let at = kit.place("$work/${k.folder}") ?? { fail arrtery.Snag { cause: .Setup, said: "Cannot find folder $work" } }
+    let at = config.place("$work/${k.folder}") ?? { fail arrtery.Problem { cause: .Setup, said: "Cannot find folder $work" } }
     // What a person added is theirs, so it is copied.
     [arrtery.File { name: k.folder.clone(), bytes: k.size, hold: if at.belongs(id) && !is_by_hand(id) { .Yours { at } } else { .Lent { at } } }]
 }
 
-fn put(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, o: arrtery.Order) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    if o.parcel.kind != nzb.KIND { fail arrtery.Fault { flaw: .Unfit, said: "Not an NZB" } }
+fn put(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, o: arrtery.Download) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+    if o.payload.kind != nzb.KIND { fail arrtery.Fault { fault_kind: .Unfit, said: "Not an NZB" } }
     open_book(own, board)?
     let had: Option<u64> = board.with { mut b => if b.by_id(o.id) is .Some(i) { .Some(b.jobs[i].key) } else { .None } }
     if had is .Some(key) { change(own, board, key, o)? } else { add(own, board, o)? }
     ring(bell, 64)
 }
 fn urgency(u: arrtery.Urgency) -> u64 { match u { .Now => 0, .Soon => 1, .Whenever => 2 } }
-fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Order) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Fault, arrtery.Snag } {
-    let l = nzb.read(o.parcel.body)
-    if !l.whole || l.root != "nzb" || l.articles.is_empty() { fail arrtery.Fault { flaw: .Damaged, said: "Damaged NZB" } }
-    let words = o.parcel.passwords.filter({ w => w != "" })
+fn add(own: str, board: std.sync.Mutex<Board>, o: arrtery.Download) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+    let l = nzb.read(o.payload.body)
+    if !l.whole || l.root != "nzb" || l.articles.is_empty() { fail arrtery.Fault { fault_kind: .Damaged, said: "Damaged NZB" } }
+    let words = o.payload.passwords.filter({ w => w != "" })
     if nzb.password_in(o.title) is .Some(w) && !words.contains(w) { words.push(w) }
     for w in l.passwords { if !words.contains(w) { words.push(w.clone()) } }
     // As much as will be fetched when nothing is broken, so that it says the same before its list is opened and after.
     let (_, bytes) = Post.of(l, 0).progress()
     let seq = board.with { mut b => { b.last += 1; b.last } }
     let k = Kept { id: o.id.clone(), title: o.title.clone(), seq, urgent: urgency(o.urgency), passwords: words, bytes, asked: wall() }
-    // The order goes last: with it there, everything is.
+    // The download goes last: with it there, everything is.
     let at = drawer(own, k.id)
-    arrtery.Bench.remove(at)?
-    arrtery.Bench.remove(coming(own, k.id)) ?? ()
-    write_small(at.below(LIST), std.text.from_utf8_lossy(o.parcel.body))?
+    arrtery.Workspace.remove(at)?
+    arrtery.Workspace.remove(coming(own, k.id)) ?? ()
+    write_small(at.below(LIST), std.text.from_utf8_lossy(o.payload.body))?
     write_kept(own, k)?
-    // Somebody may still be about to write what an order with this number was before.
+    // Somebody may still be about to write what a download with this number was before.
     let now = wall()
     board.with { mut b => {
         b.jobs.push(Job { key: seq, kept: k.clone(), unwritten: true })
         b.try_with_another(now)
     } }
 }
-/// It is here already. Whatever differs from the order is set right, and what failed is tried again.
-fn change(own: str, board: std.sync.Mutex<Board>, key: u64, o: arrtery.Order) needs { arrtery.Bench } fails { arrtery.Snag } {
+/// It is here already. Whatever differs from the download is set right, and what failed is tried again.
+fn change(own: str, board: std.sync.Mutex<Board>, key: u64, o: arrtery.Download) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let (anew, id): (bool, str) = board.with { mut b => b.changed(key, o) }
     if anew {
-        arrtery.Bench.remove(drawer(own, id).below(LOG))?
-        arrtery.Bench.remove(coming(own, id))?
+        arrtery.Workspace.remove(drawer(own, id).below(LOG))?
+        arrtery.Workspace.remove(coming(own, id))?
         // Not before all of that is gone somebody opens its list again.
         board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].stage = .Waiting } } }
     }
     write_down(own, board, key, "change")?
 }
 /// True: everything of it has to be fetched anew.
-fn Board.changed(mut b: Board, key: u64, o: arrtery.Order) -> (bool, str) {
+fn Board.changed(mut b: Board, key: u64, o: arrtery.Download) -> (bool, str) {
     let i = b.find(key) ?? return (false, "")
     let k = b.jobs[i].kept.clone()
     if k.stage != "done" { k.title = o.title.clone() }
     k.urgent = urgency(o.urgency)
-    let new = o.parcel.passwords.filter({ w => w != "" && !k.passwords.contains(w) })
+    let new = o.payload.passwords.filter({ w => w != "" && !k.passwords.contains(w) })
     let known = !new.is_empty()
     k.passwords.append_cloned(new)
-    let again = k.stage == "failed" && (k.flaw != "locked" || known)
-    let anew = again && k.flaw != "locked"
+    let again = k.stage == "failed" && (k.fault_kind != "locked" || known)
+    let anew = again && k.fault_kind != "locked"
     if again {
         // When it was locked, all of it is here. Only the lock has to be tried once more.
         k.stage = if anew { "fetching" } else { "mending" }
         if anew { k.touched = false; k.mended = false }
         k.work = ""
-        k.flaw = ""
+        k.fault_kind = ""
         k.said = ""
         b.jobs[i].post = .None
         b.jobs[i].short = .None
@@ -164,27 +164,27 @@ fn Board.changed(mut b: Board, key: u64, o: arrtery.Order) -> (bool, str) {
 }
 
 /// Undoes what `put` did. What is finished is the core's and stays where it is.
-fn drop(own: str, board: std.sync.Mutex<Board>, id: str) needs { arrtery.Bench } fails { arrtery.Snag } {
+fn drop(own: str, board: std.sync.Mutex<Board>, id: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
     open_book(own, board)?
     if !board.with({ mut b => b.by_id(id) is .Some(_) }) { return }
-    arrtery.Bench.remove(drawer(own, id).below(ORDER))?
-    let open: Vec<arrtery.Sheet> = board.with { mut b => b.let_go(id) }
-    for s in open { arrtery.Bench.close(s) }
+    arrtery.Workspace.remove(drawer(own, id).below(DOWNLOAD))?
+    let open: Vec<arrtery.OpenFile> = board.with { mut b => b.let_go(id) }
+    for s in open { arrtery.Workspace.close(s) }
     // Should these stay behind for now, they go at the next start.
-    arrtery.Bench.remove(drawer(own, id)) ?? ()
-    arrtery.Bench.remove(coming(own, id)) ?? ()
+    arrtery.Workspace.remove(drawer(own, id)) ?? ()
+    arrtery.Workspace.remove(coming(own, id)) ?? ()
 }
-fn Board.let_go(mut b: Board, id: str) -> Vec<arrtery.Sheet> {
+fn Board.let_go(mut b: Board, id: str) -> Vec<arrtery.OpenFile> {
     let i = b.by_id(id) ?? return []
     let j = b.jobs.try_remove(i) ?? return []
     for s in 0..b.desks.len() { b.desks[s].forgive(j.key) }
-    let out: Vec<arrtery.Sheet> = []
+    let out: Vec<arrtery.OpenFile> = []
     if j.post is .Some(p) { for g in p.files { if g.sheet is .Some(s) { out.push(s) } } }
     out
 }
 
 /// What was written down is read once, by whoever comes first.
-fn open_book(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+fn open_book(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     if board.with({ mut b => b.loaded }) { return }
     let all = read_kept(own)?
     let used = read_used(own)?
@@ -192,7 +192,7 @@ fn open_book(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fai
         if !b.loaded {
             for k in all {
                 b.last = std.num.max(b.last, k.seq)
-                b.jobs.push(Job { key: k.seq, kept: k.clone(), stage: match k.stage { "done" => .Done, "failed" => .Failed { fault: arrtery.Fault { flaw: flaw_of(k.flaw), said: k.said.clone() } }, _ => .Waiting } })
+                b.jobs.push(Job { key: k.seq, kept: k.clone(), stage: match k.stage { "done" => .Done, "failed" => .Failed { fault: arrtery.Fault { fault_kind: fault_kind_of(k.fault_kind), said: k.said.clone() } }, _ => .Waiting } })
             }
             for d in mut b.desks { if used.find({ u => u.key == key_of(d.server) }) is .Some(u) { d.used = u.still_counts(d.server.allowance ?? 0) } }
             b.loaded = true
@@ -204,32 +204,32 @@ fn open_book(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fai
 
 fn is_by_hand(id: str) -> bool { id.starts_with("hand-") }
 /// A list that a person put into the folder "add" becomes a job of its own. True: there was one.
-fn take_in(own: str, board: std.sync.Mutex<Board>) -> bool needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
-    let at = arrtery.Spot { shelf: .Work, path: BY_HAND.clone() }
+fn take_in(own: str, board: std.sync.Mutex<Board>) -> bool needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+    let at = arrtery.WorkPath { shelf: .Work, path: BY_HAND.clone() }
     let some = false
     // Without the disk there is nothing to see, and that is said elsewhere.
-    for t in arrtery.Bench.list(at) ?? [] {
+    for t in arrtery.Workspace.list(at) ?? [] {
         if t.folder || t.bytes == 0 || nzb.ending(t.name) != "nzb" { continue }
         let body = (read_whole(at.below(t.name)) ?? .None) ?? continue
         // One that stops in the middle is still being copied.
         if !nzb.read(body).whole { continue }
         let id = "hand-${std.hash.crc32(body)}"
         if !board.with({ mut b => b.by_id(id) is .Some(_) }) {
-            try { add(own, board, arrtery.Order { id, title: t.name[..t.name.len() - 4].clone(), parcel: arrtery.Parcel { kind: nzb.KIND.clone(), body, prints: [] }, urgency: .Soon })? } catch {
+            try { add(own, board, arrtery.Download { id, title: t.name[..t.name.len() - 4].clone(), payload: arrtery.Payload { kind: nzb.KIND.clone(), body, prints: [] }, urgency: .Soon })? } catch {
                 arrtery.Fault { .. } => continue
-                arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+                arrtery.Problem { cause, said, until } => fail arrtery.Problem { cause, said, until }
             }
             some = true
         }
-        arrtery.Bench.remove(at.below(t.name))?
+        arrtery.Workspace.remove(at.below(t.name))?
     }
     some
 }
 
 /// What a person fetched stays until they have taken it out of the folder.
-fn forget_taken(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+fn forget_taken(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let done: Vec<(str, str)> = board.with { mut b => b.jobs.filter({ j => j.stage is .Done && is_by_hand(j.kept.id) }).map({ j => (j.kept.id.clone(), j.kept.folder.clone()) }) }
-    for (id, folder) in done { if (arrtery.Bench.list(arrtery.Spot { shelf: .Work, path: "" }) ?? return).all({ t => t.name != folder }) { drop(own, board, id)? } }
+    for (id, folder) in done { if (arrtery.Workspace.list(arrtery.WorkPath { shelf: .Work, path: "" }) ?? return).all({ t => t.name != folder }) { drop(own, board, id)? } }
 }
 
 // ---- what was bought by the gigabyte
@@ -240,12 +240,12 @@ fn forget_taken(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } 
 fn Used.still_counts(u: Used, bought: u64) -> u64 { if bought >= u.of { u.used } else { 0 } }
 @derive(std.Json) struct AllUsed { all: Vec<Used> }
 fn key_of(s: Server) -> str { "${s.name}@${s.address}" }
-fn used_at(own: str) -> arrtery.Spot { arrtery.Spot { shelf: .Home, path: "$own-used" } }
-fn read_used(own: str) -> Vec<Used> needs { arrtery.Bench } fails { arrtery.Snag } {
+fn used_at(own: str) -> arrtery.WorkPath { arrtery.WorkPath { shelf: .Home, path: "$own-used" } }
+fn read_used(own: str) -> Vec<Used> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let raw = read_whole(used_at(own))? ?? return []
     ((try std.json.decode_bytes<AllUsed>(raw)).ok() ?? AllUsed { all: [] }).all
 }
-fn write_used(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+fn write_used(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Option<Vec<Used>> = board.with { mut b => {
         if b.desks.all({ d => d.counted }) { .None } else {
             for d in mut b.desks { d.counted = true }
@@ -257,7 +257,7 @@ fn write_used(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fa
 
 // ---- the work
 
-fn be_at_work(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+fn be_at_work(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     let tidied = false
     while !std.tasks.scope_cancelled() {
         if (try open_book(own, board)) is .Err(_) { wait_for_bell(bell, DOZE_NS); continue }
@@ -282,13 +282,13 @@ fn who_goes_where(allowed: Vec<u64>) -> Vec<u64> {
     }
     out
 }
-/// What orders left behind that nobody knows any more.
-fn clear_away(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+/// What downloads left behind that nobody knows any more.
+fn clear_away(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Vec<str> = board.with { mut b => b.jobs.filter({ j => !(j.stage is .Done) }).map({ j => key_for(j.kept.id) }) }
-    let top = arrtery.Spot { shelf: .Work, path: "$COMING/$own" }
-    for t in arrtery.Bench.list(top)? { if !all.contains(t.name) { arrtery.Bench.remove(top.below(t.name))? } }
+    let top = arrtery.WorkPath { shelf: .Work, path: "$COMING/$own" }
+    for t in arrtery.Workspace.list(top)? { if !all.contains(t.name) { arrtery.Workspace.remove(top.below(t.name))? } }
 }
-fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Line, arrtery.Bench, std.sys.Clock, std.tasks.Tasks } {
+fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     let desks: Vec<u64> = board.with { mut b => { b.closing = false; for i in 0..b.desks.len() { b.desks[i].hands = 0; b.desks[i].dialing = 0; b.desks[i].coming = 0; b.desks[i].deaf = false; b.desks[i].proving = false; b.desks[i].sour = [] }; b.desks.map({ d => d.server.connections }) } }
     let places = who_goes_where(desks)
     scope {
@@ -306,11 +306,11 @@ fn shift(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, p
     for key in left { write_down(own, board, key, "watch") ?? () }
     save(own, board, true) ?? ()
     write_used(own, board) ?? ()
-    let open: Vec<arrtery.Sheet> = board.with { mut b => b.shut_all() }
-    for s in open { arrtery.Bench.close(s) }
+    let open: Vec<arrtery.OpenFile> = board.with { mut b => b.shut_all() }
+    for s in open { arrtery.Workspace.close(s) }
 }
-fn Board.shut_all(mut b: Board) -> Vec<arrtery.Sheet> {
-    let out: Vec<arrtery.Sheet> = []
+fn Board.shut_all(mut b: Board) -> Vec<arrtery.OpenFile> {
+    let out: Vec<arrtery.OpenFile> = []
     for i in 0..b.jobs.len() {
         let p = std.mem.take(mut b.jobs[i].post) ?? continue
         for f in 0..p.files.len() { if p.files[f].sheet is .Some(s) { out.push(s); p.files[f].sheet = .None } }
@@ -319,7 +319,7 @@ fn Board.shut_all(mut b: Board) -> Vec<arrtery.Sheet> {
     out
 }
 
-fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Bench, std.sys.Clock } {
+fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>, pen: std.sync.Channel<bool>) needs { arrtery.Workspace, std.sys.Clock } {
     let (busy_at, room_at, step_at, used_at) = (std.sys.Clock.now(), 0u64, 0u64, std.sys.Clock.now())
     // Whether the disk is in trouble, when it was well again last, and how often in a row that was not for long.
     let (ill, well_at, slips) = (false, 0u64, 0u64)
@@ -369,29 +369,29 @@ fn keep_watch(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<boo
     }
 }
 /// Whether the disk is there and has room.
-fn disk_trouble() -> Option<arrtery.Snag> needs { arrtery.Bench } {
-    match (try arrtery.Bench.room(.Work)) {
+fn disk_trouble() -> Option<arrtery.Problem> needs { arrtery.Workspace } {
+    match (try arrtery.Workspace.room(.Work)) {
         .Err(e) => .Some(e.clone())
-        .Ok(r) => if left_on(r) == 0 { .Some(arrtery.Snag { cause: .Storage, said: "The downloads disk is full" }) } else { .None }
+        .Ok(r) => if left_on(r) == 0 { .Some(arrtery.Problem { cause: .Storage, said: "The downloads disk is full" }) } else { .None }
     }
 }
 /// Whether it takes a megabyte.
-fn try_disk(own: str) needs { arrtery.Bench } fails { arrtery.Snag } {
-    let at = arrtery.Spot { shelf: .Work, path: "$COMING/$own/trying" }
-    defer arrtery.Bench.remove(at) ?? ()
-    let s = arrtery.Bench.open(at, 0)?
-    defer arrtery.Bench.close(s)
+fn try_disk(own: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
+    let at = arrtery.WorkPath { shelf: .Work, path: "$COMING/$own/trying" }
+    defer arrtery.Workspace.remove(at) ?? ()
+    let s = arrtery.Workspace.open(at, 0)?
+    defer arrtery.Workspace.close(s)
     // Not all the same, or some disks take it for nothing.
     let some: Vec<u8> = [ (i * 7 % 251 + 1).to_u8() for i in 0..1_048_576u64 ]
-    arrtery.Bench.write(s, 0, some)?
-    arrtery.Bench.settle(s)?
+    arrtery.Workspace.write(s, 0, some)?
+    arrtery.Workspace.settle(s)?
 }
 /// A disk that is away makes trouble in many places, each with words of its own. Whoever asks hears the same ones as long as
 /// it is the same trouble.
-fn plainly(e: arrtery.Snag) -> arrtery.Snag needs { arrtery.Bench } { if e.cause == .Storage { disk_trouble() ?? e.clone() } else { e.clone() } }
+fn plainly(e: arrtery.Problem) -> arrtery.Problem needs { arrtery.Workspace } { if e.cause == .Storage { disk_trouble() ?? e.clone() } else { e.clone() } }
 /// Who still has room for all that is to come. Whoever has not waits, and the next one may fit.
-fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
-    let r = arrtery.Bench.room(.Work)?
+fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+    let r = arrtery.Workspace.room(.Work)?
     let now = wall()
     board.with { mut b => {
         let left = left_on(r)
@@ -399,7 +399,7 @@ fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock
             if !(b.jobs[i].stage is .Looking | .Fetching) { continue }
             let need = b.jobs[i].all - std.num.min(b.jobs[i].all, b.jobs[i].got)
             if need <= left { left -= need; continue }
-            b.jobs[i].short = .Some(arrtery.Snag { cause: .Storage, said: "${(need - left) / 1_000_000_000 + 1} GB more needed on the downloads disk" })
+            b.jobs[i].short = .Some(arrtery.Problem { cause: .Storage, said: "${(need - left) / 1_000_000_000 + 1} GB more needed on the downloads disk" })
             b.jobs[i].short_until = now + 30
         }
     } }
@@ -407,19 +407,19 @@ fn share_room(board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock
 
 /// The disk was in trouble and is well. What is open there may lead nowhere by now, and what was written last may never have
 /// got there.
-fn look_again(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+fn look_again(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let all: Vec<Shaken> = board.with { mut b => b.shaken() }
-    for x in all { for s in x.close { arrtery.Bench.close(s) } }
+    for x in all { for s in x.close { arrtery.Workspace.close(s) } }
     for x in all {
         if x.lines == "" { continue }
-        let log = arrtery.Bench.open(drawer(own, x.id).below(LOG), 0)?
-        defer arrtery.Bench.close(log)
-        arrtery.Bench.write(log, x.at, std.bytes.of_str(x.lines))?
+        let log = arrtery.Workspace.open(drawer(own, x.id).below(LOG), 0)?
+        defer arrtery.Workspace.close(log)
+        arrtery.Workspace.write(log, x.at, std.bytes.of_str(x.lines))?
     }
 }
-/// After so many ends an order is suspected.
+/// After so many ends a download is suspected.
 const SUSPECT: u64 = 3
-/// So long somebody has to live with an order that nothing comes of until it is not suspected any more.
+/// So long somebody has to live with a download that nothing comes of until it is not suspected any more.
 const LIVES_NS: u64 = 60_000_000_000
 /// Whose lists are opened now. When arrtery ended again and again it was because of one of them, and all would be blamed. So
 /// one that is suspected is opened by itself, and nobody else begins until it has got somewhere.
@@ -435,14 +435,14 @@ fn Board.to_open(b: Board) -> Vec<(u64, Kept)> {
     if !new.is_empty() { return new }
     if bad.is_empty() || b.jobs.any({ j => j.unproven }) { [] } else { bad.slice(0, 1) }
 }
-/// Whether something shows that this order does not end us: a part of it came, or enough time went by.
+/// Whether something shows that this download does not end us: a part of it came, or enough time went by.
 fn Job.has_proven_itself(j: Job, now_ns: u64) -> bool {
     if !j.unproven || j.stage is .Mending { .. } { return false }
     let all = if j.post is .Some(p) { p.state.len() } else { 0 }
     j.stage.is_aside() || (j.came > 0 && j.came * 100 >= all) || now_ns > j.born_ns + LIVES_NS
 }
 /// Opens the lists of what is new, or was there before a restart.
-fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
+fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     let new = board.with { mut b => b.to_open() }
     let servers = board.with { mut b => b.desks.len() }
     for (key, k) in new {
@@ -467,7 +467,7 @@ fn open_lists(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench, std
     }
 }
 /// With the size of the blocks it can be said early that too many of them have holes.
-fn learn_blocks(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Bench } fails { arrtery.Snag } {
+fn learn_blocks(own: str, board: std.sync.Mutex<Board>) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let new: Vec<(u64, str, par2.There)> = board.with { mut b => b.to_learn() }
     for (key, id, t) in new {
         let sets = provide { Patience.Endless } { provide { Repairs(coming(own, id).below(IN)) } { par2.read_sets([t.clone()])? } }
@@ -492,22 +492,22 @@ fn step(board: std.sync.Mutex<Board>) -> Vec<u64> needs { std.sys.Clock } {
     } }
 }
 
-/// Nobody needs the files and the list of an order that is over. What went wrong with it can be said without.
-fn retire(board: std.sync.Mutex<Board>) needs { arrtery.Bench } {
-    let open: Vec<arrtery.Sheet> = board.with { mut b => {
-        let out: Vec<arrtery.Sheet> = []
+/// Nobody needs the files and the list of a download that is over. What went wrong with it can be said without.
+fn retire(board: std.sync.Mutex<Board>) needs { arrtery.Workspace } {
+    let open: Vec<arrtery.OpenFile> = board.with { mut b => {
+        let out: Vec<arrtery.OpenFile> = []
         for i in 0..b.jobs.len() {
             if !b.jobs[i].stage.is_over() { continue }
             if std.mem.take(mut b.jobs[i].post) is .Some(p) { for g in p.files { if g.sheet is .Some(s) { out.push(s) } } }
         }
         out
     } }
-    for s in open { arrtery.Bench.close(s) }
+    for s in open { arrtery.Workspace.close(s) }
 }
 
-/// What has to be written of one order: lines for its log, and files that have to be settled first.
-struct Save { key: u64, id: str, lines: str, at: u64, settle: Vec<arrtery.Sheet>, close: Vec<arrtery.Sheet>, seal: bool }
-fn save(own: str, board: std.sync.Mutex<Board>, all_of_it: bool) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
+/// What has to be written of one download: lines for its log, and files that have to be settled first.
+struct Save { key: u64, id: str, lines: str, at: u64, settle: Vec<arrtery.OpenFile>, close: Vec<arrtery.OpenFile>, seal: bool }
+fn save(own: str, board: std.sync.Mutex<Board>, all_of_it: bool) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let todo: Vec<Save> = board.with { mut b => {
         let out: Vec<Save> = []
@@ -521,19 +521,19 @@ fn save(own: str, board: std.sync.Mutex<Board>, all_of_it: bool) needs { arrtery
     } }
     for x in todo {
         let r = try {
-            let log = arrtery.Bench.open(drawer(own, x.id).below(LOG), 0)?
-            defer arrtery.Bench.close(log)
+            let log = arrtery.Workspace.open(drawer(own, x.id).below(LOG), 0)?
+            defer arrtery.Workspace.close(log)
             let bytes = std.bytes.of_str(x.lines)
-            arrtery.Bench.write(log, x.at, bytes)?
-            for s in x.settle { arrtery.Bench.settle(s)? }
-            for s in x.close { arrtery.Bench.close(s) }
+            arrtery.Workspace.write(log, x.at, bytes)?
+            for s in x.settle { arrtery.Workspace.settle(s)? }
+            for s in x.close { arrtery.Workspace.close(s) }
             if x.seal {
-                arrtery.Bench.write(log, x.at + bytes.len(), b"s\n")?
-                arrtery.Bench.settle(log)?
+                arrtery.Workspace.write(log, x.at + bytes.len(), b"s\n")?
+                arrtery.Workspace.settle(log)?
             }
         }
         if r is .Err(e) {
-            for s in x.close { arrtery.Bench.close(s) }
+            for s in x.close { arrtery.Workspace.close(s) }
             // Nothing is lost: the next time it is written once more, from the same place. But nobody can be sure any more
             // of what is settled, so the next start will look at all of it.
             board.with { mut b => b.on(x.key, ()) { mut p => { p.lines = "${x.lines}${p.lines}"; p.log = x.at; p.shaken = true } } }

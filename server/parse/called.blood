@@ -2,7 +2,7 @@
 namespace parse
 
 /// The name of an episode without what is written in more than one way.
-@derive(Eq, Show) pub struct Called {
+@derive(Eq, Show) pub struct EpisodeName {
     words: Vec<str> = []          // "N.E. Keepers: Ebb" as "ne", "keepers", "ebb"
     cuts: Vec<u64> = []           // where a new piece of it begins: behind a dash, a colon or an opening bracket
     part: u32 = 0                 // "(2)", "Part Two", "Pt. 2". 0: it says none
@@ -11,16 +11,16 @@ namespace parse
 }
 
 /// The name that a list has for an episode.
-pub fn Called.of(name: str) -> Called { called_in(name, words(name)[..], 0) }
+pub fn EpisodeName.of(name: str) -> EpisodeName { called_in(name, words(name)[..], 0) }
 
 /// The names that stand behind the number. Several where one video holds several: "Low Water + The Tide".
-pub fn Read.called(r: Read) -> Vec<Called> {
+pub fn Read.called(r: Read) -> Vec<EpisodeName> {
     let words = r.words[..]
     let group = group(words)
     let short = tail_start(words, r.behind, group)
     let long = first_technical(words, r.behind)
     if group is .Some(g) && g.from >= r.behind && g.from < long { long = g.from }
-    let out: Vec<Called> = []
+    let out: Vec<EpisodeName> = []
     let from = r.behind
     for i in from..long {
         if i > from && words[i].gap.contains("+") {
@@ -71,9 +71,9 @@ priv fn stand_at(all: Vec<str>, at: u64, these: Vec<str>) -> bool {
     true
 }
 
-priv fn called_in(name: str, all: [Word], loose: u64) -> Called {
+priv fn called_in(name: str, all: [Word], loose: u64) -> EpisodeName {
     let (from, to) = (0u64, all.len())
-    let c = Called {}
+    let c = EpisodeName {}
     // "Chapter 5: The Long Road", "Episode 12 - The Last Lamp". Alone it is a number and no name.
     if counter_in(all) is .Some((n, used)) {
         from = used
@@ -81,7 +81,7 @@ priv fn called_in(name: str, all: [Word], loose: u64) -> Called {
     }
     if to <= 2 && from == 0 && to > 0 {
         // Nothing but a number, which is no name. It says as much as the number in front of it.
-        for w in ["episode", "chapter", "part", "folge", "ep"] { if to == 1 && word(all, 0).starts_with(w) && number_in(word(all, 0), w.len(), word(all, 0).len()) is .Some(n) { return Called { count: n } } }
+        for w in ["episode", "chapter", "part", "folge", "ep"] { if to == 1 && word(all, 0).starts_with(w) && number_in(word(all, 0), w.len(), word(all, 0).len()) is .Some(n) { return EpisodeName { count: n } } }
     }
     if from == 2 && to == 2 { return c }
     if from < to {
@@ -119,9 +119,9 @@ priv fn called_in(name: str, all: [Word], loose: u64) -> Called {
 }
 
 /// Two that belong to one name after all: whoever cannot write "/" in the name of a file writes "+".
-pub fn Called.joined(a: Called, b: Called) -> Called {
+pub fn EpisodeName.joined(a: EpisodeName, b: EpisodeName) -> EpisodeName {
     if a.words.is_empty() { return b.clone() }
-    let c = Called { words: a.words.clone(), cuts: a.cuts.clone(), part: b.part, loose: b.loose }
+    let c = EpisodeName { words: a.words.clone(), cuts: a.cuts.clone(), part: b.part, loose: b.loose }
     c.cuts.push(a.words.len())
     for x in b.cuts { c.cuts.push(x + a.words.len()) }
     c.words.append_cloned(b.words)
@@ -129,10 +129,10 @@ pub fn Called.joined(a: Called, b: Called) -> Called {
 }
 
 /// It has no words. A bare number may be there.
-pub fn Called.is_none(c: Called) -> bool { c.words.is_empty() }
-pub fn Called.text(c: Called) -> str { std.text.join(c.words, "") }
+pub fn EpisodeName.is_none(c: EpisodeName) -> bool { c.words.is_empty() }
+pub fn EpisodeName.text(c: EpisodeName) -> str { std.text.join(c.words, "") }
 /// Whether both have the same words. Which part they are is another question.
-pub fn Called.is_like(a: Called, b: Called) -> bool {
+pub fn EpisodeName.is_like(a: EpisodeName, b: EpisodeName) -> bool {
     if a.words.is_empty() || b.words.is_empty() { return a.count > 0 && a.count == b.count && a.words.len() == b.words.len() }
     let whole = a.text()
     let other = b.text()
@@ -148,35 +148,35 @@ pub fn Called.is_like(a: Called, b: Called) -> bool {
 priv fn bare(words: Vec<str>) -> str { if words.len() > 2 && words[0] is "the" | "a" | "an" { std.text.join(words.slice(1, words.len()), "") } else { std.text.join(words, "") } }
 
 /// Whether all of `b` stands somewhere in `a`, word for word.
-pub fn Called.holds(a: Called, b: Called) -> bool {
+pub fn EpisodeName.holds(a: EpisodeName, b: EpisodeName) -> bool {
     let n = b.words.len()
     if n == 0 || n > a.words.len() { return false }
     for i in 0..=a.words.len() - n { if stand_at(a.words, i, b.words) { return true } }
     false
 }
 /// Whether `a` ends in all of `b`, behind a cut: "Portraits - The Long Road" and "The Long Road".
-pub fn Called.ends_in(a: Called, b: Called) -> bool {
+pub fn EpisodeName.ends_in(a: EpisodeName, b: EpisodeName) -> bool {
     let n = b.words.len()
     if n == 0 || n >= a.words.len() || !a.cuts.contains(a.words.len() - n) { return false }
     stand_at(a.words, a.words.len() - n, b.words)
 }
 /// The same without these words in front, such as the name of the show.
-pub fn Called.without(c: Called, front: Vec<str>) -> Called {
+pub fn EpisodeName.without(c: EpisodeName, front: Vec<str>) -> EpisodeName {
     let n = front.len()
     if n == 0 || n >= c.words.len() || !stand_at(c.words, 0, front) { return c.clone() }
-    Called { words: c.words.slice(n, c.words.len()), cuts: c.cuts.filter({ x => x > n }).map({ x => x - n }), part: c.part, count: c.count, loose: std.num.min(c.loose, c.words.len() - n) }
+    EpisodeName { words: c.words.slice(n, c.words.len()), cuts: c.cuts.filter({ x => x > n }).map({ x => x - n }), part: c.part, count: c.count, loose: std.num.min(c.loose, c.words.len() - n) }
 }
 
 /// Both without the pieces that they begin with alike: "Stories of the Bay: The Mill" and "Stories of the Bay: The Weir" are two
 /// of a kind, and all that tells them apart is what comes behind.
-pub fn Called.apart_from(a: Called, b: Called) -> (Called, Called) {
+pub fn EpisodeName.apart_from(a: EpisodeName, b: EpisodeName) -> (EpisodeName, EpisodeName) {
     let from = 0u64
     for c in a.cuts { if c > from && b.cuts.contains(c) && stand_at(b.words, 0, a.words.slice(0, c)) { from = c } }
     if from == 0 { (a.clone(), b.clone()) } else { (a.without(a.words.slice(0, from)), b.without(b.words.slice(0, from))) }
 }
 /// How much two names have in common, of a hundred, by the pairs of letters in them. "Harvst Dinner" and "Harvest Diner" are
 /// nearly the same.
-pub fn Called.likeness(a: Called, b: Called) -> u64 {
+pub fn EpisodeName.likeness(a: EpisodeName, b: EpisodeName) -> u64 {
     let (x, y) = (a.text(), b.text())
     if x.len() < 2 || y.len() < 2 { return if x == y && x != "" { 100 } else { 0 } }
     let pairs: Map<u32, u64> = Map.new()
@@ -196,4 +196,4 @@ pub fn Called.likeness(a: Called, b: Called) -> u64 {
     both * 200 / (x.len() + y.len() - 2)
 }
 /// Whether it is written in letters of the usual alphabet. Two names in different ones cannot be held against each other.
-pub fn Called.is_latin(c: Called) -> bool { c.words.any({ w => w.len() > 0 && w.byte(0) < 128 && !std.text.is_ascii_digit(w.byte(0)) }) }
+pub fn EpisodeName.is_latin(c: EpisodeName) -> bool { c.words.any({ w => w.len() > 0 && w.byte(0) < 128 && !std.text.is_ascii_digit(w.byte(0)) }) }

@@ -1,0 +1,110 @@
+/// Making a download true, and undoing it.
+namespace qbittorrent
+
+fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o: arrtery.Download) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+    let .Some(t) = torrents.in_payload(o.payload) else { fail arrtery.Fault { fault_kind: .Damaged, said: "Not a torrent" } }
+    let (all, s) = survey(c, config, memory)?
+    if memory.with({ mut m => m.notes.misses(o.id) }) { fail problem(.Turn, "Not listed in qBittorrent, which may be starting") }
+    let hash = t.id()
+    let there = all.find({ h => h.hash == hash })
+    for x in torrents.to_put(there, o.id, config.me) {
+        match x {
+            .Add => add(c, config, memory, s, o, t)?
+            .Tag { hash } => {
+                // A person has it already, and it may not be fetching what we need. What they chose is theirs.
+                if there is .Some(h) && h.rights(o.id, config.me) == .Nothing && torrents.is_cut_down(parts_of(c, memory, hash)?, o.skip) {
+                    fail arrtery.Fault { fault_kind: .Unclear, said: "Added by someone else with files switched off" }
+                }
+                tag(c, memory, hash, o.id)?
+            }
+            .Want { hash } => if there is .Some(h) { let _ = see_to_files(c, memory, h, o.id, o.skip, config.me)? }
+            _ => carry_out(c, memory, s, x)?
+        }
+    }
+    listen(c, memory)?
+    let now = std.sys.Clock.now()
+    settle(c, config, memory, memory.with({ mut m => m.held(s) }), now)?
+}
+fn tag(c: Client, memory: std.sync.Mutex<Memory>, hash: str, download: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    let _ = post(c, memory, "torrents/addTags", [say("hashes", hash), say("tags", torrents.tag_of(download))])?
+}
+
+/// Lets it fetch what the download needs, and nothing else when the download is alone with it. False: nobody knows yet what is
+/// in it.
+fn see_to_files(c: Client, memory: std.sync.Mutex<Memory>, h: torrents.Held, download: str, skip: Vec<str>, me: str) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    let rights = h.rights(download, me)
+    if rights == .Nothing { return true }
+    let parts = parts_of(c, memory, h.hash)?
+    if parts.is_empty() { return false }
+    let (on, off) = torrents.to_switch(parts, skip, rights)
+    // First what is needed: with nothing to fetch it would think that it is finished.
+    for (some, value) in [(on, "1"), (off, "0")] {
+        if !some.is_empty() { let _ = post(c, memory, "torrents/filePrio", [say("hash", h.hash), say("id", std.text.join(some.map({ i => "$i" }), "|")), say("priority", value)])? }
+    }
+    true
+}
+
+fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s: Setup, o: arrtery.Download, t: torrents.Torrent) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+    let (category, given) = memory.with { mut m => (m.category.clone(), m.categories.get_cloned(m.category)) }
+    // One that is made anew gets a folder of its name beside the others.
+    if given is .None { let _ = post(c, memory, "torrents/createCategory", [say("category", category), say("savePath", "")])? }
+    let folder = joined(folder_of(category, given ?? "", s), torrents.folder_name(o.title, o.id))
+    let limits = limits_for(torrents.until(config.setting("share"), torrents.Owed.read(o.payload.extras)), s.api)
+    let all = [
+        say("savepath", folder), say("category", category), say("tags", torrents.tag_of(o.id))
+        // Whatever it does with others: ours begin at once, and are laid out as they are.
+        say("autoTMM", "false"), say("stopped", "false"), say("paused", "false"), say("stopCondition", "None"), say("contentLayout", "Original"), say("addToTopOfQueue", if o.urgency == .Now { "true" } else { "false" })
+    ].to_vec()
+    all.append_cloned(limits)
+    let link = o.payload.kind == torrents.MAGNET
+    if link { all.push(say("urls", std.text.from_utf8_lossy(o.payload.body).trim())) }
+    let a = upload(c, memory, "torrents/add", all, "torrents", if link { [] } else { o.payload.body.clone() })?
+    if a.status >= 500 { fail c.trouble(a.status) }
+    let words = std.text.from_utf8_lossy(a.body)
+    if a.status == 415 || a.status == 409 || a.status == 400 || words.starts_with("Fail") {
+        // Somebody may have added the very same in this moment. Then the next look finds it, and the download is made true there.
+        listen(c, memory)?
+        if memory.with({ mut m => m.all.contains(t.id()) }) { fail problem(.Turn, "Already in qBittorrent") }
+        fail arrtery.Fault { fault_kind: .Damaged, said: "qBittorrent rejected this torrent" }
+    }
+    if s.api < 2_008_001 {
+        limits.push(say("hashes", t.id()))
+        let _ = post(c, memory, "torrents/setShareLimits", limits)?
+    }
+    let now = std.sys.Clock.now()
+    memory.with { mut m => m.notes.handed_over(o, t.id(), link, now) }
+}
+/// How long to share, in its own words: -2 is what its owner has set for all, and -1 is no limit.
+fn limits_for(u: torrents.Until, api: u64) -> Vec<arrtery.Pair> {
+    let none = if u.theirs { "-2" } else { "-1" }
+    // An older one stops at whichever comes first. Where a site wants both it shares for good: better than too short.
+    let too_old = u.both && api < 2_016_002
+    let ratio = if u.ratio is .Some(r) && !too_old { torrents.said_ratio(r) } else { none }
+    let minutes = if u.seconds is .Some(s) && !too_old { "${(s + 59) / 60}" } else { none }
+    [say("ratioLimit", ratio), say("seedingTimeLimit", minutes), say("inactiveSeedingTimeLimit", none), say("shareLimitAction", "Stop"), say("shareLimitsMode", if u.both { "MatchAll" } else { "MatchAny" })]
+}
+
+fn drop(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str, when: arrtery.When) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    let s = setup_of(c, memory)?
+    listen(c, memory)?
+    for x in memory.with({ mut m => m.notes.coming.clone() }) {
+        // It was let go before it ever turned up. Should it do so now, it goes.
+        if x.download == id && !memory.with({ mut m => m.all.contains(x.hash) }) { carry_out(c, memory, s, .Remove { hash: x.hash.clone() })? }
+    }
+    memory.with { mut m => m.notes.let_go(id) }
+    for x in torrents.to_drop(memory.with({ mut m => m.held(s) }), id, when, config.me) { carry_out(c, memory, s, x)? }
+}
+fn carry_out(c: Client, memory: std.sync.Mutex<Memory>, s: Setup, x: torrents.Step) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    let new = s.api >= 2_011_000
+    let _ = match x {
+        .Start { hash } => post(c, memory, if new { "torrents/start" } else { "torrents/resume" }, [say("hashes", hash)])?
+        .Stop { hash } => post(c, memory, if new { "torrents/stop" } else { "torrents/pause" }, [say("hashes", hash)])?
+        // The tag was for this download alone, so it goes from the list of tags as well.
+        .Untag { download, .. } => post(c, memory, "torrents/deleteTags", [say("tags", torrents.tag_of(download))])?
+        .Remove { hash } => {
+            memory.with { mut m => m.forget(hash) }
+            post(c, memory, "torrents/delete", [say("hashes", hash), say("deleteFiles", "true")])?
+        }
+        .Tag { .. } | .Want { .. } | .Add => 0u32
+    }
+}

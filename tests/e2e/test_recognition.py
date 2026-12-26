@@ -65,7 +65,7 @@ class Recognising(Library):
         self.choose()
         r = self.settled(120)
         self.assertEqual([(u["name"], u["said"]) for u in r["unclear"]], [])
-        self.assertEqual((r["known"], r["of"], r["more"], r["snag"]), (len(made), len(made), 0, None))
+        self.assertEqual((r["known"], r["of"], r["more"], r["problem"]), (len(made), len(made), 0, None))
         # The right ones, too: a daily show goes by its days, and of two with one name each has its own.
         late = self.title("Late with Odalys Finch")
         days = {u["airs"] for s in late["seasons"] for u in s["units"] if u["status"] == "here"}
@@ -102,9 +102,9 @@ class Recognising(Library):
                            ("Paper Comets", ["2x01"]), ("Orbital Janitors", ["1x01"])):
             self.assertEqual(self.here(name), want, name)
         film = self.title("Copperwing")["unit"]["file"]
-        self.assertEqual((film["look"], [(t["kind"], t["language"], t["inside"], t["ours"]) for t in film["tracks"]]), ("1080p", [("subtitles", "nl", False, False)]))
+        self.assertEqual((film["resolution"], [(t["kind"], t["language"], t["inside"], t["ours"]) for t in film["tracks"]]), ("1080p", [("subtitles", "nl", False, False)]))
         self.assertEqual(film["path"], os.path.join(self.films, "Copperwing.2025.1080p.WEB-GRP/Copperwing.2025.1080p.WEB-GRP.mkv"))
-        self.assertEqual(self.title("Marrow & Tin")["unit"]["file"]["look"], "unknown")
+        self.assertEqual(self.title("Marrow & Tin")["unit"]["file"]["resolution"], "unknown")
 
     def test_what_is_not_clear_is_asked_once(self):
         self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
@@ -169,14 +169,14 @@ class Recognising(Library):
         r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
         self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
         self.assertIn("Lookup keeps failing", r["unclear"][0]["said"])
-        self.assertIsNone(r["snag"])
-        self.assertIsNone(self.snag_of("tvmaze"))
+        self.assertIsNone(r["problem"])
+        self.assertIsNone(self.problem_of("tvmaze"))
         self.mock("trouble", service="tvmaze", how="fine")
         self.mock("clock", advance="25h")
         self.eventually(lambda: self.title("The Moth Department") and not self.recognition()["unclear"], what="it to be known after all")
 
-    def snag_of(self, part):
-        return next(c["snag"] for c in self.api("GET", "/api/connections")["connections"] if c["part"] == part)
+    def problem_of(self, part):
+        return next(c["problem"] for c in self.api("GET", "/api/connections")["connections"] if c["part"] == part)
 
     def test_one_show_that_ends_arrtery_each_time_is_left_alone_and_not_its_list(self):
         """Nobody knows of such an answer. Should there be one, all the other shows must be known all the same."""
@@ -201,7 +201,7 @@ class Recognising(Library):
         r = self.eventually(aside, wait=60, every=0.5, what="it to be set aside")
         self.assertEqual([u["name"] for u in r["unclear"]], ["The Moth Department (2025)"])
         self.assertTrue(self.title("Kettle & Co.") and self.title("The Glass Parish"))
-        self.assertIsNone(self.snag_of("tvmaze"))
+        self.assertIsNone(self.problem_of("tvmaze"))
         self.assertEqual(len(self.mock.asked("tvmaze", bad)), asked)
 
     def test_it_stops_in_the_middle_when_asked(self):
@@ -221,14 +221,14 @@ class Recognising(Library):
         self.choose()
         def resting():
             r = self.recognition()
-            return r if r["of"] == films and not r["busy"] and r["snag"] else None
+            return r if r["of"] == films and not r["busy"] and r["problem"] else None
         r = self.eventually(resting, what="all of them to be counted")
-        self.assertEqual((r["known"], r["snag"]["cause"]), (0, "paused"))
+        self.assertEqual((r["known"], r["problem"]["cause"]), (0, "paused"))
         self.server.restart()
         self.never(lambda: self.recognition()["known"], wait=1.5)
         self.mock("trouble", service="tmdb", how="error")
         self.api("POST", "/api/recognition", {"do": "go"})
-        r = self.eventually(lambda: self.recognition()["snag"] and self.recognition()["snag"]["cause"] == "offline" and self.recognition())
+        r = self.eventually(lambda: self.recognition()["problem"] and self.recognition()["problem"]["cause"] == "offline" and self.recognition())
         self.assertEqual((r["busy"], r["known"], r["first"]), (False, 0, True))
         # It does not go on asking somebody who has trouble.
         asked = len(self.mock.asked("tmdb"))
@@ -295,12 +295,12 @@ class Folders(Library):
         self.assertEqual({t["title"]: t["here"] for t in self.titles()}, {"Copperwing": 1, "Marrow & Tin": 1, "Slow Thunder": 1})
         self.assertFalse(any("removed from its folder" in n["said"] for n in self.api("GET", "/api/news")["news"]))
         # And the owner is told which link it is.
-        snag = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["snag"]
-        self.assertIn("Cannot read", snag["said"])
-        self.assertTrue("disk2" in snag["said"] or "Marrow" in snag["said"], snag)
+        problem = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["problem"]
+        self.assertIn("Cannot read", problem["said"])
+        self.assertTrue("disk2" in problem["said"] or "Marrow" in problem["said"], problem)
         os.rename(there + "-unplugged", there)
         self.sweep()
-        self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["snag"] is None)
+        self.eventually(lambda: next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")["problem"] is None)
 
     def test_a_folder_it_may_only_look_in_is_away_when_it_is_empty(self):
         self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"], kind="film")
@@ -317,7 +317,7 @@ class Folders(Library):
         self.eventually(lambda: self.api("GET", "/api/folders")["films"]["there"] is False, what="the empty folder to be seen through")
         self.assertIn("empty", self.api("GET", "/api/folders")["films"]["said"])
         h = next(r for r in self.api("GET", "/api/health")["roots"] if r["id"] == "films")
-        self.assertEqual((h["there"], h["snag"]["cause"]), (False, "storage"))
+        self.assertEqual((h["there"], h["problem"]["cause"]), (False, "storage"))
         self.assertEqual({t["status"] for t in self.titles()}, {"suspect"})
         os.rmdir(self.films)
         os.rename(self.films + "-unplugged", self.films)
@@ -376,7 +376,7 @@ class Folders(Library):
         self.api("PUT", "/api/folders", {"tv": self.films, "films": self.tv})
         r = self.eventually(lambda: self.recognition() if sorted(self.recognition()["odd"]) == ["films", "tv"] and not self.recognition()["busy"] else None, what="somebody to notice")
         # Nobody is asked about each of them meanwhile, neither here nor outside.
-        self.assertEqual((r["unclear"], r["more"], r["known"], r["snag"]), ([], 0, 0, None))
+        self.assertEqual((r["unclear"], r["more"], r["known"], r["problem"]), ([], 0, 0, None))
         self.assertEqual([q for q in self.mock.asked("tmdb", "/3/search") if q["query"]["query"] != "metropolis"], [])
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         r = self.settled()
@@ -407,8 +407,8 @@ class Unnamed(Library):
         self.choose()
         # The shows go on although the films have to wait, and only when they are done it is said what for.
         self.eventually(lambda: self.recognition()["known"] == 24, wait=40, what="the shows to be known")
-        r = self.eventually(lambda: self.recognition()["snag"] and self.recognition(), what="it to say what it waits for")
-        self.assertEqual((r["snag"]["cause"], r["busy"], r["of"]), ("setup", False, 26))
+        r = self.eventually(lambda: self.recognition()["problem"] and self.recognition(), what="it to say what it waits for")
+        self.assertEqual((r["problem"]["cause"], r["busy"], r["of"]), ("setup", False, 26))
         t = self.api("GET", "/api/titles?words=THUND")
         self.assertEqual((t["titles"], t["unknown"], len(t["unnamed"])), ([], 2, 2))
         self.assertIn("Slow Thunder (2013)", t["unnamed"])
@@ -433,7 +433,7 @@ class Unnamed(Library):
         self.choose()
         self.eventually(lambda: self.api("GET", "/api/recognition")["of"] == 7)
         with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
-            db.execute("UPDATE newcomer SET asked = 1")
+            db.execute("UPDATE unmatched_folder SET asked = 1")
         asked = {u["name"]: u["files"] for u in self.recognition()["unclear"]}
         self.assertEqual(asked, {"untitled folder": ["final_v3_really.mp4"], "Holiday 2019": ["a.mp4", "b.mp4", "c.mp4", "d.mp4"]})
 
@@ -447,7 +447,7 @@ class Stopping(Library):
         self.eventually(lambda: [q for q in self.mock.asked("tmdb", "/3/") if q["query"].get("query") != "metropolis"], what="a film to be looked up")
         self.server.stop()
         with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
-            self.assertEqual(db.execute("SELECT count(*) FROM newcomer WHERE tries > 0 OR next > 0").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM unmatched_folder WHERE tries > 0 OR next > 0").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT count(*) FROM connection WHERE said LIKE '%stopping%'").fetchone()[0], 0)
         self.mock("trouble", method="DELETE")
         self.server.start()
@@ -459,10 +459,10 @@ class Stopping(Library):
         self.settled()
         with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
             until = int(self.mock("clock")["now"]) + 600
-            db.execute("INSERT INTO newcomer(root, folder, name, found, next, tries) VALUES ('films', 'Ember', '', 1, ?, 3)", (until,))
-            db.execute("INSERT INTO newcomer_file(root, path, bytes, newcomer) SELECT 'films', 'Ember/ember.mkv', 5, id FROM newcomer WHERE folder = 'Ember'")
+            db.execute("INSERT INTO unmatched_folder(root, folder, name, found, next, tries) VALUES ('films', 'Ember', '', 1, ?, 3)", (until,))
+            db.execute("INSERT INTO unmatched_folder_file(root, path, bytes, unmatched_folder) SELECT 'films', 'Ember/ember.mkv', 5, id FROM unmatched_folder WHERE folder = 'Ember'")
         r = self.recognition()
-        self.assertEqual((r["busy"], r["snag"]["until"], r["left_s"]), (False, until, None))
+        self.assertEqual((r["busy"], r["problem"]["until"], r["left_s"]), (False, until, None))
 
 
 class Keeping(Library):

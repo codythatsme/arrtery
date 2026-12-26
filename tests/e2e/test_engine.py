@@ -63,7 +63,7 @@ class TheDisk(Ours):
         self.pull_out(leaves)
         if ends:
             self.server.restart()
-        self.assertEqual(self.eventually(lambda: self.snag(), wait=20)["cause"], "storage")
+        self.assertEqual(self.eventually(lambda: self.problem(), wait=20)["cause"], "storage")
         self.assertIn("disk", self.eventually(lambda: "disk" in self.said(id).lower() and self.said(id).lower()))
         self.server.pull()
         for _ in range(3):
@@ -73,7 +73,7 @@ class TheDisk(Ours):
         self.put_back(leaves)
         self.usenet.set(seconds=1)
         self.is_what_was_posted(self.ready(id)["file"]["path"], p["id"])
-        self.eventually(lambda: self.snag() is None)
+        self.eventually(lambda: self.problem() is None)
         g = self.mock("news")["given"][p["name"]]
         self.assertEqual(g["anew"], 0, g)
         self.assertLess(g["again"], g["of"] * 2 / 3, "only what had not got there yet")
@@ -92,7 +92,7 @@ class TheDisk(Ours):
     def test_while_it_is_repaired_and_unpacked(self):
         for n, (words, leaves, ends) in enumerate([("Repairing", True, False), ("Unpacking", True, False), ("Unpacking", False, True)]):
             with self.subTest(words, leaves=leaves, ends=ends):
-                self.pulled(FILMS[n], leaves, ends, lambda id: lambda: words in str(self.orders()["now"]), drag="drag 100")
+                self.pulled(FILMS[n], leaves, ends, lambda id: lambda: words in str(self.downloads()["now"]), drag="drag 100")
 
 
     def test_with_a_finished_film_on_it_that_nobody_could_take_yet(self):
@@ -141,7 +141,7 @@ class Ending(Ours):
                 p = self.show(FILMS[n])
                 self.mock("articles/" + p["id"], lacks=1)
                 asked.append((self.ask_for(FILMS[n]), p["id"]))
-                self.eventually(lambda: words in str(self.orders()["now"]), wait=40, every=0.05)
+                self.eventually(lambda: words in str(self.downloads()["now"]), wait=40, every=0.05)
                 self.stop()
                 self.server.start()
         self.server.pull()
@@ -153,7 +153,7 @@ class Ending(Ours):
         p = self.show("copperwing")
         self.mock("trouble", service="news", how="hang", only="STAT")
         id = self.ask_for("copperwing")
-        self.eventually(lambda: "Checking availability" in str(self.orders()["now"]), wait=40, every=0.05)
+        self.eventually(lambda: "Checking availability" in str(self.downloads()["now"]), wait=40, every=0.05)
         self.stop()
         self.mock("trouble", method="DELETE")
         self.server.start()
@@ -181,10 +181,10 @@ class Ending(Ours):
 class Large(Ours):
     """Articles as large as they really are, sixty megabytes of them, that somebody fetches by hand."""
     def noted(self):
-        """What the engine wrote down about each order."""
-        for file in glob.glob(os.path.join(self.server.home, "parts", "usenet", "*", "*", "order")):
+        """What the engine wrote down about each download."""
+        for file in glob.glob(os.path.join(self.server.home, "parts", "usenet", "*", "*", "download")):
             with open(file) as f:
-                yield {k: v for k, v in json.load(f).items() if k in ("id", "stage", "flaw", "said", "touched", "mended", "tries")}
+                yield {k: v for k, v in json.load(f).items() if k in ("id", "stage", "fault_kind", "said", "touched", "mended", "tries")}
 
     def test_it_is_ended_again_and_again_and_comes_out_as_it_was_posted(self):
         """At any moment, as often stopped as killed."""

@@ -44,19 +44,19 @@ test "at the form it is said where to look" {
     let both = no(502, "Account suspended / Wrong username/password").at_the_form()
     assert both.cause == .Login && both.said == "news.example: wrong name or password, or the account has ended. “Account suspended / Wrong username/password”."
     // No field is wrong, and nobody has to look at the address again.
-    for (code, said) in [(482u64, "Account expired"), (502, "Access from your IP address is blocked")] { assert no(code, said).at_the_form().cause == .Unclear && no(code, said).snag(0).cause != .Unclear }
+    for (code, said) in [(482u64, "Account expired"), (502, "Access from your IP address is blocked")] { assert no(code, said).at_the_form().cause == .Unclear && no(code, said).problem(0).cause != .Unclear }
     assert no(481, "no").at_the_form().cause == .Login && no(400, "x").at_the_form().cause == .Offline && no(483, "x").at_the_form().cause == .Setup
 }
 test "whoever says no is left alone for longer each time, and a wrong password longest" {
     let b = no(481, "")
     assert b.pause(0) == 900 && b.pause(1) == 1_800 && b.pause(50) == 21_600
     assert Barrier { why: .Lost, said: "" }.pause(0) == 1 && Barrier { why: .Away, said: "" }.pause(60) == 300
-    assert b.snag(7) == arrtery.Snag { cause: .Login, said: b.said.clone() } && no(502, "expired").snag(7).until == 7
+    assert b.problem(7) == arrtery.Problem { cause: .Login, said: b.said.clone() } && no(502, "expired").problem(7).until == 7
 }
 
-fn told(text: str) -> arrtery.Turn { .Says { bytes: std.bytes.of_str(text) } }
-fn signing_in(turns: Vec<arrtery.Turn>) -> str {
-    provide { std.sys.Clock.Test, arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns: turns.clone() }]) } {
+fn told(text: str) -> arrtery.CannedStep { .Says { bytes: std.bytes.of_str(text) } }
+fn signing_in(turns: Vec<arrtery.CannedStep>) -> str {
+    provide { std.sys.Clock.Test, arrtery.Tcp.Canned([arrtery.CannedConnection { host: "news.example", turns: turns.clone() }]) } {
         match (try dial(somebody(), 9_000, false)) {
             .Ok(c) => {
                 c.leave()
@@ -67,7 +67,7 @@ fn signing_in(turns: Vec<arrtery.Turn>) -> str {
     }
 }
 test "signing in, and all that may come in between" {
-    let (user, pass, bye): (arrtery.Turn, arrtery.Turn, arrtery.Turn) = (.Hears { bytes: b"AUTHINFO USER rowan\r\n" }, .Hears { bytes: b"AUTHINFO PASS sesame\r\n" }, .Hears { bytes: b"QUIT\r\n" })
+    let (user, pass, bye): (arrtery.CannedStep, arrtery.CannedStep, arrtery.CannedStep) = (.Hears { bytes: b"AUTHINFO USER rowan\r\n" }, .Hears { bytes: b"AUTHINFO PASS sesame\r\n" }, .Hears { bytes: b"QUIT\r\n" })
     assert signing_in([told("200 hel"), told("lo\r\n"), user.clone(), told("381 more\r\n"), pass.clone(), told("281 welcome\r\n"), bye.clone()]) == "in, 0"
     assert signing_in([told("201 no posting\n"), user.clone(), told("281 no password needed\r\n"), bye.clone()]) == "in, 0"
     assert signing_in([told("200 hello\r\n"), user.clone(), told("381 more\r\n"), pass.clone(), told("481 no\r\n")]) == "Why.Refused, 0"
@@ -80,11 +80,11 @@ test "signing in, and all that may come in between" {
 
 /// A connection that has fetched something already, and what comes of it when there is more to fetch. `after`: what the server
 /// said or did meanwhile.
-fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, after: Vec<arrtery.Turn>) -> str needs { std.sys.Clock } {
-    let turns: Vec<arrtery.Turn> = [told("200 hello\r\n"), .Hears { bytes: b"AUTHINFO USER rowan\r\n" }, told("281 welcome\r\n")]
+fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, after: Vec<arrtery.CannedStep>) -> str needs { std.sys.Clock } {
+    let turns: Vec<arrtery.CannedStep> = [told("200 hello\r\n"), .Hears { bytes: b"AUTHINFO USER rowan\r\n" }, told("281 welcome\r\n")]
     turns.append_cloned(after)
     let (bell, pen) = (hang_bell(8), hang_bell(8))
-    let said: str = provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns }]), arrtery.Bench.Mock(disk) } {
+    let said: str = provide { arrtery.Tcp.Canned([arrtery.CannedConnection { host: "news.example", turns }]), arrtery.Workspace.Mock(disk) } {
         let h = Hand { own: "c1", s: 0, server: board.with { mut b => b.desks[0].server.clone() }, good: 1, lone: true, palm: Vec.filled(PALM, 0) }
         if (try dial(somebody(), 9_000, false)) is .Ok(c) { h.caller = .Some(c) }
         let r = try h.serve(board, bell, pen)

@@ -7,12 +7,12 @@ test "a riddle is told from a name" {
 test "a file is known by how it begins" {
     for (b, end) in [([0x1Au8, 0x45, 0xDF, 0xA3].to_vec(), "mkv"), (b"\0\0\0\x18ftypisom....", "mp4"), (b"RIFF....AVI LIST", "avi"), (b"RIFF....WAVE....", ""), (b"Rar!", ""), ([], "")] { assert "${true_ending(b)}" == end }
 }
-test "a folder's name has the order's number, and nothing that a disk refuses" {
+test "a folder's name has the download's number, and nothing that a disk refuses" {
     assert folder_for("Paper: Lanterns / 2024?", "k3-17") == "Paper_ Lanterns _ 2024_.[k3-17]" && folder_for("..", "k3-17") == "arrtery.[k3-17]" && folder_for("[grp] x", "a") == "_grp_ x.[a]"
     assert folder_for("ü".repeat(300), "k3-17").len() < 200
 }
 
-/// An order of which all has come, and nothing is settled yet. It is mended, and the power goes after so many changes of the
+/// A download of which all has come, and nothing is settled yet. It is mended, and the power goes after so many changes of the
 /// disk. Answers whether anybody had written down that its files may have other names by now, and whether the film is still there.
 fn half_mended(changes: u64) -> (bool, bool) needs { std.sys.Clock, std.tasks.Tasks } {
     let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
@@ -25,23 +25,23 @@ fn half_mended(changes: u64) -> (bool, bool) needs { std.sys.Clock, std.tasks.Ta
         b.jobs[0].stage = .Mending { doing: "" }
     } }
     let film = film(2_700, 1)
-    let r = try { provide { arrtery.Bench.Mock(disk) } {
+    let r = try { provide { arrtery.Workspace.Mock(disk) } {
         write_kept("c1", Kept { id: "k1-1", title: "x", seq: 1, stage: "mending" })?
-        let s = arrtery.Bench.open(coming("c1", "k1-1").below(IN).below("a.mkv"), 2_700)?
-        arrtery.Bench.write(s, 0, film)?
-        arrtery.Bench.close(s)
+        let s = arrtery.Workspace.open(coming("c1", "k1-1").below(IN).below("a.mkv"), 2_700)?
+        arrtery.Workspace.write(s, 0, film)?
+        arrtery.Workspace.close(s)
         std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(changes) } }
         let k: Option<Kept> = board.with { mut b => .Some(b.jobs[0].kept.clone()) }
         if k is .Some(k) { let _ = try mend_it(k, board) }
         std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .None; d.power_cut() } }
         read_kept("c1")?.any({ k => k.touched })
     } }
-    let there = std.sync.Shared.with_mutex(disk) { mut d => d.names().any({ n => n.starts_with("Work/") && d.read(arrtery.Spot { shelf: .Work, path: n["Work/".len()..].clone() }) == film }) }
+    let there = std.sync.Shared.with_mutex(disk) { mut d => d.names().any({ n => n.starts_with("Work/") && d.read(arrtery.WorkPath { shelf: .Work, path: n["Work/".len()..].clone() }) == film }) }
     std.sync.Shared.release_mutex(move disk)
     close_board(move board)
     (r.ok() ?? false, there)
 }
-fn mend_it(k: Kept, board: std.sync.Mutex<Board>) -> End needs { arrtery.Bench, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } {
+fn mend_it(k: Kept, board: std.sync.Mutex<Board>) -> End needs { arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
     provide { Watched(board, 1, LONGEST_NS), Written("c1", board, 1) } { mend_one("c1", k, board, 1)? }
 }
 test "before any file gets another name all of them are on the disk for good" {
@@ -57,7 +57,7 @@ test "before any file gets another name all of them are on the disk for good" {
 }
 
 /// Which files on the disk come with a word from the log about which of their pieces are right.
-fn vouched_for(stirred: Vec<str>, anew: bool) -> Vec<str> fails { arrtery.Snag } {
+fn vouched_for(stirred: Vec<str>, anew: bool) -> Vec<str> fails { arrtery.Problem } {
     let p = Post.of(listed([("a.rar", 2), ("b.rar", 2)]), 1)
     while p.next(0, ONE) is .Some(a) { comes(mut p, a, "") }
     let sizes = p.files.map({ f => (f.name.clone(), f.size) })
@@ -66,9 +66,9 @@ fn vouched_for(stirred: Vec<str>, anew: bool) -> Vec<str> fails { arrtery.Snag }
     let key = b.jobs[0].key
     let board = std.sync.Mutex.new(b)
     let disk = std.sync.Shared.new_mutex(arrtery.MockDisk.new())
-    let r: Result<Vec<str>, arrtery.Snag> = try { provide { arrtery.Bench.Mock(disk) } {
-        let at = arrtery.Spot { shelf: .Work, path: "x" }
-        for (name, size) in sizes { arrtery.Bench.close(arrtery.Bench.open(at.below(name), size)?) }
+    let r: Result<Vec<str>, arrtery.Problem> = try { provide { arrtery.Workspace.Mock(disk) } {
+        let at = arrtery.WorkPath { shelf: .Work, path: "x" }
+        for (name, size) in sizes { arrtery.Workspace.close(arrtery.Workspace.open(at.below(name), size)?) }
         what_is_there(at, board, key)?.filter({ t => !t.pieces.is_empty() }).map({ t => t.name.clone() })
     } }
     std.sync.Shared.release_mutex(move disk)

@@ -8,7 +8,7 @@ const OWN_PLACE: str = ".arrtery-downloads"
 const ROOMY: u64 = 40_000_000_000
 
 /// It is the same as long as nobody changes the folders, whatever is free where.
-fn workplace(named: str, home: str) -> str needs { native.Db } fails { native.DbTrouble } {
+fn workplace(named: str, home: str) -> str needs { native.Db } fails { native.DbError } {
     if named.trim() != "" { return plain_path(named.trim()) ?? named.trim() }
     for id in ["films", "tv"] { if store.root(id)? is .Some(r) { return joined(r.path, OWN_PLACE) } }
     "$home/$OWN_PLACE"
@@ -16,19 +16,19 @@ fn workplace(named: str, home: str) -> str needs { native.Db } fails { native.Db
 
 /// The same folder, there and ready to be worked in. One of our own is made when it is needed, but never while the disk it
 /// belongs on is away: what that was mounted on would fill up instead. One that the owner named is never made.
-fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, arrtery.Snag } {
+fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk, std.sys.Fs, std.sys.Random } fails { native.DbError, arrtery.Problem } {
     let path = workplace(named, home)?
     if named.trim() != "" {
         let g = look_at(path, "downloads")
-        if g.snag is .Some(s) { fail arrtery.Snag { cause: s.cause, said: "The folder where files are while they come, $path: ${s.said}" } }
+        if g.problem is .Some(s) { fail arrtery.Problem { cause: s.cause, said: "The folder where files are while they come, $path: ${s.said}" } }
         be_sure_of(path, g)?
         return path
     }
     let top = above_of(path)
     if store.roots()?.find({ r => r.path == top }) is .Some(r) {
         let g = look_at(r.path, what_is_in(r.id))
-        if g.snag is .Some(s) { fail s.clone() }
-        if r.mark != "" && g.mark != r.mark { fail arrtery.Snag { cause: .Storage, said: "Disk for ${what_is_in(r.id)} not found. $WAITS" } }
+        if g.problem is .Some(s) { fail s.clone() }
+        if r.mark != "" && g.mark != r.mark { fail arrtery.Problem { cause: .Storage, said: "Disk for ${what_is_in(r.id)} not found. $WAITS" } }
     }
     let _ = native.Disk.folder(path) catch { t => fail in_words(t, "downloads") }
     path
@@ -38,11 +38,11 @@ fn ready_workplace(named: str, home: str) -> str needs { native.Db, native.Disk,
 fn place_key(path: str) -> str { "workplace $path" }
 /// Whether it is the one that it was, by the same small file as in the folders of the library. A disk that is gone leaves an
 /// empty folder, and an engine would find nothing in there of what it had, blame the upload for it, and fill the wrong disk.
-fn be_sure_of(path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbTrouble, arrtery.Snag } {
+fn be_sure_of(path: str, g: FolderCheck) needs { native.Db, std.sys.Fs, std.sys.Random } fails { native.DbError, arrtery.Problem } {
     let mark = store.setting(place_key(path))? ?? ""
     match judge(mark, g) {
         .Ours => {}
-        .Other => fail arrtery.Snag { cause: .Storage, said: if g.mark != "" { "$path is on a different disk than before. $WAITS" } else { "$path is unexpectedly empty. Reconnect its disk, or if you emptied it, create any folder in it." } }
+        .Other => fail arrtery.Problem { cause: .Storage, said: if g.mark != "" { "$path is on a different disk than before. $WAITS" } else { "$path is unexpectedly empty. Reconnect its disk, or if you emptied it, create any folder in it." } }
         // Somebody tidied up, and what else is there says that it is the right one.
         .Lost => { let _ = leave_mark(path, mark) }
         .Unmarked => {
@@ -57,7 +57,7 @@ fn be_sure_of(path: str, g: Ground) needs { native.Db, std.sys.Fs, std.sys.Rando
     }
 }
 /// Nobody works there any more. What arrtery left there to know it by goes as well, and so does a folder of its own that is empty.
-fn leave_workplace(path: str, own: bool) needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
+fn leave_workplace(path: str, own: bool) needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbError } {
     if store.setting(place_key(path))? is .Some(mark) {
         if read_mark(path) == mark { std.sys.Fs.remove("$path/$MARK_FILE") ?? () }
         store.unset(place_key(path))?
@@ -68,34 +68,34 @@ fn leave_workplace(path: str, own: bool) needs { native.Db, native.Disk, std.sys
 /// What a downloader that is a part of arrtery leaves when it is disconnected. With what is half fetched that can be a hundred
 /// gigabytes, so it is written down in the same step, and stays so until it is cleared away: arrtery may only look just now, or
 /// end, or the disk may be away. `own`: arrtery made the folder.
-@derive(std.Json) struct Left { name: str, part: str, path: str, own: bool }
-fn left_by(c: store.Linked, home: str) -> str needs { native.Db } fails { native.DbTrouble } {
+@derive(std.Json) struct LeftoverFolder { name: str, part: str, path: str, own: bool }
+fn left_by(c: store.SavedConnection, home: str) -> str needs { native.Db } fails { native.DbError } {
     let named = c.settings.lookup(WORKPLACE) ?? ""
-    std.json.encode(Left { name: c.connection.name.clone(), part: c.connection.part.clone(), path: workplace(named, home)?, own: named.trim() == "" })
+    std.json.encode(LeftoverFolder { name: c.connection.name.clone(), part: c.connection.part.clone(), path: workplace(named, home)?, own: named.trim() == "" })
 }
 /// Returns when there is nothing left of these. Nobody may work for them any more when this is called.
-fn clear_up(ids: Vec<u64>, home: str) needs { native.C, native.Db, native.Disk, Looking, Calls, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+fn clear_up(ids: Vec<u64>, home: str) needs { native.C, native.Db, native.Disk, DryRun, TaskSignals, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let told = ""
     loop {
-        if !Looking.only() {
+        if !DryRun.only() {
             let still = 0u64
             for l in (store.left_behind() ?? []) {
                 if !ids.contains(l.0) { continue }
-                try { clear_once(l.0, l.1, home)? } catch { native.DbTrouble { said, .. } | arrtery.Snag { said, .. } => {
+                try { clear_once(l.0, l.1, home)? } catch { native.DbError { said, .. } | arrtery.Problem { said, .. } => {
                     still += 1
-                    if said != told { problem("Clearing up after a downloader that was disconnected: $said") }
+                    if said != told { log_error("Clearing up after a downloader that was disconnected: $said") }
                     told = said
                 } }
             }
             if still == 0 { return }
         }
-        if ids.is_empty() || !Calls.rest("grabber ${ids[0]}", 600_000) { return }
+        if ids.is_empty() || !TaskSignals.rest("downloader ${ids[0]}", 600_000) { return }
     }
 }
-fn clear_once(id: u64, left: str, home: str) needs { native.C, native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble, arrtery.Snag } {
-    let l = std.json.decode<Left>(left) catch { _ => { store.cleared(id)?; return } }
+fn clear_once(id: u64, left: str, home: str) needs { native.C, native.Db, native.Disk, std.sys.Fs } fails { native.DbError, arrtery.Problem } {
+    let l = std.json.decode<LeftoverFolder>(left) catch { _ => { store.cleared(id)?; return } }
     // Of a disk that is away nobody can say that there is nothing left on it.
-    let away = arrtery.Snag { cause: .Storage, said: "${l.path} not found." }
+    let away = arrtery.Problem { cause: .Storage, said: "${l.path} not found." }
     if store.setting(place_key(l.path))? is .Some(mark) && read_mark(l.path) != mark { fail away }
     if l.own && store.roots()?.find({ r => r.path == above_of(l.path) }) is .Some(r) && r.mark != "" && read_mark(r.path) != r.mark { fail away }
     clear_after(id, l.part, l.path, home)?
@@ -110,7 +110,7 @@ fn clear_once(id: u64, left: str, home: str) needs { native.C, native.Db, native
 @derive(Eq, Show) struct Fitness { no: str, hints: Vec<str> = [] }
 
 /// Whether a folder will do, while somebody still sits at the form.
-fn fitness_of(named: str, home: str) -> Fitness needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbTrouble } {
+fn fitness_of(named: str, home: str) -> Fitness needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbError } {
     let path = workplace(named, home)?
     let own = named.trim() == ""
     if !own {
@@ -124,7 +124,7 @@ fn fitness_of(named: str, home: str) -> Fitness needs { native.Db, native.Disk, 
     // One that arrtery makes itself is made when it is needed, and lies on the same disk as the folder around it.
     let at = if own { above_of(path) } else { path.clone() }
     let g = look_at(at, "downloads")
-    if g.snag is .Some(s) { return Fitness { no: if s.cause == .Storage && !own { "No folder $path on the server. Create it, or leave this empty." } else { s.said.clone() } } }
+    if g.problem is .Some(s) { return Fitness { no: if s.cause == .Storage && !own { "No folder $path on the server. Create it, or leave this empty." } else { s.said.clone() } } }
     if !g.writable { return Fitness { no: "No permission to write in $at" } }
     let hints: Vec<str> = []
     if g.doubt != "" { hints.push(g.doubt.clone()) }
@@ -151,40 +151,40 @@ fn number_of_disk(disk: u64) -> str { "${((disk >> 8) & 0xFFF) | ((disk >> 32) &
 /// The bench of an engine, on a disk that may come and go. Every few seconds the engine asks how much room there is, and
 /// then its folder is made ready, or it hears why it has to wait. It hears that as well before it makes a file, and in place
 /// of that something is not there: nobody can say that of a disk that is away.
-layer WithItsDisk(named: str, home: str): arrtery.Bench needs { arrtery.Bench, native.Disk, native.Db, std.sys.Fs, std.sys.Random } {
-    fn open(at: arrtery.Spot, bytes: u64) -> arrtery.Sheet fails { arrtery.Snag } {
+layer WithItsDisk(named: str, home: str): arrtery.Workspace needs { arrtery.Workspace, native.Disk, native.Db, std.sys.Fs, std.sys.Random } {
+    fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } {
         if at.shelf == .Work { be_ready(named, home)? }
-        arrtery.Bench.open(at, bytes)?
+        arrtery.Workspace.open(at, bytes)?
     }
-    fn find(at: arrtery.Spot) -> Option<arrtery.Sheet> fails { arrtery.Snag } {
-        let s = arrtery.Bench.find(at)?
+    fn find(at: arrtery.WorkPath) -> Option<arrtery.OpenFile> fails { arrtery.Problem } {
+        let s = arrtery.Workspace.find(at)?
         if s is .None && at.shelf == .Work { be_ready(named, home)? }
         s
     }
-    fn size(s: arrtery.Sheet) -> u64 fails { arrtery.Snag } { arrtery.Bench.size(s)? }
-    fn write(s: arrtery.Sheet, at: u64, bytes: [u8]) -> () fails { arrtery.Snag } { arrtery.Bench.write(s, at, bytes)? }
-    fn read(s: arrtery.Sheet, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Snag } { arrtery.Bench.read(s, at, n, mut into)? }
-    fn cut(s: arrtery.Sheet, bytes: u64) -> () fails { arrtery.Snag } { arrtery.Bench.cut(s, bytes)? }
-    fn settle(s: arrtery.Sheet) -> () fails { arrtery.Snag } { arrtery.Bench.settle(s)? }
-    fn close(s: arrtery.Sheet) -> () { arrtery.Bench.close(s) }
-    fn list(at: arrtery.Spot) -> Vec<arrtery.Thing> fails { arrtery.Snag } {
-        let all = arrtery.Bench.list(at)?
+    fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { arrtery.Workspace.size(s)? }
+    fn write(s: arrtery.OpenFile, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } { arrtery.Workspace.write(s, at, bytes)? }
+    fn read(s: arrtery.OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Problem } { arrtery.Workspace.read(s, at, n, mut into)? }
+    fn cut(s: arrtery.OpenFile, bytes: u64) -> () fails { arrtery.Problem } { arrtery.Workspace.cut(s, bytes)? }
+    fn settle(s: arrtery.OpenFile) -> () fails { arrtery.Problem } { arrtery.Workspace.settle(s)? }
+    fn close(s: arrtery.OpenFile) -> () { arrtery.Workspace.close(s) }
+    fn list(at: arrtery.WorkPath) -> Vec<arrtery.DirEntry> fails { arrtery.Problem } {
+        let all = arrtery.Workspace.list(at)?
         if all.is_empty() && at.shelf == .Work { be_ready(named, home)? }
         all
     }
-    fn rename(from: arrtery.Spot, to: arrtery.Spot) -> () fails { arrtery.Snag } {
+    fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } {
         if to.shelf == .Work { be_ready(named, home)? }
-        arrtery.Bench.rename(from, to)?
+        arrtery.Workspace.rename(from, to)?
     }
-    fn remove(at: arrtery.Spot) -> () fails { arrtery.Snag } { arrtery.Bench.remove(at)? }
-    fn room(shelf: arrtery.Shelf) -> arrtery.Room fails { arrtery.Snag } {
+    fn remove(at: arrtery.WorkPath) -> () fails { arrtery.Problem } { arrtery.Workspace.remove(at)? }
+    fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } {
         if shelf == .Work { be_ready(named, home)? }
-        arrtery.Bench.room(shelf)?
+        arrtery.Workspace.room(shelf)?
     }
 }
-fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs, std.sys.Random } fails { arrtery.Snag } {
+fn be_ready(named: str, home: str) needs { native.Disk, native.Db, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
     let _ = ready_workplace(named, home) catch {
-        native.DbTrouble { why, said } => fail (native.DbTrouble { why, said }).snag()
-        arrtery.Snag { cause, said, until } => fail arrtery.Snag { cause, said, until }
+        native.DbError { why, said } => fail (native.DbError { why, said }).problem()
+        arrtery.Problem { cause, said, until } => fail arrtery.Problem { cause, said, until }
     }
 }

@@ -1,0 +1,219 @@
+/// `arrtery.Workspace` on the disks of this machine. Blood's own file calls do the work, because others can work while they
+/// wait for a disk. C calls keep everybody waiting.
+namespace native
+
+/// `home` and `work` are folders that are there. Neither is ever made here: where a disk was taken away, the folder it
+/// was mounted on is all that is left, and filling that would fill the wrong disk.
+pub layer WorkspaceFolders(home: str, work: str): arrtery.Workspace needs { C, std.sys.Fs } {
+    let held: std.sync.Mutex<OpenedFiles> = nothing_held()
+    defer let_all_go(move held)
+    fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { open_sheet(held, top_of(home, work, at.shelf), at, bytes)? }
+    fn find(at: arrtery.WorkPath) -> Option<arrtery.OpenFile> fails { arrtery.Problem } { find_sheet(held, top_of(home, work, at.shelf), at)? }
+    fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { size_of(held, s)? }
+    fn write(s: arrtery.OpenFile, at: u64, bytes: [u8]) -> () fails { arrtery.Problem } { write_sheet(held, s, at, bytes)? }
+    fn read(s: arrtery.OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 fails { arrtery.Problem } { read_sheet(held, s, at, n, mut into)? }
+    fn cut(s: arrtery.OpenFile, bytes: u64) -> () fails { arrtery.Problem } { cut_sheet(held, s, bytes)? }
+    fn settle(s: arrtery.OpenFile) -> () fails { arrtery.Problem } { settle_sheet(held, s)? }
+    fn close(s: arrtery.OpenFile) -> () { close_sheet(held, s) }
+    fn list(at: arrtery.WorkPath) -> Vec<arrtery.DirEntry> fails { arrtery.Problem } { list_spot(top_of(home, work, at.shelf), at)? }
+    fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } { rename_spot(top_of(home, work, from.shelf), from, top_of(home, work, to.shelf), to)? }
+    fn remove(at: arrtery.WorkPath) -> () fails { arrtery.Problem } { remove_spot(top_of(home, work, at.shelf), at)? }
+    fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } {
+        let r = real_room(top_of(home, work, shelf)) catch { t => fail t.problem() }
+        arrtery.DiskSpace { free: r.free, all: r.total }
+    }
+}
+fn top_of(home: str, work: str, shelf: arrtery.WorkArea) -> str { if shelf == .Home { home.clone() } else { work.clone() } }
+
+/// One open file: how many use it just now, and whether it is to be closed when they are done.
+@derive(Copy) struct OpenedFile { n: u64, fd: i32, users: u32 = 0, over: bool = false }
+/// `last`: the number that was given out last. None is given out twice, or somebody who comes late would write into another's file.
+struct OpenedFiles { all: Vec<OpenedFile> = [], last: u64 = 0 }
+fn OpenedFiles.place(b: OpenedFiles, n: u64) -> Option<u64> { b.all.find_index({ h => h.n == n }) }
+/// Its descriptor, with one more who uses it. -1: it is closed.
+fn OpenedFiles.take(mut b: OpenedFiles, n: u64) -> i32 {
+    let .Some(i) = b.place(n) else { return -1 }
+    if b.all[i].over { return -1 }
+    b.all[i].users += 1
+    b.all[i].fd
+}
+/// One less. True: it was the last, and it is to be closed now.
+fn OpenedFiles.drop(mut b: OpenedFiles, n: u64) -> bool {
+    let .Some(i) = b.place(n) else { return false }
+    b.all[i].users -= 1
+    if !b.all[i].over || b.all[i].users > 0 { return false }
+    let _ = b.all.try_remove(i)
+    true
+}
+/// The descriptor to close, or -1 when somebody still uses it, or it is closed already.
+fn OpenedFiles.end(mut b: OpenedFiles, n: u64) -> i32 {
+    let .Some(i) = b.place(n) else { return -1 }
+    b.all[i].over = true
+    if b.all[i].users > 0 { return -1 }
+    let fd = b.all[i].fd
+    let _ = b.all.try_remove(i)
+    fd
+}
+fn nothing_held() -> std.sync.Mutex<OpenedFiles> { std.sync.Mutex.new(OpenedFiles {}) }
+fn let_all_go(move held: std.sync.Mutex<OpenedFiles>) needs { std.sys.Fs } { for h in std.sync.Mutex.into_inner(move held).all { std.sys.Fs.close_quiet(move std.os.from_raw(h.fd)) } }
+
+/// An open file, for as long as it is used. It has to be given back.
+fn borrow_sheet(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile) -> std.os.Fd fails { arrtery.Problem } {
+    let raw = held.with { mut b => b.take(s.n) }
+    if raw < 0 { fail arrtery.Problem { cause: .Unclear, said: "That file is closed." } }
+    std.os.from_raw(raw)
+}
+fn hand_back(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile, move fd: std.os.Fd) needs { std.sys.Fs } {
+    let last = held.with { mut b => b.drop(s.n) }
+    if last { std.sys.Fs.close_quiet(move fd) } else { let _ = std.os.into_raw(move fd) }
+}
+fn size_of(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile) -> u64 needs { std.sys.Fs } fails { arrtery.Problem } {
+    let fd = borrow_sheet(held, s)?
+    defer hand_back(held, s, move fd)
+    std.sys.Fs.size(fd) catch { e => fail io_trouble(e, "A file").problem() }
+}
+fn write_sheet(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { arrtery.Problem } {
+    let fd = borrow_sheet(held, s)?
+    defer hand_back(held, s, move fd)
+    let _ = std.sys.Fs.write_at(fd, at, bytes) catch { e => fail io_trouble(e, "a download").problem() }
+}
+fn read_sheet(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { arrtery.Problem } {
+    let fd = borrow_sheet(held, s)?
+    defer hand_back(held, s, move fd)
+    std.sys.Fs.read_at(fd, at, n, mut into) catch { e => fail io_trouble(e, "a download").problem() }
+}
+fn cut_sheet(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile, bytes: u64) needs { std.sys.Fs } fails { arrtery.Problem } {
+    let fd = borrow_sheet(held, s)?
+    defer hand_back(held, s, move fd)
+    std.sys.Fs.truncate(fd, bytes) catch { e => fail io_trouble(e, "a download").problem() }
+}
+fn settle_sheet(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile) needs { std.sys.Fs } fails { arrtery.Problem } {
+    let fd = borrow_sheet(held, s)?
+    defer hand_back(held, s, move fd)
+    std.sys.Fs.sync(fd, .Stable) catch { e => fail io_trouble(e, "a download").problem() }
+}
+fn close_sheet(held: std.sync.Mutex<OpenedFiles>, s: arrtery.OpenFile) needs { std.sys.Fs } {
+    let now = held.with { mut b => b.end(s.n) }
+    if now >= 0 { std.sys.Fs.close_quiet(move std.os.from_raw(now)) }
+}
+fn hold(held: std.sync.Mutex<OpenedFiles>, move fd: std.os.Fd) -> arrtery.OpenFile {
+    let raw = std.os.into_raw(move fd)
+    let n = held.with { mut b => {
+        b.last += 1
+        b.all.push(OpenedFile { n: b.last, fd: raw })
+        b.last
+    } }
+    arrtery.OpenFile { n }
+}
+
+/// Where that is on this machine, when nothing on the way there leads somewhere else.
+fn path_of(top: str, at: arrtery.WorkPath) -> str needs { std.sys.Fs } fails { arrtery.Problem } {
+    if !at.sound() { fail arrtery.Problem { cause: .Setup, said: "“${at.path}” is no place below $top." } }
+    let path = top.clone()
+    if at.path == "" { return path }
+    let steps = at.path.split("/")
+    for i in 0..steps.len() {
+        path = "$path/${steps[i]}"
+        let s = std.sys.Fs.stat(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return "$top/${at.path}"
+            e => fail io_trouble(e, path).problem()
+        }
+        if s.kind == .Symlink { fail arrtery.Problem { cause: .Setup, said: "$path leads somewhere else, and arrtery does not follow it." } }
+    }
+    path
+}
+/// The folder a path is in, made when it is not there. Never the top.
+fn make_above(top: str, path: str) needs { std.sys.Fs } fails { arrtery.Problem } {
+    let above = folder_of(path).clone()
+    if above == top || (std.sys.Fs.exists(above) ?? false) { return }
+    if !(std.sys.Fs.exists(top) ?? false) { fail io_trouble(std.sys.io(.NotFound, ""), top).problem() }
+    std.sys.Fs.make_dir_all(above) catch { e => fail io_trouble(e, above).problem() }
+}
+
+fn open_sheet(held: std.sync.Mutex<OpenedFiles>, top: str, at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile needs { std.sys.Fs } fails { arrtery.Problem } {
+    let path = path_of(top, at)?
+    make_above(top, path)?
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { e => fail io_trouble(e, path).problem() }
+    let fine = try {
+        let s = std.sys.Fs.stat_fd(fd)?
+        if s.kind != .File { fail std.sys.io(.Invalid, "") }
+        if s.len < bytes { std.sys.Fs.truncate(fd, bytes)? }
+    }
+    if fine is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail io_trouble(e, path).problem()
+    }
+    hold(held, move fd)
+}
+fn find_sheet(held: std.sync.Mutex<OpenedFiles>, top: str, at: arrtery.WorkPath) -> Option<arrtery.OpenFile> needs { std.sys.Fs } fails { arrtery.Problem } {
+    let path = path_of(top, at)?
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
+        std.sys.IoError { kind: .NotFound | .NotDir, .. } => {
+            // When the disk is not there nobody knows.
+            if !(std.sys.Fs.exists(top) ?? false) { fail io_trouble(std.sys.io(.NotFound, ""), top).problem() }
+            return .None
+        }
+        e => fail io_trouble(e, path).problem()
+    }
+    if !((try std.sys.Fs.stat_fd(fd)) is .Ok(s) && s.kind == .File) {
+        std.sys.Fs.close_quiet(move fd)
+        fail io_trouble(std.sys.io(.Invalid, ""), path).problem()
+    }
+    .Some(hold(held, move fd))
+}
+fn list_spot(top: str, at: arrtery.WorkPath) -> Vec<arrtery.DirEntry> needs { std.sys.Fs } fails { arrtery.Problem } {
+    let path = path_of(top, at)?
+    let all = std.sys.Fs.list(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            // Nothing in a folder that was never made. When the disk is not there nobody knows.
+            if at.path == "" || !(std.sys.Fs.exists(top) ?? false) { fail io_trouble(std.sys.io(.NotFound, ""), top).problem() }
+            return []
+        }
+        e => fail io_trouble(e, path).problem()
+    }
+    let out: Vec<arrtery.DirEntry> = []
+    for e in all {
+        if e.kind == .Dir { out.push(arrtery.DirEntry { name: e.name.clone(), bytes: 0, folder: true }); continue }
+        if e.kind != .File { continue }
+        let s = std.sys.Fs.stat("$path/${e.name}") catch { std.sys.IoError { .. } => continue }
+        out.push(arrtery.DirEntry { name: e.name.clone(), bytes: s.len })
+    }
+    out
+}
+fn rename_spot(top: str, from: arrtery.WorkPath, other: str, to: arrtery.WorkPath) needs { std.sys.Fs } fails { arrtery.Problem } {
+    let (a, b) = (path_of(top, from)?, path_of(other, to)?)
+    if from.path == "" || to.path == "" { fail arrtery.Problem { cause: .Setup, said: "The folder itself keeps its name." } }
+    make_above(other, b)?
+    std.sys.Fs.rename(a, b) catch { e => fail io_trouble(e, b).problem() }
+    // Without this a power cut may bring the old name back.
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder_of(b))) ?? ()
+}
+fn remove_spot(top: str, at: arrtery.WorkPath) needs { std.sys.Fs } fails { arrtery.Problem } {
+    let path = path_of(top, at)?
+    if at.path == "" { fail arrtery.Problem { cause: .Setup, said: "The folder itself stays." } }
+    std.sys.Fs.remove_tree(path) catch { e => fail io_trouble(e, path).problem() }
+}
+
+fn io_trouble(e: std.sys.IoError, path: str) -> DiskError {
+    let (why, code): (i32, i32) = match e.kind {
+        .NotFound | .NotDir => (1, 0)
+        .Exists | .NotEmpty => (2, 0)
+        .Denied => (5, 0)
+        .Invalid | .IsDir => (6, 0)
+        .TimedOut => (7, 0)
+        .Other { code } => (meaning_of(code), code)
+        _ => (9, 0)
+    }
+    disk_trouble(why * 1_000 + code, path)
+}
+/// As `bad` in disk.c has it, for what Blood has no word for.
+fn meaning_of(code: i32) -> i32 {
+    if code == std.os.ENOSPC || code == (if ON_LINUX { 122 } else { 69 }) { return 3 }       // EDQUOT
+    if code == std.os.EROFS { return 5 }
+    if code == std.os.ELOOP { return 6 }
+    if code == std.os.EFBIG { return 11 }
+    // ENXIO, ENODEV and ESTALE have no name in Blood.
+    if code == std.os.EIO || code == 6 || code == 19 || code == (if ON_LINUX { 116 } else { 70 }) || code == std.os.ENOTCONN || code == std.os.EHOSTUNREACH { return 7 }
+    9
+}
+const ON_LINUX: bool = std.os.target() is .Linux

@@ -13,20 +13,20 @@ test "nothing in a title is taken for a password or a folder" {
     let long = job_name("é".repeat(300), "k3-17")
     assert long.len() < 200 && read_name(long).1 == "k3-17"
 }
-test "the folder of an order is the one that carries its number, whatever SABnzbd names" {
+test "the folder of a download is the one that carries its number, whatever SABnzbd names" {
     assert own_folder("/data/complete/tv/X.[k3-1]/Season 1/x.mkv", "k3-1") == .Some("/data/complete/tv/X.[k3-1]")
     assert own_folder("/data/complete/tv/X.[k3-1].1", "k3-1") == .Some("/data/complete/tv/X.[k3-1].1")
     assert own_folder("/data/complete/tv/X.[k3-11]", "k3-1") is .None && own_folder("", "k3-1") is .None
     assert own_folder("C:\\Down\\X.[k3-1]\\x.mkv", "k3-1") == .Some("C:/Down/X.[k3-1]")
 }
 
-fn entry(order: str, at: str) -> Entry { Entry { nzo: "n", name: "", title: "X", order: order.clone(), stage: .Ended, state: .Done, got: 5, bytes: 5, at: at.clone() } }
+fn entry(download: str, at: str) -> Entry { Entry { nzo: "n", name: "", title: "X", download: download.clone(), stage: .Ended, state: .Done, got: 5, bytes: 5, at: at.clone() } }
 /// Where its files are said to be, or why nobody can say.
-fn where(k: arrtery.Kit, e: Entry) -> str {
-    try { std.text.show(place(k, "/data/complete", e)?.hold) } catch { arrtery.Snag { cause, said, .. } => "$cause: $said" }
+fn where(k: arrtery.PartConfig, e: Entry) -> str {
+    try { std.text.show(place(k, "/data/complete", e)?.hold) } catch { arrtery.Problem { cause, said, .. } => "$cause: $said" }
 }
 test "a finished job is handed over by its folder, and only when that is its own" {
-    let k = kit()
+    let k = config()
     assert place(k, "/data/complete", entry("k3-1", "/data/complete/arrtery/X.[k3-1]/x.mkv"))? == arrtery.File { name: "X.[k3-1]", bytes: 5, hold: .Yours { at: arrtery.Place { root: "done", path: "arrtery/X.[k3-1]" } } }
     // Somebody's own, and a single film that sorting has moved: to copy, and to leave where they are.
     assert place(k, "/data/complete", entry("", "/data/complete/By hand"))?.hold == .Lent { at: arrtery.Place { root: "done", path: "By hand" } }
@@ -35,30 +35,30 @@ test "a finished job is handed over by its folder, and only when that is its own
     assert shared.starts_with("Cause.Setup") && shared.contains("/data/complete/tv") && shared.contains("shared folder")
     let unknown = where(k, entry("k3-1", "/downloads/X.[k3-1]"))
     assert unknown.starts_with("Cause.Setup") && unknown.contains("/downloads/X.[k3-1]") && unknown.contains("Set it under SABnzbd")
-    let windows = arrtery.Kit { settings: Map.new(), home: "", roots: [arrtery.Root { id: "pc", theirs: "C:\\Down\\" }] }
+    let windows = arrtery.PartConfig { settings: Map.new(), home: "", roots: [arrtery.Root { id: "pc", theirs: "C:\\Down\\" }] }
     assert place(windows, "C:\\Down", entry("k3-1", "C:\\Down\\tv\\X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: "pc", path: "tv/X.[k3-1]" } }
     // Its folder has another name here, and the rest of its disk has none.
     let settings: Map<str, str> = Map.new()
     settings.insert("folder", "/mnt/nas/done/")
-    let far = arrtery.Kit { settings, home: "", roots: [arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
+    let far = arrtery.PartConfig { settings, home: "", roots: [arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
     assert place(far, "/downloads/complete", entry("k3-1", "/downloads/complete/X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done/X.[k3-1]" } }
     assert place(far, "D:\\Done", entry("k3-1", "D:\\Done\\X.[k3-1]"))?.hold == .Yours { at: arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done/X.[k3-1]" } }
-    assert finished_folder(far, "/downloads/complete/") == .Some(arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done" }) && finished_folder(kit(), "/data/complete") == .Some(arrtery.Place { root: "done", path: "" })
+    assert finished_folder(far, "/downloads/complete/") == .Some(arrtery.Place { root: arrtery.MACHINE, path: "mnt/nas/done" }) && finished_folder(config(), "/data/complete") == .Some(arrtery.Place { root: "done", path: "" })
     assert place_of(far, "/downloads/complete", "/downloads/completed/x") == .Some(arrtery.Place { root: arrtery.MACHINE, path: "downloads/completed/x" })
 }
 
 test "a sentence is understood, or its words are kept and nobody is blamed for more than is known" {
     for (said, w) in [
-        ("Aborted, cannot be completed - https://sabnzbd.org/not-complete", Why.Post { flaw: .Missing })
-        ("Abgebrochen, kann nicht fertiggestellt werden - https://sabnzbd.org/not-complete", .Post { flaw: .Missing })
-        ("Repair failed, not enough repair blocks (212 short)", .Post { flaw: .Damaged }), ("Unpacking failed, CRC error", .Post { flaw: .Damaged })
-        ("Unpacking failed, archive requires a password", .Post { flaw: .Locked }), ("Aborted, encryption detected", .Post { flaw: .Locked })
-        ("Aborted, unwanted extension detected", .Post { flaw: .Unfit })
+        ("Aborted, cannot be completed - https://sabnzbd.org/not-complete", Why.Post { fault_kind: .Missing })
+        ("Abgebrochen, kann nicht fertiggestellt werden - https://sabnzbd.org/not-complete", .Post { fault_kind: .Missing })
+        ("Repair failed, not enough repair blocks (212 short)", .Post { fault_kind: .Damaged }), ("Unpacking failed, CRC error", .Post { fault_kind: .Damaged })
+        ("Unpacking failed, archive requires a password", .Post { fault_kind: .Locked }), ("Aborted, encryption detected", .Post { fault_kind: .Locked })
+        ("Aborted, unwanted extension detected", .Post { fault_kind: .Unfit })
         ("Unpacking failed, write error or disk is full?", .Room), ("Failed to move files", .Room)
         ("Duplicate NZB", .Twice), ("Script exit code is 1", .Script), ("Skript wurde mit 1 beendet", .Script)
-        ("Post-processing was aborted", .Post { flaw: .Unclear }), ("Etwas ging schief", .Post { flaw: .Unclear }), ("", .Post { flaw: .Unclear })
+        ("Post-processing was aborted", .Post { fault_kind: .Unclear }), ("Etwas ging schief", .Post { fault_kind: .Unclear }), ("", .Post { fault_kind: .Unclear })
     ] { assert why(said, []) == w }
-    assert why("Entpacken fehlgeschlagen, Archiv benötigt ein Kennwort", [("archiv benötigt ein kennwort", .Post { flaw: .Locked })]) == .Post { flaw: .Locked }
+    assert why("Entpacken fehlgeschlagen, Archiv benötigt ein Kennwort", [("archiv benötigt ein kennwort", .Post { fault_kind: .Locked })]) == .Post { fault_kind: .Locked }
     assert longest_piece("Reparatie mislukt, niet genoeg blokken (%s tekort)") == "reparatie mislukt, niet genoeg blokken ("
     assert in_words(.Unclear, " Etwas ging schief ") == "Failed in SABnzbd SABnzbd says: “Etwas ging schief”"
 }
@@ -67,14 +67,14 @@ test "a script that is not happy costs nothing that arrived" {
     assert done.state == .Done && done.script
     // Unless it failed before that, and the script only spoke last.
     let not = finished(std.json.Value.parse(past("h", "X.[k3-1]", "Failed", "Script exit code is 1", "/data/complete/_FAILED_X.[k3-1]"))?, .None, [])
-    assert flaw_of(not.state) == .Some(.Unclear)
+    assert fault_kind_of(not.state) == .Some(.Unclear)
 }
 test "progress is told where SABnzbd tells it" {
     for (line, far) in [("Repairing: 45%", "45%"), ("Unpacking: X", ""), ("%", ""), ("", ""), ("100% done", "100%"), ("1234%", "")] { assert percent(line) == far }
 }
 
 fn hints(change: str, to: str) -> Vec<str> fails { std.json.Bad } {
-    hints_from(std.json.Value.parse(CONFIG.replace(change, to))?.get_view("config") ?? std.json.Value.Null, kit(), "arrtery")
+    hints_from(std.json.Value.parse(CONFIG.replace(change, to))?.get_view("config") ?? std.json.Value.Null, config(), "arrtery")
 }
 test "settings that would hurt are named, one by one, and good ones are left in peace" {
     assert hints("", "")? == []
@@ -104,7 +104,7 @@ test "settings that would hurt are named, one by one, and good ones are left in 
 }
 test "the settings form is one that a person can fill in" {
     let p = parts()[0].clone()
-    assert p.role is .Grabber { accepts } && accepts == [KIND]
+    assert p.role is .Downloader { accepts } && accepts == [KIND]
     assert p.settings.map({ s => (s.key.clone(), s.needed) }) == [("address", true), ("key", true), ("category", false), ("priority", false), ("folder", false), ("trust", false)]
     assert p.settings[1].input is .Secret && p.settings.all({ s => s.input is .Choice { .. } || !s.help.is_empty() })
 }
