@@ -50,7 +50,7 @@ test "videos of the wrong title are put back whole, and what the owner said stay
         let _ = look_at("tv", 10, seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]))?
         recognise_all(t, 20)?
         assert paths("tv")?.len() == 2 && shows_to_weigh(0, 9)? == [t] && shows_to_weigh(t.n, 9)?.is_empty()
-        put_back(t, "tv", seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]), "They are something else.", 30)?
+        let _ = put_back(t, "tv", seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv", "Harbour/odd.mkv"]), "They are something else.", 30)?
         assert paths("tv")?.is_empty() && waiting("tv")?.len() == 3 && native.value<u64>(sql"SELECT count(*) FROM title")? == 0 && native.value<u64>(sql"SELECT count(*) FROM unsure")? == 0
         let .Some(n) = next_newcomer("tv", 30)? else { return }
         assert n.videos.len() == 3 && n.title is .None && news(0, 1)?[0].said == "They are something else." && open_ones()? == ["Harbour 0"]
@@ -81,7 +81,13 @@ test "what the owner says that it is not is one question, and what was only like
         assert claims_about("tv", ["Quay/S01E03.mkv"])?.is_empty()
         note_odds(t)?
         let _ = keep_held(s, [arrtery.Held { name: arrtery.Name { kind: .Show, title: "Another", ids: [arrtery.Pair { key: "tvmaze", value: "8" }] }, ..a_claim("Quay/S01E03.mkv", "", "", 3) }], 50)?
-        assert all_held(s, 50)? == 1 && paths("tv")?.is_empty() && waiting("tv")?.len() == 4 && news(0, 1)?[0].said.contains("Attic says that it is something else")
+        // Nothing is done and nothing is said before somebody has weighed that.
+        let said = news(0, 1)?[0].said
+        assert all_held(s, 50)? == 1 && paths("tv")? == ["Quay/S01E03.mkv"] && news(0, 1)?[0].said == said
+        let .Some(d) = next_doubt()? else { return assert false }
+        assert d.title == t && "${d.root} ${d.folder} ${d.server} ${d.videos.map({ v => v.path.clone() })}" == "tv Quay Attic [Quay/S01E03.mkv]"
+        end_doubt(d)?
+        assert next_doubt()? is .None && all_held(s, 50)? == 1 && next_doubt()? is .Some(_)
     } }
 }
 test "what was asked before that step is looked at once more, and stays a question until then" {

@@ -58,6 +58,16 @@ priv const BY_THEIR_NAME: str = "
     UPDATE newcomer SET tries = 1, next = 0 WHERE asked IS NOT NULL AND left IS NULL;
 "
 
+/// What was only the likeliest is weighed against a media server that says otherwise before anything is done or said about it.
+priv const DOUBTS: str = "
+    CREATE TABLE doubt(
+        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+        folder TEXT NOT NULL,                   -- or the video itself, when it lies loose among others
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        PRIMARY KEY (title, folder)
+    ) STRICT, WITHOUT ROWID;
+"
+
 // ---- what media servers have
 
 @derive(sql.Row) struct OpenRow { newcomer: u64, root: str, path: str, found: u64 }
@@ -132,7 +142,7 @@ pub fn all_held(server: u64, began: u64) -> u64 needs { native.Db } fails { nati
         }
         let asked: u64 = 0
         for id in some { asked += tx.run(sql"UPDATE newcomer SET tries = max(tries, 1), next = 0 WHERE id = $id AND asked IS NOT NULL")?.changed }
-        if likeliest { asked += doubt_likeliest(mut tx, server, new, began)? }
+        if likeliest { asked += doubt_likeliest(mut tx, server, new)? }
         asked
     }?
 }
@@ -140,9 +150,8 @@ pub fn all_held(server: u64, began: u64) -> u64 needs { native.Db } fails { nati
 /// The videos of a title in one folder, how many of them a media server knows, and how many of those it takes for something else.
 struct Pile { folder: str, videos: Vec<core.Entry> = [], known: u64 = 0, others: u64 = 0 }
 /// A media server that somebody connected later knows a video, and arrtery had gone by what was only likely. Neither is believed just
-/// like that: it is looked at again, with both to go by.
-fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>, now: u64) -> u64 needs { native.Db } fails { native.DbTrouble } {
-    let name = tx.column<str>(sql"SELECT name FROM connection WHERE id = $server")?.get_cloned(0) ?? "a media server"
+/// like that: it is written down, and weighed with both to go by. Answers how many folders that are.
+fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>) -> u64 needs { native.Db } fails { native.DbTrouble } {
     let again: u64 = 0
     for id in tx.column<u64>(sql"SELECT t.id FROM title t WHERE ${is_likeliest()}")? {
         let .Some(f) = folios_in(mut tx, .These { ids: [id] })?.get_cloned(0) else { continue }
@@ -165,14 +174,25 @@ fn doubt_likeliest(mut tx: native.Tx, server: u64, new: Set<str>, now: u64) -> u
         }
         for p in piles {
             if p.others == 0 || p.others * 10 < p.known * 9 { continue }
-            let made = put_back_in(mut tx, core.TitleId { n: id }, root, p.videos, .None, now)?
-            if made.is_empty() { continue }
-            again += made.len()
-            add_news(mut tx, [core.News { at: now, what: .Here, said: "arrtery had taken “${core.name_of(p.folder)}” for ${core.with_year(f.title.name)}, because that was the likeliest, and $name says that it is something else. It looks again." }])?
+            tx.run(sql"INSERT OR REPLACE INTO doubt(title, folder, server) VALUES ($id, ${p.folder}, $server)")?
+            again += 1
         }
     }
     again
 }
+/// Videos that arrtery took for the likeliest, and a media server for something else. `folder`: or the video itself, when it lies loose.
+pub struct Doubt { title: core.TitleId, root: str, folder: str, server: str, videos: Vec<core.Entry> }
+@derive(sql.Row) struct DoubtRow { title: u64, folder: str, server: str }
+pub fn next_doubt() -> Option<Doubt> needs { native.Db } fails { native.DbTrouble } {
+    let .Some(d) = native.first<DoubtRow>(sql"SELECT d.title, d.folder, c.name AS server FROM doubt d JOIN connection c ON c.id = d.server JOIN title t ON t.id = d.title WHERE t.removed IS NULL ORDER BY d.title, d.folder LIMIT 1")? else { return .None }
+    let .Some(f) = folio(core.TitleId { n: d.title })? else { return .None }
+    let root = root_of(f.title.name.kind)
+    let videos: Vec<core.Entry> = []
+    for x in f.around.files { if x.place.root == root && (x.place.path == d.folder || x.place.path.starts_with("${d.folder}/")) { videos.push(core.Entry { path: x.place.path.clone(), bytes: x.bytes }) } }
+    .Some(Doubt { title: core.TitleId { n: d.title }, root, folder: d.folder.clone(), server: d.server.clone(), videos })
+}
+/// Whatever came of it.
+pub fn end_doubt(d: Doubt) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"DELETE FROM doubt WHERE title = ${d.title.n} AND folder = ${d.folder}")? }
 
 /// What one media server takes one video for.
 @derive(Eq, Show) pub struct Claim { server: u64, path: str, name: arrtery.Name, season: Option<u32>, episodes: Vec<u32>, called: str }
@@ -220,11 +240,13 @@ pub fn shows_to_weigh(after: u64, most: u64) -> Vec<core.TitleId> needs { native
     native.column<u64>(sql"SELECT t.id FROM title t WHERE t.id > $after AND ${is_only_ours()} ORDER BY t.id LIMIT $most")?.map({ n => core.TitleId { n } })
 }
 /// These videos are not of this title after all. They are looked at again like any others that nobody knows, and the title goes when
-/// nothing else is known of it. Only what is still as it was: somebody may have said something meanwhile.
-pub fn put_back(title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) needs { native.Db } fails { native.DbTrouble } {
+/// nothing else is known of it. Only what is still as it was: somebody may have said something meanwhile. Answers the newcomers that
+/// they are from now on.
+pub fn put_back(title: core.TitleId, root: str, videos: Vec<core.Entry>, said: str, now: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble } {
     native.write { mut tx =>
-        let _ = put_back_in(mut tx, title, root, videos, .None, now)?
+        let made = put_back_in(mut tx, title, root, videos, .None, now)?
         add_news(mut tx, [core.News { at: now, what: .Here, said: said.clone() }])?
+        made
     }?
 }
 /// The owner says that these are something else, and nobody but them can say what: arrtery has taken them for the wrong one once.

@@ -292,7 +292,29 @@ class ByOthers(Names):
         self.assertEqual(first, {"Isle of Hearts": ("Isle of Hearts", 2019), "Gannet Bay (2016)": ("The Winter Crossing", 2016)})
         # Of two films with one name and one year it knows which file this is. And where both say the same nothing happens.
         self.assertEqual((self.title("The Glass Orchard")["minutes"], self.known()["Moor"]), (9, {("Moor", 2017): len(moor)}))
-        self.assertTrue(any("because that was the likeliest, and Plex says that it is something else" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+        # Three came to something, and each is said with what it came to.
+        said = sorted(n["said"] for n in self.api("GET", "/api/news")["news"] if "because that was the likeliest, and Plex says that it is something else" in n["said"])
+        self.assertEqual([s.split("something else. ")[1] for s in said], ["Only you can say what it is.", "Only you can say what it is.", "arrtery takes it for The Glass Orchard (2016) now."])
+
+    def test_one_that_is_wrong_about_a_film_changes_nothing_and_nothing_is_said(self):
+        """It takes a film of two hours for the nine minutes of the same name. arrtery weighs that, and stays with what it had."""
+        path = self.put(self.films, "The Glass Orchard (2016)/The Glass Orchard (2016).mkv", 0)
+        os.truncate(path, 8_000_000_000)
+        self.choose()
+        self.settled()
+        before = self.title("The Glass Orchard")
+        self.assertEqual(before["minutes"], 116)
+        self.world("library", films=self.films, tv=self.tv, takes={os.path.dirname(path): "glass-orchard-short"})
+        self.connect()
+        def weighed():
+            with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
+                return db.execute("SELECT (SELECT max(held) FROM server_state), (SELECT count(*) FROM doubt)").fetchone()
+        self.eventually(lambda: (lambda w: w[0] and w[1] == 0)(weighed()), wait=30, what="it to be weighed")
+        with open(self.server.log) as f:
+            self.assertIn("Plex knows something about 1 question", f.read())
+        self.never(lambda: self.asked() or self.title("The Glass Orchard")["id"] != before["id"], wait=2)
+        self.assertEqual(self.title("The Glass Orchard")["minutes"], 116)
+        self.assertEqual([n["said"] for n in self.api("GET", "/api/news")["news"] if "Plex" in n["said"] or "looks again" in n["said"]], [])
 
     def test_a_media_server_that_guesses_is_a_guess(self):
         """No list knows any of these, and it took what looked most like them."""
