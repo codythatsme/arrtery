@@ -62,7 +62,7 @@ class Choosing(Folders):
         got = self.put()
         for which, path, n in (("tv", self.tv, 2), ("films", self.films, 3)):
             f = got[which]
-            self.assertEqual({k: f[k] for k in f if k != "free_bytes"}, {"path": path, "there": True, "writable": True, "videos": n, "counting": False, "said": None})
+            self.assertEqual({k: f[k] for k in f if k != "free_bytes"}, {"path": path, "there": True, "writable": True, "videos": n, "counting": False, "said": None, "unread": None})
             self.assertGreater(f["free_bytes"], 1000)
             self.assertTrue(os.path.exists(os.path.join(path, MARK)))
         self.assertEqual(self.api("GET", "/api/folders")["films"]["videos"], 3)

@@ -350,7 +350,7 @@ fn Desk.forgive(mut d: Desk, key: u64) {
 fn Board.leave_for(mut b: Board, s: u64, key: u64, now: u64) -> Leave {
     let k = b.desks[s].sour.find_index({ x => x.key == key }) ?? return .Free
     // Whether it is well shows one that it has not refused yet, and until then nothing else is asked.
-    if b.desks[s].barrier is .Some(_) && b.desks[s].doubted.contains(key) && b.has_untried(s) { return .None }
+    if b.desks[s].barrier is .Some(_) && b.desks[s].doubted.contains(key) && b.will_be_tried(s, now) { return .None }
     // Nothing ever came from there, so nobody knows whether it is the server or the post.
     if b.desks[s].good is .None { return .Last }
     let (x, served) = (b.desks[s].sour[k].clone(), b.desks[s].served)
@@ -362,6 +362,23 @@ fn Board.leave_for(mut b: Board, s: u64, key: u64, now: u64) -> Leave {
         return .Sour
     }
     if x.left > 0 { .Sour } else if b.desks[s].proving { .None } else { .Proof }
+}
+/// Whether this server is about to be asked for something of a post of which it has refused nothing.
+fn Board.will_be_tried(mut b: Board, s: u64, now: u64) -> bool {
+    let all = b.standing(now)
+    // One that is held back is asked for what the others lack, and what is on its way from them says nothing about it.
+    let held = b.desks[s].server.reserve
+    for i in 0..b.jobs.len() {
+        if b.jobs[i].short is .Some(_) || b.desks[s].doubted.contains(b.jobs[i].key) { continue }
+        if b.jobs[i].stage is .Waiting { return true }
+        if !(b.jobs[i].stage is .Looking | .Fetching) { continue }
+        if b.jobs[i].look is .Some(l) && (l.has_some(s, all) || (l.out > 0 && !held)) { return true }
+        let p = std.mem.take(mut b.jobs[i].post) ?? continue
+        let some = (p.has_some(s, all, now) && !b.desks[s].has_no_more()) || (p.out > 0 && !held)
+        b.jobs[i].post = .Some(p)
+        if some { return true }
+    }
+    false
 }
 /// Whether there is a post that can be fetched and of which this server has refused nothing.
 fn Board.has_untried(b: Board, s: u64) -> bool { b.jobs.any({ j => j.stage is .Waiting | .Looking | .Fetching && j.short is .None && !b.desks[s].doubted.contains(j.key) }) }
