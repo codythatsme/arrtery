@@ -8,21 +8,21 @@ namespace app
 @derive(cli.Command)
 pub struct ServiceFlags {
     place: Place
-    @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Where arrtery listens")
+    @cli.Command(env: "ARRTERY_PORT", default: "4747", help: "Port to listen on")
     port: u16
-    @cli.Command(env: "ARRTERY_ADDRESS", help: "On which of this machine's addresses it listens. All of them if you say nothing. 127.0.0.1 is only this machine, for a proxy in front")
+    @cli.Command(env: "ARRTERY_ADDRESS", help: "Address to listen on. Default: all. Use 127.0.0.1 behind a proxy on this machine")
     address: Option<str>
-    @cli.Command(env: "ARRTERY_MEDIA", help: "Where choosing the folders for films and shows begins. / if you say nothing")
+    @cli.Command(env: "ARRTERY_MEDIA", help: "Folder where the folder picker opens. Default: /")
     media: Option<str>
-    @cli.Command(env: "ARRTERY_DRY_RUN", help: "Change nothing, and show what would be done")
+    @cli.Command(env: "ARRTERY_DRY_RUN", help: "Dry run: change nothing, show what would be done")
     dry_run: bool
-    @cli.Command(help: "Linux: the user it runs as. It has to be able to read and write your films and shows. Whoever used sudo if you say nothing")
+    @cli.Command(help: "Linux: user to run as, with write access to your films and shows. Default: the user who ran sudo")
     user: Option<str>
-    @cli.Command(help: "Only say what would happen")
+    @cli.Command(help: "Print what would be done")
     show: bool
     @cli.Command(help: "Do not ask")
     yes: bool
-    @cli.Command(help: "Write below this folder and start nothing. For people who make packages")
+    @cli.Command(help: "Write below this folder and start nothing. For packagers")
     root: Option<str>
 }
 
@@ -54,7 +54,7 @@ fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
     match m {
         .Systemd => ServicePlan {
             file: UNIT, text: unit_text(w), folders: [], commands: [ServiceAction { argv: ["systemctl", "daemon-reload"] }, ServiceAction { argv: ["systemctl", "enable", "arrtery.service"] }, ServiceAction { argv: ["systemctl", "restart", "arrtery.service"] }]
-            after: ["What it says: journalctl -u arrtery -f", "Stop it: sudo systemctl stop arrtery", "Take it away: sudo ${quoted(w.program)} service remove"]
+            after: ["Logs: journalctl -u arrtery -f", "Stop: sudo systemctl stop arrtery", "Uninstall: sudo ${quoted(w.program)} service remove"]
         }
         .Launchd => {
             let to = "gui/${w.id}"
@@ -62,9 +62,9 @@ fn plan_install(m: ServiceManager, w: ServiceUser) -> ServicePlan {
                 file: agent_file(w), text: agent_text(w), folders: ["${w.own_home}/Library/LaunchAgents", "${w.own_home}/Library/Logs"]
                 commands: [ServiceAction { argv: ["launchctl", "bootout", "$to/arrtery"], may_fail: true }, ServiceAction { argv: ["launchctl", "enable", "$to/arrtery"] }, ServiceAction { argv: ["launchctl", "bootstrap", to.clone(), agent_file(w)] }]
                 after: [
-                    "It runs while you are signed in to this Mac. For a Mac without anybody at it, turn on signing in automatically in System Settings, Users & Groups."
-                    "macOS may ask once whether arrtery may use a disk or a folder. Say yes, or it cannot see your films."
-                    "What it says: tail -f ${quoted(agent_log(w))}", "Take it away: ${quoted(w.program)} service remove"
+                    "Runs while you are signed in. For an unattended Mac, turn on automatic login in System Settings, Users & Groups."
+                    "If macOS asks whether arrtery may access a disk or folder, allow it."
+                    "Logs: tail -f ${quoted(agent_log(w))}", "Uninstall: ${quoted(w.program)} service remove"
                 ]
             }
         }
@@ -177,7 +177,7 @@ fn service_manager() -> ServiceManager needs { native.C } { if native.about().sy
 
 /// With the home folder their own programs go by, which is nearly always the one the system knows.
 fn whoever_asks(env: std.sys.EnvMap) -> native.Person needs { native.C } fails { StartupError } {
-    let me = native.person("") ?? { fail StartupError { said: "This machine does not know who you are." } }
+    let me = native.person("") ?? { fail StartupError { said: "Cannot find your user account." } }
     let home = env.get("HOME") ?? ""
     if me.id != 0 && home.starts_with("/") { native.Person { home, ..me } } else { me }
 }
@@ -187,17 +187,17 @@ fn service_user(m: ServiceManager, f: ServiceFlags, env: std.sys.EnvMap) -> Serv
     let who = me.clone()
     if m == .Systemd {
         let name = match f.user { .Some(u) if u != "" => u.clone(), _ => if me.id == 0 { env.get("SUDO_USER") ?? "" } else { me.name.clone() } }
-        if name == "" { fail StartupError { said: "Say who it is to run as: --user NAME. Take somebody who may read and write your films and shows, and not root." } }
-        if name != me.name { who = native.person(name) ?? { fail StartupError { said: "Nobody called $name has an account on this machine." } } }
-        if who.id == 0 { fail StartupError { said: "arrtery does not need to be root, and as root a mistake costs more. Say who it is to run as: --user NAME." } }
-    } else if me.id == 0 { fail StartupError { said: "On a Mac arrtery runs as you. Do this without sudo." } }
+        if name == "" { fail StartupError { said: "Set the user to run as: --user NAME. Use one with write access to your films and shows, not root." } }
+        if name != me.name { who = native.person(name) ?? { fail StartupError { said: "User $name not found." } } }
+        if who.id == 0 { fail StartupError { said: "Do not run arrtery as root. Set another user: --user NAME." } }
+    } else if me.id == 0 { fail StartupError { said: "Run this without sudo." } }
     let home = match f.place.home { .Some(h) if h != "" => h.clone(), _ => "${who.home}/.arrtery" }
-    if !home.starts_with("/") { fail StartupError { said: "Write the whole path of its folder, from the top: --home /…" } }
-    for text in [home.clone(), who.home.clone()] { if !one_line(text) { fail StartupError { said: "There is something in the name of a folder that cannot be written down here." } } }
+    if !home.starts_with("/") { fail StartupError { said: "--home must be a full path, such as /srv/arrtery." } }
+    for text in [home.clone(), who.home.clone()] { if !one_line(text) { fail StartupError { said: "A folder name contains a line break." } } }
     let address = f.address.clone() ?? ""
-    if address != "" && read_address(address) is .None { fail StartupError { said: "$address is not an address to listen on. It should look like 127.0.0.1 or 192.0.2.10." } }
+    if address != "" && read_address(address) is .None { fail StartupError { said: "$address is not a valid listen address. Example: 192.0.2.10" } }
     let media = f.media.clone() ?? ""
-    if !one_line(media) { fail StartupError { said: "There is something in the name of a folder that cannot be written down here." } }
+    if !one_line(media) { fail StartupError { said: "A folder name contains a line break." } }
     ServiceUser { program: lasting_name(who.home), home, port: f.port, name: who.name.clone(), id: who.id, own_home: who.home.clone(), address, media, dry_run: f.dry_run }
 }
 /// install.sh puts each version in a folder of its own, and leads one name to the newest.
@@ -213,23 +213,23 @@ fn install_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.H
     let m = service_manager()
     let w = service_user(m, f, env)?
     let p = plan_install(m, w)
-    say("This has your machine start arrtery by itself, and again whenever it ends. It runs as ${w.name}, keeps its things in ${w.home}, and listens on port ${w.port}${if w.address == "" || w.address == "0.0.0.0" { ", for everybody on your network. If only a proxy on this machine should reach it, add --address 127.0.0.1." } else if w.address == "127.0.0.1" { " of 127.0.0.1, so only this machine can reach it." } else { " of ${w.address}." }}")
+    say("Installs arrtery as a service: started at boot and restarted when it stops.\n  User: ${w.name}\n  Data: ${w.home}\n  Port: ${w.port}${if w.address == "" || w.address == "0.0.0.0" { ", reachable from your network. Behind a proxy on this machine, add --address 127.0.0.1" } else if w.address == "127.0.0.1" { ", only reachable from this machine" } else { " on ${w.address}" }}")
     say("")
     show_plan(p, "write", f)
     if f.show { return 0 }
     if f.root is .None {
         may_do(m, w, "install")?
         // Otherwise the new one ends at once, again and again, until somebody finds the old one in a forgotten window.
-        if !(std.sys.Fs.exists(p.file) ?? false) && is_held(w.home) { fail StartupError { said: "arrtery is running already, with its things in ${w.home}. Stop that one first, with Ctrl-C where you started it, and do this again." } }
+        if !(std.sys.Fs.exists(p.file) ?? false) && is_held(w.home) { fail StartupError { said: "arrtery is already running with ${w.home}. Stop it with Ctrl-C and try again." } }
     }
-    if !f.yes && !asked_and_yes("Do this?") { say("Nothing was changed."); return 1 }
+    if !f.yes && !asked_and_yes("Continue?") { say("Cancelled"); return 1 }
     let top = f.root ?? ""
     try {
         for d in p.folders { std.sys.Fs.make_dir_all("$top$d")? }
         if top != "" { std.sys.Fs.make_dir_all(std.path.parent("$top${p.file}") ?? top)? }
         std.sys.Fs.write_atomic("$top${p.file}", std.bytes.of_str(p.text))?
     } catch { std.sys.IoError { kind, .. } => fail StartupError { said: "$top${p.file} cannot be written: $kind." } }
-    if top != "" { say("Written. Nothing was started."); return 0 }
+    if top != "" { say("Written, not started"); return 0 }
     do_all(p)?
     say("Done. Open http://localhost:${w.port}")
     for a in p.after { say(a) }
@@ -241,15 +241,15 @@ fn remove_service(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
     let w = ServiceUser { program: myself(), home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
     let p = plan_remove(m, w)
     let file = "${f.root ?? ""}${p.file}"
-    if !(std.sys.Fs.exists(file) ?? false) { say("It is not installed: there is no $file."); return 0 }
+    if !(std.sys.Fs.exists(file) ?? false) { say("Not installed: $file not found"); return 0 }
     show_plan(p, "delete", f)
     if f.show { return 0 }
     if f.root is .None { may_do(m, w, "remove")? }
-    if !f.yes && !asked_and_yes("Do this?") { say("Nothing was changed."); return 1 }
+    if !f.yes && !asked_and_yes("Continue?") { say("Cancelled"); return 1 }
     if f.root is .None { do_all(p)? }
     std.sys.Fs.remove(file) catch { std.sys.IoError { kind, .. } => fail StartupError { said: "$file cannot be deleted: $kind." } }
     if m == .Systemd && f.root is .None { do_all(ServicePlan { file, text: "", folders: [], commands: [ServiceAction { argv: ["systemctl", "daemon-reload"] }], after: [] })? }
-    say("It does not start by itself any more. Its folder, with everything it knows, is still there, and so is your library.")
+    say("Service removed. The data folder and your library were kept.")
     0
 }
 fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Host, native.C } fails { StartupError } {
@@ -258,27 +258,27 @@ fn service_status(f: ServiceFlags, env: std.sys.EnvMap) -> u8 needs { std.sys.Ho
     let w = ServiceUser { program: "", home: "", port: f.port, name: me.name.clone(), id: me.id, own_home: me.home.clone() }
     let file = "${f.root ?? ""}${file_of(m, w)}"
     if !(std.sys.Fs.exists(file) ?? false) {
-        say("It is not installed, so nothing starts arrtery by itself. To change that: ${if m == .Systemd { "sudo " } else { "" }}${quoted(myself())} service install")
+        say("Not installed. Install: ${if m == .Systemd { "sudo " } else { "" }}${quoted(myself())} service install")
         return 1
     }
-    say("It is installed: $file")
+    say("Installed: $file")
     if f.root is .Some(_) { return 0 }
     let argv: Vec<str> = if m == .Systemd { ["systemctl", "is-active", "arrtery.service"] } else { ["launchctl", "print", "gui/${w.id}/arrtery"] }
     let (code, out) = run_quietly(argv)
     let runs = code == 0 && (m == .Systemd || out.contains("state = running"))
-    say(if runs { "It is running." } else { "It is not running. What it said last: ${if m == .Systemd { "journalctl -u arrtery -n 50" } else { "tail -n 50 ${quoted(agent_log(w))}" }}" })
+    say(if runs { "Running" } else { "Not running. Logs: ${if m == .Systemd { "journalctl -u arrtery -n 50" } else { "tail -n 50 ${quoted(agent_log(w))}" }}" })
     if runs { 0 } else { 1 }
 }
 
 fn show_plan(p: ServicePlan, verb: str, f: ServiceFlags) needs { std.sys.Stdio } {
     let top = f.root ?? ""
     if verb == "write" {
-        say("It would write $top${p.file}:")
+        say("Would write $top${p.file}:")
         say("")
         for line in p.text.split("\n") { say("    $line") }
-    } else { say("It would delete $top${p.file}.") }
+    } else { say("Would delete $top${p.file}") }
     if top != "" { return }
-    say(if verb == "write" { "and then do:" } else { "Before that it would do:" })
+    say(if verb == "write" { "Then run:" } else { "First run:" })
     for c in p.commands { say("    ${std.text.join(c.argv, " ")}") }
     say("")
 }
@@ -286,8 +286,8 @@ fn show_plan(p: ServicePlan, verb: str, f: ServiceFlags) needs { std.sys.Stdio }
 fn may_do(m: ServiceManager, w: ServiceUser, verb: str) needs { native.C, std.sys.Fs } fails { StartupError } {
     let me = native.person("") ?? { return }
     // On a Linux without systemd, and in a container, somebody else starts programs.
-    if m == .Systemd && !(std.sys.Fs.exists("/run/systemd/system") ?? false) { fail StartupError { said: "This Linux is not run by systemd, so arrtery does not know how to have itself started here. In Docker it is `restart: unless-stopped`." } }
-    if m == .Systemd && me.id != 0 { fail StartupError { said: "Only an administrator may do that. Do it again with sudo in front: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} ${std.text.join(w.words().map({ x => quoted(x) }), " ")}" } else { "" }}" } }
+    if m == .Systemd && !(std.sys.Fs.exists("/run/systemd/system") ?? false) { fail StartupError { said: "systemd not found. In Docker, use `restart: unless-stopped` instead." } }
+    if m == .Systemd && me.id != 0 { fail StartupError { said: "Needs root. Run: sudo ${quoted(w.program)} service $verb${if verb == "install" { " --user ${w.name} ${std.text.join(w.words().map({ x => quoted(x) }), " ")}" } else { "" }}" } }
 }
 fn asked_and_yes(question: str) -> bool needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(std.bytes.of_str("$question [y/N] ")) ?? ()
@@ -297,7 +297,7 @@ fn asked_and_yes(question: str) -> bool needs { std.sys.Stdio } {
 fn do_all(p: ServicePlan) needs { std.sys.Process } fails { StartupError } {
     for c in p.commands {
         let (code, out) = run_quietly(c.argv)
-        if code != 0 && !c.may_fail { fail StartupError { said: "`${std.text.join(c.argv, " ")}` did not work: ${if out.trim() == "" { "it ended with $code" } else { out.trim() }}" } }
+        if code != 0 && !c.may_fail { fail StartupError { said: "`${std.text.join(c.argv, " ")}` failed: ${if out.trim() == "" { "exit code $code" } else { out.trim() }}" } }
     }
 }
 /// How it ended, and everything it said.

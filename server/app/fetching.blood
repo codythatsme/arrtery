@@ -37,8 +37,8 @@ pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, n
             let tidying = fork { clear_up(old, home) }
             while TaskSignals.open() {
                 let new = try { hire(known)? } catch {
-                    native.DbError { said, .. } => { log_error("Looking for connections: $said"); [] }
-                    arrtery.Problem { said, .. } => { log_error("Looking for connections: $said"); [] }
+                    native.DbError { said, .. } => { log_error("Loading connections failed: $said"); [] }
+                    arrtery.Problem { said, .. } => { log_error("Loading connections failed: $said"); [] }
                 }
                 for c in new {
                     let (id, source) = (c.connection.id.n, is_source(c))
@@ -49,8 +49,8 @@ pub fn fetch_things(home: str, development: bool) needs { native.C, native.Db, n
                 // Empty folders are looked for once a day, as soon as somebody has said where.
                 if !DryRun.only() && Now.seconds() >= swept + 86_400 && !DownloadFolders.folders().is_empty() {
                     swept = Now.seconds()
-                    let n = clear_husks() catch { arrtery.Problem { said, .. } => { log_error("Looking for empty folders: $said"); 0 } }
-                    if n > 0 { log_info("$n empty folders of downloads that are long over are gone.") }
+                    let n = clear_husks() catch { arrtery.Problem { said, .. } => { log_error("Removing empty folders failed: $said"); 0 } }
+                    if n > 0 { log_info("Removed $n empty folders of old downloads") }
                 }
                 // Whoever connects something tells the crew. The rest is for what nobody told.
                 if !TaskSignals.rest(CREW, if development { 2_000 } else { 60_000 }) { break }
@@ -79,7 +79,7 @@ fn keep_source(id: u64, home: str, development: bool) needs { native.Db, Outside
     while on && TaskSignals.open() {
         try { on = keep_source_once(id, home, development)? } catch {
             native.DbError { said, .. } | ApiError { said, .. } | arrtery.Problem { said, .. } => {
-                log_error("A source cannot be asked: $said")
+                log_error("Searching a site failed: $said")
                 on = TaskSignals.rest("source $id", 30_000)
             }
         }
@@ -96,7 +96,7 @@ fn keep_downloader(id: u64, home: str, development: bool) needs { native.C, nati
     while on && TaskSignals.open() {
         try { on = keep_downloader_once(id, home, development)? } catch {
             native.DbError { said, .. } | ApiError { said, .. } | arrtery.Problem { said, .. } => {
-                log_error("A downloader cannot be looked after: $said")
+                log_error("Polling a downloader failed: $said")
                 on = TaskSignals.rest("downloader $id", 30_000)
             }
         }

@@ -27,7 +27,7 @@ class PlexTv:
     def __init__(self, mock):
         self.mock = mock
         self.pins, self.tokens = {}, {TOKEN: PEOPLE[0]}
-        self.wishes = []                # (who, title, when), newest last
+        self.watchlist = []                # (who, title, when), newest last
         self.nameless = set()           # titles that nobody has put outside ids to yet
         self.pin_count = 700_000_000
 
@@ -55,12 +55,12 @@ class PlexTv:
             p["authToken"] = self.token(who)
         return len(hit)
 
-    def wish(self, who, title):
-        self.unwish(who, title)
-        self.wishes.append((who, title, self.mock.now()))
+    def add_to_watchlist(self, who, title):
+        self.remove_from_watchlist(who, title)
+        self.watchlist.append((who, title, self.mock.now()))
 
-    def unwish(self, who, title):
-        self.wishes = [w for w in self.wishes if not (w[0] is who and w[1] is title)]
+    def remove_from_watchlist(self, who, title):
+        self.watchlist = [w for w in self.watchlist if not (w[0] is who and w[1] is title)]
 
     def answer(self, r, refuse):
         host = r.host or "plex.tv"
@@ -131,7 +131,7 @@ class PlexTv:
 
     def list_of(self, who):
         """Newest first."""
-        return [t for w, t, _ in reversed(self.wishes) if w is who]
+        return [t for w, t, _ in reversed(self.watchlist) if w is who]
 
     def card(self, t, full=False):
         kind = "movie" if t.kind == "film" else "show"
@@ -162,11 +162,11 @@ class PlexTv:
             if not title:
                 return as_json({"error": "Not Found", "statusCode": 404}, 404)
             if bits[3:] == ["userState"]:
-                when = next((at for w, t, at in self.wishes if w is who and t is title), None)
+                when = next((at for w, t, at in self.watchlist if w is who and t is title), None)
                 return as_json({"MediaContainer": {"size": 1, "UserState": dict({"ratingKey": self.key(title), "type": "movie", "viewCount": 0}, **({"watchlistedAt": int(when)} if when else {}))}})
             return as_json({"MediaContainer": {"offset": 0, "totalSize": 1, "identifier": "tv.plex.provider.discover", "size": 1, "Metadata": [self.card(title, True)]}})
         if bits[0] == "actions" and r.method == "PUT" and title:
-            (self.wish if bits[1] == "addToWatchlist" else self.unwish)(who, title)
+            (self.add_to_watchlist if bits[1] == "addToWatchlist" else self.remove_from_watchlist)(who, title)
             return as_json({"MediaContainer": {"size": 0}})
         return None
 
@@ -193,7 +193,7 @@ class PlexTv:
         which = FEEDS.get(r.path.strip("/"))
         if refuse or not which:
             return Reply(404, "Not Found")
-        wishes = [w for w in reversed(self.wishes) if bool(w[0].get("owner")) == (which == "mine")][:50]     # a feed is never the whole list
+        entries = [w for w in reversed(self.watchlist) if bool(w[0].get("owner")) == (which == "mine")][:50]     # a feed is never the whole list
         name = "My Watchlist" if which == "mine" else "Friends' Watchlist"
         # Real feeds miss ids now and then. Here the films with a foreign title have no tmdb id.
         ids = lambda t: [g["id"] for g in guids(t) if not (g["id"].startswith("tmdb") and t.original != t.title)]
@@ -201,10 +201,10 @@ class PlexTv:
         if r.arg("format") == "json":
             return as_json({"title": name, "links": {"self": "https://rss.plex.tv{}?format=json".format(r.path)}, "description": name, "category": name, "items": [
                 {"title": label(t), "pubDate": rfc822(at), "link": self.card(t)["publicPagesURL"], "guids": ids(t), "description": t.about, "category": "movie" if t.kind == "film" else "show",
-                 "credits": [{"credit": n, "role": "actor"} for n in t.cast], "thumbnail": {"url": self.card(t)["Image"][0]["url"]}, "keywords": [g.lower() for g in t.genres]} for _, t, at in wishes]})
+                 "credits": [{"credit": n, "role": "actor"} for n in t.cast], "thumbnail": {"url": self.card(t)["Image"][0]["url"]}, "keywords": [g.lower() for g in t.genres]} for _, t, at in entries]})
         items = "".join('<item><title>{}</title><pubDate>{}</pubDate><link>{}</link><description>{}</description><category>{}</category>{}<guid isPermaLink="false">{}</guid></item>'.format(
             escape(label(t)), rfc822(at), self.card(t)["publicPagesURL"], escape(t.about), "movie" if t.kind == "film" else "show",
-            "".join('<media:credit role="actor">{}</media:credit>'.format(n) for n in t.cast), ids(t)[0] if t.kind == "film" else ids(t)[-1]) for _, t, at in wishes)
+            "".join('<media:credit role="actor">{}</media:credit>'.format(n) for n in t.cast), ids(t)[0] if t.kind == "film" else ids(t)[-1]) for _, t, at in entries)
         return as_xml('<rss xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0"><channel><title>{}</title><link>https://watch.plex.tv/watchlist</link><description>{}</description>{}</channel></rss>'.format(
             escape(name), escape(name), items), kind="application/rss+xml; charset=utf-8")
 

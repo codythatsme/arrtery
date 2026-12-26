@@ -12,14 +12,14 @@ const MOST_AT_ONCE: u64 = 3
 pub fn Download.waits_for_a_word(o: Download) -> bool { o.is_locked() || o.is_asking() }
 
 /// True when nothing we can hope for is coming of this download for now, so that another may start beside it.
-pub fn stuck(o: Download, downloader_statuss: Vec<DownloaderStatus>, now: u64) -> bool {
+pub fn stuck(o: Download, downloader_statuses: Vec<DownloaderStatus>, now: u64) -> bool {
     // Not seen is not gone. And what is finished only waits for us.
     if !o.is_live() || o.absent > 0 { return false }
     let wait = patience(o.urgency).beside
     match o.stage {
         .Asked => {
             // Standing in line for a downloader that works is not being stuck.
-            downloader_statuss.any({ d => d.id == o.downloader && d.problem.is_some() }) && now - std.num.min(now, o.made) > wait
+            downloader_statuses.any({ d => d.id == o.downloader && d.problem.is_some() }) && now - std.num.min(now, o.made) > wait
         }
         .Held => {
             // An answer may take days. Whoever waits for the unit should not.
@@ -35,14 +35,14 @@ pub fn stuck(o: Download, downloader_statuss: Vec<DownloaderStatus>, now: u64) -
 /// When a download that does not move from now on will count as stuck.
 pub fn stuck_at(o: Download) -> u64 { (if o.stage == .Asked { o.made } else { o.moved }) + patience(o.urgency).beside + 1 }
 /// True when nothing that was started for the unit is getting anywhere.
-pub fn needs_more(unit: UnitId, running: Vec<Download>, downloader_statuss: Vec<DownloaderStatus>, now: u64) -> bool {
+pub fn needs_more(unit: UnitId, running: Vec<Download>, downloader_statuses: Vec<DownloaderStatus>, now: u64) -> bool {
     let mine = running.filter({ o => o.is_live() && o.units.contains(unit) })
     let idle = mine.filter({ o => o.waits_for_a_word() })
     // Those came whole and cost all of their size, so the next one has to wait as after any that was no good.
     let last: u64 = 0
     for o in idle { last = std.num.max(last, o.moved) }
     if now < std.u64.saturating_add(last, pause_after(idle.len())) { return false }
-    mine.len() - idle.len() < MOST_AT_ONCE && mine.all({ o => stuck(o, downloader_statuss, now) })
+    mine.len() - idle.len() < MOST_AT_ONCE && mine.all({ o => stuck(o, downloader_statuses, now) })
 }
 
 /// The first downloader, in the owner's download, that takes this kind and has not failed with this very post.
@@ -52,7 +52,7 @@ pub fn needs_more(unit: UnitId, running: Vec<Download>, downloader_statuss: Vec<
 /// Whether there is room in the line of the one it answers is for whoever asks.
 pub fn downloader_status_for(b: SearchContext, running: Vec<Download>, prints: Vec<str>, kind: str, units: Vec<UnitId>, any: bool) -> Option<ConnectionId> {
     let waiting: Option<ConnectionId> = .None
-    for d in b.downloader_statuss {
+    for d in b.downloader_statuses {
         if !d.accepts.contains(kind) || !d.met { continue }
         if b.tried.any({ t => t.rules_out(prints, d.id, units, b.now) }) { continue }
         if running.any({ o => o.downloader == d.id && share_print(o.prints, prints) }) { continue }
@@ -73,18 +73,18 @@ pub struct StartedDownloads {
 /// `verdicts` are what `decide` made of the same context and candidates.
 pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Vec<Verdict>) -> StartedDownloads needs { DownloadStore, Sources } fails { arrtery.Problem } {
     let done = StartedDownloads {}
-    for d in b.downloader_statuss {
+    for d in b.downloader_statuses {
         if !d.met { done.problems.push(d.problem.clone() ?? arrtery.Problem { cause: .Turn, said: "Checking downloaders" }) }
     }
     let left = verdicts.filter({ v => v.good() })
     let running = DownloadStore.running(.None)?
-    let needed = b.needed.filter({ u => needs_more(u, running, b.downloader_statuss, b.now) })
+    let needed = b.needed.filter({ u => needs_more(u, running, b.downloader_statuses, b.now) })
     loop {
         let picks = choose(left, needed)
         let .Some(v) = picks.get_view(0) else { break }
         let (at, units, replaces, holds) = (v.at, v.units.clone(), v.replaces, v.of)
         left.retain({ x => x.at != at })
-        if replaces && !units.all({ u => needs_more(u, running, b.downloader_statuss, b.now) }) { continue }
+        if replaces && !units.all({ u => needs_more(u, running, b.downloader_statuses, b.now) }) { continue }
         let c = candidates[at].clone()
         if b.waits_for_first(c.offer.kind) {
             for u in units { if !done.left.contains(u) { done.left.push(u) } }
@@ -123,7 +123,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         // A source may take a minute to answer. Whatever was settled, stopped or ordered in it counts.
         running = DownloadStore.running(.None)?
         b.tried = DownloadStore.tried(b.title.id)?
-        needed.retain({ u => needs_more(u, running, b.downloader_statuss, b.now) && !b.came(u, running) })
+        needed.retain({ u => needs_more(u, running, b.downloader_statuses, b.now) && !b.came(u, running) })
         let .Some(payload) = move got else { continue }
         // Only now does anybody know how large it is. A list may say anything, or nothing.
         let real = c.of_size(payload.bytes)
@@ -138,7 +138,7 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
             needed.retain({ u => !units.contains(u) })
             continue
         }
-        if !units.all({ u => if replaces { needs_more(u, running, b.downloader_statuss, b.now) } else { needed.contains(u) } }) { continue }
+        if !units.all({ u => if replaces { needs_more(u, running, b.downloader_statuses, b.now) } else { needed.contains(u) } }) { continue }
         for p in payload.prints {
             if !known.contains(p) { known.push(p.clone()) }
         }
@@ -161,18 +161,18 @@ pub fn order_best(mut b: SearchContext, candidates: Vec<Candidate>, verdicts: Ve
         // `.None`: somebody was a moment faster, whether they ordered something or ruled this out.
         if DownloadStore.open(download, payload, beside, told_people(download, .Ordered, "{it}: found, on its way", b.now))? is .Some(id) {
             done.downloads.push(id)
-            for d in mut b.downloader_statuss { if d.id == downloader_status { d.room -= std.num.min(d.room, 1) } }
+            for d in mut b.downloader_statuses { if d.id == downloader_status { d.room -= std.num.min(d.room, 1) } }
             done.left.retain({ u => !units.contains(u) })
             if b.space is .Some(s) { b.space = .Some(s.with(download.bytes)) }
             needed.retain({ u => !units.contains(u) })
         }
         running = DownloadStore.running(.None)?
-        needed.retain({ u => needs_more(u, running, b.downloader_statuss, b.now) })
+        needed.retain({ u => needs_more(u, running, b.downloader_statuses, b.now) })
     }
     done
 }
-fn SearchContext.line_is_full(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuss.any({ d => d.id == downloader_status && d.room == 0 }) }
-fn SearchContext.works(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuss.any({ d => d.id == downloader_status && d.problem is .None }) }
+fn SearchContext.line_is_full(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.room == 0 }) }
+fn SearchContext.works(b: SearchContext, downloader_status: ConnectionId) -> bool { b.downloader_statuses.any({ d => d.id == downloader_status && d.problem is .None }) }
 fn Candidate.of_size(c: Candidate, bytes: u64) -> Candidate { if bytes == 0 { c.clone() } else { Candidate { offer: arrtery.Offer { bytes, ..c.offer.clone() }, ..c.clone() } } }
 /// Whether what was opened is not the size that was offered, and that size will not do. A tenth more or less is only
 /// another way of counting.
@@ -267,7 +267,7 @@ pub fn download_this(b: SearchContext, c: Candidate, units: Vec<UnitId>, instead
     let running = DownloadStore.running(.None)?
     // It is on its way already.
     if running.any({ o => o.is_live() && share_print(o.prints, known) && shares_unit(o, units) }) { return done }
-    let able = b.downloader_statuss.filter({ d => d.accepts.contains(payload.kind) && d.met && !running.any({ o => o.downloader == d.id && share_print(o.prints, known) }) })
+    let able = b.downloader_statuses.filter({ d => d.accepts.contains(payload.kind) && d.met && !running.any({ o => o.downloader == d.id && share_print(o.prints, known) }) })
     let downloader_status = able.find({ d => d.problem is .None }) ?? able.get_cloned(0) ?? {
         done.problems.push(arrtery.Problem { cause: .Setup, said: "No downloader available for this" })
         return done

@@ -75,22 +75,22 @@ test "what is finished is shared for as long as is fair, and then it goes, and o
 }
 fn at_of(home: str, id: str, name: str) -> str { "$home/torrents/transmission/arrtery/Copperwing 2025 $id.[$id]/Copperwing.2025.$name.1080p.WEB-DL-TRIAL.mkv" }
 
-test "a site's rules go before the owner's wish to share little, and what was meant travels with the torrent" {
+test "a site's rules go before the owner's setting to share little, and what was meant travels with the torrent" {
     let cases: Vec<(str, str, str, str)> = [
-        // Which wish, version and tracker, and what the label says. Tide Pool asks for three days, or as much as was taken.
-        ("None", "4.1.0", "1", "share until 1.000 or 259200 s")
-        ("None", "4.1.0", "2", "share until 0.000 or 0 s")
+        // Seeding setting, version and tracker, and what the label says. Tide Pool asks for three days, or as much as was taken.
+        ("none", "4.1.0", "1", "share until 1.000 or 259200 s")
+        ("none", "4.1.0", "2", "share until 0.000 or 0 s")
         ("", "3.00", "2", "share until 1.000 or 1209600 s")
-        ("Forever", "4.0.6", "1", "share until somebody stops it")
-        ("Set in Transmission", "4.0.6", "2", "share until Transmission says so")
+        ("forever", "4.0.6", "1", "share until somebody stops it")
+        ("client", "4.0.6", "2", "share until Transmission says so")
     ]
     provide { std.sys.Host, native.C } {
         let (python, base) = mock.open(EVENING.to_vec())?
         defer python.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
-            for (watchlist_item, version, site, label) in cases {
+            for (seeding, version, site, label) in cases {
                 mock.tell(base, "transmission", "{\"seconds\": 6, \"version\": \"$version\", \"forget\": 1}")?
-                provide { Transmission(with(config_for(base), "share", watchlist_item)) } {
+                provide { Transmission(with(config_for(base), "share", seeding)) } {
                     let o = download(base, "k3-1", site, "one")?
                     // What a source passes on. The mock one asks for this at Tide Pool.
                     if site == "1" { o.payload.extras = torrents.Owed { ratio: .Some(1_000), seconds: .Some(259_200) }.extras() }

@@ -55,7 +55,7 @@ class DevRun(unittest.TestCase):
         said, _ = p.communicate(timeout=20)
         self.assertEqual(p.returncode, 0, said)
         self.assertIn("http://localhost:{}".format(port), said)
-        self.assertIn("arrtery has stopped", said)
+        self.assertIn("arrtery stopped", said)
         for told in ("http://127.0.0.1:{}/newznab".format(mock), "mock-newznab-key", "http://127.0.0.1:{}/sabnzbd".format(mock), "mock-sabnzbd-key", os.path.join(folder, "mock", "media")):
             self.assertIn(told, said)
 

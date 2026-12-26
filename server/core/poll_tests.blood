@@ -88,11 +88,11 @@ fn Bench.end(move b: Bench) -> () {
     std.sync.Shared.release_mutex(move lib)
 }
 /// One arrtery: its book, the time it thinks it is, and what it was last told.
-struct Mind { me: str, now: u64 = JAN, pages: MemoryDownloads, downloader_statuss: Vec<DownloaderStatus>, hands: PollResult, lends: PollResult, space: Option<Space> = .None }
+struct Mind { me: str, now: u64 = JAN, pages: MemoryDownloads, downloader_statuses: Vec<DownloaderStatus>, hands: PollResult, lends: PollResult, space: Option<Space> = .None }
 fn a_mind(me: str) -> Mind {
     Mind {
         me: me.clone(), pages: MemoryDownloads {}, hands: PollResult {}, lends: PollResult {},
-        downloader_statuss: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }, DownloaderStatus { id: LENDS, accepts: [fake_torrents.KIND.clone()], met: true }],
+        downloader_statuses: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }, DownloaderStatus { id: LENDS, accepts: [fake_torrents.KIND.clone()], met: true }],
     }
 }
 /// The outside world moves on by one, and both downloaders are looked at.
@@ -110,10 +110,10 @@ fn Bench.look(b: Bench, mut m: Mind) -> () {
     }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
-    m.downloader_statuss[0].problem = m.hands.problem.clone()
-    m.downloader_statuss[1].problem = m.lends.problem.clone()
-    if m.hands.met { m.downloader_statuss[0].met = true }
-    if m.lends.met { m.downloader_statuss[1].met = true }
+    m.downloader_statuses[0].problem = m.hands.problem.clone()
+    m.downloader_statuses[1].problem = m.lends.problem.clone()
+    if m.hands.met { m.downloader_statuses[0].met = true }
+    if m.lends.met { m.downloader_statuses[1].met = true }
 }
 
 enum Deed { Lost { removed: bool }, Password { word: str }, Stop, Disconnect, Hurry { unit: UnitId } }
@@ -158,7 +158,7 @@ fn Bench.chase(b: Bench, mut m: Mind, units: Vec<UnitId>, offers: Vec<(str, arrt
     for i in 0..context.units.len() { context.units[i].id = u(i + 1) }
     context.needed = units.filter({ x => !have.contains(x) })
     context.now = m.now
-    context.downloader_statuss = m.downloader_statuss.clone()
+    context.downloader_statuses = m.downloader_statuses.clone()
     context.tried = m.pages.tried(TitleId { n: 1 })
     context.space = m.space
     let all: Vec<Candidate> = []
@@ -297,10 +297,10 @@ test "a paused downloader is said at the next look, blames no post, lets another
     b.turn(mut m)
     std.sync.Shared.with_mutex(b.client) { mut c => c.paused = true }
     for _ in 0..200 { b.turn(mut m) }
-    assert m.downloader_statuss[0].problem is .Some(s) && s.cause == .Paused
-    assert !needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now)       // an hour and a half is not long for something that can wait
+    assert m.downloader_statuses[0].problem is .Some(s) && s.cause == .Paused
+    assert !needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now)       // an hour and a half is not long for something that can wait
     m.pages.downloads[0].urgency = .Now
-    assert needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now)        // for tonight's episode it is
+    assert needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now)        // for tonight's episode it is
     m.pages.downloads[0].urgency = .Soon
     assert m.pages.tried(TitleId { n: 1 }).is_empty() && m.end(1) is .None
     std.sync.Shared.with_mutex(b.client) { mut c => c.paused = false }
@@ -328,7 +328,7 @@ test "days without the downloader's disk, then without the library: nothing is j
     assert m.end(1) is .None && b.left() == 1
     assert m.download(1).last_problem is .Some(h) && h.said == "The library does not exist"
     // It is finished and only waits for us, so nothing else is fetched in its place.
-    assert !needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now)
+    assert !needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now)
     std.sync.Shared.with_mutex(b.lib) { mut l => l.away = false }
     for _ in 0..3 { b.turn(mut m) }
     b.end()
@@ -363,7 +363,7 @@ test "one job removed by hand is believed after three looks; everything gone at 
     assert m.hands.lost.len() == 2 && m.said(.Question).len() == 2
     assert questions(m.pages.downloads) == [Question.Vanished { downloader: HANDS, downloads: [DownloadId { n: 1 }, DownloadId { n: 3 }] }]
     // Nothing is fetched in their place, and a new job showing up there does not decide it either.
-    assert !needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now + 90 * DAY)
+    assert !needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now + 90 * DAY)
     let _ = m.write("good-4", [u(4)], HANDS, 1)
     for _ in 0..10 { b.turn(mut m) }
     assert m.end(ids[0]) is .None && m.end(ids[2]) is .None && m.hands.lost.len() == 2
@@ -459,12 +459,12 @@ test "a clock that is set forward gives no download a rival" {
     b.look(mut m)
     b.look(mut m)
     m.now += 21 * DAY
-    let before = needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now)
+    let before = needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now)
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
     provide { DownloadStore.Memory(pages) } { clock_moved(HANDS, 21 * DAY, m.now) ?? () }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
-    let after = needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now)
+    let after = needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now)
     b.end()
     assert before && !after && m.download(1).is_live()
 }
@@ -587,7 +587,7 @@ test "a locked post keeps its data while another is tried, and opens when the pa
         let _ = b.chase(mut m, [u(1)], [hands("locked-1")])
         b.turn(mut m)
     }
-    assert m.end(1) is .None && needs_more(u(1), m.pages.downloads, m.downloader_statuss, m.now)
+    assert m.end(1) is .None && needs_more(u(1), m.pages.downloads, m.downloader_statuses, m.now)
     assert m.said(.Question) == ["Harbour Lights, season 1, episode 1: password needed"]
     assert questions(m.pages.downloads) == [Question.Password { download: DownloadId { n: 1 }, post: "locked-1" }]
     m.owner(.Password { word: "wrong" })
@@ -715,7 +715,7 @@ test "a better copy is fetched although there is one, and never twice at once" {
     context.needed = []
     context.advanced.replace_by_itself = true
     context.have = [a_file(1, [u(1)], .P720)]
-    context.downloader_statuss = m.downloader_statuss.clone()
+    context.downloader_statuses = m.downloader_statuses.clone()
     let offers: Vec<(str, arrtery.Payload)> = [hands("good-1"), hands("good-2")]
     let all = offers.map({ o => {
         let c = a_post(o.0, [u(1)])
@@ -857,7 +857,7 @@ test "a job that comes back after we were done with it is let go again; one we k
 test "after the book was put back to an older day, no download gets the number of a job that is still there" {
     let b = Bench.new()
     let m = a_mind("a1")
-    for i in 0..2 { m.downloader_statuss[i].met = false }              // arrtery has only just started
+    for i in 0..2 { m.downloader_statuses[i].met = false }              // arrtery has only just started
     std.sync.Shared.with_mutex(b.client) { mut c => c.items.push(fakes.Item { id: "a1-1", title: "old", payload: fakes.payload("good-old"), got: 3 }) }
     let early = b.chase(mut m, [u(1)], [hands("good-new")])
     assert early.downloads.is_empty() && early.problems.len() == 2 && m.pages.downloads.is_empty()
@@ -873,14 +873,14 @@ test "after the book was put back to an older day, no download gets the number o
 test "a downloader that does not answer is not met, and one whose queue is paused is" {
     let b = Bench.new()
     let m = a_mind("a1")
-    for i in 0..2 { m.downloader_statuss[i].met = false }
+    for i in 0..2 { m.downloader_statuses[i].met = false }
     std.sync.Shared.with_mutex(b.client) { mut c => c.hidden = true }
     b.look(mut m)
-    assert !m.downloader_statuss[0].met && m.downloader_statuss[1].met
+    assert !m.downloader_statuses[0].met && m.downloader_statuses[1].met
     std.sync.Shared.with_mutex(b.client) { mut c => { c.hidden = false; c.paused = true } }
     b.look(mut m)
     b.end()
-    assert m.downloader_statuss[0].met
+    assert m.downloader_statuses[0].met
 }
 test "what the owner stops is let go and not tried again" {
     let b = Bench.new()
@@ -920,7 +920,7 @@ test "sources: rubbish is remembered, silence is not held against a post" {
 test "when no downloader can work, one download keeps its place; a second waits for one that can" {
     let b = Bench.new()
     let m = a_mind("a1")
-    m.downloader_statuss[0].problem = .Some(arrtery.Problem { cause: .Offline, said: "no answer" })
+    m.downloader_statuses[0].problem = .Some(arrtery.Problem { cause: .Offline, said: "no answer" })
     let one = b.chase(mut m, [u(1)], [hands("good-1"), hands("good-2")])
     assert one.downloads.len() == 1 && m.download(1).downloader == HANDS
     m.now += DAY
@@ -933,17 +933,17 @@ test "when no downloader can work, one download keeps its place; a second waits 
 test "in the first moments nobody gets what is the turn of somebody who was not looked at yet" {
     let b = Bench.new()
     let m = a_mind("a1")
-    m.downloader_statuss[0].met = false
+    m.downloader_statuses[0].met = false
     let offers: Vec<(str, arrtery.Payload)> = [hands("good-1"), lends("swarm:ep", 1)]
     let early = b.chase(mut m, [u(1)], offers)
     assert early.downloads.is_empty() && early.left == [u(1)]
-    m.downloader_statuss[0].met = true
+    m.downloader_statuses[0].met = true
     assert b.chase(mut m, [u(1)], offers).downloads.len() == 1 && m.download(1).downloader == HANDS
     b.end()
     // One that does not answer is not waited for.
     let c = Bench.new()
     let n = a_mind("a1")
-    n.downloader_statuss[0] = DownloaderStatus { met: false, problem: .Some(arrtery.Problem { cause: .Offline, said: "no answer" }), ..n.downloader_statuss[0].clone() }
+    n.downloader_statuses[0] = DownloaderStatus { met: false, problem: .Some(arrtery.Problem { cause: .Offline, said: "no answer" }), ..n.downloader_statuses[0].clone() }
     assert c.chase(mut n, [u(1)], offers).downloads.len() == 1 && n.download(1).downloader == LENDS
     c.end()
 }
@@ -968,7 +968,7 @@ test "what is missing at one downloader is asked of the next, and what is broken
     for broken in [false, true] {
         let b = Bench.new()
         let m = a_mind("a1")
-        m.downloader_statuss[1].accepts.push(fakes.KIND.clone())
+        m.downloader_statuses[1].accepts.push(fakes.KIND.clone())
         let offers: Vec<(str, arrtery.Payload)> = [hands(if broken { "half-1" } else { "dead-1" })]
         for _ in 0..6 {
             let _ = b.chase(mut m, [u(4)], offers)

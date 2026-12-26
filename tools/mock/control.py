@@ -384,12 +384,12 @@ def watched(mock, method, rest, ask):
 def watchlist(mock, method, rest, ask):
     if method == "POST":
         wanted = title(mock, ask.get("title"))
-        mock.plextv.wish(who(mock, ask), wanted)
+        mock.plextv.add_to_watchlist(who(mock, ask), wanted)
         if "nameless" in ask:
             (mock.plextv.nameless.add if yes(ask["nameless"]) else mock.plextv.nameless.discard)(wanted)
     if method == "DELETE":
-        mock.plextv.unwish(who(mock, ask), title(mock, ask.get("title")))
-    return [{"who": w["key"], "title": t.key, "at": iso(at)} for w, t, at in mock.plextv.wishes]
+        mock.plextv.remove_from_watchlist(who(mock, ask), title(mock, ask.get("title")))
+    return [{"who": w["key"], "title": t.key, "at": iso(at)} for w, t, at in mock.plextv.watchlist]
 
 
 def signin(mock, method, rest, ask):
@@ -529,7 +529,7 @@ def liven(mock, films, tv):
     mock.plex.library.play(mock.person("teodor"), c.unit("two-moons"), {"at": 4000, "player": "Phone", "product": "Phone App", "away": True, "delivery": "convert", "sound": "convert", "kbps": 3000, "why": "The connection is too slow for the original"})
     mock.jellyfin.library.play(mock.person("sunniva"), c.unit("paper-comets/s02e03"), {"at": 300, "player": "Bedroom", "product": "Jellyfin Web", "paused": True})
     for name, key in (("imke", "marrow-and-tin"), ("sunniva", "moth-department"), ("mirele", "grandmother-moon"), ("rowan", "tidewater-office"), ("teodor", "tomorrows-bread")):
-        mock.plextv.wish(mock.person(name), c.title(key))
+        mock.plextv.add_to_watchlist(mock.person(name), c.title(key))
     for i, p in enumerate(mock.posts):
         if i % 17 == 3:
             p.trouble = "dead" if i % 2 else "damaged"

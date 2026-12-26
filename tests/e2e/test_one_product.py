@@ -1,5 +1,5 @@
 """All of arrtery in one evening, in a real browser: a film whose Usenet uploads are gone comes as a torrent and gets its
-subtitles, somebody watches it, a friend wishes for a show, a name could be two films, a show is counted in two ways, and an
+subtitles, somebody watches it, a friend requests a show, a name could be two films, a show is counted in two ways, and an
 episode airs and arrives by itself."""
 import os
 import unittest

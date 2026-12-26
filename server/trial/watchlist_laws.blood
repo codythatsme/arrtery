@@ -1,22 +1,22 @@
 namespace trial
 
 /// People and their watchlists. `who` and `what` are numbers: the first person is the owner, and there are 35 things.
-pub shareable service Wishers {
-    fn watchlist_item(who: u32, what: u32) -> ()
-    fn unwish(who: u32, what: u32) -> ()
+pub shareable service Watchlists {
+    fn add(who: u32, what: u32) -> ()
+    fn remove(who: u32, what: u32) -> ()
 }
 
-fn wishes(law: str) -> Vec<arrtery.WatchlistItem> needs { arrtery.Watchlist, Stage } fails { Broken } {
-    try { arrtery.Watchlist.wishes()? } catch { s => { let s = hushed(s)?; fail broken(law, s.said) } }
+fn items(law: str) -> Vec<arrtery.WatchlistItem> needs { arrtery.Watchlist, Stage } fails { Broken } {
+    try { arrtery.Watchlist.items()? } catch { s => { let s = hushed(s)?; fail broken(law, s.said) } }
 }
-fn no_wishes() -> Option<arrtery.Problem> needs { arrtery.Watchlist } { try { let _ = arrtery.Watchlist.wishes()?; .None } catch { s => .Some(s) } }
+fn watchlist_problem() -> Option<arrtery.Problem> needs { arrtery.Watchlist } { try { let _ = arrtery.Watchlist.items()?; .None } catch { s => .Some(s) } }
 
-pub fn requests() needs { arrtery.Watchlist, Stage, Wishers } fails { Broken } {
-    if wishes("nobody wanting anything is an empty list")?.len() != 0 { fail broken("nobody wanting anything is an empty list", "something") }
-    Wishers.watchlist_item(0, 0)
-    Wishers.watchlist_item(1, 0)
-    Wishers.watchlist_item(1, 1)
-    let some = wishes("everything wanted is listed")?
+pub fn requests() needs { arrtery.Watchlist, Stage, Watchlists } fails { Broken } {
+    if items("nobody wanting anything is an empty list")?.len() != 0 { fail broken("nobody wanting anything is an empty list", "something") }
+    Watchlists.add(0, 0)
+    Watchlists.add(1, 0)
+    Watchlists.add(1, 1)
+    let some = items("everything wanted is listed")?
     if some.len() != 3 { fail broken("everything wanted is listed", "${some.len()} of 3") }
     unique("every watchlist item has a key of its own", [w.key.clone() for w in some])?
     let people: Set<str> = Set.new()
@@ -26,29 +26,29 @@ pub fn requests() needs { arrtery.Watchlist, Stage, Wishers } fails { Broken } {
         people.insert(w.who.id.clone())
     }
     if people.len() != 2 { fail broken("a watchlist item says whose it is", "${people.len()} people, not 2") }
-    if wishes("the same watchlist item is the same watchlist item")? != some { fail broken("the same watchlist item is the same watchlist item", "something changed by itself") }
+    if items("the same watchlist item is the same watchlist item")? != some { fail broken("the same watchlist item is the same watchlist item", "something changed by itself") }
 
-    Wishers.unwish(1, 0)
-    let left = wishes("what is taken back is gone, and nothing else")?
+    Watchlists.remove(1, 0)
+    let left = items("what is taken back is gone, and nothing else")?
     if left.len() != 2 || left.any({ w => !some.contains(w) }) { fail broken("what is taken back is gone, and nothing else", "$left") }
 
-    for what in 2u32..35 { Wishers.watchlist_item(0, what) }
-    let many = wishes("a long list is whole")?
+    for what in 2u32..35 { Watchlists.add(0, what) }
+    let many = items("a long list is whole")?
     if many.len() != 35 { fail broken("a long list is whole", "${many.len()} of 35") }
     Stage.stumble(true)
-    let torn = try arrtery.Watchlist.wishes()
+    let torn = try arrtery.Watchlist.items()
     Stage.stumble(false)
     match torn {
         .Ok(l) => if l.len() != 35 { fail broken("everything, or a failure", "${l.len()} of 35") }
         .Err(s) => { let _ = hushed(s)? }
     }
     Stage.hide(true)
-    let blind = no_wishes()
+    let blind = watchlist_problem()
     Stage.hide(false)
     refused("a service that cannot be reached says so", blind, .Offline)?
     Stage.refuse(true)
-    let shut = no_wishes()
+    let shut = watchlist_problem()
     Stage.refuse(false)
     refused("a key that is not taken is said to be one", shut, .Login)?
-    if wishes("trouble passes")?.len() != 35 { fail broken("trouble passes", "something is missing") }
+    if items("trouble passes")?.len() != 35 { fail broken("trouble passes", "something is missing") }
 }

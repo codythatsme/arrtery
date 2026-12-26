@@ -1,4 +1,4 @@
-/// One list of wishes, such as the watchlists of the owner and their friends. `core` says what a look at it means, and
+/// One watchlist, such as the watchlists of the owner and their friends. `core` says what a look at it means, and
 /// `store.heed` writes down what comes of it; here is when to look.
 namespace app
 
@@ -11,7 +11,7 @@ const NAMED_AT_ONCE: u64 = 5
 
 fn leads() -> store.FactSources needs { Catalogues } { store.FactSources { films: Catalogues.lead(.Film), shows: Catalogues.lead(.Show) } }
 
-fn hear_wishes(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveStreams, Catalogues, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+fn follow_watchlist(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveStreams, Catalogues, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let (at, fails) = (0u64, 0u64)
     while v.goes_on()? {
         let ms = std.sys.Clock.now() / 1_000_000
@@ -19,7 +19,7 @@ fn hear_wishes(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveS
             store.asking(v.id, VERSION, Now.seconds())?
             // The names of a long list are asked for one by one.
             Deadline.have(180)
-            let r = try arrtery.Watchlist.wishes()
+            let r = try arrtery.Watchlist.items()
             store.asked(v.id)?
             match r {
                 .Ok(all) => {
@@ -30,7 +30,7 @@ fn hear_wishes(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveS
                     name_some(v)?
                 }
                 .Err(s) => {
-                    if is_stopping(s.said) { return }
+                    if s.cause == .Stopping { return }
                     fails += 1
                     let today = Now.seconds()
                     let wait = if s.cause == .Login { v.pace(LOCKED_MS, 5_000) } else { v.after_trouble(fails + 2, 3_600_000) }
@@ -56,10 +56,10 @@ fn pass_on(h: store.WatchlistReport) needs { LibrarySignals, ChangeFeed } {
     }
 }
 
-/// Wishes that say no more than a name: whoever knows what exists may know which one it is.
+/// Watchlist items that say no more than a name: whoever knows what exists may know which one it is.
 fn name_some(v: ConnectionConfig) needs { Catalogues, LibrarySignals, ChangeFeed, Now, native.Db } fails { native.DbError } {
     let now = Now.seconds()
-    for w in store.unnamed_wishes(v.id, now, NAMED_AT_ONCE)? {
+    for w in store.unresolved_items(v.id, now, NAMED_AT_ONCE)? {
         let kind = w.name.kind
         let found = match (try Catalogues.search(kind, words_for(kind, w.name.title, w.name.year))) {
             .Ok(f) => f.filter({ x => x.name.kind == kind })

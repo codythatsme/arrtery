@@ -21,13 +21,13 @@ fn learn(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, ActiveStrea
             match learn_all(v, names)? {
                 .Ok(_) => { fails = 0 }
                 .Err(s) => {
-                    if is_stopping(s.said) { return }
+                    if s.cause == .Stopping { return }
                     fails += 1
                     next = ms + v.after_trouble(fails + 3, 3_600_000)
                 }
             }
         } catch { native.DbError { said, .. } => {
-            log_error("Asking ${v.name} what it takes your videos for: $said")
+            log_error("Reading matches from ${v.name} failed: $said")
             next = std.sys.Clock.now() / 1_000_000 + 30_000
         } }
     }
@@ -37,7 +37,7 @@ fn learn(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, ActiveStrea
 fn learn_all(v: ConnectionConfig, names: bool) -> Result<u64, arrtery.Problem> needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     // Something in it may be more than arrtery can read. Then only that is left alone, and not the server.
     let what = "what ${v.id} has"
-    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(arrtery.Problem { cause: .Unclear, said: "Skipped, caused crashes" }) }
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(skipped()) }
     let (began, after, count): (u64, str, u64) = (Now.seconds(), "", 0)
     let b = core.path_mapping_of(store.all_videos()?)
     loop {

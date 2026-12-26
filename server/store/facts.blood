@@ -9,7 +9,7 @@ pub struct NewTitle {
     year: Option<u32> = .None
     ids: Vec<arrtery.Pair> = []
     home: Option<arrtery.Place> = .None
-    wished: bool = false                  // only because it is on a list. That is no word of the owner's
+    from_watchlist: bool = false                  // only because it is on a list. That is no word of the owner's
 }
 
 /// Makes the title, or answers the one we have already under one of these numbers.
@@ -18,7 +18,7 @@ pub fn add_title(n: NewTitle, now: u64) -> core.TitleId needs { native.Db } fail
 }
 fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64) -> core.TitleId needs { native.Db } fails { native.DbError } {
     if titled_by(mut tx, n.kind, n.ids)? is .Some(t) {
-        if !n.wished { forget_taken_out(mut tx, t)? }
+        if !n.from_watchlist { forget_taken_out(mut tx, t)? }
         // Taken out a while ago and wanted again.
         tx.run(sql"UPDATE title SET removed = NULL WHERE id = ${t.n} AND removed IS NOT NULL")?
         return t
@@ -30,7 +30,7 @@ fn add_title_in(mut tx: native.Tx, n: NewTitle, now: u64) -> core.TitleId needs 
     if n.name != "" { put_facts_row(mut tx, id, "", arrtery.Facts { name: arrtery.Name { kind: n.kind, title: n.name.clone(), year: n.year } }, false, now, 0)? }
     for p in n.ids { tx.run(sql"INSERT OR IGNORE INTO ident(title, catalogue, key, value) VALUES ($id, '', ${p.key}, ${p.value})")? }
     if n.kind == .Film { tx.run(sql"INSERT INTO unit(title) VALUES ($id)")? }
-    if !n.wished { forget_taken_out(mut tx, core.TitleId { n: id })? }
+    if !n.from_watchlist { forget_taken_out(mut tx, core.TitleId { n: id })? }
     core.TitleId { n: id }
 }
 

@@ -26,7 +26,7 @@ words! {
     Role { Source, Downloader, MediaServer, Requests, Subtitles, Notifier, Catalogue }
     Input { Text, Secret, Number, Switch, Choice }
     Status { Unwanted, NotOut, Wanted, Ordered, Fetching, Filing, Here, Suspect }
-    Cause { Turn, Supply, Paused, Storage, Login, Offline, Setup, Unclear }
+    Cause { Turn, Supply, Paused, Storage, Login, Offline, Setup, Unclear, Stopping, Skipped }
     Size { Small, Standard, Best }
     Delivery { Direct, Remuxed, Converted }
     TrackKind { Sound, Subtitles }
@@ -102,7 +102,9 @@ answers! {
     /// What a service wants said wherever its facts are used, word for word and with the link.
     Credit { said: String, link: String }
     /// `each`: it is asked of every one of `several`. That of the second is called "key.2".
-    Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String>, each: bool }
+    Setting { key: String, label: String, help: String, input: Input, needed: bool, options: Vec<ChoiceOption>, each: bool }
+    /// `id` is stored, `label` is shown.
+    ChoiceOption { id: String, label: String }
 
     Connections { connections: Vec<Connection> }
     /// `found`: what arrtery found out by itself about settings that were left empty. It is shown, and never sent back.
@@ -110,13 +112,13 @@ answers! {
         id: u64, part: String, name: String, role: Role, settings: Settings, #[serde(default)] found: BTreeMap<String, String>, problem: Option<Problem>,
         list: Option<ListOf>,
     }
-    /// Of a list of wishes: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
+    /// Of a watchlist: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
     /// are left alone because they were there before.
     ListOf { begin: String, passed: u64 }
     /// `name`: what a site calls itself.
     /// `waits`: what begins to come in as soon as this first downloader is connected, when that is much.
     Tried { ok: bool, said: String, hints: Vec<String>, field: Option<String>, list: Option<OnList>, waits: Option<String>, name: Option<String> }
-    /// How much is on a list of wishes now, how much of that the owner put there, and what of theirs is not here yet.
+    /// How much is on a watchlist now, how much of that the owner put there, and what of theirs is not here yet.
     /// `ask`: it is more than somebody expects to be fetched tonight.
     #[derive(Copy)]
     OnList { count: u64, yours: u64, films: u64, episodes: u64, about_bytes: u64, ask: bool }

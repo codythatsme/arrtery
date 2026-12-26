@@ -9,7 +9,7 @@ import urllib.request
 from clients import a_program
 from harness import WEB
 from test_fetching import Fetching
-from test_wishing import Wishes
+from test_watchlists import Watchlists
 
 
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
@@ -69,7 +69,7 @@ class Evening(Fetching):
 
 
 @unittest.skipUnless((WEB / "index.html").exists(), "the app is not built: ./dev build")
-class Together(Wishes):
+class Together(Watchlists):
     def test_a_yes_from_the_sofa_and_who_watches_what(self):
         self.api("POST", "/api/setup/step", {"at": "done"})
         plex = self.plex()
@@ -91,6 +91,6 @@ class Together(Wishes):
         self.assertEqual(self.asked_by("imke.osei")["approve"], "always")
 
 
-del Fetching, Wishes
+del Fetching, Watchlists
 if __name__ == "__main__":
     unittest.main()

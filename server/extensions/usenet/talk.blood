@@ -25,6 +25,7 @@ fn read_reply(line: [u8]) -> Option<Reply> {
     Away                                  // it cannot be reached, or has trouble of its own
     Wrong                                 // something about the settings: no TLS there, a certificate nobody vouches for
     Lost                                  // the connection broke. Another one may do
+    Stopping                              // arrtery is stopping
 }
 /// `inside`: it had let us in, and said so to a question about an article.
 @derive(Eq, Show) struct Barrier { why: Why, said: str, inside: bool = false }
@@ -105,11 +106,11 @@ fn quoted(said: str, s: Server) -> str {
     std.text.join(std.text.split_whitespace(out), " ")
 }
 /// No connection at all, or one that broke.
-fn barrier_of(s: arrtery.Problem) -> Barrier { Barrier { why: match s.cause { .Setup | .Login => .Wrong, _ => .Away }, said: s.said.clone() } }
+fn barrier_of(s: arrtery.Problem) -> Barrier { Barrier { why: match s.cause { .Setup | .Login => .Wrong, .Stopping => .Stopping, _ => .Away }, said: s.said.clone() } }
 
 /// For the core. `until`: when it is asked again.
 fn Barrier.problem(b: Barrier, until: u64) -> arrtery.Problem {
-    let cause: arrtery.Cause = match b.why { .Refused | .Shut => .Login, .Wrong => .Setup, .Crowded | .Spent | .Away | .Lost => .Offline }
+    let cause: arrtery.Cause = match b.why { .Refused | .Shut => .Login, .Wrong => .Setup, .Crowded | .Spent | .Away | .Lost => .Offline, .Stopping => .Stopping }
     arrtery.Problem { cause, said: b.said.clone(), until: if b.why == .Spent { until } else { 0 } }
 }
 /// For whoever sits at the form. That an account is over, or that somebody may not come from here, is wrong in no field, and to
@@ -123,7 +124,7 @@ fn Barrier.pause(b: Barrier, nth: u64) -> u64 {
         .Wrong => (60, 900)
         .Crowded => (30, 600)
         .Away => (5, 300)
-        .Lost => (1, 60)
+        .Lost | .Stopping => (1, 60)
     }
     std.num.min(first << std.num.min(nth, 12), most)
 }

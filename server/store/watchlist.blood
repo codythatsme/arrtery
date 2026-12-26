@@ -1,4 +1,4 @@
-/// Wishes from other people's lists, the Requests they become, and what the owner says to them. The rules are in
+/// What is on watchlists, the Requests they become, and what the owner says to them. The rules are in
 /// core/watchlist.blood; what follows from them is written in one step.
 namespace store
 
@@ -28,27 +28,27 @@ fn FactSources.of(l: FactSources, kind: arrtery.Kind) -> str { if kind == .Film 
 /// Everything that is on the list behind a connection now. `part` is what kind of list that is: the same watchlist item through
 /// another connection of the kind is the same watchlist item.
 pub fn heed(connection: u64, part: str, all: Vec<arrtery.WatchlistItem>, leads: FactSources, now: u64) -> WatchlistReport needs { native.Db } fails { native.DbError } {
-    let wishes = all.map({ w => arrtery.WatchlistItem { key: "$part ${w.key}", ..w.clone() } })
+    let items = all.map({ w => arrtery.WatchlistItem { key: "$part ${w.key}", ..w.clone() } })
     // A look that brings nothing new writes nothing. It is only a look, every few minutes, and a disk may be asleep.
-    if !brings_news(connection, wishes, now)? { return WatchlistReport {} }
-    let large = is_large(connection, wishes, now)?
+    if !brings_news(connection, items, now)? { return WatchlistReport {} }
+    let large = is_large(connection, items, now)?
     native.write { mut tx =>
         let out = WatchlistReport { changed: true }
         let lines: Vec<Outcome> = []
         let known: Vec<core.WatchlistEntry> = []
         let rows: Map<str, WatchlistRow> = Map.new()
-        adopt(mut tx, connection, wishes)?
+        adopt(mut tx, connection, items)?
         for r in tx.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection ORDER BY key")? {
             known.push(core.WatchlistEntry { key: r.key.clone(), standing: standing_of(r.standing), fleeting: r.fleeting, missed: r.missed, since: r.since })
             rows.insert(r.key.clone(), r.clone())
         }
         let others = elsewhere(mut tx, connection)?
-        let h = core.hear(known, wishes, now)
+        let h = core.hear(known, items, now)
         let state = list_state_in(mut tx, connection)?
-        add_new(mut tx, connection, wishes, h.new, others, state, large, leads, now, mut out, mut lines)?
-        if state.how == .All { take_up_passed(mut tx, connection, wishes, leads, now, mut out, mut lines)? }
+        add_new(mut tx, connection, items, h.new, others, state, large, leads, now, mut out, mut lines)?
+        if state.how == .All { take_up_passed(mut tx, connection, items, leads, now, mut out, mut lines)? }
         for i in h.again {
-            let w = wishes[i]
+            let w = items[i]
             if state.how == .NotMine && tx.value<bool>(sql"SELECT r.owner FROM watchlist_item x JOIN requester r ON r.id = x.who WHERE x.key = ${w.key}")? {
                 tx.run(sql"UPDATE watchlist_item SET standing = 'at_hand', passed = 1, heard = $now, missed = 0 WHERE key = ${w.key}")?
                 continue
@@ -64,7 +64,7 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.WatchlistItem>, leads: 
             if !name.ids.is_empty() { settle_watchlist_item(mut tx, w.key, name, leads, false, now, mut out, mut lines)? }
         }
         for i in h.named {
-            let w = wishes[i]
+            let w = items[i]
             if w.name.ids.is_empty() { continue }
             tx.run(sql"UPDATE watchlist_item SET ids = ${std.json.encode(pair_docs(w.name.ids))}, name = ${w.name.title}, year = ${w.name.year} WHERE key = ${w.key}")?
             settle_watchlist_item(mut tx, w.key, w.name, leads, state.how == .All, now, mut out, mut lines)?
@@ -101,9 +101,9 @@ pub fn lists_begun() -> Vec<WatchlistBegin> needs { native.Db } fails { native.D
         .map({ r => WatchlistBegin { connection: r.connection, how: core.WatchlistStart.from_text(r.how) ?? .Careful, passed: r.passed } })
 }
 /// The owner wants them after all.
-fn take_up_passed(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem>, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
+fn take_up_passed(mut tx: native.Tx, connection: u64, items: Vec<arrtery.WatchlistItem>, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
     for r in tx.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND passed = 1 AND standing <> 'gone' ORDER BY key")? {
-        let .Some(w) = wishes.find({ w => w.key == r.key }) else { continue }
+        let .Some(w) = items.find({ w => w.key == r.key }) else { continue }
         // By now others may have a number for it.
         let name = if w.name.ids.is_empty() { r.label()? } else { w.name.clone() }
         tx.run(sql"UPDATE watchlist_item SET passed = 0, standing = 'nameless', heard = $now, tries = 0, next = 0, ids = ${std.json.encode(pair_docs(name.ids))} WHERE key = ${r.key}")?
@@ -112,20 +112,20 @@ fn take_up_passed(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.Watchl
 }
 
 /// Those nobody has heard of before: they are settled, or left alone when they were there before arrtery. `new`: their places
-/// in `wishes`.
-fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem>, heard: Vec<u64>, others: Set<str>, state: ListState, large: bool, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
-    let new = heard.filter({ i => !others.contains(wishes[i].key) })
+/// in `items`.
+fn add_new(mut tx: native.Tx, connection: u64, items: Vec<arrtery.WatchlistItem>, heard: Vec<u64>, others: Set<str>, state: ListState, large: bool, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
+    let new = heard.filter({ i => !others.contains(items[i].key) })
     let first = state.began == 0
     if first { tx.run(sql"INSERT INTO list_state(connection, began) SELECT id, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET began = excluded.began")? }
     let theirs: Map<str, u64> = Map.new()
     let unknown_items: Vec<str> = []
     for i in new {
-        let id = wishes[i].who.id
+        let id = items[i].who.id
         theirs.insert(id.clone(), (theirs.lookup(id) ?? 0) + 1)
         if !unknown_items.contains(id) && tx.value<u64>(sql"SELECT count(*) FROM requester_key WHERE connection = $connection AND key = $id")? == 0 { unknown_items.push(id.clone()) }
     }
     for i in new {
-        let w = wishes[i]
+        let w = items[i]
         let who = person_in(mut tx, connection, w.who, true)?
         let own = tx.value<bool>(sql"SELECT owner FROM requester WHERE id = $who")?
         let passed = state.how.passes(own, first, new.len(), large, unknown_items.contains(w.who.id), theirs.lookup(w.who.id) ?? 0)
@@ -137,11 +137,11 @@ fn add_new(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem
 
 /// Whether what is on a list that nobody has looked at yet takes more room than a few films, or has a show on it of which some is
 /// here. Of what is not in the library nobody knows how much there is, so it counts as what such things usually are.
-fn is_large(connection: u64, wishes: Vec<arrtery.WatchlistItem>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+fn is_large(connection: u64, items: Vec<arrtery.WatchlistItem>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     let state = native.read { mut tx => list_state_in(mut tx, connection)? }?
     if state.began > 0 || state.how != .Careful { return false }
     let (q, sum) = (quality()?, 0u64)
-    for w in wishes {
+    for w in items {
         if !w.who.own { continue }
         let kind = w.name.kind
         let ours: Option<TitleRecord> = if titled(kind, w.name.ids)? is .Some(t) { title_record(t)? } else { .None }
@@ -154,32 +154,32 @@ fn is_large(connection: u64, wishes: Vec<arrtery.WatchlistItem>, now: u64) -> bo
 }
 
 /// Whether there is anything to write down: the same questions as in `heed`, without a pen.
-fn brings_news(connection: u64, wishes: Vec<arrtery.WatchlistItem>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+fn brings_news(connection: u64, items: Vec<arrtery.WatchlistItem>, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     let state = native.read { mut tx => list_state_in(mut tx, connection)? }?
     if state.began == 0 { return true }
     if state.how == .All {
         let passed = native.column<str>(sql"SELECT key FROM watchlist_item WHERE connection = $connection AND passed = 1 AND standing <> 'gone'")?
-        if wishes.any({ w => passed.contains(w.key) }) { return true }
+        if items.any({ w => passed.contains(w.key) }) { return true }
     }
     let known: Vec<core.WatchlistEntry> = []
     for r in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection")? {
         if r.standing == "removed" && !r.said { return true }
         known.push(core.WatchlistEntry { key: r.key.clone(), standing: standing_of(r.standing), fleeting: r.fleeting, missed: r.missed, since: r.since })
     }
-    let h = core.hear(known, wishes, now)
+    let h = core.hear(known, items, now)
     let others = native.read { mut tx => elsewhere(mut tx, connection)? }?
-    h.new.any({ i => !others.contains(wishes[i].key) }) || !h.again.is_empty() || !h.back.is_empty() || !h.missed.is_empty() || !h.gone.is_empty() || h.named.any({ i => !wishes[i].name.ids.is_empty() })
+    h.new.any({ i => !others.contains(items[i].key) }) || !h.again.is_empty() || !h.back.is_empty() || !h.missed.is_empty() || !h.gone.is_empty() || h.named.any({ i => !items[i].name.ids.is_empty() })
 }
-/// Wishes that another connection looks after, which is still there.
+/// Items that another connection looks after, which is still there.
 fn elsewhere(mut tx: native.Tx, connection: u64) -> Set<str> needs { native.Db } fails { native.DbError } {
     let out: Set<str> = Set.new()
     for k in tx.column<str>(sql"SELECT key FROM watchlist_item WHERE connection <> $connection AND connection IN (SELECT id FROM connection)")? { let _ = out.insert(k.clone()) }
     out
 }
-/// Somebody disconnected a list and connected it again. What the owner said about its wishes still holds.
-fn adopt(mut tx: native.Tx, connection: u64, wishes: Vec<arrtery.WatchlistItem>) needs { native.Db } fails { native.DbError } {
+/// Somebody disconnected a list and connected it again. What the owner said about its items still holds.
+fn adopt(mut tx: native.Tx, connection: u64, items: Vec<arrtery.WatchlistItem>) needs { native.Db } fails { native.DbError } {
     if tx.value<u64>(sql"SELECT count(*) FROM watchlist_item WHERE connection NOT IN (SELECT id FROM connection)")? == 0 { return }
-    for w in wishes {
+    for w in items {
         if tx.run(sql"UPDATE watchlist_item SET connection = $connection, missed = 0 WHERE key = ${w.key} AND connection NOT IN (SELECT id FROM connection)")?.changed == 0 { continue }
         let who = tx.value<u64>(sql"SELECT who FROM watchlist_item WHERE key = ${w.key}")?
         tx.run(sql"INSERT OR IGNORE INTO requester_key(connection, key, requester, name) VALUES ($connection, ${w.who.id}, $who, ${w.who.name})")?
@@ -201,7 +201,7 @@ fn settle_watchlist_item(mut tx: native.Tx, key: str, name: arrtery.Name, leads:
     let new = if had is .Some(t) { tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${t.n} AND removed IS NULL")? == 0 } else { true }
     // Whoever asked for it before, and whether or not anything is left of it.
     let out_of_here = was_taken_out(mut tx, name)?
-    let id = add_title_in(mut tx, NewTitle { kind: name.kind, lead: leads.of(name.kind), name: name.title.clone(), year: name.year, ids: name.ids.clone(), wished: true }, now)?
+    let id = add_title_in(mut tx, NewTitle { kind: name.kind, lead: leads.of(name.kind), name: name.title.clone(), year: name.year, ids: name.ids.clone(), from_watchlist: true }, now)?
     let all = title_records_in(mut tx, .These { ids: [id.n] })?
     let .Some(f) = all.get_view(0) else { return }
     let person = tx.one<PersonRow>(sql"SELECT owner, trusted FROM requester WHERE id = ${r.who}")?
@@ -213,7 +213,7 @@ fn settle_watchlist_item(mut tx: native.Tx, key: str, name: arrtery.Name, leads:
         wanted: f.around.requests.any({ w => w.answer == .Approved && w.of is .All })
         here: core.is_all_here(f.title, f.units, f.around.files, now), over: name.kind == .Film || f.title.ended
     }).approval()
-    // It is here only because of wishes: this one, or others that came before it.
+    // It is here only because of watchlist items: this one, or earlier ones.
     let made = new || r.made || tx.value<u64>(sql"SELECT count(*) FROM watchlist_item x JOIN request w ON w.id = x.request WHERE w.title = ${id.n} AND x.made = 1")? > 0
     if approval == .AtHand {
         tx.run(sql"UPDATE watchlist_item SET standing = 'at_hand', request = NULL, made = $made WHERE key = $key")?
@@ -222,7 +222,7 @@ fn settle_watchlist_item(mut tx: native.Tx, key: str, name: arrtery.Name, leads:
     }
     if approval == .Yes { forget_taken_out(mut tx, id)? }
     let answer: core.Answer = match approval { .Yes => .Approved, .No => .Declined, _ => .Asked }
-    // Given up and wished for again in the same second is wished for. But a list that had a slip of a day is no watchlist item, and
+    // Removed and added again in the same second counts as still there. But a list that was wrong for a day is no request, and
     // whoever still has some of it has it on the list for the rest. Then only a word in arrtery brings back what was let go.
     let at = std.num.max(now, tx.value<u64>(sql"SELECT coalesce(max(let_go), 0) FROM unit WHERE title = ${id.n}")? + 1)
     let back = !let_go || (f.around.files.is_empty() && !(r.off > 0 && now < r.off + core.SLIP_FOR))
@@ -309,13 +309,13 @@ fn was_taken_out(mut tx: native.Tx, name: arrtery.Name) -> bool needs { native.D
     false
 }
 
-// ---- wishes without a number
+// ---- items without a number
 
 /// A watchlist item whose title nobody has put a number to.
 pub struct UnresolvedItem { key: str, name: arrtery.Name, tries: u64, heard: u64 }
 /// Those of a connection that are due to be looked up by name. Whoever has the list may still find the number, so the
 /// first minutes are theirs.
-pub fn unnamed_wishes(connection: u64, now: u64, most: u64) -> Vec<UnresolvedItem> needs { native.Db } fails { native.DbError } {
+pub fn unresolved_items(connection: u64, now: u64, most: u64) -> Vec<UnresolvedItem> needs { native.Db } fails { native.DbError } {
     let out: Vec<UnresolvedItem> = []
     for r in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND standing = 'nameless' AND missed = 0 AND next <= $now AND heard + $THEIRS <= $now ORDER BY next, key LIMIT $most")? { out.push(UnresolvedItem { key: r.key.clone(), name: r.label()?, tries: r.tries, heard: r.heard }) }
     out

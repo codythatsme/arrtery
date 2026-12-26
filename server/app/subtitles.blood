@@ -39,8 +39,8 @@ struct MissingSubtitleContext {
     reads: core.SubtitleSettings
     only_from: u64
     sites: Vec<core.Connection>           // that have subtitles, in the owner's download
-    subtitle_searchs: Vec<store.SubtitleSearch>
-    wishes: Vec<store.SubtitleAnswer>
+    subtitle_searches: Vec<store.SubtitleSearch>
+    answers: Vec<store.SubtitleAnswer>
     opened: Vec<u64>                      // files that somebody has looked into
 }
 fn subtitle_sites() -> Vec<core.Connection> needs { native.Db } fails { native.DbError } {
@@ -54,7 +54,7 @@ fn reads_of(title: core.TitleId, usual: core.SubtitleSettings) -> (core.Subtitle
 fn missing_context(title: core.TitleId) -> MissingSubtitleContext needs { native.Db, DryRun } fails { native.DbError } {
     let r = store.reading()?
     let (reads, _) = reads_of(title, r.reads)?
-    MissingSubtitleContext { only: DryRun.only(), reads, only_from: r.only_from, sites: subtitle_sites()?, subtitle_searchs: store.subtitle_searchs_with(title)?, wishes: store.text_wishes()?, opened: store.opened_in(title)? }
+    MissingSubtitleContext { only: DryRun.only(), reads, only_from: r.only_from, sites: subtitle_sites()?, subtitle_searches: store.subtitle_searches_with(title)?, answers: store.subtitle_answers()?, opened: store.opened_in(title)? }
 }
 fn MissingSubtitleContext.lacks(s: MissingSubtitleContext, f: core.File, tracks: Vec<store.TrackLine>, now: u64) -> Vec<LackSaid> {
     // They may be inside, and nobody has looked.
@@ -64,7 +64,7 @@ fn MissingSubtitleContext.lacks(s: MissingSubtitleContext, f: core.File, tracks:
 fn MissingSubtitleContext.why(s: MissingSubtitleContext, f: core.File, n: core.Need, now: u64) -> LackSaid {
     if s.sites.is_empty() { return lack(n, "No subtitle source", .None) }
     let well = s.sites.filter({ c => c.problem is .None })
-    let word = s.wishes.find({ w => w.file == f.id && w.need == n })
+    let word = s.answers.find({ w => w.file == f.id && w.need == n })
     if word is .Some(w) {
         if w.word == .Leave { return lack(n, "Removed by you", .None) }
         if !well.is_empty() { return lack(n, "Searching", .None) }
@@ -72,7 +72,7 @@ fn MissingSubtitleContext.why(s: MissingSubtitleContext, f: core.File, n: core.N
     if well.is_empty() && s.sites[0].problem is .Some(x) { return lack(n, x.said, if x.until > now { .Some(x.until) } else { .None }) }
     if word is .None && s.only_from > 0 && f.added <= s.only_from { return lack(n, "Not searched, older file", .None) }
     if s.only { return lack(n, "Dry run", .None) }
-    let tried = s.subtitle_searchs.filter({ q => q.file == f.id.n && q.language == n.language && q.foreign_only == n.foreign_only && s.sites.any({ c => c.id.n == q.connection }) })
+    let tried = s.subtitle_searches.filter({ q => q.file == f.id.n && q.language == n.language && q.foreign_only == n.foreign_only && s.sites.any({ c => c.id.n == q.connection }) })
     if tried.is_empty() { return lack(n, "Queued", .None) }
     let next: u64 = 0
     for q in tried { next = sooner(next, q.next) }

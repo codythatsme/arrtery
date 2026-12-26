@@ -103,7 +103,7 @@ fn used_up(v: ConnectionConfig, now: u64) -> Option<arrtery.Problem> needs { nat
     .Some(arrtery.Problem { cause: .Offline, until: if a.renews > now { a.renews } else { now + 3_600 }, said: "Daily limit reached at ${v.name}" })
 }
 fn trouble(v: ConnectionConfig, mut r: Round, s: arrtery.Problem, ms: u64) needs { Captioning } fails { native.DbError } {
-    if is_stopping(s.said) { return }
+    if s.cause == .Stopping { return }
     r.fails += 1
     let now = Now.seconds()
     let known = s.until > now
@@ -132,14 +132,14 @@ fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Capt
     if all.is_empty() { return }
     let before = goes_first(v.id)?
     let done: Map<(u64, str, bool), Vec<store.SubtitleSearch>> = Map.new()
-    for q in store.subtitle_searchs()? {
+    for q in store.subtitle_searches()? {
         let key = (q.file, q.language.clone(), q.foreign_only)
         let have = done.get_cloned(key) ?? []
         have.push(q.clone())
         done.insert(key, have)
     }
     let said: Map<(u64, str, bool), store.SubtitleAnswer> = Map.new()
-    for s in store.text_wishes()? { said.insert((s.file.n, s.need.language.clone(), s.need.foreign_only), s.clone()) }
+    for s in store.subtitle_answers()? { said.insert((s.file.n, s.need.language.clone(), s.need.foreign_only), s.clone()) }
     let left = store.allowance(v.id, now)?
     let line: Vec<core.MissingSubtitle> = []
     for l in all {
@@ -287,7 +287,7 @@ fn look_for(v: ConnectionConfig, mut r: Round, s: core.MissingSubtitle, ms: u64)
     } catch {
         // The disk is in the way, and none of these can be blamed for it.
         arrtery.Problem { said, .. } => {
-            log_info("Subtitles have to wait: $said")
+            log_info("Subtitles postponed: $said")
             r.start_over()
             r.look_at = ms + v.pace(60_000, 500)
             return
@@ -331,7 +331,7 @@ fn settle_need(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, 
             .Nowhere { .. } | .Later => return false
         }
     }
-    let was = store.subtitle_searchs_of(j.file.id)?.find({ q => q.connection == v.id && q.language == n.language && q.foreign_only == n.foreign_only })
+    let was = store.subtitle_searches_of(j.file.id)?.find({ q => q.connection == v.id && q.language == n.language && q.foreign_only == n.foreign_only })
     let count = (if was is .Some(q) { q.tries } else { 0u32 }) + 1
     let next = if tries >= TRIES_AT_ONCE { now + 86_400 } else { core.look_again_at(now, count, j.new && now < j.file.added + core.NEW_FOR, j.file.id) }
     let waits = fits.any({ f => !f.no.is_empty() && f.no.all({ x => x == .Waits }) })
@@ -355,7 +355,7 @@ fn goes_last(id: u64) -> bool needs { native.Db } fails { native.DbError } {
 /// Every one that is fetched counts, and there may be twenty in a day. So first whether there is somewhere to put it.
 fn has_a_place(v: ConnectionConfig, mut r: Round, j: SubtitleJob, needs: Vec<core.Need>, ms: u64) -> SidecarAccess needs { Captioning } fails { native.DbError } {
     try { spot(j.file.place)?.stands()? } catch { arrtery.Problem { said, .. } => {
-        log_info("Subtitles have to wait: $said")
+        log_info("Subtitles postponed: $said")
         r.start_over()
         r.look_at = ms + v.pace(60_000, 500)
         return .NotNow
@@ -429,7 +429,7 @@ fn bring_text(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, c
         if put_beside(p, core.text_tail(n, c.for_sdh, sheet.ending()), sheet.write(), now)? is .Some(own) { log_info("Subtitles: ${core.name_of(own.at.path)}, from ${v.name}.") }
     } catch {
         arrtery.Problem { said, .. } => {
-            log_error("Subtitles for ${core.name_of(j.file.place.path)}: $said")
+            log_error("Subtitles for ${core.name_of(j.file.place.path)} failed: $said")
             // A file could be made there a moment ago, so this may pass. What came is kept, and is no less good in a while.
             if !again {
                 r.start_over()
@@ -447,7 +447,7 @@ fn bring_text(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, c
 
 // ---- what the owner picked
 
-fn picked_for(id: u64) -> Option<store.SubtitleAnswer> needs { native.Db } fails { native.DbError } { store.text_wishes()?.find({ s => s.word == .Take && s.connection == id && s.caption.is_some() }) }
+fn picked_for(id: u64) -> Option<store.SubtitleAnswer> needs { native.Db } fails { native.DbError } { store.subtitle_answers()?.find({ s => s.word == .Take && s.connection == id && s.caption.is_some() }) }
 
 fn fetch_picked(v: ConnectionConfig, mut r: Round, s: store.SubtitleAnswer, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let now = Now.seconds()

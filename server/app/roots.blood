@@ -170,7 +170,7 @@ struct Memory { counted: str = "", at: u64 = 0, away: bool = false, judged: Opti
 pub fn watch(id: str) needs { Roots, DryRun, ChangeFeed, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let m = Memory {}
     loop {
-        try { watch_once(id, mut m)? } catch { native.DbError { said, .. } => log_error("Looking at the folder with your ${what_is_in(id)}: $said") }
+        try { watch_once(id, mut m)? } catch { native.DbError { said, .. } => log_error("Watching the ${what_is_in(id)} folder failed: $said") }
         if !Roots.next(id, if m.away { AWAY_S } else { EVERY_S }) { return }
     }
 }
@@ -190,7 +190,7 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, DryRun, ChangeFeed, Now, na
             let n = count_videos(r.path, id) ?? { return }
             m.judged = .Some(Now.running())
             verdict = if r.videos > 0 && n * 2 >= r.videos { .Ours } else { .Other }
-            if verdict == .Ours && leave_mark(r.path, r.mark) { log_info("The file by which arrtery knows ${r.path} was gone. Everything else is there, so it was put back.") }
+            if verdict == .Ours && leave_mark(r.path, r.mark) { log_info("Restored the missing marker file in ${r.path}") }
         }
     }
     // One that arrtery may not write to has no file of ours. If it is empty and was not, a disk is gone all the same.

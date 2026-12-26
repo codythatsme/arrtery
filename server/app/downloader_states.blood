@@ -60,7 +60,7 @@ fn is_downloader(c: store.SavedConnection) -> bool { part_of(c.connection.part) 
 fn is_source(c: store.SavedConnection) -> bool { part_of(c.connection.part) is .Some(p) && p.role is .Source }
 
 /// The downloaders as deciding sees them, in the owner's download.
-fn downloader_statuss_of(all: Vec<store.SavedConnection>, seen: Vec<PolledDownloader>) -> Vec<core.DownloaderStatus> {
+fn downloader_statuses_of(all: Vec<store.SavedConnection>, seen: Vec<PolledDownloader>) -> Vec<core.DownloaderStatus> {
     let out: Vec<core.DownloaderStatus> = []
     for c in all {
         let .Some(p) = part_of(c.connection.part) else { continue }
@@ -80,12 +80,12 @@ fn summary_context() -> store.SummaryContext needs { native.Db, Roots, Downloade
     // Whatever is the matter, more of the same would only cost more.
     let thrown = store.thrown(Now.seconds())?
     let wasted = if thrown.too_much() { thrown.said() } else { "" }
-    let downloader_statuss = downloader_statuss_of(all, DownloaderStates.all())
+    let downloader_statuses = downloader_statuses_of(all, DownloaderStates.all())
     // What is found next is for the one whose turn it is. One that cannot work holds up nobody else.
-    let busy = if core.whose_turn(downloader_statuss) is .Some(d) { store.downloads_waiting(d.id.n)? >= LINE } else { false }
+    let busy = if core.whose_turn(downloader_statuses) is .Some(d) { store.downloads_waiting(d.id.n)? >= LINE } else { false }
     let (films, shows) = (kept_from(.Film, all, roots, away, new), kept_from(.Show, all, roots, away, new))
     store.SummaryContext {
-        downloader_statuss, names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
+        downloader_statuses, names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
         films: if films == "" { wasted } else { films }, shows: if shows == "" { wasted } else { shows }, away, busy
     }
 }

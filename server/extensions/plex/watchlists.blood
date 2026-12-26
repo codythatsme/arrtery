@@ -7,7 +7,7 @@ pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrt
     let round: std.sync.Mutex<Round> = first_round()
     defer end_rounds(move round)
 
-    fn wishes() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } {
+    fn items() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } {
         let r = round.with { mut r => { r.begin(); r.clone() } }
         if r.me is .None { r.me = .Some(myself(config)?) }
         let me = r.me ?? arrtery.Person { id: "", name: "" }
@@ -152,7 +152,7 @@ fn details(config: arrtery.PartConfig, key: str) -> Known needs { arrtery.Web } 
 @derive(std.Json) struct Variables { uuid: Option<str> = .None, first: Option<u64> = .None, after: Option<str> = .None }
 
 const FRIENDS: str = "query Friends { allFriendsV2 { user { id username } } }"
-const WISHES: str = "query Wishes($$uuid: ID!, $$first: PaginationInt!, $$after: String) { user(id: $$uuid) { watchlist(first: $$first, after: $$after) { nodes { id title type } pageInfo { hasNextPage endCursor } } } }"
+const WATCHLIST_QUERY: str = "query Watchlist($$uuid: ID!, $$first: PaginationInt!, $$after: String) { user(id: $$uuid) { watchlist(first: $$first, after: $$after) { nodes { id title type } pageInfo { hasNextPage endCursor } } } }"
 
 /// They owe nobody an explanation when they change this, so say what to do until arrtery has caught up.
 fn changed_their_mind() -> arrtery.Problem {
@@ -192,7 +192,7 @@ fn list_of(config: arrtery.PartConfig, who: arrtery.Person) -> Vec<Item> needs {
     let out: Vec<Item> = []
     let after: Option<str> = .None
     loop {
-        let next = community(config, Question { query: WISHES, variables: Variables { uuid: .Some(who.id.clone()), first: .Some(100), after: after.clone() } }, { d => {
+        let next = community(config, Question { query: WATCHLIST_QUERY, variables: Variables { uuid: .Some(who.id.clone()), first: .Some(100), after: after.clone() } }, { d => {
             let .Some(u) = d.get("user") else { return "" }
             let .Some(w) = u.get("watchlist") else { return "" }
             arrtery.each(w, "nodes", { n => {

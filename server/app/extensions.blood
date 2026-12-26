@@ -1,7 +1,7 @@
 /// Every extension arrtery has. This is the one file that names them.
 ///
-/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `stay_with` when it is a media server, a list
-/// of wishes, a messenger or a subtitle site, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
+/// To add one: its `parts()` in `every_part`, an arm in `do_job`, another in `stay_with` when it is a media server, a watchlist,
+/// a messenger or a subtitle site, another in `knock` when people can sign in to it, and a `Dep` in package.blood. Nothing else
 /// in arrtery has to know.
 namespace app
 
@@ -72,7 +72,7 @@ fn stay_with(v: ConnectionConfig, config: arrtery.PartConfig) needs { Outside, A
     let hidden = secrets_in(v.part, config)
     if v.part is "plex" | "jellyfin" { return watch_and_recall(v, config, hidden)? }
     provide { Deadline.Given } { match v.part {
-        "plex.watchlist" => provide { plex.Watchlists(config) } { provide { RedactedWatchlist(hidden) } { hear_wishes(v)? } }
+        "plex.watchlist" => provide { plex.Watchlists(config) } { provide { RedactedWatchlist(hidden) } { follow_watchlist(v)? } }
         "webhook" => provide { webhook.Webhook(config) } { provide { RedactedNotifier(hidden) } { keep_told(v)? } }
         "opensubtitles" => provide { opensubtitles.Opensubtitles(config) } { provide { RedactedSubtitles(hidden) } { keep_subtitles(v)? } }
         _ => fail unknown(v.part)
@@ -167,8 +167,8 @@ fn clear_after(id: u64, part: str, path: str, home: str) needs { native.C, std.s
 
 /// How it went. A `problem` here is about its own work, such as a paused queue: it was reached, and it let us in.
 /// `puts`: where a downloader leaves what it has fetched.
-/// `count`: how much is on a list of wishes, and `wishes`: what the owner put there, which needs nobody's yes. `title`: what a site calls itself.
-pub struct CheckResult { hints: Vec<str> = [], problem: Option<arrtery.Problem> = .None, puts: Option<arrtery.Place> = .None, count: u64 = 0, wishes: Vec<arrtery.Name> = [], title: str = "" }
+/// `count`: how much is on a watchlist, and `own_items`: what the owner put there, which needs nobody's yes. `title`: what a site calls itself.
+pub struct CheckResult { hints: Vec<str> = [], problem: Option<arrtery.Problem> = .None, puts: Option<arrtery.Place> = .None, count: u64 = 0, own_items: Vec<arrtery.Name> = [], title: str = "" }
 
 fn as_source(job: Job) -> CheckResult needs { arrtery.Source } fails { arrtery.Problem } {
     match job { .Try => {
@@ -190,8 +190,8 @@ fn as_media_server(job: Job) -> CheckResult needs { arrtery.MediaServer } fails 
 }
 fn as_requests(job: Job) -> CheckResult needs { arrtery.Watchlist } fails { arrtery.Problem } {
     match job { .Try => {
-        let all = arrtery.Watchlist.wishes()?
-        CheckResult { count: all.len(), wishes: all.filter({ w => w.who.own }).map({ w => w.name.clone() }) }
+        let all = arrtery.Watchlist.items()?
+        CheckResult { count: all.len(), own_items: all.filter({ w => w.who.own }).map({ w => w.name.clone() }) }
     } }
 }
 /// Finding is free where fetching is counted. Whoever needs a sign-in for either should ask for it here already.
@@ -293,7 +293,7 @@ pub fn do_within(seconds: u64, part: str, config: arrtery.PartConfig, job: Job) 
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, config)
     let w = try { provide { TimeLimited(until), TimeLimitedTcp(until), tvmaze.Pace.Within(until) } { do_job(part, config, job)? } } catch { s => fail hushed(s, hidden) }
-    CheckResult { hints: w.hints.map({ h => hush(h, hidden) }), problem: if w.problem is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), count: w.count, wishes: w.wishes.clone(), title: hush(w.title, hidden) }
+    CheckResult { hints: w.hints.map({ h => hush(h, hidden) }), problem: if w.problem is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), count: w.count, own_items: w.own_items.clone(), title: hush(w.title, hidden) }
 }
 /// The same for looking something up while somebody waits for it.
 pub fn consult_within(seconds: u64, part: str, config: arrtery.PartConfig, q: Question) -> Reply needs { Outside } fails { arrtery.Problem } {
@@ -332,7 +332,7 @@ layer RedactedServer(hidden: Vec<str>): arrtery.MediaServer needs { arrtery.Medi
     fn held(after: str) -> arrtery.FileMatches fails { arrtery.Problem } { arrtery.MediaServer.held(after) catch { s => fail hushed(s, hidden) } }
 }
 layer RedactedWatchlist(hidden: Vec<str>): arrtery.Watchlist needs { arrtery.Watchlist } {
-    fn wishes() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } { arrtery.Watchlist.wishes() catch { s => fail hushed(s, hidden) } }
+    fn items() -> Vec<arrtery.WatchlistItem> fails { arrtery.Problem } { arrtery.Watchlist.items() catch { s => fail hushed(s, hidden) } }
 }
 layer RedactedSubtitles(hidden: Vec<str>): arrtery.Subtitles needs { arrtery.Subtitles } {
     fn find(about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> fails { arrtery.Problem } { arrtery.Subtitles.find(about, languages) catch { s => fail hushed(s, hidden) } }

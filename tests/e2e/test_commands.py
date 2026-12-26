@@ -80,12 +80,12 @@ class Checking(Commands):
         self.downloader()
         self.eventually(lambda: self.api("GET", "/api/backups")["last"], what="the first backup")
         said = self.told("check")
-        self.assertIn("answers at " + self.server.address.replace("127.0.0.1", "localhost"), said)
-        self.assertIn("SABnzbd answers", said)
-        self.assertIn("Your films are in " + self.films, said)
-        self.assertIn("There is a backup from", said)
-        self.assertNotIn("WRONG", said)
-        self.assertIn("Everything is as it should be.", said)
+        self.assertIn("Server running at " + self.server.address.replace("127.0.0.1", "localhost"), said)
+        self.assertIn("SABnzbd: OK", said)
+        self.assertIn(self.films + ": films", said)
+        self.assertIn("Last backup: ", said)
+        self.assertNotIn("ERROR", said)
+        self.assertIn("No problems found", said)
 
     def test_what_is_wrong_is_said_and_it_ends_with_1(self):
         self.owner()
@@ -95,10 +95,10 @@ class Checking(Commands):
         self.mock("trouble", service="sabnzbd", how="refuse")
         os.chmod(self.server.home, 0o755)
         said = self.told("check", ends=1)
-        self.assertRegex(said, r"WRONG  .*films: Disk for films not found")
-        self.assertRegex(said, r"WRONG  SABnzbd: ")
-        self.assertRegex(said, r"WRONG  Others on this machine can look")
-        self.assertRegex(said, r"(?m)^\w+ things are wrong\.$")
+        self.assertRegex(said, r"ERROR  .*films: Disk for films not found")
+        self.assertRegex(said, r"ERROR  SABnzbd: ")
+        self.assertRegex(said, r"ERROR  Other users can read the data folder")
+        self.assertRegex(said, r"(?m)^\d+ problems found$")
         self.assertNotIn(self.mock.key("sabnzbd")["key"], said)
 
     def test_it_works_while_arrtery_does_not_run_and_changes_nothing(self):
@@ -107,7 +107,7 @@ class Checking(Commands):
         db = os.path.join(self.server.home, "arrtery.db")
         with open(db, "rb") as f:
             before = f.read()
-        self.assertIn("It is not running.", self.told("check"))
+        self.assertIn("Server not running", self.told("check"))
         with open(db, "rb") as f:
             self.assertEqual(f.read(), before)
 
@@ -118,7 +118,7 @@ class Checking(Commands):
         with open(db, "r+b") as f:
             f.seek(4096 * 3)
             f.write(b"\xaa" * 4096 * 6)
-        self.assertRegex(self.told("check", ends=1), r"WRONG  .*(damaged|cannot)")
+        self.assertRegex(self.told("check", ends=1), r"ERROR  .*(damaged|cannot)")
 
     def test_a_database_that_is_laid_out_otherwise_is_left_alone(self):
         self.owner()
@@ -138,9 +138,9 @@ class Checking(Commands):
         before = held()
         with self.assertRaises(AssertionError) as no:
             self.server.start()
-        self.assertIn("is not a database that this arrtery can use, and nothing in it was changed.", str(no.exception))
-        self.assertIn("WRONG  Its database is not one that this arrtery can use.", self.told("check", ends=1))
-        self.assertIn("is not a database that this arrtery can use.", self.told("owner", "reset", ends=1))
+        self.assertIn("is not compatible with this version. Nothing was changed.", str(no.exception))
+        self.assertIn("ERROR  Database not compatible with this version", self.told("check", ends=1))
+        self.assertIn("is not compatible with this version.", self.told("owner", "reset", ends=1))
         self.assertEqual(held(), before)
 
     def test_a_database_that_is_rubbish_names_the_backup_that_is_there(self):
@@ -166,16 +166,16 @@ class Checking(Commands):
         shutil.rmtree(os.path.join(self.server.home, "backups"))
         with open(os.path.join(self.server.home, "arrtery.db"), "wb") as d:
             d.write(b"nothing of this makes any sense" * 400)
-        self.assertIn("There is no backup in", self.told("check", ends=1))
+        self.assertIn("No backup in", self.told("check", ends=1))
 
     def test_only_whether_it_answers(self):
-        self.assertIn("answers at", self.told("check", "--alive"))
+        self.assertIn("Server responding at", self.told("check", "--alive"))
         self.server.stop()
-        self.assertIn("does not answer", self.told("check", "--alive", ends=1))
+        self.assertIn("not responding", self.told("check", "--alive", ends=1))
 
     def test_nothing_there(self):
         said = self.told("check", "--home", os.path.join(self.folder, "nowhere"), ends=1)
-        self.assertIn("There is no database in", said)
+        self.assertIn("No database in", said)
 
 
 class Reset(Commands):
@@ -186,9 +186,9 @@ class Reset(Commands):
         self.api("POST", "/api/keys", {"name": "Another"})
         next(events)
         said = self.told("owner", "reset")
-        self.assertIn("You sign in as rowan.", said)
+        self.assertIn("User name: rowan", said)
         self.assertIn("Doorbell", said)
-        password = re.search(r"password is:\s+(\S+)", said).group(1)
+        password = re.search(r"New password: (\S+)", said).group(1)
         self.assertGreaterEqual(len(password), 20)
         # Everybody is out at once, though it was running all the time.
         self.assertFalse(self.api("GET", "/api/state")["signed_in"])
@@ -225,11 +225,11 @@ class Reset(Commands):
         self.assertEqual(script.ask("GET", "/api/owner").status, 401)
 
     def test_what_will_not_do(self):
-        self.assertIn("no owner yet", self.told("owner", "reset", ends=1))
+        self.assertIn("No owner yet", self.told("owner", "reset", ends=1))
         self.owner()
         self.assertIn("At least 8", self.told("owner", "reset", "--stdin", typed="short\n", ends=1))
         self.assertTrue(self.api("GET", "/api/state")["signed_in"])
-        self.assertIn("There is no arrtery in", self.told("owner", "reset", "--home", self.folder, ends=1))
+        self.assertIn("No database in", self.told("owner", "reset", "--home", self.folder, ends=1))
 
 
 class Backups(Commands):
@@ -271,11 +271,11 @@ class Backups(Commands):
         self.server.stop()
         shutil.rmtree(self.server.home)
         said = self.told("restore", there)
-        self.assertIn("You sign in as rowan", said)
+        self.assertIn("Sign in as rowan", said)
         self.assertEqual(stat.S_IMODE(os.stat(self.server.home).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.server.home, "arrtery.db")).st_mode), 0o600)
-        self.assertIn("Every browser is signed out", said)
-        self.assertRegex(said, "keys of other programs work again.*Doorbell")
+        self.assertIn("All browsers are signed out", said)
+        self.assertRegex(said, "API keys from the backup work again.*Doorbell")
         self.server.start()
         # The browser that was signed in when the backup was made is not any more, and the poster is fetched again.
         self.sign_in()
@@ -393,13 +393,13 @@ class Backups(Commands):
         c.execute("ALTER TABLE doubt ADD COLUMN said TEXT")
         c.commit()
         c.close()
-        for file, why in ((rubbish, "database"), (other, "not a backup that this arrtery can use"), (torn, "damaged"), (unlike, "not a backup that this arrtery can use"), (os.path.join(self.folder, "nowhere"), "There is no"), (db, "uses already")):
+        for file, why in ((rubbish, "database"), (other, "not a backup this version can use"), (torn, "damaged"), (unlike, "not a backup this version can use"), (os.path.join(self.folder, "nowhere"), "not found"), (db, "in use")):
             with self.subTest(os.path.basename(file)):
                 self.assertIn(why, self.told("restore", file, ends=1))
                 with open(db, "rb") as f:
                     self.assertEqual(f.read(), before)
                 self.assertEqual([f for f in os.listdir(self.server.home) if "replaced" in f], [])
-        self.assertIn("already", self.told("backup", rubbish, ends=1))
+        self.assertIn("already exists", self.told("backup", rubbish, ends=1))
 
     def test_one_a_day_and_the_last_few_stay(self):
         self.assertIsNone(self.api("GET", "/api/state")["build"])
@@ -442,7 +442,7 @@ class Backups(Commands):
         self.mock("clock", advance="25h")
         problem = self.eventually(lambda: self.api("GET", "/api/health")["backups"]["problem"])
         self.assertIn(nas, problem["said"])
-        self.assertIn("error: Making a backup", self.server.tail())
+        self.assertIn("error: Backup failed", self.server.tail())
         os.makedirs(nas)
         self.mock("clock", advance="2h")
         self.eventually(lambda: self.api("GET", "/api/health")["backups"]["problem"] is None)
@@ -459,12 +459,12 @@ class Service(Commands):
 
     def test_it_shows_first_and_then_writes(self):
         said = self.told("service", "install", "--show", "--root", self.root)
-        self.assertIn("It would write " + self.root, said)
+        self.assertIn("Would write " + self.root, said)
         self.assertFalse(os.path.exists(self.root))
-        self.assertIn("Nothing was changed.", self.told("service", "install", "--root", self.root, typed="n\n", ends=1))
+        self.assertIn("Cancelled", self.told("service", "install", "--root", self.root, typed="n\n", ends=1))
         self.assertFalse(os.path.exists(self.root))
-        self.assertIn("not installed", self.told("service", "status", "--root", self.root, ends=1))
-        self.assertIn("Written. Nothing was started.", self.told("service", "install", "--root", self.root, "--port", "5000", typed="y\n"))
+        self.assertIn("Not installed", self.told("service", "status", "--root", self.root, ends=1))
+        self.assertIn("Written, not started", self.told("service", "install", "--root", self.root, "--port", "5000", typed="y\n"))
         file = self.written()
         with open(file, "rb") as f:
             whole = f.read()
@@ -475,23 +475,23 @@ class Service(Commands):
         else:
             self.assertIn('ExecStart="{}" --home "{}" --port 5000\n'.format(os.path.realpath(BIN), self.server.home), whole.decode())
             self.assertNotIn("User=root", whole.decode())
-        self.assertIn("It is installed", self.told("service", "status", "--root", self.root))
+        self.assertIn("Installed: ", self.told("service", "status", "--root", self.root))
         self.told("service", "remove", "--root", self.root, "--yes")
         self.assertFalse(os.path.exists(file))
         # Where it listens is said first, and goes along, whether it was typed or is in the environment.
-        self.assertIn("for everybody on your network", self.told("service", "install", "--show", "--root", self.root))
+        self.assertIn("reachable from your network", self.told("service", "install", "--show", "--root", self.root))
         for typed, env in ((["--address", "127.0.0.1"], {}), ([], {"ARRTERY_ADDRESS": "127.0.0.1"})):
             said = self.told("service", "install", "--root", self.root, "--yes", *typed, **env)
-            self.assertIn("only this machine can reach it", said.splitlines()[0])
+            self.assertIn("only reachable from this machine", said)
             with open(self.written(), "rb") as f:
                 self.assertRegex(f.read().decode(), r"--address(</string>\s*<string>| \")127\.0\.0\.1")
-        self.assertIn("is not an address", self.told("service", "install", "--root", self.root, "--yes", "--address", "home", ends=1))
+        self.assertIn("is not a valid listen address", self.told("service", "install", "--root", self.root, "--yes", "--address", "home", ends=1))
         # What it names it takes.
         page = self.told("service", "install", "--help")
         self.assertIn("--address", page)
         self.assertNotIn("--web", page)
         self.told("service", "remove", "--root", self.root, "--yes")
-        self.assertIn("It is not installed", self.told("service", "remove", "--root", self.root))
+        self.assertIn("Not installed", self.told("service", "remove", "--root", self.root))
 
     def written(self):
         found = [os.path.join(d, f) for d, _, files in os.walk(self.root) for f in files]

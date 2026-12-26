@@ -35,7 +35,7 @@ pub struct TitleState {
     tried: Vec<Tried> = []                // how earlier downloads ended
     away: Vec<str> = []                   // roots that cannot be seen now
     filing: Vec<UnitId> = []              // in a `Filing` that is not done, of a download that is still open
-    downloader_statuss: Vec<DownloaderStatus> = []
+    downloader_statuses: Vec<DownloaderStatus> = []
     names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
     again: Vec<UnitId> = []               // here, and the owner wants another copy
     retry_overrides: Vec<RetryOverride> = []             // what was no good before then does not count
@@ -152,7 +152,7 @@ fn TitleState.name_of(a: TitleState, c: ConnectionId) -> str {
 pub fn status_of(o: Download, a: TitleState) -> Option<Status> {
     if !o.is_live() { return .None }
     let who = a.name_of(o.downloader)
-    let problem = problem_at(o.downloader, a.downloader_statuss)
+    let problem = problem_at(o.downloader, a.downloader_statuses)
     if o.stage == .Asked {
         let said = if problem is .Some(s) { told_by(who, s.said) } else if o.last_problem is .Some(h) { told_by(who, h.said) } else { "Next" }
         return .Some(Status { is: .Ordered, said })
@@ -180,8 +180,8 @@ fn percent(part: u64, whole: u64) -> u64 {
     let (p, w) = if whole > std.u64.MAX / 100 { (part / 100, whole / 100) } else { (part, whole) }
     std.num.min(p, w) * 100 / std.num.max(w, 1)
 }
-fn problem_at(c: ConnectionId, downloader_statuss: Vec<DownloaderStatus>) -> Option<arrtery.Problem> {
-    for d in downloader_statuss { if d.id == c { return d.problem.clone() } }
+fn problem_at(c: ConnectionId, downloader_statuses: Vec<DownloaderStatus>) -> Option<arrtery.Problem> {
+    for d in downloader_statuses { if d.id == c { return d.problem.clone() } }
     .None
 }
 
@@ -192,7 +192,7 @@ pub fn needed(t: Title, units: Vec<Unit>, a: TitleState, now: u64) -> Vec<UnitId
         match status(t, u, a, now).is {
             // Whoever chose one waits for that one.
             .Wanted => if a.picked(u.id) is .None && resting(t, u, a, now) is .None { out.push(u.id) }
-            .Ordered | .Fetching => if wanted_since(t, u, a.requests).is_some() && needs_more(u.id, a.downloads, a.downloader_statuss, now) && resting(t, u, a, now) is .None { out.push(u.id) }
+            .Ordered | .Fetching => if wanted_since(t, u, a.requests).is_some() && needs_more(u.id, a.downloads, a.downloader_statuses, now) && resting(t, u, a, now) is .None { out.push(u.id) }
             _ => {}
         }
     }

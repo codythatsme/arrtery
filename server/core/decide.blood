@@ -33,7 +33,7 @@ pub struct Candidate { source: ConnectionId, offer: arrtery.Offer, read: Match }
 /// `room`: so many more downloads may wait for it. Each has a line of its own, so that one that cannot work holds up nobody else.
 pub struct DownloaderStatus { id: ConnectionId, accepts: Vec<str>, met: bool, problem: Option<arrtery.Problem> = .None, room: u64 = std.u64.MAX }
 /// The one that is given what is next: the first that can work, or the first of all when none can.
-pub fn whose_turn(downloader_statuss: Vec<DownloaderStatus>) -> Option<DownloaderStatus> { .Some(downloader_statuss.find({ d => d.problem is .None }) ?? downloader_statuss.get_cloned(0)?) }
+pub fn whose_turn(downloader_statuses: Vec<DownloaderStatus>) -> Option<DownloaderStatus> { .Some(downloader_statuses.find({ d => d.problem is .None }) ?? downloader_statuses.get_cloned(0)?) }
 
 @derive(Copy, Eq, Show) pub struct Urgent { unit: UnitId, urgency: arrtery.Urgency }
 
@@ -49,7 +49,7 @@ pub struct SearchContext {
     choice: Choice
     advanced: Advanced = Advanced {}
     tried: Vec<Tried> = []
-    downloader_statuss: Vec<DownloaderStatus>
+    downloader_statuses: Vec<DownloaderStatus>
     sources: Vec<ConnectionId> = []       // in the owner's order of liking
     rests: Vec<UnitId> = []               // enough copies of these were no good for now, so no better one is tried either
     space: Option<Space> = .None          // on the disk it will go to. `.None`: nobody could look, and then it is not asked about
@@ -321,18 +321,18 @@ fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate) -> Verdict {
 /// Kinds have different downloaders, so this is where that list says which kind goes first. Whoever cannot work just now comes
 /// after everybody who can.
 fn SearchContext.turn_of(b: SearchContext, kind: str) -> u64 {
-    let later = b.downloader_statuss.len() * 2
-    for i in 0..b.downloader_statuss.len() {
-        if !b.downloader_statuss[i].accepts.contains(kind) { continue }
-        if b.downloader_statuss[i].problem is .None { return i }
-        if later == b.downloader_statuss.len() * 2 { later = b.downloader_statuss.len() + i }
+    let later = b.downloader_statuses.len() * 2
+    for i in 0..b.downloader_statuses.len() {
+        if !b.downloader_statuses[i].accepts.contains(kind) { continue }
+        if b.downloader_statuses[i].problem is .None { return i }
+        if later == b.downloader_statuses.len() * 2 { later = b.downloader_statuses.len() + i }
     }
     later
 }
 /// Whether a moment is worth waiting: the downloader whose turn it is was not looked at since arrtery started, and another one
 /// was. Without this the last in the owner's list gets everything that is due in the first seconds.
 pub fn SearchContext.waits_for_first(b: SearchContext, kind: str) -> bool {
-    for d in b.downloader_statuss { if d.accepts.contains(kind) && d.problem is .None { return !d.met && b.downloader_statuss.any({ x => x.met }) } }
+    for d in b.downloader_statuses { if d.accepts.contains(kind) && d.problem is .None { return !d.met && b.downloader_statuses.any({ x => x.met }) } }
     false
 }
 
@@ -486,7 +486,7 @@ pub fn has_word(text: str, word: str) -> bool {
 fn joins(b: u8) -> bool { b >= 128 || std.text.is_ascii_alnum(b) }
 
 fn SearchContext.weigh_memory(b: SearchContext, c: Candidate, mut v: Verdict) -> () {
-    let able = b.downloader_statuss.filter({ d => d.accepts.contains(c.offer.kind) })
+    let able = b.downloader_statuses.filter({ d => d.accepts.contains(c.offer.kind) })
     if able.is_empty() {
         v.no.push(.NoDownloader)
         return

@@ -22,7 +22,7 @@ TRY = """set -e
 for i in $(seq 60); do /app/arrtery check --alive && break; sleep 0.5; done
 /app/arrtery check --home /tmp/home
 kill -TERM $! && wait $!
-grep -q 'arrtery has stopped' /tmp/log
+grep -q 'arrtery stopped' /tmp/log
 """
 
 
@@ -32,7 +32,7 @@ class Distributions(Machine):
         for image, install in SYSTEMS.items():
             with self.subTest(image):
                 said = run("docker", "run", "--rm", "-v", "{}:/app:ro".format(FOLDER), image, "sh", "-c", TRY.format(install=install))
-                self.assertIn("Its database is whole", said)
+                self.assertIn("Database: ", said)
                 self.assertRegex(said, r"arrtery \d+\.\d+\.\d+")
 
     def test_on_alpine_the_installer_says_why_not(self):

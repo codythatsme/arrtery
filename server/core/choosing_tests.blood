@@ -7,7 +7,7 @@ fn Bench.pick(b: Bench, mut m: Mind, unit: UnitId, post: (str, arrtery.Payload))
     let context = a_context(12)
     for i in 0..context.units.len() { context.units[i].id = u(i + 1) }
     context.now = m.now
-    context.downloader_statuss = m.downloader_statuss.clone()
+    context.downloader_statuses = m.downloader_statuses.clone()
     context.have = have.map({ x => File { id: FileId { n: x.n }, title: context.title.id, units: [x], place: place("tv", "x"), bytes: 1 } })
     let c = a_post(post.0, [unit])
     c.offer.kind = post.1.kind.clone()
@@ -179,8 +179,8 @@ test "each unit says what came of looking for it, or why nobody can" {
 test "no more is ordered at once than there is room for, and what is left is known to be there" {
     let b = Bench.new()
     let m = a_mind("a1")
-    let context = SearchContext { downloader_statuss: m.downloader_statuss.clone(), ..a_context(5) }
-    context.downloader_statuss[0].room = 2
+    let context = SearchContext { downloader_statuses: m.downloader_statuses.clone(), ..a_context(5) }
+    context.downloader_statuses[0].room = 2
     let all: Vec<Candidate> = []
     let payloads: Vec<(str, arrtery.Payload)> = []
     for i in 101u64..=105 {
@@ -201,10 +201,10 @@ test "no more is ordered at once than there is room for, and what is left is kno
 fn placed_with(rooms: (u64, u64), paused: bool, both: bool) -> (Vec<ConnectionId>, Vec<UnitId>) {
     let b = Bench.new()
     let m = a_mind("a1")
-    let context = SearchContext { downloader_statuss: m.downloader_statuss.clone(), ..a_context(3) }
-    context.downloader_statuss[0].room = rooms.0
-    context.downloader_statuss[1].room = rooms.1
-    if paused { context.downloader_statuss[0].problem = .Some(arrtery.Problem { cause: .Setup, said: "It is paused." }) }
+    let context = SearchContext { downloader_statuses: m.downloader_statuses.clone(), ..a_context(3) }
+    context.downloader_statuses[0].room = rooms.0
+    context.downloader_statuses[1].room = rooms.1
+    if paused { context.downloader_statuses[0].problem = .Some(arrtery.Problem { cause: .Setup, said: "It is paused." }) }
     let (all, payloads): (Vec<Candidate>, Vec<(str, arrtery.Payload)>) = ([], [])
     for i in 101u64..=103 {
         let kinds: Vec<(str, arrtery.Payload)> = if both { [hands("good-$i"), lends("swarm:$i", 1)] } else { [hands("good-$i")] }
@@ -240,16 +240,16 @@ test "copies that wait for a word do not keep a good one away, and cost as much 
     let now = JAN + 30 * DAY
     let locked = Download { stage: .Held, moved: now, job: .Some(arrtery.Job { id: "j", title: "", state: .Failed { fault: arrtery.Fault { fault_kind: .Locked, said: "" } }, got: 1 }), ..a_plain_download("a", 1, HANDS) }
     let unnamed = Download { stage: .Held, moved: now, unsure: ["x.mkv"], job: .Some(arrtery.Job { id: "j", title: "", state: .Done, got: 1 }), ..a_plain_download("b", 1, HANDS) }
-    let downloader_statuss: Vec<DownloaderStatus> = [a_downloader_status(1)]
+    let downloader_statuses: Vec<DownloaderStatus> = [a_downloader_status(1)]
     // So many of them, and how long after the last one it goes on.
     let cases: Vec<(u64, u64)> = [(1, 0), (2, 0), (3, 12 * HOUR), (4, DAY), (6, 4 * DAY), (12, 7 * DAY)]
     for (n, after) in cases { for o in [locked.clone(), unnamed.clone()] {
         let all: Vec<Download> = Vec.filled(n, o.clone())
-        assert needs_more(u(1), all, downloader_statuss, now + after) && (after == 0 || !needs_more(u(1), all, downloader_statuss, now + after - 1))
+        assert needs_more(u(1), all, downloader_statuses, now + after) && (after == 0 || !needs_more(u(1), all, downloader_statuses, now + after - 1))
     } }
     // Three that are fetched and do not move are enough, whatever else waits for a word.
     let slow = Download { stage: .Held, moved: JAN, job: .Some(arrtery.Job { id: "j", title: "", state: .Working { doing: "" }, got: 1 }), ..a_plain_download("c", 1, HANDS) }
-    assert needs_more(u(1), [slow.clone(), slow.clone(), locked.clone()], downloader_statuss, now) && !needs_more(u(1), [slow.clone(), slow.clone(), slow, locked], downloader_statuss, now)
+    assert needs_more(u(1), [slow.clone(), slow.clone(), locked.clone()], downloader_statuses, now) && !needs_more(u(1), [slow.clone(), slow.clone(), slow, locked], downloader_statuses, now)
 }
 test "whatever comes first, the copy that somebody picked is taken when it comes" {
     let b = Bench.new()
@@ -266,7 +266,7 @@ test "whatever comes first, the copy that somebody picked is taken when it comes
     assert m.end(2) == .Some(.Filed) && lib == ["good-2.[a1-2]"]
 }
 test "a pick that is far larger than it said is not fetched, and why is said" {
-    let context = SearchContext { downloader_statuss: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], ..a_context(1) }
+    let context = SearchContext { downloader_statuses: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }], ..a_context(1) }
     for (said, is, fine) in [(6 * GIG, 6 * GIG, true), (6 * GIG, 12 * GIG, true), (6 * GIG, 13 * GIG, false), (0u64, 99 * GIG, true)] {
         let c = with_bytes(a_post("good-1", [u(101)]), said)
         let post = arrtery.Payload { bytes: is, ..fakes.payload("good-1") }

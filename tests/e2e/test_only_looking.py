@@ -84,11 +84,11 @@ class Watched(Library):
         w = self.mock
         for s in ("newznab", "torznab", "sabnzbd", "qbittorrent"):
             self.ids[s] = self.connect(self.FORMS.get(s, (s,))[0], s)
-        tried = self.api("POST", "/api/connections/try", {"part": "webhook", "settings": {"address": w.address + "/hook/phone", "kind": "Something else"}})
+        tried = self.api("POST", "/api/connections/try", {"part": "webhook", "settings": {"address": w.address + "/hook/phone", "kind": "other"}})
         self.assertTrue(tried["ok"])
         if self.api("GET", "/api/dry-run")["only"]:
             self.assertIn("no test message sent", " ".join(tried["hints"]))
-        for part, settings in (("webhook", {"address": w.address + "/hook/phone", "kind": "Something else"}), ("jellyfin", {k: w.key("jellyfin")[k] for k in ("address", "key")}), ("plex", {k: w.key("plex")[k] for k in ("address", "token")}),
+        for part, settings in (("webhook", {"address": w.address + "/hook/phone", "kind": "other"}), ("jellyfin", {k: w.key("jellyfin")[k] for k in ("address", "key")}), ("plex", {k: w.key("plex")[k] for k in ("address", "token")}),
                                ("opensubtitles", {k: w.key("opensubtitles")[k] for k in ("name", "password")}), ("plex.watchlist", {"token": w.key("plex")["token"]})):
             self.ids[part] = self.api("POST", "/api/connections", {"part": part, "settings": settings})["id"]
         self.api("PUT", "/api/languages", {"subtitles": ["en", "nl"], "sound": None})

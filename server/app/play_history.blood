@@ -51,7 +51,7 @@ fn recall(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, HistoryRea
 fn read_back(v: ConnectionConfig, since: u64) -> HistoryPage needs { arrtery.MediaServer, Deadline, Now, native.Db } fails { native.DbError } {
     // Something in it may be more than arrtery can read. Then only the past is left alone, and not the server.
     let what = "the history of ${v.id}"
-    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Problem { problem: arrtery.Problem { cause: .Unclear, said: "Skipped, caused crashes" } } }
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Problem { problem: skipped() } }
     Deadline.have(RECALL_S)
     let past = try arrtery.MediaServer.past(since)
     store.asked_about(0, what)?
@@ -85,7 +85,7 @@ fn remember(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { Histor
             .Plays { all } => m.past.all = .Some(all.clone())
             .Problem { problem } => {
                 // Who is watching now matters more.
-                if !is_stopping(problem.said) && m.past_at == 0 { log_info("${v.name} does not say what was watched before: ${problem.said}") }
+                if problem.cause != .Stopping && m.past_at == 0 { log_info("Importing plays from ${v.name} failed: ${problem.said}") }
                 m.past_at = ms + v.pace(600_000, 3_000)
                 m.past_due = true
                 m.past = HistoryImport {}

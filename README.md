@@ -32,7 +32,7 @@ arrtery runs on a computer at home, next to the folder with your films. You open
 - A media server, **Plex** or **Jellyfin**. It works without one, but then nobody knows what was watched.
 - A site to search, and a way to fetch what it finds. From Usenet that is an account at a news server and any **Newznab** site: arrtery downloads, repairs and unpacks by itself. If you have **SABnzbd** already, it can go on doing that. For torrents it is **qBittorrent** or **Transmission** with any **Torznab** site. Or both, in the order you like. Each of them is an [extension](docs/extensions.md), and more can be written.
 - For the names and posters of films, a key from [TMDB](https://www.themoviedb.org/settings/api). It is free, takes an account there, and arrtery asks for it at the start. Shows need none.
-- For friends to ask, Plex: what they put on their watchlist there arrives here as a wish. Jellyfin has no such list, so with it only you ask.
+- For friends to ask, Plex: what they put on their watchlist there arrives here as a request. Jellyfin has no such list, so with it only you ask.
 
 arrtery brings nothing to watch, and does not know where you get it. What you may download is between you and the law where you live.
 

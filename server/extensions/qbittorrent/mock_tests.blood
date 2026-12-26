@@ -75,24 +75,24 @@ test "what is finished is shared for as long as is fair, and then it goes, and o
 }
 fn at_of(home: str, id: str, name: str) -> str { "$home/torrents/qbittorrent/arrtery/Copperwing 2025 $id.[$id]/Copperwing.2025.$name.1080p.WEB-DL-TRIAL.mkv" }
 
-test "a site's rules go before the owner's wish to share little, and otherwise the owner says how long" {
+test "a site's rules go before the owner's setting to share little, and otherwise the owner says how long" {
     let cases: Vec<(str, str, str, str)> = [
-        // Which wish, version and tracker, and the limits it gets. Tide Pool asks for three days, or as much as was taken.
-        ("None", "5.2.0", "1", "1/4320")
-        ("None", "5.2.0", "2", "0/0")
+        // Seeding setting, version and tracker, and the limits it gets. Tide Pool asks for three days, or as much as was taken.
+        ("none", "5.2.0", "1", "1/4320")
+        ("none", "5.2.0", "2", "0/0")
         ("", "5.2.0", "1", "1/20160")
         ("", "4.2.5", "2", "1/20160")
-        ("Ratio 2:1", "4.6.7", "2", "2/40320")
-        ("Forever", "5.0.4", "1", "-1/-1")
-        ("Set in qBittorrent", "5.0.4", "2", "-2/-2")
+        ("ratio_2", "4.6.7", "2", "2/40320")
+        ("forever", "5.0.4", "1", "-1/-1")
+        ("client", "5.0.4", "2", "-2/-2")
     ]
     provide { std.sys.Host, native.C } {
         let (python, base) = mock.open(EVENING.to_vec())?
         defer python.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
-            for (watchlist_item, version, site, limits) in cases {
+            for (seeding, version, site, limits) in cases {
                 mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"version\": \"$version\", \"forget\": 1}")?
-                provide { Qbittorrent(with(config_for(base), "share", watchlist_item)) } {
+                provide { Qbittorrent(with(config_for(base), "share", seeding)) } {
                     let o = download(base, "k3-1", site, "one")?
                     // What a source passes on. The mock one asks for this at Tide Pool.
                     if site == "1" { o.payload.extras = torrents.Owed { ratio: .Some(1_000), seconds: .Some(259_200) }.extras() }

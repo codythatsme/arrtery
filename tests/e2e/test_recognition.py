@@ -210,8 +210,8 @@ class Recognising(Library):
         self.choose()
         self.eventually(lambda: self.recognition()["known"] > 20)
         self.server.stop()
-        self.assertIn("arrtery has stopped", self.server.tail())
-        self.assertNotIn("does not answer", self.server.tail())
+        self.assertIn("arrtery stopped", self.server.tail())
+        self.assertNotIn("stopping without it", self.server.tail())
         self.server.restart()
         self.assertGreater(self.recognition()["known"], 20)
 

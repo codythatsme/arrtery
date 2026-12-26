@@ -206,7 +206,7 @@ fn the_form_is_drawn_from_the_parts_own_settings() {
     see(&rt, "Category");
     press(&mut rt, "radio", "Always first");
     let new = rt.state.form.as_ref().unwrap().connection();
-    assert_eq!(new.settings["priority"].as_str(), "Always first");
+    assert_eq!(new.settings["priority"].as_str(), "first");
     // A switch, which is another part's. One that nobody touches is off.
     rt.update(|m, _| {
         m.choose_part("plex.watchlist");

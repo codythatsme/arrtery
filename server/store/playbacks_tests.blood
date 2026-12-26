@@ -22,7 +22,7 @@ test "one person has many names, and stays one person" {
         assert sam > 1 && whoever(server, somebody("41", "sam.o"), false)? == sam && whoever(list, somebody("9f", "Sam.O"), true)? == sam
         // The owner is who arrtery was given the account of, whatever they call themselves there.
         assert whoever(server, arrtery.Person { own: true, ..somebody("1", "robin_h") }, false)? == 1 && whoever(list, arrtery.Person { own: true, ..somebody("7a", "robin_h") }, true)? == 1
-        // On a server without such a thing, the name has to do. In a list of wishes it does not.
+        // On a server without such a thing, the name has to do. In a watchlist it does not.
         assert whoever(other, somebody("u1", "robin"), false)? == 1 && whoever(list, somebody("8b", "Robin"), true)? > sam
         // Another one of that name in the same place is somebody else.
         assert whoever(server, somebody("42", "sam.o"), false)? != sam
@@ -35,7 +35,7 @@ test "one person has many names, and stays one person" {
     } }
 }
 
-// ---- wishes
+// ---- watchlists
 
 test "a watchlist item waits for a yes, once, and the owner's own does not" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
@@ -168,7 +168,7 @@ test "somebody else's watchlist item brings back what the owner deleted only aft
         assert approve(asked_for("asked")?[0].id, .None, .None, NOW + 300)? is .Some(_) && wanted_now(show)? == "11"
     } }
 }
-test "what the owner took out is asked about, whoever wishes for it next and whatever is left of it" {
+test "what the owner took out is asked about, whoever puts it on a watchlist next and whatever is left of it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let list = linked_first()?
         let first: Vec<arrtery.WatchlistItem> = [a_film_watchlist_item("1", somebody("n", "Noor"), "Moth Season", "31")]
@@ -261,17 +261,17 @@ test "a number that comes later, a number nobody has, and a list that was connec
         let noor = somebody("n", "Noor")
         let early: Vec<arrtery.WatchlistItem> = [a_film_watchlist_item("1", noor, "Moth Season", ""), a_film_watchlist_item("2", noor, "Salt Water", "")]
         let _ = heed(list, "plex.watchlist", early, TV, NOW)?
-        assert answers()?.is_empty() && unnamed_wishes(list, NOW + 60, 9)?.is_empty()
+        assert answers()?.is_empty() && unresolved_items(list, NOW + 60, 9)?.is_empty()
         let _ = heed(list, "plex.watchlist", [a_film_watchlist_item("1", noor, "Moth Season", "31"), early[1].clone()], TV, NOW + 300)?
         assert answers()? == ["Moth Season asked"]
         // The other one is looked up by its name after a while.
-        let left = unnamed_wishes(list, NOW + 700, 9)?
+        let left = unresolved_items(list, NOW + 700, 9)?
         assert left.len() == 1 && left[0].name.title == "Salt Water"
         for i in 0u64..2 { let _ = name_watchlist_item(left[0].key, .None, NOW + 90_000, TV, NOW + 700 + i)? }
-        assert said()?.len() == 2 && said()?[1].contains("title unclear") && unnamed_wishes(list, NOW + 800, 9)?.is_empty()
+        assert said()?.len() == 2 && said()?[1].contains("title unclear") && unresolved_items(list, NOW + 800, 9)?.is_empty()
         let found = arrtery.Name { ids: [arrtery.Pair { key: "tmdb", value: "32" }], ..left[0].name.clone() }
         assert name_watchlist_item(left[0].key, .Some(found), 0, TV, NOW + 90_000)?.asked == 1
-        // Disconnected and connected again: the same wishes, and what was said to them.
+        // Disconnected and connected again: the same items and the same answers.
         let _ = decline(asked_for("asked")?[0].id, NOW)?
         let lines = said()?.len()
         disconnect(list)?
@@ -533,14 +533,14 @@ test "a few are taken as they are, and the owner may say otherwise from the star
         assert h.passed == 2 && h.asked == 2
         both.push(a_film_watchlist_item("later", me, "Later", "77"))
         assert heed(others, "d.list", both, TV, NOW + 60)?.passed == 1
-        // Somebody who turns up later with years of wishes is no other matter than a list that is connected.
+        // Somebody who turns up later with years of items is no other matter than a list that is connected.
         both.append_cloned(many(somebody("zzz", "Sam"), 0, 40))
         both.append_cloned(many(somebody("yyyy", "Ada"), 0, 3))
         let late = heed(others, "d.list", both, TV, NOW + 120)?
         assert late.passed == 40 && late.asked == 3
     } }
 }
-test "a show of which some is here is wished for from now on, unless its owner wants all that is on the list" {
+test "a show of which some is here is requested from now on, unless its owner wants all that is on the list" {
     for (how, requests, units) in [(core.WatchlistStart.Usual, "new", "00"), (.All, "all", "11")] {
         provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
             lay_out()?
