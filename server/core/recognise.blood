@@ -247,6 +247,19 @@ fn without_counter(kind: arrtery.Kind, name: str, folder: bool) -> Option<Guess>
     .Some(guess_of(kind, name[w[1].from..].clone(), folder))
 }
 
+/// What a folder and most of the videos in it call their title, once it is known which one that is.
+pub fn names_here(kind: arrtery.Kind, videos: Vec<Entry>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(b) = bands_of(kind, videos).get_cloned(0) else { return out }
+    let said = videos.map({ v => guess_of(kind, name_of(v.path), false).title })
+    for i in 0..b.guesses.len() {
+        let g = b.guesses[i].title.clone()
+        if g == "" || out.any({ o => same_name(o, g) }) { continue }
+        if (i == 0 && b.folder != "" && b.name == "") || said.count({ s => same_name(s, g) }) * 2 > videos.len() { out.push(g) }
+    }
+    out
+}
+
 /// "Slow.Thunder.2" as "Slow Thunder 2".
 fn spaced(text: str) -> str { std.text.join(text.replace(".", " ").replace("_", " ").split(" ").filter({ x => x != "" }), " ") }
 
@@ -292,6 +305,45 @@ fn id_in(text: str) -> Option<arrtery.Pair> {
         return .Some(arrtery.Pair { key: w.1.clone(), value })
     }
     .None
+}
+
+/// The numbers in a small file that another program, or whoever made the copy, left beside a video. One about a single episode has
+/// the numbers of that episode, and one with two of a kind is about two things.
+pub fn ids_in_note(kind: arrtery.Kind, text: str) -> Vec<arrtery.Pair> {
+    let low = std.text.lower(text)
+    let own = if kind == .Film { "<movie" } else { "<tvshow" }
+    let out: Vec<arrtery.Pair> = []
+    if low.contains("<movie") || low.contains("<tvshow") || low.contains("<episodedetails") {
+        if !low.contains(own) || low.contains("<episodedetails") { return [] }
+        for w in ID_WORDS {
+            put_id(mut out, w.1, between(low, "type=\"${w.0}\"", ">", "<"))
+            put_id(mut out, w.1, between(low, "<${w.0}", ">", "<"))
+        }
+        put_id(mut out, "imdb", between(low, "<id", ">", "<"))
+    }
+    let there = if kind == .Film { "themoviedb.org/movie/" } else { "themoviedb.org/tv/" }
+    for (key, mark) in [("imdb", "imdb.com/title/"), ("tmdb", there), ("tvdb", "thetvdb.com/?tab=series&id=")] {
+        let from: u64 = 0
+        loop {
+            let at = low.find_from(mark, from) ?? break
+            from = at + mark.len()
+            let end = from
+            while end < low.len() && std.text.is_ascii_alnum(low.byte(end)) { end += 1 }
+            put_id(mut out, key, low[from..end].clone())
+        }
+    }
+    for w in ["tmdb", "tvdb", "imdb", "tvmaze"] { if out.count({ p => p.key == w }) > 1 { out.retain({ p => p.key != w }) } }
+    out
+}
+/// What stands between `open` and `close`, behind the first `mark`.
+fn between(text: str, mark: str, open: str, close: str) -> str {
+    let at = text.find(mark) ?? { return "" }
+    let from = text.find_from(open, at) ?? { return "" }
+    let to = text.find_from(close, from) ?? { return "" }
+    std.text.trim(text[from + 1..to])
+}
+fn put_id(mut out: Vec<arrtery.Pair>, key: str, value: str) -> () {
+    if id_in("$key-$value") is .Some(p) && (std.num.parse_u64(value.replace("tt", "")) ?? 0) > 0 && !out.contains(p) { out.push(p) }
 }
 
 /// "Quiet Harbour, The (2010)" as "The Quiet Harbour (2010)".

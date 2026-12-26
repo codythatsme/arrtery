@@ -1,0 +1,70 @@
+/// What a media server takes our videos for. It mostly knows what every file is, and somebody may have put right what it had wrong,
+/// so it is asked when there are videos that arrtery cannot name: all of it once, and what came since a few times more. What it says
+/// is evidence, and `find_out` weighs it.
+namespace app
+
+/// Runs beside `watch_server`, with a layer and a time of its own: a large library takes a minute or two to say.
+fn learn(v: Visit) needs { arrtery.MediaServer, Deadline, Company, Errands, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } {
+    let (next, fails): (u64, u64) = (0, 0)
+    while Company.rest(1_000) {
+        try {
+            if !v.goes_on()? { return }
+            let ms = std.sys.Clock.now() / 1_000_000
+            if ms < next { continue }
+            next = ms + v.pace(15_000, 1_000)
+            if !store.wants_held(v.id, Now.seconds())? { continue }
+            match learn_all(v)? {
+                .Ok(n) => {
+                    fails = 0
+                    // Nothing below our folders: they have other names there, or it has only begun to look.
+                    if n == 0 { next = ms + v.pace(3_600_000, 5_000) }
+                }
+                .Err(s) => {
+                    if is_stopping(s.said) { return }
+                    fails += 1
+                    next = ms + v.after_trouble(fails + 3, 3_600_000)
+                }
+            }
+        } catch { native.DbTrouble { said, .. } => {
+            problem("Asking ${v.name} what it takes your videos for: $said")
+            next = std.sys.Clock.now() / 1_000_000 + 30_000
+        } }
+    }
+}
+/// How many of our files it knows. What goes wrong is no news: whoever watches there notices, and says so.
+fn learn_all(v: Visit) -> Result<u64, arrtery.Snag> needs { arrtery.MediaServer, Deadline, Company, Errands, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    let _ = store.server_state(v.id)?
+    // Something in it may be more than arrtery can read. Then only that is left alone, and not the server.
+    let what = "what ${v.id} has"
+    if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(arrtery.Snag { cause: .Unclear, said: "arrtery ended several times while it read that, so it leaves it alone." }) }
+    let (began, after, count): (u64, str, u64) = (Now.seconds(), "", 0)
+    loop {
+        Deadline.have(60)
+        let got = try arrtery.MediaServer.held(after)
+        match got {
+            .Err(s) => {
+                store.asked_about(0, what)?
+                return .Err(s.clone())
+            }
+            .Ok(p) => {
+                count += store.keep_held(v.id, p.files, began)?
+                if p.more == "" || p.more == after { break }
+                after = p.more.clone()
+            }
+        }
+        // It is somebody's server, and people watch there.
+        if !Company.rest(v.pace(200, 5)) || !v.goes_on()? {
+            store.asked_about(0, what)?
+            return .Err(arrtery.Snag { cause: .Offline, said: "Nobody wants to know any more." })
+        }
+    }
+    store.asked_about(0, what)?
+    if count == 0 { return .Ok(0) }
+    let open = store.all_held(v.id, began)?
+    if open > 0 {
+        note("${v.name} knows something about $open ${if open == 1 { "question" } else { "questions" }} that arrtery had. It looks at them once more.")
+        Errands.wake(.Reader)
+        Bell.changed(["recognition"])
+    }
+    .Ok(count)
+}
