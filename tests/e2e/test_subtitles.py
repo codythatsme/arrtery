@@ -182,6 +182,21 @@ class InTheWay(Reading):
         self.eventually(lambda: self.subtitles(missing) == [("nl", True)], wait=40, what="the next day")
         self.assertLessEqual(len(self.fetched()), n + 2)
 
+    def test_a_video_that_somebody_traded_holds_up_no_other(self):
+        """Another program replaced one of them, and nobody has gone through the folders since."""
+        self.world("shelve", folder=self.films, titles=["gravelmouth", "marrow-and-tin", "slow-thunder-2"], kind="film")
+        self.known()
+        names = sorted(n for n in os.listdir(self.films) if not n.startswith("."))
+        for name in names[:3]:
+            v = self.video(name)
+            os.rename(v, v.replace(".mkv", " Proper.mkv"))
+        self.site()
+        self.wants("en")
+        self.eventually(lambda: all(self.beside(n) for n in names[3:]), wait=40, what="subtitles beside the others")
+        # Those go on where they went.
+        self.world("clock", advance="20m")
+        self.eventually(lambda: all(self.beside(n) for n in names), wait=60, what="subtitles beside all of them")
+
     def test_a_site_that_is_away_is_waited_for(self):
         self.wants("nl")
         self.known()

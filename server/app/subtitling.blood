@@ -185,6 +185,13 @@ fn goes_first(id: u64) -> Vec<u64> needs { native.Db } fails { native.DbTrouble 
 
 /// Everything about a file that subtitles are looked for.
 struct Shoot { reel: core.Reel, file: core.File, about: arrtery.Heard, new: bool }
+/// The root of a file that is not in its place, though the disk is there.
+fn has_gone(id: core.FileId) -> Option<str> needs { Captioning } fails { native.DbTrouble, arrtery.Snag } {
+    let title = store.title_with(id)? ?? { return .None }
+    let f = store.folio(title)? ?? { return .None }
+    let file = f.around.files.find({ x => x.id == id }) ?? { return .None }
+    if core.Disk.stat(file.place)? is .None { .Some(file.place.root.clone()) } else { .None }
+}
 fn shoot_of(id: core.FileId, now: u64) -> Option<Shoot> needs { arrtery.Subtitles, Captioning } fails { native.DbTrouble, arrtery.Snag } {
     let title = store.title_with(id)? ?? { return .None }
     let f = store.folio(title)? ?? { return .None }
@@ -270,6 +277,12 @@ fn look_for(v: Visit, mut r: Round, s: core.Short, ms: u64) needs { arrtery.Subt
         if !left.is_empty() { r.start_over(); return }
         // What was made for the copy before this one may go with it. `mind_texts` sees to that, and calls when it is done.
         if store.may_inherit(s.file)? { return }
+        if has_gone(s.file)? is .Some(root) {
+            // Another program traded it or gave it another name. That holds up nobody else: it waits until it is known where it went.
+            store.go_through_again(root)?
+            for n in s.needs { store.keep_quest(store.Quest { file: s.file.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: 1, next: now + 600, said: "The video is not where it was. arrtery looks where it went." })? }
+            return
+        }
         shoot_of(s.file, now)?
     } catch {
         // The disk is in the way, and none of these can be blamed for it.
