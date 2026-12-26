@@ -93,7 +93,7 @@ class Episodes(Library):
         r = self.settled()
         self.assertEqual([(e["title"]["title"], e["season"], e["videos"]) for e in r["episodes"]], [(self.SHOW, 2, 2), (self.SHOW, 3, 1)])
         self.assertEqual(r["titles"], 1, "one title, however many videos")
-        self.assertTrue(any("One title needs a word from you." in n for n in [x["said"] for x in self.api("GET", "/api/news")["news"]]))
+        self.eventually(lambda: any("One title needs a word from you." in x["said"] for x in self.api("GET", "/api/news")["news"]), what="the news of the first day")
         t = self.title(self.SHOW)
         self.assertEqual([(d["season"], len(d["videos"]), d["alike"]) for d in t["unsure"]], [(2, 2, False), (3, 1, False)])
         units = {(s["number"], u["episode"]): u["id"] for s in t["seasons"] for u in s["units"]}
