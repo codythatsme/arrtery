@@ -401,7 +401,7 @@ def signin(world, method, rest, ask):
 
 
 def libraries(world, method, rest, ask):
-    """Tell the media servers where films and shows are: {films: folder, tv: folder, films_as?, tv_as?, server?, takes?}. `takes`, {folder or file: title}, is what their owner said there that something is."""
+    """Tell the media servers where films and shows are: {films: folder, tv: folder, films_as?, tv_as?, server?, takes?}. `takes`, {folder or file: title or unit}, is what their owner said there that something is."""
     chosen = [world.plex.library, world.jellyfin.library]
     if ask.get("server"):
         chosen = [world.services[ask["server"]].library]
@@ -419,7 +419,7 @@ def libraries(world, method, rest, ask):
                 lib.renumber()
             for path, key in (ask.get("takes") or {}).items():
                 path = need(world.inside(path), "{} is not inside {}".format(path, world.home))
-                lib.set_right[path] = title(world, key)
+                lib.set_right[path] = need(world.catalogue.units.get(key), "there is no unit {}".format(key)) if "/" in key else title(world, key)
                 for i in lib.items.values():
                     if i.path == path or i.path.startswith(path.rstrip("/") + "/"):
                         i.unit = lib.recognise(i.section, i.path)

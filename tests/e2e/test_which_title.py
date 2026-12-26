@@ -145,6 +145,21 @@ class ByOthers(Names):
         k = self.world.key("jellyfin")
         self.answer("jellyfin", {"address": k["address"], "key": k["key"]})
 
+    def test_which_episode_a_video_is_as_well(self):
+        """Its name says nothing, and somebody has put that right in the media server. The question goes away by itself."""
+        self.lay(self.tv, "boatyard-2012", under("Boatyard (2012)"), seasons=[1])
+        odd = [self.put(self.tv, "Boatyard (2012)/Season 02/{}.mkv".format(name), 70000) for name in ("the one with the rope", "no idea")]
+        self.world("library", films=self.films, tv=self.tv, takes={odd[0]: "boatyard-2012/s02e11"})
+        self.choose()
+        self.settled()
+        self.assertEqual([(e["season"], e["videos"]) for e in self.recognition()["episodes"]], [(2, 2)])
+        k = self.world.key("plex")
+        self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": k["address"], "token": k["token"]}})
+        self.eventually(lambda: "2x11" in self.here("Boatyard", 2012), wait=30, what="the episode to be known")
+        # What nobody knows is still asked about, and that is all.
+        self.assertEqual([(e["season"], e["videos"]) for e in self.recognition()["episodes"]], [(2, 1)])
+        self.assertEqual([v["name"] for d in self.title("Boatyard", 2012)["unsure"] for v in d["videos"]], ["Boatyard (2012)/Season 02/no idea.mkv"])
+
     def test_what_the_owner_says_and_what_the_episodes_are_called_weigh_more(self):
         self.lay(self.tv, "lamp-street-us", under("Lamp Street"))
         self.lay(self.tv, "isle-of-hearts-2005", "Isle of Hearts/Season {s}/{e:02d}.mkv", seasons=[1])
