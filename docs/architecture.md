@@ -71,13 +71,13 @@ Want ──approved──▶ wanted Units ──seek──▶ Offers ──decid
 
 ## What decides between offers
 
-In order: is it certainly the unit; is the look allowed; is the size within the choice for its running time; is the post not set aside; then, best first: exact look, how likely it is to be complete (its age, or how many have it where that is known, and how its neighbours did), whose turn it is, closeness to the wanted size, repack over original, source preference. No scores for people to tune.
+In order: is it certainly the unit; is the look allowed; is the size anywhere near the choice for its running time; is the post not set aside; then, best first: exact look, a size that is what was chosen before one that is only near it, how likely it is to be complete (its age, or how many have it where that is known, and how its neighbours did), whose turn it is, closeness to the wanted size, repack over original, source preference. No scores for people to tune.
 
 The order of the downloaders in Settings says whose turn it is. Where one is for Usenet and another for torrents, that order says which of the two goes first, and the second takes over when nothing at the first is any good, when what it had came to nothing, and when the first one cannot work. In the first seconds after a start nobody gets what is the turn of a downloader that was not looked at yet. What will not do is listed after them, nearest first: what was tried before, then what misses the size by least. The status of a unit says how far off that one is, and whether another size would do.
 
-A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything.
+A lesser look is taken only when there has been time for the right one: two days after something came out for one step down, two weeks for more. 1080p may stand in for 720p if it fits the same room. 4K never stands in for anything. A size that is only near waits as well, for three hours after something came out: not everybody who posts it is equally fast, and it is still the same evening.
 
-A season pack is judged by how much of it is needed. Half or more: it goes before single episodes. A quarter or more: only when nothing else will do. Less: never. Anything posted before the thing itself came out is something else.
+A season pack is judged by how much of it is needed. Half or more: it goes before single episodes. A quarter or more: only when nothing else will do, and never when its size is only near. Less: never. Anything posted before the thing itself came out is something else.
 
 Neighbour memory: outcomes are kept per title and season. After two failures in a row from the same uploader group in a season, others go first. Nothing is ever banned by name; only the exact post is set aside.
 
@@ -92,6 +92,25 @@ Neighbour memory: outcomes are kept per title and season. After two failures in 
 SD (0.4, 0.8 and 1.5 GB/h) cannot be chosen and may stand in for old things that exist in nothing better.
 
 These are targets. A copy may be a third under to a half over; Best has no upper limit. The numbers live in one table in `core` and are shown to people as "about N GB an hour".
+
+**Sharpness goes before size.** What is further off, down to half of that and up to twice as much, is still taken when nothing in that look fits, the nearest first and before anything less sharp (`core.window`, `Window.weigh`). Beside it stands "It is a bit bigger than you like". Beyond that it is refused: a hundred megabytes are no episode in 1080p, and forty gigabytes are a disc. Two things are never stretched: the owner's own limit in Settings, and the room on the disk. When one that is only near does not fit there, the next is tried.
+
+**How long it runs** is known for certain only when it is here (`core.Unit.likely`). A film runs as long as the lists say. Lists of episodes count the advertisements, so the lower end goes by three quarters of what they say, and the upper end by all of it. Better than any list are the show's own videos that are here: how long those of the same season run for each minute of the list, or those of the whole show. Three of them are enough. Fewer may be a long first episode, and then what the list says stays possible too. That a list now and then has one episode where there are two is what twice as much makes room for.
+
+**x265 and AV1** need about half the room for the same picture, so for a post that has one of them in its name the lower end is half as high. What is aimed at stays the same, and nothing is taken under half of the least that Small asks for.
+
+**What is here is not traded for a guess.** One that would take the place of a less sharp file, and that nobody asked for, has to be the size that was chosen, going by the list and whatever it is made with. A repair of the very same copy may be as far off as that one was. Nor does a search end at a copy that is only near, as long as a site has more pages.
+
+Measured with 17,000 episodes in 1080p that were in one library, at Standard:
+
+| | what was chosen | taken as well, being near | refused |
+|---|---|---|---|
+| x264, by the list | 79% | 21% | 0.2% |
+| x264, by the show's other videos | 62% | 38% | 0.3% |
+| x265, by the list | 76% | 24% | 0.5% |
+| x265, by the show's other videos | 67% | 32% | 1.4% |
+
+With the minutes of the list as they are and one lower end for everything it would have been 65% and 14%, and the rest refused. What is refused now is mostly x265 of less than half a gigabyte an hour, and a little x264 of more than nine.
 
 ## Orders
 
