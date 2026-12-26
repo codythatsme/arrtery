@@ -338,31 +338,32 @@ fn keep_fresh(mut tx: native.Tx, s: core.Sweep, fresh: Vec<core.Entry>, bands: V
     // Somebody may have said while the folders were gone through that a file is something else, so it is not among what was fresh then.
     let there: Set<str> = Set.new()
     for e in s.seen { let _ = there.insert(e.path.clone()) }
-    let known: Set<str> = Set.new()
+    let (known, lost): (Set<str>, Set<str>) = (Set.new(), Set.new())
     for p in tx.column<str>(sql"SELECT path FROM newcomer_file WHERE root = ${s.root}")? {
         let _ = known.insert(p.clone())
         if there.contains(p) || core.is_below(p, s.blind) { continue }
+        let _ = lost.insert(p.clone())
         tx.run(sql"INSERT OR REPLACE INTO newcomer_gone(root, path, bytes, newcomer, since, looks) SELECT root, path, bytes, newcomer, ${s.at}, 1 FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
         tx.run(sql"DELETE FROM newcomer_file WHERE root = ${s.root} AND path = $p")?
     }
     tx.run(sql"DELETE FROM newcomer_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at - std.num.min(s.at, SURE_AFTER)} AND newcomer IN (SELECT id FROM newcomer WHERE left IS NULL AND told = '')")?
     let count = add_fresh(mut tx, s.root, bands, fresh, s.at)?
-    if count > 0 { keep_word(mut tx, s.root, known, s.at)? }
+    if count > 0 { keep_word(mut tx, s.root, known, lost, s.at)? }
     tidy_newcomers(mut tx)?
     count
 }
-@derive(sql.Row) struct SpokenRow { newcomer: u64, path: str, bytes: u64, since: u64 }
+@derive(sql.Row) struct SpokenRow { newcomer: u64, path: str, bytes: u64 }
 /// What the owner said about videos that are not there any more holds for the same ones where they are now: whoever is asked what a
 /// folder is may give it a better name first. As with files, the size says which it is as long as one went and one came in the same look,
-/// and otherwise the size and the name.
-fn keep_word(mut tx: native.Tx, root: str, known: Set<str>, now: u64) needs { native.Db } fails { native.DbTrouble } {
-    let gone = tx.rows<SpokenRow>(sql"SELECT g.newcomer, g.path, g.bytes, g.since FROM newcomer_gone g JOIN newcomer n ON n.id = g.newcomer WHERE g.root = $root AND g.bytes > 0 AND (n.isnt <> '[]' OR n.told <> '' OR n.left IS NOT NULL)")?
+/// and otherwise the size and the name. `known`: what was there before, and `lost`: what of it this look did not find.
+fn keep_word(mut tx: native.Tx, root: str, known: Set<str>, lost: Set<str>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let gone = tx.rows<SpokenRow>(sql"SELECT g.newcomer, g.path, g.bytes FROM newcomer_gone g JOIN newcomer n ON n.id = g.newcomer WHERE g.root = $root AND g.bytes > 0 AND (n.isnt <> '[]' OR n.told <> '' OR n.left IS NOT NULL)")?
     if gone.is_empty() { return }
-    let new = tx.rows<SpokenRow>(sql"SELECT newcomer, path, bytes, 0 AS since FROM newcomer_file WHERE root = $root")?.filter({ v => !known.contains(v.path) })
+    let new = tx.rows<SpokenRow>(sql"SELECT newcomer, path, bytes FROM newcomer_file WHERE root = $root")?.filter({ v => !known.contains(v.path) })
     let found: Vec<(u64, u64, u64)> = []              // of which newcomer, to which one, and how many
     for g in gone {
         let same = new.filter({ v => v.bytes == g.bytes })
-        if g.since != now || same.len() != 1 || gone.count({ x => x.bytes == g.bytes }) != 1 {
+        if !lost.contains(g.path) || same.len() != 1 || gone.count({ x => x.bytes == g.bytes }) != 1 {
             let name = core.name_of(g.path)
             same.retain({ v => core.name_of(v.path) == name })
             if same.len() != 1 || gone.count({ x => x.bytes == g.bytes && core.name_of(x.path) == name }) != 1 { continue }

@@ -294,8 +294,7 @@ class SomethingElse(Names):
         # With the number in it nobody has to be asked any more.
         os.rename(os.path.join(self.films, "The Lodge Keeper (2014) [festival film]"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])))
         self.api("POST", "/api/recognition", {"do": "go"})
-        self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the number to count")
-        self.assertEqual(self.asked(), {})
+        self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92 and self.asked() == {}, what="the number to count")
 
     def test_what_is_said_of_one_of_two_shows_in_a_folder(self):
         """The second season there is another show, and that is what they say something about. The first one stays what it is, also what comes later."""
