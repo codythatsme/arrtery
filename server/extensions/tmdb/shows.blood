@@ -61,7 +61,7 @@ fn facts_of_show(key: Key, name: arrtery.Name) -> Option<arrtery.Facts> needs { 
     .Some(s.facts(episodes, running))
 }
 
-fn Show.year(s: Show) -> Option<u32> { .Some((std.num.parse_u64(arrtery.cut(some(s.first), 0, 4)) ?? return .None).to_u32()) }
+fn Show.year(s: Show) -> Option<u32> { year_said(some(s.first)) }
 fn Show.facts(s: Show, all: Vec<Episode>, running: Map<u64, u32>) -> arrtery.Facts {
     let ids: Vec<arrtery.Pair> = [arrtery.Pair { key: "tmdb", value: "${s.id}" }]
     if s.others is .Some(o) {
@@ -92,6 +92,27 @@ fn Group.running(g: Group) -> Map<u64, u32> {
     }
     out
 }
+
+@derive(std.Json) struct ShowResults { results: Vec<Listed> }
+/// A show in a list of results. Its name is the one it has in English, and it is found by any other as well.
+@derive(std.Json) struct Listed {
+    id: u64
+    name: str
+    @std.Json(rename: "first_air_date") first: Option<str>
+    @std.Json(rename: "origin_country") origin: Option<Vec<str>>
+    overview: Option<str>
+    @std.Json(rename: "vote_count") votes: Option<u64>
+}
+fn shows_called(key: Key, words: str) -> Vec<arrtery.Found> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Snag } {
+    let q = ""
+    std.enc.push_percent(mut q, words, .Component)
+    let .Some(r) = read<ShowResults>(key, "/search/tv?query=$q&include_adult=false")? else { return [] }
+    r.results.map({ s => arrtery.Found {
+        name: arrtery.Name { kind: .Show, title: s.name.clone(), year: year_said(some(s.first)), ids: [arrtery.Pair { key: "tmdb", value: "${s.id}" }] }
+        about: some(s.overview), country: if s.origin is .Some(o) && o.get_view(0) is .Some(c) { c.to_owned() } else { "" }, votes: s.votes
+    } })
+}
+fn year_said(day: str) -> Option<u32> { .Some((std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? return .None).to_u32()) }
 
 @derive(std.Json) struct MatchedShow { @std.Json(rename: "tv_results") shows: Option<Vec<Hit>> }
 @derive(std.Json) struct Hit { id: u64 }
