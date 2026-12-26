@@ -68,6 +68,8 @@ impl Colours {
 
 /// The key of the sentence that opens a screen.
 pub const VOICE: &str = "voice";
+/// The key of the search box in the library.
+pub const SEARCH: &str = "search";
 
 /// Four sizes. A screen has one `voice`, and it is a sentence.
 pub mod type_ {
