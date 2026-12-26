@@ -8,7 +8,7 @@ Before 1.0 a new middle number may change how something works, and says so here.
 
 The first version. It
 
-- recognises the films and shows you have, whatever they are called, and asks about the few it cannot name
+- recognises the films and shows you have, whatever they are called, by what their episodes are called and what your media server knows, and asks about the few it cannot name
 - finds what you ask for, downloads it, looks inside before it believes it, files it under its proper name, and tells your media server
 - fetches from Usenet by itself, from as many news servers as you have, or leaves it to SABnzbd
 - does so with torrents as well, and goes on sharing a torrent for as long as its site wants

@@ -66,6 +66,14 @@ fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.Db
         AND NOT EXISTS (SELECT 1 FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE f.root = ${at.root} AND f.path = ${at.path} AND (n.asked IS NOT NULL OR n.left IS NOT NULL))")?
 }
 
+/// Where the owner's word is kept that recognising should rest. It outlives a restart.
+pub const PAUSED: str = "recognition.paused"
+/// Why nobody finds out what new videos are that may be of this title. "": somebody does.
+pub fn recognition_rests(title: core.TitleId) -> str needs { native.Db } fails { native.DbTrouble } {
+    if (setting(PAUSED)? ?? "") != "" { return "You stopped recognising what is in your folders. It goes on when you say so." }
+    native.column<str>(sql"SELECT c.said FROM connection c JOIN title t ON t.lead = c.part WHERE t.id = ${title.n} AND c.cause IN ('setup', 'login')")?.get_cloned(0) ?? ""
+}
+
 /// Whether it looks as if shows and films changed places. True when that is news. The owner's word outweighs it.
 pub fn root_looks_odd(id: str, path: str, odd: bool) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.run(sql"UPDATE root SET odd = $odd WHERE id = $id AND path = $path AND odd <> $odd AND (sure <> path OR NOT $odd)")?.changed > 0
