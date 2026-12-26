@@ -46,10 +46,10 @@ class Names(Library):
         return self.world("files", folder=folder, title=title, **{"as": name}, **more)["made"]
 
     def known(self):
-        """{folder at the top: (title, year)} of every video that arrtery put to a title, and how many videos that are."""
+        """{folder at the top: (title, year)} of every video that arrtery sees and put to a title, and how many videos that are."""
         out = {}
         with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
-            for path, name, year in db.execute("SELECT f.path, x.name, x.year FROM file f JOIN title t ON t.id = f.title JOIN facts x ON x.title = t.id AND x.catalogue = t.lead"):
+            for path, name, year in db.execute("SELECT f.path, x.name, x.year FROM file f JOIN title t ON t.id = f.title JOIN facts x ON x.title = t.id AND x.catalogue = t.lead WHERE f.absent_since IS NULL"):
                 out.setdefault(path.split("/")[0], {}).setdefault((name, year), []).append(path)
         return {folder: {t: len(p) for t, p in found.items()} for folder, found in out.items()}
 
@@ -165,6 +165,50 @@ class ByOthers(Names):
         self.settled()
         self.assertEqual(self.known(), {"The Ward (1994)": {("Riksby", 1994): len(made["riksby"])}, "The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}})
         self.assertEqual(list(self.asked()), ["Lamp Street"])
+
+
+class AfterAnUpdate(Names):
+    def forget_that_it_was_weighed(self):
+        """What a version before this one leaves: nobody has held the videos against the episodes of their show."""
+        self.server.stop()
+        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
+            self.assertEqual(db.execute("DELETE FROM setting WHERE name = 'recognition.weighed'").rowcount, 1)
+        self.server.start()
+
+    def weighed(self):
+        with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
+            return db.execute("SELECT value FROM setting WHERE name = 'recognition.weighed'").fetchall()
+
+    def test_a_show_that_was_put_to_the_wrong_title_is_looked_at_again_and_what_the_owner_said_is_not(self):
+        # By numbers alone it is the only show of that name, and so is what the owner says of the other folder.
+        self.lay(self.tv, "attic-fernside", "The Attic/Season 01/The Attic - S01E{e:02d}.mkv")
+        self.lay(self.tv, "riksby", under("The Ward (1994)"), seasons=[1])
+        self.lay(self.tv, "kettle-and-co", under("Kettle & Co. (2009)"))
+        self.choose()
+        self.settled()
+        q, = self.recognition()["unclear"]
+        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "show", "ids": next(g["ids"] for g in q["guesses"] if g["title"] == "The Ward")})
+        self.eventually(lambda: "The Ward (1994)" in self.known())
+        # Now the names say more.
+        for f in os.listdir(os.path.join(self.tv, "The Attic", "Season 01")):
+            os.remove(os.path.join(self.tv, "The Attic", "Season 01", f))
+        self.lay(self.tv, "attic-fernside", under("The Attic"))
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: any("Attic - S01E02 - " in f["path"] for f in self.files("The Attic")), what="the new names to be known")
+        before = self.known()
+        self.assertEqual(before["The Attic"], {("The Attic", 2023): 10})
+        self.eventually(lambda: self.weighed() == [("1 done",)], what="everything to be weighed")
+        self.forget_that_it_was_weighed()
+        self.eventually(lambda: self.known().get("The Attic") == {("The Attic of Fernside House", 2018): 10}, what="the show to be looked at again")
+        self.settled()
+        self.assertEqual({k: v for k, v in self.known().items() if k != "The Attic"}, {k: v for k, v in before.items() if k != "The Attic"})
+        self.assertIsNone(self.title("The Attic", 2023))
+        self.assertTrue(any("arrtery had taken “The Attic” for The Attic (2023)" in n["said"] for n in self.api("GET", "/api/news")["news"]))
+        self.eventually(lambda: self.weighed() == [("1 done",)])
+
+    def files(self, name):
+        t = self.title(name)
+        return [u["file"] for s in t["seasons"] for u in s["units"] if u["file"]] if t else []
 
 
 if __name__ == "__main__":
