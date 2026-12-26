@@ -974,3 +974,35 @@ fn several_loose_videos_are_one_thing_to_press() {
     press_starting(&mut rt, "button", "The Lantern Keepers (2024) - S02E01");
     assert!(body(&stage, Method::Post).1["path"].as_str().unwrap().ends_with("S02E01 - Return Passage.mkv"));
 }
+
+#[test]
+fn an_empty_home_screen_leads_to_the_search() {
+    let nothing = with("overview.json", |o| {
+        o["films"]["count"] = json!(0);
+        o["shows"]["count"] = json!(0);
+        o["fresh"] = json!([]);
+    });
+    let stage = Stage::new(&[
+        ("GET /api/overview", nothing),
+        ("GET /api/orders", Says::Body(200, r#"{"now":[],"next":[],"more":0}"#.into())),
+        ("GET /api/now", Says::Body(200, r#"{"sittings":[]}"#.into())),
+    ]);
+    let mut rt = open(&stage, Route::Home);
+    see(&rt, "Library empty");
+    press(&mut rt, "button", "Search for a film or show");
+    assert_eq!(rt.state.route, Route::Library);
+    key(&mut rt, Key::Text("m".into()));
+    settle(&mut rt);
+    assert_eq!(rt.state.search.text, "m", "the search box has the keyboard");
+    // By the bar, the library begins at its heading.
+    press(&mut rt, "link", "Home");
+    press(&mut rt, "link", "Library");
+    key(&mut rt, Key::Text("o".into()));
+    assert_eq!(rt.state.search.text, "m");
+}
+
+#[test]
+fn a_home_screen_with_titles_has_no_search_button() {
+    let rt = open(&Stage::new(&[]), Route::Home);
+    assert!(!sees(&rt, "Search"));
+}

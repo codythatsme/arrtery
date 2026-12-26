@@ -376,6 +376,8 @@ pub struct Model {
     settled: (String, String),
     /// Where somebody opened something, and what, for when they come back.
     opened: Option<(Route, String)>,
+    /// The library is opened to search in it, so the keyboard goes to the search box and not to the heading.
+    to_search: bool,
     /// How many questions deep the browser thinks that they are: see `depth`.
     inside: usize,
     /// Counts what is typed into a search, so that only the last of it is looked for outside.
@@ -451,6 +453,7 @@ impl Model {
             found_for: Default::default(),
             settled: Default::default(),
             opened: None,
+            to_search: false,
             inside: 0,
             typed: 0,
             ticking: false,
@@ -519,7 +522,9 @@ impl Model {
             if key.starts_with(SETUP) && self.settled.0.starts_with(SETUP) {
                 self.setup_turned(tx);
             }
+            let to_search = std::mem::take(&mut self.to_search);
             match self.opened.take_if(|(at, _)| *at == self.route) {
+                _ if to_search => tx.focus_when_shown(crate::look::SEARCH, true),
                 // Back to what they opened.
                 Some((_, key)) => tx.focus_when_shown_in(key, "open", tx.by_keys()),
                 // The first screen of all begins where every page does.
@@ -661,7 +666,11 @@ impl Model {
         }
         self.turn_to(route);
     }
-    /// The same, once an answer is here, unless they have gone somewhere else meanwhile: nobody is pulled back.
+    pub fn go_to_search(&mut self, tx: &mut Tx) {
+        self.go(Route::Library, tx);
+        self.to_search = true;
+    }
+    /// The same as `go`, once an answer is here, unless they have gone somewhere else meanwhile: nobody is pulled back.
     pub fn go_from(&mut self, from: &Route, to: Route, tx: &mut Tx) {
         if self.route == *from {
             self.go(to, tx);
