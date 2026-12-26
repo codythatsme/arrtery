@@ -151,6 +151,27 @@ class Choosing(Fetching):
         self.assertEqual(first, self.on_disk(self.films), "it has the same name, and is another file")
         self.never(lambda: self.orders()["now"], wait=3)
 
+    def test_what_the_owner_says_is_something_else_is_not_deleted_by_a_copy_on_its_way(self):
+        """The library is on another disk, so a copy takes a while, and in the middle of it they say what the old one is not."""
+        for key, old in (("copperwing", "Copperwing (2025)/Copperwing (2025) - 1080p.mkv"), ("slow-thunder", "Slow Thunder (2013)/what we had.mkv")):
+            path = self.world("files", folder=self.films, title=key, **{"as": old})["made"][0]
+            had = os.stat(path).st_ino
+            self.api("POST", "/api/recognition", {"do": "go"})
+            t = self.eventually(lambda: self.title(old.split(" (")[0]), what="the old one to be known")
+            self.server.pull("apart", "slow 4000")
+            self.api("POST", "/api/units/{}/another".format(t["unit"]["id"]))
+            self.eventually(lambda: [f for _, _, files in os.walk(self.films) for f in files if f.endswith(".part")], wait=60, every=0.05, what="the copy to be on its way")
+            self.api("POST", "/api/titles/{}/not-it".format(t["id"]), {"path": os.path.dirname(path)})
+            self.server.pull("apart")
+            self.eventually(lambda: len(self.on_disk(self.films)) == 2 and self.orders()["now"] == [], wait=60, what="the new one to be there as well")
+            self.assertEqual(os.stat(path).st_ino, had)
+            self.assertEqual([u["path"] for u in self.recognition()["unclear"]], [os.path.dirname(path)])
+            self.assertEqual([n for n in self.news() if "took the place of" in n], [])
+            self.api("DELETE", "/api/titles/{}?files=delete".format(t["id"]))
+            os.remove(path)
+            self.api("POST", "/api/recognition", {"do": "go"})
+            self.eventually(lambda: self.on_disk(self.films) == [] and self.recognition()["unclear"] == [])
+
     def test_not_this_one_the_next(self):
         self.usenet.set(seconds=300)
         id = self.ask_for("copperwing")
