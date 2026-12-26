@@ -1,0 +1,17 @@
+/// The list of releases, as https://docs.github.com/en/rest/releases/releases#get-the-latest-release has it.
+namespace tests
+
+const LATEST_RELEASE: str = "/at/api.github.com/repos/someone/arrtery/releases/latest"
+
+test "the latest release is neither a draft nor one to try out, and whoever asks has to say who they are" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let who = "User-Agent: x"
+    assert visit(LATEST_RELEASE, who).status == 404
+    for (version, kind) in [("0.2.0", ""), ("0.3.0", "prerelease"), ("0.4.0", "draft")] { let _ = mock_set("releases", "{version: '$version', kind: '$kind'}") }
+    let a = visit(LATEST_RELEASE, who)
+    assert a.status == 200
+    assert a.json().show("tag_name | html_url | draft | prerelease") == "v0.2.0 | https://github.com/someone/arrtery/releases/tag/v0.2.0 | false | false"
+    // A draft is shown to nobody but those who write it.
+    assert listed(visit(LATEST_RELEASE.replace("/latest", ""), who).json().rows("", "tag_name")) == listed(["v0.3.0", "v0.2.0"])
+    assert visit(LATEST_RELEASE).status == 403
+} }

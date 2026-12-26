@@ -1,0 +1,84 @@
+/// Videos that were there before arrtery are opened one after the other: how long they run, how sharp they really are and what
+/// can be heard and read in them.
+namespace tests
+
+/// The video of an upload that the mock server makes up for this, under a name that somebody gave it. All of them are of one length,
+/// so `more` zeros go behind it, in an element that players pass over.
+fn film_inside(title: str, look: str, at: str, more: u8) needs { Effects } {
+    let id = new_post(title, "Made.For.Looking.$look.WEB-DL.H.264-LANTRN", "{group: LANTRN, resolution: $look}")
+    let video = std.enc.base64_decode_vec(std.bytes.of_str(mock("posts/$id?video=1").text("0/video")), .Standard) ?? []
+    let head: Vec<u8> = [0xEC, 0x01, 0, 0, 0, 0, 0, 0, more]
+    for b in head { video.push(b) }
+    for _ in 0..more { video.push(0) }
+    write(at, video)
+}
+fn the_liar() -> str needs { Effects } { "${films()}/Marrow & Tin (2023)/Marrow & Tin (2023) 1080p.mkv" }
+fn the_boaster() -> str needs { Effects } { "${films()}/Midnight at the Button Museum (2025)/Midnight at the Button Museum (2025) 1080p.mkv" }
+fn moves_in() needs { Effects } {
+    let _ = shelve(films(), "[slow-thunder, copperwing, two-moons, harbour-nine-2025]", "film")
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    // Their names say 1080p, as whoever made them hoped. Inside one is 4K, with sound in two languages and subtitles, and the
+    // other is only 720p.
+    for f in [the_liar(), the_boaster()] { mkdir(folder_of(f)) }
+    film_inside("two-moons", "2160", the_liar(), 10)
+    film_inside("button-museum", "720", the_boaster(), 30)
+    owner()
+    let _ = choose_folders()
+}
+/// Every video that is known was opened, and nothing was wrong with any of them.
+fn all_were_opened() -> bool needs { Effects } {
+    let done = db_number(sql"SELECT count(*) FROM video_details WHERE at > 0")
+    done > 5 && done == db_number(sql"SELECT count(*) FROM file") && done == db_number(sql"SELECT count(*) FROM video_details")
+}
+fn details_of_the_liar() -> Vec<str> needs { Effects } { db_texts(sql"SELECT (length_ms / 60000) || ' minutes, ' || resolution FROM file WHERE path LIKE '%Marrow%'") }
+
+test "the library is looked into once and the picture outweighs the name" { provide { TestEnv.Set } {
+    arrtery()
+    moves_in()
+    let _ = settled()
+    let _ = eventually("every video to be opened", 60) { => all_were_opened() }
+    let liar = title("Marrow & Tin").at("unit/file")
+    assert liar.text("resolution") == "4k"
+    assert title("Midnight at the Button Museum").text("unit/file/resolution") == "720p"
+    assert listed(liar.rows("tracks", "kind | language | inside")) == listed(["sound | de | true", "sound | en | true", "subtitles | en | true"])
+    assert listed(details_of_the_liar()) == listed(["117 minutes, 4K"])
+    // A restart does not begin again.
+    Server.restart()
+    look_now()
+    never("a video to be opened a second time", 2) { => db_number(sql"SELECT count(*) FROM video_details WHERE tries > 1") > 0 }
+    // Another copy in its place is another file, which its length tells.
+    film_inside("copperwing", "1080", the_liar(), 20)
+    look_now()
+    let _ = eventually("the new copy to be looked into", 20) { => details_of_the_liar() == ["118 minutes, 1080p"] }
+    // Nothing was changed on the disk for it.
+    for top in [films(), tv()] { for f in everything_in(top) { if name_of(f).starts_with(".arrtery-") && name_of(f) != ".arrtery-folder" { wrong("it left $f in $top") } } }
+    no_strangers()
+} }
+
+test "nothing is opened while somebody watches" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = Server.stop()
+    db_run(sql"INSERT INTO play(server, stream, person, person_name, showing, began, seen, is_on, watched_ms, at_ms, reached_ms, length_ms, credits_ms, paused, video, sound, why, most_kbps, player, address, away, captions) VALUES (1, 's', 'p', 'Imke', '{}', 1, 9999999999, 1, 0, 0, 0, 0, 0, 0, 'direct', 'direct', '', 0, '', '', 0, '')")
+    Server.start()
+    moves_in()
+    let _ = settled()
+    never("a video to be opened", 2) { => db_number(sql"SELECT count(*) FROM video_details") > 0 }
+    db_run(sql"UPDATE play SET is_on = 0")
+    let _ = eventually("every video to be opened", 60) { => all_were_opened() }
+} }
+
+fn root_with_trouble() -> Json needs { Effects } { get("/api/health").those("roots", "problem").filter({ r => r.text("id") == "films" }).get_cloned(0) ?? .Null }
+test "a disk that is nearly full is said to be" { provide { TestEnv.Set } {
+    start_mock([])
+    Server.env("ARRTERY_ROOM", "42")
+    Server.start()
+    moves_in()
+    let r = eventually("the notice", 20) { => root_with_trouble() }
+    assert r.show("there | free_bytes | problem/cause") == "true | 42000000000 | storage"
+    assert r.text("problem/said") == "Disk for films is full: 42 GB free, 50 GB kept free"
+    assert get("/api/folders").text("films/said") == r.text("problem/said")
+    // Somebody makes room.
+    Server.env("ARRTERY_ROOM", "300")
+    Server.restart()
+    let _ = eventually("no notice", 20) { => get("/api/health").rows("roots", "there | problem") == ["true | null", "true | null"] }
+} }

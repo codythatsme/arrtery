@@ -1,0 +1,292 @@
+/// What goes wrong around arrtery while it fetches: the client forgets, disks come and go or fill up, the clock jumps, nobody
+/// answers for a day. Each time: nothing is lost, nothing is fetched twice, no file of anybody else is touched, every download
+/// ends, every video has its subtitles in the end, and what arrtery says meanwhile is so. dying_tests.blood has what happens
+/// to arrtery itself, and shared_disasters_tests.blood the first of these with torrents.
+namespace tests
+
+// ---- the client. `Usenet`, or qBittorrent, which keeps what it has finished for as long as that is shared
+
+@derive(Copy) pub struct Fetcher { torrents: bool }
+fn Fetcher.called(f: Fetcher) -> str needs { Effects } { if f.torrents { "qbittorrent" } else { Usenet.service() } }
+fn Fetcher.takes(f: Fetcher, seconds: u64) needs { Effects } { if f.torrents { let _ = mock_set("qbittorrent", "{seconds: $seconds}") } else { Usenet.takes(seconds) } }
+fn Fetcher.forgets(f: Fetcher) needs { Effects } { if f.torrents { let _ = mock_set("qbittorrent", "{forget: true}") } else { Usenet.forgets() } }
+/// So many seconds until arrtery is sure that something is gone. A torrent client may be reading its list still, and gets a
+/// minute for that.
+fn Fetcher.believed(f: Fetcher) -> u64 { if f.torrents { 90 } else { 30 } }
+/// How many it has not finished, and how many it has.
+fn Fetcher.waiting(f: Fetcher) -> u64 needs { Effects } { if f.torrents { qbit_done(false) } else { Usenet.queue() } }
+fn Fetcher.finished(f: Fetcher) -> u64 needs { Effects } { if f.torrents { qbit_done(true) } else { mock("sab").those("history", "status=Completed").len() } }
+fn qbit_done(yes: bool) -> u64 needs { Effects } { mock("qbittorrent").all("torrents").count({ t => t.is("done") == yes }) }
+
+fn a_bad_day(f: Fetcher) -> CrashRun needs { Effects } {
+    if !f.torrents { return begin_crash_run(Household { seconds: 4 }, ["en"]) }
+    let l = begin_crash_run(Household { seconds: 4, sites: "torznab", grabbers: "qbittorrent" }, ["en"])
+    l.complete = "${folder()}/mock/torrents/qbittorrent"
+    // That minute is a real one. With ten minutes passing in it, what is not listed yet would count as stuck before it counts as
+    // gone, and another copy would be on its way.
+    let _ = mock_set("clock", "{pace: 3}")
+    l
+}
+fn until_at_the_client(f: Fetcher, n: u64) needs { Effects } { let _ = eventually("$n downloads at the client", 30) { => f.waiting() == n } }
+/// The disk is unplugged. What it was mounted on is an empty folder like any other.
+pub fn disk_unplugged(folder: str) needs { Effects } {
+    rename(folder, "$folder.away")
+    mkdir(folder)
+}
+pub fn disk_plugged_in(folder: str) needs { Effects } {
+    let there = names_in(folder)
+    if there.len() > 0 { wrong("something was put where the disk $folder should be: $there") }
+    remove(folder)
+    rename("$folder.away", folder)
+}
+/// The only question there is, if it is about so many downloads that vanished, or null.
+fn asks_about_downloads(n: u64) -> Json needs { Effects } {
+    let q = questions()
+    if q.len() == 1 && q[0].show("kind | count") == "downloads | $n" { q[0].clone() } else { .Null }
+}
+fn is_at_the_client(id: i64) -> bool needs { Effects } { status_of_film(id) is "fetching" | "ordered" && !said_of_film(id).contains("in line") }
+
+pub fn comes_back_and_knows_of_nothing(f: Fetcher) needs { Effects } {
+    let l = a_bad_day(f)
+    f.takes(100_000)
+    let (a, b) = (l.request("copperwing", 1, "{}"), l.request("slow-thunder", 1, "{}"))
+    until_at_the_client(f, 2)
+    let _ = eventually("both to be on their way", 20) { => is_at_the_client(a) && is_at_the_client(b) }
+    f.forgets()
+    let q = eventually("one question about both", f.believed()) { => asks_about_downloads(2) }
+    it_says(said_of_film(a), "Vanished")
+    // A restart does not forget the question, and nobody answers it by themselves.
+    Server.restart()
+    advance_clock("3d")
+    never("anything to be fetched before somebody says so", 2) { => f.waiting() }
+    assert "${questions().map({ x => x.text("id") })}" == "[${q.text("id")}]"
+    f.takes(4)
+    let _ = post("/api/questions/${q.text("id")}", "{removed: false}")
+    l.arrives(40)
+    // Once, and once more because the owner said so. An engine that had fetched next to nothing yet fetched nothing twice.
+    assert "${l.given().len()} of which ${twice_in(l.given()).len()} again" == if is_own() && !f.torrents { "2 of which 0 again" } else { "4 of which 2 again" }
+    // The film is here a moment before its download is closed.
+    let _ = eventually("its download to end", 20) { => downloads().len("now") == 0 }
+    let _ = eventually("the question to be settled", 20) { => questions().is_empty() }
+}
+/// One alone is mostly removed by somebody. But not while the client itself was gone.
+pub fn comes_back_without_the_only_one(f: Fetcher) needs { Effects } {
+    let l = a_bad_day(f)
+    f.takes(100_000)
+    let a = l.request("copperwing", 1, "{}")
+    until_at_the_client(f, 1)
+    let _ = eventually("it to be on its way", 20) { => status_of_film(a) == "fetching" }
+    trouble(f.called(), "how: away")
+    let _ = eventually("the client to be missed", 20) { => !get("/api/health").at("connections/[part=${f.called()}]").is_null("problem") }
+    f.forgets()
+    no_trouble()
+    let q = eventually("a question", f.believed()) { => asks_about_downloads(1) }
+    assert q.text("said") == "" && q.text("name") != ""
+    f.takes(2)
+    never("anything to be fetched before somebody says so", 2) { => f.waiting() }
+    let _ = post("/api/questions/${q.text("id")}", "{removed: false}")
+    l.arrives(40)
+    assert "${l.given().len()} of which ${twice_in(l.given()).len()} again" == "2 of which 1 again"
+}
+pub fn its_disk_goes_away_with_a_finished_film(f: Fetcher) needs { Effects } {
+    let l = a_bad_day(f)
+    f.takes(20)
+    let a = l.request("copperwing", 1, "{}")
+    until_at_the_client(f, 1)
+    Server.kill()
+    let _ = eventually("it to be finished", 30) { => f.finished() }
+    disk_unplugged(l.complete)
+    Server.restart()
+    let _ = eventually("the disk to be missed", 20) { => said_of_film(a).contains("download folder is empty") }
+    for _ in 0..3 {
+        advance_clock("2h")
+        never("the upload to be blamed", 1) { => uploads_blamed() }
+    }
+    let status = status_of_film(a)
+    if !(status is "filing" | "fetching") { wrong("it should wait for the disk, and is $status") }
+    if !first_download().is("said") { wrong("nothing is said about why it waits: ${first_download().encode()}") }
+    disk_plugged_in(l.complete)
+    l.ends_well(90)
+}
+
+test "the client comes back and knows of nothing" { provide { TestEnv.Set } { comes_back_and_knows_of_nothing(Fetcher { torrents: false }) } }
+@tag("program") test "the client comes back without the only one it had" { provide { TestEnv.Set } { comes_back_without_the_only_one(Fetcher { torrents: false }) } }
+@tag("program") test "the disk of the client goes away with a finished film on it" { provide { TestEnv.Set } { its_disk_goes_away_with_a_finished_film(Fetcher { torrents: false }) } }
+
+@tag("program") test "the disk of the client is full and somebody else pauses it" { provide { TestEnv.Set } {
+    let f = Fetcher { torrents: false }
+    let l = a_bad_day(f)
+    f.takes(20)
+    let a = l.request("copperwing", 1, "{}")
+    until_at_the_client(f, 1)
+    Usenet.full(true)
+    let _ = eventually("it to say that the disk is full", 20) { => std.text.lower(said_of_film(a)).contains("full") }
+    advance_clock("2d")
+    never("the upload to be blamed", 1) { => uploads_blamed() }
+    let _ = mock_set("sab", "{full: false, paused: true}")
+    let _ = eventually("it to say that there is room again", 20) { => said_of_film(a).contains("SABnzbd stopped when its disk was full. Resume it.") }
+    advance_clock("2d")
+    never("the upload to be blamed", 1) { => uploads_blamed() }
+    Usenet.paused(false)
+    l.ends_well(90)
+} }
+
+// ---- the library
+
+/// Asks for the first `n` episodes of a show, in small uploads. Answers our number of the show.
+fn small_episodes(mut l: CrashRun, n: u64) -> i64 needs { Effects } {
+    small_copies()
+    posts_of("kettle-and-co", "{trouble: dead}")
+    for i in 1..n + 1 { let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E0$i.720p.WEB-DL.H.264-SMALL", "{group: SMALL, units: ['kettle-and-co/s01e0$i'], resolution: 720, bytes: 35000000}") }
+    let id = l.request("kettle-and-co", n, "{monitor: none}")
+    let _ = eventually("its episodes", 20) { => units(id) }
+    for i in 1..n + 1 { monitor(id, "{monitor: unit, unit: ${unit(id, "1x0$i").text("id")}}") }
+    id
+}
+fn said_of_its_episodes(id: i64) -> str needs { Effects } { std.text.join(units(id).map({ u => u.1.said("said") }), " ") }
+
+test "the disk with the shows goes away in the middle of a copy" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4, always: "apart\nslow 2500" }, ["en"])
+    let id = small_episodes(mut l, 2)
+    let _ = eventually_every(50, "a copy to begin", 40) { => Server.passed().contains("during disk.copy") || everything_in(tv()).any({ f => f.ends_with(".part") }) }
+    disk_unplugged(tv())
+    // The next copy takes no time, and begins before anybody has had a look at the folder.
+    Server.inject(["apart"])
+    let _ = eventually("the disk to be missed", 40) { => said_of_its_episodes(id).contains("Reconnect the one with your shows") }
+    assert "${on_disk(tv())}" == "[]"
+    advance_clock("1d")
+    never("an upload to be blamed", 1) { => uploads_blamed() }
+    disk_plugged_in(tv())
+    l.ends_well(90)
+} }
+
+test "an empty folder is mounted in place of a whole library" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4 }, ["en"])
+    for key in ["copperwing", "slow-thunder", "marrow-and-tin"] { let _ = l.request(key, 1, "{}") }
+    l.arrives(60)
+    let given = l.given()
+    disk_unplugged(films())
+    let _ = eventually("the folder to be missed", 30) { => !get("/api/folders").is("films/there") }
+    let new = ask_for("two-moons")
+    for _ in 0..4 {
+        advance_clock("1d")
+        let _ = post("/api/recognition", "{do: go}")
+        never("anything to be asked about", 1) { => questions() }
+    }
+    // Nothing is taken for deleted, nothing is fetched again, and nobody is asked about it.
+    for (id, _) in l.asked { if !(status_of_film(id) is "here" | "suspect") { wrong("title $id is ${status_of_film(id)}: ${said_of_film(id)}") } }
+    assert l.given() == given
+    it_says(said_of_film(new), "not found")
+    disk_plugged_in(films())
+    l.asked.push((new, 1))
+    l.ends_well(90)
+} }
+
+test "a disk that is full is said before anything is fetched and during a copy" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4 }, ["en"])
+    Server.env("ARRTERY_ROOM", "50")
+    Server.restart()
+    small_copies()
+    posts_of("copperwing", "{sites: []}")
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.H.264-SMALL", "{group: SMALL, resolution: 1080, bytes: 150000000}")
+    let a = l.request("copperwing", 1, "{}")
+    let _ = eventually("it to say so", 30) { => said_of_film(a).contains("50 GB kept free") }
+    it_says(said_of_film(a), "Disk for films is full: 50 GB free")
+    advance_clock("1d")
+    never("anything to be fetched", 1) { => l.given() }
+    // What the owner picks is refused in the same words, at once.
+    let film = unit(a, "").text("id")
+    let _ = eventually("something to choose from", 20) { => is_looked_through(film) }
+    let no = refused(422, "POST", "/api/downloads", "{unit: $film, offer: ${get("/api/units/$film/offers").at("offers/0/id").encode()}}")
+    assert no.text("code") == "no_room"
+    it_says(no.text("said"), " needed")
+    assert "${l.given()}" == "[]"
+    // Somebody makes room. Then a copy finds no more all the same: somebody else was faster.
+    Server.env("ARRTERY_ROOM", "900")
+    Server.inject(["apart", "full"])
+    Server.restart()
+    let id = small_episodes(mut l, 1)
+    advance_clock("20m")
+    let _ = eventually("the copy to say so", 60) { => unit(id, "1x01").said("said").contains("full") }
+    assert "${l.videos().filter({ v => v.starts_with(tv()) })}" == "[]"
+    l.ends_well(90)
+} }
+fn is_looked_through(film: str) -> bool needs { Effects } {
+    let o = get("/api/units/$film/offers")
+    !o.is("looking") && o.len("offers") > 0
+}
+
+// ---- everybody else
+
+test "the clock jumps" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4 }, ["en"])
+    // A download so slow that nobody sees it move.
+    Usenet.takes(1_000_000_000_000)
+    let a = l.request("copperwing", 1, "{}")
+    until_at_the_client(Fetcher { torrents: false }, 1)
+    rest(1500)
+    // Somebody sets it three weeks ahead. It did not stand still for three weeks, and gets no rival.
+    let _ = mock_set("clock", "{jump: '21d'}")
+    never("another download beside it", 3) { => downloads().len("now") != 1 }
+    assert first_download().num("title/id") == a
+    // What is asked for now, and could not be looked for yet, is asked for "in three weeks" once it is set right again.
+    trouble("newznab", "how: away")
+    let b = l.request("slow-thunder", 1, "{}")
+    let _ = eventually("nobody to be there who could be asked", 20) { => said_of_film(b).contains("closed the connection") }
+    Server.restart()
+    let _ = mock_set("clock", "{jump: '-21d'}")
+    rest(1500)
+    no_trouble()
+    advance_clock("5m")
+    // And a small board that begins its day in 1970 hears after a while what time it is.
+    let now = mock_now()
+    Server.kill()
+    let _ = mock_set("clock", "{jump: ${86_400 - now}}")
+    Server.restart()
+    rest(1500)
+    assert one(a).text("title") == "Copperwing"
+    let _ = mock_set("clock", "{jump: ${now - 86_400}}")
+    let _ = l.request("marrow-and-tin", 1, "{}")
+    Usenet.takes(4)
+    l.ends_well(90)
+} }
+
+test "the site is down for a day" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4 }, ["en"])
+    trouble("newznab", "how: away")
+    let a = l.request("copperwing", 1, "{}")
+    let _ = eventually("it to say so", 30) { => said_of_film(a).contains("closed the connection") }
+    for _ in 0..4 {
+        advance_clock("6h")
+        // Nobody is told that there is nothing.
+        never("it to say that nobody has it", 1) { => said_of_film(a).contains("Nobody has it") }
+    }
+    // It is not asked every second for that.
+    let asked = asked("newznab", "").len()
+    if asked >= 60 { wrong("the site was asked $asked times while it was down") }
+    Server.restart()
+    no_trouble()
+    advance_clock("1h")
+    l.ends_well(90)
+} }
+
+test "the media server is gone from the beginning" { provide { TestEnv.Set } {
+    let l = begin_crash_run(Household { seconds: 4 }, ["en"])
+    servers_look()
+    trouble("plex", "how: away")
+    let plex = connect("plex", "{}")
+    // It was never there yet, and arrtery ends before it could be asked at all. That it is to be told is written down.
+    Server.kill()
+    assert "${db_texts(sql"SELECT CAST(connection AS TEXT) FROM server_state")}" == "[$plex]"
+    Server.restart()
+    let a = l.request("copperwing", 1, "{}")
+    l.arrives(20)
+    Server.restart()
+    advance_clock("5h")
+    let _ = eventually("it to be missed", 20) { => problem_of(plex).text("cause") == "offline" }
+    assert status_of_film(a) == "here"
+    no_trouble()
+    let _ = eventually("the media server to have the film", 40) { => mock("library").rows("plex/files", "path").any({ p => p.contains("Copperwing") && p.ends_with(".mkv") }) }
+    let _ = eventually("all to be well with it", 20) { => problem_of(plex) is .Null }
+    l.ends_well(90)
+} }

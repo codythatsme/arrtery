@@ -1,0 +1,163 @@
+/// The app itself: the right bytes with the right headers, to browsers near and phones far away.
+namespace tests
+
+fn serves_an_app(more: [(str, Vec<u8>)]) needs { Effects } {
+    start_mock([])
+    small_app_with(more)
+    Server.start()
+}
+
+test "the page says what may run in it" { provide { TestEnv.Set } {
+    serves_an_app([])
+    let a = fetch("/", [])
+    assert a.status == 200
+    assert a.body == read("${app_folder()}/index.html")
+    assert a.header("Content-Type") == "text/html; charset=utf-8"
+    assert a.header("Cache-Control") == "no-cache"
+    assert a.header("Content-Security-Policy").contains("'sha256-abc='")
+    assert a.header("Content-Security-Policy").contains("frame-ancestors 'none'")
+    assert a.header("X-Content-Type-Options") == "nosniff"
+    assert fetch("/index.html", []).body == a.body
+} }
+
+test "a browser gets the smallest copy it takes, and nothing twice" { provide { TestEnv.Set } {
+    serves_an_app([])
+    for (path, kind) in [(APP_WASM, "application/wasm"), (APP_CODE, "text/javascript; charset=utf-8")] {
+        let tags: Vec<str> = []
+        for (takes, coding, end) in [("gzip, deflate, br, zstd", "br", ".br"), ("gzip", "gzip", ".gz"), ("identity", "", "")] {
+            let a = fetch(path, [("Accept-Encoding", takes.clone())])
+            let about = "${a.status} | ${a.header("Content-Encoding")} | ${a.header("Content-Type")} | ${a.header("Vary")} | ${a.header("Content-Length")}"
+            let wanted = "200 | $coding | $kind | Accept-Encoding | ${size_of("${app_folder()}$path$end")}"
+            if about != wanted { wrong("$path for \"$takes\" is\n$about, not\n$wanted") }
+            if a.body != read("${app_folder()}$path$end") { wrong("$path for \"$takes\" has other bytes than its file") }
+            assert a.header("Cache-Control").contains("immutable")
+            tags.push(a.header("ETag"))
+        }
+        assert tags[0] != tags[1] && tags[1] != tags[2] && tags[0] != tags[2]
+    }
+    for path in ["/", APP_WASM] {
+        let tag = fetch(path, [("Accept-Encoding", "br")]).header("ETag")
+        let again = fetch(path, [("Accept-Encoding", "br"), ("If-None-Match", tag.clone())])
+        assert again.status == 304
+        assert again.body.is_empty()
+        assert again.header("ETag") == tag
+        assert fetch(path, [("Accept-Encoding", "gzip"), ("If-None-Match", tag)]).status == 200
+    }
+    let head = TestEnv.dial(Server.port())
+    say(head, request(Server.port(), Ask { method: "HEAD", path: APP_WASM, headers: [("Connection", "close")] }), std.sys.Clock.now() + 5_000_000_000)
+    let said = all_that_comes(head)
+    assert said.starts_with("HTTP/1.1 200") && std.text.lower(said).contains("content-length: 5004\r\n")
+    // Nothing behind it, whatever it says about the length.
+    assert said.ends_with("\r\n\r\n")
+} }
+/// Until they hang up.
+fn all_that_comes(line: u64) -> str needs { Effects } {
+    let got = std.bytes.Bytes.new()
+    let end = tick() + 10_000
+    while tick() < end {
+        let more = TestEnv.take(line, 1_048_576) ?? break
+        if more.is_empty() { rest(1) } else { got.push_bytes(more.view_of()) }
+    }
+    std.text.from_utf8_lossy(got.view_of())
+}
+
+test "only what belongs to the app is there" { provide { TestEnv.Set } {
+    serves_an_app([])
+    write_text("${folder()}/secret", "swordfish")
+    for path in ["/files.json", "$APP_CODE.br", "/secret", "/../secret", "/%2e%2e/secret", "/..%2fsecret", "/js", "//secret"] {
+        let a = fetch(path, [])
+        if !(a.status == 400 || a.status == 404) || a.text().contains("swordfish") { wrong("$path is answered with ${a.shortly()}") }
+    }
+    // A file that goes away is one line in the log, and the rest is still there.
+    remove("${app_folder()}$APP_CODE")
+    assert fetch(APP_CODE, []).status == 500
+    assert Server.tail(40).lines().filter({ l => l.contains("error: ") && l.contains(APP_CODE[1..]) }).len() == 1
+    assert fetch("/", []).status == 200
+} }
+
+test "without the app everything else works, and the front page leads to the plain one" { provide { TestEnv.Set } {
+    start_mock([])
+    Server.env("ARRTERY_WEB", "${folder()}/nowhere")
+    Server.start()
+    assert get("/api/state").text("setup") == "owner"
+    let a = fetch("/", [])
+    assert a.status == 503
+    assert a.text().contains("<a href=\"plain\">")
+    assert Server.tail(40).contains("error: The app is not in")
+} }
+
+// ---- far away. Blood would cut an answer off after 30 seconds, or at 16 megabytes. This one is larger and takes longer
+
+const BIG: str = "/big.0123456789ab.bin"
+const BIG_BYTES: u64 = 20 * 1_048_576
+fn serves_something_big() needs { Effects } {
+    let once = std.sys.Random.bytes(1_048_576) ?? { give_up("no random bytes"); [] }
+    let all = std.bytes.Bytes.new()
+    for _ in 0..20 { all.push_bytes(once.view_of()) }
+    serves_an_app([(BIG[1..].clone(), std.bytes.Bytes.into_vec(move all))])
+}
+/// So many at once, and each has to get all of it.
+fn everybody_gets_it(many: u64) needs { Effects } {
+    let whole = read("${app_folder()}$BIG")
+    let asking: Vec<Asking> = []
+    for _ in 0..many { asking.push(begin_call(Server.port(), Ask { path: BIG, secs: 60 * slowly() })) }
+    for i in 0..many {
+        let a = asking[i].answer()
+        if a.status != 200 || a.body.len() != whole.len() { wrong("number $i of $many got ${a.status} and ${a.body.len()} bytes of ${whole.len()}") }
+        if a.body != whole { wrong("number $i of $many got other bytes than the file has") }
+    }
+}
+
+test "a slow phone gets everything and holds nobody up" { provide { TestEnv.Set } {
+    serves_something_big()
+    owner()
+    let page = open_page()
+    let phone = TestEnv.dial(Server.port())
+    // Kept open, as a browser does. With "Connection: close" Blood only minds a reader that has stopped altogether.
+    say(phone, request(Server.port(), Ask { path: BIG }), std.sys.Clock.now() + 5_000_000_000)
+    let got = std.bytes.Bytes.new()
+    let (began, slowest) = (tick(), 0u64)
+    // A hundred kilobytes a second.
+    while tick() - began < 33_000 {
+        got.push_bytes((TestEnv.take(phone, 10_000) ?? { wrong("they hung up after ${got.len()} bytes"); break }).view_of())
+        let from = tick()
+        let _ = get("/api/state")
+        slowest = std.num.max(slowest, tick() - from)
+        rest(100)
+    }
+    // Whatever the kernel holds on its way is far less than what is left, so the server is still at it.
+    assert got.len() > 100_000 && got.len() < BIG_BYTES / 2
+    let end = tick() + 30_000 * slowly()
+    let head = after_head(got.view_of(), 0)
+    while got.len() < head + BIG_BYTES && tick() < end {
+        let more = TestEnv.take(phone, 1_048_576) ?? break
+        if more.is_empty() { rest(1) } else { got.push_bytes(more.view_of()) }
+    }
+    assert std.text.from_utf8_lossy(got.view_of()[0..head]).contains("200 OK")
+    assert got.len() - head == BIG_BYTES
+    assert got.view_of()[head..] == read("${app_folder()}$BIG").view_of()
+    assert slowest < 5_000
+    // A silent line needs a sign of life, or a proxy ends it.
+    let heard = page.raw().split("\r\n\r\n")
+    assert heard[0].contains("text/event-stream")
+    assert heard.any({ h => h.contains("\n:") || h.starts_with(":") })
+} }
+
+test "a phone that stops reading does not keep it from stopping" { provide { TestEnv.Set } {
+    serves_something_big()
+    let phone = TestEnv.dial(Server.port())
+    say(phone, request(Server.port(), Ask { path: BIG }), std.sys.Clock.now() + 5_000_000_000)
+    let _ = eventually("the first of it", 10) { => TestEnv.take(phone, 1_000) ?? [] }
+    assert Server.stop() < 8_000
+} }
+
+/// A busy Mac says ENOBUFS now and then. It passes, and is no reason to hang up on a browser.
+test "many at once get everything, and also when the network has no memory" { provide { TestEnv.Set } {
+    serves_something_big()
+    everybody_gets_it(8)
+    let _ = Server.stop()
+    Server.on_a_sick_host()
+    Server.start()
+    for _ in 0..4 { everybody_gets_it(2) }
+    assert !Server.tail(40).contains("error:")
+} }

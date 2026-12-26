@@ -1,0 +1,327 @@
+/// The mock TMDB, TVmaze and OpenSubtitles: what is odd about them, and what their documentation says and nobody
+/// expects. That arrtery understands them is tested beside each extension.
+namespace tests
+
+fn tmdb(path: str, query: str = "", status: u64 = 200) -> Json needs { Effects } {
+    let a = visit("/at/api.themoviedb.org/3$path?api_key=mock-tmdb-key${if query == "" { "" } else { "&$query" }}")
+    if a.status != status { wrong("TMDB answers $path $query with ${a.shortly()}, not with $status") }
+    a.json()
+}
+fn tmdb_films(name: str, more: str = "") -> Json needs { Effects } { tmdb("/search/movie", "query=${in_url(name)}$more") }
+
+test "searching at TMDB" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    // The key goes into the address or into a header.
+    let stranger = visit("/at/api.themoviedb.org/3/configuration")
+    assert stranger.status == 401
+    assert stranger.json().num("status_code") == 7
+    assert visit("/at/api.themoviedb.org/3/authentication", "Authorization: Bearer mock-tmdb-key").status == 200
+
+    // Films have titles, shows have names.
+    let nine = tmdb_films("harbour nine")
+    assert nine.num("total_results") == 2
+    assert listed(tmdb_films("harbour nine", "&year=2025").rows("results", "release_date").map({ d => d[0..4].clone() })) == listed(["2025"])
+    let parish = tmdb("/search/tv", "query=glass%20parish").rows("results", "name | origin_country/0 | first_air_date").map({ r => r[0..r.len() - 6].clone() })
+    parish.sort()
+    assert listed(parish) == listed(["The Glass Parish | GB | 2008", "The Glass Parish | US | 2021"])
+    let mixed = tmdb("/search/multi", "query=slow%20thunder").rows("results", "media_type")
+    assert mixed.len() > 0
+    assert mixed.all({ k => k == "movie" })
+    assert tmdb_films("no such thing at all").whole() == json("{page: 1, results: [], total_pages: 1, total_results: 0}").whole()
+
+    // Two of one name in one year: the one that everybody knows, and a short one.
+    let orchard = tmdb_films("The Glass Orchard", "&year=2016")
+    assert listed(orchard.rows("results", "title | vote_count")) == listed(["The Glass Orchard | 21000", "The Glass Orchard | 3"])
+    assert std.text.show(orchard.all("results").map({ f => tmdb("/movie/${f.num("id")}").num("runtime") })) == "[116, 9]"
+    // Of a name that many have only a page comes, and the year finds the rest.
+    let moss = tmdb_films("Moss")
+    assert moss.num("total_pages") == 2
+    assert moss.len("results") == 20
+    assert !moss.rows("results", "release_date").any({ d => d.starts_with("1977") })
+    assert tmdb_films("Moss", "&year=1977").num("total_results") == 1
+    // An accent that is a letter of its own, as a Mac writes it in the name of a file, finds nothing.
+    assert tmdb_films("D\u{e9}j\u{e0} Lune").num("total_results") == 1
+    assert tmdb_films("De\u{301}ja\u{300} Lune").num("total_results") == 0
+
+    // A show by the name that it has abroad, which TVmaze does not know.
+    let lake = tmdb("/search/tv", "query=The%20Northern%20Lake").at("results")
+    assert listed(lake.rows("", "name | origin_country/0")) == listed(["The Northern Lake | NO"])
+    assert lake.text("0/first_air_date").starts_with("1996")
+    assert tmdb("/tv/${lake.num("0/id")}", "append_to_response=external_ids").num("external_ids/tvdb_id") == mock("titles/nordmere").num("tvdb")
+    assert maze("/search/shows?q=The+Northern+Lake").len("") == 0
+} }
+
+test "a film and a show at TMDB with all that is asked for along with them" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let film = tmdb("/movie/9000001", "append_to_response=release_dates,alternative_titles,external_ids,images")
+    assert film.show("imdb_id | runtime | status") == "tt99000001 | 104 | Released"
+    let us = film.at("release_dates/results/[iso_3166_1=US]/release_dates")
+    assert listed(us.rows("", "type")) == listed(["1", "3", "4", "5"])
+    assert us.text("0/release_date").ends_with("T00:00:00.000Z")
+    assert film.text("images/posters/0/file_path") == film.text("poster_path")
+    // By itself such an answer has an id. Along with the film it has none.
+    assert !film.has("images/id")
+    assert tmdb("/movie/9000001/images").has("id")
+    assert tmdb("/movie/1", "", 404).num("status_code") == 34
+    let poster = visit("/at/image.tmdb.org/t/p/w500${film.text("poster_path")}")
+    assert poster.header("Content-Type") == "image/jpeg"
+    assert std.enc.hex_str(poster.body.view_of()[0..3]) == "ffd8ff"
+    assert tmdb_films("paper astronaut").is_null("results/0/poster_path")
+
+    let show = tmdb("/tv/9500001")
+    assert show.show("number_of_seasons | status | next_episode_to_air/air_date | next_episode_to_air/episode_number") == "3 | Returning Series | 2026-12-24 | 4"
+    let season = tmdb("/tv/9500001/season/3")
+    assert season.len("episodes") == 10
+    assert season.text("episodes/3/name") == show.text("next_episode_to_air/name")
+    // Of an episode that is far off nobody knows the day.
+    assert season.is_null("episodes/9/air_date")
+    assert tmdb("/tv/9500001/season/3/episode/4").num("id") == show.num("next_episode_to_air/id")
+    let several = tmdb("/tv/9500016", "append_to_response=external_ids,season/1,season/3")
+    assert several.num("external_ids/tvdb_id") == 8_900_016
+    assert named_oddly(several, "season/1").len("episodes") == 8
+    assert named_oddly(several, "season/3").text("episodes/0/air_date") == "2023-06-05"
+    // Twenty such things and no more, and that is no answer without the rest but none at all.
+    let many = "season/0"
+    for n in 1u64..21 { many.push(",season/$n") }
+    assert tmdb("/tv/9500016", "append_to_response=$many", 400).num("status_code") == 27
+} }
+/// What an object has under a name with a stroke in it, which no path leads to.
+fn named_oddly(j: Json, name: str) -> Json needs { Effects } {
+    let at = j.names("").find_index({ n => n == name }) ?? { wrong("there is no $name among ${std.text.join(j.names(""), ", ")}"); return .Null }
+    j.all("").get_cloned(at) ?? .Null
+}
+
+// ---- TVmaze
+
+fn maze(path: str, status: u64 = 200) -> Json needs { Effects } {
+    let a = visit("/at/api.tvmaze.com$path")
+    if a.status != status { wrong("TVmaze answers $path with ${a.shortly()}, not with $status") }
+    a.json()
+}
+
+test "searching at TVmaze is as particular as it is" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let typo = maze("/search/shows?q=tidewatr+ofice")
+    assert typo.text("0/show/name") == "The Tidewater Office"
+    assert typo.float("0/score") < 1.0
+    // What the real one answered on 26 December 2026, with other names. Its page only says that it forgives typos.
+    for (query, found) in [
+        ("the glass parish", "The Glass Parish 2008, The Glass Parish 2021")
+        ("K.T. Moss", "K.T. Moss 2018"), ("KT Moss", "K.T. Moss 2018"), ("K T Moss", "")
+        ("Aunt Ida's Guild of L.A.M.P.S", "Aunt Ida's Guild of L.A.M.P.S. 2013"), ("Aunt Ida's Guild of LAMPS", "Aunt Ida's Guild of L.A.M.P.S. 2013"), ("Aunt Ida's Guild of L A M P S", "")
+        ("Regatta 9 Race to the Pier", "Regatta 9: Race to the Pier 2019"), ("Regatta 9: Race to the Pier", "Regatta 9: Race to the Pier 2019"), ("Regatta 9 - Race to the Pier", "")
+        ("Umbrella Slayer Kasa no Yaiba", ""), ("Umbrella Slayer: Kasa no Yaiba", ""), ("Umbrella Slayer", "Umbrella Slayer 2019")
+        ("Lamp Street US", ""), ("Lamp Street", "Lamp Street 2012, Lamp Street 2019")
+        ("KWB Ruthless Gardeners", ""), ("Ruthless Gardeners", "Ruthless Gardeners 2020")
+        // The other names count as well, and a longer one is found by its beginning.
+        ("The Clock House", "La Casa del Reloj 2020")
+    ] {
+        let all = maze("/search/shows?q=${in_url(query)}").rows("", "show/name | show/premiered").map({ r => r.replace(" | ", " ")[0..r.len() - 8].clone() })
+        all.sort()
+        if std.text.join(all, ", ") != found { wrong("TVmaze finds ${std.text.join(all, ", ")} for $query, and should find ${if found == "" { "nothing" } else { found }}") }
+    }
+    let attics = maze("/search/shows?q=The+Attic").rows("", "show/name")
+    attics.sort()
+    assert listed(attics) == listed(["The Attic", "The Attic of Fernside House", "The Attic of Marsh Manor"])
+    assert maze("/search/shows?q=Riksby").at("0/show").show("name | premiered").starts_with("Riksby | 1994")
+} }
+
+test "a show at TVmaze, and what may be missing of it" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    // By the number of somebody else it is somewhere else, and that is here too.
+    let moved = visit("/at/api.tvmaze.com/lookup/shows?thetvdb=8900001")
+    assert moved.status == 301
+    assert moved.header("Location") == "${mock_address()}/at/api.tvmaze.com/shows/900001"
+    assert visit("/at/api.tvmaze.com/lookup/shows?thetvdb=1").shortly() == "404 null"
+    assert maze("/shows/1", 404).text("name") == "Not Found"
+
+    let office = maze("/shows/900001?embed[]=episodes&embed[]=akas")
+    assert office.show("status | network/country/timezone | webChannel | externals/thetvdb") == "Running | America/New_York | null | 8900001"
+    let next = last_of(office.text("_links/nextepisode/href").split("/"))
+    // Its hour is that of where it is shown, and its stamp is not.
+    assert office.at("_embedded/episodes/[id=$next]").show("season | number | airdate | airtime | airstamp") == "3 | 4 | 2026-12-24 | 13:15 | 2026-12-24T18:15:00+00:00"
+    // Of one that nobody knows anything of there is a name all the same.
+    assert office.at("_embedded/episodes/-1").show("name | airdate | airstamp") == "TBA |  | null"
+
+    let more = maze("/shows/900001?embed[]=cast&embed[]=nextepisode&embed[]=previousepisode").at("_embedded")
+    assert more.show("nextepisode/number | previousepisode/number") == "4 | 3"
+    assert more.len("cast") > 0
+    // A show with nothing to come has no such thing, not even an empty one beside the last.
+    assert !maze("/shows/900002?embed=nextepisode").has("_embedded")
+    assert listed(maze("/shows/900002?embed[]=nextepisode&embed[]=previousepisode").names("_embedded")) == listed(["previousepisode"])
+    // One that the mock server does not have is remembered as a gap.
+    let _ = maze("/shows/900001?embed=crew", 404)
+    assert listed(mock("requests?unknown=1&service=tvmaze").rows("", "path")) == listed(["/shows/900001"])
+} }
+
+test "episodes at TVmaze without an hour, without a number, and by the day" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let landed = maze("/shows/900010/episodes").those("", "season=2")
+    assert landed.len() > 1
+    for e in landed { if e.show("airdate | airtime | airstamp") != "2026-12-21 |  | 2026-12-21T12:00:00+00:00" { wrong("a season that landed all at once has the episode ${e.encode()}") } }
+    assert maze("/shows/900010").is_null("network")
+
+    assert maze("/shows/900011/episodes").len("") == 8
+    let specials = maze("/shows/900011/episodes?specials=1").all("").filter({ e => e.text("number") == "null" })
+    assert listed(specials.map({ e => e.show("season | type") })) == listed(["1 | significant_special", "1 | significant_special"])
+
+    // A daily show counts its seasons by the year.
+    assert maze("/shows/900003/episodesbydate?date=2026-12-23").at("0").show("season | airtime") == "2026 | 23:35"
+    assert listed(maze("/shows/900003/seasons").rows("", "number")) == listed(["2026", "2027"])
+    let _ = maze("/shows/900003/episodesbydate?date=2026-12-26", 404)       // a Saturday
+
+    // Where a name belongs is not always said.
+    assert listed(maze("/shows/900004/akas").all("").map({ a => "${a.text("name")} ${if a.is_null("country") { "nowhere" } else { a.text("country/code") }}" })) == listed(["紙の彗星 nowhere", "Kami no Suisei JP", "Paper Comets: Second Fold US"])
+    assert maze("/shows/900001/akas").whole() == json("[]").whole()
+} }
+
+// ---- OpenSubtitles
+
+const SUBTITLES: str = "/at/api.opensubtitles.com/api/v1"
+const SUBTITLE_KEY: str = "Api-Key: mock-opensubtitles-key | User-Agent: arrtery test"
+
+fn subtitles(query: str) -> Json needs { Effects } {
+    let a = visit("$SUBTITLES/subtitles?$query", SUBTITLE_KEY)
+    if a.status != 200 { wrong("OpenSubtitles answers $query with ${a.shortly()}") }
+    a.json()
+}
+/// Signs in, and answers the headers for whoever has.
+fn subtitle_login() -> str needs { Effects } {
+    let a = submit("$SUBTITLES/login", "{username: rowanhale, password: 'mock-password'}", SUBTITLE_KEY).json()
+    assert a.text("base_url") == "api.opensubtitles.com"
+    "$SUBTITLE_KEY | Authorization: Bearer ${a.text("token")}"
+}
+fn subtitle_file(id: i64, headers: str) -> Answer needs { Effects } { submit("$SUBTITLES/download", "{file_id: $id}", headers) }
+/// What a link of theirs leads to.
+fn behind(link: str) -> Answer needs { Effects } { visit("/at/${link.replace("https://", "")}") }
+
+test "OpenSubtitles wants a key and a tidy question" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    assert visit("$SUBTITLES/subtitles?imdb_id=99000001", "User-Agent: x").status == 403
+    // Whatever is not in alphabetical order, in small letters and without what goes without saying is sent on. Their
+    // page of advice, "Best Practices", also has "+" where others write "%20".
+    for (asked_for, tidy) in [
+        ("languages=EN&imdb_id=tt099000001", "imdb_id=99000001&languages=en")
+        ("languages=en&query=slow%20thunder", "languages=en&query=slow+thunder")
+        ("imdb_id=99000001&languages=en&machine_translated=exclude", "imdb_id=99000001&languages=en")
+        ("imdb_id=99000001&languages=es%2Cen", "imdb_id=99000001&languages=en%2Ces")
+        ("languages=en&query=slow+thunder", "")
+        ("ai_translated=exclude&imdb_id=99000001&languages=en", "")
+    ] {
+        let a = visit("$SUBTITLES/subtitles?$asked_for", SUBTITLE_KEY)
+        let to = a.header("Location").replace("${mock_address()}$SUBTITLES/subtitles?", "")
+        if a.status != (if tidy == "" { 200u64 } else { 301 }) || to != tidy { wrong("$asked_for is answered with ${a.status} and sent to \"$to\", not \"$tidy\"") }
+    }
+} }
+
+test "what OpenSubtitles says of subtitles" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let found = subtitles("imdb_id=99000001&languages=en,es")
+    let languages = found.rows("data", "attributes/language")
+    assert languages.contains("en")
+    assert languages.contains("es")
+    assert languages.all({ l => l == "en" || l == "es" })
+    let first = found.at("data/0")
+    // Only whoever asks by a checksum hears of one.
+    assert !first.has("attributes/moviehash_match")
+    assert first.show("attributes/feature_details/imdb_id | attributes/feature_details/feature_type") == "99000001 | Movie"
+    assert first.at("id").kind() == "text"
+    assert first.at("attributes/files/0/file_id").kind() == "number"
+    let quiet = subtitles("hearing_impaired=exclude&imdb_id=99000001&languages=en")
+    assert quiet.len("data") > 0
+    assert !quiet.rows("data", "attributes/hearing_impaired").contains("true")
+    // Those by a machine that thinks are there unless somebody says no, and those by one that does not only when asked for.
+    for (query, kinds) in [
+        ("imdb_id=99000001&languages=en", "false | false, true | false"), ("ai_translated=exclude&imdb_id=99000001&languages=en", "false | false")
+        ("imdb_id=99000001&languages=en&machine_translated=include", "false | false, false | true, true | false")
+    ] {
+        let has = subtitles(query).rows("data", "attributes/ai_translated | attributes/machine_translated")
+        has.sort()
+        has.dedup()
+        if std.text.join(has, ", ") != kinds { wrong("$query finds translations of the kinds ${std.text.join(has, ", ")}, not $kinds") }
+    }
+    let episode = subtitles("episode_number=3&languages=en&parent_tmdb_id=9500002&season_number=2").at("data/0/attributes/feature_details")
+    assert episode.show("season_number | episode_number | parent_title") == "2 | 3 | Kettle & Co."
+} }
+
+test "OpenSubtitles hands out so many a day" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let id = subtitles("imdb_id=99000001&languages=en").num("data/0/attributes/files/0/file_id")
+    assert subtitle_file(id, SUBTITLE_KEY).status == 401
+    let me_there = subtitle_login()
+    let a = subtitle_file(id, me_there)
+    assert a.status == 200
+    assert a.json().num("remaining") == 19
+    assert a.json().text("link").starts_with("https://www.opensubtitles.com/download/")
+    let text = behind(a.json().text("link")).text()
+    assert text.starts_with("1\n00:00:20,000 --> 00:00:23,000\n")
+    // Whoever does not pay gets a word from the site itself.
+    assert text.contains("become VIP member")
+    let _ = mock_set("limits", "{service: opensubtitles, downloads: 0}")
+    let out = subtitle_file(id, me_there)
+    assert out.status == 406
+    assert out.json().num("remaining") == -1
+    let again = out.json().text("reset_time_utc")
+    assert again.ends_with(".000Z")
+    let then_at = std.time.parse_rfc3339(again) catch { _ => { wrong("$again is no time"); return } }
+    assert then_at.ns / 1_000_000_000 > mock_now()
+    advance_clock("1441m")
+    // A token is good for 24 hours. https://opensubtitles.stoplight.io/docs/opensubtitles-api: "Error codes"
+    assert subtitle_file(id, me_there).status == 406
+    assert subtitle_file(id, me_there).json().whole() == json("{message: 'invalid token'}").whole()
+    me_there = subtitle_login()
+    assert subtitle_file(id, me_there).json().num("remaining") == 19
+    assert subtitle_file(1, me_there).json().whole() == json("{message: 'Invalid file_id', status: 406}").whole()
+    // Some keys allow a few without a login, counted by themselves.
+    let _ = mock_set("limits", "{service: opensubtitles, anonymous: 1}")
+    for n in 1u64..7 {
+        let status = subtitle_file(id, SUBTITLE_KEY).status
+        if status != (if n < 6 { 200u64 } else { 406 }) { wrong("without a login the ${n}th of a day is answered with $status") }
+    }
+    assert subtitle_file(id, me_there).json().num("remaining") == 18
+    // An old file has the letters of its time.
+    let _ = mock_set("subtitles", "{unit: copperwing, language: es, trouble: old}")
+    let old = behind(subtitle_file(mock("subtitles?unit=copperwing&language=es").num("0/id"), me_there).json().text("link")).body
+    assert holds(old.view_of(), [0xBF, 'C', 'e', 'r', 'r', 'a', 's', 't', 'e', ' ', 'e', 'l', ' ', 'p', 'u', 'e', 'r', 't', 'o', '?', '\r', '\n'])
+} }
+
+test "a film is found by its checksum, and nobody has to wait while OpenSubtitles looks" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let _ = sab_add("copperwing 1080p web-dl", "Copperwing")
+    advance_clock("60s")
+    let name = mock("posts?words=copperwing%201080p%20web-dl").text("0/name")
+    let there = sab_folder("/movies/Copperwing/$name.mkv")
+    // The end counts too, and in a film that only says that it is large it is nothing but noughts.
+    let hash = movie_hash(size_of(there), piece_of(there, 0, 65_536), piece_of(there, size_of(there) - 65_536, 65_536))
+    // The first time, those of all videos have to be made. On a crowded machine that took half a minute, all of the mock server
+    // stood still, and arrtery rightly took everybody to be away.
+    let line = TestEnv.dial(mock_port())
+    let headers: Vec<(str, str)> = [("Api-Key", "mock-opensubtitles-key"), ("User-Agent", "arrtery test")]
+    let question = Ask { path: "$SUBTITLES/subtitles?languages=en&moviehash=$hash", headers, secs: 120 }
+    let end = std.sys.Clock.now() + 120_000_000_000 * slowly()
+    say(line, request(mock_port(), question), end)
+    rest(100)
+    let began = tick()
+    let _ = maze("/shows/900001")
+    let took = tick() - began
+    if took > 5000 { wrong("TVmaze took $took ms to answer while OpenSubtitles was looking") }
+    if TestEnv.take(line, 1) is .Some(come) { if come.len() > 0 { wrong("OpenSubtitles had answered already, so this proves nothing") } } else { wrong("OpenSubtitles hung up") }
+    let found = hear_answer(line, question, end).json()
+    TestEnv.hang_up(line)
+    assert found.at("data/0/attributes").show("moviehash_match | release") == "true | $name"
+    // Those of others come after it, and say so.
+    assert found.len("data") > 1
+    assert found.at("data/-1/attributes").show("moviehash_match") == "false"
+} }
+/// The checksum by which OpenSubtitles knows a video: its length, and the first and last 64 KiB as numbers, all added up.
+@overflow(wrap)
+fn movie_hash(length: u64, first: [u8], last: [u8]) -> str {
+    let sum = length
+    for part in [first, last] {
+        let at: u64 = 0
+        while at + 8 <= part.len() { sum += std.bytes.load_u64_le(part, at); at += 8 }
+    }
+    let bytes: Vec<u8> = []
+    for i in 0u64..8 { bytes.push(((sum >> (56 - i * 8)) & 255).to_u8()) }
+    std.enc.hex_str(bytes)
+}

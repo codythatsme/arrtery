@@ -1,0 +1,58 @@
+/// Whether there is a newer arrtery.
+namespace tests
+
+fn updates() -> Json needs { Effects } { get("/api/updates") }
+fn last_backup() -> i64 needs { Effects } {
+    let last = get("/api/backups").at("last")
+    if last is .Null { 0 } else { last.num("") }
+}
+
+test "nobody is asked for a newer one before the owner wants it" { provide { TestEnv.Set } {
+    arrtery()
+    let _ = mock_set("releases", "{version: '99.0.0'}")
+    owner()
+    assert updates().show("tell | newest | looked") == "false | null | null"
+    advance_clock("3d")
+    // The same loop makes the backups, so it came by.
+    let _ = eventually("a backup", 20) { => last_backup() > 0 }
+    assert listed(each_shown(asked("github", ""), "path")) == "[]"
+} }
+
+test "a newer one is looked for once a day and only what is newer is told" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    let _ = mock_set("releases", "{version: '99.1.0', kind: prerelease}")
+    assert put("/api/updates", "{tell: true}").is("tell")
+    let _ = eventually("it to be looked for", 20) { => updates().is("looked") }
+    assert updates().is_null("newest")
+    let _ = mock_set("releases", "{version: '99.0.0'}")
+    advance_clock("25h")
+    let new = eventually("the newer one to be told", 20) { => updates().at("newest") }
+    assert new.show("version | link") == "99.0.0 | https://github.com/codythatsme/arrtery/releases/tag/v99.0.0"
+    assert new.is("at")
+    let latest = "/repos/codythatsme/arrtery/releases/latest"
+    assert listed(each_shown(asked("github", ""), "path")) == listed([latest.clone(), latest])
+    no_strangers()
+    // Whoever does not want to hear of it any more is not asked about it either.
+    assert put("/api/updates", "{tell: false}").is_null("newest")
+    let last = last_backup()
+    advance_clock("3d")
+    let _ = eventually("another backup", 20) { => last_backup() > last }
+    assert asked("github", "").len() == 2
+} }
+
+test "when github does not answer nothing is lost and it tries again" { provide { TestEnv.Set } {
+    arrtery()
+    owner()
+    trouble("github", "how: error")
+    let _ = put("/api/updates", "{tell: true}")
+    let problem = eventually("it to say so", 20) { => updates().at("problem") }
+    assert problem.text("said").contains("GitHub")
+    // It is nobody's trouble but GitHub's, so nothing calls for the owner.
+    assert get("/api/health").is_null("backups/problem")
+    trouble("github", "how: fine")
+    let _ = mock_set("releases", "{version: '99.0.0'}")
+    advance_clock("5h")
+    let _ = eventually("the newer one to be told", 20) { => updates().at("newest") }
+    assert updates().is_null("problem")
+} }

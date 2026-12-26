@@ -1,0 +1,278 @@
+/// A household that has bad luck, over and over, and what must be so all the same: whatever arrtery says is true, and in the
+/// end everything is here, nothing was fetched twice, nothing is left behind, and no file of anybody else was touched.
+///
+///     let l = begin_crash_run(Household { seconds: 4 }, ["en"])
+///     let id = l.request("copperwing", 1, "{}")
+///     l.die("after order.held", 40)
+///     l.ends_well(90)
+namespace tests
+
+pub struct CrashRun {
+    /// The languages somebody wants subtitles in.
+    texts: Vec<str> = []
+    /// Faults that stay injected: see `Server.inject`.
+    always: Vec<str> = []
+    /// Where what comes lies until it is filed.
+    complete: str
+    torrents: bool = false
+    /// Our number of a title, and how many of its units should come.
+    asked: Vec<(i64, u64)> = []
+    /// What is asked for when arrtery has little left to do: these films, or one episode more of the first title.
+    films_left: Vec<str> = []
+    episodes: bool = false
+    /// It died before it could answer to the last of them, and nobody knows whether it had heard.
+    unanswered: bool = false
+    /// Where it died so far, and what those moments came from, if they came from anything.
+    deaths: Vec<str> = []
+    seed: str = ""
+    /// Titles that were said to be here, and were. At the end they are looked at once more.
+    proven: Vec<i64> = []
+    /// Titles that have an upload which is gone for good, so that it may be said of them.
+    dead: Vec<str> = []
+    /// Files of somebody else, each of the same 5000 bytes.
+    strangers: Vec<str> = []
+}
+
+/// The clock runs ten times as fast, so that a life is short.
+pub fn begin_crash_run(h: Household, texts: [str]) -> CrashRun needs { Effects } {
+    fetching_with(h)
+    let l = CrashRun { texts: texts.to_vec(), always: h.always.lines().filter({ x => x != "" }), complete: Usenet.folder(), torrents: h.grabbers.contains("qbittorrent") }
+    if l.torrents { let _ = mock_set("qbittorrent", "{seconds: ${h.seconds}, days: 10}") }
+    if texts.len() > 0 {
+        let _ = mock_set("limits", "{service: opensubtitles, downloads: 1000}")
+        let _ = put("/api/languages", "{subtitles: ${listed(texts)}, sound: null}")
+        let _ = subtitle_site()
+    }
+    let _ = mock_set("clock", "{pace: 10}")
+    // What is not ours: in our folders, and at the client.
+    for (folder, path) in [
+        (films(), "Holiday 2019/beach.mkv"), (films(), "Copperwing (2025)/my notes.txt"), (films(), "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.txt")
+        (tv(), "The Kettle/not a show.txt"), (Usenet.folder(), "Somebody.Elses.Download/theirs.mkv"), (Usenet.folder(), "movies/loose.mkv")
+    ] { l.strangers.push(put_file(folder, path, 5000)) }
+    let _ = post("/api/recognition", "{do: go}")
+    let _ = settled()
+    l
+}
+
+/// Asks for something of which `n` units should come. Answers our number of it.
+pub fn CrashRun.request(mut l: CrashRun, key: str, n: u64, more: str) -> i64 needs { Effects } {
+    let id = ask_for_with(key, more)
+    l.asked.push((id, n))
+    id
+}
+/// The next film, or the next episode. Killed before it could answer, arrtery is asked for the same one again.
+pub fn CrashRun.request_more(mut l: CrashRun) needs { Effects } {
+    if l.episodes { l.request_episode(); return }
+    if l.films_left.is_empty() { return }
+    l.unanswered = true
+    let id = ask_for(l.films_left[0])
+    if id == 0 { return }
+    l.unanswered = false
+    l.asked.push((id, 1))
+    l.films_left = l.films_left.slice(1, l.films_left.len())
+}
+fn CrashRun.request_episode(mut l: CrashRun) needs { Effects } {
+    let (id, n) = l.asked[0]
+    let which = which_of(1 + n.to_i64() / 8, 1 + n.to_i64() % 8)
+    let a = ask("POST", "/api/titles/$id/monitor", "{monitor: unit, unit: ${unit(id, which).text("id")}}")
+    if a.status != 200 { wrong("nobody can ask for $which: ${a.shortly()}"); return }
+    l.asked[0] = (id, n + 1)
+}
+
+/// Every video in a library folder that is not somebody else's, by its whole path.
+pub fn CrashRun.videos(l: CrashRun) -> Vec<str> needs { Effects } { l.ours(false) }
+fn CrashRun.ours(l: CrashRun, texts: bool) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for folder in [films(), tv()] { for f in on_disk(folder) {
+        let at = "$folder/$f"
+        if f.ends_with(".srt") == texts && !l.strangers.contains(at) { out.push(at) }
+    } }
+    out.sort()
+    out
+}
+pub fn CrashRun.shared(l: CrashRun) -> Vec<Json> needs { Effects } { if l.torrents { mock("qbittorrent").all("torrents") } else { [] } }
+/// The uploads that the clients were given, each as often as they began one.
+pub fn CrashRun.given(l: CrashRun) -> Vec<str> needs { Effects } {
+    let out = Usenet.given()
+    if l.torrents {
+        let given = mock("qbittorrent").at("given")
+        for name in given.names("") { for _ in 0..given.num(name) { out.push(name.clone()) } }
+    }
+    out
+}
+/// How much of what was asked for is not here yet.
+pub fn CrashRun.coming(l: CrashRun) -> u64 needs { Effects } {
+    if l.episodes {
+        let (id, n) = l.asked[0]
+        return std.u64.saturating_sub(n, how_many(id, "here"))
+    }
+    let there = titles("").filter({ t => t.text("status") == "here" }).map({ t => t.num("id") })
+    l.asked.count({ a => !there.contains(a.0) })
+}
+pub fn CrashRun.missing(l: CrashRun) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for (id, n) in l.asked {
+        let (here, others): (u64, Vec<str>) = (0, [])
+        for (which, u) in units(id) {
+            if u.text("status") == "here" { here += 1 } else if u.text("status") != "unwanted" { others.push("$which ${u.show("status | said")}") }
+        }
+        if here < n { out.push("title $id: $here of $n. ${std.text.join(others, "; ")}") }
+    }
+    out
+}
+fn CrashRun.has_all(l: CrashRun) -> bool needs { Effects } { l.coming() == 0 && l.missing().is_empty() }
+/// For whoever reads why a test failed.
+pub fn CrashRun.died_at(l: CrashRun) -> str {
+    if l.deaths.is_empty() { return "" }
+    ", after dying at: ${std.text.join(l.deaths, ", ")}${if l.seed == "" { "" } else { " (ARRTERY_SEED=${l.seed})" }}"
+}
+
+/// Killed three times in a row while it asked somebody, arrtery leaves them alone for an hour, and says so. That is right, and
+/// here it can happen: the first to be killed are those who ask.
+pub fn let_an_hour_pass() needs { Effects } {
+    let alone = get("/api/health").all("connections").any({ c => !c.is_null("problem") && c.said("problem/said").contains("Crashed arrtery repeatedly") })
+    if !alone { return }
+    // What the others have on its way comes first. Those that wait for whom is left alone would wait for ever.
+    patiently({ => downloads_end_soon() })
+    advance_clock("61m")
+}
+fn downloads_end_soon() needs { Effects } { let _ = eventually_every(300, "the downloads to end", 5) { => downloads().len("now") == 0 } }
+
+/// Until everything that was asked for is here. That somebody is left alone may be known only a moment after a start.
+pub fn CrashRun.arrives(l: CrashRun, secs: u64) needs { Effects } {
+    let_an_hour_pass()
+    let end = tick() + secs * slowly() * 1000
+    while !patiently({ => l.has_all() }) {
+        if tick() > end {
+            wrong("not here after $secs seconds${l.died_at()}:\n${std.text.join(l.missing(), "\n")}\n${downloads().encode()}\n${std.text.join(news(), "\n")}")
+            return
+        }
+        rest(500)
+        patiently({ => let_an_hour_pass() })
+    }
+}
+
+/// What it says of each thing just now is so. What was here and well is asked about again at the end only.
+pub fn CrashRun.is_truthful(mut l: CrashRun, everything: bool) needs { Effects } {
+    let here = titles("").filter({ t => t.text("status") == "here" }).map({ t => t.num("id") })
+    for (id, _) in l.asked.clone() {
+        if !everything && l.proven.contains(id) { continue }
+        for (which, u) in units(id) {
+            if u.text("status") == "here" {
+                let path = u.text("file/path")
+                if !exists(path) { wrong("title $id $which is said to be at $path, and is not${l.died_at()}"); return }
+                if size_of(path) <= 50_000 { wrong("$path has only ${size_of(path)} bytes${l.died_at()}") }
+                if here.contains(id) && !l.proven.contains(id) { l.proven.push(id) }
+            }
+            if u.text("status") is "wanted" | "suspect" && !u.is("said") { wrong("title $id $which is ${u.text("status")}, and nobody says why${l.died_at()}") }
+        }
+    }
+    let o = downloads()
+    for of in ["now", "next"] { for x in o.all(of) { if !x.is("said") { wrong("a download about which nothing is said${l.died_at()}: ${x.encode()}") } } }
+}
+
+/// Every video has the subtitles that are wanted, once, and none lie where there is no video.
+fn CrashRun.has_subtitles(l: CrashRun) -> bool needs { Effects } {
+    let_an_hour_pass()
+    let want: Vec<str> = []
+    for v in l.videos() { for t in l.texts { want.push("${v[0..v.len() - 4]}.$t.srt") } }
+    want.sort()
+    l.ours(true) == want
+}
+fn CrashRun.half_copies(l: CrashRun) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for top in [films(), tv(), l.complete.clone()] { for f in everything_in(top) { if f.ends_with(".part") { out.push("$top/$f") } } }
+    out
+}
+/// What lies where downloads come in, is not shared any more and belongs to nobody.
+fn CrashRun.left_behind(l: CrashRun) -> Vec<str> needs { Effects } {
+    let theirs = l.strangers.clone()
+    for t in l.shared() { for f in t.all("files") { theirs.push("${t.text("folder")}/${f.text("name")}") } }
+    on_disk(l.complete).filter({ f => !theirs.contains("${l.complete}/$f") })
+}
+
+/// Everything came, once, and nothing is left behind anywhere.
+pub fn CrashRun.ends_well(mut l: CrashRun, secs: u64) needs { Effects } {
+    Server.inject([])
+    if l.unanswered { l.request_more() }
+    l.arrives(secs)
+    let _ = eventually("every download to end${l.died_at()}", 20) { => downloads().len("now") == 0 }
+    l.is_truthful(true)
+    let twice = twice_in(l.given())
+    if twice.len() > 0 { wrong("these were fetched twice${l.died_at()}: ${std.text.join(twice, ", ")}") }
+    if is_own() {
+        // What was on its way when it died comes once more: two or three articles each time, and never as many as this.
+        let again = mock("news").all("given").fold(0, { n, g => n + g.num("again") })
+        if again >= (10 * l.deaths.len() + 10).to_i64() { wrong("$again articles came twice${l.died_at()}") }
+    }
+    let _ = eventually("the client to be let go${l.died_at()}", 20) { => Usenet.queue() == 0 && Usenet.history() == 0 }
+    // A torrent goes on being shared, once, and arrtery is done with it.
+    let _ = eventually("the torrents to be let go${l.died_at()}", 20) { => l.shared().all({ t => t.len("tags") == 0 }) }
+    if l.texts.len() > 0 { let _ = eventually_every(500, "subtitles beside every video${l.died_at()}", secs) { => l.has_subtitles() } }
+    // One file for each unit, and no half ones, once the folders were gone through again.
+    let _ = post("/api/recognition", "{do: go}")
+    let _ = settled()
+    let paths: Vec<str> = []
+    for (id, _) in l.asked { for (_, u) in units(id) { if u.text("status") == "here" && !paths.contains(u.text("file/path")) { paths.push(u.text("file/path")) } } }
+    paths.sort()
+    if paths != l.videos() { wrong("what is said to be here and what is there are not the same${l.died_at()}.\nSaid: $paths\nThere: ${l.videos()}") }
+    let _ = eventually("half copies to be swept up${l.died_at()}: ${l.half_copies()}", 20) { => l.half_copies().is_empty() }
+    let left = l.left_behind()
+    if left.len() > 0 { wrong("this was left behind${l.died_at()}: ${std.text.join(left, ", ")}") }
+    for f in l.strangers {
+        if !exists(f) { wrong("$f is gone, and was somebody else's${l.died_at()}"); continue }
+        if read(f) != Vec.filled(5000, 'v') { wrong("$f was changed, and is somebody else's${l.died_at()}") }
+    }
+    l.blames_nobody()
+    assert "${db_texts(sql"PRAGMA integrity_check")}" == "[ok]"
+    assert db_number(sql"SELECT count(*) FROM download WHERE stage <> 'closed'") == 0
+    assert db_number(sql"SELECT count(*) FROM filing WHERE NOT done") == 0
+    no_strangers()
+}
+/// No upload is to blame, but for those that really are gone. What was just being opened when arrtery ended, three times in a
+/// row, is left alone. That is right, and here it is luck.
+fn CrashRun.blames_nobody(l: CrashRun) needs { Effects } {
+    let spared = db_texts(sql"SELECT coalesce(json_extract(rest, '$$.what'), '') FROM download WHERE rest LIKE '%Skipped, caused crashes%'").filter({ x => x != "" })
+    let all = news()
+    for n in all {
+        if !(n.contains("copy failed") || n.contains("Vanished") || n.contains("vanished")) || n.contains("Skipped, caused crashes") { continue }
+        if spared.any({ what => n.contains(what) }) || n.contains("Incomplete") && l.dead.any({ t => n.contains(t) }) { continue }
+        wrong("an upload is blamed${l.died_at()}: $n")
+    }
+    let twice = twice_in(all.filter({ n => n.contains("ready to watch") }))
+    if twice.len() > 0 { wrong("said twice${l.died_at()}: ${std.text.join(twice, "\n")}") }
+}
+
+// ---- ways to die
+
+/// Until it has died as it was told to: "after order.held 2", "any 40". Meanwhile it is given something to do when it has little
+/// left. Then it is started again, and has to tell the truth at once.
+pub fn CrashRun.die(mut l: CrashRun, order: str, secs: u64) needs { Effects } {
+    let strings = l.always.clone()
+    strings.push("die $order")
+    Server.inject(strings)
+    let (end, look) = (tick() + secs * slowly() * 1000, tick() + 5000)
+    while Server.alive() {
+        if tick() > end { wrong("\"$order\" was not reached within $secs seconds${l.died_at()}.\n${downloads().encode()}\n${std.text.join(l.missing(), "\n")}"); return }
+        // It may die in the middle of a question.
+        TestEnv.note("patient", "yes")
+        if l.coming() < 2 { l.request_more() }
+        if tick() > look {
+            look = tick() + 5000
+            let_an_hour_pass()
+        }
+        TestEnv.note("patient", "")
+        rest(250)
+    }
+    // Somebody else in it may have come by a place of theirs in its last moment.
+    l.deaths.push(last_of(Server.passed().filter({ p => p.starts_with("died ") })).replace("died ", ""))
+    Server.inject(l.always)
+    Server.restart()
+    l.is_truthful(false)
+}
+/// Every place with a name that it came by, in the order in which one film meets them.
+pub fn places_passed() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for p in Server.passed() { if !p.starts_with("died ") && !out.contains(p) { out.push(p.clone()) } }
+    out
+}

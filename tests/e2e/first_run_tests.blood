@@ -1,0 +1,30 @@
+/// The whole of setup in a real browser, by touch, against the real server and the mock server.
+namespace tests
+
+/// What somebody does who has an old and untidy collection: all of setup, with a restart in the middle of it, a first day, the
+/// questions only they can answer, and a look around. Every step leaves a picture in out/ui/.
+@tag("app") test "from nothing to an evening on the sofa" { provide { TestEnv.Set } {
+    start_mock([])
+    // As ./dev run does, and whoever packs arrtery for a box with a folder for media.
+    Server.env("ARRTERY_MEDIA", folder_of(films()))
+    Server.start()
+    let made = mock_set("mess", "{films: ${quoted(films())}, tv: ${quoted(tv())}}").len("made").to_i64()
+    let _ = mock_set("library", "{films: ${quoted(films())}, tv: ${quoted(tv())}, scan: true}")
+    for service in ["tmdb", "tvmaze"] { trouble(service, "how: slow, seconds: 1") }
+    play(["first-half"])
+    Server.restart()
+    play(["second-half"])
+    let _ = post("/api/session", "{name: Robin, password: 'a sentence nobody knows'}")
+    assert get("/api/state").text("setup") == "done"
+    let roles = get("/api/connections").rows("connections", "role")
+    for role in ["media_server", "source", "downloader", "subtitles"] { if !roles.contains(role) { wrong("setup left no $role: ${listed(roles)}") } }
+    assert get("/api/languages").text("subtitles") == listed(["en", "nl"])
+    play(["third-part"])
+    // Everything but the five that somebody said to leave alone.
+    assert get("/api/recognition").show("busy | unclear | more | known | of") == "false | [] | 0 | ${made - 5} | ${made - 5}"
+    assert get("/api/quality").text("tv/size") == "small"
+    assert get("/api/titles?words=harbour").rows("titles", "title | year").contains("Harbour Nine | 2017")
+    no_strangers()
+    let problems = read_text(Server.log()).lines().filter({ x => x.contains("error: ") })
+    if !problems.is_empty() { wrong("arrtery had trouble:\n${std.text.join(problems, "\n")}") }
+} }

@@ -1,0 +1,37 @@
+/// What people put on their watchlists.
+namespace tests
+
+/// A small library that is known, and nobody's list yet.
+pub fn watchlist_household() needs { Effects } { watching_household(); let _ = known() }
+/// Connects the watchlists. Answers the number of that connection.
+pub fn lists() -> i64 needs { Effects } { lists_with("{}") }
+pub fn lists_with(more: str) -> i64 needs { Effects } {
+    post("/api/connections", "{part: plex.watchlist, settings: ${json("{token: ${quoted(key_of("plex").text("token"))}}").with(more).encode()}}").num("id")
+}
+/// Somebody of the mock server puts a title on their list.
+pub fn add_to_watchlist(who: str, title: str) needs { Effects } { let _ = mock_set("watchlist", "{who: $who, title: $title}") }
+pub fn requests(state: str) -> Vec<Json> needs { Effects } { get("/api/requests?state=$state").all("requests") }
+/// "imke.osei: The Moth Department" of each, in alphabetical order.
+pub fn requested_by(state: str) -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for w in requests(state) { out.push("${w.text("who/name")}: ${w.text("title/title")}") }
+    out.sort()
+    out
+}
+/// Until exactly these wait for a yes.
+pub fn waiting(names: [str]) -> Vec<Json> needs { Effects } {
+    let want = names.to_vec()
+    want.sort()
+    let _ = eventually("${std.text.join(want, ", ")} to wait", 20) { => requested_by("asked") == want }
+    requests("asked")
+}
+/// Until the lists were looked at twice more.
+pub fn lists_looked_at() needs { Effects } {
+    let since = last_asked()
+    let _ = eventually("the lists to be looked at", 20) { => asked_since("plextv", "/library/sections/watchlist", since).len() >= 3 }
+}
+/// What is known of somebody who may ask, or null.
+pub fn requester(name: str) -> Json needs { Effects } {
+    for r in get("/api/requesters").all("requesters") { if r.text("name") == name { return r.clone() } }
+    .Null
+}

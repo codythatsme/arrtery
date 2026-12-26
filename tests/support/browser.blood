@@ -1,0 +1,27 @@
+/// Somebody with a browser: the plays in ui/browser.mjs. They fail on any error that the page reports, too, and on anything
+/// that its own security policy forbids. Pictures go to out/ui/. Tests that need one are tagged "app".
+namespace tests
+
+pub fn play(names: [str]) needs { Effects } { play_at("${root()}/out/ui", names) }
+pub fn play_at(pictures: str, names: [str]) needs { Effects } {
+    let c = std.sys.command("node")
+    c.args = ["${root()}/ui/browser.mjs", "--server", "${Server.address()}/", "--out", pictures.clone()]
+    if mock_address() != "" { c.args.push("--mock"); c.args.push(mock_address()) }
+    for n in names { c.args.push(n.clone()) }
+    let log = "${folder()}/browser.log"
+    // It starts a browser. In a group of its own, all of it can be ended.
+    watch_over(TestEnv.begin("browser", c, log))
+    let end = tick() + 240_000 * slowly()
+    loop {
+        if TestEnv.over("browser") is .Some(how) {
+            if code_of(how) != 0 { wrong("the browser ended with ${code_of(how)}:\n${read_text(log)}") }
+            break
+        }
+        if tick() > end {
+            TestEnv.end("browser")
+            give_up("the browser was not done within 240 seconds:\n${read_text(log)}")
+        }
+        rest(50)
+    }
+    TestEnv.end("browser")
+}

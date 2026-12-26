@@ -6,7 +6,7 @@ usage() {
 ./dev check                types, lints, and the rules in tools/rules.py
 ./dev test [name]          unit tests. A part (blood, rust, tools, mock), or any piece of a test's name
 ./dev e2e [-k name]        the real server against the mock server
-./dev e2e --own [-k name]  the same, and arrtery fetches from Usenet by itself in place of SABnzbd
+./dev e2e --own [-k name]  what fetches, and arrtery does it by itself in place of SABnzbd
 ./dev ui                   the app, headless: pictures and element trees in out/ui/
 ./dev run [--fresh]        everything on http://localhost:4747, until Ctrl-C
 ./dev look [--fresh]       only the app, with example data, on http://localhost:4749. --fresh begins with setup
@@ -14,10 +14,11 @@ usage() {
 ./dev mock [path] [k=v]   talk to the mock server that ./dev run started. See docs/mock-server.md
 ./dev build                what people download, for this kind of machine: a folder and an archive of it in out/
 ./dev program              only the program of that, without the app: what a release builds on an old Linux
+./dev release              try what ./dev build made, as somebody who downloads it
 ./dev machine              the image, the service and old processors. CI runs it: it wants a Linux machine of its own
 ./dev slot COMMAND…        wait for a free build slot on this machine, then run COMMAND
-./dev week [--days 7]      a household lives with it for a week, in half an hour: does anything grow, or get stuck?
-                           `--own`: and arrtery fetches from Usenet by itself
+./dev week [--days 7]      a household lives with it for a week, in half an hour: does anything grow, or get stuck? With --own
+                           arrtery fetches by itself. --pace 330 and --seed 7 are how fast it goes, and what happens
 
 Whole logs are in out/logs/.
 TEXT
@@ -39,11 +40,14 @@ slot=("$py" tools/slot.py)
 # Bloods in one checkout take turns. Whoever also needs a slot asks for it second, so that nobody waits in a circle.
 alone=("$py" tools/slot.py --alone)
 
+# These wait more than they compute, and run beside everything else, so each has a store of its own.
+tests_of=("$py" tools/unit.py --blood --db)
+
 # --- Running parts side by side -------------------------------------------------------------------------------
 # `part NAME COMMAND…` starts one, with its whole output in out/logs/NAME.log. `finish` waits for all of them. How each went is
 # said as soon as it is known: one line for what is fine, the end of the log for what is not. A part whose first word is
 # "skip" was not run and says why; a last line that begins with "= " is a summary worth showing. `./dev verify` lets nothing be
-# skipped but the tests that tests/not-yet.txt names. `wait_for NAME…` waits for those only.
+# skipped. `wait_for NAME…` waits for those only.
 names=() pids=() failed=0 ran=0
 # Most of them wait for a clock most of the time, so there may be more than there are processors, and never fewer than six.
 most=${ARRTERY_PARTS:-$("$py" -c 'import os; print(max(6, (os.cpu_count() or 0) * 3 // 2))')}
@@ -139,7 +143,8 @@ have_blood() { command -v blood >/dev/null || { echo "Blood is not here yet. Run
 check_parts() {
   have_blood
   part blood-check "${alone[@]}" blood check
-  # Named, because on its own it also lints the packages Blood fetches.
+  # Named, because on its own it also lints the packages Blood fetches. And the tests in tests/, which mostly check by calling
+  # what ends them when it is not so: it would call each of them a test that checks nothing.
   part blood-lint "${alone[@]}" blood lint server tools
   local rules
   # If the list itself breaks, that is a failure and not an empty list.
@@ -159,7 +164,7 @@ test_parts() {
   esac
   if [ -n "$blood" ]; then
     have_blood
-    part blood-test "${alone[@]}" "${slot[@]}" "$py" tools/unit.py --blood ${filter[@]+"${filter[@]}"}
+    part blood-test "${alone[@]}" "${slot[@]}" "$py" tools/unit.py --blood server tools ${filter[@]+"${filter[@]}"}
     # It has no names to pick from, so it runs when nothing was picked.
     [ -z "${filter[*]-}" ] && part kill-test "$py" server/native/kill/kill.py
     [ -z "${filter[*]-}" ] && part kill-ledger "$py" server/native/kill/kill.py store.kill.main
@@ -168,8 +173,8 @@ test_parts() {
   if [ -n "$rust" ]; then
     part rust-test in_ui "$py" ../tools/slot.py "$py" ../tools/unit.py --rust ${filter[@]+"${filter[@]}"}
   fi
-  [ -n "$tools" ] && part tools-test "$py" tools/unit.py tests/tools ${filter[@]+"${filter[@]}"}
-  [ -n "$mock" ] && part mock-test "$py" tools/unit.py tests/mock ${filter[@]+"${filter[@]}"}
+  [ -n "$tools" ] && part tools-test "${tests_of[@]}" .dev/blood-tools tests/tools ${filter[@]+"${filter[@]}"}
+  [ -n "$mock" ] && part mock-test "${tests_of[@]}" .dev/blood-mock tests/mock ${filter[@]+"${filter[@]}"}
 }
 
 # What the tests and ./dev run use. It listens to this machine only and lives in the mock server.
@@ -199,37 +204,72 @@ ready_server() {
   [ -x out/arrtery ]
 }
 
-begun=""
-e2e_parts() {
-  # The longest first, so that none of them is left over in the end.
-  local name long="fetching usenet which_title recognition in_a_browser careful first_run watching watchlists choosing shared_disasters evening one_product subtitles counting disasters torrents"
-  for name in $long $(ls tests/e2e | sed -n 's/^test_\(.*\)\.py$/\1/p'); do e2e_part "$name" "$@"; done
-}
+# The tests say with a tag what they need: docs/mock-server.md.
 e2e_part() {
-  local name=$1 file=tests/e2e/test_$1.py
-  shift
-  case " $begun " in *" $name "*) return ;; esac
-  [ -f "$file" ] || return 0
-  begun="$begun $name"
-  part "e2e-$name" "$py" tools/unit.py "$file" "$@"
+  local app=() one=() two=() file
+  if [ ! -f out/web/index.html ]; then app=(--skip-tag app); skip e2e-app "the app is not built. ui/build.py does"; fi
+  app+=(--skip-tag release --skip-tag week)
+  if [ $# -gt 0 ]; then part e2e "${tests_of[@]}" .dev/blood-e2e tests/e2e tests/support "${app[@]}" "$@"; return; fi
+  # Blood runs as many at once as there are processors, and these mostly wait. So there are two of it, each with half of them.
+  for file in $(ls -S tests/e2e/*_tests.blood) tests/support/*_tests.blood; do
+    if [ ${#one[@]} -gt ${#two[@]} ]; then two+=("$file"); else one+=("$file"); fi
+  done
+  part e2e-one "${tests_of[@]}" .dev/blood-e2e "${one[@]}" "${app[@]}"
+  part e2e-two "${tests_of[@]}" .dev/blood-e2e-two "${two[@]}" "${app[@]}"
 }
-# What fetches from Usenet has two shapes, SABnzbd and arrtery itself, and the same tests are true of both: tests/e2e/clients.py.
+release_part() { part e2e-release "${tests_of[@]}" .dev/blood-release tests/e2e --tag release "$@"; }
+# What fetches from Usenet has two shapes, SABnzbd and arrtery itself, and the same tests are true of both: tests/support/usenet.blood.
 # All of them with both would take twice as long, so ./dev verify runs with arrtery's own engine what only that can break.
 own_all="fetching disasters dying choosing mishaps evening"
 own_verified="fetching disasters dying"
-own_parts() {
-  local name some=$1
+own_part() {
+  local name files=()
+  for name in $1; do files+=("tests/e2e/${name}_tests.blood"); done
   shift
-  for name in $some; do [ -f "tests/e2e/test_$name.py" ] && part "own-$name" env ARRTERY_USENET=own "$py" tools/unit.py "tests/e2e/test_$name.py" "$@"; done
+  part e2e-own env ARRTERY_USENET=own "${tests_of[@]}" .dev/blood-own "${files[@]}" --skip-tag program "$@"
 }
 
+# Blood shows what a test says only once it is over, and that is long to wait for, so it is shown from a file.
+week_part() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --days) export ARRTERY_DAYS=${2:?how many} && shift ;;
+      --pace) export ARRTERY_PACE=${2:?how many times as fast} && shift ;;
+      --seed) export ARRTERY_SEED=${2:?a number} && shift ;;
+      --own) export ARRTERY_USENET=own ;;
+      *) echo "./dev week knows --days 7, --pace 330, --seed 7 and --own"; exit 2 ;;
+    esac
+    shift
+  done
+  export ARRTERY_SAYS=$PWD/$logs/week-says.txt
+  : >"$ARRTERY_SAYS"
+  part week "${tests_of[@]}" .dev/blood-week tests/e2e/week_tests.blood --tag week
+  # It ends with this script, also when somebody presses Ctrl-C.
+  "$py" -c 'import sys, time, os
+f, us = open(sys.argv[1]), os.getppid()
+while os.getppid() == us:
+    print(f.read(), end="", flush=True)
+    time.sleep(0.5)' "$ARRTERY_SAYS" &
+  local shows=$!
+  finish
+  sleep 1
+  kill "$shows" 2>/dev/null
+}
+
+# They start containers, install a service and use sudo.
 machine_parts() {
   local file name
-  for file in tests/machine/test_*.py; do
-    name=$(basename "$file" .py)
+  if [ "$(uname -s)" != Linux ] || [ "${ARRTERY_MACHINE:-}" != 1 ]; then
+    skip machine "it needs a Linux machine of its own, and ARRTERY_MACHINE=1 to say that this is one"
+    ran=1
+    return
+  fi
+  for file in tests/machine/*_tests.blood; do
+    name=$(basename "$file" _tests.blood)
     # Only a release is built to run on other systems than the one that built it.
-    [ "$name" = test_distributions ] && [ "${ARRTERY_EVERYWHERE:-}" != 1 ] && continue
-    part "machine-${name#test_}" "$py" tools/unit.py "$file" "$@"
+    [ "$name" = distributions ] && [ "${ARRTERY_EVERYWHERE:-}" != 1 ] && continue
+    # One after the other: they share a name, a port or the service.
+    part "machine-$name" env BLOOD_JOBS=1 "${tests_of[@]}" ".dev/blood-$name" "$file" "$@"
   done
 }
 
@@ -258,15 +298,15 @@ case $command in
   e2e)
     ready_server && {
       ran=0
-      if [ "${1:-}" = --own ]; then shift; own_parts "$own_all" "$@"; else e2e_parts "$@"; fi
+      if [ "${1:-}" = --own ]; then shift; own_part "$own_all" "$@"; else e2e_part "$@"; fi
     }
     finish; found_any "$@" ;;
   ui) part ui make_pictures; finish ;;
   week)
     ready_server || exit 1
-    trap - INT TERM
-    exec "$py" tests/e2e/week.py "$@" ;;
+    week_part "$@"; finish ;;
   program) part build-release build_release; finish ;;
+  release) release_part "$@"; finish ;;
   machine) machine_parts "$@"; finish ;;
   build)
     part build-release build_release; part build-ui build_ui; finish
@@ -294,17 +334,15 @@ case $command in
       wait_for build-server build-ui
       part build-release build_release
     fi
-    begun=release      # it wants what is packed
-    if [ -x out/arrtery ]; then for name in fetching recognition careful; do e2e_part "$name"; done; fi
+    if [ -x out/arrtery ]; then e2e_part; own_part "$own_verified"; else skip e2e "the server did not build"; fi
     test_parts blood
     part ui-played play_pictures
-    if [ -x out/arrtery ]; then own_parts "$own_verified"; e2e_parts; else skip e2e "the server did not build"; fi
     test_parts rust
     part ui-drawn draw_pictures
     wait_for build-release
     if [ -x out/arrtery-release ]; then
       part pack pack; wait_for pack
-      begun=""; e2e_part release
+      release_part
     else skip pack "something it needs did not build"; fi
     finish ;;
   *) echo "there is no ./dev $command"; echo; usage; exit 2 ;;

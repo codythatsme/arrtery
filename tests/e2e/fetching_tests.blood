@@ -1,0 +1,287 @@
+/// From asking for something to a file in its place: found, sent to the client, fetched, checked and filed, against the mock server.
+namespace tests
+
+test "a film is found, fetched and filed" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 3 })
+    let id = ask_for("copperwing")
+    let o = eventually("its download to be fetched", 60) { => order_like(id, "fetching") }
+    assert o.show("title/title | label | downloader | said | problem") == "Copperwing | null | ${Usenet.called()} | Downloading | null"
+    let u = ready(id, "")
+    assert u.show("file/resolution | said") == "1080p | null"
+    assert same(on_disk(films()), ["Copperwing (2025)/Copperwing (2025) - 1080p.mkv"])
+    assert one(id).text("status") == "here"
+    // The film is here some twenty milliseconds before its download is closed.
+    finished_downloads()
+    nothing_left_behind()
+    no_strangers()
+} }
+/// A download for this title in that state, or null.
+fn order_like(title: i64, status: str) -> Json needs { Effects } {
+    for o in downloads().all("now") { if o.num("title/id") == title && o.text("status") == status { return o.clone() } }
+    .Null
+}
+
+test "it is looked for within a second or two" { provide { TestEnv.Set } {
+    fetching()
+    let _ = eventually("the site to be tried", 20) { => asked("newznab", "") }
+    let last = mock("requests").at("-1")
+    let _ = ask_for("copperwing")
+    let first = eventually_every(50, "it to be looked for", 20) { => asked_since("newznab", "", last.num("n")) }
+    assert (first.get_cloned(0) ?? .Null).float("at") - last.float("at") < 3.0
+} }
+
+test "an upload that is gone is followed by the next" { provide { TestEnv.Set } {
+    fetching()
+    posts_of("copperwing", "{group: HARBR, trouble: dead}")
+    let id = ask_for("copperwing")
+    let _ = ready(id, "")
+    assert news_with("Incomplete").len() > 0
+} }
+
+/// The first is broken, the second a clip of a minute and a half. What is left is good.
+test "so are a broken one and one that is not what it claims" { provide { TestEnv.Set } {
+    fetching()
+    for (group, bytes, trouble) in [("FIRST", "5900000000", "damaged"), ("SECOND", "5800000000", "fake"), ("THIRD", "5000000000", "null")] {
+        let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-$group", "{group: $group, bytes: $bytes, posted: '2026-06-01'${if trouble == "null" { "" } else { ", trouble: $trouble" }}}")
+    }
+    for g in ["HARBR", "MOSSY", "CRUMB", "LANTRN", "KITE"] {
+        for p in mock("posts?title=copperwing&group=$g").all("") { let _ = mock_set("posts/${p.text("id")}", "{trouble: dead}") }
+    }
+    let id = ask_for("copperwing")
+    let _ = ready_within(id, "", 90)
+    assert news_with("Damaged").len() > 0
+    assert news_with("Not what it claims").len() > 0
+} }
+
+test "one that is out in cinemas only is not looked for" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for("tomorrows-bread")
+    let _ = eventually("what it is about", 20) { => !one(id).is_null("about") }
+    assert unit(id, "").text("status") == "not_out"
+    never("a download", 3) { => downloads().len("now") + downloads().len("next") }
+    assert asked("newznab", "omorrow").is_empty()
+    // Unless its owner says so. A recording from a cinema will not do even then.
+    let _ = new_post("tomorrows-bread", "Tomorrows.Bread.2026.1080p.WEB-DL.DDP5.1.H.264-EARLY", "{group: EARLY, bytes: 5600000000}")
+    monitor(id, "{monitor: all, early: true}")
+    let u = ready(id, "")
+    assert u.text("file/resolution") == "1080p"
+    assert on_disk(films()).len() == 1
+} }
+
+test "nine days later it is" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for("tomorrows-bread")
+    let _ = eventually("what it is about", 20) { => !one(id).is_null("about") }
+    advance_clock("10d")
+    let _ = ready(id, "")
+} }
+
+test "a locked one waits for its password while another is tried" { provide { TestEnv.Set } {
+    fetching()
+    posts_of("copperwing", "{trouble: dead}")
+    posts_of("copperwing", "{group: HARBR, trouble: locked, password: sesame}")
+    let id = ask_for("copperwing")
+    let _ = eventually("a question", 30) { => questions() }
+    let q = get("/api/questions").at("questions/0")
+    assert q.text("kind") == "password"
+    assert q.num("title/id") == id
+    assert std.text.lower("${unit(id, "").text("said")}${first_download().text("said")}").contains("password")
+    let _ = post("/api/questions/${q.text("id")}", "{password: wrong}")
+    let _ = eventually_every(20, "it to be tried", 20) { => questions().is_empty() }
+    // It is asked again, and as soon as it is the right one is taken.
+    let _ = eventually("the right one to be taken", 20) { => ask("POST", "/api/questions/${q.text("id")}", "{password: sesame}").status == 200 }
+    let _ = ready(id, "")
+    let _ = eventually("no question to be left", 20) { => questions().is_empty() }
+} }
+
+@tag("program") test "a paused client is no fault of anybody" { provide { TestEnv.Set } {
+    fetching()
+    Usenet.paused(true)
+    let id = ask_for("copperwing")
+    let o = eventually("a download", 20) { => first_download() }
+    assert o.text("status") == "ordered"
+    let _ = eventually("it to say so", 20) { => first_download().text("problem/cause") == "paused" }
+    assert unit(id, "").text("said").contains("paused")
+    assert one(id).text("said").contains("paused")
+    advance_clock("3d")
+    never("it to be given up", 3) { => news_with("set aside") }
+    Usenet.paused(false)
+    let _ = ready(id, "")
+} }
+
+/// The library is on another disk. While one episode is copied there the client is looked after all the same.
+test "a long copy holds up nothing else" { provide { TestEnv.Set } {
+    fetching()
+    small_copies()
+    posts_of("kettle-and-co", "{sites: []}")
+    for e in ["01", "02"] { let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E$e.720p.WEB-DL.H.264-SMALL", "{group: SMALL, units: ['kettle-and-co/s01e$e'], resolution: 720, bytes: 35000000}") }
+    let id = ask_for_with("kettle-and-co", "{monitor: none}")
+    let _ = eventually("its episodes", 20) { => units(id) }
+    Server.inject(["apart", "slow 12000"])
+    monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
+    let _ = eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
+    monitor(id, "{monitor: unit, unit: ${unit(id, "1x02").text("id")}}")
+    let _ = eventually("the client to finish the other", 15) { => downloads().text("now/[label=Season 1, episode 2]/status") == "filing" }
+    assert downloads().at("now/[label=Season 1, episode 1]").show("status | problem") == "filing | null"
+    assert on_disk(tv()).is_empty()
+    assert Usenet.history() == 2
+    Server.inject(["apart"])
+    let _ = ready(id, "1x01")
+    let _ = ready(id, "1x02")
+    nothing_left_behind()
+    let files = on_disk(tv())
+    assert files.len() == 2
+    assert files[0].contains("S01E01") && files[1].contains("S01E02")
+} }
+
+test "a full disk waits and loses nothing" { provide { TestEnv.Set } {
+    fetching()
+    Usenet.full(true)
+    let id = ask_for("copperwing")
+    let _ = eventually("it to say so", 20) { => first_download().text("problem/cause") == "storage" }
+    advance_clock("1d")
+    never("it to be given up", 2) { => news_with("set aside") }
+    Usenet.full(false)
+    if !is_own() { Usenet.paused(false) }
+    let _ = ready(id, "")
+} }
+
+test "a key that is refused half way" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 30 })
+    let id = ask_for("copperwing")
+    let _ = eventually("it to be on its way", 20) { => unit(id, "").text("status") == "fetching" }
+    trouble("all", "how: refuse")
+    // Whoever is in the middle of something hears first that there is nothing more, and at the next sign-in why.
+    let _ = eventually("the connection to say so", 40) { => problem_of(id_of("sabnzbd")).text("cause") == "login" }
+    let status = unit(id, "").text("status")
+    assert status == "fetching" || status == "ordered"
+    advance_clock("1d")
+    never("it to be given up", 2) { => news_with("set aside") }
+    no_trouble()
+    // Nobody tries a password that was refused again and again.
+    advance_clock("1h")
+    let _ = ready(id, "")
+    let _ = eventually("all to be well", 20) { => problem_of(id_of("sabnzbd")) == .Null }
+    finished_downloads()
+} }
+
+test "a disk that goes away stops only what belongs on it" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 4 })
+    let _ = put_file(films(), "x.txt", 5)
+    let _ = put_file(tv(), "x.txt", 5)
+    let film = ask_for("copperwing")
+    let _ = eventually("it to be on its way", 20) { => unit(film, "").text("status") == "fetching" }
+    rename(films(), "${films()}.away")
+    mkdir(films())
+    advance_clock("2m")
+    let _ = eventually("the folder to be missed", 20) { => !get("/api/folders").is("films/there") }
+    // What was on its way is finished and waits. Nothing new is fetched for that disk, and all goes on for the other.
+    let other = ask_for("slow-thunder")
+    let show = ask_for_with("eleven-doors-down", "{monitor: season, season: 1}")
+    let _ = eventually("the show to be here", 60) { => how_many(show, "here") == 6 }
+    let _ = eventually("the film to wait", 20) { => unit(film, "").text("status") == "filing" && unit(film, "").said("said").contains("different disk") }
+    assert unit(other, "").text("said").contains("not found")
+    assert downloads().those("now", "title/id=$other").is_empty()
+    assert on_disk(films()).is_empty()
+    remove(films())
+    rename("${films()}.away", films())
+    advance_clock("2m")
+    let _ = ready(film, "")
+    let _ = ready(other, "")
+} }
+
+test "a season comes as one" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for_with("moth-department", "{monitor: season, season: 2}")
+    let _ = eventually("the season to be here", 60) { => how_many(id, "here") == 8 }
+    assert same(units_like(id, "unwanted"), ["1x01", "1x02", "1x03", "1x04", "1x05", "1x06", "1x07", "1x08"])
+    let files = on_disk(tv())
+    assert files.len() == 8
+    assert files[0].starts_with("The Moth Department (2025)/Season 02/The Moth Department (2025) - S02E01")
+    assert news_with("found, on its way").len() == 1
+} }
+
+test "an episode on the day it airs" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for_with("tidewater-office", "{monitor: new}")
+    let _ = eventually("its episodes", 20) { => units(id) }
+    assert how_many(id, "wanted") == 0
+    never("a download", 2) { => downloads().all("now") }
+    let coming = units_like(id, "not_out")[0]
+    // It airs in a quarter of an hour and runs for three. The first copy is there soon after, and it is a small one.
+    advance_clock("70m")
+    let _ = eventually("it to be wanted", 20) { => unit(id, coming).text("status") == "wanted" }
+    let _ = eventually("the small copy to be seen", 20) { => unit(id, coming).said("said").contains("720p") }
+    assert unit(id, coming).text("said").contains("waiting for better")
+    advance_clock("25m")
+    let u = ready(id, coming)
+    assert u.text("file/resolution") == "1080p"
+    assert on_disk(tv()).len() == 1
+} }
+
+test "a whole show does not flood the line and something new goes first" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 600 })
+    let show = ask_for("late-with-odalys")
+    let _ = eventually("its first downloads", 40) { => downloads().len("now") >= 6 }
+    never("more than eight at once", 5) { => downloads().len("now") > 8 }
+    assert asked("newznab", "").filter({ r => r.encode().contains("\"t\": \"get\"") }).len() < 10
+    assert how_many(show, "wanted") > 10
+    assert downloads().all("next").any({ n => n.text("said").contains("Found") })
+    // Nobody is asked about the rest of it before there is room.
+    let before = asked("newznab", "").len()
+    never("the site to be asked on and on", 4) { => asked("newznab", "").len() > before + 1 }
+    // Somebody wants a film tonight.
+    let film = ask_for("copperwing")
+    let _ = eventually("the film to be sent to the client", 20) { => downloads().those("now", "title/id=$film") }
+    let at = downloads().all("now").find_index({ o => o.num("title/id") == film }) ?? 99
+    assert at < Usenet.room() + 5
+    Usenet.takes(1)
+    let _ = ready(film, "")
+    let _ = eventually_every(500, "the show to be here", 120) { => left_to_fetch(show) == 0 }
+} }
+/// Of last night's episode there may be only a small copy so far, or none while it is still on, depending on the time of
+/// day at which this runs.
+fn left_to_fetch(show: i64) -> u64 needs { Effects } {
+    let last = ""
+    for (which, u) in units(show) { if u.text("status") != "not_out" && which > last { last = which.clone() } }
+    let left: u64 = 0
+    for (which, u) in units(show) {
+        let may_wait = u.text("status") == "wanted" && (which == last || u.said("said").contains("waiting for better"))
+        if u.text("status") is "wanted" | "ordered" | "fetching" | "filing" && !may_wait { left += 1 }
+    }
+    left
+}
+
+test "one episode that nobody has can be left out" { provide { TestEnv.Set } {
+    fetching()
+    // Listed nowhere, so that a season that is on its way already does not have it in it, however long all this takes.
+    posts_of("eleven-doors-down", "{sites: []}")
+    let id = ask_for("eleven-doors-down")
+    let _ = eventually("its episodes", 20) { => units(id) }
+    let third = unit(id, "1x03").text("id")
+    monitor(id, "{monitor: none, unit: $third}")
+    assert unit(id, "1x03").show("status | said") == "unwanted | Removed"
+    assert how_many(id, "unwanted") == 1
+    assert one(id).text("monitor") == "all"
+    // And all of a season, and then that one again after all.
+    monitor(id, "{monitor: none, season: 1}")
+    assert how_many(id, "unwanted") == units(id).len()
+    monitor(id, "{monitor: unit, unit: $third}")
+    assert unit(id, "1x03").text("status") != "unwanted"
+    let _ = refused(400, "POST", "/api/titles/$id/monitor", "{monitor: none, unit: 99999}")
+    let _ = refused(400, "POST", "/api/titles/$id/monitor", "{monitor: none, season: 9}")
+} }
+
+test "when the day is used up the rest comes tomorrow" { provide { TestEnv.Set } {
+    fetching()
+    let _ = mock_set("limits", "{service: newznab, grabs: 1}")
+    let a = ask_for("copperwing")
+    let _ = ready(a, "")
+    let b = ask_for("slow-thunder")
+    let _ = eventually("it to say so", 20) { => unit(b, "").text("status") == "wanted" && unit(b, "").said("said").contains("daily limit reached") }
+    let before = asked("newznab", "").len()
+    never("the site to be asked on and on", 4) { => asked("newznab", "").len() > before + 2 }
+    let _ = mock_set("limits", "{service: newznab, grabs: 100}")
+    advance_clock("25h")
+    let _ = ready(b, "")
+} }
