@@ -40,7 +40,7 @@ pub fn spent(connection: u64, questions: u64, says: Option<arrtery.QueryQuota>, 
 pub fn sought() -> Vec<WantedTitle> needs { native.Db } fails { native.DbError } {
     native.rows<WantedTitle>(sql"SELECT t.id, t.changed FROM title t WHERE t.removed IS NULL AND (
         (EXISTS (SELECT 1 FROM request w WHERE w.title = t.id AND w.answer = 'approved') AND EXISTS (SELECT 1 FROM unit u WHERE u.title = t.id AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = u.id)))
-        OR t.id IN (SELECT u.title FROM again a JOIN unit u ON u.id = a.unit)) ORDER BY t.id")?
+        OR t.id IN (SELECT u.title FROM replace_request a JOIN unit u ON u.id = a.unit)) ORDER BY t.id")?
 }
 pub fn keep_search_records(all: Vec<core.SearchRecord>) needs { native.Db } fails { native.DbError } {
     if all.is_empty() { return }
@@ -81,13 +81,13 @@ pub fn no_other(title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db 
 }
 fn no_other_in(mut tx: native.Tx, title: core.TitleId, units: Vec<core.UnitId>) needs { native.Db } fails { native.DbError } {
     if units.is_empty() { return }
-    tx.run(sql"DELETE FROM again WHERE unit IN ${sql.list(units.map({ u => u.n }))}")?
+    tx.run(sql"DELETE FROM replace_request WHERE unit IN ${sql.list(units.map({ u => u.n }))}")?
     unpick_in(mut tx, title, units)?
 }
 /// These are here, and somebody wants another copy of them.
 pub fn want_again(units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx => for u in units {
-        tx.run(sql"INSERT INTO again(unit, at) SELECT id, $now FROM unit WHERE id = ${u.n} ON CONFLICT(unit) DO UPDATE SET at = excluded.at")?
+        tx.run(sql"INSERT INTO replace_request(unit, at) SELECT id, $now FROM unit WHERE id = ${u.n} ON CONFLICT(unit) DO UPDATE SET at = excluded.at")?
         tx.run(sql"UPDATE search_record SET looked = 0, until = 0, turn = 0 WHERE unit = ${u.n}")?
     } }?
 }
@@ -119,26 +119,26 @@ pub fn is_strange(s: UnknownItem) -> bool needs { native.Db } fails { native.DbE
 
 @derive(sql.Row) struct HabitRow { crew: str, how: str }
 pub fn habits(title: core.TitleId) -> Vec<core.NumberingRule> needs { native.Db } fails { native.DbError } {
-    native.rows<HabitRow>(sql"SELECT crew, how FROM habit WHERE title = ${title.n}")?.map({ r => core.NumberingRule { crew: r.crew.clone(), how: r.how.clone() } })
+    native.rows<HabitRow>(sql"SELECT crew, how FROM numbering_rule WHERE title = ${title.n}")?.map({ r => core.NumberingRule { crew: r.crew.clone(), how: r.how.clone() } })
 }
 /// Keeps what one answer says about all that the same people write. Other names of theirs need no answer any more.
 pub fn keep_habit(title: core.TitleId, h: core.NumberingRule, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        tx.run(sql"INSERT INTO habit(title, crew, how, at) VALUES (${title.n}, ${h.crew}, ${h.how}, $now) ON CONFLICT(title, crew) DO UPDATE SET how = excluded.how, at = excluded.at")?
-        for name in tx.column<str>(sql"SELECT name FROM unsure WHERE title = ${title.n}")? { if core.crew_of(name) == h.crew { tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $name")? } }
+        tx.run(sql"INSERT INTO numbering_rule(title, crew, how, at) VALUES (${title.n}, ${h.crew}, ${h.how}, $now) ON CONFLICT(title, crew) DO UPDATE SET how = excluded.how, at = excluded.at")?
+        for name in tx.column<str>(sql"SELECT name FROM unclear_name WHERE title = ${title.n}")? { if core.crew_of(name) == h.crew { tx.run(sql"DELETE FROM unclear_name WHERE title = ${title.n} AND name = $name")? } }
     }?
 }
 /// Nobody has to be asked about a post any more when everything it could be is here, or nobody wants it.
 pub fn drop_names(title: core.TitleId, names: Vec<str>) needs { native.Db } fails { native.DbError } {
     if names.is_empty() { return }
-    native.write { mut tx => for n in names { tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $n")? } }?
+    native.write { mut tx => for n in names { tx.run(sql"DELETE FROM unclear_name WHERE title = ${title.n} AND name = $n")? } }?
 }
 /// A question about a name, wherever it is asked.
 @derive(Eq, Show) pub struct AskedName { id: u64, title: core.TitleId, name: str, said: str, could_be: Vec<core.UnitId>, at: u64 }
 @derive(sql.Row) struct AskedRow { id: u64, title: u64, name: str, said: str, units: str, at: u64 }
 pub fn asked_names() -> Vec<AskedName> needs { native.Db } fails { native.DbError } {
     let out: Vec<AskedName> = []
-    for r in native.rows<AskedRow>(sql"SELECT u.id, u.title, u.name, u.said, u.units, u.at FROM unsure u JOIN title t ON t.id = u.title WHERE t.removed IS NULL ORDER BY u.id")? {
+    for r in native.rows<AskedRow>(sql"SELECT u.id, u.title, u.name, u.said, u.units, u.at FROM unclear_name u JOIN title t ON t.id = u.title WHERE t.removed IS NULL ORDER BY u.id")? {
         out.push(AskedName { id: r.id, title: core.TitleId { n: r.title }, name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)?, at: r.at })
     }
     out

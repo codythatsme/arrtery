@@ -4,7 +4,7 @@
 mod about;
 mod address;
 mod connection;
-pub mod looking;
+pub mod dry_run;
 pub mod people;
 mod taste;
 mod upkeep;
@@ -17,9 +17,9 @@ use super::shell::scroller;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Doorway, Form, Maybe};
+use crate::model::{Corner, Model, Route};
 use crate::theme::parts::{Button, Loud, hair, leads, notice, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Icon, TextEdit, Tx, col, el, row, text};
 
@@ -79,7 +79,7 @@ impl Model {
             Corner::Keys => self.load(asks::keys(), |m| &mut m.keys),
             Corner::Address => self.load(asks::address(), |m| &mut m.address),
             Corner::Backups => self.load(asks::backups(), |m| &mut m.backups),
-            Corner::Looking => self.load(asks::looking(), |m| &mut m.looking),
+            Corner::DryRun => self.load(asks::dry_run(), |m| &mut m.dry_run),
             Corner::About => {
                 self.fetch_parts();
                 self.load(asks::updates(), |m| &mut m.updates);
@@ -250,7 +250,7 @@ pub fn corner(m: &Model, l: &Theme, now: i64, corner: Corner) -> El {
         Corner::Keys => you::keys(m, l, now),
         Corner::Address => address::view(m, l),
         Corner::Backups => upkeep::backups(m, l, now),
-        Corner::Looking => looking::view(m, l),
+        Corner::DryRun => dry_run::view(m, l),
         Corner::About => about::view(m, l),
     };
     sheet(m, l, page, "Back", |m: &mut Model, tx: &mut Tx| m.corner_back(tx))
@@ -449,10 +449,9 @@ pub fn whose_problem(m: &Model, problem: &Problem) -> Option<(String, Route)> {
 }
 
 fn dot(l: &Theme, step: &Step, size: f32) -> El {
-    let broken = step
-        .lines
-        .iter()
-        .any(|line| line.problem.is_some_and(|s| words::needs_you(s.cause)) || matches!(line.to, Corner::Folders) && line.problem.is_some());
+    let broken = step.lines.iter().any(|line| {
+        line.problem.is_some_and(|s| words::needs_you(s.cause)) || matches!(line.to, Corner::Folders) && line.problem.is_some()
+    });
     let empty = step.lines.is_empty();
     let (fill, ink, edge) = if broken {
         (l.c.wash, l.c.amber, l.c.amber)
@@ -647,7 +646,7 @@ fn rest(m: &Model, l: &Theme, all: &[Piece], now: i64) -> El {
             second: backups.map_or_else(String::new, |b| upkeep::in_short(b, m, now)),
             problem: backups.and_then(|b| b.problem.as_ref()),
         },
-        Line { to: Corner::Looking, name: "Dry run".into(), second: if m.dry_run_on() { "On" } else { "Off" }.into(), problem: None },
+        Line { to: Corner::DryRun, name: "Dry run".into(), second: if m.dry_run_on() { "On" } else { "Off" }.into(), problem: None },
         Line { to: Corner::About, name: "About".into(), second: version, problem: None },
     ];
     let people: &[(&str, Role)] = if missing_requests { &[("Connect watchlists", Role::Requests)] } else { &[] };

@@ -51,7 +51,7 @@ class Ours(Fetching):
     def show(self, title, group="HARBR", **change):
         """Of what there is of a title one upload is left, changed like that."""
         self.mock("posts", title=title, sites=[])
-        there = self.mock("posts?title={}&look=1080".format(title))
+        there = self.mock("posts?title={}&resolution=1080".format(title))
         p = next((p for p in there if p["group"] == group), there[0])
         return self.mock("posts/" + p["id"], sites=["newznab"], **change)[0]
 
@@ -105,7 +105,7 @@ class Articles(Ours):
             with self.subTest(harm):
                 title = {"lacks": "copperwing", "right": "slow-thunder", "wrong": "two-moons"}[harm.get("crc", "lacks")]
                 self.mock("posts", title=title, sites=[])
-                p = self.mock("posts", title=title, look=1080, group="HARBR", sites=["newznab"])[0]
+                p = self.mock("posts", title=title, resolution=1080, group="HARBR", sites=["newznab"])[0]
                 for other in self.mock("posts?title={}&group=HARBR".format(title)):
                     if other["id"] != p["id"]:
                         self.mock("posts/" + other["id"], sites=[])
@@ -173,7 +173,7 @@ class InSecret(Ours):
         t = self.api("POST", "/api/connections/try", {"part": "usenet", "settings": self.usenet.settings(**secret)})
         self.assertEqual((t["ok"], t["field"]), (False, "address"), t)
         self.assertEqual(self.mock.asked("news")[before:], [])
-        self.server.env["ARRTERY_PAPER"] = paper
+        self.server.env["ARRTERY_TEST_CERTIFICATE"] = paper
         self.server.restart()
         self.servers(**secret)
         self.mock("news", hang_up=1)

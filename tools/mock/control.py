@@ -145,7 +145,7 @@ def posts(mock, method, rest, ask):
         t = title(mock, ask.get("title", "").split("/")[0])
         units = [need(mock.catalogue.unit(k), "no unit " + k) for k in ask.get("units", [])] or list(t.units[:1])
         files = None if "files" not in ask else [(f["name"], f.get("text", "")) for f in ask["files"]]
-        p = Post(ask["name"], t, units, int(ask.get("look", 1080)), ask.get("source", "WEB-DL"), ask.get("group", "HARBR"), moment(ask.get("posted", mock.now())), bytes=ask.get("bytes"),
+        p = Post(ask["name"], t, units, int(ask.get("resolution", 1080)), ask.get("source", "WEB-DL"), ask.get("group", "HARBR"), moment(ask.get("posted", mock.now())), bytes=ask.get("bytes"),
                  seed=ask.get("seed", ""), password=ask.get("password", ""), files=files, sites=tuple(ask.get("sites", ("newznab", "newznab2", "tide", "quay"))))
         p.seeds = int(ask.get("seeds", p.seeds))
         p.whole = yes(ask.get("whole", False))
@@ -180,10 +180,10 @@ def posts(mock, method, rest, ask):
 
 def which_posts(mock, method, rest, ask):
     found = [p for p in mock.posts if (not rest or p.id == rest) and (not ask.get("title") or p.title.key == ask["title"]) and (not ask.get("unit") or ask["unit"] in [u.key for u in p.units])
-             and (not ask.get("look") or p.height == int(ask["look"])) and (not ask.get("group") or p.group == ask["group"]) and all(w in p.name.lower() for w in ask.get("words", "").lower().split())]
+             and (not ask.get("resolution") or p.height == int(ask["resolution"])) and (not ask.get("group") or p.group == ask["group"]) and all(w in p.name.lower() for w in ask.get("words", "").lower().split())]
     if rest and not found:
         raise Wrong("no post " + rest)
-    if method == "POST" and not rest and not any(ask.get(k) for k in ("title", "unit", "look", "group", "words", "all")):
+    if method == "POST" and not rest and not any(ask.get(k) for k in ("title", "unit", "resolution", "group", "words", "all")):
         raise Wrong("which posts? Give an id, title, unit, look, group or words, or all=1")
     return found
 

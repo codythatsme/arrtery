@@ -259,7 +259,10 @@ fn a_download_nobody_can_name_is_given_a_title_and_an_episode() {
     see(&rt, "Choose episode");
     press(&mut rt, "radio", "Season 2");
     press_starting(&mut rt, "button", "Undertow. Episode 4 · In library");
-    assert_eq!(body(&stage, Method::Post), ("/api/untracked-downloads/3-SABnzbd_nzo_g7h8i9".into(), json!({"do": "file", "units": [1213]})));
+    assert_eq!(
+        body(&stage, Method::Post),
+        ("/api/untracked-downloads/3-SABnzbd_nzo_g7h8i9".into(), json!({"do": "file", "units": [1213]}))
+    );
     assert_eq!(rt.state.route, Route::Activity);
     assert!(!sees(&rt, "backup-photos-2019"));
 }

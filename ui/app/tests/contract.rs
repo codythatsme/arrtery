@@ -152,7 +152,8 @@ fn every_question_is_asked_as_agreed() {
     let list =
         NewConnection { part: "plex.watchlist".into(), settings: settings(&[("token", "example-token")]), ..NewConnection::default() };
     let begun = NewConnection { begin: Some("new".into()), ..list.clone() };
-    let (tv, films) = (Choice { resolution: Resolution::P1080, size: Size::Standard }, Choice { resolution: Resolution::P1080, size: Size::Best });
+    let (tv, films) =
+        (Choice { resolution: Resolution::P1080, size: Size::Standard }, Choice { resolution: Resolution::P1080, size: Size::Best });
     let languages: Languages = serde_json::from_str(&text("languages.json")).unwrap();
     let advanced: Advanced = serde_json::from_str(&text("advanced.json")).unwrap();
     let known: Recognition = serde_json::from_str(&text("recognition.first.json")).unwrap();
@@ -235,9 +236,9 @@ fn every_question_is_asked_as_agreed() {
         asks::wrong_subtitles(238).raw,
         asks::advanced().raw,
         asks::set_advanced(&advanced).raw,
-        asks::looking().raw,
-        asks::dry_run(true, false).raw,
-        asks::dry_run(false, true).raw,
+        asks::dry_run().raw,
+        asks::set_dry_run(true, false).raw,
+        asks::set_dry_run(false, true).raw,
         asks::titles(&Default::default()).raw,
         asks::titles(&asks::Shelf { view: asks::View::Newest, ..Default::default() }).raw,
         asks::titles(&asks::Shelf { view: asks::View::Missing, ..Default::default() }).raw,

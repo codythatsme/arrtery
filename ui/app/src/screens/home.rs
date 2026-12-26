@@ -3,9 +3,9 @@
 use super::shell::scroller;
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Model, Route, Whose};
 use crate::theme::parts::{Button, Loud, glow, hair, notice, poster};
 use crate::theme::{Theme, type_};
-use crate::model::{Model, Route, Whose};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 
@@ -171,7 +171,9 @@ fn asked(m: &Model, l: &Theme) -> Option<El> {
     let shown = requests.iter().take(most).map(|w| super::requests::request(m, l, w));
     let mut out = section(l, "Requests");
     out = if l.wide {
-        out.child(row().key("requests").w_full().gap(40.0).children(shown.map(|w| w.grow(1.0).flex_basis(0.0).shrink()).collect::<Vec<_>>()))
+        out.child(
+            row().key("requests").w_full().gap(40.0).children(shown.map(|w| w.grow(1.0).flex_basis(0.0).shrink()).collect::<Vec<_>>()),
+        )
     } else {
         out.children(shown.collect::<Vec<_>>())
     };

@@ -284,7 +284,7 @@ class OtherNames(Sofa):
 
     def found(self, id, films, tv, wait=30):
         want = {k: v for k, v in (("films_there", films), ("tv_there", tv)) if v}
-        return self.eventually(lambda: self.connection(id)["found"] == request, wait=wait, what="arrtery to find out what it calls the folders")
+        return self.eventually(lambda: self.connection(id)["found"] == want, wait=wait, what="arrtery to find out what it calls the folders")
 
     def lists(self, part):
         """How often all that it has was asked for."""
@@ -431,7 +431,7 @@ class Telling(Sofa):
         # They were sent to two folders, once, and then asked whether they had noticed.
         def done():
             with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
-                return db.execute("SELECT count(*), sum(done), max(times) FROM told").fetchone()
+                return db.execute("SELECT count(*), sum(done), max(times) FROM server_notice").fetchone()
         self.eventually(lambda: done() == (4, 4, 1), what="arrtery to know that they have")
         sent = [r["query"].get("path") for r in self.mock.asked("plex", "/refresh", since=since)]
         self.assertEqual(sorted(sent), sorted([os.path.join(self.tv, "Kettle & Co. (2009)"), os.path.dirname(film)]))

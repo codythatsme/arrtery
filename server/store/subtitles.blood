@@ -42,7 +42,7 @@ pub fn lacking(usual: core.SubtitleSettings, roots: Vec<str>, now: u64) -> Vec<S
         SELECT f.id AS file, f.title, coalesce(t.reads, '') AS reads, f.added, (r.known <> r.path OR f.added <= r.came) AS found,
             coalesce((SELECT min(n.season * 100000 + n.episode) FROM file_unit x JOIN number n ON n.unit = x.unit AND n.by = 'aired' AND n.catalogue = t.lead WHERE x.file = f.id), 0) AS number,
             coalesce(w.upto, 0) AS upto, coalesce((SELECT group_concat(k.kind || ':' || k.language || ':' || k.foreign_only, ' ') FROM track k WHERE k.file = f.id), '') AS tracks
-        FROM file f JOIN title t ON t.id = f.title JOIN root r ON r.id = f.root JOIN inside i ON i.file = f.id AND i.bytes = f.bytes LEFT JOIN watched w ON w.title = f.title
+        FROM file f JOIN title t ON t.id = f.title JOIN root r ON r.id = f.root JOIN video_details i ON i.file = f.id AND i.bytes = f.bytes LEFT JOIN watched w ON w.title = f.title
         WHERE f.root IN ${sql.list(roots)} AND f.absent_since IS NULL AND t.removed IS NULL AND i.at > 0
             AND NOT EXISTS (SELECT 1 FROM file_unit x JOIN unit u ON u.id = x.unit WHERE x.file = f.id AND u.unlisted = 1) ORDER BY f.added / 3600 DESC, number, f.id DESC")? {
         let needs = if reads_in(r.reads) is .Some(own) { core.lacks(core.SubtitleSettings { languages: own, foreign: usual.foreign }, tracks_in(r.tracks)) } else { core.lacks(usual, tracks_in(r.tracks)) }
@@ -83,7 +83,7 @@ pub fn subtitle_searches_with(title: core.TitleId) -> Vec<SubtitleSearch> needs 
 }
 /// Those of its files that somebody has looked into.
 pub fn opened_in(title: core.TitleId) -> Vec<u64> needs { native.Db } fails { native.DbError } {
-    native.column<u64>(sql"SELECT f.id FROM file f JOIN inside i ON i.file = f.id AND i.bytes = f.bytes AND i.at > 0 WHERE f.title = ${title.n}")?
+    native.column<u64>(sql"SELECT f.id FROM file f JOIN video_details i ON i.file = f.id AND i.bytes = f.bytes AND i.at > 0 WHERE f.title = ${title.n}")?
 }
 pub fn is_track(id: u64) -> bool needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM track WHERE id = $id")? > 0 }
 /// Somebody was asked for this and had nothing good.
@@ -93,7 +93,7 @@ pub fn keep_subtitle_search(q: SubtitleSearch) needs { native.Db } fails { nativ
 
 @derive(sql.Row) struct WatchlistRowOf { file: u64, language: str, foreign_only: bool, what: str, connection: u64, caption: str, at: u64 }
 @derive(std.Json) struct CaptionDoc { key: str, language: str, title: str, exact: bool, for_sdh: bool, foreign_only: bool, kind: str, rate: u32 }
-@derive(Copy, Eq, Show) pub enum Word { Look, Take, Leave }
+@derive(Copy, Eq, Show) pub enum Word { Search, Take, Leave }
 /// What the owner said about subtitles for a file.
 @derive(Eq, Show) pub struct SubtitleAnswer { file: core.FileId, need: core.Need, word: Word, connection: u64 = 0, caption: Option<arrtery.Caption> = .None, at: u64 = 0 }
 pub fn subtitle_answers() -> Vec<SubtitleAnswer> needs { native.Db } fails { native.DbError } {
@@ -102,16 +102,16 @@ pub fn subtitle_answers() -> Vec<SubtitleAnswer> needs { native.Db } fails { nat
             .Ok(d) => .Some(arrtery.Caption { key: d.key.clone(), language: d.language.clone(), title: d.title.clone(), exact: d.exact, for_sdh: d.for_sdh, foreign_only: d.foreign_only, kind: d.kind.clone(), rate: d.rate })
             .Err(_) => .None
         } }
-        SubtitleAnswer { file: core.FileId { n: w.file }, need: core.Need { language: w.language.clone(), foreign_only: w.foreign_only }, word: match w.what { "look" => .Look, "take" => .Take, _ => .Leave }, connection: w.connection, caption: c, at: w.at }
+        SubtitleAnswer { file: core.FileId { n: w.file }, need: core.Need { language: w.language.clone(), foreign_only: w.foreign_only }, word: match w.what { "search" => .Search, "take" => .Take, _ => .Leave }, connection: w.connection, caption: c, at: w.at }
     } })
 }
 /// The last word counts. What was found wrong before is looked at again only when somebody picks it.
 pub fn say_of_text(s: SubtitleAnswer) needs { native.Db } fails { native.DbError } {
     let doc = if s.caption is .Some(c) { std.json.encode(CaptionDoc { key: c.key.clone(), language: c.language.clone(), title: c.title.clone(), exact: c.exact, for_sdh: c.for_sdh, foreign_only: c.foreign_only, kind: c.kind.clone(), rate: c.rate }) } else { "" }
-    let word = match s.word { .Look => "look", .Take => "take", .Leave => "leave" }
+    let word = match s.word { .Search => "search", .Take => "take", .Leave => "leave" }
     native.write { mut tx =>
         tx.run(sql"INSERT OR REPLACE INTO subtitle_answer(file, language, foreign_only, what, connection, caption, at) SELECT id, ${s.need.language}, ${s.need.foreign_only}, $word, ${s.connection}, $doc, ${s.at} FROM file WHERE id = ${s.file.n}")?
-        if s.word == .Look { let _ = tx.run(sql"UPDATE subtitle_search SET next = 0 WHERE file = ${s.file.n} AND language = ${s.need.language} AND foreign_only = ${s.need.foreign_only}")? }
+        if s.word == .Search { let _ = tx.run(sql"UPDATE subtitle_search SET next = 0 WHERE file = ${s.file.n} AND language = ${s.need.language} AND foreign_only = ${s.need.foreign_only}")? }
     }?
 }
 /// It was done, or cannot be.
@@ -130,12 +130,12 @@ pub fn spurn(file: core.FileId, s: core.RejectedSubtitle) needs { native.Db } fa
 @derive(Copy, sql.Row) struct AllowanceRow { per_day: u64, remains: u64, renews: u64, at: u64 }
 /// What the account behind a connection may still fetch, as far as anybody knows. An answer from yesterday is none.
 pub fn allowance(connection: u64, now: u64) -> Option<arrtery.DownloadQuota> needs { native.Db } fails { native.DbError } {
-    let .Some(a) = native.first<AllowanceRow>(sql"SELECT per_day, remains, renews, at FROM allowance WHERE connection = $connection")? else { return .None }
+    let .Some(a) = native.first<AllowanceRow>(sql"SELECT per_day, remains, renews, at FROM subtitle_quota WHERE connection = $connection")? else { return .None }
     let over = (a.renews > 0 && a.renews <= now) || now >= a.at + 86_400 || now + 600 < a.at
     .Some(arrtery.DownloadQuota { left: if over { a.per_day } else { a.remains }, per_day: a.per_day, renews: if over { 0 } else { a.renews } })
 }
 pub fn keep_allowance(connection: u64, a: arrtery.DownloadQuota, now: u64) needs { native.Db } fails { native.DbError } {
-    let _ = native.run(sql"INSERT INTO allowance(connection, per_day, remains, renews, at) SELECT id, ${held(a.per_day)}, ${held(a.left)}, ${held(a.renews)}, $now FROM connection WHERE id = $connection
+    let _ = native.run(sql"INSERT INTO subtitle_quota(connection, per_day, remains, renews, at) SELECT id, ${held(a.per_day)}, ${held(a.left)}, ${held(a.renews)}, $now FROM connection WHERE id = $connection
         ON CONFLICT(connection) DO UPDATE SET per_day = excluded.per_day, remains = excluded.remains, renews = excluded.renews, at = excluded.at WHERE per_day <> excluded.per_day OR remains <> excluded.remains OR renews <> excluded.renews OR at + 3600 < excluded.at")?
 }
 
@@ -148,7 +148,7 @@ pub fn units_in(file: core.FileId) -> Vec<core.UnitId> needs { native.Db } fails
 pub fn was_there(file: core.FileId) -> bool needs { native.Db } fails { native.DbError } { native.value<bool>(sql"SELECT coalesce((SELECT r.known <> r.path OR f.added <= r.came FROM file f JOIN root r ON r.id = f.root WHERE f.id = ${file.n}), 0)")? }
 
 /// Pictures in a thousand seconds.
-pub fn rate_of(file: core.FileId) -> u32 needs { native.Db } fails { native.DbError } { native.value<u32>(sql"SELECT coalesce((SELECT rate FROM inside WHERE file = ${file.n}), 0)")? }
+pub fn rate_of(file: core.FileId) -> u32 needs { native.Db } fails { native.DbError } { native.value<u32>(sql"SELECT coalesce((SELECT rate FROM video_details WHERE file = ${file.n}), 0)")? }
 
 /// A file beside a video whose name does not say its language, and that nobody has read.
 @derive(Eq, Show, sql.Row) pub struct UnlabelledSubtitle { id: u64, title: u64, root: str, path: str }
@@ -188,7 +188,7 @@ fn OwnSubtitleRow.read(r: OwnSubtitleRow) -> OwnSubtitle fails { native.DbError 
 pub fn OwnSubtitle.beside(p: OwnSubtitle) -> arrtery.Place { arrtery.Place { root: p.at.root.clone(), path: p.video.clone() } }
 fn placed_where(cond: sql.Query) -> Vec<OwnSubtitle> needs { native.Db } fails { native.DbError } {
     let out: Vec<OwnSubtitle> = []
-    for r in native.rows<OwnSubtitleRow>(sql"SELECT ${placed_columns()} FROM placed p LEFT JOIN file f ON f.id = p.file WHERE $cond ORDER BY p.id")? { out.push(r.read()?) }
+    for r in native.rows<OwnSubtitleRow>(sql"SELECT ${placed_columns()} FROM placed_subtitle p LEFT JOIN file f ON f.id = p.file WHERE $cond ORDER BY p.id")? { out.push(r.read()?) }
     out
 }
 pub fn placed_of(file: core.FileId) -> Vec<OwnSubtitle> needs { native.Db } fails { native.DbError } { placed_where(sql"p.done = 1 AND p.file = ${file.n}")? }
@@ -206,18 +206,18 @@ pub fn adrift() -> Vec<OwnSubtitle> needs { native.Db } fails { native.DbError }
 
 /// Written down before it is there. False: something of ours is, or was, in that place already.
 pub fn place_text(p: OwnSubtitle) -> Option<u64> needs { native.Db } fails { native.DbError } {
-    let r = native.run(sql"INSERT OR IGNORE INTO placed(file, units, root, path, print, language, foreign_only, for_sdh, connection, key, name, video, video_bytes, video_ms, at) SELECT id, ${ids_text(p.units)}, ${p.at.root}, ${p.at.path}, ${p.print}, ${p.need.language}, ${p.need.foreign_only}, ${p.for_sdh}, ${p.source.n}, ${p.key}, ${p.name}, ${p.video}, ${p.video_bytes}, ${p.video_ms}, ${p.made} FROM file WHERE id = ${p.file.n}")?
+    let r = native.run(sql"INSERT OR IGNORE INTO placed_subtitle(file, units, root, path, print, language, foreign_only, for_sdh, connection, key, name, video, video_bytes, video_ms, at) SELECT id, ${ids_text(p.units)}, ${p.at.root}, ${p.at.path}, ${p.print}, ${p.need.language}, ${p.need.foreign_only}, ${p.for_sdh}, ${p.source.n}, ${p.key}, ${p.name}, ${p.video}, ${p.video_bytes}, ${p.video_ms}, ${p.made} FROM file WHERE id = ${p.file.n}")?
     if r.changed == 0 { .None } else { .Some(r.id.to_u64()) }
 }
 /// Whether the books have something of ours in that place.
-pub fn placed_in(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM placed WHERE root = ${at.root} AND path = ${at.path}")? > 0 }
+pub fn placed_in(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM placed_subtitle WHERE root = ${at.root} AND path = ${at.path}")? > 0 }
 /// The title it belongs to, or belonged to.
 pub fn title_of_file(p: OwnSubtitle) -> Option<core.TitleId> needs { native.Db } fails { native.DbError } { if p.units.is_empty() { .None } else { title_of(p.units[0])? } }
 /// It is there. From here on the page shows it, media servers hear of it, and nobody looks for it any more. False: the
 /// record of its video is gone meanwhile.
 pub fn text_placed(id: u64, p: OwnSubtitle, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        if tx.run(sql"UPDATE placed SET done = 1 WHERE id = $id")?.changed == 0 || tx.value<u64>(sql"SELECT count(*) FROM file WHERE id = ${p.file.n}")? == 0 { return false }
+        if tx.run(sql"UPDATE placed_subtitle SET done = 1 WHERE id = $id")?.changed == 0 || tx.value<u64>(sql"SELECT count(*) FROM file WHERE id = ${p.file.n}")? == 0 { return false }
         put_text(mut tx, p)?
         tx.run(sql"DELETE FROM subtitle_answer WHERE file = ${p.file.n} AND language = ${p.need.language} AND foreign_only = ${p.need.foreign_only}")?
         places_changed(mut tx, [p.beside()], false, now)?
@@ -233,7 +233,7 @@ fn put_text(mut tx: native.Tx, p: OwnSubtitle) needs { native.Db } fails { nativ
 /// It is not ours any more, or not there. `gone`: there is nothing in its place, so nobody shall show it.
 pub fn text_forgotten(p: OwnSubtitle, gone: bool, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        tx.run(sql"DELETE FROM placed WHERE id = ${p.id}")?
+        tx.run(sql"DELETE FROM placed_subtitle WHERE id = ${p.id}")?
         if gone {
             tx.run(sql"DELETE FROM track WHERE root = ${p.at.root} AND path = ${p.at.path}")?
             tx.run(sql"DELETE FROM caption WHERE root = ${p.at.root} AND path = ${p.at.path}")?
@@ -246,7 +246,7 @@ pub fn text_follows(was: OwnSubtitle, to: OwnSubtitle, now: u64) needs { native.
     native.write { mut tx =>
         tx.run(sql"DELETE FROM track WHERE root = ${was.at.root} AND path = ${was.at.path}")?
         if was.at != to.at { tx.run(sql"DELETE FROM caption WHERE root = ${was.at.root} AND path = ${was.at.path}")? }
-        tx.run(sql"UPDATE placed SET file = ${to.file.n}, units = ${ids_text(to.units)}, root = ${to.at.root}, path = ${to.at.path}, video = ${to.video}, video_bytes = ${to.video_bytes}, video_ms = ${to.video_ms} WHERE id = ${was.id}")?
+        tx.run(sql"UPDATE placed_subtitle SET file = ${to.file.n}, units = ${ids_text(to.units)}, root = ${to.at.root}, path = ${to.at.path}, video = ${to.video}, video_bytes = ${to.video_bytes}, video_ms = ${to.video_ms} WHERE id = ${was.id}")?
         put_text(mut tx, to)?
         places_changed(mut tx, [to.beside()], false, now)?
     }?
@@ -262,7 +262,7 @@ fn subtitle_owner_in(mut tx: native.Tx, p: OwnSubtitle) -> Option<SubtitleOwner>
     let i = all.find_index({ f => f.id == p.file }) ?? all.find_index({ f => f.units == p.units }) ?? { return .None }
     let f = all[i].clone()
     let tracks = tracks_in(tx.value<str>(sql"SELECT coalesce((SELECT group_concat(kind || ':' || language || ':' || foreign_only, ' ') FROM track WHERE file = ${f.id.n} AND NOT (coalesce(root, '') = ${p.at.root} AND coalesce(path, '') = ${p.at.path})), '')")?)
-    let opened = tx.value<u64>(sql"SELECT count(*) FROM inside WHERE file = ${f.id.n} AND bytes = ${f.bytes} AND at > 0")? > 0
+    let opened = tx.value<u64>(sql"SELECT count(*) FROM video_details WHERE file = ${f.id.n} AND bytes = ${f.bytes} AND at > 0")? > 0
     .Some(SubtitleOwner { file: f, opened, served: tracks.any({ t => p.need.met_by(t) }) })
 }
 /// Whether something that arrtery put beside another copy, or beside this one when it was elsewhere, may go with this file.

@@ -126,8 +126,10 @@ fn yes_and_no_go_to_the_server_and_come_back_when_it_refuses() {
 
 #[test]
 fn setup_carries_on_where_it_stopped() {
-    let stage =
-        Stage::new(&[("GET /api/state", state(Step::Downloader, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Downloader, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+    ]);
     let mut rt = open(&stage, Route::Home);
     see(&rt, "5 of 7");
     see(&rt, "Downloader");
@@ -196,8 +198,10 @@ fn a_connection_is_tried_before_it_is_kept() {
 
 #[test]
 fn the_form_is_drawn_from_the_parts_own_settings() {
-    let stage =
-        Stage::new(&[("GET /api/state", state(Step::Downloader, true)), ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into()))]);
+    let stage = Stage::new(&[
+        ("GET /api/state", state(Step::Downloader, true)),
+        ("GET /api/connections", Says::Body(200, NOTHING_CONNECTED.into())),
+    ]);
     let mut rt = open(&stage, Route::Home);
     rt.click("sabnzbd");
     settle(&mut rt);
@@ -287,7 +291,8 @@ fn no_subtitles_at_all_skips_where_they_come_from() {
 fn news_from_the_server_fetches_what_is_on_screen() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Activity);
-    let (downloads, news, requests) = (asked(&stage, "/api/downloads"), asked(&stage, "/api/news"), asked(&stage, "/api/requests?state=asked"));
+    let (downloads, news, requests) =
+        (asked(&stage, "/api/downloads"), asked(&stage, "/api/news"), asked(&stage, "/api/requests?state=asked"));
     rt.update(|m, _| m.heard(changed(r#""downloads","title:12""#)));
     settle(&mut rt);
     assert_eq!(asked(&stage, "/api/downloads"), downloads + 1);

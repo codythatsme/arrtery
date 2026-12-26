@@ -51,14 +51,14 @@ class Services(E2E):
 
     def test_a_message_arrives_when_it_is_tried_and_not_by_itself(self):
         hook = self.mock.address + "/hook/discord/1/s3cret-address"
-        t = self.tried("webhook", address=hook, kind="Discord")
+        t = self.tried("webhook", address=hook, kind="discord")
         self.assertTrue(t["ok"], t)
         came = self.mock.asked("hook")
         self.assertEqual([(q["status"], json.loads(q["body"])["embeds"][0]["title"]) for q in came], [(200, "arrtery can reach you")])
-        c = self.connect("webhook", address=hook, kind="Discord")
+        c = self.connect("webhook", address=hook, kind="discord")
         self.assertEqual((c["role"], c["settings"]["address"]), ("notifier", {"set": True}))
         self.mock("trouble", service="hook", how="refuse")
-        t = self.tried("webhook", address=hook, kind="Discord")
+        t = self.tried("webhook", address=hook, kind="discord")
         self.assertFalse(t["ok"])
         self.assertIn("Create a new one", t["said"])
         self.never(lambda: len(self.mock.asked("hook")) > 2, wait=3)

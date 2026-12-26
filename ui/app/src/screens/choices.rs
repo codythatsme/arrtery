@@ -5,9 +5,9 @@ use crate::api::Failure;
 use crate::api::asks::{self, Answer, Word};
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Model, Slot, to_field};
 use crate::theme::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
 use crate::theme::{Theme, icons, type_};
-use crate::model::{Model, Slot, to_field};
 use crate::words;
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
 
@@ -525,7 +525,9 @@ pub fn weigh(
             looks
                 .into_iter()
                 .map(|resolution| {
-                    chip(l, format!("{resolution:?}"), words::resolution(resolution), resolution == now.resolution, move |m: &mut Model| set(m, Choice { resolution, ..now }))
+                    chip(l, format!("{resolution:?}"), words::resolution(resolution), resolution == now.resolution, move |m: &mut Model| {
+                        set(m, Choice { resolution, ..now })
+                    })
                 })
                 .collect::<Vec<_>>(),
         ))

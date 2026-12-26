@@ -3,9 +3,9 @@
 use super::page::{Page, missing};
 use crate::api::types::*;
 use crate::form::{self, Doorway, Form, Maybe, house};
+use crate::model::Model;
 use crate::theme::parts::{Button, Loud, hair, sign};
 use crate::theme::{Theme, icons, type_};
-use crate::model::Model;
 use crate::words;
 use rune::{El, col, row, text};
 

@@ -7,9 +7,9 @@ use super::title::TEXT;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{Maybe, credit};
+use crate::model::{Corner, Model, Route};
 use crate::theme::parts::{Button, Loud, chip, chips, dots, empty, hair, notice, sign};
 use crate::theme::{Theme, icons};
-use crate::model::{Corner, Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row};
 

@@ -7,7 +7,7 @@
             self.eventually(lambda: ...)                    # waits, then fails with what it last saw
             self.mock("clock", advance="6h")               # docs/mock-server.md has the rest
             self.server.die_when("sabnzbd", "addfile", "after")
-            self.server.pull("die after download.held 2")      # server/app/fault_injection.blood has the rest
+            self.server.inject("die after download.held 2")      # server/app/fault_injection.blood has the rest
 
 Every test has its own mock server, server and folder, on free ports. They are always stopped and removed. When a test
 fails, the server's log and database, the mock server's log and every request between them are kept in out/e2e/<test>/.
@@ -212,8 +212,8 @@ class Server:
         self.port, self.running = free_port(), None
         self.env = dict(os.environ, ARRTERY_HOME=self.home, ARRTERY_PORT=str(self.port), **env)
         self.env.pop("ARRTERY_ALLOW_REAL", None)
-        self.strings = os.path.join(folder, "strings")
-        self.env["ARRTERY_STRINGS"] = self.strings
+        self.faults = os.path.join(folder, "faults")
+        self.env["ARRTERY_FAULTS"] = self.faults
         if mock:
             self.env.update(ARRTERY_MOCK=mock.address, ARRTERY_CLOCK_FILE=mock.clock_file)
         self.address = "http://127.0.0.1:{}".format(self.port)
@@ -241,10 +241,10 @@ class Server:
         self.between("see_all")
 
     def changed(self):
-        """What that was, such as "open /…/film.mkv". The strings of a test are not arrtery's doing."""
+        """What that was, such as "open /…/film.mkv". The injected faults of a test are not arrtery's doing."""
         try:
             with open(self.env["SEE_LOG"], errors="replace") as f:
-                return [line for line in f.read().splitlines() if "/strings" not in line]
+                return [line for line in f.read().splitlines() if "/faults" not in line]
         except FileNotFoundError:
             return []
 
@@ -306,16 +306,16 @@ class Server:
         heard, after it has acted but before the answer, or once the answer is sent. Then `wait_dead`."""
         self.mock("snare", pid=self.running.pid, service=service, contains=contains, when=when, skip=skip)
 
-    def pull(self, *lines):
+    def inject(self, *lines):
         """Strings inside arrtery: "die after download.held 2", "apart", "drag 30". What was pulled before is let go."""
-        with open(self.strings + ".new", "w") as f:
+        with open(self.faults + ".new", "w") as f:
             f.write("\n".join(lines))
-        os.replace(self.strings + ".new", self.strings)
+        os.replace(self.faults + ".new", self.faults)
 
     def passed(self):
         """Every place with a name that it came by, in order, since the beginning."""
         try:
-            with open(self.strings + ".passed") as f:
+            with open(self.faults + ".passed") as f:
                 return f.read().splitlines()
         except FileNotFoundError:
             return []
@@ -434,7 +434,7 @@ class E2E(unittest.TestCase):
             pass
         # The server may still be writing: what is in its database now is in both files.
         db = os.path.join(self.server.home, "arrtery.db")
-        for f in (self.server.log, self.server.strings + ".passed", self.mock.log, db, db + "-wal"):
+        for f in (self.server.log, self.server.faults + ".passed", self.mock.log, db, db + "-wal"):
             if os.path.exists(f):
                 shutil.copy(f, there)
         # Past unittest's own buffering, which differs between versions of Python.

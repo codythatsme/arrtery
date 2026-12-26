@@ -225,11 +225,11 @@ class InTheWay(Reading):
         self.comes(COPPER, COPPER + " 1080p.nl.srt")
         self.comes(SLOW, SLOW + " 1080p.nl.srt")
         for place, key, name in (("before disk.rename", "two-moons", "Two Moons over Kessel"), ("after disk.rename", "marrow-and-tin", "Marrow & Tin")):
-            self.server.pull("die " + place)
+            self.server.inject("die " + place)
             self.mock("shelve", folder=self.films, titles=[key], kind="film")
             self.api("POST", "/api/recognition", {"do": "go"})
             self.server.wait_dead()
-            self.server.pull()
+            self.server.inject()
             self.server.start()
             self.eventually(lambda: ("nl", True) in self.subtitles(name), wait=40, what="those of {}, after {}".format(name, place))
             folder = os.path.dirname(self.file(name)["path"])

@@ -71,13 +71,13 @@ const LENDS: ConnectionId = ConnectionId { n: 2 }     // goes on using them
 
 linear struct Bench {
     client: std.sync.Shared<std.sync.Mutex<fakes.Client>>
-    engine: std.sync.Shared<std.sync.Mutex<fake_torrents.Engine>>
+    engine: std.sync.Shared<std.sync.Mutex<fake_seeder.Engine>>
     lib: std.sync.Shared<std.sync.Mutex<Crate>>
 }
 fn Bench.new() -> Bench {
     Bench {
         client: std.sync.Shared.new_mutex(fakes.Client {}),
-        engine: std.sync.Shared.new_mutex(fake_torrents.Engine {}),
+        engine: std.sync.Shared.new_mutex(fake_seeder.Engine {}),
         lib: std.sync.Shared.new_mutex(Crate {}),
     }
 }
@@ -92,7 +92,7 @@ struct Mind { me: str, now: u64 = JAN, pages: MemoryDownloads, downloader_status
 fn a_mind(me: str) -> Mind {
     Mind {
         me: me.clone(), pages: MemoryDownloads {}, hands: PollResult {}, lends: PollResult {},
-        downloader_statuses: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }, DownloaderStatus { id: LENDS, accepts: [fake_torrents.KIND.clone()], met: true }],
+        downloader_statuses: [DownloaderStatus { id: HANDS, accepts: [fakes.KIND.clone()], met: true }, DownloaderStatus { id: LENDS, accepts: [fake_seeder.KIND.clone()], met: true }],
     }
 }
 /// The outside world moves on by one, and both downloaders are looked at.
@@ -106,7 +106,7 @@ fn Bench.look(b: Bench, mut m: Mind) -> () {
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
     provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib) } {
         provide { fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now) }
-        provide { fake_torrents.Swarm(b.engine) } { m.lends = tend(LENDS, m.me, m.now) }
+        provide { fake_seeder.Swarm(b.engine) } { m.lends = tend(LENDS, m.me, m.now) }
     }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
@@ -145,7 +145,7 @@ fn a_plain_download(post: str, unit: u64, downloader: ConnectionId) -> Download 
 }
 /// Writes a download straight into the book, as if deciding had come to it.
 fn Mind.write(mut m: Mind, post: str, units: Vec<UnitId>, downloader: ConnectionId, files: u64) -> u64 {
-    let payload = if downloader == HANDS { fakes.payload(post) } else { fake_torrents.payload(post, files) }
+    let payload = if downloader == HANDS { fakes.payload(post) } else { fake_seeder.payload(post, files) }
     let all = m.pages.downloads.map({ o => o.id })
     let id = m.pages.open(Download { units: units.clone(), ..a_plain_download(post, 0, downloader) }, payload, all, [])
     if id is .Some(x) { x.n } else { 0 }
@@ -179,7 +179,7 @@ fn Bench.chase(b: Bench, mut m: Mind, units: Vec<UnitId>, offers: Vec<(str, arrt
 // ---- scenarios -----------------------------------------------------------------------------------
 
 fn hands(print: str) -> (str, arrtery.Payload) { (print.clone(), fakes.payload(print)) }
-fn lends(print: str, files: u64) -> (str, arrtery.Payload) { (print.clone(), fake_torrents.payload(print, files)) }
+fn lends(print: str, files: u64) -> (str, arrtery.Payload) { (print.clone(), fake_seeder.payload(print, files)) }
 fn Bench.library(b: Bench) -> Vec<str> { std.sync.Shared.with_mutex(b.lib) { mut l => l.files.clone() } }
 fn Bench.adds(b: Bench) -> u64 {
     std.sync.Shared.with_mutex(b.client) { mut c => c.adds } + std.sync.Shared.with_mutex(b.engine) { mut e => e.adds }
@@ -566,7 +566,7 @@ test "a list that comes back by itself needs no answer" {
 test "two arrteries and a person share one client and one upload, and nobody loses anything" {
     let b = Bench.new()
     let (one, two) = (a_mind("a1"), a_mind("b2"))
-    std.sync.Shared.with_mutex(b.engine) { mut e => e.uploads.push(fake_torrents.Upload { hash: "swarm:mine", title: "Mine", have: [true], by_hand: true }) }
+    std.sync.Shared.with_mutex(b.engine) { mut e => e.uploads.push(fake_seeder.Upload { hash: "swarm:mine", title: "Mine", have: [true], by_hand: true }) }
     let _ = one.write("swarm:mine", [u(1)], LENDS, 1)
     let _ = one.write("swarm:x", [u(2)], LENDS, 2)
     let _ = two.write("swarm:x", [u(2)], LENDS, 2)

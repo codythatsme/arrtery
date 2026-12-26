@@ -86,18 +86,18 @@ pub fn heed(connection: u64, part: str, all: Vec<arrtery.WatchlistItem>, leads: 
 struct ListState { how: core.WatchlistStart, began: u64 }
 @derive(sql.Row) struct ListStateRow { how: str, began: u64 }
 fn list_state_in(mut tx: native.Tx, connection: u64) -> ListState needs { native.Db } fails { native.DbError } {
-    let r = tx.first<ListStateRow>(sql"SELECT how, began FROM list_state WHERE connection = $connection")? ?? ListStateRow { how: "", began: 0 }
+    let r = tx.first<ListStateRow>(sql"SELECT how, began FROM watchlist_state WHERE connection = $connection")? ?? ListStateRow { how: "", began: 0 }
     ListState { how: core.WatchlistStart.from_text(r.how) ?? .Careful, began: r.began }
 }
 /// What the owner says about what was on a list before arrtery looked at it. Said later, it holds from the next look on.
 pub fn begin_list(connection: u64, how: core.WatchlistStart) needs { native.Db } fails { native.DbError } {
-    let _ = native.run(sql"INSERT INTO list_state(connection, how) SELECT id, ${how.text()} FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET how = excluded.how")?
+    let _ = native.run(sql"INSERT INTO watchlist_state(connection, how) SELECT id, ${how.text()} FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET how = excluded.how")?
 }
 /// How the owner wants a list to begin, and how many titles on it are left alone.
 @derive(Eq, Show) pub struct WatchlistBegin { connection: u64, how: core.WatchlistStart, passed: u64 }
 @derive(sql.Row) struct BegunRow { connection: u64, how: str, passed: u64 }
 pub fn lists_begun() -> Vec<WatchlistBegin> needs { native.Db } fails { native.DbError } {
-    native.rows<BegunRow>(sql"SELECT s.connection, s.how, (SELECT count(*) FROM watchlist_item w WHERE w.connection = s.connection AND w.passed = 1 AND w.standing <> 'gone') AS passed FROM list_state s ORDER BY s.connection")?
+    native.rows<BegunRow>(sql"SELECT s.connection, s.how, (SELECT count(*) FROM watchlist_item w WHERE w.connection = s.connection AND w.passed = 1 AND w.standing <> 'gone') AS passed FROM watchlist_state s ORDER BY s.connection")?
         .map({ r => WatchlistBegin { connection: r.connection, how: core.WatchlistStart.from_text(r.how) ?? .Careful, passed: r.passed } })
 }
 /// The owner wants them after all.
@@ -116,7 +116,7 @@ fn take_up_passed(mut tx: native.Tx, connection: u64, items: Vec<arrtery.Watchli
 fn add_new(mut tx: native.Tx, connection: u64, items: Vec<arrtery.WatchlistItem>, heard: Vec<u64>, others: Set<str>, state: ListState, large: bool, leads: FactSources, now: u64, mut out: WatchlistReport, mut lines: Vec<Outcome>) needs { native.Db } fails { native.DbError } {
     let new = heard.filter({ i => !others.contains(items[i].key) })
     let first = state.began == 0
-    if first { tx.run(sql"INSERT INTO list_state(connection, began) SELECT id, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET began = excluded.began")? }
+    if first { tx.run(sql"INSERT INTO watchlist_state(connection, began) SELECT id, $now FROM connection WHERE id = $connection ON CONFLICT(connection) DO UPDATE SET began = excluded.began")? }
     let theirs: Map<str, u64> = Map.new()
     let unknown_items: Vec<str> = []
     for i in new {

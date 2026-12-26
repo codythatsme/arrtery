@@ -11,17 +11,17 @@ namespace store
 
 pub fn unsure_names(title: core.TitleId) -> Vec<Unsure> needs { native.Db } fails { native.DbError } {
     let out: Vec<Unsure> = []
-    for r in native.rows<UnsureRow>(sql"SELECT name, said, units, likely, at FROM unsure WHERE title = ${title.n} ORDER BY id")? { out.push(Unsure { name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)?, likely: unit_ids_in(r.likely)?, at: r.at }) }
+    for r in native.rows<UnsureRow>(sql"SELECT name, said, units, likely, at FROM unclear_name WHERE title = ${title.n} ORDER BY id")? { out.push(Unsure { name: r.name.clone(), said: r.said.clone(), could_be: unit_ids_in(r.units)?, likely: unit_ids_in(r.likely)?, at: r.at }) }
     out
 }
 pub fn settled_names(title: core.TitleId) -> Vec<Settled> needs { native.Db } fails { native.DbError } {
     let out: Vec<Settled> = []
-    for r in native.rows<SettledRow>(sql"SELECT name, units FROM settled WHERE title = ${title.n}")? { out.push(Settled { name: r.name.clone(), units: unit_ids_in(r.units)? }) }
+    for r in native.rows<SettledRow>(sql"SELECT name, units FROM name_answer WHERE title = ${title.n}")? { out.push(Settled { name: r.name.clone(), units: unit_ids_in(r.units)? }) }
     out
 }
 /// Asked once: the same name again changes only why, and what it could be.
 fn put_unsure(mut tx: native.Tx, title: u64, u: Unsure, now: u64) needs { native.Db } fails { native.DbError } {
-    let _ = tx.run(sql"INSERT INTO unsure(title, name, said, units, likely, at) VALUES ($title, ${u.name}, ${u.said}, ${ids_text(u.could_be)}, ${ids_text(u.likely)}, $now) ON CONFLICT(title, name) DO UPDATE SET said = excluded.said, units = excluded.units, likely = excluded.likely")?
+    let _ = tx.run(sql"INSERT INTO unclear_name(title, name, said, units, likely, at) VALUES ($title, ${u.name}, ${u.said}, ${ids_text(u.could_be)}, ${ids_text(u.likely)}, $now) ON CONFLICT(title, name) DO UPDATE SET said = excluded.said, units = excluded.units, likely = excluded.likely")?
 }
 pub fn ask_name(title: core.TitleId, u: Unsure, now: u64) needs { native.Db } fails { native.DbError } { native.write { mut tx => put_unsure(mut tx, title.n, u, now)? }? }
 
@@ -32,8 +32,8 @@ pub fn settle_name(title: core.TitleId, name: str, units: Vec<core.UnitId>, now:
         for u in units {
             if tx.value<u64>(sql"SELECT count(*) FROM unit WHERE id = ${u.n} AND title = ${title.n}")? == 0 { return false }
         }
-        tx.run(sql"INSERT INTO settled(title, name, units, at) VALUES (${title.n}, $name, ${ids_text(units)}, $now) ON CONFLICT(title, name) DO UPDATE SET units = excluded.units, at = excluded.at")?
-        tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = $name")?
+        tx.run(sql"INSERT INTO name_answer(title, name, units, at) VALUES (${title.n}, $name, ${ids_text(units)}, $now) ON CONFLICT(title, name) DO UPDATE SET units = excluded.units, at = excluded.at")?
+        tx.run(sql"DELETE FROM unclear_name WHERE title = ${title.n} AND name = $name")?
         if name.contains("/") {
             // What they say of one may tell what those beside it are.
             tx.run(sql"UPDATE title SET laid = 0 WHERE id = ${title.n}")?

@@ -49,7 +49,7 @@ class Disasters(Dying):
         """Such as can be copied on any machine."""
         self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         for i in range(1, n + 1):
-            self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{:02d}.720p.WEB-DL.H.264-SMALL".format(i), group="SMALL", units=["kettle-and-co/s01e{:02d}".format(i)], look=720, bytes=230_000_000)
+            self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{:02d}.720p.WEB-DL.H.264-SMALL".format(i), group="SMALL", units=["kettle-and-co/s01e{:02d}".format(i)], resolution=720, bytes=230_000_000)
         for p in self.mock("posts?title=kettle-and-co"):
             if "SMALL" not in p["name"]:
                 self.mock("posts/" + p["id"], trouble="dead")
@@ -147,12 +147,12 @@ class TheClient(Disasters):
 class TheLibrary(Disasters):
     def test_its_disk_goes_away_in_the_middle_of_a_copy(self):
         self.always = ["apart", "slow 2500"]
-        self.server.pull(*self.always)
+        self.server.inject(*self.always)
         id = self.small_episodes(2)
         self.eventually(lambda: "during disk.copy" in self.server.passed() or os.path.exists(self.tv) and any(f.endswith(".part") for _, _, fs in os.walk(self.tv) for f in fs), wait=40, every=0.05, what="a copy to begin")
         self.away(self.tv)
         # The next copy takes no time, and begins before anybody has had a look at the folder.
-        self.server.pull("apart")
+        self.server.inject("apart")
         self.assertIn("Reconnect the one with your shows", self.eventually(lambda: "different disk" in " ".join(u["said"] or "" for u in self.units(id).values()) and " ".join(u["said"] or "" for u in self.units(id).values()), wait=40))
         self.assertEqual(self.on_disk(self.tv), [])
         self.mock("clock", advance="1d")
@@ -200,13 +200,13 @@ class TheLibrary(Disasters):
         self.assertEqual(self.payloads(), {})
         # Somebody makes room. Then a copy finds no more all the same: somebody else was faster.
         self.server.env["ARRTERY_ROOM"] = "900"
-        self.server.pull("apart", "full")
+        self.server.inject("apart", "full")
         self.server.restart()
         id = self.small_episodes(1)
         self.mock("clock", advance="20m")
         self.assertIn("full", self.eventually(lambda: "full" in self.said(id, "1x01") and self.said(id, "1x01"), wait=60))
         self.assertEqual([f for f in self.ours(self.tv)], [])
-        self.server.pull()
+        self.server.inject()
         self.well()
 
 

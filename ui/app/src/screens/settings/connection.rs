@@ -6,9 +6,9 @@ use super::{ask_first, sure};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{self, Form, Maybe};
+use crate::model::{Model, Route};
 use crate::theme::parts::{Button, Loud, hair, notice, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Tx, col, row, text};
 

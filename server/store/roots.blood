@@ -26,7 +26,7 @@ fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } f
         if but.any({ r => r.id == id }) { continue }
         forget_root(mut tx, id, now)?
         tx.run(sql"DELETE FROM root WHERE id = $id")?
-        tx.run(sql"DELETE FROM blind WHERE root = $id")?
+        tx.run(sql"DELETE FROM unreadable_folder WHERE root = $id")?
     }
 }
 @derive(sql.Row) struct RootBefore { path: str, mark: str }
@@ -37,14 +37,14 @@ fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db
     if w.path == r.path && w.mark == r.mark { return }
     if r.mark != "" && r.mark == w.mark {
         tx.run(sql"UPDATE root SET known = path, away = '' WHERE id = ${r.id} AND known <> ''")?
-        tx.run(sql"DELETE FROM blind WHERE root = ${r.id}")?
+        tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${r.id}")?
         return
     }
     // Neither is a path: whatever is there now is looked at for the first time. "!" is for a disk that was replaced:
     // what was on the old one is lost, and what somebody asked for is wanted again.
     let first = if w.path == r.path { "!" } else { "?" }
     tx.run(sql"UPDATE root SET known = $first, swept = 0, away = '', since = $now, odd = 0 WHERE id = ${r.id}")?
-    tx.run(sql"DELETE FROM blind WHERE root = ${r.id}")?
+    tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${r.id}")?
     if clean { forget_root(mut tx, r.id, now)? } else { forget_questions(mut tx, r.id)? }
 }
 /// All that was found in a root. What the owner said to leave alone stays so, should it ever come back.
@@ -58,7 +58,7 @@ fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails {
 }
 fn forget_questions(mut tx: native.Tx, id: str) needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM unmatched_folder WHERE root = $id AND left IS NULL AND told = ''")?
-    let _ = tx.run(sql"DELETE FROM aside WHERE root = $id")?
+    let _ = tx.run(sql"DELETE FROM ignored_video WHERE root = $id")?
 }
 
 pub fn root_counted(id: str, path: str, videos: u64, now: u64) needs { native.Db } fails { native.DbError } {

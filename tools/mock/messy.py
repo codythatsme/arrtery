@@ -1,4 +1,4 @@
-"""A library as people really have one: twenty years, several programs, two computers and a brother-in-law.
+"""A library as people really have one: twenty years, several programs, two computers and a brother-in-rule.
 
 About 60 films and 12 shows, all of them invented. `lay` makes it and says of every video what it is, so that a test can
 compare. Nothing in here is a trick: every way of naming things below is one that people use.

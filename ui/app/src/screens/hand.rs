@@ -3,9 +3,9 @@
 
 use crate::api::asks::{self, Ask};
 use crate::api::types::*;
+use crate::model::{Model, Slot};
 use crate::theme::parts::sign;
 use crate::theme::{Theme, icons, type_};
-use crate::model::{Model, Slot};
 use rune::{El, LiveRegion, TextEdit, Tx, row, text};
 use std::collections::{BTreeMap, BTreeSet};
 

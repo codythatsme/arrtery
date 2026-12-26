@@ -86,7 +86,7 @@ class Ourselves:
         if "seconds" in change:
             self.test.mock("news", seconds=change["seconds"])
         if "full" in change:
-            self.test.server.pull(*(self.test.always + (["full"] if change["full"] else [])))
+            self.test.server.inject(*(self.test.always + (["full"] if change["full"] else [])))
         if change.get("forget"):
             # All that it knew and all that was there of anything.
             self.test.server.kill()

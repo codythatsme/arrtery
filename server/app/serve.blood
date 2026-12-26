@@ -95,14 +95,14 @@ fn forged(req: http.Request) -> Option<http.Response> {
 /// build is a workbench.
 fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route == HOME || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<bench.Ask>, cost: HashCost): http.WorkerHandler needs { native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost): http.WorkerHandler needs { native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
             // Whoever comes to sign in is not helped by an old cookie, and a file is the same for everybody.
             let caller: Option<Caller> = if route == STATE || route == PLAIN || route == PLAIN_IN || !is_open(route) { let_in(req)? } else { .None }
             if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Not signed in")) }
-            if caller is .Some(c) && c.read_only && !only_looks(req) { return .Reply(refuse(403, "read_only", "This key is read-only")) }
+            if caller is .Some(c) && c.read_only && !is_read_only(req) { return .Reply(refuse(403, "read_only", "This key is read-only")) }
             let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
             let outside = caller is .Some(c) && c.read_only
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
@@ -113,8 +113,8 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<ben
                 }
                 PLAIN => plain_page(caller, here.build)?
                 PLAIN_IN => plain_sent(req, caller, cost)?
-                DEV_ASK => bench.ask(req, asks)
-                DEV_ASKED => bench.asked()?
+                DEV_ASK => dev_requests.ask(req, asks)
+                DEV_ASKED => dev_requests.asked()?
                 _ => if route == HOME || route >= FILES { app_file(site, req) } else {
                     sign_in_answers(route, req, caller, cost)?
                         ?? settings_answers(route, req, here)?
@@ -145,7 +145,7 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<ben
 /// What a key that may only look opens: what a screen on the wall would show, and nothing about how arrtery is set up,
 /// where on the disk anything is, or what makes it ask somebody outside. A new address is closed to it until it is named here.
 const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "downloads", "news", "health", "events"]
-fn only_looks(req: http.Request) -> bool {
+fn is_read_only(req: http.Request) -> bool {
     if !(req.method() is .Get | .Head) { return false }
     let bits = std.text.from_utf8_lossy(req.path()).split("/")
     if bits.len() < 3 { return false }

@@ -4,9 +4,9 @@ use super::shell::scroller;
 use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Corner, Model, Route, Whose};
 use crate::theme::parts::{Button, Loud, beat, chip, chips, glow, hair, notice, poster, progress, sign};
 use crate::theme::{Theme, icons, motion, parts, type_};
-use crate::model::{Corner, Model, Route, Whose};
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 
@@ -269,7 +269,11 @@ fn ways(m: &Model, l: &Theme, t: &TitleDetail, u: &Unit) -> El {
                 "stop",
                 "Stop",
                 Loud::Soft,
-                if film { |m, id, _, tx| m.monitor(id, Monitor::None, tx) } else { |m, id, unit, tx| m.monitor(id, Monitor::Without(unit), tx) },
+                if film {
+                    |m, id, _, tx| m.monitor(id, Monitor::None, tx)
+                } else {
+                    |m, id, unit, tx| m.monitor(id, Monitor::Without(unit), tx)
+                },
             ));
         }
         Status::Ordered | Status::Fetching | Status::Filing => {

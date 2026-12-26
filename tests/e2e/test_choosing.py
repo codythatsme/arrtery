@@ -158,11 +158,11 @@ class Choosing(Fetching):
             had = os.stat(path).st_ino
             self.api("POST", "/api/recognition", {"do": "go"})
             t = self.eventually(lambda: self.title(old.split(" (")[0]), what="the old one to be known")
-            self.server.pull("apart", "slow 4000")
+            self.server.inject("apart", "slow 4000")
             self.api("POST", "/api/units/{}/another".format(t["unit"]["id"]))
             self.eventually(lambda: [f for _, _, files in os.walk(self.films) for f in files if f.endswith(".part")], wait=60, every=0.05, what="the copy to be on its way")
             self.api("POST", "/api/titles/{}/not-it".format(t["id"]), {"path": os.path.dirname(path)})
-            self.server.pull("apart")
+            self.server.inject("apart")
             self.eventually(lambda: len(self.on_disk(self.films)) == 2 and self.downloads()["now"] == [], wait=60, what="the new one to be there as well")
             self.assertEqual(os.stat(path).st_ino, had)
             self.assertEqual([u["path"] for u in self.recognition()["unclear"]], [os.path.dirname(path)])

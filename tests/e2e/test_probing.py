@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "tools" / "mock"))
 import video  # noqa: E402  the mock server's own way of making one
 
 
-class Looking(E2E):
+class Probing(E2E):
     def rows(self, sql, *values):
         with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
             return db.execute(sql, values).fetchall()
@@ -29,7 +29,7 @@ class Looking(E2E):
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
 
     def everything_is_open(self):
-        files, tried, done = self.rows("SELECT (SELECT count(*) FROM file), (SELECT count(*) FROM inside), (SELECT count(*) FROM inside WHERE at > 0)")[0]
+        files, tried, done = self.rows("SELECT (SELECT count(*) FROM file), (SELECT count(*) FROM video_details), (SELECT count(*) FROM video_details WHERE at > 0)")[0]
         return (files, tried) if files > 5 and files == tried == done else None
 
     def settled(self):
@@ -48,12 +48,12 @@ class Looking(E2E):
         # A restart does not begin again.
         self.server.restart()
         self.api("POST", "/api/recognition", {"do": "go"})
-        self.never(lambda: self.rows("SELECT file FROM inside WHERE tries > 1"), wait=2)
+        self.never(lambda: self.rows("SELECT file FROM video_details WHERE tries > 1"), wait=2)
         # Another copy in its place is another file.
         with open(self.liar, "wb") as f:
             f.write(video.matroska("honest", 98, 1080, ["en"], [], "", size=210_000))
         self.api("POST", "/api/recognition", {"do": "go"})
-        self.eventually(lambda: self.rows("SELECT length_ms, look FROM file WHERE path LIKE '%Marrow%'") == [(98 * 60_000, "1080p")], what="the new copy to be looked into")
+        self.eventually(lambda: self.rows("SELECT length_ms, resolution FROM file WHERE path LIKE '%Marrow%'") == [(98 * 60_000, "1080p")], what="the new copy to be looked into")
         # Nothing was changed on the disk for it.
         self.assertEqual([f for d in (self.films, self.tv) for _, _, names in os.walk(d) for f in names if f.startswith(".arrtery-") and f != ".arrtery-folder"], [])
         self.no_strangers()
@@ -67,7 +67,7 @@ class Looking(E2E):
         self.server.start()
         self.move_in()
         self.eventually(self.settled, wait=60, what="everything to be recognised")
-        self.never(lambda: self.rows("SELECT * FROM inside"), wait=2, what="somebody is watching")
+        self.never(lambda: self.rows("SELECT * FROM video_details"), wait=2, what="somebody is watching")
         with sqlite3.connect(os.path.join(self.server.home, "arrtery.db"), timeout=5) as db:
             db.execute("UPDATE play SET is_on = 0")
         db.close()

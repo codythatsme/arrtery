@@ -3,14 +3,14 @@
 use super::choices::{self, Draft};
 use super::connecting;
 use super::page::Page;
-use super::settings::looking;
+use super::settings::dry_run;
 use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::{self, Doorway, Form, Maybe};
+use crate::model::{Model, to_field};
 use crate::theme::parts::{Button, Field, Loud, back, notice, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Model, to_field};
 use crate::words;
 use rune::{Autofill, El, Icon, ScrollSpec, TextEdit, Transition, Tx, col, el, row, text};
 
@@ -490,7 +490,7 @@ fn folders(m: &Model, l: &Theme) -> Page {
         ask: "Folders".into(),
         why: String::new(),
         // It comes first, because it has to be said before anything is chosen.
-        body: col().w_full().gap(20.0).child(looking::first(m, l)).child(choices::folders(m, l)),
+        body: col().w_full().gap(20.0).child(dry_run::first(m, l)).child(choices::folders(m, l)),
         main: Some(
             Button::new("main", "Continue", Loud::Main)
                 .full(true)
@@ -637,7 +637,7 @@ fn done(m: &Model, l: &Theme) -> Page {
         key: "done".into(),
         ask: if nameless { "Almost ready" } else { "Ready" }.into(),
         why: String::new(),
-        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list).child_if(m.dry_run_on().then(|| l.body(looking::SAID))),
+        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list).child_if(m.dry_run_on().then(|| l.body(dry_run::SAID))),
         main: Some(
             Button::new("main", "Open arrtery", Loud::Main)
                 .full(true)
@@ -662,8 +662,9 @@ fn picture(m: &Model, l: &Theme, at: Step) -> El {
             &icons::EYE,
             "Choose",
             quality.then(|| {
-                m.chosen_quality()
-                    .map_or(String::new(), |(tv, _)| format!("{} {}", words::resolution(tv.resolution), words::size(tv.size).to_lowercase()))
+                m.chosen_quality().map_or(String::new(), |(tv, _)| {
+                    format!("{} {}", words::resolution(tv.resolution), words::size(tv.size).to_lowercase())
+                })
             }),
         ),
         (Step::Downloader, &icons::FETCH, "Download", has(Role::Downloader)),

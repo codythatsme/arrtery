@@ -35,10 +35,10 @@ class Asking(Library):
         again = next(x for x in self.find("moth")["found"] if x["title"] == "The Moth Department")
         self.assertEqual((again["id"], again["status"]), (id, "wanted"))
         self.assertEqual(self.api("POST", "/api/titles", {"kind": "show", "ids": moth["ids"], "monitor": "all"})["id"], id)
-        for want, statuses in (("new", {"unwanted"}), ("none", {"unwanted"}), ("all", {"wanted"})):
+        for monitor, statuses in (("new", {"unwanted"}), ("none", {"unwanted"}), ("all", {"wanted"})):
             self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": monitor})
             t = self.api("GET", "/api/titles/{}".format(id))
-            self.assertEqual((t["monitor"], {u["status"] for s in t["seasons"] for u in s["units"]}), (want, statuses))
+            self.assertEqual((t["monitor"], {u["status"] for s in t["seasons"] for u in s["units"]}), (monitor, statuses))
         self.api("PUT", "/api/titles/{}/quality".format(id), {"own": None})
         self.assertFalse(self.api("GET", "/api/titles/{}".format(id))["quality"]["own"])
 

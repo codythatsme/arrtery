@@ -12,7 +12,7 @@ class Fetching(Library):
     these tests call "sabnzbd" is whatever fetches from Usenet: see clients.py."""
     seconds = 1
     kind = None             # one of clients.py, for a test that is about that one
-    always = []             # strings that stay pulled: see Server.pull
+    always = []             # faults that stay injected: see Server.inject
     sites = ("newznab",)
     downloaders = ("sabnzbd",)
     # What somebody fills in, by what the mock server calls them.
@@ -184,11 +184,11 @@ class Films(Fetching):
         self.api("PUT", "/api/quality", {"tv": {"resolution": "720p", "size": "small"}, "films": {"resolution": "1080p", "size": "standard"}})
         self.mock("posts", title="kettle-and-co", sites=[])
         for e in ("01", "02"):
-            self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{}.720p.WEB-DL.H.264-SMALL".format(e), group="SMALL", units=["kettle-and-co/s01e" + e], look=720, bytes=230_000_000)
+            self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S01E{}.720p.WEB-DL.H.264-SMALL".format(e), group="SMALL", units=["kettle-and-co/s01e" + e], resolution=720, bytes=230_000_000)
         id = self.ask_for("kettle-and-co", monitor="none")
         self.eventually(lambda: self.units(id))
         want = lambda which: self.api("POST", "/api/titles/{}/monitor".format(id), {"monitor": "unit", "unit": self.units(id)[which]["id"]})
-        self.server.pull("apart", "slow 12000")
+        self.server.inject("apart", "slow 12000")
         want("1x01")
         self.eventually(lambda: "before disk.copy" in self.server.passed(), wait=60, what="the copy to begin")
         want("1x02")
@@ -200,7 +200,7 @@ class Films(Fetching):
         first = downloads["Season 1, episode 1"]
         self.assertEqual((first["status"], first["problem"], self.on_disk(self.tv)), ("filing", None, []))
         self.assertEqual(len(self.usenet.history()), 2)
-        self.server.pull("apart")
+        self.server.inject("apart")
         self.ready(id, "1x01")
         self.ready(id, "1x02")
         self.eventually(lambda: not self.usenet.history(), what="the client to be told that it may forget them")

@@ -147,7 +147,7 @@ class Dying(Fetching):
 
     def well(self, wait=90):
         """Everything came, once, and nothing is left behind anywhere."""
-        self.server.pull()
+        self.server.inject()
         if self.unanswered is not None:
             self.ask_for_one(self.unanswered)
         self.arrive(wait)
@@ -180,7 +180,7 @@ class Dying(Fetching):
         news = self.news()
         # What was just being opened when arrtery ended, three times in a row, is left alone. That is right, and here it is luck.
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
-            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM downloads WHERE rest LIKE '%Skipped, caused crashes%'")]
+            spared = [what for what, in db.execute("SELECT json_extract(rest, '$.what') FROM download WHERE rest LIKE '%Skipped, caused crashes%'")]
         db.close()
         blamed = [n for n in news if ("copy failed" in n or "Vanished" in n or "vanished" in n) and "Skipped, caused crashes" not in n and not any(what in n for what in spared)]
         self.assertEqual([n for n in blamed if "Incomplete" not in n or not any(t in n for t in self.dead)], [], "no upload is to blame")
@@ -188,7 +188,7 @@ class Dying(Fetching):
         self.assertEqual(sorted(ready), sorted(set(ready)), "said twice")
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
-            self.assertEqual(db.execute("SELECT count(*) FROM downloads WHERE stage <> 'closed'").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM download WHERE stage <> 'closed'").fetchone(), (0,))
             self.assertEqual(db.execute("SELECT count(*) FROM filing WHERE NOT done").fetchone(), (0,))
         db.close()
         self.no_strangers()
@@ -197,7 +197,7 @@ class Dying(Fetching):
 
     def die(self, download, keep_busy, wait=40):
         """Until it has died as it was told to. `keep_busy` gives it something to do when it has nothing left."""
-        self.server.pull(*(self.always + ["die " + download]))
+        self.server.inject(*(self.always + ["die " + download]))
         end, look = time.monotonic() + wait * harness.SLOW, time.monotonic() + 5
         while self.server.alive():
             if time.monotonic() > end:
@@ -213,7 +213,7 @@ class Dying(Fetching):
             time.sleep(0.25)
         # Somebody else in it may have come by a place of theirs in its last moment.
         self.deaths.append([p for p in self.server.passed() if p.startswith("died ")][-1].replace("died ", ""))
-        self.server.pull(*self.always)
+        self.server.inject(*self.always)
         self.server.restart()
         self.truthful()
 
@@ -280,8 +280,8 @@ class OnTwoDisks(Dying):
             season, episode = 1 + i // 8, 1 + i % 8
             # Two of each: one that arrtery was at three times in a row when it ended is left alone, which is right, and here it is luck.
             for group in ("SMALL", "SPARE"):
-                self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-{}".format(season, episode, group), group=group, units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
-        self.server.pull(*self.always)
+                self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-{}".format(season, episode, group), group=group, units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], resolution=720, bytes=230_000_000)
+        self.server.inject(*self.always)
         self.asked.append((self.ask_for("kettle-and-co", monitor="none"), 0))
         self.eventually(lambda: self.units(self.asked[0][0]))
         for _ in range(2):

@@ -21,19 +21,19 @@ pub layer DryRun.Said(fixed: bool): DryRun {
     fn set(only: bool) { on.store(only, .SeqCst) }
 }
 /// Where the owner's word is kept.
-const ONLY_LOOK: str = "dry run"
-const ONLY_LOOKS: str = "Dry run"
+const DRY_RUN: str = "dry run"
+const DRY_RUN_TEXT: str = "Dry run"
 fn read_looking() needs { native.Db, DryRun } fails { native.DbError } {
-    DryRun.set(store.setting(ONLY_LOOK)? is .Some(_))
+    DryRun.set(store.setting(DRY_RUN)? is .Some(_))
     looked_before()?
 }
 /// Whatever arrtery said it would do is to be looked for at once when it may do more, also when it was started another way.
-const ONLY_LOOKED: str = "dry run seen"
+const DRY_RUN_SEEN: str = "dry run seen"
 fn looked_before() needs { native.Db, DryRun } fails { native.DbError } {
-    if DryRun.only() { return store.set(ONLY_LOOKED, "yes")? }
-    if store.setting(ONLY_LOOKED)? is .None { return }
+    if DryRun.only() { return store.set(DRY_RUN_SEEN, "yes")? }
+    if store.setting(DRY_RUN_SEEN)? is .None { return }
     store.look_again_since(0)?
-    store.unset(ONLY_LOOKED)?
+    store.unset(DRY_RUN_SEEN)?
 }
 
 /// For requests that ask for something to be done which arrtery does not do while it only looks.
@@ -103,7 +103,7 @@ fn set_looking(req: http.Request) -> http.Response needs { native.Db, DryRun, Ta
         ChangeFeed.changed(["languages"])
     }
     // First written down: after a power cut it is what the owner said last.
-    if only { store.set(ONLY_LOOK, "yes")? } else { store.unset(ONLY_LOOK)? }
+    if only { store.set(DRY_RUN, "yes")? } else { store.unset(DRY_RUN)? }
     DryRun.set(only)
     log_info(if only { "Dry run on" } else { "Dry run off" })
     looked_before()?
@@ -180,19 +180,19 @@ pub layer ReadOnlyDisk(home: str): native.Disk needs { native.Disk, DryRun } {
     fn copy_end(k: native.Copying, to: str, keep: bool) fails { native.DiskError } { native.Disk.copy_end(k, to, keep && (is_own(home, to) || !DryRun.only()))? }
     ..
 }
-fn leave_disk(home: str, path: str) needs { DryRun } fails { native.DiskError } { if DryRun.only() && !is_own(home, path) { fail native.DiskError { why: .Refused, said: ONLY_LOOKS } } }
+fn leave_disk(home: str, path: str) needs { DryRun } fails { native.DiskError } { if DryRun.only() && !is_own(home, path) { fail native.DiskError { why: .Refused, said: DRY_RUN_TEXT } } }
 
 /// Whatever goes to somebody else and does not say that it only asks.
 pub layer ReadOnlyWeb: arrtery.Web needs { arrtery.Web, DryRun } {
     fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
-        if ask.changes && DryRun.only() { fail arrtery.Problem { cause: .Paused, said: ONLY_LOOKS } }
+        if ask.changes && DryRun.only() { fail arrtery.Problem { cause: .Paused, said: DRY_RUN_TEXT } }
         arrtery.Web.send(ask)?
     }
 }
 /// The lines of an engine, but for those that somebody opens to see whether they work.
 pub layer ReadOnlyTcp: arrtery.Tcp needs { arrtery.Tcp, DryRun } {
     fn open(to: arrtery.TcpAddress) -> arrtery.TcpSocket fails { arrtery.Problem } {
-        if !to.on_trial && DryRun.only() { fail arrtery.Problem { cause: .Paused, said: ONLY_LOOKS } }
+        if !to.on_trial && DryRun.only() { fail arrtery.Problem { cause: .Paused, said: DRY_RUN_TEXT } }
         arrtery.Tcp.open(to)?
     }
     ..

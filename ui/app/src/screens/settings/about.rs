@@ -3,9 +3,9 @@
 use super::super::page::Page;
 use super::upkeep;
 use crate::form::Maybe;
+use crate::model::Model;
 use crate::theme::parts::{Button, Loud, hair, sign};
 use crate::theme::{Theme, icons};
-use crate::model::Model;
 use rune::{El, Tx, col, icon, row};
 
 /// Who, on which terms, and where to read more. What a service wants said comes with its part, and goes first.

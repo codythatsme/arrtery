@@ -183,9 +183,9 @@ fn counted_units(mut tx: native.Tx, id: u64, catalogue: str) -> Vec<core.Counted
 /// that word it would be fetched again.
 fn in_use(mut tx: native.Tx, title: u64, unit: u64) -> bool needs { native.Db } fails { native.DbError } {
     tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file_unit WHERE unit = $unit) OR EXISTS (SELECT 1 FROM request WHERE unit = $unit) OR EXISTS (SELECT 1 FROM play WHERE unit = $unit)
-        OR EXISTS (SELECT 1 FROM downloads o, json_each(o.rest, '$$.units') e WHERE o.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM downloads o, json_each(o.rest, '$$.filled') e WHERE o.title = $title AND e.value = $unit)
-        OR EXISTS (SELECT 1 FROM settled s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM unsure s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit AND s.name LIKE '%/%')
-        OR EXISTS (SELECT 1 FROM unit WHERE id = $unit AND let_go IS NOT NULL) OR EXISTS (SELECT 1 FROM again WHERE unit = $unit)")?
+        OR EXISTS (SELECT 1 FROM download o, json_each(o.rest, '$$.units') e WHERE o.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM download o, json_each(o.rest, '$$.filled') e WHERE o.title = $title AND e.value = $unit)
+        OR EXISTS (SELECT 1 FROM name_answer s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit) OR EXISTS (SELECT 1 FROM unclear_name s, json_each(s.units) e WHERE s.title = $title AND e.value = $unit AND s.name LIKE '%/%')
+        OR EXISTS (SELECT 1 FROM unit WHERE id = $unit AND let_go IS NOT NULL) OR EXISTS (SELECT 1 FROM replace_request WHERE unit = $unit)")?
 }
 
 /// Takes out everything one catalogue ever said, pictures included, and answers the files of those. Titles, files,
@@ -194,7 +194,7 @@ pub fn forget_catalogue(catalogue: str) -> Vec<str> needs { native.Db } fails { 
     if catalogue == "" { return [] }
     native.write { mut tx =>
         let pictures = tx.column<str>(sql"SELECT file FROM poster WHERE catalogue = $catalogue AND file <> ''")?
-        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number", "second", "counted"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
+        for table in ["facts", "ident", "alias", "poster", "unit_facts", "unit_ident", "number", "second_listing", "second_number"] { tx.run(sql"DELETE FROM ${sql.ident(table)} WHERE catalogue = $catalogue")? }
         // What a catalogue said about a folder it was asked about, too.
         tx.run(sql"UPDATE unmatched_folder SET guesses = '[]', asked = NULL, next = 0 WHERE left IS NULL AND asked IS NOT NULL AND title IS NULL")?
         pictures
@@ -207,7 +207,7 @@ pub fn forget_catalogue(catalogue: str) -> Vec<str> needs { native.Db } fails { 
 
 /// The most overdue first. Those nobody was ever asked about come before all others.
 pub fn due_titles(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { native.DbError } {
-    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE t.removed IS NULL AND t.lead <> '' AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead) AND NOT EXISTS (SELECT 1 FROM later l WHERE l.title = t.id AND l.at > $now) UNION ALL SELECT * FROM (SELECT f.title, f.catalogue, f.fetched FROM facts f JOIN title t ON t.id = f.title WHERE f.catalogue <> '' AND f.due <= $now AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM later l WHERE l.title = f.title AND l.at > $now) ORDER BY f.due LIMIT $most) LIMIT $most")?
+    let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE t.removed IS NULL AND t.lead <> '' AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead) AND NOT EXISTS (SELECT 1 FROM facts_retry l WHERE l.title = t.id AND l.at > $now) UNION ALL SELECT * FROM (SELECT f.title, f.catalogue, f.fetched FROM facts f JOIN title t ON t.id = f.title WHERE f.catalogue <> '' AND f.due <= $now AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM facts_retry l WHERE l.title = f.title AND l.at > $now) ORDER BY f.due LIMIT $most) LIMIT $most")?
     let out: Vec<Due> = []
     if rows.is_empty() { return out }
     let all = title_records(.These { ids: rows.map({ r => r.title }) })?
@@ -219,7 +219,7 @@ pub fn due_titles(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { n
 }
 /// Titles somebody has just asked for, of which only a number is known, or a name and a picture. `of`: one of them.
 pub fn beginnings(of: Option<core.TitleId>, now: u64) -> Vec<Due> needs { native.Db } fails { native.DbError } {
-    let which = if of is .Some(t) { sql"t.id = ${t.n}" } else { sql"NOT EXISTS (SELECT 1 FROM later l WHERE l.title = t.id AND l.at > $now)" }
+    let which = if of is .Some(t) { sql"t.id = ${t.n}" } else { sql"NOT EXISTS (SELECT 1 FROM facts_retry l WHERE l.title = t.id AND l.at > $now)" }
     let rows = native.rows<DueRow>(sql"SELECT t.id AS title, t.lead AS catalogue, 0 AS fetched FROM title t WHERE t.removed IS NULL AND t.lead <> '' AND $which AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.title = t.id AND f.catalogue = t.lead AND f.due > 0) ORDER BY t.id LIMIT 20")?
     let out: Vec<Due> = []
     for r in rows { if title_record(core.TitleId { n: r.title })? is .Some(f) { out.push(Due { title: f.title.id, name: f.title.name.clone(), catalogue: r.catalogue.clone(), fetched: 0 }) } }
@@ -234,7 +234,7 @@ pub fn known_to(catalogue: str, kind: arrtery.Kind) -> Option<arrtery.Name> need
 }
 /// The catalogue did not answer. Try this title again at `at`, and others meanwhile.
 pub fn ask_later(title: core.TitleId, at: u64) needs { native.Db } fails { native.DbError } {
-    let _ = native.run(sql"INSERT INTO later(title, at) VALUES (${title.n}, $at) ON CONFLICT(title) DO UPDATE SET at = excluded.at")?
+    let _ = native.run(sql"INSERT INTO facts_retry(title, at) VALUES (${title.n}, $at) ON CONFLICT(title) DO UPDATE SET at = excluded.at")?
 }
 
 // ---- pictures

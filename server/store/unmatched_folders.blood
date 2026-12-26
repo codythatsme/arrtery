@@ -7,25 +7,25 @@ namespace store
 /// looked into. `odd`: what is in it looks like the other kind. `again`: something in it changed that we did not do.
 @derive(Eq, Show, sql.Row) pub struct ScanInfo { id: str, path: str, swept: u64, away: str, since: u64, blind: u64, odd: bool, again: bool }
 pub fn looks() -> Vec<ScanInfo> needs { native.Db } fails { native.DbError } {
-    native.rows<ScanInfo>(sql"SELECT id, path, swept, away, since, (SELECT count(*) FROM blind b WHERE b.root = root.id) AS blind, odd, again FROM root ORDER BY id")?
+    native.rows<ScanInfo>(sql"SELECT id, path, swept, away, since, (SELECT count(*) FROM unreadable_folder b WHERE b.root = root.id) AS blind, odd, again FROM root ORDER BY id")?
 }
-pub fn blinds(root: str) -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT path FROM blind WHERE root = $root ORDER BY path")? }
+pub fn blinds(root: str) -> Vec<str> needs { native.Db } fails { native.DbError } { native.column<str>(sql"SELECT path FROM unreadable_folder WHERE root = $root ORDER BY path")? }
 /// How things stand with them, for whoever only wants to know whether that has changed.
-pub fn blind_sign() -> str needs { native.Db } fails { native.DbError } { native.value<str>(sql"SELECT coalesce(count(*) || ' ' || max(since) || ' ' || count(answer) || ' ' || coalesce(sum(answer), 0), '') FROM blind")? }
+pub fn blind_sign() -> str needs { native.Db } fails { native.DbError } { native.value<str>(sql"SELECT coalesce(count(*) || ' ' || max(since) || ' ' || count(answer) || ' ' || coalesce(sum(answer), 0), '') FROM unreadable_folder")? }
 
 @derive(Eq, Show, sql.Row) pub struct Unread { path: str, asked: bool, answer: Option<bool> }
-pub fn unread(root: str) -> Vec<Unread> needs { native.Db } fails { native.DbError } { native.rows<Unread>(sql"SELECT path, asked IS NOT NULL AS asked, answer FROM blind WHERE root = $root ORDER BY path")? }
+pub fn unread(root: str) -> Vec<Unread> needs { native.Db } fails { native.DbError } { native.rows<Unread>(sql"SELECT path, asked IS NOT NULL AS asked, answer FROM unreadable_folder WHERE root = $root ORDER BY path")? }
 /// False: about each of these the owner was asked before.
 pub fn ask_unread(root: str, paths: Vec<str>, n: core.News) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        let new = tx.run(sql"UPDATE blind SET asked = ${n.at} WHERE root = $root AND asked IS NULL AND path IN ${sql.list(paths)}")?.changed
+        let new = tx.run(sql"UPDATE unreadable_folder SET asked = ${n.at} WHERE root = $root AND asked IS NULL AND path IN ${sql.list(paths)}")?.changed
         if new > 0 { add_news(mut tx, [n.clone()])? }
         new > 0
     }?
 }
 /// About those of which nothing was said yet. `all`: about the others too, because the owner thinks otherwise by now. False: that
 /// changes nothing.
-pub fn answer_unread(root: str, go_on: bool, all: bool) -> bool needs { native.Db } fails { native.DbError } { native.run(sql"UPDATE blind SET answer = $go_on WHERE root = $root AND asked IS NOT NULL AND (answer IS NULL OR ($all AND answer <> $go_on))")?.changed > 0 }
+pub fn answer_unread(root: str, go_on: bool, all: bool) -> bool needs { native.Db } fails { native.DbError } { native.run(sql"UPDATE unreadable_folder SET answer = $go_on WHERE root = $root AND asked IS NOT NULL AND (answer IS NULL OR ($all AND answer <> $go_on))")?.changed > 0 }
 /// Titles that somebody waits for and that are not looked for just now, for one of these reasons.
 pub fn held_for(said: Vec<str>) -> Vec<core.TitleId> needs { native.Db } fails { native.DbError } {
     if said.is_empty() { return [] }
@@ -42,15 +42,15 @@ pub fn gone_through(root: str) needs { native.Db } fails { native.DbError } { le
 @derive(sql.Row) pub struct KnownVideo { path: str, bytes: u64 }
 pub fn on_the_books(root: str, folder: str) -> Vec<KnownVideo> needs { native.Db } fails { native.DbError } {
     let (from, to) = ("$folder/", "${folder}0")
-    native.rows<KnownVideo>(sql"SELECT path, bytes FROM (SELECT path, bytes FROM file WHERE root = $root UNION ALL SELECT path, bytes FROM unmatched_folder_file WHERE root = $root UNION ALL SELECT path, bytes FROM aside WHERE root = $root UNION ALL SELECT to_path AS path, 0 AS bytes FROM filing WHERE to_root = $root AND done = 0 UNION ALL SELECT path, 0 AS bytes FROM blind WHERE root = $root) WHERE path = $folder OR (path >= $from AND path < $to)")?
+    native.rows<KnownVideo>(sql"SELECT path, bytes FROM (SELECT path, bytes FROM file WHERE root = $root UNION ALL SELECT path, bytes FROM unmatched_folder_file WHERE root = $root UNION ALL SELECT path, bytes FROM ignored_video WHERE root = $root UNION ALL SELECT to_path AS path, 0 AS bytes FROM filing WHERE to_root = $root AND done = 0 UNION ALL SELECT path, 0 AS bytes FROM unreadable_folder WHERE root = $root) WHERE path = $folder OR (path >= $from AND path < $to)")?
 }
 /// Where in a root a video with this name and size is that is on the books.
 pub fn videos_named(root: str, name: str, bytes: u64) -> Vec<str> needs { native.Db } fails { native.DbError } {
-    let some = native.column<str>(sql"SELECT path FROM file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM unmatched_folder_file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM aside WHERE root = $root AND bytes = $bytes")?
+    let some = native.column<str>(sql"SELECT path FROM file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM unmatched_folder_file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM ignored_video WHERE root = $root AND bytes = $bytes")?
     some.filter({ p => core.name_of(p) == name })
 }
 fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbError } {
-    native.value<bool>(sql"SELECT NOT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM aside WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0)
+    native.value<bool>(sql"SELECT NOT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM ignored_video WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0)
         AND NOT EXISTS (SELECT 1 FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE f.root = ${at.root} AND f.path = ${at.path} AND (n.asked IS NOT NULL OR n.left IS NOT NULL))")?
 }
 
@@ -100,7 +100,7 @@ fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db 
 /// Writes down what a whole look at a root came to. `believed`: the files we thought were there when it began. What
 /// was filed, moved or recognised while somebody was looking counts as it is now.
 pub fn take_stock(look: core.ScanInput, captions: Vec<str>, believed: Vec<core.File>) -> ScanReport needs { native.Db } fails { native.DbError } {
-    let others = native.value<u64>(sql"SELECT (SELECT count(*) FROM unmatched_folder_file WHERE root = ${look.root}) + (SELECT count(*) FROM unmatched_folder_gone WHERE root = ${look.root}) + (SELECT count(*) FROM aside WHERE root = ${look.root})")?
+    let others = native.value<u64>(sql"SELECT (SELECT count(*) FROM unmatched_folder_file WHERE root = ${look.root}) + (SELECT count(*) FROM unmatched_folder_gone WHERE root = ${look.root}) + (SELECT count(*) FROM ignored_video WHERE root = ${look.root})")?
     let first = native.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${look.root} AND known <> '' AND known <> path")? > 0
     let replaced = native.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${look.root} AND known = '!'")? > 0
     let s = core.ScanInput { others, first, ..look.clone() }
@@ -255,7 +255,7 @@ fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fail
 /// Of these titles, those that were here only because of a video, and have none any more.
 fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbError } {
     for t in titles {
-        tx.run(sql"DELETE FROM title WHERE id = $t AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = $t) AND NOT EXISTS (SELECT 1 FROM request w WHERE w.title = $t) AND NOT EXISTS (SELECT 1 FROM downloads o WHERE o.title = $t)")?
+        tx.run(sql"DELETE FROM title WHERE id = $t AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = $t) AND NOT EXISTS (SELECT 1 FROM request w WHERE w.title = $t) AND NOT EXISTS (SELECT 1 FROM download o WHERE o.title = $t)")?
     }
 }
 /// What could not be looked into this time. True when that is news.
@@ -263,14 +263,14 @@ fn keep_blind(mut tx: native.Tx, s: core.ScanInput) -> bool needs { native.Db } 
     let now: Set<str> = Set.new()
     for p in s.blind { let _ = now.insert(p.clone()) }
     let (had, news): (Set<str>, bool) = (Set.new(), false)
-    for p in tx.column<str>(sql"SELECT path FROM blind WHERE root = ${s.root}")? {
+    for p in tx.column<str>(sql"SELECT path FROM unreadable_folder WHERE root = ${s.root}")? {
         if now.contains(p) { let _ = had.insert(p.clone()); continue }
-        tx.run(sql"DELETE FROM blind WHERE root = ${s.root} AND path = $p")?
+        tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${s.root} AND path = $p")?
         news = true
     }
     for p in s.blind {
         if had.contains(p) { continue }
-        tx.run(sql"INSERT OR IGNORE INTO blind(root, path, since) VALUES (${s.root}, $p, ${s.at})")?
+        tx.run(sql"INSERT OR IGNORE INTO unreadable_folder(root, path, since) VALUES (${s.root}, $p, ${s.at})")?
         news = true
     }
     news
@@ -305,8 +305,8 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
 fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>, video_groups: Vec<core.VideoGroup>) -> u64 needs { native.Db } fails { native.DbError } {
     let still: Map<str, u64> = Map.new()
     for e in fresh { still.insert(e.path.clone(), e.bytes) }
-    for p in tx.column<str>(sql"SELECT path FROM aside WHERE root = ${s.root}")? {
-        if !still.contains(p) && !core.is_below(p, s.blind) { tx.run(sql"DELETE FROM aside WHERE root = ${s.root} AND path = $p")? }
+    for p in tx.column<str>(sql"SELECT path FROM ignored_video WHERE root = ${s.root}")? {
+        if !still.contains(p) && !core.is_below(p, s.blind) { tx.run(sql"DELETE FROM ignored_video WHERE root = ${s.root} AND path = $p")? }
     }
     for g in tx.rows<GoneRow>(sql"SELECT path, unmatched_folder, since, looks FROM unmatched_folder_gone WHERE root = ${s.root}")? {
         if still.get_cloned(g.path) is .Some(bytes) {
@@ -373,8 +373,8 @@ fn video_groups_around(root: str, seen: Vec<core.Entry>, fresh: Vec<core.Entry>)
 fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGroup>, fresh: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbError } {
     // Ours already, on its way to where it was seen, or a sample that was looked at before.
     let dealt: Map<str, u64> = Map.new()
-    for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root UNION ALL SELECT f.to_path FROM filing f JOIN downloads o ON o.id = f.downloads WHERE f.to_root = $root AND f.done = 0 AND o.stage <> 'closed'")? { dealt.insert(p.clone(), std.u64.MAX) }
-    for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM aside WHERE root = $root")? { dealt.insert(r.path.clone(), r.bytes) }
+    for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root UNION ALL SELECT f.to_path FROM filing f JOIN download o ON o.id = f.download WHERE f.to_root = $root AND f.done = 0 AND o.stage <> 'closed'")? { dealt.insert(p.clone(), std.u64.MAX) }
+    for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM ignored_video WHERE root = $root")? { dealt.insert(r.path.clone(), r.bytes) }
     let waiting: Map<str, u64> = Map.new()
     for e in fresh {
         if dealt.get_cloned(e.path) is .Some(bytes) && (bytes == std.u64.MAX || bytes == e.bytes) { continue }
@@ -389,7 +389,7 @@ fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGroup>, f
         for e in b.beside {
             if !waiting.contains(e.path) { continue }
             forget_video(mut tx, root, e.path)?
-            tx.run(sql"INSERT INTO aside(root, path, bytes) VALUES ($root, ${e.path}, ${e.bytes}) ON CONFLICT(root, path) DO UPDATE SET bytes = excluded.bytes")?
+            tx.run(sql"INSERT INTO ignored_video(root, path, bytes) VALUES ($root, ${e.path}, ${e.bytes}) ON CONFLICT(root, path) DO UPDATE SET bytes = excluded.bytes")?
         }
         for e in b.videos {
             if !waiting.contains(e.path) { continue }
@@ -471,7 +471,7 @@ fn is_shared_in(mut tx: native.Tx, root: str, folder: str, title: u64) -> bool n
 /// Nothing turned out to be of this title after all. True: it is gone.
 pub fn forget_if_nothing(title: core.TitleId) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        if tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM unmatched_folder WHERE title = ${title.n}) OR EXISTS (SELECT 1 FROM owner_said WHERE title = ${title.n})")? { return false }
+        if tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM unmatched_folder WHERE title = ${title.n}) OR EXISTS (SELECT 1 FROM folder_answer WHERE title = ${title.n})")? { return false }
         drop_empty(mut tx, [title.n])?
         tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${title.n}")? == 0
     }?
@@ -604,7 +604,7 @@ pub fn leave_unmatched_folder(id: u64, folder: bool, now: u64) -> bool needs { n
             tx.run(sql"INSERT INTO unmatched_folder(root, folder, name, found, left) VALUES (${n.root}, ${n.folder}, '', $now, $now) ON CONFLICT(root, folder, name) DO UPDATE SET left = excluded.left")?
         }
         for x in unmatched_folders_where(mut tx, sql"id = $id OR ($folder AND ${n.folder} <> '' AND root = ${n.root} AND folder = ${n.folder})")? {
-            for v in x.videos { tx.run(sql"DELETE FROM unsure WHERE name = ${v.path}")? }
+            for v in x.videos { tx.run(sql"DELETE FROM unclear_name WHERE name = ${v.path}")? }
             tx.run(sql"UPDATE unmatched_folder SET left = $now, asked = NULL, title = NULL WHERE id = ${x.id}")?
         }
         true
@@ -655,8 +655,8 @@ fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<c
     let since = tx.value<u64>(sql"SELECT coalesce((SELECT n.found FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE f.root = ${v.root} AND f.path = ${v.path}), $now)")?
     forget_video(mut tx, v.root, v.path)?
     // Whatever others take it for, it is known now, unless it is only likely.
-    tx.run(sql"DELETE FROM held WHERE root = ${v.root} AND path = ${core.nfc(v.path)} AND NOT EXISTS (SELECT 1 FROM title t WHERE t.id = ${title.n} AND ${is_likeliest()})")?
-    tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${v.path}")?
+    tx.run(sql"DELETE FROM server_item WHERE root = ${v.root} AND path = ${core.nfc(v.path)} AND NOT EXISTS (SELECT 1 FROM title t WHERE t.id = ${title.n} AND ${is_likeliest()})")?
+    tx.run(sql"DELETE FROM unclear_name WHERE title = ${title.n} AND name = ${v.path}")?
     // Filed by us since it was seen.
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE root = ${v.root} AND path = ${v.path}")? > 0 { return }
     let l = core.label_of(v.path)

@@ -3,8 +3,8 @@
 
 use super::{Theme, motion, type_};
 use crate::api::types::Day;
-use crate::theme::parts::hair;
 use crate::model::Model;
+use crate::theme::parts::hair;
 use crate::words;
 use rune::{El, Tx, col, el, row, text};
 

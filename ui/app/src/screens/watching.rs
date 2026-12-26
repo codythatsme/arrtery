@@ -5,10 +5,10 @@ use super::shell::scroller;
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Model, Route, Whose};
 use crate::theme::charts::{days, share};
 use crate::theme::parts::{Button, Loud, back, beat, chip, chips, empty, facts, halted, poster, progress, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Model, Route, Whose};
 use crate::words;
 use rune::{El, Transition, Tx, col, el, row, text};
 

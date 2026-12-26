@@ -57,7 +57,7 @@ class Refusing(E2E):
             s.bind(("127.0.0.1", 0))
             s.listen(1)
             port = str(s.getsockname()[1])
-            self.assertIn("cannot listen on port " + port, self.refused("--port", port))
+            self.assertIn("Cannot listen on port " + port, self.refused("--port", port))
 
     def test_two_with_one_folder(self):
         self.server.start()
@@ -67,7 +67,7 @@ class Refusing(E2E):
     def test_a_folder_it_may_not_use(self):
         there = os.path.join(self.folder, "file")
         open(there, "w").close()
-        self.assertIn("cannot use its folder", self.refused("--home", there))
+        self.assertIn("Cannot use data folder", self.refused("--home", there))
 
     def test_a_database_that_is_none(self):
         os.makedirs(self.server.home)

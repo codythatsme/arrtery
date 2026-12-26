@@ -8,9 +8,9 @@ use crate::api::Failure;
 use crate::api::asks::{self, Monitor};
 use crate::api::types::*;
 use crate::form::Maybe;
+use crate::model::{Model, Route};
 use crate::theme::parts::{Button, Loud, beat, facts, hair, halted, poster, progress, sign};
 use crate::theme::{Theme, icons, motion, type_};
-use crate::model::{Model, Route};
 use crate::words;
 use rune::{El, Transition, Tx, col, el, row, text};
 
@@ -89,7 +89,8 @@ pub fn view(m: &Model, l: &Theme, now: i64) -> El {
         (!rows.is_empty()).then(|| col().key(words).role("list").label(words).w_full().gap(20.0).child(l.heading(words)).children(rows))
     };
     let looking: Vec<&NextUp> = downloads.iter().flat_map(|o| &o.next).filter(|n| !m.gone.contains(&n.key())).collect();
-    let (trouble, ask, better, untracked_downloads) = (super::settings::trouble(m, l), questions::way_in(m, l, &here), better(m, l), untracked_downloads(m, l));
+    let (trouble, ask, better, untracked_downloads) =
+        (super::settings::trouble(m, l), questions::way_in(m, l, &here), better(m, l), untracked_downloads(m, l));
     let nothing = (downloads.is_some() || unbuilt)
         && asking.is_empty()
         && moving.is_empty()
@@ -400,7 +401,8 @@ fn better(m: &Model, l: &Theme) -> Option<El> {
 
 /// Finished things somebody else put into a downloader. A few of them: there may be years of these.
 fn untracked_downloads(m: &Model, l: &Theme) -> Option<El> {
-    let all: Vec<&UntrackedDownload> = m.untracked_downloads.value.iter().flat_map(|s| &s.untracked_downloads).filter(|s| !m.gone.contains(&s.key())).collect();
+    let all: Vec<&UntrackedDownload> =
+        m.untracked_downloads.value.iter().flat_map(|s| &s.untracked_downloads).filter(|s| !m.gone.contains(&s.key())).collect();
     let first = all.first()?;
     let one = all.iter().all(|s| s.downloader == first.downloader);
     let head = if one { format!("Found in {}", first.downloader) } else { "Found in downloaders".into() };

@@ -88,7 +88,7 @@ class Owner(E2E):
 class FirstHour(E2E):
     """arrtery cannot see who is asking, so a stranger who comes later finds the door shut."""
     def test_after_an_hour_it_wants_to_be_restarted(self):
-        self.assertIn("within the hour", self.server.tail())
+        self.assertIn("within an hour", self.server.tail())
         self.mock("clock", advance="59m")
         self.mock("clock", advance="2m")
         a = self.api.ask("POST", "/api/setup/owner", OWNER)

@@ -20,17 +20,17 @@ pub layer DbLibrary: core.Library needs { native.Db } {
     }
     fn look_again(root: str) -> () fails { arrtery.Problem } { go_through_again(root) catch { t => fail t.problem() } }
     fn give_up(filing: core.Filing) -> () fails { arrtery.Problem } {
-        let _ = native.run(sql"DELETE FROM filing WHERE downloads = ${filing.download.n} AND to_root = ${filing.to.root} AND to_path = ${filing.to.path} AND done = 0") catch { t => fail t.problem() }
+        let _ = native.run(sql"DELETE FROM filing WHERE download = ${filing.download.n} AND to_root = ${filing.to.root} AND to_path = ${filing.to.path} AND done = 0") catch { t => fail t.problem() }
     }
     fn measured(title: core.TitleId, m: core.Measured) -> () fails { arrtery.Problem } { note_measured(title, m) catch { t => fail t.problem() } }
 }
 
-@derive(sql.Row) struct FilingRow { id: u64, downloads: u64, payload: str, to_root: str, to_path: str, done: bool, rest: str }
+@derive(sql.Row) struct FilingRow { id: u64, download: u64, payload: str, to_root: str, to_path: str, done: bool, rest: str }
 fn FilingRow.filing(r: FilingRow) -> core.Filing fails { native.DbError } {
-    let d = doc_of<FilingDoc>(r.rest, "where a file of download ${r.downloads} goes")?
+    let d = doc_of<FilingDoc>(r.rest, "where a file of download ${r.download} goes")?
     let to = arrtery.Place { root: r.to_root.clone(), path: r.to_path.clone() }
     core.Filing {
-        download: core.DownloadId { n: r.downloads }, payload: r.payload.clone(), from: d.from.place(), to: to.clone(), bytes: d.bytes, may_move: d.may_move, file: if d.file is .Some(f) { .Some(f.file()) } else { .None },
+        download: core.DownloadId { n: r.download }, payload: r.payload.clone(), from: d.from.place(), to: to.clone(), bytes: d.bytes, may_move: d.may_move, file: if d.file is .Some(f) { .Some(f.file()) } else { .None },
         captions: if d.captions is .Some(c) { .Some(core.Track { id: core.TrackId { n: 0 }, file: core.FileId { n: 0 }, kind: track_of(c.kind), language: c.language.clone(), beside: .Some(to), for_sdh: c.for_sdh, foreign_only: c.foreign_only }) } else { .None },
         of: d.of.clone(), over: d.over, replaces: d.replaces.map({ f => f.file() }), done: r.done, probe: if d.probe is .Some(p) { .Some(p.probe()) } else { .None },
     }
@@ -130,18 +130,18 @@ fn here_of(units: Vec<core.UnitId>) -> Vec<core.Arrived> needs { native.Db } fai
 
 fn filings_of(download: core.DownloadId, payload: str) -> Vec<core.Filing> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Filing> = []
-    for r in native.rows<FilingRow>(sql"SELECT id, downloads, payload, to_root, to_path, done, rest FROM filing WHERE downloads = ${download.n} AND payload = $payload ORDER BY id")? { out.push(r.filing()?) }
+    for r in native.rows<FilingRow>(sql"SELECT id, download, payload, to_root, to_path, done, rest FROM filing WHERE download = ${download.n} AND payload = $payload ORDER BY id")? { out.push(r.filing()?) }
     out
 }
 fn begin_filings(all: Vec<core.Filing>, instead: Vec<core.Filing>) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        for f in instead { tx.run(sql"DELETE FROM filing WHERE downloads = ${f.download.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")? }
-        for f in all { tx.run(sql"INSERT INTO filing(downloads, payload, to_root, to_path, done, rest) VALUES (${f.download.n}, ${f.payload}, ${f.to.root}, ${f.to.path}, ${f.done}, ${std.json.encode(filing_doc(f))})")? }
+        for f in instead { tx.run(sql"DELETE FROM filing WHERE download = ${f.download.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")? }
+        for f in all { tx.run(sql"INSERT INTO filing(download, payload, to_root, to_path, done, rest) VALUES (${f.download.n}, ${f.payload}, ${f.to.root}, ${f.to.path}, ${f.done}, ${std.json.encode(filing_doc(f))})")? }
     }?
 }
 /// Whether what the books have at a place is still what something on its way there is to take the place of. True as well when nothing is.
 pub fn gives_way(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbError } {
-    let coming = native.rows<FilingRow>(sql"SELECT id, downloads, payload, to_root, to_path, done, rest FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0")?
+    let coming = native.rows<FilingRow>(sql"SELECT id, download, payload, to_root, to_path, done, rest FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0")?
     for r in coming { for x in r.filing()?.replaces {
         let there = native.first<PlaceRow>(sql"SELECT root, path FROM file WHERE id = ${x.id.n} AND title = ${x.title.n} AND bytes = ${x.bytes}")?
         if there is .Some(p) && core.same_place(at, arrtery.Place { root: p.root.clone(), path: p.path.clone() }) { return true }
@@ -149,13 +149,13 @@ pub fn gives_way(at: arrtery.Place) -> bool needs { native.Db } fails { native.D
     coming.is_empty()
 }
 /// `anyway`: also what nobody wants any more, as long as its title is there.
-fn welcome(download: core.DownloadId, anyway: bool) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM downloads o JOIN title t ON t.id = o.title WHERE o.id = ${download.n} AND t.removed IS NULL AND ($anyway OR NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
+fn welcome(download: core.DownloadId, anyway: bool) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM download o JOIN title t ON t.id = o.title WHERE o.id = ${download.n} AND t.removed IS NULL AND ($anyway OR NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
 fn finish_filing(f: core.Filing, stays: bool) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         // Asked in the same step: between a look and this somebody may have taken the title out.
         if !tx.value<bool>(welcome(f.download, stays))? { return false }
         // With what it did replace in the end, for whoever tells people after we were stopped.
-        let done = tx.run(sql"UPDATE filing SET done = 1, rest = ${std.json.encode(filing_doc(f))} WHERE downloads = ${f.download.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")?
+        let done = tx.run(sql"UPDATE filing SET done = 1, rest = ${std.json.encode(filing_doc(f))} WHERE download = ${f.download.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")?
         // Told twice, after we were stopped at a bad moment, it is still one file.
         if done.changed == 0 { return true }
         for old in f.replaces { tx.run(sql"DELETE FROM file WHERE id = ${old.id.n} AND title = ${old.title.n}")? }

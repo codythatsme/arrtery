@@ -54,7 +54,8 @@ pub enum Resolution {
 }
 
 impl Step {
-    pub const ALL: [Step; 7] = [Step::Owner, Step::Folders, Step::MediaServer, Step::Source, Step::Downloader, Step::Quality, Step::Subtitles];
+    pub const ALL: [Step; 7] =
+        [Step::Owner, Step::Folders, Step::MediaServer, Step::Source, Step::Downloader, Step::Quality, Step::Subtitles];
     pub fn place(self) -> usize {
         Step::ALL.iter().position(|s| *s == self).unwrap_or(Step::ALL.len())
     }

@@ -7,9 +7,9 @@ use crate::api::Failure;
 use crate::api::asks;
 use crate::api::types::Address;
 use crate::form::switch;
+use crate::model::{Corner, Model, Route, to_field};
 use crate::theme::Theme;
 use crate::theme::parts::Field;
-use crate::model::{Corner, Model, Route, to_field};
 use rune::{TextEdit, Tx, col};
 
 /// What somebody types here, before it is kept.
