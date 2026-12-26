@@ -8,6 +8,8 @@ import random
 import re
 import zoneinfo
 
+from . import namesakes
+
 DAY = 86400
 
 # key, title, year, minutes, language, country, genres, about, and then by name:
@@ -243,9 +245,9 @@ NOUN = "Ladder Lantern Umbrella Ledger Staircase Kettle Weather Orchard Signal T
 
 COUNTRIES = {"US": ("United States", "America/New_York"), "GB": ("United Kingdom", "Europe/London"), "DK": ("Denmark", "Europe/Copenhagen"),
              "FR": ("France", "Europe/Paris"), "JP": ("Japan", "Asia/Tokyo"), "DE": ("Germany", "Europe/Berlin"),
-             "SE": ("Sweden", "Europe/Stockholm"), "NO": ("Norway", "Europe/Oslo"), "ES": ("Spain", "Europe/Madrid")}
+             "SE": ("Sweden", "Europe/Stockholm"), "IL": ("Israel", "Asia/Jerusalem"), "CN": ("China", "Asia/Shanghai"), "NO": ("Norway", "Europe/Oslo"), "ES": ("Spain", "Europe/Madrid")}
 LANGUAGES = {"en": "English", "da": "Danish", "fr": "French", "ja": "Japanese", "de": "German", "sv": "Swedish", "no": "Norwegian",
-             "es": "Spanish"}
+             "es": "Spanish", "he": "Hebrew", "zh": "Chinese"}
 
 
 class Unit:
@@ -287,6 +289,9 @@ class Title:
         self.cast = ["{} {}".format(a, b) for a, b in zip(luck.sample(FIRST, 6), luck.sample(LAST, 6))]
         self.rating = round(luck.uniform(5.4, 8.9), 1)
         self.popular = round(luck.uniform(3, 90), 3)
+        self.votes = data.get("known", int(self.popular * 40))
+        if "known" in data:
+            self.popular = round(self.votes / 40, 3)
 
     def names(self):
         """Every name it goes by, without repeats."""
@@ -310,7 +315,7 @@ class Film(Title):
 class Show(Title):
     kind = "show"
     daily = web = network = scene_year = unknown_after = tmdb = pause = None      # pause: (season, after which episode, days)
-    type, time, specials, pairs, anime = "Scripted", "21:00", (), False, False
+    type, time, specials, pairs, anime, numbered = "Scripted", "21:00", (), False, False, False
 
     def __init__(self, number, data, birth):
         how = data.pop("tmdb", None)
@@ -342,7 +347,7 @@ class Show(Title):
                         tm = (int(self.day(at)[:4]), e)
                     elif how == "arcs":
                         tm = (1, absolute) if absolute <= 20 else (2, absolute - 20)
-                    self._add(s, e, next(names), at, absolute, tm)
+                    self._add(s, e, "Episode {}".format(e) if self.numbered else next(names), at, absolute, tm)
             for n, start in enumerate(self.specials, 1):
                 self._add(1, None, "Special: " + next(names), self._airs(start, 0, birth), None, (0, n), special=True)
         first = min(u.airs for u in self.units if u.airs)
@@ -410,8 +415,11 @@ class Catalogue:
         self.films = [Film(i, dict(d), birth) for i, d in enumerate(FILMS, 1)]
         self.shows = [Show(i, dict(d), birth) for i, d in enumerate(SHOWS, 1)]
         self.titles = self.films + self.shows
-        self.by_key = {t.key: t for t in self.titles}
-        self.units = {u.key: u for t in self.titles for u in t.units}
+        # Nobody has these but the lists. Their numbers begin far behind, so that the others keep theirs.
+        self.namesakes = [Film(i, dict(d), birth) for i, d in enumerate(namesakes.FILMS, 501)] + [Show(i, dict(d), birth) for i, d in enumerate(namesakes.SHOWS, 501)]
+        self.known = self.titles + self.namesakes
+        self.by_key = {t.key: t for t in self.known}
+        self.units = {u.key: u for t in self.known for u in t.units}
 
     def title(self, key):
         return self.by_key.get(key)
@@ -424,7 +432,7 @@ class Catalogue:
         """Best first. A name that contains every word matches; so does one with a typo or two."""
         import difflib
         want, found = plain(words), []
-        for t in self.titles:
+        for t in self.known:
             if kind and t.kind != kind:
                 continue
             best = 0.0
