@@ -493,12 +493,12 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
     let id = q.title.n
     let asks: Vec<Ask> = []
     for s in q.sources { for x in q.queries { asks.push(Ask { source: s, query: x.clone(), after: "" }) } }
-    let answered = false
+    let (answered, silent) = (false, false)
     for round in 0..PAGES {
         let heard = std.tasks.par_map(asks, { a => ask_one(a) })
         asks = []
         for h in heard {
-            let .Some(p) = h.page else { continue }
+            let .Some(p) = h.page else { silent = true; continue }
             answered = true
             Finds.add(id, p.offers.map({ o => Offered { source: h.ask.source, offer: o.clone(), at: Now.seconds() } }))
             if p.more != "" { asks.push(Ask { after: p.more.clone(), ..h.ask.clone() }) }
@@ -532,6 +532,7 @@ fn search(q: core.Search, ab: store.Abroad, all: Vec<store.Linked>) -> bool need
         if x.good { h = waiting_hunt(h, o.placed, a, u.id, now) } else {
             h.said = x.said
             h.until = x.until
+            if silent { h = h.half_done() }
             open.push(u.id)
         }
         hunts.push(h)
