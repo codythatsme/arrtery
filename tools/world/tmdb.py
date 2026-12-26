@@ -97,7 +97,7 @@ class Tmdb:
         if t.kind == "film":
             out.update({"title": t.title, "original_title": t.original, "release_date": self.world.day(t.cinema), "video": False})
         else:
-            out.update({"name": t.english or t.title, "original_name": t.original, "first_air_date": t.premiered, "origin_country": [t.country]})
+            out.update({"name": t.abroad or t.english or t.title, "original_name": t.original, "first_air_date": t.premiered, "origin_country": [t.country]})
         if say:
             out["media_type"] = "movie" if t.kind == "film" else "tv"
         return out

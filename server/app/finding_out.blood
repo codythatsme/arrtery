@@ -52,6 +52,14 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
             if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
         }
     }
+    if w.kind == .Show && Catalogues.second() != "" {
+        for i in 0..std.num.min(fields.len(), 2) {
+            let f = fields[i].clone()
+            if f.guess.title == "" || !by_other_names(mut f, lead)? { continue }
+            if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+            fields[i] = f
+        }
+    }
     let said = ""
     let likely: Vec<arrtery.Found> = []
     for f in fields {
@@ -79,6 +87,24 @@ fn vouch(mut f: Field, m: Met) -> () {
     f.hopefuls.push(core.Hopeful { name: m.found.name.clone(), aliases, country: m.found.country.clone(), vouched: true })
 }
 
+/// The list in charge knows a show by the name it has at home, and somebody has it under the one it has here. The second list knows
+/// both, and the number by which the first one finds it. True: there are some more.
+fn by_other_names(mut f: Field, lead: str) -> bool needs { Catalogues } fails { arrtery.Snag } {
+    let (more, asked) = (false, 0u64)
+    // When it has trouble the question is asked without it.
+    for x in Catalogues.search_second(f.guess.title) ?? [] {
+        if asked >= MOST_BY_OTHER_NAMES || !core.may_be_called(x.name, f.guess) { continue }
+        asked += 1
+        let .Some(m) = told_of(.Show, x.name.ids, lead)? else { continue }
+        if f.all.any({ o => o.found.name.ids.any({ p => m.found.name.ids.contains(p) }) }) { continue }
+        f.all.push(m.clone())
+        f.hopefuls.push(core.Hopeful { name: m.found.name.clone(), aliases: [x.name.title.clone()], country: m.found.country.clone(), known_as: x.name.title.clone() })
+        more = true
+    }
+    more
+}
+const MOST_BY_OTHER_NAMES: u64 = 3
+
 /// Asks the list for all it knows of those that are in question, one after the other, for as long as it may settle anything.
 fn weigh_up(w: Wonder, sayings: Vec<core.Saying>, lead: str, mut f: Field) -> core.Pick needs { Catalogues } fails { arrtery.Snag } {
     while core.worth_asking(w.kind, f.guess, f.hopefuls) is .Some(i) {
@@ -87,6 +113,7 @@ fn weigh_up(w: Wonder, sayings: Vec<core.Saying>, lead: str, mut f: Field) -> co
         let .Some(x) = f.all[i].facts.clone() else { continue }
         let h = f.hopefuls[i].clone()
         h.aliases = x.aliases.map({ a => a.title.clone() })
+        if h.known_as != "" { h.aliases.push(h.known_as.clone()) }
         if h.country == "" { h.country = x.country.clone() }
         if w.kind == .Film { h.misfit = !may_last(w.videos, x.minutes) } else {
             let units = as_volume(x).units

@@ -92,6 +92,14 @@ class ByWhatThereIs(Names):
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.known().get("The Attic", {}).get(("The Attic of Marsh Manor", 2020)) == len(second), what="the last one to be known")
 
+    def test_a_show_that_has_another_name_at_home(self):
+        """TVmaze knows it as Nordmere and by nothing else. TMDB calls it The Northern Lake, and knows both numbers."""
+        made = self.lay(self.tv, "nordmere", under("The Northern Lake (1996)"))
+        self.choose()
+        self.settled()
+        self.assertEqual((self.asked(), self.known()), ({}, {"The Northern Lake (1996)": {("Nordmere", 1996): len(made)}}))
+        self.no_strangers()
+
     def test_what_nobody_can_know_is_asked(self):
         self.lay(self.films, "quiet-ferry-one", "The Quiet Ferry (2011)/film.mkv")
         self.lay(self.tv, "lamp-street-us", "Lamp Street/Season {s}/{e:02d}.mkv", seasons=[1])

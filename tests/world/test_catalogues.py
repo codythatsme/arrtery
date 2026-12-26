@@ -43,6 +43,12 @@ class Tmdb(WorldCase):
     def test_a_name_with_its_accents_apart_is_not_found(self):
         self.assertEqual([self.tmdb("/search/movie", query=unicodedata.normalize(how, "Déjà Lune"))["total_results"] for how in ("NFC", "NFD")], [1, 0])
 
+    def test_a_show_by_the_name_it_has_abroad(self):
+        s, = self.tmdb("/search/tv", query="The Northern Lake")["results"]
+        self.assertEqual((s["name"], s["first_air_date"][:4], s["origin_country"]), ("The Northern Lake", "1996", ["NO"]))
+        self.assertEqual(self.tmdb("/tv/{}".format(s["id"]), append_to_response="external_ids")["external_ids"]["tvdb_id"], self.control("titles/nordmere")["tvdb"])
+        self.assertEqual(self.ask("/at/api.tvmaze.com/search/shows?q=The+Northern+Lake").json, [])
+
     def test_a_foreign_film(self):
         f = self.tmdb("/search/movie", query="鯨の郵便局")["results"][0]
         self.assertEqual((f["title"], f["original_title"], f["original_language"]), ("The Whale Post Office", "鯨の郵便局", "ja"))

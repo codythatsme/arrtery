@@ -4,7 +4,7 @@ Nobody posts them, and `/world/titles` does not list them, but `/world/titles/<k
 folder with `files`: `./dev world files folder=… title=attic-fernside as="The Attic/Season {s:02d}/The Attic - S{s:02d}E{e:02d} - {q}.mkv"`.
 """
 
-# As in catalogue.py. `known`: how many people know a film, as TMDB counts votes. `numbered`: the list knows no names of its episodes.
+# As in catalogue.py. `known`: how many people know a film, as TMDB counts votes. `abroad`: a name that only TMDB has. `numbered`: the list knows no names of its episodes.
 FILMS = [
     # Two with one name from one year: one that everybody has seen, and somebody's nine minutes.
     dict(key="glass-orchard", title="The Glass Orchard", year=2016, minutes=116, known=21000, genres=["Science Fiction"], about="Apples that nobody can drop."),
@@ -47,5 +47,7 @@ SHOWS = [
     dict(key="slow-lamps-2099", title="Slow Lamps 2099", minutes=50, genres=["Science-Fiction"], web="Fernway+", seasons=[4], first=["2025-02-03"], every=7, status="Ended", about="They are still slow."),
     # A list knows it by the name it has at home, and by no other. A media server that somebody set right has the number of it.
     dict(key="riksby", title="Riksby", minutes=60, language="da", country="DK", genres=["Drama"], network="Kanal Fjord", seasons=[4, 4], first=["1994-11-24", "1997-10-03"], every=7, status="Ended", about="A hospital that was built on a bog."),
+    # The same, but TMDB knows what it is called abroad.
+    dict(key="nordmere", title="Nordmere", abroad="The Northern Lake", minutes=58, language="no", country="NO", genres=["Drama"], network="Kanal Fjord", seasons=[6], first=["1996-01-14"], every=7, status="Ended", about="A lake that is on no map."),
     dict(key="ward-2025", title="The Ward", minutes=60, genres=["Drama"], network="Meridian Six", seasons=[6], first=["2025-03-02"], every=7, status="Ended", about="A hospital that was not."),
 ]

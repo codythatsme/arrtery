@@ -272,7 +272,7 @@ class Unit:
 
 class Title:
     kind = "film"
-    original = english = romaji = None
+    original = english = romaji = abroad = None
     language, country = "en", "US"
     aliases = ()
 
@@ -436,7 +436,7 @@ class Catalogue:
             if kind and t.kind != kind:
                 continue
             best = 0.0
-            for n in map(plain, t.names()):
+            for n in map(plain, t.names() + [t.abroad] * bool(t.abroad)):
                 if n == want:
                     score = 1.0
                 elif want and all(w in n.split() or n.startswith(want) for w in want.split()):

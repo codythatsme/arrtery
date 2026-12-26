@@ -8,6 +8,8 @@ pub shareable service Catalogues {
     /// Who else is asked how the episodes of a show are counted. "": nobody, because arrtery has no key for them.
     fn second() -> str
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag }
+    /// Shows that the second list knows by this name. It may know one by the name it has in another country.
+    fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Snag }
     /// `.None`: `catalogue` has no such title.
     fn facts(catalogue: str, name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag }
     /// The same for somebody who waits for it.
@@ -20,9 +22,16 @@ const FOR_A_TASK_S: u64 = 300
 /// The connected ones. `home`: arrtery's own folder.
 pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside, Now, Bell, std.sys.Fs, std.sys.Random } {
     fn lead(kind: arrtery.Kind) -> str { catalogue_of(kind) }
-    fn second() -> str { if Brought.tmdb() != "" || (key_of_ours("tmdb") ?? "") != "" { "tmdb" } else { "" } }
+    fn second() -> str { if (key_of_second() ?? "") != "" { "tmdb" } else { "" } }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
         match look_up(catalogue_of(kind), home, .Search { kind, words: words.clone() }, FOR_A_TASK_S)? {
+            .Found { all } => all.clone()
+            .Facts { .. } => []
+        }
+    }
+    fn search_second(words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+        if (key_of_second() ?? "") == "" { return [] }
+        match look_up("tmdb", home, .Search { kind: .Show, words: words.clone() }, FOR_A_TASK_S)? {
             .Found { all } => all.clone()
             .Facts { .. } => []
         }
@@ -35,6 +44,8 @@ pub layer Catalogues.Connected(home: str): Catalogues needs { native.Db, Outside
     }
 }
 
+/// The second list is asked with a key only.
+fn key_of_second() -> str needs { native.Db, Brought } fails { native.DbTrouble } { if Brought.tmdb() != "" { Brought.tmdb() } else { key_of_ours("tmdb")? } }
 /// The key that the owner gave for this one.
 fn key_of_ours(part: str) -> str needs { native.Db } fails { native.DbTrouble } {
     let .Some(c) = store.connections()?.find({ c => c.connection.part == part }) else { return "" }
@@ -92,6 +103,7 @@ fn look_up(part: str, home: str, q: Question, within_s: u64) -> Reply needs { na
 pub layer Catalogues.Only(name: str): Catalogues needs { arrtery.Catalogue } {
     fn lead(_kind: arrtery.Kind) -> str { name.clone() }
     fn second() -> str { "" }
+    fn search_second(_words: str) -> Vec<arrtery.Found> { [] }
     fn search(kind: arrtery.Kind, words: str) -> Vec<arrtery.Found> fails { arrtery.Snag } { arrtery.Catalogue.search(words, kind)? }
     fn facts(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
     fn facts_now(_catalogue: str, about: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { arrtery.Catalogue.facts(about)? }
