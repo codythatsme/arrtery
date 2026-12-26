@@ -14,6 +14,7 @@ const RECOGNITION: u32 = 29
 const RECOGNISE: u32 = 30
 const REST: u32 = 31
 const FIND: u32 = 32
+const NOT_IT: u32 = 79
 // Slow: one asks somebody outside, the other a disk.
 const FIND_ONE: u32 = 80
 const TAKE_OUT: u32 = 81
@@ -46,6 +47,7 @@ fn library_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Post, "/api/titles/{id}/want", WANT, SHORT)?
     b.add_with_plan(.Put, "/api/titles/{id}/quality", CHOOSE, SHORT)?
     b.add_with_plan(.Post, "/api/titles/{id}/match", MATCH, SHORT)?
+    b.add_with_plan(.Post, "/api/titles/{id}/not-it", NOT_IT, SHORT)?
     b.add_with_plan(.Get, "/api/posters/{id}", POSTER, SHORT)?
     b.add_with_plan(.Get, "/api/news", NEWS, SHORT)?
     b.add_with_plan(.Get, "/api/overview", OVERVIEW, SHORT)?
@@ -65,6 +67,7 @@ fn library_answers(route: u32, req: http.Request, home: str) -> Option<http.Resp
         WANT => .Some(want(req)?)
         CHOOSE => .Some(choose(req)?)
         MATCH => .Some(match_name(req)?)
+        NOT_IT => .Some(not_it(req)?)
         POSTER => .Some(poster(req.param(0) ?? "", home, req.header("If-None-Match") ?? "")?)
         NEWS => .Some(news(req)?)
         OVERVIEW => .Some(overview()?)
@@ -201,8 +204,29 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Looking, Roots, D
         id: id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(id.n, f.poster != ""), about: f.title.about.clone(), minutes: f.title.minutes, ended: f.title.ended
         ids: pairs_said(f.title.name.ids), status: s.is.text(), said: if s.is == .Here && s.here < s.units { some_text(s.said) } else { worth_saying(s.is, s.said) }, here: s.here + s.suspect, of: s.units, bytes
         want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: OwnQuality { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
+        folders: own_folders_said(f, store.videos_waiting(id)?, roots)
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })
+}
+/// Where in its root the videos of a title are that arrtery took for it: the folder that is about it, or a video that lies among
+/// others. What arrtery fetched as just this is none of them.
+struct OwnFolder { path: str, videos: Vec<core.Entry> }
+fn own_folders(f: store.Folio, waiting: Vec<core.Entry>) -> Vec<OwnFolder> {
+    let kind = f.title.name.kind
+    let all = f.around.files.filter({ x => x.order is .None && x.place.root == store.root_of(kind) }).map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } })
+    all.append_cloned(waiting)
+    let out: Vec<OwnFolder> = []
+    for x in all {
+        let folder = core.home_around(kind, x.path)
+        let path = if folder == "" { x.path.clone() } else { folder }
+        if out.find_index({ h => h.path == path }) is .Some(i) { out[i].videos.push(x.clone()) } else { out.push(OwnFolder { path, videos: [x.clone()] }) }
+    }
+    out.sort_by({ (a: OwnFolder, b: OwnFolder) -> Ordering => a.path.cmp(b.path) })
+    out
+}
+fn own_folders_said(f: store.Folio, waiting: Vec<core.Entry>, roots: Vec<store.Root>) -> Vec<OwnFolderSaid> {
+    let .Some(r) = roots.find({ r => r.id == store.root_of(f.title.name.kind) }) else { return [] }
+    own_folders(f, waiting).map({ h => OwnFolderSaid { path: "${r.path}/${h.path}", videos: h.videos.len() } })
 }
 /// What is unclear about a title. The videos of one season were named by the same hand, so they are one question, and those with
 /// the most videos come first.
@@ -395,6 +419,23 @@ fn match_name(req: http.Request) -> http.Response needs { native.Db, Finds, Erra
     Errands.wake(.Reader)
     Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "orders", "questions"])
     done()
+}
+
+@derive(std.Json) struct NotItAsked { path: str }
+/// The owner says that a folder of this title is something else. It becomes a question, and nobody but them answers it.
+fn not_it(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, Now } fails { native.DbTrouble, No } {
+    let id = id_in(req)?
+    let a = body_of<NotItAsked>(req)?
+    let f = store.folio(id)? ?? { fail no_title() }
+    if f.removed { fail no_title() }
+    let root = store.root_of(f.title.name.kind)
+    let top = if store.roots()?.find({ r => r.id == root }) is .Some(r) { "${r.path}/" } else { "" }
+    let gone = No { status: 409, code: "gone", said: "arrtery has nothing in that folder that it took for ${f.title.name.title}.", field: "path" }
+    let hall = own_folders(f, store.videos_waiting(id)?).find({ h => a.path == "$top${h.path}" }) ?? { fail gone }
+    let .Some(n) = store.something_else(id, root, hall.videos, "You said that “${core.name_of(hall.path)}” is not ${core.with_year(f.title.name)}.", Now.seconds())? else { fail gone }
+    Errands.wake(.Reader)
+    Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "news", "orders", "wants"])
+    answer(Asked { id: n })
 }
 
 /// Files go first and the record of them last. Stopped in between, the title is still there and can be taken out again.

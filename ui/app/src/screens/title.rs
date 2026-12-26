@@ -233,6 +233,14 @@ fn more(l: &Look, t: &TitleDetail) -> El {
         .child_if(
             seen.then(|| line("watched", "Who watched it", "And when, and how far they got".into(), Route::Watching(Whose::Title(id)))),
         )
+        .child_if((!t.folders.is_empty()).then(|| {
+            let second = if t.title.kind == Kind::Film {
+                "When arrtery took another film for this one"
+            } else {
+                "When arrtery took another show for this one"
+            };
+            line("not-it", "It is something else", second.into(), Route::TitleNotIt(id))
+        }))
         .child(line("remove", "Remove it from the library", files, Route::TitleRemove(id)))
         .child(hair(l))
 }

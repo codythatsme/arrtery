@@ -312,6 +312,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w.unclear = [u for u in w.unclear if str(u["id"]) != bits[1] and u["folder"] not in whole]
                 return self.json({})
             return self.json(w.recognition())
+        if way == "POST" and bits[0] == "titles" and bits[2:] == ["not-it"]:
+            page = example("title.film.json" if bits[1] == "14" else "title.json")
+            w.unclear = [{"id": 90, "kind": page["kind"], "name": ask["path"].rsplit("/", 1)[-1], "path": ask["path"], "videos": next(f["videos"] for f in page["folders"] if f["path"] == ask["path"]), "files": [], "folder": None,
+                          "said": "You said that “{}” is not {} ({}).".format(ask["path"].rsplit("/", 1)[-1], page["title"], page["year"]), "guesses": w.find("moth", page["kind"])}]
+            return self.json({"id": 90})
         if bits == ["find"]:
             return self.json({"looking": False, "found": w.find(query.get("words", ""), query.get("kind")), "snag": None})
         if bits[0] == "find":

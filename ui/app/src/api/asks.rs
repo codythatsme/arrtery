@@ -409,6 +409,10 @@ pub fn set_own_quality(id: u64, quality: Option<Choice>) -> Ask<Done> {
 pub fn remove_title(id: u64, files_too: bool) -> Ask<Done> {
     ask(Method::Delete, format!("/api/titles/{id}?files={}", if files_too { "delete" } else { "keep" }), None)
 }
+/// What is in this folder is something else. The answer is the number of the question that is left of it.
+pub fn not_it(id: u64, folder: &str) -> Ask<Asked> {
+    post(format!("/api/titles/{id}/not-it"), json!({"path": folder}))
+}
 pub fn offers(unit: u64) -> Ask<Offers> {
     get(format!("/api/units/{unit}/offers"))
 }

@@ -160,8 +160,10 @@ answers! {
         #[serde(flatten)] title: TitleRef,
         about: String, minutes: u32, ended: bool, ids: Vec<Pair>, status: Status, said: Option<String>, here: u32, of: u32,
         bytes: u64, want: String, asked_by: Vec<String>, quality: OwnQuality, languages: OwnLanguages, unsure: Vec<Doubts>,
-        unit: Option<Unit>, seasons: Vec<Season>,
+        folders: Vec<OwnFolder>, unit: Option<Unit>, seasons: Vec<Season>,
     }
+    /// Where its videos lie that arrtery took for it, and did not fetch as this.
+    OwnFolder { path: String, videos: u64 }
     Pair { key: String, value: String }
     OwnQuality { look: Look, size: Size, own: bool }
     OwnLanguages { subtitles: Vec<String>, own: bool }

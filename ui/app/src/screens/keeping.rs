@@ -6,7 +6,7 @@ use super::page::{Page, missing, sheet, soon};
 use crate::api::asks;
 use crate::api::types::*;
 use crate::form::Maybe;
-use crate::look::parts::{Button, Loud, beat, chip, chips, dots, empty, hair, notice, sign};
+use crate::look::parts::{Button, Loud, answer, answers, beat, chip, chips, dots, empty, hair, notice, sign};
 use crate::look::{Look, icons};
 use crate::model::{Model, Route};
 use crate::words;
@@ -22,6 +22,7 @@ pub fn view(m: &Model, l: &Look, now: i64) -> El {
         Some(t) => match m.route {
             Route::TitleQuality(_) => quality(m, l, t),
             Route::TitleRemove(_) => remove(m, l, t),
+            Route::TitleNotIt(_) => not_it(m, l, t),
             Route::Copies(_, unit) => copies(m, l, t, unit, now),
             _ => return col(),
         },
@@ -163,6 +164,62 @@ fn remove(m: &Model, l: &Look, t: &TitleDetail) -> Page {
         });
     }
     Page { key: "remove".into(), ask: format!("Remove {}?", t.title.title), why: String::new(), body, main: None, skip: None }
+}
+
+impl Model {
+    /// A folder is another film or show than arrtery took it for. The question what it is comes next, like any other.
+    fn not_it(&mut self, id: u64, folder: &str) {
+        if self.asking.busy {
+            return;
+        }
+        self.asking.busy = true;
+        let from = self.route.clone();
+        let done = move |m: &mut Model, q: Asked, tx: &mut Tx| {
+            m.asking.busy = false;
+            m.say("Good to know. Then what is it?", tx);
+            m.title.remove(&id);
+            // The question is there before its page is, so that no other is asked in its place meanwhile.
+            m.tell(
+                asks::recognition(),
+                move |m, all: Recognition, tx| {
+                    m.recognition.value = Some(all);
+                    if m.route == from {
+                        m.go_ask(format!("folder-{}", q.id), tx);
+                    }
+                },
+                |_| {},
+            );
+        };
+        self.tell(asks::not_it(id, folder), done, |m| m.asking.busy = false);
+    }
+}
+
+fn not_it(m: &Model, l: &Look, t: &TitleDetail) -> Page {
+    let id = t.title.id;
+    let film = t.title.kind == Kind::Film;
+    let is = words::with_year(&t.title);
+    let list = t.folders.iter().enumerate().map(|(i, f)| {
+        let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_owned();
+        let second = format!("{}. {}", words::count(f.videos as i64, "video"), f.path);
+        let path = f.path.clone();
+        answer(l, format!("folder-{i}"), &name, Some(&second), move |m: &mut Model| m.not_it(id, &path))
+    });
+    let body = if t.folders.is_empty() {
+        empty(l, "There is nothing to choose.", "Whatever is here arrtery fetched as just this.")
+    } else {
+        let mut body = col().w_full().gap(20.0).child(answers(l, "Which one is something else?", list.collect::<Vec<_>>()));
+        if m.asking.busy {
+            body = body.child(dots(l.c.soft));
+        }
+        body.child(l.small("The files stay where they are and keep their names."))
+    };
+    let what = if film { "another film" } else { "another show" };
+    let why = if t.folders.len() == 1 {
+        format!("If this is {what}, press it. arrtery asks which one, and remembers what you say.")
+    } else {
+        format!("Press the one that is {what}. arrtery asks which one it is, and remembers what you say.")
+    };
+    Page { key: "not-it".into(), ask: format!("Not {is}?"), why, body, main: None, skip: None }
 }
 
 /// Every copy that was found of one unit, with why it is or is not the one, and a way to take it all the same.

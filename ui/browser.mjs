@@ -831,6 +831,26 @@ if (real) {
     await p.see('Nothing left to ask.');
   });
 
+  // arrtery took a film for the one that everybody knows. On its page somebody says so, and then what it is.
+  plays['something-else'] = () => visit({ size: [390, 844], touch: true }, async (p) => {
+    await signIn(p);
+    await p.press('Library', 'link');
+    await p.see('titles are in your library.');
+    await p.press(await named(p, 'The Lodge Keeper'), 'link');
+    await p.see('Ready to watch');
+    await p.press(await named(p, 'It is something else', 'link'), 'link');
+    await p.see('Not The Lodge Keeper (2014)?');
+    await p.picture('real-not-it');
+    await p.press(await named(p, 'The Lodge Keeper (2014). 1 video'), 'button');
+    await p.see('Which film is this?');
+    await p.see('You said that “The Lodge Keeper (2014)” is not The Lodge Keeper (2014).');
+    await p.see('is not The Lodge Keeper (2014). The Lodge Keeper 2014');
+    await p.picture('real-what-then');
+    await p.press(await named(p, 'The Lodge Keeper 2014'), 'button');
+    await p.see('The Lodge Keeper it is.');
+    await p.see('Nothing left to ask.');
+  });
+
   // On a phone, while a friend watches: who that is, and what two others would like.
   plays.company = () => visit({ size: [390, 844], touch: true, dark: true }, async (p) => {
     await signIn(p);
