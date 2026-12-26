@@ -347,7 +347,12 @@ int32_t ndk_copy_end(uint64_t h, int32_t keep) {
             if (keep == 1) e = settle(k->out);
         }
     }
-    if (!keep || e) unlink(k->to);
+    if (!keep || e) {
+        /* A share does not delete what is still open. */
+        close(k->out);
+        k->out = -1;
+        unlink(k->to);
+    }
     end(k);
     return e ? bad(e) : 0;
 }
