@@ -291,9 +291,9 @@ test "when its connection is taken away, one that cannot go keeps no others, and
                 write_kept("c1", Kept { id: id.clone(), title: "x", seq: n, stage: "done", folder: "x.[$id]" })?
                 for name in ["film.mkv", "film.srt"] { arrtery.Bench.close(arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "x.[$id]/$name" }, 5)?) }
             }
-            arrtery.Bench.close(arrtery.Bench.open(coming("c1", "c").below(IN).below("half.rar"), 5)?)
+            arrtery.Bench.close(arrtery.Bench.open(coming("c1", "k1-3").below(IN).below("half.rar"), 5)?)
             for _ in 0..2u64 {
-                let went = (try clear_after(servers([]))) is .Ok(_)
+                let went = (try clear_after(of_k1())) is .Ok(_)
                 seen.push("$went ${std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }}")
                 has_open(disk, [])
             }
@@ -301,5 +301,26 @@ test "when its connection is taken away, one that cannot go keeps no others, and
         std.sync.Shared.release_mutex(move disk)
         r?
         assert seen == ["false Home/c1/a/order, Home/c1/b/order, Work/x.[a]/film.mkv", "true "]
+    }
+}
+test "when its connection is taken away, what another arrtery fetches in the same folder stays" {
+    provide { std.sys.Clock.Live } {
+        let disk = std.sync.Shared.new_mutex(arrtery.PretendDisk.new())
+        let seen: Vec<str> = []
+        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+            for (n, id) in [(1u64, "k1-1"), (2, "hand-5")] { write_kept("c1", Kept { id: id.clone(), title: "x", seq: n })? }
+            // Of the second one nothing is written down any more, and it has our name. What was put there by hand has nobody's.
+            for id in ["k1-1", "k1-7", "hand-5", "hand-6", "k2-1", "k11-1"] { arrtery.Bench.close(arrtery.Bench.open(coming("c1", id).below(IN).below("half.rar"), 5)?) }
+            for name in [TRYING, ".DS_Store"] { arrtery.Bench.close(arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "$COMING/c1/$name" }, 5)?) }
+            for _ in 0..2u64 {
+                clear_after(of_k1())?
+                seen.push(std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") })
+                // Then the others are done as well.
+                for id in ["hand-6", "k2-1", "k11-1"] { arrtery.Bench.remove(coming("c1", id))? }
+            }
+        } }
+        std.sync.Shared.release_mutex(move disk)
+        r?
+        assert seen == ["Work/coming/c1/.DS_Store, Work/coming/c1/hand-6/in/half.rar, Work/coming/c1/k11-1/in/half.rar, Work/coming/c1/k2-1/in/half.rar", ""]
     }
 }

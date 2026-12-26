@@ -270,7 +270,7 @@ class OnAShare(Ours):
         half = lambda: [f for d, _, files in os.walk(self.tv) for f in files if f.endswith(".part")]
         self.eventually(lambda: half() == [] and self.left() == [], what="all of it to go")
 
-    def test_what_could_not_go_goes_after_a_restart_when_its_disk_is_there_and_nothing_else_does(self):
+    def test_what_could_not_go_goes_after_a_restart_when_its_disk_is_there_and_nothing_of_others_ever_does(self):
         self.server.somebody_has("part04")
         self.an_episode()
         (one,) = self.eventually(lambda: len(self.left()) == 1 and self.left())
@@ -294,6 +294,12 @@ class OnAShare(Ours):
         os.rename(away, self.films)
         self.eventually(lambda: one not in self.left() or not self.world("clock", advance="1m"), wait=30, every=1, what="it to go")
         time.sleep(1)
+        self.assertEqual(sorted(os.path.relpath(os.path.join(work, f), coming) for f in self.left()), theirs)
+        # Nor does it when the downloader is taken away.
+        own = os.path.join(self.server.home, "parts", "usenet", os.path.basename(coming))
+        self.assertTrue(os.path.isdir(own))
+        self.api("DELETE", "/api/connections/{}".format(self.ids["sabnzbd"]))
+        self.eventually(lambda: not os.path.exists(own), what="all that is ours to go")
         self.assertEqual(sorted(os.path.relpath(os.path.join(work, f), coming) for f in self.left()), theirs)
 
     def test_one_that_never_goes_is_said_on_the_page_of_the_downloader(self):
