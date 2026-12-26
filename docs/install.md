@@ -46,7 +46,7 @@ docker compose up -d
 - `read_only: true` works: arrtery writes to `/config` and `/media` and nowhere else.
 - To type a command, put it behind `docker exec arrtery`, for example `docker exec arrtery arrtery check`.
 
-**A newer version:** `docker compose pull`, then `docker compose up -d`.
+**A newer version:** `docker compose pull`, then `docker compose up -d`. [More about it](#a-newer-version).
 
 ## Linux, without Docker
 
@@ -67,7 +67,7 @@ sudo ~/.local/bin/arrtery service install
 
 That shows the unit for systemd that it would write, asks, and starts it. It runs as you and not as root, because it has to read and write your films. `--user NAME` takes somebody else. With [a proxy](https.md) in front, add `--address 127.0.0.1`, and only that machine can reach it.
 
-**A newer version:** the first command again, then `sudo systemctl restart arrtery`.
+**A newer version:** *Update* in Settings, About. Or the first command again, then `sudo systemctl restart arrtery`. [More about it](#a-newer-version).
 
 ## A Mac
 
@@ -82,13 +82,36 @@ curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh
 - macOS asks once whether arrtery may look at a disk, a network folder or your Downloads. Say yes. Without it the folder looks empty, and arrtery takes the disk to be away.
 - When you download the archive with a browser instead, macOS keeps it from starting, because nobody has paid Apple to vouch for it. The command above does not have that trouble.
 
-**A newer version:** the first command again, then `launchctl kickstart -k gui/$(id -u)/arrtery`.
+**A newer version:** *Update* in Settings, About. Or the first command again, then `launchctl kickstart -k gui/$(id -u)/arrtery`. [More about it](#a-newer-version).
 
 ## The first time
 
 Open <http://localhost:4747>, or the address of the machine with `:4747` behind it, **within an hour** after it starts, and choose a name and a password. After that hour nobody can make it theirs, and it has to be started again. Then it asks one thing at a time: folders, media server, where to search, what downloads, how good it should look, subtitles.
 
 From outside your home, or on a phone, it needs [https in front](https.md).
+
+## A newer version
+
+Settings, About says when there is one, once *Check for updates* is on there. Until then arrtery never asks GitHub.
+
+**With the button.** *Update* downloads the newer version, compares its checksum, and tries it on a copy of your database. Then arrtery waits until no file is being moved, and restarts as the new version. Downloads go on where they were. When the new version does not start, or stops three times within its first minute, the one before comes back with the database it had, and Settings says why.
+
+Only the owner can do it, signed in, and not a program with a key. The button is there when `install.sh` put arrtery where it is and arrtery may write there. Where it is missing, the same page names the commands. That is so in Docker, and for a service when root installed arrtery.
+
+**With a command or in Docker.** The new version is used from the next start.
+
+**The database** is upgraded when the newer version starts. Before that it is copied, into `arrtery-<day>-before-<version>.db` beside the [backups](backup.md). An upgrade that breaks off, for want of room or of power, changes nothing: the version before still works with it.
+
+**Back to an earlier version.** An older arrtery refuses a database that a newer one has upgraded, and leaves it as it is. So put the copy from before back as well:
+
+```sh
+sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
+curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --version 0.1.0
+~/.local/bin/arrtery restore ~/.arrtery/backups/arrtery-2026-12-25-before-0.2.0.db
+sudo systemctl start arrtery            # a Mac: ~/.local/bin/arrtery service install
+```
+
+In Docker, name the version in `compose.yaml` in place of `latest`, and [put the copy back](backup.md#putting-one-back) with that one. What arrtery learned since the upgrade is not in the copy.
 
 ## Beside other programs
 
