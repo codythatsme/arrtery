@@ -204,29 +204,32 @@ fn title(id: core.TitleId) -> http.Response needs { native.Db, Looking, Roots, D
         id: id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(id.n, f.poster != ""), about: f.title.about.clone(), minutes: f.title.minutes, ended: f.title.ended
         ids: pairs_said(f.title.name.ids), status: s.is.text(), said: if s.is == .Here && s.here < s.units { some_text(s.said) } else { worth_saying(s.is, s.said) }, here: s.here + s.suspect, of: s.units, bytes
         want: want_said(f.around.wants), asked_by: store.askers(id.n)?, quality: OwnQuality { look: look_said(.Some(q.look)), size: q.size.text(), own: f.title.choice.is_some() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
-        folders: own_folders_said(f, store.videos_waiting(id)?, roots)
+        folders: own_folders_said(f, store.videos_waiting(id)?, roots)?
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })
 }
-/// Where in its root the videos of a title are that arrtery took for it: the folder that is about it, or a video that lies among
-/// others. What arrtery fetched as just this is none of them.
+/// Where in its root the videos of a title are that arrtery took for it: the folder that is about it. Where that holds something else too,
+/// or they lie loose, the first of those that go together there. What arrtery fetched as just this is none of them.
 struct OwnFolder { path: str, videos: Vec<core.Entry> }
-fn own_folders(f: store.Folio, waiting: Vec<core.Entry>) -> Vec<OwnFolder> {
+fn own_folders(f: store.Folio, waiting: Vec<core.Entry>) -> Vec<OwnFolder> needs { native.Db } fails { native.DbTrouble } {
     let kind = f.title.name.kind
     let all = f.around.files.filter({ x => x.order is .None && x.place.root == store.root_of(kind) }).map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } })
     all.append_cloned(waiting)
+    all.sort_by({ (a: core.Entry, b: core.Entry) -> Ordering => a.path.cmp(b.path) })
     let out: Vec<OwnFolder> = []
-    for x in all {
-        let folder = core.home_around(kind, x.path)
-        let path = if folder == "" { x.path.clone() } else { folder }
-        if out.find_index({ h => h.path == path }) is .Some(i) { out[i].videos.push(x.clone()) } else { out.push(OwnFolder { path, videos: [x.clone()] }) }
+    for b in core.bands_of(kind, all) {
+        let videos = b.videos.clone()
+        videos.append_cloned(b.beside)
+        let .Some(first) = videos.get_cloned(0) else { continue }
+        let own = b.folder != "" && b.name == "" && !store.is_shared(store.root_of(kind), b.folder, f.title.id)?
+        out.push(OwnFolder { path: if own { b.folder.clone() } else { first.path.clone() }, videos })
     }
     out.sort_by({ (a: OwnFolder, b: OwnFolder) -> Ordering => a.path.cmp(b.path) })
     out
 }
-fn own_folders_said(f: store.Folio, waiting: Vec<core.Entry>, roots: Vec<store.Root>) -> Vec<OwnFolderSaid> {
+fn own_folders_said(f: store.Folio, waiting: Vec<core.Entry>, roots: Vec<store.Root>) -> Vec<OwnFolderSaid> needs { native.Db } fails { native.DbTrouble } {
     let .Some(r) = roots.find({ r => r.id == store.root_of(f.title.name.kind) }) else { return [] }
-    own_folders(f, waiting).map({ h => OwnFolderSaid { path: "${r.path}/${h.path}", videos: h.videos.len() } })
+    own_folders(f, waiting)?.map({ h => OwnFolderSaid { path: "${r.path}/${h.path}", videos: h.videos.len() } })
 }
 /// What is unclear about a title. The videos of one season were named by the same hand, so they are one question, and those with
 /// the most videos come first.
@@ -431,7 +434,7 @@ fn not_it(req: http.Request) -> http.Response needs { native.Db, Errands, Bell, 
     let root = store.root_of(f.title.name.kind)
     let top = if store.roots()?.find({ r => r.id == root }) is .Some(r) { "${r.path}/" } else { "" }
     let gone = No { status: 409, code: "gone", said: "arrtery has nothing in that folder that it took for ${f.title.name.title}.", field: "path" }
-    let hall = own_folders(f, store.videos_waiting(id)?).find({ h => a.path == "$top${h.path}" }) ?? { fail gone }
+    let hall = own_folders(f, store.videos_waiting(id)?)?.find({ h => a.path == "$top${h.path}" }) ?? { fail gone }
     let .Some(n) = store.something_else(id, root, hall.videos, "You said that “${core.name_of(hall.path)}” is not ${core.with_year(f.title.name)}.", Now.seconds())? else { fail gone }
     Errands.wake(.Reader)
     Bell.changed(["titles", "title:${id.n}", "recognition", "overview", "news", "orders", "wants"])

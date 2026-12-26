@@ -967,3 +967,17 @@ fn a_show_opens_at_the_last_season_that_somebody_can_have() {
     assert!(!sees(&rt, "Get season 9"));
     assert!(sees(&rt, "A Ship Without Lights"));
 }
+
+/// Videos of a title that lie among others go together, and the page says how many that are.
+#[test]
+fn several_loose_videos_are_one_thing_to_press() {
+    let loose = with("title.json", |t| {
+        let first = t["seasons"][0]["units"][0]["file"]["path"].clone();
+        t["folders"] = json!([{"path": first, "videos": 4}]);
+    });
+    let stage = Stage::new(&[("GET /api/titles/12", loose)]);
+    let mut rt = open(&stage, Route::TitleNotIt(12));
+    see(&rt, "This and 3 videos that go with it.");
+    press_starting(&mut rt, "button", "The Lantern Keepers (2024) - S02E01");
+    assert!(body(&stage, Method::Post).1["path"].as_str().unwrap().ends_with("S02E01 - Return Passage.mkv"));
+}

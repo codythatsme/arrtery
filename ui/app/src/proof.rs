@@ -204,6 +204,8 @@ fn two_folders() -> String {
     t["folders"] = serde_json::json!([
         {"path": "/media/tv/The Lantern Keepers (2024)", "videos": 13},
         {"path": "/media/tv/Reality/The Lantern Keepers of the Northern Coast - Australia", "videos": 1},
+        // Four that share a folder with something else, by the first of them.
+        {"path": t["seasons"][0]["units"][0]["file"]["path"], "videos": 4},
     ]);
     t.to_string()
 }
