@@ -23,14 +23,15 @@ fn shows(law: str, at: arrtery.Place) -> bool needs { arrtery.MediaServer, Stage
 fn no_sittings() -> Option<arrtery.Snag> needs { arrtery.MediaServer } { try { let _ = arrtery.MediaServer.sittings()?; .None } catch { s => .Some(s) } }
 fn not_told(places: Vec<arrtery.Place>) -> Option<arrtery.Snag> needs { arrtery.MediaServer } { try { arrtery.MediaServer.changed(places)?; .None } catch { s => .Some(s) } }
 
-/// All that it takes our files for, portion by portion.
-fn all_held() -> Vec<arrtery.Held> needs { arrtery.MediaServer } fails { arrtery.Snag, Broken } {
-    let out: Vec<arrtery.Held> = []
+/// All that it takes our files for, portion by portion, and where it says that each of its files lies.
+fn all_held() -> (Vec<arrtery.Held>, Vec<arrtery.There>) needs { arrtery.MediaServer } fails { arrtery.Snag, Broken } {
+    let (out, there): (Vec<arrtery.Held>, Vec<arrtery.There>) = ([], [])
     let after = ""
     for _ in 0..PORTIONS {
         let p = arrtery.MediaServer.held(after)?
         out.append_cloned(p.files)
-        if p.more == "" { return out }
+        there.append_cloned(p.there)
+        if p.more == "" { return (out, there) }
         after = p.more
     }
     fail broken("what it has comes to an end", "still more after $PORTIONS portions")
@@ -38,7 +39,7 @@ fn all_held() -> Vec<arrtery.Held> needs { arrtery.MediaServer } fails { arrtery
 const PORTIONS: u64 = 50
 /// One that cannot say what it has says nothing at all. One that does says all of it, and what it says is of use.
 fn holds(at: arrtery.Place) needs { arrtery.MediaServer, Stage } fails { Broken } {
-    let all = all_held() catch {
+    let (all, there) = all_held() catch {
         arrtery.Snag { cause, said, until } => fail broken("what it has can be asked for", hushed(arrtery.Snag { cause, said, until })?.said)
         Broken { law, saw } => fail Broken { law, saw }
     }
@@ -49,6 +50,8 @@ fn holds(at: arrtery.Place) needs { arrtery.MediaServer, Stage } fails { Broken 
         if h.name.kind == .Film && h.season.is_some() { fail broken("what it has is something", "$h") }
     }
     if !all.any({ h => h.place == at }) { fail broken("what can be watched is among what it has", "$at is not") }
+    // A program on Windows writes them its own way.
+    for h in all { if !there.any({ t => t.path.replace("\\", "/").ends_with("/${h.place.path}") && t.kind == h.name.kind }) { fail broken("what it has lies somewhere", "it does not say where ${h.place} is there") } }
     Stage.hide(true)
     let blind: Option<arrtery.Snag> = try { let _ = arrtery.MediaServer.held("")?; .None } catch { s => .Some(s) }
     Stage.hide(false)

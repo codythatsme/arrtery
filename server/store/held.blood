@@ -90,6 +90,8 @@ pub fn wants_held(server: u64, now: u64) -> bool needs { native.Db } fails { nat
 fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
     let last = tx.value<Option<u64>>(sql"SELECT (SELECT held FROM server_state WHERE connection = $server)")?
     if last is .Some(at) && now < at + HEARD_AGAIN && now >= at { return false }
+    // None of its files was one of ours the last time.
+    if last is .None && is_left_in_peace(mut tx, server, now)? { return false }
     let since = last ?? 0
     let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.left IS NULL AND n.found + $HEARD_FOR > $since) OR EXISTS (SELECT 1 FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} AND f.added + $HEARD_FOR > $since)")?
     if !recent || last is .None { return recent }

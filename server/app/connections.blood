@@ -9,7 +9,8 @@ namespace app
 @derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
 @derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, of: Vec<str>, each: bool }
 @derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
-@derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, snag: Option<SnagSaid>, list: Option<ListSaid> }
+/// `found`: what arrtery found out by itself about settings that were left empty.
+@derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, found: Map<str, str>, snag: Option<SnagSaid>, list: Option<ListSaid> }
 /// Of a list of wishes: where it begins, and how many titles on it are left alone because of that.
 @derive(std.Json, Eq, Show) struct ListSaid { begin: str, passed: u64 }
 @derive(std.Json, Eq, Show) struct Tried { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<OnList>, waits: Option<str> = .None, name: Option<str> = .None }
@@ -78,7 +79,9 @@ fn said(c: store.Linked, begun: Vec<store.ListBegun>) -> ConnectionSaid {
         // It was made by an arrtery that knew more. Which of its settings are secret nobody can say.
         .None => ("unknown", Map.new())
     }
-    ConnectionSaid { id: c0.id.n, part: c0.part.clone(), name: c0.name.clone(), role: role.clone(), settings, snag: snag_of(c)
+    let found: Map<str, str> = Map.new()
+    for id in c.found.keys() { if name_typed(c.settings, id) == "" { found.insert("$id$THERE", c.found.lookup(id) ?? "") } }
+    ConnectionSaid { id: c0.id.n, part: c0.part.clone(), name: c0.name.clone(), role: role.clone(), settings, found, snag: snag_of(c)
         list: if role != "requests" { .None } else if begun.find({ b => b.connection == c0.id.n }) is .Some(b) { .Some(ListSaid { begin: if b.how == .Careful { "usual" } else { b.how.text() }, passed: b.passed }) } else { .Some(ListSaid { begin: "usual", passed: 0 }) }
     }
 }

@@ -16,6 +16,7 @@ The first version. It
 - knows that shows are counted in more than one way, and asks once when it cannot tell which one is meant
 - looks at a whole season at once to see how whoever named it counted, and keeps what no list of episodes has, such as a reunion, without asking
 - finds subtitles in your languages, looks whether they fit, and keeps them beside their video
+- finds out by itself what Plex and Jellyfin call your folders, when they run in a container or on another machine
 - knows from Plex and Jellyfin who watches what, and from watchlists what people would like
 - waits for a disk that is away, and deletes nothing because of it
 - can be told to only look: then it changes nothing, and says what it would do

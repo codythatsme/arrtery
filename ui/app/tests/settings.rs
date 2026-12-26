@@ -172,6 +172,34 @@ fn what_was_left_alone_on_a_list_can_be_taken_later() {
     assert_eq!((put.path.as_str(), &put.body.as_ref().unwrap()["begin"]), ("/api/connections/4", &"all".into()));
 }
 
+/// What a media server calls the folders is found out by arrtery. The form shows it, and does not take it for something they typed.
+#[test]
+fn what_arrtery_found_out_about_folders_is_shown_and_not_sent_back() {
+    let stage = Stage::new(&[]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(1)));
+    see(&rt, "It is /data/movies. arrtery found that out by itself.");
+    see(&rt, "It is /data/series.");
+    assert!(!sees(&rt, "Save"), "there is nothing to save yet");
+    rt.update(|m, _| *m.form.as_mut().unwrap().text.get_mut("tv_there").unwrap() = TextEdit::new("/mnt/tv"));
+    settle(&mut rt);
+    assert!(!sees(&rt, "It is /data/series."), "what they typed goes first");
+    press(&mut rt, "button", "Save");
+    let put = sent(&stage, Method::Put).remove(0).body.unwrap()["settings"].clone();
+    assert_eq!((put.get("films_there"), &put["tv_there"]), (None, &"/mnt/tv".into()));
+
+    // Nobody has found it out yet, and then somebody does while they look at the page.
+    let mut all: serde_json::Value = serde_json::from_str(include_str!("../../../contract/connections.json")).unwrap();
+    all["connections"][0]["found"] = json!({});
+    let stage = Stage::new(&[("GET /api/connections", Says::Body(200, all.to_string()))]);
+    let mut rt = open(&stage, Route::Setting(Corner::Connection(1)));
+    press(&mut rt, "button", "More choices");
+    see(&rt, "Fill it in only when it could not, or has it wrong.");
+    stage.say("GET /api/connections", Says::File("connections.json"));
+    rt.update(|m, _| m.heard(Some(arrtery_app::api::events::Event { name: "changed".into(), data: r#"{"what":["connections"]}"#.into() })));
+    settle(&mut rt);
+    see(&rt, "It is /data/movies.");
+}
+
 /// arrtery knows by itself where it is reached, and somebody may know better.
 #[test]
 fn links_lead_where_they_say() {

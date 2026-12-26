@@ -62,7 +62,7 @@ fn clear_table(move all: std.sync.Mutex<Table>) { let _ = std.sync.Mutex.into_in
 // ---- staying
 
 /// Whom a loop stays with, and what it was given. When any of that changes, it begins anew.
-pub struct Visit { id: u64, part: str, name: str, settings: Map<str, str>, folders: str, development: bool }
+pub struct Visit { id: u64, part: str, name: str, settings: Map<str, str>, found: Map<str, str>, folders: str, development: bool }
 
 /// How often to do something, in real time: the pretend world has no patience, and its clock jumps.
 fn Visit.pace(v: Visit, usual_ms: u64, there_ms: u64) -> u64 { if v.development { there_ms } else { usual_ms } }
@@ -73,8 +73,10 @@ fn Visit.after_trouble(v: Visit, fails: u64, most_ms: u64) -> u64 { std.num.min(
 fn Visit.goes_on(v: Visit) -> bool needs { native.Db, Company } fails { native.DbTrouble } {
     if !Company.open() { return false }
     let .Some(c) = store.connection(v.id)? else { return false }
-    c.settings == v.settings && folders_text()? == v.folders
+    c.settings == v.settings && c.found == v.found && folders_text()? == v.folders
 }
+/// What its names for our folders depend on: when it changes, they are found out anew.
+fn Visit.sign(v: Visit) -> str { "${v.folders}\n${name_typed(v.settings, "films")}\n${name_typed(v.settings, "tv")}" }
 fn folders_text() -> str needs { native.Db } fails { native.DbTrouble } { std.text.join(store.roots()?.map({ r => "${r.id} ${r.path}" }), "\n") }
 
 /// Whether this one may be asked now. When arrtery ended while it was asking, too often, it is left alone and that is said.
@@ -130,8 +132,8 @@ fn visit(id: u64, development: bool, home: str) needs { Company, native.Db, nati
                 store.end_plays(id, 0)?
                 break
             }
-            let v = Visit { id, part: c.connection.part.clone(), name: c.connection.name.clone(), settings: c.settings.clone(), folders: folders_text()?, development }
-            stay_with(v, kit_for(v.part, v.settings, home)?)?
+            let v = Visit { id, part: c.connection.part.clone(), name: c.connection.name.clone(), settings: c.settings.clone(), found: c.found.clone(), folders: folders_text()?, development }
+            stay_with(v, kit_for(v.part, with_found(v.settings, v.found), home)?)?
         } catch {
             native.DbTrouble { said, .. } => {
                 problem(said)

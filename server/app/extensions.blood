@@ -353,19 +353,31 @@ pub fn knock_within(seconds: u64, part: str, kit: arrtery.Kit, job: DoorJob) -> 
     provide { Hurried(until) } { knock(part, kit, job)? }
 }
 
-/// In a container, or on another machine, the same folder has another name. Nobody else is asked anything here.
+/// In a container, or on another machine, the same folder has another name. arrtery finds out which by itself in most cases.
 fn folders_there(name: str) -> Vec<arrtery.Setting> {
     [
-        arrtery.Setting { key: "films$THERE", label: "What $name calls the folder with your films", help: "Only when $name runs in a container or on another machine and has another name for it, such as /data/films." }
+        arrtery.Setting { key: "films$THERE", label: "What $name calls the folder with your films", help: "arrtery finds this out by itself, by the files that $name has. Fill it in only when it could not, or has it wrong. It may be /data/films." }
         arrtery.Setting { key: "tv$THERE", label: "What $name calls the folder with your shows", help: "The same for your shows, such as /data/tv." }
     ]
 }
 const THERE: str = "_there"
+/// What somebody typed in, without a stroke at the end, or "".
+fn name_typed(settings: Map<str, str>, root: str) -> str {
+    let said = (settings.lookup("$root$THERE") ?? "").trim()
+    while said.len() > 1 && (said.ends_with("/") || (said.ends_with("\\") && !said.ends_with(":\\"))) { said = said[..said.len() - 1].clone() }
+    said
+}
+/// What somebody typed in goes first, and then what arrtery found out by itself.
+fn with_found(settings: Map<str, str>, found: Map<str, str>) -> Map<str, str> {
+    let out = settings.clone()
+    for id in found.keys() { if name_typed(settings, id) == "" { out.insert("$id$THERE", found.lookup(id) ?? "") } }
+    out
+}
 /// Our folders by the names that this part has for them.
 fn roots_for(role: arrtery.Role, settings: Map<str, str>, all: Vec<store.Root>) -> Vec<arrtery.Root> {
     let out: Vec<arrtery.Root> = []
     for r in all {
-        let said = if role is .MediaServer { (settings.lookup("${r.id}$THERE") ?? "").trim() } else { "" }
+        let said = if role is .MediaServer { name_typed(settings, r.id) } else { "" }
         out.push(arrtery.Root { id: r.id.clone(), theirs: if said == "" { r.path.clone() } else { said } })
     }
     if role is .Grabber { .. } { out.push(arrtery.Root { id: arrtery.MACHINE, theirs: "/" }) }

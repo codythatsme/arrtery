@@ -48,7 +48,7 @@ Everything works that way too. But each film is copied, byte by byte. It takes m
 
 **So that a name means one thing.** Your downloader says "it is in `/media/downloads/complete/Copperwing`", and that is where arrtery looks. When the downloader calls it `/downloads/complete/Copperwing` and arrtery has no such folder, arrtery cannot find it. It says so when you connect it: *SABnzbd puts what is finished into …, and there is no such folder on the machine arrtery runs on.* Where it cannot be helped, as with a downloader on another machine, its settings have a line for what that folder is called here.
 
-The same goes for a media server: arrtery tells it which folder to look at when something new is there, by the name arrtery knows.
+A media server has to be told which folder to look at when something new is there. What it calls that folder arrtery finds out by itself, from the files that both of them see. It takes a handful of films and shows for that. When it cannot tell, it says so, and the settings of the connection have a line for each folder.
 
 ## Who may do what
 

@@ -105,7 +105,11 @@ answers! {
     Setting { key: String, label: String, help: String, input: Input, needed: bool, of: Vec<String>, each: bool }
 
     Connections { connections: Vec<Connection> }
-    Connection { id: u64, part: String, name: String, role: Role, settings: Settings, snag: Option<Snag>, list: Option<ListOf> }
+    /// `found`: what arrtery found out by itself about settings that were left empty. It is shown, and never sent back.
+    Connection {
+        id: u64, part: String, name: String, role: Role, settings: Settings, #[serde(default)] found: BTreeMap<String, String>, snag: Option<Snag>,
+        list: Option<ListOf>,
+    }
     /// Of a list of wishes: what counts of it (`all`, `new`, `none`, or `usual` when nobody said), and how many titles on it
     /// are left alone because they were there before.
     ListOf { begin: String, passed: u64 }

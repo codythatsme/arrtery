@@ -41,7 +41,7 @@ pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
     fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { look_again(kit, places)? }
     fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { is_there(kit, place)? }
     fn held(after: str) -> arrtery.Holding fails { arrtery.Snag } {
-        let (files, more) = portion(kit, after)?
+        let (files, there, more) = portion(kit, after)?
         // Of an episode it says which show it is of, and that one is asked for by its number, once. The numbers of a film come along
         // for whoever adds `includeGuids`. That is in no documentation, so where they are missing they are asked for as well.
         let missing: Vec<str> = []
@@ -59,7 +59,7 @@ pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
             if h.name.year is .None { h.name.year = known.year }
             out.push(h)
         }
-        arrtery.Holding { files: out, more }
+        arrtery.Holding { files: out, there, more }
     }
 }
 
@@ -68,17 +68,18 @@ struct Shelved { held: arrtery.Held, title: Thing }
 /// So many in one portion. A list of episodes takes a good deal of making over there.
 const PORTION: u64 = 200
 /// "2:400": the second library that has films or shows, from its 400th file on.
-fn portion(kit: arrtery.Kit, after: str) -> (Vec<Shelved>, str) needs { arrtery.Web } fails { arrtery.Snag } {
+fn portion(kit: arrtery.Kit, after: str) -> (Vec<Shelved>, Vec<arrtery.There>, str) needs { arrtery.Web } fails { arrtery.Snag } {
     let bits = after.split(":")
     let (at, start): (u64, u64) = if bits.len() == 2 { (std.num.parse_u64(bits[0]) ?? 0, std.num.parse_u64(bits[1]) ?? 0) } else { (0, 0) }
     let all = sections(kit)?
     let halls: Vec<Section> = []
     for s in all { if !halls.any({ h => h.id == s.id }) { halls.push(s.clone()) } }
-    let .Some(s) = halls.get_cloned(at) else { return ([], "") }
+    let .Some(s) = halls.get_cloned(at) else { return ([], [], "") }
     let got: u64 = 0
     // Its streams, pictures and people are most of what it would send.
     let ask: Vec<arrtery.Pair> = [arrtery.Pair { key: "type", value: if s.films { "1" } else { "4" } }, arrtery.Pair { key: "includeGuids", value: "1" }, arrtery.Pair { key: "excludeElements", value: "Image,UltraBlurColors,Genre,Country,Director,Writer,Role,Stream" }, arrtery.Pair { key: "excludeFields", value: "summary,tagline" }]
     let files: Vec<Shelved> = []
+    let there: Vec<arrtery.There> = []
     let total = read(kit, "/library/sections/${s.id}/all${arrtery.query(ask)}", page(start, PORTION), { c => {
         arrtery.each(c, "Metadata", { m => {
             got += 1
@@ -87,6 +88,7 @@ fn portion(kit: arrtery.Kit, after: str) -> (Vec<Shelved>, str) needs { arrtery.
             // What it could not name has a number of its own and nobody else's.
             let unknown = title.guid.starts_with("local://") || title.guid.starts_with("com.plexapp.agents.none")
             for path in files_of(m) {
+                there.push(arrtery.There { path: path.clone(), kind: if s.films { .Film } else { .Show } })
                 let place = kit.place(path) ?? continue
                 if !unknown { files.push(Shelved { title: title.clone(), held: arrtery.Held { place, name: shown.name.clone(), season: shown.season, episodes: if shown.episode is .Some(n) { [n] } else { [] }, episode_title: shown.episode_title.clone() } }) }
             }
@@ -94,7 +96,7 @@ fn portion(kit: arrtery.Kit, after: str) -> (Vec<Shelved>, str) needs { arrtery.
         arrtery.number(c, "totalSize")
     } })? ?? 0
     let next = start + got
-    (files, if got > 0 && next < total { "$at:$next" } else if at + 1 < halls.len() { "${at + 1}:0" } else { "" })
+    (files, there, if got > 0 && next < total { "$at:$next" } else if at + 1 < halls.len() { "${at + 1}:0" } else { "" })
 }
 fn files_of(m: std.json.DocNode) -> Vec<str> {
     let out: Vec<str> = []

@@ -32,6 +32,8 @@ pub struct Form {
     pub choice: BTreeMap<String, String>,
     /// Secrets the server has already. Left empty, they stay as they were.
     pub kept: BTreeSet<String>,
+    /// What arrtery found out by itself, for fields that are empty.
+    pub found: BTreeMap<String, String>,
     pub ticket: Option<String>,
     /// What they earned there and have to pick from, such as which of their servers.
     pub picks: Vec<Earned>,
@@ -69,6 +71,7 @@ impl Form {
             switch: BTreeMap::new(),
             choice: BTreeMap::new(),
             kept: BTreeSet::new(),
+            found: BTreeMap::new(),
             ticket: None,
             picks: Vec::new(),
             door: Doorway::Shut,
@@ -103,9 +106,19 @@ impl Form {
                 form.open = 0;
             }
             form.fill(&was.settings);
+            form.learn(was);
         }
         form.was = form.connection();
         form
+    }
+    /// What arrtery found out about it, and whether something is wrong that a setting may mend which nobody has to touch: then all of them
+    /// are there to be seen. True: that is something new.
+    pub fn learn(&mut self, was: &Connection) -> bool {
+        let astray = was.role == Role::MediaServer && was.snag.as_ref().is_some_and(|s| s.cause == Cause::Setup);
+        let news = self.found != was.found || (astray && !self.more);
+        self.more |= astray || !was.found.is_empty();
+        self.found.clone_from(&was.found);
+        news
     }
     /// Empty fields for the `n`th of several, and for the first one all that is asked once as well.
     fn lay_out(&mut self, n: usize) {
@@ -701,7 +714,15 @@ fn asked(l: &Look, form: &Form, setting: &Setting, n: usize, more: bool, folded:
         _ => {
             let edit = form.text.get(&key)?;
             let label = setting.label.clone();
-            let mut field = Field::new(key.clone(), label, edit).help(setting.help.clone()).wrong(form.wrong_with(&key)).address();
+            let found = form.found.get(&key).filter(|_| edit.text.trim().is_empty());
+            let help = found.map_or_else(
+                || setting.help.clone(),
+                |is| format!("It is {is}. arrtery found that out by itself. Fill in another one only when that is wrong."),
+            );
+            let mut field = Field::new(key.clone(), label, edit).help(help).wrong(form.wrong_with(&key)).address();
+            if let Some(is) = found {
+                field = field.placeholder(is.clone());
+            }
             let secret = setting.input == Input::Secret;
             if secret {
                 field = field.secret(form.shown);
