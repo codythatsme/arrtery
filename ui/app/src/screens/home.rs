@@ -72,7 +72,12 @@ pub fn view(m: &Model, l: &Theme, now: i64) -> El {
 
     let words = col().key("opening").w_full().gap(8.0).child(l.voice(head)).child_if(state.map(|state| l.strong(state)));
     let coming = m.moving().find(|o| Some(o.key()) == download).map(|o| super::activity::state(l, o, false, false).max_w(460.0));
-    let words = words.child_if(coming);
+    let empty = state.is_none() && download.is_none() && m.overview.value.as_ref().is_some_and(|o| o.films.count + o.shows.count == 0);
+    let search = empty.then(|| {
+        let search = Button::new("search", "Search", Loud::Main).small().label("Search for a film or show");
+        row().pt(12.0).child(search.go(l, |m: &mut Model, tx: &mut Tx| m.go_to_search(tx)))
+    });
+    let words = words.child_if(coming).child_if(search);
     let trouble = any.then_some(trouble.key("notices"));
     let requests = asked(m, l);
     // On a desk there is room beside the poster for the one thing that waits for an answer.
