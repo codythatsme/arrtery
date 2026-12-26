@@ -213,6 +213,17 @@ fn no_subtitle_site() -> String {
     h.to_string()
 }
 
+/// Plex has many videos, and none of them is in a folder that arrtery knows.
+fn nothing_of_ours(name: &str) -> String {
+    let mut all = example(name);
+    let plex = &mut all["connections"][0];
+    plex["snag"] = serde_json::json!({"cause": "setup", "until": null, "said": "Plex has 1596 videos, and arrtery finds none of them in your folders: its films are in /data/movies, and its shows in /data/series. If that is what Plex calls your folders, say so here. Until then it does not hear of new files."});
+    if plex["found"].is_object() {
+        plex["found"] = serde_json::json!({});
+    }
+    all.to_string()
+}
+
 fn typed(m: &mut Model, key: &str, words: &str) {
     if let Some(edit) = m.form.as_mut().and_then(|f| f.text.get_mut(key)) {
         *edit = TextEdit::new(words);
@@ -875,7 +886,8 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connection-remove", Route::Setting(Corner::Connection(3))).act(|m, _| m.desk.sure = Some("connection-3".into())).tall(1000.0, 800.0),
         Scene::new("settings-connection-tried", Route::Setting(Corner::Connection(3))).act(form::only_try).tall(1000.0, 800.0),
         Scene::new("settings-connection-waits", Route::Setting(Corner::Connection(5))),
-        Scene::new("settings-connection-plex", Route::Setting(Corner::Connection(1))),
+        Scene::new("settings-connection-plex", Route::Setting(Corner::Connection(1))).tall(1100.0, 900.0),
+        Scene::new("settings-connection-lost", Route::Setting(Corner::Connection(1))).with("GET /api/connections", Says::Body(200, nothing_of_ours("connections.json"))).with("GET /api/health", Says::Body(200, nothing_of_ours("health.json"))).tall(1200.0, 1000.0),
         Scene::new("settings-connection-list", Route::Setting(Corner::Connection(4))),
         Scene::new("settings-connection-gone", Route::Setting(Corner::Connection(77))),
         Scene::new("settings-order", Route::Setting(Corner::Connection(2))).with("GET /api/connections", Says::Body(200, two_sources())).tall(1000.0, 800.0),
