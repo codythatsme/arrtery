@@ -286,11 +286,24 @@ pub fn purge_removed() -> Vec<str> needs { native.Db } fails { native.DbTrouble 
         pictures
     }?
 }
-/// Videos that were left alone when their title was taken out are looked at again, now that somebody wants it back.
-/// What was left alone and never had a title stays so.
+/// Videos that were left alone when their title was taken out are looked at again, now that somebody wants it back: together, as they
+/// lie there, and not one by one. What was left alone and never had a title stays so.
 pub fn look_again(root: str, folder: str) needs { native.Db } fails { native.DbTrouble } {
     if folder == "" { return }
-    let _ = native.run(sql"UPDATE newcomer SET left = NULL, next = 0 WHERE root = $root AND left IS NOT NULL AND folder >= ${"$folder/"} AND folder < ${"${folder}0"}")?
+    native.write { mut tx =>
+        let (from, to) = ("$folder/", "${folder}0")
+        let alone = tx.rows<VideoRow>(sql"SELECT f.newcomer, f.root, f.path, f.bytes FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.root = $root AND n.left IS NOT NULL AND n.folder = f.path AND n.folder >= $from AND n.folder < $to")?
+        for b in core.bands_of(kind_of_root(root), alone.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } })) {
+            if b.videos.is_empty() { continue }
+            let since = tx.value<u64>(sql"SELECT min(found) FROM newcomer WHERE root = $root AND folder IN ${sql.list(b.videos.map({ v => v.path.clone() }))}")?
+            // The folder itself may have been left alone as well, for the few in it that were in question then.
+            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET left = NULL, title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
+            for v in b.videos { tx.run(sql"UPDATE newcomer_file SET newcomer = $id WHERE root = $root AND path = ${v.path}")? }
+        }
+        tx.run(sql"UPDATE newcomer SET left = NULL, next = 0 WHERE root = $root AND left IS NOT NULL AND folder >= $from AND folder < $to AND EXISTS (SELECT 1 FROM newcomer_file f WHERE f.newcomer = newcomer.id)")?
+        tx.run(sql"DELETE FROM newcomer WHERE root = $root AND left IS NOT NULL AND folder >= $from AND folder < $to AND NOT EXISTS (SELECT 1 FROM newcomer_file f WHERE f.newcomer = newcomer.id) AND NOT EXISTS (SELECT 1 FROM newcomer_gone g WHERE g.newcomer = newcomer.id)")?
+        ()
+    }?
 }
 
 // ---- wanting

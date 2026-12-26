@@ -240,8 +240,8 @@ fn part_off(n: store.Newcomer, title: core.TitleId) needs { native.Db, Catalogue
         for i in 0..n.videos.len() { if sayings[i].season == .Some(k) { these.push(n.videos[i].clone()) } }
         let own = core.liken(f.units, core.sayings_of(these))
         if these.len() < ENOUGH_FOR_A_SEASON || !own.doubts() { continue }
-        let .Is { of, facts, guess, found, like } = find_out(Wonder { kind: .Show, root: n.root.clone(), folder: n.folder.clone(), own: false, videos: these.clone(), guesses: guesses_of(.Show, n.videos) })? else { continue }
-        if !like.is_nearer(own) || of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
+        let .Is { of, facts, guess, found, like, .. } = find_out(Wonder { kind: .Show, root: n.root.clone(), folder: n.folder.clone(), own: false, videos: these.clone(), guesses: guesses_of(.Show, n.videos) })? else { continue }
+        if !like.displaces(own) || of.ids.any({ p => f.title.name.ids.contains(p) }) { continue }
         let .Some(id) = bring_in(of, guess, .None, found, Catalogues.lead(.Show), facts)? else { continue }
         let .Some(part) = store.part_newcomer(n.id, if k == 0 { "Specials" } else { "Season $k" }, these.map({ e => e.path.clone() }))? else { continue }
         store.give_title(part.id, id)?
@@ -267,25 +267,42 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
         return .None
     }
     if store.owner_title(n.root, n.folder, n.name)? is .Some(t) { return .Some(t) }
+    // Whoever says that it is not this one knows more than all there is to go by, and is asked what it is.
+    if !n.isnt.is_empty() {
+        let likely: Vec<arrtery.Found> = match find_out(Wonder { kind, root: n.root.clone(), folder: n.folder.clone(), own: n.name == "", videos: n.videos.clone(), guesses })? {
+            .Is { of, facts, found, .. } => if found.is_empty() { [arrtery.Found { name: of.clone(), about: if facts is .Some(x) { x.about.clone() } else { "" }, poster: if facts is .Some(x) { x.poster.clone() } else { "" } }] } else { found.clone() }
+            .Open { likely, .. } => likely.clone()
+        }
+        likely.retain({ f => !f.name.ids.any({ p => n.isnt.contains(p) }) })
+        likely.truncate(MOST_OFFERED)
+        store.ask_newcomer(n.id, n.said, likely.map({ f => store.guess_doc(f) }), Now.seconds())?
+        return .None
+    }
     let sayings = core.sayings_of(n.videos)
     if n.name == "" && store.title_in_folder(n.root, n.folder)? is .Some(t) && !stands_apart(t, n.root, n.folder, sayings)? { return .Some(t) }
     if beside_them(n)? is .Some(t) && !stands_apart(t, n.root, n.folder, sayings)? { return .Some(t) }
     for x in guesses { if ours(kind, x, sayings)? is .Some(t) { return .Some(t) } }
     match find_out(Wonder { kind, root: n.root.clone(), folder: n.folder.clone(), own: n.name == "", videos: n.videos.clone(), guesses })? {
-        .Is { of, facts, guess, found, .. } => {
-            if bring_in(of, guess, home, found, lead, facts)? is .Some(id) { return .Some(id) }
+        .Is { of, facts, guess, found, by_odds, .. } => {
+            if bring_in(of, guess, home, found, lead, facts)? is .Some(id) {
+                if by_odds { store.note_odds(id)? }
+                return .Some(id)
+            }
             store.ask_newcomer(n.id, "The list does not know that one any more.", found.map({ f => store.guess_doc(f) }), Now.seconds())?
         }
         .Open { said, likely } => store.ask_newcomer(n.id, said, likely.map({ f => store.guess_doc(f) }), Now.seconds())?
     }
     .None
 }
+const MOST_OFFERED: u64 = 6
 fn guesses_of(kind: arrtery.Kind, videos: Vec<core.Entry>) -> Vec<core.Guess> { if core.bands_of(kind, videos).get_view(0) is .Some(b) { b.guesses.clone() } else { [] } }
 /// What lies in the folder already is called as the episodes of this title are, and these are not: they are another season, and that
-/// is a show of its own on the list.
+/// is a show of its own on the list. Of a season that the list does not know yet nothing is said here: see `part_off`.
 fn stands_apart(t: core.TitleId, root: str, folder: str, sayings: Vec<core.Saying>) -> bool needs { native.Db } fails { native.DbTrouble } {
     let .Some(f) = store.folio(t)? else { return false }
-    if f.title.name.kind == .Film || !core.liken(f.units, sayings).denies() { return false }
+    if f.title.name.kind == .Film { return false }
+    let like = core.liken(f.units, sayings)
+    if !like.denies() || like.against() < 2 { return false }
     let there = core.sayings_of(files_in(f, root, folder))
     // Of a season that is here others may be called anything.
     !sayings.any({ s => there.any({ t => t.season == s.season }) }) && core.liken(f.units, there).proves()
@@ -325,6 +342,8 @@ fn ours(kind: arrtery.Kind, g: core.Guess, sayings: Vec<core.Saying>) -> Option<
         hopefuls.push(h)
     }
     let .Sure { at } = core.pick(kind, g, hopefuls) else { return .None }
+    // Only the list has all the others: one that is called "Larder USA", or one that knows the names that this one does not have.
+    if !sayings.is_empty() && kind == .Show && (!core.is_the_one_from_there(hopefuls[at], g) || (hopefuls[at].like is .Some(l) && l.leaves_open())) { return .None }
     // Another one of the same name may be meant, which we do not have.
     if all[at].title.namesake && g.year != all[at].title.name.year && !(hopefuls[at].like is .Some(l) && l.proves()) { return .None }
     .Some(all[at].title.id)
@@ -399,7 +418,8 @@ fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Sl
         if !core.is_taken_by_name(f.title, guesses) { continue }
         let sayings = core.sayings_of(videos)
         let parts: Vec<(Option<u32>, Vec<core.Entry>)> = []
-        if core.liken(f.units, sayings).denies() { parts.push((.None, videos.clone())) } else {
+        let all_of_it = core.liken(f.units, sayings)
+        if all_of_it.denies() || (all_of_it.same == 0 && all_of_it.silent >= ENOUGH_FOR_A_SEASON) { parts.push((.None, videos.clone())) } else {
             // One season of it may be a show of its own: see `part_off`.
             for x in sayings {
                 if x.season is .None || parts.any({ p => p.0 == x.season }) { continue }
@@ -412,11 +432,14 @@ fn weigh_one(mut r: Reading, id: core.TitleId) needs { native.Db, Catalogues, Sl
         for (season, these) in parts {
             // Before it is taken away it has to be plain that it is something else, or, when it is all there is, that nobody can say.
             let now_it_is = find_out(Wonder { kind: .Show, root: root.clone(), folder: h.clone(), own: season is .None, videos: these.clone(), guesses: guesses.clone() })?
-            let other = match now_it_is { .Is { of, like, .. } => !of.ids.any({ p => f.title.name.ids.contains(p) }) && (season is .None || like.is_nearer(core.liken(f.units, core.sayings_of(these)))), .Open { .. } => season is .None }
+            let own = core.liken(f.units, core.sayings_of(these))
+            // A list that does not have their names says nothing against them, and neither do two that are called otherwise there.
+            let denied = season is .None && own.denies() && own.against() >= ENOUGH_FOR_A_SEASON
+            let other = match now_it_is { .Is { of, like, .. } => !of.ids.any({ p => f.title.name.ids.contains(p) }) && (denied || like.displaces(own)), .Open { .. } => denied }
             if !other { continue }
             let what = if h == "" { "${these.len()} videos" } else { "“${core.name_of(h)}”" }
             if season is .Some(k) { what = if k == 0 { "the specials in $what" } else { "season $k in $what" } }
-            store.put_back(id, root, these, "arrtery had taken $what for ${f.title.name.title}${if f.title.name.year is .Some(y) { " ($y)" } else { "" }}, and its episodes are called otherwise. It looks again.", Now.seconds())?
+            store.put_back(id, root, these, "arrtery had taken $what for ${core.with_year(f.title.name)}, and its episodes are called otherwise. It looks again.", Now.seconds())?
             r.tell(["recognition", "overview", "titles", "title:${id.n}", "news"])
             Errands.wake(.Reader)
         }

@@ -315,7 +315,7 @@ class Film(Title):
 class Show(Title):
     kind = "show"
     daily = web = network = scene_year = unknown_after = tmdb = pause = None      # pause: (season, after which episode, days)
-    type, time, specials, pairs, anime, numbered = "Scripted", "21:00", (), False, False, False
+    type, time, specials, pairs, anime, numbered, called = "Scripted", "21:00", (), False, False, False, ()
 
     def __init__(self, number, data, birth):
         how = data.pop("tmdb", None)
@@ -323,7 +323,8 @@ class Show(Title):
         self.tmdb_style = how
         self.zone = zoneinfo.ZoneInfo(COUNTRIES[self.country][1])
         self.units = []
-        names = _episode_names(self.key)
+        # The first ones are `called` just so.
+        names, own = _episode_names(self.key), iter(self.called)
         if self.daily:
             self._daily(birth)
         else:
@@ -347,7 +348,7 @@ class Show(Title):
                         tm = (int(self.day(at)[:4]), e)
                     elif how == "arcs":
                         tm = (1, absolute) if absolute <= 20 else (2, absolute - 20)
-                    self._add(s, e, "Episode {}".format(e) if self.numbered else next(names), at, absolute, tm)
+                    self._add(s, e, next(own, None) or ("Episode {}".format(e) if self.numbered else next(names)), at, absolute, tm)
             for n, start in enumerate(self.specials, 1):
                 self._add(1, None, "Special: " + next(names), self._airs(start, 0, birth), None, (0, n), special=True)
         first = min(u.airs for u in self.units if u.airs)

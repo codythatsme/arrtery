@@ -104,6 +104,7 @@ fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db 
     traded: u64 = 0                       // another copy of the same is in their place
     asked: bool = false                   // many are missing, and only the owner can say whether that was meant
     left_behind: u64 = 0                  // in the folder the owner had before, and forgotten
+    renamed: u64 = 0                      // their folder has the number of something else in its name now
     blind: bool = false                   // what cannot be looked into is not the same as before
     titles: Vec<u64> = []                 // these have changed
 }
@@ -134,6 +135,7 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         let moves: Vec<core.Moved> = []
         for m in f.moved { if unchanged(was, now, m.file) { moves.push(core.Moved { file: m.file, to: m.to.clone() }) } }
         for m in moves { tx.run(sql"UPDATE file SET path = ${"\0${m.file.n}"} WHERE id = ${m.file.n}")? }
+        let renamed: Vec<(u64, core.Entry)> = []
         for m in moves {
             // Somebody recognised it under its new name before it was known to be an old friend.
             tx.run(sql"DELETE FROM file WHERE root = ${s.root} AND path = ${m.to.path}")?
@@ -141,6 +143,9 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
             forget_video(mut tx, s.root, m.to.path)?
             out.moved += 1
             touch(mut out.titles, now, m.file)
+            let .Some(f) = now.get_view(m.file.n) else { continue }
+            let numbers = core.numbers_put_there(f.place.path, m.to.path)
+            if f.order is .None && !numbers.is_empty() && core.are_two(idents_of(mut tx, f.title.n)?, numbers) { renamed.push((f.title.n, core.Entry { path: m.to.path.clone(), bytes: f.bytes })) }
         }
         for r in f.resized {
             if !unchanged(was, now, r.file) { continue }
@@ -195,9 +200,23 @@ pub fn take_stock(look: core.Sweep, captions: Vec<str>, believed: Vec<core.File>
         keep_captions(mut tx, s, captions, out.moved > 0 || out.gone > 0)?
         tx.run(sql"UPDATE root SET swept = ${s.at}, since = CASE WHEN away <> '' THEN ${s.at} ELSE since END, away = '', came = CASE WHEN known <> path THEN ${s.at} ELSE came END, known = path WHERE id = ${s.root}")?
         out.blind = keep_blind(mut tx, s)?
+        out.renamed = renamed.len()
+        look_by_number(mut tx, s.root, renamed, s.at)?
         for t in out.titles { drop_unlisted(mut tx, t)? }
     }?
     out
+}
+fn idents_of(mut tx: native.Tx, title: u64) -> Vec<arrtery.Pair> needs { native.Db } fails { native.DbTrouble } { tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = $title")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } }) }
+/// Whoever writes the number of another title into the name of a folder says what is in it, however well arrtery thought it knew.
+fn look_by_number(mut tx: native.Tx, root: str, videos: Vec<(u64, core.Entry)>, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let titles: Vec<u64> = []
+    for v in videos { if !titles.contains(v.0) { titles.push(v.0) } }
+    for t in titles {
+        let mine = videos.filter({ v => v.0 == t }).map({ v => v.1.clone() })
+        let .Some(f) = folios_in(mut tx, .These { ids: [t] })?.get_cloned(0) else { continue }
+        let _ = put_back_in(mut tx, core.TitleId { n: t }, root, mine, .None, now)?
+        add_news(mut tx, [core.News { at: now, what: .Here, said: "“${core.name_of(core.home_around(kind_of_root(root), mine[0].path))}” has the number of something else than ${core.with_year(f.title.name)} in its name now. arrtery looks at it again." }])?
+    }
 }
 /// As `core` has it: seen missing this often by a healthy root, it is not a slip.
 const SURE_AFTER_LOOKS: u32 = 3
@@ -433,22 +452,23 @@ pub struct Newcomer {
     said: str
     guesses: Vec<GuessDoc>                // what it could be
     told: Option<GuessDoc>                // what the owner said it is
+    isnt: Vec<arrtery.Pair> = []          // and the numbers of what they said that it is not
 }
 /// Something a catalogue knows, as it is offered to the owner.
 @derive(std.Json, Eq, Show) pub struct GuessDoc { ids: Vec<PairDoc>, title: str, year: Option<u32>, about: str, poster: str }
 pub fn guess_doc(f: arrtery.Found) -> GuessDoc { GuessDoc { ids: pair_docs(f.name.ids), title: f.name.title.clone(), year: f.name.year, about: f.about.clone(), poster: f.poster.clone() } }
 pub fn GuessDoc.name(g: GuessDoc, kind: arrtery.Kind) -> arrtery.Name { arrtery.Name { kind, title: g.title.clone(), year: g.year, ids: pairs_of(g.ids) } }
 
-@derive(sql.Row) struct NewcomerRow { id: u64, root: str, folder: str, name: str, tries: u32, title: Option<u64>, asked: Option<u64>, said: str, guesses: str, told: str }
+@derive(sql.Row) struct NewcomerRow { id: u64, root: str, folder: str, name: str, tries: u32, title: Option<u64>, asked: Option<u64>, said: str, guesses: str, told: str, isnt: str }
 
 fn newcomers_where(mut tx: native.Tx, cond: sql.Query) -> Vec<Newcomer> needs { native.Db } fails { native.DbTrouble } {
     let out: Vec<Newcomer> = []
-    for r in tx.rows<NewcomerRow>(sql"SELECT id, root, folder, name, tries, title, asked, said, guesses, told FROM newcomer WHERE $cond")? {
+    for r in tx.rows<NewcomerRow>(sql"SELECT id, root, folder, name, tries, title, asked, said, guesses, told, isnt FROM newcomer WHERE $cond")? {
         let videos = tx.rows<SeenRow>(sql"SELECT path, bytes FROM newcomer_file WHERE newcomer = ${r.id} ORDER BY path")?
         out.push(Newcomer {
             id: r.id, root: r.root.clone(), folder: r.folder.clone(), name: r.name.clone(), videos: videos.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } }), tries: r.tries,
             title: if r.title is .Some(n) { .Some(core.TitleId { n }) } else { .None }, asked: r.asked, said: r.said.clone(), guesses: doc_of<Vec<GuessDoc>>(r.guesses, "what a folder could be")?,
-            told: if r.told == "" { .None } else { .Some(doc_of<GuessDoc>(r.told, "what a folder is")?) },
+            told: if r.told == "" { .None } else { .Some(doc_of<GuessDoc>(r.told, "what a folder is")?) }, isnt: pairs_of(doc_of<Vec<PairDoc>>(r.isnt, "what a folder is not")?),
         })
     }
     out
@@ -489,10 +509,10 @@ pub fn get_newcomer(id: u64) -> Option<Newcomer> needs { native.Db } fails { nat
     let found = native.read { mut tx => newcomers_where(mut tx, sql"id = $id")? }?
     found.try_pop()
 }
-/// Those whose title only the owner can name, the ones with the most videos first. Where only the episodes are in
+/// Those whose title only the owner can name, the ones they brought up themselves and then those with the most videos first. Where only the episodes are in
 /// question, that is asked on the title's own page: see `unsure_names`.
 pub fn asked_newcomers(after: u64, most: u64) -> Vec<Newcomer> needs { native.Db } fails { native.DbTrouble } {
-    native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()} ORDER BY (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
+    native.read { mut tx => newcomers_where(mut tx, sql"asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()} ORDER BY isnt = '[]', (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) DESC, id LIMIT $most OFFSET $after")? }?
 }
 
 /// How many questions there are about what lies in one folder. Whoever keeps videos of their own there answers them in one go.
@@ -580,8 +600,8 @@ fn unsure_said(all: Vec<Unsure>) -> str {
 fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbTrouble } {
     let since = tx.value<u64>(sql"SELECT coalesce((SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE f.root = ${v.root} AND f.path = ${v.path}), $now)")?
     forget_video(mut tx, v.root, v.path)?
-    // Whatever others take it for, it is known now.
-    tx.run(sql"DELETE FROM held WHERE root = ${v.root} AND path = ${core.nfc(v.path)}")?
+    // Whatever others take it for, it is known now, unless it is only likely.
+    tx.run(sql"DELETE FROM held WHERE root = ${v.root} AND path = ${core.nfc(v.path)} AND NOT EXISTS (SELECT 1 FROM title t WHERE t.id = ${title.n} AND ${is_likeliest()})")?
     tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${v.path}")?
     // Filed by us since it was seen.
     if tx.value<u64>(sql"SELECT count(*) FROM file WHERE root = ${v.root} AND path = ${v.path}")? > 0 { return }
