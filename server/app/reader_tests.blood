@@ -302,6 +302,27 @@ test "a show that a media server calls as the folder is called is that one, and 
         assert asked()? == [] && known(.Show)?.any({ k => k == "Quill Marsh: Pier 2 2025: Quill Marsh/Quill Marsh - S02E04 - Episode 4 720p.mkv > 1x4" })
     } }
 }
+test "a season that the list has a week later is no question any more" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent } {
+        furnish()?
+        let (paths, numbers) = two_seasons("Quill Marsh", 4)
+        stock("tv", paths)?
+        let _ = attic_says("Quill Marsh", "Quill Marsh", "30", numbers)?
+        let now = 1_798_134_000u64
+        provide { PretendList(piers(), .None), Catalogues.Only("list"), Now.At(now) } { let _ = read_all()? }
+        assert asked()?.len() == 1 && known(.Show)?.len() == 4
+        let later = piers()
+        for e in 1u32..=4 { later[0].episodes.push(arrtery.Episode { season: 2, episode: e, title: "Episode $e", airs: "2023-01-0$e", ids: [arrtery.Pair { key: "list", value: "30-2-$e" }] }) }
+        provide { PretendList(later.clone(), .None), Catalogues.Only("list"), Now.At(now + 6 * 86_400) } { let _ = read_all()?; assert asked()?.len() == 1 }
+        provide { PretendList(later, .None), Catalogues.Only("list"), Now.At(now + 8 * 86_400) } {
+            // As it does when it is time to ask for the show again.
+            let .Some(t) = store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: "30" }])? else { return assert false }
+            let _ = store.keep_facts(t, "list", later[0], false, now + 8 * 86_400)?
+            let _ = read_all()?
+        }
+        assert asked()? == [] && known(.Show)?.len() == 8 && known(.Show)?[4] == "Quill Marsh: Pier 1 2022: Quill Marsh/Quill Marsh - S02E01 - Episode 1.mkv > 2x1"
+    } }
+}
 test "a season that nobody has is no question, and what the owner said of all of it is not asked again" {
     provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(piers(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
         furnish()?
