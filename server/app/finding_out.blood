@@ -31,10 +31,12 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
     for x in guesses {
         let f = Field { guess: x.clone() }
         if x.title != "" { put_found(mut f, Catalogues.search(w.kind, words_for(w.kind, x.title, x.year))?) }
-        // A film with its name and its year is what it says, whatever somebody else takes it for.
-        if w.kind == .Film && weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
+        // A film with its name and its year is what it says, whatever somebody else takes it for, as long as there is only one.
+        let double = w.kind == .Film && core.has_double(x, f.hopefuls)
+        if w.kind == .Film && !double && weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
         if known is .None { known = .Some(vouchers(w, lead)?) }
         if known is .Some(v) { for m in v { vouch(mut f, m) } }
+        if double && !f.hopefuls.any({ h => h.vouched }) && slip_of(w, lead)? is .Some(m) { vouch(mut f, m) }
         if weigh_up(w, sayings, lead, mut f)? is .Sure { at } { return found_out(f, at) }
         // What looked like a year may be part of the name.
         if x.whole != "" && x.year.is_some() {
@@ -43,8 +45,7 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
         }
         fields.push(f)
     }
-    let slip = Slips.beside(w.kind, w.root, w.folder, w.own, w.videos.map({ v => v.path.clone() }))
-    if !slip.is_empty() && told_of(w.kind, slip, lead)? is .Some(m) {
+    if slip_of(w, lead)? is .Some(m) {
         for i in 0..fields.len() {
             let f = fields[i].clone()
             for h in mut f.hopefuls { h.vouched = false }
@@ -69,6 +70,11 @@ fn find_out(w: Wonder) -> Finding needs { native.Db, Catalogues, Slips } fails {
         for i in some { if likely.len() < 6 && !likely.any({ l => l.name.ids == f.all[i].found.name.ids }) { likely.push(f.all[i].found.clone()) } }
     }
     .Open { said: if said == "" { "The name does not say what this is. It may be a video of your own." } else { said }, likely }
+}
+/// What a small file beside the videos says that they are.
+fn slip_of(w: Wonder, lead: str) -> Option<Met> needs { Catalogues, Slips } fails { arrtery.Snag } {
+    let ids = Slips.beside(w.kind, w.root, w.folder, w.own, w.videos.map({ v => v.path.clone() }))
+    if ids.is_empty() { .None } else { told_of(w.kind, ids, lead)? }
 }
 fn found_out(f: Field, at: u64) -> Finding { .Is { of: f.all[at].found.name.clone(), facts: f.all[at].facts.clone(), guess: f.guess.clone(), found: f.all.map({ m => m.found.clone() }), like: f.hopefuls[at].like ?? core.Likeness {} } }
 /// A list gives a page of a name that many films have, and the one from 1977 may not be on it.

@@ -313,15 +313,18 @@ fn pick_film(g: Guess, found: Vec<Hopeful>) -> Pick {
     let all = set.len()
     // Of one of them alone the length says nothing: small copies are small for all of them.
     if set.all({ i => found[i].looked }) { narrow(mut set, { i => !found[i].misfit }) }
+    // Whoever knows this very file knows more than how often people have seen the other one.
+    if known.len() == 1 && set.contains(known[0]) { return .Sure { at: known[0] } }
     if known_to_all(found, set) is .Some(i) { return .Sure { at: i } }
     // "The Lamp" is hardly meant by "Lamp" when there is a film called just that, unless more people know it.
     let others: u64 = 0
     for i in set { if kinship(found[i], g) != .Exactly { others = std.num.max(others, found[i].votes ?? 0) } }
     narrow(mut set, { i => kinship(found[i], g) == .Exactly && (found[i].votes ?? 0) >= others })
     if set.len() == 1 { return .Sure { at: set[0] } }
-    if known.len() == 1 && set.contains(known[0]) { return .Sure { at: known[0] } }
     ask(if near { "There are $all films called “${g.title}”, and none is from $y." } else { "There are $all films called “${g.title}” from $y." }, found, set, g)
 }
+/// Whether several films have that name and that year, so that it takes something else to tell them apart.
+pub fn has_double(g: Guess, found: Vec<Hopeful>) -> bool { found.count({ h => kinship(h, g) is .Exactly | .Article && year_of(h, g) is .Exact | .Near | .Unsaid }) > 1 }
 /// The one of these that everybody means, because thirty times as many people know it as any other. A household has a film about as
 /// often as people know it, so this is wrong once in thirty times that somebody has the lesser one at all.
 fn known_to_all(found: Vec<Hopeful>, set: Vec<u64>) -> Option<u64> {
