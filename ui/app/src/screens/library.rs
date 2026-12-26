@@ -88,7 +88,7 @@ pub fn view(m: &Model, l: &Look) -> El {
                 .child(sign(&icons::CLOSE, 20.0, l.c.ink)),
         );
     }
-    let search = search.build(&l.kit);
+    let search = search.build(&l.kit).key(crate::look::SEARCH);
     let kinds = chips(
         "Kind",
         [("All", None), ("Films", Some(Kind::Film)), ("Shows", Some(Kind::Show))]
