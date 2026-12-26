@@ -9,6 +9,7 @@ pub struct PretendDisk {
     quota: Option<u64> = .None                    // no more than that is taken, whatever is said to be free
     changes: Option<u64> = .None                  // after so many more nothing changes any more, as when somebody is killed right then
     refuses: Vec<(str, u64)> = []                 // so many more writes to files with this in their name are refused, and the disk is well
+    keeps: Vec<(str, u64)> = []                   // so many more times a file with this in its name cannot be deleted: somebody else has it open
     fills: Vec<(str, u64)> = []                   // the same, and from then on it is full, until somebody makes room
     priv open: Vec<(u64, str)> = []
     priv only_read: Vec<u64> = []                 // those of them that were found, and nobody may change or settle
@@ -185,10 +186,16 @@ priv fn PretendDisk.rename(mut d: PretendDisk, from: Spot, to: Spot) fails { Sna
         for o in mut d.open { if o.1 == n { o.1 = name.clone() } }
     }
 }
+/// As strict as a share: what is open stays, whoever has it open.
 priv fn PretendDisk.remove(mut d: PretendDisk, at: Spot) fails { Snag } {
     let k = d.there(at)?
     d.change()?
-    for n in d.names() { if n == k || n.starts_with("$k/") { let _ = d.files.remove(n) } }
+    let first = ""
+    for n in d.names() {
+        if n != k && !n.starts_with("$k/") { continue }
+        if d.open.any({ o => o.1 == n }) || one_less(mut d.keeps, n) { if first == "" { first = n.clone() } } else { let _ = d.files.remove(n) }
+    }
+    if first != "" { fail Snag { cause: .Storage, said: "Somebody is using $first just now." } }
 }
 priv fn PretendDisk.room(d: PretendDisk, shelf: Shelf) -> Room fails { Snag } {
     let _ = d.there(Spot { shelf, path: "" })?
