@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the browser app with a pretend server behind it that answers from contract/.
+"""Serve the browser app with a mock server behind it that answers from contract/.
 
     ui/serve.py [--port N] [--web DIR] [--fresh] [--cut]        ./dev look builds the app and runs this
 
@@ -49,8 +49,8 @@ def example(name):
     return moved(json.loads((CONTRACT / name).read_text()))
 
 
-class World:
-    """What the pretend server knows."""
+class MockServer:
+    """What the mock server knows."""
 
     def __init__(self, fresh):
         self.setup = "owner" if fresh else "done"
@@ -133,7 +133,7 @@ class World:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    world = None
+    mock = None
     web = None
     scripts = []
     cut = False
@@ -166,17 +166,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         bits = url.path.strip("/").split("/")
         if bits[0] == "dev":
             if bits[1] == "changed":
-                self.world.tell(*ask)
+                self.mock.tell(*ask)
             elif bits[1] == "drop":
-                for ear in list(self.world.ears):
+                for ear in list(self.mock.ears):
                     ear.put(None)
-            return self.json(self.world.asked)
+            return self.json(self.mock.asked)
         if bits[1] == "events":
             return self.events()
         if self.command != "GET" and self.headers.get("X-Arrtery") != "1":
             return self.refuse(403, "no_header", "Not from the app")
         with LOCK:
-            self.world.asked.append(f"{self.command} {self.path}")
+            self.mock.asked.append(f"{self.command} {self.path}")
             self.api(bits[1:], dict(urllib.parse.parse_qsl(url.query)), ask)
 
     do_GET = do_POST = do_PUT = do_DELETE = any
@@ -216,7 +216,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def events(self):
         ear = queue.Queue()
-        self.world.ears.append(ear)
+        self.mock.ears.append(ear)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -240,10 +240,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
         finally:
-            self.world.ears.remove(ear)
+            self.mock.ears.remove(ear)
 
     def api(self, bits, query, ask):
-        w, way = self.world, self.command
+        w, way = self.mock, self.command
         if bits == ["state"]:
             return self.json(dict(example("state.json" if w.signed_in else "state.signed_out.json"), setup=w.setup))
         if bits == ["setup", "owner"]:
@@ -459,7 +459,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.refuse(404, "nothing", "Not found")
 
     def connections(self, bits, ask):
-        w = self.world
+        w = self.mock
         if not bits and self.command == "GET":
             return self.json({"connections": w.connected})
         if bits == ["try"]:
@@ -516,7 +516,7 @@ def main():
     Handler.web = want.web.resolve()
     made = Handler.web / "files.json"  # without it only the API answers, which is all the Mac app needs
     Handler.scripts = json.loads(made.read_text())["scripts"] if made.exists() else []
-    Handler.world = World(want.fresh)
+    Handler.mock = MockServer(want.fresh)
     Handler.cut = want.cut
     server = Server(("127.0.0.1", want.port), Handler)
     print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)

@@ -74,9 +74,9 @@ class Plain(E2E):
     def test_what_is_wrong_is_said_in_words(self):
         self.owner(**GOOD)
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
-        k = self.world.key("sabnzbd")
+        k = self.mock.key("sabnzbd")
         self.api("POST", "/api/connections", {"part": "sabnzbd", "settings": {"address": k["address"], "key": k["key"]}})
-        self.world("trouble", service="sabnzbd", how="refuse")
+        self.mock("trouble", service="sabnzbd", how="refuse")
         self.eventually(lambda: "1 problem" in self.ask().text)
         self.assertRegex(self.ask().text, r"<b>SABnzbd</b><div class=\"wrong\">[^<]+</div>")
         self.assertNotIn(k["key"], self.ask().text)

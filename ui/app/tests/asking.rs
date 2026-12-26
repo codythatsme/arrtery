@@ -70,11 +70,7 @@ fn what_was_there_before_arrtery_came_is_not_called_new() {
     assert!(rt.elements().iter().any(|e| e.role == "list" && e.accessible_name.as_deref() == Some("From your library")));
     assert!(!sees(&rt, "Ready to watch") && !rt.elements().iter().any(|e| e.text.as_deref() == Some("New")));
     // A video that does not say which episode it is would otherwise never be heard of.
-    press(
-        &mut rt,
-        "link",
-        "Episode unclear. Season 2 of Kitchen for Strangers · 1 video",
-    );
+    press(&mut rt, "link", "Episode unclear. Season 2 of Kitchen for Strangers · 1 video");
     assert_eq!(rt.state.route, Route::Questions);
 }
 

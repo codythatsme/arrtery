@@ -43,7 +43,7 @@ class Names(Library):
     maxDiff = None
 
     def lay(self, folder, title, name, **more):
-        return self.world("files", folder=folder, title=title, **{"as": name}, **more)["made"]
+        return self.mock("files", folder=folder, title=title, **{"as": name}, **more)["made"]
 
     def known(self):
         """{folder at the top: (title, year)} of every video that arrtery sees and put to a title, and how many videos that are."""
@@ -71,7 +71,7 @@ class ByWhatThereIs(Names):
         self.assertEqual(self.known(), want)
         self.assertEqual((r["known"], r["of"], r["episodes"]), (sum(n for t in want.values() for n in t.values()),) * 2 + ([],))
         # A few questions for each, and never more in ten seconds than it allows.
-        searches = self.world.asked("tvmaze", "/search/shows")
+        searches = self.mock.asked("tvmaze", "/search/shows")
         self.assertLessEqual(len(searches), 3 * len(SHOWS))
         self.no_strangers()
 
@@ -86,7 +86,7 @@ class ByWhatThereIs(Names):
         self.assertEqual(self.here("The Attic of Marsh Manor"), ["1x{:02d}".format(e) for e in range(1, 10)])
         # One more of the second comes, and nobody wonders whose it is.
         os.remove(second[-1])
-        self.world("clock", advance="1m")
+        self.mock("clock", advance="1m")
         self.api("POST", "/api/recognition", {"do": "go"})
         self.put(self.tv, os.path.relpath(second[-1], self.tv), 70000)
         self.api("POST", "/api/recognition", {"do": "go"})
@@ -213,7 +213,7 @@ class SomethingElse(Names):
         return self.api("POST", "/api/titles/{}/not-it".format(title["id"]), {"path": folder}, status=status)
 
     def ids(self, key, name):
-        return [{"key": name, "value": str(self.world("titles/" + key)[name])}]
+        return [{"key": name, "value": str(self.mock("titles/" + key)[name])}]
 
     def test_a_film_that_is_another_one_of_its_name(self):
         path = self.put(self.films, "The Lodge Keeper (2014)/The Lodge Keeper (2014).mkv", 70000)
@@ -263,7 +263,7 @@ class SomethingElse(Names):
         self.choose()
         self.settled()
         self.assertEqual(self.title("The Lodge Keeper")["minutes"], 100)
-        os.rename(os.path.join(self.films, "The Lodge Keeper (2014)"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])))
+        os.rename(os.path.join(self.films, "The Lodge Keeper (2014)"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.mock("titles/lodge-keeper-lesser")["tmdb"])))
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92, what="the number to count")
         self.assertTrue(any("has the number of something else than The Lodge Keeper (2014) in its name now" in n["said"] for n in self.api("GET", "/api/news")["news"]))
@@ -273,7 +273,7 @@ class SomethingElse(Names):
         plain = self.put(self.films, "The Lodge Keeper (2014)/film.mkv", 70000)
         self.choose()
         self.settled()
-        number = "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])
+        number = "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.mock("titles/lodge-keeper-lesser")["tmdb"])
         path = self.put(self.films, number + "/film.mkv", 70001)
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: len(self.known()) == 2, what="the other to be known")
@@ -292,7 +292,7 @@ class SomethingElse(Names):
         self.eventually(lambda: list(self.asked()) == ["The Lodge Keeper (2014) [festival film]"], what="the question to go with it")
         self.never(lambda: self.title("The Lodge Keeper"), wait=2)
         # With the number in it nobody has to be asked any more.
-        os.rename(os.path.join(self.films, "The Lodge Keeper (2014) [festival film]"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.world("titles/lodge-keeper-lesser")["tmdb"])))
+        os.rename(os.path.join(self.films, "The Lodge Keeper (2014) [festival film]"), os.path.join(self.films, "The Lodge Keeper (2014) {{tmdb-{}}}".format(self.mock("titles/lodge-keeper-lesser")["tmdb"])))
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: (self.title("The Lodge Keeper") or {}).get("minutes") == 92 and self.asked() == {}, what="the number to count")
 
@@ -301,7 +301,7 @@ class SomethingElse(Names):
         first = self.lay(self.tv, "night-ferry", "The Night Ferry/The Night Ferry - S01E{e:02d} - {q}.mkv", seasons=[1])
         second = self.lay(self.tv, "night-ferry-marsh", "The Night Ferry/The Night Ferry - S02E{e:02d} - {q}.mkv")
         late = first.pop()
-        os.rename(late, os.path.join(self.world.home, "late.mkv"))
+        os.rename(late, os.path.join(self.mock.home, "late.mkv"))
         self.choose()
         self.settled()
         self.assertEqual(self.known(), {"The Night Ferry": {("The Night Ferry", 2016): len(first), ("The Night Ferry: Marsh Line", 2020): len(second)}})
@@ -311,7 +311,7 @@ class SomethingElse(Names):
         self.assertEqual([(u["id"], u["videos"]) for u in self.recognition()["unclear"]], [(q, len(second))])
         self.api("POST", "/api/recognition/{}".format(q), {"kind": "show", "ids": self.ids("harrow-lane", "tvmaze")})
         self.eventually(lambda: self.title("Harrow Lane") and self.title("Harrow Lane")["here"] == len(second), what="it to be what they said")
-        os.rename(os.path.join(self.world.home, "late.mkv"), late)
+        os.rename(os.path.join(self.mock.home, "late.mkv"), late)
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.known()["The Night Ferry"] == {("The Night Ferry", 2016): len(first) + 1, ("Harrow Lane", 2025): len(second)}, what="the last one to be of the first show")
         self.api("DELETE", "/api/titles/{}?files=delete".format(self.title("Harrow Lane")["id"]))
@@ -349,20 +349,20 @@ class SomethingElse(Names):
 
 class ByOthers(Names):
     def connect(self):
-        k = self.world.key("plex")
+        k = self.mock.key("plex")
         return self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": k["address"], "token": k["token"]}})
 
     def test_half_an_answer_is_not_lost_when_the_other_half_fails_once(self):
         """The films came, and then it stumbled over the shows. Next time it says the same of the films, and that is no news to anybody."""
         ferry = self.put(self.films, "The Quiet Ferry (2011)/film.mkv", 70000)
         street = self.lay(self.tv, "lamp-street-il", "Lamp Street/Season {s}/{e:02d}.mkv")
-        self.world("library", films=self.films, tv=self.tv, takes={os.path.dirname(ferry): "quiet-ferry-two", os.path.join(self.tv, "Lamp Street"): "lamp-street-il"})
+        self.mock("library", films=self.films, tv=self.tv, takes={os.path.dirname(ferry): "quiet-ferry-two", os.path.join(self.tv, "Lamp Street"): "lamp-street-il"})
         self.choose()
         self.settled()
         self.assertEqual(len(self.asked()), 2)
-        self.world("trouble", service="plex", how="error", times=1, only="/library/sections/2/all")
+        self.mock("trouble", service="plex", how="error", times=1, only="/library/sections/2/all")
         self.connect()
-        self.eventually(lambda: self.world.asked("plex", "/library/sections/2/all"), what="it to be asked for the shows")
+        self.eventually(lambda: self.mock.asked("plex", "/library/sections/2/all"), what="it to be asked for the shows")
         self.eventually(lambda: self.known() == {"The Quiet Ferry (2011)": {("The Quiet Ferry", 2011): 1}, "Lamp Street": {("Lamp Street", 2012): len(street)}}, wait=30, what="both to be known")
         self.assertEqual(self.asked(), {})
 
@@ -376,7 +376,7 @@ class ByOthers(Names):
         self.settled()
         before = self.known()
         self.assertEqual(({k: list(v) for k, v in before.items()}, self.title("The Glass Orchard")["minutes"]), ({"Isle of Hearts": [("Isle of Hearts", 2015)], "The Glass Orchard (2016)": [("The Glass Orchard", 2016)], "Gannet Bay (2016)": [("Gannet Bay", 2017)], "Moor": [("Moor", 2017)]}, 116))
-        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Isle of Hearts"): "isle-of-hearts-2019", os.path.dirname(orchard): "glass-orchard-short", os.path.dirname(bay): "winter-crossing", os.path.join(self.tv, "Moor"): "moor"})
+        self.mock("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Isle of Hearts"): "isle-of-hearts-2019", os.path.dirname(orchard): "glass-orchard-short", os.path.dirname(bay): "winter-crossing", os.path.join(self.tv, "Moor"): "moor"})
         self.connect()
         self.eventually(lambda: len(self.asked()) == 2, wait=30, what="the questions")
         self.settled()
@@ -398,7 +398,7 @@ class ByOthers(Names):
         self.settled()
         before = self.title("The Glass Orchard")
         self.assertEqual(before["minutes"], 116)
-        self.world("library", films=self.films, tv=self.tv, takes={os.path.dirname(path): "glass-orchard-short"})
+        self.mock("library", films=self.films, tv=self.tv, takes={os.path.dirname(path): "glass-orchard-short"})
         self.connect()
         def weighed():
             with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
@@ -415,7 +415,7 @@ class ByOthers(Names):
         for e in range(1, 7):
             self.put(self.tv, "Tante Hilde kocht/Season 01/Tante Hilde kocht - S01E{:02d}.mkv".format(e), 70000)
         runner, cobble = (self.put(self.films, "{0}/{0}.mkv".format(n), 70000) for n in ("Slate Runner 2 (2015)", "Cobble (2016)"))
-        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Tante Hilde kocht"): "hildegard", os.path.dirname(runner): "slate-runner", os.path.dirname(cobble): "cobble-nights"})
+        self.mock("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Tante Hilde kocht"): "hildegard", os.path.dirname(runner): "slate-runner", os.path.dirname(cobble): "cobble-nights"})
         self.connect()
         self.choose()
         self.settled()
@@ -429,7 +429,7 @@ class ByOthers(Names):
         first = self.lay(self.tv, "quiet-boxer-1", "Quiet Boxer/Quiet Boxer - S01E{e:02d} - {q} WEBDL-1080p.mkv")
         second = self.lay(self.tv, "quiet-boxer-2", "Quiet Boxer/Quiet Boxer - S02E{e:02d} - {q} WEBDL-1080p.mkv")
         whistles = self.lay(self.tv, "tin-whistles", "Whistles/Whistles - S{s:02d}E{e:02d}.mkv")
-        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "The Tin"): "the-tin", os.path.join(self.tv, "Quiet Boxer"): "quiet-boxer-1", os.path.join(self.tv, "Whistles"): "tin-whistles"},
+        self.mock("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "The Tin"): "the-tin", os.path.join(self.tv, "Quiet Boxer"): "quiet-boxer-1", os.path.join(self.tv, "Whistles"): "tin-whistles"},
                    calls={"the-tin": "The Tin", "quiet-boxer-1": "Quiet Boxer"})
         self.choose()
         self.settled()
@@ -452,7 +452,7 @@ class ByOthers(Names):
         """Three that only a media server can answer, with what its owner put right there."""
         made = {"riksby": self.lay(self.tv, "riksby", under("The Ward (1994)")), "lamp-street-il": self.lay(self.tv, "lamp-street-il", "Lamp Street/Season {s}/{e:02d}.mkv"),
                 "quiet-ferry-two": self.lay(self.films, "quiet-ferry-two", unicodedata.normalize("NFD", "The Quiet Ferry (2011)") + "/film.mkv")}
-        self.world("library", films=self.films, tv=self.tv, films_as="/data/films", tv_as="/data/tv",
+        self.mock("library", films=self.films, tv=self.tv, films_as="/data/films", tv_as="/data/tv",
                    takes={os.path.join(self.tv, "The Ward (1994)"): "riksby", os.path.join(self.tv, "Lamp Street"): "lamp-street-il", os.path.join(self.films, "The Quiet Ferry (2011)"): "quiet-ferry-two"})
         return made
 
@@ -469,26 +469,26 @@ class ByOthers(Names):
         self.no_strangers()
 
     def test_plex_knows_and_its_owner_need_not_say_it_twice(self):
-        k = self.world.key("plex")
+        k = self.mock.key("plex")
         self.answer("plex", {"address": k["address"], "token": k["token"]})
         # It is not asked again for what is known.
-        n = len(self.world.asked("plex", "/library/sections/2/all"))
-        self.world("clock", advance="2d")
-        self.never(lambda: len(self.world.asked("plex", "/library/sections/2/all")) > n, wait=3)
+        n = len(self.mock.asked("plex", "/library/sections/2/all"))
+        self.mock("clock", advance="2d")
+        self.never(lambda: len(self.mock.asked("plex", "/library/sections/2/all")) > n, wait=3)
 
     def test_jellyfin_does_too(self):
-        k = self.world.key("jellyfin")
+        k = self.mock.key("jellyfin")
         self.answer("jellyfin", {"address": k["address"], "key": k["key"]})
 
     def test_which_episode_a_video_is_as_well(self):
         """Its name says nothing, and somebody has put that right in the media server. The question goes away by itself."""
         self.lay(self.tv, "boatyard-2012", under("Boatyard (2012)"), seasons=[1])
         odd = [self.put(self.tv, "Boatyard (2012)/Season 02/{}.mkv".format(name), 70000) for name in ("the one with the rope", "no idea")]
-        self.world("library", films=self.films, tv=self.tv, takes={odd[0]: "boatyard-2012/s02e11"})
+        self.mock("library", films=self.films, tv=self.tv, takes={odd[0]: "boatyard-2012/s02e11"})
         self.choose()
         self.settled()
         self.assertEqual([(e["season"], e["videos"]) for e in self.recognition()["episodes"]], [(2, 2)])
-        k = self.world.key("plex")
+        k = self.mock.key("plex")
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": k["address"], "token": k["token"]}})
         self.eventually(lambda: "2x11" in self.here("Boatyard", 2012), wait=30, what="the episode to be known")
         # What nobody knows is still asked about, and that is all.
@@ -499,7 +499,7 @@ class ByOthers(Names):
         self.lay(self.tv, "lamp-street-us", under("Lamp Street"))
         self.lay(self.tv, "isle-of-hearts-2005", "Isle of Hearts/Season {s}/{e:02d}.mkv", seasons=[1])
         # Somebody has it all wrong there.
-        self.world("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Lamp Street"): "lamp-street-il", os.path.join(self.tv, "Isle of Hearts"): "isle-of-hearts-2019"})
+        self.mock("library", films=self.films, tv=self.tv, takes={os.path.join(self.tv, "Lamp Street"): "lamp-street-il", os.path.join(self.tv, "Isle of Hearts"): "isle-of-hearts-2019"})
         self.choose()
         self.settled()
         self.assertEqual(self.known(), {"Lamp Street": {("Lamp Street", 2019): 16}})
@@ -507,13 +507,13 @@ class ByOthers(Names):
         first = next(g for g in q["guesses"] if g["year"] == 2005)
         self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "show", "ids": first["ids"]})
         self.eventually(lambda: "Isle of Hearts" in self.known())
-        k = self.world.key("plex")
+        k = self.mock.key("plex")
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": k["address"], "token": k["token"]}})
         self.never(lambda: self.known() != {"Lamp Street": {("Lamp Street", 2019): 16}, "Isle of Hearts": {("Isle of Hearts", 2005): 6}}, wait=3)
 
     def test_a_small_file_beside_the_videos_counts_too(self):
         made = self.questions()
-        tvdb, imdb = self.world("titles/riksby")["tvdb"], self.world("titles/quiet-ferry-two")["imdb"]
+        tvdb, imdb = self.mock("titles/riksby")["tvdb"], self.mock("titles/quiet-ferry-two")["imdb"]
         self.put(self.films, "The Quiet Ferry (2011)/film.nfo", 0)
         with open(os.path.join(self.films, "The Quiet Ferry (2011)/film.nfo"), "w", encoding="cp437") as f:
             f.write("░░▒▒ A FERRY ▒▒░░\r\n https://www.imdb.com/title/{}/ \r\n".format(imdb))
@@ -523,12 +523,12 @@ class ByOthers(Names):
         half = self.put(self.films, "Cameras in Fernside (2009)/Cameras in Fernside (2009).mkv", 0)
         os.truncate(half, 200_000_000)
         with open(os.path.join(os.path.dirname(half), "movie.nfo"), "w") as f:
-            f.write("<movie><id>{}</id></movie>".format(self.world("titles/cameras-in-fernside")["imdb"]))
+            f.write("<movie><id>{}</id></movie>".format(self.mock("titles/cameras-in-fernside")["imdb"]))
         # Everybody knows the other film of this name, and this is the short one.
         short = self.put(self.films, "The Glass Orchard (2016)/The Glass Orchard (2016).mkv", 0)
         os.truncate(short, 300_000_000)
         with open(short[:-3] + "nfo", "w") as f:
-            f.write("https://www.imdb.com/title/{}/".format(self.world("titles/glass-orchard-short")["imdb"]))
+            f.write("https://www.imdb.com/title/{}/".format(self.mock("titles/glass-orchard-short")["imdb"]))
         self.choose()
         self.settled()
         self.assertEqual(self.title("The Glass Orchard")["minutes"], 9)

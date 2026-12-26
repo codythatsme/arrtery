@@ -1,16 +1,16 @@
-"""A pretend world, a real server, and ways to hurt it.
+"""A mock server, a real server, and ways to hurt it.
 
     class Fetching(E2E):
         def test_a_film(self):
             self.owner()                                    # a signed-in owner
             self.api("POST", "/api/titles", {...})
             self.eventually(lambda: ...)                    # waits, then fails with what it last saw
-            self.world("clock", advance="6h")               # docs/world.md has the rest
+            self.mock("clock", advance="6h")               # docs/mock-server.md has the rest
             self.server.die_when("sabnzbd", "addfile", "after")
             self.server.pull("die after order.held 2")      # server/app/strings.blood has the rest
 
-Every test has its own world, server and folder, on free ports. They are always stopped and removed. When a test
-fails, the server's log and database, the world's log and every request between them are kept in out/e2e/<test>/.
+Every test has its own mock server, server and folder, on free ports. They are always stopped and removed. When a test
+fails, the server's log and database, the mock server's log and every request between them are kept in out/e2e/<test>/.
 """
 import atexit
 import http.client
@@ -158,36 +158,36 @@ def to_the_end(argv, wait):
         raise AssertionError("{} ended with {}:\n{}".format(" ".join(argv[:2]), code, said))
 
 
-def play(server, world, *names, wait=600 if os.environ.get("CI") else 240, out=ROOT / "out" / "ui"):
+def play(server, mock, *names, wait=600 if os.environ.get("CI") else 240, out=ROOT / "out" / "ui"):
     """Somebody with a browser: the plays in ui/browser.mjs. They fail on any error the page reports, too, and on anything
     the page's own security policy forbids. Pictures go to `out`."""
-    to_the_end(["node", str(ROOT / "ui" / "browser.mjs"), "--server", server + "/", "--out", str(out)] + (["--world", world] if world else []) + list(names), wait=wait)
+    to_the_end(["node", str(ROOT / "ui" / "browser.mjs"), "--server", server + "/", "--out", str(out)] + (["--mock", mock] if mock else []) + list(names), wait=wait)
 
 
-class World:
-    """The pretend world as its own process. Calling it talks to /world/…"""
+class MockServer:
+    """The mock server as its own process. Calling it talks to /mock/…"""
     def __init__(self, folder, *flags):
-        self.home, self.log = os.path.join(folder, "world"), os.path.join(folder, "world.log")
+        self.home, self.log = os.path.join(folder, "mock"), os.path.join(folder, "mock.log")
         self.clock_file = os.path.join(self.home, "clock")
-        self.running = Process("the world", [sys.executable, str(ROOT / "tools" / "world"), "--port", "0", "--home", self.home, "--with", str(os.getpid())] + list(flags), dict(os.environ), self.log)
+        self.running = Process("the mock server", [sys.executable, str(ROOT / "tools" / "mock"), "--port", "0", "--home", self.home, "--with", str(os.getpid())] + list(flags), dict(os.environ), self.log)
         end = time.monotonic() + 20
         while time.monotonic() < end:
             with open(self.log) as f:
                 said = f.read()
-            if said.startswith("world ") and "\n" in said:
-                self.address = said.split()[1][:-len("/world")]
+            if said.startswith("mock ") and "\n" in said:
+                self.address = said.split()[1][:-len("/mock")]
                 self.port = int(self.address.rsplit(":", 1)[1])
                 return
             if not self.running.alive():
                 break
             time.sleep(0.02)
         self.running.end(signal.SIGKILL)
-        raise AssertionError("the world did not start:\n" + said)
+        raise AssertionError("the mock server did not start:\n" + said)
 
     def __call__(self, path, method=None, **ask):
-        a = call(self.port, method or ("POST" if ask else "GET"), "/world/" + path, ask or None)
+        a = call(self.port, method or ("POST" if ask else "GET"), "/mock/" + path, ask or None)
         if a.status != 200:
-            raise AssertionError("/world/{}: {}".format(path, a.json.get("error", a)))
+            raise AssertionError("/mock/{}: {}".format(path, a.json.get("error", a)))
         return a.json
 
     def key(self, service):
@@ -207,15 +207,15 @@ class World:
 
 class Server:
     """The real arrtery. It keeps its folder and its port when it is started again."""
-    def __init__(self, folder, world=None, **env):
-        self.home, self.log, self.world = os.path.join(folder, "home"), os.path.join(folder, "server.log"), world
+    def __init__(self, folder, mock=None, **env):
+        self.home, self.log, self.mock = os.path.join(folder, "home"), os.path.join(folder, "server.log"), mock
         self.port, self.running = free_port(), None
         self.env = dict(os.environ, ARRTERY_HOME=self.home, ARRTERY_PORT=str(self.port), **env)
         self.env.pop("ARRTERY_ALLOW_REAL", None)
         self.strings = os.path.join(folder, "strings")
         self.env["ARRTERY_STRINGS"] = self.strings
-        if world:
-            self.env.update(ARRTERY_WORLD=world.address, ARRTERY_CLOCK_FILE=world.clock_file)
+        if mock:
+            self.env.update(ARRTERY_MOCK=mock.address, ARRTERY_CLOCK_FILE=mock.clock_file)
         self.address = "http://127.0.0.1:{}".format(self.port)
 
     def on_a_sick_host(self):
@@ -224,7 +224,7 @@ class Server:
 
     def stays_home(self):
         """From the next start on nothing leaves this machine, whatever it is told: see stay_home.c. For the build that
-        people run, which does not know the pretend world. Whom it wanted to reach is what `wanted` says."""
+        people run, which does not know the mock server. Whom it wanted to reach is what `wanted` says."""
         self.env["STAY_HOME_LOG"] = os.path.join(os.path.dirname(self.home), "stay_home.log")
         self.between("stay_home")
 
@@ -258,9 +258,9 @@ class Server:
 
     def start(self, wait=20):
         self.running = Process("arrtery", [BIN], self.env, self.log)
-        if self.world:
+        if self.mock:
             try:
-                self.world("guard", pid=self.running.pid, folder=os.path.dirname(self.home))
+                self.mock("guard", pid=self.running.pid, folder=os.path.dirname(self.home))
             except AssertionError as why:
                 try:
                     self.running.process.wait(1)        # it ends at once, or is about to, which is said better below
@@ -304,7 +304,7 @@ class Server:
     def die_when(self, service, contains="", when="before", skip=0):
         """Kill it at the very moment it asks `service` for something with `contains` in it: before the service has
         heard, after it has acted but before the answer, or once the answer is sent. Then `wait_dead`."""
-        self.world("snare", pid=self.running.pid, service=service, contains=contains, when=when, skip=skip)
+        self.mock("snare", pid=self.running.pid, service=service, contains=contains, when=when, skip=skip)
 
     def pull(self, *lines):
         """Strings inside arrtery: "die after order.held 2", "apart", "drag 30". What was pulled before is let go."""
@@ -324,7 +324,7 @@ class Server:
         try:
             self.running.process.wait(wait)
         except subprocess.TimeoutExpired:
-            raise AssertionError("arrtery was meant to die within {} seconds. Snares: {}".format(wait, self.world("snare")))
+            raise AssertionError("arrtery was meant to die within {} seconds. Snares: {}".format(wait, self.mock("snare")))
         self.running.close()
 
     def tail(self, lines=40):
@@ -388,7 +388,7 @@ class Client:
 
 
 class E2E(unittest.TestCase):
-    world_flags = ()        # e.g. ("--lively",) or ("--at", "2026-12-24T18:00:00Z")
+    mock_flags = ()        # e.g. ("--lively",) or ("--at", "2026-12-24T18:00:00Z")
     starts = True           # False: the test starts the server itself
     needs_server = True
 
@@ -401,12 +401,12 @@ class E2E(unittest.TestCase):
         Process.folders.add(self.folder)
         # In reverse: keep the evidence, stop everything, then remove the folder.
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
-        self.world = World(self.folder, *self.world_flags)
-        self.addCleanup(self.world.stop)
-        self.films, self.tv = (os.path.join(self.world.home, "media", k) for k in ("films", "tv"))
+        self.mock = MockServer(self.folder, *self.mock_flags)
+        self.addCleanup(self.mock.stop)
+        self.films, self.tv = (os.path.join(self.mock.home, "media", k) for k in ("films", "tv"))
         for f in (self.films, self.tv):
             os.makedirs(f, exist_ok=True)
-        self.server = Server(self.folder, self.world)
+        self.server = Server(self.folder, self.mock)
         self.addCleanup(self.server.kill)
         self.addCleanup(self._keep)
         self.api = Client(self.server)
@@ -429,12 +429,12 @@ class E2E(unittest.TestCase):
         shutil.rmtree(there, ignore_errors=True)
         there.mkdir(parents=True)
         try:
-            (there / "requests.json").write_text(json.dumps(self.world("requests"), indent=1, ensure_ascii=False))
+            (there / "requests.json").write_text(json.dumps(self.mock("requests"), indent=1, ensure_ascii=False))
         except (OSError, AssertionError):
             pass
         # The server may still be writing: what is in its database now is in both files.
         db = os.path.join(self.server.home, "arrtery.db")
-        for f in (self.server.log, self.server.strings + ".passed", self.world.log, db, db + "-wal"):
+        for f in (self.server.log, self.server.strings + ".passed", self.mock.log, db, db + "-wal"):
             if os.path.exists(f):
                 shutil.copy(f, there)
         # Past unittest's own buffering, which differs between versions of Python.
@@ -446,7 +446,7 @@ class E2E(unittest.TestCase):
     # Helpers -----------------------------------------------------------------------------------------------------
 
     def play(self, *names):
-        play(self.server.address, self.world.address, *names)
+        play(self.server.address, self.mock.address, *names)
 
     def owner(self, name="rowan", password="correct horse battery"):
         """Set up the owner, which also signs in. Afterwards the server thinks setup has just begun."""
@@ -489,6 +489,6 @@ class E2E(unittest.TestCase):
             time.sleep(every)
 
     def no_strangers(self):
-        """The server asked only for things the pretend world has. Something else means a wrong address, or a gap in the world."""
-        odd = self.world("requests?unknown=1")
+        """The server asked only for things the mock server has. Something else means a wrong address, or a gap in the mock server."""
+        odd = self.mock("requests?unknown=1")
         self.assertEqual([], ["{} {}{}".format(o["method"], o["host"] or o["service"], o["path"]) for o in odd])

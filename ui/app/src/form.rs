@@ -385,11 +385,8 @@ fn how_many(on: &OnList) -> String {
 /// answer is what happens when nobody says anything.
 pub fn beginning(l: &Look, on: OnList) -> El {
     let others = on.count - on.yours.min(on.count);
-    let much = if on.episodes + on.films == 0 {
-        String::new()
-    } else {
-        format!("{}, about {}", how_many(&on), words::space(on.about_bytes))
-    };
+    let much =
+        if on.episodes + on.films == 0 { String::new() } else { format!("{}, about {}", how_many(&on), words::space(on.about_bytes)) };
     let all = match (on.yours, others) {
         (0, _) => "Each needs your approval".to_owned(),
         (_, 0) => much,
@@ -616,17 +613,25 @@ pub fn fields(l: &Look, form: &Form) -> El {
         let ways = [("new", "New additions only"), ("all", "Everything"), ("none", "None of mine")];
         let passed = form.done.as_ref().and_then(|c| c.list.as_ref()).map_or(form.passed, |l| l.passed);
         let skipped = (now == "new" && passed > 0).then(|| l.small(format!("{} skipped", words::count(passed as i64, "older title"))));
-        out = out.child(col().key("begin").w_full().gap(10.0).child(l.small_strong("Use from the list").a11y_hidden()).child(chips(
-            "Use from the list",
-            ways.map(|(how, words)| {
-                chip(l, format!("begin-{how}"), words, how == now, move |m: &mut Model| {
-                    touched(m);
-                    if let Some(form) = &mut m.form {
-                        form.begin = Some(how.to_owned());
-                    }
-                })
-            }),
-        )).child_if(skipped));
+        out = out.child(
+            col()
+                .key("begin")
+                .w_full()
+                .gap(10.0)
+                .child(l.small_strong("Use from the list").a11y_hidden())
+                .child(chips(
+                    "Use from the list",
+                    ways.map(|(how, words)| {
+                        chip(l, format!("begin-{how}"), words, how == now, move |m: &mut Model| {
+                            touched(m);
+                            if let Some(form) = &mut m.form {
+                                form.begin = Some(how.to_owned());
+                            }
+                        })
+                    }),
+                ))
+                .child_if(skipped),
+        );
     }
     if folded {
         out = out.child(row().child(Button::new("more", "More", Loud::Soft).small().go(l, |m: &mut Model| {
@@ -708,7 +713,6 @@ fn asked(l: &Look, form: &Form, setting: &Setting, n: usize, more: bool, folded:
         }
     }
 }
-
 
 const MOST_OF_ONE: usize = 9;
 

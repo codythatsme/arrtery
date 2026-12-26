@@ -16,7 +16,7 @@ class Wishes(Sofa):
         self.known()
 
     def lists(self, **more):
-        return self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": dict({"token": self.world.key("plex")["token"]}, **more)})["id"]
+        return self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": dict({"token": self.mock.key("plex")["token"]}, **more)})["id"]
 
     def wants(self, state="asked"):
         return self.api("GET", "/api/wants?state=" + state)["wants"]
@@ -30,8 +30,8 @@ class Wishes(Sofa):
 
     def looked(self):
         """Until the lists were looked at twice more."""
-        since = self.world.asked()[-1]["n"]
-        self.eventually(lambda: len(self.world.asked("plextv", "/library/sections/watchlist", since=since)) >= 3, what="the lists to be looked at")
+        since = self.mock.asked()[-1]["n"]
+        self.eventually(lambda: len(self.mock.asked("plextv", "/library/sections/watchlist", since=since)) >= 3, what="the lists to be looked at")
 
     def asked_by(self, name):
         return next((r for r in self.api("GET", "/api/requesters")["requesters"] if r["name"] == name), None)
@@ -39,9 +39,9 @@ class Wishes(Sofa):
 
 class Wishing(Wishes):
     def test_friends_are_asked_about_and_the_owner_is_not(self):
-        self.world("watchlist", who="rowan", title="marrow-and-tin")
-        self.world("watchlist", who="imke", title="moth-department")
-        self.world("watchlist", who="teodor", title="grandmother-moon")
+        self.mock("watchlist", who="rowan", title="marrow-and-tin")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="teodor", title="grandmother-moon")
         self.lists()
         w = {x["who"]["name"]: x for x in self.waiting(("imke.osei", "The Moth Department"), ("teodorv", "Grandmother Versus the Moon"))}
         self.assertEqual(self.title("Marrow & Tin")["want"], "all")
@@ -67,13 +67,13 @@ class Wishing(Wishes):
 
     def test_a_list_of_years_does_not_come_all_at_once(self):
         had = {t["title"] for t in self.titles()}
-        films = [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["title"] not in had and t["key"] not in ("paper-astronaut", "tomorrows-bread")][:16]
-        later = self.world("titles/" + films.pop())
+        films = [t["key"] for t in self.mock("titles") if t["kind"] == "film" and t["title"] not in had and t["key"] not in ("paper-astronaut", "tomorrows-bread")][:16]
+        later = self.mock("titles/" + films.pop())
         for k in films:
-            self.world("watchlist", who="rowan", title=k)
+            self.mock("watchlist", who="rowan", title=k)
         for k in films[:3]:
-            self.world("watchlist", who="imke", title=k)
-        list = {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}}
+            self.mock("watchlist", who="imke", title=k)
+        list = {"part": "plex.watchlist", "settings": {"token": self.mock.key("plex")["token"]}}
         # Whoever connects it hears how much that is before anything is kept.
         t = self.api("POST", "/api/connections/try", list)
         self.assertEqual((t["ok"], {k: v for k, v in t["list"].items() if k != "about_bytes"}), (True, {"count": 18, "yours": 15, "films": 15, "episodes": 0, "ask": True}))
@@ -83,7 +83,7 @@ class Wishing(Wishes):
             return next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]
         self.eventually(lambda: mine() == {"begin": "usual", "passed": 18})
         self.assertIn("Watchlist: 18 older titles skipped", [n["said"] for n in self.api("GET", "/api/news")["news"]])
-        self.world("watchlist", who="rowan", title=later["key"])
+        self.mock("watchlist", who="rowan", title=later["key"])
         self.eventually(lambda: self.title(later["title"]))
         self.assertEqual((len(self.titles()), self.wants()), (len(had) + 1, []))
         # And then all of it, without saying the secret again.
@@ -94,15 +94,15 @@ class Wishing(Wishes):
 
     def test_three_shows_are_a_short_list_and_a_long_evening(self):
         """Of one the household has kept the last season, as people do who delete what they have seen. The others are not here."""
-        self.world("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
+        self.mock("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
         show = next(d for d in os.listdir(self.tv) if d.startswith("Sable"))
         for s in ("Season 01", "Season 02"):
             shutil.rmtree(os.path.join(self.tv, show, s))
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.title("Sable Junction") and self.title("Sable Junction")["here"] > 3)
         for t in ("sable-junction", "kettle-and-co", "copperwing"):
-            self.world("watchlist", who="rowan", title=t)
-        t = self.api("POST", "/api/connections/try", {"part": "plex.watchlist", "settings": {"token": self.world.key("plex")["token"]}})["list"]
+            self.mock("watchlist", who="rowan", title=t)
+        t = self.api("POST", "/api/connections/try", {"part": "plex.watchlist", "settings": {"token": self.mock.key("plex")["token"]}})["list"]
         # The list of episodes of the one that is not here was looked up for this.
         self.assertEqual((t["count"], t["ask"], t["films"]), (3, True, 0 if self.title("Copperwing") else 1))
         self.assertTrue(15 < t["episodes"] < 60 and t["about_bytes"] > 5e10, t)
@@ -111,11 +111,11 @@ class Wishing(Wishes):
         self.eventually(lambda: next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)["list"]["passed"] == 3)
         self.assertEqual(self.title("Sable Junction")["want"], "none")
         # Put on the list later it is about what comes next: nobody watches a show from the beginning that they are in the middle of.
-        self.world("watchlist?who=rowan&title=sable-junction", method="DELETE")
+        self.mock("watchlist?who=rowan&title=sable-junction", method="DELETE")
         self.looked()
-        self.world("clock", advance="3h")
+        self.mock("clock", advance="3h")
         self.looked()
-        self.world("watchlist", who="rowan", title="sable-junction")
+        self.mock("watchlist", who="rowan", title="sable-junction")
         self.eventually(lambda: self.title("Sable Junction")["want"] == "new", wait=40)
         self.assertIn("You requested Sable Junction · new episodes only", [n["said"] for n in self.api("GET", "/api/news")["news"]])
         self.assertEqual({u["status"] for s in self.title("Sable Junction")["seasons"] if s["number"] in (1, 2) for u in s["units"]}, {"unwanted"})
@@ -125,8 +125,8 @@ class Wishing(Wishes):
         self.no_strangers()
 
     def test_no_is_not_asked_again_and_always_is_not_asked_at_all(self):
-        self.world("watchlist", who="imke", title="moth-department")
-        self.world("watchlist", who="imke", title="grandmother-moon")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="imke", title="grandmother-moon")
         self.lists()
         w = self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Grandmother Versus the Moon"))
         self.api("POST", "/api/wants/{}".format(next(x["id"] for x in w if "Moth" in x["title"]["title"])), {"do": "decline"})
@@ -136,13 +136,13 @@ class Wishing(Wishes):
         # From now on always: what waits already goes with it, and a no stays a no.
         self.api("PUT", "/api/requesters/{}".format(self.asked_by("imke.osei")["id"]), {"approve": "always"})
         self.assertEqual((self.names(), self.names("approved")), ([], [("imke.osei", "Grandmother Versus the Moon")]))
-        self.world("watchlist", who="imke", title="marrow-and-tin")
+        self.mock("watchlist", who="imke", title="marrow-and-tin")
         self.eventually(lambda: len(self.names("approved")) == 2)
         self.assertEqual((self.names(), len(self.names("declined"))), ([], 1))
         self.assertEqual(self.title("Marrow & Tin")["asked_by"], ["imke.osei"])
 
     def test_a_yes_to_less_of_a_long_show(self):
-        self.world("watchlist", who="imke", title="sable-junction")
+        self.mock("watchlist", who="imke", title="sable-junction")
         self.lists()
         w = self.waiting(("imke.osei", "Sable Junction"))[0]
         self.eventually(lambda: self.wants()[0]["much"], what="how long it is")
@@ -154,11 +154,11 @@ class Wishing(Wishes):
 
     def test_what_is_here_is_answered_at_once(self):
         """A film that is here, and a show that goes on, of which everything is here."""
-        self.world("shelve", folder=self.tv, titles=["tidewater-office"], kind="show")
+        self.mock("shelve", folder=self.tv, titles=["tidewater-office"], kind="show")
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.title("The Tidewater Office"))
         for t in ("copperwing", "tidewater-office"):
-            self.world("watchlist", who="imke", title=t)
+            self.mock("watchlist", who="imke", title=t)
         self.lists()
         self.eventually(lambda: self.asked_by("imke.osei")["asked"] == 2)
         self.assertEqual((self.names(), self.names("approved")), ([], [("imke.osei", "Copperwing")]))
@@ -166,25 +166,25 @@ class Wishing(Wishes):
         self.assertIn("imke.osei requested The Tidewater Office · already in library", [n["said"] for n in self.api("GET", "/api/news")["news"]])
 
     def test_a_wish_taken_back(self):
-        self.world("watchlist", who="imke", title="moth-department")
-        self.world("watchlist", who="rowan", title="marrow-and-tin")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="rowan", title="marrow-and-tin")
         self.lists()
         id = self.waiting(("imke.osei", "The Moth Department"))[0]["title"]["id"]
         for who, t in (("imke", "moth-department"), ("rowan", "marrow-and-tin")):
-            self.world("watchlist?who={}&title={}".format(who, t), method="DELETE")
+            self.mock("watchlist?who={}&title={}".format(who, t), method="DELETE")
         self.looked()
         # It may be a slip, so it is not believed for some hours.
-        self.world("clock", advance="1h")
+        self.mock("clock", advance="1h")
         self.looked()
         self.assertEqual(len(self.names()), 1)
-        self.world("clock", advance="3h")
+        self.mock("clock", advance="3h")
         self.waiting()
         self.assertEqual(self.api.ask("GET", "/api/titles/{}".format(id)).status, 404)
         self.eventually(lambda: self.title("Marrow & Tin") is None)
         self.assertIn("You withdrew Marrow & Tin", [n["said"] for n in self.api("GET", "/api/news")["news"]])
 
     def test_what_the_owner_took_out_stays_out(self):
-        self.world("watchlist", who="rowan", title="marrow-and-tin")
+        self.mock("watchlist", who="rowan", title="marrow-and-tin")
         self.lists()
         id = self.eventually(lambda: self.title("Marrow & Tin"))["id"]
         self.api("DELETE", "/api/titles/{}?files=delete".format(id))
@@ -195,39 +195,39 @@ class Wishing(Wishes):
         said = [n["said"] for n in self.api("GET", "/api/news")["news"] if "still on" in n["said"]]
         self.assertEqual(said, ["Marrow & Tin: not downloaded, still on your watchlist"])
         # Off the list and on again is asking for it.
-        self.world("watchlist?who=rowan&title=marrow-and-tin", method="DELETE")
+        self.mock("watchlist?who=rowan&title=marrow-and-tin", method="DELETE")
         self.looked()
-        self.world("clock", advance="3h")
+        self.mock("clock", advance="3h")
         self.looked()
-        self.world("watchlist", who="rowan", title="marrow-and-tin")
+        self.mock("watchlist", who="rowan", title="marrow-and-tin")
         self.eventually(lambda: self.title("Marrow & Tin"))
 
     def test_numbers_that_come_later_and_numbers_that_never_come(self):
-        self.world("watchlist", who="imke", title="moth-department", nameless=True)
-        self.world("watchlist", who="imke", title="grandmother-moon", nameless=True)
+        self.mock("watchlist", who="imke", title="moth-department", nameless=True)
+        self.mock("watchlist", who="imke", title="grandmother-moon", nameless=True)
         self.lists()
         self.looked()
         self.assertEqual(self.names(), [])
-        self.world("watchlist", who="imke", title="moth-department", nameless=False)
+        self.mock("watchlist", who="imke", title="moth-department", nameless=False)
         self.waiting(("imke.osei", "The Moth Department"))
         # Whoever knows what exists knows the other one by its name.
-        self.world("clock", advance="11m")
+        self.mock("clock", advance="11m")
         self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Grandmother Versus the Moon"))
 
     def test_a_list_that_cannot_be_read_takes_nothing_back(self):
-        self.world("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="imke", title="moth-department")
         list = self.lists()
         self.waiting(("imke.osei", "The Moth Department"))
-        self.world("trouble", service="plextv", how="error")
+        self.mock("trouble", service="plextv", how="error")
         self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == list)["snag"])
-        self.world("clock", advance="3h")
+        self.mock("clock", advance="3h")
         self.server.restart()
         self.assertEqual(self.names(), [("imke.osei", "The Moth Department")])
-        self.world("trouble", method="DELETE")
+        self.mock("trouble", method="DELETE")
         self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == list)["snag"] is None)
         self.assertEqual(len(self.names()), 1)
         # Neither does an end in the middle of it ask anybody twice.
-        self.world("watchlist", who="imke", title="grandmother-moon")
+        self.mock("watchlist", who="imke", title="grandmother-moon")
         self.server.die_when("plextv", "/library/sections/watchlist", "sent")
         self.server.wait_dead()
         self.server.restart()
@@ -236,28 +236,28 @@ class Wishing(Wishes):
 
     def test_what_falls_off_a_list_of_the_newest_is_still_wanted(self):
         """The feed of what friends want says neither who, nor what they wanted before that."""
-        self.world("watchlist", who="imke", title="moth-department")
-        self.lists(feed="https://rss.plex.tv/pretend-feed-friends")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.lists(feed="https://rss.plex.tv/mock-feed-friends")
         self.waiting(("A friend", "The Moth Department"))
-        self.world("watchlist?who=imke&title=moth-department", method="DELETE")
+        self.mock("watchlist?who=imke&title=moth-department", method="DELETE")
         for _ in range(3):
             self.looked()
-            self.world("clock", advance="3h")
+            self.mock("clock", advance="3h")
         self.assertEqual(self.names(), [("A friend", "The Moth Department")])
 
     def test_one_person_on_a_server_and_on_a_list(self):
         """Plex knows them by one number on the server and by another one everywhere else."""
-        self.world("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="imke", title="moth-department")
         self.lists()
         self.waiting(("imke.osei", "The Moth Department"))
         self.ready(self.plex(), self.jellyfin())
-        self.world("watching", who="imke", unit="copperwing")
-        self.world("watching", who="rowan", unit="slow-thunder")
+        self.mock("watching", who="imke", unit="copperwing")
+        self.mock("watching", who="rowan", unit="slow-thunder")
         on = {s["title"]["title"]: s["who"] for s in self.shown(2)}
         self.assertEqual(on["Copperwing"], {"id": self.asked_by("imke.osei")["id"], "name": "imke.osei"})
         # The owner goes by the name they sign in with.
         self.assertEqual(on["Slow Thunder"], {"id": 1, "name": "rowan"})
-        self.world("watching", server="jellyfin", who="mirele", unit="two-moons")
+        self.mock("watching", server="jellyfin", who="mirele", unit="two-moons")
         other = next(s for s in self.shown(3) if s["title"]["title"].startswith("Two Moons"))["who"]
         self.assertNotIn(other["id"], (1, on["Copperwing"]["id"]))
         # And when only the owner knows that two are one, they can say so.
@@ -270,7 +270,7 @@ class Wishing(Wishes):
         for method, path, body in (("POST", "wants/99", {"do": "approve"}), ("POST", "wants/x", {"do": "approve"}), ("PUT", "requesters/99", {"approve": "ask"}), ("PUT", "requesters/1", {"approve": "ask"}), ("POST", "wants/99999999999999999999", {"do": "decline"})):
             with self.subTest(path):
                 self.assertEqual(self.api.ask(method, "/api/" + path, body).status, 404)
-        self.world("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="imke", title="moth-department")
         self.lists()
         id = self.waiting(("imke.osei", "The Moth Department"))[0]["id"]
         for body in ({"do": "maybe"}, {}, {"do": "approve", "look": "8k"}, {"do": "approve", "size": "huge"}):
@@ -284,12 +284,12 @@ class Shapes(Wishes):
     fits = test_connections.Contract.fits
 
     def test_every_answer_about_people_fits_its_example(self):
-        self.world("watchlist", who="imke", title="moth-department")
-        self.world("watchlist", who="imke", title="sable-junction")
-        self.world("watched", who="teodor", unit="copperwing", at="2026-12-01T20:00:00Z")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="imke", title="sable-junction")
+        self.mock("watched", who="teodor", unit="copperwing", at="2026-12-01T20:00:00Z")
         self.lists()
         self.ready(self.plex())
-        self.world("watching", who="imke", unit="kettle-and-co/s02e03", at=60, delivery="convert", captions="nl")
+        self.mock("watching", who="imke", unit="kettle-and-co/s02e03", at=60, delivery="convert", captions="nl")
         self.shown(1)
         want, show = sorted(self.waiting(("imke.osei", "The Moth Department"), ("imke.osei", "Sable Junction")), key=lambda w: w["title"]["title"], reverse=True)
         self.eventually(lambda: all(w["about_bytes"] and w["title"]["poster"] and w["much"] for w in self.wants()))
@@ -310,7 +310,7 @@ class Messages(Wishes):
     EVERYTHING, NEEDS, READY = "Everything worth knowing", "Only when arrtery needs you", "Only when something is ready to watch"
 
     def messenger(self, name, tell=None):
-        body = {"part": "webhook", "name": name, "settings": dict({"address": self.world.address + "/hook/" + name, "kind": "Something else"}, **({"tell": tell} if tell else {}))}
+        body = {"part": "webhook", "name": name, "settings": dict({"address": self.mock.address + "/hook/" + name, "kind": "Something else"}, **({"tell": tell} if tell else {}))}
         self.api("POST", "/api/connections", body)
         # It hears of what comes from now on, so wait until it listens.
         def listens():
@@ -319,20 +319,20 @@ class Messages(Wishes):
         self.eventually(listens)
 
     def heard(self, name):
-        return [json.loads(q["body"]) for q in self.world.asked("hook", "/" + name) if q["status"] == 200]
+        return [json.loads(q["body"]) for q in self.mock.asked("hook", "/" + name) if q["status"] == 200]
 
     def noted(self, topic):
         with sqlite3.connect("file:{}/arrtery.db?mode=ro".format(self.server.home), uri=True) as db:
             return db.execute("SELECT count(*) FROM notice WHERE topic = ?", (topic,)).fetchone()[0]
 
     def quiet_for(self, how="2m"):
-        self.world("clock", advance=how)
+        self.mock("clock", advance=how)
 
     def test_several_wishes_are_one_message_and_none_comes_twice(self):
         self.messenger("all")
         self.messenger("needs", self.NEEDS)
         for t in ("moth-department", "grandmother-moon", "marrow-and-tin"):
-            self.world("watchlist", who="imke", title=t)
+            self.mock("watchlist", who="imke", title=t)
         self.lists()
         self.eventually(lambda: len(self.wants()) == 3)
         self.never(lambda: self.heard("all"), wait=2, what="more may follow")
@@ -346,14 +346,14 @@ class Messages(Wishes):
 
     def test_what_was_asked_for_is_ready(self):
         self.messenger("ready", self.READY)
-        self.world("watchlist", who="imke", title="marrow-and-tin")
+        self.mock("watchlist", who="imke", title="marrow-and-tin")
         self.lists()
         w = self.eventually(self.wants)[0]
         # Whoever says yes on a phone has come by an address that a phone knows.
         self.api("GET", "/api/state", headers={"Host": "192.0.2.10:4747"})
         self.api("POST", "/api/wants/{}".format(w["id"]), {"do": "approve"})
         # Nobody downloads anything yet, so somebody puts it there.
-        self.world("shelve", folder=self.films, titles=["marrow-and-tin", "harbour-nine-2025"], kind="film")
+        self.mock("shelve", folder=self.films, titles=["marrow-and-tin", "harbour-nine-2025"], kind="film")
         self.api("POST", "/api/recognition", {"do": "go"})
         self.eventually(lambda: self.title("Marrow & Tin")["status"] == "here")
         self.eventually(lambda: self.title("Harbour Nine") and self.noted("ready"))
@@ -366,15 +366,15 @@ class Messages(Wishes):
         self.messenger("needs", self.NEEDS)
         plex = self.plex()
         self.ready(plex)
-        self.world("trouble", service="plex", how="refuse")
-        self.world("trouble", service="hook", how="error")
+        self.mock("trouble", service="plex", how="refuse")
+        self.mock("trouble", service="hook", how="error")
         self.eventually(lambda: next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == plex)["snag"])
-        self.never(lambda: self.world.asked("hook"), wait=2, what="it may mend itself")
+        self.never(lambda: self.mock.asked("hook"), wait=2, what="it may mend itself")
         self.quiet_for("6m")
         self.eventually(lambda: self.noted("needs"))
         self.quiet_for()
-        self.eventually(lambda: self.world.asked("hook"), what="it to be tried")
-        self.world("trouble?service=hook", method="DELETE")
+        self.eventually(lambda: self.mock.asked("hook"), what="it to be tried")
+        self.mock("trouble?service=hook", method="DELETE")
         m = self.eventually(lambda: self.heard("needs"), wait=30)
         self.assertEqual((m[0]["subject"], m[0]["weight"]), ("arrtery needs you", "normal"))
         self.assertIn("Plex rejects this token", m[0]["words"])

@@ -106,11 +106,7 @@ pub fn view(m: &Model, l: &Look) -> El {
     let Some(it) = m.stray() else {
         let gone = m.strays.value.is_some();
         let page = col().gap(20.0).child(way);
-        return sheet(if gone {
-            page.child(l.voice("Download gone"))
-        } else {
-            page.child(missing(l, m.strays.failed.as_ref()))
-        });
+        return sheet(if gone { page.child(l.voice("Download gone")) } else { page.child(missing(l, m.strays.failed.as_ref())) });
     };
     let what = subject(
         l,
@@ -118,9 +114,7 @@ pub fn view(m: &Model, l: &Look) -> El {
         col().gap(4.0).child(l.strong(it.name.clone())).child(l.small(format!("{} · {}", words::space(it.bytes), it.grabber))),
     );
     let (ask, body) = match m.naming.title {
-        Some(id) => {
-            ("Choose episode", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), ""))
-        }
+        Some(id) => ("Choose episode", episodes(m, l, id, true, |_: &str, units, m: &mut Model, tx: &mut Tx| m.name_stray(units, tx), "")),
         None => ("Not recognised", look_up(m, l)),
     };
     sheet(
@@ -145,9 +139,7 @@ fn look_up(m: &Model, l: &Look) -> El {
         return page;
     }
     match (&m.finds.value, &m.finds.failed) {
-        (Some(finds), _) if finds.found.is_empty() && !finds.looking => {
-            page.child(l.soft("No matches"))
-        }
+        (Some(finds), _) if finds.found.is_empty() && !finds.looking => page.child(l.soft("No matches")),
         (Some(finds), _) => {
             let mut grid = col().role("list").label("Films and shows").w_full().gap(20.0);
             for line in finds.found.iter().take(12).collect::<Vec<_>>().chunks(columns) {
@@ -219,8 +211,7 @@ fn episodes(
     let mut all = Vec::new();
     if whole && season.units.len() > 1 {
         let out: Vec<u64> = season.units.iter().filter(|u| u.listed && u.status != Status::NotOut).map(|u| u.id).collect();
-        let words =
-            if season.number == 0 { "All specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
+        let words = if season.number == 0 { "All specials".to_owned() } else { format!("All of {}", called(season.number).to_lowercase()) };
         all.push(answer(l, "whole", &words, Some(&words::count(out.len() as i64, "episode")), press(out)));
     }
     for u in season.units.iter().filter(|u| u.listed && u.status != Status::NotOut) {
@@ -237,9 +228,5 @@ fn episodes(
         };
         all.push(answer(l, format!("is-{}", u.id), &first, second.as_deref(), press(vec![u.id])));
     }
-    col().key("episodes").w_full().gap(16.0).child(chips("Season", picks.collect::<Vec<_>>())).child(answers(
-        l,
-        "Episodes",
-        all,
-    ))
+    col().key("episodes").w_full().gap(16.0).child(chips("Season", picks.collect::<Vec<_>>())).child(answers(l, "Episodes", all))
 }

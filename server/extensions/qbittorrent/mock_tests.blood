@@ -1,0 +1,299 @@
+/// What the laws do not ask: sharing, whose a torrent is, and the many ways in which people set qBittorrent up. Against
+/// tools/mock, over the real libcurl.
+namespace qbittorrent
+
+fn with(kit: arrtery.Kit, key: str, value: str) -> arrtery.Kit {
+    let settings = kit.settings.clone()
+    settings.insert(key.clone(), value.clone())
+    arrtery.Kit { settings, roots: kit.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "", me: kit.me.clone() }
+}
+/// An order for a post of its own. `site`: 1 has .torrent files and rules, 2 has magnet links and none.
+fn order(base: str, id: str, site: str, name: str) -> arrtery.Order needs { arrtery.Web } fails { arrtery.Snag } {
+    let p = mock.film_of(base, site, name, false) ?? fail snag(.Unclear, "no parcel")
+    arrtery.Order { id: id.clone(), title: "Copperwing 2025 $id", parcel: p }
+}
+fn mine(id: str) -> arrtery.Job needs { arrtery.Grabber } fails { arrtery.Snag } { arrtery.Grabber.look()?.jobs.find({ j => j.id == id }) ?? arrtery.Job { id: "", title: "", state: works("gone") } }
+/// How each file of it is held, or the words for why nobody can say.
+fn holds(id: str) -> str needs { arrtery.Grabber } {
+    try { std.text.join(arrtery.Grabber.files(id)?.map({ f => match f.hold { .Coming => "coming", .Lent { .. } => "lent", .Yours { .. } => "yours" } }), " ") } catch { arrtery.Snag { cause, said, .. } => "$cause: $said" }
+}
+fn place_of(id: str) -> str needs { arrtery.Grabber } fails { arrtery.Snag } {
+    match arrtery.Grabber.files(id)?[0].hold { .Lent { at } | .Yours { at } => "/${at.path}", .Coming => "" }
+}
+fn later(base: str, how_long: str) needs { arrtery.Web } { pull(base, "clock", "{\"advance\": \"$how_long\"}") }
+fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
+    let done: Option<str> = try mock.tell(base, path, body)
+    assert done.is_some()
+}
+fn there(base: str) -> str needs { arrtery.Web } fails { arrtery.Snag } { mock.shares(base, "qbittorrent")? }
+fn added(base: str, title: str, folder: str) needs { arrtery.Web } { mock.add_by_hand(base, "qbittorrent", "1", title, folder) }
+
+const EVENING: [str; 3] = ["--at", "2026-12-24T18:00:00Z", "--stopped"]
+
+test "what is finished is shared for as long as is fair, and then it goes, and only when nobody waits for it" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            // As much is given back in ten days as was taken.
+            mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"days\": 10}")?
+            let kit = arrtery.Kit { me: "k3", ..kit_for(base) }
+            let home = mock.home_of(base)
+            added(base, order(base, "", "1", "theirs")?.parcel.prints[0], "somewhere")
+            provide { Qbittorrent(kit) } {
+                for (id, name) in [("k3-1", "taken"), ("k3-2", "waiting")] { arrtery.Grabber.put(order(base, id, "1", name)?)? }
+                assert holds("k3-1") == "coming"
+                later(base, "20s")
+                assert mine("k3-1")?.state == .Done && holds("k3-1") == "lent"
+                let at = place_of("k3-1")?
+                assert at == "$home/torrents/qbittorrent/arrtery/Copperwing 2025 k3-1.[k3-1]/Copperwing.2025.taken.1080p.WEB-DL-TRIAL.mkv" && std.sys.Fs.exists(at)?
+                // arrtery has linked it, and lets go of it. Others are still given it, and nobody here hears of it again.
+                arrtery.Grabber.drop("k3-1", .AfterUse)?
+                let left = arrtery.Grabber.look()?.jobs.map({ j => j.title.split(".")[2].clone() })
+                left.sort()
+                assert left == ["theirs", "waiting"]
+                assert there(base)? == "waiting tagged, taken, theirs"
+                later(base, "7d")
+                assert arrtery.Grabber.look()?.jobs.len() == 2 && there(base)? == "waiting tagged, taken, theirs" && std.sys.Fs.exists(at)?
+            }
+            // Started anew in between, it still knows which are its own.
+            provide { Qbittorrent(kit) } {
+                later(base, "4d")
+                let _ = arrtery.Grabber.look()?
+                assert there(base)? == "waiting stopped tagged, theirs" && !std.sys.Fs.exists(at_of(home, "k3-1", "taken"))?
+                // Nobody shares the other one any more, so it need not be copied.
+                assert mine("k3-2")?.state == .Done && holds("k3-2") == "yours" && place_of("k3-2")?.contains(".[k3-2]/")
+                arrtery.Grabber.drop("k3-2", .AfterUse)?
+                assert there(base)? == "theirs" && !std.sys.Fs.exists(at_of(home, "k3-2", "waiting"))?
+            }
+            // Another arrtery never touches what this one began.
+            provide { Qbittorrent(kit) } { arrtery.Grabber.put(order(base, "k3-3", "1", "third")?)?; later(base, "20s"); arrtery.Grabber.drop("k3-3", .AfterUse)? }
+            later(base, "30d")
+            provide { Qbittorrent(arrtery.Kit { me: "k4", ..kit_for(base) }) } { let _ = arrtery.Grabber.look()?; assert there(base)? == "third stopped, theirs" }
+        }
+    }
+}
+fn at_of(home: str, id: str, name: str) -> str { "$home/torrents/qbittorrent/arrtery/Copperwing 2025 $id.[$id]/Copperwing.2025.$name.1080p.WEB-DL-TRIAL.mkv" }
+
+test "a site's rules go before the owner's wish to share little, and otherwise the owner says how long" {
+    let cases: Vec<(str, str, str, str)> = [
+        // Which wish, version and tracker, and the limits it gets. Tide Pool asks for three days, or as much as was taken.
+        ("Not at all", "5.2.0", "1", "1/4320")
+        ("Not at all", "5.2.0", "2", "0/0")
+        ("", "5.2.0", "1", "1/20160")
+        ("", "4.2.5", "2", "1/20160")
+        ("Twice as much", "4.6.7", "2", "2/40320")
+        ("For good", "5.0.4", "1", "-1/-1")
+        ("As it is set in qBittorrent", "5.0.4", "2", "-2/-2")
+    ]
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            for (wish, version, site, limits) in cases {
+                mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"version\": \"$version\", \"forget\": 1}")?
+                provide { Qbittorrent(with(kit_for(base), "share", wish)) } {
+                    let o = order(base, "k3-1", site, "one")?
+                    // What a source passes on. The mock one asks for this at Tide Pool.
+                    if site == "1" { o.parcel.extras = torrents.Owed { ratio: .Some(1_000), seconds: .Some(259_200) }.extras() }
+                    arrtery.Grabber.put(o)?
+                    let c = Client.of(kit_for(base))
+                    let memory = open_memory(kit_for(base))
+                    let list = try get(c, memory, "torrents/info")
+                    close_memory(move memory)
+                    let doc = std.json.Doc.parse_bytes(list?)?
+                    let t = doc.root().at(0) ?? { fail std.NotFound {} }
+                    assert "${limit_in(t, "ratio_limit")}/${limit_in(t, "seeding_time_limit")}" == limits
+                }
+            }
+        }
+    }
+}
+fn limit_in(t: std.json.DocNode, key: str) -> str { std.text.trim_end(arrtery.text(t, key).replace(".0", "")) }
+
+test "of a season only what is needed is fetched, and two orders for one torrent share it" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            mock.tell(base, "qbittorrent", "{\"seconds\": 80}")?
+            for site in ["1", "2"] { provide { Qbittorrent(kit_for(base)) } {
+                let p = mock.handed_out(base, site, "Kettle.and.Co.S02.720p.HDTV.x264-KITE") ?? fail snag(.Unclear, "no parcel")
+                let o = arrtery.Order { id: "k3-1", title: "Kettle & Co. S02", parcel: p }
+                arrtery.Grabber.put(o)?
+                // What is in a magnet link shows after a moment.
+                later(base, "3s")
+                let names = arrtery.Grabber.files("k3-1")?.map({ f => f.name.clone() })
+                assert names.len() == 8 && names[0].starts_with("Kettle.and.Co.S02.720p.HDTV.x264-KITE/")
+                arrtery.Grabber.put(arrtery.Order { skip: names.slice(1, 7), ..o.clone() })?
+                // One after the other, and each is handed over when it is whole.
+                later(base, "10s")
+                assert holds("k3-1") == "lent coming coming coming coming coming coming coming" && mine("k3-1")?.state == .Working { doing: "Downloading" }
+                later(base, "10s")
+                assert holds("k3-1") == "lent coming coming coming coming coming coming lent" && mine("k3-1")?.state == .Done
+                // Somebody else needs one more of them, and nobody gets less.
+                arrtery.Grabber.put(arrtery.Order { id: "k3-2", skip: [names[0].clone()].to_vec(), ..o.clone() })?
+                assert mine("k3-1")?.state != .Done && holds("k3-1").starts_with("lent coming")
+                later(base, "100s")
+                assert holds("k3-2") == "lent lent lent lent lent lent lent lent"
+                arrtery.Grabber.drop("k3-1", .Now)?
+                assert mine("k3-2")?.state == .Done && mine("k3-1")?.id == ""
+                arrtery.Grabber.drop("k3-2", .Now)?
+                assert there(base)? == ""
+            } }
+        }
+    }
+}
+test "a person's own torrent stays as it is, also when an order asks for the same" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            mock.tell(base, "qbittorrent", "{\"seconds\": 6}")?
+            let o = order(base, "k3-1", "1", "film")?
+            added(base, o.parcel.prints[0], "films")
+            provide { Qbittorrent(kit_for(base)) } {
+                arrtery.Grabber.put(o)?
+                later(base, "20s")
+                assert arrtery.Grabber.look()?.jobs.len() == 2 && holds("k3-1") == "lent" && place_of("k3-1")?.contains("/films/")
+                later(base, "60d")
+                // It is shared for as long as they like, whatever arrtery finds fair, and it is never handed over.
+                assert mine("k3-1")?.state == .Done && holds("k3-1") == "lent"
+                arrtery.Grabber.drop("k3-1", .Now)?
+                later(base, "60d")
+                assert arrtery.Grabber.look()?.jobs.len() == 1 && there(base)? == "film"
+                // Somebody took part of it out. Another copy is better than touching that.
+                mock.tell(base, "posts/new", "{\"name\": \"Copperwing.2025.half.1080p\", \"title\": \"copperwing\", \"group\": \"LANTRN\", \"bytes\": 40000000, \"posted\": \"2026-12-01\"}")?
+                let half = mock.handed_out(base, "1", "Copperwing.2025.half.1080p") ?? fail snag(.Unclear, "no parcel")
+                added(base, half.prints[0], "films")
+                let hash = (torrents.in_parcel(half) ?? { fail std.NotFound {} }).id()
+                let c = Client.of(kit_for(base))
+                let memory = open_memory(kit_for(base))
+                let off = try post(c, memory, "torrents/filePrio", [say("hash", hash), say("id", "0"), say("priority", "0")])
+                close_memory(move memory)
+                assert off? == 204
+                let said = try { arrtery.Grabber.put(arrtery.Order { id: "k3-2", title: "x", parcel: half })?; "taken" } catch { arrtery.Fault { flaw, said } => "$flaw $said", arrtery.Snag { said, .. } => said }
+                assert said.starts_with("Flaw.Unclear Added by someone else") && !there(base)?.contains("tagged")
+            }
+        }
+    }
+}
+test "what a magnet link leads to is looked at before all of it is fetched" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            mock.tell(base, "qbittorrent", "{\"seconds\": 600}")?
+            // Packed files, and a clip that says it is the film.
+            for (trouble, bytes, words) in [("locked", "40000000", "Packed files"), ("fake", "4000000000", "Offered as 4 GB")] { provide { Qbittorrent(kit_for(base)) } {
+                mock.tell(base, "posts/new", "{\"name\": \"Copperwing.2025.$trouble.1080p\", \"title\": \"copperwing\", \"bytes\": $bytes, \"posted\": \"2026-12-01\", \"trouble\": \"$trouble\"}")?
+                let p = mock.handed_out(base, "2", "Copperwing.2025.$trouble.1080p") ?? fail snag(.Unclear, "no parcel")
+                p.bytes = std.num.parse_u64(bytes)?
+                arrtery.Grabber.put(arrtery.Order { id: "k3-$trouble", title: "Copperwing", parcel: p })?
+                assert mine("k3-$trouble")?.state is .Waiting { on } && on.cause == .Supply && arrtery.Grabber.files("k3-$trouble")? == []
+                later(base, "5s")
+                let _ = arrtery.Grabber.look()?
+                let _ = arrtery.Grabber.files("k3-$trouble")?
+                assert mine("k3-$trouble")?.state is .Failed { fault } && fault.flaw == .Unfit && fault.said.contains(words)
+                arrtery.Grabber.drop("k3-$trouble", .AfterUse)?
+            } }
+        }
+    }
+}
+test "whatever is in the way is said, and nothing in it is blamed on a torrent" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"queueing_enabled\": true, \"max_active_downloads\": 1, \"temp_path_enabled\": true, \"start_paused_enabled\": true, \"torrent_stop_condition\": \"MetadataReceived\"}")?
+            provide { Qbittorrent(kit_for(base)) } {
+                assert arrtery.Grabber.look()?.hints.any({ h => h.contains("Do not count slow torrents") })
+                for (id, name) in [("k3-1", "first"), ("k3-2", "second"), ("k3-3", "third")] { arrtery.Grabber.put(order(base, id, "1", name)?)? }
+                assert cause(mine("k3-2")?.state) == "Cause.Turn" && arrtery.Grabber.look()?.room < ROOMY
+                // Finished in one folder, it moves to another. Until it is there nobody takes it.
+                later(base, "7s")
+                assert mine("k3-1")?.state == .Working { doing: "Putting it in its folder" } && holds("k3-1") == "coming"
+                later(base, "5s")
+                assert mine("k3-1")?.state == .Done && holds("k3-1") == "lent" && place_of("k3-1")?.contains("/arrtery/")
+                mock.tell(base, "qbittorrent", "{\"check\": \"first\", \"stop\": \"second\"}")?
+                assert mine("k3-1")?.state == .Working { doing: "Checking what is there" } && holds("k3-1") == "coming" && cause(mine("k3-2")?.state) == "Cause.Paused"
+                // Told once more, it stays as a person left it.
+                arrtery.Grabber.put(order(base, "k3-2", "1", "second")?)?
+                assert cause(mine("k3-2")?.state) == "Cause.Paused"
+                later(base, "20s")
+                mock.tell(base, "qbittorrent", "{\"lose\": \"third\"}")?
+                assert cause(mine("k3-3")?.state) == "Cause.Storage" && holds("k3-3") == "coming"
+            }
+            // In a container it has another name for its folder.
+            mock.tell(base, "qbittorrent", "{\"folder_as\": \"/downloads\", \"temp_path_enabled\": false, \"queueing_enabled\": false, \"forget\": 1}")?
+            let home = mock.home_of(base)
+            provide { Qbittorrent(with(kit_for(base), "folder", "$home/torrents/qbittorrent")) } {
+                assert arrtery.Grabber.look()?.puts == .Some(arrtery.Place { root: "machine", path: "${home[1..]}/torrents/qbittorrent" }) && arrtery.Grabber.look()?.hints == []
+                arrtery.Grabber.put(order(base, "k3-4", "1", "fourth")?)?
+                later(base, "20s")
+                assert std.sys.Fs.exists(place_of("k3-4")?)?
+            }
+            // And a category with a folder of its own, for somebody who calls it something else.
+            mock.tell(base, "qbittorrent", "{\"folder_as\": \"\", \"categories\": {\"films\": \"$home/torrents/qbittorrent/big disk\"}}")?
+            provide { Qbittorrent(with(kit_for(base), "category", "films")) } {
+                arrtery.Grabber.put(order(base, "k3-5", "1", "fifth")?)?
+                later(base, "20s")
+                assert place_of("k3-5")?.contains("/big disk/Copperwing 2025 k3-5.[k3-5]/")
+            }
+        }
+    }
+}
+const ROOMY: u64 = 8
+fn cause(s: arrtery.State) -> str { match s { .Waiting { on } => "${on.cause}", .Working { doing } => doing.clone(), .Done => "done", .Failed { fault } => fault.said.clone() } }
+
+test "signing in: once, again when that is forgotten, and never five times with a wrong password" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            for version in ["5.2.0", "4.6.7"] {
+                mock.tell(base, "qbittorrent", "{\"version\": \"$version\", \"open\": false}")?
+                provide { Qbittorrent(kit_for(base)) } {
+                    for _ in 0..3 { let _ = arrtery.Grabber.look()? }
+                    mock.tell(base, "qbittorrent", "{\"signed_out\": 1}")?
+                    assert arrtery.Grabber.look()?.jobs == []
+                }
+                provide { Qbittorrent(with(kit_for(base), "password", "wrong")) } {
+                    for _ in 0..9 { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("wrong name or password") }
+                }
+                // Had it tried nine times, this one would be shut out.
+                provide { Qbittorrent(kit_for(base)) } { let _ = arrtery.Grabber.look()? }
+                // One that asks nobody at home for a password.
+                mock.tell(base, "qbittorrent", "{\"open\": true}")?
+                provide { Qbittorrent(with(kit_for(base), "password", "whatever")) } { let _ = arrtery.Grabber.look()? }
+            }
+            mock.tell(base, "qbittorrent", "{\"version\": \"5.3.0\", \"open\": false}")?
+            provide { Qbittorrent(with(kit_for(base), "password", "qbt_WrongWrongWrongWrongWrongWr0")) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == .Login && s.said.contains("API key") }
+            assert count(mock.look(base, "requests?service=qbittorrent&path=login")?, "\"path\"") == 8
+            for (address, c) in [("$base/newznab", arrtery.Cause.Setup), ("$base/hook/x", .Setup), ("http://127.0.0.1:9", .Offline)] { provide { Qbittorrent(with(kit_for(base), "address", address)) } { assert (try arrtery.Grabber.look()) is .Err(s) && s.cause == c } }
+        }
+    }
+}
+fn count(text: str, piece: str) -> u64 { text.split(piece).len() - 1 }
+test "while it is starting it does not list everything, and nobody takes that for gone" {
+    provide { std.sys.Host, native.C } {
+        let (python, base) = mock.open(EVENING.to_vec())?
+        defer python.abort()
+        provide { native.Curl(.OnlyThisMachine, "") } {
+            mock.tell(base, "qbittorrent", "{\"seconds\": 6}")?
+            provide { Qbittorrent(kit_for(base)) } {
+                let o = order(base, "k3-1", "1", "film")?
+                arrtery.Grabber.put(o)?
+                later(base, "20s")
+                let was = arrtery.Grabber.look()?.jobs
+                mock.tell(base, "qbittorrent", "{\"starting\": 1}")?
+                assert was.len() == 1 && was[0].listed && arrtery.Grabber.look()?.jobs == [arrtery.Job { listed: false, ..was[0].clone() }]
+                // Nor is it handed over a second time.
+                let said = try { arrtery.Grabber.put(o)?; "taken" } catch { arrtery.Fault { said, .. } => said, arrtery.Snag { cause, .. } => "$cause" }
+                assert said == "Cause.Turn"
+                mock.tell(base, "qbittorrent", "{\"starting\": 0}")?
+                assert arrtery.Grabber.look()?.jobs == was && there(base)? == "film tagged"
+            }
+        }
+    }
+}

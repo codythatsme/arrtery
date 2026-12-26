@@ -1,12 +1,12 @@
-/// The laws of every grabber, against the pretend SABnzbd and over the real libcurl.
+/// The laws of every grabber, against the mock SABnzbd and over the real libcurl.
 namespace sabnzbd
 
-/// The world's clock stands still, and one tick is this many seconds of it: longer than SABnzbd takes from the queue
+/// The mock server's clock stands still, and one tick is this many seconds of it: longer than SABnzbd takes from the queue
 /// to the history, and shorter than anything it does there.
 const TICK: str = "{\"advance\": 2}"
 
-/// The world outside SABnzbd, and SABnzbd's own window. It asks the world directly and never the layer under test.
-layer Rig(base: str): trial.World needs { arrtery.Web } {
+/// The mock server outside SABnzbd, and SABnzbd's own window. It asks the mock server directly and never the layer under test.
+layer Rig(base: str): trial.Environment needs { arrtery.Web } {
     fn parcel(sort: trial.Sort, name: str) -> Option<arrtery.Parcel> { parcel_of(base, sort, name) }
     fn tick() -> () { pull(base, "clock", TICK) }
     // SABnzbd stops by itself when its disk is full. That it goes on by itself is a setting of its own.
@@ -19,22 +19,22 @@ layer Rig(base: str): trial.World needs { arrtery.Web } {
     }
     fn whole(id: str, name: str) -> bool { is_whole(base, id) }
 }
-const KEY: str = "pretend-sabnzbd-key"
+const KEY: str = "mock-sabnzbd-key"
 
 fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
-    let done: Option<str> = try world.tell(base, path, body)
+    let done: Option<str> = try mock.tell(base, path, body)
     assert done.is_some()
 }
-/// A post of its own for each name, as the pretend Newznab hands it out.
+/// A post of its own for each name, as the mock Newznab hands it out.
 fn parcel_of(base: str, sort: trial.Sort, name: str) -> Option<arrtery.Parcel> needs { arrtery.Web } {
     let title = "Copperwing.2025.$name.1080p.WEB-DL-TRIAL"
     // Asked for twice, it is there already. That is fine.
-    let _: Option<str> = try world.tell(base, "posts/new", "{\"name\": \"$title\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\"}")
+    let _: Option<str> = try mock.tell(base, "posts/new", "{\"name\": \"$title\", \"title\": \"copperwing\", \"bytes\": 40000000, \"posted\": \"2026-12-01\"}")
     pull(base, "posts", "{\"words\": \"${std.text.lower(title)}\", ${match sort { .Good => "\"trouble\": \"fine\"", .Dead => "\"trouble\": \"dead\"", .Locked => "\"trouble\": \"locked\", \"password\": \"sesame\"" }}}")
-    let found = std.text.from_utf8_lossy(sent(arrtery.Ask { url: "$base/newznab/api?t=search&q=$name&apikey=pretend-newznab-key" })?)
+    let found = std.text.from_utf8_lossy(sent(arrtery.Ask { url: "$base/newznab/api?t=search&q=$name&apikey=mock-newznab-key" })?)
     let at = found.find("t=get&amp;id=") ?? { return .None }
     let id: str = found[at + 13..at + 45].clone()
-    let body = sent(arrtery.Ask { url: "$base/newznab/api?t=get&id=$id&apikey=pretend-newznab-key" })?
+    let body = sent(arrtery.Ask { url: "$base/newznab/api?t=get&id=$id&apikey=mock-newznab-key" })?
     .Some(arrtery.Parcel { kind: KIND.clone(), body, prints: ["post:$name"] })
 }
 fn sent(ask: arrtery.Ask) -> Option<Vec<u8>> needs { arrtery.Web } {
@@ -43,7 +43,7 @@ fn sent(ask: arrtery.Ask) -> Option<Vec<u8>> needs { arrtery.Web } {
 }
 /// Whether SABnzbd's own list says that it is finished and all of it lies in a folder that is not one it still works in.
 fn is_whole(base: str, id: str) -> bool needs { arrtery.Web } {
-    let about: Option<str> = try world.look(base, "sab")
+    let about: Option<str> = try mock.look(base, "sab")
     let v = std.json.Value.parse(about ?? "") ?? std.json.Value.Null
     list(v, "history").any({ h => text(h, "name").contains("[$id]") && text(h, "status") == "Completed" && text(h, "folder").contains("[$id]") && !text(h, "folder").contains("_UNPACK_") })
 }
@@ -54,20 +54,20 @@ fn kit_for(base: str, home: str) -> arrtery.Kit {
     settings.insert("key", KEY.clone())
     arrtery.Kit { settings, roots: [arrtery.Root { id: "done", theirs: "$home/downloads/complete" }], home: "" }
 }
-fn home_of(base: str) -> str needs { arrtery.Web } fails { arrtery.Snag } { text(std.json.Value.parse(world.look(base, "")?) ?? std.json.Value.Null, "home") }
+fn home_of(base: str) -> str needs { arrtery.Web } fails { arrtery.Snag } { text(std.json.Value.parse(mock.look(base, "")?) ?? std.json.Value.Null, "home") }
 
 test "SABnzbd keeps the laws of every grabber" {
     for pauses in ["1", "2", "0"] {
         provide { std.sys.Host, native.C } {
-            let (python, base) = world.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+            let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
             defer python.abort()
             provide { native.Curl(.OnlyThisMachine, "") } {
                 // What it does with a download that is locked: hold it, give it up at once, or find out at the end.
-                world.tell(base, "sab", "{\"seconds\": 6, \"pause_on_pwrar\": $pauses}")?
+                mock.tell(base, "sab", "{\"seconds\": 6, \"pause_on_pwrar\": $pauses}")?
                 let kit = kit_for(base, home_of(base)?)
                 provide { Rig(base), Sabnzbd(kit) } { trial.first()? }
                 provide { Rig(base), Sabnzbd(kit) } { trial.second()? }
-                assert world.look(base, "requests?unknown=1")?.trim() == "[]"
+                assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
             }
         }
     }

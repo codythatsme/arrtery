@@ -69,12 +69,9 @@ pub fn first_day(m: &Model, l: &Look, known: &Recognition, trouble: Option<El>, 
     });
     let bar = if known.busy && known.snag.is_none() { progress } else { crate::look::parts::halted };
     let head = col().w_full().max_w(720.0).gap(if l.wide { 18.0 } else { 14.0 }).child(l.voice("Reading library")).child(
-        col()
-            .w_full()
-            .pt(6.0)
-            .gap(10.0)
-            .child(bar(l, "known", part, "Recognised"))
-            .child(row().w_full().min_h(40.0).gap(12.0).items_center().child(l.small(words::side_by_side(&far)).grow(1.0).shrink()).child_if(rest)),
+        col().w_full().pt(6.0).gap(10.0).child(bar(l, "known", part, "Recognised")).child(
+            row().w_full().min_h(40.0).gap(12.0).items_center().child(l.small(words::side_by_side(&far)).grow(1.0).shrink()).child_if(rest),
+        ),
     );
 
     // A wall of posters, the newest first. They move over when another one comes.
@@ -161,9 +158,7 @@ pub fn folder(m: &Model, l: &Look, it: &Unclear) -> Sheet {
     page = page.child(search(m, l, if film { "Search films" } else { "Search shows" }));
     if typed {
         page = match (&m.finds.value, &m.finds.failed) {
-            (Some(finds), _) if finds.found.is_empty() && !finds.looking => {
-                page.child(l.soft("No matches"))
-            }
+            (Some(finds), _) if finds.found.is_empty() && !finds.looking => page.child(l.soft("No matches")),
             (Some(finds), _) => {
                 let (list, others): (Vec<&Found>, Vec<&Found>) = finds.found.iter().partition(|f| f.kind == it.kind);
                 let list: Vec<&Found> = list.into_iter().take(12).collect();

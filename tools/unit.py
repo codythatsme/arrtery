@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Python tests, or Blood's, or Rust's, and end with one line that says how many ran and what was skipped.
 
-    tools/unit.py tests/world [-k NAME]         a folder
+    tools/unit.py tests/mock [-k NAME]         a folder
     tools/unit.py tests/e2e/test_x.py [-k NAME] a file
     tools/unit.py --blood [-k NAME]
     tools/unit.py --rust [-k NAME]

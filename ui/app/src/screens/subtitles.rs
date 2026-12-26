@@ -310,12 +310,9 @@ fn choose(m: &Model, l: &Look, t: &TitleDetail, unit: u64, now: i64) -> Page {
             if s.found.is_empty() && !s.looking && s.snag.is_none() {
                 body = body.child(empty(l, "None available"));
             }
-            for (title, is) in [
-                ("In library", Verdict::Here),
-                ("Best", Verdict::Best),
-                ("Acceptable", Verdict::Fine),
-                ("Rejected", Verdict::No),
-            ] {
+            for (title, is) in
+                [("In library", Verdict::Here), ("Best", Verdict::Best), ("Acceptable", Verdict::Fine), ("Rejected", Verdict::No)]
+            {
                 let some: Vec<&Subtitle> = s.found.iter().filter(|x| x.verdict == is).collect();
                 if some.is_empty() {
                     continue;

@@ -80,11 +80,11 @@ test "signing in, and all that may come in between" {
 
 /// A connection that has fetched something already, and what comes of it when there is more to fetch. `after`: what the server
 /// said or did meanwhile.
-fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>, after: Vec<arrtery.Turn>) -> str needs { std.sys.Clock } {
+fn going_on(board: std.sync.Mutex<Board>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, after: Vec<arrtery.Turn>) -> str needs { std.sys.Clock } {
     let turns: Vec<arrtery.Turn> = [told("200 hello\r\n"), .Hears { bytes: b"AUTHINFO USER rowan\r\n" }, told("281 welcome\r\n")]
     turns.append_cloned(after)
     let (bell, pen) = (hang_bell(8), hang_bell(8))
-    let said: str = provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns }]), arrtery.Bench.Pretend(disk) } {
+    let said: str = provide { arrtery.Line.Canned([arrtery.Talk { host: "news.example", turns }]), arrtery.Bench.Mock(disk) } {
         let h = Hand { own: "c1", s: 0, server: board.with { mut b => b.desks[0].server.clone() }, good: 1, lone: true, palm: Vec.filled(PALM, 0) }
         if (try dial(somebody(), 9_000, false)) is .Ok(c) { h.caller = .Some(c) }
         let r = try h.serve(board, bell, pen)
@@ -102,7 +102,7 @@ test "a no to an article is about no password, once the server has let us in" {
 }
 test "somebody who says no and then hangs up did not mean the one article" {
     provide { std.sys.Clock.Test } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         // Something came from there before, so that it could be found out by asking for it again.
         board.with { mut b => { b.jobs.push(job_of("a", 1, [("a.rar", 1)], 1)); b.desks[0].good = .Some(("b.rar.1@x", 1_000)) } }
         let said = going_on(board, disk, [.Hears { bytes: b"BODY <a.rar.1@x>\r\n" }, told("502 Your block is used up\r\n"), .HangsUp])
@@ -115,7 +115,7 @@ test "somebody who says no and then hangs up did not mean the one article" {
 }
 test "what a server said while nobody asked for anything is no answer to what it is asked later" {
     provide { std.sys.Clock.Test } {
-        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         board.with { mut b => b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1)) }
         let used_up = told("502 Your block is used up\r\n")
         let all: Vec<str> = [going_on(board, disk, [used_up.clone(), .HangsUp]), going_on(board, disk, [used_up]), going_on(board, disk, [.HangsUp])]

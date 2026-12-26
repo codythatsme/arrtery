@@ -130,7 +130,12 @@ pub fn want(m: &Model, l: &Look, w: &Want) -> El {
             .child(l.small(facts.join(" · ")))
             .child_if(refused(m, l, &w.key()))
             .child(el().h(8.0))
-            .child(row().w_full().flex_wrap().gap(8.0).child(button("yes", "Approve", Loud::Main, true)).child(button("no", "Decline", Loud::Soft, false))),
+            .child(row().w_full().flex_wrap().gap(8.0).child(button("yes", "Approve", Loud::Main, true)).child(button(
+                "no",
+                "Decline",
+                Loud::Soft,
+                false,
+            ))),
     )
 }
 
@@ -184,20 +189,14 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         let now = m.hand.quality.get(&id).copied().unwrap_or(usual);
         if all_of_a_show(w) {
             let on = m.hand.only.get(&id).copied();
-            let choices = [
-                ("all", "All", None),
-                ("new", "New only", Some(Only::New)),
-                ("latest", "Latest season", Some(Only::Latest)),
-            ];
+            let choices = [("all", "All", None), ("new", "New only", Some(Only::New)), ("latest", "Latest season", Some(Only::Latest))];
             let some = choices.map(|(key, words, only)| {
                 chip(l, key, words, on == only, move |m: &mut Model| match only {
                     Some(only) => drop(m.hand.only.insert(id, only)),
                     None => drop(m.hand.only.remove(&id)),
                 })
             });
-            under = under.child(
-                col().key("much").w_full().gap(10.0).pt(4.0).child(l.heading("Episodes")).child(chips("Episodes", some)),
-            );
+            under = under.child(col().key("much").w_full().gap(10.0).pt(4.0).child(l.heading("Episodes")).child(chips("Episodes", some)));
         }
         under = under.child(col().key("choice").w_full().pt(4.0).pb(8.0).transition(Transition::opacity()).child(weigh(
             l,
@@ -216,12 +215,13 @@ fn large(m: &Model, l: &Look, w: &Want, now: i64) -> El {
         let button = Button::new(key, words, loud).label(label);
         wide(if l.wide { button.small() } else { button }.go(l, move |m: &mut Model, tx: &mut Tx| m.answer(id, yes, tx)))
     };
-    let mut ways = row().key("ways").w_full().flex_wrap().gap(10.0).items_center().child(say("yes", "Approve", Loud::Main, true)).child(say(
-        "no",
-        "Decline",
-        Loud::Soft,
-        false,
-    ));
+    let mut ways =
+        row().key("ways").w_full().flex_wrap().gap(10.0).items_center().child(say("yes", "Approve", Loud::Main, true)).child(say(
+            "no",
+            "Decline",
+            Loud::Soft,
+            false,
+        ));
     let other = (usual.is_some() && !open).then(|| {
         let words = if all_of_a_show(w) { "Episodes and quality" } else { "Quality" };
         Button::new("other", words, Loud::Plain).small().label(format!("{words}: {name}")).go(l, move |m: &mut Model| m.hand.turn(&choice))

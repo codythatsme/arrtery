@@ -190,14 +190,7 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
                     });
                 let mut whole = col().key(this.clone()).w_full().py(14.0).gap(12.0).child(line);
                 if m.desk.sure.as_ref() == Some(&this) {
-                    whole = whole.child(sure(
-                        l,
-                        &format!("Revoke {}?", k.name),
-                        "",
-                        "Revoke",
-                        "Cancel",
-                        move |m, tx| end(m, id, tx),
-                    ));
+                    whole = whole.child(sure(l, &format!("Revoke {}?", k.name), "", "Revoke", "Cancel", move |m, tx| end(m, id, tx)));
                 }
                 body = body.child(hair(l)).child(whole);
             }
@@ -219,12 +212,10 @@ pub fn keys(m: &Model, l: &Look, now: i64) -> Page {
 
 fn new_key(m: &Model, l: &Look) -> El {
     let wrong = m.draft.wrong.as_ref().filter(|w| w.field() == Some("name")).map(Failure::said);
-    let name = Field::new("name", "New key", &m.desk.key).placeholder("Hall display").wrong(wrong).build(
-        l,
-        |m| Some(&mut m.desk.key),
-        make,
-        None,
-    );
-    let only = switch(l, "only-looks", "Read-only", "Otherwise it can do all you can", m.desk.only_looks, |m: &mut Model| m.desk.only_looks = !m.desk.only_looks);
+    let name =
+        Field::new("name", "New key", &m.desk.key).placeholder("Hall display").wrong(wrong).build(l, |m| Some(&mut m.desk.key), make, None);
+    let only = switch(l, "only-looks", "Read-only", "Otherwise it can do all you can", m.desk.only_looks, |m: &mut Model| {
+        m.desk.only_looks = !m.desk.only_looks
+    });
     col().w_full().gap(20.0).child(name).child(only)
 }

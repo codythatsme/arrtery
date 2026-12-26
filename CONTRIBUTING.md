@@ -21,14 +21,14 @@ You need macOS 15 or newer on Apple silicon, or Linux, with Python 3.11 or newer
 
 ```sh
 ./dev setup      # fetches the compilers, by version and checksum, and says what else is missing
-./dev run        # everything on http://localhost:4747, with a pretend world around it. Nothing real is ever contacted
+./dev run        # everything on http://localhost:4747, with a mock server around it. Nothing real is ever contacted
 ./dev verify     # all tests. CI runs exactly this
 ./dev build      # what people download, in out/
 ```
 
 `./dev help` has the rest. [AGENTS.md](AGENTS.md) has the rules we work by, for people and for programs that write code. The ones that surprise most:
 
-- **Never against real services.** The [pretend world](docs/world.md) plays every indexer, client, media server and site, and can be made to fail in every way they do.
+- **Never against real services.** The [mock server](docs/mock-server.md) plays every indexer, client, media server and site, and can be made to fail in every way they do.
 - **Nobody's real names, addresses or keys**, also not in a test. Invent them. `./dev check` looks for some.
 - **Do not read the source of Sonarr, Radarr, Prowlarr, Bazarr, Scryer, Unarr or guessit** for this, and say so if you know it well. Most of them are GPL, and arrtery is MIT.
 

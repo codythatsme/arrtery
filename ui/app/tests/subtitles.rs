@@ -63,9 +63,7 @@ fn choosing_shows_why_and_names_whoever_they_are_from() {
     let mut rt = open(&stage, Route::Title(14));
     press(&mut rt, "button", "Choose subtitles: Salt and Satellites");
     assert_eq!(rt.state.route, Route::Subtitles(14, 1400));
-    for words in
-        ["In library", "For this kind of copy", "For the extended cut", "Subtitles provided by OpenSubtitles.com"]
-    {
+    for words in ["In library", "For this kind of copy", "For the extended cut", "Subtitles provided by OpenSubtitles.com"] {
         see(&rt, words);
     }
     // Another language is another question.

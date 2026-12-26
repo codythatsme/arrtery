@@ -1,4 +1,4 @@
-"""What somebody does with the app once it is set up, in a real browser, against the real server and the pretend world."""
+"""What somebody does with the app once it is set up, in a real browser, against the real server and the mock server."""
 import os
 import pathlib
 import shutil
@@ -12,7 +12,7 @@ class InABrowser(E2E):
     def test_films_need_a_key_as_long_as_arrtery_brings_none(self):
         self.server.env["ARRTERY_KEYLESS"] = "1"
         self.server.restart()
-        self.world("shelve", folder=self.films, titles=["copperwing", "whale-post-office"])
+        self.mock("shelve", folder=self.films, titles=["copperwing", "whale-post-office"])
         self.owner()
         self.api("PUT", "/api/folders", {"tv": None, "films": self.films})
         self.api("POST", "/api/setup/step", {"at": "done"})
@@ -22,8 +22,8 @@ class InABrowser(E2E):
     def test_setup_without_keys_and_with_the_folders_swapped(self):
         self.server.env["ARRTERY_KEYLESS"] = "1"
         self.server.restart()
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "marrow-and-tin", "two-moons"])
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"])
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "marrow-and-tin", "two-moons"])
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co", "sable-junction"])
         self.owner()
         self.api("PUT", "/api/folders", {"tv": self.films, "films": self.tv})
         self.play("keyless-setup")
@@ -36,7 +36,7 @@ class InABrowser(E2E):
         """Everything setup leaves behind, without going through it."""
         self.owner()
         for part in ("newznab", "sabnzbd"):
-            given = self.world.key(part)
+            given = self.mock.key(part)
             self.api("POST", "/api/connections", {"part": part, "settings": {"address": given["address"], "key": given["key"]}})
         self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
         self.api("POST", "/api/setup/step", {"at": "done"})
@@ -47,34 +47,34 @@ class InABrowser(E2E):
         self.assertEqual(self.api.ask("GET", "/api/connections").status, 401, "the other browser is signed out by the new password")
         self.api("POST", "/api/session", {"name": "rowan", "password": "another sentence entirely"})
         sources = [c["settings"]["address"] for c in self.api("GET", "/api/connections")["connections"] if c["role"] == "source"]
-        self.assertEqual(sources, [self.world.key("newznab2")["address"]])
+        self.assertEqual(sources, [self.mock.key("newznab2")["address"]])
         self.assertEqual(self.api("GET", "/api/quality")["tv"]["look"], "4k")
         self.assertIn("fr", self.api("GET", "/api/languages")["subtitles"])
         self.assertIn("screener", self.api("GET", "/api/advanced")["avoid"])
         self.assertEqual([k["name"] for k in self.api("GET", "/api/keys")["keys"]], ["Doorbell"])
 
     def test_the_first_day(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "button-museum", "grandmother-moon"])
-        self.world("shelve", folder=self.tv, titles=["tidewater-office", "paper-comets", "sable-junction"])
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "slow-thunder-2", "whale-post-office", "button-museum", "grandmother-moon"])
+        self.mock("shelve", folder=self.tv, titles=["tidewater-office", "paper-comets", "sable-junction"])
         # A name two films have, and no year.
         there = os.path.join(self.films, "Harbour Nine")
         os.makedirs(there)
         shutil.copy(next(str(f) for f in pathlib.Path(self.films).rglob("*.mkv")), os.path.join(there, "Harbour Nine.mkv"))
         for service in ("tmdb", "tvmaze"):
-            self.world("trouble", service=service, how="slow", seconds=1.5)
+            self.mock("trouble", service=service, how="slow", seconds=1.5)
         self.set_up()
         self.play("first-day")
         self.assertEqual(self.api("GET", "/api/recognition")["unclear"], [])
         self.eventually(lambda: any(t["title"] == "Harbour Nine" and t["year"] == 2025 for t in self.api("GET", "/api/titles")["titles"]), what="the one they chose")
 
     def test_a_film_that_is_another_one_than_arrtery_took_it_for(self):
-        self.world("shelve", folder=self.films, titles=["copperwing"])
+        self.mock("shelve", folder=self.films, titles=["copperwing"])
         there = os.path.join(self.films, "The Lodge Keeper (2014)")
         os.makedirs(there)
         shutil.copy(next(str(f) for f in pathlib.Path(self.films).rglob("*.mkv")), os.path.join(there, "The Lodge Keeper (2014).mkv"))
         self.set_up()
         key = next(c for c in self.api("GET", "/api/connections")["connections"] if c["part"] == "tmdb")
-        self.api("PUT", "/api/connections/{}".format(key["id"]), {"part": "tmdb", "settings": {"key": self.world.key("tmdb")["key"]}})
+        self.api("PUT", "/api/connections/{}".format(key["id"]), {"part": "tmdb", "settings": {"key": self.mock.key("tmdb")["key"]}})
         self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
 
         def minutes():
@@ -85,16 +85,16 @@ class InABrowser(E2E):
         self.no_strangers()
 
     def test_who_is_watching_and_what_friends_would_like(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder"])
-        self.world("library", films=self.films, tv=self.tv)
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder"])
+        self.mock("library", films=self.films, tv=self.tv)
         self.set_up()
-        plex = self.world.key("plex")
+        plex = self.mock.key("plex")
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": plex["address"], "token": plex["token"]}})
-        self.world("watchlist", who="imke", title="moth-department")
-        self.world("watchlist", who="teodor", title="grandmother-moon")
+        self.mock("watchlist", who="imke", title="moth-department")
+        self.mock("watchlist", who="teodor", title="grandmother-moon")
         self.api("POST", "/api/connections", {"part": "plex.watchlist", "settings": {"token": plex["token"]}})
         self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
-        self.world("watching", who="imke", unit="copperwing", at=600)
+        self.mock("watching", who="imke", unit="copperwing", at=600)
         self.eventually(lambda: self.api("GET", "/api/now")["sittings"] and len(self.api("GET", "/api/wants?state=asked")["wants"]) == 2)
         self.play("company")
         states = {w["title"]["title"]: w["state"] for w in self.api("GET", "/api/wants")["wants"]}
@@ -106,10 +106,10 @@ class InABrowser(E2E):
         self.no_strangers()
 
     def test_subtitles_that_are_wrong_and_others_in_their_place(self):
-        self.world("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "two-moons", "marrow-and-tin"])
+        self.mock("shelve", folder=self.films, titles=["copperwing", "slow-thunder", "two-moons", "marrow-and-tin"])
         self.set_up()
         self.api("PUT", "/api/languages", {"subtitles": ["en"], "sound": None})
-        s = self.world.key("opensubtitles")
+        s = self.mock.key("opensubtitles")
         self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})
         self.eventually(lambda: self.api("GET", "/api/recognition")["first"] is False, wait=60)
 

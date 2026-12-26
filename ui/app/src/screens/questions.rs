@@ -333,9 +333,12 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
     match q.kind {
         Doubt::Password => {
             let (enter, press) = (id.clone(), id.clone());
-            let field = Field::new("password", "Password", &m.hand.word)
-                .address()
-                .build(l, |m| Some(&mut m.hand.word), move |m, tx| m.try_password(&enter, tx), None);
+            let field = Field::new("password", "Password", &m.hand.word).address().build(
+                l,
+                |m| Some(&mut m.hand.word),
+                move |m, tx| m.try_password(&enter, tx),
+                None,
+            );
             let go =
                 Button::new("main", "Try", Loud::Main).full(!l.wide).go(l, move |m: &mut Model, tx: &mut Tx| m.try_password(&press, tx));
             Sheet {
@@ -385,12 +388,7 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
             let go = answer(l, "go", if q.title.is_some() { "Try next copy" } else { "Resume downloads" }, None, tell(Answer::GoOn(true)));
             // Of everything together nobody can say no here. What is not wanted is stopped on its own page.
             let stop = q.title.is_some().then(|| answer(l, "stop", "Stop", None, tell(Answer::GoOn(false))));
-            Sheet {
-                ask,
-                what: what(&icons::FETCH),
-                body: vec![answers(l, "Answers", std::iter::once(go).chain(stop))],
-                never: None,
-            }
+            Sheet { ask, what: what(&icons::FETCH), body: vec![answers(l, "Answers", std::iter::once(go).chain(stop))], never: None }
         }
         Doubt::Unread => Sheet {
             ask,
@@ -422,15 +420,8 @@ fn waiting(m: &Model, l: &Look, q: &Question) -> Sheet {
                 never: None,
             }
         }
-        Doubt::Episode | Doubt::Name => {
-            Sheet { ask, what: what(&icons::FETCH), body: vec![which()], never: None }
-        }
+        Doubt::Episode | Doubt::Name => Sheet { ask, what: what(&icons::FETCH), body: vec![which()], never: None },
         // A newer arrtery asks something this page does not know how to answer.
-        Doubt::Other => Sheet {
-            ask,
-            what: what(&icons::NOTICE),
-            body: vec![],
-            never: None,
-        },
+        Doubt::Other => Sheet { ask, what: what(&icons::NOTICE), body: vec![], never: None },
     }
 }

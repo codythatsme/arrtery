@@ -510,12 +510,9 @@ fn naming(m: &Model, l: &Look) -> Page {
     if form.done.is_some() {
         return page;
     }
-    let get = Button::new("get-key", "Get a free key", Loud::Soft).small().glyph(&icons::AWAY).go(
-        l,
-        |_: &mut Model, tx: &mut Tx| {
-            let _ = tx.open_url(THEIR_KEYS);
-        },
-    );
+    let get = Button::new("get-key", "Get a free key", Loud::Soft).small().glyph(&icons::AWAY).go(l, |_: &mut Model, tx: &mut Tx| {
+        let _ = tx.open_url(THEIR_KEYS);
+    });
     Page {
         key: "naming".into(),
         ask: "TMDB key".into(),
@@ -640,12 +637,7 @@ fn done(m: &Model, l: &Look) -> Page {
         key: "done".into(),
         ask: if nameless { "Almost ready" } else { "Ready" }.into(),
         why: String::new(),
-        body: col()
-            .w_full()
-            .gap(28.0)
-            .child_if(choices::odd(m, l))
-            .child(list)
-            .child_if(m.only_looks().then(|| l.body(looking::SAID))),
+        body: col().w_full().gap(28.0).child_if(choices::odd(m, l)).child(list).child_if(m.only_looks().then(|| l.body(looking::SAID))),
         main: Some(
             Button::new("main", "Open arrtery", Loud::Main)
                 .full(true)

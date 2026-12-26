@@ -40,12 +40,12 @@ class OnAStandIn(E2E):
         with self.assertRaisesRegex(AssertionError, "GET /api/clock answered 401.*Please sign in"):
             self.api("GET", "/api/clock")
 
-    def test_the_server_lives_in_the_worlds_time(self):
+    def test_the_server_lives_in_the_mock_servers_time(self):
         self.owner()
-        self.world("clock", set="2030-01-01T00:00:00Z")
+        self.mock("clock", set="2030-01-01T00:00:00Z")
         self.assertAlmostEqual(self.api("GET", "/api/clock")["now"], 1893456000, delta=5)
-        self.world("clock", stop=True)
-        self.world("clock", set="2031-01-01T00:00:00Z")
+        self.mock("clock", stop=True)
+        self.mock("clock", set="2031-01-01T00:00:00Z")
         self.assertEqual(self.api("GET", "/api/clock")["now"], 1924992000)
 
     def test_what_was_put_into_an_example_stays_as_it_is(self):
@@ -65,17 +65,17 @@ class OnAStandIn(E2E):
     def test_dying_at_a_chosen_request(self):
         for when, heard in (("before", False), ("after", True), ("sent", True)):
             with self.subTest(when):
-                asked = len(self.world.asked("sabnzbd"))
+                asked = len(self.mock.asked("sabnzbd"))
                 self.server.die_when("sabnzbd", "mode=queue", when, skip=1)
                 self.server.wait_dead()
-                last = self.world.asked("sabnzbd")[-1]
+                last = self.mock.asked("sabnzbd")[-1]
                 self.assertEqual(last["status"], 200 if heard else 0)
-                self.assertGreaterEqual(len(self.world.asked("sabnzbd")), asked + 1)
+                self.assertGreaterEqual(len(self.mock.asked("sabnzbd")), asked + 1)
                 self.server.restart()
 
     def test_only_arrtery_can_be_caught(self):
         with self.assertRaisesRegex(AssertionError, "is not arrtery"):
-            self.world("snare", pid=1, service="sabnzbd")
+            self.mock("snare", pid=1, service="sabnzbd")
 
     def test_a_crash_is_noticed(self):
         self.owner()
@@ -102,7 +102,7 @@ class OnAStandIn(E2E):
 
     def test_strangers_are_noticed(self):
         self.no_strangers()
-        call(self.world.port, "GET", "/at/tracker.example/hello")
+        call(self.mock.port, "GET", "/at/tracker.example/hello")
         with self.assertRaisesRegex(AssertionError, "tracker.example/hello"):
             self.no_strangers()
 
@@ -116,7 +116,7 @@ class LeavesNothing(unittest.TestCase):
         keep = E2E._keep
 
         def remember(this):
-            seen.update(folder=this.folder, pids=[this.world.running.pid] + ([this.server.running.pid] if this.server.running else []))
+            seen.update(folder=this.folder, pids=[this.mock.running.pid] + ([this.server.running.pid] if this.server.running else []))
             keep(this)
         E2E._keep = remember
         out = io.StringIO()
@@ -141,7 +141,7 @@ class LeavesNothing(unittest.TestCase):
         self.assertEqual(len(result.failures), 1)
         self.gone(seen)
         there = KEPT / "Inner.test_it"
-        self.assertEqual({p.name for p in there.iterdir()}, {"requests.json", "server.log", "world.log"})
+        self.assertEqual({p.name for p in there.iterdir()}, {"requests.json", "server.log", "mock.log"})
         harness.shutil.rmtree(there)
 
     def test_a_server_that_does_not_start_says_what_it_said(self):
@@ -151,7 +151,7 @@ class LeavesNothing(unittest.TestCase):
         with open(broken, "w") as f:
             f.write("#!/bin/sh\necho no room at the inn\nexit 4\n")
         os.chmod(broken, 0o755)
-        for _ in range(4):      # it may be gone before or after the world is told about it
+        for _ in range(4):      # it may be gone before or after the mock server is told about it
             result, seen, said = self.run_one(lambda self: None, broken)
             self.assertIn("arrtery ended while starting (4)", said)
         self.assertEqual(len(result.errors + result.failures), 1)
@@ -160,7 +160,7 @@ class LeavesNothing(unittest.TestCase):
         harness.shutil.rmtree(KEPT / "Inner.test_it")
 
     def test_tests_that_are_killed_outright_leave_nothing_either(self):
-        script = ("import harness, sys, tempfile, time\nharness.BIN = sys.argv[1]\nfolder = tempfile.mkdtemp(prefix='arrtery-e2e-')\nw = harness.World(folder)\n"
+        script = ("import harness, sys, tempfile, time\nharness.BIN = sys.argv[1]\nfolder = tempfile.mkdtemp(prefix='arrtery-e2e-')\nw = harness.MockServer(folder)\n"
                   "s = harness.Server(folder, w).start()\nprint(folder, w.running.pid, s.running.pid, flush=True)\ntime.sleep(60)\n")
         p = subprocess.Popen([sys.executable, "-c", script, STAND_IN], cwd=str(pathlib.Path(__file__).parent), stdout=subprocess.PIPE, text=True)
         folder, *pids = p.stdout.readline().split()

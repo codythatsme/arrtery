@@ -88,7 +88,12 @@ pub fn also(m: &Model, l: &Look) -> Option<El> {
             .gap(16.0)
             .items_center()
             .child(l.soft(format!("Not in your library: {}", words::listed(&names))).grow(1.0).shrink())
-            .child(Button::new("show", words, Loud::Soft).small().label(format!("{words} other titles")).go(l, |m: &mut Model| m.hand.turn(FIRST))),
+            .child(
+                Button::new("show", words, Loud::Soft)
+                    .small()
+                    .label(format!("{words} other titles"))
+                    .go(l, |m: &mut Model| m.hand.turn(FIRST)),
+            ),
     )
 }
 /// Those stand before the library, because somebody wants to see them.
@@ -284,7 +289,12 @@ fn no_room(m: &Model, l: &Look, whole: &FoundWhole) -> Option<El> {
 
 fn ask_button(m: &Model, l: &Look, whole: &FoundWhole) -> El {
     let label = format!("Get {}", whole.found.title);
-    Button::new("main", "Get", Loud::Main).label(label).full(!l.wide).busy(m.asking.busy).go(l, |m: &mut Model| m.ask_for()).default_button()
+    Button::new("main", "Get", Loud::Main)
+        .label(label)
+        .full(!l.wide)
+        .busy(m.asking.busy)
+        .go(l, |m: &mut Model| m.ask_for())
+        .default_button()
 }
 
 fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
@@ -317,10 +327,7 @@ fn asking(m: &Model, l: &Look, whole: &FoundWhole, now: i64) -> El {
         let mut line = row().w_full().gap(12.0).items_center().child(l.body(said).grow(1.0).shrink());
         if !m.asking.open {
             line = line.child(
-                Button::new("change", "Change", Loud::Soft)
-                    .small()
-                    .label("Change quality")
-                    .go(l, |m: &mut Model| m.asking.open = true),
+                Button::new("change", "Change", Loud::Soft).small().label("Change quality").go(l, |m: &mut Model| m.asking.open = true),
             );
         }
         out = out.child(line);

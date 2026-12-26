@@ -56,7 +56,7 @@ class Processors(E2E, Machine):
                 self.api.cookies.clear()
                 self.owner()            # a password's fingerprint is the most a processor is ever asked for
                 self.api("PUT", "/api/folders", {"tv": self.tv, "films": self.films})
-                self.world("shelve", folder=self.films, titles=["copperwing"])
+                self.mock("shelve", folder=self.films, titles=["copperwing"])
                 self.eventually(lambda: self.api("POST", "/api/backups", {})["backups"], wait=60)
                 self.server.stop()
 

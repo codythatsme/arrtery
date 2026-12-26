@@ -117,7 +117,7 @@ test "what goes wrong is said in words, and never with the key" {
 ./dev slot blood test doorbell
 ```
 
-Every role also has laws that all extensions of its kind keep: a message arrives once, a job is found under its order's number, a site that is down blames no upload. They are in [`server/trial/`](../server/trial/), and `world_tests.blood` in the bundled extensions shows how to run yours through them, against the [pretend world](world.md). If you want yours to come with arrtery, it has to keep them.
+Every role also has laws that all extensions of its kind keep: a message arrives once, a job is found under its order's number, a site that is down blames no upload. They are in [`server/trial/`](../server/trial/), and `mock_tests.blood` in the bundled extensions shows how to run yours through them, against the [mock server](mock-server.md). If you want yours to come with arrtery, it has to keep them.
 
 ## 4. Tell arrtery that it is there
 
@@ -153,7 +153,7 @@ That is all of it. The top of the file says which roles want a line where. One m
 ./dev run
 ```
 
-In Settings, under *Messages*, there is a Doorbell now, with your form. Whatever you type as its address can be the pretend world's letter box, `http://localhost:4748/hook/doorbell`: it takes anything, and `./dev world requests -X GET service=hook` says what came.
+In Settings, under *Messages*, there is a Doorbell now, with your form. Whatever you type as its address can be the mock server's letter box, `http://localhost:4748/hook/doorbell`: it takes anything, and `./dev mock requests -X GET service=hook` says what came.
 
 ## Before you send it
 

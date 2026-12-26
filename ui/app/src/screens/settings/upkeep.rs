@@ -164,14 +164,18 @@ pub fn updates(m: &Model, l: &Look) -> El {
     let Some(u) = &m.updates.value else { return missing(l, m.updates.failed.as_ref()) };
     let newer = u.newest.as_ref().map(|n| {
         let link = n.link.clone();
-        col().key("newer").w_full().gap(8.0).child(l.heading(format!("arrtery {} available", n.version))).child(l.soft(u.how.clone())).child(
-            row().w_full().pt(4.0).child(Button::new("news", "Release notes", Loud::Soft).small().go(
+        col()
+            .key("newer")
+            .w_full()
+            .gap(8.0)
+            .child(l.heading(format!("arrtery {} available", n.version)))
+            .child(l.soft(u.how.clone()))
+            .child(row().w_full().pt(4.0).child(Button::new("news", "Release notes", Loud::Soft).small().go(
                 l,
                 move |_: &mut Model, tx: &mut Tx| {
                     let _ = tx.open_url(&link);
                 },
-            )),
-        )
+            )))
     });
     let help = "Asks GitHub daily, which sees your address";
     col()

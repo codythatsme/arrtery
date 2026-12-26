@@ -43,7 +43,10 @@ fn names(rt: &Runtime<Model>) -> Vec<String> {
     rt.elements().into_iter().filter_map(|e| e.accessible_name).collect()
 }
 fn named(rt: &Runtime<Model>, name: &str) -> ElementInfo {
-    rt.elements().into_iter().find(|e| e.accessible_name.as_deref() == Some(name)).unwrap_or_else(|| panic!("nothing is called {name:?}: {:#?}", names(rt)))
+    rt.elements()
+        .into_iter()
+        .find(|e| e.accessible_name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("nothing is called {name:?}: {:#?}", names(rt)))
 }
 pub fn disabled(rt: &Runtime<Model>, name: &str) -> bool {
     named(rt, name).disabled

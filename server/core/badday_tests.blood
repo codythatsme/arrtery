@@ -43,7 +43,7 @@ fn a_bad_day(b: Bench) -> Mind {
 }
 fn Mind.write_for(mut m: Mind, title: u64, post: str) -> u64 {
     let o = Order { title: TitleId { n: title }, units: [u(title * 10)], made: m.now, ..a_plain_order(post, 0, HANDS) }
-    if m.pages.open(o, pretend.parcel(post), [], []) is .Some(x) { x.n } else { 0 }
+    if m.pages.open(o, fakes.parcel(post), [], []) is .Some(x) { x.n } else { 0 }
 }
 test "on a bad day nothing more is handed over but one at a time, and when it is over the failed ones are not to blame" {
     let b = Bench.new()
@@ -84,13 +84,13 @@ test "a grabber that is disconnected and connected again goes on with what it ha
     assert m.end(1) == .Some(.Unplaced)
     // The same client under another number.
     let again = ConnectionId { n: 7 }
-    m.desks = [Desk { id: again, accepts: [pretend.KIND.clone()], met: false }]
+    m.desks = [Desk { id: again, accepts: [fakes.KIND.clone()], met: false }]
     assert b.chase(mut m, [u(1)], [hands("good-1")]).orders.is_empty()
     for _ in 0..6 {
         std.sync.Shared.with_mutex(b.client) { mut c => c.tick() }
         m.now += 30
         let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move Pages {}))
-        provide { Ledger.Memory(pages), Crate.Shelf(b.lib), pretend.Pretend(b.client) } { m.hands = tend(again, m.me, m.now) }
+        provide { Ledger.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(again, m.me, m.now) }
         m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move Pages {}) }
         std.sync.Shared.release_mutex(move pages)
         m.desks[0].met = m.hands.met

@@ -3,8 +3,8 @@
 //
 //     ui/browser.mjs [--out out/ui] [--web out/web] [NAME…]
 //     ui/browser.mjs --server http://127.0.0.1:4747/          the real one, which nobody has set up yet
-//     ui/browser.mjs --server … --world http://127.0.0.1:4748/ first-half second-half third-part
-//                                                             all of setup, against the real server and the pretend world
+//     ui/browser.mjs --server … --mock http://127.0.0.1:4748/ first-half second-half third-part
+//                                                             all of setup, against the real server and the mock server
 //
 // Walks through setup with taps and typing, uses the app with a mouse, and scrolls it by touch over plain
 // http from another name, where a browser gives a page less. Writes browser-*.png and fails loudly.
@@ -21,7 +21,7 @@ const flag = (name, usual) => { const at = args.indexOf(name); return at < 0 ? u
 const out = path.resolve(flag('--out', path.join(ui, '../out/ui')));
 const web = path.resolve(flag('--web', path.join(ui, '../out/web')));
 const real = flag('--server', '');
-const world = flag('--world', '').replace(/\/$/, '');
+const mock = flag('--mock', '').replace(/\/$/, '');
 fs.mkdirSync(out, { recursive: true });
 
 function chromium() {
@@ -49,7 +49,7 @@ const firstLine = (stream, match) => new Promise((done, fail) => {
   stream.on('end', () => fail(new Error(`ended before saying ${match}: ${said.slice(-400)}`)));
 });
 
-/** One browser, one page, one pretend server. Everything it starts, it stops. `early` begins before the app is there. */
+/** One browser, one page, one mock server. Everything it starts, it stops. `early` begins before the app is there. */
 async function visit({ fresh = false, cut = false, size, touch = false, dark = false, host = '127.0.0.1', at = '', language = '', early = false, first = () => {} }, play) {
   const serve = (...more) => spawn('python3', [path.join(ui, 'serve.py'), '--web', web, ...(fresh ? ['--fresh'] : []), ...(cut ? ['--cut'] : []), ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
   let server = real ? undefined : serve();
@@ -643,8 +643,8 @@ if (real) {
   });
 
   const told = async (path, body, method = body ? 'POST' : 'GET') => {
-    const answer = await fetch(`${world}/world/${path}`, { method, body: body && JSON.stringify(body) });
-    if (!answer.ok) throw new Error(`the world says ${await answer.text()}`);
+    const answer = await fetch(`${mock}/mock/${path}`, { method, body: body && JSON.stringify(body) });
+    if (!answer.ok) throw new Error(`the mock server says ${await answer.text()}`);
     return answer.json();
   };
   const PASSWORD = 'a sentence nobody knows';
@@ -656,10 +656,10 @@ if (real) {
     return found;
   };
   const choose = async (p, it) => p.press(`${it.id === 'usenet' ? 'arrtery (Usenet)' : it.name} ${it.about}`.trim(), 'button');
-  /** Fills in what a part needs with what the world says it is, and connects. */
+  /** Fills in what a part needs with what the mock server says it is, and connects. */
   const connect = async (p, it, given) => {
     for (const s of it.settings.filter((s) => s.needed && ['text', 'secret', 'number'].includes(s.input))) {
-      if (given[s.key] === undefined) throw new Error(`${it.id} needs ${s.key}, and the world does not say what that is`);
+      if (given[s.key] === undefined) throw new Error(`${it.id} needs ${s.key}, and the mock server does not say what that is`);
       await p.type(s.label, given[s.key]);
     }
     await p.press('Connect', 'button');

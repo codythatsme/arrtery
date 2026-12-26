@@ -37,13 +37,13 @@ class Dying(Fetching):
     def setUp(self):
         super().setUp()
         if "qbittorrent" in self.grabbers:
-            self.world("qbittorrent", seconds=self.seconds, days=10)
+            self.mock("qbittorrent", seconds=self.seconds, days=10)
         if self.texts:
-            s = self.world.key("opensubtitles")
-            self.world("limits", service="opensubtitles", downloads=1000)
+            s = self.mock.key("opensubtitles")
+            self.mock("limits", service="opensubtitles", downloads=1000)
             self.api("PUT", "/api/languages", {"subtitles": list(self.texts), "sound": None})
             self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": s["name"], "password": s["password"]}})
-        self.world("clock", pace=10)
+        self.mock("clock", pace=10)
         self.asked = []                 # (our id, how many of its units should come)
         self.deaths, self.proven, self.dead = [], set(), set()
         # What is not ours: beside our folders, in them, at the client and in the folder where it leaves its things.
@@ -64,7 +64,7 @@ class Dying(Fetching):
         return [f for f in self.on_disk(folder) if os.path.join(folder, f) not in self.strangers and f.endswith(".srt") == texts]
 
     def torrents(self):
-        return self.world("qbittorrent")["torrents"] if "qbittorrent" in self.grabbers else []
+        return self.mock("qbittorrent")["torrents"] if "qbittorrent" in self.grabbers else []
 
     def with_subtitles(self):
         """Every video has the subtitles that are wanted, once, and none lie where there is no video."""
@@ -109,13 +109,13 @@ class Dying(Fetching):
         """The posts the client was given, each as often as it began one."""
         out = self.usenet.given()
         if "qbittorrent" in self.grabbers:
-            for name, n in self.world("qbittorrent")["given"].items():
+            for name, n in self.mock("qbittorrent")["given"].items():
                 out[name] = out.get(name, 0) + n
         return out
 
     def every_film(self):
         """All that come when they are asked for."""
-        return [t["key"] for t in self.world("titles") if t["kind"] == "film" and t["key"] not in ("tomorrows-bread", "paper-astronaut", "o", "harbour-nine-2017")]
+        return [t["key"] for t in self.mock("titles") if t["kind"] == "film" and t["key"] not in ("tomorrows-bread", "paper-astronaut", "o", "harbour-nine-2017")]
 
     unanswered = None       # the place in `films_left` of one that was asked for, and nobody knows whether arrtery heard it
 
@@ -135,7 +135,7 @@ class Dying(Fetching):
                 self.eventually(lambda: self.orders()["now"] == [], wait=5, every=0.3)
             except AssertionError:
                 pass
-            self.world("clock", advance="61m")
+            self.mock("clock", advance="61m")
 
     def arrive(self, wait=20):
         """Until everything that was asked for is here. That somebody is left alone may be known only a moment after a start."""
@@ -156,7 +156,7 @@ class Dying(Fetching):
         self.assertEqual({k: n for k, n in self.parcels().items() if n > 1}, {}, "these were asked for twice, after dying at {}".format(self.deaths))
         if clients.OWN:
             # What was on its way when it died comes once more: two or three articles each time, and never as many as this.
-            again = sum(g["again"] for g in self.world("news")["given"].values())
+            again = sum(g["again"] for g in self.mock("news")["given"].values())
             self.assertLess(again, 10 * len(self.deaths) + 10, "articles that came twice, after dying at {}".format(self.deaths))
         self.eventually(lambda: not self.usenet.queue() and not self.usenet.history(), what="the client to be let go")
         # A torrent goes on being shared, once, and arrtery is done with it.
@@ -230,7 +230,7 @@ class Everything(Dying):
     def from_both(self, films):
         """Every other film is to be had as a torrent only."""
         for i, t in enumerate(films):
-            self.world("posts", title=t, sites=["tide"] if i % 2 else ["newznab"])
+            self.mock("posts", title=t, sites=["tide"] if i % 2 else ["newznab"])
 
 
 class OnOneDisk(Everything):
@@ -274,13 +274,13 @@ class OnTwoDisks(Dying):
 
     def test_at_every_place_of_a_copy(self):
         self.api("PUT", "/api/quality", {"tv": {"look": "720p", "size": "small"}, "films": {"look": "1080p", "size": "standard"}})
-        for p in self.world("posts?title=kettle-and-co"):
-            self.world("posts/" + p["id"], trouble="dead")
+        for p in self.mock("posts?title=kettle-and-co"):
+            self.mock("posts/" + p["id"], trouble="dead")
         for i in range(24):
             season, episode = 1 + i // 8, 1 + i % 8
             # Two of each: one that arrtery was at three times in a row when it ended is left alone, which is right, and here it is luck.
             for group in ("SMALL", "SPARE"):
-                self.world("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-{}".format(season, episode, group), group=group, units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
+                self.mock("posts/new", title="kettle-and-co", name="Kettle.and.Co.S{:02d}E{:02d}.720p.WEB-DL.H.264-{}".format(season, episode, group), group=group, units=["kettle-and-co/s{:02d}e{:02d}".format(season, episode)], look=720, bytes=230_000_000)
         self.server.pull(*self.always)
         self.asked.append((self.ask_for("kettle-and-co", want="none"), 0))
         self.eventually(lambda: self.units(self.asked[0][0]))
@@ -302,19 +302,19 @@ class AtAnyMoment(Everything):
         luck = random.Random(seed)
         if LONG:
             harness.MOST_CALLS = 20_000
-        key = self.world.key("plex")
-        self.world("library", films=self.films, tv=self.tv)
+        key = self.mock.key("plex")
+        self.mock("library", films=self.films, tv=self.tv)
         self.api("POST", "/api/connections", {"part": "plex", "settings": {"address": key["address"], "token": key["token"]}})
         films = self.every_film()
         luck.shuffle(films)
         self.from_both(films)
         for t in films[0::4]:
-            self.world("posts", title=t, group="HARBR", trouble="dead")
-            self.dead.add(self.world("titles/" + t)["title"])
+            self.mock("posts", title=t, group="HARBR", trouble="dead")
+            self.dead.add(self.mock("titles/" + t)["title"])
         if clients.OWN:
             # Whoever fetches by itself also has to repair: of every other film an article is gone.
             for t in films[0::2]:
-                self.world("articles", title=t, lacks=1)
+                self.mock("articles", title=t, lacks=1)
         self.films_left = luck.sample(films, len(films)) if LONG else luck.sample(films, 16)
         self.asked.append((self.ask_for("moth-department", want="season", season=2), 8))
 
@@ -334,8 +334,8 @@ class AtAnyMoment(Everything):
                     self.server.restart(gently=luck.random() < 0.3)
                     self.truthful()
             self.well(wait=120)
-            there = lambda: {os.path.relpath(f["path"], self.world.home) for f in self.world("library")["plex"]["files"]}
-            ours = {os.path.relpath(os.path.join(d, f), self.world.home) for d in (self.films, self.tv) for f in self.ours(d)}
+            there = lambda: {os.path.relpath(f["path"], self.mock.home) for f in self.mock("library")["plex"]["files"]}
+            ours = {os.path.relpath(os.path.join(d, f), self.mock.home) for d in (self.films, self.tv) for f in self.ours(d)}
             self.eventually(lambda: ours <= there(), wait=60, every=1, what="the media server to have all of it, after dying at {}. It lacks {}".format(self.deaths, ours - there()))
 
 

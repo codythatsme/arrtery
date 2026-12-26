@@ -16,8 +16,8 @@ class OneProduct(Counting):
 
     def choose(self, *a, **k):
         """What they had is there before arrtery hears of the folders. Otherwise it is new."""
-        self.world("shelve", folder=self.films, titles=["two-moons", "button-museum", "grandmother-moon", "marrow-and-tin", "tram-5"])
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"])
+        self.mock("shelve", folder=self.films, titles=["two-moons", "button-museum", "grandmother-moon", "marrow-and-tin", "tram-5"])
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"])
         return super().choose(*a, **k)
 
     def titles(self):
@@ -32,31 +32,31 @@ class OneProduct(Counting):
         self.api("POST", "/api/setup/step", {"at": "done"})
         self.eventually(lambda: len(self.titles()) == 6, wait=60)
         self.settled()
-        self.world("library", films=self.films, tv=self.tv)
-        plex = self.world.key("plex")
+        self.mock("library", films=self.films, tv=self.tv)
+        plex = self.mock.key("plex")
         for part in ("plex", "plex.watchlist"):
             self.api("POST", "/api/connections", {"part": part, "settings": {"address": plex["address"], "token": plex["token"]} if part == "plex" else {"token": plex["token"]}})
         self.api("PUT", "/api/languages", {"subtitles": ["en", "nl"], "sound": None})
         # Twenty a day are for the library that was there before; this household pays for more.
-        self.world("limits", service="opensubtitles", downloads=500)
-        texts = self.world.key("opensubtitles")
+        self.mock("limits", service="opensubtitles", downloads=500)
+        texts = self.mock.key("opensubtitles")
         self.api("POST", "/api/connections", {"part": "opensubtitles", "settings": {"name": texts["name"], "password": texts["password"]}})
-        self.world("qbittorrent", seconds=8, days=10)
+        self.mock("qbittorrent", seconds=8, days=10)
         # Of one film there is an upload on Usenet that is gone for good, and a torrent. Of another there are only uploads
         # that do not say which of two it is.
-        self.world("posts", title="copperwing", sites=[])
-        self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-HARBR", group="HARBR", bytes=5900000000, posted="2026-06-01", sites=["newznab"], trouble="dead")
-        self.world("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-QUAY", group="QUAY", bytes=5900000000, posted="2026-06-01", sites=["tide"])
-        self.world("posts", title="harbour-nine-2025", sites=[])
+        self.mock("posts", title="copperwing", sites=[])
+        self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-HARBR", group="HARBR", bytes=5900000000, posted="2026-06-01", sites=["newznab"], trouble="dead")
+        self.mock("posts/new", title="copperwing", name="Copperwing.2025.1080p.WEB.H264-QUAY", group="QUAY", bytes=5900000000, posted="2026-06-01", sites=["tide"])
+        self.mock("posts", title="harbour-nine-2025", sites=[])
         for e in ("WEB-DL.DDP5.1.H.264", "WEB.H264"):
-            self.world("posts/new", title="harbour-nine-2025", name="Harbour.Nine.1080p.{}-VAGUE".format(e), group="VAGUE", bytes=6100000000, posted="2026-06-01", sites=["newznab"])
+            self.mock("posts/new", title="harbour-nine-2025", name="Harbour.Nine.1080p.{}-VAGUE".format(e), group="VAGUE", bytes=6100000000, posted="2026-06-01", sites=["newznab"])
         office = self.ask_for("tidewater-office", want="new")
         self.eventually(lambda: self.units(office))
         self.play("one-product")
         there = self.titles()
         self.assertEqual({k: there[k]["status"] for k in ("Copperwing", "Harbour Nine", "Orbital Janitors")}, dict.fromkeys(("Copperwing", "Harbour Nine", "Orbital Janitors"), "here"))
         # The film is one file with two names, and is still shared.
-        t = next(t for t in self.world("qbittorrent")["torrents"] if "Copperwing" in t["name"])
+        t = next(t for t in self.mock("qbittorrent")["torrents"] if "Copperwing" in t["name"])
         here = self.one(there["Copperwing"]["id"])["unit"]["file"]["path"]
         self.assertTrue(os.path.samefile(here, os.path.join(t["folder"], t["files"][0]["name"])))
         self.assertFalse(t["stopped"])

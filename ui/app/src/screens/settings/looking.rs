@@ -85,14 +85,7 @@ pub fn view(m: &Model, l: &Look) -> Page {
             col().w_full().gap(20.0).child(switch(l, "only-look", WHAT, MEANS, m.only_looks(), turn_with_care)).child_if(sure)
         }
     };
-    Page {
-        key: "looking".into(),
-        ask: WHAT.into(),
-        why: String::new(),
-        body,
-        main: None,
-        skip: None,
-    }
+    Page { key: "looking".into(), ask: WHAT.into(), why: String::new(), body, main: None, skip: None }
 }
 
 /// While it only looks nobody has to allow it to write. Whoever lets it do more hears of it before.

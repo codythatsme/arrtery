@@ -1,7 +1,7 @@
 """What fetches from Usenet in a test: SABnzbd, or arrtery itself. The same tests run with either of them.
 
     ./dev e2e -k fetching              with SABnzbd
-    ARRTERY_USENET=own ./dev e2e …     with arrtery's own engine and the pretend news servers
+    ARRTERY_USENET=own ./dev e2e …     with arrtery's own engine and the mock news servers
 
 A test says `self.usenet.set(seconds=600)` and `self.usenet.queue()`, and does not know who it talks to. Where it needs a
 program that somebody else can use as well, it says so with `@a_program`, and with the engine it is not there at all.
@@ -23,7 +23,7 @@ def ourselves(test):
 
 
 class Sabnzbd:
-    """`service` is what the world calls it, `called` what people read."""
+    """`service` is what the mock server calls it, `called` what people read."""
     part = service = "sabnzbd"
     called = "SABnzbd"
     room = 3                # so many it is given at once
@@ -34,28 +34,28 @@ class Sabnzbd:
     @property
     def folder(self):
         """Where what is finished lies until it is filed."""
-        return os.path.join(self.test.world.home, "downloads", "complete")
+        return os.path.join(self.test.mock.home, "downloads", "complete")
 
     def settings(self):
-        s = self.test.world.key("sabnzbd")
+        s = self.test.mock.key("sabnzbd")
         return {"address": s["address"], "key": s["key"]}
 
     def set(self, **change):
         """`seconds` a download takes, `full` its disk, `paused`, and `forget`: it knows of nothing any more."""
-        self.test.world("sab", **change)
+        self.test.mock("sab", **change)
 
     def queue(self):
         """What it has not finished."""
-        return self.test.world("sab")["queue"]
+        return self.test.mock("sab")["queue"]
 
     def history(self):
         """What it has finished and not let go."""
-        return self.test.world("sab")["history"]
+        return self.test.mock("sab")["history"]
 
     def given(self):
         """What it was handed, each as often as that happened."""
         out = {}
-        for r in self.test.world.asked("sabnzbd"):
+        for r in self.test.mock.asked("sabnzbd"):
             body = r.get("body") or ""
             if "addfile" in body and 'name="nzbname"' in body:
                 name = body.split('name="nzbname"')[1][:300].strip().split("\r\n")[0].strip()
@@ -75,16 +75,16 @@ class Ourselves:
 
     @property
     def folder(self):
-        return os.path.join(self.test.world.home, "downloads", "usenet")
+        return os.path.join(self.test.mock.home, "downloads", "usenet")
 
     def settings(self, server="news", **more):
         os.makedirs(self.folder, exist_ok=True)
-        s = self.test.world.key(server)
+        s = self.test.mock.key(server)
         return dict({"address": s["address"], "port": str(s["port"]), "plain": "true", "name": s["name"], "password": s["password"], "folder": self.folder}, **more)
 
     def set(self, **change):
         if "seconds" in change:
-            self.test.world("news", seconds=change["seconds"])
+            self.test.mock("news", seconds=change["seconds"])
         if "full" in change:
             self.test.server.pull(*(self.test.always + (["full"] if change["full"] else [])))
         if change.get("forget"):
@@ -107,7 +107,7 @@ class Ourselves:
 
     def given(self):
         """What it fetched, each as often as it did so from the beginning."""
-        return {name: 1 + g["anew"] for name, g in self.test.world("news")["given"].items()}
+        return {name: 1 + g["anew"] for name, g in self.test.mock("news")["given"].items()}
 
     worst = [("news", "BODY", when) for when in ("before", "after", "sent")]
 

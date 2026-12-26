@@ -4,7 +4,7 @@ import unittest
 
 from test_fetching import Fetching
 
-THEIRS = ("HARBR", "KITE")      # these go by TMDB in the pretend world, where it counts otherwise. The others go by TVmaze
+THEIRS = ("HARBR", "KITE")      # these go by TMDB in the mock server, where it counts otherwise. The others go by TVmaze
 
 
 class Counting(Fetching):
@@ -45,14 +45,14 @@ class Counting(Fetching):
 
     def only(self, title, crew, count, minutes, by="tmdb", posted="2026-06-01", first=0):
         """Nothing else was ever posted of this title, and all of this on one day."""
-        for p in self.world("posts?title=" + title):
-            self.world("posts/" + p["id"], trouble="dead", sites=[])
+        for p in self.mock("posts?title=" + title):
+            self.mock("posts/" + p["id"], trouble="dead", sites=[])
         t = self.named(title)
         name = "".join(w.capitalize() + "." for w in re.sub(r"[^\w ]", "", t["title"]).split())
         for u in t["units"][first:count]:
             at = u["tmdb"] if by == "tmdb" else list(map(int, re.search(r"s(\d+)e(\d+)", u["key"]).groups()))
             for c in crew.split():
-                self.world("posts/new", name="{}S{:02d}E{:02d}.1080p.WEB.H264-{}".format(name, *at, c), title=title, group=c, units=[u["key"]], bytes=50000000 * minutes, posted=posted)
+                self.mock("posts/new", name="{}S{:02d}E{:02d}.1080p.WEB.H264-{}".format(name, *at, c), title=title, group=c, units=[u["key"]], bytes=50000000 * minutes, posted=posted)
 
 
 class TwoLists(Counting):
@@ -77,7 +77,7 @@ class TwoLists(Counting):
     def test_seasons_by_the_year(self):
         # Only those who write the year have it.
         for g in ("CRUMB", "LANTRN"):
-            self.world("posts", title="marrow-contest", group=g, sites=[])
+            self.mock("posts", title="marrow-contest", group=g, sites=[])
         id = self.ask_for("marrow-contest", want="season", season=2)
         self.eventually(lambda: self.one(id)["here"] == 6, wait=90, every=0.5)
         self.assertEqual((self.right("marrow-contest", id), self.questions()), (6, []))
@@ -144,7 +144,7 @@ class OneList(Counting):
         self.assertEqual(len(q), 1)
         self.assertIn("more than one way", q[0]["said"])
         self.never(lambda: self.orders()["now"], wait=3)
-        self.assertEqual([r for r in self.world.asked("tmdb")], [])
+        self.assertEqual([r for r in self.mock.asked("tmdb")], [])
 
     def test_an_ordinary_one_is(self):
         self.only("sable-junction", "VAGUE", 10, 55, by="tvmaze")

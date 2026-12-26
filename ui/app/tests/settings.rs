@@ -182,7 +182,9 @@ fn stands_in_a_field(rt: &rune::Runtime<arrtery_app::model::Model>, words: &str)
 fn what_arrtery_found_out_about_folders_is_shown_and_not_sent_back() {
     let stage = Stage::new(&[]);
     let mut rt = open(&stage, Route::Setting(Corner::Connection(1)));
-    let by_itself = |rt: &rune::Runtime<arrtery_app::model::Model>| rt.elements().iter().filter(|e| e.text.as_deref() == Some("Found automatically")).count();
+    let by_itself = |rt: &rune::Runtime<arrtery_app::model::Model>| {
+        rt.elements().iter().filter(|e| e.text.as_deref() == Some("Found automatically")).count()
+    };
     assert!(stands_in_a_field(&rt, "/data/movies") && stands_in_a_field(&rt, "/data/series"));
     assert_eq!(by_itself(&rt), 2);
     assert!(!sees(&rt, "Save"), "there is nothing to save yet");

@@ -7,8 +7,8 @@ import unittest
 
 from harness import E2E, ROOT
 
-sys.path.insert(0, str(ROOT / "tools" / "world"))
-import video  # noqa: E402  the world's own way of making one
+sys.path.insert(0, str(ROOT / "tools" / "mock"))
+import video  # noqa: E402  the mock server's own way of making one
 
 
 class Looking(E2E):
@@ -17,8 +17,8 @@ class Looking(E2E):
             return db.execute(sql, values).fetchall()
 
     def move_in(self):
-        self.world("shelve", folder=self.films, titles=["slow-thunder", "copperwing", "two-moons", "harbour-nine-2025"])
-        self.world("shelve", folder=self.tv, titles=["kettle-and-co"])
+        self.mock("shelve", folder=self.films, titles=["slow-thunder", "copperwing", "two-moons", "harbour-nine-2025"])
+        self.mock("shelve", folder=self.tv, titles=["kettle-and-co"])
         # Its name says 1080p, as whoever made it hoped. It is 720p inside, with subtitles in two languages.
         folder = os.path.join(self.films, "Marrow & Tin (2023)")
         os.makedirs(folder)
