@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import unicodedata
 import unittest
 
 import harness
@@ -65,6 +66,90 @@ class Newer(E2E):
         self.world("clock", advance="5h")
         self.eventually(lambda: self.updates()["newest"])
         self.assertIsNone(self.updates()["snag"])
+
+
+def lay_what_a_name_does_not_say(test):
+    """Folders of which the arrtery of old/names-only.sql asked what they are, or took them for something else."""
+    whole = " - S{s:02d}E{e:02d} - {q} WEBDL-1080p.mkv"
+    lune = unicodedata.normalize("NFD", "Déjà Lune (2022)")
+    for folder, title, name, seasons in [
+        # Two shows, a season each, under a name that a third one has.
+        (test.tv, "attic-fernside", "The Attic/Season 01/The Attic" + whole, None), (test.tv, "attic-marsh", "The Attic/Season 02/The Attic - S02E{e:02d} - {q} WEBDL-1080p.mkv", None),
+        # The second season is another show's, and the first one has a second season too.
+        (test.tv, "night-ferry", "The Night Ferry/Season 01/The Night Ferry" + whole, [1]), (test.tv, "night-ferry-marsh", "The Night Ferry/Season 02/The Night Ferry - S02E{e:02d} - {q} WEBDL-1080p.mkv", None),
+        (test.tv, "kt-moss", "K.T. Moss/Season 01/K.T. Moss" + whole, [1]), (test.tv, "boatyard-2012", "Boatyard (2012)/Season 01/Boatyard (2012)" + whole, [1]),
+        (test.tv, "lamp-street-us", "Lamp Street/Season {s}/{e:02d}.mkv", [1]), (test.tv, "isle-of-hearts-2005", "Isle of Hearts Classic/Season {s}/{e:02d}.mkv", [1]), (test.tv, "riksby", "The Ward (1994)/Season 01/The Ward" + whole, [1]),
+        (test.films, "glass-orchard", "The Glass Orchard (2016)/The Glass Orchard (2016).mkv", None), (test.films, "deja-lune", lune + "/" + lune + ".mkv", None),
+    ]:
+        test.world("files", folder=folder, title=title, **{"as": name}, **({"seasons": seasons} if seasons else {}))
+    for path in (os.path.join(test.tv, "Boatyard (2012)/Season 01/Boatyard (2012) - S01E07 - The Reunion WEBDL-1080p.mkv"), os.path.join(test.tv, "Boatyard (2012)/Season 02/the one with the rope.mkv"), os.path.join(test.films, "Holiday 2019/beach day.mkv")):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"v" * 100_000)
+
+
+def say_what_it_is(test):
+    """And what its owner said, one of it against all there is to go by."""
+    def folder(name, body):
+        q = next(u for u in test.api("GET", "/api/recognition")["unclear"] if u["name"] == name)
+        test.api("POST", "/api/recognition/{}".format(q["id"]), body)
+    for name, title in (("Isle of Hearts Classic", "isle-of-hearts-2005"), ("The Ward (1994)", "ward-2025")):
+        folder(name, {"kind": "show", "ids": [{"key": "tvmaze", "value": str(test.world("titles/" + title)["tvmaze"])}]})
+    folder("Holiday 2019", {"never": True})
+    t = test.api("GET", "/api/titles/{}".format(next(t["id"] for t in test.api("GET", "/api/titles")["titles"] if t["title"] == "Boatyard")))
+    units = {(s["number"], u["episode"]): u["id"] for s in t["seasons"] for u in s["units"]}
+    test.api("POST", "/api/titles/{}/match".format(t["id"]), {"name": "Boatyard (2012)/Season 02/the one with the rope.mkv", "units": [units[2, 11]]})
+
+
+class FromNamesAlone(E2E):
+    """The database of an arrtery that went by names alone: what it asked without need, and what it took for something else."""
+    starts = False
+
+    def known(self):
+        """{folder of a season or a film: {title and year: which episodes}}"""
+        out = {}
+        with sqlite3.connect("file:{}?mode=ro".format(os.path.join(self.server.home, "arrtery.db")), uri=True, timeout=5) as db:
+            for path, name, year, season, episode in db.execute("SELECT f.path, x.name, x.year, n.season, n.episode FROM file f JOIN facts x ON x.title = f.title JOIN title t ON t.id = f.title AND t.lead = x.catalogue"
+                                                                " JOIN file_unit u ON u.file = f.id LEFT JOIN number n ON n.unit = u.unit AND n.by = 'aired' AND (n.catalogue = t.lead OR (SELECT unlisted FROM unit WHERE id = u.unit)) ORDER BY n.season, n.episode"):
+                out.setdefault(unicodedata.normalize("NFC", os.path.dirname(path)), {}).setdefault("{} ({})".format(name, year), []).append((season, episode))
+        return out
+
+    def test_what_can_be_known_is_known_and_what_the_owner_said_stays(self):
+        os.makedirs(self.server.home, 0o700)
+        lay_what_a_name_does_not_say(self)
+        c = sqlite3.connect(os.path.join(self.server.home, "arrtery.db"))
+        c.executescript((pathlib.Path(__file__).with_name("old") / "names-only.sql").read_text().replace("@MEDIA@", os.path.dirname(self.films)).replace("@WORLD@", self.world.address))
+        asked = dict(c.execute("SELECT folder, (SELECT count(*) FROM newcomer_file f WHERE f.newcomer = newcomer.id) FROM newcomer WHERE asked IS NOT NULL"))
+        wrong = dict(c.execute("SELECT x.name, count(*) FROM file f JOIN facts x ON x.title = f.title AND x.catalogue = 'tvmaze' WHERE x.name IN ('The Attic', 'The Night Ferry') GROUP BY x.name"))
+        c.close()
+        lune = unicodedata.normalize("NFD", "Déjà Lune (2022)")
+        self.assertEqual((asked, wrong), ({"The Attic": 9, "K.T. Moss": 13, "Lamp Street": 8, "The Glass Orchard (2016)": 1, lune: 1}, {"The Attic": 10, "The Night Ferry": 12}))
+        self.server.start()
+        self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
+        first = [n["said"] for n in self.api("GET", "/api/news")["news"]]
+
+        def eps(season, *n):
+            return [(season, e) for e in n]
+        want = {
+            "The Attic/Season 01": {"The Attic of Fernside House (2018)": eps(1, *range(1, 11))}, "The Attic/Season 02": {"The Attic of Marsh Manor (2020)": eps(1, *range(1, 10))},
+            "The Night Ferry/Season 01": {"The Night Ferry (2016)": eps(1, *range(1, 7))}, "The Night Ferry/Season 02": {"The Night Ferry: Marsh Line (2020)": eps(1, *range(1, 7))},
+            "K.T. Moss/Season 01": {"K.T. Moss (2018)": eps(1, *range(1, 14))}, "The Glass Orchard (2016)": {"The Glass Orchard (2016)": eps(None, None)}, "Déjà Lune (2022)": {"Déjà Lune (2022)": eps(None, None)},
+            # What no list has is kept, and what the owner said is not touched, also where everything speaks against it.
+            "Boatyard (2012)/Season 01": {"Boatyard (2012)": eps(1, *range(1, 8))}, "Boatyard (2012)/Season 02": {"Boatyard (2012)": eps(2, 11)},
+            "Isle of Hearts Classic/Season 1": {"Isle of Hearts (2005)": eps(1, *range(1, 7))}, "The Ward (1994)/Season 01": {"The Ward (2025)": eps(1, *range(1, 5))},
+        }
+        self.eventually(lambda: self.assertEqual(self.known(), want) or True, wait=60, what="everything to be what it is")
+        # Only what nobody can know is still a question.
+        r = self.eventually(lambda: (r := self.api("GET", "/api/recognition")) and not r["busy"] and r)
+        self.assertEqual(([(u["name"], u["said"]) for u in r["unclear"]], r["episodes"], r["titles"]), ([("Lamp Street", "There are 2 shows called “Lamp Street”.")], [], 1))
+        news = [n["said"] for n in self.api("GET", "/api/news")["news"]][:-len(first) or None]
+        self.assertEqual(sorted(n.split(" for ")[0] for n in news if n.startswith("arrtery had taken")), ["arrtery had taken season 2 in “The Night Ferry”", "arrtery had taken “The Attic”"])
+        # Nothing of it is said or done twice.
+        self.server.restart(gently=True)
+        self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"})
+        self.never(lambda: self.known() != want, wait=3)
+        self.assertEqual([n["said"] for n in self.api("GET", "/api/news")["news"]][:-len(first) or None], news)
+        self.no_strangers()
 
 
 class FromLongAgo(E2E):

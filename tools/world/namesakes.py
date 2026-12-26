@@ -50,4 +50,7 @@ SHOWS = [
     # The same, but TMDB knows what it is called abroad.
     dict(key="nordmere", title="Nordmere", abroad="The Northern Lake", minutes=58, language="no", country="NO", genres=["Drama"], network="Kanal Fjord", seasons=[6], first=["1996-01-14"], every=7, status="Ended", about="A lake that is on no map."),
     dict(key="ward-2025", title="The Ward", minutes=60, genres=["Drama"], network="Meridian Six", seasons=[6], first=["2025-03-02"], every=7, status="Ended", about="A hospital that was not."),
+    # A show of two seasons, and another one by the same makers that people have in its folder as the second.
+    dict(key="night-ferry", title="The Night Ferry", minutes=50, genres=["Drama"], network="Northern Four", seasons=[6, 6], first=["2016-02-02", "2018-02-06"], every=7, status="Ended", about="It leaves at eleven, and nobody saw it come back."),
+    dict(key="night-ferry-marsh", title="The Night Ferry: Marsh Line", minutes=50, genres=["Drama"], network="Northern Four", seasons=[6], first=["2020-02-04"], every=7, status="Ended", about="Another crossing, and other passengers."),
 ]
