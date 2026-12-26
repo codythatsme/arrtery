@@ -354,3 +354,58 @@ test "when its connection is taken away, what another arrtery fetches in the sam
         assert seen == ["Work/coming/c1/.DS_Store, Work/coming/c1/hand-6/in/half.rar, Work/coming/c1/k11-1/in/half.rar, Work/coming/c1/k2-1/in/half.rar", ""]
     }
 }
+
+/// An order of which all is unpacked and that is about to get its place: the last thing that is written down before that.
+fn about_to_be_placed(body: Vec<u8>, tries: u64) -> Kept needs { arrtery.Bench } fails { arrtery.Snag } {
+    let k = Kept { id: "k1-1", title: "Paper Lanterns", seq: 1, stage: "placing", folder: folder_for("Paper Lanterns", "k1-1"), size: 5, touched: true, mended: true, tries }
+    write_small(drawer("c1", k.id).below(LIST), std.text.from_utf8_lossy(body))?
+    write_kept("c1", k)?
+    k
+}
+test "a finished folder that nobody was told of goes with its order" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
+        let seen: Vec<str> = []
+        try { provide { News(room), arrtery.Bench.Pretend(disk) } {
+            // It has its place, and arrtery ended so often that nobody looks at the order again.
+            let k = about_to_be_placed(body, MOST_TRIES)?
+            arrtery.Bench.close(arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "${k.folder}/film.mkv" }, 5)?)
+            provide { Usenet(of_k1(), "/work") } { scope {
+                let work = fork { arrtery.Grabber.work() }
+                try {
+                    seen.push(until_settled("k1-1", 4_000)?)
+                    // As long as it cannot go the order stays, and is let go once more.
+                    has_open(disk, ["film.mkv"])
+                    seen.push("${(try arrtery.Grabber.drop("k1-1", .AfterUse)) is .Ok(_)}, ${arrtery.Grabber.look()?.jobs.len()} jobs")
+                    has_open(disk, [])
+                    arrtery.Grabber.drop("k1-1", .AfterUse)?
+                    seen.push("${arrtery.Grabber.look()?.jobs.len()} jobs")
+                } catch { arrtery.Snag { said, .. } => seen.push(said.clone()) }
+                std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+            } }
+        } } catch { arrtery.Snag { said, .. } => seen.push(said.clone()) }
+        seen.push(std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") })
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert std.text.join(seen, "; ") == "failed Flaw.Unfit: arrtery ended several times while it was at it, so it leaves it alone.; false, 1 jobs; 0 jobs; "
+    } }
+}
+fn place_while_let_go(board: std.sync.Mutex<Board>, k: Kept) needs { arrtery.Bench, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } { provide { Impatient(board, k.id) } { provide { Patience.Endless, Written("c1", board, 1) } { let _ = mend_one("c1", k, board, 1)? } } }
+test "so it does when the order is let go in the moment in which the folder gets its place" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (board, disk) = (std.sync.Mutex.new(Board.of([somebody()])), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let r = try { provide { arrtery.Bench.Pretend(disk) } {
+            let k = about_to_be_placed([], 1)?
+            arrtery.Bench.remove(drawer("c1", k.id))?
+            arrtery.Bench.close(arrtery.Bench.open(coming("c1", k.id).below(UNPACKED).below("film.mkv"), 5)?)
+            board.with { mut b => b.jobs.push(Job { key: 1, kept: k.clone(), stage: .Mending { doing: "" }, busy: true }) }
+            place_while_let_go(board, k)?
+        } }
+        let left = std.sync.Shared.with_mutex(disk) { mut d => std.text.join(d.names(), ", ") }
+        std.sync.Shared.release_mutex(move disk)
+        close_board(move board)
+        r?
+        assert "[$left]" == "[]"
+    }
+}

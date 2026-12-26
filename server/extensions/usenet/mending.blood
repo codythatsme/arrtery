@@ -111,7 +111,7 @@ fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs 
 
 fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { arrtery.Bench, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Snag } {
     let top = coming(own, k.id)
-    if k.stage == "placing" { return put_in_place(own, k, top)? }
+    if k.stage == "placing" { return put_in_place(own, k, top, board)? }
     let now: Kept = k.clone()
     if !now.touched {
         // From here on nobody looks into the log any more, so all of it has to be on the disk for good first. Otherwise a
@@ -143,7 +143,7 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
         now.stage = "placing"
         remember(own, board, key, now)?
     }
-    put_in_place(own, now, top)?
+    put_in_place(own, now, top, board)?
 }
 /// Written down first, and then done. Whatever the core changed about the order meanwhile stays as it is.
 fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { arrtery.Bench } fails { arrtery.Snag } {
@@ -519,7 +519,7 @@ fn clean_title(title: str) -> str {
 }
 
 /// The last step is one rename, so at any moment there is a whole folder in its place or none.
-fn put_in_place(own: str, k: Kept, top: arrtery.Spot) -> End needs { arrtery.Bench } fails { arrtery.Snag } {
+fn put_in_place(own: str, k: Kept, top: arrtery.Spot, board: std.sync.Mutex<Board>) -> End needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
     let target = arrtery.Spot { shelf: .Work, path: k.folder.clone() }
     if arrtery.Bench.list(top.below(UNPACKED))?.is_empty() {
         // That was done already, and nobody had time to write it down.
@@ -528,6 +528,8 @@ fn put_in_place(own: str, k: Kept, top: arrtery.Spot) -> End needs { arrtery.Ben
         arrtery.Bench.remove(target)?
         arrtery.Bench.rename(top.below(UNPACKED), target)?
     }
+    // It was let go meanwhile, and whoever did that may have looked for this folder before it was there.
+    if board.with({ mut b => b.by_id(k.id) is .None }) { remove_closed(target)? }
     // What cannot go now goes later: `sweep_for_ever`.
     arrtery.Bench.remove(top) ?? ()
     .Whole { folder: k.folder.clone(), size: k.size }
