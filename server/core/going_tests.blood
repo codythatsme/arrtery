@@ -1,0 +1,48 @@
+namespace core
+
+/// "1x02 Low Water 2021-03-05", one after the other.
+fn as_listed(all: [str]) -> Vec<Listed> { listed_show("Harbour Lights", all).units.map({ u => Listed { season: (u.number(.Aired) ?? NOWHERE).season, episode: (u.number(.Aired) ?? NOWHERE).episode, name: u.name.clone(), day: u.day.clone() } }) }
+fn in_there(names: [str]) -> Vec<str> { [in_folder(listed_show("Harbour Lights", []), n) for n in names] }
+/// A villa that is on six evenings a week, and on the seventh there is a look back, which one list leaves out.
+fn villa(looks_back: bool, named: bool) -> Vec<Listed> {
+    let out: Vec<Listed> = []
+    let n = 0u32
+    for day in 1u32..=28 {
+        if day % 7 == 6 && !looks_back { continue }
+        n += 1
+        out.push(Listed { season: 1, episode: n, name: if day % 7 == 6 && named { "Second Helpings #${day / 7 + 1}" } else { "Episode $n" }, day: "2025-06-${two(day)}" })
+    }
+    out
+}
+
+test "videos go by the list that has the weekly look back when their numbers go as far as that one" {
+    let all: Vec<str> = []
+    for n in 1u32..=28 { all.push("Harbour Lights/Harbour Lights - S01E${two(n)} - Episode $n WEBDL-1080p.mkv") }
+    assert go_by_second("Harbour Lights", villa(false, false), villa(true, true), all, false)
+    assert !go_by_second("Harbour Lights", villa(true, true), villa(false, false), all, false)
+    // Who has only the first weeks says nothing yet, and what was found out before stays.
+    let few = all.slice(0, 12)
+    assert !go_by_second("Harbour Lights", villa(false, false), villa(true, true), few, false) && go_by_second("Harbour Lights", villa(false, false), villa(true, true), few, true)
+}
+test "names and days say which list it is, and a list that is as wrong is no better" {
+    let ours = as_listed(["20x01 #810 2026-01-05", "20x02 #811 2026-01-12", "20x03 #812 2026-01-19", "20x04 #813 2026-01-26"])
+    let theirs = as_listed(["21x01 One 2026-01-05", "21x02 Two 2026-01-12", "21x03 Three 2026-01-19", "21x04 Four 2026-01-26"])
+    let videos = in_there(["S21E01 - 2026-01-05 - NIGHT 811", "S21E02 - 2026-01-12 - NIGHT 812", "S21E03 - 2026-01-19 - NIGHT 813"])
+    assert go_by_second("Harbour Lights", ours, theirs, videos, false)
+    let named = as_listed(["1x01 Pilot", "1x02 Low Water", "1x03 High Tide", "1x04 The Flood"])
+    let late = as_listed(["0x01 Pilot", "1x01 Low Water", "1x02 High Tide", "1x03 The Flood"])
+    let by_ours = in_there(["S01E01 - Pilot", "S01E02 - Low Water", "S01E03 - High Tide", "S01E04 - The Flood"])
+    assert !go_by_second("Harbour Lights", named, late, by_ours, false) && go_by_second("Harbour Lights", late, named, by_ours, false)
+    assert !go_by_second("Harbour Lights", named, [], by_ours, true)
+    // Specials are numbered as anybody likes.
+    assert !go_by_second("Harbour Lights", named, late, in_there(["S00E01 - Low Water", "S00E02 - High Tide", "S00E03 - The Flood"]), false)
+}
+test "a season that fits neither list does not hide that another one fits only the second" {
+    let first = villa(false, false)
+    let second = villa(true, true)
+    let all: Vec<str> = []
+    for n in 1u32..=28 { all.push("Harbour Lights/Harbour Lights - S01E${two(n)} - Episode $n WEBDL-1080p.mkv") }
+    // Forty that no list has a number for.
+    for n in 1u32..=40 { all.push("Harbour Lights/Harbour Lights - S05E${two(n)} - Episode $n WEBDL-1080p.mkv") }
+    assert go_by_second("Harbour Lights", first, second, all, false)
+}
