@@ -186,6 +186,7 @@ class Plex(MediaServer):
         self.assertIn("D:\\Films\\Midnight at the Button Museum (2025)\\Midnight at the Button Museum (2025) 1080p.mkv", files)
 
     def test_it_may_have_a_name_of_its_own_for_a_title(self):
+        self.addCleanup(self.control, "library", calls={"slow-thunder": None, "kettle-and-co": None})
         self.control("library", calls={"slow-thunder": "Thunder, Slowly", "kettle-and-co": "Kettle"})
         self.assertIn("Thunder, Slowly", [f["title"] for f in self.plex("/library/sections/1/all")["Metadata"]])
         self.assertIn("Kettle", {e["grandparentTitle"] for e in self.plex("/library/sections/2/all", type=4)["Metadata"]})
