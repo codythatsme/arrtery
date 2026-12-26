@@ -235,19 +235,8 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
 /// fetched: on the first day most of what people ask for is there already.
 fn maybe_here(f: store.Folio, strangers: Vec<store.Stranger>) -> Option<store.Stranger> {
     if strangers.is_empty() { return .None }
-    let names: Vec<str> = [f.title.name.title.clone()]
-    for a in f.title.aliases { names.push(a.title.clone()) }
-    let short = names.map({ n => squashed(core.plain_words(n)) }).filter({ n => n != "" })
-    for x in strangers {
-        let text = squashed(core.plain_words(x.called))
-        if !short.any({ n => text.contains(n) }) { continue }
-        for folder in [true, false] {
-            let g = core.guess_of(f.title.name.kind, x.called, folder)
-            let apart = if g.year is .Some(a) && f.title.name.year is .Some(b) { if a > b { a - b } else { b - a } } else { 0 }
-            if apart <= 1 && names.any({ n => core.same_name(g.title, n) }) { return .Some(x.clone()) }
-        }
-    }
-    .None
+    let called = core.callings_of(f.title)
+    if strangers.find({ x => called.are_like(x.called) }) is .Some(x) { .Some(x.clone()) } else { .None }
 }
 fn darkness() -> Vec<Dark> needs { native.Db } fails { native.DbTrouble } {
     let out: Vec<Dark> = []
@@ -273,7 +262,7 @@ fn hidden(f: store.Folio, dark: Vec<Dark>) -> Vec<(core.UnitId, str)> {
     let root = store.root_of(f.title.name.kind)
     let mine = dark.filter({ d => d.root == root && d.answer != .Some(true) })
     if mine.is_empty() { return out }
-    let homes = homes_in(f, root)
+    let homes = core.halls_of(f.title, f.around.files, root, [])
     for d in mine { for u in core.may_hide(f.title, f.units, homes, d.path) {
         if !out.any({ x => x.0 == u }) { out.push((u, dark_said(d.path, false, .None))) }
     } }

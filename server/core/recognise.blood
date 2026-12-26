@@ -61,9 +61,25 @@ fn is_part_of(kind: arrtery.Kind, folder: str, around: str) -> bool {
     let r = parse.read(folder)
     if r.title == "" && (r.look.is_some() || !(r.says is .Nothing)) { return true }
     if kind == .Film { return false }
-    if low == "specials" || low == "season 0" { return true }
+    if season_in_front(folder) is .Some(_) { return true }
     // "Harbour Lights/Harbour.Lights.S01.1080p-GRP"
     !(r.says is .Nothing) && r.title != "" && same_name(r.title, guess_of(kind, around, true).title)
+}
+
+/// The season with which the name of a folder begins, whatever stands behind it: "Season 1 (2009)", "S01 - The Beginning",
+/// "Specials". "Season 1-3" is about several.
+fn season_in_front(folder: str) -> Option<u32> {
+    let w = parse.words(folder)
+    if w.is_empty() { return .None }
+    if w[0].text == "specials" { return if w.len() == 1 || w[1].bracket != 0 || w[1].gap == " - " { .Some(0) } else { .None } }
+    let .Some(s) = parse.season_at(w, 0) else { return .None }
+    if s.used < w.len() && w[s.used].gap.contains("-") && !w[s.used].gap.contains(" ") { return .None }
+    match parse.read(folder).says {
+        .Nothing | .Numbers { season: .None, .. } => .Some(s.season)
+        .Seasons { first, last } => if first == last { .Some(first) } else { .None }
+        // One episode has it for itself, or it is a piece of a season.
+        _ => .None
+    }
 }
 
 /// A folder may be one title's own, or a drawer with many.
@@ -249,6 +265,36 @@ pub fn same_name(a: str, b: str) -> bool {
     let x = parse.plain_name(a)
     x != "" && x == parse.plain_name(b)
 }
+/// All that a title may be called on a disk.
+pub struct Callings { kind: arrtery.Kind, names: Vec<str>, year: Option<u32> = .None, ids: Vec<arrtery.Pair> = [], priv plain: Vec<str> }
+pub fn callings(kind: arrtery.Kind, names: Vec<str>, year: Option<u32>, ids: Vec<arrtery.Pair>) -> Callings {
+    Callings { kind, names: names.clone(), year, ids: ids.clone(), plain: names.map({ n => parse.plain_name(n) }).filter({ n => n != "" }) }
+}
+pub fn callings_of(t: Title) -> Callings {
+    let names: Vec<str> = [t.name.title.clone()]
+    for a in t.aliases { names.push(a.title.clone()) }
+    callings(t.name.kind, names, t.name.year, t.name.ids)
+}
+/// Whether what a name says may be about this title: one of its names, with a year that is not more than one off, or a number
+/// that only it has.
+pub fn Callings.fit(c: Callings, g: Guess) -> bool {
+    if g.ids.any({ p => c.ids.contains(p) }) { return true }
+    let apart = if g.year is .Some(a) && c.year is .Some(b) { if a > b { a - b } else { b - a } } else { 0 }
+    apart <= 1 && c.names.any({ n => same_name(g.title, n) })
+}
+/// Whether something with this name may be about it, be it a folder or a video.
+pub fn Callings.are_like(c: Callings, name: str) -> bool {
+    // There may be thousands of them, and to take a name apart is work.
+    let plain = parse.plain_name(article_first(name))
+    if !c.plain.any({ n => plain.contains(n) }) && !c.ids.any({ p => name.contains(p.value) }) { return false }
+    c.fit(guess_of(c.kind, name, true)) || c.fit(guess_of(c.kind, name, false))
+}
+/// Whether a folder has just the name of the title, with or without the year and a number: "Series 7" is a show that is called
+/// so, whatever else it might say.
+fn Callings.name(c: Callings, folder: str) -> bool {
+    let (bare, _) = without_ids(name_of(folder))
+    c.names.any({ n => same_name(bare, n) || (c.year is .Some(y) && same_name(bare, "$n $y")) })
+}
 fn nearly_same(a: str, b: str) -> bool { same_name(a, b) || (sort_words(a) != "" && parse.plain_name(sort_words(a)) == parse.plain_name(sort_words(b))) }
 
 // ---- which title it is
@@ -389,7 +435,7 @@ fn by_name(v: Volume, file: str) -> Option<UnitId> {
 fn season_above(folders: Vec<str>) -> Option<u32> {
     for i in 0..folders.len() {
         let f = folders[folders.len() - 1 - i]
-        if std.text.lower(f) == "specials" { return .Some(0) }
+        if season_in_front(f) is .Some(s) { return .Some(s) }
         if parse.read(f).says is .Seasons { first, last } && first == last { return .Some(first) }
     }
     .None
@@ -408,16 +454,13 @@ fn look_above(folders: Vec<str>) -> Option<Look> {
 pub fn may_hide(t: Title, units: Vec<Unit>, homes: Vec<str>, blind: str) -> Vec<UnitId> {
     let kind = t.name.kind
     let steps = blind.split("/")
-    let names: Vec<str> = [t.name.title.clone()]
-    for a in t.aliases { names.push(a.title.clone()) }
+    let called = callings_of(t)
     // How many of the steps lead to the title.
     let own: Option<u64> = .None
     for h in homes { if h != "" && (blind == h || blind.starts_with("$h/")) { own = .Some(h.split("/").len()) } }
     for i in 0..steps.len() {
         if own is .Some(_) { break }
-        let g = guess_of(kind, steps[i], i + 1 < steps.len() || !is_video(steps[i]))
-        let apart = if g.year is .Some(a) && t.name.year is .Some(b) { if a > b { a - b } else { b - a } } else { 0 }
-        if apart <= 1 && names.any({ n => same_name(g.title, n) }) { own = .Some(i + 1) }
+        if called.fit(guess_of(kind, steps[i], i + 1 < steps.len() || !is_video(steps[i]))) { own = .Some(i + 1) }
     }
     let from = own ?? { return [] }
     let all = units.map({ u => u.id })
@@ -427,11 +470,13 @@ pub fn may_hide(t: Title, units: Vec<Unit>, homes: Vec<str>, blind: str) -> Vec<
         let k = steps.len() - 1 - i
         if k + 1 < from { break }
         if k >= from && (is_companion(steps[k]) || is_subs(steps[k])) { return [] }
-        let season: Option<(u32, u32)> = if std.text.lower(steps[k]) == "specials" { .Some((0, 0)) } else { match parse.read(steps[k]).says {
+        // "Series 7" may be what the show is called.
+        if k < from && called.name(steps[k]) { break }
+        let season: Option<(u32, u32)> = match parse.read(steps[k]).says {
             .Episodes { season, episodes } => return units.filter({ u => u.numbers.any({ n => n.season == season && episodes.contains(n.episode) }) }).map({ u => u.id })
             .Seasons { first, last } => .Some((first, last))
-            _ => .None
-        } }
+            _ => if season_in_front(steps[k]) is .Some(s) { .Some((s, s)) } else { .None }
+        }
         if season is .Some((first, last)) { return units.filter({ u => u.season() is .Some(s) && s >= first && s <= last }).map({ u => u.id }) }
     }
     all
@@ -587,5 +632,31 @@ pub fn looks_swapped(kind: arrtery.Kind, seen: Vec<Entry>) -> bool {
     if kind == .Film { episodes * 2 > seen.len() } else { episodes * 5 < seen.len() }
 }
 
-/// The folder a title has for itself, going by where one of its videos is. "": none, the video lies at the top of the root.
+/// The folder that is about a title, going by where one of its videos is. "": none, the video lies at the top of the root.
 pub fn home_around(kind: arrtery.Kind, path: str) -> str { folder_of_title(kind, path) }
+/// The folder a title has for itself, or the drawer that one of its videos lies in: the nearest one that is called like it. So
+/// "Harbour Lights/01" and "Harbour Lights/Book 1 - Water" are no folders of their own. When none is, the one that is about
+/// something at all, and for a folder with one season of it the one around that.
+pub fn home_by(c: Callings, path: str) -> str {
+    let hall = folder_of_title(c.kind, path)
+    let up = hall.clone()
+    while up != "" {
+        if may_be_home(c, up) && (c.name(up) || c.are_like(name_of(up))) { return up }
+        up = folder_of(up)
+    }
+    if hall != "" && !may_be_home(c, hall) { folder_of(hall) } else { hall }
+}
+/// The folders and loose videos that are this title's: those in which it has something, the one it was given, and what is called
+/// like it among `names`, which are at the top of a root and in its drawers, each with the path to it.
+pub fn halls_of(t: Title, files: Vec<File>, root: str, names: Vec<str>) -> Vec<str> {
+    let c = callings_of(t)
+    let out: Vec<str> = []
+    if t.home is .Some(h) && h.root == root && h.path != "" { out.push(h.path.clone()) }
+    for f in files {
+        if f.place.root != root { continue }
+        let h = home_by(c, f.place.path)
+        if h != "" && !out.contains(h) { out.push(h) }
+    }
+    for n in names { if !out.contains(n) && c.are_like(name_of(n)) { out.push(n.clone()) } }
+    out
+}

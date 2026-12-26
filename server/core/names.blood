@@ -104,24 +104,37 @@ pub fn home_among(now: str, own: Vec<str>, files: Vec<str>) -> str {
     if most > here && most * 2 > files.len() { best } else { now.clone() }
 }
 /// Whether a folder can be the one of a title. That of one season cannot, which is what uploads are called: "Harbour.Lights.S01".
-pub fn may_be_home(kind: arrtery.Kind, folder: str) -> bool {
-    folder != "" && (kind == .Film || !(parse.read(name_of(folder)).says is .Seasons { .. } | .Episodes { .. } | .Days(_)))
+/// Unless the title is called just that.
+pub fn may_be_home(c: Callings, folder: str) -> bool {
+    if folder == "" { return false }
+    if c.kind == .Film || c.name(folder) { return true }
+    let name = name_of(folder)
+    season_in_front(name) is .None && !(parse.read(name).says is .Seasons { .. } | .Episodes { .. } | .Days(_))
 }
 /// Where in the folder of a show the next episode of a season goes: to the others of that season, or else into "Season 01".
-/// Some people have "Season 1" and some have none, and nobody wants one season in two folders. `files`: those that can be seen.
+/// Some people have "Season 1" or "Book 1 - Water" and some have none, and nobody wants one season in two folders. `files`:
+/// those that can be seen.
 pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>) -> str {
     let halls: Vec<(str, u64)> = []
     for f in files {
         let folder = folder_of(f.place.path)
         if folder != home && !folder.starts_with("$home/") { continue }
         if f.units.is_empty() || !f.units.all({ u => units.any({ x => x.id == u && x.season() == .Some(season) }) }) { continue }
-        // Not into a folder that some episode has for itself.
-        if folder != home && season_above([name_of(folder)]) != .Some(season) { continue }
         if halls.find_index({ h => h.0 == folder }) is .Some(i) { halls[i].1 += 1 } else { halls.push((folder, 1)) }
     }
     let (best, most): (str, u64) = ("$home/Season ${two(season)}", 0)
-    for h in halls { if h.1 > most { best = h.0.clone(); most = h.1 } }
+    for h in halls { if h.1 > most && (h.0 == home || holds_season(name_of(h.0), season, h.1)) { best = h.0.clone(); most = h.1 } }
     best
+}
+/// Whether more of a season goes where so many of its episodes are, going by what that folder is called. Not into one that some
+/// episode has for itself.
+fn holds_season(folder: str, season: u32, many: u64) -> bool {
+    if season_above([folder.clone()]) is .Some(s) { return s == season }
+    let says = parse.read(folder).says
+    if is_companion(folder) || is_subs(folder) || says is .Episodes { .. } | .Days(_) { return false }
+    // "01", "Volume 2" and "Book 1 - Water" may be the number of the season, and of an episode as well.
+    let number = if says is .Numbers { season: .None, numbers, .. } && numbers.len() == 1 { numbers[0].to_u64() } else { std.num.parse_u64(folder) ?? std.u64.MAX }
+    many > 1 || number == season.to_u64()
 }
 
 /// What a file holding these units is called, without its ending. `copy`: 2 for a second file of the same name.

@@ -70,8 +70,23 @@ test "the folder of a title is where most of it is, and it moves for nothing les
     assert home_among("Pens (2021)", [], ["Kids/Pens.S01E01.mkv"]) == "Pens (2021)"
     // Three folders, and none has more than half.
     assert home_among("a", ["a", "b", "c"], ["a/1", "b/1", "b/2", "c/1"]) == "a"
-    assert may_be_home(.Show, "Harbour Lights (2021)") && may_be_home(.Show, "Drama/1883 (2021)") && may_be_home(.Film, "Harbour.Lights.2021.1080p-GRP")
-    assert !may_be_home(.Show, "Harbour.Lights.S01.1080p-GRP") && !may_be_home(.Show, "") && !may_be_home(.Show, "Season 1")
+    let lights = show_called("Harbour Lights", 2021)
+    for f in ["Harbour Lights (2021)", "Drama/1883 (2021)", "The Four Seasons (2025) {tvdb-1}", "Open Season (2020)"] { assert "$f ${may_be_home(lights, f)}" == "$f true" }
+    for f in ["Harbour.Lights.S01.1080p-GRP", "", "Season 1", "Harbour Lights/Season 1 (2009)", "Harbour Lights/S01 - The Beginning"] { assert "$f ${may_be_home(lights, f)}" == "$f false" }
+    assert may_be_home(callings(.Film, ["Harbour Lights"], .Some(2021), []), "Harbour.Lights.S01.2021.1080p-GRP")
+    // What a show is called says more than what it could mean.
+    assert may_be_home(show_called("Series 7", 2001), "Series 7") && may_be_home(show_called("Four Seasons", 2025), "Four Seasons 2025 {tvdb-7}") && !may_be_home(lights, "Series 7")
+}
+fn show_called(name: str, year: u32) -> Callings { callings(.Show, [name.clone()], .Some(year), []) }
+test "the folder of a show is the one that is called like it, however its seasons are kept in there" {
+    let kettle = callings(.Show, ["Kettle & Co.", "Der Kessel"], .Some(2009), [arrtery.Pair { key: "tvdb", value: "55" }])
+    for (path, home) in [
+        ("Kettle & Co (2009)/Season 1 (2009)/a.mkv", "Kettle & Co (2009)"), ("Kettle & Co (2009)/01/a.mkv", "Kettle & Co (2009)"), ("Kettle & Co (2009)/Book 1 - Water/a.mkv", "Kettle & Co (2009)"), ("Kettle & Co (2009)/Season 01 - The Beginning/a.mkv", "Kettle & Co (2009)")
+        ("Kettle & Co (2009)/Kettle.and.Co.S01.1080p-GRP/a.mkv", "Kettle & Co (2009)"), ("Kettle and Co/a.mkv", "Kettle and Co"), ("Drama/Der Kessel/1/a.mkv", "Drama/Der Kessel"), ("Drama/Kettle.and.Co.S01.1080p-GRP/a.mkv", "Drama"), ("Drama/Whatever {tvdb-55}/Book 2/a.mkv", "Drama/Whatever {tvdb-55}")
+        ("Comedy/Something else/a.mkv", "Comedy/Something else"), ("a.mkv", "")
+    ] { assert "$path: ${home_by(kettle, path)}" == "$path: $home" }
+    assert home_by(show_called("The Four Seasons", 2025), "The Four Seasons (2025) {tvdb-1}/Season 01/a.mkv") == "The Four Seasons (2025) {tvdb-1}"
+    assert home_by(show_called("24", 2001), "Drama/24/Season 02/a.mkv") == "Drama/24" && home_by(show_called("Series 7", 2001), "Series 7/Season 02/a.mkv") == "Series 7"
 }
 fn lies_at(path: str, u: u64) -> File { File { units: [UnitId { n: u }], ..a_file_at(u, path) } }
 test "an episode goes to the others of its season, whatever that folder is called" {
@@ -81,6 +96,10 @@ test "an episode goes to the others of its season, whatever that folder is calle
     assert season_folder("HL", 1, files, units) == "HL/Season 1" && season_folder("HL", 2, files, units) == "HL/Season 02"
     // None at all.
     assert season_folder("HL", 1, [lies_at("HL/a.mkv", 101)], units) == "HL"
+    // Whatever they call a season.
+    for f in ["Season 1 (2021)", "S01 - The Beginning", "01", "1", "Book 1", "Book 1 - Water", "Staffel 1"] { assert "$f ${season_folder("HL", 1, [lies_at("HL/$f/a.mkv", 101)], units)}" == "$f HL/$f" }
+    assert season_folder("HL", 1, [lies_at("HL/The Beginning/a.mkv", 101), lies_at("HL/The Beginning/b.mkv", 102)], units) == "HL/The Beginning"
+    for f in ["The Beginning", "Extras", "Season 2 (2022)", "Harbour.Lights.S01E01.720p-GRP"] { assert "$f ${season_folder("HL", 1, [lies_at("HL/$f/a.mkv", 101)], units)}" == "$f HL/Season 01" }
     // Another season, somebody else's folder, and one that is about a single episode.
     assert season_folder("HL", 1, [lies_at("HL/Season 2/a.mkv", 201), lies_at("Other/Season 1/a.mkv", 101), lies_at("HL/Harbour.Lights.S01E01.720p-GRP/a.mkv", 101)], units) == "HL/Season 01"
 }

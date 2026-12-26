@@ -79,10 +79,10 @@ fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> Rooms needs { 
     let root = root_of(kind)
     let out = Rooms { files: tx.column<str>(sql"SELECT path FROM file WHERE title = $title AND root = $root AND absent_since IS NULL ORDER BY path")? }
     let (seen, shared): (Vec<str>, Vec<(str, u64)>) = ([], [])
+    if out.files.is_empty() { return out }
+    let called = callings_in(mut tx, title, kind)?
     for p in out.files {
-        let hall = core.home_around(kind, p)
-        // A folder that is about one season lies in what the title may have for itself, or in a drawer.
-        if hall != "" && !core.may_be_home(kind, hall) { hall = core.folder_of(hall) }
+        let hall = core.home_by(called, p)
         if hall == "" { continue }
         if shared.find_index({ s => s.0 == hall }) is .Some(i) { shared[i].1 += 1; continue }
         if seen.contains(hall) { continue }
@@ -94,6 +94,12 @@ fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> Rooms needs { 
     let most: u64 = 0
     for s in shared { if s.1 > most { out.drawer = s.0.clone(); most = s.1 } }
     out
+}
+fn callings_in(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> core.Callings needs { native.Db } fails { native.DbTrouble } {
+    let names = tx.column<str>(sql"SELECT name FROM facts WHERE title = $title UNION SELECT name FROM alias WHERE title = $title")?
+    let years = tx.column<u32>(sql"SELECT f.year FROM facts f JOIN title t ON t.id = f.title WHERE f.title = $title AND f.year IS NOT NULL ORDER BY f.catalogue <> t.lead, f.catalogue = '' LIMIT 1")?
+    let ids = tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = $title")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } })
+    core.callings(kind, names, years.get_cloned(0), ids)
 }
 /// Something of these titles was found, moved or went, and not by our doing. Their folder may be another from now on.
 fn follow_homes(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbTrouble } {
