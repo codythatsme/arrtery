@@ -233,7 +233,7 @@ class Films(Fetching):
         self.world("clock", advance="1h")
         self.ready(id)
         self.eventually(lambda: health("sabnzbd") is None)
-        self.assertEqual(len(self.orders()["now"]), 0)
+        self.eventually(lambda: self.orders()["now"] == [])
 
 
     def test_a_disk_that_goes_away_stops_only_what_belongs_on_it(self):
