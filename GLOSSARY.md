@@ -167,6 +167,14 @@ _Avoid_: unmapped, import candidate
 What a Media Server takes a video for. It is evidence for whoever recognises it, and never outweighs what the Owner said.
 _Avoid_: match, metadata
 
+**Doubt**:
+A Claim against what arrtery took for the likeliest. It is weighed before anything is done or said about it.
+_Avoid_: conflict
+
+**Bearings**:
+What the paths that a Media Server names say about what it calls our Roots.
+_Avoid_: path mapping, remote path
+
 **Suspect**:
 A File that could not be seen last time. It is not treated as deleted.
 _Avoid_: missing

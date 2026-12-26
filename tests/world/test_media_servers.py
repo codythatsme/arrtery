@@ -176,6 +176,20 @@ class Plex(MediaServer):
         files = [f["Media"][0]["Part"][0]["file"] for f in self.plex("/library/sections/1/all")["Metadata"]]
         self.assertIn("/data/films/Midnight at the Button Museum (2025)/Midnight at the Button Museum (2025) 1080p.mkv", files)
 
+    def test_one_on_windows_writes_every_path_its_own_way(self):
+        self.control("library", films=self.films, films_as="D:\\Films", server="plex")
+        self.assertEqual(self.plex("/library/sections")["Directory"][0]["Location"][0]["path"], "D:\\Films")
+        self.control("shelve", folder=self.films, titles=["button-museum"])
+        self.plex("/library/sections/1/refresh", path="D:\\Films\\Midnight at the Button Museum (2025)")
+        self.later(2)
+        files = [f["Media"][0]["Part"][0]["file"] for f in self.plex("/library/sections/1/all")["Metadata"]]
+        self.assertIn("D:\\Films\\Midnight at the Button Museum (2025)\\Midnight at the Button Museum (2025) 1080p.mkv", files)
+
+    def test_it_may_have_a_name_of_its_own_for_a_title(self):
+        self.control("library", calls={"slow-thunder": "Thunder, Slowly", "kettle-and-co": "Kettle"})
+        self.assertIn("Thunder, Slowly", [f["title"] for f in self.plex("/library/sections/1/all")["Metadata"]])
+        self.assertIn("Kettle", {e["grandparentTitle"] for e in self.plex("/library/sections/2/all", type=4)["Metadata"]})
+
 
 class PlexTv(MediaServer):
     def tv_(self, host, path, data=None, method=None, token=TOKEN, **headers):
