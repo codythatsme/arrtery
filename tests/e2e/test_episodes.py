@@ -1,7 +1,6 @@
 """Which episode each video of a show is, when whoever named them had another list in front of them. All of a season is looked at
 together, and what is left is one question for a season."""
 import os
-import sqlite3
 import unittest
 
 from test_recognition import Library
@@ -127,38 +126,6 @@ class Episodes(Library):
         self.server.restart(gently=True)
         self.look()
         self.assertEqual(self.here(self.SHOW), ["1x01", "1x02", "1x03", "1x07"])
-
-    def test_after_an_update_all_of_it_is_looked_at_again_but_for_what_the_owner_said(self):
-        n = self.names
-        for at, name in [(1, n[1, 1]), (2, n[1, 2]), (4, n[1, 3]), (5, n[1, 4]), (6, n[1, 5])]:
-            self.video(1, at, name)
-        self.choose()
-        self.settled()
-        t = self.title(self.SHOW)
-        units = {"{}x{:02d}".format(s["number"], u["episode"]): u["id"] for s in t["seasons"] for u in s["units"]}
-        files = {u["file"]["path"]: u["id"] for s in t["seasons"] for u in s["units"] if u["file"]}
-        said = next(p for p in files if "S01E01" in p)
-        self.api("POST", "/api/titles/{}/match".format(t["id"]), {"name": said, "units": [units["1x08"]]})
-        self.settled()
-        self.server.stop()
-        # As an older arrtery would have left it: one video in the place of another, and one in question.
-        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
-            def path(p):
-                return os.path.relpath(p, self.tv)
-            wrong, asked = (next(path(p) for p in files if "S01E0{}".format(e) in p) for e in (4, 5))
-            db.execute("UPDATE file_unit SET unit = ? WHERE file = (SELECT id FROM file WHERE path = ?)", (units["1x04"], wrong))
-            root, size, title = db.execute("SELECT root, bytes, title FROM file WHERE path = ?", (asked,)).fetchone()
-            db.execute("DELETE FROM file WHERE path = ?", (asked,))
-            db.execute("DELETE FROM newcomer")
-            db.execute("INSERT INTO newcomer(id, root, folder, name, found, title, asked, said) VALUES (900, ?, ?, '', 1, ?, 1, 'One video does not say which episode it is.')", (root, self.SHOW, title))
-            db.execute("INSERT INTO newcomer_file(root, path, bytes, newcomer) VALUES (?, ?, ?, 900)", (root, asked, size))
-            db.execute("INSERT INTO unsure(title, name, said, units, at) VALUES (?, ?, 'Number and episode name do not belong together.', ?, 1)", (title, asked, "[{}]".format(units["1x05"])))
-            db.execute("UPDATE title SET laid = 0")
-        self.server.start()
-        self.eventually(lambda: self.taken() == {"S01E01": ["1x08"], "S01E02": ["1x02"], "S01E04": ["1x03"], "S01E05": ["1x04"], "S01E06": ["1x05"]}, wait=30, what="every video to be where it belongs")
-        r = self.recognition()
-        self.assertEqual((r["episodes"], r["titles"]), ([], 0))
-        self.assertEqual(len([x for x in self.api("GET", "/api/news")["news"] if "has put that right" in x["said"]]), 1)
 
 
 if __name__ == "__main__":

@@ -11,8 +11,7 @@ import time
 import unittest
 
 import harness
-from harness import E2E, Client, call
-from test_updating import FromLongAgo
+from harness import E2E, call
 
 RELEASE = os.environ.get("ARRTERY_RELEASE", "")
 
@@ -118,14 +117,16 @@ class Shipped(E2E):
 
 
 @unittest.skipUnless(PACKED, "only ./dev verify packs what people download")
-class Unpacked(FromLongAgo):
+class Unpacked(E2E):
     """Nothing but the archive, unpacked into a folder of its own, for somebody who has no compiler and never saw this
-    repository: from the first run to the day when it has to come back from a backup. And one who had it from the beginning."""
-    test_everything_is_still_there = test_the_way_back = test_killed_in_the_middle_it_begins_again = None
+    repository: from the first run to the day when it has to come back from a backup."""
+    starts = False
 
     def setUp(self):
         self.addCleanup(setattr, harness, "BIN", harness.BIN)
         super().setUp()
+        self.world("shelve", folder=self.films, titles=["copperwing", "marrow-and-tin"])
+        self.world("shelve", folder=self.tv, titles=["sable-junction"])
         archive = next(os.path.join(PACKED, f) for f in sorted(os.listdir(PACKED)) if re.fullmatch(r"arrtery-(macos|linux)-\w+\.tar\.gz", f))
         there = os.path.join(self.folder, "unpacked")
         with tarfile.open(archive) as t:
@@ -188,20 +189,6 @@ class Unpacked(FromLongAgo):
         self.assertEqual(self.everything(), was)
         self.assertEqual({h for h in self.server.wanted() if not h.startswith("192.0.2.")} - {"api.themoviedb.org", "api.tvmaze.com"}, set())
 
-    def test_somebody_who_had_it_from_the_beginning(self):
-        self.server.start()
-        self.assertIn("The database was moved on from an earlier arrtery.", self.server.tail())
-        self.assertEqual(self.api("POST", "/api/session", {"name": "rowan", "password": "correct horse battery"}), {"name": "rowan"})
-        self.assertEqual({t["title"]: t["status"] for t in self.api("GET", "/api/titles")["titles"]}, {"Copperwing": "here", "Marrow & Tin": "here", "Sable Junction": "here"})
-        self.assertEqual({c["part"] for c in self.api("GET", "/api/connections")["connections"]}, {"tmdb", "tvmaze", "newznab", "sabnzbd", "plex"})
-        script = Client(self.server)
-        script.key = next(line.split()[-1] for line in self.text.splitlines() if line.startswith("-- Its key"))
-        self.assertEqual(script("GET", "/api/owner"), {"name": "rowan"})
-        # What it was connected to at home still answers. The two outside cannot be reached from in here.
-        home = lambda: {c["part"]: c["snag"] for c in self.api("GET", "/api/health")["connections"] if c["part"] in ("newznab", "sabnzbd", "plex")}
-        self.eventually(lambda: list(home().values()) == [None] * 3, what="every connection at home to be well: {}".format(home()))
 
-
-del FromLongAgo
 if __name__ == "__main__":
     unittest.main()

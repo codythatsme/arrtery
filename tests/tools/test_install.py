@@ -77,19 +77,19 @@ class Install(unittest.TestCase):
         self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.1.0\n")
         self.archive("0.2.0")
         said = self.install()
-        self.assertIn("The one from before is still in", said)
         self.assertIn("systemctl restart", said)
-        self.assertEqual(self.versions(), ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"])
+        self.assertEqual(self.versions(), ["arrtery-0.2.0-linux-x86_64"])
         self.archive("0.3.0")
         self.install()
         self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.3.0\n")
-        self.assertEqual(self.versions(), ["arrtery-0.2.0-linux-x86_64", "arrtery-0.3.0-linux-x86_64"])
+        self.assertEqual(self.versions(), ["arrtery-0.3.0-linux-x86_64"])
 
-    def test_the_one_before_survives_a_second_try(self):
+    def test_the_same_version_once_more_is_still_one(self):
         for v in ("0.1.0", "0.2.0", "0.2.0"):
             self.archive(v)
             self.install()
-        self.assertEqual(self.versions(), ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"])
+        self.assertEqual(self.versions(), ["arrtery-0.2.0-linux-x86_64"])
+        self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.2.0\n")
 
     def test_an_archive_that_is_not_whole_changes_nothing(self):
         self.archive("0.1.0")
@@ -159,21 +159,6 @@ class Install(unittest.TestCase):
         # Somebody else's is none of ours.
         unit.write_text("<string>/opt/other/arrtery</string>")
         self.assertIn("The program is gone", self.run_it("--remove"))
-
-    def test_back_to_the_one_from_before(self):
-        self.assertIn("There is no arrtery in", self.run_it("--back", ends=1))
-        self.archive("0.1.0")
-        self.install()
-        self.assertIn("There is no other version", self.run_it("--back", ends=1))
-        self.archive("0.2.0")
-        self.assertIn("install.sh --back", self.install())
-        said = self.run_it("--back")
-        self.assertIn("leads to arrtery-0.1.0-linux-x86_64 again", said)
-        self.assertIn("systemctl stop arrtery", said)
-        self.assertEqual(subprocess.run([str(self.link)], capture_output=True, text=True).stdout, "arrtery 0.1.0\n")
-        self.assertEqual(self.versions(), ["arrtery-0.1.0-linux-x86_64", "arrtery-0.2.0-linux-x86_64"])
-        # And forward again.
-        self.assertIn("leads to arrtery-0.2.0-linux-x86_64 again", self.run_it("--back"))
 
     def test_from_an_address_and_through_a_pipe(self):
         self.archive("0.1.0")

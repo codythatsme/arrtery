@@ -54,7 +54,7 @@ Rune is pinned by revision in `ui/Cargo.toml`. Look at every change in `out/ui/`
 
 ## What people run
 
-The version is in `server/arrtery/web.blood` and nowhere else. [docs/releasing.md](docs/releasing.md) says how a release is made. A step in `STEPS` that was in one is never changed.
+The version is in `server/arrtery/web.blood` and nowhere else. [docs/releasing.md](docs/releasing.md) says how a release is made.
 
 ## Git
 

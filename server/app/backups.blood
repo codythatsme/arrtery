@@ -205,7 +205,6 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
     defer std.sys.Fs.close_quiet(move lock)
     let (db, fresh) = ("$home/arrtery.db", "$home/arrtery.db.restoring")
     if (std.sys.Fs.resolve(file) ?? file) == (std.sys.Fs.resolve(db) ?? db) { fail Hitch { said: "That is the database arrtery uses already." } }
-    let older = false
     // Whoever wanted nothing touched still wants that. It is no fact that an older database knows better.
     let there = std.sys.Fs.exists(db) ?? true
     let looked: Option<bool> = if there { only_looks_in(db) } else { .Some(false) }
@@ -213,11 +212,9 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         // What an earlier attempt left behind would be taken for a part of this one.
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }
         provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
-            if !store.is_arrterys()? { fail Hitch { said: "$file is no backup of arrtery. Nothing was changed." } }
-            if store.from_newer()? is .Some(by) { fail Hitch { said: "$file was made by ${named_version(by)}, and this is $VERSION. Update arrtery first. Nothing was changed." } }
             let wrong = store.wrong_with_it()?
             if wrong != "" { fail Hitch { said: "$file is damaged: $wrong. Nothing was changed. Try an older one." } }
-            older = native.version()?.to_u64() < store.todays_version()
+            if !store.is_laid_out()? { fail Hitch { said: "$file is not a backup that this arrtery can use. Nothing was changed." } }
             native.backup(fresh)?
         }
         let pictures: Vec<str> = []
@@ -263,14 +260,9 @@ fn restore(home: str, file: str) -> u8 needs { std.sys.Host, native.C } fails { 
         Hitch { said } => fail Hitch { said }
     }
     if aside != "" { say("What was there before is in $aside. It has your keys too: delete it when you do not need it any more.") }
-    // Whoever comes from a version that did them no good must not be sent straight back to it.
-    if leads_elsewhere() is .Some(at) { say("${quoted(at)} still starts another version, which would move all of this on again. So first: $TURN_BACK") }
-    else if is_aside(file) && older { say("This was put aside before arrtery $VERSION changed it, and this is that version. To stay with the one before it, first: $TURN_BACK") }
     say("Now start arrtery.")
     0
 }
-/// Whether it is what `move_on` put aside, by its name.
-fn is_aside(file: str) -> bool { core.name_of(file).starts_with("arrtery.db.before.") }
 
 /// What to type when the database is damaged: the newest backup there is, or where to look for one. A folder that the owner
 /// named is written down in the database, so nobody knows it now.
@@ -295,5 +287,3 @@ fn is_one_file(db: str) -> bool needs { native.C, std.sys.Fs } {
     } catch { native.DbTrouble { .. } => return false }
     !(std.sys.Fs.exists(log) ?? true)
 }
-/// "arrtery 0.3.0", or as much as anybody knows.
-fn named_version(by: str) -> str { if by == "" { "a newer arrtery" } else { "arrtery $by" } }

@@ -9,27 +9,10 @@ namespace store
 pub fn looks() -> Vec<Look> needs { native.Db } fails { native.DbTrouble } {
     native.rows<Look>(sql"SELECT id, path, swept, away, since, (SELECT count(*) FROM blind b WHERE b.root = root.id) AS blind, odd, again FROM root ORDER BY id")?
 }
-/// Folders that could not be read, links that lead nowhere and videos that are listed and cannot be asked about. Nobody knows
-/// what is in them, whether or not we ever had something there. A look at a root that finds them again keeps their number small.
-const BLINDS: str = "
-    CREATE TABLE blind(root TEXT NOT NULL, path TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (root, path)) STRICT, WITHOUT ROWID;
-    ALTER TABLE root ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
-"
 pub fn blinds(root: str) -> Vec<str> needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT path FROM blind WHERE root = $root ORDER BY path")? }
-/// An episode that is called a trailer was taken for one until then, and nobody was told. Whatever was left alone and has the number of
-/// an episode is looked at once more, and a real sample is left alone again.
-const SAMPLES: str = "
-    DELETE FROM aside WHERE root = 'tv' AND (path GLOB '*[0-9][Ee][0-9]*' OR path GLOB '*[0-9][Xx][0-9]*');
-"
 /// How things stand with them, for whoever only wants to know whether that has changed.
 pub fn blind_sign() -> str needs { native.Db } fails { native.DbTrouble } { native.value<str>(sql"SELECT coalesce(count(*) || ' ' || max(since) || ' ' || count(answer) || ' ' || coalesce(sum(answer), 0), '') FROM blind")? }
 
-/// Whatever is asked for may be in one of them, so the owner is asked. It is forgotten when the folder can be read again.
-const UNREAD: str = "
-    ALTER TABLE blind ADD COLUMN asked INTEGER;
-    -- 1: go on as if it was not there. 0: wait until it can be read.
-    ALTER TABLE blind ADD COLUMN answer INTEGER;
-"
 @derive(Eq, Show, sql.Row) pub struct Unread { path: str, asked: bool, answer: Option<bool> }
 pub fn unread(root: str) -> Vec<Unread> needs { native.Db } fails { native.DbTrouble } { native.rows<Unread>(sql"SELECT path, asked IS NOT NULL AS asked, answer FROM blind WHERE root = $root ORDER BY path")? }
 /// False: about each of these the owner was asked before.

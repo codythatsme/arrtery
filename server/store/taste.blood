@@ -34,16 +34,16 @@ pub fn deaf_word(d: core.Deaf) -> str { match d { .Either => "either", .Rather =
 @derive(std.Json) priv struct ChoiceText { look: str, size: str }
 
 pub fn quality() -> core.Quality needs { native.Db } fails { native.DbTrouble } {
-    let q = core.Quality.default()
-    let .Some(k) = kept<QualityText>("quality")? else { return q }
-    core.Quality { shows: k.shows.read() ?? q.shows, films: k.films.read() ?? q.films }
+    let .Some(k) = kept<QualityText>("quality")? else { return core.Quality.default() }
+    core.Quality { shows: k.shows.read()?, films: k.films.read()? }
 }
 pub fn set_quality(q: core.Quality) needs { native.Db } fails { native.DbTrouble } {
     set("quality", std.json.encode(QualityText { shows: ChoiceText.of(q.shows), films: ChoiceText.of(q.films) }))?
 }
 priv fn ChoiceText.of(c: core.Choice) -> ChoiceText { ChoiceText { look: c.look.text(), size: c.size.text() } }
-priv fn ChoiceText.read(c: ChoiceText) -> Option<core.Choice> {
-    .Some(core.Choice { look: core.Look.from_text(c.look)?, size: core.Size.from_text(c.size)? })
+priv fn ChoiceText.read(c: ChoiceText) -> core.Choice fails { native.DbTrouble } {
+    let (.Some(look), .Some(size)) = (core.Look.from_text(c.look), core.Size.from_text(c.size)) else { fail garbled("how sharp and how large copies should be") }
+    core.Choice { look, size }
 }
 
 @derive(std.Json) priv struct AdvancedText { avoid: Vec<str>, prefer: Vec<str>, most_mb_per_hour: Option<u64>, replace_by_itself: bool, sound: str }
@@ -58,8 +58,8 @@ pub fn advanced() -> core.Advanced needs { native.Db } fails { native.DbTrouble 
 }
 pub fn set_advanced(a: core.Advanced) needs { native.Db } fails { native.DbTrouble } { set("advanced", std.json.encode(AdvancedText.of(a)))? }
 
-/// Something kept as JSON. What a later arrtery wrote, and this one cannot read, counts as not there.
+/// Something kept as JSON.
 priv fn kept<T: std.Json>(name: str) -> Option<T> needs { native.Db } fails { native.DbTrouble } {
     let .Some(text) = setting(name)? else { return .None }
-    match (try std.json.decode<T>(text)) { .Ok(v) => .Some(move v), .Err(_) => .None }
+    .Some(doc_of<T>(text, "the setting $name")?)
 }

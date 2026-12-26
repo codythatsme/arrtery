@@ -2,7 +2,7 @@ namespace store
 
 test "somebody whose answers end arrtery is left alone in the end, and nobody else is" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let (bad, good) = (connect("newznab", "Bad", Map.new(), 1)?, connect("newznab", "Good", Map.new(), 1)?)
         // As long as all goes well nothing is written down.
         begin_run(10)?
@@ -36,7 +36,7 @@ test "somebody whose answers end arrtery is left alone in the end, and nobody el
 
 test "a download that ends arrtery whenever it is opened is not opened for ever" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let opened_so_often: u64 = 0
         for n in 0u64..10 {
             begin_run(10 + n)?
@@ -55,7 +55,7 @@ test "a download that ends arrtery whenever it is opened is not opened for ever"
 
 test "a title that ends arrtery is left alone for longer and longer, and not whoever was asked about it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let list = connect("tvmaze", "TVmaze", Map.new(), 1)?
         begin_run(9)?
         assert asking_about(list, "bad", "1", 9)? == 0
@@ -80,7 +80,7 @@ test "a title that ends arrtery is left alone for longer and longer, and not who
 }
 test "a list whose every answer ends arrtery is left alone, whatever it was asked about" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate("/nowhere/aside")?
+        lay_out()?
         let list = connect("tvmaze", "TVmaze", Map.new(), 1)?
         begin_run(9)?
         for n in 1u64..=4 {
@@ -88,15 +88,5 @@ test "a list whose every answer ends arrtery is left alone, whatever it was aske
             assert alone_until(list, "1", 10 + n)? == if n == 4 { 13 + 3_600 } else { 0 }
             if n < 4 { assert asking_about(list, "show $n", "1", 10 + n)? == 0 }
         }
-    } }
-}
-
-test "a database from before knows what was gone through already" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
-        migrate_by(["CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;", SIGN_IN_AND_SETTINGS, LIBRARY], "/nowhere/aside")?
-        native.run(sql"INSERT INTO root(id, path, swept) VALUES ('tv', '/tv', 90), ('films', '/films', 0)")?
-        native.run(sql"INSERT INTO setting(name, value) VALUES ('recognition.done', '77')")?
-        native.write { mut tx => tx.script(CARE)? }?
-        assert native.column<str>(sql"SELECT id || known || came FROM root ORDER BY id")? == ["films0", "tv/tv77"]
     } }
 }
