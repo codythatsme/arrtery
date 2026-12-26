@@ -242,12 +242,16 @@ test "a media server that hangs holds up nobody" { provide { TestEnv.Set } {
     let _ = Server.stop()
     Server.env("BLOOD_THREADS", "1")
     Server.start()
-    // Before they hang, because on one thread arrtery may not get to know the second while it waits for the first.
-    read_through([connect("plex", "{}"), connect("jellyfin", "{}")])
-    trouble("plex", "how: slow, seconds: 8")
-    trouble("jellyfin", "how: slow, seconds: 8")
+    read_through([connect("plex", "{}")])
+    trouble("plex", "how: slow, seconds: 60")
     let since = last_asked()
-    let _ = eventually_every(20, "both to be waited for", 20) { => asked_since("plex", "", since).len() > 0 && asked_since("jellyfin", "", since).len() > 0 }
+    let _ = eventually_every(20, "Plex to be waited for", 20) { => asked_since("plex", "", since).len() > 0 }
+    // Plex answers nothing before this is over.
+    read_through([connect("jellyfin", "{}")])
+    assert asked_since("plex", "", since).len() == 1
+    trouble("jellyfin", "how: slow, seconds: 60")
+    let after = last_asked()
+    let _ = eventually_every(20, "both to be waited for", 20) { => asked_since("jellyfin", "", after).len() > 0 }
     let slowest: u64 = 0
     for _ in 0..20 {
         let began = tick()

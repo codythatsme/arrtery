@@ -254,6 +254,8 @@ def main() -> None:
         ear = socket.create_server(("127.0.0.1", 0))
         ports["eavesdrop"] = ear.getsockname()[1]
         threading.Thread(target=eavesdrop, args=(ear,), daemon=True).start()
+        mute = socket.create_server(("127.0.0.1", 0))  # it takes connections and never says a word
+        ports["mute"] = mute.getsockname()[1]
         with socket.socket() as shut:  # a port where nobody listens
             shut.bind(("127.0.0.1", 0))
             ports["shut"] = shut.getsockname()[1]
