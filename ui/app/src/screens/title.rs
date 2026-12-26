@@ -399,7 +399,10 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         (Status::NotOut, _) if out.is_some() => {
             format!("Comes out {}. arrtery gets it as soon as it is there", words::on(out.unwrap_or_default(), m.clock, now))
         }
-        (Status::Here, Kind::Show) if !t.unsure.is_empty() => "Every episode so far is here, and some videos nobody can place".into(),
+        (Status::Here, Kind::Show) if !t.unsure.is_empty() => {
+            let one = t.unsure.iter().map(|d| d.videos.len()).sum::<usize>() == 1;
+            format!("Every episode so far is here, and {} nobody can place", if one { "one video" } else { "some videos" })
+        }
         (Status::Here, Kind::Show) => "Every episode so far is here".into(),
         (Status::Here, _) => "Ready to watch".into(),
         (other, _) => words::status(other).into(),
@@ -436,7 +439,7 @@ fn another_episode(m: &Model, l: &Look, t: &TitleDetail, u: &Unit) -> Option<El>
     };
     Some(
         col()
-            .key("other")
+            .key("which-other")
             .w_full()
             .max_w(TEXT)
             .gap(10.0)
