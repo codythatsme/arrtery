@@ -88,6 +88,40 @@ test "samples and extras are left alone" {
     assert told(.Film, ["Ember (2017)/BDMV/STREAM/00001.m2ts|900", "Ember (2017)/BDMV/STREAM/00002.m2ts|20"]) == ["Ember (2017): Ember (2017) <- 00001.m2ts; beside 00002.m2ts"]
 }
 
+/// Which of these videos of a show are left alone. All of them lie in "Harbour Lights/Season 4" with four of a hundred each.
+fn left_alone(names: [str]) -> Vec<str> {
+    let all: Vec<str> = []
+    for e in 1u64..=4 { all.push("Harbour Lights/Season 4/Harbour Lights - S04E0$e - Night $e WEBDL-1080p.mkv|100") }
+    // One evening of three hours, and a season in poor quality, say nothing about how large the others are.
+    all.push("Harbour Lights/Specials/Harbour Lights - S00E01 - The Film of It Bluray-2160p.mkv|2000")
+    for n in names { all.push("Harbour Lights/Season 4/$n") }
+    let out: Vec<str> = []
+    for b in bands_of(.Show, on_disk(all[..])) { for e in b.beside { out.push(name_of(e.path)) } }
+    out
+}
+test "an episode that is called a trailer is an episode, and a sample is none" {
+    // As long as the others, though the largest of all is twenty times as large.
+    assert left_alone(["Harbour Lights - S04E08 - Quill Marsh Cuts a Trailer Bluray-1080p.mkv|90", "Harbour Lights - S04E06 - Trailer Park WEBDL-1080p.mkv|60", "Harbour.Lights.S04E07.The.Free.Sample.1080p.WEB.H264-GRP.mkv|35", "Harbour Lights - S04E10 - The Teaser.mkv|80", "4x09 - Sample.mkv|100"]) == []
+    assert "${left_alone(["05 - The Longest Trailer.mkv|90", "Harbour Lights - 2021-03-04 - Trailer Night.mkv|90"])}" == "[]"
+    // Much smaller, or with nothing but that for a name and smaller than any episode.
+    assert left_alone(["Harbour Lights - S04E08 - Ida Cuts a Trailer.mkv|9", "Harbour Lights - S04E06 - Trailer.mkv|30", "harbour.lights.s04e07.sample.mkv|4"]).len() == 3
+    // How releases name their samples, and media servers what goes with an episode.
+    for name in ["harbour.lights.s04e08.1080p.web.h264-grp.sample.mkv|4", "sample-harbour.lights.s04e08.1080p.web.h264-grp.mkv|4", "Harbour.Lights.S04E08.1080p.WEB.H264-GRP-sample.mkv|4", "harbour.lights.s04e08.sample.1080p.web.h264-grp.mkv|4", "grp-hl408-sample.mkv|4", "sample.mkv|4"
+        "harbour.lights.s04e08.the.long.night.sample.1080p.web.h264-grp.mkv|4", "Harbour Lights - S04E08 - Low Water-trailer.mkv|90", "Sample/harbour.lights.s04e08.mkv|90", "Trailers/Harbour Lights - S04E08 - Low Water.mkv|90"
+        // The word stands behind all that is about the episode, so it is about the video.
+        "Harbour Lights - S04E08 - Low Water.sample.mkv|600", "harbour.lights.s04e08.1080p.web.h264-grp.sample.mkv|600"] { assert "$name ${left_alone([name.clone()]).len()}" == "$name 1" }
+    // Without the number of an episode, and beside a film, it is one as ever.
+    assert left_alone(["Harbour Lights - Ida Cuts a Trailer.mkv|90"]).len() == 1
+    assert told(.Film, ["Ember (2017)/Ember (2017).mkv", "Ember (2017)/Ember.Trailer.mkv|30"])[0].ends_with("beside Ember.Trailer.mkv")
+    // Beside the one video of its folder.
+    assert told(.Show, ["Harbour.Lights.S01E02.1080p.WEB-GRP/harbour.lights.s01e02.1080p.web-grp.mkv", "Harbour.Lights.S01E02.1080p.WEB-GRP/harbour.lights.s01e02.sample.mkv|3"])[0].ends_with("beside harbour.lights.s01e02.sample.mkv")
+    // A pack with a sample for each says how large an episode is all the same.
+    let pack: Vec<str> = []
+    for e in 1u64..=5 { pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.1080p-GRP.mkv"); pack.push("Harbour.Lights.S01.1080p-GRP/Harbour.Lights.S01E0$e.Sample.mkv|3") }
+    let b = bands_of(.Show, on_disk(pack[..]))
+    assert b.len() == 1 && (b[0].videos.len(), b[0].beside.len()) == (5, 5)
+}
+
 test "subtitles go with the video they are named after, or the only one there is" {
     let films: Vec<File> = [a_file_at(1, "Ember (2017)/Ember (2017).mkv"), a_file_at(2, "Show/S01E01.mkv"), a_file_at(3, "Show/S01E01b.mkv"), a_file_at(4, "loose.mkv")]
     let said = captions_beside(films, ["Ember (2017)/Ember (2017).en.sdh.srt", "Ember (2017)/Subs/2_Dutch.srt", "Show/S01E01b.srt", "Show/Subs/S01E01/3_English.forced.srt", "Show/Subs/what.srt", "loose.de.ass", "Other/x.srt"])

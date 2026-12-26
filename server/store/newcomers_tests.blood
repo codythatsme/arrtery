@@ -586,6 +586,22 @@ test "somebody can ask for a root to be gone through, and it is remembered until
         assert !is_new_there(arrtery.Place { root: "tv", path: "A/S01E01.mkv" })? && !is_new_there(arrtery.Place { root: "tv", path: "A/Sample/x.mkv" })? && is_new_there(arrtery.Place { root: "tv", path: "AB/S01E02.mkv" })? && is_new_there(arrtery.Place { root: "tv", path: "A/never seen.mkv" })?
     } }
 }
+test "what was taken for a trailer because of a word in its name is found after an update" {
+    provide { std.sys.Host, native.C } {
+        let t = std.r#test.TempDir.with_prefix("arrtery-store-")?
+        defer t.close()?
+        provide { native.Db.Open(t.join("a.db")?, .{}) } {
+            migrate_by(STEPS[..18], t.join("aside")?)?
+            set_roots([Root { id: "tv", path: "/media/tv", mark: "" }], false, 1)?
+            let there = seen(["Harbour/Season 4/S04E07 - Salt.mkv|900", "Harbour/Season 4/S04E08 - Ida Cuts a Trailer.mkv|800", "Harbour/Season 4/S04E07.sample.mkv|9", "Harbour/Extras/Making of.mkv|50"])
+            native.run(sql"INSERT INTO newcomer(id, root, folder, name, found) VALUES (1, 'tv', 'Harbour', '', 5)")?
+            for e in there { if e.bytes == 900 { native.run(sql"INSERT INTO newcomer_file(root, path, bytes, newcomer) VALUES ('tv', ${e.path}, ${e.bytes}, 1)")? } else { native.run(sql"INSERT INTO aside(root, path, bytes) VALUES ('tv', ${e.path}, ${e.bytes})")? } }
+            migrate_by(STEPS, t.join("aside")?)?
+            assert look_at("tv", 10, there)?.fresh == 1
+            assert native.column<str>(sql"SELECT path FROM newcomer_file ORDER BY path")? == ["Harbour/Season 4/S04E07 - Salt.mkv", "Harbour/Season 4/S04E08 - Ida Cuts a Trailer.mkv"] && native.value<u64>(sql"SELECT count(*) FROM aside")? == 2
+        }
+    }
+}
 test "ten thousand loose films keep nobody else from writing for long" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let _ = library()?

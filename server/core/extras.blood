@@ -1,0 +1,84 @@
+/// What lies beside what people watch: samples, trailers and the making of it. Nobody is asked about them, and they stand for nothing,
+/// so to take an episode for one is as bad as the other way round.
+namespace core
+
+/// Folders inside a title's own that hold what goes with it. Media servers know them by these names.
+const COMPANIONS: [str; 18] = ["sample", "samples", "extras", "extra", "featurettes", "featurette", "bonus", "trailers", "trailer", "proof", "interviews", "deleted scenes", "behind the scenes", "shorts", "scenes", "other", "clips", "specials extras"]
+fn is_companion(folder: str) -> bool {
+    let low = std.text.lower(folder)
+    for c in COMPANIONS { if c == low { return true } }
+    false
+}
+/// Endings that media servers use for what goes with a film: "Paper Lanterns (2024)-trailer.mkv".
+const TAILS: [str; 9] = ["-trailer", "-featurette", "-behindthescenes", "-deleted", "-interview", "-scene", "-short", "-other", "-sample"]
+
+const EXTRA_FOLDERS: [str; 14] = ["sample", "samples", "extras", "extra", "featurettes", "featurette", "bonus", "trailers", "trailer", "proof", "interviews", "deleted scenes", "behind the scenes", "shorts"]
+const EXTRA_WORDS: [str; 6] = ["sample", "trailer", "featurette", "teaser", "ncop", "nced"]
+
+/// Of the videos in one folder in the library, whether this is a sample, a trailer or a making-of.
+fn goes_beside(kind: arrtery.Kind, pile: Band, v: Entry, biggest: u64, title: str) -> bool {
+    let own = Entry { path: below(pile.folder, v.path), bytes: v.bytes }
+    let parts = own.path.split("/")
+    for i in 0..parts.len() - 1 { if is_companion(parts[i]) { return true } }
+    let stem = std.text.lower(without_ending(name_of(own.path)))
+    for t in TAILS { if stem.ends_with(t) { return true } }
+    if !says_extra(own.path) { return false }
+    is_extra(own, pile.videos.map({ x => Entry { path: below(pile.folder, x.path), bytes: x.bytes } }), biggest, Title { id: TitleId { n: 0 }, name: arrtery.Name { kind, title: title.clone() } })
+}
+
+/// The same of videos anywhere. A title may have such a word in its own name, so the word alone is not enough: the video must be small
+/// beside the biggest one as well. An episode may be called that too, and is not small for being shorter than the longest evening of
+/// its show: it is held against those beside it. `all`: every video there is, with this one.
+fn is_extra(v: Entry, all: Vec<Entry>, biggest: u64, t: Title) -> bool {
+    let small = v.bytes < biggest / 3
+    let parts = v.path.split("/")
+    for i in 0..parts.len() - 1 {
+        let part = std.text.lower(parts[i])
+        for f in EXTRA_FOLDERS { if part == f && small { return true } }
+    }
+    for w in EXTRA_WORDS {
+        if !has_word(parts[parts.len() - 1], w) || has_word(t.name.title, w) { continue }
+        if t.name.kind == .Show && episode_called(v.path, w) is .Some(name) {
+            // "S01E02.Sample" has nothing else for a name, and then less is enough to tell.
+            let least = usual_beside(v.path, all) / (if telling_words(name).all({ x => x == w }) { 3 } else { MUCH_SMALLER })
+            if v.bytes < least { return true }
+            continue
+        }
+        if small { return true }
+    }
+    false
+}
+/// A sample is a twentieth of an episode, and a trailer a tenth. An episode in another quality than its neighbours is rarely this small.
+const MUCH_SMALLER: u64 = 5
+/// Whether anything about it says that it might be one.
+fn says_extra(path: str) -> bool {
+    let parts = path.split("/")
+    for i in 0..parts.len() - 1 { if is_companion(parts[i]) { return true } }
+    for w in EXTRA_WORDS { if has_word(parts[parts.len() - 1], w) { return true } }
+    false
+}
+
+/// What the episode is called, when the video has a number as episodes have it, and this word is part of its name: "S04E08 - Ida Cuts
+/// a Trailer Bluray-1080p". Whoever makes a sample puts the word in front of everything, behind all that is about the copy, or
+/// glues it to the end.
+fn episode_called(path: str, word: str) -> Option<str> {
+    let stem = nfc(without_ending(name_of(path)))
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    let r = read_below(folders, stem)
+    let counted = r.says is .Episodes { .. } | .Days(_) | .Numbers { season: .Some(_), .. }
+    let name = r.behind_number()
+    let low = std.text.lower(stem)
+    // Where dots stand for spaces a dot in front of it says nothing.
+    if !counted || !has_word(name, word) || low.ends_with("-$word") || (stem.contains(" ") && low.ends_with(".$word")) { return .None }
+    .Some(name)
+}
+/// How large the others are: the middle one of its season in the same folder, or of all there are. Those that may be samples do not count.
+fn usual_beside(path: str, all: Vec<Entry>) -> u64 {
+    let others = all.filter({ x => x.path != path && !says_extra(x.path) })
+    let (folder, season) = (folder_of(path), season_of_video(path))
+    let near = others.filter({ x => folder_of(x.path) == folder && season_of_video(x.path) == season })
+    let sizes = (if near.is_empty() { others } else { near }).map({ x => x.bytes })
+    sizes.sort()
+    sizes.get_cloned(sizes.len() / 2) ?? 0
+}
