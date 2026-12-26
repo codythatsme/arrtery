@@ -1,0 +1,384 @@
+/// Which title the names on a disk mean, when a name alone may mean several, or the wrong one. What there is to go by is
+/// weighed here, and docs/architecture.md, "Which title it is", says how.
+///
+/// Pure. Whoever calls it has asked the catalogue, and says what it answered.
+namespace core
+
+/// A title some catalogue knows, with whatever was found out about it so far.
+pub struct Hopeful {
+    name: arrtery.Name
+    aliases: Vec<str> = []                // when they were asked for
+    country: str = ""                     // as "US". "": nobody says
+    votes: Option<u64> = .None            // how many people have an opinion about it, where a catalogue counts them
+    years: Vec<u32> = []                  // of a show: in which a season of it began
+    like: Option<Likeness> = .None        // of a show: what the videos say about its episodes. `.None`: nobody has compared them
+    misfit: bool = false                  // of a film: the video cannot be of its length
+    vouched: bool = false                 // a media server, or a file beside the videos, says that it is this one
+}
+
+@derive(Eq, Show) pub enum Pick {
+    Sure { at: u64 }
+    Ask { said: str, likely: Vec<u64> }   // only the owner can say
+}
+
+// ---- what the videos say of one show
+
+/// What a list of episodes makes of the videos: whether they are called as its episodes are, and numbered so.
+@derive(Copy, Eq, Show) pub struct Likeness {
+    same: u64 = 0                         // called as one of its episodes, or with the day of one
+    near: u64 = 0                         // nearly, or in another language, or nobody can say
+    other: u64 = 0                        // as none of them
+    there: u64 = 0                        // with a season and an episode that it has
+    missing: u64 = 0                      // and that it has not
+}
+/// They are its episodes: names of episodes are not alike by accident. Among two hundred there are a few "Pilots" and "Homecomings"
+/// that another show has too, so half of them have to be.
+pub fn Likeness.proves(h: Likeness) -> bool { h.same > 0 && h.same * 2 >= h.same + h.near + h.other }
+/// They are something else: none is called as any of its episodes. One alone may have two names.
+pub fn Likeness.denies(h: Likeness) -> bool { h.same == 0 && h.other >= 2 && h.other * 5 >= (h.near + h.other) * 4 }
+fn Likeness.has_all(h: Likeness) -> bool { h.missing * 10 <= h.there + h.missing }
+fn Likeness.lacks_many(h: Likeness) -> bool { h.missing >= 3 && h.missing * 4 > h.there + h.missing }
+
+/// What the name of one video says about its episode.
+@derive(Eq, Show) pub struct Saying { season: Option<u32> = .None, episodes: Vec<u32> = [], called: str = "", day: str = "" }
+
+pub fn sayings_of(videos: Vec<Entry>) -> Vec<Saying> { videos.map({ v => saying_of(v.path) }) }
+fn saying_of(path: str) -> Saying {
+    let path = nfc(path)
+    let (file, _) = without_ids(without_ending(name_of(path)))
+    let folders = path.split("/")
+    let _ = folders.try_pop()
+    let r = parse.read(file)
+    // "02 - Low Water" in "Season 1".
+    if r.says is .Nothing | .Numbers { season: .None, .. } && season_above(folders) is .Some(s) {
+        let again = parse.read("Show - Season $s - $file")
+        if again.says is .Numbers { season: .Some(_), .. } { r = again }
+    }
+    let t = Saying { called: r.called.clone() }
+    match r.says {
+        .Episodes { season, episodes } => { t.season = .Some(season); t.episodes = episodes.clone() }
+        .Numbers { season, numbers, .. } => { t.season = season; t.episodes = if season is .Some(_) { numbers.clone() } else { [] } }
+        .Days { days } => if days.len() == 1 { t.day = said_day(days[0]) }
+        _ => {}
+    }
+    if r.day is .Some(d) {
+        t.day = said_day(d)
+        t.called = ""
+    }
+    t
+}
+fn said_day(d: parse.Day) -> str { "${d.year}-${two(d.month)}-${two(d.day)}" }
+
+/// Holds what the videos say against the episodes of one show.
+pub fn liken(units: Vec<Unit>, sayings: Vec<Saying>) -> Likeness {
+    let h = Likeness {}
+    let (at, days, names): (Map<str, u64>, Set<str>, Set<str>) = (Map.new(), Set.new(), Set.new())
+    let words: Vec<Vec<str>> = []
+    let holders: Map<str, Vec<u64>> = Map.new()
+    for i in 0..units.len() {
+        let u = units[i]
+        for n in u.numbers { if n.season > 0 || n.by is .Aired { at.insert("${n.season}x${n.episode}", i) } }
+        if u.day != "" { let _ = days.insert(u.day.clone()) }
+        words.push(telling_words(u.name))
+        if !words[i].is_empty() { let _ = names.insert(parse.plain_name(nfc(u.name))) }
+        for w in words[i] { if holders.get_view(w) is .Some(have) { let more = have.to_owned(); more.push(i); holders.insert(w.clone(), more) } else { holders.insert(w.clone(), [i]) } }
+    }
+    let strange = !speak_alike(sayings.map({ t => t.called.clone() }), units.map({ u => u.name.clone() }))
+    for t in sayings {
+        let own: Option<u64> = .None
+        if t.season is .Some(s) && !t.episodes.is_empty() {
+            own = at.get_cloned("${s}x${t.episodes[0]}")
+            if own is .Some(_) { h.there += 1 } else { h.missing += 1 }
+        }
+        if t.day != "" { if days.contains(t.day) { h.same += 1 } else { h.near += 1 }; continue }
+        let said = telling_words(t.called)
+        // "Episode 3" is no name.
+        if said.is_empty() { continue }
+        if names.contains(parse.plain_name(nfc(t.called))) || holds_all(units, at, t) { h.same += 1; continue }
+        if own is .Some(i) && (units[i].name == "" || words[i].any({ w => said.contains(w) })) { h.near += 1; continue }
+        if strange || is_like_any(said, words, holders, own is .None) { h.near += 1 } else { h.other += 1 }
+    }
+    h
+}
+/// "The Boat + Low Water": two in one, both by their names.
+fn holds_all(units: Vec<Unit>, at: Map<str, u64>, t: Saying) -> bool {
+    if t.episodes.len() < 2 { return false }
+    let said = " ${plain_words(nfc(t.called))} "
+    let s = t.season ?? 0
+    t.episodes.all({ e => at.get_cloned("${s}x$e") is .Some(i) && !telling_words(units[i].name).is_empty() && said.contains(" ${plain_words(units[i].name)} ") })
+}
+/// Whether an episode has half of these words, and few others. `loose`: exactly half will do.
+fn is_like_any(said: Vec<str>, words: Vec<Vec<str>>, holders: Map<str, Vec<u64>>, loose: bool) -> bool {
+    let shared: Map<u64, u64> = Map.new()
+    for w in said { if holders.get_view(w) is .Some(have) { for k in 0..have.len() { shared.insert(have[k], (shared.get_cloned(have[k]) ?? 0) + 1) } } }
+    let found = false
+    shared.for_each({ i, n => {
+        let all = said.len() + words[i].len() - n
+        found = found || n * 2 > all || (loose && n * 2 == all)
+    } })
+    found
+}
+/// The words of a name that say something: not "the", "part" or a number.
+fn telling_words(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in parse.words(nfc(name)) {
+        let t = w.text
+        if t is "the" | "a" | "an" | "of" | "and" | "in" | "to" | "on" | "at" | "is" | "it" | "for" | "with" | "part" | "episode" | "chapter" | "week" | "day" | "folge" | "teil" | "tba" | "tbd" | "season" | "finale" | "final" | "premiere" | "pilot" { continue }
+        if parse.counted(t) is .Some(_) || parse.number(t) is .Some(_) || out.contains(t) { continue }
+        out.push(t.clone())
+    }
+    out
+}
+
+// ---- in which language names are
+
+/// Small words that names are full of, in the languages that lists and files are most often in. Names in two languages say nothing
+/// against each other: a list has "Low Water" and somebody's files "Niedrigwasser".
+const SMALL_WORDS: [(str, str); 8] = [
+    ("en", " the of and to with you my his her who what it for from ")
+    ("de", " der die das und ein eine einer im vom zum zur dem den ist nicht mit auf fur ")
+    ("fr", " le la les un une des du et au aux est dans pour sur qui ")
+    ("es", " el los las la una un y con por para del en ")
+    ("it", " il lo gli la le della del di che per nel un una e ")
+    ("pt", " o os as um uma dos das do da com para e ")
+    ("nl", " de het een van en voor met niet op ")
+    ("sv", " och og ett et en det den av af till til med inte ikke som ")
+]
+/// "": too few of them, or nobody can say. "?": one that is written with other letters than English.
+fn tongue_of(names: Vec<str>) -> str {
+    let (best, most, second, odd): (str, u64, u64, u64) = ("", 0, 0, 0)
+    let split = names.map({ n => parse.words(nfc(n)).map({ w => " ${w.text} " }) })
+    for (code, small) in SMALL_WORDS {
+        let n = split.count({ words => words.any({ w => small.contains(w) }) })
+        if n > most { second = most; most = n; best = code.clone() } else if n > second { second = n }
+    }
+    for n in names { if !std.text.is_ascii(n.replace("’", "'").replace("–", "-").replace("…", "")) { odd += 1 } }
+    let few = names.len() / 10 + 1
+    if most > second && most > few { return best }
+    if odd * 4 > names.len() && odd > 1 { "?" } else { "" }
+}
+fn speak_alike(files: Vec<str>, list: Vec<str>) -> bool {
+    let (f, l) = (files.filter({ n => !telling_words(n).is_empty() }), list.filter({ n => !telling_words(n).is_empty() }))
+    let theirs = tongue_of(f)
+    if theirs == "" { return true }
+    // A list that knows no names has "Episode 1", which is English enough.
+    let ours = if l.is_empty() { "en" } else { tongue_of(l) }
+    ours == "" || ours == theirs
+}
+
+// ---- how a name fits
+
+/// How the name of a title goes with what the disk says.
+@derive(Copy, Eq, Show) enum Close {
+    Exactly                               // but for how people write it
+    Article                               // "The Lamp" and "Lamp"
+    Alike                                 // all of one is the beginning or the end of the other: "The Lamp" and "The Lamp of Fernside"
+    Not
+}
+fn kinship(h: Hopeful, g: Guess) -> Close {
+    let best: Close = .Not
+    let all: Vec<str> = [h.name.title.clone()]
+    all.append_cloned(h.aliases)
+    for own in all {
+        for said in g.names() {
+            if same_name(own, said) { return .Exactly }
+            if best is .Article { continue }
+            if nearly_same(own, said) { best = .Article } else if is_part_of_name(own, said) { best = .Alike }
+        }
+    }
+    best
+}
+fn is_part_of_name(a: str, b: str) -> bool {
+    let (x, y) = (plain_words(nfc(a)), plain_words(nfc(b)))
+    if x == "" || y == "" { return false }
+    let (short, long) = if x.len() < y.len() { (x, y) } else { (y, x) }
+    long.starts_with("$short ") || long.ends_with(" $short")
+}
+/// Whether it is called by the whole of what stands there, and what looks like a year is part of that: "Slow Thunder 2099".
+fn is_all_of_it(h: Hopeful, g: Guess) -> bool { g.whole != "" && !same_name(h.name.title, g.title) && same_name(h.name.title, g.whole) }
+
+@derive(Copy, Eq, Show) enum Fits { Unsaid, Exact, Season, Near, No }
+/// How the year that stands there goes with a title. That of a show is often the one of a later season.
+fn year_of(h: Hopeful, g: Guess) -> Fits {
+    let .Some(said) = g.year else { return .Unsaid }
+    if is_all_of_it(h, g) { return .Unsaid }
+    let .Some(own) = h.name.year else { return .No }
+    if own == said { return .Exact }
+    if h.years.contains(said) { return .Season }
+    if own + 1 == said || said + 1 == own { .Near } else { .No }
+}
+
+/// Keeps those of which this is true, if there are any.
+fn narrow(mut set: Vec<u64>, holds: |u64| -> bool) -> () {
+    let some = set.filter({ i => holds(i) })
+    if !some.is_empty() { set = some }
+}
+const MOST_LIKELY: u64 = 6
+
+// ---- the verdict
+
+/// Whether one of these is certainly what the names on disk mean. Sure, or ask.
+pub fn pick(kind: arrtery.Kind, g: Guess, found: Vec<Hopeful>) -> Pick {
+    for i in 0..found.len() { if found[i].name.ids.any({ p => g.ids.contains(p) }) { return .Sure { at: i } } }
+    if kind == .Film { pick_film(g, found) } else { pick_show(g, found) }
+}
+/// Those nobody would be surprised by first.
+fn ask(said: str, found: Vec<Hopeful>, first: Vec<u64>, g: Guess) -> Pick {
+    let all: Vec<u64> = []
+    for i in 0..found.len() { if found[i].vouched { all.push(i) } }
+    for i in first { if !all.contains(i) { all.push(i) } }
+    for i in 0..found.len() { if !all.contains(i) && kinship(found[i], g) != .Not { all.push(i) } }
+    for i in 0..found.len() { if !all.contains(i) { all.push(i) } }
+    all.truncate(MOST_LIKELY)
+    .Ask { said: said.clone(), likely: all }
+}
+
+/// A film is its name and its year.
+fn pick_film(g: Guess, found: Vec<Hopeful>) -> Pick {
+    let called: Vec<u64> = []
+    for i in 0..found.len() { if kinship(found[i], g) is .Exactly | .Article { called.push(i) } }
+    if called.is_empty() {
+        // Whoever knows the file calls it by a name that is part of what stands there, or the other way round.
+        let known: Vec<u64> = []
+        for i in 0..found.len() { if found[i].vouched && !found[i].misfit && kinship(found[i], g) == .Alike && year_of(found[i], g) is .Exact | .Near { known.push(i) } }
+        if known.len() == 1 { return .Sure { at: known[0] } }
+        return ask(if found.is_empty() { "No film called “${g.title}” is known." } else { "No film is called exactly “${g.title}”." }, found, [], g)
+    }
+    let known = called.filter({ i => found[i].vouched && year_of(found[i], g) != .No })
+    let .Some(y) = g.year else {
+        if known.len() == 1 { return .Sure { at: known[0] } }
+        if called.len() > 1 { return ask("There are ${called.len()} films called “${g.title}”.", found, called, g) }
+        // One more of the same name may be on no list yet.
+        return ask("There is a film called “${g.title}”, and the name here does not say from which year.", found, called, g)
+    }
+    let set = called.filter({ i => year_of(found[i], g) is .Exact | .Unsaid })
+    // Lists and labels are a year apart as often as not: a film opens in December and is sold in spring.
+    let near = set.is_empty()
+    if near { set = called.filter({ i => year_of(found[i], g) == .Near }) }
+    if set.is_empty() {
+        if called.len() > 1 { return ask("There are ${called.len()} films called “${g.title}”, and none is from $y.", found, called, g) }
+        return ask("The film called “${g.title}” is from ${found[called[0]].name.year ?? 0}, and the name here says $y.", found, called, g)
+    }
+    let all = set.len()
+    narrow(mut set, { i => !found[i].misfit })
+    if known_to_all(found, set) is .Some(i) { return .Sure { at: i } }
+    // "The Lamp" is hardly meant by "Lamp" when there is a film called just that, unless more people know it.
+    let others: u64 = 0
+    for i in set { if kinship(found[i], g) != .Exactly { others = std.num.max(others, found[i].votes ?? 0) } }
+    narrow(mut set, { i => kinship(found[i], g) == .Exactly && (found[i].votes ?? 0) >= others })
+    if set.len() == 1 { return .Sure { at: set[0] } }
+    if known.len() == 1 && set.contains(known[0]) { return .Sure { at: known[0] } }
+    ask(if near { "There are $all films called “${g.title}”, and none is from $y." } else { "There are $all films called “${g.title}” from $y." }, found, set, g)
+}
+/// The one of these that everybody means, because thirty times as many people know it as any other. A household has a film about as
+/// often as people know it, so this is wrong once in thirty times that somebody has the lesser one at all.
+fn known_to_all(found: Vec<Hopeful>, set: Vec<u64>) -> Option<u64> {
+    if set.len() < 2 { return .None }
+    for i in set {
+        let own = found[i].votes ?? { return .None }
+        if set.all({ x => x == i || own >= 30 * ((found[x].votes ?? own) + 1) }) { return .Some(i) }
+    }
+    .None
+}
+
+fn pick_show(g: Guess, found: Vec<Hopeful>) -> Pick {
+    let (called, alike): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..found.len() { match kinship(found[i], g) {
+        .Exactly | .Article => called.push(i)
+        .Alike => alike.push(i)
+        .Not => if found[i].vouched { alike.push(i) }
+    } }
+    // Whose episodes are called like this is no question any more, whatever its own name is.
+    for group in [called.clone(), alike.clone()] {
+        let proven = group.filter({ i => found[i].like is .Some(h) && h.proves() })
+        if best_proven(g, found, proven) is .Some(i) { return .Sure { at: i } }
+        if !proven.is_empty() { return ask("There are ${proven.len()} shows with episodes like these.", found, proven, g) }
+    }
+    let standing = called.filter({ i => !(found[i].like is .Some(h) && h.denies()) })
+    let all = standing.len()
+    // What a media server says settles it when the name does not say otherwise.
+    let known: Vec<u64> = []
+    for i in 0..found.len() { if found[i].vouched && is_plausible(found[i], g) { known.push(i) } }
+    if standing.is_empty() {
+        if known.len() == 1 { return .Sure { at: known[0] } }
+        if !called.is_empty() { return ask("${if called.len() == 1 { "The show called “${g.title}” has" } else { "The shows called “${g.title}” have" }} episodes with other names than the ones here.", found, alike, g) }
+        return ask(if found.is_empty() { "No show called “${g.title}” is known." } else { "No show is called exactly “${g.title}”." }, found, alike, g)
+    }
+    if g.country != "" {
+        let there = standing.filter({ i => found[i].country == g.country })
+        if there.is_empty() { there = standing.filter({ i => found[i].country == "" }) }
+        if there.is_empty() && known.len() != 1 { return ask("No show called “${g.title}” is from there (${g.country}).", found, standing, g) }
+        standing = there
+    }
+    if g.year is .Some(y) {
+        let dated: Vec<u64> = []
+        for how in [Fits.Exact, .Unsaid, .Season, .Near] { if dated.is_empty() { dated = standing.filter({ i => year_of(found[i], g) == how }) } }
+        if dated.is_empty() {
+            if known.len() == 1 { return .Sure { at: known[0] } }
+            if all > 1 || standing.is_empty() { return ask("There are $all shows called “${g.title}”, and none is from $y.", found, standing, g) }
+            return ask("The show called “${g.title}” is from ${found[standing[0]].name.year ?? 0}, and the name here says $y.", found, standing, g)
+        }
+        standing = dated
+    }
+    // Which seasons and episodes there are tells the show of ten seasons from the one of two.
+    if standing.any({ i => found[i].like is .Some(h) && h.there > 2 && h.has_all() }) { standing.retain({ i => !(found[i].like is .Some(h) && h.lacks_many()) }) }
+    // "The Lamp" is hardly meant by "Lamp" when there is a show called just that.
+    narrow(mut standing, { i => kinship(found[i], g) == .Exactly })
+    if known.len() == 1 && (standing.len() != 1 || standing.contains(known[0])) { return .Sure { at: known[0] } }
+    if standing.len() == 1 {
+        let h = found[standing[0]].like ?? Likeness {}
+        let dated = year_of(found[standing[0]], g) is .Exact
+        if known.is_empty() && !dated && h.missing >= 5 && h.missing > h.there { return ask("The show called “${g.title}” does not have most of the episodes that are here.", found, standing, g) }
+        // Two that know better than a name, and they do not agree.
+        if known.is_empty() || dated { return .Sure { at: standing[0] } }
+        return ask("The show called “${g.title}” is one, and your media server says that it is another.", found, standing, g)
+    }
+    ask("There are $all shows called “${g.title}”.", found, standing, g)
+}
+fn Hopeful.same(h: Hopeful) -> u64 { if h.like is .Some(l) { l.same } else { 0 } }
+/// Of several shows with episodes of these names, such as a series and what was made anew of it, the one that more speaks for.
+fn best_proven(g: Guess, found: Vec<Hopeful>, proven: Vec<u64>) -> Option<u64> {
+    let set = proven.clone()
+    let most: u64 = 0
+    for i in set { most = std.num.max(most, found[i].same()) }
+    if set.count({ i => found[i].same() * 2 > most }) == 1 { set.retain({ i => found[i].same() == most }) }
+    if g.country != "" { narrow(mut set, { i => found[i].country == g.country }) }
+    if g.year is .Some(_) { for how in [Fits.Exact, .Season, .Near] { if set.len() > 1 { narrow(mut set, { i => year_of(found[i], g) == how }) } } }
+    if set.len() > 1 { narrow(mut set, { i => kinship(found[i], g) == .Exactly }) }
+    if set.len() > 1 { narrow(mut set, { i => found[i].vouched }) }
+    if set.len() > 1 { narrow(mut set, { i => found[i].like is .Some(h) && h.has_all() }) }
+    if set.len() == 1 { .Some(set[0]) } else { .None }
+}
+/// Whether nothing that stands here speaks against what a media server says of it: the names and numbers of the episodes, the year
+/// and the country. Where the name is another one altogether there has to be something that speaks for it.
+fn is_plausible(h: Hopeful, g: Guess) -> bool {
+    let x = h.like ?? Likeness {}
+    if x.denies() || (g.country != "" && h.country != "" && g.country != h.country) { return false }
+    let year = year_of(h, g)
+    if year == .No { return false }
+    kinship(h, g) != .Not || year is .Exact | .Season || (x.there >= 3 && x.missing == 0)
+}
+
+/// Whether the catalogue has another one of the same name, so that a name alone will never settle which is meant.
+pub fn has_namesake(of: arrtery.Name, found: Vec<arrtery.Name>) -> bool {
+    found.any({ f => f.kind == of.kind && !f.ids.any({ p => of.ids.contains(p) }) && f.ids.len() > 0 && same_name(f.title, of.title) })
+}
+
+/// Whose episodes are worth comparing, the likeliest first. `called`: only those of the very name.
+pub fn worth_comparing(g: Guess, found: Vec<Hopeful>, called: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..found.len() {
+        if found[i].like is .Some(_) { continue }
+        if if called { kinship(found[i], g) is .Exactly | .Article || found[i].vouched } else { kinship(found[i], g) == .Alike } { out.push(i) }
+    }
+    out
+}
+
+/// Whether a video of this size can be a film of so many minutes. Of two films with one name and one year the other one is mostly
+/// a short, and ten minutes do not fill eight gigabytes.
+pub fn is_of_length(bytes: u64, minutes: u32, look: Option<Look>) -> bool {
+    if minutes == 0 || bytes == 0 { return true }
+    let an_hour = bytes * 60 / minutes.to_u64()
+    let most: u64 = match look { .Some(.K4) | .None => 60, .Some(.P1080) => 30, _ => 15 }
+    an_hour <= most * 1_000_000_000 && an_hour >= 60_000_000
+}

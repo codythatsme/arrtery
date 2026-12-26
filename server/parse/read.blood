@@ -5,9 +5,12 @@ namespace parse
 @derive(Eq, Show) pub struct Read {
     name: str
     title: str = ""               // the best guess: what stands before the episode, the year or the technical end
+    written: str = ""             // the same with the signs it has there: "K.T. Moss" and not "K T Moss"
     year: Option<u32> = .None
     country: str = ""             // as "US"
     says: Says = .Nothing
+    called: str = ""              // what stands behind the episode's number and before the technical end: mostly its name
+    day: Option<Day> = .None      // a day that stands there, beside a number
     look: Option<Look> = .None
     origin: Option<Origin> = .None
     remux: bool = false           // the disc's own picture, not made smaller
@@ -37,6 +40,11 @@ pub fn read(name: str) -> Read {
     if from < words.len() {
         let end = guess_title(words, from, mut r)
         technical_end(words, end, mut r)
+        if r.says is .Episodes { .. } | .Numbers { .. } | .Days(_) {
+            let to = tail_start(words, end, group(words))
+            r.called = title_text(r.name, words, end, to)
+            for i in end..to { if r.day is .None && day_at(words, i) is .Some(d) && d.days.len() == 1 { r.day = .Some(d.days[0]) } }
+        }
     }
     r.words = words
     r
@@ -86,7 +94,13 @@ priv fn title_start(words: [Word]) -> u64 {
             from = s
         }
     }
-    from
+    if from == 1 && counts_in_front(words) { 0 } else { from }
+}
+
+/// "(700) Days of Drizzle": people put a counter or a year in front of a title too, but they write no number of a title in
+/// brackets unless it has them. Whoever wants to know tries both.
+pub fn counts_in_front(words: [Word]) -> bool {
+    words.len() > 1 && words[0].bracket != 0 && words[0].gap == "(" && words[1].bracket == 0 && number(word(words, 0)) is .Some(_) && year_at(words, 0) is .None
 }
 
 /// Fills in title, year, country and what the name holds. Answers where the rest of the name begins.
@@ -100,14 +114,14 @@ priv fn guess_title(words: [Word], from: u64, mut r: Read) -> u64 {
         let stop = first_technical(words, from + 1)
         if last_year(words, from + 1, stop) is .Some(at) && (at >= m.to || m.says is .Nothing) {
             r.year = year_at(words, at)
-            r.title = title_text(r.name, words, from, at)
+            name_it(mut r, words, from, at)
             return at + 1
         }
         if m.says is .Nothing {
             while stop > from + 1 && stop == words.len() && file_end(word(words, stop - 1)) && gap(words, stop - 1) == "." {
                 stop = stop - 1
             }
-            r.title = title_text(r.name, words, from, stop)
+            name_it(mut r, words, from, stop)
             return stop
         }
     }
@@ -129,7 +143,7 @@ priv fn guess_title(words: [Word], from: u64, mut r: Read) -> u64 {
             r.repack = std.num.max(r.repack, n)                  // "05v2"
         }
     }
-    r.title = title_text(r.name, words, from, end)
+    name_it(mut r, words, from, end)
     r.says = m.says.clone()
     r.extras = m.says is .Odd(_) && m.to > 0 && extra(word(words, m.to - 1))
     rest
@@ -154,6 +168,10 @@ pub fn last_year(words: [Word], from: u64, to: u64) -> Option<u64> {
     found
 }
 
+priv fn name_it(mut r: Read, words: [Word], from: u64, to: u64) {
+    r.title = title_text(r.name, words, from, to)
+    if to > from { r.written = r.name[words[from].from..words[to - 1].to].clone() }
+}
 priv fn title_text(name: str, words: [Word], from: u64, to: u64) -> str {
     let out = ""
     for i in from..to {
