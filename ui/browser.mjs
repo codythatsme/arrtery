@@ -350,7 +350,7 @@ const plays = {
     const before = await known();
     await p.until('more to be recognised', async () => (await known()) > before + 100);
     await p.picture('first-day');
-    await p.press('Seven things need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
+    await p.press('Seven titles need a word from you. “Harbour Nine”: Two films are called this, and nothing here says which year.', 'link');
     await p.see('Which film is this?');
     await p.press('Harbour Nine 2017 The last harbour pilot has a ship nobody ordered.', 'button');
     await p.see('Which show is this?');
@@ -939,7 +939,7 @@ if (real) {
     // Nobody wants to watch the rest at this pace.
     await told('trouble', undefined, 'DELETE');
     await p.until('all of it to be gone through', async () => (await known()) < 0, 120000);
-    await p.see('Four things need a word from you');
+    await p.see('Four titles need a word from you');
     await album(p, 'home');
   });
 
@@ -952,7 +952,7 @@ if (real) {
     await p.press('Sign in', 'button');
     await p.see('need a word from you');
     await album(p, 'home');
-    await p.press(await named(p, 'Four things need a word from you'), 'link');
+    await p.press(await named(p, 'Four titles need a word from you'), 'link');
     const asked = [];
     for (let i = 0; i < 3; i++) {
       await p.see('Which film is this?');
@@ -972,17 +972,18 @@ if (real) {
     await p.press('Ask me later', 'button');
     await p.see('The rest can wait.');
     await album(p, 'all-known');
-    // The page of its show asks as well.
+    // The page of its show leads there as well.
     await p.press('Library', 'link');
     await p.see('titles are in your library.');
     await album(p, 'library');
     await p.type('Search for a film or show', 'kettle');
     await p.press(await named(p, 'Kettle & Co.'), 'link');
+    await p.press(await named(p, 'One video needs a word from you'), 'link');
     await p.see('Which episode is this?');
     await album(p, 'which-episode');
     await p.press('None of these. arrtery leaves it alone', 'button');
     await p.see('Then arrtery leaves it alone.');
-    await p.press('Back to the library', 'button');
+    await p.see('Nothing left to ask.');
     // Something changed in Settings.
     await p.press('Settings', 'link');
     await p.see('Everything works.');
