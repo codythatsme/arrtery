@@ -15,6 +15,7 @@ import unittest
 import urllib.request
 
 from case import WorldCase
+from world import control                # noqa: E402
 
 WORLD = str(pathlib.Path(__file__).resolve().parents[2] / "tools" / "world")
 
@@ -197,6 +198,19 @@ class AsAProgram(unittest.TestCase):
             p.wait(10)
             p.stdout.close()
         self.assertFalse(os.path.exists(home))
+
+    def test_a_server_that_is_only_just_starting_is_one(self):
+        """Whoever starts a script has one program after the other under its number, and for a moment none that has a name."""
+        with tempfile.TemporaryDirectory() as folder:
+            os.symlink("/bin/sleep", os.path.join(folder, "arrtery"))
+            slow = subprocess.Popen(["/bin/sh", "-c", 'sleep 0.2; exec "$IT" 20'], env={"IT": os.path.join(folder, "arrtery"), "PATH": "/bin:/usr/bin"})
+            other = subprocess.Popen(["/bin/sleep", "20"])
+            try:
+                self.assertEqual((control.is_ours(slow.pid), control.is_ours(other.pid)), (True, False))
+            finally:
+                for p in (slow, other):
+                    p.kill()
+                    p.wait()
 
     def test_a_killed_one_is_cleared_away_by_the_next(self):
         world = os.path.join(os.path.dirname(__file__), "..", "..", "tools", "world")
