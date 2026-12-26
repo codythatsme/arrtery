@@ -253,6 +253,19 @@ test "one that is refused and alone does not keep others from coming, and one of
     assert !b.in_doubt(20_620) && b.has_work(0, 20_620) && b.may_dial(0, 20_620)
     assert fetches(mut b, 1, 20_620, 4) == "2, 2, 2, 2" && b.desks[0].barrier is .None && b.desks[0].doubted.is_empty() && !b.in_doubt(20_621)
 }
+test "one that is held back and refuses a post is asked for it again while the others are busy with something else" {
+    let b = Board.of([at("one", false), at("two", true)])
+    b.jobs.push(job_of("a", 1, [("a.rar", 1)], 2))
+    b.jobs.push(job_of("b", 2, [("b.rar", 30)], 2))
+    // The first one lacks it, and the second one will not hand it over.
+    let .Some(.Fetch { key: 1, article, .. }) = b.claim(0, 100) else { fail std.NotFound {} }
+    b.lacking(1, article, 0, 100)
+    let e = b.claim(1, 100) ?? { fail std.NotFound {} }
+    assert !b.unserved(e, 1, true, [], 100)
+    b.turned_away(1, Barrier { why: .Away, said: "no", inside: true }, 100)
+    // Of the other one everything comes from the first, for an hour. The second has nothing to do with that.
+    assert b.claim(0, 101) is .Some(.Fetch { key: 2, .. }) && b.desks[1].may_try(105) && b.has_work(1, 105)
+}
 test "a server that refuses whatever it is asked for is given fewer and fewer to try" {
     let b = Board.of([at("one", false)])
     let no = Barrier { why: .Away, said: "Program fault", inside: true }
