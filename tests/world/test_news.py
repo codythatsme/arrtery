@@ -308,6 +308,17 @@ class News(WorldCase):
         self.assertEqual([isinstance(x, bytes) for x in got], [True] * 10 + [False] * (len(got) - 10))
         self.assertTrue(got[10].startswith("430"))
 
+    def test_one_is_refused_and_all_others_are_handed_out(self):
+        p, files = self.post()
+        self.control("articles/" + p["id"], refused="502 temporarily unavailable")
+        r = self.reader()
+        self.assertEqual(r.body(files[0][0][0]), "502 temporarily unavailable")
+        self.assertTrue(all(self.there(files)), "asked whether it has them it says yes")
+        _, others = self.post("slow thunder")
+        self.assertIsInstance(r.body(others[0][0][0]), bytes)
+        self.control("articles/" + p["id"], refused="none")
+        self.assertIsInstance(r.body(files[0][0][0]), bytes)
+
     def test_a_young_one_is_not_everywhere_yet(self):
         self.control("posts/new", name="Copperwing.2025.1080p.WEB.H264-FRESH", title="copperwing", group="FRESH", bytes=5_000_000_000)
         p, files = self.post("copperwing fresh")

@@ -24,6 +24,10 @@ const SPURNS: u64 = 5
 /// said that nobody knows.
 const BEG_AFTER: [u64; 5] = [60, 120, 300, 600, 900]
 const BEG_FOR: u64 = 3_600
+/// A server that lets us in and refuses all that it is asked for may be in trouble, or it may be the posts that it was asked for.
+/// Only another one shows which. So long after the last one of those was refused the next one is let in, by how many they are:
+/// each has a price at the site it comes from.
+const DOUBT_AFTER: [u64; 4] = [0, 600, 1_800, 3_600]
 /// So many that only wait for a server to come round take nobody's place.
 const ASIDE: u64 = 8
 /// Fewer articles than this are fetched without looking first whether they are there.
@@ -113,6 +117,8 @@ struct Desk {
     proving: bool = false                 // somebody asks it for something that did come before
     good: Option<(str, u64)> = .None      // the last article it handed out, whatever that was a piece of, and its size
     sour: Vec<Sour> = []                  // posts of which it refused something
+    doubted: Vec<u64> = []                // and those of which it did since it last answered for any article. 0: one that it had handed out before
+    doubted_at: u64 = 0                   // when the last of them came to that
 }
 
 struct Board {
@@ -226,7 +232,9 @@ fn Board.welcomed(mut b: Board, s: u64) {
 /// True: something was.
 fn Board.served(mut b: Board, s: u64, shuts: u64, now: u64) -> bool {
     b.desks[s].served += 1
-    if b.desks[s].barrier is .None || shuts < b.desks[s].shuts { return false }
+    if b.desks[s].barrier is .Some(_) && shuts < b.desks[s].shuts { return false }
+    b.desks[s].doubted = []
+    if b.desks[s].barrier is .None { return false }
     let nobody = b.desks.all({ d => d.is_out(now) })
     b.desks[s].barrier = .None
     b.desks[s].nth = 0
@@ -335,9 +343,14 @@ fn Desk.sour_one(mut d: Desk, key: u64, act: |mut Sour| -> () from { act }) {
     act(mut x)
     d.sour[k] = x
 }
-fn Desk.forgive(mut d: Desk, key: u64) { d.sour.retain({ x => x.key != key }) }
+fn Desk.forgive(mut d: Desk, key: u64) {
+    d.sour.retain({ x => x.key != key })
+    d.doubted.retain({ k => k != key })
+}
 fn Board.leave_for(mut b: Board, s: u64, key: u64, now: u64) -> Leave {
     let k = b.desks[s].sour.find_index({ x => x.key == key }) ?? return .Free
+    // Whether it is well shows one that it has not refused yet, and until then nothing else is asked.
+    if b.desks[s].barrier is .Some(_) && b.desks[s].doubted.contains(key) && b.has_untried(s) { return .None }
     // Nothing ever came from there, so nobody knows whether it is the server or the post.
     if b.desks[s].good is .None { return .Last }
     let (x, served) = (b.desks[s].sour[k].clone(), b.desks[s].served)
@@ -349,6 +362,24 @@ fn Board.leave_for(mut b: Board, s: u64, key: u64, now: u64) -> Leave {
         return .Sour
     }
     if x.left > 0 { .Sour } else if b.desks[s].proving { .None } else { .Proof }
+}
+/// Whether there is a post that can be fetched and of which this server has refused nothing.
+fn Board.has_untried(b: Board, s: u64) -> bool { b.jobs.any({ j => j.stage is .Waiting | .Looking | .Fetching && j.short is .None && !b.desks[s].doubted.contains(j.key) }) }
+fn Desk.doubt(mut d: Desk, key: u64, now: u64) { if !d.doubted.contains(key) { d.doubted.push(key); d.doubted_at = now } }
+/// Nothing moves, and nobody knows whether that is so for all there is or only for what was asked for: another order would show it.
+fn Board.in_doubt(b: Board, now: u64) -> bool {
+    if b.storage is .Some(_) || b.jobs.count({ j => !j.stage.is_over() }) >= ROOM + ASIDE { return false }
+    for s in 0..b.desks.len() {
+        let d = b.desks[s]
+        if !(d.barrier is .Some(x) && x.may_mean_the_post()) || b.has_untried(s) { continue }
+        let rest = DOUBT_AFTER[std.num.min(std.num.max(d.doubted.len(), 1), DOUBT_AFTER.len) - 1]
+        if now < d.doubted_at || now >= d.doubted_at + rest { return true }
+    }
+    false
+}
+/// Another order came. Whoever is in doubt is asked for it at once, and not only when its pause is over.
+fn Board.try_with_another(mut b: Board, now: u64) {
+    for d in mut b.desks { if d.barrier is .Some(x) && x.may_mean_the_post() { d.asked = now - std.num.min(now, x.pause(d.nth)) } }
 }
 /// It would not hand over an article of this post. True: it is well otherwise, so that is about the post.
 fn Board.soured(mut b: Board, s: u64, key: u64, known: bool, now: u64) -> bool {
@@ -514,11 +545,15 @@ fn Board.unserved(mut b: Board, e: Errand, s: u64, sore: bool, heard: Vec<bool>,
     match e {
         .Fetch { key, article, sour, .. } => {
             let (all, seen) = (b.standing(now), b.desks[s].served)
+            if sore { b.desks[s].doubt(key, now) }
             let own = b.on(key, false) { mut p => p.broke(article, s, sore, all, now, seen) }
             (sore && b.soured(s, key, sour, now)) || own
         }
         .Ask { key, which, .. } => { b.told(key, which, heard, s, now); false }
-        .Prove { .. } => false
+        .Prove { .. } => {
+            if sore { b.desks[s].doubt(0, now) }
+            false
+        }
     }
 }
 /// Whether it will soon be seen that this server still hands out something. What it refused of one post, others tell about too.

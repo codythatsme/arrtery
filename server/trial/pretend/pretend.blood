@@ -19,6 +19,7 @@ pub struct Client {
     adds: u64 = 0                 // downloads ever begun
     hidden: bool = false
     jammed: bool = false
+    doubts: bool = false          // it is jammed by the one job it has, and does not know whether another would come
     paused: bool = false
     full: bool = false            // it takes no more orders
     tries: u64 = 0                // how often it was asked to take one
@@ -39,6 +40,7 @@ fn snag(cause: arrtery.Cause, said: str) -> arrtery.Snag { arrtery.Snag { cause,
 
 pub fn Client.tick(mut c: Client) -> () {
     c.clock += 1
+    if c.doubts && c.items.len() > 1 { c.jammed = false; c.doubts = false }
     if c.paused { return }
     if c.jammed {
         if c.fault == .Blames { for i in mut c.items { if i.got < 3 { i.failed = .Some(arrtery.Fault { flaw: .Damaged, said: "disk error" }) } } }
@@ -74,7 +76,7 @@ fn view(c: Client) -> arrtery.View {
     }
     for i in c.unlisted { jobs.push(arrtery.Job { id: i.id.clone(), title: i.title.clone(), state: .Working { doing: "Fetching" }, got: i.got, bytes: 3, listed: false }) }
     let stuck: Option<arrtery.Snag> = if c.jammed { .Some(snag(.Storage, "the disk is not there")) } else if c.paused { .Some(snag(.Paused, "the queue is paused")) } else { .None }
-    arrtery.View { jobs, room: if busy < 3 { 3 - busy } else { 0 }, snag: stuck }
+    arrtery.View { jobs, room: if busy < 3 { 3 - busy } else { 0 }, snag: stuck, doubt: c.doubts }
 }
 fn files(c: Client, id: str) -> Vec<arrtery.File> {
     for i in c.items { if i.id == id {

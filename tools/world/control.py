@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import subprocess
 
 from . import boxes, library, messy, newznab, opensubtitles, plextv, qbittorrent, torznab, transmission, upload
@@ -197,7 +198,7 @@ def packed(p, ask):
 
 def articles(world, method, rest, ask):
     """What is wrong with single articles of some posts, found as in `posts`. `lacks`: so many of them are missing, or "30%", here and there or, with `row=1`, one after the other.
-    `spoil`: so many have wrong bytes in them, and with `crc=wrong` a checksum that says so. `gone_after`: when so many were fetched the rest is taken down. `young`: so long until all have arrived. `fine=1`: nothing.
+    `spoil`: so many have wrong bytes in them, and with `crc=wrong` a checksum that says so. `gone_after`: when so many were fetched the rest is taken down. `young`: so long until all have arrived. `refused`: what a server says to whoever asks for one (`refused=502 temporarily unavailable`, or none), though it has them. `fine=1`: nothing.
     The first two are so at one `server`, or at both"""
     found = which_posts(world, method, rest, ask)
     if method == "POST":
@@ -224,6 +225,10 @@ def articles(world, method, rest, ask):
                 p.harm.gone_after = None if ask["gone_after"] in (None, "none") else many(ask["gone_after"])
             if "young" in ask:
                 p.harm.young = seconds(ask["young"])
+            if "refused" in ask:
+                if ask["refused"] not in (None, "none") and not re.match(r"[45]\d\d ", str(ask["refused"])):
+                    raise Wrong("a news server says no with three digits and a few words")
+                p.harm.refused = None if ask["refused"] in (None, "none") else str(ask["refused"])
     # Of one that nobody has looked into yet nothing is known, and looking into all of them takes a minute.
     return [{"id": p.id, "name": p.name, "harm": p.harm.about(), "given": fetched(world.given.get(p.id))} for p in found if rest or method == "POST" or p.id in world.given or any(p.harm.about().values())]
 

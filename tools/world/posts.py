@@ -98,9 +98,10 @@ class Harm:
         self.spoilt = {}            # by server, or "all": {article: "right" or "wrong", what its checksum is then}
         self.gone_after = None      # so many of them were handed out, and then somebody had the rest taken down
         self.young = 0              # so many seconds until all of them have arrived everywhere
+        self.refused = None         # what a server says to whoever asks for one of them, though it hands out all others
 
     def about(self):
-        return {"lacks": {k: len(v) for k, v in self.lacks.items()}, "spoilt": {k: len(v) for k, v in self.spoilt.items()}, "gone_after": self.gone_after, "young": self.young}
+        return {"lacks": {k: len(v) for k, v in self.lacks.items()}, "spoilt": {k: len(v) for k, v in self.spoilt.items()}, "gone_after": self.gone_after, "young": self.young, "refused": self.refused}
 
 
 SCENE = str.maketrans({"ø": "oe", "ö": "o", "å": "aa", "ä": "ae", "ü": "ue", "é": "e", "è": "e", "ñ": "n", "æ": "ae", "ß": "ss",
