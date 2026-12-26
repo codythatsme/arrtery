@@ -33,6 +33,7 @@ struct Growing {
     here: u64 = 0
     gone: u64 = 0
     have: u64 = 0                         // so many bytes of the file are here
+    mixed: bool = false                   // its articles do not lie in the order of their numbers
     sheet: Option<arrtery.OpenFile> = .None
 }
 /// A stretch of one file that nobody was sent for yet. Counted in articles of the list.
@@ -452,18 +453,18 @@ fn Post.begin(mut p: Post, a: u64, piece: yenc.Piece) -> Room {
     .Goes { name: p.files[f].name.clone(), size: p.files[f].size, sheet: p.files[f].sheet, id: "" }
 }
 fn Post.holds(p: Post, a: u64) -> bool { p.state[a] == HERE || (p.state[a] == OUT && p.got[a].bytes > 0) }
-/// Whether something of the file is there already. Nearly always they come in the order of their numbers, so that the
-/// nearest ones before and behind decide.
-fn Post.is_taken(p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
+/// Whether something of the file is there already. Nearly always they lie in the order of their numbers, so that the
+/// nearest ones before and behind decide. One that does not may be in the place of any other, so from then on all are looked at.
+fn Post.is_taken(mut p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
     let (first, end) = (p.files[f].first, p.files[f].first + p.files[f].count)
-    let (before, behind) = (true, true)
+    let (before, behind) = (!p.files[f].mixed, true)
     let i = a
-    while i > first {
+    while before && i > first {
         i -= 1
         if p.holds(i) { before = p.got[i].at + p.got[i].bytes.to_u64() <= from; break }
     }
     i = a + 1
-    while i < end {
+    while before && i < end {
         if p.holds(i) { behind = to <= p.got[i].at; break }
         i += 1
     }
@@ -471,6 +472,17 @@ fn Post.is_taken(p: Post, f: u64, a: u64, from: u64, to: u64) -> bool {
     // Somebody numbered them in another order. That is looked at properly, unless it would take for ever.
     if end - first > 20_000 { return true }
     for k in first..end { if k != a && p.holds(k) && p.got[k].at < to && from < p.got[k].at + p.got[k].bytes.to_u64() { return true } }
+    p.files[f].mixed = true
+    false
+}
+/// Whether those that are there lie in the order of their numbers.
+fn Post.is_mixed(p: Post, f: u64) -> bool {
+    let end = 0u64
+    for a in p.files[f].first..p.files[f].first + p.files[f].count {
+        if !p.holds(a) { continue }
+        if p.got[a].at < end { return true }
+        end = p.got[a].at + p.got[a].bytes.to_u64()
+    }
     false
 }
 /// It is on the disk. `head`: how its file begins, when this was the beginning.
