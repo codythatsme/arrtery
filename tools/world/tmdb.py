@@ -6,9 +6,12 @@
 * It counts some shows differently from TVmaze: Paper Comets is one season of 24, Orbital Janitors has its pilot among
   the specials, The Winter Timetable has a season more, The Great Marrow Contest goes by the year, and Captain Umbrella
   has two long seasons, and an episode group that counts from the very first.
+* It finds nothing by a name that is spelled with its accents apart, as an old disk does. (Seen on 26 December 2026.)
 * `append_to_response` takes twenty things at most, and more is an error.
 * Pictures are at https://image.tmdb.org/t/p/<size>/<file>. Every size gives the same picture here.
 """
+import unicodedata
+
 from .catalogue import COUNTRIES, LANGUAGES, plain
 from .clock import iso
 from .serve import as_json
@@ -42,7 +45,7 @@ class Tmdb:
             kinds = {"movie": ["film"], "tv": ["show"], "multi": ["film", "show"]}.get(bits[1])
             if not kinds:
                 return None
-            if not plain(r.arg("query", "")):
+            if not plain(r.arg("query", "")) or not unicodedata.is_normalized("NFC", r.arg("query")):
                 return as_json({"page": 1, "results": [], "total_pages": 1, "total_results": 0})
             found = [t for _, t in c.search(r.arg("query")) if t.kind in kinds]
             year = r.arg("year") or r.arg("primary_release_year") or r.arg("first_air_date_year")

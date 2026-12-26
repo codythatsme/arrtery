@@ -294,9 +294,9 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
         store.ask_newcomer(n.id, "The list does not know that one any more.", [], Now.seconds())?
         return .None
     }
-    if n.name == "" && store.title_in_folder(n.root, n.folder)? is .Some(t) { return .Some(t) }
-    if beside_them(n)? is .Some(t) { return .Some(t) }
     let sayings = core.sayings_of(n.videos)
+    if n.name == "" && store.title_in_folder(n.root, n.folder)? is .Some(t) && !stands_apart(t, n.root, n.folder, sayings)? { return .Some(t) }
+    if beside_them(n)? is .Some(t) && !stands_apart(t, n.root, n.folder, sayings)? { return .Some(t) }
     for x in guesses { if ours(kind, x, sayings)? is .Some(t) { return .Some(t) } }
     match find_out(Wonder { kind, root: n.root.clone(), folder: n.folder.clone(), own: n.name == "", videos: n.videos.clone(), guesses })? {
         .Is { of, facts, guess, found, .. } => {
@@ -308,6 +308,14 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
     .None
 }
 fn guesses_of(kind: arrtery.Kind, videos: Vec<core.Entry>) -> Vec<core.Guess> { if core.bands_of(kind, videos).get_view(0) is .Some(b) { b.guesses.clone() } else { [] } }
+/// What lies in the folder already is called as the episodes of this title are, and these are not: they are another season, and that
+/// is a show of its own on the list.
+fn stands_apart(t: core.TitleId, root: str, folder: str, sayings: Vec<core.Saying>) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let .Some(f) = store.folio(t)? else { return false }
+    if f.title.name.kind == .Film || !core.liken(f.units, sayings).denies() { return false }
+    let there = f.around.files.filter({ x => x.place.root == root && x.place.path.starts_with("$folder/") })
+    core.liken(f.units, core.sayings_of(there.map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } }))).proves()
+}
 /// The title of whatever lies beside each of them, where a folder has several and each a folder in it.
 fn beside_them(n: store.Newcomer) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
     let one: Option<core.TitleId> = .None
