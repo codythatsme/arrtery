@@ -55,6 +55,11 @@ pub fn on_the_books(root: str, folder: str) -> Vec<OnTheBooks> needs { native.Db
     let (from, to) = ("$folder/", "${folder}0")
     native.rows<OnTheBooks>(sql"SELECT path, bytes FROM (SELECT path, bytes FROM file WHERE root = $root UNION ALL SELECT path, bytes FROM newcomer_file WHERE root = $root UNION ALL SELECT path, bytes FROM aside WHERE root = $root UNION ALL SELECT to_path AS path, 0 AS bytes FROM filing WHERE to_root = $root AND done = 0 UNION ALL SELECT path, 0 AS bytes FROM blind WHERE root = $root) WHERE path = $folder OR (path >= $from AND path < $to)")?
 }
+/// Where in a root a video with this name and size is that is on the books.
+pub fn videos_named(root: str, name: str, bytes: u64) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let some = native.column<str>(sql"SELECT path FROM file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM newcomer_file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM aside WHERE root = $root AND bytes = $bytes")?
+    some.filter({ p => core.name_of(p) == name })
+}
 fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.value<bool>(sql"SELECT NOT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM aside WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0)
         AND NOT EXISTS (SELECT 1 FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE f.root = ${at.root} AND f.path = ${at.path} AND (n.asked IS NOT NULL OR n.left IS NOT NULL))")?

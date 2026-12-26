@@ -28,6 +28,9 @@ struct House {
     again: Vec<UnitId> = []
     asked: Vec<arrtery.Place> = []        // videos that wait for the owner's word
     looks: Vec<str> = []                  // roots that should be gone through again
+    seen: Vec<arrtery.Place> = []         // videos that are on the books and not recognised yet
+    dark: Vec<str> = []                   // folders of the library that nobody can read
+    unread: Vec<Unread> = []              // and those that the books know of
 }
 fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 
@@ -51,6 +54,32 @@ fn House.list(h: House, at: arrtery.Place) -> Option<Vec<Entry>> {
         if t.at.root == at.root && t.at.path.starts_with("${at.path}/") { out.push(Entry { path: t.at.path[at.path.len() + 1..].clone(), bytes: t.bytes }) }
     }
     if out.is_empty() { .None } else { .Some(out) }
+}
+fn House.is_dark(h: House, path: str) -> bool { h.dark.any({ d => path == d || path.starts_with("$d/") }) }
+fn House.names(h: House, root: str, drawers: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let all: Vec<str> = [""]
+    all.append_cloned(drawers)
+    for t in h.things {
+        if t.at.root != root { continue }
+        for d in all {
+            if d != "" && !t.at.path.starts_with("$d/") { continue }
+            let rest = if d == "" { t.at.path.clone() } else { t.at.path[d.len() + 1..].clone() }
+            let first = rest.split("/")[0].clone()
+            let n = if d == "" { first } else { "$d/$first" }
+            if !out.contains(n) { out.push(n) }
+        }
+    }
+    out
+}
+fn House.videos(h: House, at: arrtery.Place) -> Hoard {
+    let out = Hoard {}
+    for e in h.list(at) ?? [] {
+        let path = if e.path == "" { at.path.clone() } else { "${at.path}/${e.path}" }
+        if is_video(path) && !h.is_dark(path) { out.videos.push(e.clone()) }
+    }
+    for d in h.dark { if d == at.path { out.dark.push("") } else if d.starts_with("${at.path}/") { out.dark.push(d[at.path.len() + 1..].clone()) } }
+    out
 }
 fn House.thing(h: House, at: arrtery.Place) -> Option<Thing> { h.things.find({ t => t.at == at }) }
 priv fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, over: bool, keep: bool) -> bool {
@@ -100,6 +129,8 @@ layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
         if stop { fail off() }
         std.sync.Shared.with_mutex(s) { mut h => h.list(at) }
     }
+    fn names(root: str, drawers: Vec<str>) -> Vec<str> { std.sync.Shared.with_mutex(s) { mut h => if h.away == root { [] } else { h.names(root, drawers) } } }
+    fn videos(at: arrtery.Place) -> Hoard { std.sync.Shared.with_mutex(s) { mut h => if h.away == at.root { Hoard {} } else { h.videos(at) } } }
     fn stat(at: arrtery.Place) -> Option<Entry> fails { arrtery.Snag } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, false) }
         if stop { fail off() }
@@ -164,8 +195,10 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
             true
         } }
     }
-    fn knows(at: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut h => if h.removed is .Some(kept) { kept } else { h.films.any({ f => f.place == at }) } } }
-    fn is_new(at: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut h => !h.films.any({ f => f.place == at }) && !h.asked.contains(at) } }
+    fn knows(at: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut h => if h.removed is .Some(kept) { kept } else { h.films.any({ f => f.place == at }) || h.seen.contains(at) } } }
+    fn is_new(at: arrtery.Place) -> bool { std.sync.Shared.with_mutex(s) { mut h => !h.films.any({ f => f.place == at }) && !h.asked.contains(at) && !h.filings.any({ f => !f.done && f.to == at }) } }
+    fn drawers(root: str) -> Vec<str> { ["Kids"] }
+    fn unread(root: str) -> Vec<Unread> { std.sync.Shared.with_mutex(s) { mut h => h.unread.clone() } }
     fn look_again(root: str) -> () { std.sync.Shared.with_mutex(s) { mut h => h.looks.push(root.clone()) } }
     fn is_welcome(order: OrderId) -> bool { std.sync.Shared.with_mutex(s) { mut h => h.is_welcome() } }
     fn give_up(filing: Filing) -> () fails { arrtery.Snag } {
@@ -534,6 +567,11 @@ fn House.take_killed(mut h: House, o: Order, may_move: bool, k: u64) -> bool {
     for _ in 0..3 { if h.take(o, "job", place("done", "job"), may_move, .None) is .Took { .. } { return killed } }
     false
 }
+fn House.on_books(h: House) -> Vec<str> {
+    let out = h.films.map({ f => "${f.place.path} ${f.units} ${f.bytes}" })
+    out.sort()
+    out
+}
 test "killed at any moment and started again, the end is the same" {
     for may_move in [true, false] { for replaces in [false, true] {
         let whole = a_house_with(if replaces { NAME } else { "elsewhere.mkv" }, [if replaces { u(101) } else { u(105) }])
@@ -548,7 +586,7 @@ test "killed at any moment and started again, the end is the same" {
             if !h.take_killed(o, may_move, k) { break }
             moments += 1
             assert h.at_root("tv") == calm.at_root("tv") && h.at_root("done") == calm.at_root("done")
-            assert h.films.map({ f => "${f.place.path} ${f.units} ${f.bytes}" }) == calm.films.map({ f => "${f.place.path} ${f.units} ${f.bytes}" })
+            assert h.on_books() == calm.on_books()
             assert h.tracks.len() == 1 && h.filings.all({ f => f.done })
         }
         assert moments >= 9
@@ -793,6 +831,7 @@ test "when another program gave the folder of a show another name, nothing is pu
     assert h.at_root("tv").len() == 1 && h.at_root("done") == ["job/H.S01E02.mkv"]
     // It was looked for and is nowhere: the owner has deleted all of it, and wants this one.
     h.films[0].absent = .Some(Absence { since: 5, looks: 1 })
+    h.things.retain({ t => t.at.root != "tv" })
     assert h.take(an_order([u(102)]), "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(102)]
 }
 test "what another program put there meanwhile is looked at before ours goes beside it" {
@@ -801,10 +840,68 @@ test "what another program put there meanwhile is looked at before ours goes bes
     h.put("done", "job/H.S01E02.mkv", 2 * GIG)
     h.put("done", "other/H.S01E03.mkv", 2 * GIG)
     let r = h.take(an_order([u(102)]), "job", place("done", "job"), true, .None)
-    assert r is .Stuck { snag } && snag.said.starts_with("“Harbour Lights - S01E02 - WEBDL-1080p.mkv” came into the folder of Harbour Lights meanwhile") && h.looks == ["tv"] && h.at_root("tv").len() == 2
+    assert r is .Stuck { snag } && snag.said.starts_with("“Harbour Lights - S01E02 - WEBDL-1080p.mkv” came into “Harbour Lights (2021)” meanwhile") && h.looks == ["tv"] && h.at_root("tv").len() == 2
     // It is no reason to wait with another episode.
     assert h.take(an_order([u(103)]), "other", place("done", "other"), true, .None) is .Took { units, .. } && units == [u(103)]
     // Once the owner was asked about it, nobody waits for the answer.
     h.asked = [place("tv", "Harbour Lights (2021)/Season 01/Harbour Lights - S01E02 - WEBDL-1080p.mkv")]
     assert h.take(an_order([u(102)]), "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(102)]
+}
+test "wherever it put it, and whatever it calls the folder" {
+    for (path, waits) in [
+        ("Harbour Lights (2021) {tvdb-1}/Season 1/a.S01E02.mkv", true), ("Harbour Lights/S01E02.mkv", true), ("Harbour.Lights.2021.S01E02.1080p-GRP/x.mkv", true), ("Harbour.Lights.S01E02.mkv", true), ("Kids/Harbour: Lights (2021)/S01E02.mkv", true)
+        // Another episode, another show, and a drawer that nobody has heard of.
+        ("Harbour Lights (2021) {tvdb-1}/Season 1/a.S01E04.mkv", false), ("Harbour Lights (2008)/S01E02.mkv", false), ("Harbour Nights (2021)/S01E02.mkv", false), ("Old/Harbour Lights (2021)/S01E02.mkv", false)
+    ] {
+        let h = a_house()
+        h.put("tv", path, 77)
+        h.put("done", "job/H.S01E02.mkv", 2 * GIG)
+        let r = h.take(an_order([u(102)]), "job", place("done", "job"), true, .None)
+        assert "$path ${r is .Stuck { .. }} ${h.looks}" == "$path $waits ${if waits { ["tv"].to_vec() } else { [] }}"
+        if !waits { continue }
+        assert h.at_root("done") == ["job/H.S01E02.mkv"]
+        // Seen and not recognised yet: there is nothing more to look for.
+        h.looks = []
+        h.seen = [place("tv", path)]
+        assert h.take(an_order([u(102)]), "job", place("done", "job"), true, .None) is .Stuck { .. } && h.looks == []
+    }
+}
+test "what cannot be read holds back only what may be in it" {
+    for (dark, known, waits) in [
+        ("Harbour Lights (2021)/Season 02", true, false), ("Harbour Lights (2021)/Season 2 (2022)", false, false), ("Harbour Lights (2021)/Extras/more", false, false), ("Harbour Lights (2008)", false, false)
+        ("Harbour Lights (2021)/Season 01", true, true), ("Harbour Lights (2021)/Season 1 (2021)", false, true), ("Harbour Lights {tvdb-1}", false, true), ("Harbour Lights (2021)/what", true, true)
+    ] {
+        let h = a_house_with("Harbour Lights (2021)/a.S01E01.mkv", [u(101)])
+        h.put("tv", "$dark/x.S02E07.mkv", 5)
+        h.dark = [dark.clone()]
+        if known { h.unread = [Unread { path: dark.clone(), go_on: false }] }
+        h.put("done", "job/H.S01E02.mkv", 2 * GIG)
+        let r = h.take(an_order([u(102)]), "job", place("done", "job"), true, .None)
+        let said = if r is .Stuck { snag } { snag.said.clone() } else { "" }
+        assert "$dark: $said" == "$dark: ${if waits { "It may be in “$dark” in your folder already, which arrtery cannot read. arrtery waits until it can." } else { "" }}"
+        // Nobody goes through all of a library again and again because of it.
+        assert "$dark ${h.looks.is_empty()}" == "$dark ${known || !waits}"
+        if !waits { continue }
+        // The owner picked this very copy, or said to go on.
+        let k = h.clone()
+        let picked = k.take(Order { chosen: true, ..an_order([u(102)]) }, "job", place("done", "job"), true, .None)
+        h.unread = [Unread { path: dark.clone(), go_on: true }]
+        assert "$dark ${picked is .Took { .. }} ${h.take(an_order([u(102)]), "job", place("done", "job"), true, .None) is .Took { .. }}" == "$dark true true"
+    }
+}
+test "what was only written down is thought through again: somebody may have brought it meanwhile" {
+    let h = a_house()
+    h.put("done", "job/H.S01E02.mkv", 2 * GIG)
+    h.put("done", "job/H.S01E02.en.srt", 5)
+    h.put("done", "job/H.S01E03.mkv", 2 * GIG)
+    let o = an_order([u(102), u(103)])
+    // The disk is full, or arrtery may only look, as soon as it is written down.
+    assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck { .. } && h.filings.len() == 3
+    h.put("tv", "Harbour Lights/S01E02.mkv", 77)
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Stuck { snag } && snag.said.contains("meanwhile") && h.at_root("tv") == ["Harbour Lights/S01E02.mkv"]
+    // It is known now. Only the other one is still wanted.
+    h.films.push(File { units: [u(102)], ..a_known(9, "Harbour Lights/S01E02.mkv", 77) })
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { units, .. } && units == [u(103)]
+    assert h.at_root("tv") == ["Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E03 - Part 3.mkv", "Harbour Lights/S01E02.mkv"]
+    assert h.filings.len() == 1 && h.filings[0].done
 }

@@ -98,6 +98,21 @@ class Unreadable(Neighbours):
         self.api("POST", "/api/questions/" + q["id"], {"go_on": True}, status=404)
 
 
+    def test_one_folder_of_a_show_that_cannot_be_read_keeps_nothing_else_from_its_place(self):
+        """Whatever may be in it waits, and the other seasons go on: also what is finished already."""
+        self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
+        show = next(d for d in os.listdir(self.tv) if d.startswith("Kettle"))
+        os.remove(next(os.path.join(self.tv, f) for f in self.on_disk(self.tv) if "S01E02" in f))
+        self.put(self.tv, show + "/Extras/more/x.mkv")
+        os.symlink("/nowhere/at/all", os.path.join(self.tv, show, "Season 05"))
+        self.shut(self.tv, show, "Season 02")
+        self.shut(self.tv, show, "Extras", "more")
+        self.look_again()
+        self.ready(self.ask_for("kettle-and-co", want="season", season=1), "1x02")
+        self.assertEqual({os.path.dirname(f) for f in self.on_disk(self.tv) if "S01E02" in f}, {show + "/Season 01"})
+        self.eventually(lambda: self.orders()["now"] == [])
+
+
 class Beside(Neighbours):
     def test_what_another_program_has_just_put_there_is_not_fetched(self):
         self.world("shelve", folder=self.tv, titles=["kettle-and-co"], kind="show")
@@ -140,6 +155,57 @@ class Beside(Neighbours):
         self.assertEqual(self.on_disk(self.films), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
         # And what was fetched for nothing does not stay behind.
         self.eventually(lambda: self.on_disk(self.usenet.folder) == [])
+
+    def on_the_way(self, *ids):
+        self.eventually(lambda: {o["title"]["id"] for o in self.orders()["now"]} == set(ids), what="all of them to be on their way")
+
+    def nothing_came_twice(self, *ids):
+        """Nothing is on its way any more, and what lies in the folders are the copies that others put there."""
+        self.eventually(lambda: self.orders()["now"] == [] and all(self.one(i)["status"] == "here" for i in ids), wait=90, what="the end of all of it")
+        self.assertEqual([f for f in self.on_disk(self.films) + self.on_disk(self.tv) if "-GRP" not in f], [])
+        self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] != "name"], [])
+
+    def theirs(self, folder, *paths):
+        for i, p in enumerate(paths):
+            self.put(folder, p, 100000 + i)
+
+    def eight(self, folder):
+        """A season as another program files it."""
+        return [folder + "/Kettle & Co - S01E{:02d} - x WEBDL-1080p-GRP.mkv".format(e) for e in range(1, 9)]
+
+    def test_nor_beside_what_somebody_keeps_in_a_folder_with_another_name(self):
+        """Both were asked for the same thing, and the other program was faster. It writes a number into the names of its folders,
+        leaves out the year, or cannot write a colon."""
+        self.usenet.set(seconds=6)
+        ids = [self.ask_for("copperwing"), self.ask_for("slow-thunder-2"), self.ask_for("kettle-and-co", want="season", season=1)]
+        self.on_the_way(*ids)
+        self.theirs(self.films, "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv", "Slow Thunder 2 Slightly Faster (2016)/Slow.Thunder.2.Slightly.Faster.2016.1080p-GRP.mkv")
+        self.theirs(self.tv, *self.eight("Kettle & Co (2009) {tvdb-1}/Season 1"))
+        self.nothing_came_twice(*ids)
+
+    def test_nor_when_arrtery_only_looked_meanwhile(self):
+        self.usenet.set(seconds=6)
+        id = self.ask_for("kettle-and-co", want="season", season=1)
+        self.on_the_way(id)
+        self.api("PUT", "/api/looking", {"only": True})
+        self.theirs(self.tv, *self.eight("Kettle & Co/Season 1"))
+        self.eventually(lambda: not self.usenet.queue() and self.usenet.history())
+        self.api("PUT", "/api/looking", {"only": False})
+        self.nothing_came_twice(id)
+
+    def test_a_second_way_to_what_is_there_is_no_news(self):
+        """Somebody sorts with links: one folder of a show lies elsewhere and two lead to it. When all is gone through one of them
+        is followed, and the other holds nothing back for ever."""
+        away = os.path.join(self.world.home, "elsewhere")
+        self.world("shelve", folder=away, titles=["kettle-and-co"], kind="show")
+        show = next(d for d in os.listdir(away) if d.startswith("Kettle"))
+        os.remove(next(os.path.join(away, f) for f in self.on_disk(away) if "S01E02" in f))
+        for f in (KETTLE, "Kettle and Co"):
+            os.symlink(os.path.join(away, show), os.path.join(self.tv, f))
+        self.look_again()
+        self.eventually(lambda: self.recognition()["known"] > 5)
+        self.ready(self.ask_for("kettle-and-co", want="season", season=1), "1x02")
+        self.assertEqual(len([f for f in self.on_disk(away) if "S01E02" in f]), 1)
 
     def test_copies_that_somebody_trades_are_no_question(self):
         """A season in sharper copies under other names, and one film that was really deleted."""
@@ -196,6 +262,24 @@ class Beside(Neighbours):
         self.ready(id, "1x08")
         new = [f for f in self.on_disk(self.tv) if f not in had]
         self.assertEqual([os.path.dirname(f) for f in new], ["Sable Junction (2022) {tvdb-1}/Season 1"], new)
+
+    def test_whatever_its_seasons_are_called(self):
+        """A year or a name behind the number, or nothing but a number. What comes goes to its season, and never into another one."""
+        self.usenet.set(seconds=1)
+        self.nobody_has("sable-junction")
+        id = self.ask_for("sable-junction")
+        folders = {1: "Season 1 (2022)", 2: "2"}
+        for s, folder in folders.items():
+            for e in range(1, 5):
+                self.put(self.tv, "Sable Junction (2022)/{}/Sable Junction - S{:02d}E{:02d}.mkv".format(folder, s, e), 100000 + 10 * s + e)
+        self.look_again()
+        self.eventually(lambda: self.units(id)["2x04"]["status"] == "here")
+        for s in folders:
+            self.world("posts/new", name="Sable.Junction.S0{}E05.1080p.WEB-DL.DDP5.1.H.264-LATE".format(s), title="sable-junction", units=["sable-junction/s0{}e05".format(s)], bytes=1900000000, posted="2026-06-01")
+        self.world("clock", advance="1h")
+        for s, folder in folders.items():
+            self.ready(id, "{}x05".format(s))
+            self.assertEqual([os.path.dirname(f) for f in self.on_disk(self.tv) if "S0{}E05".format(s) in f], ["Sable Junction (2022)/" + folder])
 
     def test_a_show_moves_to_where_another_program_goes_on_with_it(self):
         """arrtery brought the first one and has a folder for it. The other program does the rest in its own, and what comes after
