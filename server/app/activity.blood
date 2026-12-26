@@ -554,9 +554,10 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Ledg
         }
     } else if id.starts_with("b") {
         let on = a.go_on ?? { fail bad("go_on", "Say whether to go on.") }
-        if !store.answer_unread(rest, on)? { fail nobody }
+        // While something is asked the answer is to that. Otherwise it is what they think now of what they said before.
+        if !store.answer_unread(rest, on, !unread_folders()?.any({ q => q.id == id }))? { fail nobody }
         for name in [SEEK_NOW, SEEK_LATER] { Calls.wake(name) }
-        Bell.changed(["health"])
+        Bell.changed(["health", "folders"])
     } else if id.starts_with("n") {
         let n = number_from(rest) ?? { fail nobody }
         let q = store.asked_names()?.find({ x => x.id == n }) ?? { fail nobody }

@@ -799,6 +799,8 @@ impl Model {
                 // Which order brings which episode, for stopping it, and what it waits for.
                 self.load(asks::orders(), |m| &mut m.orders);
                 self.load(asks::questions(), |m| &mut m.questions);
+                // It may be in one that nobody can look into.
+                self.load(asks::folders(), |m| &mut m.folders);
             }
             Route::TitleQuality(id) => {
                 self.fetch_title(id);

@@ -384,6 +384,17 @@ fn unread_title() -> Says {
     film["unit"]["next_try"] = serde_json::Value::Null;
     Says::Body(200, film.to_string())
 }
+/// The same, and the owner said to wait.
+fn waiting_title() -> Says {
+    let Says::Body(status, film) = unread_title() else { unreachable!() };
+    Says::Body(
+        status,
+        film.replace(
+            "Only you can say whether to fetch it all the same.",
+            "arrtery waits until it can, as you said. In Settings, under your folders, you can say otherwise.",
+        ),
+    )
+}
 /// Only this one of the questions there can be.
 fn one_question(n: usize) -> Says {
     let all = example("questions.json");
@@ -792,6 +803,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("questions-spoilt", Route::Questions).with("GET /api/questions", one_question(5)),
         Scene::new("questions-unread", Route::Questions).with("GET /api/questions", one_question(6)),
         Scene::new("title-unread", Route::Title(31)).with("GET /api/questions", one_question(6)).with("GET /api/titles/31", unread_title()),
+        Scene::new("title-unread-waits", Route::Title(31)).with("GET /api/questions", Says::File("questions.none.json")).with("GET /api/folders", Says::File("folders.unread.json")).with("GET /api/titles/31", waiting_title()),
         Scene::new("questions-refused", Route::Questions)
             .with("GET /api/questions", one_question(2))
             .with("POST /api/questions/d3", Says::Body(503, r#"{"error":{"code":"away","said":"SABnzbd is not answering. Try again in a moment.","field":null}}"#.into()))
@@ -845,6 +857,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::new("settings-connect-source", Route::Setting(Corner::Connect(Role::Source))),
         Scene::new("settings-folders", Route::Setting(Corner::Folders)),
         Scene::new("settings-folders-away", Route::Setting(Corner::Folders)).with("GET /api/health", Says::File("health.trouble.json")).act(|m, _| m.desk.sure = Some("anew-shows".into())),
+        Scene::new("settings-folders-unread", Route::Setting(Corner::Folders)).with("GET /api/folders", Says::File("folders.unread.json")),
         Scene::new("settings-folders-pick", Route::Setting(Corner::Folders)).act(|m, _| m.pick(Kind::Film, None)),
         Scene::new("settings-quality", Route::Setting(Corner::Quality)).act(|m, _| {
             if let Some((tv, films)) = m.chosen_quality() {

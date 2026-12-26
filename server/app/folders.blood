@@ -2,7 +2,18 @@
 namespace app
 
 @derive(std.Json, Eq, Show) struct Folders { tv: Option<Folder>, films: Option<Folder> }
-@derive(std.Json, Eq, Show) struct Folder { path: str, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<str> }
+@derive(std.Json, Eq, Show) struct Folder { path: str, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<str>, unread: Option<UnreadIn> = .None }
+/// What is in it and cannot be read: the first ones, and how many. `go_on`: what the owner said about fetching what may be in there,
+/// which they may say otherwise at any time. `.None`: nobody was asked, or has answered.
+@derive(std.Json, Eq, Show) struct UnreadIn { folders: Vec<str>, count: u64, said: str, go_on: Option<bool> }
+const MOST_UNREAD: u64 = 50
+fn unread_in(id: str) -> Option<UnreadIn> needs { native.Db } fails { native.DbTrouble } {
+    let all = store.unread(id)?
+    if all.is_empty() { return .None }
+    let (yes, no) = (all.any({ u => u.answer == .Some(true) }), all.any({ u => u.answer == .Some(false) }))
+    let paths = all.map({ u => u.path.clone() })
+    .Some(UnreadIn { folders: paths.slice(0, std.num.min(paths.len(), MOST_UNREAD)), count: paths.len(), said: blind_said(id, paths, yes), go_on: if no { .Some(false) } else if yes { .Some(true) } else { .None } })
+}
 
 fn Seen.folder(s: Seen) -> Folder {
     Folder { path: s.path.clone(), there: s.there, writable: s.writable, free_bytes: s.free, videos: s.videos, counting: s.counting, said: if s.said.is_empty() { .None } else { .Some(s.said.clone()) } }
@@ -18,6 +29,7 @@ pub fn folders() -> http.Response needs { native.Db, Roots } fails { native.DbTr
         if Roots.watched(r.id, r.path) is .None { Roots.settle(r.id, r.path, PATIENCE_MS) }
         // Nobody could look yet, which a disk that hangs from the start can do.
         let f = (Roots.seen(r.id, r.path) ?? Seen { path: r.path.clone(), there: false, videos: r.videos, said: "arrtery is still waiting for this disk to answer." }).folder()
+        f.unread = unread_in(r.id)?
         if r.id == "tv" { out.tv = .Some(f) } else { out.films = .Some(f) }
     }
     answer(out)
@@ -220,7 +232,7 @@ fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.D
             .Some(x) => .Some(snag_said(x))
             // Whoever went through all of it knows more than whoever looked in at the door.
             .None => if look is .Some(l) && l.away != "" { .Some(SnagSaid { cause: "storage", said: l.away.clone(), until: .None }) }
-                else if look is .Some(l) && l.blind > 0 { .Some(SnagSaid { cause: "storage", said: blind_said(r.id, store.blinds(r.id)?, store.unread(r.id)?.any({ u => u.answer == .Some(true) })), until: .None }) }
+                else if look is .Some(l) && l.blind > 0 && unread_in(r.id)? is .Some(u) { .Some(SnagSaid { cause: "storage", said: u.said.clone(), until: .None }) }
                 else if s.full { full_now(r.id)? }
                 else if s.said.is_empty() { .None } else { .Some(SnagSaid { cause: "setup", said: s.said.clone(), until: .None }) }
         }
