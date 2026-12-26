@@ -323,7 +323,8 @@ fn pick_show(g: Guess, found: Vec<Hopeful>) -> Pick {
     for i in 0..found.len() { match kinship(found[i], g) {
         .Exactly | .Article => called.push(i)
         .Alike => alike.push(i)
-        .Not => if found[i].vouched { alike.push(i) }
+        // The list found it by this name, so it may go by it somewhere.
+        .Not => if found[i].vouched || (found[i].like is .Some(l) && l.proves() && l.same >= 3) { alike.push(i) }
     } }
     // Whose episodes are called like this is no question any more, whatever its own name is.
     for group in [called.clone(), alike.clone()] {
@@ -414,13 +415,18 @@ pub fn worth_asking(kind: arrtery.Kind, g: Guess, found: Vec<Hopeful>) -> Option
         let set = if called.is_empty() { likely_of(p).slice(0, std.num.min(likely_of(p).len(), MOST_ELSEWHERE)) } else if g.year is .None { [] } else { called.filter({ i => year_of(found[i], g) is .Exact | .Near | .Unsaid }) }
         return set.find({ i => !found[i].looked })
     }
+    // Whom a media server named may be the one, or may show that a name is not enough.
+    if found.find_index({ h => h.vouched && !h.looked }) is .Some(i) { return .Some(i) }
     if p is .Sure { at } {
         if !found[at].looked { return .Some(at) }
         let sure = found[at].like is .Some(l) && l.proves() && l.same >= 3
         let dated = year_of(found[at], g) == .Exact && called.count({ i => year_of(found[i], g) == .Exact }) == 1
         if sure || dated { return .None }
-        // Another one of the name may fit better still.
-        return called.find({ i => !found[i].looked && !(g.country != "" && found[i].country != "" && found[i].country != g.country) })
+        // Another one of the name may fit better still, or one with a longer name, when the videos say names that this one does not know.
+        if called.find({ i => !found[i].looked && !(g.country != "" && found[i].country != "" && found[i].country != g.country) }) is .Some(i) { return .Some(i) }
+        if !(found[at].like is .Some(l) && l.near + l.other >= 2 && !l.proves()) { return .None }
+        for i in 0..found.len() { if !found[i].looked && kinship(found[i], g) == .Alike { return .Some(i) } }
+        return .None
     }
     if called.find({ i => !found[i].looked }) is .Some(i) { return .Some(i) }
     for i in 0..found.len() { if !found[i].looked && (found[i].vouched || kinship(found[i], g) == .Alike) { return .Some(i) } }

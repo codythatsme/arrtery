@@ -135,6 +135,12 @@ pub fn owner_says(root: str, folder: str, name: str, title: core.TitleId, now: u
     let _ = native.run(sql"INSERT INTO owner_said(root, folder, name, title, at) VALUES ($root, $folder, $name, ${title.n}, $now) ON CONFLICT(root, folder, name) DO UPDATE SET title = excluded.title, at = excluded.at")?
 }
 
+/// And which one that was, as long as we have it.
+pub fn owner_title(root: str, folder: str, name: str) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
+    let found = native.column<u64>(sql"SELECT o.title FROM owner_said o JOIN title t ON t.id = o.title WHERE o.root = $root AND o.folder = $folder AND o.name = $name AND t.removed IS NULL")?
+    if found.get_cloned(0) is .Some(n) { .Some(core.TitleId { n }) } else { .None }
+}
+
 // ---- what was put to the wrong title
 
 /// Shows with videos that nobody but arrtery has put there, from this number on: the owner has neither asked for them, nor said

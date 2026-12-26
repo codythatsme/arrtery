@@ -140,6 +140,18 @@ class Plex(MediaServer):
         one = self.plex("/library/sections/2/all", type=4, **{"show.title": "kettle", "season.index": 2, "episode.index": 3})["Metadata"]
         self.assertEqual([(e["parentIndex"], e["index"]) for e in one], [(2, 3)])
 
+    def test_a_list_has_the_numbers_of_others_only_for_who_asks(self):
+        ids = lambda **q: [f.get("Guid") for f in self.plex("/library/sections/1/all", type=1, **q)["Metadata"]]
+        self.assertEqual(set(map(bool, ids())), {False})
+        self.assertIn([{"id": "imdb://tt99000010"}, {"id": "tmdb://9000010"}, {"id": "tvdb://8900010"}], ids(includeGuids=1))
+
+    def test_its_owner_can_say_what_something_is(self):
+        """The folder is called like another show, and somebody has put that right."""
+        self.control("files", folder=self.tv, title="riksby", **{"as": "The Ward/Season {s}/{e:02d}.mkv"})
+        self.control("library", scan=True, takes={os.path.join(self.tv, "The Ward"): "riksby"})
+        shows = {e["grandparentTitle"] for e in self.plex("/library/sections/2/all", type=4)["Metadata"] if "/The Ward/" in e["Media"][0]["Part"][0]["file"]}
+        self.assertEqual(shows, {"Riksby"})
+
     def test_the_credits_are_only_told_to_who_asks(self):
         key = self.plex("/library/sections/1/all")["Metadata"][0]["key"]
         self.assertNotIn("Marker", self.plex(key)["Metadata"][0])

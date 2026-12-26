@@ -159,6 +159,10 @@ _Avoid_: import
 Videos in one folder of a Root that arrtery has not put to a Title yet.
 _Avoid_: unmapped, import candidate
 
+**Claim**:
+What a Media Server takes a video for. It is evidence for whoever recognises it, and never outweighs what the Owner said.
+_Avoid_: match, metadata
+
 **Suspect**:
 A File that could not be seen last time. It is not treated as deleted.
 _Avoid_: missing

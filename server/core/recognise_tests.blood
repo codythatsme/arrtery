@@ -279,3 +279,28 @@ test "whatever is on a disk, every video is in one band and no other" {
         fine
     }
 }
+
+test "numbers that somebody wrote down beside a video" {
+    let kodi = "<?xml version=\"1.0\"?>\n<movie><title>Ember</title><uniqueid type=\"imdb\">tt0099001</uniqueid><uniqueid type=\"TMDB\" default=\"true\"> 55 </uniqueid></movie>"
+    let show = "<tvshow><title>Harbour Lights</title><tvdbid>456</tvdbid><tmdbid></tmdbid><id>456</id></tvshow>"
+    let release = "== EMBER ==\r\nhttp://www.imdb.com/title/tt0099001/ and again https://imdb.com/title/tt0099001?ref=x\r\nhttps://www.themoviedb.org/movie/55-ember"
+    for (text, film, shows) in [
+        (kodi, "imdb=tt0099001 tmdb=55", ""), (show, "", "tvdb=456"), (release, "imdb=tt0099001 tmdb=55", "imdb=tt0099001"), ("<movie><id>tt0099001</id></movie>", "imdb=tt0099001", "")
+        // One about an episode has the numbers of that, and one about two films is about neither.
+        ("<episodedetails><uniqueid type=\"tvdb\">9</uniqueid></episodedetails>", "", ""), ("imdb.com/title/tt0099001 imdb.com/title/tt0099002", "", ""), ("<movie><tmdbid>0</tmdbid><imdbid>none</imdbid></movie>", "", ""), ("imdb.com/title/", "", ""), ("<movie", "", ""), ("", "", "")
+    ] {
+        assert "$text: ${noted(.Film, text)}" == "$text: $film"
+        assert "$text: ${noted(.Show, text)}" == "$text: $shows"
+    }
+}
+fn noted(kind: arrtery.Kind, text: str) -> str {
+    let all = ids_in_note(kind, text).map({ p => "${p.key}=${p.value}" })
+    all.sort()
+    std.text.join(all, " ")
+}
+test "what a folder calls its title is its name in there" {
+    assert names_here(.Show, on_disk(["KWB Harbour/S1/KWB Harbour - S01E01.mkv", "KWB Harbour/S1/KWB Harbour - S01E02.mkv"])) == ["KWB Harbour"]
+    // Most of them have a name of their own, and one is a stray.
+    assert std.text.join(names_here(.Show, on_disk(["Hafen/Harbour.S01E01.mkv", "Hafen/Harbour.S01E02.mkv", "Hafen/Hafen.S01E04.mkv", "Hafen/Tin.Orchard.S01E03.mkv"])), ", ") == "Hafen"
+    assert std.text.join(names_here(.Show, on_disk(["Hafen/Harbour.S01E01.mkv", "Hafen/Harbour.S01E02.mkv"])), ", ") == "Hafen, Harbour"
+}

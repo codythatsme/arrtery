@@ -2,7 +2,9 @@
 import struct
 import threading
 import time
+import unicodedata
 import unittest
+import urllib.parse
 
 from case import WorldCase
 
@@ -28,6 +30,18 @@ class Tmdb(WorldCase):
         self.assertEqual({(x["name"], x["origin_country"][0], x["first_air_date"][:4]) for x in s["results"]}, {("The Glass Parish", "GB", "2008"), ("The Glass Parish", "US", "2021")})
         self.assertEqual({x["media_type"] for x in self.tmdb("/search/multi", query="slow thunder")["results"]}, {"movie"})
         self.assertEqual(self.tmdb("/search/movie", query="no such thing at all"), {"page": 1, "results": [], "total_pages": 1, "total_results": 0})
+
+    def test_two_films_of_one_name_and_one_year(self):
+        both = self.tmdb("/search/movie", query="The Glass Orchard", year=2016)["results"]
+        self.assertEqual([(f["title"], f["release_date"][:4], f["vote_count"]) for f in both], [("The Glass Orchard", "2016", 21000), ("The Glass Orchard", "2016", 3)])
+        self.assertEqual([self.tmdb("/movie/{}".format(f["id"]))["runtime"] for f in both], [116, 9])
+        # Of a name that many have only a page comes, and the year finds the rest.
+        moss = self.tmdb("/search/movie", query="Moss")
+        self.assertEqual((moss["total_pages"], len(moss["results"]), "1977" in {f["release_date"][:4] for f in moss["results"]}), (2, 20, False))
+        self.assertEqual(self.tmdb("/search/movie", query="Moss", year=1977)["total_results"], 1)
+
+    def test_a_name_with_its_accents_apart_is_not_found(self):
+        self.assertEqual([self.tmdb("/search/movie", query=unicodedata.normalize(how, "Déjà Lune"))["total_results"] for how in ("NFC", "NFD")], [1, 0])
 
     def test_a_foreign_film(self):
         f = self.tmdb("/search/movie", query="鯨の郵便局")["results"][0]
@@ -109,6 +123,23 @@ class Tvmaze(WorldCase):
         self.assertEqual(found[0]["show"]["name"], "The Tidewater Office")
         self.assertLess(found[0]["score"], 1)
         self.assertEqual({s["show"]["premiered"][:4] for s in self.maze("/search/shows?q=the+glass+parish")}, {"2008", "2021"})
+
+    def test_a_search_is_as_particular_as_the_real_one(self):
+        """What the real one answered on 26 December 2026, with other names. Its page only says that it forgives typos."""
+        found = lambda q: [(s["show"]["name"], (s["show"]["premiered"] or "")[:4]) for s in self.maze("/search/shows?q=" + urllib.parse.quote_plus(q))]
+        moss = [("K.T. Moss", "2018")]
+        self.assertEqual([found(q) for q in ("K.T. Moss", "KT Moss", "K T Moss")], [moss, moss, []])
+        lamps = [("Aunt Ida's Guild of L.A.M.P.S.", "2013")]
+        self.assertEqual([found("Aunt Ida's Guild of " + q) for q in ("L.A.M.P.S", "LAMPS", "L A M P S")], [lamps, lamps, []])
+        pier = [("Regatta 9: Race to the Pier", "2019")]
+        self.assertEqual([found(q) for q in ("Regatta 9 Race to the Pier", "Regatta 9: Race to the Pier", "Regatta 9 - Race to the Pier")], [pier, pier, []])
+        self.assertEqual((found("Umbrella Slayer Kasa no Yaiba"), found("Umbrella Slayer: Kasa no Yaiba"), found("Umbrella Slayer")), ([], [], [("Umbrella Slayer", "2019")]))
+        self.assertEqual((found("Lamp Street US"), sorted(found("Lamp Street"))), ([], [("Lamp Street", "2012"), ("Lamp Street", "2019")]))
+        self.assertEqual((found("KWB Ruthless Gardeners"), found("Ruthless Gardeners")), ([], [("Ruthless Gardeners", "2020")]))
+        # The other names count as well, and a longer one is found by its beginning.
+        self.assertEqual(found("The Clock House"), [("La Casa del Reloj", "2020")])
+        self.assertEqual({n for n, _ in found("The Attic")}, {"The Attic", "The Attic of Fernside House", "The Attic of Marsh Manor"})
+        self.assertEqual(found("Riksby")[0], ("Riksby", "1994"))
 
     def test_lookup_is_a_redirect_that_stays_here(self):
         a = self.ask("/at/api.tvmaze.com/lookup/shows?thetvdb=8900001")

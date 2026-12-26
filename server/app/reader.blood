@@ -251,7 +251,7 @@ fn by_claims(v: core.Volume, n: store.Newcomer, mut odd: Vec<(str, str)>) -> Vec
 /// are called as those of that one. Answers which videos were dealt with.
 fn part_off(n: store.Newcomer, kind: arrtery.Kind, v: core.Volume, odd: Vec<(str, str)>) -> Vec<str> needs { native.Db, Catalogues, Slips, Now } fails { native.DbTrouble, arrtery.Snag } {
     let out: Vec<str> = []
-    if kind == .Film || odd.len() < ENOUGH_FOR_A_SEASON { return out }
+    if kind == .Film || odd.len() < ENOUGH_FOR_A_SEASON || n.told is .Some(_) || store.owner_title(n.root, n.folder, n.name)? is .Some(_) { return out }
     let some = n.videos.filter({ e => odd.any({ o => o.0 == e.path }) })
     let sayings = core.sayings_of(some)
     let seasons: Vec<u32> = []
@@ -294,6 +294,7 @@ fn whose(n: store.Newcomer, kind: arrtery.Kind) -> Option<core.TitleId> needs { 
         store.ask_newcomer(n.id, "The list does not know that one any more.", [], Now.seconds())?
         return .None
     }
+    if store.owner_title(n.root, n.folder, n.name)? is .Some(t) { return .Some(t) }
     let sayings = core.sayings_of(n.videos)
     if n.name == "" && store.title_in_folder(n.root, n.folder)? is .Some(t) && !stands_apart(t, n.root, n.folder, sayings)? { return .Some(t) }
     if beside_them(n)? is .Some(t) && !stands_apart(t, n.root, n.folder, sayings)? { return .Some(t) }
@@ -316,7 +317,8 @@ fn stands_apart(t: core.TitleId, root: str, folder: str, sayings: Vec<core.Sayin
     let there = f.around.files.filter({ x => x.place.root == root && x.place.path.starts_with("$folder/") })
     core.liken(f.units, core.sayings_of(there.map({ x => core.Entry { path: x.place.path.clone(), bytes: x.bytes } }))).proves()
 }
-/// The title of whatever lies beside each of them, where a folder has several and each a folder in it.
+/// The title of whatever lies beside each of them, where a folder has several and each a folder in it, such as a season. What lies
+/// loose among others says nothing about them.
 fn beside_them(n: store.Newcomer) -> Option<core.TitleId> needs { native.Db } fails { native.DbTrouble } {
     let one: Option<core.TitleId> = .None
     let seen: Vec<str> = []
@@ -324,6 +326,7 @@ fn beside_them(n: store.Newcomer) -> Option<core.TitleId> needs { native.Db } fa
         let f = core.folder_of(v.path)
         if seen.contains(f) { continue }
         seen.push(f.clone())
+        if f == n.folder || !f.starts_with("${n.folder}/") { return .None }
         let .Some(t) = store.title_in_folder(n.root, f)? else { return .None }
         if one is .Some(o) && o != t { return .None }
         one = .Some(t)
@@ -362,7 +365,8 @@ fn bring_in(name: arrtery.Name, g: core.Guess, home: Option<arrtery.Place>, foun
     let .Some(f) = facts else { return .None }
     // It may be ours under a number that only the catalogue knew.
     if store.title_by_ids(name.kind, f.name.ids)? is .Some(t) { return .Some(t) }
-    let others = if found.is_empty() { Catalogues.search(name.kind, f.name.title)? } else { found.clone() }
+    // What was found by another name says nothing about who else has this one.
+    let others = if found.is_empty() || !core.same_name(f.name.title, g.title) { Catalogues.search(name.kind, f.name.title)? } else { found.clone() }
     let now = Now.seconds()
     let ids = if g.ids.is_empty() { name.ids.clone() } else { g.ids.clone() }
     let id = store.add_title(store.NewTitle { kind: name.kind, lead: lead.clone(), name: g.title.clone(), year: g.year, ids, home: home.clone() }, now)?
@@ -377,6 +381,7 @@ const WEIGHED: str = "recognition.weighed"
 const WEIGHED_AT_ONCE: u64 = 20
 /// Shows whose videos are all called otherwise than their episodes: a name was all that was gone by. True: go on at once.
 fn weigh_again(mut r: Reading) -> bool needs { native.Db, Catalogues, Slips, Errands, Doings, Bell, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    if (store.setting(PAUSED)? ?? "") != "" { return false }
     let bits = (store.setting(WEIGHED)? ?? "").split(" ")
     let same = bits.len() == 2 && bits[0] == "$RULES"
     if (same && bits[1] == "done") || Now.seconds() < r.shows.until { return false }

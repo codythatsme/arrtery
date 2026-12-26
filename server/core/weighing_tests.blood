@@ -98,6 +98,8 @@ test "of shows with one name it is the one whose episodes are called like that" 
     only.push(a_show_like("The Glass Parish of Fernside", 2018, "US", ALIKE))
     only.push(a_show_like("The Glass Parish Bake Sale", 2011, "US", UNLIKE))
     assert taken(pick(.Show, g, only)) == "1"
+    // It may have another name altogether, and then it takes more than one episode.
+    assert taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", ALIKE)])) == "0" && taken(pick(.Show, g, [a_show_like("Laternengasse", 2018, "DE", Likeness { same: 1, there: 1 })])).starts_with("No show is called exactly")
     // Without anything to compare its name has to do, as long as there is one.
     assert taken(pick(.Show, g, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish of Fernside", 2018, "US", MUTE)])) == "0"
     assert taken(pick(.Show, g, [a_show_like("The Glass Parish", 2008, "GB", MUTE), a_show_like("The Glass Parish", 2021, "US", MUTE)])) == "There are 2 shows called “The Glass Parish”. [0, 1]"
@@ -152,4 +154,31 @@ test "of two films with one name and one year it is the one that everybody knows
     assert !is_of_length(8_000_000_000, 11, .Some(.P1080)) && is_of_length(8_000_000_000, 104, .Some(.P1080)) && !is_of_length(20_000_000, 104, .None) && is_of_length(700_000_000, 95, .None)
     // One year off is nothing when no other of the name is near.
     assert taken(pick(.Film, Guess { title: "Ember", year: .Some(2018) }, [known(1, 5), a_hopeful("Ember", 1981, "9")])) == "0"
+}
+
+test "a season that is a show of its own is found by its names, and the rest of it by the numbers they show" {
+    let list = a_list(["Pilot", "The Boat", "Salt", "Gulls"])
+    let said = sayings_of(on_disk(["Harbour/S02E01 - Pilot.mkv", "Harbour/S02E02 - The Boat.mkv", "Harbour/S02E03.mkv", "Harbour/S02E09.mkv"]))
+    assert units_of_season(list, said).map({ u => if u is .Some(x) { x.n } else { 0 } }) == [1, 2, 3, 0]
+    // Where the numbers do not go together with the names, only the names count.
+    assert units_of_season(list, sayings_of(on_disk(["Harbour/S02E04 - The Boat.mkv", "Harbour/S02E03.mkv"]))).map({ u => if u is .Some(x) { x.n } else { 0 } }) == [2, 0]
+    assert years_of(list) == [2021]
+}
+fn bare_show(title: str, year: u32) -> Hopeful { Hopeful { like: .None, ..a_show_like(title, year, "", MUTE) } }
+fn a_looked_one(title: str, year: u32, like: Likeness) -> Hopeful { Hopeful { looked: true, ..a_show_like(title, year, "", like) } }
+test "the list is asked for no more than may settle something" {
+    let g = Guess { title: "Lamp Street" }
+    // The only one is looked at as well, because it may be the wrong one, and then no other.
+    assert worth_asking(.Show, g, [bare_show("Lamp Street", 2012), bare_show("Lamp Street of Fernside", 2018)]) == .Some(0)
+    assert worth_asking(.Show, g, [a_looked_one("Lamp Street", 2012, ALIKE), bare_show("Lamp Street of Fernside", 2018)]) is .None && worth_asking(.Show, g, [a_looked_one("Lamp Street", 2012, MUTE), bare_show("Lamp Street of Fernside", 2018)]) is .None
+    assert worth_asking(.Show, g, [a_looked_one("Lamp Street", 2012, UNLIKE), bare_show("Lamp Street of Fernside", 2018)]) == .Some(1)
+    // Its episodes have names that say neither yes nor no, so another one may know them.
+    assert worth_asking(.Show, g, [a_looked_one("Lamp Street", 2012, Likeness { near: 6, there: 6 }), bare_show("Lamp Street of Fernside", 2018)]) == .Some(1)
+    // With the year only the one from then.
+    assert worth_asking(.Show, Guess { title: "Lamp Street", year: .Some(2019) }, [bare_show("Lamp Street", 2012), a_looked_one("Lamp Street", 2019, MUTE)]) is .None
+    // A film with its name and its year needs no look, and two of them do.
+    assert worth_asking(.Film, Guess { title: "Ember", year: .Some(2017) }, [a_hopeful("Ember", 2017, "1"), a_hopeful("Ember", 1981, "2")]) is .None && worth_asking(.Film, Guess { title: "Ember", year: .Some(2017) }, [a_hopeful("Ember", 2017, "1"), a_hopeful("Ember", 2017, "2")]) == .Some(0)
+    let many: Vec<Hopeful> = []
+    for i in 0u32..20 { many.push(if i < 8 { a_looked_one("Lamp Street", 1990 + i, MUTE) } else { bare_show("Lamp Street", 1990 + i) }) }
+    assert worth_asking(.Show, g, many) is .None
 }
