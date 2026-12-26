@@ -177,8 +177,9 @@ class MockServer:
         # With what is wrong with it, because then it is another video.
         key = (post.id, post.trouble)
         if key not in self._hashes:
-            name, data = next((n, d) for n, d in post.files() if n.endswith(".mkv"))
-            self._hashes[key] = (video.moviehash(data), video.moviehash(data, post.sizes().get(name, 0)))
+            files = post.files()
+            name, data = next((n, d) for n, d in files if n.endswith(".mkv"))
+            self._hashes[key] = (video.moviehash(data), video.moviehash(data, post.sizes(files).get(name, 0)))
         return self._hashes[key]
 
     def person(self, key):
