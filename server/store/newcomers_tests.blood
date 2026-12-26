@@ -258,6 +258,19 @@ test "what the owner said about a video goes with it when its folder gets anothe
         } }
     }
 }
+test "what the owner said about a video that is gone is not said of another one that happens to be as large" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let _ = library()?
+        let _ = look_at("films", 10, seen(["Ember (2017)/film.mkv|900", "Other/x.mkv|70"]))?
+        native.run(sql"UPDATE newcomer SET isnt = '[{\"key\":\"list\",\"value\":\"7\"}]', asked = 11 WHERE folder = 'Ember (2017)'")?
+        let _ = look_at("films", 20, seen(["Other/x.mkv|70"]))?
+        let _ = look_at("films", 30, seen(["Other/x.mkv|70", "Slow Thunder (2013)/what we had.mkv|900"]))?
+        assert native.value<str>(sql"SELECT isnt FROM newcomer WHERE folder = 'Slow Thunder (2013)'")? == "[]" && native.value<u64>(sql"SELECT count(*) FROM newcomer_gone")? == 1
+        // With its own name it is the same one, however long that took.
+        let _ = look_at("films", 40, seen(["Other/x.mkv|70", "Slow Thunder (2013)/what we had.mkv|900", "Embers/film.mkv|900"]))?
+        assert native.value<str>(sql"SELECT isnt FROM newcomer WHERE folder = 'Embers'")? != "[]" && native.value<u64>(sql"SELECT count(*) FROM newcomer_gone")? == 0
+    } }
+}
 test "what is put back while the folders are gone through is there, and is asked about" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
