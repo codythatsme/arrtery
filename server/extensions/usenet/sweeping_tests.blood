@@ -228,26 +228,56 @@ test "a program beside the film that a share does not let go of at once holds no
         assert "${o.said}: ${std.text.join(o.names, ", ")}" == "done: $WHERE_IT_GOES" && "$took s, ${took < 25}" == "$took s, true"
     } }
 }
-/// A list that somebody put there by hand, which the disk does not let go of at once. Answers what there is of it after one look.
-fn by_hand(refusals: u64) -> str needs { std.sys.Clock, std.tasks.Tasks } {
-    let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
-    let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
-    std.sync.Shared.with_mutex(disk) { mut d => { d.keeps = [("add/", refusals)] } }
-    let said: str = provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } {
-        try {
-            let s = arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "$BY_HAND/Paper Lanterns.nzb" }, 0)?
-            arrtery.Bench.write(s, 0, body)?
-            arrtery.Bench.close(s)
-            "${arrtery.Grabber.look()?.jobs.len()} jobs"
-        } catch { arrtery.Snag { said, .. } => said.clone() }
-    } }
-    let lists = std.sync.Shared.with_mutex(disk) { mut d => d.names().count({ n => n.starts_with("Work/add/") }) }
-    std.sync.Shared.release_mutex(move room)
-    std.sync.Shared.release_mutex(move disk)
-    "$said, $lists lists"
+/// Somebody puts a list there by hand.
+fn lay_list(body: Vec<u8>) needs { arrtery.Bench } fails { arrtery.Snag } {
+    let s = arrtery.Bench.open(arrtery.Spot { shelf: .Work, path: "$BY_HAND/Paper Lanterns.nzb" }, 0)?
+    arrtery.Bench.write(s, 0, body)?
+    arrtery.Bench.close(s)
+}
+/// What there is of it after one look.
+fn seen_of_lists(disk: std.sync.Shared<std.sync.Mutex<arrtery.PretendDisk>>) -> str needs { arrtery.Grabber } fails { arrtery.Snag } {
+    let jobs = arrtery.Grabber.look()?.jobs.len()
+    "$jobs jobs, ${std.sync.Shared.with_mutex(disk) { mut d => d.names().count({ n => n.starts_with("Work/add/") }) }} lists"
 }
 test "a list that somebody put there by hand goes, also when the disk does not let go of it at once" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { assert by_hand(2) == "1 jobs, 0 lists" }
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
+        std.sync.Shared.with_mutex(disk) { mut d => { d.keeps = [("add/", 2)] } }
+        let said: str = provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { try { lay_list(body)?; seen_of_lists(disk)? } catch { arrtery.Snag { said, .. } => said.clone() } } }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert said == "1 jobs, 0 lists"
+    }
+}
+test "a list that somebody put there by hand and still has open is fetched once, and holds nothing up" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(20) } {
+        let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.PretendDisk.new()))
+        let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(9_000, 1))], 3_000, OLD) }
+        let id = "hand-${std.hash.crc32(body)}"
+        has_open(disk, ["add/"])
+        let seen: Vec<str> = []
+        provide { News(room), arrtery.Bench.Pretend(disk) } { provide { Usenet(servers([]), "/work") } { scope {
+            let work = fork { arrtery.Grabber.work() }
+            try {
+                lay_list(body)?
+                seen.push(until_settled(id, 4_000)?)
+                seen.push(seen_of_lists(disk)?)
+                // They take away what came, and the list is still there.
+                for f in arrtery.Grabber.files(id)? { arrtery.Bench.remove(arrtery.Spot { shelf: .Work, path: f.name.clone() })? }
+                for _ in 0..2u64 { seen.push(seen_of_lists(disk)?) }
+                has_open(disk, [])
+                seen.push(seen_of_lists(disk)?)
+                // Whoever puts it there once more wants it once more.
+                lay_list(body)?
+                seen.push(seen_of_lists(disk)?)
+            } catch { arrtery.Snag { said, .. } => seen.push(said.clone()) }
+            std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
+        } } }
+        std.sync.Shared.release_mutex(move room)
+        std.sync.Shared.release_mutex(move disk)
+        assert std.text.join(seen, "; ") == "done; 1 jobs, 1 lists; 0 jobs, 1 lists; 0 jobs, 1 lists; 0 jobs, 0 lists; 1 jobs, 0 lists"
+    } }
 }
 test "one that failed is fetched again, though what there was of it cannot be deleted" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
