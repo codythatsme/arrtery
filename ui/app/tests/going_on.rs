@@ -5,7 +5,7 @@ mod common;
 
 use arrtery_app::api::asks::Method;
 use arrtery_app::api::types::*;
-use arrtery_app::model::{Model, Route, Whose};
+use arrtery_app::model::{Corner, Model, Route, Whose};
 use arrtery_app::proof::{self, NOW, PHONE, Says, Stage, settle};
 use common::*;
 use rune::{Env, Key, Runtime, TextEdit};
@@ -175,6 +175,31 @@ fn the_page_of_a_title_asks_for_its_password_as_well() {
     press_starting(&mut rt, "button", "Episode 5, A Ship Without Lights");
     press(&mut rt, "button", "Give the password: episode 5");
     see(&rt, "What is the password?");
+}
+
+/// What they said about folders that cannot be read is not for ever. The page of a film that waits for one leads to where the
+/// folders are, and there the other answer is.
+#[test]
+fn whoever_said_to_wait_for_a_folder_may_think_otherwise() {
+    let waits = |f: &mut serde_json::Value| {
+        f["said"] = "It may be in “Kids” in your folder, which arrtery cannot read. arrtery waits until it can.".into()
+    };
+    let stage = Stage::new(&[
+        ("GET /api/titles/31", with("title.wanted.json", waits)),
+        ("GET /api/questions", Says::File("questions.none.json")),
+        ("GET /api/folders", Says::File("folders.unread.json")),
+        ("POST /api/questions/bfilms", Says::File("done.json")),
+    ]);
+    let mut rt = open(&stage, Route::Title(31));
+    press(&mut rt, "button", "Look at the folders");
+    assert_eq!(rt.state.route, Route::Setting(Corner::Folders));
+    see(&rt, "Nothing that may be in it is fetched, and arrtery tries again by itself.");
+    stage.say("GET /api/folders", with("folders.unread.json", |f| f["films"]["unread"]["go_on"] = true.into()));
+    press(&mut rt, "button", "Fetch it all the same: Films");
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": true})));
+    // And back again.
+    press(&mut rt, "button", "Wait until it can be read: Films");
+    assert_eq!(body(&stage, Method::Post), ("/api/questions/bfilms".into(), json!({"go_on": false})));
 }
 
 /// A film may lie in a folder that nobody can look into, and its page leads to the question about that.

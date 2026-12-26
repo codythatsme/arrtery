@@ -86,12 +86,21 @@ class Unreadable(Neighbours):
         self.world("clock", advance="2m")
         self.eventually(lambda: self.units(id)[""]["status"] == "here", wait=40)
         self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], [])
-        # Shut again, with something else that is asked for. This time the owner says to go on, for that and for all that follows.
+        # Shut again, with something else that is asked for. The owner says to wait, and thinks otherwise a day later: then it is
+        # fetched, and so is all that follows.
         os.chmod(kids, 0)
         self.look_again()
         other = self.ask_for("copperwing")
         self.eventually(lambda: [q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"])
+        said = lambda: {k: v for k, v in self.api("GET", "/api/folders")["films"]["unread"].items() if k != "said"}
+        self.assertEqual(said(), {"folders": ["Kids"], "count": 1, "go_on": None})
+        self.assertEqual(set(self.api("GET", "/api/folders")["films"]["unread"]), set(json.loads((ROOT / "contract" / "folders.unread.json").read_text())["films"]["unread"]))
+        self.api("POST", "/api/questions/" + q["id"], {"go_on": False})
+        self.eventually(lambda: "waits until it can, as you said" in self.units(other)[""]["said"])
+        self.assertEqual([q for q in self.api("GET", "/api/questions")["questions"] if q["kind"] == "unread"], [])
+        self.assertIs(said()["go_on"], False)
         self.api("POST", "/api/questions/" + q["id"], {"go_on": True})
+        self.assertIs(said()["go_on"], True)
         self.ready(other)
         self.assertIn("fetched all the same, as you said", self.health("films")["snag"]["said"])
         self.ready(self.ask_for("marrow-and-tin"))

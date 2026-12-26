@@ -364,12 +364,18 @@ fn standing(m: &Model, l: &Look, t: &TitleDetail, now: i64) -> El {
         _ => sign(&icons::CLOCK, 24.0, l.c.soft),
     };
     let line = row().key("standing").role("status").w_full().gap(10.0).items_center().child(lead).child(l.strong(said).grow(1.0).shrink());
-    let Some(key) = m.question_about_folder(t).map(Question::key) else { return line };
-    let words = "Say whether to fetch it";
-    let answer = Button::new("answer", words, Loud::Main)
-        .small()
-        .label(format!("{words}: {}", t.title.title))
-        .go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx));
+    let answer = if let Some(key) = m.question_about_folder(t).map(Question::key) {
+        let words = "Say whether to fetch it";
+        Button::new("answer", words, Loud::Main)
+            .small()
+            .label(format!("{words}: {}", t.title.title))
+            .go(l, move |m: &mut Model, tx: &mut Tx| m.go_ask(key.clone(), tx))
+    } else if m.waits_for_folder(t) {
+        let to_folders = Button::new("to-folders", "Look at the folders", Loud::Soft).small();
+        to_folders.go(l, |m: &mut Model, tx: &mut Tx| m.go(Route::Setting(Corner::Folders), tx))
+    } else {
+        return line;
+    };
     col().w_full().gap(14.0).child(line).child(row().w_full().child(answer))
 }
 

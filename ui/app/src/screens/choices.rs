@@ -2,7 +2,7 @@
 
 use super::page::{Page, missing};
 use crate::api::Failure;
-use crate::api::asks::{self, Word};
+use crate::api::asks::{self, Answer, Word};
 use crate::api::types::*;
 use crate::form::Maybe;
 use crate::look::parts::{Button, Field, Loud, chip, chips, hair, notice, sign};
@@ -188,6 +188,20 @@ impl Model {
         let (tv, films) = if kind == Kind::Show { (path, other) } else { (other, path) };
         self.send_folders(tv, films, word);
     }
+    /// Whether what may be in a folder that cannot be read is fetched all the same. It was asked once, and may be said otherwise.
+    fn go_on_without(&mut self, kind: Kind, on: bool) {
+        self.draft.busy = true;
+        self.draft.wrong = None;
+        self.api.send(asks::settle_question(&format!("b{}", root(kind)), &Answer::GoOn(on)), move |m, reply, tx| {
+            m.look_out(&reply);
+            m.draft.busy = false;
+            match reply {
+                Ok(_) => m.say(if on { "Good. arrtery goes on." } else { "Then arrtery waits until it can look." }, tx),
+                Err(why) => m.say(why.said(), tx),
+            }
+            m.load(asks::folders(), |m| &mut m.folders);
+        });
+    }
     /// Shows where the films were, and the other way round.
     pub fn swap_folders(&mut self) {
         let of = |kind| self.folder(kind).map(|f| f.path.clone());
@@ -337,6 +351,14 @@ pub fn folders(m: &Model, l: &Look) -> El {
                 None,
                 "arrtery may look in this folder but not put anything there. Give it permission to write.",
             ));
+        }
+        if let Some(u) = folder.filter(|f| f.there).and_then(|f| f.unread.as_ref()) {
+            whole = whole.child(notice(l, "unread", None, &u.said));
+            if let Some(on) = u.go_on {
+                let other = if on { "Wait until it can be read" } else { "Fetch it all the same" };
+                let other = Button::new("go-on", other, Loud::Soft).small().busy(m.draft.busy).label(format!("{other}: {words}"));
+                whole = whole.child(row().w_full().child(other.go(l, move |m: &mut Model| m.go_on_without(kind, !on))));
+            }
         }
         whole
     };

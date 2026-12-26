@@ -90,7 +90,9 @@ answers! {
     Snag { cause: Cause, said: String, until: Option<i64> }
 
     Folders { tv: Option<Folder>, films: Option<Folder> }
-    Folder { path: String, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<String> }
+    Folder { path: String, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<String>, unread: Option<UnreadIn> }
+    /// What is in it and cannot be read. `go_on`: whether what may be in there is fetched all the same, once the owner has said so.
+    UnreadIn { folders: Vec<String>, count: u64, said: String, go_on: Option<bool> }
     Browse { path: String, up: Option<String>, folders: Vec<Named> }
     Named { name: String, path: String }
 

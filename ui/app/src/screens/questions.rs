@@ -28,6 +28,11 @@ pub enum Asked<'a> {
     Videos(&'a Episodes),
 }
 
+/// Whether one of these is named in what is said, as it is written there.
+fn names_one_of(said: &str, names: &[String]) -> bool {
+    names.iter().any(|n| said.contains(&format!("“{n}”")))
+}
+
 impl Question {
     fn is_film(&self) -> bool {
         self.title.as_ref().is_some_and(|t| t.kind == Kind::Film)
@@ -108,7 +113,12 @@ impl Model {
     /// Whether this title waits because it may be in a folder that cannot be read, and only the owner can say to go on.
     pub(super) fn question_about_folder(&self, t: &TitleDetail) -> Option<&Question> {
         let said = t.said.as_deref()?;
-        self.questions_open().find(|q| q.kind == Doubt::Unread && q.files.iter().any(|f| said.contains(&format!("“{f}”"))))
+        self.questions_open().find(|q| q.kind == Doubt::Unread && names_one_of(said, &q.files))
+    }
+    /// Whether it waits for a folder that cannot be read. What to do about that, or what they said, is where the folders are.
+    pub(super) fn waits_for_folder(&self, t: &TitleDetail) -> bool {
+        let unread = self.folder(t.title.kind).and_then(|f| f.unread.as_ref());
+        unread.zip(t.said.as_deref()).is_some_and(|(u, said)| names_one_of(said, &u.folders))
     }
     /// The one that is asked now: the one they came for, or the first that was not put off.
     pub fn question_now(&self) -> Option<Asked<'_>> {
