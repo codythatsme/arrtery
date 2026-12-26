@@ -1,0 +1,66 @@
+/// Putting the videos of a show to its episodes, all of them together. It asks nobody outside: what the list says is known by
+/// then. So it is done anew whenever something changes that may tell more: another list, a new video, a word of the owner's, or
+/// better rules.
+namespace app
+
+/// The next show whose videos have to be looked at again. False: there is none.
+fn lay_one(mut r: Reading) -> bool needs { native.Db, Bell, Now, std.sys.Clock } fails { native.DbTrouble } {
+    let .Some(t) = store.next_to_lay()? else { return false }
+    if lay_videos(t)? { r.tell(["titles", "title:${t.n}", "recognition", "overview", "news", "questions"]) }
+    ring(mut r, false)
+    true
+}
+
+/// True: something is known otherwise than before.
+fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { native.DbTrouble } {
+    let .Some(f) = store.folio(title)? else { return false }
+    let root = store.root_of(.Show)
+    let settled = store.settled_names(title)?
+    let files = f.around.files.filter({ x => x.place.root == root })
+    let all: Vec<core.Lying> = []
+    for x in files {
+        // What somebody said, and what was fetched as just this, is no question.
+        let said = settled.any({ s => s.name == x.place.path && !s.units.is_empty() })
+        all.push(core.Lying { path: x.place.path.clone(), known: if said || x.order.is_some() { x.units.clone() } else { [] } })
+    }
+    for e in store.videos_waiting(title)? {
+        let known: Vec<core.UnitId> = if settled.find({ s => s.name == e.path }) is .Some(s) { s.units.clone() } else { [] }
+        all.push(core.Lying { path: e.path.clone(), known })
+    }
+    let many: Map<str, u64> = Map.new()
+    for x in all { many.insert(core.folder_of(x.path), (many.get_cloned(core.folder_of(x.path)) ?? 0) + 1) }
+    for x in mut all { x.alone = many.get_cloned(core.folder_of(x.path)) == .Some(1) }
+
+    let laid = lexicon_of(f)?.lay_out(all, store.is_listed(title)?)
+    let out = store.Laying { was: files }
+    let had: Vec<core.UnitId> = []
+    for x in laid { if x is .Is { units, .. } { had.append_cloned(units) } }
+    let v = core.Volume { title: f.title.clone(), units: f.units.filter({ u => !u.unlisted }) }
+    let k = core.known_here(v)
+    for i in 0..all.len() {
+        let path = all[i].path
+        match laid[i] {
+            .Is { units, .. } => out.placed.push(store.Placed { path: path.clone(), units: units.clone() })
+            .Ask { said, likely, could_be } => out.unsure.push(store.Unsure { name: path.clone(), said: said.clone(), likely: likely.clone(), could_be: if could_be.is_empty() { likely_units(k, v, path, had) } else { could_be.clone() } })
+            .Unlisted => {
+                let c = core.claims_of(path, f.title)
+                out.unlisted.push(store.Unlisted { path: path.clone(), season: c.season, episode: c.episode, name: c.name })
+            }
+        }
+    }
+    let now = Now.seconds()
+    let done = store.keep_laying(title, out, now)?
+    tell_of_laying(f, done, now)?
+    done != (store.Relaid {})
+}
+/// Each of these is said once, for the show and not for each video.
+fn tell_of_laying(f: store.Folio, d: store.Relaid, now: u64) needs { native.Db } fails { native.DbTrouble } {
+    let name = f.title.name.title
+    let news: Vec<core.News> = []
+    let line = core.News { at: now, what: .Here, said: "", title: .Some(f.title.id) }
+    if !d.asked.is_empty() { news.push(core.News { what: .Question, said: ended("${videos_named(d.asked)} ${if d.asked.len() == 1 { "does" } else { "do" }} not say which ${if d.asked.len() == 1 { "episode it is" } else { "episodes they are" }}. You can say so on the page of $name"), ..line.clone() }) }
+    if !d.unlisted.is_empty() { news.push(core.News { said: "No list of the episodes of $name has ${videos_named(d.unlisted)}. ${if d.unlisted.len() == 1 { "It is kept and shown" } else { "They are kept and shown" }} with the others, and arrtery leaves ${if d.unlisted.len() == 1 { "it" } else { "them" }} alone.", ..line.clone() }) }
+    if !d.moved.is_empty() { news.push(core.News { said: "arrtery had taken ${videos_named(d.moved)} of $name for ${if d.moved.len() == 1 { "another episode than it is" } else { "other episodes than they are" }}, and has put that right. No file was touched.", ..line.clone() }) }
+    if !news.is_empty() { store.tell(news)? }
+}
+fn videos_named(paths: Vec<str>) -> str { if paths.len() == 1 { "“${core.name_of(paths[0])}”" } else { "${paths.len()} videos" } }
