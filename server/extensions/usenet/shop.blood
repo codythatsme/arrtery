@@ -178,13 +178,20 @@ fn Board.changed(mut b: Board, key: u64, o: arrtery.Order) -> (bool, str, Vec<ar
 /// Undoes what `put` did. What is finished is the core's and stays where it is.
 fn drop(own: str, board: std.sync.Mutex<Board>, id: str) needs { arrtery.Bench, std.sys.Clock } fails { arrtery.Snag } {
     open_book(own, board)?
-    if !board.with({ mut b => b.by_id(id) is .Some(_) }) { return }
+    let k: Option<Kept> = board.with { mut b => if b.by_id(id) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
+    let k = k ?? return
+    clear_untold(k)?
     arrtery.Bench.remove(drawer(own, id).below(ORDER))?
     let open: Vec<arrtery.Sheet> = board.with { mut b => b.let_go(id) }
     for s in open { arrtery.Bench.close(s) }
+    // Whoever mends may have come that far in between. From now on they see for themselves that nobody waits for it.
+    clear_untold(k) ?? ()
     board.with { mut b => b.leaves(key_for(id)) }
     sweep(own, board, key_for(id))
 }
+/// A finished folder has its place a moment before anybody is told, and arrtery may end right then, or give up on the order. Nobody
+/// else knows of that folder, so the order stays for as long as it does.
+fn clear_untold(k: Kept) needs { arrtery.Bench } fails { arrtery.Snag } { if k.stage != "done" && k.folder != "" { arrtery.Bench.remove(arrtery.Spot { shelf: .Work, path: k.folder.clone() })? } }
 fn Board.let_go(mut b: Board, id: str) -> Vec<arrtery.Sheet> {
     let i = b.by_id(id) ?? return []
     let j = b.jobs.try_remove(i) ?? return []
