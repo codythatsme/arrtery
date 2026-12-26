@@ -198,9 +198,17 @@ fn not_it(m: &Model, l: &Look, t: &TitleDetail) -> Page {
     let id = t.title.id;
     let film = t.title.kind == Kind::Film;
     let is = words::with_year(&t.title);
+    let files = t.unit.iter().chain(t.seasons.iter().flat_map(|s| &s.units)).filter_map(|u| u.file.as_ref());
+    let files: std::collections::BTreeSet<&str> = files.map(|f| f.path.as_str()).collect();
     let list = t.folders.iter().enumerate().map(|(i, f)| {
         let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_owned();
-        let second = format!("{}. {}", words::count(f.videos as i64, "video"), f.path);
+        // Where they lie among others it is the first of them.
+        let many = if f.videos > 1 && files.contains(f.path.as_str()) {
+            format!("This and {} that {} with it", words::count(f.videos as i64 - 1, "video"), if f.videos == 2 { "goes" } else { "go" })
+        } else {
+            words::count(f.videos as i64, "video")
+        };
+        let second = format!("{many}. {}", f.path);
         let path = f.path.clone();
         answer(l, format!("folder-{i}"), &name, Some(&second), move |m: &mut Model| m.not_it(id, &path))
     });
