@@ -24,8 +24,8 @@ pub fn next_to_lay(weighed: u64) -> Option<core.TitleId> needs { native.Db } fai
 pub fn is_listed(title: core.TitleId) -> bool needs { native.Db } fails { native.DbTrouble } {
     native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM title t JOIN facts f ON f.title = t.id AND f.catalogue = t.lead AND f.fetched > 0 AND f.due > 0 WHERE t.id = ${title.n})")?
 }
-/// Whose the videos of a newcomer are is known, and which episodes they are is not.
-pub fn give_title(id: u64, title: core.TitleId) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE newcomer SET title = ${title.n}, guesses = '[]' WHERE id = $id")? }
+/// Whose the videos of a newcomer are is known, and which episodes they are is not. False: the owner has said something since.
+pub fn give_title(id: u64, title: core.TitleId, heard: Heard = Heard {}) -> bool needs { native.Db } fails { native.DbTrouble } { native.run(sql"UPDATE newcomer SET title = ${title.n}, guesses = '[]' WHERE id = $id AND ${is_as_it_was(heard)}")?.changed > 0 }
 /// Videos that are known to be of this title, and are none of its files yet.
 pub fn videos_waiting(title: core.TitleId) -> Vec<core.Entry> needs { native.Db } fails { native.DbTrouble } {
     native.rows<SeenRow>(sql"SELECT f.path, f.bytes FROM newcomer_file f JOIN newcomer n ON n.id = f.newcomer WHERE n.title = ${title.n} AND n.left IS NULL ORDER BY f.path")?.map({ v => core.Entry { path: v.path.clone(), bytes: v.bytes } })

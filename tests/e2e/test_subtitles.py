@@ -370,6 +370,15 @@ class Following(Reading):
         self.assertTrue(self.text(COPPER, os.path.basename(path)).endswith("mended"))
         self.assertEqual(self.subtitles("Copperwing"), [("nl", False)])
 
+    def test_a_film_that_is_another_one_does_not_keep_those_of_the_first(self):
+        t = self.title("Copperwing")
+        self.api("POST", "/api/titles/{}/not-it".format(t["id"]), {"path": os.path.join(self.films, COPPER)})
+        self.eventually(lambda: self.beside(COPPER) == [], what="arrtery's own to go")
+        q, = self.recognition()["unclear"]
+        self.api("POST", "/api/recognition/{}".format(q["id"]), {"kind": "film", "ids": [{"key": "tmdb", "value": str(self.world("titles/marrow-and-tin")["tmdb"])}]})
+        self.eventually(lambda: self.title("Marrow & Tin"), what="the film to be what they said")
+        self.never(lambda: ("nl", False) in self.subtitles("Marrow & Tin"), wait=2)
+
     def test_a_title_that_is_taken_out(self):
         t = self.title("Copperwing")["id"]
         self.api("DELETE", "/api/titles/{}?files=keep".format(t))

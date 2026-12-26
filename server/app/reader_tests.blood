@@ -359,3 +359,185 @@ test "a season that nobody has is no question, and what the owner said of all of
         assert asked()? == [] && known(.Show)?.len() == 8 && known(.Show)?[7] == "Tin Orchard 2020: Tin Orchard/Tin Orchard - S02E04 - Episode 4.mkv > 2x4"
     } }
 }
+
+// ---- a number, a country, and two titles in one folder
+
+fn with_number(f: arrtery.Facts, tmdb: str) -> arrtery.Facts {
+    let out = f.clone()
+    out.name.ids.push(arrtery.Pair { key: "tmdb", value: tmdb.clone() })
+    out
+}
+/// "8 Larder" for each title: how many videos it has.
+fn whose_are(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbTrouble } {
+    let out: Vec<str> = []
+    for c in store.cards(.Some(kind), "", .Name)? { if store.folio(core.TitleId { n: c.id })? is .Some(f) && !f.around.files.is_empty() { out.push("${f.around.files.len()} ${c.name}") } }
+    out.sort()
+    out
+}
+test "a number in the name of a folder outweighs a film of the same name that is here already" {
+    let list: Vec<arrtery.Facts> = [with_number(listed(.Film, "The Lodge Keeper", 2014, "50"), "500"), with_number(listed(.Film, "The Lodge Keeper", 2014, "51"), "501")]
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("films", ["The Lodge Keeper (2014) {tmdb-500}/a.mkv"])?
+        let _ = read_all()?
+        stock("films", ["The Lodge Keeper (2014) {tmdb-500}/a.mkv", "The Lodge Keeper (2014) {tmdb-501}/b.mkv"])?
+        let _ = read_all()?
+        let of = native.column<str>(sql"SELECT DISTINCT i.value || ' ' || f.path FROM file f JOIN ident i ON i.title = f.title AND i.key = 'tmdb' ORDER BY f.path")?
+        assert "${std.text.join(of, ", ")} ${asked()?}" == "500 The Lodge Keeper (2014) {tmdb-500}/a.mkv, 501 The Lodge Keeper (2014) {tmdb-501}/b.mkv []"
+        // One of the first is still in that folder, because arrtery had fetched it as that. What comes beside it is what the number says.
+        native.run(sql"UPDATE file SET path = 'The Lodge Keeper (2014) {tmdb-501}/a.mkv' WHERE path LIKE '%a.mkv'")?
+        native.run(sql"DELETE FROM file WHERE path LIKE '%b.mkv'")?
+        stock("films", ["The Lodge Keeper (2014) {tmdb-501}/a.mkv", "The Lodge Keeper (2014) {tmdb-501}/c.mkv"])?
+        let _ = read_all()?
+        assert native.column<str>(sql"SELECT DISTINCT i.value FROM file f JOIN ident i ON i.title = f.title AND i.key = 'tmdb' WHERE f.path LIKE '%c.mkv'")? == ["501"]
+    } }
+}
+fn larders() -> Vec<arrtery.Facts> { [numbered(listed(.Show, "Larder", 2024, "70"), 8), numbered(listed(.Show, "Larder: USA", 2025, "71"), 9)] }
+fn so_many(front: str, from: u32, to: u32) -> Vec<str> { let out: Vec<str> = []; for e in from..=to { out.push("$front${if e < 10 { "0" } else { "" }}$e.mkv") }; out }
+test "two editions of a show in one folder are two shows, together or one after the other" {
+    for later in [false, true] { for (own, other) in [("Larder/Larder.S01E", "Larder/Larder.USA.S01E"), ("Larder/Season 01/Larder - S01E", "Larder/Season 01/Larder USA - S01E")] {
+        provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(larders(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+            furnish()?
+            let all = so_many(own, 1, 8)
+            if later { stock("tv", all)?; let _ = read_all()? }
+            all.append_move(so_many(other, 1, 9))
+            stock("tv", all)?
+            let _ = read_all()?
+            assert "$later $own ${std.text.join(whose_are(.Show)?, ", ")} ${asked()?}" == "$later $own 8 Larder, 9 Larder: USA []"
+        } }
+    } }
+}
+test "a season that says where the show is from is no other show, and neither are two copies of one episode" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList([arrtery.Facts { country: "US", ..numbered(listed(.Show, "Tin Orchard", 2020, "12"), 9) }], .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        let all = so_many("Tin Orchard/Tin.Orchard.S01E", 1, 5)
+        all.append_move(so_many("Tin Orchard/Tin.Orchard.US.S01E", 5, 9))
+        stock("tv", all)?
+        let _ = read_all()?
+        assert whose_are(.Show)? == ["10 Tin Orchard"] && asked()?.is_empty()
+    } }
+}
+test "a folder in which all videos say where the show is from is that edition" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(larders(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("tv", so_many("Larder/Larder.USA.S01E", 1, 9))?
+        let _ = read_all()?
+        assert whose_are(.Show)? == ["9 Larder: USA"] && asked()?.is_empty()
+    } }
+}
+const MARSH: [str; 6] = ["Reeds", "The Second Boat", "Low Bridge", "Nobody Rows", "Lantern Money", "The Far Bank"]
+fn ferries() -> Vec<arrtery.Facts> { [with_episodes(listed(.Show, "The Night Ferry", 2016, "60"), FERNSIDE), with_episodes(listed(.Show, "The Night Ferry: Marsh Line", 2020, "61"), MARSH), numbered(listed(.Show, "Tin Orchard", 2020, "62"), 6)] }
+fn title_no(id: str) -> core.TitleId needs { native.Db } fails { native.DbTrouble } { store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: id.clone() }])? ?? core.TitleId { n: 0 } }
+test "what the owner says of one of two shows in a folder is said of that one alone" {
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(ferries(), .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        let all: Vec<str> = ["The Night Ferry/what is this.mkv"]
+        for i in 0..5 { all.push("The Night Ferry/The Night Ferry - S01E0${i + 1} - ${FERNSIDE[i]}.mkv") }
+        stock("tv", all)?
+        let _ = read_all()?
+        for i in 0..MARSH.len { all.push("The Night Ferry/The Night Ferry - S02E0${i + 1} - ${MARSH[i]}.mkv") }
+        stock("tv", all)?
+        let _ = read_all()?
+        assert "${std.text.join(whose_are(.Show)?, ", ")} ${asked()?}" == "5 The Night Ferry, 6 The Night Ferry: Marsh Line []"
+        let (first, second) = (title_no("60")?, title_no("61")?)
+        let theirs = (store.folio(second)? ?? { return assert false }).around.files.map({ f => core.Entry { path: f.place.path.clone(), bytes: f.bytes } })
+        assert theirs.len() == 6 && store.videos_waiting(first)?.len() == 1
+        // It is something else, and that is said of those six and not of the one that the first show wonders about.
+        let q = store.something_else(second, "tv", theirs, "It is not that.", 60)? ?? { return assert false }
+        assert store.get_newcomer(q)? is .Some(n) && n.videos.len() == 6 && store.videos_waiting(first)?.len() == 1
+        assert store.tell_newcomer(q, store.guess_doc(arrtery.Found { name: ferries()[2].name.clone() }))?
+        let _ = read_all()?
+        assert (store.folio(title_no("62")?)? ?? { return assert false }).around.files.len() == 6
+        // More of the first show is of the first show, and more of the other season is what they said.
+        all.push("The Night Ferry/The Night Ferry - S01E06.mkv")
+        all.push("The Night Ferry/The Night Ferry - S02E03 720p.mkv")
+        stock("tv", all)?
+        let _ = read_all()?
+        assert (store.folio(first)? ?? { return assert false }).around.files.len() == 6 && (store.folio(title_no("62")?)? ?? { return assert false }).around.files.len() == 7
+        // A word about all of the folder, as they were kept until now, does not count for a season that is another title's.
+        store.owner_says("tv", "The Night Ferry", "", title_no("62")?, 70)?
+        all.push("The Night Ferry/The Night Ferry - S01E02 720p.mkv")
+        stock("tv", all)?
+        let _ = read_all()?
+        assert (store.folio(first)? ?? { return assert false }).around.files.len() == 7
+    } }
+}
+test "a season that was taken for another show and is of the first one after all has its own numbers" {
+    let list = ferries()
+    for e in 1u32..=6 { list[0].episodes.push(arrtery.Episode { season: 2, episode: e, title: ["Tar", "Oakum", "The Bell Buoy", "Slack Tide", "A Cold Engine", "Moorings"][e.to_u64() - 1].clone(), airs: "2018-02-0$e", ids: [arrtery.Pair { key: "list", value: "60-2-$e" }] }) }
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        let all: Vec<str> = []
+        for i in 0..FERNSIDE.len { all.push("The Night Ferry/The Night Ferry - S01E0${i + 1} - ${FERNSIDE[i]}.mkv") }
+        stock("tv", all)?
+        let _ = read_all()?
+        for i in 0..MARSH.len { all.push("The Night Ferry/The Night Ferry - S02E0${i + 1} - ${MARSH[i]}.mkv") }
+        stock("tv", all)?
+        let _ = read_all()?
+        let second = title_no("61")?
+        let theirs = (store.folio(second)? ?? { return assert false }).around.files.map({ f => core.Entry { path: f.place.path.clone(), bytes: f.bytes } })
+        let q = store.something_else(second, "tv", theirs, "It is not that.", 60)? ?? { return assert false }
+        assert theirs.len() == 6 && store.tell_newcomer(q, store.guess_doc(arrtery.Found { name: list[0].name.clone() }))?
+        let _ = read_all()?
+        assert "${std.text.join(whose_are(.Show)?, ", ")} ${store.unsure_names(title_no("60")?)?.len()}" == "12 The Night Ferry 0" && known(.Show)?[6].ends_with("S02E01 - Reeds.mkv > 2x1")
+    } }
+}
+
+// ---- what the owner says while somebody is looking it up, and what they say of a year
+
+/// A list that takes its time, and meanwhile the owner says what the next question is about.
+layer Meanwhile(all: Vec<arrtery.Facts>, says: arrtery.Name): arrtery.Catalogue needs { native.Db } {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Snag } {
+        try { for n in native.column<u64>(sql"SELECT id FROM newcomer WHERE told = ''")? { let _ = store.tell_newcomer(n, store.guess_doc(arrtery.Found { name: says.clone() }))? } } catch { t => fail t.snag() }
+        provide { PretendList(all, .None) } { arrtery.Catalogue.search(words, kind)? }
+    }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Snag } { provide { PretendList(all, .None) } { arrtery.Catalogue.facts(name)? } }
+}
+test "an answer that comes while somebody is still looking it up counts" {
+    let list: Vec<arrtery.Facts> = [with_number(listed(.Film, "The Lodge Keeper", 2014, "50"), "500"), with_number(listed(.Film, "The Lodge Keeper", 2014, "51"), "501"), listed(.Film, "Ember", 2017, "3")]
+    // Whether it would have been a question, or something that arrtery is sure of.
+    for folder in ["The Lodge Keeper (2014)", "Ember (2017)"] {
+        provide { std.sys.Host, native.C } { provide { native.Db.Memory, Meanwhile(list, list[1].name), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+            furnish()?
+            stock("films", ["$folder/film.mkv"])?
+            let _ = read_all()?
+            assert asked()?.is_empty() && native.column<str>(sql"SELECT DISTINCT i.value FROM file f JOIN ident i ON i.title = f.title AND i.key = 'tmdb'")? == ["501"]
+        } }
+    }
+}
+test "the year of a folder is no question any more when the owner has said which film it is" {
+    let list: Vec<arrtery.Facts> = [listed(.Film, "Fernside Story", 1961, "80"), listed(.Film, "Fernside Story", 2014, "81")]
+    provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+        furnish()?
+        stock("films", ["Fernside Story (2014)/Fernside Story (2014).mkv"])?
+        let _ = read_all()?
+        let t = store.title_by_ids(.Film, [arrtery.Pair { key: "list", value: "81" }])? ?? { return assert false }
+        let q = store.something_else(t, "films", [core.Entry { path: "Fernside Story (2014)/Fernside Story (2014).mkv", bytes: 1_044 }], "It is not that.", 60)? ?? { return assert false }
+        assert store.tell_newcomer(q, store.guess_doc(arrtery.Found { name: list[0].name.clone() }))?
+        let _ = read_all()?
+        assert known(.Film)? == ["Fernside Story 1961: Fernside Story (2014)/Fernside Story (2014).mkv > it"]
+        // The same for another copy, and not for another film that somebody put beside it.
+        stock("films", ["Fernside Story (2014)/Fernside Story (2014).mkv", "Fernside Story (2014)/Fernside Story 2014 720p.mkv", "Fernside Story (2014)/Tin Orchard (1999).mkv"])?
+        let _ = read_all()?
+        assert known(.Film)?.len() == 2 && store.unsure_names(store.title_by_ids(.Film, [arrtery.Pair { key: "list", value: "80" }])? ?? { return assert false })?.map({ u => u.name.clone() }) == ["Fernside Story (2014)/Tin Orchard (1999).mkv"]
+    } }
+}
+test "a folder that gets another name while it is asked about is not taken for the same again, and a number in it is an answer" {
+    let list: Vec<arrtery.Facts> = [with_number(listed(.Film, "The Lodge Keeper", 2014, "50"), "500"), with_number(listed(.Film, "Ember", 2017, "3"), "501")]
+    for (to, comes_to) in [("The Lodge Keeper (2014) [festival film]", "[] [2014 The Lodge Keeper]"), ("The Lodge Keeper (2014) {tmdb-501}", "[Ember 2017] []")] {
+        provide { std.sys.Host, native.C } { provide { native.Db.Memory, PretendList(list, .None), Catalogues.Only("list"), Errands.Handed, Slips.None, Doings.Remembered, Bell.Silent, Now.At(1_798_134_000) } {
+            furnish()?
+            for (at, folder) in [(50u64, "The Lodge Keeper (2014)"), (70, to.clone())] {
+                let _ = store.take_stock(core.Sweep { root: "films", at, seen: [core.Entry { path: "$folder/film.mkv", bytes: 9_000 }], mark: .There }, [], store.files_in_root("films")?)?
+                let _ = read_all()?
+                if at == 50 {
+                    let t = store.title_by_ids(.Film, [arrtery.Pair { key: "list", value: "50" }])? ?? { return assert false }
+                    let _ = store.something_else(t, "films", [core.Entry { path: "$folder/film.mkv", bytes: 9_000 }], "It is not that.", 60)?
+                }
+            }
+            let now = known(.Film)?.map({ k => k.split(":")[0].clone() })
+            let open = store.asked_newcomers(0, 5)?.map({ n => "2014 ${core.guess_of(.Film, n.folder, true).title}" })
+            assert "$to $now $open" == "$to $comes_to"
+        } }
+    }
+}

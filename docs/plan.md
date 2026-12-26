@@ -18,7 +18,7 @@ Each milestone is done when its checks pass in CI on Linux and macOS. The checks
 - [x] The first day says how far it is: "412 of 1,596 recognised"
 - [x] One product: from nothing to an evening on the sofa in a real browser, with an old and untidy library of 60 films and 12 shows, a restart in the middle of setup, and the questions only the owner can answer (`tests/e2e/test_first_run.py`). Every video is taken for what it is, or asked about (`tests/e2e/test_household.py`)
 - [x] A name that several titles have, or the wrong one, is settled by what the files say, by how many people know a film and by what a media server knows, also when that is connected later. What was asked or put to the wrong title before is looked at again, and never what the owner said (`tests/e2e/test_which_title.py`)
-- [x] What was taken for the wrong title all the same is put right on its page (`SomethingElse` in `test_which_title.py`, and in a real browser in `test_in_a_browser.py`)
+- [x] What was taken for the wrong title all the same is put right on its page (`SomethingElse` in `test_which_title.py`, and in a real browser in `test_in_a_browser.py`), also while another copy is on its way (`test_choosing.py`)
 - [x] `./dev run` gives a newcomer the same, and says what to type
 
 ## 2. Ask, download, file
@@ -83,6 +83,8 @@ Small, known, and nobody's milestone yet. The first would hurt people most.
 - A show whose episodes the list has in another language than somebody's files, and that is the only one of its name, is taken by its name. Names in two languages are told apart by their small words, in eight languages.
 - What the owner said a folder is, is remembered since this version. Of one that they had answered for before, and that has just the name of the show they chose, nobody knows any more that they did. It is only looked at again when none of its episodes is called as the show's are.
 - Which episode a video in a folder is, is read from its name and those beside it, never from what is in it. A whole season without names that somebody counted from another list than ours is believed, unless the second list disagrees or the numbers do not go together. The same goes for a season whose names nobody has, or has in another language, and whose list counts one more in front: arrtery takes it by its numbers and does not say that it had nothing else.
+- A run of three episodes or more that is in a show's folder twice, once with a country in the names and once without, is taken for two editions when the list has two. One that is there once is not, and then the country counts for all of it.
+- Two seasons without names of which the first has one more here than in the list and the second one less look the same as a list that cuts them otherwise. Once all of it is out the second one is asked about, though it may only lack its last episode.
 - That a run of failures is a bad day is a guess from their number alone. Whoever asks for many old things at once, most of which are gone, waits up to six hours between two tries until one comes through.
 - A film whose list is wrong about its length by more than a third too much never comes by itself. Whoever knows better picks the same upload twice, or puts the file into the folder.
 - A downloader that ends, loses its list and is back between two looks, a few seconds apart, still looks like somebody who removed the one download it had. With two or more the owner is asked.

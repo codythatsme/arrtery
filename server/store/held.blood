@@ -270,11 +270,16 @@ fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<co
     for b in core.bands_of(kind_of_root(root), all_beside(mut tx, root, videos)?) {
         let all = b.videos.clone()
         all.append_cloned(b.beside)
+        // What is said of one of two titles in a folder is not said of the folder.
+        let shared = b.name == "" && b.folder != "" && is_shared_in(mut tx, root, b.folder, title.n)?
         for e in all {
             if !mine.contains(e.path) { continue }
             let since = tx.value<Option<u64>>(sql"SELECT coalesce((SELECT added FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path} AND brought_by IS NULL), (SELECT n.found FROM newcomer n JOIN newcomer_file f ON f.newcomer = n.id WHERE n.title = ${title.n} AND n.left IS NULL AND (n.told = '' OR $own) AND f.root = $root AND f.path = ${e.path}))")? ?? continue
+            // Subtitles that arrtery put beside it were for what it was taken for. They go: see `follow_video`.
+            tx.run(sql"UPDATE placed SET video_bytes = 0, video_ms = 0 WHERE done = 1 AND file IN (SELECT id FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path})")?
             tx.run(sql"DELETE FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path}")?
-            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
+            let name = if shared { name_apart(mut tx, root, b.folder, title.n, e.path)? } else { b.name.clone() }
+            let id = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES ($root, ${b.folder}, $name, $since) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
             tx.run(sql"INSERT OR REPLACE INTO newcomer_file(root, path, bytes, newcomer) VALUES ($root, ${e.path}, ${e.bytes}, $id)")?
             tx.run(sql"DELETE FROM unsure WHERE title = ${title.n} AND name = ${e.path}")?
             if own { tx.run(sql"DELETE FROM settled WHERE title = ${title.n} AND name = ${e.path}")? }
@@ -298,6 +303,15 @@ fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: Vec<co
     drop_empty(mut tx, [title.n])?
     made
 }
+/// What a video is asked about under that shares its folder with another title: its season, or itself. Never as something that is of
+/// another title.
+fn name_apart(mut tx: native.Tx, root: str, folder: str, title: u64, path: str) -> str needs { native.Db } fails { native.DbTrouble } {
+    if kind_of_root(root) == .Show && core.season_of_video(path) is .Some(k) {
+        let name = core.part_name(k)
+        if tx.value<u64>(sql"SELECT count(*) FROM newcomer WHERE root = $root AND folder = $folder AND name = $name AND title IS NOT NULL AND title <> $title")? == 0 { return name }
+    }
+    path[folder.len() + 1..].clone()
+}
 /// All videos in the folders at the top that these are in: what belongs together shows only with the others there.
 fn all_beside(mut tx: native.Tx, root: str, videos: Vec<core.Entry>) -> Vec<core.Entry> needs { native.Db } fails { native.DbTrouble } {
     let (tops, out): (Vec<str>, Vec<core.Entry>) = ([], [])
@@ -310,10 +324,11 @@ fn all_beside(mut tx: native.Tx, root: str, videos: Vec<core.Entry>) -> Vec<core
     }
     out
 }
-/// Some videos of a newcomer are something else than the rest, and are looked at by themselves from now on.
-pub fn part_newcomer(id: u64, name: str, paths: Vec<str>) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
+/// Some videos of a newcomer are something else than the rest, and are looked at by themselves from now on. `.None`: the owner has said
+/// something about it since.
+pub fn part_newcomer(id: u64, name: str, paths: Vec<str>, heard: Heard = Heard {}) -> Option<Newcomer> needs { native.Db } fails { native.DbTrouble } {
     let own = native.write { mut tx =>
-        let of = tx.first<PartRow>(sql"SELECT root, folder, found FROM newcomer WHERE id = $id")?
+        let of = tx.first<PartRow>(sql"SELECT root, folder, found FROM newcomer WHERE id = $id AND ${is_as_it_was(heard)}")?
         let .Some(n) = of else { return Option<u64>.None }
         let new = tx.value<u64>(sql"INSERT INTO newcomer(root, folder, name, found) VALUES (${n.root}, ${n.folder}, $name, ${n.found}) ON CONFLICT(root, folder, name) DO UPDATE SET asked = NULL, next = 0 RETURNING id")?
         for p in paths { tx.run(sql"UPDATE newcomer_file SET newcomer = $new WHERE newcomer = $id AND path = $p")? }

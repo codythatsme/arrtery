@@ -36,7 +36,7 @@ fn recognise_all(t: core.TitleId, now: u64) needs { native.Db } fails { native.D
             let l = core.label_of(v.path)
             if l.counted.len() == 1 && l.counted[0].1 >= 1 && l.counted[0].1 <= 9 { placed.push(Placed { path: v.path.clone(), units: [core.UnitId { n: l.counted[0].1.to_u64() }] }) } else { unsure.push(Unsure { name: v.path.clone(), said: "?", could_be: [] }) }
         }
-        settle_newcomer(n.id, t, placed, unsure, now)?
+        let _ = settle_newcomer(n.id, t, placed, unsure, now)?
     }
 }
 
@@ -236,12 +236,47 @@ test "what the owner said about a video outlives a disk that is away for a while
         assert native.value<u64>(sql"SELECT count(*) FROM newcomer_gone")? == 0
     } }
 }
+test "what the owner said about a video goes with it when its folder gets another name" {
+    let word = GuessDoc { ids: [PairDoc { key: "list", value: "9" }], title: "Ember", year: .None, about: "", poster: "" }
+    for said in ["isnt", "told", "left"] {
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+            let _ = library()?
+            let _ = look_at("films", 10, seen(["The Lodge Keeper (2014)/film.mkv|900", "The Lodge Keeper (2014)/two.mkv|800", "Other/film.mkv|900"]))?
+            let id = native.value<u64>(sql"SELECT id FROM newcomer WHERE folder = 'The Lodge Keeper (2014)'")?
+            if said == "isnt" { native.run(sql"UPDATE newcomer SET isnt = '[{\"key\":\"list\",\"value\":\"7\"}]', asked = 11, said = 'You said so.' WHERE id = $id")? } else if said == "told" { assert tell_newcomer(id, word)? } else { assert leave_newcomer(id, false, 11)? }
+            // Another video of the same size and name lies elsewhere, and was there before.
+            let _ = look_at("films", 20, seen(["The Lodge Keeper (2014) [festival]/film.mkv|900", "The Lodge Keeper (2014) [festival]/two.mkv|800", "Other/film.mkv|900"]))?
+            let at = native.value<u64>(sql"SELECT id FROM newcomer WHERE folder = 'The Lodge Keeper (2014) [festival]'")?
+            let n = get_newcomer(at)? ?? { return assert false }
+            assert n.videos.len() == 2 && native.value<u64>(sql"SELECT count(*) FROM newcomer_gone")? == 0 && (said == "left" || get_newcomer(id)? is .None)
+            assert n.isnt.len() == (if said == "isnt" { 1 } else { 0 }) && (n.asked is .Some(_)) == (said == "isnt") && (n.told == .Some(word.clone())) == (said == "told") && native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE id = $at AND left IS NOT NULL")? == (if said == "left" { 1 } else { 0 })
+            assert get_newcomer(native.value<u64>(sql"SELECT id FROM newcomer WHERE folder = 'Other'")?)? is .Some(o) && o.isnt.is_empty() && o.told is .None && o.asked is .None
+            // With something new beside it, only that it is not what arrtery thought holds for all of it.
+            let _ = look_at("films", 30, seen(["Both (2001)/film.mkv|900", "Both (2001)/new.mkv|70", "Other/film.mkv|900"]))?
+            let b = get_newcomer(native.value<u64>(sql"SELECT id FROM newcomer WHERE folder = 'Both (2001)'")?)? ?? { return assert false }
+            assert b.videos.len() == 2 && b.told is .None && b.isnt.len() == (if said == "isnt" { 1 } else { 0 }) && native.value<u64>(sql"SELECT count(*) FROM newcomer WHERE folder = 'Both (2001)' AND left IS NOT NULL")? == 0
+        } }
+    }
+}
+test "what is put back while the folders are gone through is there, and is asked about" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let there = seen(["Harbour/S01E01.mkv", "Harbour/S01E02.mkv"])
+        let _ = look_at("tv", 10, there)?
+        recognise_all(t, 20)?
+        // The look began while both were files.
+        let believed = files_in_root("tv")?
+        let n = something_else(t, "tv", there, "You said so.", 30)? ?? { return assert false }
+        let _ = take_stock(core.Sweep { root: "tv", at: 40, seen: there, mark: .There }, [], believed)?
+        assert waiting("tv")?.len() == 2 && asked_newcomers(0, 5)?.map({ x => x.id }) == [n] && native.value<u64>(sql"SELECT count(*) FROM newcomer_gone")? == 0
+    } }
+}
 test "what is in a folder that cannot be read just now stays as it was" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let _ = take_stock(core.Sweep { root: "tv", at: 10, seen: seen(["Harbour Lights/S01E01.mkv", "Odd/what.mkv", "x.mkv"]), mark: .There }, ["Harbour Lights/S01E01.nl.srt", "x.en.srt"], [])?
         let .Some(n) = next_newcomer("tv", 10)? else { return }
-        settle_newcomer(n.id, t, [Placed { path: "Harbour Lights/S01E01.mkv", units: [core.UnitId { n: native.value<u64>(sql"SELECT min(id) FROM unit")? }] }], [], 11)?
+        let _ = settle_newcomer(n.id, t, [Placed { path: "Harbour Lights/S01E01.mkv", units: [core.UnitId { n: native.value<u64>(sql"SELECT min(id) FROM unit")? }] }], [], 11)?
         assert paths("tv")? == ["Harbour Lights/S01E01.mkv"] && tracks_of(t.n)?.len() == 1 && waiting("tv")? == ["Odd/what.mkv", "x.mkv"]
         for day in 1u64..=9 {
             let _ = take_stock(core.Sweep { root: "tv", at: 10 + day * D, seen: seen(["x.mkv"]), blind: ["Harbour Lights", "Odd"], mark: .There }, ["x.en.srt"], files_in_root("tv")?)?
@@ -579,7 +614,7 @@ test "somebody can ask for a root to be gone through, and it is remembered until
         // What is on the books below a folder, whatever it is there, and what is new.
         let _ = look_at("tv", 10, seen(["A/S01E01.mkv|5", "A/Sample/x.mkv|1", "A/odd.mkv|7", "AB/S01E02.mkv|5"]))?
         let .Some(n) = next_newcomer("tv", 10)? else { return }
-        settle_newcomer(n.id, t, [Placed { path: "A/S01E01.mkv", units: [core.UnitId { n: 1 }] }], [], 11)?
+        let _ = settle_newcomer(n.id, t, [Placed { path: "A/S01E01.mkv", units: [core.UnitId { n: 1 }] }], [], 11)?
         let books = on_the_books("tv", "A")?.map({ b => "${b.path} ${b.bytes}" })
         books.sort()
         assert books == ["A/S01E01.mkv 5", "A/Sample/x.mkv 1", "A/odd.mkv 7"]
