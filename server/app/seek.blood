@@ -188,7 +188,7 @@ fn Seeker.consider(s: Seeker, f: store.Folio, ab: store.Abroad, all: Vec<store.L
         mine = mine.among(mine.units().filter({ u => !doubtful.any({ d => d.0 == u }) }))
     }
     if !mine.is_empty() && maybe_here(f, store.strangers(store.root_of(kind))?) is .Some(x) {
-        store.keep_hunts(held_back(f, mine.units(), x))?
+        store.keep_hunts(held_back(f, mine.units(), x, store.recognition_rests(f.title.id)?))?
         return Considered { next: now + 600, held: .Some(x) }
     }
     // And nothing that may be where nobody can look.
@@ -289,8 +289,8 @@ fn ask_about_dark(f: store.Folio, dark: Vec<Dark>, held: Vec<(core.UnitId, str)>
     let said = "arrtery cannot read $what in the folder with your ${what_is_in(root)}, and ${f.title.name.title} may be in there. Is it to be fetched all the same?"
     if store.ask_unread(root, open.map({ d => d.path.clone() }), core.News { at: now, what: .Question, said, title: .Some(f.title.id) })? { Bell.changed(["questions", "news", "title:${f.title.id.n}"]) }
 }
-fn held_back(f: store.Folio, units: Vec<core.UnitId>, x: store.Stranger) -> Vec<core.Hunt> {
-    let said = "“${x.called}” in your folder may be this. ${if x.asked { "Only you can say so, and nothing is fetched before that." } else { "arrtery looks at it first." }}"
+fn held_back(f: store.Folio, units: Vec<core.UnitId>, x: store.Stranger, rests: str) -> Vec<core.Hunt> {
+    let said = "“${x.called}” in your folder may be this. ${if x.asked { "Only you can say so, and nothing is fetched before that." } else if rests != "" { rests } else { "arrtery looks at it first." }}"
     held(f, units.map({ u => (u, said.clone()) }))
 }
 /// Units that a video in the folder of this title could be, which does not say what it is, and what to say of each.

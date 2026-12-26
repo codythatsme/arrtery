@@ -193,6 +193,33 @@ class Beside(Neighbours):
         self.theirs(self.tv, *self.eight("Kettle & Co (2009) {tvdb-1}/Season 1"))
         self.nothing_came_twice(*ids)
 
+    def test_when_both_begin_with_another_season_the_show_lies_in_one_folder(self):
+        """One list feeds both. arrtery has nothing of the show yet, and what the other program files says which folder is its own."""
+        self.usenet.set(seconds=6)
+        id = self.ask_for("kettle-and-co", want="season", season=1)
+        self.on_the_way(id)
+        there = "Kettle & Co (2009) {tvdb-1}"
+        self.theirs(self.tv, *[there + "/Season 2/Kettle & Co - S02E{:02d} - x WEBDL-1080p-GRP.mkv".format(e) for e in range(1, 9)])
+        self.ready(id, "1x08")
+        self.eventually(lambda: self.orders()["now"] == [], wait=60)
+        self.assertEqual({f.split("/")[0] for f in self.on_disk(self.tv)}, {there})
+        self.assertEqual(len(self.on_disk(self.tv)), 16)
+
+    def test_nobody_waits_for_a_look_that_does_not_come(self):
+        """The owner stopped recognising. What may be the same waits and says for what, and another season does not."""
+        self.usenet.set(seconds=6)
+        self.look_again()
+        self.api("POST", "/api/recognition", {"do": "stop"})
+        film, show = self.ask_for("copperwing"), self.ask_for("kettle-and-co", want="season", season=1)
+        self.on_the_way(film, show)
+        self.theirs(self.films, "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv")
+        self.theirs(self.tv, *["Kettle & Co (2009) {{tvdb-1}}/Season 2/Kettle & Co - S02E{:02d} - x WEBDL-1080p-GRP.mkv".format(e) for e in range(1, 9)])
+        self.ready(show, "1x08")
+        self.eventually(lambda: "You stopped recognising what is in your folders" in (self.units(film)[""]["said"] or ""), wait=30, what="why it waits")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: self.orders()["now"] == [] and self.units(film)[""]["status"] == "here", wait=60)
+        self.assertEqual([f for f in self.on_disk(self.films) if "-GRP" not in f], [])
+
     @a_program      # one that goes on with what it has. arrtery's own engine rests.
     def test_nor_when_arrtery_only_looked_meanwhile(self):
         self.usenet.set(seconds=6)
