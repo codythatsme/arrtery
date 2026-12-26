@@ -64,6 +64,29 @@ test "words that look as if they were about the copy, or about another country's
     let v = listed_show("Tin Orchard", ["3x01 The Ferry", "3x02 The Final", "3x03 The Ad", "3x04 The Real", "3x05 The Final Cut", "3x06 Northern Ireland", "3x07 The Repack"])
     assert laid(v, ["S03E01 - The Ferry", "S03E02 - The Final", "S03E03 - The Ad", "S03E04 - The Real", "S03E05 - The Final Cut", "S03E06 - Ireland", "S03E07 - The Repack"]) == "3x01, 3x02, 3x03, 3x04, 3x05, 3x06, 3x07"
 }
+fn eight_nights(season: u32, year: u32) -> Vec<str> { let out: Vec<str> = []; for e in 1u32..=8 { out.push("${season}x0$e Episode $e $year-02-0$e") }; out }
+fn laid_on(v: Volume, day: str, names: Vec<str>) -> str {
+    let today = if Out.from_text(day) is .Day { day: d } { d } else { 0 }
+    let all = Lexicon.of(v, [], [], [], []).lay_out(names.map({ n => Lying { path: in_folder(v, n) } }), true, today)
+    std.text.join(all.map({ x => match x { .Is { units, .. } => said_at(units), .Ask { likely, .. } => "? ${said_at(likely)}", .Unlisted => "-" } }), ", ")
+}
+test "one more than the list has in a season does not cut the next one, which has not come to its end" {
+    let list = eight_nights(1, 2020)
+    list.append_move(eight_nights(2, 2021))
+    let v = listed_show("The Salt Table", list[..])
+    let here: Vec<str> = []
+    for e in 1..=9 { here.push("S01E0$e") }
+    for e in 1..=7 { here.push("S02E0$e") }
+    let by_number = "1x01, 1x02, 1x03, 1x04, 1x05, 1x06, 1x07, 1x08, ? 2x01, 2x01, 2x02, 2x03, 2x04, 2x05, 2x06, 2x07"
+    // The eighth comes tomorrow, so nobody can have it, and these are the first seven.
+    assert laid_on(v, "2021-02-07", here) == by_number
+    // Later nobody can know: it may be that whoever named these had nine in the first season.
+    assert laid_on(v, "2021-02-09", here).starts_with("1x01") && laid_on(v, "2021-02-09", here).contains("? 2x02")
+    // Where those of the first season have their names, and the ninth has one that no list knows, it is one more and no other cut.
+    let named = listed_show("The Salt Table", ["1x01 Brine 2020-02-01", "1x02 Oysters 2020-02-02", "1x03 Capers 2020-02-03", "2x01 Smoke 2021-02-01", "2x02 Embers 2021-02-02", "2x03 Ashes 2021-02-03"])
+    assert laid(named, ["S01E01 - Brine", "S01E02 - Oysters", "S01E03 - Capers", "S01E04", "S02E01", "S02E02"]) == "1x01, 1x02, 1x03, ? 2x01, 2x01, 2x02"
+    assert laid(named, ["S01E01", "S01E02", "S01E03", "S01E04 - The Cooks Come Back", "S02E01", "S02E02"]) == "1x01, 1x02, 1x03, -, 2x01, 2x02"
+}
 test "two seasons that the list cuts somewhere else are asked about, both of them, and never put one on the other" {
     let there: Vec<str> = []
     for n in 1..=4 { there.push("1x0$n Bell $n") }

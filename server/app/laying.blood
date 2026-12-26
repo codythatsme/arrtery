@@ -31,13 +31,15 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
         let known: Vec<core.UnitId> = if settled.find({ s => s.name == e.path }) is .Some(s) { s.units.clone() } else { [] }
         all.push(core.Lying { path: e.path.clone(), known, heard: heard.get_cloned(e.path) ?? "" })
     }
+    // Beside other seasons of the same show its number is the one it has there, whatever was said of it alone.
+    let seasons = all.map({ x => (core.home_around(.Show, x.path), core.season_of_video(x.path)) })
     let apart: Map<str, bool> = Map.new()
     for x in mut all {
         let .Some(k) = core.season_of_video(x.path) else { continue }
         let home = core.home_around(.Show, x.path)
         if home == "" { continue }
         let key = "$k $home"
-        if !apart.contains(key) { apart.insert(key.clone(), store.owner_title(root, home, part_name(k))? == .Some(title)) }
+        if !apart.contains(key) { apart.insert(key.clone(), store.owner_title(root, home, core.part_name(k))? == .Some(title) && !seasons.any({ y => y.0 == home && y.1 is .Some(o) && o != k && o > 0 })) }
         x.apart = apart.get_cloned(key) ?? false
     }
     // Whatever they call it here, it is this one: "KWB Ruthless Gardeners - S01E02" in a folder of that name.
@@ -53,7 +55,7 @@ fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails { nati
     for x in all { many.insert(core.folder_of(x.path), (many.get_cloned(core.folder_of(x.path)) ?? 0) + 1) }
     for x in mut all { x.alone = many.get_cloned(core.folder_of(x.path)) == .Some(1) }
 
-    let laid = lexicon_of(f)?.lay_out(all, store.is_listed(title)?)
+    let laid = lexicon_of(f)?.lay_out(all, store.is_listed(title)?, day_at(Now.seconds()).to_i64())
     let out = store.Laying { was: files }
     let had: Vec<core.UnitId> = []
     for x in laid { if x is .Is { units, .. } { had.append_cloned(units) } }
