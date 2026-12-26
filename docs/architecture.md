@@ -309,7 +309,7 @@ Either way that post is not tried again anywhere. A file that is sharper than it
 | The other machine goes away in the middle | a copy fails and is begun again. A rename has happened or not, and the next look sees which |
 | It hangs | only what comes from that grabber waits, and the grabber is looked at all the same. After half a minute the root counts as away, and nothing new is begun there |
 
-What cannot be had there: a power cut on the *other* machine may lose what it said it had written.
+What cannot be had there: a power cut on the *other* machine may lose what it said it had written. And two things are different there. Whoever may only read a file may not settle it, so arrtery opens it to write to it even when somebody else wrote it. And the line may go away for a second and take along everything that was open: then a download begins anew from its log, as after a crash (`OnAShare` in `tests/e2e/test_usenet.py`, with a share that does both).
 
 ### Room on the disk
 

@@ -235,6 +235,21 @@ class Server:
         except FileNotFoundError:
             return []
 
+    def on_a_share(self, folder):
+        """From the next start on this folder is on another machine: see share.c."""
+        self.env.update(SHARE=folder, SHARE_LINE=os.path.join(os.path.dirname(self.home), "share.line"))
+        self.hung_up = 0
+        self.between("share")
+
+    def hang_up(self, seconds=1):
+        """The other machine ends the connection, and is there again after so long."""
+        for wait in (seconds, 0):
+            self.hung_up += 1
+            with open(self.env["SHARE_LINE"] + ".new", "w") as f:
+                f.write(str(self.hung_up))
+            os.replace(self.env["SHARE_LINE"] + ".new", self.env["SHARE_LINE"])
+            time.sleep(wait)
+
     def is_watched(self):
         """From the next start on everything it changes on a disk outside its own folder, or tries to, is remembered: see see_all.c."""
         self.env.update(SEE_HOME=self.home, SEE_LOG=os.path.join(os.path.dirname(self.home), "see_all.log"))

@@ -163,6 +163,50 @@ class NothingSaid(Ours):
         self.eventually(lambda: not os.path.exists(hidden), what="the hidden folder to go")
 
 
+class OnAShare(Ours):
+    """Films, and what comes for them, on another machine: see share.c. There somebody has to be allowed to write to a file to
+    settle it, and now and then the line goes away and takes along all that was open."""
+    def setUp(self):
+        super().setUp()
+        settings = {k: v for k, v in self.usenet.settings().items() if k != "folder"}
+        self.api("PUT", "/api/connections/{}".format(self.ids["sabnzbd"]), {"part": "usenet", "settings": settings})
+        self.server.on_a_share(os.path.dirname(self.films))
+        self.server.restart(gently=True)
+
+    def coming(self, seconds):
+        """A film of which a good part is there."""
+        self.usenet.set(seconds=seconds)
+        post = self.only()
+        id = self.ask_for("copperwing")
+        self.eventually(lambda: self.world("news")["given"] and self.news_of()["articles"] * 3 >= self.pieces(), wait=30, what="a third of it")
+        return id, post
+
+    def is_whole(self, id, post):
+        self.is_what_was_posted(self.ready(id)["file"]["path"], post["id"])
+        given = self.world("news")["given"][post["name"]]
+        self.assertEqual(given["articles"], given["of"])
+        self.assertLess(given["again"], given["of"] / 2, "what was there is not fetched again")
+        self.assertEqual(self.blamed(), [])
+
+    def test_the_line_goes_away_in_the_middle(self):
+        id, post = self.coming(seconds=10)
+        self.server.hang_up()
+        self.assertIn("arrtery waits for it to come back", self.eventually(lambda: (self.snag() or {}).get("said")))
+        self.eventually(lambda: self.snag() is None, wait=30, what="it to go on")
+        self.is_whole(id, post)
+
+    def test_arrtery_ends_in_the_middle(self):
+        id, post = self.coming(seconds=10)
+        self.server.restart()
+        self.is_whole(id, post)
+
+    def test_what_comes_somewhere_else_is_copied_there(self):
+        self.api("PUT", "/api/connections/{}".format(self.ids["sabnzbd"]), {"part": "usenet", "settings": self.usenet.settings()})
+        self.server.pull("apart")
+        post = self.only()
+        self.is_whole(self.ask_for("copperwing"), post)
+
+
 class InSecret(Ours):
     """As nearly everybody has it: nobody on the way reads what is fetched, or the password."""
     def test_a_film_comes_over_an_encrypted_line_and_no_stranger_is_believed(self):
