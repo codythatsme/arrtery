@@ -1,0 +1,374 @@
+/// Folders that arrtery is not alone in. Another program puts films there, trades them for sharper ones, gives folders other
+/// names, and leaves some that nobody else may read. What is there is never fetched again, and nobody is asked about what others do
+/// every day.
+namespace tests
+
+const KETTLE: str = "Kettle & Co (2009)"
+
+/// The folder with films, or the one with shows, as Settings tells of it.
+fn health_of(root: str) -> Json needs { Effects } { get("/api/health").at("roots/[id=$root]") }
+/// The first folder there with a name that begins like this.
+fn folder_like(top: str, start: str) -> str needs { Effects } {
+    names_in(top).filter({ n => n.starts_with(start) }).get_cloned(0) ?? { wrong("nothing in $top begins with $start"); "" }
+}
+/// The first file there with this in its path.
+fn file_like(top: str, part: str) -> str needs { Effects } {
+    on_disk(top).filter({ f => f.contains(part) }).get_cloned(0) ?? { wrong("no file in $top has $part in its name"); "" }
+}
+/// A folder that another program made under another user.
+fn shut(path: str) -> str needs { Effects } {
+    permit(path, "0")
+    if (try std.sys.Fs.list(path)).is_ok() { give_up("$path can still be read. Nothing is closed to root: run this as somebody else.") }
+    path.clone()
+}
+fn unread_questions() -> Vec<Json> needs { Effects } { questions().filter({ q => q.text("kind") == "unread" }) }
+/// What the client was given that is not this film.
+fn given_but(name: str) -> Vec<str> needs { Effects } { Usenet.given().filter({ p => !p.contains(name) }) }
+
+// ---- what nobody else may read
+
+test "what cannot be read is said and not fetched again" { provide { TestEnv.Set } {
+    fetching()
+    // arrtery watches the folders, and must not read them before two of them are closed.
+    let _ = Server.stop()
+    db_run(sql"DELETE FROM setting WHERE name = 'recognition.done'")
+    let _ = shelve(films(), "[slow-thunder, gravelmouth]", "film")
+    let _ = shelve(tv(), "[sable-junction]", "show")
+    let film = folder_like(films(), "Slow")
+    let season = "${folder_like(tv(), "Sable")}/Season 02"
+    let closed: Vec<str> = [shut("${films()}/$film"), shut("${tv()}/$season")]
+    Server.start()
+    let _ = look_again()
+    // Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
+    for (root, name) in [("films", film.clone()), ("tv", season.clone())] {
+        let _ = eventually("a word about $name", 20) { => !health_of(root).is_null("problem") }
+        let said = health_of(root).text("problem/said")
+        if !said.contains("Cannot read “$name”") { wrong("nothing is said about $name, only: $said") }
+    }
+    let _ = eventually("it to be in the news", 20) { => news_with("Library read").any({ n => n.contains("2 unreadable") }) }
+    // Somebody asks for them, and for something else.
+    let (a, b) = (ask_for("slow-thunder"), ask_for("sable-junction"))
+    let _ = ready(ask_for("copperwing"), "")
+    let _ = eventually("the film to say where it may be", 20) { => unit(a, "").said("said").contains("Folder “$film” is unreadable, waiting") }
+    let _ = eventually("the season to say where it may be", 20) { => unit(b, "2x01").said("said").contains("Folder “$season” is unreadable, waiting") }
+    never("a download for what may be there", 4) { => has_order_for([a, b]) }
+    assert given_but("Copperwing").is_empty()
+    // Whoever looks after the folders lets arrtery read them. It finds out by itself, long before six hours have passed.
+    for d in closed { permit(d, "755") }
+    advance_clock("2m")
+    let _ = eventually("both to be here", 40) { => unit(a, "").text("status") == "here" && unit(b, "2x01").text("status") == "here" }
+    let _ = eventually("the folders to be well", 20) { => health_of("films").is_null("problem") && health_of("tv").is_null("problem") }
+    assert given_but("Copperwing").is_empty()
+} }
+fn has_order_for(titles: [i64]) -> bool needs { Effects } {
+    for o in downloads().all("now") { if titles.to_vec().contains(o.num("title/id")) { return true } }
+    false
+}
+
+/// Its name says nothing about what is in it, so the owner is asked once, and the answer is about the folder.
+test "a drawer that cannot be read may hold whatever somebody asks for" { provide { TestEnv.Set } {
+    fetching()
+    let _ = shelve("${films()}/Kids", "[slow-thunder]", "film")
+    let _ = shelve(films(), "[gravelmouth]", "film")
+    let kids = shut("${films()}/Kids")
+    let _ = look_again()
+    let _ = eventually("the drawer to be missed", 20) { => !health_of("films").is_null("problem") }
+    assert health_of("films").text("problem/said").contains("Cannot read “Kids”")
+    let id = ask_for("slow-thunder")
+    let q = eventually("a question", 20) { => unread_questions() }[0]
+    assert q.show("files | count | id") == "[\"Kids\"] | 1 | bfilms"
+    fits_example(q, example("questions.json", []).at("questions/[kind=unread]"), "a question about what cannot be read")
+    assert q.text("said").contains("May hold Slow Thunder")
+    assert unit(id, "").text("said").contains("Folder “Kids” is unreadable")
+    assert news_with("in “Kids”, which cannot be read").len() == 1
+    never("anything to be fetched", 4) { => Usenet.given() }
+    // It can be read again: that is the answer, and nobody has to give one.
+    permit(kids, "755")
+    advance_clock("2m")
+    let _ = eventually("the film to be here", 40) { => unit(id, "").text("status") == "here" }
+    assert unread_questions().is_empty()
+    // Shut again, with something else that is asked for. The owner says to wait, and thinks otherwise a day later: then it is
+    // fetched, and so is all that follows.
+    let _ = shut(kids)
+    let _ = look_again()
+    let other = ask_for("copperwing")
+    let _ = eventually("the question to come back", 20) { => unread_questions() }
+    let unread = get("/api/folders").at("films/unread")
+    assert unread.show("folders | count | go_on") == "[\"Kids\"] | 1 | null"
+    fits_example(unread, example("folders.unread.json", []).at("films/unread"), "what cannot be read")
+    let _ = post("/api/questions/${q.text("id")}", "{go_on: false}")
+    let _ = eventually("it to wait", 20) { => unit(other, "").said("said").contains("is unreadable, waiting") }
+    assert unread_questions().is_empty()
+    assert get("/api/folders").text("films/unread/go_on") == "false"
+    let _ = post("/api/questions/${q.text("id")}", "{go_on: true}")
+    assert get("/api/folders").text("films/unread/go_on") == "true"
+    let _ = ready(other, "")
+    assert health_of("films").text("problem/said").contains("Cannot read")
+    let _ = ready(ask_for("marrow-and-tin"), "")
+    let _ = refused(404, "POST", "/api/questions/${q.text("id")}", "{go_on: true}")
+} }
+
+/// Whatever may be in it waits, and the other seasons go on: also what is finished already.
+test "one folder of a show that cannot be read keeps nothing else from its place" { provide { TestEnv.Set } {
+    fetching()
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    let show = folder_like(tv(), "Kettle")
+    remove("${tv()}/${file_like(tv(), "S01E02")}")
+    let _ = put_file(tv(), "$show/Extras/more/x.mkv", 100_000)
+    link_to("/nowhere/at/all", "${tv()}/$show/Season 05")
+    let _ = shut("${tv()}/$show/Season 02")
+    let _ = shut("${tv()}/$show/Extras/more")
+    let _ = look_again()
+    let _ = ready(ask_for_with("kettle-and-co", "{monitor: season, season: 1}"), "1x02")
+    let there = on_disk(tv()).filter({ f => f.contains("S01E02") })
+    assert there.len() == 1
+    assert folder_of(there[0]) == "$show/Season 01"
+    let _ = eventually("nothing to be on its way", 20) { => downloads().len("now") == 0 }
+} }
+
+// ---- what another program puts there
+
+test "what another program has just put there is not fetched" { provide { TestEnv.Set } {
+    fetching()
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    let show = folder_like(tv(), "Kettle")
+    let five = "${tv()}/${file_like(tv(), "S02E05")}"
+    let size = size_of(five)
+    remove(five)
+    let _ = look_again()
+    let _ = eventually("the show to be known", 20) { => recognition().num("known") > 5 }
+    // An hour later the other program has found both, and calls them what it likes.
+    let _ = put_file(films(), "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100_000)
+    let _ = put_file(tv(), "$show/Season 02/Kettle & Co. - S02E05 - Name WEBDL-1080p.mkv", size)
+    let (film, series) = (ask_for("copperwing"), ask_for_with("kettle-and-co", "{monitor: season, season: 2}"))
+    let _ = ready(film, "")
+    let _ = ready(series, "2x05")
+    never("any of it to be fetched", 2) { => Usenet.given() }
+    assert same(on_disk(films()), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
+    assert on_disk(tv()).filter({ f => f.contains("S02E05") }).len() == 1
+} }
+
+/// Some sort their films, and arrtery knows how from those that are there: in folders of their own, or loose.
+test "what another program put into a drawer is not fetched" { provide { TestEnv.Set } {
+    fetching()
+    let _ = shelve("${films()}/Drama/New", "[slow-thunder]", "film")
+    for f in ["Kids/Gravelmouth (2016).mkv", "Kids/Marrow & Tin (2023).mkv"] { let _ = put_file(films(), f, 100_000) }
+    let _ = look_again()
+    let _ = eventually("all three to be known", 20) { => recognition().num("known") == 3 }
+    let _ = put_file(films(), "Drama/Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100_000)
+    let _ = put_file(films(), "Kids/Two Moons over Kessel (2022).mkv", 100_000)
+    for key in ["copperwing", "two-moons"] { let _ = ready(ask_for(key), "") }
+    never("any of it to be fetched", 2) { => Usenet.given() }
+    assert on_disk(films()).len() == 5
+} }
+
+test "what comes while ours is on its way is not put beside it" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 6 })
+    let id = ask_for("copperwing")
+    let _ = eventually("it to be on its way", 20) { => first_download().text("status") == "fetching" }
+    let _ = put_file(films(), "Copperwing (2025)/Copperwing (2025) 1080p.mkv", 100_000)
+    let _ = eventually("the end of it", 60) { => downloads().len("now") == 0 && unit(id, "").text("status") == "here" }
+    assert same(on_disk(films()), ["Copperwing (2025)/Copperwing (2025) 1080p.mkv"])
+    // And what was fetched for nothing does not stay behind.
+    let _ = eventually("its folder to be empty", 20) { => on_disk(Usenet.folder()).is_empty() }
+} }
+
+/// Until a download for each of them is on its way, and for nothing else.
+fn all_on_the_way(ids: [i64]) needs { Effects } { let _ = eventually("all of them to be on their way", 20) { => are_on_the_way(ids) } }
+fn are_on_the_way(ids: [i64]) -> bool needs { Effects } {
+    let there: Vec<i64> = []
+    for o in downloads().all("now") { if !there.contains(o.num("title/id")) { there.push(o.num("title/id")) } }
+    there.sort()
+    let want = ids.to_vec()
+    want.sort()
+    there == want
+}
+/// Nothing is on its way any more, and what lies in the folders are the copies that others put there.
+fn nothing_came_twice(ids: [i64]) needs { Effects } {
+    let _ = eventually("the end of all of it", 90) { => are_all_here(ids) }
+    for top in [films(), tv()] { for f in on_disk(top) { if !f.contains("-GRP") { wrong("this came although another program had put a copy there: $f") } } }
+    for q in questions() { if q.text("kind") != "name" { wrong("somebody is asked about it: ${q.encode()}") } }
+}
+fn are_all_here(ids: [i64]) -> bool needs { Effects } {
+    if downloads().len("now") > 0 { return false }
+    for i in ids { if one(i).text("status") != "here" { return false } }
+    true
+}
+/// A season as another program files it, in this folder.
+fn eight_of_theirs(folder: str, season: i64) needs { Effects } {
+    for e in 1i64..9 { let _ = put_file(tv(), "$folder/Kettle & Co - S0${season}E0$e - x WEBDL-1080p-GRP.mkv", 100_000 + e.to_u64()) }
+}
+
+/// Both were asked for the same thing, and the other program was faster. It writes a number into the names of its folders, leaves
+/// out the year, or cannot write a colon.
+test "what somebody keeps in a folder with another name does not come twice" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 6 })
+    let ids: Vec<i64> = [ask_for("copperwing"), ask_for("slow-thunder-2"), ask_for_with("kettle-and-co", "{monitor: season, season: 1}")]
+    all_on_the_way(ids)
+    let _ = put_file(films(), "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv", 100_000)
+    let _ = put_file(films(), "Slow Thunder 2 Slightly Faster (2016)/Slow.Thunder.2.Slightly.Faster.2016.1080p-GRP.mkv", 100_001)
+    eight_of_theirs("$KETTLE {tvdb-1}/Season 1", 1)
+    nothing_came_twice(ids)
+} }
+
+/// One list feeds both. arrtery has nothing of the show yet, and what the other program files says which folder is its own.
+test "when both begin with another season the show lies in one folder" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 6 })
+    let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
+    all_on_the_way([id])
+    eight_of_theirs("$KETTLE {tvdb-1}/Season 2", 2)
+    let _ = ready(id, "1x08")
+    let _ = eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
+    let files = on_disk(tv())
+    assert files.len() == 16
+    for f in files { if !f.starts_with("$KETTLE {tvdb-1}/") { wrong("this lies somewhere else: $f") } }
+} }
+
+/// The owner stopped recognising. What may be the same waits and says for what, and another season does not.
+test "nobody waits for a look that does not come" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 6 })
+    let _ = look_again()
+    let _ = post("/api/recognition", "{do: stop}")
+    let (film, show) = (ask_for("copperwing"), ask_for_with("kettle-and-co", "{monitor: season, season: 1}"))
+    all_on_the_way([film, show])
+    let _ = put_file(films(), "Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv", 100_000)
+    eight_of_theirs("$KETTLE {tvdb-1}/Season 2", 2)
+    let _ = ready(show, "1x08")
+    let _ = eventually("why the film waits", 30) { => unit(film, "").said("said").contains("recognising is paused") }
+    look_now()
+    let _ = eventually("the end of it", 60) { => downloads().len("now") == 0 && unit(film, "").text("status") == "here" }
+    assert same(on_disk(films()), ["Copperwing (2025) {tmdb-1}/Copperwing.2025.1080p.WEB-DL-GRP.mkv"])
+} }
+
+/// A program goes on with what it has. arrtery's own engine rests.
+@tag("program") test "nothing comes twice when arrtery only looked meanwhile" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 6 })
+    let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
+    let _ = eventually("the downloader to have it", 20) { => Usenet.queue() }
+    let _ = put("/api/dry-run", "{only: true}")
+    eight_of_theirs("Kettle & Co/Season 1", 1)
+    let _ = eventually("the downloader to be done", 20) { => Usenet.queue() == 0 && Usenet.history() > 0 }
+    let _ = put("/api/dry-run", "{only: false}")
+    nothing_came_twice([id])
+} }
+
+/// Somebody sorts with links: one folder of a show lies elsewhere and two lead to it. When all is gone through one of them is
+/// followed, and the other holds nothing back for ever.
+test "a second way to what is there is no news" { provide { TestEnv.Set } {
+    fetching()
+    let away = "${folder()}/mock/elsewhere"
+    let _ = shelve(away, "[kettle-and-co]", "show")
+    let show = folder_like(away, "Kettle")
+    remove("$away/${file_like(away, "S01E02")}")
+    for f in [KETTLE.clone(), "Kettle and Co"] { link_to("$away/$show", "${tv()}/$f") }
+    let _ = look_again()
+    let _ = eventually("the show to be known", 20) { => recognition().num("known") > 5 }
+    let _ = ready(ask_for_with("kettle-and-co", "{monitor: season, season: 1}"), "1x02")
+    assert on_disk(away).filter({ f => f.contains("S01E02") }).len() == 1
+} }
+
+/// A season in sharper copies under other names, and one film that was really deleted.
+test "copies that somebody trades are no question" { provide { TestEnv.Set } {
+    fetching()
+    let _ = shelve(films(), "[slow-thunder, gravelmouth, copperwing]", "film")
+    let _ = shelve(tv(), "[kettle-and-co]", "show")
+    let _ = look_again()
+    let show = folder_like(tv(), "Kettle")
+    let old = on_disk(tv()).filter({ f => f.contains("Season 02") })
+    assert old.len() > 5
+    for i in 0..old.len() {
+        remove("${tv()}/${old[i]}")
+        let _ = put_file(tv(), "$show/Season 02/Kettle & Co. - ${old[i].split(" - ")[1]} - x Bluray-1080p Proper.mkv", 200_000 + i)
+    }
+    let gone = file_like(films(), "Slow")
+    remove("${films()}/${folder_of(gone)}")
+    // Three days, with a look every six hours.
+    for _ in 0..12 {
+        advance_clock("370m")
+        let _ = look_again()
+    }
+    assert questions().filter({ q => q.text("kind") == "files" }).is_empty()
+    assert same(news_with(" replaced in "), ["${old.len()} videos replaced in the folder with shows"])
+    assert same(news_with("removed from its folder"), ["“${name_of(gone)}” removed from its folder"])
+} }
+
+test "a show whose folder got another name is not torn in two" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for_with("kettle-and-co", "{monitor: season, season: 1}")
+    let _ = ready(id, "1x01")
+    let _ = eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
+    let had = on_disk(tv())
+    for f in had { if !f.starts_with("$KETTLE/") { wrong("this lies somewhere else: $f") } }
+    let _ = look_again()
+    let named = "$KETTLE {tvdb-900020}"
+    rename("${tv()}/$KETTLE", "${tv()}/$named")
+    monitor(id, "{monitor: season, season: 2}")
+    let _ = ready(id, "2x01")
+    let _ = eventually("nothing to be on its way", 60) { => downloads().len("now") == 0 }
+    let files = on_disk(tv())
+    assert files.len() > had.len()
+    for f in files { if !f.starts_with("$named/") { wrong("this lies somewhere else: $f") } }
+} }
+
+/// Nobody has it, and arrtery knows that before anything else happens.
+fn ask_in_vain(title: str, what: str) -> i64 needs { Effects } {
+    posts_of(title, "{sites: ''}")
+    let id = ask_for_with(title, what)
+    let _ = eventually("it to be looked for", 20) { => unit(id, "1x08").said("said") == "None available" }
+    id
+}
+/// At last somebody posts this episode of Sable Junction: "s01e08".
+fn sable_comes(episode: str) needs { Effects } {
+    let _ = new_post("sable-junction", "Sable.Junction.${std.text.upper(episode)}.1080p.WEB-DL.DDP5.1.H.264-LATE", "{units: [sable-junction/$episode], bytes: 1900000000, posted: '2026-06-01'}")
+}
+
+/// arrtery was asked for it while no site had any, and the other program was faster with all but the last one.
+test "a show that another program files stays in its folder" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_in_vain("sable-junction", "{monitor: season, season: 1}")
+    let there = "Sable Junction (2022) {tvdb-1}/Season 1"
+    for e in 1u64..8 { let _ = put_file(tv(), "$there/Sable Junction - S01E0$e - x WEBDL-1080p.mkv", 100_000 + e) }
+    let _ = look_again()
+    let _ = eventually("theirs to be known", 20) { => unit(id, "1x07").text("status") == "here" }
+    let had = on_disk(tv())
+    sable_comes("s01e08")
+    advance_clock("1h")
+    let _ = ready(id, "1x08")
+    let new = on_disk(tv()).filter({ f => !had.contains(f) })
+    assert same(new.map({ f => folder_of(f) }), [there])
+} }
+
+/// A year or a name behind the number, or nothing but a number. What comes goes to its season, and never into another one.
+test "an episode goes to its season whatever that folder is called" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_in_vain("sable-junction", "{}")
+    let seasons: [(u64, str); 2] = [(1, "Sable Junction (2022)/Season 1 (2022)"), (2, "Sable Junction (2022)/2")]
+    for (s, there) in seasons { for e in 1u64..5 { let _ = put_file(tv(), "$there/Sable Junction - S0${s}E0$e.mkv", 100_000 + 10 * s + e) } }
+    let _ = look_again()
+    let _ = eventually("theirs to be known", 20) { => unit(id, "2x04").text("status") == "here" }
+    for (s, _) in seasons { sable_comes("s0${s}e05") }
+    advance_clock("1h")
+    for (s, there) in seasons {
+        let _ = ready(id, "${s}x05")
+        assert same(on_disk(tv()).filter({ f => f.contains("S0${s}E05") }).map({ f => folder_of(f) }), [there.clone()])
+    }
+} }
+
+/// arrtery brought the first one and has a folder for it. The other program does the rest in its own, and what comes after that does
+/// not go into two.
+test "a show moves to where another program goes on with it" { provide { TestEnv.Set } {
+    fetching()
+    let id = ask_for_with("sable-junction", "{monitor: none}")
+    let _ = eventually("its episodes", 20) { => units(id) }
+    monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
+    let _ = ready(id, "1x01")
+    let ours = on_disk(tv())
+    assert ours.len() == 1
+    assert ours[0].starts_with("Sable Junction (2022)/")
+    for e in 2u64..5 { let _ = put_file(tv(), "Sable Junction (2022) {tvdb-1}/Season 01/Sable Junction - S01E0$e - x WEBDL-1080p.mkv", 100_000 + e) }
+    let _ = look_again()
+    let _ = eventually("theirs to be known", 20) { => unit(id, "1x04").text("status") == "here" }
+    monitor(id, "{monitor: unit, unit: ${unit(id, "1x05").text("id")}}")
+    let _ = ready(id, "1x05")
+    assert file_like(tv(), "S01E05").starts_with("Sable Junction (2022) {tvdb-1}/")
+} }

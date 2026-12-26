@@ -1,0 +1,145 @@
+/// Each rule of tools/rules.py has to catch what it is for, and leave alone what it is not for.
+namespace tests
+
+/// A repository with nothing in it.
+fn a_repository_with_rules() needs { Effects } {
+    begin_alone()
+    let _ = run_well(program(["git", "init", "-q", folder()], []))
+}
+fn lay_source(path: str, text: str) needs { Effects } {
+    mkdir(folder_of("${folder()}/$path"))
+    write_text("${folder()}/$path", text)
+}
+fn lay_package(at: str, fields: str) needs { Effects } { lay_source("server/$at/package.blood", "Package {\n    name: \"${name_of(at)}\"\n$fields\n}\n") }
+/// What this rule has to say of it. It ends with 1 when it has something to say, and with 0 when not.
+fn broken(rule: str) -> Vec<str> needs { Effects } {
+    let r = run(program(["python3", "${root()}/tools/rules.py", rule.clone()], [("ARRTERY_ROOT", folder())]))
+    let said = r.out.lines().filter({ x => x != "" && !x.starts_with("ok ") && !x.starts_with("skip ") })
+    if r.code != (if said.is_empty() { 0 } else { 1 }) { wrong("tools/rules.py $rule ended with ${r.code}:\n${r.said()}") }
+    said
+}
+
+test "no text is cut at a fixed byte" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    lay_source("server/extensions/newznab/a.blood", "
+        let a = zone[1..3]
+        let b = \"$${day[..10]}\"
+        let c = whole[2..]
+        let d = s.day()[0..4].clone()
+    ")
+    let found = broken("cuts")
+    let cut: Vec<str> = ["zone[1..3]", "day[..10]", "whole[2..]", "s.day()[0..4]"]
+    assert found.len() == 4
+    for i in 0..4 { assert found[i].contains(": ${cut[i]} may ") }
+    lay_source("server/extensions/newznab/a.blood", "
+        // zone[1..3] in a comment
+        let a = body.view_of()[0..4]
+        if v.len > 12 && v[4..8] == b\"ftyp\" { return std.text.from_utf8_lossy(line[3..]) }
+        let b = if t.starts_with(\"tt\") { t[2..].clone() } else { t }
+        let c = t[at + 1..]
+        for i in 0..9 { all[i] = [1, 2] }
+    ")
+    lay_source("server/extensions/newznab/a_tests.blood", "let a = zone[1..3]")
+    lay_source("server/parse/a.blood", "let a = words[1..3]")
+    assert broken("cuts") == []
+} }
+
+test "packages that keep to the table" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    lay_package("arrtery", "caps: []")
+    lay_package("core", "deps: [Dep { name: \"arrtery\" }, Dep { name: \"parse\" }]\n    test_deps: [Dep { name: \"trial\" }, Dep { name: \"swarm\" }, Dep { name: \"verify\", source: .Blood }]")
+    lay_package("store", "ffi: Ffi {}\n    deps: [Dep { name: \"native\" }]")
+    lay_package("app", "deps: [Dep { name: \"core\" } Dep { name: \"sabnzbd\" } Dep { name: \"http\", source: .Blood, caps: [.Net] }]")
+    lay_package("extensions/sabnzbd", "deps: [ // Dep { name: \"core\" }\n Dep { name: \"arrtery\" } Dep { name: \"json\", source: .Blood }]\n    ffi: Ffi {}\n    test_deps: [Dep { name: \"native\", allow_ffi: true }, Dep { name: \"swarm\" }]")
+    lay_package("trial/swarm", "deps: [Dep { name: \"arrtery\" }]\n    test_deps: [Dep { name: \"trial\" }]")
+    lay_package("native/kill", "ffi: Ffi {}\n    deps: [Dep { name: \"native\" }, Dep { name: \"sql\", source: .Blood }]")
+    lay_package("native", "ffi: Ffi { common: Link { c_sources: [\"a.c\"] } }\n deps: [Dep { name: \"arrtery\" }]")
+    assert broken("packages") == []
+} }
+
+test "packages that reach too far" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    lay_package("core", "deps: [Dep { name: \"native\" }]")
+    lay_package("extensions/plex", "deps: [Dep { name: \"arrtery\" }, Dep { name: \"sabnzbd\", source: .Path { path: \"../sabnzbd\" } }]\n ffi: Ffi { symbols: [\"x_*\"] }")
+    lay_package("store", "deps: [Dep { name: \"x\", source: .Git { url: \"https://example.com/x\", tag: \"v1\" } }]")
+    lay_package("extensions/jellyfin", "deps: [Dep { name: \"native\" }]")
+    lay_package("parse", "test_deps: [Dep { name: \"native\" }]\n deps: [Dep { name: \"regex\", source: .Blood }]")
+    lay_package("secret", "")
+    lay_package("trial/swarm", "deps: [Dep { name: \"core\" }]")
+    lay_package("native/kill", "deps: [Dep { name: \"store\" }]")
+    let said = std.text.join(broken("packages"), "\n")
+    for part in ["core may not use native. It may use Blood's packages, arrtery, parse", "parse may not use regex. It may use nothing", "parse may not use native", "extensions/plex may not use sabnzbd", "extensions/jellyfin may not use native", "extensions/plex may not call C", "x comes from somewhere else", "does not list secret", "trial/swarm may not use core", "native/kill may not use store"] {
+        if !said.contains(part) { wrong("nobody says \"$part\":\n$said") }
+    }
+} }
+
+test "protocols and products stay out of the core" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    lay_source("server/core/a.blood", "// a plex comment is fine\nlet complex = \"duplex\"\nlet a = \"application/x-nzb\"\nfn plex_token() {}\nlet myPlex = 1\nlet b = \"x-bittorrent\"\n")
+    lay_source("server/extensions/plex/a.blood", "let plex = 1\n")
+    let found = broken("words")
+    assert found.len() == 4
+    for i in 0..4 { assert found[i].starts_with("server/core/a.blood:${i + 3}: ") }
+} }
+
+/// In two pieces each, or the rule would find them in here.
+test "private things are found" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    for (line, what) in [
+        ("somebody@${"gmail.com"}", "an e-mail address:"),
+        ("http://192.168.${"1.20:8989/"}", "an IP address"),
+        ("peer 2a01:4f8:c17:${"b0f::2"}", "an IP address"),
+        ("key = ${std.text.repeat("0123456789abcdef", 2)}", "something like a key:"),
+        ("token ghp${"_"}${std.text.repeat("a1B2", 9)}", "a secret:"),
+        ("\"/Users/${"realname/Movies\""}", "somebody's home folder:"),
+        ("https://box.tail1234${".ts.net/"}", "somebody's address:"),
+    ] {
+        lay_source("notes.txt", "fine\n$line\n")
+        let found = broken("private")
+        if found.len() != 1 || !found[0].contains("notes.txt:2: $what") { wrong("of $line it says $found") }
+        lay_source("notes.txt", "$line   // check: invented\n")
+        assert broken("private") == []
+    }
+} }
+
+test "harmless things are not" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    let hash = std.text.repeat("0123456789abcdef", 2)
+    lay_source("fine.txt", std.text.join([
+        "nobody@example.com part.01@mock.example git@github.com actions/checkout@v4", "127.0.0.1 0.0.0.0 192.0.2.7 198.51.100.20 203.0.113.9 ::1 2001:db8::7", "10.0.0.0/8 and 192.168.0.0/16 and 172.16.0.0/12",
+        "Version 1.40.2.8395 and 159.0.8154.112 and 1.2.3.4.5", "rev = \"${hash}01234567\"", "      - uses: actions/checkout@${hash}01234567 # v7.0.1", "at 12:34:56 std::text::from", "/Users/you/x /home/runner/x /jellyfin/Users/Me/x $$HOME/.x", "00000000000000000000000000000000",
+        std.text.repeat("a", 40), "const TABLE = \"${std.text.repeat("00c00041", 40)}\"",
+    ], "\n"))
+    lay_source("Cargo.lock", "checksum = \"x\"\n\"$hash$hash\"\n")
+    lay_source(".gitignore", "secret.txt\n")
+    lay_source("secret.txt", "somebody@${"gmail.com"}")
+    assert broken("private") == []
+} }
+
+test "examples say each thing once" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    assert run(program(["python3", "${root()}/tools/rules.py", "contract"], [("ARRTERY_ROOT", folder())])).out.starts_with("skip contract: ")
+    lay_source("contract/a.json", "{\"a\": 1}")
+    lay_source("contract/deep/b.json", "{\"a\": 1, \"a\": 2}")
+    lay_source("contract/c.json", "{\"a\": 1,}")
+    let found = broken("contract")
+    assert found.len() == 2
+    assert std.text.join(found, "").contains("says a twice")
+} }
+
+test "links lead somewhere" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    lay_source("a.md", "# Hello, *World*!\n[ok](docs/b.md) [ok](docs/b.md#the-second-part) [ok](#hello-world) [out](https://example.com/none)\n`[not](a-link.md)`\n```\n[nor](this.md)\n```\n[bad](nowhere.md)\n[bad](docs/b.md#third)\n<img src=\"none.svg\">\n")
+    lay_source("docs/b.md", "## The second part\n[up](../a.md)\n")
+    assert broken("links") == ["a.md:7: nowhere.md is not there", "a.md:8: docs/b.md has no heading #third", "a.md:9: none.svg is not there"]
+} }
+
+test "versions that are written down twice agree" { provide { TestEnv.Set } {
+    a_repository_with_rules()
+    lay_source("tools/pins.py", "BLOOD = \"1.2.3\"\n")
+    lay_source("workspace.blood", "Workspace { toolchain: \"1.2.3\" }")
+    assert broken("pins") == []
+    lay_source("workspace.blood", "Workspace { toolchain: \"1.2.4\" }")
+    lay_source("ui/Cargo.toml", "rune = { git = \"https://github.com/anomalyco/rune\", rev = \"abc\" }\n")
+    assert broken("pins").len() == 2
+} }

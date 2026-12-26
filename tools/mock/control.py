@@ -469,21 +469,22 @@ def is_ours(pid):
         if again:
             time.sleep(0.05)
         command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
-        if "arrtery" in command or "tests/e2e/stand_in" in command:
+        if "arrtery" in command:
             return True
     return False
 
 
 def guard(mock, method, rest, ask):
-    """If the tests are killed outright, the mock server ends this server and removes this folder before it goes itself."""
+    """If the test ends without clearing up, the mock server ends its servers and removes its folder before it goes itself. What tells why is put into `keep`."""
     if method == "POST":
-        pid, folder = int(ask["pid"]), ask.get("folder", "")
-        if not is_ours(pid):
+        # A test that starts no server has only its folder.
+        pid, folder, keep = int(ask.get("pid", 0)), ask.get("folder", ""), ask.get("keep", "")
+        if pid and not is_ours(pid):
             raise Wrong("process {} is not arrtery".format(pid))
         if folder and not os.path.basename(folder).startswith("arrtery-"):
             raise Wrong("the folder must be a temporary arrtery-… one")
-        mock.guarded = [(pid, folder)]
-    return [{"pid": p, "folder": f} for p, f in mock.guarded]
+        mock.guarded.append((pid, folder, keep))
+    return [{"pid": p, "folder": f} for p, f, _ in mock.guarded]
 
 
 def snare(mock, method, rest, ask):

@@ -743,7 +743,7 @@ if (real) {
   });
 
   // Somebody has SABnzbd and wants to be rid of it: arrtery fetches by itself from now on. A film is on its way meanwhile. See
-  // tests/e2e/test_usenet.py.
+  // tests/e2e/usenet_tests.blood.
   plays['moving-over'] = () => visit({ size: [390, 844], touch: true, at: '#/settings' }, async (p) => {
     const { services } = await told('');
     const news = services.news;
@@ -876,7 +876,7 @@ if (real) {
     await p.see('No requests');
   });
 
-  // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/test_first_run.py
+  // ---- arrtery from the first minute on, in three plays with one library: see tests/e2e/first_run_tests.blood
 
   /** A picture for each thing a newcomer sees, in order. */
   let page_no = 0;
@@ -1093,7 +1093,7 @@ if (real) {
   });
 
   // Something is asked for, turns out to be locked, is opened with a word from the owner, and is there. See
-  // tests/e2e/test_evening.py.
+  // tests/e2e/evening_tests.blood.
   plays.evening = () => visit({ size: [390, 844], touch: true, dark: true, at: '#/library' }, async (p) => {
     await signIn(p);
     await p.type('Search for a film or show', 'slow thunder');

@@ -58,7 +58,7 @@ Each service is at `/<name>`, and each public site also at `/at/<its real host>`
 | `ARRTERY_TEST_CERTIFICATE` | The certificate to believe on connections that are no web pages, as `./dev mock news paper=1` makes it: for the encrypted doors of the news servers. Development builds only. |
 | `ARRTERY_FAULTS` | A file with what is to happen to arrtery itself: `die after download.held 2`, `apart`, `slow 3000`. [`fault_injection.blood`](../server/app/fault_injection.blood) says what each does, and which places in the code have a name. Development builds only. |
 | `ARRTERY_CLOCK_FILE` | A file with one line, `+3600` (the system clock and an hour) or `=1798135200` (exactly then), perhaps with a fraction behind it. Development builds read it whenever they need the time. The mock server rewrites it when its clock is moved. A task that sleeps for an hour does not notice; wait in short steps and compare with the clock. |
-| `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. The harness always removes it. |
+| `ARRTERY_ALLOW_REAL` | `1` lets a development build talk to real services. A test always removes it. |
 
 A development build also has `POST /dev/ask {"url": …}`, which makes a task ask that address and write the answer down, and `GET /dev/asked`, which shows it. They stand in for the first extension until there is one.
 
@@ -89,7 +89,7 @@ It must answer `GET /api/state` as soon as it is ready, end by itself on `TERM`,
 | `signin` | Say yes to a waiting Plex pin or Jellyfin code: `service`, `who`, `code`. |
 | `requests` | Everything asked, with answers' status. `service`, `path`, `since`, `unknown=1`. |
 | `releases` | `version=0.2.0`: there is a newer arrtery. With `kind=draft` or `kind=prerelease` it is not for everybody. |
-| `snare` | Kill the server when it asks for something: `pid`, `service`, `contains`, `when` (`before`, `after` or `sent`), `skip`. (`guard` is the harness's own: what to end if the tests are killed.) |
+| `snare` | Kill the server when it asks for something: `pid`, `service`, `contains`, `when` (`before`, `after` or `sent`), `skip`. (`guard` is the test environment's own: which server to end, and which folder to keep or to clear away, when the test is over.) |
 
 A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-office/s03e04`). The mock server writes and looks only inside its own folder.
 
@@ -119,7 +119,7 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 
 ## Where it differs from the real thing
 
-- What is downloaded is as large as the post says, and takes about 200 KB of the disk all the same: the rest of the file is a hole. It is valid Matroska with the right running time, picture size and languages. Moving it costs nothing, and so does copying where the disk can clone. Copied byte by byte it fills the disk. Files in a finished collection (`shelve`, `mess`) are 200 KB long.
+- What is downloaded is as large as the post says, and takes about 200 KB of the disk all the same: the rest of the file is a hole. It is valid Matroska with the right running time, picture size and languages. Moving it costs nothing, and so does copying where the disk can clone. Copied byte by byte all of it is written, so a test that has something copied calls `small_copies()` and posts something of 35 MB. Files in a finished collection (`shelve`, `mess`) are 200 KB long.
 - What the news servers send is as small as what is in it, about 250 KB for a film in 34 articles, and ten more to repair it with, while the NZB and the sites say what the post claims. So what arrives that way is small as well, and a development build takes it all the same, because it says who made it. A post that is `whole` is as large as it says, in articles of 700 KB. With a `box` it lies in archives and has something to repair it with, and all of it is held in memory for that, so sixty megabytes are enough.
 - The news servers send as fast as Python can: 300 MB a second over four plain connections, on a fast desktop processor. That is enough not to be what a test waits for, and too little to measure an engine with.
 - TVmaze finds and does not find what the real one was seen to on 26 December 2026 (its page says only that it forgives typos): every word has to be in one name, a lone hyphen finds nothing, and so do initials with spaces between them. How it orders what it finds is a guess.
@@ -135,25 +135,42 @@ A unit is a film's key (`copperwing`) or a show's and an episode (`tidewater-off
 
 ## Writing an end-to-end test
 
-```python
-from harness import E2E
+```blood
+namespace tests
 
-class Fetching(E2E):
-    def test_a_dead_post_is_followed_by_another(self):
-        self.owner()
-        self.mock("posts", title="copperwing", group="HARBR", trouble="dead")
-        ...
-        self.server.die_when("sabnzbd", "addfile", "after")     # the worst moment there is
-        ...
-        self.server.wait_dead()
-        self.server.restart()
-        self.eventually(lambda: ..., what="the film to be ready")
-        self.no_strangers()
+test "a dead post is followed by another" { provide { TestEnv.Set } {
+    fetching()                                              // a household with folders, one site and one client
+    posts_of("copperwing", "{group: HARBR, trouble: dead}")
+    let id = ask_for("copperwing")
+    Server.die_when("sabnzbd", "addfile", "after", 0)       // the worst moment there is
+    let _ = Server.wait_dead()
+    Server.restart()
+    let _ = ready(id, "")
+    no_strangers()
+} }
 ```
 
-Put it in `tests/e2e/test_<what>.py`; [`harness.py`](../tests/e2e/harness.py) has the rest. Each test gets its own mock server, server and folder. `./dev e2e -k dead_post` runs one. When a test fails, the logs and every request are in `out/e2e/<test>/`. `ARRTERY_BIN=path ./dev e2e` tests another build.
+Put it in `tests/e2e/<what>_tests.blood`. `./dev e2e -k dead` runs those with "dead" in their name. The helpers are in [`tests/support/`](../tests/support/):
 
-`self.play("first-half")` has somebody with a browser do something: the plays are in [`ui/browser.mjs`](../ui/browser.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
+| | |
+|---|---|
+| [`test_env`](../tests/support/test_env.blood) | `eventually`, `never`, `settles`, `wrong` |
+| [`mock`](../tests/support/mock.blood) | `start_mock([])`, `mock("clock")`, `mock_set("posts", "{…}")`, `advance_clock("6h")`, `trouble`, `asked`, `no_strangers` |
+| [`server`](../tests/support/server.blood) | `Server.start`, `stop`, `kill`, `restart`, `die_when`, `inject`, `env`, `tail`, and `cli(["backup"], 0)` for a command beside it |
+| [`client`](../tests/support/client.blood) | `arrtery()`, `owner()`, `get`, `post`, `put`, `delete`, `refused(404, "GET", …)`, `another_browser`, `with_key`, `open_page` |
+| [`json`](../tests/support/json.blood) | `answer.text("titles/[title=Copperwing]/status")`, `num`, `is`, `all`, `rows("titles", "title \| year")` |
+| [`files`](../tests/support/files.blood) [`database`](../tests/support/database.blood) [`browser`](../tests/support/browser.blood) | `on_disk(films())`, `db_texts(sql"…")`, `play(["evening"])` |
+| [`library`](../tests/support/library.blood) [`fetching`](../tests/support/fetching.blood) [`usenet`](../tests/support/usenet.blood) [`playback`](../tests/support/playback.blood) [`watchlists`](../tests/support/watchlists.blood) [`usenet_engine`](../tests/support/usenet_engine.blood) [`crashes`](../tests/support/crashes.blood) | Households to begin with, each with what is often asked there. In `crashes` the server is killed over and over |
+| [`offers`](../tests/support/offers.blood) [`numbering`](../tests/support/numbering.blood) [`text`](../tests/support/text.blood) [`contract`](../tests/support/contract.blood) | `offers_of(unit)`, `name_inside(path)`, `must_read(said, "about # GB*")`, `fits_example` |
+| [`fake_server`](../tests/support/fake_server.blood) [`mock_api`](../tests/support/mock_api.blood) | A server of the test's own that arrtery connects to, and the mock server without arrtery |
+
+JSON that a test writes needs no quotes around plain words: `"{monitor: season, season: 2}"`. A path that is not there ends the test, so a name typed wrong cannot pass for an empty answer.
+
+Each test is a process with its own mock server, server and folder. When one fails, the logs, the database and every request are in `out/e2e/<test>/`. `ARRTERY_BIN=path ./dev e2e` tests another build.
+
+Some tests are for some occasions only, and say so with a `@tag`: `program` needs a downloader that somebody else can use as well, so it does not run with arrtery's own (`./dev e2e --own`); `app` needs the app and a browser; `release` what people download (`./dev release`); `week` half an hour (`./dev week`). What needs a Linux machine of its own is in [`tests/machine/`](../tests/machine/).
+
+`play(["first-half"])` has somebody with a browser do something: the plays are in [`ui/browser.mjs`](../ui/browser.mjs), and their pictures in `out/ui/browser-*.png`. The whole first run, from the welcome to an evening on the sofa, is `out/ui/browser-first-run-*.png`. When a play waits in vain, `browser-failed.png` shows what was on the screen.
 
 An extension's own tests, in Blood, start a mock server for themselves with [`server/trial/mock`](../server/trial/mock/mock.blood), and it can play the stage for the rules in [`server/trial`](../server/trial/stage.blood).
 

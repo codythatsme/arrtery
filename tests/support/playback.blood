@@ -1,0 +1,43 @@
+/// A small library that both media servers know, and somebody to watch it.
+namespace tests
+
+pub const MINUTE: i64 = 60_000
+
+pub fn watching_household() needs { Effects } { watching_household_with("[copperwing, slow-thunder, two-moons]", "[kettle-and-co, glass-parish-2021]") }
+pub fn watching_household_with(films_there: str, shows_there: str) needs { Effects } {
+    library()
+    let _ = shelve(films(), films_there, "film")
+    let _ = shelve(tv(), shows_there, "show")
+    servers_look()
+}
+/// Both media servers know what is in the folders now.
+pub fn servers_look() needs { Effects } { let _ = mock_set("library", "{films: ${quoted(films())}, tv: ${quoted(tv())}}") }
+/// arrtery knows it too.
+pub fn known() -> Json needs { Effects } { let _ = choose_folders(); settled() }
+/// Until the first look at each of these connections is over, their history included.
+pub fn read_through(servers: [i64]) needs { Effects } {
+    let _ = eventually("the media servers to be read", 20) { => all_read(servers) }
+}
+fn all_read(servers: [i64]) -> bool needs { Effects } {
+    let done = db_texts(sql"SELECT CAST(connection AS TEXT) FROM server_state WHERE past IS NOT NULL")
+    for s in servers { if !done.contains("$s") { return false } }
+    true
+}
+/// Who is watching now.
+pub fn playbacks() -> Vec<Json> needs { Effects } { get("/api/now").all("playbacks") }
+/// What was watched, all of it. `query` is "" or "person=2".
+pub fn plays(query: str) -> Vec<Json> needs { Effects } { every_page("/api/plays${if query == "" { "" } else { "?$query" }}", "plays") }
+/// Until exactly so many are watching.
+pub fn shown(n: u64) -> Vec<Json> needs { Effects } { shown_within(n, 20) }
+pub fn shown_within(n: u64, secs: u64) -> Vec<Json> needs { Effects } {
+    let _ = eventually("$n to be watching", secs) { => playbacks().len() == n }
+    playbacks()
+}
+/// Until arrtery knows that the first of them is that far.
+pub fn at_least(ms: i64) -> Json needs { Effects } { eventually("$ms ms", 20) { => first_that_far(ms) } }
+fn first_that_far(ms: i64) -> Json needs { Effects } {
+    for s in playbacks() { if s.num("at_ms") >= ms { return s.clone() } }
+    .Null
+}
+/// Somebody begins to watch: `watch("who: imke, unit: copperwing, at: 60")`. Answers the number that the mock server gives it.
+pub fn watch(how: str) -> str needs { Effects } { mock_set("watching", "{$how}").text("id") }

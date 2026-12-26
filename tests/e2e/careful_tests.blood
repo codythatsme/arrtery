@@ -1,0 +1,287 @@
+/// What arrtery must not do: throw away a good copy, fetch one bad one after the other, ask a site again and again, or stand
+/// still because one thing waits for somebody. And what it does when what somebody said yes to cannot be had just now.
+namespace tests
+
+/// From now on so many uploads are all that is listed of this title, each with `more`.
+fn uploads_are(title: str, n: u64, more: str) needs { Effects } {
+    posts_of(title, "{sites: []}")
+    let name = match title.clone() {
+        "copperwing" => "Copperwing.2025"
+        "button-museum" => "Midnight.at.the.Button.Museum.2025"
+        _ => "Slow.Thunder.2013"
+    }
+    for i in 0..n { let _ = new_post(title, "$name.1080p.WEB-DL.DDP5.1.H.264-G$i", json("{group: G$i, bytes: 6000000000, posted: '2026-06-01'}").with(more).encode()) }
+}
+/// These videos are in the folder for films, and known.
+fn has_on_the_shelf(names: [str]) needs { Effects } {
+    for n in names { let _ = put_file(films(), n, 100_000 + n.len()) }
+    look_now()
+    let _ = settled()
+}
+fn may_replace_by_itself(yes: bool) needs { Effects } { let _ = put("/api/advanced", "{avoid: [], prefer: [], most_gb_per_hour: null, replace_by_itself: $yes}") }
+/// Somebody uploads another copy of a film, and arrtery hears of it by itself.
+fn comes_out(look: str, group: str, bytes: str) needs { Effects } {
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.$look.WEB-DL.DDP5.1.H.264-$group", "{group: $group, bytes: $bytes}")
+    let since = last_asked()
+    advance_clock("4h")
+    let _ = eventually("the site to be asked what is new", 20) { => asked_since("newznab", "", since) }
+}
+/// For so many seconds nothing is suggested in place of what is here, and nothing downloaded.
+fn all_stays_as_it_is(secs: u64) needs { Effects } {
+    let end = tick() + secs * 1000
+    while tick() < end {
+        for x in suggestions() { wrong("it suggests another copy: ${x.show("title/title | goes | said")}") }
+        for x in downloads().all("now") { wrong("it downloads another copy: ${x.show("name | said")}") }
+        rest(100)
+    }
+}
+/// How often the site was asked for the upload itself.
+fn grabs() -> u64 needs { Effects } { asked("newznab", "").filter({ r => r.has("query/t") && r.text("query/t") == "get" }).len() }
+/// How many downloads were begun.
+fn begun() -> u64 needs { Effects } { Usenet.given().len() }
+
+// ---- what is here and good stays
+
+const IN_720: str = "Slow Thunder (2013)/Slow Thunder (2013) - 720p.mkv"
+const IN_1080: str = "Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv"
+const IN_4K: str = "Slow Thunder (2013)/Slow Thunder (2013) - 2160p.mkv"
+
+test "two versions stay when a copy comes out that is better than one of them" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 0, "{}")
+    has_on_the_shelf([IN_720, IN_4K])
+    for by_itself in [false, true] {
+        may_replace_by_itself(by_itself)
+        comes_out("1080p", "N$by_itself", "6400000000")
+        all_stays_as_it_is(4)
+    }
+    assert listed(on_disk(films())) == listed([IN_4K, IN_720])
+} }
+
+test "a film in 4k is never traded for less" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 0, "{}")
+    has_on_the_shelf([IN_4K])
+    may_replace_by_itself(true)
+    comes_out("1080p", "NEW", "6400000000")
+    all_stays_as_it_is(4)
+    // Nor when less is what is wanted from now on.
+    let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '720p', size: standard}}")
+    comes_out("720p", "SMALL", "2800000000")
+    all_stays_as_it_is(4)
+    assert listed(on_disk(films())) == listed([IN_4K])
+} }
+
+test "what goes is said before and after" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 0, "{}")
+    has_on_the_shelf([IN_720])
+    comes_out("1080p", "NEW", "6400000000")
+    let s = eventually("a suggestion", 30) { => suggestions() }
+    assert s[0].show("goes | said") == "${listed([name_of(IN_720)])} | "
+    let _ = post("/api/suggestions/${s[0].text("id")}", "{do: yes}")
+    let _ = eventually("the new one to be there instead", 40) { => on_disk(films()) == [IN_1080] }
+    let _ = eventually("the news to say what was deleted", 20) { => news_with("replaced and deleted “${name_of(IN_720)}”") }
+} }
+
+test "another copy is not a lesser one and the owner may still pick it" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 1, "{}")
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.480p.HDTV.x264-OLD", "{group: OLD, resolution: 480, bytes: 1700000000, posted: '2026-06-01'}")
+    let id = ask_for("slow-thunder")
+    let u = ready(id, "")
+    assert u.text("file/resolution") == "1080p"
+    let _ = post("/api/units/${u.text("id")}/another", "")
+    let said = eventually("it to say that there is none", 30) { => said_with(id, "no other copy fits") }
+    assert said.contains("SD, yours is 1080p")
+    never("a download", 3) { => downloads().all("now") }
+    let old = eventually("the copies there are", 20) { => offers_called(u.text("id"), "OLD") }
+    assert old[0].text("verdict") == "no"
+    let _ = post("/api/downloads", "{unit: ${u.text("id")}, offer: ${quoted(old[0].text("id"))}}")
+    let _ = eventually("the one they picked to be there instead", 40) { => on_disk(films()) == ["Slow Thunder (2013)/Slow Thunder (2013) - SD.mkv"] }
+} }
+
+// ---- nothing is fetched for nothing, not for long
+
+test "forty fakes are not fetched one after the other" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 40, "{trouble: fake}")
+    let id = ask_for("slow-thunder")
+    let q = eventually("a question", 60) { => questions_about_a("spoilt") }
+    assert q[0].show("title/id | count") == "$id | 3"
+    assert q[0].len("files") == 3
+    assert unit(id, "").text("said").contains("3 bad copies")
+    never("a download", 4) { => downloads().all("now") }
+    assert begun() == 3
+    assert news_with("bad copies").len() == 1
+    assert news_with("Runs 1 minute, expected about 126").len() > 0
+    // Half a day later it tries one more by itself, and then waits for longer.
+    advance_clock("13h")
+    let _ = eventually("one more to be tried", 30) { => begun() == 4 }
+    let _ = eventually("the question to be there again", 30) { => questions_about_a("spoilt").len() > 0 && downloads().len("now") == 0 }
+    advance_clock("13h")
+    never("another one to be tried", 4) { => begun() > 4 }
+    // The owner has seen that the next one is real.
+    uploads_are("slow-thunder", 0, "{}")
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-REAL", "{group: REAL, bytes: 6000000000, posted: '2026-06-01'}")
+    let _ = post("/api/questions/${questions_about_a("spoilt")[0].text("id")}", "{go_on: true}")
+    assert questions_about_a("spoilt").is_empty()
+    let _ = eventually("the next one to be tried", 30) { => begun() > 4 }
+    let _ = ready(id, "")
+} }
+
+/// Every copy is refused, whatever it is of. The reason may be arrtery's own.
+test "after so much for nothing in a day everything waits" { provide { TestEnv.Set } {
+    fetching()
+    let _ = put("/api/quality", "{tv: {resolution: '1080p', size: standard}, films: {resolution: '1080p', size: best}}")
+    let ids: Vec<i64> = []
+    for t in ["slow-thunder", "copperwing"] { uploads_are(t, 4, "{trouble: fake, bytes: 30000000000}") }
+    for t in ["slow-thunder", "copperwing"] { ids.push(ask_for(t)) }
+    let q = eventually("a question about all of it", 90) { => questions_about_a("spoilt").filter({ x => !x.has("title/id") }) }
+    must_read(q[0].text("said"), "# bad downloads in a day, 1*0 GB. Downloads are paused for a day.*")
+    let _ = eventually("nothing to be on its way", 30) { => downloads().len("now") == 0 }
+    let n = begun()
+    uploads_are("button-museum", 1, "{bytes: 25000000000}")
+    let other = ask_for("button-museum")
+    let _ = eventually("the other film to say why it waits", 20) { => said_with(other, "bad downloads") }
+    never("another download", 4) { => begun() > n }
+    let _ = post("/api/questions/${q[0].text("id")}", "{go_on: true}")
+    let _ = ready(other, "")
+    for id in ids { assert unit(id, "").text("status") == "wanted" }
+} }
+
+test "a site that gives no more today is asked once" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 40, "{}")
+    let _ = mock_set("limits", "{service: newznab, grabs: 0}")
+    let id = ask_for("slow-thunder")
+    let _ = eventually("it to say so", 30) { => said_with(id, "daily limit reached") }
+    // Nor for anything else that is asked for in the meantime.
+    uploads_are("copperwing", 1, "{}")
+    let other = ask_for("copperwing")
+    let _ = eventually("the other one to say so", 30) { => said_with(other, "daily limit reached") }
+    never("the site to be asked again", 5) { => grabs() > 1 }
+    let _ = delete("/api/titles/$other?files=delete")
+    advance_clock("65m")
+    let _ = eventually("the site to be asked once more", 30) { => grabs() == 2 }
+    never("the site to be asked again", 4) { => grabs() > 2 }
+    let _ = mock_set("limits", "{service: newznab, grabs: 100}")
+    advance_clock("65m")
+    let _ = ready(id, "")
+} }
+
+/// For some hours nothing has all its parts, whatever it is.
+test "a bad day at the other end is held against nobody" { provide { TestEnv.Set } {
+    fetching()
+    let keys = ["slow-thunder", "copperwing", "button-museum", "seven-umbrellas", "gravelmouth", "marrow-and-tin"]
+    for k in keys { posts_of(k, "{trouble: dead}") }
+    let ids: Vec<i64> = []
+    for k in keys { ids.push(ask_for(k)) }
+    let client = id_of("sabnzbd")
+    let s = eventually("the client to be blamed", 60) { => problem_of(client) }
+    assert s.text("said").contains("downloads were incomplete")
+    assert s.num("until") > 0
+    let n = begun()
+    if n > 12 { wrong("$n downloads were begun before it was enough") }
+    never("another download", 4) { => begun() > n }
+    // The day is over. The first that comes through clears all the others.
+    for k in keys { posts_of(k, "{trouble: fine}") }
+    advance_clock("7h")
+    for id in ids { let _ = ready_within(id, "", 90) }
+    assert problem_of(client).encode() == "null"
+    assert news_with("Downloads work again").len() > 0
+} }
+
+test "three that wait for a password are in nobodys way" { provide { TestEnv.Set } {
+    fetching()
+    uploads_are("slow-thunder", 5, "{trouble: locked, password: tide}")
+    let id = ask_for("slow-thunder")
+    let _ = eventually("three to wait", 60) { => downloads().those("now", "question").len() == 3 }
+    // They are asked about one of them.
+    let q = questions_about_a("password")
+    assert q.len() == 1
+    let word = q[0].text("id")
+    for o in downloads().all("now") { assert o.text("question") == word }
+    assert news_with("password needed").len() == 1
+    let _ = ready(ask_for("copperwing"), "")
+    let _ = post("/api/questions/$word", "{password: tide}")
+    let _ = ready(id, "")
+    let _ = eventually("nothing to wait any more", 30) { => downloads().len("now") == 0 && Usenet.queue() == 0 }
+} }
+
+// ---- what waits, and for whom
+
+test "a yes outlives a bad moment of its site" { provide { TestEnv.Set } {
+    fetching()
+    has_on_the_shelf([IN_720])
+    uploads_are("slow-thunder", 0, "{}")
+    let _ = new_post("slow-thunder", "Slow.Thunder.2013.1080p.WEB-DL.DDP5.1.H.264-NEW", "{group: NEW, bytes: 6400000000}")
+    advance_clock("4h")
+    let s = eventually("a suggestion", 30) { => suggestions() }
+    let id = s[0].num("title/id")
+    trouble("newznab", "how: error")
+    let _ = post("/api/suggestions/${s[0].text("id")}", "{do: yes}")
+    let said = eventually("it to say why it waits", 30) { => said_with(id, "Your copy is unavailable") }
+    assert said.contains("has a problem")
+    Server.restart()
+    advance_clock("3h")
+    never("a download", 3) { => downloads().all("now") }
+    assert news_with(" unavailable · ").len() == 1
+    no_trouble()
+    advance_clock("7h")
+    let _ = eventually("the new one to be there instead", 60) { => on_disk(films()) == [IN_1080] }
+} }
+
+test "videos only the owner can name are not fetched again" { provide { TestEnv.Set } {
+    fetching()
+    // Something in the folder says what it is, or arrtery would think that it is the folder for films.
+    let _ = shelve(tv(), "[sable-junction]", "show")
+    let bytes: u64 = 100_000
+    for letter in ["a", "b", "c", "d", "e", "f"] {
+        bytes += 1
+        let _ = put_file(tv(), "Halvorsens hage/opptak $letter.mkv", bytes)
+    }
+    look_now()
+    let _ = eventually("a question about its episodes", 60) { => recognition().all("episodes") }
+    let id = recognition().num("episodes/0/title/id")
+    monitor(id, "{monitor: season, season: 1}")
+    let _ = eventually("the first to say what it waits for", 20) { => unit(id, "1x01").said("said").contains("May be one of 6 videos in your folder") }
+    never("a download", 4) { => downloads().all("now") }
+    assert begun() == 0
+    // One is named. The others are nothing of it, and what is missing is fetched.
+    let names: Vec<str> = []
+    for u in one(id).all("unsure") { for n in u.rows("videos", "name") { names.push(n.clone()) } }
+    assert names.len() == 6
+    let _ = post("/api/titles/$id/match", "{name: ${quoted(names[0])}, units: [${unit(id, "1x01").text("id")}]}")
+    for n in names[1..] { let _ = post("/api/titles/$id/match", "{name: ${quoted(n)}, never: true}") }
+    let _ = eventually("all six to be here", 90) { => how_many(id, "here") == 6 }
+} }
+
+@tag("program") test "a downloader that is taken out and put in again goes on" { provide { TestEnv.Set } {
+    fetching_with(Household { seconds: 600 })
+    let id = ask_for("copperwing")
+    let _ = eventually("it to be on its way", 20) { => unit(id, "").text("status") == "fetching" }
+    let _ = delete("/api/connections/${id_of("sabnzbd")}")
+    let _ = eventually("its download to go", 20) { => downloads().len("now") == 0 }
+    let _ = connect("sabnzbd", "{}")
+    let _ = eventually("it to be on its way again", 30) { => unit(id, "").text("status") == "fetching" }
+    never("another download", 3) { => begun() > 1 }
+    Usenet.takes(1)
+    let _ = ready(id, "")
+    assert get("/api/untracked-downloads").len("untracked_downloads") == 0
+} }
+
+test "one evening of a show that goes by its days" { provide { TestEnv.Set } {
+    fetching_with(Household { sites: "newznab newznab2" })
+    let id = ask_for_with("late-with-odalys", "{monitor: none}")
+    let _ = eventually("its episodes", 20) { => units(id) }
+    let nights: Vec<str> = []
+    for (which, u) in units(id) { if u.text("status") != "not_out" && !u.is_null("airs") { nights.push("${u.text("airs")} $which") } }
+    nights.sort()
+    // Five a week, so this was two weeks ago, and what comes in as new in the meantime does not help.
+    let night = nights[nights.len() - 10].split(" ")
+    monitor(id, "{monitor: unit, unit: ${unit(id, night[1]).text("id")}}")
+    let _ = ready(id, night[1])
+    let day = night[0][5..].clone().replace("-", "/")
+    if !asked("newznab", "").any({ r => r.has("query/ep") && r.text("query/ep") == day }) { wrong("nobody was asked for the episode of $day") }
+} }

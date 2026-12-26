@@ -1,0 +1,131 @@
+/// Which episode each video of a show is, when whoever named them had another list in front of them. All of a season is
+/// looked at together, and what is left is one question for a season.
+namespace tests
+
+const OFFICE: str = "The Tidewater Office"
+
+/// What the list calls an episode of it: `office_name(mock("titles/tidewater-office"), 1, 3)`.
+fn office_name(office: Json, season: u64, episode: u64) -> str needs { Effects } {
+    let two = if episode < 10 { "0$episode" } else { "$episode" }
+    office.text("units/[key=tidewater-office/s0${season}e$two]/name")
+}
+/// One of its videos, named as the well-known tools do it: `office_video("S01E03", "The Long Night Shift")`.
+fn office_video(at: str, name: str) -> str needs { Effects } { put_file(tv(), "$OFFICE/Season ${at[1..3]}/$OFFICE - $at - $name WEBDL-1080p.mkv", 100_000) }
+/// "S02E04: 2x03" of each video that is taken for something.
+fn office_taken() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for (which, u) in units_in(title(OFFICE)) {
+        if u.is_null("file") { continue }
+        let name = name_of(u.text("file/path")).split(" - ").get_cloned(1) ?? ""
+        out.push("${name.split(" ").get_cloned(0) ?? ""}: $which")
+    }
+    out.sort()
+    out
+}
+fn unlisted_units() -> Vec<str> needs { Effects } {
+    let out: Vec<str> = []
+    for (which, u) in units_in(title(OFFICE)) { if !u.is("listed") { out.push("$which ${u.show("title | status")}") } }
+    out
+}
+
+test "a season that is counted otherwise goes by its names" { provide { TestEnv.Set } {
+    library()
+    let office = mock("titles/tidewater-office")
+    // They had a special as the third, so everything behind it is one later. The seventh is called something else there.
+    let theirs = [(1u64, 1u64), (2, 2), (4, 3), (5, 4), (6, 5), (8, 7), (9, 8)]
+    for (at, is) in theirs { let _ = office_video("S01E0$at", office_name(office, 1, is)) }
+    let _ = office_video("S01E03", "The Long Night Shift")
+    let _ = office_video("S01E07", "Ebb and Flow")
+    // And another season goes by its numbers, whatever some of them are called.
+    for e in 1u64..=6 { let _ = office_video("S02E0$e", if e == 3 { "Das andere Ufer" } else { office_name(office, 2, e) }) }
+    let _ = choose_folders()
+    let r = settled()
+    // What the list does not have at all is kept under the number it has, and nobody is asked about it.
+    assert same(office_taken(), [
+        "S01E01: 1x01", "S01E02: 1x02", "S01E03: 1x03", "S01E04: 1x03", "S01E05: 1x04", "S01E06: 1x05", "S01E07: 1x06", "S01E08: 1x07", "S01E09: 1x08",
+        "S02E01: 2x01", "S02E02: 2x02", "S02E03: 2x03", "S02E04: 2x04", "S02E05: 2x05", "S02E06: 2x06",
+    ])
+    assert r.show("episodes | titles | known") == "[] | 0 | 15"
+    assert same(unlisted_units(), ["1x03 The Long Night Shift | here"])
+} }
+
+test "an episode that no list has is kept and never fetched" { provide { TestEnv.Set } {
+    library()
+    let office = mock("titles/tidewater-office")
+    for e in 1u64..=8 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
+    // One more than the season has.
+    let reunion = office_video("S01E11", "The Reunion")
+    let _ = choose_folders()
+    assert settled().show("episodes | titles") == "[] | 0"
+    assert same(unlisted_units(), ["1x11 The Reunion | here"])
+    let id = title(OFFICE).num("id")
+    assert unit(id, "1x11").at("file/lacks") == json("[]")
+    let said = news_with("The Reunion")
+    assert said.len() == 1
+    must_read(said[0], "The Tidewater Office: * not in the episode list")
+    // Said once, whatever is looked at again.
+    Server.restart_gently()
+    let _ = look_again()
+    sweep("7h")
+    let _ = settled()
+    assert news_with("The Reunion").len() == 1
+    // All of the show is asked for, and the video goes. Then it is gone, and nobody looks for it.
+    monitor(id, "{monitor: all}")
+    remove(reunion)
+    for _ in 0..4 { sweep("1d") }
+    let _ = eventually("the reunion to be forgotten", 60) { => has_only_listed(id) }
+} }
+fn has_only_listed(id: i64) -> bool needs { Effects } {
+    let all = units(id)
+    for (_, u) in all { if !u.is("listed") { return false } }
+    all.len() > 0
+}
+
+test "a season that nobody can place is one question" { provide { TestEnv.Set } {
+    library()
+    let office = mock("titles/tidewater-office")
+    for e in 1u64..=6 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
+    // Two seasons in which some say nothing at all.
+    for name in ["Season 02/office party", "Season 02/cut 7 final", "Season 03/what is this"] { let _ = put_file(tv(), "$OFFICE/$name.mkv", 100_000) }
+    let _ = choose_folders()
+    let r = settled()
+    assert same(r.rows("episodes", "title/title | season | videos"), ["$OFFICE | 2 | 2", "$OFFICE | 3 | 1"])
+    // One title, however many videos.
+    assert r.num("titles") == 1
+    let _ = eventually("the news of the first day", 20) { => news_with(" · 1 unclear") }
+    let t = title(OFFICE)
+    assert same(t.rows("unsure", "season | alike"), ["2 | false", "3 | false"])
+    assert t.len("unsure/0/videos") == 2 && t.len("unsure/1/videos") == 1
+    let id = t.num("id")
+    let match_them = "/api/titles/$id/match"
+    let fourth = unit(id, "2x04").text("id")
+    let (first, second) = (quoted(t.text("unsure/0/videos/0/name")), quoted(t.text("unsure/0/videos/1/name")))
+    // All or nothing.
+    let _ = refused(400, "POST", match_them, "{all: [{name: $first, units: [$fourth]}, {name: $second, units: [987654]}]}")
+    let _ = refused(400, "POST", match_them, "{all: []}")
+    assert title(OFFICE).len("unsure") == 2
+    // They stop in the middle and come back, and what was said is kept.
+    let _ = post(match_them, "{all: [{name: $first, units: [$fourth]}, {name: $second, never: true}]}")
+    Server.restart_gently()
+    let after = look_again()
+    assert same(title(OFFICE).rows("unsure", "season"), ["3"])
+    assert here(OFFICE).contains("2x04")
+    assert same(after.rows("episodes", "season | videos"), ["3 | 1"])
+} }
+
+test "whoever knows better can say so of any video" { provide { TestEnv.Set } {
+    library()
+    let office = mock("titles/tidewater-office")
+    for e in 1u64..=4 { let _ = office_video("S01E0$e", office_name(office, 1, e)) }
+    let _ = choose_folders()
+    let _ = settled()
+    let id = title(OFFICE).num("id")
+    // As the page has it, with the whole path.
+    let _ = post("/api/titles/$id/match", "{name: ${quoted(unit(id, "1x04").text("file/path"))}, units: [${unit(id, "1x07").text("id")}]}")
+    assert same(here(OFFICE), ["1x01", "1x02", "1x03", "1x07"])
+    // The names say otherwise, and what the owner says counts for more, whatever is looked at again.
+    let _ = look_again()
+    Server.restart_gently()
+    let _ = look_again()
+    assert same(here(OFFICE), ["1x01", "1x02", "1x03", "1x07"])
+} }
