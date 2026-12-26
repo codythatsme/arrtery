@@ -64,6 +64,22 @@ test "words that look as if they were about the copy, or about another country's
     let v = listed_show("Tin Orchard", ["3x01 The Ferry", "3x02 The Final", "3x03 The Ad", "3x04 The Real", "3x05 The Final Cut", "3x06 Northern Ireland", "3x07 The Repack"])
     assert laid(v, ["S03E01 - The Ferry", "S03E02 - The Final", "S03E03 - The Ad", "S03E04 - The Real", "S03E05 - The Final Cut", "S03E06 - Ireland", "S03E07 - The Repack"]) == "3x01, 3x02, 3x03, 3x04, 3x05, 3x06, 3x07"
 }
+test "two seasons that the list cuts somewhere else are asked about, both of them, and never put one on the other" {
+    let there: Vec<str> = []
+    for n in 1..=4 { there.push("1x0$n Bell $n") }
+    for n in 1..=6 { there.push("2x0$n Rope $n") }
+    let v = listed_show("Captain Gull", there[..])
+    let here: Vec<str> = []
+    for s in 1..=2 { for n in 1..=5 { here.push("S0${s}E0$n") } }
+    assert laid(v, here[..]) == "1x01, 1x02, 1x03, 1x04, ? 2x01, ? 2x02, ? 2x03, ? 2x04, ? 2x05, ? 2x06"
+    // The other way round.
+    let less = ["S01E01", "S01E02", "S01E03", "S02E01", "S02E02", "S02E03", "S02E04", "S02E05", "S02E06", "S02E07"]
+    assert laid(v, less) == "1x01, 1x02, 1x03, ? 1x04, ? 2x01, ? 2x02, ? 2x03, ? 2x04, ? 2x05, ? 2x06"
+    // Where one is missing only the one that is too much is in doubt, and where a name goes with its number there is none.
+    assert laid(v, here[..9]) == "1x01, 1x02, 1x03, 1x04, ? 2x01, 2x01, 2x02, 2x03, 2x04"
+    here[6] = "S02E02 - Rope 2"
+    assert laid(v, here[..]).ends_with("2x01, 2x02, 2x03, 2x04, 2x05")
+}
 test "a show that others count in several seasons and the list in one, and the other way round" {
     let one = listed_show("Paper Comets", ["1x01 Dawn", "1x02 Embers", "1x03 Tides", "1x04 月", "1x05 風", "1x06 海", "1x07 山"])
     // Every number is there once, and they are as many as the list has.
