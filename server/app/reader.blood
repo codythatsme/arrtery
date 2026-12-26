@@ -287,6 +287,7 @@ fn give_part(n: store.Newcomer, season: u32, these: Vec<core.Entry>, title: core
     let _ = lay_videos(title)?
     true
 }
+const A_WEEK: u64 = 7 * 86_400
 /// These have nothing but numbers, and the list has no such season of `t`. When it has a show that goes by the same name, is no older
 /// and long enough, that may be it, and only the owner can say so. False: there is none.
 fn ask_whose_season(n: store.Newcomer, season: u32, these: Vec<core.Entry>, t: core.Title) -> bool needs { native.Db, Catalogues, Now } fails { native.DbTrouble, arrtery.Snag } {
@@ -314,7 +315,10 @@ fn ask_whose_season(n: store.Newcomer, season: u32, these: Vec<core.Entry>, t: c
     // Or it belongs to that one all the same, and the list does not know it yet.
     likely.push(store.guess_doc(if Catalogues.facts(lead, t.name)? is .Some(f) { arrtery.Found { name: f.name.clone(), about: f.about.clone(), poster: f.poster.clone() } } else { arrtery.Found { name: t.name.clone() } }))
     let .Some(part) = store.part_newcomer(n.id, part_name(season), these.map({ e => e.path.clone() }))? else { return false }
-    store.ask_newcomer(part.id, "The list has no season $season of “${core.with_year(t.name)}”. It may be a show of its own there.${said_there(takes)}", likely, Now.seconds())?
+    let said = "The list has no season $season of “${core.with_year(t.name)}”. It may be a show of its own there.${said_there(takes)}"
+    store.ask_newcomer(part.id, said, likely, Now.seconds())?
+    // Lists are late now and then.
+    store.set_aside(part.id, said, Now.seconds() + A_WEEK, Now.seconds())?
     true
 }
 const ENOUGH_FOR_A_SEASON: u64 = 3
