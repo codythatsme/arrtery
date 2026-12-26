@@ -247,6 +247,7 @@ class Backups(Commands):
         self.api("POST", "/api/keys", {"name": "Doorbell"})
         self.api("POST", "/api/setup/step", {"at": "done"})
         self.eventually(lambda: [t for t in self.api("GET", "/api/titles")["titles"] if t["poster"]], what="a film with its poster")
+        self.eventually(lambda: self.api("GET", "/api/news")["news"], what="the news that the library was read")
 
     def known(self):
         """All that arrtery says of itself, but for what moves on by itself."""

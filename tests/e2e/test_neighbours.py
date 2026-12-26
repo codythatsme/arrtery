@@ -3,6 +3,7 @@ names, and leaves some that nobody else may read. What is there is never fetched
 every day."""
 import json
 import os
+import sqlite3
 import shutil
 import unittest
 
@@ -41,11 +42,17 @@ class Neighbours(Fetching):
 @unittest.skipIf(os.geteuid() == 0, "nothing is closed to root")
 class Unreadable(Neighbours):
     def test_what_cannot_be_read_is_said_and_not_fetched_again(self):
+        # arrtery watches the folders, and must not read them before two of them are closed.
+        self.server.stop()
+        with sqlite3.connect(os.path.join(self.server.home, "arrtery.db")) as db:
+            db.execute("DELETE FROM setting WHERE name = 'recognition.done'")
+        db.close()
         self.mock("shelve", folder=self.films, titles=["slow-thunder", "gravelmouth"], kind="film")
         self.mock("shelve", folder=self.tv, titles=["sable-junction"], kind="show")
         show = next(d for d in os.listdir(self.tv) if d.startswith("Sable"))
         film = next(d for d in os.listdir(self.films) if d.startswith("Slow"))
         closed = [self.shut(self.films, film), self.shut(self.tv, show, "Season 02")]
+        self.server.start()
         self.look_again()
         # Both are named, where somebody looks who wonders, although nothing of either was ever on the books.
         for root, name in (("films", film), ("tv", show + "/Season 02")):
