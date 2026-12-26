@@ -90,7 +90,7 @@ fn is_strange_there(r: store.Root, t: core.TitleId, mut top: TopOf) -> bool need
         let books: Map<str, u64> = Map.new()
         for b in store.on_the_books(r.id, h)? { books.insert(core.nfc(b.path), b.bytes) }
         for v in hoard_in(r, h)?.videos {
-            let known = books.lookup(core.nfc(if v.path == "" { h } else { "$h/${v.path}" })) ?? { return true }
+            let known = books.lookup(core.nfc(within(h, v.path))) ?? { return true }
             // Another copy in the same place.
             if known != 0 && known != v.bytes { return true }
         }
@@ -124,11 +124,12 @@ fn hoard_in(r: store.Root, hall: str) -> core.Hoard needs { native.Db, std.sys.F
     let top = std.sys.Fs.resolve(r.path) ?? r.path.clone()
     let once: Vec<core.Entry> = []
     for v in out.videos {
-        let below = if v.path == "" { hall.clone() } else { "$hall/${v.path}" }
+        let below = within(hall, v.path)
         if known.contains(core.nfc(below)) || !is_second_way(r, top, below, v.bytes)? { once.push(v.clone()) }
     }
     core.Hoard { videos: once, dark: out.dark.clone() }
 }
+fn within(folder: str, path: str) -> str { if path == "" { folder.clone() } else { "$folder/$path" } }
 fn is_second_way(r: store.Root, top: str, below: str, bytes: u64) -> bool needs { native.Db, std.sys.Fs } fails { native.DbTrouble } {
     let real = std.sys.Fs.resolve(joined(r.path, below)) ?? { return false }
     if real == joined(top, below) { return false }
