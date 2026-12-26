@@ -94,6 +94,11 @@ impl Model {
             return false;
         }
         match self.route {
+            // It may be found out while somebody looks at the page.
+            Route::Setting(Corner::Connection(id)) if self.form.as_ref().is_some_and(|f| f.id == Some(id)) => {
+                let is = self.connections.value.as_ref().and_then(|c| c.connections.iter().find(|c| c.id == id));
+                is.zip(self.form.as_mut()).is_some_and(|(is, form)| form.learn(is))
+            }
             Route::Setting(Corner::Connection(id)) if self.form.is_none() => {
                 let was = self.connections.value.as_ref().and_then(|c| c.connections.iter().find(|c| c.id == id));
                 let Some((was, part)) = was.and_then(|was| Some((was, self.part(&was.part)?))) else { return false };

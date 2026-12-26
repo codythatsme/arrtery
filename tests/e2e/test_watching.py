@@ -1,6 +1,7 @@
 """Who is watching what, what was watched, and telling the media servers about files: Plex and Jellyfin, both at once."""
 import json
 import os
+import shutil
 import sqlite3
 import time
 import unittest
@@ -269,6 +270,146 @@ class Watching(Sofa):
         self.assertLess(slowest, 1)
 
 
+class OtherNames(Sofa):
+    """A media server in a container, on another machine or behind another mount calls our folders something else, and nobody has said what."""
+    films_there = ("copperwing", "slow-thunder", "two-moons", "button-museum", "gravelmouth", "what-the-kelp-knew")
+    shows_there = ("kettle-and-co", "glass-parish-2021", "sable-junction")
+
+    def connected(self, part):
+        s = self.world.key(part)
+        return self.api("POST", "/api/connections", {"part": part, "settings": {"address": s["address"], "token" if part == "plex" else "key": s["token" if part == "plex" else "key"]}})
+
+    def connection(self, id):
+        return next(c for c in self.api("GET", "/api/connections")["connections"] if c["id"] == id)
+
+    def found(self, id, films, tv, wait=30):
+        want = {k: v for k, v in (("films_there", films), ("tv_there", tv)) if v}
+        return self.eventually(lambda: self.connection(id)["found"] == want, wait=wait, what="arrtery to find out what it calls the folders")
+
+    def lists(self, part):
+        """How often all that it has was asked for."""
+        return len([r for r in self.world.asked(part, "/library/sections/1/all" if part == "plex" else "/Items") if "includeGuids" in r["query"] or r["query"].get("includeItemTypes") == "Movie,Episode" and r["query"].get("startIndex") == "0" and "DateCreated" in r["query"].get("sortBy", "")])
+
+    def goes_by_them(self, part, films, tv):
+        """Asking what it takes our files for, telling it of new ones, and who is watching what."""
+        odd = self.world("files", folder=self.tv, title="lamp-street-il", **{"as": "Lamp Street/Season {s}/{e:02d}.mkv"})["made"]
+        self.known()
+        self.world("library", films=self.films, tv=self.tv, films_as=films, tv_as=tv, takes={os.path.join(self.tv, "Lamp Street"): "lamp-street-il"})
+        it = self.connected(part)
+        self.assertEqual((it["found"], [u["name"] for u in self.recognition()["unclear"]]), ({}, ["Lamp Street"]))
+        self.found(it["id"], films, tv)
+        self.eventually(lambda: self.title("Lamp Street", 2012) and self.title("Lamp Street", 2012)["here"] == len(odd), wait=30, what="the question to be answered")
+        c = self.connection(it["id"])
+        # What was typed in is nothing, and stays so.
+        self.assertEqual((c["snag"], "films_there" in c["settings"], "tv_there" in c["settings"]), (None, False, False))
+        self.world("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        has = lambda: any("Marrow" in f["path"] for f in self.world("library")[part]["files"])
+        self.eventually(has, wait=60, what="it to have the new film")
+        self.world("watching", server=part, who="imke", unit="kettle-and-co/s02e03", at=60)
+        on = self.shown(1)[0]
+        self.assertEqual((on["title"]["id"], on["label"]), (self.title("Kettle & Co.")["id"], "Season 2, episode 3"))
+        # Once it is known it is not looked for again.
+        n = self.lists(part)
+        self.assertGreater(n, 0)
+        self.world("clock", advance="3d")
+        self.never(lambda: self.lists(part) > n, wait=3)
+        self.assertIsNone(self.connection(it["id"])["snag"])
+        self.no_strangers()
+        return it["id"]
+
+    def test_plex_in_a_container(self):
+        self.goes_by_them("plex", "/data/movies", "/data/series")
+
+    def test_jellyfin_in_a_container(self):
+        self.goes_by_them("jellyfin", "/data/movies", "/data/series")
+
+    def test_plex_on_windows(self):
+        self.goes_by_them("plex", "D:\\Media\\Films", "\\\\attic\\media\\tv")
+
+    def test_jellyfin_on_windows(self):
+        self.goes_by_them("jellyfin", "E:\\Films", "D:\\Media\\TV Shows")
+
+    def test_only_one_folder_has_another_name(self):
+        self.world("library", films=self.films, tv=self.tv, tv_as="/mnt/shows")
+        self.known()
+        id = self.connected("plex")["id"]
+        self.found(id, None, "/mnt/shows")
+        self.world("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.eventually(lambda: any("Marrow" in f["path"] for f in self.world("library")["plex"]["files"]), wait=60, what="Plex to have the new film")
+
+    def test_what_somebody_typed_in_goes_first(self):
+        """Also when it is wrong, but then it is said."""
+        self.world("library", films=self.films, tv=self.tv, films_as="/data/movies", tv_as="/data/series")
+        self.known()
+        s = self.world.key("plex")
+        settings = {"address": s["address"], "token": s["token"], "films_there": "/data/film"}
+        id = self.api("POST", "/api/connections", {"part": "plex", "settings": settings})["id"]
+        self.found(id, None, "/data/series")
+        said = "Nothing that Plex has is in /data/film, which was filled in here as its name for your folder with films. It has them in /data/movies."
+        self.eventually(lambda: self.connection(id)["snag"], what="the slip to be said")
+        self.assertEqual((self.connection(id)["snag"]["said"], self.connection(id)["settings"]["films_there"]), (said, "/data/film"))
+        # Put right, and then taken out again: what arrtery knows is as good.
+        self.api("PUT", "/api/connections/{}".format(id), {"part": "plex", "settings": dict(settings, films_there="/data/movies", token={"set": True})})
+        self.eventually(lambda: self.connection(id)["snag"] is None and self.connection(id)["found"] == {"tv_there": "/data/series"}, what="it to be well")
+        settings.pop("films_there")
+        self.api("PUT", "/api/connections/{}".format(id), {"part": "plex", "settings": dict(settings, token={"set": True})})
+        self.found(id, "/data/movies", "/data/series")
+
+    def test_a_server_with_nothing_of_ours_is_said_once_and_left_in_peace(self):
+        other = os.path.join(self.world.home, "media", "other")
+        self.world("shelve", folder=other, titles="all", kind="show")
+        # Its videos have other names than ours, so nothing fits.
+        for at, _, files in os.walk(other, topdown=False):
+            for f in files:
+                os.rename(os.path.join(at, f), os.path.join(at, "x " + f))
+        self.world("library", films=self.films, tv=other, films_as="/data/movies", tv_as="/data/series")
+        for f in os.listdir(self.films):
+            shutil.move(os.path.join(self.films, f), os.path.join(self.films, "Old " + f))
+        self.known()
+        id = self.connected("plex")["id"]
+        snag = self.eventually(lambda: self.connection(id)["snag"], wait=30, what="it to be said")
+        self.assertRegex(snag["said"], r"^Plex has \d+ videos, and arrtery finds none of them in your folders: its films are in /data/movies, and its shows in /data/series\. If that is what Plex calls your folders, say so here\.")
+        self.assertEqual((snag["cause"], self.connection(id)["found"]), ("setup", {}))
+        # It is with the other things that need a look, and nobody's phone rings for it.
+        self.assertEqual(next(c for c in self.api("GET", "/api/health")["connections"] if c["id"] == id)["snag"]["said"], snag["said"])
+        self.api("POST", "/api/connections", {"part": "webhook", "settings": {"address": self.world.key("hook")["address"] + "/anything"}})
+        n = self.lists("plex")
+        self.world("clock", advance="50m")
+        self.never(lambda: self.lists("plex") > n, wait=3)
+        self.world("clock", advance="20m")
+        self.eventually(lambda: self.lists("plex") == n + 1, what="it to be asked once more, an hour later")
+        self.world("clock", advance="2h")
+        self.never(lambda: self.lists("plex") > n + 1, wait=3)
+        self.assertEqual([r for r in self.world.asked("hook") if "Plex" in json.dumps(r)], [])
+        # Once it has ours the word is taken back.
+        self.world("library", films=self.films, tv=self.tv, films_as="/data/movies", tv_as="/data/series")
+        self.world("clock", advance="12h")
+        self.found(id, "/data/movies", "/data/series")
+        self.eventually(lambda: self.connection(id)["snag"] is None, what="it to be well")
+
+    def test_other_folders_are_found_out_anew(self):
+        self.world("library", films=self.films, tv=self.tv, films_as="/data/movies", tv_as="/data/series")
+        self.known()
+        id = self.connected("plex")["id"]
+        self.found(id, "/data/movies", "/data/series")
+        # Our films move to another disk, and Plex finds them there under another name.
+        moved = os.path.join(self.world.home, "media", "larger")
+        shutil.move(self.films, moved)
+        self.world("library", films=moved, films_as="/disk2/movies")
+        self.api("PUT", "/api/folders", {"films": moved, "tv": self.tv})
+        self.found(id, "/disk2/movies", "/data/series")
+        # And then Plex moves by itself. It is told of a new film where there is nothing any more, and that is when it shows.
+        self.world("library", films=moved, films_as="/disk3/movies")
+        self.world("clock", advance="2h")
+        self.films = moved
+        self.world("shelve", folder=self.films, titles=["marrow-and-tin"], kind="film")
+        self.api("POST", "/api/recognition", {"do": "go"})
+        self.found(id, "/disk3/movies", "/data/series", wait=60)
+        self.eventually(lambda: any("Marrow" in f["path"] for f in self.world("library")["plex"]["files"]), wait=60, what="Plex to have the new film")
+
+
 class Telling(Sofa):
     def of_plex(self):
         return {f["path"] for f in self.world("library")["plex"]["files"]}
@@ -298,6 +439,7 @@ class Telling(Sofa):
         self.assertEqual(self.world.asked("jellyfin", "/Library/Refresh"), [])
 
     def test_a_server_in_a_container_has_other_names_for_the_folders(self):
+        """So few files are here that nobody can tell by them what it calls the folders, and then its owner may say so."""
         self.world("library", films=self.films, tv=self.tv, films_as="/data/films", tv_as="/data/tv")
         self.known()
         s = self.world.key("plex")
@@ -312,7 +454,7 @@ class Telling(Sofa):
         optional = [s["key"] for p in self.api("GET", "/api/parts")["parts"] if p["id"] == "plex" for s in p["settings"] if not s["needed"]]
         self.assertEqual(optional, ["trust", "films_there", "tv_there"])
         plex["settings"].update(films_there="/data/films", tv_there="/data/tv/")
-        self.api("PUT", "/api/connections/{}".format(id), plex)
+        self.assertEqual(self.api("PUT", "/api/connections/{}".format(id), plex)["found"], {})
         self.eventually(lambda: any("Marrow" in p for p in self.of_plex()), wait=60, what="Plex to have the film")
         self.eventually(lambda: snag() is None, what="Plex to be well")
         self.assertIn("/data/films/Marrow & Tin (2023)", [r["query"].get("path") for r in self.world.asked("plex", "/refresh")])

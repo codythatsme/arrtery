@@ -1,0 +1,89 @@
+/// What media servers call our folders, where arrtery found that out by itself: `core.Bearings` says how. What somebody typed in is in the
+/// settings of the connection. It goes first, and nothing here ever writes there.
+namespace store
+
+const THERE: str = "
+    -- `ours`: where the folder was when that was found out. Of any other place it says nothing.
+    CREATE TABLE folder_there(
+        server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        ours TEXT NOT NULL,
+        theirs TEXT NOT NULL,
+        PRIMARY KEY (server, root)
+    ) STRICT, WITHOUT ROWID;
+    -- For which folders and which typed names all its files were looked through last, when that was, and how often in a row it told
+    -- nothing new. 1 in `doubted`: what was found may not hold any more.
+    ALTER TABLE server_state ADD COLUMN sought TEXT NOT NULL DEFAULT '';
+    ALTER TABLE server_state ADD COLUMN sought_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE server_state ADD COLUMN sought_times INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE server_state ADD COLUMN doubted INTEGER NOT NULL DEFAULT 0;
+    -- What the owner is told as long as none of its files is one of ours. '': nothing.
+    ALTER TABLE server_state ADD COLUMN lost TEXT NOT NULL DEFAULT '';
+"
+/// As a piece of a question about `connection`: by the ids of our folders as they are now, those that have another name there.
+fn names_found() -> sql.Query { sql"(SELECT json_group_object(n.root, n.theirs) FROM folder_there n JOIN root r ON r.id = n.root AND r.path = n.ours WHERE n.server = connection.id AND n.theirs <> n.ours)" }
+
+/// `sign`: which folders and typed names it would be sought for. With others than before everything begins anew.
+pub fn seek_names(server: u64, sign: str) needs { native.Db } fails { native.DbTrouble } {
+    if native.value<u64>(sql"SELECT count(*) FROM server_state WHERE connection = $server AND sought <> $sign")? == 0 { return }
+    native.write { mut tx =>
+        tx.run(sql"DELETE FROM folder_there WHERE server = $server AND NOT EXISTS (SELECT 1 FROM root r WHERE r.id = root AND r.path = ours)")?
+        let _ = tx.run(sql"UPDATE server_state SET sought = $sign, sought_at = 0, sought_times = 0, doubted = 1, lost = '' WHERE connection = $server")?
+    }?
+}
+
+/// So long until all of it is looked through once more when it told nothing: it may have only begun to look at its folders. After a day
+/// nobody expects much.
+const TRIED_AGAIN: [u64; 5] = [3_600, 3 * 3_600, 12 * 3_600, 86_400, 7 * 86_400]
+@derive(Copy, sql.Row) struct LastSought { sought_at: u64, sought_times: u64, doubted: bool }
+/// Whether it was asked for everything a while ago and that told nothing, so that it is left in peace.
+fn is_left_in_peace(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let .Some(s) = tx.first<LastSought>(sql"SELECT sought_at, sought_times, doubted FROM server_state WHERE connection = $server")? else { return false }
+    let wait = if s.sought_times == 0 { 0 } else if s.doubted { TRIED_AGAIN[0] } else { TRIED_AGAIN[std.num.min(s.sought_times - 1, TRIED_AGAIN.len - 1)] }
+    now < s.sought_at + wait && now >= s.sought_at
+}
+/// Fewer videos than this say nothing: see `core.Bearings.of`.
+const ENOUGH_VIDEOS: u64 = 5
+/// Whether it is worth looking through its files for what it calls our folders: there is one that was gone through, with videos in it, of
+/// which nobody has found that out, or it does not go by that name any more.
+pub fn wants_names(server: u64, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    native.read { mut tx =>
+        if is_left_in_peace(mut tx, server, now)? { return false }
+        for r in tx.column<str>(sql"SELECT r.id FROM root r JOIN server_state s ON s.connection = $server WHERE r.known = r.path AND (s.doubted = 1 OR NOT EXISTS (SELECT 1 FROM folder_there n WHERE n.server = $server AND n.root = r.id AND n.ours = r.path))")? {
+            if tx.value<u64>(sql"SELECT count(*) FROM (SELECT 1 FROM file WHERE root = $r AND absent_since IS NULL UNION ALL SELECT 1 FROM newcomer_file WHERE root = $r LIMIT $ENOUGH_VIDEOS)")? >= ENOUGH_VIDEOS { return true }
+        }
+        false
+    }?
+}
+/// A folder that is there is still gone through for the first time. Until that is done nobody knows which files are ours.
+pub fn still_looking() -> bool needs { native.Db } fails { native.DbTrouble } { native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM root WHERE known <> path AND away = '')")? }
+/// Every video that we have seen, whatever it is.
+pub fn all_videos() -> Vec<arrtery.Place> needs { native.Db } fails { native.DbTrouble } {
+    native.rows<WhereRow>(sql"SELECT root, path FROM file WHERE absent_since IS NULL UNION ALL SELECT root, path FROM newcomer_file")?.map({ p => arrtery.Place { root: p.root.clone(), path: p.path.clone() } })
+}
+@derive(sql.Row) struct WhereRow { root: str, path: str }
+
+/// All its files were looked through. `found`: what it calls each root of which that is plain, also when that is what we call it. `typed`:
+/// the roots of which somebody has said it, so that what was found changes nothing. `lost`: what to tell the owner. True: some of our
+/// folders go by another name from now on. Then it is told anew of whatever it had not noticed.
+pub fn keep_names(server: u64, found: Vec<arrtery.Root>, typed: Vec<str>, lost: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } { native.write { mut tx => keep_names_in(mut tx, server, found, typed, lost, now)? }? }
+fn keep_names_in(mut tx: native.Tx, server: u64, found: Vec<arrtery.Root>, typed: Vec<str>, lost: str, now: u64) -> bool needs { native.Db } fails { native.DbTrouble } {
+    let news = false
+    for id in tx.column<str>(sql"SELECT id FROM root")? {
+        let own = tx.value<str>(sql"SELECT path FROM root WHERE id = $id")?
+        let was = tx.column<str>(sql"SELECT theirs FROM folder_there WHERE server = $server AND root = $id AND ours = $own")?.get_cloned(0) ?? own
+        let is = if found.find({ f => f.id == id }) is .Some(f) { f.theirs.clone() } else { "" }
+        tx.run(sql"DELETE FROM folder_there WHERE server = $server AND root = $id")?
+        if is != "" { tx.run(sql"INSERT INTO folder_there(server, root, ours, theirs) VALUES ($server, $id, $own, $is)")? }
+        news = news || (!typed.contains(id) && was != (if is == "" { own } else { is }))
+    }
+    // It is asked at once what it takes the files for that turned out to be ours.
+    tx.run(sql"UPDATE server_state SET sought_at = $now, sought_times = CASE WHEN $news THEN 0 ELSE sought_times + 1 END, doubted = 0, lost = $lost WHERE connection = $server")?
+    if news { tx.run(sql"DELETE FROM told WHERE server = $server AND done = 0")? }
+    news
+}
+/// It does not know a folder by the name that arrtery has for it. Perhaps it goes by another one since, so its files are looked through
+/// again, once an hour at most.
+pub fn doubt_names(server: u64) needs { native.Db } fails { native.DbTrouble } { let _ = native.run(sql"UPDATE server_state SET doubted = 1 WHERE connection = $server AND doubted = 0")? }
+/// What the owner is told of it, or "".
+pub fn lost_there(server: u64) -> str needs { native.Db } fails { native.DbTrouble } { native.column<str>(sql"SELECT lost FROM server_state WHERE connection = $server")?.get_cloned(0) ?? "" }

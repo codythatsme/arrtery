@@ -2,9 +2,10 @@
 /// only the task that talks to the other side may read them. The file they are in is private: see docs/architecture.md.
 namespace store
 
-pub struct Linked { connection: core.Connection, settings: Map<str, str> }
+/// `found`: of a media server, what arrtery found out that it calls our folders, by their ids.
+pub struct Linked { connection: core.Connection, settings: Map<str, str>, found: Map<str, str> }
 
-@derive(sql.Row) priv struct LinkedRow { id: u64, part: str, name: str, settings: str, cause: str, said: str, until: u64, since: u64, seen: u64, hints: str }
+@derive(sql.Row) priv struct LinkedRow { id: u64, part: str, name: str, settings: str, cause: str, said: str, until: u64, since: u64, seen: u64, hints: str, found: str }
 
 priv fn LinkedRow.read(r: LinkedRow) -> Linked {
     let snag: Option<arrtery.Snag> = if r.cause.is_empty() { .None } else { .Some(arrtery.Snag { cause: cause_of(r.cause), said: r.said.clone(), until: r.until }) }
@@ -14,15 +15,16 @@ priv fn LinkedRow.read(r: LinkedRow) -> Linked {
             hints: std.json.decode<Vec<str>>(r.hints) ?? []
         }
         settings: std.json.decode<Map<str, str>>(r.settings) ?? Map.new()
+        found: std.json.decode<Map<str, str>>(r.found) ?? Map.new()
     }
 }
 
 /// In the order the owner put them.
 pub fn connections() -> Vec<Linked> needs { native.Db } fails { native.DbTrouble } {
-    native.rows<LinkedRow>(sql"SELECT id, part, name, settings, cause, said, until, since, seen, hints FROM connection ORDER BY place, id")?.map({ r => r.read() })
+    native.rows<LinkedRow>(sql"SELECT id, part, name, settings, cause, said, until, since, seen, hints, ${names_found()} AS found FROM connection ORDER BY place, id")?.map({ r => r.read() })
 }
 pub fn connection(id: u64) -> Option<Linked> needs { native.Db } fails { native.DbTrouble } {
-    match native.first<LinkedRow>(sql"SELECT id, part, name, settings, cause, said, until, since, seen, hints FROM connection WHERE id = $id")? {
+    match native.first<LinkedRow>(sql"SELECT id, part, name, settings, cause, said, until, since, seen, hints, ${names_found()} AS found FROM connection WHERE id = $id")? {
         .Some(r) => .Some(r.read())
         .None => .None
     }
@@ -49,6 +51,8 @@ pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64) needs { 
     let _ = native.write { mut tx =>
         tx.run(sql"UPDATE connection SET name = $name, settings = $text, cause = '', said = '', until = 0, since = $now, hints = '[]' WHERE id = $id")?
         tx.run(sql"DELETE FROM told WHERE server = $id AND done = 0")?
+        // Whoever saves it again wants it looked at again, what it calls our folders included.
+        tx.run(sql"UPDATE server_state SET sought = '' WHERE connection = $id")?
     }?
 }
 /// `left`: what of it lies around and is to be cleared away, in words of whoever does that. It is remembered until somebody says

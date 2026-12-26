@@ -68,7 +68,7 @@ fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
     m.down_since = 0
     m.looked = true
     m.look_at = ms + if on.is_empty() { v.pace(15_000, 1_000) } else { v.pace(5_000, 1_000) }
-    v.heard(m.blind)?
+    v.heard(unwell(v, m)?)?
     let now = Now.seconds()
     // Once an hour is enough to know later from when on something may have been missed.
     if now >= m.said_at + 3_600 || now < m.said_at {
@@ -78,6 +78,13 @@ fn look(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
     }
     keep_up(v, mut m, on, now)?
     think_back(v, mut m, ms, now)?
+}
+
+/// What is wrong with one that answers: it does not look into a folder of ours, or none of its files is one of ours.
+fn unwell(v: Visit, m: Vigil) -> Option<arrtery.Snag> needs { native.Db } fails { native.DbTrouble } {
+    if m.blind is .Some(_) { return m.blind.clone() }
+    let lost = store.lost_there(v.id)?
+    if lost == "" { .None } else { .Some(arrtery.Snag { cause: .Setup, said: lost }) }
 }
 
 /// Writes down what is worth it, and tells the open pages.
@@ -158,6 +165,8 @@ fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
                 }
                 m.blind = .Some(s)
                 v.heard(m.blind)?
+                // It may go by another name there since.
+                store.doubt_names(v.id)?
             }
         }
         return store.was_told(v.id, some.map({ t => t.id }), now + LOOK_AFTER[0])?

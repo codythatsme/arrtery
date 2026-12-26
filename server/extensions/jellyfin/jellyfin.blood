@@ -47,7 +47,7 @@ pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
     fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { look_again(kit, places)? }
     fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { is_there(kit, place)? }
     fn held(after: str) -> arrtery.Holding fails { arrtery.Snag } {
-        let (files, more) = portion(kit, after)?
+        let (files, there, more) = portion(kit, after)?
         let missing: Vec<str> = []
         for f in files { if f.1 != "" && !missing.contains(f.1) && !book.with({ mut b => b.shows.contains(f.1) }) { missing.push(f.1.clone()) } }
         let found = look_up(kit, missing)?
@@ -61,20 +61,21 @@ pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
             if f.1 != "" && book.with({ mut b => b.shows.lookup(f.1) }) is .Some(k) { h.name.ids = k.ids; h.name.year = k.year }
             out.push(h)
         }
-        arrtery.Holding { files: out, more }
+        arrtery.Holding { files: out, there, more }
     }
 }
 
 const PORTION: u64 = 200
 /// Films and episodes in the order in which they came, from the so-manieth on, each with the show it is of. That order is the same
 /// the next time, and what comes meanwhile is at its end.
-fn portion(kit: arrtery.Kit, after: str) -> (Vec<(arrtery.Held, str)>, str) needs { arrtery.Web } fails { arrtery.Snag } {
+fn portion(kit: arrtery.Kit, after: str) -> (Vec<(arrtery.Held, str)>, Vec<arrtery.There>, str) needs { arrtery.Web } fails { arrtery.Snag } {
     let start = std.num.parse_u64(after) ?? 0
     let ask: Vec<arrtery.Pair> = [
         arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "includeItemTypes", value: "Movie,Episode" }, arrtery.Pair { key: "fields", value: "ProviderIds,Path,MediaSources" }, arrtery.Pair { key: "sortBy", value: "DateCreated,SortName" }
         arrtery.Pair { key: "enableImages", value: "false" }, arrtery.Pair { key: "startIndex", value: "$start" }, arrtery.Pair { key: "limit", value: "$PORTION" }
     ]
     let files: Vec<(arrtery.Held, str)> = []
+    let there: Vec<arrtery.There> = []
     let got: u64 = 0
     let total = read(kit, "/Items${arrtery.query(ask)}", { d => {
         arrtery.each(d, "Items", { i => {
@@ -89,12 +90,15 @@ fn portion(kit: arrtery.Kit, after: str) -> (Vec<(arrtery.Held, str)>, str) need
                 // Nobody has more than a handful in one, whatever it says.
                 while last > episodes[episodes.len() - 1] && episodes.len() < 20 { episodes.push(episodes[episodes.len() - 1] + 1) }
             }
-            for path in files_of(i) { if kit.place(path) is .Some(place) { files.push((arrtery.Held { place, name: shown.name.clone(), season: shown.season, episodes: episodes.clone(), episode_title: shown.episode_title.clone() }, show.clone())) } }
+            for path in files_of(i) {
+                there.push(arrtery.There { path: path.clone(), kind: shown.name.kind })
+                if kit.place(path) is .Some(place) { files.push((arrtery.Held { place, name: shown.name.clone(), season: shown.season, episodes: episodes.clone(), episode_title: shown.episode_title.clone() }, show.clone())) }
+            }
         } })
         arrtery.number(d, "TotalRecordCount")
     } })? ?? fail not_jellyfin()
     let next = start + got
-    (files, if got > 0 && next < total { "$next" } else { "" })
+    (files, there, if got > 0 && next < total { "$next" } else { "" })
 }
 /// Two copies of one film are one item there.
 fn files_of(i: std.json.DocNode) -> Vec<str> {
