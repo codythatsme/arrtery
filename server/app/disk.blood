@@ -226,6 +226,7 @@ priv fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hand
     let what = std.sys.Fs.stat(there) catch { std.sys.IoError { kind, .. } => fail gone(kind, there, from.whose) }
     if what.kind != .File { fail arrtery.Snag { cause: .Setup, said: "“${from.below}” is not a plain file, so arrtery leaves it where it is." } }
     let folder = to.folder()
+    if over && !gives_way(r, to)? { return false }
     make_folders(r.path, core.folder_of(to.below), to.whose)?
     let one_disk = native.Disk.together(from.folder(), folder) catch { t => fail in_words(t, from.whose) }
     if one_disk {
@@ -240,9 +241,11 @@ priv fn bring(from: Spot, to: Spot, over: bool, keep: bool) -> bool needs { Hand
             .Apart => {}
         }
     }
-    copy_over(there, here, folder, what.len, to.whose, over, keep, r)?
+    copy_over(there, here, folder, what.len, to, over, keep, r)?
 }
 @derive(Copy, Eq) enum Done { Moved, Taken, Apart }
+/// Whether what lies there is still the file that this one was to take the place of, and not something else by now.
+fn gives_way(r: store.Root, to: Spot) -> bool needs { native.Db } fails { arrtery.Snag } { store.gives_way(arrtery.Place { root: r.id.clone(), path: to.below.clone() }) catch { t => fail t.snag() } }
 
 priv fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> Done needs { native.Db, native.Disk, std.sys.Random } fails { native.DiskTrouble } {
     try {
@@ -266,7 +269,8 @@ priv fn one_step(there: str, here: str, folder: str, over: bool, keep: bool) -> 
     .Moved
 }
 
-priv fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, over: bool, keep: bool, r: store.Root) -> bool needs { native.Db, native.Disk, Roots, std.sys.Random } fails { arrtery.Snag } {
+priv fn copy_over(there: str, here: str, folder: str, bytes: u64, to: Spot, over: bool, keep: bool, r: store.Root) -> bool needs { native.Db, native.Disk, Roots, std.sys.Random } fails { arrtery.Snag } {
+    let whose = to.whose
     let half = joined(folder, half_name(my_name(), there, here))
     try {
         // What was left of the last try. It counts as free room.
@@ -278,6 +282,11 @@ priv fn copy_over(there: str, here: str, folder: str, bytes: u64, whose: str, ov
         if !(root_called(r.id)? is .Some(now) && now.path == r.path) {
             let _ = native.Disk.remove(half)?
             fail arrtery.Snag { cause: .Storage, said: "Another folder was chosen for your $whose while this was on its way. It goes there instead." }
+        }
+        // Or have said that what lies there is something else than it was taken for.
+        if over && !gives_way(r, to)? {
+            let _ = native.Disk.remove(half)?
+            return false
         }
         // Its bytes are on the disk, and now it gets its name.
         try { native.Disk.rename(half, here, over)? } catch {

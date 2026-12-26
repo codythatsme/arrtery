@@ -441,8 +441,9 @@ fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails {
     let .Some(file) = old.file else { return }
     let room = Library.room(file.title)?
     let units = room.units.filter({ x => file.units.contains(x.id) })
-    let (to, over) = free_place(room, all, units, file.look, ending(old.to.path), old.replaces)?
-    all[i] = Filing { to: to.clone(), over, file: .Some(File { place: to.clone(), ..file.clone() }), ..old.clone() }
+    let replaces = still_its(room, old)
+    let (to, over) = free_place(room, all, units, file.look, ending(old.to.path), replaces)?
+    all[i] = Filing { to: to.clone(), over, replaces, file: .Some(File { place: to.clone(), ..file.clone() }), ..old.clone() }
     let new: Vec<Filing> = [all[i].clone()]
     let gone: Vec<Filing> = [old.clone()]
     for k in 0..all.len() {
@@ -458,6 +459,10 @@ fn elsewhere(mut all: Vec<Filing>, i: u64) -> () needs { Disk, Library } fails {
 }
 fn tail_of(f: Filing, c: Track) -> str { tail_for(c.language, c.foreign_only, c.for_deaf, ending(f.to.path)) }
 
+/// Those it replaces that are still what they were when that was decided. Somebody may have said since that one of them is something
+/// else, or arrtery has found that out itself, and then nobody ever meant to do without it.
+fn still_its(room: Room, f: Filing) -> Vec<File> { f.replaces.filter({ r => room.files.any({ x => x.id == r.id && x.bytes == r.bytes && same_place(x.place, r.place) }) }) }
+
 @derive(Copy, Eq, Show) enum Carried { Here, Gone, Taken }
 /// One go at one file. It is written down, so doing it again after being killed anywhere in here is fine. `gone` is told
 /// which files made way for it.
@@ -467,11 +472,12 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
     let waiting = Disk.stat(f.from)?
     let there = Disk.stat(f.to)?
     let fits = there is .Some(e) && e.bytes == f.bytes
+    let own = if f.file is .Some(x) && !f.replaces.is_empty() { still_its(Library.room(x.title)?, f) } else { [] }
     // Whether what lay there before is gone for good. After a kill the plan is all that says so.
     let over = f.over
     if waiting is .None {
         if !fits { return .Gone }
-    } else if there is .Some(e) && !(f.over && f.replaces.any({ r => is_that(r, f.to, e) })) {
+    } else if there is .Some(e) && !(f.over && own.any({ r => is_that(r, f.to, e) })) {
         // Either we were stopped after moving it, or somebody else was here first.
         if !fits || !Disk.same(f.from, f.to)? { return .Taken }
         if f.may_move { Disk.remove(f.from)? }
@@ -484,7 +490,12 @@ fn carry(f: Filing, mut gone: Vec<str>) -> Carried needs { Disk, Library } fails
     }
     let done = f.clone()
     if Library.is_welcome(f.order)? {
-        for old in f.replaces {
+        // Whatever lay where it is now is gone. Of the others it is asked once more, because a copy takes long.
+        if f.file is .Some(x) && !f.replaces.is_empty() {
+            let now = still_its(Library.room(x.title)?, f)
+            done.replaces = f.replaces.filter({ r => if same_place(r.place, f.to) { over } else { now.any({ n => n.id == r.id }) } })
+        }
+        for old in done.replaces.clone() {
             if !same_place(old.place, f.to) && Disk.stat(old.place)? is .Some(e) {
                 // The owner put another in its place.
                 if !is_that(old, old.place, e) { continue }

@@ -32,6 +32,7 @@ struct House {
     seen: Vec<arrtery.Place> = []         // videos that are on the books and not recognised yet
     dark: Vec<str> = []                   // folders of the library that nobody can read
     unread: Vec<Unread> = []              // and those that the books know of
+    disowns: bool = false                 // while something is moved the owner says that what is here is something else
 }
 fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 
@@ -87,6 +88,9 @@ priv fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, over: 
         h.things.push(g.clone())
         h.guest = .None
     }
+    if h.disowns { h.films = [] }
+    // The real one asks the books in the last moment.
+    if over && !h.films.any({ f => f.place == to }) { return false }
     if !over && h.thing(to).is_some() { return false }
     let .Some(t) = h.thing(from) else { return true }
     h.things.retain({ t => t.at != to && (keep || t.at != from) })
@@ -544,6 +548,22 @@ test "a file that the owner put in the place of the old one is neither written o
         assert h.take(o, "job", place("done", "job"), true, .None) is .Took { .. }
         assert h.thing(place("tv", old)) is .Some(t) && t.holds == 5 && h.at_root("tv").len() == 2
     } }
+}
+test "what the owner says is something else is not deleted, though a copy that was to take its place is on its way already" {
+    for old in [NAME, "Harbour/old name.avi"] { for may_move in [true, false] { for early in [true, false] {
+        let h = a_house_with(old, [u(101)])
+        let had = (h.thing(place("tv", old)) ?? { return assert false }).holds
+        h.put("done", "job/H.S01E01.mkv", 2 * GIG)
+        let o = h.better([u(101)])
+        if early {
+            assert h.take(o, "job", place("done", "job"), may_move, .Some(1)) is .Stuck { .. }
+            h.films = []
+        } else { h.disowns = true }
+        let r = h.take(o, "job", place("done", "job"), may_move, .None)
+        assert r is .Took { units, gone, .. } && units == [u(101)] && gone == []
+        assert h.thing(place("tv", old)) is .Some(t) && t.holds == had && h.at_root("tv").len() == 2
+        assert h.films.len() == 1 && h.films[0].bytes == 2 * GIG && h.films[0].place.path != old
+    } } }
 }
 test "an old file with another episode in it is kept" {
     let h = a_house_with("double.mkv", [u(101), u(102)])
