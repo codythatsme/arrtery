@@ -87,9 +87,10 @@ test "a locked one waits for its password while another is tried" { provide { Te
     assert q.num("title/id") == id
     assert std.text.lower("${unit(id, "").text("said")}${first_download().text("said")}").contains("password")
     let _ = post("/api/questions/${q.text("id")}", "{password: wrong}")
-    let _ = eventually_every(20, "it to be tried", 20) { => questions().is_empty() }
-    // It is asked again, and as soon as it is the right one is taken.
-    let _ = eventually("the right one to be taken", 20) { => ask("POST", "/api/questions/${q.text("id")}", "{password: sesame}").status == 200 }
+    assert questions().is_empty()
+    // Once it is asked again it is because that one was wrong, and the right one is taken.
+    let _ = eventually_every(5, "to be asked again", 20) { => questions() }
+    let _ = post("/api/questions/${q.text("id")}", "{password: sesame}")
     let _ = ready(id, "")
     let _ = eventually("no question to be left", 20) { => questions().is_empty() }
 } }
