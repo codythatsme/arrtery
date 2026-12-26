@@ -1,0 +1,146 @@
+namespace store
+
+/// An invented schema and its next two versions. The second changes `film` in a way that SQLite cannot alter, so the table is
+/// made anew.
+const FIRST: str = "
+    CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+    CREATE TABLE film(id INTEGER PRIMARY KEY, name TEXT, year INTEGER) STRICT;      -- what it is called
+    CREATE TABLE seen(film INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+    CREATE INDEX film_name ON film(name);
+    CREATE INDEX seen_film ON seen(film);
+    CREATE TRIGGER film_out AFTER DELETE ON film BEGIN INSERT INTO setting(name, value) VALUES ('gone', OLD.name); END;
+"
+const SECOND: str = "
+    CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+    CREATE TABLE film(id INTEGER PRIMARY KEY, name TEXT, year INTEGER, stars INTEGER NOT NULL DEFAULT 3) STRICT;
+    CREATE TABLE seen(film INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+    CREATE INDEX film_name ON film(name);
+    CREATE INDEX seen_film ON seen(film);
+    CREATE TRIGGER film_out AFTER DELETE ON film BEGIN INSERT INTO setting(name, value) VALUES ('gone', OLD.name); END;
+"
+const THIRD: str = "
+    CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+    -- Every film has a name now.
+    CREATE TABLE film(
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,     /* 'unnamed' when nobody said */
+        stars INTEGER NOT NULL DEFAULT 3
+    ) STRICT;
+    CREATE TABLE seen(film INTEGER NOT NULL REFERENCES film(id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
+    CREATE INDEX film_name ON film(name, stars);
+    CREATE TRIGGER film_in AFTER INSERT ON film BEGIN INSERT INTO setting(name, value) VALUES ('new', NEW.name); END;
+"
+const TO_SECOND: str = "ALTER TABLE film ADD COLUMN stars INTEGER NOT NULL DEFAULT 3"
+const TO_THIRD: str = "
+    CREATE TABLE next(id INTEGER PRIMARY KEY, name TEXT NOT NULL, stars INTEGER NOT NULL DEFAULT 3) STRICT;
+    INSERT INTO next SELECT id, coalesce(name, 'unnamed'), stars FROM film;
+    DROP TABLE film;
+    ALTER TABLE next RENAME TO film;
+"
+fn first_schema() -> Schema { Schema { text: FIRST, steps: [] } }
+fn second_schema() -> Schema { Schema { text: SECOND, steps: [TO_SECOND] } }
+fn third_schema(step: str) -> Schema { Schema { text: THIRD, steps: [TO_SECOND, step.clone()] } }
+
+const FILMS: str = "INSERT INTO film(id, name, year) VALUES (1, 'Copperwing', 1999), (2, NULL, 2001); INSERT INTO seen(film, at) VALUES (1, 10), (1, 20), (2, 30)"
+fn fill(text: str) needs { native.Db } fails { native.DbError } { native.write { mut tx => tx.script(text)? }? }
+
+test "every earlier schema becomes the newest, with all that is in it" {
+    provide { std.tasks.PoolTasks, native.C } {
+        for old in [first_schema(), second_schema()] {
+            provide { native.Db.Open(":memory:", .{ foreign_keys: false, wait_ms: 1_000 }) } {
+                lay_out_as(old)?
+                fill(FILMS)?
+                assert state(old)? == .Current
+                assert state(third_schema(TO_THIRD))? == .Older { number: old.number() }
+                upgrade(third_schema(TO_THIRD))?
+                assert state(third_schema(TO_THIRD))? == .Current
+                assert native.column<str>(sql"SELECT id || name || stars FROM film ORDER BY id")? == ["1Copperwing3", "2unnamed3"]
+                // Nothing that belongs to a film went with the table that it was in, and no trigger took notice.
+                assert native.column<u64>(sql"SELECT at FROM seen ORDER BY at")? == [10, 20, 30]
+                assert native.value<u64>(sql"SELECT count(*) FROM setting")? == 0
+            }
+        }
+    }
+}
+
+test "a newer schema is told from one of something else, and names the version that used it" {
+    provide { std.tasks.PoolTasks, native.C } {
+        provide { native.Db.Memory } {
+            lay_out_as(third_schema(TO_THIRD))?
+            assert state(first_schema())? == .Newer { by: "" }
+            set("version", "0.9.0")?
+            assert state(second_schema())? == .Newer { by: "0.9.0" }
+            // One day it may keep that elsewhere.
+            fill("DROP TABLE setting")?
+            assert state(second_schema())? == .Newer { by: "" }
+        }
+    }
+}
+
+test "a step that goes wrong leaves everything as it was" {
+    provide { std.tasks.PoolTasks, native.C } {
+        for (step, why) in [
+            ("CREATE TABLE film(x)", "film")
+            ("${TO_THIRD}DELETE FROM film WHERE id = 2", "seen belongs to nothing")
+            ("ALTER TABLE film DROP COLUMN year", "film is not as in a new database")
+            ("${TO_THIRD}CREATE TABLE left_over(x INTEGER) STRICT", "left_over is not as in a new database")
+            ("COMMIT; ${TO_THIRD}", "transaction")
+            // A disk that is full half way.
+            ("PRAGMA max_page_count = 40; ${TO_THIRD}CREATE TABLE much(x BLOB) STRICT; INSERT INTO much VALUES (zeroblob(1000000))", "no space left")
+        ] {
+            provide { native.Db.Open(":memory:", .{ foreign_keys: false, wait_ms: 1_000 }) } {
+                lay_out_as(first_schema())?
+                fill(FILMS)?
+                let said = try {
+                    upgrade(third_schema(step))?
+                    ""
+                } catch { native.DbError { said, .. } => said }
+                assert said.contains(why)
+                if why == "transaction" { continue }
+                assert state(first_schema())? == .Current
+                assert native.value<u64>(sql"SELECT count(*) FROM seen")? == 3 && native.value<u64>(sql"SELECT sum(year) FROM film")? == 4000
+            }
+        }
+        // With foreign keys on, a table that is made anew would take everything that belongs to it along.
+        provide { native.Db.Memory } {
+            lay_out_as(first_schema())?
+            assert (try upgrade(third_schema(TO_THIRD))) is .Err(_)
+            assert state(first_schema())? == .Current
+        }
+    }
+}
+
+test "two pieces of SQL are the same when their tokens are" {
+    let same = [
+        ("CREATE TABLE \"film\"(id INTEGER)", "CREATE TABLE film ( id  INTEGER )")
+        ("a -- what is left\nb", "a /* of * it */ b")
+        ("a--", "a")
+        ("a /*/ b */ c /* d", "a c")
+        ("x = 'it''s -- not'", "x='it''s -- not'")
+        ("\"wei\"\"rd\"", "\"wei\"\"rd\"")
+        ("naïef", "\"naïef\"")
+    ]
+    for (a, b) in same { assert tokens(a) == tokens(b) }
+    for (a, b) in [("a b", "ab"), ("'a b'", "'a  b'"), ("'a'", "a"), ("x > 1", "x < 1"), ("'a", "'b'")] { assert tokens(a) != tokens(b) }
+}
+
+/// server/store/released/ has the database of every release that changed the schema, with something in most of its tables.
+test "the database of every release becomes that of this one" {
+    provide { std.tasks.PoolTasks, native.C, std.sys.Host } {
+        for file in std.sys.Fs.list("server/store/released")? {
+            if !file.name.ends_with(".sql") { continue }
+            provide { native.Db.Open(":memory:", .{ foreign_keys: false, wait_ms: 1_000 }) } {
+                fill(std.sys.Fs.read_text("server/store/released/${file.name}")?)?
+                match state(schema())? {
+                    .Older { number } => {
+                        assert file.name == "$number.sql"
+                        upgrade(schema())?
+                        assert state(schema())? == .Current
+                    }
+                    // Whoever changes a schema that has been released adds a step to STEPS.
+                    s => assert file.name == "${schema().number()}.sql" && s == .Current
+                }
+            }
+        }
+    }
+}
