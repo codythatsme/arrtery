@@ -11,6 +11,8 @@ Worth knowing, because the real one does the same:
 * A list can be asked for by what is in it (`title=moon`, `show.title=moon&season.index=1`) and in an order
   (`sort=updatedAt:desc`): "Media Queries" on that page. Of those this one knows only what arrtery asks.
 * Where the credits begin is only said to who adds `includeMarkers=1`, which their page does not mention.
+* A list says what others call its things only to who adds `includeGuids=1`, which their page does not mention either. Those of an
+  episode are its own and not its show's.
 """
 import os
 
@@ -79,7 +81,7 @@ class Plex:
                     return Reply(200, "", "text/html")
             if bits[3] in ("all", "allLeaves"):
                 leaves = bits[3] == "allLeaves" or r.arg("type") == "4"
-                return give(self.paged(r, self.chosen(r, self.listing(section, leaves)), librarySectionID=section.id, librarySectionTitle=section.name, allowSync=False,
+                return give(self.paged(r, self.chosen(r, self.listing(section, leaves, r.arg("includeGuids") == "1")), librarySectionID=section.id, librarySectionTitle=section.name, allowSync=False,
                                        viewGroup="movie" if section.kind == "film" else "episode" if leaves else "show"))
         if bits[:2] == ["library", "metadata"] and len(bits) in (3, 4):
             found = [m for n in bits[2].split(",") for m in self.metadata(n, bits[3:] or None)]
@@ -127,20 +129,20 @@ class Plex:
                 "scanner": "Plex Movie" if s.kind == "film" else "Plex TV Series", "language": "en-US", "uuid": "pretend-section-{}".format(s.id), "updatedAt": s.scanned, "createdAt": 1700000000,
                 "scannedAt": s.scanned, "content": True, "directory": True, "contentChangedAt": s.scanned, "hidden": 0, "Location": [{"id": s.id, "path": s.theirs}]}
 
-    def listing(self, section, leaves):
+    def listing(self, section, leaves, full=False):
         items = [i for i in self.library.items.values() if i.section is section]
         if section.kind == "film" or leaves:
-            return [self.leaf(i) for i in items]
+            return [self.leaf(i, full) for i in items]
         titles = {i.unit.title.key: i.unit.title for i in items if i.unit}
-        return [self.show(t) for t in titles.values()]
+        return [self.show(t, full) for t in titles.values()]
 
     def metadata(self, number, below):
         lib = self.library
         for i in lib.items.values():
             if str(i.number) == number:
                 return [self.leaf(i, True)] if not below else []
-        for t in self.world.catalogue.shows:
-            mine = [i for i in lib.items.values() if i.unit and i.unit.title is t]
+        for t in self.world.catalogue.known:
+            mine = [i for i in lib.items.values() if t.kind == "show" and i.unit and i.unit.title is t]
             if not mine:
                 continue
             if str(lib.numbers.get(("show", t.key))) == number:
@@ -157,7 +159,7 @@ class Plex:
         for i in lib.items.values():
             if str(i.number) == number:
                 return i.unit.title if i.unit else None
-        return next((t for t in self.world.catalogue.shows if str(lib.numbers.get(("show", t.key))) == number), None)
+        return next((t for t in self.world.catalogue.known if str(lib.numbers.get(("show", t.key))) == number), None)
 
     def show(self, t, full=False):
         n = self.library.number(("show", t.key))

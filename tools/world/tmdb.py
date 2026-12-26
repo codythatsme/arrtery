@@ -56,7 +56,7 @@ class Tmdb:
             source, field = r.arg("external_source"), {"imdb_id": "imdb_id", "tvdb_id": "tvdb_id"}.get(r.arg("external_source"))
             if not source:
                 return as_json({"success": False, "status_code": 5, "status_message": "Invalid parameters: Your request parameters are incorrect."}, 400)
-            hit = [t for t in c.titles if field and str(getattr(t, field)) == bits[1] and (field == "imdb_id" or t.kind == "show")]
+            hit = [t for t in c.known if field and str(getattr(t, field)) == bits[1] and (field == "imdb_id" or t.kind == "show")]
             return as_json({"movie_results": [dict(self.brief(t), media_type="movie") for t in hit if t.kind == "film"], "person_results": [], "tv_results": [dict(self.brief(t), media_type="tv") for t in hit if t.kind == "show"],
                             "tv_episode_results": [], "tv_season_results": []})
         if bits[:2] == ["tv", "episode_group"] and len(bits) == 3:
@@ -67,7 +67,7 @@ class Tmdb:
             return as_json({"description": "", "episode_count": len(turns), "group_count": 1, "groups": [{"id": "part" + self.group(t), "name": "Season 1", "order": 1, "episodes": turns, "locked": False}], "id": self.group(t), "name": "Absolute", "network": None, "type": 2})
         if bits[0] in ("movie", "tv") and len(bits) >= 2:
             kind = "film" if bits[0] == "movie" else "show"
-            t = next((t for t in c.titles if t.kind == kind and str(t.tmdb_id) == bits[1]), None)
+            t = next((t for t in c.known if t.kind == kind and str(t.tmdb_id) == bits[1]), None)
             out = t and (self.whole(t) if len(bits) == 2 else self.more(t, bits[2:]))
             if not out:
                 return as_json({"success": False, "status_code": 34, "status_message": "The resource you requested could not be found."}, 404)
@@ -90,7 +90,7 @@ class Tmdb:
 
     def brief(self, t, say=False):
         out = {"adult": False, "backdrop_path": None, "genre_ids": [GENRES[g] for g in t.genres], "id": t.tmdb_id, "original_language": t.language, "overview": t.about, "popularity": t.popular, "poster_path": self.poster(t),
-               "vote_average": t.rating, "vote_count": int(t.popular * 40)}
+               "vote_average": t.rating, "vote_count": t.votes}
         if t.kind == "film":
             out.update({"title": t.title, "original_title": t.original, "release_date": self.world.day(t.cinema), "video": False})
         else:

@@ -44,6 +44,7 @@ class Library:
         self.waiting = []               # (when, section, folder)
         self.delay = 1.0                # how long after being told it looks
         self.playing, self.past = [], []
+        self.set_right = {}             # folder or file -> what its owner said there that it is
         self.sitting = itertools.count(1)
 
     def number(self, what):
@@ -96,6 +97,9 @@ class Library:
 
     def recognise(self, section, path):
         """By folder and file name, as media servers do: "Name (2021)/…", "Name (2021)/Season 01/… S01E02 …"."""
+        said = next((t for p, t in self.set_right.items() if path == p or path.startswith(p.rstrip("/") + "/")), None)
+        if said:
+            return self.unit_in(said, path)
         below = os.path.relpath(path, section.folder)
         top = below.split("/")[0] if "/" in below else os.path.splitext(below)[0]
         # A folder that only sorts others, such as "Kids", says nothing: the next one does.
@@ -105,12 +109,15 @@ class Library:
         year = re.search(r"[\[(](\d{4})[\])]", top) or re.search(r"[ .](\d{4})(?:[ .]|$)", top)
         name = re.split(r"\s*[\[(]\d{4}|\s*\[|\s*\{|[ .-]+(?:19|20)\d\d(?:[ .]|$)|[ .][Ss]\d\d", re.sub(r"^\[\w+\] ", "", top))[0].replace(".", " ")
         name = plain(re.sub(r"^(.*), The$", r"The \1", name))
-        titles = [t for t in self.world.catalogue.titles if t.kind == section.kind and name in map(plain, t.names())]
+        titles = [t for t in self.world.catalogue.known if t.kind == section.kind and name in map(plain, t.names())]
         if year:
             titles = [t for t in titles if abs(t.year - int(year.group(1))) <= 1] or titles
         if not titles:
             return None
-        title = titles[0]
+        return self.unit_in(titles[0], path)
+
+    @staticmethod
+    def unit_in(title, path):
         if title.kind == "film":
             return title.units[0]
         file = os.path.basename(path)
@@ -205,6 +212,20 @@ def shelve(world, folder, titles, height=1080):
             with open(path, "wb") as f:
                 f.write(video.matroska("shelf" + u.key, u.minutes, height, [t.language], ["en"] if t.language != "en" else [], u.name or t.title))
             made.append(path)
+    return made
+
+
+def lay(world, folder, t, way, seasons=None):
+    """Files for all that has come out of one title, each named the way that is asked for."""
+    made = []
+    for u in t.units:
+        if u.special or u.airs and u.airs > world.now() or seasons and u.season not in seasons:
+            continue
+        path = os.path.join(folder, way.format(t=re.sub(r'[\\/:*?"<>|]', "", t.title), y=t.year, s=u.season or 0, e=u.episode or 0, q=u.name, day=u.day))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(video.matroska("laid" + path[len(folder):], u.minutes, 1080, size=60_000))
+        made.append(path)
     return made
 
 

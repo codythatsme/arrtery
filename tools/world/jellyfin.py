@@ -126,11 +126,11 @@ class Jellyfin:
 
     def items(self, r, user, one):
         lib, wanted = self.library, [w for w in (r.arg("includeItemTypes") or "").lower().split(",") if w]
-        fields = (r.arg("fields") or "").lower().split(",") + (["datecreated"] if (r.arg("sortBy") or "").lower() == "datecreated" else [])
+        fields = (r.arg("fields") or "").lower().split(",") + (["datecreated"] if (r.arg("sortBy") or "").lower().split(",")[0] == "datecreated" else [])
         found = []
         for i in lib.items.values():
             found.append((self.kind(i), self.item(i, fields + (["path", "providerids", "mediasources"] if one else []), user)))
-        for t in self.world.catalogue.shows:
+        for t in [t for t in self.world.catalogue.known if t.kind == "show"]:
             mine = [i for i in lib.items.values() if i.unit and i.unit.title is t]
             if mine:
                 found.append(("series", {"Name": t.english or t.title, "ServerId": self.server, "Id": ident(t.key), "Type": "Series", "IsFolder": True, "ProductionYear": t.year, "PremiereDate": t.premiered + "T00:00:00.0000000Z",
@@ -153,7 +153,7 @@ class Jellyfin:
             found = [f for f in found if r.arg("searchTerm").lower() in f[1]["Name"].lower()]
         if "isplayed" in (r.arg("filters") or "").lower() or r.arg("isPlayed", "").lower() == "true":
             found = [f for f in found if f[1].get("UserData", {}).get("Played")]
-        order = {"datecreated": lambda f: f[1].get("DateCreated", ""), "dateplayed": lambda f: f[1].get("UserData", {}).get("LastPlayedDate", "")}.get((r.arg("sortBy") or "").lower())
+        order = {"datecreated": lambda f: f[1].get("DateCreated", ""), "dateplayed": lambda f: f[1].get("UserData", {}).get("LastPlayedDate", "")}.get((r.arg("sortBy") or "").lower().split(",")[0])
         if order:
             found.sort(key=order, reverse=r.arg("sortOrder", "").lower().startswith("desc"))
         start, limit = r.number("startIndex"), r.number("limit")

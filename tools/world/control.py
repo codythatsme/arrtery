@@ -401,7 +401,7 @@ def signin(world, method, rest, ask):
 
 
 def libraries(world, method, rest, ask):
-    """Tell the media servers where films and shows are: {films: folder, tv: folder, films_as?, tv_as?, server?}"""
+    """Tell the media servers where films and shows are: {films: folder, tv: folder, films_as?, tv_as?, server?, takes?}. `takes`, {folder or file: title}, is what their owner said there that something is."""
     chosen = [world.plex.library, world.jellyfin.library]
     if ask.get("server"):
         chosen = [world.services[ask["server"]].library]
@@ -417,6 +417,12 @@ def libraries(world, method, rest, ask):
                     lib.look(s, s.folder)
             if yes(ask.get("renumber", False)):
                 lib.renumber()
+            for path, key in (ask.get("takes") or {}).items():
+                path = need(world.inside(path), "{} is not inside {}".format(path, world.home))
+                lib.set_right[path] = title(world, key)
+                for i in lib.items.values():
+                    if i.path == path or i.path.startswith(path.rstrip("/") + "/"):
+                        i.unit = lib.recognise(i.section, i.path)
     return {lib.name: {"sections": [{"name": s.name, "folder": s.folder, "as": s.theirs} for s in lib.sections], "files": [{"path": i.path, "unit": i.unit.key if i.unit else None, "number": i.number} for i in lib.items.values()]} for lib in chosen}
 
 
@@ -429,6 +435,14 @@ def shelve(world, method, rest, ask):
     chosen = [t for t in world.catalogue.titles if t.kind == ask.get("kind", "film")] if wanted == "all" else [title(world, k) for k in (wanted if isinstance(wanted, list) else wanted.split(","))]
     os.makedirs(folder, exist_ok=True)
     return {"made": library.shelve(world, folder, chosen)}
+
+
+def files(world, method, rest, ask):
+    """Files for one title, named as you say: {folder, title, as}. {t} is its name, {y} its year, {s} and {e} season and episode, {q} what the episode is called, {day} its date. `seasons`: only these."""
+    if method != "POST":
+        raise Wrong("POST {folder, title, as}")
+    folder, t = need(world.inside(ask["folder"]), "{} is not inside {}".format(ask.get("folder"), world.home)), title(world, ask.get("title"))
+    return {"made": library.lay(world, folder, t, ask["as"], ask.get("seasons"))}
 
 
 def mess(world, method, rest, ask):
@@ -489,7 +503,7 @@ def releases(world, method, rest, ask):
 
 
 PARTS = {"": overview, "clock": clock, "titles": titles, "posts": posts, "articles": articles, "news": newsroom, "sab": sab, "qbittorrent": sharer("qbittorrent"), "transmission": sharer("transmission"), "trouble": trouble, "limits": limits, "subtitles": subtitles, "watching": watching, "watched": watched, "watchlist": watchlist,
-         "signin": signin, "library": libraries, "shelve": shelve, "mess": mess, "requests": requests, "snare": snare, "guard": guard, "releases": releases}
+         "signin": signin, "library": libraries, "shelve": shelve, "files": files, "mess": mess, "requests": requests, "snare": snare, "guard": guard, "releases": releases}
 
 
 def liven(world, films, tv):
