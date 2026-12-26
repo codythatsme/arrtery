@@ -1,5 +1,5 @@
 # When somebody has published a release, its image goes to where Docker finds it. It is made from the very archives of the
-# release, after their checksums were compared, so there is one program and not two.
+# release, after their checksums and the signature of those were checked, so there is one program and not two.
 name: publish
 
 on:
@@ -36,8 +36,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           mkdir got && cd got
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "arrtery-$KIND.tar.gz*"
-          sha256sum --check "arrtery-$KIND.tar.gz.sha256"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "arrtery-$KIND.tar.gz" --pattern "SHA256SUMS*"
+          python3 ../tools/signature.py check SHA256SUMS
+          sha256sum --check --ignore-missing --strict SHA256SUMS
           tar -xzf "arrtery-$KIND.tar.gz" && cd ..
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker build -t "$IMAGE:${TAG#v}-$ARCH" -f docker/Dockerfile --build-context docker=docker --provenance=false \
