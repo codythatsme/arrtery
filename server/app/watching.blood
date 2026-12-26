@@ -16,6 +16,8 @@ struct Vigil {
     said_at: u64 = 0                      // when it was last written down that it answers
     tell_at: u64 = 0
     blind: Option<arrtery.Snag> = .None   // it does not look into a folder of ours
+    unseen: Vec<arrtery.Place> = []       // what was in that folder
+    ask_at: u64 = 0                       // when to find out whether it does by now
 }
 
 /// Every write wakes the disk, so a play that only goes on is written down once a minute. Nothing is lost by that: how
@@ -136,12 +138,26 @@ const GATHER_MOST: u64 = 10
 /// So many are looked at in one go, because who is watching has to be asked in between.
 const AT_A_TIME: u64 = 10
 
+/// How long until a server is asked again about a folder that it does not look into.
+const BLIND_MS: u64 = 300_000
+/// It did not look into a folder of ours, and there is nothing more to tell it. That is no better for it: only once it takes the same
+/// again is it over. Whoever has put it right in its settings need not tell arrtery.
+fn ask_the_blind(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+    if m.blind is .None || ms < m.ask_at { return }
+    m.ask_at = ms + v.pace(BLIND_MS, 5_000)
+    store.asking(v.id, VERSION, Now.seconds())?
+    Deadline.have(60)
+    let r = try arrtery.MediaServer.changed(m.unseen)
+    store.asked(v.id)?
+    match r {
+        .Ok(_) => { m.blind = .None }
+        // Trouble of another kind says nothing about the folder. Who is watching is asked all the time, and that will say it.
+        .Err(s) => if s.cause == .Setup { m.blind = .Some(s) }
+    }
+}
 fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, Minding, Bell, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     let all = store.to_tell(v.id)?
-    if all.is_empty() {
-        m.blind = .None
-        return
-    }
+    if all.is_empty() { return ask_the_blind(v, mut m, ms)? }
     let now = Now.seconds()
     let new = all.filter({ t => t.times == 0 })
     let (first, last) = (std.u64.MAX, 0u64)
@@ -164,6 +180,8 @@ fn tell(v: Visit, mut m: Vigil, ms: u64) needs { arrtery.MediaServer, Deadline, 
                     return v.heard(.Some(s))?
                 }
                 m.blind = .Some(s)
+                m.unseen = some.map({ t => t.place() })
+                m.ask_at = ms + v.pace(BLIND_MS, 5_000)
                 v.heard(m.blind)?
                 // It may go by another name there since.
                 store.doubt_names(v.id)?
