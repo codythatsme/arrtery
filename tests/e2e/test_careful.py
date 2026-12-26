@@ -230,7 +230,7 @@ class Waiting(Careful):
         self.never(lambda: self.orders()["now"], wait=4)
         self.assertEqual(self.added(), [])
         # One is named. The others are nothing of it, and what is missing is fetched.
-        names = [u["name"] for u in self.one(id)["unsure"]]
+        names = [v["name"] for u in self.one(id)["unsure"] for v in u["videos"]]
         self.api("POST", "/api/titles/{}/match".format(id), {"name": names[0], "units": [first["id"]]})
         for n in names[1:]:
             self.api("POST", "/api/titles/{}/match".format(id), {"name": n, "never": True})

@@ -208,14 +208,17 @@ class Contract(Asking):
         self.put(self.films, "Harbour Nine/Harbour Nine.mkv")
         self.put(self.films, "Home videos/the boat.mp4", 70000)
         self.put(self.films, "Home videos/uncle falls in.mp4", 80000)
-        self.put(self.tv, "Kettle & Co. (2009)/what.mkv")
+        for i, name in enumerate(("what", "that", "which")):
+            self.put(self.tv, "Kettle & Co. (2009)/{}.mkv".format(name), 90000 + i)
         self.choose()
         self.settled()
         self.find("moth")
         show, film = self.title("Kettle & Co."), self.title("Copperwing")
         unclear = {u["name"]: u["id"] for u in self.recognition()["unclear"]}
         real = {"/titles/12": "/titles/{}".format(show["id"]), "/titles/14": "/titles/{}".format(film["id"]), "/recognition/3": "/recognition/{}".format(unclear["Harbour Nine"]), "/recognition/12": "/recognition/{}".format(unclear["the boat.mp4"]),
-                "900044": "900010", "9000041": "9000013", "9000050": "9000009", "1210": str(show["unsure"][0]["could_be"][0]["unit"]), "1215": str(show["seasons"][0]["units"][0]["id"]), "Lantern.Keepers.Special.1080p.WEB-EXAMPLE": show["unsure"][0]["name"]}
+                "900044": "900010", "9000041": "9000013", "9000050": "9000009", "1210": str(show["unsure"][0]["videos"][0]["could_be"][0]["unit"]), "1215": str(show["seasons"][0]["units"][0]["id"]), "Lantern.Keepers.Special.1080p.WEB-EXAMPLE": show["unsure"][0]["videos"][0]["name"],
+                "/titles/24": "/titles/{}".format(show["id"]), "2420": str(show["seasons"][0]["units"][1]["id"]), "Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E02 - Salt & Smoke.mkv": show["unsure"][0]["videos"][1]["name"],
+                "Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E01 - A Word Before Dinner.mkv": show["unsure"][0]["videos"][2]["name"]}
         seen = []
         for row in json.loads((ROOT / "contract" / "index.json").read_text()):
             method, path = row["ask"].split(" ")

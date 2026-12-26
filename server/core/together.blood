@@ -88,7 +88,7 @@ const NO_EPISODE_SAID: str = "The name does not say which episode it is."
 fn alone_said(m: Match) -> Laid {
     match m.sure {
         .Certain | .Settled if !m.units.is_empty() => .Is { units: m.units.clone(), by_name: false }
-        .Unsure { said } | .No { said } => .Ask { said: if said == "" { NO_EPISODE_SAID } else { said.clone() }, likely: if m.two_ways { m.units.clone() } else { [] }, could_be: m.units.clone() }
+        .Unsure { said } | .No { said } => .Ask { said: if said == "" { NO_EPISODE_SAID } else { said.clone() }, likely: [], could_be: m.units.clone() }
         _ => .Ask { said: NO_EPISODE_SAID, likely: [], could_be: [] }
     }
 }
@@ -685,9 +685,11 @@ fn Listing.verdict(r: Listing, mine: Vec<u64>, clues: Vec<Clue>, alone: Match, l
     let likely = r.likeliest(clues, i)
     // Two of one season would be the same: then it is neither, but a piece of something the list has as one.
     if likely.len() == 1 && s.maybe.is_empty() && r.nearest(clues, s) == .Some(likely[0]) && clues.any({ x => x.how == .Open && x.season == s.season && x.from != s.from && x.from > 0 && (x.name.is_like(s.name) || r.nearest(clues, x) == .Some(likely[0])) }) { likely = [] }
-    // One with a number that the list has is one of its season. Which one of those that nobody is, is all there is to ask.
+    // One with a number that the list has is one of its season. Which one of those that nobody is, is all there is to ask. But
+    // where those before and behind it are known, and nothing is between them in the list, it is none of them.
     let open_ones: Vec<u64> = []
-    if likely.is_empty() && (s.season ?? 0) > 0 && r.numbers.lookup("${s.season ?? 0}x${s.from}") is .Some(_) { for p in 0..r.specials { if s.season == Option.Some(r.spots[p].season) && !is_claimed(clues, i, [p], false) { open_ones.push(p) } } }
+    let enclosed = r.neighbour(clues, i, false, false).is_some() && r.neighbour(clues, i, true, false).is_some()
+    if likely.is_empty() && !enclosed && (s.season ?? 0) > 0 && r.numbers.lookup("${s.season ?? 0}x${s.from}") is .Some(_) { for p in 0..r.specials { if s.season == Option.Some(r.spots[p].season) && !is_claimed(clues, i, [p], false) { open_ones.push(p) } } }
     if likely.is_empty() && open_ones.is_empty() && listed { return .Unlisted }
     if likely.is_empty() && open_ones.len() == 1 { likely.append_cloned(open_ones) }
     let could: Vec<u64> = likely.clone()

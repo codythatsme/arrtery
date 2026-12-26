@@ -9,7 +9,7 @@ from clients import Ourselves
 from test_fetching import Fetching
 from test_recognition import Library
 
-NOTHING_BEGINS = {"only": False, "fixed": False, "begins": None, "subtitles": False}
+NOTHING_BEGINS = {"only": False, "fixed": False, "begins": None, "subtitles": False, "shut": None}
 
 
 def only_asks(r):
@@ -101,7 +101,7 @@ class Watched(Library):
 class OnlyLooking(Watched):
     def test_nothing_is_changed_anywhere_and_it_is_said_what_would_be(self):
         self.assertEqual(self.api("GET", "/api/looking"), NOTHING_BEGINS)
-        self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None, "subtitles": False})
+        self.assertEqual(self.only(True), {"only": True, "fixed": False, "begins": None, "subtitles": False, "shut": None})
         self.assertIs(self.api("GET", "/api/state")["only_look"], True)
         before = self.picture()
         self.everything()
@@ -152,6 +152,33 @@ class OnlyLooking(Watched):
         # What was there is as it was.
         after = self.picture()
         self.assertEqual({p: v for p, v in after.items() if p in before and os.path.isfile(p)}, {p: v for p, v in before.items() if os.path.isfile(p)})
+
+    def test_a_folder_it_may_not_write_in_is_no_trouble_until_it_is_to_do_more(self):
+        self.only(True)
+        self.world("shelve", folder=self.films, titles=["slow-thunder"])
+        os.chmod(self.films, 0o555)
+        self.addCleanup(os.chmod, self.films, 0o755)
+        if os.access(self.films, os.W_OK):
+            return                          # nothing is shut to root
+        self.choose()
+        self.settled()
+        def said():
+            """Every place where somebody would read of it."""
+            page = self.api.ask("GET", "/plain")
+            health = self.api("GET", "/api/health")
+            return [self.api("GET", "/api/folders")["films"]["said"], next(r["snag"] for r in health["roots"] if r["id"] == "films"), "permission to write" in page.body.decode() or None]
+        self.assertIs(self.api("GET", "/api/folders")["films"]["writable"], False)
+        self.assertEqual(said(), [None, None, None])
+        # Before they let it do more they hear of it there.
+        shut = self.api("GET", "/api/looking")["shut"]
+        self.assertIn("the folder with your films ({})".format(self.films), shut)
+        self.assertIn("permission to write", shut)
+        self.assertNotIn("shows", shut)
+        # From then on it is trouble, as it always was.
+        self.assertIsNone(self.only(False)["shut"])
+        self.eventually(lambda: all(said()), wait=20, what="somebody to be told")
+        self.only(True)
+        self.eventually(lambda: said() == [None, None, None], wait=20, what="nobody to be told")
 
     def texts(self):
         return [p for p in self.picture() if p.endswith(".srt")]
@@ -211,7 +238,7 @@ class StartedSo(Watched):
     env = {"ARRTERY_ONLY_LOOK": "true"}
 
     def test_no_page_can_change_it(self):
-        self.assertEqual(self.api("GET", "/api/looking"), {"only": True, "fixed": True, "begins": None, "subtitles": False})
+        self.assertEqual(self.api("GET", "/api/looking"), {"only": True, "fixed": True, "begins": None, "subtitles": False, "shut": None})
         self.usenet.settings()          # the owner has made a folder for what comes
         before = self.picture()
         self.everything()

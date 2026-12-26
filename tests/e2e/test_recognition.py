@@ -134,9 +134,9 @@ class Recognising(Library):
         self.eventually(lambda: [u["name"] for u in self.recognition()["unclear"]] == ["The Glass Parish"])
         # Of the show with a video that says nothing, the page of the show asks.
         k = self.title("Kettle & Co.")
-        self.assertEqual([u["name"] for u in k["unsure"]], ["Kettle & Co/Season 1/an evening with friends.mkv"])
-        could = {c["label"]: c["unit"] for c in k["unsure"][0]["could_be"]}
-        self.api("POST", "/api/titles/{}/match".format(k["id"]), {"name": k["unsure"][0]["name"], "units": [could["Season 1, episode 5"]]})
+        self.assertEqual([v["name"] for u in k["unsure"] for v in u["videos"]], ["Kettle & Co/Season 1/an evening with friends.mkv"])
+        could = {c["label"]: c["unit"] for c in k["unsure"][0]["videos"][0]["could_be"]}
+        self.api("POST", "/api/titles/{}/match".format(k["id"]), {"name": k["unsure"][0]["videos"][0]["name"], "units": [could["Season 1, episode 5"]]})
         self.assertEqual((self.here("Kettle & Co."), self.title("Kettle & Co.")["unsure"]), (["1x05"], []))
 
     def test_killed_in_the_middle_it_goes_on_where_it_was(self):

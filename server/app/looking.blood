@@ -45,14 +45,21 @@ fn may_act() needs { Looking } fails { No } {
 // ---- in Settings
 
 /// `fixed`: it was started that way, and only starting it otherwise changes that. `begins`: what arrtery begins to do as soon as it
-/// may do more, for whoever is about to say so. `subtitles`: some of that is for videos that are here already.
-@derive(std.Json) struct LookingSaid { only: bool, fixed: bool, begins: Option<str>, subtitles: bool }
+/// may do more, for whoever is about to say so. `subtitles`: some of that is for videos that are here already. `shut`: which folders
+/// it could not put anything in then. Until it is to do more that is no trouble, and said nowhere else.
+@derive(std.Json) struct LookingSaid { only: bool, fixed: bool, begins: Option<str>, subtitles: bool, shut: Option<str> }
 /// `only_new`: subtitles only for what is new from now on, said in the same step.
 @derive(std.Json) struct LookingTyped { only: bool, only_new: Option<bool> }
 
 fn looking() -> http.Response needs { native.Db, Looking, Roots, Now } fails { native.DbTrouble } {
     let b = if Looking.only() { what_begins()? } else { Begins {} }
-    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins: some_text(std.text.join(b.said, " ")), subtitles: b.subtitles })
+    answer(LookingSaid { only: Looking.only(), fixed: Looking.fixed(), begins: some_text(std.text.join(b.said, " ")), subtitles: b.subtitles, shut: if Looking.only() { some_text(shut_folders()?) } else { .None } })
+}
+fn shut_folders() -> str needs { native.Db, Roots } fails { native.DbTrouble } {
+    let shut: Vec<str> = []
+    for r in store.roots()? { if Roots.seen(r.id, r.path) is .Some(s) && s.there && !s.writable { shut.push("the folder with your ${what_is_in(r.id)} (${r.path})") } }
+    if shut.is_empty() { return "" }
+    "arrtery may look in ${std.text.join(shut, " and in ")}, and not put anything there. Give the user it runs as permission to write first, or nothing that is fetched finds its place."
 }
 /// All that changes something and that nobody presses a button for: what is wanted is fetched, what is here gets subtitles, and is
 /// traded for sharper copies. It is said before it begins, because a library that was there before is large.

@@ -167,7 +167,7 @@ const AWAY_S: u64 = 10
 struct Memory { counted: str = "", at: u64 = 0, away: bool = false, judged: Option<u64> = .None }
 
 /// One for each root, so that a disk that hangs hides nothing about the other.
-pub fn watch(id: str) needs { Roots, Bell, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+pub fn watch(id: str) needs { Roots, Looking, Bell, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let m = Memory {}
     loop {
         try { watch_once(id, mut m)? } catch { native.DbTrouble { said, .. } => problem("Looking at the folder with your ${what_is_in(id)}: $said") }
@@ -175,7 +175,7 @@ pub fn watch(id: str) needs { Roots, Bell, Now, native.Db, native.Disk, std.sys.
     }
 }
 
-fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
+fn watch_once(id: str, mut m: Memory) needs { Roots, Looking, Bell, Now, native.Db, native.Disk, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbTrouble } {
     Roots.begin(id)
     let .Some(r) = store.root(id)? else {
         if Roots.put(id, .None) { Bell.changed(["folders", "health"]) }
@@ -207,7 +207,8 @@ fn watch_once(id: str, mut m: Memory) needs { Roots, Bell, Now, native.Db, nativ
     let due = g.there && (m.counted != r.path || m.away || Now.running() >= m.at + DAY_S)
     let s = Seen {
         path: r.path.clone(), there: g.there, writable: g.writable, free: g.free, total: g.total, disk: g.disk, videos: r.videos, counting: due, snag: g.snag.clone()
-        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { "" }
+        // While it only looks it puts nothing there, and nobody needs to allow it. It is said before that ends: see `shut_folders`.
+        said: if g.snag is .Some(x) { x.said.clone() } else if !g.doubt.is_empty() { g.doubt.clone() } else if !g.writable && !Looking.only() { "arrtery may look in this folder but not put anything there. Give the user it runs as permission to write." } else { "" }
     }
     if s.there && s.said.is_empty() {
         s.said = space_on(s, kind_in(id))?.warning(what)

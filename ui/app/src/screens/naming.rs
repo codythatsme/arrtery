@@ -180,6 +180,11 @@ pub fn which(
     which_episode(l, could_be, tell, name, Some(any))
 }
 
+/// Every episode there is, without a guess in front.
+pub fn all_of(m: &Model, l: &Look, title: u64, tell: impl Fn(&str, Vec<u64>, &mut Model, &mut Tx) + Clone + 'static, name: &str) -> El {
+    episodes(m, l, title, false, tell, name)
+}
+
 /// All episodes of a show, a season at a time. `whole`: it may be all of a season.
 fn episodes(
     m: &Model,

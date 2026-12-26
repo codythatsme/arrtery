@@ -1212,19 +1212,62 @@ impl Model {
         });
     }
 
-    /// The owner says what an uncertain name means. The question goes at once, and comes back if the server says no.
-    pub fn settle_match(&mut self, id: u64, name: &str, units: Vec<u64>, tx: &mut Tx) {
-        let Some(title) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()) else { return };
-        let Some(at) = title.unsure.iter().position(|u| u.name == name) else { return };
-        let was = title.unsure.remove(at);
-        self.say(if units.is_empty() { "Then arrtery leaves it alone." } else { "Good. arrtery remembers that." }, tx);
-        self.api.send(asks::settle_match(id, name, &units), move |m, reply, tx| {
+    /// The owner says what uncertain names mean, of one or of a whole season. The question goes at once, and comes back if the
+    /// server says no.
+    pub fn settle_matches(&mut self, id: u64, all: Vec<(String, Vec<u64>)>, tx: &mut Tx) {
+        let said = |name: &str| all.iter().any(|(n, _)| n == name);
+        let mut left = Vec::new();
+        let (mut was, mut season) = (Vec::new(), None);
+        if let Some(title) = self.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
+            was.clone_from(&title.unsure);
+            for d in &mut title.unsure {
+                if !d.videos.iter().any(|v| said(&v.name)) {
+                    continue;
+                }
+                season = Some(d.season);
+                // What is true of one is true of all of them, and the server knows which episodes that makes them.
+                if d.alike {
+                    d.videos.clear();
+                }
+                d.videos.retain(|v| !said(&v.name));
+                left.push((d.season, d.videos.len() as u64));
+            }
+            title.unsure.retain(|d| !d.videos.is_empty());
+        }
+        let known = self.recognition.value.as_ref().map(|r| r.episodes.clone());
+        if let Some(r) = &mut self.recognition.value {
+            for e in r.episodes.iter_mut().filter(|e| e.title.id == id) {
+                if let Some((_, n)) = left.iter().find(|(season, _)| *season == e.season) {
+                    e.videos = *n;
+                }
+            }
+            r.episodes.retain(|e| e.videos > 0);
+        }
+        self.naming = Default::default();
+        self.say(
+            if all.iter().all(|(_, units)| units.is_empty()) { "Then arrtery leaves it alone." } else { "Good. arrtery remembers that." },
+            tx,
+        );
+        let key = season.map(|s| crate::screens::videos::key(id, s));
+        if let Some(key) = &key {
+            self.refused.remove(key);
+        }
+        self.api.send(asks::settle_matches(id, &all), move |m, reply, tx| {
             m.look_out(&reply);
             match reply {
-                Ok(_) => m.fetch_title(id),
+                Ok(_) => {
+                    m.fetch_title(id);
+                    m.load(asks::recognition(), |m| &mut m.recognition);
+                }
                 Err(why) => {
                     if let Some(title) = m.title.get_mut(&id).and_then(|t| t.value.as_mut()) {
-                        title.unsure.insert(at.min(title.unsure.len()), was);
+                        title.unsure = was;
+                    }
+                    if let (Some(r), Some(known)) = (&mut m.recognition.value, known) {
+                        r.episodes = known;
+                    }
+                    if let Some(key) = key {
+                        m.refused.insert(key, why.said());
                     }
                     m.say(why.said(), tx);
                 }

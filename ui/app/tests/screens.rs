@@ -556,6 +556,6 @@ fn a_season_can_be_chosen_and_the_busy_one_comes_first() {
     let mut rt = open(&stage, Route::Title(12));
     see(&rt, "A Ship Without Lights");
     press(&mut rt, "radio", "Season 1");
-    see(&rt, "All 8 episodes are here");
+    see(&rt, "All 9 episodes are here");
     see(&rt, "Fog Signal");
 }
