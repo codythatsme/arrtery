@@ -1,0 +1,70 @@
+/// How long an episode is likely to run, for whoever judges a copy by its size before anybody has opened it.
+///
+/// Lists count the advertisements. Of 17,000 episodes the one in the middle ran for three quarters of what its list says, and
+/// hardly any for longer. The videos of the show that are here say it better: nine of ten episodes run within a twentieth of
+/// what those beside them lead to expect. A film runs as long as the lists say.
+namespace core
+
+/// How long the videos of one season that are here run, or those of the whole show when there is no `season`: for each minute
+/// of the list so many thousandths of one, in order. Where the list says nothing (`listed` is false) it is thousandths of a
+/// minute for each episode.
+struct Pace { season: Option<u32>, listed: bool, runs: Vec<u64> }
+
+/// Fewer videos than this may be a long first episode, and say nothing for certain about the others.
+const WITNESSES: u64 = 3
+
+/// What the list says of it, in minutes. 0: nothing. What it says of a usual episode is true of all but the specials.
+fn Unit.listed(u: Unit, t: Title) -> u64 { (if u.minutes > 0 || u.is_special() { u.minutes } else { t.minutes }).to_u64() }
+fn Unit.is_special(u: Unit) -> bool { u.season() == .Some(0) }
+
+/// `units`: every unit of the title. `files`: the videos of it that are here. Those nobody has opened say nothing.
+fn paces_of(t: Title, units: Vec<Unit>, files: Vec<File>) -> Vec<Pace> {
+    let out: Vec<Pace> = []
+    if t.name.kind == .Film { return out }
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..units.len() { at.insert(units[i].id.n, i) }
+    for f in files {
+        if f.length_ms == 0 || f.units.is_empty() { continue }
+        let (says, listed): (u64, u64) = (0, 0)
+        let season: Option<u32> = .None
+        for id in f.units {
+            let .Some(i) = at.get_cloned(id.n) else { continue }
+            let n = units[i].listed(t)
+            if n > 0 { listed += 1 }
+            says += std.num.max(n, 1)
+            season = units[i].season()
+        }
+        // Specials run for any time at all.
+        if (listed == 0 && season == .Some(0)) || (listed > 0 && listed < f.units.len()) || says == 0 { continue }
+        let runs = f.length_ms / (says * 60)
+        // One that runs for something else altogether is no witness.
+        let usual = if listed > 0 { Minutes.exactly(1) } else { Minutes.usual(.Show) }
+        if runs < usual.least * 1_000 / 3 || runs > usual.most * 3_000 { continue }
+        put_pace(mut out, season, listed > 0, runs)
+        if season != .Some(0) { put_pace(mut out, .None, listed > 0, runs) }
+    }
+    for p in mut out { p.runs.sort() }
+    out
+}
+fn put_pace(mut all: Vec<Pace>, season: Option<u32>, listed: bool, runs: u64) {
+    if all.find_index({ p => p.season == season && p.listed == listed }) is .Some(i) { all[i].runs.push(runs) } else { all.push(Pace { season, listed, runs: [runs] }) }
+}
+
+/// How long it runs, from the shortest that is likely to the longest. `paces`: those of its title.
+fn Unit.likely(u: Unit, t: Title, paces: Vec<Pace>) -> Minutes {
+    let long = u.long(t)
+    if t.name.kind == .Film { return long }
+    // An hour on the list is often three quarters of one.
+    let by_list = if u.minutes > 0 || t.minutes > 0 { Minutes { least: std.num.max(long.least * 3 / 4, 1), most: long.most } } else { long }
+    let says = u.listed(t)
+    if says == 0 && u.is_special() { return by_list }
+    // Those of its own season first. The rest of the show may be of years when it was another length.
+    let near = paces.find_index({ p => p.listed == (says > 0) && p.season.is_some() && p.season == u.season() && p.runs.len() >= WITNESSES })
+    if near is .None { near = paces.find_index({ p => p.listed == (says > 0) && p.season is .None }) }
+    let .Some(i) = near else { return by_list }
+    let .Some(p) = paces.get_view(i) else { return by_list }
+    // The half of them in the middle, so that a double episode among them changes nothing.
+    let (n, each) = (p.runs.len(), std.num.max(says, 1))
+    let by_ours = Minutes { least: std.num.max((each * p.runs[n / 4] + 500) / 1_000, 1), most: std.num.max((each * p.runs[n - 1 - n / 4] + 500) / 1_000, 1) }
+    if n >= WITNESSES { by_ours } else { Minutes { least: std.num.min(by_ours.least, by_list.least), most: std.num.max(by_ours.most, by_list.most) } }
+}
