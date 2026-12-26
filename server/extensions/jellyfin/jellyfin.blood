@@ -46,6 +46,57 @@ pub layer Server(kit: arrtery.Kit): arrtery.MediaServer needs { arrtery.Web } {
     fn past(since: u64) -> Vec<arrtery.Past> fails { arrtery.Snag } { history(kit, since)? }
     fn changed(places: Vec<arrtery.Place>) -> () fails { arrtery.Snag } { look_again(kit, places)? }
     fn shows(place: arrtery.Place) -> bool fails { arrtery.Snag } { is_there(kit, place)? }
+    fn held(after: str) -> arrtery.Holding fails { arrtery.Snag } {
+        let (files, more) = portion(kit, after)?
+        let missing: Vec<str> = []
+        for f in files { if f.1 != "" && !missing.contains(f.1) && !book.with({ mut b => b.shows.contains(f.1) }) { missing.push(f.1.clone()) } }
+        let found = look_up(kit, missing)?
+        book.with { mut b => {
+            if b.shows.len() > 5_000 { b.shows.clear() }
+            found.for_each({ k, v => { b.shows.insert(k.clone(), v.clone()) } })
+        } }
+        let out: Vec<arrtery.Held> = []
+        for f in files {
+            let h = f.0.clone()
+            if f.1 != "" && book.with({ mut b => b.shows.lookup(f.1) }) is .Some(k) { h.name.ids = k.ids; h.name.year = k.year }
+            out.push(h)
+        }
+        arrtery.Holding { files: out, more }
+    }
+}
+
+const PORTION: u64 = 200
+/// Films and episodes in the order in which they came, from the so-manieth on, each with the show it is of. That order is the same
+/// the next time, and what comes meanwhile is at its end.
+fn portion(kit: arrtery.Kit, after: str) -> (Vec<(arrtery.Held, str)>, str) needs { arrtery.Web } fails { arrtery.Snag } {
+    let start = std.num.parse_u64(after) ?? 0
+    let ask: Vec<arrtery.Pair> = [
+        arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "includeItemTypes", value: "Movie,Episode" }, arrtery.Pair { key: "fields", value: "ProviderIds,Path,MediaSources" }, arrtery.Pair { key: "sortBy", value: "DateCreated,SortName" }
+        arrtery.Pair { key: "enableImages", value: "false" }, arrtery.Pair { key: "startIndex", value: "$start" }, arrtery.Pair { key: "limit", value: "$PORTION" }
+    ]
+    let files: Vec<(arrtery.Held, str)> = []
+    let got: u64 = 0
+    let total = read(kit, "/Items${arrtery.query(ask)}", { d => {
+        arrtery.each(d, "Items", { i => {
+            got += 1
+            let shown = showing(i, .None)
+            let show = if shown.name.kind == .Show { arrtery.text(i, "SeriesId") } else { "" }
+            let episodes: Vec<u32> = []
+            // Two episodes in one file say the first and the last.
+            if shown.episode is .Some(n) { let last = arrtery.number_if_any(i, "IndexNumberEnd") ?? n; for e in n..=std.num.max(n, std.num.min(last, n + 20)) { episodes.push(e) } }
+            for path in files_of(i) { if kit.place(path) is .Some(place) { files.push((arrtery.Held { place, name: shown.name.clone(), season: shown.season, episodes: episodes.clone(), episode_title: shown.episode_title.clone() }, show.clone())) } }
+        } })
+        arrtery.number(d, "TotalRecordCount")
+    } })? ?? fail not_jellyfin()
+    let next = start + got
+    (files, if got > 0 && next < total { "$next" } else { "" })
+}
+/// Two copies of one film are one item there.
+fn files_of(i: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    if arrtery.text(i, "Path") != "" { out.push(arrtery.text(i, "Path")) }
+    arrtery.each(i, "MediaSources", { m => if arrtery.text(m, "Path") != "" && !out.contains(arrtery.text(m, "Path")) { out.push(arrtery.text(m, "Path")) } })
+    out
 }
 
 /// What is known of a show, and where the credits begin in a film or episode.
